@@ -30,12 +30,19 @@ export class GeminiCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
-    return { connectorId: this.id, internal: flattenPrompt(req) };
+    return {
+      connectorId: this.id,
+      internal: { prompt: flattenPrompt(req), contextPath: req.contextPath },
+    };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const prompt = handle.internal as string;
+    const { prompt, contextPath } = handle.internal as {
+      prompt: string;
+      contextPath?: string;
+    };
     const r = await runCli(CLI, ["-p", prompt], {
+      cwd: contextPath,
       timeoutMs: 180_000,
       env: safeEnv(ENV_PROFILES.gemini),
     });

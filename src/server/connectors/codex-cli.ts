@@ -32,22 +32,32 @@ export class CodexCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
-    return { connectorId: this.id, internal: flattenPrompt(req) };
+    return {
+      connectorId: this.id,
+      internal: { prompt: flattenPrompt(req), contextPath: req.contextPath },
+    };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const prompt = handle.internal as string;
+    const { prompt, contextPath } = handle.internal as {
+      prompt: string;
+      contextPath?: string;
+    };
+    // Avec contexte projet → -C contextPath (read-only sandbox déjà actif).
+    // Sans contexte → tmpdir (chat participant pur, ne touche pas à un projet).
+    const cwd = contextPath ?? tmpdir();
     const r = await runCli(
       CLI,
       [
         "exec",
         "--sandbox", "read-only",
         "--skip-git-repo-check",
+        "-C", cwd,
         "--color", "never",
         "--json",
         prompt,
       ],
-      { cwd: tmpdir(), timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
+      { cwd, timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
     );
     if (r.code !== 0 && !r.stdout.trim()) {
       throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);

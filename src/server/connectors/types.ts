@@ -18,6 +18,13 @@ export interface AskRequest {
   history: ChatTurn[];
   /** Consigne système optionnelle (rôle dans le débat, etc.). */
   system?: string;
+  /**
+   * Dossier de contexte (v0.2.1) — si défini, les connecteurs capables
+   * doivent l'utiliser comme `cwd` en lecture seule, avec un toolset
+   * scoppé (Read/Glob/Grep ; PAS de WebSearch/WebFetch pour éviter
+   * de mélanger code privé et web).
+   */
+  contextPath?: string;
   /** Annulation coopérative. */
   signal?: AbortSignal;
 }

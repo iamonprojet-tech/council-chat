@@ -30,13 +30,26 @@ export class ClaudeCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
-    return { connectorId: this.id, internal: flattenPrompt(req) };
+    return {
+      connectorId: this.id,
+      internal: { prompt: flattenPrompt(req), contextPath: req.contextPath },
+    };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const prompt = handle.internal as string;
-    const r = await runCli(CLI, ["-p", "--output-format", "json"], {
+    const { prompt, contextPath } = handle.internal as {
+      prompt: string;
+      contextPath?: string;
+    };
+    const args = ["-p", "--output-format", "json"];
+    if (contextPath) {
+      // Profil d'outils READ-ONLY pour le mode contexte projet. Pas de
+      // WebSearch/WebFetch ici pour éviter le mélange code privé + web.
+      args.push("--allowedTools", "Read,Glob,Grep");
+    }
+    const r = await runCli(CLI, args, {
       input: prompt,
+      cwd: contextPath,
       timeoutMs: 180_000,
       env: safeEnv(ENV_PROFILES.claude),
     });

@@ -157,6 +157,7 @@ export interface Conversation {
   id: string;
   title: string;
   mode: Mode;
+  context_path: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -245,6 +246,7 @@ export function createConversation(title: string, mode: Mode): Conversation {
     id: randomUUID(),
     title,
     mode,
+    context_path: null,
     created_at: now(),
     updated_at: now(),
   };
@@ -252,6 +254,13 @@ export function createConversation(title: string, mode: Mode): Conversation {
     "INSERT INTO conversations (id,title,mode,created_at,updated_at) VALUES (?,?,?,?,?)",
   ).run(c.id, c.title, c.mode, c.created_at, c.updated_at);
   return c;
+}
+
+export function setContextPath(id: string, contextPath: string | null): boolean {
+  const r = db
+    .prepare("UPDATE conversations SET context_path = ?, updated_at = ? WHERE id = ?")
+    .run(contextPath, now(), id);
+  return (r.changes ?? 0) === 1;
 }
 
 export function listConversations(): Conversation[] {

@@ -2,6 +2,7 @@
 // Persiste les messages, diffuse les événements temps réel, gère les
 // erreurs et les cooldowns Tier 2 sans jamais réessayer en aveugle.
 import {
+  getConversation,
   insertMessage,
   listMessages,
   updateMessage,
@@ -143,6 +144,15 @@ function resolveParticipants(ids: string[], emit: Emit): Connector[] {
 export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
   const { conversationId, mode, text } = input;
   try {
+    // Validation : la conversation doit exister (audit Codex v0.2.0).
+    const conv = getConversation(conversationId);
+    if (!conv) {
+      emit({ type: "error", message: "Conversation introuvable." });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
+    const contextPath = conv.context_path ?? undefined;
+
     const participants = resolveParticipants(input.participantIds, emit);
     if (participants.length === 0) {
       emit({ type: "error", message: "Aucun participant disponible pour ce tour." });
@@ -168,7 +178,13 @@ export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
     if (mode === "direct") {
       await Promise.all(
         participants.map((c) =>
-          runConnector(c, conversationId, { prompt: text, history: priorHistory }, 0, emit),
+          runConnector(
+            c,
+            conversationId,
+            { prompt: text, history: priorHistory, contextPath },
+            0,
+            emit,
+          ),
         ),
       );
     } else if (mode === "group") {
@@ -178,7 +194,7 @@ export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: text, history: [...priorHistory, ...additions] },
+          { prompt: text, history: [...priorHistory, ...additions], contextPath },
           0,
           emit,
         );
@@ -187,7 +203,7 @@ export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
         }
       }
     } else {
-      await runDebate(input, participants, priorHistory, emit);
+      await runDebate(input, participants, priorHistory, emit, contextPath);
     }
 
     emit({ type: "turn.complete", conversationId });
@@ -204,6 +220,7 @@ async function runDebate(
   participants: Connector[],
   priorHistory: ChatTurn[],
   emit: Emit,
+  contextPath: string | undefined,
 ): Promise<void> {
   const { conversationId, text } = input;
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
@@ -215,7 +232,7 @@ async function runDebate(
       runConnector(
         c,
         conversationId,
-        { prompt: text, history: priorHistory, system: DEBATE_R1_SYSTEM },
+        { prompt: text, history: priorHistory, system: DEBATE_R1_SYSTEM, contextPath },
         1,
         emit,
       ),
@@ -236,6 +253,7 @@ async function runDebate(
           "nuance ou corrige ta propre position.",
         history: [...priorHistory, question, ...others],
         system: DEBATE_R2_SYSTEM,
+        contextPath,
       },
       2,
       emit,
@@ -253,7 +271,7 @@ async function runDebate(
   await runConnector(
     judge,
     conversationId,
-    { prompt: judgePrompt(text, digest), history: [], system: JUDGE_SYSTEM },
+    { prompt: judgePrompt(text, digest), history: [], system: JUDGE_SYSTEM, contextPath },
     3,
     emit,
     "judge",

@@ -74,6 +74,11 @@ export const api = {
     jpost<{ id: string }>("/api/conversations", { title, mode }),
   conversation: (id: string) =>
     jget<{ conversation: unknown; messages: Message[] }>(`/api/conversations/${id}`),
+  setContext: (conversationId: string, path: string | null) =>
+    jpost<{ ok: boolean; contextPath: string | null; error?: string }>(
+      `/api/conversations/${conversationId}/context`,
+      { path },
+    ),
 
   generateWorkOrder: (body: {
     conversationId: string;

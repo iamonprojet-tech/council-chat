@@ -27,6 +27,7 @@ import {
   reconcileStaleAttempts,
   reserveClientCommand,
   revokeAuthSession,
+  setContextPath,
 } from "./db.ts";
 import { ensureAuthToken, verifyAuthToken } from "./auth.ts";
 import { log } from "./logger.ts";
@@ -420,6 +421,18 @@ app.get("/api/conversations/:id", async (req, reply) => {
   const conv = getConversation(id);
   if (!conv) return reply.code(404).send({ error: "Conversation introuvable" });
   return { conversation: conv, messages: listMessages(id) };
+});
+
+// v0.2.1 — Dossier de contexte par conversation (les participants lisent
+// les fichiers réels en lecture seule pendant le débat).
+app.post("/api/conversations/:id/context", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const { path } = (req.body ?? {}) as { path?: string | null };
+  const value = typeof path === "string" && path.trim() !== "" ? path.trim() : null;
+  const ok = setContextPath(id, value);
+  if (!ok) return reply.code(404).send({ error: "Conversation introuvable" });
+  insertAuditEvent("conversation.context", "user", { conversationId: id, path: value });
+  return { ok: true, contextPath: value };
 });
 
 app.post("/api/workorder", async (req) => {
