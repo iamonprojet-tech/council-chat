@@ -194,6 +194,35 @@ textarea, input, select { font: inherit; }
 }
 .note--warn { border-color: #5a4a1e; color: var(--amber); }
 
+/* --- Barre de contexte projet (v0.2.1) --- */
+.contextbar {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 14px; background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px; flex-shrink: 0;
+}
+.contextbar__icon { font-size: 13px; }
+.contextbar__label { color: var(--muted); }
+.contextbar__label i { color: var(--muted); font-style: italic; }
+.contextbar__path {
+  background: var(--bg); border: 1px solid var(--border);
+  padding: 2px 7px; border-radius: 4px;
+  font: 11.5px ui-monospace, Menlo, monospace; color: var(--text);
+  max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.contextbar__tag {
+  font-size: 10.5px; color: var(--accent);
+  background: var(--accent-dim); padding: 2px 7px; border-radius: 5px;
+}
+.contextbar--editing { background: var(--panel); }
+.contextbar--editing input {
+  flex: 1; background: var(--bg); color: var(--text);
+  border: 1px solid var(--accent); border-radius: 6px;
+  padding: 5px 9px; font: 12.5px ui-monospace, Menlo, monospace;
+}
+.contextbar--editing input:focus { outline: none; }
+.contextbar--on { background: rgba(124, 156, 255, 0.06); }
+
 /* --- Écran de login --- */
 .login {
   height: 100vh; display: grid; place-items: center;

@@ -4,6 +4,7 @@ import { connectWs, type WsClient } from "./lib/ws.ts";
 import type { ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
+import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
@@ -35,6 +36,8 @@ export function App(): React.ReactElement {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [wo, setWo] = useState<WoState>({ generating: false, result: null, status: "" });
   const [exec, setExec] = useState<ExecState | null>(null);
+  const [contextPath, setContextPathState] = useState<string | null>(null);
+  const [ctxBusy, setCtxBusy] = useState(false);
 
   const wsRef = useRef<WsClient | null>(null);
 
@@ -195,6 +198,23 @@ export function App(): React.ReactElement {
       setExec((x) => (x ? { ...x, runId } : { runId, status: "queued", logs: [] }));
     }
   };
+  const setContext = async (path: string): Promise<void> => {
+    if (!conversationId) return;
+    setCtxBusy(true);
+    const r = await api.setContext(conversationId, path);
+    setCtxBusy(false);
+    if (r.ok) setContextPathState(r.contextPath);
+    else pushAlert(r.error ?? "Impossible de définir le contexte.");
+  };
+  const clearContext = async (): Promise<void> => {
+    if (!conversationId) return;
+    setCtxBusy(true);
+    const r = await api.setContext(conversationId, null);
+    setCtxBusy(false);
+    if (r.ok) setContextPathState(null);
+    else pushAlert(r.error ?? "Impossible d'effacer le contexte.");
+  };
+
   const cancelRun = async (): Promise<void> => {
     if (exec?.runId) {
       const r = await api.cancelExecutor(exec.runId);
@@ -247,6 +267,12 @@ export function App(): React.ReactElement {
 
       <div className="layout">
         <div className="chat">
+          <ContextBar
+            contextPath={contextPath}
+            busy={ctxBusy}
+            onSet={setContext}
+            onClear={clearContext}
+          />
           <ChatThread messages={messages} />
           <Composer
             connectors={connectors}
