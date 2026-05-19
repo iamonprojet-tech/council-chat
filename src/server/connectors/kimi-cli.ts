@@ -106,6 +106,19 @@ function extractKimiAnswer(stdout: string): string {
 function pickText(ev: Record<string, unknown>): string {
   if (typeof ev.text === "string") return ev.text;
   if (typeof ev.content === "string") return ev.content;
+  // Kimi --print --output-format stream-json :
+  //   { "role": "assistant", "content": [ {type:"think",...}, {type:"text",text:"..."} ] }
+  // On ne garde QUE les blocs `text` (on jette le `think` interne).
+  if (Array.isArray(ev.content)) {
+    const out: string[] = [];
+    for (const raw of ev.content) {
+      const block = raw as Record<string, unknown> | null;
+      if (block && block.type === "text" && typeof block.text === "string") {
+        out.push(block.text);
+      }
+    }
+    if (out.length > 0) return out.join("\n");
+  }
   const message = ev.message as { content?: unknown } | undefined;
   if (message && typeof message.content === "string") return message.content;
   const item = ev.item as { text?: unknown } | undefined;
