@@ -63,6 +63,42 @@ cp /tmp/restored.sqlite ~/council-chat/data/council.sqlite
 # Relance le backend.
 ```
 
+## Lancement permanent via launchd (v0.2.0b)
+
+Hermès se relance tout seul après crash et au login si tu installes le
+LaunchAgent :
+
+```bash
+~/council-chat/scripts/launchd/install.sh
+```
+
+Logs : `~/Library/Logs/hermes/api.log`.
+
+Limitation assumée : `LaunchAgent` par-utilisateur — **ne survit pas au
+logout**. Pour qu'il continue après une déconnexion, il faudrait un
+`LaunchDaemon` (root), mais ça complique l'auth des CLI (`~/.claude`,
+`~/.codex` sont attachés à la session). Choix Hermès : LaunchAgent + tu
+ne te déconnectes pas tant qu'un run important tourne.
+
+Désinstaller :
+```bash
+launchctl unload ~/Library/LaunchAgents/com.hermes.api.plist
+rm ~/Library/LaunchAgents/com.hermes.api.plist
+```
+
+## Sleep protection (v0.2.0b)
+
+Chaque run d'executor est lancé via `caffeinate -dimsu` : le Mac ne dort
+pas tant que le run tourne. Aucun réglage requis côté toi.
+
+## Reconciliation des tentatives orphelines (v0.2.0b)
+
+Chaque tentative d'exécution écrit un heartbeat toutes les 5 s dans
+`run_attempts`. Si le process Node meurt brutalement (kill -9, reboot),
+les tentatives sans heartbeat depuis >60 s sont automatiquement marquées
+`interrupted` au prochain démarrage du backend ET toutes les 5 min en
+cours de vie.
+
 ## Automatiser (cron) — optionnel, v0.3
 
 Pour un backup quotidien (3 h du matin) :

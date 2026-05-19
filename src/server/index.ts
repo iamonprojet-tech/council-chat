@@ -24,6 +24,7 @@ import {
   pruneAuthSessions,
   pruneClientCommands,
   reconcileRunningRunsAtBoot,
+  reconcileStaleAttempts,
   reserveClientCommand,
   revokeAuthSession,
 } from "./db.ts";
@@ -549,6 +550,14 @@ if (interrupted.length > 0) {
     insertAuditEvent("executor.interrupted", "system", { runId: r.id });
   }
 }
+// v0.2.0b : tentatives orphelines (heartbeat manqué) → interrupted.
+const staleAttempts = reconcileStaleAttempts();
+if (staleAttempts.length > 0) {
+  log("event", { msg: "attempts orphelines reconciliées", count: staleAttempts.length });
+  for (const a of staleAttempts) {
+    insertAuditEvent("executor.attempt.interrupted", "system", { attemptId: a.id, runId: a.run_id });
+  }
+}
 
 // 3. Nettoyage périodique des sessions et idempotency-keys expirées.
 setInterval(() => {
@@ -556,6 +565,8 @@ setInterval(() => {
     pruneAuthSessions();
     pruneClientCommands();
     pruneRateBuckets();
+    // v0.2.0b : tentatives sans heartbeat depuis 60s → interrompues.
+    reconcileStaleAttempts();
   } catch {
     /* silencieux */
   }

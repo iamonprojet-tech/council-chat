@@ -15,10 +15,13 @@ import { existsSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import {
   consumeAndCreateRun,
+  finishRunAttempt,
   getSetting,
   getWorkOrder,
+  heartbeatRunAttempt,
   insertAuditEvent,
   insertMessage,
+  insertRunAttempt,
   setSetting,
   updateRun,
   type ExecutorRun,
@@ -242,9 +245,17 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
   // Env scoppé : claude voit ANTHROPIC_/CLAUDE_, codex voit OPENAI_/CODEX_.
   // Pas de fuite croisée entre fournisseurs.
   const execEnv = safeEnv(isClaude ? ENV_PROFILES.claude : ENV_PROFILES.codex);
+  // v0.2.0b : wrapper `caffeinate -dimsu` empêche le Mac de dormir pendant
+  // un run, sans bloquer le sleep global hors-run.
+  const wrappedCmd = "/usr/bin/caffeinate";
+  const wrappedArgs = ["-dimsu", cmd, ...args];
   let child: ChildProcess;
   try {
-    child = spawn(cmd, args, { cwd: wo.project_path, env: execEnv, detached: true });
+    child = spawn(wrappedCmd, wrappedArgs, {
+      cwd: wo.project_path,
+      env: execEnv,
+      detached: true,
+    });
   } catch (err) {
     emitLog("sys", `Échec du lancement : ${String(err)}`);
     updateRun(run.id, { status: "error", finished_at: now() });
@@ -252,6 +263,13 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     return;
   }
   activeRuns.set(run.id, { run, child });
+  emitLog("sys", "Sleep protection active (caffeinate).");
+
+  // v0.2.0b : enregistrement d'une tentative + heartbeat toutes les 5s.
+  // Un kill -9 du Node coupe le heartbeat → reconciliation au prochain boot.
+  const attempt = insertRunAttempt(run.id, child.pid ?? 0);
+  const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
+  heartbeat.unref();
 
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -290,8 +308,10 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
   });
 
   clearTimeout(timer);
+  clearInterval(heartbeat);
   activeRuns.delete(run.id);
   const status = !timedOut && code === 0 ? "done" : "error";
+  finishRunAttempt(attempt.id, status, code);
   updateRun(run.id, { status, exit_code: code, finished_at: now() });
   emitLog("sys", `Terminé — code ${code}${timedOut ? " (timeout)" : ""}`);
   emit({ type: "executor.status", runId: run.id, status, exitCode: code });

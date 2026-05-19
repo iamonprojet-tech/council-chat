@@ -2,6 +2,7 @@
 // Aucune dépendance native à compiler : node:sqlite est intégré à Node >= 22.
 import { DatabaseSync } from "node:sqlite";
 import { appendFileSync, mkdirSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
@@ -129,6 +130,23 @@ try { db.exec("ALTER TABLE client_commands ADD COLUMN route TEXT NOT NULL DEFAUL
 try { db.exec("ALTER TABLE client_commands ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE client_commands ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"); } catch { /* déjà là */ }
 
+// --- v0.2.0b : run_attempts + heartbeat -----------------------------------
+db.exec(`
+  CREATE TABLE IF NOT EXISTS run_attempts (
+    id                TEXT PRIMARY KEY,
+    run_id            TEXT NOT NULL REFERENCES executor_runs(id) ON DELETE CASCADE,
+    started_at        TEXT NOT NULL,
+    finished_at       TEXT,
+    exit_code         INTEGER,
+    status            TEXT NOT NULL DEFAULT 'running',
+    host              TEXT,
+    pid               INTEGER,
+    last_heartbeat_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_run_attempts_run ON run_attempts(run_id, started_at);
+  CREATE INDEX IF NOT EXISTS idx_run_attempts_heartbeat ON run_attempts(status, last_heartbeat_at);
+`);
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
@@ -203,6 +221,18 @@ export interface AuthSession {
   created_at: string;
   expires_at: string;
   last_seen_at: string;
+}
+
+export interface RunAttempt {
+  id: string;
+  run_id: string;
+  started_at: string;
+  finished_at: string | null;
+  exit_code: number | null;
+  status: "running" | "done" | "error" | "interrupted";
+  host: string | null;
+  pid: number | null;
+  last_heartbeat_at: string;
 }
 
 const now = (): string => new Date().toISOString();
@@ -580,6 +610,67 @@ export function revokeAuthSession(id: string): void {
 
 export function pruneAuthSessions(): void {
   db.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").run(now());
+}
+
+// ---------------------------------------------------------------------------
+// Run attempts (v0.2.0b — résilience executor)
+// ---------------------------------------------------------------------------
+export function insertRunAttempt(runId: string, pid: number): RunAttempt {
+  const ts = now();
+  const row: RunAttempt = {
+    id: randomUUID(),
+    run_id: runId,
+    started_at: ts,
+    finished_at: null,
+    exit_code: null,
+    status: "running",
+    host: hostname(),
+    pid,
+    last_heartbeat_at: ts,
+  };
+  db.prepare(
+    "INSERT INTO run_attempts (id, run_id, started_at, finished_at, exit_code, status, host, pid, last_heartbeat_at) VALUES (?,?,?,?,?,?,?,?,?)",
+  ).run(
+    row.id, row.run_id, row.started_at, row.finished_at, row.exit_code,
+    row.status, row.host, row.pid, row.last_heartbeat_at,
+  );
+  return row;
+}
+
+export function heartbeatRunAttempt(attemptId: string): void {
+  db.prepare(
+    "UPDATE run_attempts SET last_heartbeat_at = ? WHERE id = ? AND status = 'running'",
+  ).run(now(), attemptId);
+}
+
+export function finishRunAttempt(
+  attemptId: string,
+  status: "done" | "error" | "interrupted",
+  exitCode: number | null,
+): void {
+  db.prepare(
+    "UPDATE run_attempts SET status = ?, exit_code = ?, finished_at = ? WHERE id = ?",
+  ).run(status, exitCode, now(), attemptId);
+}
+
+/**
+ * Tentatives orphelines : marquées `running` mais sans heartbeat depuis
+ * `staleMs` ms = process Node mort entre-temps. Appelée au boot et
+ * périodiquement.
+ */
+export function reconcileStaleAttempts(staleMs = 60_000): RunAttempt[] {
+  const threshold = new Date(Date.now() - staleMs).toISOString();
+  const rows = db
+    .prepare(
+      "SELECT * FROM run_attempts WHERE status = 'running' AND last_heartbeat_at < ?",
+    )
+    .all(threshold) as unknown as RunAttempt[];
+  for (const r of rows) {
+    db.prepare(
+      "UPDATE run_attempts SET status = 'interrupted', finished_at = ? WHERE id = ?",
+    ).run(now(), r.id);
+  }
+  return rows;
 }
 
 export function reconcileRunningRunsAtBoot(): ExecutorRun[] {

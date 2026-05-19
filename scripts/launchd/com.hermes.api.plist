@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hermès API — LaunchAgent macOS (par-utilisateur).
+  Installation : scripts/launchd/install.sh
+  Logs : ~/Library/Logs/hermes/api.log
+  Note : LaunchAgent (pas LaunchDaemon) — survit au crash mais PAS au logout.
+  Voir docs/OPS.md.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.hermes.api</string>
+
+  <key>WorkingDirectory</key>
+  <string>__COUNCIL_HOME__</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>node</string>
+    <string>src/server/index.ts</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/hermes/api.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/hermes/api.log</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+  </dict>
+</dict>
+</plist>
