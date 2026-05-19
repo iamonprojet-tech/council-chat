@@ -664,22 +664,37 @@ export function finishRunAttempt(
 
 /**
  * Tentatives orphelines : marquées `running` mais sans heartbeat depuis
- * `staleMs` ms = process Node mort entre-temps. Appelée au boot et
- * périodiquement.
+ * `staleMs` ms = process Node mort entre-temps. Atomique via UPDATE ...
+ * RETURNING (audit Codex v0.2.1). Synchronise aussi executor_runs et
+ * tente de tuer le PGID orphelin éventuel.
  */
 export function reconcileStaleAttempts(staleMs = 60_000): RunAttempt[] {
   const threshold = new Date(Date.now() - staleMs).toISOString();
-  const rows = db
+  const finished = now();
+  const updated = db
     .prepare(
-      "SELECT * FROM run_attempts WHERE status = 'running' AND last_heartbeat_at < ?",
+      "UPDATE run_attempts SET status = 'interrupted', finished_at = ? " +
+        "WHERE status = 'running' AND last_heartbeat_at < ? RETURNING *",
     )
-    .all(threshold) as unknown as RunAttempt[];
-  for (const r of rows) {
+    .all(finished, threshold) as unknown as RunAttempt[];
+  for (const r of updated) {
+    // Tentative best-effort de tuer le groupe de processus orphelin
+    // (PGID = PID quand spawn detached). No-op si déjà mort.
+    if (r.pid && r.pid > 0) {
+      try {
+        process.kill(-r.pid, "SIGKILL");
+      } catch {
+        /* déjà mort ou propriétaire différent */
+      }
+    }
+    // Synchronisation avec executor_runs : un run dont la tentative est
+    // interrompue est lui-même interrompu (sauf s'il a déjà été marqué done/error).
     db.prepare(
-      "UPDATE run_attempts SET status = 'interrupted', finished_at = ? WHERE id = ?",
-    ).run(now(), r.id);
+      "UPDATE executor_runs SET status = 'interrupted', finished_at = ? " +
+        "WHERE id = ? AND status IN ('queued','running')",
+    ).run(finished, r.run_id);
   }
-  return rows;
+  return updated;
 }
 
 export function reconcileRunningRunsAtBoot(): ExecutorRun[] {

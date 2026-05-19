@@ -43,9 +43,11 @@ export class ClaudeCliConnector implements Connector {
     };
     const args = ["-p", "--output-format", "json"];
     if (contextPath) {
-      // Profil d'outils READ-ONLY pour le mode contexte projet. Pas de
-      // WebSearch/WebFetch ici pour éviter le mélange code privé + web.
+      // Profil d'outils READ-ONLY pour le mode contexte projet. Allowlist
+      // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
+      // pas une garantie dure quand des MCP utilisateur sont chargés.
       args.push("--allowedTools", "Read,Glob,Grep");
+      args.push("--disallowedTools", "Bash,Edit,Write,WebSearch,WebFetch");
     }
     const r = await runCli(CLI, args, {
       input: prompt,

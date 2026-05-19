@@ -1,7 +1,7 @@
 // Serveur local Council Chat : API REST + WebSocket temps réel.
 // Écoute uniquement sur 127.0.0.1 — outil strictement local et personnel.
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { basename, resolve, sep } from "node:path";
 import Fastify, { type FastifyRequest } from "fastify";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
@@ -48,6 +48,7 @@ import {
   autoVerifyEnabled,
   cancelExecution,
   getActiveRunCount,
+  killAllActiveRuns,
   setAutoVerify,
   startExecution,
 } from "./executor.ts";
@@ -425,14 +426,86 @@ app.get("/api/conversations/:id", async (req, reply) => {
 
 // v0.2.1 — Dossier de contexte par conversation (les participants lisent
 // les fichiers réels en lecture seule pendant le débat).
+// AUDIT CODEX : `contextPath` est devenu un `cwd` envoyé à des CLI agents ;
+// on valide donc strictement (realpath + dans l'allowlist executor) AVANT
+// de persister. Pas de `/`, pas de `$HOME` brut, pas de symlink hors zone.
+function validateContextPath(input: string): { ok: true; canonical: string } | { ok: false; error: string } {
+  if (typeof input !== "string" || input.trim() === "") {
+    return { ok: false, error: "Chemin vide." };
+  }
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) {
+    return { ok: false, error: "Chemin doit être absolu (commencer par /)." };
+  }
+  let canonical: string;
+  try {
+    canonical = realpathSync.native(trimmed);
+  } catch {
+    return { ok: false, error: "Chemin introuvable ou symlink cassé." };
+  }
+  try {
+    if (!statSync(canonical).isDirectory()) {
+      return { ok: false, error: "Le chemin doit être un dossier." };
+    }
+  } catch {
+    return { ok: false, error: "Chemin inaccessible." };
+  }
+  // Réutilise l'allowlist de l'executor : un chemin doit être ajouté dans
+  // « Paramètres → Dossiers autorisés » avant de pouvoir servir de contexte.
+  const roots = allowedRoots();
+  if (roots.length === 0) {
+    return {
+      ok: false,
+      error: "Aucun dossier autorisé. Ajoute-le dans Paramètres → Dossiers autorisés.",
+    };
+  }
+  const allowed = roots.some((r) => {
+    try {
+      const rc = realpathSync.native(r);
+      return canonical === rc || canonical.startsWith(rc + sep);
+    } catch {
+      return false;
+    }
+  });
+  if (!allowed) {
+    return {
+      ok: false,
+      error:
+        `Hors allowlist (vérification realpath). Ajoute « ${canonical} » dans ` +
+        `Paramètres → Dossiers autorisés.`,
+    };
+  }
+  return { ok: true, canonical };
+}
+
 app.post("/api/conversations/:id/context", async (req, reply) => {
   const { id } = req.params as { id: string };
   const { path } = (req.body ?? {}) as { path?: string | null };
-  const value = typeof path === "string" && path.trim() !== "" ? path.trim() : null;
-  const ok = setContextPath(id, value);
+
+  if (path === null || (typeof path === "string" && path.trim() === "")) {
+    // Effacement du contexte
+    const ok = setContextPath(id, null);
+    if (!ok) return reply.code(404).send({ error: "Conversation introuvable" });
+    insertAuditEvent("conversation.context.clear", "user", { conversationId: id });
+    return { ok: true, contextPath: null };
+  }
+  if (typeof path !== "string") {
+    return reply.code(400).send({ error: "path doit être une chaîne ou null." });
+  }
+  const validation = validateContextPath(path);
+  if (!validation.ok) {
+    return reply.code(400).send({ ok: false, error: validation.error });
+  }
+  const ok = setContextPath(id, validation.canonical);
   if (!ok) return reply.code(404).send({ error: "Conversation introuvable" });
-  insertAuditEvent("conversation.context", "user", { conversationId: id, path: value });
-  return { ok: true, contextPath: value };
+  // Audit : on ne persiste que le basename + un hash du chemin canonique
+  // (pas le chemin complet en clair, audit Codex).
+  insertAuditEvent("conversation.context.set", "user", {
+    conversationId: id,
+    basename: basename(validation.canonical),
+    pathHash: createHash("sha256").update(validation.canonical).digest("hex").slice(0, 16),
+  });
+  return { ok: true, contextPath: validation.canonical };
 });
 
 app.post("/api/workorder", async (req) => {
@@ -584,6 +657,29 @@ setInterval(() => {
     /* silencieux */
   }
 }, 5 * 60_000).unref();
+
+// Shutdown propre : tue les runs actifs avant de sortir (audit Codex v0.2.1).
+let shuttingDown = false;
+function gracefulShutdown(sig: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log("event", { msg: "shutdown", signal: sig, activeRuns: getActiveRunCount() });
+  try {
+    insertAuditEvent("system.shutdown", "system", { signal: sig });
+  } catch {
+    /* DB peut être verrouillée pendant le shutdown */
+  }
+  try {
+    killAllActiveRuns();
+  } catch {
+    /* best-effort */
+  }
+  // Laisse 500 ms au killTree pour se propager.
+  setTimeout(() => process.exit(0), 500).unref();
+}
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGHUP", () => gracefulShutdown("SIGHUP"));
 
 await app.listen({ port: PORT, host: "127.0.0.1" });
 log("event", { msg: "backend prêt", port: PORT });

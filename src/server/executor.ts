@@ -100,6 +100,16 @@ export function getActiveRunCount(): number {
   return activeRuns.size;
 }
 
+/**
+ * Tue tous les runs actifs. Appelé sur SIGINT/SIGTERM/SIGHUP pour ne pas
+ * laisser de processus orphelins après un arrêt du serveur (audit Codex v0.2.1).
+ */
+export function killAllActiveRuns(): void {
+  for (const { child } of activeRuns.values()) {
+    killTree(child.pid);
+  }
+}
+
 export function cancelExecution(runId: string): { ok: boolean; error?: string } {
   const active = activeRuns.get(runId);
   if (!active) return { ok: false, error: "Aucune exécution active pour ce run." };
