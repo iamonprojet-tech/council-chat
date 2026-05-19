@@ -1,0 +1,50 @@
+// Client WebSocket : reconnexion automatique + petite file d'attente
+// pour les commandes émises avant l'ouverture du socket.
+import type { ServerEvent } from "./types.ts";
+
+export interface WsClient {
+  send: (cmd: unknown) => void;
+  close: () => void;
+}
+
+export function connectWs(
+  onEvent: (e: ServerEvent) => void,
+  onStatus?: (connected: boolean) => void,
+): WsClient {
+  let ws: WebSocket | null = null;
+  let closed = false;
+  const queue: string[] = [];
+
+  const open = (): void => {
+    ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onopen = () => {
+      onStatus?.(true);
+      while (queue.length && ws) ws.send(queue.shift()!);
+    };
+    ws.onmessage = (ev: MessageEvent) => {
+      try {
+        onEvent(JSON.parse(String(ev.data)) as ServerEvent);
+      } catch {
+        /* trame illisible : ignorée */
+      }
+    };
+    ws.onclose = () => {
+      onStatus?.(false);
+      if (!closed) setTimeout(open, 1500);
+    };
+    ws.onerror = () => ws?.close();
+  };
+  open();
+
+  return {
+    send: (cmd: unknown) => {
+      const data = JSON.stringify(cmd);
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(data);
+      else queue.push(data);
+    },
+    close: () => {
+      closed = true;
+      ws?.close();
+    },
+  };
+}

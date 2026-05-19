@@ -1,0 +1,92 @@
+// Tier 1 — connecteur Codex via le CLI officiel `codex` (mode exec).
+// Utilisé ici comme PARTICIPANT de chat : sandbox read-only, aucune
+// modification du système de fichiers. (L'usage de Codex pour exécuter
+// un work order réel est géré séparément par src/server/executor.ts.)
+import { tmpdir } from "node:os";
+import type {
+  AskRequest,
+  Connector,
+  HealthStatus,
+  ReplyChunk,
+  ReplyHandle,
+} from "./types.ts";
+import { cliAvailable, runCli } from "./process.ts";
+import { flattenPrompt } from "./prompt.ts";
+
+const CLI = process.env.CODEX_CLI || "codex";
+
+export class CodexCliConnector implements Connector {
+  readonly id = "codex";
+  readonly displayName = "Codex";
+  readonly tier = 1 as const;
+  readonly kind = "cli";
+
+  requiresManualLogin(): boolean {
+    return false;
+  }
+  supportsGroupDebate(): boolean {
+    return true;
+  }
+  supportsStreaming(): boolean {
+    return false;
+  }
+
+  async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    return { connectorId: this.id, internal: flattenPrompt(req) };
+  }
+
+  async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
+    const prompt = handle.internal as string;
+    const r = await runCli(
+      CLI,
+      [
+        "exec",
+        "--sandbox", "read-only",
+        "--skip-git-repo-check",
+        "--color", "never",
+        "--json",
+        prompt,
+      ],
+      { cwd: tmpdir(), timeoutMs: 240_000 },
+    );
+    if (r.code !== 0 && !r.stdout.trim()) {
+      throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
+    }
+    yield { delta: extractCodexAnswer(r.stdout) };
+  }
+
+  async healthCheck(): Promise<HealthStatus> {
+    const ok = await cliAvailable(CLI);
+    return ok
+      ? { ok: true, detail: `CLI \`${CLI}\` disponible (participant en sandbox read-only).` }
+      : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+  }
+}
+
+/**
+ * Extrait le message final de l'agent depuis la sortie JSONL de `codex exec`.
+ * Tolérant aux variations de schéma : à défaut, renvoie le stdout brut.
+ */
+export function extractCodexAnswer(stdout: string): string {
+  let answer = "";
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const ev = JSON.parse(trimmed) as Record<string, unknown>;
+      const item = ev.item as Record<string, unknown> | undefined;
+      if (item && typeof item.text === "string" &&
+          String(item.type ?? "").includes("message")) {
+        answer = item.text;
+      } else if (ev.type === "agent_message" && typeof ev.text === "string") {
+        answer = ev.text;
+      } else {
+        const msg = ev.msg as Record<string, unknown> | undefined;
+        if (msg && typeof msg.message === "string") answer = msg.message;
+      }
+    } catch {
+      // ligne non-JSON : ignorée
+    }
+  }
+  return answer.trim() || stdout.trim();
+}

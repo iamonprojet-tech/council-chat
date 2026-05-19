@@ -1,0 +1,261 @@
+// Moteur d'orchestration de la conversation : modes direct / group / debate.
+// Persiste les messages, diffuse les événements temps réel, gère les
+// erreurs et les cooldowns Tier 2 sans jamais réessayer en aveugle.
+import {
+  insertMessage,
+  listMessages,
+  updateMessage,
+  type Message,
+} from "./db.ts";
+import { log } from "./logger.ts";
+import type { Emit, SendCommand } from "./protocol.ts";
+import { getConnector, getCooldown, isEnabled, setCooldown } from "./connectors/registry.ts";
+import {
+  CooldownError,
+  type AskRequest,
+  type ChatTurn,
+  type Connector,
+} from "./connectors/types.ts";
+import {
+  DEBATE_R1_SYSTEM,
+  DEBATE_R2_SYSTEM,
+  JUDGE_SYSTEM,
+  buildDebateDigest,
+  judgePrompt,
+} from "./judge.ts";
+
+/** Transforme l'historique persisté en contexte pour les connecteurs. */
+function historyTurns(conversationId: string): ChatTurn[] {
+  return listMessages(conversationId)
+    .filter((m) => m.status === "done" && m.content.trim() !== "")
+    .map((m) => ({
+      role: m.role === "user" ? "user" : "assistant",
+      name: m.role === "user" ? "Vous" : m.author_name,
+      content: m.content,
+    }));
+}
+
+/** Exécute un connecteur pour un tour : crée le message, streame, persiste. */
+async function runConnector(
+  c: Connector,
+  conversationId: string,
+  req: AskRequest,
+  round: number,
+  emit: Emit,
+  role: Message["role"] = "assistant",
+): Promise<Message> {
+  const msg = insertMessage({
+    conversation_id: conversationId,
+    role,
+    author_id: c.id,
+    author_name: role === "judge" ? `${c.displayName} (juge)` : c.displayName,
+    tier: c.tier,
+    round,
+    content: "",
+    status: "streaming",
+  });
+  emit({ type: "message.created", message: msg });
+
+  // Connecteur Tier 2 déjà en cooldown : on n'essaie même pas.
+  const cd = getCooldown(c.id);
+  if (cd > 0) {
+    const note = `⚠️ ${c.displayName} en cooldown jusqu'à ${new Date(cd).toLocaleTimeString("fr-FR")}.`;
+    updateMessage(msg.id, { content: note, status: "cooldown" });
+    emit({ type: "message.chunk", messageId: msg.id, delta: note });
+    emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
+    return { ...msg, content: note, status: "cooldown" };
+  }
+
+  let content = "";
+  try {
+    const handle = await c.sendMessage(req);
+    for await (const chunk of c.fetchReply(handle)) {
+      if (req.signal?.aborted) break;
+      content += chunk.delta;
+      emit({ type: "message.chunk", messageId: msg.id, delta: chunk.delta });
+    }
+    updateMessage(msg.id, { content, status: "done" });
+    emit({ type: "message.done", messageId: msg.id, status: "done" });
+    log("orchestrator", { connector: c.id, round, chars: content.length });
+    return { ...msg, content, status: "done" };
+  } catch (err) {
+    if (err instanceof CooldownError) {
+      setCooldown(err.connectorId, err.cooldownUntil);
+      const note =
+        `⚠️ ${c.displayName} : ${err.reason} détecté. Connecteur basculé en ` +
+        `cooldown — aucune nouvelle tentative automatique.`;
+      updateMessage(msg.id, { content: note, status: "cooldown" });
+      emit({ type: "message.chunk", messageId: msg.id, delta: note });
+      emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
+      emit({
+        type: "cooldown",
+        connectorId: c.id,
+        connectorName: c.displayName,
+        reason: err.reason,
+        until: err.cooldownUntil,
+      });
+      log("cooldown", { connector: c.id, reason: err.reason });
+      return { ...msg, content: note, status: "cooldown" };
+    }
+    const emsg = `⚠️ Erreur ${c.displayName} : ${
+      err instanceof Error ? err.message : String(err)
+    }`;
+    updateMessage(msg.id, { content: emsg, status: "error" });
+    emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
+    emit({ type: "message.done", messageId: msg.id, status: "error" });
+    log("error", { connector: c.id, error: emsg });
+    return { ...msg, content: emsg, status: "error" };
+  }
+}
+
+function asTurns(messages: Message[]): ChatTurn[] {
+  return messages
+    .filter((m) => m.status === "done")
+    .map((m) => ({
+      role: "assistant" as const,
+      name: m.author_name,
+      content: m.content,
+    }));
+}
+
+/** Résout les ids de participants en connecteurs réellement disponibles. */
+function resolveParticipants(ids: string[], emit: Emit): Connector[] {
+  const out: Connector[] = [];
+  for (const id of ids) {
+    const c = getConnector(id);
+    if (!c) {
+      emit({ type: "error", message: `Connecteur inconnu : ${id}` });
+      continue;
+    }
+    if (!isEnabled(c)) {
+      emit({
+        type: "error",
+        message: `${c.displayName} est désactivé (kill switch ou Tier 2 off) — ignoré.`,
+      });
+      continue;
+    }
+    out.push(c);
+  }
+  return out;
+}
+
+/** Point d'entrée : exécute un tour de conversation selon le mode choisi. */
+export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
+  const { conversationId, mode, text } = input;
+  try {
+    const participants = resolveParticipants(input.participantIds, emit);
+    if (participants.length === 0) {
+      emit({ type: "error", message: "Aucun participant disponible pour ce tour." });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
+
+    // Contexte antérieur (avant le message courant).
+    const priorHistory = historyTurns(conversationId);
+
+    // Message utilisateur.
+    const userMsg = insertMessage({
+      conversation_id: conversationId,
+      role: "user",
+      author_id: "user",
+      author_name: "Vous",
+      tier: 1,
+      content: text,
+      status: "done",
+    });
+    emit({ type: "message.created", message: userMsg });
+
+    if (mode === "direct") {
+      await Promise.all(
+        participants.map((c) =>
+          runConnector(c, conversationId, { prompt: text, history: priorHistory }, 0, emit),
+        ),
+      );
+    } else if (mode === "group") {
+      // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
+      const additions: ChatTurn[] = [];
+      for (const c of participants) {
+        const m = await runConnector(
+          c,
+          conversationId,
+          { prompt: text, history: [...priorHistory, ...additions] },
+          0,
+          emit,
+        );
+        if (m.status === "done") {
+          additions.push({ role: "assistant", name: m.author_name, content: m.content });
+        }
+      }
+    } else {
+      await runDebate(input, participants, priorHistory, emit);
+    }
+
+    emit({ type: "turn.complete", conversationId });
+  } catch (err) {
+    log("error", { scope: "runTurn", error: String(err) });
+    emit({ type: "error", message: `Échec du tour : ${String(err)}` });
+    emit({ type: "turn.complete", conversationId });
+  }
+}
+
+/** Mode débat : round 1 indépendant → round 2 critiques → round 3 juge. */
+async function runDebate(
+  input: SendCommand,
+  participants: Connector[],
+  priorHistory: ChatTurn[],
+  emit: Emit,
+): Promise<void> {
+  const { conversationId, text } = input;
+  const question: ChatTurn = { role: "user", name: "Vous", content: text };
+
+  // --- Round 1 : réponses indépendantes ---
+  emit({ type: "round.start", round: 1, label: "Round 1 — réponses indépendantes" });
+  const r1 = await Promise.all(
+    participants.map((c) =>
+      runConnector(
+        c,
+        conversationId,
+        { prompt: text, history: priorHistory, system: DEBATE_R1_SYSTEM },
+        1,
+        emit,
+      ),
+    ),
+  );
+
+  // --- Round 2 : critiques croisées ---
+  emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées" });
+  const r2: Message[] = [];
+  for (const c of participants) {
+    const others = asTurns(r1.filter((m) => m.author_id !== c.id));
+    const m = await runConnector(
+      c,
+      conversationId,
+      {
+        prompt:
+          "Critique les réponses du round 1 ci-dessus, puis défends, " +
+          "nuance ou corrige ta propre position.",
+        history: [...priorHistory, question, ...others],
+        system: DEBATE_R2_SYSTEM,
+      },
+      2,
+      emit,
+    );
+    r2.push(m);
+  }
+
+  // --- Round 3 : synthèse du juge ---
+  emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge" });
+  const judge =
+    participants.find((c) => c.id === input.judgeId) ??
+    participants.find((c) => c.id === "claude") ??
+    participants[0];
+  const digest = buildDebateDigest([...r1, ...r2]);
+  await runConnector(
+    judge,
+    conversationId,
+    { prompt: judgePrompt(text, digest), history: [], system: JUDGE_SYSTEM },
+    3,
+    emit,
+    "judge",
+  );
+}

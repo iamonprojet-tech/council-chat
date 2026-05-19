@@ -1,0 +1,62 @@
+// Tier 1 — connecteur Claude via le CLI officiel `claude` (mode -p / headless).
+// Utilise l'authentification de l'abonnement Claude déjà configurée sur la
+// machine. Pas de scraping, pas de clé API en clair.
+import type {
+  AskRequest,
+  Connector,
+  HealthStatus,
+  ReplyChunk,
+  ReplyHandle,
+} from "./types.ts";
+import { cliAvailable, runCli } from "./process.ts";
+import { flattenPrompt } from "./prompt.ts";
+
+const CLI = process.env.CLAUDE_CLI || "claude";
+
+export class ClaudeCliConnector implements Connector {
+  readonly id = "claude";
+  readonly displayName = "Claude";
+  readonly tier = 1 as const;
+  readonly kind = "cli";
+
+  requiresManualLogin(): boolean {
+    return false; // login géré par le CLI claude lui-même
+  }
+  supportsGroupDebate(): boolean {
+    return true;
+  }
+  supportsStreaming(): boolean {
+    return false; // mode --output-format json : réponse en un bloc
+  }
+
+  async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    return { connectorId: this.id, internal: flattenPrompt(req) };
+  }
+
+  async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
+    const prompt = handle.internal as string;
+    const r = await runCli(CLI, ["-p", "--output-format", "json"], {
+      input: prompt,
+      timeoutMs: 180_000,
+    });
+    if (r.code !== 0) {
+      throw new Error(`claude CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
+    }
+    let result = "";
+    try {
+      const parsed = JSON.parse(r.stdout) as { result?: string; is_error?: boolean };
+      if (parsed.is_error) throw new Error("claude a renvoyé une erreur applicative");
+      result = parsed.result ?? "";
+    } catch {
+      result = r.stdout.trim(); // sortie inattendue : on renvoie le brut
+    }
+    yield { delta: result };
+  }
+
+  async healthCheck(): Promise<HealthStatus> {
+    const ok = await cliAvailable(CLI);
+    return ok
+      ? { ok: true, detail: `CLI \`${CLI}\` disponible.` }
+      : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+  }
+}

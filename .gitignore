@@ -1,0 +1,20 @@
+# Dépendances et build
+node_modules/
+dist/
+
+# Données locales : base SQLite, logs JSONL, profils de navigateur Tier 2.
+# Rien de tout ça ne doit être versionné (contient sessions / historiques).
+data/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# Secrets : jamais committés. Les vrais secrets vivent dans le Keychain macOS.
+.env
+.env.local
+
+# Divers
+*.log
+.DS_Store
+.vite/

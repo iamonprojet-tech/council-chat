@@ -1,0 +1,208 @@
+// Génération + validation du work order JSON.
+// Le schéma ci-dessous est la source de vérité ; docs/work_order.schema.json
+// en est la copie publique (les deux doivent rester identiques).
+import { Ajv } from "ajv";
+import { insertMessage, insertWorkOrder, listMessages, type WorkOrderRow } from "./db.ts";
+import { getConnector } from "./connectors/registry.ts";
+
+export interface WorkOrder {
+  project_name: string;
+  project_path: string;
+  goal: string;
+  executor: "claude-code" | "codex";
+  tasks: string[];
+  constraints: string[];
+  files_to_create: string[];
+  files_to_modify: string[];
+  acceptance_criteria: string[];
+  risk_level: "low" | "medium" | "high";
+  requires_human_approval: true;
+}
+
+// Chemins relatifs, sans "..", sans préfixe "/" (durcissement — audit Codex).
+const SAFE_PATH = "^(?!/)(?!.*\\.\\.).+";
+const strItem = { type: "string", minLength: 1 } as const;
+const pathItem = { type: "string", minLength: 1, pattern: SAFE_PATH } as const;
+
+// NB : pas de champ "$schema" ici — Ajv valide en draft-07 (par défaut).
+// docs/work_order.schema.json garde l'en-tête 2020-12 à titre documentaire.
+export const WORK_ORDER_SCHEMA = {
+  title: "Council Chat Work Order",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "project_name", "project_path", "goal", "executor", "tasks", "constraints",
+    "files_to_create", "files_to_modify", "acceptance_criteria", "risk_level",
+    "requires_human_approval",
+  ],
+  properties: {
+    project_name: { type: "string", minLength: 1 },
+    project_path: { type: "string", minLength: 1 },
+    goal: { type: "string", minLength: 1 },
+    executor: { type: "string", enum: ["claude-code", "codex"] },
+    tasks: { type: "array", minItems: 1, items: strItem },
+    constraints: { type: "array", items: strItem },
+    files_to_create: { type: "array", items: pathItem },
+    files_to_modify: { type: "array", items: pathItem },
+    acceptance_criteria: { type: "array", minItems: 1, items: strItem },
+    risk_level: { type: "string", enum: ["low", "medium", "high"] },
+    requires_human_approval: { type: "boolean", const: true },
+  },
+} as const;
+
+const ajv = new Ajv({ allErrors: true });
+const validateFn = ajv.compile(WORK_ORDER_SCHEMA);
+
+export interface ValidationResult {
+  ok: boolean;
+  errors: string[];
+}
+
+export function validateWorkOrder(payload: unknown): ValidationResult {
+  const ok = validateFn(payload);
+  if (ok) return { ok: true, errors: [] };
+  const errors = (validateFn.errors ?? []).map(
+    (e) => `${e.instancePath || "/"} ${e.message ?? ""}`.trim(),
+  );
+  return { ok: false, errors };
+}
+
+/**
+ * Extrait le premier objet JSON d'une réponse de modèle.
+ * Le suivi des chaînes/échappements évite qu'un `}` dans une string casse
+ * l'extraction (audit Codex).
+ */
+function extractJson(text: string): Record<string, unknown> | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const s = fenced ? fenced[1] : text;
+  const start = s.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(s.slice(start, i + 1)) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export interface GenerateResult {
+  ok: boolean;
+  workOrder?: WorkOrder;
+  row?: WorkOrderRow;
+  errors?: string[];
+  raw?: string;
+}
+
+/**
+ * Demande à un connecteur de produire un work order JSON à partir de la
+ * conversation. Le serveur n'injecte que `project_path`, `executor` et
+ * `requires_human_approval` ; tout le reste est validé tel que produit
+ * (aucun défaut silencieux — audit Codex).
+ */
+export async function generateWorkOrder(
+  conversationId: string,
+  opts: { connectorId?: string; projectPath?: string; executor?: string } = {},
+): Promise<GenerateResult> {
+  const connectorId = opts.connectorId ?? "claude";
+  const connector = getConnector(connectorId);
+  if (!connector) return { ok: false, errors: [`Connecteur ${connectorId} introuvable`] };
+
+  const executor = opts.executor === "codex" ? "codex" : "claude-code";
+  const digest = listMessages(conversationId)
+    .filter((m) => m.status === "done")
+    .map((m) => `${m.author_name} : ${m.content}`)
+    .join("\n\n");
+
+  const prompt =
+    `À partir de la discussion suivante, produis UN SEUL objet JSON ` +
+    `(work order) STRICTEMENT conforme à ce schéma :\n` +
+    `${JSON.stringify(WORK_ORDER_SCHEMA.properties, null, 2)}\n\n` +
+    `"tasks" et "acceptance_criteria" doivent être non vides. ` +
+    `Les chemins de "files_to_create"/"files_to_modify" sont relatifs au ` +
+    `projet, sans "..". Réponds UNIQUEMENT avec le JSON.\n\n` +
+    `Discussion :\n${digest}`;
+
+  let raw = "";
+  try {
+    const handle = await connector.sendMessage({ prompt, history: [] });
+    for await (const chunk of connector.fetchReply(handle)) raw += chunk.delta;
+  } catch (err) {
+    return { ok: false, errors: [`Échec génération : ${String(err)}`] };
+  }
+
+  const parsed = extractJson(raw);
+  if (!parsed) return { ok: false, errors: ["Aucun JSON exploitable dans la réponse"], raw };
+
+  // Seuls ces 3 champs sont fixés côté serveur ; le reste est validé tel quel.
+  const candidate: Record<string, unknown> = {
+    ...parsed,
+    project_path: opts.projectPath || parsed.project_path,
+    executor,
+    requires_human_approval: true,
+  };
+
+  const result = validateWorkOrder(candidate);
+  if (!result.ok) {
+    return { ok: false, errors: result.errors, raw, workOrder: candidate as unknown as WorkOrder };
+  }
+
+  const wo = candidate as unknown as WorkOrder;
+  const row = insertWorkOrder(conversationId, wo);
+  insertMessage({
+    conversation_id: conversationId,
+    role: "system",
+    author_id: "system",
+    author_name: "Work order",
+    tier: 1,
+    content: `Work order généré (brouillon) — id ${row.id}. En attente de validation humaine.`,
+    status: "done",
+    meta: { workOrderId: row.id },
+  });
+  return { ok: true, workOrder: wo, row };
+}
+
+/** Met en forme le work order en instructions pour l'agent exécutant. */
+export function buildExecutorPrompt(wo: WorkOrder): string {
+  const bullets = (xs: string[]): string =>
+    xs.length ? xs.map((x) => `- ${x}`).join("\n") : "- (aucun)";
+  return [
+    "Tu exécutes un WORK ORDER validé manuellement par un humain. Respecte-le strictement.",
+    "Travaille uniquement dans le dossier du projet indiqué.",
+    "",
+    `PROJET : ${wo.project_name}`,
+    `CHEMIN : ${wo.project_path}`,
+    `OBJECTIF : ${wo.goal}`,
+    `NIVEAU DE RISQUE : ${wo.risk_level}`,
+    "",
+    `TÂCHES :\n${bullets(wo.tasks)}`,
+    "",
+    `CONTRAINTES :\n${bullets(wo.constraints)}`,
+    "",
+    `FICHIERS À CRÉER :\n${bullets(wo.files_to_create)}`,
+    "",
+    `FICHIERS À MODIFIER :\n${bullets(wo.files_to_modify)}`,
+    "",
+    `CRITÈRES D'ACCEPTATION :\n${bullets(wo.acceptance_criteria)}`,
+    "",
+    "À la fin, liste précisément ce que tu as fait et l'état de chaque critère d'acceptation.",
+  ].join("\n");
+}

@@ -1,0 +1,101 @@
+// Interface commune à tous les connecteurs IA.
+// Chaque fournisseur est branché par un adaptateur indépendant qui
+// implémente ce contrat. Un connecteur non faisable proprement doit
+// être livré en mock + documenté dans docs/CONNECTORS.md.
+
+export type Tier = 0 | 1 | 2; // 0 mock | 1 stable (CLI/HTTP) | 2 experimental (web)
+
+export interface ChatTurn {
+  role: "user" | "assistant" | "system";
+  name: string; // auteur lisible : 'Vous', 'Claude', 'Juge'...
+  content: string;
+}
+
+export interface AskRequest {
+  /** Le nouveau message à traiter. */
+  prompt: string;
+  /** Contexte antérieur que le connecteur doit prendre en compte. */
+  history: ChatTurn[];
+  /** Consigne système optionnelle (rôle dans le débat, etc.). */
+  system?: string;
+  /** Annulation coopérative. */
+  signal?: AbortSignal;
+}
+
+export interface ReplyChunk {
+  delta: string;
+}
+
+/** Handle opaque renvoyé par sendMessage() et consommé par fetchReply(). */
+export interface ReplyHandle {
+  connectorId: string;
+  /** Données internes propres à chaque connecteur. */
+  internal: unknown;
+}
+
+export interface HealthStatus {
+  ok: boolean;
+  /** Message lisible affiché dans l'écran Settings. */
+  detail: string;
+  /** Le connecteur attend un login manuel de l'utilisateur. */
+  needsLogin?: boolean;
+  /** Tier 2 : timestamp epoch ms jusqu'auquel le connecteur est en cooldown. */
+  cooldownUntil?: number;
+}
+
+/**
+ * Erreur levée par un connecteur Tier 2 quand il détecte un CAPTCHA,
+ * un mur de login ou un rate-limit. L'orchestrateur NE réessaie PAS :
+ * il bascule le connecteur en cooldown et alerte l'UI.
+ */
+export class CooldownError extends Error {
+  readonly connectorId: string;
+  readonly reason: "captcha" | "login-wall" | "rate-limit" | "blocked";
+  readonly cooldownUntil: number;
+  constructor(
+    connectorId: string,
+    reason: "captcha" | "login-wall" | "rate-limit" | "blocked",
+    cooldownUntil: number,
+  ) {
+    super(`[${connectorId}] cooldown (${reason})`);
+    this.name = "CooldownError";
+    this.connectorId = connectorId;
+    this.reason = reason;
+    this.cooldownUntil = cooldownUntil;
+  }
+}
+
+export interface Connector {
+  readonly id: string;
+  readonly displayName: string;
+  readonly tier: Tier;
+  /** 'mock' | 'cli' | 'http' | 'web' — informatif pour l'UI. */
+  readonly kind: string;
+
+  // --- Capacités déclarées ---
+  requiresManualLogin(): boolean;
+  supportsGroupDebate(): boolean;
+  supportsStreaming(): boolean;
+
+  // --- Cycle d'un échange ---
+  /** Envoie le prompt au fournisseur. Renvoie un handle à passer à fetchReply. */
+  sendMessage(req: AskRequest): Promise<ReplyHandle>;
+  /** Récupère la réponse (en streaming si supporté). */
+  fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk>;
+  /** Vérifie la disponibilité réelle du connecteur. */
+  healthCheck(): Promise<HealthStatus>;
+}
+
+/** Vue sérialisable d'un connecteur, envoyée au frontend. */
+export interface ConnectorInfo {
+  id: string;
+  displayName: string;
+  tier: Tier;
+  kind: string;
+  experimental: boolean; // tier === 2
+  requiresManualLogin: boolean;
+  supportsGroupDebate: boolean;
+  supportsStreaming: boolean;
+  enabled: boolean; // false si kill switch actif ou Tier 2 globalement désactivé
+  health: HealthStatus | null;
+}

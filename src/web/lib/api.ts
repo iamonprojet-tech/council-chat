@@ -1,0 +1,80 @@
+// Client REST minimal vers le backend local.
+import type { ConnectorInfo, Message, WorkOrder } from "./types.ts";
+
+// Lecture tolérante : ne jette jamais sur une réponse non-JSON ou une
+// erreur HTTP — renvoie un objet { error } que l'UI sait afficher.
+async function readJson<T>(r: Response): Promise<T> {
+  const text = await r.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return { error: `Réponse non-JSON du serveur (HTTP ${r.status})` } as T;
+  }
+}
+async function jget<T>(url: string): Promise<T> {
+  return readJson<T>(await fetch(url));
+}
+async function jpost<T>(url: string, body?: unknown): Promise<T> {
+  return readJson<T>(
+    await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+
+export interface GenerateResult {
+  ok: boolean;
+  workOrder?: WorkOrder;
+  row?: { id: string; status: string };
+  errors?: string[];
+  raw?: string;
+}
+
+export interface StartResult {
+  ok: boolean;
+  run?: { id: string; executor: string; project_path: string };
+  error?: string;
+}
+
+export interface Settings {
+  tier2Enabled: boolean;
+  allowedRoots: string[];
+  ollamaModel: string;
+  autoVerify: boolean;
+  port: number;
+}
+
+export const api = {
+  connectors: () =>
+    jget<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors"),
+  connectorHealth: (id: string) =>
+    jpost<ConnectorInfo>(`/api/connectors/${id}/health`),
+  killSwitch: (id: string, killed: boolean) =>
+    jpost<{ ok: boolean }>(`/api/connectors/${id}/killswitch`, { killed }),
+
+  createConversation: (title: string, mode: string) =>
+    jpost<{ id: string }>("/api/conversations", { title, mode }),
+  conversation: (id: string) =>
+    jget<{ conversation: unknown; messages: Message[] }>(`/api/conversations/${id}`),
+
+  generateWorkOrder: (body: {
+    conversationId: string;
+    projectPath?: string;
+    executor?: string;
+    connectorId?: string;
+  }) => jpost<GenerateResult>("/api/workorder", body),
+  decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
+    jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }),
+  runExecutor: (workOrderId: string) =>
+    jpost<StartResult>("/api/executor/run", { workOrderId }),
+  cancelExecutor: (runId: string) =>
+    jpost<{ ok: boolean; error?: string }>("/api/executor/cancel", { runId }),
+
+  settings: () => jget<Settings>("/api/settings"),
+  addAllowedRoot: (path: string) =>
+    jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
+  setAutoVerify: (enabled: boolean) =>
+    jpost<{ ok: boolean; autoVerify: boolean }>("/api/settings/auto-verify", { enabled }),
+};
