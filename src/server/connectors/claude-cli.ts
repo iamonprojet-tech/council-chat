@@ -8,7 +8,7 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, runCli } from "./process.ts";
+import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
@@ -38,6 +38,7 @@ export class ClaudeCliConnector implements Connector {
     const r = await runCli(CLI, ["-p", "--output-format", "json"], {
       input: prompt,
       timeoutMs: 180_000,
+      env: safeEnv(ENV_PROFILES.claude),
     });
     if (r.code !== 0) {
       throw new Error(`claude CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);

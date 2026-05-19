@@ -14,18 +14,20 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import {
+  consumeAndCreateRun,
   getSetting,
   getWorkOrder,
+  insertAuditEvent,
   insertMessage,
-  insertRun,
   setSetting,
   updateRun,
   type ExecutorRun,
 } from "./db.ts";
 import { log } from "./logger.ts";
 import type { Emit } from "./protocol.ts";
-import { killTree, runCli, safeEnv } from "./connectors/process.ts";
+import { ENV_PROFILES, killTree, runCli, safeEnv } from "./connectors/process.ts";
 import { extractCodexAnswer } from "./connectors/codex-cli.ts";
+import { redactText } from "./redact.ts";
 import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workorder.ts";
 
 const CLAUDE = process.env.CLAUDE_CLI || "claude";
@@ -91,11 +93,16 @@ interface ActiveRun {
 }
 const activeRuns = new Map<string, ActiveRun>();
 
+export function getActiveRunCount(): number {
+  return activeRuns.size;
+}
+
 export function cancelExecution(runId: string): { ok: boolean; error?: string } {
   const active = activeRuns.get(runId);
   if (!active) return { ok: false, error: "Aucune exécution active pour ce run." };
   killTree(active.child.pid);
   log("executor", { run: runId, cancelled: true });
+  insertAuditEvent("executor.run.cancel", "user", { runId });
   return { ok: true };
 }
 
@@ -183,7 +190,25 @@ export async function startExecution(
     }
   }
 
-  const run = insertRun(workOrderId, wo.executor, wo.project_path);
+  // Approval one-shot atomique : consomme le WO ET crée le run dans la même
+  // transaction. Si déjà consommé (ou non approuvé), on refuse net.
+  const run = consumeAndCreateRun(workOrderId, wo.executor, wo.project_path);
+  if (!run) {
+    return {
+      ok: false,
+      error: "Work order déjà consommé (one-shot) ou plus au statut « approved ».",
+    };
+  }
+  insertAuditEvent("workorder.consumed", "user", {
+    workOrderId,
+    runId: run.id,
+    executor: wo.executor,
+  });
+  insertAuditEvent("executor.run.start", "user", {
+    runId: run.id,
+    executor: wo.executor,
+    project_path: wo.project_path,
+  });
   log("executor", { run: run.id, executor: wo.executor, path: wo.project_path });
   emit({ type: "executor.status", runId: run.id, status: "queued", exitCode: null });
 
@@ -196,10 +221,13 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
   emit({ type: "executor.status", runId: run.id, status: "running", exitCode: null });
 
   const logLines: string[] = [];
+  // Redaction AVANT diffusion WS et écriture JSONL — sorties d'agent
+  // peuvent contenir des secrets d'env ou de fichiers lus.
   const emitLog = (stream: "stdout" | "stderr" | "sys", line: string): void => {
-    emit({ type: "executor.log", runId: run.id, stream, line });
-    log("executor", { run: run.id, stream, line }); // persisté en JSONL
-    logLines.push(line);
+    const safe = redactText(line);
+    emit({ type: "executor.log", runId: run.id, stream, line: safe });
+    log("executor", { run: run.id, stream, line: safe });
+    logLines.push(safe);
   };
   emitLog("sys", `Exécution via ${wo.executor} dans ${wo.project_path}`);
 
@@ -211,9 +239,12 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     : ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-C",
        wo.project_path, "--color", "never", prompt];
 
+  // Env scoppé : claude voit ANTHROPIC_/CLAUDE_, codex voit OPENAI_/CODEX_.
+  // Pas de fuite croisée entre fournisseurs.
+  const execEnv = safeEnv(isClaude ? ENV_PROFILES.claude : ENV_PROFILES.codex);
   let child: ChildProcess;
   try {
-    child = spawn(cmd, args, { cwd: wo.project_path, env: safeEnv(), detached: true });
+    child = spawn(cmd, args, { cwd: wo.project_path, env: execEnv, detached: true });
   } catch (err) {
     emitLog("sys", `Échec du lancement : ${String(err)}`);
     updateRun(run.id, { status: "error", finished_at: now() });
@@ -265,6 +296,12 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
   emitLog("sys", `Terminé — code ${code}${timedOut ? " (timeout)" : ""}`);
   emit({ type: "executor.status", runId: run.id, status, exitCode: code });
   log("executor", { run: run.id, status, code });
+  insertAuditEvent("executor.run.finish", "system", {
+    runId: run.id,
+    status,
+    exitCode: code,
+    timedOut,
+  });
 
   // Vérification croisée : l'AUTRE agent relit le résultat (lecture seule).
   if (autoVerifyEnabled()) {
@@ -316,6 +353,7 @@ async function verifyRun(
         cwd: wo.project_path,
         input: prompt,
         timeoutMs: 240_000,
+        env: safeEnv(ENV_PROFILES.claude),
       });
       try {
         verdict = (JSON.parse(r.stdout) as { result?: string }).result ?? r.stdout.trim();
@@ -327,7 +365,7 @@ async function verifyRun(
         CODEX,
         ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C",
          wo.project_path, "--color", "never", "--json", prompt],
-        { timeoutMs: 240_000 },
+        { timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
       );
       verdict = extractCodexAnswer(r.stdout);
     }
@@ -344,13 +382,17 @@ async function verifyRun(
 
   const conversationId = getWorkOrder(run.work_order_id)?.conversation_id;
   if (conversationId) {
+    // Redaction du verdict avant persistance + diffusion UI : un vérificateur
+    // lit les fichiers réels du projet, son rapport peut quoter des secrets
+    // découverts (audit Codex v0.2.0).
+    const safeVerdict = redactText(verdict);
     const msg = insertMessage({
       conversation_id: conversationId,
       role: "judge",
       author_id: `verify-${verifier}`,
       author_name: `Vérification — ${vName} [${tag}]`,
       tier: 1,
-      content: verdict,
+      content: safeVerdict,
       status: "done",
       meta: { runId: run.id, verdict: tag },
     });

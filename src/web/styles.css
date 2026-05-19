@@ -194,6 +194,35 @@ textarea, input, select { font: inherit; }
 }
 .note--warn { border-color: #5a4a1e; color: var(--amber); }
 
+/* --- Écran de login --- */
+.login {
+  height: 100vh; display: grid; place-items: center;
+  background: radial-gradient(circle at 30% 20%, #1a1f33, var(--bg) 60%);
+}
+.login__card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+  padding: 28px 30px; width: 380px; max-width: 92vw;
+  box-shadow: 0 20px 60px rgba(0,0,0,.4);
+}
+.login__brand { font-size: 22px; font-weight: 700; letter-spacing: .2px; }
+.login__brand span { color: var(--accent); }
+.login__hint {
+  font-size: 12.5px; color: var(--muted); margin: 12px 0 14px; line-height: 1.6;
+}
+.login__hint code {
+  background: var(--panel-2); padding: 1px 5px; border-radius: 4px;
+  font-size: 11.5px; color: var(--text);
+}
+.login__card input {
+  width: 100%; background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; font-size: 14px;
+}
+.login__card input:focus { outline: none; border-color: var(--accent); }
+.login__err { color: var(--red); font-size: 12.5px; margin-top: 8px; }
+.login__card .btn { width: 100%; margin-top: 12px; padding: 10px; }
+.login__busy { color: var(--muted); text-align: center; margin-top: 30vh; font-size: 14px; }
+
 .alerts { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 9; }
 .alert {
   background: #3a2330; border: 1px solid var(--red); color: #ffd5d5;

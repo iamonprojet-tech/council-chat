@@ -8,7 +8,7 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, runCli } from "./process.ts";
+import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
@@ -35,7 +35,10 @@ export class GeminiCliConnector implements Connector {
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
     const prompt = handle.internal as string;
-    const r = await runCli(CLI, ["-p", prompt], { timeoutMs: 180_000 });
+    const r = await runCli(CLI, ["-p", prompt], {
+      timeoutMs: 180_000,
+      env: safeEnv(ENV_PROFILES.gemini),
+    });
     if (r.code !== 0) {
       throw new Error(`gemini CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
     }

@@ -10,7 +10,7 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, runCli } from "./process.ts";
+import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
@@ -47,7 +47,7 @@ export class CodexCliConnector implements Connector {
         "--json",
         prompt,
       ],
-      { cwd: tmpdir(), timeoutMs: 240_000 },
+      { cwd: tmpdir(), timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
     );
     if (r.code !== 0 && !r.stdout.trim()) {
       throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);

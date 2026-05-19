@@ -16,7 +16,10 @@ export function connectWs(
   const queue: string[] = [];
 
   const open = (): void => {
-    ws = new WebSocket(`ws://${location.host}/ws`);
+    // Sélection du schéma selon HTTPS/HTTP courant — supporte une UI servie
+    // sous TLS (Tailscale MagicDNS cert, reverse-proxy, etc.).
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${scheme}://${location.host}/ws`);
     ws.onopen = () => {
       onStatus?.(true);
       while (queue.length && ws) ws.send(queue.shift()!);

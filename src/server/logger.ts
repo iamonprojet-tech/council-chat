@@ -1,8 +1,10 @@
 // Journalisation append-only au format JSONL.
 // Un fichier par jour dans data/logs/. La journalisation ne doit JAMAIS
 // faire planter l'application : toute erreur d'écriture est avalée.
+// Tout secret patternisé est masqué AVANT écriture (redactor central).
 import { appendFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { redactDeep } from "./redact.ts";
 
 const LOG_DIR = resolve(process.cwd(), "data/logs");
 mkdirSync(LOG_DIR, { recursive: true });
@@ -13,10 +15,14 @@ export type LogKind =
   | "connector"
   | "orchestrator"
   | "executor"
-  | "cooldown";
+  | "cooldown"
+  | "audit"
+  | "auth";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
-  const entry = { ts: new Date().toISOString(), kind, ...data };
+  // Redaction systématique avant toute écriture.
+  const safe = redactDeep(data);
+  const entry = { ts: new Date().toISOString(), kind, ...safe };
   const line = JSON.stringify(entry);
   try {
     const day = new Date().toISOString().slice(0, 10);

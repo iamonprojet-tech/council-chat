@@ -9,6 +9,7 @@ interface Props {
   onRefresh: () => void;
   onAddRoot: (path: string) => void;
   onToggleVerify: () => void;
+  onLogout: () => void;
   onClose: () => void;
 }
 
@@ -91,6 +92,11 @@ export function SettingsPanel(props: Props): React.ReactElement {
           }}
         >
           Ajouter ce dossier
+        </button>
+
+        <div className="section-title">Session</div>
+        <button className="btn btn--sm" onClick={props.onLogout}>
+          Se déconnecter
         </button>
 
         <div className="section-title">Vérification croisée</div>

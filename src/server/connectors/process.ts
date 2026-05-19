@@ -33,19 +33,26 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+// Environnement de base partagé par tous les spawns : juste de quoi
+// résoudre PATH et locale. AUCUNE variable d'auth provider ici.
+const BASE_EXACT = new Set([
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "PWD",
+]);
+const BASE_PREFIX = ["LC_", "XDG_"];
+
 /**
- * Environnement minimal transmis aux processus enfants. Évite d'exposer
- * d'éventuels secrets d'environnement aux CLI agentiques (audit Codex).
- * On garde de quoi résoudre le PATH et l'authentification des CLI.
+ * Environnement minimal transmis aux processus enfants. Chaque appelant
+ * (connecteur, executor) déclare explicitement les variables qu'il
+ * autorise à transiter — pas de fuite croisée d'un provider à l'autre.
+ *
+ * Exemple : safeEnv({ prefixes: ["ANTHROPIC_", "CLAUDE_"] }) pour Claude.
  */
-export function safeEnv(): NodeJS.ProcessEnv {
-  const exact = new Set([
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "PWD",
-  ]);
-  const prefixes = [
-    "LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "OPENAI_", "CODEX_",
-    "GEMINI_", "GOOGLE_", "KIMI_", "MOONSHOT_", "OLLAMA_",
-  ];
+export function safeEnv(opts: {
+  exact?: readonly string[];
+  prefixes?: readonly string[];
+} = {}): NodeJS.ProcessEnv {
+  const exact = new Set([...BASE_EXACT, ...(opts.exact ?? [])]);
+  const prefixes = [...BASE_PREFIX, ...(opts.prefixes ?? [])];
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
@@ -53,6 +60,15 @@ export function safeEnv(): NodeJS.ProcessEnv {
   }
   return out;
 }
+
+// Profils d'env par fournisseur — référence centralisée.
+export const ENV_PROFILES = {
+  claude: { prefixes: ["ANTHROPIC_", "CLAUDE_"] as const },
+  codex: { prefixes: ["OPENAI_", "CODEX_"] as const },
+  gemini: { prefixes: ["GEMINI_", "GOOGLE_"] as const },
+  kimi: { prefixes: ["KIMI_", "MOONSHOT_"] as const },
+  ollama: { prefixes: ["OLLAMA_"] as const },
+};
 
 /** Tue un processus et son groupe (les enfants éventuels du CLI). */
 export function killTree(pid: number | undefined): void {

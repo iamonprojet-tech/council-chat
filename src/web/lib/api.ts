@@ -12,16 +12,24 @@ async function readJson<T>(r: Response): Promise<T> {
   }
 }
 async function jget<T>(url: string): Promise<T> {
-  return readJson<T>(await fetch(url));
+  return readJson<T>(await fetch(url, { credentials: "same-origin" }));
 }
-async function jpost<T>(url: string, body?: unknown): Promise<T> {
+async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<T> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (idemKey) headers["idempotency-key"] = idemKey;
   return readJson<T>(
     await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
+      credentials: "same-origin",
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
   );
+}
+
+// Génération d'Idempotency-Key côté client pour les actions critiques.
+function newIdemKey(): string {
+  return (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 48);
 }
 
 export interface GenerateResult {
@@ -47,6 +55,14 @@ export interface Settings {
 }
 
 export const api = {
+  // --- Auth ---
+  whoami: () =>
+    jget<{ authenticated: boolean; sessionId?: string; expiresAt?: string }>("/api/auth/whoami"),
+  login: (token: string) =>
+    jpost<{ ok: boolean; error?: string }>("/api/auth/login", { token }),
+  logout: () => jpost<{ ok: boolean }>("/api/auth/logout"),
+  audit: () => jget<{ events: Array<{ id: string; ts: string; kind: string; actor: string; payload: Record<string, unknown> }> }>("/api/audit"),
+
   connectors: () =>
     jget<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors"),
   connectorHealth: (id: string) =>
@@ -66,11 +82,11 @@ export const api = {
     connectorId?: string;
   }) => jpost<GenerateResult>("/api/workorder", body),
   decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
-    jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }),
+    jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
   runExecutor: (workOrderId: string) =>
-    jpost<StartResult>("/api/executor/run", { workOrderId }),
+    jpost<StartResult>("/api/executor/run", { workOrderId }, newIdemKey()),
   cancelExecutor: (runId: string) =>
-    jpost<{ ok: boolean; error?: string }>("/api/executor/cancel", { runId }),
+    jpost<{ ok: boolean; error?: string }>("/api/executor/cancel", { runId }, newIdemKey()),
 
   settings: () => jget<Settings>("/api/settings"),
   addAllowedRoot: (path: string) =>

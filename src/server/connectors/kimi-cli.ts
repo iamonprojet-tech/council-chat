@@ -14,7 +14,7 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, runCli } from "./process.ts";
+import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.KIMI_CLI || "kimi";
@@ -49,7 +49,7 @@ export class KimiCliConnector implements Connector {
         "--prompt", prompt,
         "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
       ],
-      { timeoutMs: 240_000 },
+      { timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.kimi) },
     );
     if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
       throw new Error(

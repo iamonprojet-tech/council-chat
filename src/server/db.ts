@@ -1,9 +1,10 @@
 // Persistance locale SQLite via le module natif node:sqlite.
 // Aucune dépendance native à compiler : node:sqlite est intégré à Node >= 22.
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { redactDeep } from "./redact.ts";
 
 const DB_PATH = resolve(process.cwd(), "data/council.sqlite");
 mkdirSync(dirname(DB_PATH), { recursive: true });
@@ -63,6 +64,71 @@ db.exec(`
   );
 `);
 
+// Migration douce : ajoute context_path à une base antérieure.
+try {
+  db.exec("ALTER TABLE conversations ADD COLUMN context_path TEXT");
+} catch {
+  /* colonne déjà présente */
+}
+
+// --- v0.2.0 : socle sécurité ----------------------------------------------
+// Journal d'audit append-only. Triggers SQL qui interdisent UPDATE/DELETE
+// pour garantir l'immuabilité au niveau base, indépendamment du code.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS audit_events (
+    id            TEXT PRIMARY KEY,
+    ts            TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    actor         TEXT NOT NULL,
+    payload_json  TEXT NOT NULL DEFAULT '{}',
+    prev_event_id TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_audit_events_ts ON audit_events(ts);
+  CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+    BEFORE UPDATE ON audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit_events est append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+    BEFORE DELETE ON audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit_events est append-only'); END;
+
+  CREATE TABLE IF NOT EXISTS client_commands (
+    idempotency_key TEXT PRIMARY KEY,
+    body_hash       TEXT NOT NULL,
+    status_code     INTEGER NOT NULL,
+    response_json   TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    expires_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_client_commands_expires ON client_commands(expires_at);
+
+  CREATE TABLE IF NOT EXISTS auth_sessions (
+    id            TEXT PRIMARY KEY,
+    created_at    TEXT NOT NULL,
+    expires_at    TEXT NOT NULL,
+    last_seen_at  TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+`);
+
+// Migration approval one-shot sur work_orders.
+try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_at TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_by_run_id TEXT"); } catch { /* déjà là */ }
+
+// One-shot strict : un seul run total par work order (audit Codex v0.2.0).
+// On supprime l'ancien index partiel s'il existait avant.
+try { db.exec("DROP INDEX IF EXISTS uniq_active_run_per_wo"); } catch { /* ok */ }
+try {
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS uniq_run_per_wo
+      ON executor_runs(work_order_id);
+  `);
+} catch { /* déjà là */ }
+
+// Scope idempotency-keys par route + session (audit Codex v0.2.0).
+try { db.exec("ALTER TABLE client_commands ADD COLUMN route TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE client_commands ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE client_commands ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"); } catch { /* déjà là */ }
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
@@ -95,9 +161,11 @@ export interface WorkOrderRow {
   id: string;
   conversation_id: string | null;
   payload: string;
-  status: "draft" | "approved" | "rejected";
+  status: "draft" | "approved" | "rejected" | "consumed";
   created_at: string;
   decided_at: string | null;
+  consumed_at: string | null;
+  consumed_by_run_id: string | null;
 }
 
 export interface ExecutorRun {
@@ -105,11 +173,36 @@ export interface ExecutorRun {
   work_order_id: string;
   executor: "claude-code" | "codex";
   project_path: string;
-  status: "queued" | "running" | "done" | "error";
+  status: "queued" | "running" | "done" | "error" | "interrupted";
   exit_code: number | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  ts: string;
+  kind: string;
+  actor: string;
+  payload: Record<string, unknown>;
+  prev_event_id: string | null;
+}
+
+export interface ClientCommand {
+  idempotency_key: string;
+  body_hash: string;
+  status_code: number;
+  response_json: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface AuthSession {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  last_seen_at: string;
 }
 
 const now = (): string => new Date().toISOString();
@@ -229,11 +322,277 @@ export function insertWorkOrder(
     status: "draft",
     created_at: now(),
     decided_at: null,
+    consumed_at: null,
+    consumed_by_run_id: null,
   };
   db.prepare(
     "INSERT INTO work_orders (id,conversation_id,payload,status,created_at,decided_at) VALUES (?,?,?,?,?,?)",
   ).run(row.id, row.conversation_id, row.payload, row.status, row.created_at, row.decided_at);
   return row;
+}
+
+/**
+ * Marque un work order comme « consommé » par un run, de façon atomique.
+ * Renvoie true si la consommation a réussi, false si le WO n'est pas approuvé
+ * ou si un run l'a déjà consommé (approval one-shot).
+ */
+export function consumeWorkOrder(id: string, runId: string): boolean {
+  const r = db
+    .prepare(
+      "UPDATE work_orders SET status = 'consumed', consumed_at = ?, consumed_by_run_id = ? " +
+        "WHERE id = ? AND status = 'approved' AND consumed_at IS NULL",
+    )
+    .run(now(), runId, id);
+  return (r.changes ?? 0) === 1;
+}
+
+// ---------------------------------------------------------------------------
+// Audit events (append-only, immuable au niveau base)
+// ---------------------------------------------------------------------------
+// Miroir JSONL append-only de l'audit log (en plus du SQLite avec triggers).
+// Sert de cross-check : un attaquant qui drop des triggers SQL laisse une
+// divergence entre le fichier et la table. Permissions 0600 fixées au boot.
+const AUDIT_JSONL = resolve(process.cwd(), "data/audit.jsonl");
+
+export function insertAuditEvent(
+  kind: string,
+  actor: string,
+  payload: Record<string, unknown>,
+): AuditEvent {
+  const prevRow = db
+    .prepare("SELECT id FROM audit_events ORDER BY rowid DESC LIMIT 1")
+    .get() as { id: string } | undefined;
+  // Redaction systématique du payload avant persistance (audit Codex v0.2.0).
+  const safePayload = redactDeep(payload);
+  const row: AuditEvent = {
+    id: randomUUID(),
+    ts: now(),
+    kind,
+    actor,
+    payload: safePayload,
+    prev_event_id: prevRow?.id ?? null,
+  };
+  db.prepare(
+    "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id) VALUES (?,?,?,?,?,?)",
+  ).run(row.id, row.ts, row.kind, row.actor, JSON.stringify(row.payload), row.prev_event_id);
+  // Miroir append-only sur disque (best-effort, ne fait jamais planter).
+  try {
+    appendFileSync(AUDIT_JSONL, JSON.stringify(row) + "\n");
+  } catch {
+    /* miroir indisponible : la base reste authoritative */
+  }
+  return row;
+}
+
+/**
+ * Test helper : tente une mutation interdite sur audit_events. Renvoie
+ * `true` si la base a bien rejeté (triggers SQL actifs), `false` si la
+ * mutation a réussi (= incident grave).
+ */
+export function _testAuditTriggersBlock(): boolean {
+  const last = db
+    .prepare("SELECT id FROM audit_events ORDER BY rowid DESC LIMIT 1")
+    .get() as { id: string } | undefined;
+  if (!last) return true; // pas d'événement encore : rien à muter
+  try {
+    db.prepare("UPDATE audit_events SET kind = 'tampered' WHERE id = ?").run(last.id);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function listAuditEvents(limit = 100): AuditEvent[] {
+  const rows = db
+    .prepare(
+      "SELECT id, ts, kind, actor, payload_json, prev_event_id FROM audit_events ORDER BY rowid DESC LIMIT ?",
+    )
+    .all(limit) as unknown as {
+    id: string;
+    ts: string;
+    kind: string;
+    actor: string;
+    payload_json: string;
+    prev_event_id: string | null;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    ts: r.ts,
+    kind: r.kind,
+    actor: r.actor,
+    payload: safeParse(r.payload_json),
+    prev_event_id: r.prev_event_id,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Idempotency keys (REST critique)
+// ---------------------------------------------------------------------------
+export function getClientCommand(key: string): ClientCommand | null {
+  const r = db
+    .prepare("SELECT * FROM client_commands WHERE idempotency_key = ?")
+    .get(key) as ClientCommand | undefined;
+  if (!r) return null;
+  if (r.expires_at < now()) {
+    db.prepare("DELETE FROM client_commands WHERE idempotency_key = ?").run(key);
+    return null;
+  }
+  return r;
+}
+
+export function insertClientCommand(c: {
+  idempotency_key: string;
+  body_hash: string;
+  status_code: number;
+  response_json: string;
+  ttlSeconds?: number;
+}): ClientCommand {
+  const created_at = now();
+  const expires_at = new Date(
+    Date.now() + (c.ttlSeconds ?? 86_400) * 1000,
+  ).toISOString();
+  const row: ClientCommand = {
+    idempotency_key: c.idempotency_key,
+    body_hash: c.body_hash,
+    status_code: c.status_code,
+    response_json: c.response_json,
+    created_at,
+    expires_at,
+  };
+  db.prepare(
+    "INSERT INTO client_commands (idempotency_key, body_hash, status_code, response_json, created_at, expires_at) VALUES (?,?,?,?,?,?)",
+  ).run(
+    row.idempotency_key, row.body_hash, row.status_code, row.response_json,
+    row.created_at, row.expires_at,
+  );
+  return row;
+}
+
+export type ReserveResult =
+  | { kind: "fresh" }                          // 1ère utilisation : exécuter
+  | { kind: "in-flight" }                      // même clé, requête en cours
+  | { kind: "replay"; statusCode: number; response: string }  // déjà complétée
+  | { kind: "conflict" };                      // clé réutilisée avec body/route/session différents
+
+/**
+ * Réserve atomiquement une idempotency-key avant l'effet de bord.
+ * Le state passe à 'pending' ; l'appelant doit ensuite appeler
+ * `completeClientCommand` pour mémoriser la réponse, OU laisser
+ * expirer si l'effet n'a pas eu lieu.
+ */
+export function reserveClientCommand(args: {
+  idempotency_key: string;
+  body_hash: string;
+  route: string;
+  session_id: string;
+  ttlSeconds?: number;
+}): ReserveResult {
+  const expires_at = new Date(
+    Date.now() + (args.ttlSeconds ?? 86_400) * 1000,
+  ).toISOString();
+  try {
+    db.prepare(
+      "INSERT INTO client_commands (idempotency_key, body_hash, status_code, response_json, created_at, expires_at, route, session_id, state) " +
+        "VALUES (?,?,?,?,?,?,?,?, 'pending')",
+    ).run(args.idempotency_key, args.body_hash, 0, "", now(), expires_at, args.route, args.session_id);
+    return { kind: "fresh" };
+  } catch {
+    // PK conflict : la clé existe déjà.
+    const existing = getClientCommand(args.idempotency_key);
+    if (!existing) return { kind: "fresh" }; // expirée entre-temps
+    // Vérifie scope (route + session_id) + body identique.
+    if (
+      existing.body_hash !== args.body_hash ||
+      (existing as { route?: string }).route !== args.route ||
+      (existing as { session_id?: string }).session_id !== args.session_id
+    ) {
+      return { kind: "conflict" };
+    }
+    if ((existing as { state?: string }).state === "pending") {
+      return { kind: "in-flight" };
+    }
+    return {
+      kind: "replay",
+      statusCode: existing.status_code,
+      response: existing.response_json,
+    };
+  }
+}
+
+export function completeClientCommand(
+  key: string,
+  statusCode: number,
+  responseJson: string,
+): void {
+  db.prepare(
+    "UPDATE client_commands SET status_code = ?, response_json = ?, state = 'done' WHERE idempotency_key = ?",
+  ).run(statusCode, responseJson, key);
+}
+
+export function pruneClientCommands(): void {
+  db.prepare("DELETE FROM client_commands WHERE expires_at < ?").run(now());
+}
+
+// ---------------------------------------------------------------------------
+// Recovery au démarrage : tout run encore 'queued'/'running' au boot a été
+// interrompu par un crash/restart. On le marque pour traitement explicite.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Sessions d'authentification (cookie HttpOnly côté UI)
+// ---------------------------------------------------------------------------
+export function createAuthSession(ttlSeconds: number): AuthSession {
+  const created = now();
+  const expires = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+  const row: AuthSession = {
+    id: randomUUID(),
+    created_at: created,
+    expires_at: expires,
+    last_seen_at: created,
+  };
+  db.prepare(
+    "INSERT INTO auth_sessions (id, created_at, expires_at, last_seen_at) VALUES (?,?,?,?)",
+  ).run(row.id, row.created_at, row.expires_at, row.last_seen_at);
+  return row;
+}
+
+/** Renvoie la session si valide, en rafraîchissant `last_seen_at` (expiration glissante). */
+export function getAuthSession(id: string, slideTtlSeconds = 12 * 3600): AuthSession | null {
+  const r = db.prepare("SELECT * FROM auth_sessions WHERE id = ?").get(id) as
+    | AuthSession
+    | undefined;
+  if (!r) return null;
+  if (r.expires_at < now()) {
+    db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
+    return null;
+  }
+  // Glissement : on prolonge à chaque hit pour éviter la déconnexion en cours d'usage.
+  const seen = now();
+  const expires = new Date(Date.now() + slideTtlSeconds * 1000).toISOString();
+  db.prepare(
+    "UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?",
+  ).run(seen, expires, id);
+  return { ...r, last_seen_at: seen, expires_at: expires };
+}
+
+export function revokeAuthSession(id: string): void {
+  db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
+}
+
+export function pruneAuthSessions(): void {
+  db.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").run(now());
+}
+
+export function reconcileRunningRunsAtBoot(): ExecutorRun[] {
+  const rows = db
+    .prepare("SELECT * FROM executor_runs WHERE status IN ('queued','running')")
+    .all() as unknown as ExecutorRun[];
+  const finished = now();
+  for (const r of rows) {
+    db.prepare(
+      "UPDATE executor_runs SET status = 'interrupted', finished_at = ? WHERE id = ?",
+    ).run(finished, r.id);
+  }
+  return rows;
 }
 
 export function getWorkOrder(id: string): WorkOrderRow | null {
@@ -242,15 +601,77 @@ export function getWorkOrder(id: string): WorkOrderRow | null {
     .get(id) as unknown as WorkOrderRow) ?? null;
 }
 
-export function decideWorkOrder(id: string, status: "approved" | "rejected"): void {
-  db.prepare("UPDATE work_orders SET status = ?, decided_at = ? WHERE id = ?")
+/**
+ * Décide d'un work order. AUTORISE uniquement la transition `draft → approved|rejected`.
+ * Renvoie `true` si la transition a eu lieu, `false` sinon (déjà décidé / consommé /
+ * rejeté). L'appelant peut alors renvoyer un 409 (audit Codex v0.2.0).
+ */
+export function decideWorkOrder(
+  id: string,
+  status: "approved" | "rejected",
+): boolean {
+  const r = db
+    .prepare(
+      "UPDATE work_orders SET status = ?, decided_at = ? WHERE id = ? AND status = 'draft'",
+    )
     .run(status, now(), id);
+  return (r.changes ?? 0) === 1;
 }
 
 // ---------------------------------------------------------------------------
 // Executor runs
 // ---------------------------------------------------------------------------
-export function insertRun(
+/**
+ * Atomique : consomme le work order (one-shot) ET crée le run, en une
+ * transaction. Renvoie `null` si le WO n'est pas approuvé ou a déjà été
+ * consommé (impossible à relancer une 2e fois).
+ */
+export function consumeAndCreateRun(
+  workOrderId: string,
+  executor: ExecutorRun["executor"],
+  projectPath: string,
+): ExecutorRun | null {
+  const runId = randomUUID();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const consumed = consumeWorkOrder(workOrderId, runId);
+    if (!consumed) {
+      db.exec("ROLLBACK");
+      return null;
+    }
+    const row: ExecutorRun = {
+      id: runId,
+      work_order_id: workOrderId,
+      executor,
+      project_path: projectPath,
+      status: "queued",
+      exit_code: null,
+      started_at: null,
+      finished_at: null,
+      created_at: now(),
+    };
+    db.prepare(
+      `INSERT INTO executor_runs
+         (id,work_order_id,executor,project_path,status,exit_code,started_at,finished_at,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      row.id, row.work_order_id, row.executor, row.project_path, row.status,
+      row.exit_code, row.started_at, row.finished_at, row.created_at,
+    );
+    db.exec("COMMIT");
+    return row;
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch { /* déjà annulé */ }
+    throw err;
+  }
+}
+
+// `insertRun` (non-transactionnel) supprimé par l'audit Codex v0.2.0 :
+// la seule voie autorisée pour créer un run est désormais
+// `consumeAndCreateRun`, qui consomme atomiquement le work order.
+// (Conservé sous nom interne `_insertRunUnsafe` à des fins de tests
+// futurs uniquement ; non exporté.)
+function _insertRunUnsafe(
   workOrderId: string,
   executor: ExecutorRun["executor"],
   projectPath: string,

@@ -4,6 +4,7 @@ import { connectWs, type WsClient } from "./lib/ws.ts";
 import type { ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
+import { LoginScreen } from "./components/LoginScreen.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 
@@ -20,6 +21,7 @@ interface WoState {
 }
 
 export function App(): React.ReactElement {
+  const [authState, setAuthState] = useState<"checking" | "anon" | "authed">("checking");
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
   const [connected, setConnected] = useState(false);
   const [mode, setMode] = useState<Mode>("direct");
@@ -48,8 +50,18 @@ export function App(): React.ReactElement {
     return r.connectors;
   };
 
-  // --- Montage : connecteurs, settings, conversation, WebSocket ---
+  // --- Vérification d'auth au montage ---
   useEffect(() => {
+    void (async () => {
+      const me = await api.whoami();
+      setAuthState(me.authenticated ? "authed" : "anon");
+    })();
+  }, []);
+
+  // --- Montage applicatif : connecteurs, settings, conversation, WebSocket ---
+  // Ne se déclenche QUE quand l'utilisateur est authentifié.
+  useEffect(() => {
+    if (authState !== "authed") return;
     void (async () => {
       const list = await reloadConnectors();
       const ok = list.filter((c) => c.health?.ok).map((c) => c.id);
@@ -65,7 +77,23 @@ export function App(): React.ReactElement {
     wsRef.current = ws;
     return () => ws.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [authState]);
+
+  const handleLogin = async (
+    token: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const r = await api.login(token);
+    if (r.ok) setAuthState("authed");
+    return r;
+  };
+  const handleLogout = async (): Promise<void> => {
+    await api.logout();
+    wsRef.current?.close();
+    setAuthState("anon");
+    setMessages([]);
+    setConversationId(null);
+    setDrawer(null);
+  };
 
   // --- Événements temps réel ---
   function onEvent(e: ServerEvent): void {
@@ -174,6 +202,13 @@ export function App(): React.ReactElement {
     }
   };
 
+  if (authState === "checking") {
+    return <div className="login__busy">Vérification de la session…</div>;
+  }
+  if (authState === "anon") {
+    return <LoginScreen onLogin={handleLogin} />;
+  }
+
   return (
     <div className="app">
       <header className="appbar">
@@ -234,6 +269,7 @@ export function App(): React.ReactElement {
             onRefresh={refresh}
             onAddRoot={addRoot}
             onToggleVerify={toggleVerify}
+            onLogout={handleLogout}
             onClose={() => setDrawer(null)}
           />
         )}

@@ -5,16 +5,29 @@ import { resolve } from "node:path";
 import Fastify, { type FastifyRequest } from "fastify";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
+import cookie from "@fastify/cookie";
 import type { WebSocket } from "ws";
 
+import { createHash } from "node:crypto";
 import {
+  completeClientCommand,
+  createAuthSession,
   createConversation,
   decideWorkOrder,
+  getAuthSession,
   getConversation,
   getWorkOrder,
+  insertAuditEvent,
+  listAuditEvents,
   listConversations,
   listMessages,
+  pruneAuthSessions,
+  pruneClientCommands,
+  reconcileRunningRunsAtBoot,
+  reserveClientCommand,
+  revokeAuthSession,
 } from "./db.ts";
+import { ensureAuthToken, verifyAuthToken } from "./auth.ts";
 import { log } from "./logger.ts";
 import {
   allConnectorInfo,
@@ -32,9 +45,11 @@ import {
   allowedRoots,
   autoVerifyEnabled,
   cancelExecution,
+  getActiveRunCount,
   setAutoVerify,
   startExecution,
 } from "./executor.ts";
+import { cliAvailable } from "./connectors/process.ts";
 import type { SendCommand, ServerEvent } from "./protocol.ts";
 
 try {
@@ -59,12 +74,145 @@ function originAllowed(origin: string | undefined): boolean {
 }
 
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+await app.register(cookie);
 await app.register(websocket);
 
-// Contrôle d'origine sur toutes les requêtes REST.
+// Endpoints REST publics : login (forcément avant d'avoir une session),
+// whoami (pour que l'UI sache si elle doit afficher l'écran de login),
+// et health liveness minimal.
+const PUBLIC_PATHS = new Set([
+  "/api/auth/login",
+  "/api/auth/whoami",
+  "/api/health",
+]);
+
+const SESSION_TTL = 12 * 3600;
+const SESSION_COOKIE = "hermes_session";
+
+function isAuthed(req: FastifyRequest): boolean {
+  const sid = req.cookies?.[SESSION_COOKIE];
+  if (!sid) return false;
+  return getAuthSession(sid, SESSION_TTL) !== null;
+}
+
+/**
+ * Idempotency-Key — version atomique avec réservation avant effet de bord
+ * (audit Codex v0.2.0). Scopée par route + session + body canoniques.
+ * Deux requêtes concurrentes avec la même clé : une seule passe, l'autre
+ * reçoit 425 (in-flight) ou la même réponse une fois complétée.
+ */
+function canonicalize(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonicalize);
+  if (v && typeof v === "object") {
+    const keys = Object.keys(v as object).sort();
+    const out: Record<string, unknown> = {};
+    for (const k of keys) out[k] = canonicalize((v as Record<string, unknown>)[k]);
+    return out;
+  }
+  return v;
+}
+function bodyHashOf(body: unknown): string {
+  return createHash("sha256").update(JSON.stringify(canonicalize(body))).digest("hex");
+}
+
+async function reserveIdempotency(
+  req: FastifyRequest,
+  reply: { code: (n: number) => { send: (b: unknown) => unknown } },
+): Promise<{ proceed: boolean; key: string }> {
+  const raw = req.headers["idempotency-key"];
+  const key = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof key !== "string" || key.length < 8) {
+    reply.code(400).send({
+      error: "Header `Idempotency-Key` requis (>=8 caractères) sur cette route.",
+    });
+    return { proceed: false, key: "" };
+  }
+  const route = `${req.method} ${req.url.split("?")[0]}`;
+  const sessionId = req.cookies?.[SESSION_COOKIE] ?? "anon";
+  const r = reserveClientCommand({
+    idempotency_key: key,
+    body_hash: bodyHashOf(req.body),
+    route,
+    session_id: sessionId,
+  });
+  if (r.kind === "conflict") {
+    reply.code(409).send({
+      error: "Idempotency-Key déjà utilisée avec un body/route/session différents",
+    });
+    return { proceed: false, key };
+  }
+  if (r.kind === "in-flight") {
+    reply.code(425).send({ error: "Requête identique déjà en cours" });
+    return { proceed: false, key };
+  }
+  if (r.kind === "replay") {
+    let parsed: unknown = {};
+    try {
+      parsed = JSON.parse(r.response);
+    } catch {
+      /* corruption stockage : on renvoie un objet vide */
+    }
+    reply.code(r.statusCode || 200).send(parsed);
+    return { proceed: false, key };
+  }
+  return { proceed: true, key };
+}
+
+function completeIdempotency(key: string, response: unknown, statusCode = 200): void {
+  if (!key) return;
+  completeClientCommand(key, statusCode, JSON.stringify(response));
+}
+
+// --- Rate-limit basique par session (ou IP pour anon) ----------------------
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_AUTHED = 240;
+const RATE_MAX_LOGIN = 8;
+const rateBuckets = new Map<string, { count: number; windowStart: number }>();
+
+function checkRate(key: string, limit: number): boolean {
+  const t = Date.now();
+  const b = rateBuckets.get(key);
+  if (!b || t - b.windowStart > RATE_WINDOW_MS) {
+    rateBuckets.set(key, { count: 1, windowStart: t });
+    return true;
+  }
+  b.count++;
+  return b.count <= limit;
+}
+function pruneRateBuckets(): void {
+  const t = Date.now();
+  for (const [k, b] of rateBuckets) {
+    if (t - b.windowStart > 2 * RATE_WINDOW_MS) rateBuckets.delete(k);
+  }
+}
+
+// Contrôle d'origine + authentification sur toutes les requêtes REST.
 app.addHook("onRequest", async (req, reply) => {
   if (!originAllowed(req.headers.origin)) {
     await reply.code(403).send({ error: "Origin non autorisée" });
+    return;
+  }
+  // Seules les routes /api/* sont gardées ; les statiques (UI) restent libres.
+  if (req.url.startsWith("/api/")) {
+    const path = req.url.split("?")[0];
+    const authed = isAuthed(req);
+    if (!PUBLIC_PATHS.has(path) && !authed) {
+      await reply.code(401).send({ error: "Non authentifié" });
+      return;
+    }
+    // Rate-limit : strict sur /api/auth/login (anti brute-force), généreux sinon.
+    const isLogin = path === "/api/auth/login";
+    const rkey = isLogin
+      ? `login:${req.ip}`
+      : authed
+        ? `sid:${req.cookies?.[SESSION_COOKIE] ?? "?"}`
+        : `ip:${req.ip}`;
+    const limit = isLogin ? RATE_MAX_LOGIN : RATE_MAX_AUTHED;
+    if (!checkRate(rkey, limit)) {
+      insertAuditEvent("ratelimit.hit", "system", { key: rkey, path });
+      await reply.code(429).send({ error: "Trop de requêtes" });
+      return;
+    }
   }
 });
 
@@ -108,11 +256,19 @@ function parseSendCommand(raw: unknown): SendCommand | string {
   };
 }
 
+// Rate-limit WS : K tours/min par session pour éviter qu'un script abuse
+// (audit Codex v0.2.0).
+const WS_RATE_MAX = 30; // sends par minute et par session
 app.get("/ws", { websocket: true }, (socket: WebSocket, req: FastifyRequest) => {
   if (!originAllowed(req.headers.origin)) {
     socket.close(1008, "origin non autorisée");
     return;
   }
+  if (!isAuthed(req)) {
+    socket.close(1008, "non authentifié");
+    return;
+  }
+  const wsSid = req.cookies?.[SESSION_COOKIE] ?? "?";
   clients.add(socket);
   socket.on("message", async (raw: Buffer) => {
     let payload: unknown;
@@ -127,13 +283,96 @@ app.get("/ws", { websocket: true }, (socket: WebSocket, req: FastifyRequest) => 
       socket.send(JSON.stringify({ type: "error", message: `Commande rejetée : ${cmd}` }));
       return;
     }
+    if (!checkRate(`ws:${wsSid}`, WS_RATE_MAX)) {
+      insertAuditEvent("ratelimit.hit", "system", { key: `ws:${wsSid}`, path: "/ws" });
+      socket.send(JSON.stringify({ type: "error", message: "Trop de commandes (rate-limit WS)" }));
+      return;
+    }
     await runTurn(cmd, broadcast);
   });
   socket.on("close", () => clients.delete(socket));
 });
 
+// --- Authentification ------------------------------------------------------
+app.post("/api/auth/login", async (req, reply) => {
+  const { token } = (req.body ?? {}) as { token?: string };
+  if (typeof token !== "string" || !verifyAuthToken(token)) {
+    insertAuditEvent("auth.login.failed", "anon", {
+      ip: req.ip ?? null,
+      ua: req.headers["user-agent"] ?? null,
+    });
+    return reply.code(401).send({ error: "Token invalide" });
+  }
+  const session = createAuthSession(SESSION_TTL);
+  // Secure cookie activable via env quand on est servi en HTTPS (Tailscale
+  // cert, reverse-proxy TLS, etc.). Audit Codex v0.2.0.
+  const secureCookie =
+    (process.env.COUNCIL_COOKIE_SECURE ?? "").toLowerCase() === "true";
+  reply.setCookie(SESSION_COOKIE, session.id, {
+    httpOnly: true,
+    sameSite: "strict",
+    path: "/",
+    secure: secureCookie,
+    maxAge: SESSION_TTL,
+  });
+  insertAuditEvent("auth.login", session.id, {
+    ip: req.ip ?? null,
+    ua: req.headers["user-agent"] ?? null,
+  });
+  return { ok: true };
+});
+
+app.post("/api/auth/logout", async (req, reply) => {
+  const sid = req.cookies?.[SESSION_COOKIE];
+  if (sid) {
+    revokeAuthSession(sid);
+    insertAuditEvent("auth.logout", sid, {});
+  }
+  reply.clearCookie(SESSION_COOKIE, { path: "/" });
+  return { ok: true };
+});
+
+app.get("/api/auth/whoami", async (req) => {
+  const sid = req.cookies?.[SESSION_COOKIE];
+  const session = sid ? getAuthSession(sid, SESSION_TTL) : null;
+  // Ne pas exposer le sessionId (audit Codex v0.2.0).
+  return session
+    ? { authenticated: true, expiresAt: session.expires_at }
+    : { authenticated: false };
+});
+
 // --- API REST --------------------------------------------------------------
+const BOOT_TS = Date.now();
+
+// Public minimal : ne fuit aucune info d'inventaire (audit Codex v0.2.0).
 app.get("/api/health", async () => ({ ok: true }));
+
+// Readiness détaillée : authed, et CLI checks cachés 30s pour éviter de
+// spawner `--version` à chaque hit.
+let readinessCache: { ts: number; data: unknown } | null = null;
+app.get("/api/health/readiness", async () => {
+  const NOW = Date.now();
+  if (readinessCache && NOW - readinessCache.ts < 30_000) return readinessCache.data;
+  const cli: Record<string, boolean> = {};
+  await Promise.all(
+    ["claude", "codex", "gemini", "kimi", "docker", "ollama"].map(async (c) => {
+      cli[c] = await cliAvailable(c);
+    }),
+  );
+  const dbPath = resolve(process.cwd(), "data/council.sqlite");
+  const data = {
+    ok: true,
+    ts: new Date().toISOString(),
+    uptime_sec: Math.round((NOW - BOOT_TS) / 1000),
+    db: existsSync(dbPath),
+    cli,
+    activeRuns: getActiveRunCount(),
+  };
+  readinessCache = { ts: NOW, data };
+  return data;
+});
+
+app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
 
 app.get("/api/connectors", async () => ({
   connectors: await allConnectorInfo(),
@@ -152,6 +391,7 @@ app.post("/api/connectors/:id/killswitch", async (req) => {
   const { killed } = (req.body ?? {}) as { killed?: boolean };
   setKilled(id, killed === true);
   log("connector", { id, killSwitch: killed === true });
+  insertAuditEvent("connector.killswitch", "user", { id, killed: killed === true });
   return { ok: true };
 });
 
@@ -204,27 +444,62 @@ app.get("/api/workorder/:id", async (req, reply) => {
 });
 
 app.post("/api/workorder/:id/decision", async (req, reply) => {
+  const idem = await reserveIdempotency(req, reply);
+  if (!idem.proceed) return reply;
   const { id } = req.params as { id: string };
   const { decision } = (req.body ?? {}) as { decision?: string };
   if (decision !== "approved" && decision !== "rejected") {
-    return reply.code(400).send({ error: "Décision invalide (approved|rejected)" });
+    const response = { error: "Décision invalide (approved|rejected)" };
+    completeIdempotency(idem.key, response, 400);
+    return reply.code(400).send(response);
   }
-  decideWorkOrder(id, decision);
+  const ok = decideWorkOrder(id, decision);
+  if (!ok) {
+    // Transition refusée : WO pas en statut 'draft' (déjà décidé / consommé).
+    const response = {
+      ok: false,
+      error: "Décision déjà prise — un work order n'est décidable qu'en statut 'draft'.",
+    };
+    completeIdempotency(idem.key, response, 409);
+    return reply.code(409).send(response);
+  }
   log("event", { workOrder: id, decision });
-  return { ok: true };
+  insertAuditEvent("workorder.decision", "user", { workOrderId: id, decision });
+  const response = { ok: true };
+  completeIdempotency(idem.key, response, 200);
+  return response;
 });
 
 // L'exécutant est celui inscrit dans le work order approuvé (pas d'override).
-app.post("/api/executor/run", async (req) => {
+// Idempotency-Key obligatoire et réservée avant effet (audit Codex v0.2.0).
+app.post("/api/executor/run", async (req, reply) => {
+  const idem = await reserveIdempotency(req, reply);
+  if (!idem.proceed) return reply;
   const { workOrderId } = (req.body ?? {}) as { workOrderId?: string };
-  if (!workOrderId) return { ok: false, error: "workOrderId requis" };
-  return startExecution(workOrderId, broadcast);
+  if (!workOrderId) {
+    const response = { ok: false, error: "workOrderId requis" };
+    completeIdempotency(idem.key, response, 400);
+    return reply.code(400).send(response);
+  }
+  const result = await startExecution(workOrderId, broadcast);
+  const status = result.ok ? 200 : 400;
+  completeIdempotency(idem.key, result, status);
+  return reply.code(status).send(result);
 });
 
-app.post("/api/executor/cancel", async (req) => {
+app.post("/api/executor/cancel", async (req, reply) => {
+  const idem = await reserveIdempotency(req, reply);
+  if (!idem.proceed) return reply;
   const { runId } = (req.body ?? {}) as { runId?: string };
-  if (!runId) return { ok: false, error: "runId requis" };
-  return cancelExecution(runId);
+  if (!runId) {
+    const response = { ok: false, error: "runId requis" };
+    completeIdempotency(idem.key, response, 400);
+    return reply.code(400).send(response);
+  }
+  const result = cancelExecution(runId);
+  const status = result.ok ? 200 : 400;
+  completeIdempotency(idem.key, result, status);
+  return reply.code(status).send(result);
 });
 
 app.get("/api/settings", async () => ({
@@ -245,6 +520,7 @@ app.post("/api/settings/allowed-root", async (req, reply) => {
   const { path } = (req.body ?? {}) as { path?: string };
   if (!path) return reply.code(400).send({ error: "path requis" });
   addAllowedRoot(path);
+  insertAuditEvent("executor.allowlist.add", "user", { path });
   return { ok: true, allowedRoots: allowedRoots() };
 });
 
@@ -255,6 +531,36 @@ if (existsSync(distWeb)) {
 }
 
 // --- Démarrage -------------------------------------------------------------
+// 1. Token d'auth (créé une fois et stocké dans le Keychain ensuite).
+const authBoot = ensureAuthToken();
+if (authBoot.created) {
+  console.log("\n  ⚠️  Token d'authentification créé pour cette installation :");
+  console.log(`      ${authBoot.token}`);
+  console.log("  Copie-le dans l'écran de login. Il est aussi dans le Keychain");
+  console.log("  (service: council-chat, account: auth-token) pour récupération.\n");
+  insertAuditEvent("auth.bootstrap", "system", { created: true });
+}
+
+// 2. Reconciliation des runs interrompus par un crash/reboot.
+const interrupted = reconcileRunningRunsAtBoot();
+if (interrupted.length > 0) {
+  log("event", { msg: "runs reconciliés", count: interrupted.length });
+  for (const r of interrupted) {
+    insertAuditEvent("executor.interrupted", "system", { runId: r.id });
+  }
+}
+
+// 3. Nettoyage périodique des sessions et idempotency-keys expirées.
+setInterval(() => {
+  try {
+    pruneAuthSessions();
+    pruneClientCommands();
+    pruneRateBuckets();
+  } catch {
+    /* silencieux */
+  }
+}, 5 * 60_000).unref();
+
 await app.listen({ port: PORT, host: "127.0.0.1" });
 log("event", { msg: "backend prêt", port: PORT });
 console.log(`\n  Council Chat — backend : http://127.0.0.1:${PORT}`);
