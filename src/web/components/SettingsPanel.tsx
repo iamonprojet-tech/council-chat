@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Settings } from "../lib/api.ts";
 import type { ConnectorInfo } from "../lib/types.ts";
+import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -114,6 +115,8 @@ export function SettingsPanel(props: Props): React.ReactElement {
             onClick={props.onToggleVerify}
           />
         </div>
+
+        <PushNotificationsPanel />
       </div>
     </div>
   );
