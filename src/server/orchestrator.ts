@@ -478,10 +478,22 @@ async function runDiscussion(
       const isPass = /^PASS\b\.?$/i.test(trimmed) || trimmed === "";
       if (isPass) {
         consecutivePasses++;
+        const passedContent = `(${nextSpeaker.displayName} passe son tour)`;
+        const passedMeta = { ...(m.meta ?? {}), passed: true };
         updateMessage(m.id, {
-          content: `(${nextSpeaker.displayName} passe son tour)`,
+          content: passedContent,
           status: "done",
-          meta: { ...(m.meta ?? {}), passed: true },
+          meta: passedMeta,
+        });
+        // Audit Codex P2 : l'UI gardait « PASS » jusqu'au refresh parce
+        // qu'on ne notifiait pas le remplacement. Maintenant on émet un
+        // event dédié que le client interprète comme « réécris ce
+        // message complètement ».
+        emit({
+          type: "message.replaced",
+          messageId: m.id,
+          content: passedContent,
+          meta: passedMeta,
         });
       } else {
         consecutivePasses = 0;

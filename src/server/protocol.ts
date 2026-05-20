@@ -5,6 +5,12 @@ export type ServerEvent =
   | { type: "message.created"; message: Message }
   | { type: "message.chunk"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus }
+  | {
+      type: "message.replaced";
+      messageId: string;
+      content: string;
+      meta?: Record<string, unknown>;
+    }
   | { type: "round.start"; round: number; label: string }
   | {
       type: "cooldown";

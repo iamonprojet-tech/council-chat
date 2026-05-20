@@ -204,6 +204,17 @@ export function App(): React.ReactElement {
       setMessages((m) =>
         m.map((x) => (x.id === e.messageId ? { ...x, status: e.status } : x)),
       );
+    } else if (e.type === "message.replaced") {
+      // Audit Codex P2 : remplace le contenu complet du message (cas PASS
+      // en mode discussion : le serveur substitue « PASS » par
+      // « (X passe son tour) » côté DB et notifie le client).
+      setMessages((m) =>
+        m.map((x) =>
+          x.id === e.messageId
+            ? { ...x, content: e.content, meta: e.meta ?? x.meta }
+            : x,
+        ),
+      );
     } else if (e.type === "turn.complete") {
       setBusy(false);
       // À la fin d'un tour, la conv a un nouveau dernier message et un
@@ -470,8 +481,19 @@ export function App(): React.ReactElement {
     setMessages([]);
     setView("chat");
     if (p?.root_path) {
-      await api.setContext(conv.id, p.root_path);
-      setContextPathState(p.root_path);
+      // Audit Codex P2 : on ignorait la réponse de setContext et on
+      // affichait le contexte comme actif même si le backend l'avait
+      // refusé (hors allowlist). Maintenant on check r.ok avant.
+      const ctx = await api.setContext(conv.id, p.root_path);
+      if (ctx.ok) {
+        setContextPathState(ctx.contextPath);
+      } else {
+        setContextPathState(null);
+        pushAlert(
+          ctx.error ?? `Contexte « ${p.root_path} » refusé (hors allowlist). ` +
+          "Ajoute-le dans Paramètres → Dossiers autorisés.",
+        );
+      }
     } else {
       setContextPathState(null);
     }

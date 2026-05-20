@@ -83,9 +83,10 @@ a exécuté, c'est **Codex** qui vérifie — et inversement. Il relit les fichi
 réels du projet en lecture seule et poste dans le fil un verdict **PASS / FAIL**,
 critère d'acceptation par critère d'acceptation.
 
-En cas de **FAIL**, tu vois exactement ce qui manque et tu peux relancer
-l'exécution en un clic (le work order reste approuvé) — itération rapide pour
-de la vraie prod.
+En cas de **FAIL**, tu vois exactement ce qui manque. Pour itérer, génère un
+**nouveau work order** : un WO approuvé est consommé en one-shot (audit Codex
+v0.2.0) — pas de relance possible sur le même. Itération rapide = re-discuter
+avec les IA, regénérer, re-approuver.
 
 Désactivable dans **Paramètres → Vérification croisée**.
 
