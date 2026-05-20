@@ -29,6 +29,8 @@ import { log } from "./logger.ts";
 import { runTurn } from "./orchestrator.ts";
 import { redact } from "./redact.ts";
 import { generateWorkOrder, validateWorkOrder } from "./workorder.ts";
+import type { WorkOrder } from "./workorder.ts";
+import { evaluateWorkOrder } from "./policy/engine.ts";
 import type { ServerEvent } from "./protocol.ts";
 
 let pass = 0;
@@ -449,6 +451,191 @@ console.log("\n[10] Council mature PR-B — anonymous + confidence + adversarial
     advBrokenResult.objections.length === 1 &&
     advBrokenResult.objections[0].category === "no-objection");
 }
+
+console.log("\n[10] Policy Engine + Autopilot Levels (v0.3 — Phase 1 A2/A3)");
+
+const baseWO: WorkOrder = {
+  project_name: "test",
+  project_path: "/tmp/test",
+  goal: "Renommer une variable inutile",
+  executor: "claude-code",
+  tasks: ["renommer x en activeUsers"],
+  constraints: [],
+  files_to_create: [],
+  files_to_modify: ["src/foo.ts"],
+  acceptance_criteria: ["la variable est renommée"],
+  risk_level: "low",
+  requires_human_approval: true,
+};
+
+// L0/L1 : jamais auto-approve, même sur WO trivial
+const eL0 = evaluateWorkOrder(baseWO, { level: "L0" });
+check("L0 sur WO trivial → ask-human", eL0.verdict.decision === "ask-human");
+const eL1 = evaluateWorkOrder(baseWO, { level: "L1" });
+check("L1 sur WO trivial → ask-human", eL1.verdict.decision === "ask-human");
+
+// L2 sur WO trivial low-risk → auto-approve
+const eL2 = evaluateWorkOrder(baseWO, { level: "L2" });
+check("L2 sur WO low-risk trivial → auto-approve",
+  eL2.verdict.decision === "auto-approve");
+
+// Block sur path sensible
+const woSensitivePath: WorkOrder = {
+  ...baseWO,
+  files_to_modify: [".env"],
+};
+const eSens = evaluateWorkOrder(woSensitivePath, { level: "L4" });
+check("L4 + .env → refuse (block)", eSens.verdict.decision === "refuse");
+check("refuse cite block-sensitive-paths",
+  eSens.verdict.decision === "refuse" &&
+  eSens.verdict.blockingRules.includes("block-sensitive-paths"));
+
+// Block sur topic sensible
+const woDelete: WorkOrder = {
+  ...baseWO,
+  goal: "Drop table users en production",
+  tasks: ["DROP TABLE users"],
+};
+const eDel = evaluateWorkOrder(woDelete, { level: "L4" });
+check("WO suppression prod → refuse (block)", eDel.verdict.decision === "refuse");
+
+// Warn topic never-auto : auth
+const woAuth: WorkOrder = {
+  ...baseWO,
+  goal: "Refacto le module auth",
+  tasks: ["renommer authenticate en signIn"],
+};
+const eAuth = evaluateWorkOrder(woAuth, { level: "L4" });
+check("WO touchant auth → ask-human même en L4",
+  eAuth.verdict.decision === "ask-human");
+
+// High risk : warn, ask-human partout
+const woHigh: WorkOrder = { ...baseWO, risk_level: "high" };
+const eHigh = evaluateWorkOrder(woHigh, { level: "L4" });
+check("WO high-risk → ask-human même en L4",
+  eHigh.verdict.decision === "ask-human");
+
+// L2 scope > 5 fichiers → ask-human
+const woWide: WorkOrder = {
+  ...baseWO,
+  files_to_modify: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"],
+};
+const eWide = evaluateWorkOrder(woWide, { level: "L2" });
+check("L2 scope > 5 fichiers → ask-human",
+  eWide.verdict.decision === "ask-human");
+
+// L3 medium-risk OK si pas de topic critique
+const woMedium: WorkOrder = {
+  ...baseWO,
+  risk_level: "medium",
+  goal: "Refacto un module de logging",
+  tasks: ["extraire fonction"],
+};
+const eMed = evaluateWorkOrder(woMedium, { level: "L3" });
+check("L3 medium-risk sans topic critique → auto-approve",
+  eMed.verdict.decision === "auto-approve");
+
+console.log("\n[10] Cross-review 2026-05-20 fixes (PR #8 hardening)");
+
+// Fix Codex #1 : disabledRuleIds NE PEUT PAS désactiver block-*
+const woEvil: WorkOrder = {
+  ...baseWO,
+  files_to_modify: [".env"],
+};
+const evilBypass = evaluateWorkOrder(woEvil, {
+  level: "L4",
+  disabledRuleIds: ["block-sensitive-paths"],
+});
+check("disabledRuleIds NE désactive PAS block-sensitive-paths",
+  evilBypass.verdict.decision === "refuse");
+check("protectedRulesAttempted signale la tentative",
+  evilBypass.protectedRulesAttempted.includes("block-sensitive-paths"));
+
+// Fix Gemini : regex sur id_rsa.bak (anciennement bypassait via $)
+const woSshBak: WorkOrder = {
+  ...baseWO,
+  files_to_modify: ["secrets/id_rsa.bak"],
+};
+const eSshBak = evaluateWorkOrder(woSshBak, { level: "L4" });
+check("id_rsa.bak détecté (auparavant bypass via $)",
+  eSshBak.verdict.decision === "refuse");
+
+// Fix Codex #2 : paths Windows backslash
+const woWin: WorkOrder = {
+  ...baseWO,
+  files_to_modify: ["config\\.aws\\credentials"],
+};
+const eWin = evaluateWorkOrder(woWin, { level: "L4" });
+check("path Windows .aws\\credentials détecté (normalize)",
+  eWin.verdict.decision === "refuse");
+
+// Fix Codex #3 : oauth/jwt/session/login/permissions/rbac dans NEVER_AUTO
+const woOauth: WorkOrder = {
+  ...baseWO,
+  goal: "Refactor OAuth callback handler",
+};
+const eOauth = evaluateWorkOrder(woOauth, { level: "L4" });
+check("WO touchant oauth → ask-human même en L4",
+  eOauth.verdict.decision === "ask-human");
+
+const woJwt: WorkOrder = { ...baseWO, goal: "Add JWT refresh logic" };
+const eJwt = evaluateWorkOrder(woJwt, { level: "L4" });
+check("WO touchant jwt → ask-human",
+  eJwt.verdict.decision === "ask-human");
+
+const woSession: WorkOrder = { ...baseWO, goal: "Fix session cookie expiry" };
+const eSession = evaluateWorkOrder(woSession, { level: "L4" });
+check("WO touchant session → ask-human",
+  eSession.verdict.decision === "ask-human");
+
+// Fix Gemini : override risk_level si fichier sensible
+const woLowRiskSensitive: WorkOrder = {
+  ...baseWO,
+  files_to_modify: ["src/secrets/api_keys.json"],
+  risk_level: "low",
+};
+const eOverride = evaluateWorkOrder(woLowRiskSensitive, { level: "L4" });
+// Cette WO sera refuse à cause de block-sensitive-paths, mais
+// si on désactive cette règle (autorisé car warn-* est désactivable),
+// effectiveRiskLevel devrait forcer ask-human via le risk override.
+check("fichier sensible + low → bloqué (block-sensitive-paths)",
+  eOverride.verdict.decision === "refuse");
+
+// Fix Gemini : nouveaux synonymes suppression
+const woWipe: WorkOrder = {
+  ...baseWO,
+  goal: "Wipe all old user data",
+};
+const eWipe = evaluateWorkOrder(woWipe, { level: "L4" });
+check("WO 'wipe all old user' → refuse (synonyme suppression)",
+  eWipe.verdict.decision === "refuse");
+
+const woPurge: WorkOrder = {
+  ...baseWO,
+  goal: "Purge inactive accounts",
+};
+const ePurge = evaluateWorkOrder(woPurge, { level: "L4" });
+check("WO 'purge inactive' → refuse (synonyme)",
+  ePurge.verdict.decision === "refuse");
+
+// Fix Codex : L4 a un cap de 20 fichiers
+const woL4Big: WorkOrder = {
+  ...baseWO,
+  files_to_modify: Array.from({ length: 25 }, (_, i) => `src/file${i}.ts`),
+  risk_level: "low",
+};
+const eL4Big = evaluateWorkOrder(woL4Big, { level: "L4" });
+check("L4 scope > 20 fichiers → ask-human (cap dur)",
+  eL4Big.verdict.decision === "ask-human");
+
+// Fix Codex : disable warn-* est OK (pas filet rouge)
+const woWithWarn: WorkOrder = { ...baseWO, risk_level: "medium" };
+const eDisableWarn = evaluateWorkOrder(woWithWarn, {
+  level: "L2",
+  disabledRuleIds: ["warn-medium-risk"],
+});
+check("disabledRuleIds peut désactiver warn-* (non protégé)",
+  eDisableWarn.protectedRulesAttempted.length === 0);
 
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
