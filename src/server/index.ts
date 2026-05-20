@@ -1,6 +1,15 @@
-// Serveur local boby : API REST + WebSocket temps réel.
-// Écoute uniquement sur 127.0.0.1 — outil strictement local et personnel.
-import { existsSync, realpathSync, statSync } from "node:fs";
+// Serveur boby : API REST + WebSocket temps réel.
+// Écoute sur 127.0.0.1 par défaut ; l'accès mobile se fait explicitement via
+// COUNCIL_HOST=0.0.0.0 ou un proxy de confiance (Tailscale Serve, etc.).
+
+// Audit Codex P0 : umask 077 AVANT tout autre import qui crée des fichiers.
+// Garantit que tout fichier créé par le process (DB, logs, attachments…)
+// naît avec des perms strictes (0600 / 0700) — pas lisible par les autres
+// comptes locaux. Idempotent et harmless si déjà set.
+process.umask(0o077);
+
+import { chmodSync, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { basename, resolve, sep } from "node:path";
 import Fastify, { type FastifyRequest } from "fastify";
 import websocket from "@fastify/websocket";
@@ -110,9 +119,91 @@ const ALLOWED_ORIGINS = new Set([
   `http://127.0.0.1:${PORT}`,
   ...EXTRA_ORIGINS,
 ]);
-function originAllowed(origin: string | undefined): boolean {
+function originAllowed(origin: string | undefined, requestHost?: string): boolean {
   // Pas d'Origin = appel non-navigateur (curl, tests) → toléré en local.
-  return !origin || ALLOWED_ORIGINS.has(origin);
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+
+  // Mobile / PWA / Tailscale : si l'UI est servie par ce backend sous
+  // http(s)://<host>:<port>, l'Origin navigateur doit correspondre au Host
+  // de la requête. On garde donc la protection anti-origin tierce sans
+  // exiger de pré-déclarer chaque IP LAN/Tailscale dans BOBY_EXTRA_ORIGINS.
+  if (requestHost) {
+    try {
+      const u = new URL(origin);
+      const protoOk = u.protocol === "http:" || u.protocol === "https:";
+      if (protoOk && u.host.toLowerCase() === requestHost.toLowerCase()) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+const HOST = process.env.COUNCIL_HOST || "127.0.0.1";
+
+function isRemoteBind(host: string): boolean {
+  return !["127.0.0.1", "localhost", "::1"].includes(host);
+}
+
+function isTailscaleIPv4(ip: string): boolean {
+  const [a, b] = ip.split(".").map(Number);
+  return a === 100 && b >= 64 && b <= 127;
+}
+
+function isPrivateIPv4(ip: string): boolean {
+  const [a, b] = ip.split(".").map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function mobileAccessInfo(): {
+  bindHost: string;
+  remoteEnabled: boolean;
+  publicUrl: string | null;
+  urls: Array<{ label: string; url: string; kind: "public" | "tailscale" | "lan" | "other" }>;
+} {
+  const urls: Array<{ label: string; url: string; kind: "public" | "tailscale" | "lan" | "other" }> = [];
+  const seen = new Set<string>();
+  const add = (
+    label: string,
+    url: string,
+    kind: "public" | "tailscale" | "lan" | "other",
+  ): void => {
+    const clean = url.replace(/\/+$/, "");
+    if (seen.has(clean)) return;
+    seen.add(clean);
+    urls.push({ label, url: clean, kind });
+  };
+
+  const publicUrl = (process.env.BOBY_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+  if (publicUrl) add("URL publique / Tailscale Serve", publicUrl, "public");
+
+  for (const [name, entries] of Object.entries(networkInterfaces())) {
+    for (const net of entries ?? []) {
+      if (net.internal || net.family !== "IPv4") continue;
+      const kind = isTailscaleIPv4(net.address)
+        ? "tailscale"
+        : isPrivateIPv4(net.address)
+          ? "lan"
+          : "other";
+      const label =
+        kind === "tailscale"
+          ? `Tailscale (${name})`
+          : kind === "lan"
+            ? `Réseau local (${name})`
+            : `Réseau (${name})`;
+      add(label, `http://${net.address}:${PORT}`, kind);
+    }
+  }
+
+  return {
+    bindHost: HOST,
+    remoteEnabled: isRemoteBind(HOST) || publicUrl.length > 0,
+    publicUrl: publicUrl || null,
+    urls,
+  };
 }
 
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
@@ -242,7 +333,7 @@ function pruneRateBuckets(): void {
 
 // Contrôle d'origine + authentification sur toutes les requêtes REST.
 app.addHook("onRequest", async (req, reply) => {
-  if (!originAllowed(req.headers.origin)) {
+  if (!originAllowed(req.headers.origin, req.headers.host)) {
     await reply.code(403).send({ error: "Origin non autorisée" });
     return;
   }
@@ -346,7 +437,7 @@ const WS_RATE_MAX = 30; // sends par minute et par session
 const discussionControllers = new Map<string, AbortController>();
 
 app.get("/ws", { websocket: true }, (socket: WebSocket, req: FastifyRequest) => {
-  if (!originAllowed(req.headers.origin)) {
+  if (!originAllowed(req.headers.origin, req.headers.host)) {
     socket.close(1008, "origin non autorisée");
     return;
   }
@@ -952,6 +1043,7 @@ app.get("/api/settings", async () => ({
   ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
   autoVerify: autoVerifyEnabled(),
   port: PORT,
+  mobileAccess: mobileAccessInfo(),
 }));
 
 app.post("/api/settings/auto-verify", async (req) => {
@@ -996,13 +1088,42 @@ if (existsSync(distWeb)) {
 const BUILD_HASH = String(Date.now());
 
 // --- Démarrage -------------------------------------------------------------
+
+// 0. Rattrape les permissions des fichiers déjà existants sous data/.
+//    Audit Codex P0 : avant ce fix, les anciens fichiers DB/logs/audit
+//    étaient en 0644/0755 (créés sans umask serré) et restaient lisibles
+//    par tout autre compte local. Le umask en haut du fichier protège les
+//    NOUVELLES créations ; ici on traite l'historique en best-effort.
+tightenExistingPermissions(resolve(process.cwd(), "data"));
+
+function tightenExistingPermissions(root: string): void {
+  if (!existsSync(root)) return;
+  try {
+    chmodSync(root, 0o700);
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      const full = resolve(root, entry.name);
+      if (entry.isDirectory()) {
+        tightenExistingPermissions(full);
+      } else if (entry.isFile()) {
+        try { chmodSync(full, 0o600); } catch { /* file racing : on lâche */ }
+      }
+    }
+  } catch {
+    /* dossier disparu / perm denied : best-effort, on log pas pour pas spammer */
+  }
+}
+
 // 1. Token d'auth (créé une fois et stocké dans le Keychain ensuite).
 const authBoot = ensureAuthToken();
 if (authBoot.created) {
-  console.log("\n  ⚠️  Token d'authentification créé pour cette installation :");
-  console.log(`      ${authBoot.token}`);
-  console.log("  Copie-le dans l'écran de login. Il est aussi dans le Keychain");
-  console.log("  (service: council-chat, account: auth-token) pour récupération.\n");
+  // Audit Codex P0 : NE PAS imprimer le token en clair sur stdout. Le
+  // LaunchAgent redirige stdout vers ~/Library/Logs/hermes/api.log, ce
+  // qui faisait persister le token dans un fichier de log que d'autres
+  // comptes locaux pouvaient lire. Le token est dans le Keychain — on
+  // donne la commande de récupération à la place.
+  console.log("\n  ⚠️  Token d'authentification créé pour cette installation.");
+  console.log("  Récupère-le ainsi :");
+  console.log("    security find-generic-password -s council-chat -a auth-token -w\n");
   insertAuditEvent("auth.bootstrap", "system", { created: true });
 }
 
@@ -1065,7 +1186,6 @@ process.on("SIGHUP", () => gracefulShutdown("SIGHUP"));
 // AUDIT : 0.0.0.0 expose AUSSI sur d'autres interfaces (wifi local) — c'est
 // pourquoi on garde l'auth cookie + ALLOWED_ORIGINS. Sur un café public,
 // reste sur 127.0.0.1.
-const HOST = process.env.COUNCIL_HOST || "127.0.0.1";
 await app.listen({ port: PORT, host: HOST });
 log("event", { msg: "backend prêt", port: PORT });
 console.log(`\n  boby — backend : http://127.0.0.1:${PORT}`);

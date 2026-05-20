@@ -1,18 +1,27 @@
 // Persistance locale SQLite via le module natif node:sqlite.
 // Aucune dépendance native à compiler : node:sqlite est intégré à Node >= 22.
 import { DatabaseSync } from "node:sqlite";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
 
 const DB_PATH = resolve(process.cwd(), "data/council.sqlite");
-mkdirSync(dirname(DB_PATH), { recursive: true });
+// Audit Codex P0 : data/ contient conversations, sessions, audit log.
+// Dossier en 0700 + DB en 0600 pour qu'aucun autre compte local ne puisse
+// lire le contenu (avant : 0755/0644 par défaut).
+mkdirSync(dirname(DB_PATH), { recursive: true, mode: 0o700 });
+try { chmodSync(dirname(DB_PATH), 0o700); } catch { /* ok */ }
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA foreign_keys = ON;");
+// Audit Codex P0 : restreindre les permissions sur la DB (et ses
+// sidecar -shm / -wal créés par SQLite WAL).
+for (const suffix of ["", "-shm", "-wal", "-journal"]) {
+  try { chmodSync(DB_PATH + suffix, 0o600); } catch { /* fichier pas encore créé */ }
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS conversations (
@@ -739,6 +748,14 @@ export function consumeWorkOrder(id: string, runId: string): boolean {
 // Sert de cross-check : un attaquant qui drop des triggers SQL laisse une
 // divergence entre le fichier et la table. Permissions 0600 fixées au boot.
 const AUDIT_JSONL = resolve(process.cwd(), "data/audit.jsonl");
+// Audit Codex P0 : assure que le fichier audit JSONL existe avec perms
+// strictes même si le commentaire d'avant promettait 0600 sans l'appliquer.
+try {
+  if (!existsSync(AUDIT_JSONL)) {
+    appendFileSync(AUDIT_JSONL, ""); // touch
+  }
+  chmodSync(AUDIT_JSONL, 0o600);
+} catch { /* best-effort */ }
 
 export function insertAuditEvent(
   kind: string,

@@ -2,12 +2,16 @@
 // Un fichier par jour dans data/logs/. La journalisation ne doit JAMAIS
 // faire planter l'application : toute erreur d'écriture est avalée.
 // Tout secret patternisé est masqué AVANT écriture (redactor central).
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { redactDeep } from "./redact.ts";
 
 const LOG_DIR = resolve(process.cwd(), "data/logs");
-mkdirSync(LOG_DIR, { recursive: true });
+// Audit Codex P0 : dossier 0700 + fichiers 0600. Avant : 0755/0644 par
+// défaut, lisible par tout autre user local. Le log peut contenir des
+// payloads applicatifs (redactés mais sensibles tout de même).
+mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
+try { chmodSync(LOG_DIR, 0o700); } catch { /* ok */ }
 
 export type LogKind =
   | "event"
@@ -26,7 +30,11 @@ export function log(kind: LogKind, data: Record<string, unknown>): void {
   const line = JSON.stringify(entry);
   try {
     const day = new Date().toISOString().slice(0, 10);
-    appendFileSync(resolve(LOG_DIR, `${day}.jsonl`), line + "\n");
+    const logPath = resolve(LOG_DIR, `${day}.jsonl`);
+    appendFileSync(logPath, line + "\n");
+    // Best-effort : assure le 0600 même si le fichier vient juste d'être
+    // créé (audit Codex P0). Idempotent quand déjà tight.
+    try { chmodSync(logPath, 0o600); } catch { /* ok */ }
   } catch {
     // on n'interrompt jamais le flux applicatif pour un échec de log
   }
