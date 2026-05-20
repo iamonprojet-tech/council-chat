@@ -12,6 +12,9 @@ import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
+// Modèle élite par défaut : opus (alias vers Opus 4.7 actuel, 1M context).
+// Override via env CLAUDE_MODEL si besoin (ex: "sonnet" pour rapidité).
+const MODEL = process.env.CLAUDE_MODEL || "opus";
 
 export class ClaudeCliConnector implements Connector {
   readonly id = "claude";
@@ -41,7 +44,7 @@ export class ClaudeCliConnector implements Connector {
       prompt: string;
       contextPath?: string;
     };
-    const args = ["-p", "--output-format", "json"];
+    const args = ["-p", "--output-format", "json", "--model", MODEL];
     if (contextPath) {
       // Profil d'outils READ-ONLY pour le mode contexte projet. Allowlist
       // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est

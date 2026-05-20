@@ -14,6 +14,12 @@ import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
+// Pas de default forcé : avec un compte ChatGPT, Codex auto-sélectionne
+// le meilleur modèle disponible selon ta subscription (Plus/Pro/Team).
+// Les modèles `gpt-5`, `o3`, `gpt-5-codex` ne sont accessibles qu'avec une
+// clé API OpenAI directe, pas avec un compte ChatGPT (testé 2026-05-20).
+// CODEX_MODEL permet l'override si OpenAI ouvre les modèles à l'avenir.
+const MODEL = process.env.CODEX_MODEL;
 
 export class CodexCliConnector implements Connector {
   readonly id = "codex";
@@ -46,17 +52,21 @@ export class CodexCliConnector implements Connector {
     // Avec contexte projet → -C contextPath (read-only sandbox déjà actif).
     // Sans contexte → tmpdir (chat participant pur, ne touche pas à un projet).
     const cwd = contextPath ?? tmpdir();
+    const args = [
+      "exec",
+      "--sandbox", "read-only",
+      "--skip-git-repo-check",
+      "-C", cwd,
+      "--color", "never",
+      "--json",
+    ];
+    if (MODEL) {
+      args.push("-c", `model="${MODEL}"`);
+    }
+    args.push(prompt);
     const r = await runCli(
       CLI,
-      [
-        "exec",
-        "--sandbox", "read-only",
-        "--skip-git-repo-check",
-        "-C", cwd,
-        "--color", "never",
-        "--json",
-        prompt,
-      ],
+      args,
       { cwd, timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
     );
     if (r.code !== 0 && !r.stdout.trim()) {

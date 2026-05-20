@@ -12,6 +12,11 @@ import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
+// Modèle élite par défaut : gemini-2.5-pro (le plus puissant accessible
+// avec Google AI Ultra). Override via env GEMINI_MODEL si besoin (ex:
+// "gemini-2.5-flash" pour la rapidité, "gemini-2.5-flash-lite" pour les
+// requêtes très simples).
+const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-pro";
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
@@ -57,7 +62,7 @@ export class GeminiCliConnector implements Connector {
       ? prompt
       : "[…début du contexte tronqué pour rester sous la limite Gemini…]\n\n" +
         prompt.slice(prompt.length - MAX_LEN);
-    const r = await runCli(CLI, ["-p", safePrompt], {
+    const r = await runCli(CLI, ["-m", MODEL, "-p", safePrompt], {
       cwd: contextPath,
       // 180s : marge pour un prompt 8 KB en condition réelle (l'API
       // Google peut latencer 30-60s sur tonnages volumineux + retry interne).

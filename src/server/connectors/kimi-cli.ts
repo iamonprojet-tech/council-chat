@@ -18,6 +18,10 @@ import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.KIMI_CLI || "kimi";
+// Pas de default forcé : le CLI Kimi pointe déjà sur le meilleur modèle
+// dispo (K2 actuellement). Override via env KIMI_MODEL si Moonshot
+// publie une variante (ex: kimi-k2-0905-preview, kimi-latest).
+const MODEL = process.env.KIMI_MODEL;
 
 export class KimiCliConnector implements Connector {
   readonly id = "kimi";
@@ -41,21 +45,23 @@ export class KimiCliConnector implements Connector {
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
     const prompt = handle.internal as string;
+    const kimiArgs = [
+      "--print",
+      "--output-format", "stream-json",
+      "--prompt", prompt,
+      "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
+      // --no-thinking : désactive le mode reasoning du modèle. Bibi
+      // signalait que Kimi « tournait en rond » — c'était le thinking
+      // qui prenait 3-5 min par requête. Sans thinking, on tombe sur
+      // ~5s de latence (test direct : 4.7s pour « bonjour »). Le
+      // tradeoff : la qualité de réponse est légèrement moindre, mais
+      // pour un chat de groupe c'est largement suffisant.
+      "--no-thinking",
+    ];
+    if (MODEL) kimiArgs.push("--model", MODEL);
     const r = await runCli(
       CLI,
-      [
-        "--print",
-        "--output-format", "stream-json",
-        "--prompt", prompt,
-        "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
-        // --no-thinking : désactive le mode reasoning du modèle. Bibi
-        // signalait que Kimi « tournait en rond » — c'était le thinking
-        // qui prenait 3-5 min par requête. Sans thinking, on tombe sur
-        // ~5s de latence (test direct : 4.7s pour « bonjour »). Le
-        // tradeoff : la qualité de réponse est légèrement moindre, mais
-        // pour un chat de groupe c'est largement suffisant.
-        "--no-thinking",
-      ],
+      kimiArgs,
       // Sans thinking, 90s est plus que suffisant. Si on dépasse,
       // c'est une vraie panne (auth ou réseau) — fail vite.
       { timeoutMs: 90_000, env: safeEnv(ENV_PROFILES.kimi) },
