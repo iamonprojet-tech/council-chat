@@ -14,12 +14,15 @@ import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
-// Pas de default forcé : avec un compte ChatGPT, Codex auto-sélectionne
-// le meilleur modèle disponible selon ta subscription (Plus/Pro/Team).
-// Les modèles `gpt-5`, `o3`, `gpt-5-codex` ne sont accessibles qu'avec une
-// clé API OpenAI directe, pas avec un compte ChatGPT (testé 2026-05-20).
-// CODEX_MODEL permet l'override si OpenAI ouvre les modèles à l'avenir.
-const MODEL = process.env.CODEX_MODEL;
+// Mode élite : gpt-5.5 (le plus puissant accessible avec compte ChatGPT,
+// recommandé par OpenAI pour refactor/tests complexes).
+// Testé 2026-05-20 : gpt-5.5 répond en ~9s, gpt-5.4 en ~4s.
+// Override via env CODEX_MODEL si Bibi veut basculer sur gpt-5.4 (rapide)
+// ou gpt-5.4-mini (très rapide, tâches simples).
+// IMPORTANT : les noms `gpt-5`, `o3`, `gpt-5-codex` (sans le .x) ne sont
+// PAS valides via compte ChatGPT — testé refusés avec
+// `invalid_request_error : not supported with ChatGPT account`.
+const MODEL = process.env.CODEX_MODEL || "gpt-5.5";
 
 export class CodexCliConnector implements Connector {
   readonly id = "codex";
