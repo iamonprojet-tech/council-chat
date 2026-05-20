@@ -1341,5 +1341,75 @@ console.log("\n[14] Perplexity Sonar + Chat connector + Keychain fallback + budg
   else delete process.env.PERPLEXITY_API_KEY;
 }
 
+console.log("\n[15] Pre-execution sandbox — scaffolding (Phase 2.1)");
+
+{
+  const { execSync } = await import("node:child_process");
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const {
+    createSandboxBranch, captureDiff, captureDiffStats, listChangedFiles,
+    cleanupSandboxBranch, currentBranch, currentSha,
+  } = await import("./sandbox/git_sandbox.ts");
+  const { addAllowedRoot } = await import("./executor.ts");
+
+  const tmp = mkdtempSync(join(tmpdir(), "boby-sandbox-test-"));
+  try {
+    execSync("git init -q", { cwd: tmp });
+    execSync("git config user.email 'test@boby'", { cwd: tmp });
+    execSync("git config user.name 'boby-test'", { cwd: tmp });
+    writeFileSync(join(tmp, "README.md"), "# initial\n");
+    execSync("git add . && git commit -q -m init", { cwd: tmp });
+    addAllowedRoot(tmp);
+
+    const initialBranch = currentBranch(tmp);
+    const initialSha = currentSha(tmp);
+    check("sandbox: currentBranch non-vide", initialBranch.length > 0);
+    check("sandbox: currentSha 40 chars", initialSha.length === 40);
+
+    const branch = createSandboxBranch(tmp, "wo-test-abc-123");
+    check("createSandboxBranch préfixe sandbox/",
+      branch.name.startsWith("sandbox/wo-test-abc-123-"));
+    check("branch.baseSha === initialSha", branch.baseSha === initialSha);
+    check("checked out sur la nouvelle branche",
+      currentBranch(tmp) === branch.name);
+
+    writeFileSync(join(tmp, "new-file.txt"), "hello from sandbox\n");
+    writeFileSync(join(tmp, "README.md"), "# initial\n# modifié\n");
+    execSync("git add . && git commit -q -m 'sandbox mod'", { cwd: tmp });
+
+    const { diff, truncated } = captureDiff(tmp, branch.baseSha);
+    check("captureDiff contient new-file.txt", diff.includes("new-file.txt"));
+    check("captureDiff inclut '+hello from sandbox'",
+      diff.includes("+hello from sandbox"));
+    check("captureDiff non tronqué pour petit diff", truncated === false);
+
+    const stats = captureDiffStats(tmp, branch.baseSha);
+    check("diffStats filesChanged = 2", stats.filesChanged === 2);
+    check("diffStats additions > 0", stats.additions > 0);
+
+    const changed = listChangedFiles(tmp, branch.baseSha);
+    check("listChangedFiles inclut new-file.txt",
+      changed.includes("new-file.txt"));
+
+    const cleanResult = cleanupSandboxBranch(tmp, branch, initialBranch);
+    check("cleanupSandboxBranch ok", cleanResult.cleaned === true);
+    check("retour sur initialBranch après cleanup",
+      currentBranch(tmp) === initialBranch);
+
+    // Path hors allowlist → throw
+    let threwForBadPath = false;
+    try {
+      currentSha("/tmp/non-allowlisted-xyz-" + Date.now());
+    } catch {
+      threwForBadPath = true;
+    }
+    check("verifyProjectPath rejette hors allowlist", threwForBadPath);
+  } finally {
+    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* ok */ }
+  }
+}
+
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
