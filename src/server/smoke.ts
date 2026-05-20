@@ -29,6 +29,8 @@ import { log } from "./logger.ts";
 import { runTurn } from "./orchestrator.ts";
 import { redact } from "./redact.ts";
 import { generateWorkOrder, validateWorkOrder } from "./workorder.ts";
+import type { WorkOrder } from "./workorder.ts";
+import { evaluateWorkOrder } from "./policy/engine.ts";
 import type { ServerEvent } from "./protocol.ts";
 
 let pass = 0;
@@ -268,6 +270,7 @@ const memD = appendProjectDecision(proj2.id, {
 });
 check("appendProjectDecision est append-only", memD.decisions.length === 2);
 
+<<<<<<< HEAD
 console.log("\n[9] Council mature — consensus tiers + profils experts (v0.4 Phase 3 PR-A)");
 
 {
@@ -449,6 +452,89 @@ console.log("\n[10] Council mature PR-B — anonymous + confidence + adversarial
     advBrokenResult.objections.length === 1 &&
     advBrokenResult.objections[0].category === "no-objection");
 }
+
+console.log("\n[10] Policy Engine + Autopilot Levels (v0.3 — Phase 1 A2/A3)");
+
+const baseWO: WorkOrder = {
+  project_name: "test",
+  project_path: "/tmp/test",
+  goal: "Renommer une variable inutile",
+  executor: "claude-code",
+  tasks: ["renommer x en activeUsers"],
+  constraints: [],
+  files_to_create: [],
+  files_to_modify: ["src/foo.ts"],
+  acceptance_criteria: ["la variable est renommée"],
+  risk_level: "low",
+  requires_human_approval: true,
+};
+
+// L0/L1 : jamais auto-approve, même sur WO trivial
+const eL0 = evaluateWorkOrder(baseWO, { level: "L0" });
+check("L0 sur WO trivial → ask-human", eL0.verdict.decision === "ask-human");
+const eL1 = evaluateWorkOrder(baseWO, { level: "L1" });
+check("L1 sur WO trivial → ask-human", eL1.verdict.decision === "ask-human");
+
+// L2 sur WO trivial low-risk → auto-approve
+const eL2 = evaluateWorkOrder(baseWO, { level: "L2" });
+check("L2 sur WO low-risk trivial → auto-approve",
+  eL2.verdict.decision === "auto-approve");
+
+// Block sur path sensible
+const woSensitivePath: WorkOrder = {
+  ...baseWO,
+  files_to_modify: [".env"],
+};
+const eSens = evaluateWorkOrder(woSensitivePath, { level: "L4" });
+check("L4 + .env → refuse (block)", eSens.verdict.decision === "refuse");
+check("refuse cite block-sensitive-paths",
+  eSens.verdict.decision === "refuse" &&
+  eSens.verdict.blockingRules.includes("block-sensitive-paths"));
+
+// Block sur topic sensible
+const woDelete: WorkOrder = {
+  ...baseWO,
+  goal: "Drop table users en production",
+  tasks: ["DROP TABLE users"],
+};
+const eDel = evaluateWorkOrder(woDelete, { level: "L4" });
+check("WO suppression prod → refuse (block)", eDel.verdict.decision === "refuse");
+
+// Warn topic never-auto : auth
+const woAuth: WorkOrder = {
+  ...baseWO,
+  goal: "Refacto le module auth",
+  tasks: ["renommer authenticate en signIn"],
+};
+const eAuth = evaluateWorkOrder(woAuth, { level: "L4" });
+check("WO touchant auth → ask-human même en L4",
+  eAuth.verdict.decision === "ask-human");
+
+// High risk : warn, ask-human partout
+const woHigh: WorkOrder = { ...baseWO, risk_level: "high" };
+const eHigh = evaluateWorkOrder(woHigh, { level: "L4" });
+check("WO high-risk → ask-human même en L4",
+  eHigh.verdict.decision === "ask-human");
+
+// L2 scope > 5 fichiers → ask-human
+const woWide: WorkOrder = {
+  ...baseWO,
+  files_to_modify: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"],
+};
+const eWide = evaluateWorkOrder(woWide, { level: "L2" });
+check("L2 scope > 5 fichiers → ask-human",
+  eWide.verdict.decision === "ask-human");
+
+// L3 medium-risk OK si pas de topic critique
+const woMedium: WorkOrder = {
+  ...baseWO,
+  risk_level: "medium",
+  goal: "Refacto un module de logging",
+  tasks: ["extraire fonction"],
+};
+const eMed = evaluateWorkOrder(woMedium, { level: "L3" });
+check("L3 medium-risk sans topic critique → auto-approve",
+  eMed.verdict.decision === "auto-approve");
 
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
