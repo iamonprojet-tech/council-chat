@@ -543,6 +543,30 @@ console.log("\n[12] Web Search MCP — DuckDuckGo + Brave (v0.4 S2.b/S2.c)");
   check("DDG query vide → error",
     ddgEmpty.ok === false && (ddgEmpty.error ?? "").includes("query vide"));
 
+  // Cross-review fixes : cap runtime query trop longue
+  const longQuery = "a".repeat(600);
+  const ddgLong = await ddg.call("search", { query: longQuery });
+  check("DDG query > 500 chars → error (cap runtime)",
+    ddgLong.ok === false && (ddgLong.error ?? "").includes("trop longue"));
+
+  const braveLong = await brave.call("search", { query: longQuery });
+  check("Brave query > 500 chars → error (cap runtime)",
+    braveLong.ok === false &&
+    ((braveLong.error ?? "").includes("trop longue") ||
+     (braveLong.error ?? "").includes("API_KEY")));
+
+  // Brave count invalide
+  const restoreKey = process.env.BRAVE_SEARCH_API_KEY;
+  process.env.BRAVE_SEARCH_API_KEY = "fake-test-key";
+  const braveBadCount = await brave.call("search", { query: "test", count: 999 });
+  check("Brave count > 20 → error (cap runtime)",
+    braveBadCount.ok === false && (braveBadCount.error ?? "").includes("count invalide"));
+  const braveBadCountNeg = await brave.call("search", { query: "test", count: 0 });
+  check("Brave count 0 → error (cap runtime)",
+    braveBadCountNeg.ok === false && (braveBadCountNeg.error ?? "").includes("count invalide"));
+  if (restoreKey) process.env.BRAVE_SEARCH_API_KEY = restoreKey;
+  else delete process.env.BRAVE_SEARCH_API_KEY;
+
   _clearMCPRegistry();
 }
 

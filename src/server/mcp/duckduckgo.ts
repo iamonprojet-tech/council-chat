@@ -84,21 +84,31 @@ export class DuckDuckGoMCPServer implements MCPServer {
     if (!query.trim()) {
       return { ok: false, content: null, error: "query vide", latencyMs: 0 };
     }
+    // Cap runtime suite audit Codex/Gemini : le schéma limite à 500 mais
+    // on double-check au runtime (caller interne qui contourne le schéma
+    // → DoS / quota burn possible).
+    if (query.length > 500) {
+      return {
+        ok: false,
+        content: null,
+        error: `query trop longue (${query.length} > 500)`,
+        latencyMs: 0,
+      };
+    }
 
     const url =
       ENDPOINT +
       `?q=${encodeURIComponent(query)}` +
       `&format=json&no_html=1&skip_disambig=1`;
     const t0 = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10_000);
       const r = await fetch(url, {
         method: "GET",
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
         signal: controller.signal,
       });
-      clearTimeout(timeout);
       if (!r.ok) {
         return {
           ok: false,
@@ -107,6 +117,9 @@ export class DuckDuckGoMCPServer implements MCPServer {
           latencyMs: Date.now() - t0,
         };
       }
+      // Le timeout couvre AUSSI la lecture du body (r.json()), pas
+      // seulement fetch(). Suite audit Codex : si serveur upstream
+      // envoie un body lent, on doit pouvoir abort.
       const json = (await r.json()) as DDGResponse;
       return {
         ok: true,
@@ -120,14 +133,21 @@ export class DuckDuckGoMCPServer implements MCPServer {
         error: `fetch DDG échec : ${err instanceof Error ? err.message : String(err)}`,
         latencyMs: Date.now() - t0,
       };
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
   async healthCheck(): Promise<MCPServerHealth> {
+    // Timeout 5s pour le healthcheck — éviter de bloquer le démarrage
+    // si DDG est injoignable.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5_000);
     try {
       const r = await fetch(ENDPOINT + "?q=ping&format=json", {
         method: "GET",
         headers: { "User-Agent": USER_AGENT },
+        signal: controller.signal,
       });
       return r.ok
         ? { ok: true, detail: "DDG Instant Answer répond" }
@@ -137,6 +157,8 @@ export class DuckDuckGoMCPServer implements MCPServer {
         ok: false,
         detail: `DDG injoignable : ${err instanceof Error ? err.message : String(err)}`,
       };
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }

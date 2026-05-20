@@ -86,15 +86,30 @@ export class BraveSearchMCPServer implements MCPServer {
     if (!query.trim()) {
       return { ok: false, content: null, error: "query vide", latencyMs: 0 };
     }
-    const count = typeof params.count === "number" ? params.count : 10;
+    // Cap runtime suite audit Codex/Gemini.
+    if (query.length > 500) {
+      return {
+        ok: false, content: null,
+        error: `query trop longue (${query.length} > 500)`, latencyMs: 0,
+      };
+    }
+    // Cap count : schema limite à 20, double check runtime.
+    const requestedCount = typeof params.count === "number" ? params.count : 10;
+    if (requestedCount < 1 || requestedCount > 20 || !Number.isInteger(requestedCount)) {
+      return {
+        ok: false, content: null,
+        error: `count invalide : ${requestedCount} (entre 1 et 20)`, latencyMs: 0,
+      };
+    }
+    const count = requestedCount;
     const url =
       ENDPOINT +
       `?q=${encodeURIComponent(query)}&count=${count}`;
 
     const t0 = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10_000);
       const r = await fetch(url, {
         method: "GET",
         headers: {
@@ -103,7 +118,6 @@ export class BraveSearchMCPServer implements MCPServer {
         },
         signal: controller.signal,
       });
-      clearTimeout(timeout);
       if (!r.ok) {
         return {
           ok: false,
@@ -112,6 +126,7 @@ export class BraveSearchMCPServer implements MCPServer {
           latencyMs: Date.now() - t0,
         };
       }
+      // Timeout couvre aussi r.json() (suite audit Codex).
       const json = (await r.json()) as BraveResponse;
       return {
         ok: true,
@@ -125,6 +140,8 @@ export class BraveSearchMCPServer implements MCPServer {
         error: `fetch Brave échec : ${err instanceof Error ? err.message : String(err)}`,
         latencyMs: Date.now() - t0,
       };
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
