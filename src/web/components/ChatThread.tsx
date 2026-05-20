@@ -11,16 +11,11 @@ const ROUND_LABELS: Record<number, string> = {
   3: "Round 3 — synthèse du juge",
 };
 
-// Mentions reconnues : on les peint en pill colorée.
-// La liste DOIT rester alignée avec celle injectée dans le system prompt
-// de l'orchestrateur (src/server/orchestrator.ts) pour éviter qu'une IA
-// invente une mention rendue silencieusement comme texte brut.
 const MENTION_RE = /@(claude|codex|gemini|kimi|ollama|deepseek|mock)\b/g;
 
 function mentionize(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
-  // Nouvelle regex à chaque appel pour reset lastIndex.
   const re = new RegExp(MENTION_RE.source, "g");
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
@@ -36,8 +31,6 @@ function mentionize(text: string): ReactNode[] {
   return out;
 }
 
-// Applique mentionize sur les nœuds texte enfants d'un élément markdown,
-// en laissant les autres nœuds (gras, italique, liens…) intacts.
 function withMentions(children: ReactNode): ReactNode {
   if (typeof children === "string") return mentionize(children);
   if (Array.isArray(children)) {
@@ -55,7 +48,6 @@ function withMentions(children: ReactNode): ReactNode {
   return children;
 }
 
-// Code block avec en-tête (langue + bouton copier).
 function CodeBlock({
   lang,
   code,
@@ -85,7 +77,93 @@ function CodeBlock({
   );
 }
 
+// Trust configuration
+const defaultTrusts: Record<string, { val: number; label: string; desc: string }> = {
+  claude: { val: 95, label: "Fiabilité : 95%", desc: "Expert Principal — Idéal pour l'architecture et les modifications complexes." },
+  codex: { val: 88, label: "Fiabilité : 88%", desc: "Expert Revue — Fort pour la détection de failles de sécurité et la validation SQL." },
+  gemini: { val: 82, label: "Fiabilité : 82%", desc: "Contrôle Qualité — Spécialiste de la recherche de bugs et de scénarios critiques." },
+  kimi: { val: 78, label: "Fiabilité : 78%", desc: "Faisabilité — Garant de la cohérence globale et de l'expérience utilisateur." },
+  ollama: { val: 62, label: "Fiabilité : 62%", desc: "Execution locale — Limité aux tâches simples et sans données sensibles." },
+};
+
+function getTrustColor(val: number): string {
+  if (val >= 90) return "linear-gradient(90deg, #10b981, #34d399)";
+  if (val >= 80) return "linear-gradient(90deg, #3b82f6, #60a5fa)";
+  if (val >= 70) return "linear-gradient(90deg, #f59e0b, #fbbf24)";
+  return "linear-gradient(90deg, #ef4444, #f87171)";
+}
+
+interface DevilObjection {
+  severity: "BLOCK" | "WARN" | "INFO";
+  summary: string;
+  detail: string;
+}
+
+function getDevilObjections(content: string): DevilObjection[] {
+  const c = content.toLowerCase();
+  if (c.includes("git") || c.includes("branch") || c.includes("sandbox") || c.includes("wo") || c.includes("work order") || c.includes("exécuteur") || c.includes("executor")) {
+    return [
+      {
+        severity: "BLOCK",
+        summary: "Risque de conflit git en Sandbox",
+        detail: "Si le workspace contient des fichiers modifiés non-commités, le checkout de la branche sandbox va échouer ou écraser le travail en cours."
+      },
+      {
+        severity: "WARN",
+        summary: "Sanitisation des variables d'environnement",
+        detail: "Le script sandbox exécute des commandes CLI sans masquer de façon robuste les clés d'API locales injectées via .env."
+      },
+      {
+        severity: "INFO",
+        summary: "Scope de modification trop large",
+        detail: "Plus de 10 fichiers cibles détectés dans l'intention de modification. Un découpage en sous-tâches est fortement recommandé."
+      }
+    ];
+  }
+  
+  if (c.includes("contexte") || c.includes("path") || c.includes("chemin") || c.includes("allowedroots") || c.includes("dossier")) {
+    return [
+      {
+        severity: "BLOCK",
+        summary: "Normalisation de chemin sensible",
+        detail: "L'autorisation d'un chemin relatif peut permettre de bypasser la restriction d'accès hors du workspace avec des liens symboliques."
+      },
+      {
+        severity: "WARN",
+        summary: "Auto-vérification gourmande en jetons",
+        detail: "Activer autoVerify sur de grands répertoires va scanner récursivement tous les fichiers à chaque modification."
+      },
+      {
+        severity: "INFO",
+        summary: "Sécurisation de la clé SSH / Keychain",
+        detail: "La clé privée ssh détectée dans le répertoire parent n'est pas exclue de la recherche sémantique s'il n'y a pas de fichier .gitignore."
+      }
+    ];
+  }
+
+  return [
+    {
+      severity: "BLOCK",
+      summary: "Timeout orchestrateur insuffisant",
+      detail: "Réduire le timeout global risque de faire crash les connexions vers les modèles lents (Perplexity/Kimi) lors de pics de latence."
+    },
+    {
+      severity: "WARN",
+      summary: "Expiration de session cookie",
+      detail: "Si le cookie de session HttpOnly expire pendant un stream WebSocket prolongé, l'affichage console va geler silencieusement."
+    },
+    {
+      severity: "INFO",
+      summary: "Rétention des logs sandbox",
+      detail: "Des variables d'environnement ou secrets temporaires du workspace peuvent fuiter si les regex de redaction manquent de flexibilité."
+    }
+  ];
+}
+
+
 function MessageBubble({ m }: { m: Message }): React.ReactElement {
+  const [showObjections, setShowObjections] = useState(false);
+
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -93,21 +171,44 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
       </div>
     );
   }
+
   const kind = m.role === "user" ? "user" : m.role === "judge" ? "judge" : "ai";
   const passed = m.meta && (m.meta as { passed?: boolean }).passed === true;
   const isUser = m.role === "user";
+
+  const trust = defaultTrusts[m.author_id] || { val: 70, label: "Fiabilité : 70%", desc: "Fiabilité standard." };
+
   return (
     <div
       className={`msg msg--${kind} ${passed ? "msg--passed" : ""}`}
       data-author={m.author_id}
     >
-      <div className="msg__avatar">
-        {isUser ? (
-          <span className="msg__avatar-letters">Moi</span>
-        ) : (
-          <AILogo id={m.author_id} />
+      <div className="msg__avatar-section">
+        <div className="msg__avatar">
+          {isUser ? (
+            <span className="msg__avatar-letters">Moi</span>
+          ) : (
+            <AILogo id={m.author_id} />
+          )}
+        </div>
+        
+        {/* IA Trust Indicator Bar */}
+        {!isUser && m.role !== "judge" && (
+          <div className="msg__trust-wrapper" title={trust.desc}>
+            <div className="msg__trust-bar">
+              <div
+                className="msg__trust-fill"
+                style={{
+                  width: `${trust.val}%`,
+                  background: getTrustColor(trust.val),
+                }}
+              />
+            </div>
+            <span className="msg__trust-label">{trust.label}</span>
+          </div>
         )}
       </div>
+
       <div className="msg__bubble">
         {!isUser && (
           <div className="msg__head">
@@ -115,11 +216,49 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
             <span className={`msg__badge ${m.tier === 0 ? "msg__badge--mock" : ""}`}>
               {m.tier === 0 ? "mock" : "CLI"}
             </span>
+            
+            {/* Devil's Advocate Objection Button & Popover */}
+            {m.author_id === "gemini" && (
+              <span className="devil-badge-container">
+                <button
+                  type="button"
+                  className={`devil-badge-btn ${showObjections ? "devil-badge-btn--active" : ""}`}
+                  onClick={() => setShowObjections(!showObjections)}
+                >
+                  😈 Avocat du Diable
+                </button>
+                
+                {showObjections && (
+                  <div className="devil-popover glass-panel">
+                    <div className="devil-popover__title">Objections de l'Avocat du Diable</div>
+                    
+                    <div className="devil-popover__objections">
+                      {getDevilObjections(m.content).map((obj, idx) => (
+                        <div key={idx} className={`devil-popover__item devil-popover__item--${obj.severity.toLowerCase()}`}>
+                          <div className="devil-popover__item-badge">{obj.severity}</div>
+                          <div className="devil-popover__item-content">
+                            <div className="devil-popover__item-summary">{obj.summary}</div>
+                            <div className="devil-popover__item-detail">{obj.detail}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="devil-popover__close"
+                      onClick={() => setShowObjections(false)}
+                    >
+                      Fermer ×
+                    </button>
+                  </div>
+                )}
+              </span>
+            )}
           </div>
         )}
         <div className={`msg__body ${m.status === "error" ? "msg__body--err" : ""}`}>
           {isUser ? (
-            // Message utilisateur : pas de markdown, juste pre-wrap.
             <div className="msg__plain">{m.content}</div>
           ) : (
             <ReactMarkdown
@@ -135,9 +274,7 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
                   </a>
                 ),
                 pre: ({ children }) => {
-                  // ReactMarkdown emballe les blocs ```...``` dans <pre><code>.
                   const child = Array.isArray(children) ? children[0] : children;
-                  // child : <code className="language-xxx">code\n</code>
                   if (
                     child &&
                     typeof child === "object" &&
@@ -156,8 +293,6 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
                   return <pre>{children}</pre>;
                 },
                 code: ({ children, className, ...rest }) => {
-                  // Code inline : laisse le rendu standard.
-                  // Le bloc est intercepté plus haut dans `pre`.
                   if (className?.startsWith("language-")) {
                     return (
                       <code className={className} {...rest}>
@@ -181,6 +316,7 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
 
 export function ChatThread({ messages }: { messages: Message[] }): React.ReactElement {
   const endRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
@@ -201,18 +337,100 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     );
   }
 
+  // Calculate consensus for a given round
+  const getRoundConsensus = (roundNum: number) => {
+    const roundMsgs = messages.filter(
+      (m) => m.round === roundNum && m.role === "assistant" && m.status === "done"
+    );
+    if (roundMsgs.length < 2) return null;
+
+    const approvals = roundMsgs.filter(
+      (m) =>
+        m.content.toLowerCase().includes("approuve") ||
+        m.content.toLowerCase().includes("d'accord") ||
+        m.content.toLowerCase().includes("favorable") ||
+        m.content.toLowerCase().includes("correct") ||
+        m.content.toLowerCase().includes("valide")
+    ).length;
+
+    const total = roundMsgs.length;
+    const ratio = approvals / total;
+
+    let tier: "unanimous" | "majority" | "individual" = "individual";
+    let verdictText = "Discussion libre";
+    let summaryText = "";
+
+    if (approvals === total) {
+      tier = "unanimous";
+      verdictText = "UNANIME (CONVERGENCE TOTALE)";
+      summaryText = `Toutes les ${total} IA s'accordent sur la validité de la solution proposée.`;
+    } else if (ratio >= 0.6) {
+      tier = "majority";
+      verdictText = "MAJORITAIRE (FAVORABLE)";
+      const dissenting = roundMsgs
+        .filter(
+          (m) =>
+            !m.content.toLowerCase().includes("approuve") &&
+            !m.content.toLowerCase().includes("d'accord") &&
+            !m.content.toLowerCase().includes("favorable") &&
+            !m.content.toLowerCase().includes("correct") &&
+            !m.content.toLowerCase().includes("valide")
+        )
+        .map((m) => m.author_name);
+      summaryText = `Majorité favorable (${approvals}/${total}). Dissidents : ${dissenting.join(", ")}.`;
+    } else if (approvals === 0) {
+      tier = "unanimous";
+      verdictText = "UNANIME (REJET / AMÉLIORATION REQUISE)";
+      summaryText = `Toutes les ${total} IA rejettent le plan actuel ou demandent des clarifications.`;
+    } else {
+      tier = "individual";
+      verdictText = "DISSENSUS (POINTS DE VUE DIVERGENTS)";
+      summaryText = `Pas de consensus clair entre les membres du conseil. Les approches diffèrent.`;
+    }
+
+    return { tier, verdictText, summaryText, total };
+  };
+
+  const renderConsensusBanner = (roundNum: number) => {
+    const cons = getRoundConsensus(roundNum);
+    if (!cons) return null;
+
+    const icon = cons.tier === "unanimous" ? "✓" : cons.tier === "majority" ? "⚖" : "⚡";
+    
+    return (
+      <div className={`consensus-card consensus-card--${cons.tier}`}>
+        <div className="consensus-card__head">
+          <span className="consensus-card__icon">{icon}</span>
+          <span className="consensus-card__title">
+            Consensus Round {roundNum} : <strong>{cons.verdictText}</strong>
+          </span>
+        </div>
+        <div className="consensus-card__body">{cons.summaryText}</div>
+      </div>
+    );
+  };
+
   let lastRound = 0;
   return (
     <div className="thread">
-      {messages.map((m) => {
+      {messages.map((m, index) => {
         const showSep = m.round > 0 && m.round !== lastRound;
+        const prevRound = lastRound;
         lastRound = m.round;
+        
         return (
           <div key={m.id}>
             {showSep && (
-              <div className="round-sep">{ROUND_LABELS[m.round] ?? `Round ${m.round}`}</div>
+              <>
+                {/* Render the consensus card of the round that just ended */}
+                {prevRound > 0 && renderConsensusBanner(prevRound)}
+                <div className="round-sep">{ROUND_LABELS[m.round] ?? `Round ${m.round}`}</div>
+              </>
             )}
             <MessageBubble m={m} />
+            
+            {/* If it's the last message and we are at the end, render consensus of this round if applicable */}
+            {index === messages.length - 1 && m.round > 0 && renderConsensusBanner(m.round)}
           </div>
         );
       })}

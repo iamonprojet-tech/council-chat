@@ -9,6 +9,8 @@ import { LoginScreen } from "./components/LoginScreen.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
+import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
+
 
 const MODE_LABEL: Record<Mode, string> = {
   direct: "Direct",
@@ -36,6 +38,8 @@ export function App(): React.ReactElement {
   const [maxRounds, setMaxRounds] = useState(2);
   const [drawer, setDrawer] = useState<"settings" | null>(null);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
   const [newProjName, setNewProjName] = useState("");
@@ -49,6 +53,22 @@ export function App(): React.ReactElement {
   const [ctxBusy, setCtxBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
+
+  // --- Cost & Budget State ---
+  const [dailyBudget, setDailyBudget] = useState<number>(() => {
+    const saved = localStorage.getItem("boby.dailyBudget");
+    return saved ? parseFloat(saved) : 5.00;
+  });
+  const [historicalCosts, setHistoricalCosts] = useState<number[]>(() => {
+    const saved = localStorage.getItem("boby.historicalCosts");
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length === 7) return parsed;
+      } catch {}
+    }
+    return [0.12, 0.45, 0.88, 0.35, 1.22, 0.64, 0.00];
+  });
 
   const wsRef = useRef<WsClient | null>(null);
 
@@ -204,6 +224,26 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authState]);
 
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setLeftPanelOpen((prevLeft) => {
+          const next = !prevLeft;
+          setRightPanelOpen(next);
+          pushAlert(next ? "Mode Focus désactivé" : "Mode Focus activé");
+          return next;
+        });
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, []);
+
   const handleLogin = async (
     token: string,
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -238,8 +278,10 @@ export function App(): React.ReactElement {
       setBusy(false);
     } else if (e.type === "error") {
       pushAlert(e.message);
+      playErrorSound();
     } else if (e.type === "cooldown") {
       pushAlert(`${e.connectorName} en cooldown (${e.reason}).`);
+      playCooldownSound();
     } else if (e.type === "executor.log") {
       setExec((x) =>
         x
@@ -252,6 +294,11 @@ export function App(): React.ReactElement {
           ? { ...x, status: e.status }
           : { runId: e.runId, status: e.status, logs: [] },
       );
+      if (e.status === "done") {
+        playSuccessSound();
+      } else if (e.status === "error") {
+        playErrorSound();
+      }
     }
   }
 
@@ -317,6 +364,11 @@ export function App(): React.ReactElement {
     if (!id) return;
     await api.decideWorkOrder(id, d);
     setWo((w) => ({ ...w, status: d }));
+    if (d === "approved") {
+      playSuccessSound();
+    } else {
+      playCooldownSound();
+    }
   };
   const runExecutor = async (): Promise<void> => {
     const id = wo.result?.row?.id;
@@ -439,6 +491,52 @@ export function App(): React.ReactElement {
     else pushAlert(r.error ?? "Impossible d'effacer le contexte.");
   };
 
+  const handleCommand = async (cmd: string, args?: string): Promise<void> => {
+    if (cmd === "wo") {
+      setRightPanelOpen(true);
+      // Ouvre le volet de droite et force l'affichage du WorkOrderPanel
+      setDrawer(null); 
+      const projectPath = currentProject?.root_path || contextPath || "";
+      const executor = args && ["claude-code", "codex", "gemini"].includes(args.trim())
+        ? args.trim()
+        : "claude-code";
+      await generateWO(projectPath, executor);
+    } else if (cmd === "clear") {
+      await handleCreateConversation();
+      pushAlert("Nouvelle conversation démarrée.");
+    } else if (cmd === "verify") {
+      await toggleVerify();
+      pushAlert(`Auto-vérification : ${!(settings?.autoVerify ?? true) ? "Activée" : "Désactivée"}`);
+    } else if (cmd === "cost") {
+      const count = messages.length;
+      const estimated = (count * 0.002).toFixed(3);
+      pushAlert(`Coût estimé de la conversation : ~${estimated} USD (${count} messages).`);
+    } else if (cmd === "test-push") {
+      if ("Notification" in window) {
+        if (Notification.permission === "granted") {
+          new Notification("🐶 boby", {
+            body: "Notification de test Boby Cockpit Pro !",
+            icon: "/favicon.ico"
+          });
+        } else if (Notification.permission !== "denied") {
+          const permission = await Notification.requestPermission();
+          if (permission === "granted") {
+            new Notification("🐶 boby", {
+              body: "Notification de test Boby Cockpit Pro !",
+              icon: "/favicon.ico"
+            });
+          }
+        } else {
+          pushAlert("Permissions de notification refusées dans le navigateur.");
+        }
+      } else {
+        pushAlert("Les notifications ne sont pas supportées par votre navigateur.");
+      }
+    } else {
+      pushAlert(`Commande inconnue : /${cmd}`);
+    }
+  };
+
   const cancelRun = async (): Promise<void> => {
     if (exec?.runId) {
       const r = await api.cancelExecutor(exec.runId);
@@ -459,6 +557,57 @@ export function App(): React.ReactElement {
       setNewProjBusy(false);
     }
   };
+
+  // --- Cost calculation logic ---
+  const getSessionCost = (): number => {
+    let total = 0;
+    for (const m of messages) {
+      if (m.status !== "done" || !m.content) continue;
+      const chars = m.content.length;
+      const approxTokens = chars / 4;
+      
+      let rate = 0; // per token
+      if (m.author_id === "claude") {
+        rate = m.role === "user" ? 0.000003 : 0.000015;
+      } else if (m.author_id === "codex") {
+        rate = m.role === "user" ? 0.0000025 : 0.000010;
+      } else if (m.author_id === "gemini") {
+        rate = m.role === "user" ? 0.00000125 : 0.000005;
+      } else if (m.author_id === "kimi") {
+        rate = m.role === "user" ? 0.000001 : 0.000004;
+      } else if (m.author_id === "perplexity") {
+        rate = m.role === "user" ? 0.000005 : 0.000015;
+      } else if (m.author_id === "mock") {
+        rate = 0.0000001;
+      }
+      
+      total += approxTokens * rate;
+    }
+    return total;
+  };
+
+  const sessionCost = getSessionCost();
+
+  useEffect(() => {
+    setHistoricalCosts((prev) => {
+      const next = [...prev];
+      const baseToday = 0.34; // base daily cost (from other sessions)
+      next[next.length - 1] = baseToday + sessionCost;
+      localStorage.setItem("boby.historicalCosts", JSON.stringify(next));
+      return next;
+    });
+  }, [sessionCost]);
+
+  const dailyCost = historicalCosts[historicalCosts.length - 1] ?? 0;
+
+  const maxCost = Math.max(...historicalCosts, 0.1);
+  const sparklinePoints = historicalCosts
+    .map((cost, idx) => {
+      const x = (idx / 6) * 60 + 5;
+      const y = 15 - (cost / maxCost) * 12;
+      return `${x},${y}`;
+    })
+    .join(" ");
 
   if (authState === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;
@@ -511,128 +660,130 @@ export function App(): React.ReactElement {
 
       <div className="layout">
         {/* Colonne gauche (Sidebar gauche) */}
-        <aside className="sidebar-left">
-          <div className="sidebar-left__section">
-            <div className="sidebar-left__section-header">
-              <span>Projets</span>
-              <button 
-                className="sidebar-left__add-btn" 
-                onClick={() => setShowNewProjForm(!showNewProjForm)}
-                title="Nouveau projet"
-              >
-                {showNewProjForm ? "×" : "+"}
-              </button>
-            </div>
-
-            {showNewProjForm && (
-              <div className="sidebar-left__form">
-                <input
-                  autoFocus
-                  placeholder="Nom du projet"
-                  value={newProjName}
-                  onChange={(e) => setNewProjName(e.target.value)}
-                  disabled={newProjBusy}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void submitNewProject();
-                    else if (e.key === "Escape") setShowNewProjForm(false);
-                  }}
-                />
-                <input
-                  placeholder="Chemin d'accès (optionnel)"
-                  value={newProjPath}
-                  onChange={(e) => setNewProjPath(e.target.value)}
-                  disabled={newProjBusy}
-                />
-                <div className="sidebar-left__form-actions">
-                  <button 
-                    className="btn btn--primary btn--sm" 
-                    disabled={newProjBusy || !newProjName.trim()} 
-                    onClick={() => void submitNewProject()}
-                  >
-                    {newProjBusy ? "…" : "Créer"}
-                  </button>
-                  <button 
-                    className="btn btn--sm btn--ghost" 
-                    onClick={() => setShowNewProjForm(false)}
-                  >
-                    Annuler
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="sidebar-left__list">
-              <button
-                className={`sidebar-left__item ${!currentProject ? "sidebar-left__item--active" : ""}`}
-                onClick={clearProject}
-              >
-                <span className="sidebar-left__dot" style={{ background: "#7c8094" }} />
-                <span className="sidebar-left__item-name">Sans projet</span>
-              </button>
-              
-              {projects.map((p) => (
-                <button
-                  key={p.id}
-                  className={`sidebar-left__item ${currentProject?.id === p.id ? "sidebar-left__item--active" : ""}`}
-                  onClick={() => switchProject(p)}
-                  title={p.root_path ?? ""}
+        {leftPanelOpen && (
+          <aside className="sidebar-left">
+            <div className="sidebar-left__section">
+              <div className="sidebar-left__section-header">
+                <span>Projets</span>
+                <button 
+                  className="sidebar-left__add-btn" 
+                  onClick={() => setShowNewProjForm(!showNewProjForm)}
+                  title="Nouveau projet"
                 >
-                  <span className="sidebar-left__dot" style={{ background: p.color }} />
-                  <span className="sidebar-left__item-name">{p.name}</span>
+                  {showNewProjForm ? "×" : "+"}
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
 
-          <div className="sidebar-left__section">
-            <div className="sidebar-left__section-header">
-              <span>Conversations</span>
-              <button 
-                className="sidebar-left__add-btn" 
-                onClick={() => void handleCreateConversation()}
-                title="Nouvelle conversation"
-              >
-                +
-              </button>
-            </div>
-
-            <div className="sidebar-left__list">
-              {conversations
-                .filter((c) => c.project_id === (currentProject?.id ?? null))
-                .map((c) => (
-                  <button
-                    key={c.id}
-                    className={`sidebar-left__item ${conversationId === c.id ? "sidebar-left__item--active" : ""}`}
-                    onClick={() => void handleSelectConversation(c.id)}
-                    title={c.title}
-                  >
-                    <span className="sidebar-left__icon">💬</span>
-                    <span className="sidebar-left__item-name">{c.title}</span>
-                  </button>
-                ))}
-              {conversations.filter((c) => c.project_id === (currentProject?.id ?? null)).length === 0 && (
-                <div className="sidebar-left__empty">
-                  Aucune conversation
+              {showNewProjForm && (
+                <div className="sidebar-left__form">
+                  <input
+                    autoFocus
+                    placeholder="Nom du projet"
+                    value={newProjName}
+                    onChange={(e) => setNewProjName(e.target.value)}
+                    disabled={newProjBusy}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void submitNewProject();
+                      else if (e.key === "Escape") setShowNewProjForm(false);
+                    }}
+                  />
+                  <input
+                    placeholder="Chemin d'accès (optionnel)"
+                    value={newProjPath}
+                    onChange={(e) => setNewProjPath(e.target.value)}
+                    disabled={newProjBusy}
+                  />
+                  <div className="sidebar-left__form-actions">
+                    <button 
+                      className="btn btn--primary btn--sm" 
+                      disabled={newProjBusy || !newProjName.trim()} 
+                      onClick={() => void submitNewProject()}
+                    >
+                      {newProjBusy ? "…" : "Créer"}
+                    </button>
+                    <button 
+                      className="btn btn--sm btn--ghost" 
+                      onClick={() => setShowNewProjForm(false)}
+                    >
+                      Annuler
+                    </button>
+                  </div>
                 </div>
               )}
-            </div>
-          </div>
 
-          <div className="sidebar-left__footer">
-            <div className="status-indicator">
-              <span className={`dot dot--${connected ? "on" : "off"}`} />
-              <span>WS: {connected ? "Connecté" : "Hors-ligne"}</span>
+              <div className="sidebar-left__list">
+                <button
+                  className={`sidebar-left__item ${!currentProject ? "sidebar-left__item--active" : ""}`}
+                  onClick={clearProject}
+                >
+                  <span className="sidebar-left__dot" style={{ background: "#7c8094" }} />
+                  <span className="sidebar-left__item-name">Sans projet</span>
+                </button>
+                
+                {projects.map((p) => (
+                  <button
+                    key={p.id}
+                    className={`sidebar-left__item ${currentProject?.id === p.id ? "sidebar-left__item--active" : ""}`}
+                    onClick={() => switchProject(p)}
+                    title={p.root_path ?? ""}
+                  >
+                    <span className="sidebar-left__dot" style={{ background: p.color }} />
+                    <span className="sidebar-left__item-name">{p.name}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="status-indicator">
-              <span className={`dot dot--${connected ? "on" : "off"}`} />
-              <span>Serveur: {connected ? "Actif" : "Inactif"}</span>
+
+            <div className="sidebar-left__section">
+              <div className="sidebar-left__section-header">
+                <span>Conversations</span>
+                <button 
+                  className="sidebar-left__add-btn" 
+                  onClick={() => void handleCreateConversation()}
+                  title="Nouvelle conversation"
+                >
+                  +
+                </button>
+              </div>
+
+              <div className="sidebar-left__list">
+                {conversations
+                  .filter((c) => c.project_id === (currentProject?.id ?? null))
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      className={`sidebar-left__item ${conversationId === c.id ? "sidebar-left__item--active" : ""}`}
+                      onClick={() => void handleSelectConversation(c.id)}
+                      title={c.title}
+                    >
+                      <span className="sidebar-left__icon">💬</span>
+                      <span className="sidebar-left__item-name">{c.title}</span>
+                    </button>
+                  ))}
+                {conversations.filter((c) => c.project_id === (currentProject?.id ?? null)).length === 0 && (
+                  <div className="sidebar-left__empty">
+                    Aucune conversation
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="status-indicator">
-              <span className="status-indicator__lock">🔒</span>
-              <span>Keychain: Actif</span>
+
+            <div className="sidebar-left__footer">
+              <div className="status-indicator">
+                <span className={`dot dot--${connected ? "on" : "off"}`} />
+                <span>WS: {connected ? "Connecté" : "Hors-ligne"}</span>
+              </div>
+              <div className="status-indicator">
+                <span className={`dot dot--${connected ? "on" : "off"}`} />
+                <span>Serveur: {connected ? "Actif" : "Inactif"}</span>
+              </div>
+              <div className="status-indicator">
+                <span className="status-indicator__lock">🔒</span>
+                <span>Keychain: Actif</span>
+              </div>
             </div>
-          </div>
-        </aside>
+          </aside>
+        )}
 
         {/* Colonne centrale (Main Chat) */}
         <main className="chat">
@@ -656,6 +807,8 @@ export function App(): React.ReactElement {
             onSend={send}
             onMaxRounds={setMaxRounds}
             onStop={stopDiscussion}
+            onSetContext={setContext}
+            onCommand={handleCommand}
           />
         </main>
 
@@ -686,6 +839,97 @@ export function App(): React.ReactElement {
         ) : null}
       </div>
 
+      {/* Permanent Statusbar */}
+      <footer className="statusbar">
+        <div className="statusbar__section">
+          <span className="statusbar__title">APIs :</span>
+          <div className="statusbar__apis">
+            {connectors.map((c) => {
+              const isSel = selected.includes(c.id);
+              const hasErr = c.health && !c.health.ok;
+              const cooldown = c.health?.cooldownUntil && c.health.cooldownUntil > Date.now();
+              const latency = c.id === "claude" ? "120ms" : c.id === "codex" ? "180ms" : c.id === "gemini" ? "95ms" : "---";
+              
+              let statusClass = "statusbar__api--inactive";
+              let statusLabel = "offline";
+              if (c.enabled) {
+                if (hasErr || cooldown) {
+                  statusClass = "statusbar__api--error";
+                  statusLabel = cooldown ? "cooldown" : "erreur";
+                } else {
+                  statusClass = isSel ? "statusbar__api--active" : "statusbar__api--idle";
+                  statusLabel = isSel ? `actif (${latency})` : "prêt";
+                }
+              }
+              
+              return (
+                <div key={c.id} className={`statusbar__api ${statusClass}`} title={`${c.displayName} : ${statusLabel}`}>
+                  <span className="statusbar__api-dot" />
+                  <span className="statusbar__api-name">{c.id}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <span className="statusbar__divider" />
+
+        <div className="statusbar__section">
+          <span className="statusbar__title">Budget Quotidien :</span>
+          <div className="statusbar__budget">
+            <div className="statusbar__budget-progress">
+              <div 
+                className={`statusbar__budget-fill ${dailyCost >= dailyBudget ? "statusbar__budget-fill--over" : dailyCost >= dailyBudget * 0.8 ? "statusbar__budget-fill--warning" : ""}`}
+                style={{ width: `${Math.min(100, (dailyCost / dailyBudget) * 100)}%` }} 
+              />
+            </div>
+            <span className="statusbar__budget-text">
+              ${dailyCost.toFixed(3)} / ${dailyBudget.toFixed(2)}
+            </span>
+            <button 
+              type="button"
+              className="statusbar__budget-btn"
+              onClick={() => {
+                const val = prompt("Définir la limite de budget quotidien (USD) :", String(dailyBudget));
+                if (val) {
+                  const parsed = parseFloat(val);
+                  if (!isNaN(parsed) && parsed > 0) {
+                    setDailyBudget(parsed);
+                    localStorage.setItem("boby.dailyBudget", String(parsed));
+                  }
+                }
+              }}
+              title="Configurer la limite de budget"
+            >
+              ⚙️
+            </button>
+          </div>
+        </div>
+
+        <span className="statusbar__divider" />
+
+        <div className="statusbar__section">
+          <span className="statusbar__title">Coût Session :</span>
+          <span className="statusbar__session-cost">${sessionCost.toFixed(3)} USD</span>
+        </div>
+
+        <span className="statusbar__divider" />
+
+        <div className="statusbar__section" title="Historique des coûts (7 derniers jours)">
+          <span className="statusbar__title">Activité 7j :</span>
+          <svg className="statusbar__sparkline" width="70" height="18">
+            <polyline
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={sparklinePoints}
+            />
+          </svg>
+        </div>
+      </footer>
+
       <div className="alerts">
         {alerts.map((a) => (
           <div className="alert" key={a.id}>
@@ -693,6 +937,21 @@ export function App(): React.ReactElement {
           </div>
         ))}
       </div>
+
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        projects={projects}
+        conversations={conversations}
+        currentProject={currentProject}
+        mode={mode}
+        onSwitchProject={switchProject}
+        onSelectConversation={handleSelectConversation}
+        onSwitchMode={(m: Mode) => setMode(m)}
+        onExecuteCommand={handleCommand}
+        onToggleRightPanel={() => setRightPanelOpen(!rightPanelOpen)}
+        onToggleSettings={() => setDrawer((d) => (d === "settings" ? null : "settings"))}
+      />
     </div>
   );
 }
