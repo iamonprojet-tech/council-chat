@@ -9,8 +9,10 @@ import { CodexCliConnector } from "./codex-cli.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
 import { OllamaConnector } from "./ollama.ts";
+import { PerplexityChatConnector } from "./perplexity-chat.ts";
 
-// Conseil 100% CLI officiels + modèles locaux. Aucun connecteur web/triche.
+// Conseil 100% CLI officiels + modèles locaux + Perplexity HTTP
+// (gated par PERPLEXITY_API_KEY, appels routés via MCP security layer).
 const CONNECTORS: Connector[] = [
   new ClaudeCliConnector(),
   new CodexCliConnector(),
@@ -22,6 +24,7 @@ const CONNECTORS: Connector[] = [
     model: process.env.DEEPSEEK_MODEL || "deepseek-r1",
     displayName: "DeepSeek (local)",
   }),
+  new PerplexityChatConnector(),
   new MockConnector(),
 ];
 

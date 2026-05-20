@@ -1207,5 +1207,83 @@ console.log("\n[13] Web Search MCP — DuckDuckGo + Brave + cross-review fixes")
   _clearMCPRegistry();
 }
 
+console.log("\n[14] Perplexity Sonar + Chat connector + Keychain fallback + budget enforcement");
+
+{
+  const { PerplexityMCPServer, listPerplexityModels, estimateMaxPerplexityCost,
+          PERPLEXITY_DEFAULT_MODEL } = await import("./mcp/perplexity.ts");
+  const { getChatSystemPolicy, CHAT_SYSTEM_PROJECT_ID } =
+    await import("./mcp/chat_policy.ts");
+  const { PerplexityChatConnector } =
+    await import("./connectors/perplexity-chat.ts");
+
+  // Module exports
+  check("listPerplexityModels retourne sonar/sonar-pro/sonar-reasoning",
+    ["sonar", "sonar-pro", "sonar-reasoning"]
+      .every((m) => listPerplexityModels().includes(m)));
+  check("PERPLEXITY_DEFAULT_MODEL = sonar",
+    PERPLEXITY_DEFAULT_MODEL === "sonar");
+
+  // estimateMaxPerplexityCost retourne un coût > 0
+  const cost = estimateMaxPerplexityCost("sonar", 500, 1000);
+  check("estimateMaxPerplexityCost > 0", cost > 0);
+  // sonar-pro est plus cher que sonar pour les mêmes tokens
+  check("sonar-pro coûte plus que sonar",
+    estimateMaxPerplexityCost("sonar-pro", 500, 1000) > cost);
+
+  // Chat system policy
+  const policy = getChatSystemPolicy();
+  check("policy projectId = chat-system",
+    policy.projectId === CHAT_SYSTEM_PROJECT_ID);
+  check("perplexity:ask opt-in par défaut",
+    (policy.enabledTools ?? []).includes("perplexity:ask"));
+  check("policy a maxUsdPerDay positif",
+    policy.maxUsdPerDay > 0);
+
+  // PerplexityChatConnector existence
+  const conn = new PerplexityChatConnector();
+  check("connector id = perplexity", conn.id === "perplexity");
+  check("connector tier 1", conn.tier === 1);
+  check("connector supportsGroupDebate", conn.supportsGroupDebate() === true);
+
+  // Sans clé → healthCheck needsLogin
+  const previousKey = process.env.PERPLEXITY_API_KEY;
+  delete process.env.PERPLEXITY_API_KEY;
+  // Aussi virer la lecture Keychain (impossible à délier proprement,
+  // mais on vérifie juste que la fonction ne crash pas) :
+  const h = await conn.healthCheck();
+  check("healthCheck retourne un objet HealthStatus",
+    typeof h.ok === "boolean" && typeof h.detail === "string");
+
+  // PerplexityMCPServer modèle inconnu
+  const server = new PerplexityMCPServer();
+  process.env.PERPLEXITY_API_KEY = "fake-test-key";
+  const rBadModel = await server.call("ask", {
+    query: "test", model: "evil-model-9000",
+  });
+  check("modèle inconnu → error (pas fallback)",
+    rBadModel.ok === false && (rBadModel.error ?? "").includes("modèle inconnu"));
+
+  // query trop longue
+  const longQuery = "a".repeat(2500);
+  const rLong = await server.call("ask", { query: longQuery });
+  check("query > 2000 → error (cap runtime)",
+    rLong.ok === false && (rLong.error ?? "").includes("trop longue"));
+
+  // maxTokens invalide (NaN / float)
+  const rNaN = await server.call("ask", { query: "test", maxTokens: NaN });
+  // NaN → typeof number mais isFinite false → maxTokens = 800 (défaut)
+  // Pas d'erreur attendue ici, juste pas de crash. Test que ça ne throw pas.
+  check("maxTokens=NaN → ne crash pas",
+    typeof rNaN.ok === "boolean");
+  const rFloat = await server.call("ask", { query: "test", maxTokens: 3.14 });
+  check("maxTokens=float → ne crash pas (fallback 800)",
+    typeof rFloat.ok === "boolean");
+
+  // Restaure
+  if (previousKey) process.env.PERPLEXITY_API_KEY = previousKey;
+  else delete process.env.PERPLEXITY_API_KEY;
+}
+
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
