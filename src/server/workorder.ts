@@ -9,7 +9,7 @@ export interface WorkOrder {
   project_name: string;
   project_path: string;
   goal: string;
-  executor: "claude-code" | "codex";
+  executor: "claude-code" | "codex" | "gemini";
   tasks: string[];
   constraints: string[];
   files_to_create: string[];
@@ -39,7 +39,7 @@ export const WORK_ORDER_SCHEMA = {
     project_name: { type: "string", minLength: 1 },
     project_path: { type: "string", minLength: 1 },
     goal: { type: "string", minLength: 1 },
-    executor: { type: "string", enum: ["claude-code", "codex"] },
+    executor: { type: "string", enum: ["claude-code", "codex", "gemini"] },
     tasks: { type: "array", minItems: 1, items: strItem },
     constraints: { type: "array", items: strItem },
     files_to_create: { type: "array", items: pathItem },
@@ -126,7 +126,12 @@ export async function generateWorkOrder(
   const connector = getConnector(connectorId);
   if (!connector) return { ok: false, errors: [`Connecteur ${connectorId} introuvable`] };
 
-  const executor = opts.executor === "codex" ? "codex" : "claude-code";
+  const executor: WorkOrder["executor"] =
+    opts.executor === "codex"
+      ? "codex"
+      : opts.executor === "gemini"
+        ? "gemini"
+        : "claude-code";
   const digest = listMessages(conversationId)
     .filter((m) => m.status === "done")
     .map((m) => `${m.author_name} : ${m.content}`)

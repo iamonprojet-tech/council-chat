@@ -49,6 +49,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
           <select value={executor} onChange={(e) => setExecutor(e.target.value)}>
             <option value="claude-code">Claude Code</option>
             <option value="codex">Codex</option>
+            <option value="gemini">Gemini</option>
           </select>
         </div>
         <button
@@ -110,7 +111,11 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                   order et couvert par ton approbation.
                 </div>
                 <button className="btn btn--primary" onClick={props.onRun}>
-                  {wo.executor === "codex" ? "Send to Codex" : "Send to Claude Code"}
+                  {wo.executor === "codex"
+                    ? "Send to Codex"
+                    : wo.executor === "gemini"
+                      ? "Send to Gemini"
+                      : "Send to Claude Code"}
                 </button>
               </>
             )}

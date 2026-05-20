@@ -1,5 +1,5 @@
-// Couche executor : délègue un work order VALIDÉ à `claude` ou `codex`
-// sur un dossier projet local réel.
+// Couche executor : délègue un work order VALIDÉ à `claude`, `codex` ou
+// `gemini` sur un dossier projet local réel.
 //
 // Garde-fous :
 //  - n'exécute QUE des work orders au statut "approved" (validation humaine) ;
@@ -8,8 +8,10 @@
 //  - un seul run actif par work order et par dossier (anti-double-exécution) ;
 //  - timeout dur + kill de l'arbre de processus ;
 //  - environnement transmis filtré (safeEnv) ;
-//  - claude en --permission-mode acceptEdits, codex en sandbox workspace-write.
-//    JAMAIS de --dangerously-skip-permissions ni de bypass de sandbox.
+//  - claude en --permission-mode acceptEdits, codex en sandbox workspace-write,
+//    gemini en --approval-mode auto_edit (auto-approuve EDITS uniquement,
+//    pas le shell arbitraire). JAMAIS de --dangerously-skip-permissions,
+//    JAMAIS de --yolo, JAMAIS de bypass de sandbox.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
@@ -35,6 +37,7 @@ import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workor
 
 const CLAUDE = process.env.CLAUDE_CLI || "claude";
 const CODEX = process.env.CODEX_CLI || "codex";
+const GEMINI = process.env.GEMINI_CLI || "gemini";
 const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
 
 const now = (): string => new Date().toISOString();
@@ -246,15 +249,41 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
 
   const prompt = buildExecutorPrompt(wo);
   const isClaude = wo.executor === "claude-code";
-  const cmd = isClaude ? CLAUDE : CODEX;
-  const args = isClaude
-    ? ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"]
-    : ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-C",
+  const isGemini = wo.executor === "gemini";
+  let cmd: string;
+  let args: string[];
+  let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex | typeof ENV_PROFILES.gemini;
+  if (isClaude) {
+    cmd = CLAUDE;
+    args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
+    envProfile = ENV_PROFILES.claude;
+  } else if (isGemini) {
+    cmd = GEMINI;
+    // --approval-mode auto_edit : auto-approuve UNIQUEMENT les outils
+    // d'édition (write/replace), pas le shell arbitraire. Équivalent
+    // sémantique du --permission-mode acceptEdits de claude.
+    // --skip-trust : autorise le CLI à opérer dans le cwd sans prompt
+    // de trust (le cwd est déjà validé par l'allowlist isPathAllowed).
+    // TERM=dumb / NO_COLOR / CI=1 dans l'env pour éviter les séquences
+    // ANSI parasites (voir gemini-cli.ts pour la justification).
+    args = ["--approval-mode", "auto_edit", "--skip-trust", "-o", "text", "-p", prompt];
+    envProfile = ENV_PROFILES.gemini;
+  } else {
+    cmd = CODEX;
+    args = ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-C",
        wo.project_path, "--color", "never", prompt];
+    envProfile = ENV_PROFILES.codex;
+  }
 
-  // Env scoppé : claude voit ANTHROPIC_/CLAUDE_, codex voit OPENAI_/CODEX_.
-  // Pas de fuite croisée entre fournisseurs.
-  const execEnv = safeEnv(isClaude ? ENV_PROFILES.claude : ENV_PROFILES.codex);
+  // Env scoppé : claude voit ANTHROPIC_/CLAUDE_, codex voit OPENAI_/CODEX_,
+  // gemini voit GEMINI_/GOOGLE_. Pas de fuite croisée entre fournisseurs.
+  const execEnv = safeEnv(envProfile);
+  if (isGemini) {
+    // Désactive les séquences ANSI / warnings 256-color du CLI gemini.
+    execEnv.TERM = "dumb";
+    execEnv.NO_COLOR = "1";
+    execEnv.CI = "1";
+  }
   // v0.2.0b : wrapper `caffeinate -dimsu` empêche le Mac de dormir pendant
   // un run, sans bloquer le sleep global hors-run.
   const wrappedCmd = "/usr/bin/caffeinate";

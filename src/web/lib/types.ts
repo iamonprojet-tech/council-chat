@@ -41,7 +41,7 @@ export interface WorkOrder {
   project_name: string;
   project_path: string;
   goal: string;
-  executor: "claude-code" | "codex";
+  executor: "claude-code" | "codex" | "gemini";
   tasks: string[];
   constraints: string[];
   files_to_create: string[];
