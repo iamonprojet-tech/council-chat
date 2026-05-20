@@ -48,6 +48,8 @@ import {
 } from "./connectors/registry.ts";
 import { runTurn } from "./orchestrator.ts";
 import { generateWorkOrder } from "./workorder.ts";
+import { registerPushRoutes } from "./push/routes.ts";
+import { configureWebPush } from "./push/vapid.ts";
 import {
   addAllowedRoot,
   allowedRoots,
@@ -409,6 +411,12 @@ app.get("/api/version", async () => ({
   build_id: BUILD_HASH,
   ts: new Date().toISOString(),
 }));
+
+// --- Push notifications (Web Push / VAPID) -------------------------------
+// Endpoints : GET /api/push/public-key, GET /api/push/subscriptions,
+// POST /api/push/subscribe, DELETE /api/push/subscriptions/:id,
+// POST /api/push/test. Voir docs/MOBILE_PUSH_SETUP.md.
+registerPushRoutes(app);
 
 // Readiness détaillée : authed, et CLI checks cachés 30s pour éviter de
 // spawner `--version` à chaque hit.
@@ -805,6 +813,14 @@ function gracefulShutdown(sig: string): void {
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGHUP", () => gracefulShutdown("SIGHUP"));
+
+// Initialise web-push avec les clés VAPID (lues depuis Keychain).
+// Idempotent : génère la paire la première fois, la réutilise ensuite.
+try {
+  configureWebPush();
+} catch (err) {
+  log("event", { msg: "VAPID init failed (push notifications désactivées)", err: String(err) });
+}
 
 await app.listen({ port: PORT, host: "127.0.0.1" });
 log("event", { msg: "backend prêt", port: PORT });
