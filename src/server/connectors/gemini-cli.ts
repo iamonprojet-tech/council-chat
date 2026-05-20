@@ -1,6 +1,7 @@
 // Tier 1 — connecteur Gemini via le CLI officiel `gemini` (@google/gemini-cli).
 // Non installé par défaut : si absent, healthCheck l'indique clairement.
 // Installation : npm install -g @google/gemini-cli  (voir docs/INSTALL.md).
+import { existsSync, readFileSync } from "node:fs";
 import type {
   AskRequest,
   Connector,
@@ -8,15 +9,22 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
+import {
+  CliTimeoutError,
+  cliAvailable,
+  ENV_PROFILES,
+  runCli,
+  safeEnv,
+} from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
-// Modèle élite par défaut : gemini-2.5-pro (le plus puissant accessible
-// avec Google AI Ultra). Override via env GEMINI_MODEL si besoin (ex:
-// "gemini-2.5-flash" pour la rapidité, "gemini-2.5-flash-lite" pour les
-// requêtes très simples).
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-pro";
+// Le CLI 0.42.0 route par défaut vers des modèles preview 3.x, et les logs
+// locaux montrent des retries internes puis « No capacity available » côté
+// gemini-3.1-pro-preview. Pour boby, on privilégie un modèle stable et rapide.
+// Override explicite : GEMINI_CLI_MODEL ou GEMINI_MODEL.
+const MODEL =
+  process.env.GEMINI_CLI_MODEL || process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
@@ -48,7 +56,13 @@ export class GeminiCliConnector implements Connector {
     };
     // TERM=dumb : empêche le CLI d'émettre les warnings « 256-color support
     // not detected » et de polluer stdout avec des séquences ANSI.
-    const env = { ...safeEnv(ENV_PROFILES.gemini), TERM: "dumb", CI: "1" };
+    const env = {
+      ...safeEnv(ENV_PROFILES.gemini),
+      GEMINI_MODEL: MODEL,
+      TERM: "dumb",
+      CI: "1",
+      NO_COLOR: "1",
+    };
     // Truncate intelligent : on garde la FIN du prompt (la question
     // utilisateur + l'instruction de réponse) plutôt que le DÉBUT
     // (Constitution + history complète). Sinon Gemini reçoit le contexte
@@ -58,17 +72,40 @@ export class GeminiCliConnector implements Connector {
     // souvent avec « invalid content after all retries ». À 2.5 KB le
     // prompt basique passe en 14s.
     const MAX_LEN = 8_000;
-    const safePrompt = prompt.length <= MAX_LEN
+    const truncatedPrompt = prompt.length <= MAX_LEN
       ? prompt
       : "[…début du contexte tronqué pour rester sous la limite Gemini…]\n\n" +
         prompt.slice(prompt.length - MAX_LEN);
-    const r = await runCli(CLI, ["-m", MODEL, "-p", safePrompt], {
-      cwd: contextPath,
-      // 180s : marge pour un prompt 8 KB en condition réelle (l'API
-      // Google peut latencer 30-60s sur tonnages volumineux + retry interne).
-      timeoutMs: 180_000,
-      env,
-    });
+    const safePrompt = escapeGeminiAtCommands(truncatedPrompt);
+    let r;
+    try {
+      r = await runCli(
+        CLI,
+        [
+          "--model",
+          MODEL,
+          "--skip-trust",
+          "--output-format",
+          "text",
+          "-p",
+          safePrompt,
+        ],
+        {
+          cwd: contextPath,
+          // 180s : marge pour un prompt 8 KB en condition réelle (l'API
+          // Google peut latencer 30-60s sur tonnages volumineux + retry interne).
+          timeoutMs: 180_000,
+          env,
+        },
+      );
+    } catch (err) {
+      if (err instanceof CliTimeoutError) {
+        throw new Error(
+          `gemini CLI a dépassé 180s avec le modèle ${MODEL} — API Google silencieuse ou indisponible`,
+        );
+      }
+      throw err;
+    }
     // Le CLI gemini retourne parfois code != 0 (ex. « API returned invalid
     // content after all retries ») tout en ayant écrit une réponse partielle
     // utile sur stdout. On préfère renvoyer la réponse partielle plutôt que
@@ -81,9 +118,13 @@ export class GeminiCliConnector implements Connector {
     }
     if (r.code !== 0) {
       const stderr = (r.stderr || "").trim();
-      const hint = inferGeminiErrorHint(stderr);
+      const reportDetail = extractGeminiReportDetail(stderr);
+      const diagnostic = [stderr, reportDetail && `Rapport CLI : ${reportDetail}`]
+        .filter(Boolean)
+        .join("\n");
+      const hint = inferGeminiErrorHint(diagnostic);
       throw new Error(
-        `gemini CLI a échoué (code ${r.code})${hint ? " — " + hint : ""} : ${stderr.slice(0, 400)}`,
+        `gemini CLI a échoué (code ${r.code})${hint ? " — " + hint : ""} : ${diagnostic.slice(0, 700)}`,
       );
     }
     // code === 0 mais stdout vide → renvoyer une chaîne explicite plutôt
@@ -94,13 +135,24 @@ export class GeminiCliConnector implements Connector {
   async healthCheck(): Promise<HealthStatus> {
     const ok = await cliAvailable(CLI);
     return ok
-      ? { ok: true, detail: `CLI \`${CLI}\` disponible.` }
+      ? { ok: true, detail: `CLI \`${CLI}\` disponible, modèle \`${MODEL}\`.` }
       : {
           ok: false,
           needsLogin: false,
           detail: `CLI \`${CLI}\` absent. Installer : npm install -g @google/gemini-cli`,
         };
   }
+}
+
+/**
+ * En headless, le CLI Gemini appelle quand même handleAtCommand() et traite
+ * tout `@foo` comme une référence fichier/agent. Dans les prompts boby, `@k`,
+ * `@codex`, etc. sont du texte. Sans échappement, le CLI peut injecter
+ * package-lock.json ou d'autres fichiers dans le prompt et provoquer timeout /
+ * « invalid content ».
+ */
+function escapeGeminiAtCommands(prompt: string): string {
+  return prompt.replace(/(?<!\\)@/g, "\\@");
 }
 
 /**
@@ -122,11 +174,46 @@ function stripWarnings(stdout: string): string {
 }
 
 function inferGeminiErrorHint(stderr: string): string {
+  if (/no capacity available/i.test(stderr)) {
+    return "capacité Gemini indisponible côté Google";
+  }
+  if (/resource exhausted|quota|rate limit|429/i.test(stderr)) {
+    return "quota / rate-limit dépassé";
+  }
   if (/invalid content after all retries/i.test(stderr)) {
     return "API a refusé le contenu (filtre safety, prompt trop long, ou quota dépassé)";
   }
-  if (/quota|rate limit|429/i.test(stderr)) return "quota / rate-limit dépassé";
+  if (/retry attempts exhausted/i.test(stderr)) return "retries internes Gemini épuisés";
   if (/unauthor|401|403/i.test(stderr)) return "authentification expirée (re-login Google)";
   if (/timed? out|deadline/i.test(stderr)) return "timeout réseau";
   return "";
+}
+
+interface GeminiErrorReport {
+  error?: {
+    message?: unknown;
+    stack?: unknown;
+  };
+}
+
+function extractGeminiReportDetail(stderr: string): string {
+  const match = /Full report available at:\s*(\S+)/i.exec(stderr);
+  if (!match) return "";
+
+  const reportPath = match[1];
+  if (!reportPath.includes("gemini-client-error") || !existsSync(reportPath)) {
+    return "";
+  }
+
+  try {
+    const report = JSON.parse(readFileSync(reportPath, "utf8")) as GeminiErrorReport;
+    const message = typeof report.error?.message === "string"
+      ? report.error.message
+      : "";
+    const stack = typeof report.error?.stack === "string" ? report.error.stack : "";
+    const capacity = /No capacity available[^\n]*/i.exec(stack)?.[0] ?? "";
+    return [message, capacity].filter(Boolean).join(" — ").slice(0, 400);
+  } catch {
+    return "";
+  }
 }
