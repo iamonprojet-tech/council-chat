@@ -163,6 +163,24 @@ db.exec(`
   );
 `);
 
+// --- Push subscriptions (Web Push API) ------------------------------------
+// Permet à boby d'envoyer des notifs sur le tel de Bibi (PWA installée).
+// Phase mobile-push, mai 2026.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id           TEXT PRIMARY KEY,
+    endpoint     TEXT NOT NULL UNIQUE,
+    p256dh       TEXT NOT NULL,
+    auth         TEXT NOT NULL,
+    user_agent   TEXT NOT NULL DEFAULT '',
+    label        TEXT,
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_push_subscriptions_created
+    ON push_subscriptions(created_at);
+`);
+
 // --- v0.2.0b : run_attempts + heartbeat -----------------------------------
 db.exec(`
   CREATE TABLE IF NOT EXISTS run_attempts (
@@ -1149,4 +1167,80 @@ export function listProjectMemories(): ProjectMemory[] {
     .prepare("SELECT * FROM project_memory ORDER BY updated_at DESC")
     .all() as unknown as ProjectMemoryRow[];
   return rows.map(memoryFromRow);
+}
+
+// ---------------------------------------------------------------------------
+// Push subscriptions (Web Push) — phase mobile-push 2026-05-20
+// ---------------------------------------------------------------------------
+
+export interface PushSubscriptionRow {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  user_agent: string;
+  label: string | null;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export function insertPushSubscription(input: {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  user_agent?: string;
+  label?: string | null;
+}): PushSubscriptionRow {
+  const row: PushSubscriptionRow = {
+    id: randomUUID(),
+    endpoint: input.endpoint,
+    p256dh: input.p256dh,
+    auth: input.auth,
+    user_agent: input.user_agent ?? "",
+    label: input.label ?? null,
+    created_at: now(),
+    last_used_at: null,
+  };
+  // INSERT OR REPLACE par endpoint : si l'abonnement existe déjà, on
+  // remplace ses clés (qui peuvent avoir changé) sans dupliquer.
+  db.prepare(`
+    INSERT INTO push_subscriptions
+      (id, endpoint, p256dh, auth, user_agent, label, created_at, last_used_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+    ON CONFLICT(endpoint) DO UPDATE SET
+      p256dh     = excluded.p256dh,
+      auth       = excluded.auth,
+      user_agent = excluded.user_agent,
+      label      = COALESCE(excluded.label, push_subscriptions.label)
+  `).run(
+    row.id, row.endpoint, row.p256dh, row.auth,
+    row.user_agent, row.label, row.created_at,
+  );
+  return row;
+}
+
+export function listPushSubscriptions(): PushSubscriptionRow[] {
+  return db.prepare("SELECT * FROM push_subscriptions ORDER BY created_at DESC")
+    .all() as unknown as PushSubscriptionRow[];
+}
+
+export function getPushSubscription(id: string): PushSubscriptionRow | null {
+  const row = db.prepare("SELECT * FROM push_subscriptions WHERE id = ?").get(id);
+  return (row as PushSubscriptionRow | undefined) ?? null;
+}
+
+export function deletePushSubscription(id: string): boolean {
+  const r = db.prepare("DELETE FROM push_subscriptions WHERE id = ?").run(id);
+  return (r.changes ?? 0) > 0;
+}
+
+export function deletePushSubscriptionByEndpoint(endpoint: string): boolean {
+  const r = db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?")
+    .run(endpoint);
+  return (r.changes ?? 0) > 0;
+}
+
+export function markPushSubscriptionUsed(id: string): void {
+  db.prepare("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?")
+    .run(now(), id);
 }

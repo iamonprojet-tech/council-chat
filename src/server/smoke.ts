@@ -283,6 +283,62 @@ const memD = appendProjectDecision(proj2.id, {
 });
 check("appendProjectDecision est append-only", memD.decisions.length === 2);
 
+console.log("\n[8b] Push subscriptions (Web Push)");
+
+{
+  const {
+    insertPushSubscription,
+    listPushSubscriptions,
+    getPushSubscription,
+    deletePushSubscription,
+    deletePushSubscriptionByEndpoint,
+    markPushSubscriptionUsed,
+  } = await import("./db.ts");
+
+  const uniqueEndpoint = `https://fcm.test/${Date.now()}-${Math.random()}`;
+  const sub = insertPushSubscription({
+    endpoint: uniqueEndpoint,
+    p256dh: "fake-p256dh",
+    auth: "fake-auth",
+    user_agent: "smoke-test",
+    label: "iPhone smoke",
+  });
+  check("insertPushSubscription crée un id", typeof sub.id === "string");
+  check("label persisté", sub.label === "iPhone smoke");
+
+  const fetched = getPushSubscription(sub.id);
+  check("getPushSubscription retourne la sub", fetched?.endpoint === uniqueEndpoint);
+
+  // INSERT OR REPLACE par endpoint : l'id ORIGINAL survit, les clés
+  // sont mises à jour. C'est intentionnel pour ne pas casser les
+  // références côté UI.
+  insertPushSubscription({
+    endpoint: uniqueEndpoint,
+    p256dh: "new-p256dh",
+    auth: "new-auth",
+    user_agent: "renewed",
+  });
+  const reFetched = getPushSubscription(sub.id);
+  check("upsert par endpoint met à jour les clés",
+    reFetched?.p256dh === "new-p256dh" && reFetched?.auth === "new-auth");
+
+  markPushSubscriptionUsed(sub.id);
+  const afterUsed = getPushSubscription(sub.id);
+  check("markPushSubscriptionUsed met last_used_at",
+    afterUsed !== null && afterUsed.last_used_at !== null);
+
+  const all = listPushSubscriptions();
+  check("listPushSubscriptions inclut la sub",
+    all.some((s) => s.endpoint === uniqueEndpoint));
+
+  const removed = deletePushSubscriptionByEndpoint(uniqueEndpoint);
+  check("deletePushSubscriptionByEndpoint retourne true", removed === true);
+  check("après delete, sub absente", getPushSubscription(sub.id) === null);
+
+  const removedTwice = deletePushSubscription("nonexistent");
+  check("delete inexistant → false", removedTwice === false);
+}
+
 console.log("\n[9] Council mature — consensus tiers + profils experts (v0.4 Phase 3 PR-A)");
 
 {
