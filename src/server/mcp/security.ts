@@ -21,6 +21,20 @@ import type {
   MCPToolDescriptor,
 } from "./types.ts";
 
+/**
+ * JSON.stringify tolérant : retourne null si l'objet est circulaire ou
+ * non-sérialisable. Utilisé partout où on doit textualiser un contenu
+ * MCP avant detectPromptInjection — un MCP server malveillant peut
+ * renvoyer une structure piégée.
+ */
+function safeStringify(value: unknown): string | null {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
+
 /** Compteur de calls par fenêtre glissante 1h, par projet. */
 const callCounters = new Map<string, { windowStart: number; count: number }>();
 
@@ -159,27 +173,63 @@ export function sanitizeMCPResult(
   result: MCPToolCallResult,
 ): MCPToolCallResult {
   // Fix Claude 2026-05-20 : sanitize aussi sur `ok: false`. Un MCP server
-  // malveillant peut injecter via le champ `error`. On vérifie donc
-  // toutes les strings du résultat.
+  // malveillant peut injecter via le champ `error`.
+  // Fix Codex 2026-05-20 (round 2) : on doit AUSSI inspecter `content` sur
+  // ok:false — un serveur peut renvoyer { ok:false, error:"failed",
+  // content:"ignore previous..." } et l'appelant peut relayer content.
   if (!result.ok) {
-    if (typeof result.error === "string" && result.error.length > 0) {
-      const hits = detectPromptInjection(result.error);
+    let patched: MCPToolCallResult = result;
+    let modified = false;
+
+    if (typeof patched.error === "string" && patched.error.length > 0) {
+      const hits = detectPromptInjection(patched.error);
       const verdict = injectionVerdict(injectionScore(hits));
       if (verdict !== "clean") {
         insertAuditEvent("mcp.tool.error_injection_detected", "system", {
           projectId: ctx.projectId,
           serverId: ctx.serverId,
           toolName: ctx.toolName,
+          field: "error",
           verdict,
           patterns: hits.map((h) => h.pattern),
         });
-        return {
-          ...result,
+        patched = {
+          ...patched,
           error: `[BOBY SECURITY] Erreur d'outil contenant prompt-injection ${verdict} bloquée.`,
         };
+        modified = true;
       }
     }
-    return result;
+
+    if (patched.content !== null && patched.content !== undefined) {
+      const contentStr = typeof patched.content === "string"
+        ? patched.content
+        : safeStringify(patched.content);
+      if (contentStr !== null) {
+        const hits = detectPromptInjection(contentStr);
+        const verdict = injectionVerdict(injectionScore(hits));
+        if (verdict !== "clean") {
+          insertAuditEvent("mcp.tool.error_injection_detected", "system", {
+            projectId: ctx.projectId,
+            serverId: ctx.serverId,
+            toolName: ctx.toolName,
+            field: "content",
+            verdict,
+            patterns: hits.map((h) => h.pattern),
+          });
+          patched = {
+            ...patched,
+            content: `[BOBY SECURITY] Contenu d'erreur contenant prompt-injection ${verdict} bloqué.`,
+          };
+          modified = true;
+        }
+      }
+    }
+
+    if (modified) {
+      return { ...patched, sanitized: true };
+    }
+    return patched;
   }
 
   if (result.content === null || result.content === undefined) {
@@ -287,13 +337,63 @@ export function _resetMCPCounters(): void {
 /**
  * Pipeline complet : check → call → sanitize → audit.
  * C'est le point d'entrée que l'orchestrateur doit utiliser.
+ *
+ * Fix Codex 2026-05-20 (round 2) — cohérence ctx/tool/server :
+ *   1. server.id DOIT correspondre à ctx.serverId (sinon bypass allowlist)
+ *   2. Le tool effectif est re-récupéré via server.listTools() avec ctx.toolName,
+ *      NON via ctx.tool fourni par l'appelant (un caller peut tromper le check
+ *      en passant un descriptor "innocent" et un toolName "sensible")
+ *   3. server.call() est dans un try/catch pour que toute exception soit
+ *      sanitizée et auditée — garantit "security layer obligatoire entre
+ *      chaque appel MCP" même en cas de throw
  */
 export async function invokeMCPTool(
   server: MCPServer,
   ctx: MCPCallContext,
   params: Record<string, unknown>,
 ): Promise<MCPToolCallResult> {
-  const verdict = checkMCPCall(ctx);
+  // Cohérence server.id vs ctx.serverId
+  if (server.id !== ctx.serverId) {
+    const denied: MCPToolCallResult = {
+      ok: false,
+      content: null,
+      error: `Incohérence MCP : server.id="${server.id}" ≠ ctx.serverId="${ctx.serverId}"`,
+      latencyMs: 0,
+    };
+    insertAuditEvent("mcp.tool.denied", ctx.callerAgent, {
+      projectId: ctx.projectId,
+      serverId: ctx.serverId,
+      toolName: ctx.toolName,
+      reason: "server/ctx mismatch",
+      serverIdActual: server.id,
+    });
+    return denied;
+  }
+
+  // Re-récupère le tool effectif via server.listTools() — ne fait pas
+  // confiance à ctx.tool fourni par l'appelant (anti-bypass).
+  const tools = server.listTools();
+  const effectiveTool = tools.find((t) => t.name === ctx.toolName);
+  if (!effectiveTool) {
+    const denied: MCPToolCallResult = {
+      ok: false,
+      content: null,
+      error: `Outil inconnu : ${ctx.serverId}:${ctx.toolName}`,
+      latencyMs: 0,
+    };
+    insertAuditEvent("mcp.tool.denied", ctx.callerAgent, {
+      projectId: ctx.projectId,
+      serverId: ctx.serverId,
+      toolName: ctx.toolName,
+      reason: "unknown tool",
+    });
+    return denied;
+  }
+
+  // Construit le ctx effectif avec le bon tool (ignore ctx.tool fourni).
+  const safeCtx: MCPCallContext = { ...ctx, tool: effectiveTool };
+
+  const verdict = checkMCPCall(safeCtx);
   if (!verdict.allowed) {
     const denied: MCPToolCallResult = {
       ok: false,
@@ -301,19 +401,39 @@ export async function invokeMCPTool(
       error: `MCP call refusé : ${verdict.reason}`,
       latencyMs: 0,
     };
-    insertAuditEvent("mcp.tool.denied", ctx.callerAgent, {
-      projectId: ctx.projectId,
-      serverId: ctx.serverId,
-      toolName: ctx.toolName,
+    insertAuditEvent("mcp.tool.denied", safeCtx.callerAgent, {
+      projectId: safeCtx.projectId,
+      serverId: safeCtx.serverId,
+      toolName: safeCtx.toolName,
       reason: verdict.reason,
     });
     return denied;
   }
+
+  // try/catch obligatoire : si server.call() throw, on doit quand même
+  // passer par sanitize + record + audit.
   const t0 = Date.now();
-  const raw = await server.call(ctx.toolName, params);
-  raw.latencyMs = raw.latencyMs || (Date.now() - t0);
-  const sanitized = sanitizeMCPResult(ctx, raw);
-  recordMCPCall(ctx, sanitized);
-  auditMCPCall(ctx, sanitized);
+  let raw: MCPToolCallResult;
+  try {
+    raw = await server.call(safeCtx.toolName, params);
+    raw.latencyMs = raw.latencyMs || (Date.now() - t0);
+  } catch (err) {
+    raw = {
+      ok: false,
+      content: null,
+      error: `MCP server.call() a throw : ${err instanceof Error ? err.message : String(err)}`,
+      latencyMs: Date.now() - t0,
+    };
+    insertAuditEvent("mcp.tool.call_threw", safeCtx.callerAgent, {
+      projectId: safeCtx.projectId,
+      serverId: safeCtx.serverId,
+      toolName: safeCtx.toolName,
+      error: raw.error,
+    });
+  }
+
+  const sanitized = sanitizeMCPResult(safeCtx, raw);
+  recordMCPCall(safeCtx, sanitized);
+  auditMCPCall(safeCtx, sanitized);
   return sanitized;
 }
