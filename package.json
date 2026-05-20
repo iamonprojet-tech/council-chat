@@ -15,7 +15,8 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "smoke": "node src/server/smoke.ts",
-    "eval": "node src/server/eval/run-cli.ts"
+    "eval": "node src/server/eval/run-cli.ts",
+    "test:perplexity": "node src/server/mcp/test-perplexity-live.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

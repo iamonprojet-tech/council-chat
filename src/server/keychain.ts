@@ -50,3 +50,24 @@ export function keychainAvailable(): boolean {
     return false;
   }
 }
+
+/**
+ * Lit un secret depuis un service Keychain quelconque (pas seulement
+ * "council-chat"). Pratique pour les clés tierces stockées par
+ * l'utilisateur avec leur propre convention de service.
+ *
+ * Usage typique :
+ *   getSecretFromService(process.env.USER, "perplexity-api")
+ */
+export function getSecretFromService(account: string, service: string): string | null {
+  try {
+    const out = execFileSync(
+      SECURITY,
+      ["find-generic-password", "-a", account, "-s", service, "-w"],
+      { encoding: "utf8" },
+    );
+    return out.trim();
+  } catch {
+    return null;
+  }
+}

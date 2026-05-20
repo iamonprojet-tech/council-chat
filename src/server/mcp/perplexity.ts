@@ -15,6 +15,29 @@ import type {
   MCPToolCallResult,
   MCPToolDescriptor,
 } from "./types.ts";
+import { getSecret, getSecretFromService } from "../keychain.ts";
+
+/**
+ * Résolution de la clé Perplexity, dans cet ordre :
+ *   1. process.env.PERPLEXITY_API_KEY (override explicite)
+ *   2. Keychain service="perplexity-api" account=$USER (convention
+ *      `security add-generic-password -s perplexity-api`)
+ *   3. Keychain service="council-chat" account="perplexity-api-key"
+ *      (convention interne boby pour les secrets tiers)
+ * Retourne undefined si rien trouvé.
+ */
+function resolvePerplexityKey(): string | undefined {
+  const fromEnv = process.env.PERPLEXITY_API_KEY;
+  if (fromEnv && fromEnv.trim().length > 0) return fromEnv;
+  const user = process.env.USER || process.env.LOGNAME;
+  if (user) {
+    const fromUser = getSecretFromService(user, "perplexity-api");
+    if (fromUser) return fromUser;
+  }
+  const fromBoby = getSecret("perplexity-api-key");
+  if (fromBoby) return fromBoby;
+  return undefined;
+}
 
 const ENDPOINT = "https://api.perplexity.ai/chat/completions";
 
@@ -88,7 +111,7 @@ export class PerplexityMCPServer implements MCPServer {
   readonly description = "Web search + LLM synthèse + citations (PAYANT)";
 
   private get apiKey(): string | undefined {
-    return process.env.PERPLEXITY_API_KEY;
+    return resolvePerplexityKey();
   }
 
   listTools(): MCPToolDescriptor[] {
