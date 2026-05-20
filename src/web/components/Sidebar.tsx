@@ -9,6 +9,8 @@ interface Props {
   currentConversationId: string | null;
   currentProject: Project | null;
   loading: boolean;
+  dashboardActive: boolean;
+  onShowDashboard: () => void;
   onSelect: (id: string) => void;
   onNew: () => void;
   onRename: (id: string, title: string) => void;
@@ -172,6 +174,13 @@ export function Sidebar(props: Props): React.ReactElement {
           ☰
         </button>
         <button
+          className={`sidebar__icon-btn ${props.dashboardActive ? "sidebar__icon-btn--active" : ""}`}
+          onClick={props.onShowDashboard}
+          title="Tableau de bord"
+        >
+          ▦
+        </button>
+        <button
           className="sidebar__new sidebar__new--collapsed"
           onClick={props.onNew}
           title="Nouvelle conversation (⌘⇧O)"
@@ -210,6 +219,15 @@ export function Sidebar(props: Props): React.ReactElement {
           ⤺
         </button>
       </header>
+
+      <button
+        className={`sidebar__dash ${props.dashboardActive ? "sidebar__dash--active" : ""}`}
+        onClick={props.onShowDashboard}
+        title="Tableau de bord"
+      >
+        <span className="sidebar__dash-icon">▦</span>
+        <span>Tableau de bord</span>
+      </button>
 
       <button className="sidebar__new" onClick={props.onNew} title="⌘⇧O">
         <span className="sidebar__new-icon">＋</span>

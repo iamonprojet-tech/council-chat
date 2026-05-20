@@ -462,6 +462,153 @@ export function deleteConversation(id: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Dashboard helpers (lecture seule, agrégats légers)
+// ---------------------------------------------------------------------------
+
+export interface ActiveRun extends ExecutorRun {
+  conversation_id: string | null;
+  conversation_title: string | null;
+  project_id: string | null;
+}
+
+/**
+ * Runs en cours (queued | running) optionnellement filtrés par projet.
+ * `projectId = null` (par défaut) : tous projets. Joint sur work_orders
+ * → conversations pour récupérer le projet via la conv source.
+ */
+export function listActiveRuns(projectId: string | null = null, limit = 50): ActiveRun[] {
+  const where = ["er.status IN ('queued','running')"];
+  const args: unknown[] = [];
+  if (projectId !== null) {
+    where.push("c.project_id = ?");
+    args.push(projectId);
+  }
+  args.push(Math.max(1, Math.min(200, limit)));
+  return db
+    .prepare(
+      `SELECT er.*,
+              c.id    AS conversation_id,
+              c.title AS conversation_title,
+              c.project_id AS project_id
+         FROM executor_runs er
+         LEFT JOIN work_orders wo ON er.work_order_id = wo.id
+         LEFT JOIN conversations c ON wo.conversation_id = c.id
+        WHERE ${where.join(" AND ")}
+        ORDER BY er.created_at DESC
+        LIMIT ?`,
+    )
+    .all(...args as never[]) as unknown as ActiveRun[];
+}
+
+export interface PendingWorkOrder extends WorkOrderRow {
+  conversation_title: string | null;
+  project_id: string | null;
+}
+
+/**
+ * Work orders en attente : status draft (à décider) OU approved (à
+ * exécuter, non consommé). Filtré par projet via conversation.
+ */
+export function listPendingWorkOrders(
+  projectId: string | null = null,
+  limit = 50,
+): PendingWorkOrder[] {
+  const where = ["wo.status IN ('draft','approved')", "wo.consumed_at IS NULL"];
+  const args: unknown[] = [];
+  if (projectId !== null) {
+    where.push("c.project_id = ?");
+    args.push(projectId);
+  }
+  args.push(Math.max(1, Math.min(200, limit)));
+  return db
+    .prepare(
+      `SELECT wo.*,
+              c.title AS conversation_title,
+              c.project_id AS project_id
+         FROM work_orders wo
+         LEFT JOIN conversations c ON wo.conversation_id = c.id
+        WHERE ${where.join(" AND ")}
+        ORDER BY wo.created_at DESC
+        LIMIT ?`,
+    )
+    .all(...args as never[]) as unknown as PendingWorkOrder[];
+}
+
+export interface DashboardStats {
+  conversations: number;
+  messages: number;
+  runs_total: number;
+  runs_24h: number;
+  work_orders_open: number;
+}
+
+/**
+ * Compteurs légers pour le dashboard. `projectId = null` agrège sur
+ * toute la base. Tous les COUNT sont indexés (cf. idx_messages_conv,
+ * idx_conversations_project) — coût négligeable même à plusieurs
+ * milliers de lignes.
+ */
+export function dashboardStats(projectId: string | null = null): DashboardStats {
+  const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const withProj = projectId !== null;
+
+  const conversations = (db
+    .prepare(
+      withProj
+        ? "SELECT COUNT(*) AS n FROM conversations WHERE project_id = ?"
+        : "SELECT COUNT(*) AS n FROM conversations",
+    )
+    .get(...(withProj ? [projectId] : []) as never[]) as { n: number }).n;
+
+  const messages = (db
+    .prepare(
+      withProj
+        ? `SELECT COUNT(*) AS n FROM messages m
+             JOIN conversations c ON m.conversation_id = c.id
+            WHERE c.project_id = ?`
+        : "SELECT COUNT(*) AS n FROM messages",
+    )
+    .get(...(withProj ? [projectId] : []) as never[]) as { n: number }).n;
+
+  const runs_total = (db
+    .prepare(
+      withProj
+        ? `SELECT COUNT(*) AS n FROM executor_runs er
+             LEFT JOIN work_orders wo ON er.work_order_id = wo.id
+             LEFT JOIN conversations c ON wo.conversation_id = c.id
+            WHERE c.project_id = ?`
+        : "SELECT COUNT(*) AS n FROM executor_runs",
+    )
+    .get(...(withProj ? [projectId] : []) as never[]) as { n: number }).n;
+
+  const runs_24h = (db
+    .prepare(
+      withProj
+        ? `SELECT COUNT(*) AS n FROM executor_runs er
+             LEFT JOIN work_orders wo ON er.work_order_id = wo.id
+             LEFT JOIN conversations c ON wo.conversation_id = c.id
+            WHERE c.project_id = ? AND er.created_at >= ?`
+        : "SELECT COUNT(*) AS n FROM executor_runs WHERE created_at >= ?",
+    )
+    .get(...(withProj ? [projectId, cutoff24h] : [cutoff24h]) as never[]) as { n: number }).n;
+
+  const work_orders_open = (db
+    .prepare(
+      withProj
+        ? `SELECT COUNT(*) AS n FROM work_orders wo
+             LEFT JOIN conversations c ON wo.conversation_id = c.id
+            WHERE wo.status IN ('draft','approved')
+              AND wo.consumed_at IS NULL
+              AND c.project_id = ?`
+        : `SELECT COUNT(*) AS n FROM work_orders
+            WHERE status IN ('draft','approved') AND consumed_at IS NULL`,
+    )
+    .get(...(withProj ? [projectId] : []) as never[]) as { n: number }).n;
+
+  return { conversations, messages, runs_total, runs_24h, work_orders_open };
+}
+
+// ---------------------------------------------------------------------------
 // Messages
 // ---------------------------------------------------------------------------
 export interface NewMessage {

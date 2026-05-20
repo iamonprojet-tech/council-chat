@@ -83,6 +83,55 @@ export interface ConversationPreview {
   message_count: number;
 }
 
+export interface ActiveRunSummary {
+  id: string;
+  work_order_id: string;
+  executor: string;
+  project_path: string;
+  status: "queued" | "running";
+  conversation_id: string | null;
+  conversation_title: string | null;
+  project_id: string | null;
+  started_at: string | null;
+  created_at: string;
+}
+
+export interface PendingWorkOrderSummary {
+  id: string;
+  conversation_id: string | null;
+  conversation_title: string | null;
+  project_id: string | null;
+  status: "draft" | "approved";
+  payload: string;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface DashboardStats {
+  conversations: number;
+  messages: number;
+  runs_total: number;
+  runs_24h: number;
+  work_orders_open: number;
+}
+
+export interface DashboardData {
+  project: {
+    id: string;
+    name: string;
+    root_path: string | null;
+    color: string;
+    created_at: string;
+    updated_at: string;
+    archived_at: string | null;
+  } | null;
+  recentConversations: ConversationPreview[];
+  activeRuns: ActiveRunSummary[];
+  pendingWorkOrders: PendingWorkOrderSummary[];
+  connectors: ConnectorInfo[];
+  stats: DashboardStats;
+}
+
 export const api = {
   // --- Auth ---
   whoami: () =>
@@ -128,6 +177,10 @@ export const api = {
     ),
   deleteConversation: (id: string) =>
     jdelete<{ ok: boolean; error?: string }>(`/api/conversations/${id}`),
+  dashboard: (projectId?: string | null) => {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return jget<DashboardData>(`/api/dashboard${qs}`);
+  },
 
   listProjects: () =>
     jget<{

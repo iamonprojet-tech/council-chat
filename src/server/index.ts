@@ -22,13 +22,16 @@ import {
   getProject,
   getWorkOrder,
   insertAuditEvent,
+  listActiveRuns,
   listAuditEvents,
   listConversations,
   listConversationsWithPreview,
   listMessages,
+  listPendingWorkOrders,
   listProjects,
   renameConversation,
   deleteConversation,
+  dashboardStats,
   pruneAuthSessions,
   pruneClientCommands,
   reconcileRunningRunsAtBoot,
@@ -519,6 +522,30 @@ app.delete("/api/conversations/:id", async (req, reply) => {
   if (!ok) return reply.code(404).send({ error: "Conversation introuvable." });
   insertAuditEvent("conversation.delete", "user", { conversationId: id });
   return { ok: true };
+});
+
+/**
+ * Dashboard d'accueil — snapshot léger d'un projet (ou de toute la base
+ * si projectId absent). Retourne convs récentes, runs actifs, work orders
+ * en attente, info connecteurs, et compteurs. Pas de polling lourd : le
+ * client peut re-fetch à la demande ou sur événement WS.
+ */
+app.get("/api/dashboard", async (req) => {
+  const q = (req.query ?? {}) as { projectId?: string };
+  const pid =
+    typeof q.projectId === "string" && q.projectId.length > 0 ? q.projectId : null;
+  const project = pid ? getProject(pid) : null;
+  return {
+    project,
+    recentConversations: listConversationsWithPreview({
+      projectId: pid ?? undefined,
+      limit: 6,
+    }),
+    activeRuns: listActiveRuns(pid),
+    pendingWorkOrders: listPendingWorkOrders(pid),
+    connectors: allConnectorInfo(),
+    stats: dashboardStats(pid),
+  };
 });
 
 // --- Projets persistants ---------------------------------------------------

@@ -5,11 +5,14 @@ import type { ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
+import { Dashboard } from "./components/Dashboard.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
 import { ProjectSelector, type Project } from "./components/ProjectSelector.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
+
+type View = "chat" | "dashboard";
 
 const MODE_LABEL: Record<Mode, string> = {
   direct: "Direct",
@@ -50,6 +53,7 @@ export function App(): React.ReactElement {
     try { return localStorage.getItem("boby.sidebarCollapsed") === "1"; }
     catch { return false; }
   });
+  const [view, setView] = useState<View>("chat");
 
   const wsRef = useRef<WsClient | null>(null);
   const currentProjectIdRef = useRef<string | null>(null);
@@ -127,6 +131,7 @@ export function App(): React.ReactElement {
       if (convList.length > 0) {
         const last = convList[0];
         setConversationId(last.id);
+        setView("chat");
         // Hydrate messages + contextPath de la conv existante.
         const detail = await api.conversation(last.id);
         if (Array.isArray(detail.messages)) setMessages(detail.messages);
@@ -134,19 +139,12 @@ export function App(): React.ReactElement {
           ?.context_path ?? null;
         setContextPathState(ctx);
       } else {
-        const conv = await api.createConversation(
-          initial ? `Conseil — ${initial.name}` : "Conseil",
-          "direct",
-          initial?.id ?? null,
-        );
-        setConversationId(conv.id);
+        // Aucune conv : on N'ouvre PAS une conv vide automatiquement.
+        // Le dashboard s'affiche avec le bouton « Nouvelle conversation ».
+        setConversationId(null);
         setMessages([]);
-        if (initial?.root_path) {
-          await api.setContext(conv.id, initial.root_path);
-          setContextPathState(initial.root_path);
-        }
-        // Recharge la liste pour faire apparaître la nouvelle conv dans la sidebar.
-        await refreshConversations(initial?.id ?? null);
+        setContextPathState(null);
+        setView("dashboard");
       }
     })();
 
@@ -297,30 +295,21 @@ export function App(): React.ReactElement {
     const r = await api.listConversations({ projectId: p.id, preview: true });
     const convList = r.conversations ?? [];
     setConversations(convList);
-    if (convList.length > 0) {
-      const last = convList[0];
-      setConversationId(last.id);
-      const detail = await api.conversation(last.id);
-      if (Array.isArray(detail.messages)) setMessages(detail.messages);
-      const ctx = (detail.conversation as { context_path?: string | null } | undefined)
-        ?.context_path ?? null;
-      setContextPathState(ctx);
-    } else {
-      const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
-      setConversationId(conv.id);
-      setMessages([]);
-      if (p.root_path) {
-        await api.setContext(conv.id, p.root_path);
-        setContextPathState(p.root_path);
-      } else {
-        setContextPathState(null);
-      }
-      await refreshConversations(p.id);
-    }
+    // Switcher de projet ouvre le dashboard du nouveau projet pour donner
+    // un aperçu global. La sidebar reste navigable.
+    setView("dashboard");
+    setConversationId(null);
+    setMessages([]);
+    setContextPathState(p.root_path ?? null);
   };
 
-  // ---- Sidebar handlers ------------------------------------------------
+  // ---- Sidebar / Dashboard handlers ------------------------------------
+  const showDashboard = (): void => {
+    setView("dashboard");
+  };
   const loadConversation = async (id: string): Promise<void> => {
+    if (id === conversationId && view === "chat") return;
+    setView("chat");
     if (id === conversationId) return;
     const detail = await api.conversation(id);
     const conv = detail.conversation as
@@ -353,6 +342,7 @@ export function App(): React.ReactElement {
     );
     setConversationId(conv.id);
     setMessages([]);
+    setView("chat");
     if (p?.root_path) {
       await api.setContext(conv.id, p.root_path);
       setContextPathState(p.root_path);
@@ -412,6 +402,9 @@ export function App(): React.ReactElement {
       } else if (e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
         void createNewConversation();
+      } else if (e.key.toLowerCase() === "j" && !e.shiftKey) {
+        e.preventDefault();
+        setView("dashboard");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -509,37 +502,49 @@ export function App(): React.ReactElement {
           collapsed={sidebarCollapsed}
           onToggleCollapsed={toggleSidebar}
           conversations={conversations}
-          currentConversationId={conversationId}
+          currentConversationId={view === "chat" ? conversationId : null}
           currentProject={currentProject}
           loading={convsLoading}
+          dashboardActive={view === "dashboard"}
+          onShowDashboard={showDashboard}
           onSelect={(id) => void loadConversation(id)}
           onNew={() => void createNewConversation()}
           onRename={(id, title) => void renameConv(id, title)}
           onDelete={(id) => void deleteConv(id)}
         />
-        <div className="chat">
-          <ContextBar
-            contextPath={contextPath}
-            busy={ctxBusy}
-            onSet={setContext}
-            onClear={clearContext}
+        {view === "dashboard" ? (
+          <Dashboard
+            currentProject={currentProject}
+            onSelectConversation={(id) => void loadConversation(id)}
+            onNewConversation={() => void createNewConversation()}
+            onOpenWorkOrder={() => setDrawer("workorder")}
+            onOpenSettings={() => setDrawer("settings")}
           />
-          <ChatThread messages={messages} />
-          <Composer
-            connectors={connectors}
-            selected={selected}
-            mode={mode}
-            judgeId={judgeId}
-            busy={busy}
-            maxRounds={maxRounds}
-            onToggle={toggle}
-            onSelectAll={selectAll}
-            onJudge={setJudgeId}
-            onSend={send}
-            onMaxRounds={setMaxRounds}
-            onStop={stopDiscussion}
-          />
-        </div>
+        ) : (
+          <div className="chat">
+            <ContextBar
+              contextPath={contextPath}
+              busy={ctxBusy}
+              onSet={setContext}
+              onClear={clearContext}
+            />
+            <ChatThread messages={messages} />
+            <Composer
+              connectors={connectors}
+              selected={selected}
+              mode={mode}
+              judgeId={judgeId}
+              busy={busy}
+              maxRounds={maxRounds}
+              onToggle={toggle}
+              onSelectAll={selectAll}
+              onJudge={setJudgeId}
+              onSend={send}
+              onMaxRounds={setMaxRounds}
+              onStop={stopDiscussion}
+            />
+          </div>
+        )}
 
         {drawer === "settings" && (
           <SettingsPanel
