@@ -1145,5 +1145,67 @@ console.log("\n[12b] Cross-review fixes round 2 (PR #11 — Codex 3 bloquants)")
   _resetMCPCounters();
 }
 
+console.log("\n[13] Web Search MCP — DuckDuckGo + Brave + cross-review fixes");
+
+{
+  const { DuckDuckGoMCPServer } = await import("./mcp/duckduckgo.ts");
+  const { BraveSearchMCPServer } = await import("./mcp/brave.ts");
+  const { bootstrapMCPServers } = await import("./mcp/index.ts");
+  const { _clearMCPRegistry, listMCPServers, getMCPServer } =
+    await import("./mcp/registry.ts");
+
+  _clearMCPRegistry();
+  bootstrapMCPServers();
+  check("bootstrap enregistre au moins 2 servers (DDG + Brave)",
+    listMCPServers().length >= 2);
+  check("DuckDuckGo enregistré", getMCPServer("duckduckgo") !== undefined);
+  check("Brave Search enregistré", getMCPServer("brave-search") !== undefined);
+
+  const ddg = new DuckDuckGoMCPServer();
+  const ddgTools = ddg.listTools();
+  check("DDG expose 'search' web-search",
+    ddgTools.length === 1 && ddgTools[0].name === "search" &&
+    ddgTools[0].category === "web-search");
+
+  const brave = new BraveSearchMCPServer();
+  check("Brave expose 'search'",
+    brave.listTools().length === 1 && brave.listTools()[0].name === "search");
+
+  const previousKey = process.env.BRAVE_SEARCH_API_KEY;
+  delete process.env.BRAVE_SEARCH_API_KEY;
+  const braveHealth = await brave.healthCheck();
+  check("Brave sans clé → needsConfig",
+    !braveHealth.ok && braveHealth.needsConfig === true);
+  const r = await brave.call("search", { query: "test" });
+  check("Brave sans clé → error sans crash",
+    r.ok === false && (r.error ?? "").includes("BRAVE_SEARCH_API_KEY"));
+
+  const ddgUnknown = await ddg.call("unknown", {});
+  check("DDG outil inconnu → error",
+    ddgUnknown.ok === false && (ddgUnknown.error ?? "").includes("inconnu"));
+
+  const ddgEmpty = await ddg.call("search", { query: "" });
+  check("DDG query vide → error",
+    ddgEmpty.ok === false && (ddgEmpty.error ?? "").includes("query vide"));
+
+  // Cross-review fixes (Codex + Gemini) : cap runtime
+  const longQuery = "a".repeat(600);
+  const ddgLong = await ddg.call("search", { query: longQuery });
+  check("DDG query > 500 chars → error (cap runtime)",
+    ddgLong.ok === false && (ddgLong.error ?? "").includes("trop longue"));
+
+  process.env.BRAVE_SEARCH_API_KEY = "fake-test-key";
+  const braveBadCount = await brave.call("search", { query: "test", count: 999 });
+  check("Brave count > 20 → error (cap runtime)",
+    braveBadCount.ok === false && (braveBadCount.error ?? "").includes("count invalide"));
+  const braveBadCountZero = await brave.call("search", { query: "test", count: 0 });
+  check("Brave count 0 → error (cap runtime)",
+    braveBadCountZero.ok === false && (braveBadCountZero.error ?? "").includes("count invalide"));
+
+  if (previousKey) process.env.BRAVE_SEARCH_API_KEY = previousKey;
+  else delete process.env.BRAVE_SEARCH_API_KEY;
+  _clearMCPRegistry();
+}
+
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
