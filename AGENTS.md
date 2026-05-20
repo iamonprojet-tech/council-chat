@@ -96,6 +96,36 @@ npx tsc --noEmit && npm run smoke && npm run build
 
 29/29 PASS doit rester l'état stable.
 
+## Higgsfield (génération images / vidéos)
+
+Le CLI `higgsfield` est installé globalement (`/opt/homebrew/bin/higgsfield`),
+Bibi déjà loggé (token persistant dans `~/.config/higgsfield/` ou similaire,
+testé 2026-05-20 : compte `iamonprojet@gmail.com`, plan Ultra, ~2600 crédits).
+
+Commandes utiles :
+```bash
+higgsfield model list                  # liste 16+ modèles image / 30+ vidéo
+higgsfield generate cost <model> --prompt "..."   # estime le coût
+higgsfield generate create <model> --prompt "..." # crée le job → renvoie job_id
+higgsfield generate wait <job_id>      # poll jusqu'à fin → renvoie URL CDN
+higgsfield account status              # crédits restants
+```
+
+Modèles populaires : `image_auto` (2 crédits, fallback générique),
+`flux_2`, `gpt_image_2`, `cinematic_studio_2_5`, `text2image_soul_v2`,
+`kling_omni_image`.
+
+**Si tu (Codex) veux invoquer higgsfield depuis ta sandbox, il te faut le
+flag réseau** :
+```bash
+codex exec --sandbox workspace-write \
+  -c 'sandbox_workspace_write.network_access=true' \
+  "Lance: higgsfield generate create image_auto --prompt '...'"
+```
+
+Sinon le sandbox bloque les sorties HTTP et tu obtiens
+« Cannot reach https://fnf.higgsfield.ai/... ».
+
 ---
 
 *Fichier maintenu par Claude Code. Toute modification = commit explicite.*
