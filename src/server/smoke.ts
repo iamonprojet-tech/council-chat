@@ -488,5 +488,63 @@ console.log("\n[11] MCP scaffolding (v0.4 S2.a — types, registry, security)");
   _resetMCPCounters();
 }
 
+console.log("\n[12] Web Search MCP — DuckDuckGo + Brave (v0.4 S2.b/S2.c)");
+
+{
+  const { DuckDuckGoMCPServer } = await import("./mcp/duckduckgo.ts");
+  const { BraveSearchMCPServer } = await import("./mcp/brave.ts");
+  const { bootstrapMCPServers } = await import("./mcp/index.ts");
+  const { _clearMCPRegistry, listMCPServers, getMCPServer } =
+    await import("./mcp/registry.ts");
+
+  _clearMCPRegistry();
+  bootstrapMCPServers();
+  check("bootstrap enregistre les 2 servers", listMCPServers().length === 2);
+  check("DuckDuckGo enregistré", getMCPServer("duckduckgo") !== undefined);
+  check("Brave Search enregistré", getMCPServer("brave-search") !== undefined);
+
+  const ddg = new DuckDuckGoMCPServer();
+  const ddgTools = ddg.listTools();
+  check("DDG expose le tool 'search'",
+    ddgTools.length === 1 && ddgTools[0].name === "search");
+  check("DDG search est catégorie web-search",
+    ddgTools[0].category === "web-search");
+
+  const brave = new BraveSearchMCPServer();
+  const braveTools = brave.listTools();
+  check("Brave expose le tool 'search'",
+    braveTools.length === 1 && braveTools[0].name === "search");
+
+  // Brave sans clé → needsConfig
+  const previousKey = process.env.BRAVE_SEARCH_API_KEY;
+  delete process.env.BRAVE_SEARCH_API_KEY;
+  const braveHealth = await brave.healthCheck();
+  check("Brave sans clé → needsConfig",
+    !braveHealth.ok && braveHealth.needsConfig === true);
+  check("Brave indique expectedEnv",
+    braveHealth.expectedEnv === "BRAVE_SEARCH_API_KEY");
+
+  // Brave sans clé → call refuse proprement
+  const r = await brave.call("search", { query: "test" });
+  check("Brave sans clé → call retourne error sans crash",
+    r.ok === false && (r.error ?? "").includes("BRAVE_SEARCH_API_KEY"));
+
+  // Restaure si présente
+  if (previousKey) process.env.BRAVE_SEARCH_API_KEY = previousKey;
+
+  // DDG : on ne fait PAS d'appel réseau dans smoke (pas de dépendance live).
+  // L'intégration réseau réelle se teste via npm run eval avec
+  // un benchmark dédié. Ici on vérifie juste l'API.
+  const ddgUnknown = await ddg.call("unknown-tool", {});
+  check("DDG outil inconnu → error",
+    ddgUnknown.ok === false && (ddgUnknown.error ?? "").includes("inconnu"));
+
+  const ddgEmpty = await ddg.call("search", { query: "" });
+  check("DDG query vide → error",
+    ddgEmpty.ok === false && (ddgEmpty.error ?? "").includes("query vide"));
+
+  _clearMCPRegistry();
+}
+
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
