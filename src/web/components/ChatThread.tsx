@@ -19,7 +19,10 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
   const initials = m.role === "user" ? "Moi" : m.author_name.slice(0, 2);
   const passed = m.meta && (m.meta as { passed?: boolean }).passed === true;
   return (
-    <div className={`msg msg--${kind} ${passed ? "msg--passed" : ""}`}>
+    <div
+      className={`msg msg--${kind} ${passed ? "msg--passed" : ""}`}
+      data-author={m.author_id}
+    >
       <div className="msg__avatar">{initials}</div>
       <div className="msg__bubble">
         {m.role !== "user" && (
