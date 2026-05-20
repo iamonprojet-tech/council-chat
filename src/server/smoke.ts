@@ -160,8 +160,9 @@ insertClientCommand({
   response_json: '{"ok":true}',
   ttlSeconds: 60,
 });
-const got = getClientCommand("smk-key-" + (Date.now() - 1));
+const got = getClientCommand("smk-key-nonexistent");
 check("clé inconnue retourne null", got === null);
+
 
 // Miroir JSONL de l'audit (audit Codex v0.2.0).
 const auditMirror = resolve(process.cwd(), "data/audit.jsonl");
@@ -1339,6 +1340,99 @@ console.log("\n[14] Perplexity Sonar + Chat connector + Keychain fallback + budg
   // Restaure
   if (previousKey) process.env.PERPLEXITY_API_KEY = previousKey;
   else delete process.env.PERPLEXITY_API_KEY;
+}
+
+console.log("\n[15] Pre-execution sandbox — worktree isolé (Phase 2.1)");
+
+{
+  const { execSync } = await import("node:child_process");
+  const { mkdtempSync, rmSync, writeFileSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const {
+    createSandboxWorktree, autoCommitWorktree, captureDiff, captureDiffStats,
+    listChangedFiles, cleanupSandboxWorktree, currentBranch, currentSha,
+  } = await import("./sandbox/git_sandbox.ts");
+  const { addAllowedRoot } = await import("./executor.ts");
+
+  const tmp = mkdtempSync(join(tmpdir(), "boby-sandbox-test-"));
+  try {
+    execSync("git init -q -b main", { cwd: tmp });
+    execSync("git config user.email 'test@boby'", { cwd: tmp });
+    execSync("git config user.name 'boby-test'", { cwd: tmp });
+    writeFileSync(join(tmp, "README.md"), "# initial\n");
+    execSync("git add . && git commit -q -m init", { cwd: tmp });
+    addAllowedRoot(tmp);
+
+    const initialBranch = currentBranch(tmp);
+    const initialSha = currentSha(tmp);
+    check("sandbox: currentBranch non-vide", initialBranch.length > 0);
+    check("sandbox: currentSha 40 chars", initialSha.length === 40);
+
+    // FIX bloquant Codex/Gemini : Bibi a un fichier non-commit AVANT
+    // la sandbox. Il doit être PRÉSERVÉ après cleanup.
+    writeFileSync(join(tmp, "user-wip.txt"), "WIP user — ne pas perdre !\n");
+
+    const branch = createSandboxWorktree(tmp, "wo-test-abc-123");
+    check("worktree path existe",
+      existsSync(branch.worktreePath));
+    check("branch.baseSha === initialSha", branch.baseSha === initialSha);
+    check("branch.originalBranch capturé", branch.originalBranch === initialBranch);
+    check("currentBranch principal INCHANGÉ (worktree isolé)",
+      currentBranch(tmp) === initialBranch);
+
+    // L'agent travaille dans le worktree.
+    writeFileSync(join(branch.worktreePath, "new-file.txt"), "hello from sandbox\n");
+    writeFileSync(join(branch.worktreePath, "README.md"), "# initial\n# modifié\n");
+
+    // FIX Codex : auto-commit pour que captureDiff voie les unstaged.
+    const autoSha = autoCommitWorktree(branch);
+    check("autoCommitWorktree retourne un sha", typeof autoSha === "string" && autoSha!.length === 40);
+
+    const { diff, truncated } = captureDiff(branch.worktreePath, branch.baseSha);
+    check("captureDiff contient new-file.txt", diff.includes("new-file.txt"));
+    check("captureDiff inclut '+hello from sandbox'",
+      diff.includes("+hello from sandbox"));
+    check("captureDiff non tronqué pour petit diff", truncated === false);
+
+    const stats = captureDiffStats(branch.worktreePath, branch.baseSha);
+    check("diffStats filesChanged = 2", stats.filesChanged === 2);
+    check("diffStats additions > 0", stats.additions > 0);
+
+    const changed = listChangedFiles(branch.worktreePath, branch.baseSha);
+    check("listChangedFiles inclut new-file.txt",
+      changed.includes("new-file.txt"));
+
+    // FIX bloquant : cleanup ne touche PAS au worktree principal.
+    const cleanResult = cleanupSandboxWorktree(tmp, branch);
+    check("cleanupSandboxWorktree ok", cleanResult.cleaned === true);
+    check("worktree path supprimé", !existsSync(branch.worktreePath));
+    check("worktree principal sur branche d'origine",
+      currentBranch(tmp) === initialBranch);
+    // LE TEST CRUCIAL : user-wip.txt doit toujours exister
+    check("FIX bloquant Codex/Gemini : WIP utilisateur PRÉSERVÉ",
+      existsSync(join(tmp, "user-wip.txt")));
+
+    // baseRef "flag injection" refusée
+    let threwForFlag = false;
+    try {
+      createSandboxWorktree(tmp, "wo-test", "--help");
+    } catch {
+      threwForFlag = true;
+    }
+    check("baseRef '--help' refusé (anti flag injection)", threwForFlag);
+
+    // Path hors allowlist refusé
+    let threwForBadPath = false;
+    try {
+      currentSha("/tmp/non-allowlisted-xyz-" + Date.now());
+    } catch {
+      threwForBadPath = true;
+    }
+    check("verifyProjectPath rejette hors allowlist", threwForBadPath);
+  } finally {
+    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* ok */ }
+  }
 }
 
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);

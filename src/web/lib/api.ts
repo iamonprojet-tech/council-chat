@@ -1,5 +1,5 @@
 // Client REST minimal vers le backend local.
-import type { ConnectorInfo, Message, WorkOrder } from "./types.ts";
+import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts";
 
 // Lecture tolérante : ne jette jamais sur une réponse non-JSON ou une
 // erreur HTTP — renvoie un objet { error } que l'UI sait afficher.
@@ -72,6 +72,8 @@ export const api = {
 
   createConversation: (title: string, mode: string, projectId?: string | null) =>
     jpost<{ id: string }>("/api/conversations", { title, mode, projectId }),
+  listConversations: () =>
+    jget<{ conversations: Conversation[] }>("/api/conversations"),
 
   listProjects: () =>
     jget<{
