@@ -197,6 +197,18 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       .map((id) => getAttachment(id))
       .filter((a): a is Attachment => a !== null && a.conversation_id === conversationId);
 
+    // Audit Codex P2 : si le client a envoyé un texte vide en s'appuyant
+    // sur la présence d'attachmentIds, mais que ces IDs sont invalides /
+    // d'une autre conv / déjà supprimés, on ne crée PAS un message vide.
+    if (text.trim() === "" && validAttachments.length === 0) {
+      emit({
+        type: "error",
+        message: "Message vide : aucun texte ni attachment valide à envoyer.",
+      });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
+
     // Message utilisateur. Si des attachments sont présents, on les
     // mentionne dans le content stocké pour que la conversation reste
     // lisible quand on relit l'historique.

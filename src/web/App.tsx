@@ -188,8 +188,13 @@ export function App(): React.ReactElement {
   };
 
   // --- Événements temps réel ---
+  // Audit Codex P2 : on filtre les events au niveau du conversation_id
+  // courant. Sinon, switcher de conv pendant qu'un tour produit encore des
+  // events (group/debate/discussion sont lents) injecterait les bulles de
+  // l'ancienne conv dans la nouvelle.
   function onEvent(e: ServerEvent): void {
     if (e.type === "message.created") {
+      if (e.message.conversation_id !== currentConversationIdRef.current) return;
       setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
     } else if (e.type === "message.chunk") {
       setMessages((m) =>
@@ -390,6 +395,8 @@ export function App(): React.ReactElement {
     // Reprend la dernière conversation du projet plutôt que d'en créer une
     // nouvelle systématiquement (sinon, switcher de projet polluait la base
     // de convs vides).
+    resetConvScopedState();
+    setConvAttachments([]);
     const r = await api.listConversations({ projectId: p.id, preview: true });
     const convList = r.conversations ?? [];
     setConversations(convList);
@@ -405,10 +412,24 @@ export function App(): React.ReactElement {
   const showDashboard = (): void => {
     setView("dashboard");
   };
+  // Audit Codex P2 : reset des états per-conv (attachments pending, work
+  // order et exec en cours, etc.) à chaque changement de conv. Sinon les
+  // états de l'ancienne conv leakent dans la nouvelle (pendingAttachmentIds
+  // sont envoyés au mauvais message, exec drawer affiche un run d'une
+  // autre conv, etc.).
+  const resetConvScopedState = (): void => {
+    setPendingAttachments([]);
+    setUploadingCount(0);
+    setWo({ generating: false, result: null, status: "" });
+    setExec(null);
+    setDrawer(null);
+  };
+
   const loadConversation = async (id: string): Promise<void> => {
     if (id === conversationId && view === "chat") return;
     setView("chat");
     if (id === conversationId) return;
+    resetConvScopedState();
     // Fetch en parallèle : messages + attachments de la conv.
     const [detail, attRes] = await Promise.all([
       api.conversation(id),
@@ -438,6 +459,8 @@ export function App(): React.ReactElement {
 
   const createNewConversation = async (): Promise<void> => {
     const p = currentProject;
+    resetConvScopedState();
+    setConvAttachments([]);
     const conv = await api.createConversation(
       p ? `Conseil — ${p.name}` : "Conseil",
       "direct",

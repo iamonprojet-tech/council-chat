@@ -71,6 +71,11 @@ export function Composer(props: Props): React.ReactElement {
 
   const send = (): void => {
     const t = text.trim();
+    // Audit Codex P2 : ne JAMAIS envoyer pendant qu'un upload est en
+    // cours, sinon l'attachment arrive après le payload WebSocket et l'IA
+    // reçoit le prompt sans le fichier. L'attachment se retrouve alors
+    // "pending" pour le message suivant — comportement perdu.
+    if (uploadingCount > 0) return;
     // On accepte d'envoyer si on a un texte OU au moins un attachment.
     if ((!t && attachments.length === 0) || busy || selected.length === 0) return;
     props.onSend(t);
@@ -220,11 +225,13 @@ export function Composer(props: Props): React.ReactElement {
           className="btn btn--primary"
           disabled={
             busy || selected.length === 0 ||
+            uploadingCount > 0 ||
             (!text.trim() && attachments.length === 0)
           }
           onClick={send}
+          title={uploadingCount > 0 ? "Upload en cours, patiente…" : undefined}
         >
-          {busy ? "…" : "Envoyer"}
+          {busy ? "…" : uploadingCount > 0 ? "⏳" : "Envoyer"}
         </button>
         {mode === "discussion" && busy && (
           <button className="btn btn--danger" onClick={props.onStop}>
