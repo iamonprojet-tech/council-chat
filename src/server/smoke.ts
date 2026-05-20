@@ -585,6 +585,25 @@ console.log("\n[13] Perplexity MCP (v0.4 S2.d — couche 3 payante)");
   check("outil inconnu → error",
     r2.ok === false && (r2.error ?? "").includes("inconnu"));
 
+  // Cross-review fixes (PR #13 Perplexity)
+  // Avec une fausse clé : vérifier la validation pre-call ; on définit
+  // la clé pour passer le check initial, mais le fetch échouera (qu'on
+  // ne déclenche pas dans ces sous-tests qui ne touchent pas le réseau).
+  process.env.PERPLEXITY_API_KEY = "test-key-fake";
+  const ppx2 = new PerplexityMCPServer();
+
+  // Fix Gemini : modèle inconnu refusé (fallback silencieux supprimé)
+  const rBadModel = await ppx2.call("ask", { query: "test", model: "evil-model-9000" });
+  check("modèle inconnu → error (pas fallback silencieux)",
+    rBadModel.ok === false && (rBadModel.error ?? "").includes("modèle inconnu"));
+
+  // Fix Codex : query trop longue refusée pre-call
+  const longQuery = "a".repeat(2500);
+  const rLong = await ppx2.call("ask", { query: longQuery });
+  check("query > 2000 chars → error (cap pre-call)",
+    rLong.ok === false && (rLong.error ?? "").includes("trop longue"));
+
+  delete process.env.PERPLEXITY_API_KEY;
   if (previousKey) process.env.PERPLEXITY_API_KEY = previousKey;
 
   _clearMCPRegistry();

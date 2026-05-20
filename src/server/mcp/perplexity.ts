@@ -114,17 +114,51 @@ export class PerplexityMCPServer implements MCPServer {
     if (!query.trim()) {
       return { ok: false, content: null, error: "query vide", latencyMs: 0 };
     }
-    const model = typeof params.model === "string" && PRICING[params.model]
-      ? params.model
-      : DEFAULT_MODEL;
+    // Cap dur sur la longueur de query (cohérent avec parametersSchema
+    // maxLength: 2000). Suite à audit Codex : sans cap runtime, un
+    // appelant qui contourne le schéma peut envoyer une query énorme.
+    if (query.length > 2000) {
+      return {
+        ok: false,
+        content: null,
+        error: `query trop longue (${query.length} > 2000)`,
+        latencyMs: 0,
+      };
+    }
+    // Fix Gemini : si le modèle demandé n'est pas dans PRICING, on REFUSE
+    // (au lieu du fallback silencieux). Évite qu'une IA force sonar-pro
+    // (15× plus cher) à l'insu de Bibi.
+    let model: string;
+    if (typeof params.model === "string") {
+      if (!PRICING[params.model]) {
+        return {
+          ok: false,
+          content: null,
+          error: `modèle inconnu : ${params.model} (disponibles : ${Object.keys(PRICING).join(", ")})`,
+          latencyMs: 0,
+        };
+      }
+      model = params.model;
+    } else {
+      model = DEFAULT_MODEL;
+    }
     const maxTokens = typeof params.maxTokens === "number"
       ? Math.max(100, Math.min(4000, params.maxTokens))
       : 800;
 
+    // Fix Gemini + Codex : calcul du coût MAX possible avant l'appel.
+    // Si le budget de la requête est plafonné via maxUsdPerDay côté policy,
+    // on évite de dépenser au-delà. Le worst-case = prompt + completion =
+    // maxTokens pour les deux (approximation conservative).
+    const maxCostUsd = estimateCost(model, {
+      prompt_tokens: Math.ceil(query.length / 4), // ~4 chars per token
+      completion_tokens: maxTokens,
+    });
+
     const t0 = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30_000);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30_000);
       const r = await fetch(ENDPOINT, {
         method: "POST",
         headers: {
@@ -139,13 +173,13 @@ export class PerplexityMCPServer implements MCPServer {
         }),
         signal: controller.signal,
       });
-      clearTimeout(timeout);
       if (!r.ok) {
         return {
           ok: false,
           content: null,
           error: `Perplexity HTTP ${r.status}`,
           latencyMs: Date.now() - t0,
+          estimatedCostUsd: maxCostUsd,
         };
       }
       const json = (await r.json()) as PerplexityResponse;
@@ -166,7 +200,12 @@ export class PerplexityMCPServer implements MCPServer {
         content: null,
         error: `fetch Perplexity échec : ${err instanceof Error ? err.message : String(err)}`,
         latencyMs: Date.now() - t0,
+        estimatedCostUsd: maxCostUsd, // worst-case déclaré même en erreur
       };
+    } finally {
+      // Fix Codex : clearTimeout dans tous les chemins (incluant catch),
+      // évite les timers pendants après abort/erreur réseau.
+      clearTimeout(timeout);
     }
   }
 
