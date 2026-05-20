@@ -1,4 +1,7 @@
-/* Hermès — thème sombre, palette par IA, refonte visuelle v0.2.1c */
+/* boby — thème sombre, palette par IA, refonte visuelle v0.2.1d
+   - Inter + JetBrains Mono via Google Fonts (cf. index.html)
+   - Markdown rendu propre (paragraphes, listes, code blocks, mentions)
+   - Logos SVG par IA (cf. components/AILogo.tsx) */
 
 :root {
   /* Fond + panneaux : noirs profonds avec micro-élévation */
@@ -46,7 +49,8 @@ body {
   background-image: var(--bg-grad);
   background-attachment: fixed;
   color: var(--text);
-  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, Segoe UI, Roboto, sans-serif;
+  font: 14px/1.55 "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, Segoe UI, Roboto, sans-serif;
+  font-feature-settings: "cv11", "ss01", "ss03"; /* Inter — alt forms (l sans empattement, etc.) */
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -243,10 +247,14 @@ textarea, input, select { font: inherit; }
 .msg--system { max-width: 100%; justify-content: center; opacity: .85; }
 .msg__avatar {
   width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
-  display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  display: grid; place-items: center;
   background: var(--panel-2); color: var(--ai-default);
   border: 1px solid var(--border-soft);
-  letter-spacing: -.3px;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.msg:hover .msg__avatar { transform: translateY(-1px); }
+.msg__avatar-letters {
+  font-size: 11px; font-weight: 700; letter-spacing: -.3px;
 }
 
 /* Coloration par IA (data-author posé par ChatThread) */
@@ -293,7 +301,8 @@ textarea, input, select { font: inherit; }
   text-transform: uppercase; letter-spacing: .4px;
 }
 .msg__badge--mock { color: var(--amber); background: rgba(251, 191, 36, .08); }
-.msg__body { white-space: pre-wrap; word-break: break-word; font-size: 13.5px; line-height: 1.55; }
+.msg__body { word-break: break-word; font-size: 13.5px; line-height: 1.6; }
+.msg__plain { white-space: pre-wrap; }
 .msg__body--err { color: var(--red); }
 .msg__cursor { color: var(--accent); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -464,3 +473,121 @@ textarea, input, select { font: inherit; }
 .login__err { color: var(--red); font-size: 12.5px; margin-top: 9px; }
 .login__card .btn { width: 100%; margin-top: 14px; padding: 11px; font-size: 14px; }
 .login__busy { color: var(--muted); text-align: center; margin-top: 32vh; font-size: 14px; }
+
+/* ============================================================
+   Markdown rendu dans les bulles IA
+   ============================================================ */
+.msg__body p { margin: 0 0 8px; }
+.msg__body p:last-child { margin-bottom: 0; }
+.msg__body ul, .msg__body ol { padding-left: 22px; margin: 4px 0 10px; }
+.msg__body li { margin: 2px 0; }
+.msg__body li > p { margin: 0; }
+.msg__body h1, .msg__body h2, .msg__body h3, .msg__body h4 {
+  font-weight: 700; letter-spacing: -.2px;
+  margin: 14px 0 6px; line-height: 1.3;
+}
+.msg__body h1 { font-size: 17px; }
+.msg__body h2 { font-size: 15px; }
+.msg__body h3 { font-size: 14px; }
+.msg__body h4 { font-size: 13px; color: var(--text-2); }
+.msg__body h1:first-child, .msg__body h2:first-child,
+.msg__body h3:first-child, .msg__body h4:first-child { margin-top: 0; }
+.msg__body strong { color: var(--text); font-weight: 700; }
+.msg__body em { color: var(--text-2); font-style: italic; }
+.msg__body a {
+  color: var(--accent); text-decoration: none;
+  border-bottom: 1px dashed rgba(129, 140, 248, .4);
+  transition: border-color .15s;
+}
+.msg__body a:hover { border-bottom-color: var(--accent); border-bottom-style: solid; }
+.msg__body blockquote {
+  border-left: 3px solid var(--border);
+  padding: 2px 12px; margin: 6px 0; color: var(--text-2);
+  background: rgba(255, 255, 255, .015); border-radius: 0 6px 6px 0;
+}
+.msg__body hr {
+  border: 0; border-top: 1px solid var(--border-soft);
+  margin: 14px 0;
+}
+.msg__body table {
+  border-collapse: collapse; margin: 10px 0; font-size: 12.5px;
+  width: 100%;
+}
+.msg__body th, .msg__body td {
+  border: 1px solid var(--border-soft); padding: 5px 9px; text-align: left;
+}
+.msg__body th { background: var(--panel-2); font-weight: 600; }
+.md-code-inline {
+  background: rgba(255, 255, 255, .06); color: var(--text);
+  padding: 1px 6px; border-radius: 5px;
+  font: 12px "JetBrains Mono", ui-monospace, Menlo, monospace;
+  border: 1px solid var(--border-soft);
+}
+.msg--user .md-code-inline {
+  background: rgba(0, 0, 0, .25); border-color: rgba(255, 255, 255, .12);
+  color: #fff;
+}
+
+/* ============================================================
+   Code blocks ``` ... ``` avec header + bouton copier
+   ============================================================ */
+.codeblock {
+  margin: 8px 0 10px;
+  border: 1px solid var(--border-soft); border-radius: 9px;
+  background: #06070b; overflow: hidden;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .02) inset;
+}
+.codeblock__head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 10px 5px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .025), transparent);
+  border-bottom: 1px solid var(--border-soft);
+}
+.codeblock__lang {
+  font: 10.5px "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color: var(--muted); text-transform: lowercase; letter-spacing: .3px;
+}
+.codeblock__copy {
+  background: transparent; border: 1px solid var(--border);
+  color: var(--muted); padding: 2px 9px; border-radius: 5px;
+  font-size: 10.5px; font-weight: 500;
+  transition: all .15s ease;
+}
+.codeblock__copy:hover { color: var(--text); border-color: var(--accent); }
+.codeblock__pre {
+  margin: 0; padding: 11px 13px;
+  font: 12px/1.6 "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color: #d4d6e0; white-space: pre; overflow-x: auto;
+}
+.codeblock__pre code {
+  background: transparent; border: 0; padding: 0; font: inherit; color: inherit;
+}
+
+/* ============================================================
+   Mentions @claude / @codex / ... rendues en pill colorée
+   ============================================================ */
+.mention {
+  display: inline-block;
+  padding: 1px 7px; border-radius: 10px;
+  font-size: 11.5px; font-weight: 600; letter-spacing: -.1px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid var(--border-soft);
+  color: var(--ai-default);
+  transition: transform .12s ease;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.mention:hover { transform: translateY(-1px); }
+.mention--claude   { color: var(--ai-claude);   background: rgba(217, 119, 87, .10); border-color: rgba(217, 119, 87, .35); }
+.mention--codex    { color: var(--ai-codex);    background: rgba(16, 163, 127, .10); border-color: rgba(16, 163, 127, .35); }
+.mention--gemini   { color: var(--ai-gemini);   background: rgba(66, 133, 244, .10); border-color: rgba(66, 133, 244, .35); }
+.mention--kimi     { color: var(--ai-kimi);     background: rgba(236, 72, 153, .10); border-color: rgba(236, 72, 153, .35); }
+.mention--ollama   { color: var(--ai-ollama);   background: rgba(132, 204, 22, .10); border-color: rgba(132, 204, 22, .35); }
+.mention--deepseek { color: var(--ai-deepseek); background: rgba(6, 182, 212, .10); border-color: rgba(6, 182, 212, .35); }
+.mention--mock     { color: var(--ai-mock);     background: rgba(107, 114, 128, .12); border-color: rgba(107, 114, 128, .35); }
+.msg--user .mention {
+  background: rgba(255, 255, 255, .12);
+  border-color: rgba(255, 255, 255, .25);
+  color: #fff;
+}
+

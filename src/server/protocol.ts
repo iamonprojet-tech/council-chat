@@ -15,6 +15,7 @@ export type ServerEvent =
     }
   | { type: "error"; message: string }
   | { type: "turn.complete"; conversationId: string }
+  | { type: "discussion.stopped"; conversationId: string }
   | {
       type: "executor.log";
       runId: string;
@@ -34,10 +35,17 @@ export type Emit = (e: ServerEvent) => void;
 export interface SendCommand {
   type: "send";
   conversationId: string;
-  mode: "direct" | "group" | "debate";
+  mode: "direct" | "group" | "debate" | "discussion";
   text: string;
   participantIds: string[];
   judgeId?: string;
+  /** Nombre de tours automatiques après le premier (mode discussion uniquement, 1-10). */
+  maxRounds?: number;
 }
 
-export type ClientCommand = SendCommand;
+export interface StopCommand {
+  type: "stop";
+  conversationId: string;
+}
+
+export type ClientCommand = SendCommand | StopCommand;

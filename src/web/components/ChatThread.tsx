@@ -1,11 +1,89 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { Message } from "../lib/types.ts";
+import { AILogo } from "./AILogo.tsx";
 
 const ROUND_LABELS: Record<number, string> = {
   1: "Round 1 — réponses indépendantes",
   2: "Round 2 — critiques croisées",
   3: "Round 3 — synthèse du juge",
 };
+
+// Mentions reconnues : on les peint en pill colorée.
+// La liste DOIT rester alignée avec celle injectée dans le system prompt
+// de l'orchestrateur (src/server/orchestrator.ts) pour éviter qu'une IA
+// invente une mention rendue silencieusement comme texte brut.
+const MENTION_RE = /@(claude|codex|gemini|kimi|ollama|deepseek|mock)\b/g;
+
+function mentionize(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  // Nouvelle regex à chaque appel pour reset lastIndex.
+  const re = new RegExp(MENTION_RE.source, "g");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(
+      <span key={`${m.index}-${m[1]}`} className={`mention mention--${m[1]}`}>
+        @{m[1]}
+      </span>,
+    );
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+// Applique mentionize sur les nœuds texte enfants d'un élément markdown,
+// en laissant les autres nœuds (gras, italique, liens…) intacts.
+function withMentions(children: ReactNode): ReactNode {
+  if (typeof children === "string") return mentionize(children);
+  if (Array.isArray(children)) {
+    return children.map((c, i) => {
+      if (typeof c === "string") {
+        return (
+          <span key={`m-${i}`} style={{ display: "contents" }}>
+            {mentionize(c)}
+          </span>
+        );
+      }
+      return c;
+    });
+  }
+  return children;
+}
+
+// Code block avec en-tête (langue + bouton copier).
+function CodeBlock({
+  lang,
+  code,
+}: {
+  lang: string;
+  code: string;
+}): React.ReactElement {
+  const [copied, setCopied] = useState(false);
+  const copy = (): void => {
+    void navigator.clipboard.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    });
+  };
+  return (
+    <div className="codeblock">
+      <div className="codeblock__head">
+        <span className="codeblock__lang">{lang || "code"}</span>
+        <button className="codeblock__copy" onClick={copy} type="button">
+          {copied ? "✓ copié" : "copier"}
+        </button>
+      </div>
+      <pre className="codeblock__pre">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
 
 function MessageBubble({ m }: { m: Message }): React.ReactElement {
   if (m.role === "system") {
@@ -16,16 +94,22 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
     );
   }
   const kind = m.role === "user" ? "user" : m.role === "judge" ? "judge" : "ai";
-  const initials = m.role === "user" ? "Moi" : m.author_name.slice(0, 2);
   const passed = m.meta && (m.meta as { passed?: boolean }).passed === true;
+  const isUser = m.role === "user";
   return (
     <div
       className={`msg msg--${kind} ${passed ? "msg--passed" : ""}`}
       data-author={m.author_id}
     >
-      <div className="msg__avatar">{initials}</div>
+      <div className="msg__avatar">
+        {isUser ? (
+          <span className="msg__avatar-letters">Moi</span>
+        ) : (
+          <AILogo id={m.author_id} />
+        )}
+      </div>
       <div className="msg__bubble">
-        {m.role !== "user" && (
+        {!isUser && (
           <div className="msg__head">
             <span className="msg__author">{m.author_name}</span>
             <span className={`msg__badge ${m.tier === 0 ? "msg__badge--mock" : ""}`}>
@@ -34,7 +118,60 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
           </div>
         )}
         <div className={`msg__body ${m.status === "error" ? "msg__body--err" : ""}`}>
-          {m.content}
+          {isUser ? (
+            // Message utilisateur : pas de markdown, juste pre-wrap.
+            <div className="msg__plain">{m.content}</div>
+          ) : (
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                p: ({ children }) => <p>{withMentions(children)}</p>,
+                li: ({ children }) => <li>{withMentions(children)}</li>,
+                em: ({ children }) => <em>{withMentions(children)}</em>,
+                strong: ({ children }) => <strong>{withMentions(children)}</strong>,
+                a: ({ children, href }) => (
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {withMentions(children)}
+                  </a>
+                ),
+                pre: ({ children }) => {
+                  // ReactMarkdown emballe les blocs ```...``` dans <pre><code>.
+                  const child = Array.isArray(children) ? children[0] : children;
+                  // child : <code className="language-xxx">code\n</code>
+                  if (
+                    child &&
+                    typeof child === "object" &&
+                    "props" in child &&
+                    (child.props as { className?: string }).className
+                  ) {
+                    const props = child.props as {
+                      className?: string;
+                      children?: ReactNode;
+                    };
+                    const cls = props.className ?? "";
+                    const lang = cls.replace("language-", "");
+                    const code = String(props.children ?? "").replace(/\n$/, "");
+                    return <CodeBlock lang={lang} code={code} />;
+                  }
+                  return <pre>{children}</pre>;
+                },
+                code: ({ children, className, ...rest }) => {
+                  // Code inline : laisse le rendu standard.
+                  // Le bloc est intercepté plus haut dans `pre`.
+                  if (className?.startsWith("language-")) {
+                    return (
+                      <code className={className} {...rest}>
+                        {children}
+                      </code>
+                    );
+                  }
+                  return <code className="md-code-inline">{children}</code>;
+                },
+              }}
+            >
+              {m.content || ""}
+            </ReactMarkdown>
+          )}
           {m.status === "streaming" && <span className="msg__cursor">▍</span>}
         </div>
       </div>
@@ -52,12 +189,12 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     return (
       <div className="thread">
         <div className="empty">
-          <b>🚀 Hermès</b>
+          <b>🐶 boby</b>
           <br />
-          Choisis tes participants et un mode, puis lance la discussion.
+          Ton conseil d'IA personnel. Choisis tes participants, un mode, et lance la discussion.
           <br />
-          <span style={{ fontSize: 11.5, opacity: 0.6 }}>
-            (mode <b>Discussion</b> = les IA se répondent entre elles)
+          <span style={{ fontSize: 11.5, opacity: 0.65, marginTop: 14, display: "inline-block" }}>
+            Mode <b>Discussion</b> = les IA se répondent entre elles. Mode <b>Débat</b> = 3 rounds + synthèse d'un juge.
           </span>
         </div>
       </div>

@@ -1,4 +1,4 @@
-// Serveur local Council Chat : API REST + WebSocket temps réel.
+// Serveur local boby : API REST + WebSocket temps réel.
 // Écoute uniquement sur 127.0.0.1 — outil strictement local et personnel.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, resolve, sep } from "node:path";
@@ -808,7 +808,7 @@ process.on("SIGHUP", () => gracefulShutdown("SIGHUP"));
 
 await app.listen({ port: PORT, host: "127.0.0.1" });
 log("event", { msg: "backend prêt", port: PORT });
-console.log(`\n  Council Chat — backend : http://127.0.0.1:${PORT}`);
+console.log(`\n  boby — backend : http://127.0.0.1:${PORT}`);
 console.log(
   existsSync(distWeb)
     ? `  UI : http://127.0.0.1:${PORT}\n`

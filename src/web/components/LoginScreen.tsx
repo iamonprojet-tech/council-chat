@@ -23,7 +23,7 @@ export function LoginScreen(props: Props): React.ReactElement {
     <div className="login">
       <div className="login__card">
         <div className="login__brand">
-          Hermès
+          🐶 boby
         </div>
         <p className="login__hint">
           Colle ton token d'accès. Au premier démarrage du backend il est

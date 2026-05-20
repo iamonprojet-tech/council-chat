@@ -27,7 +27,7 @@ const pathItem = { type: "string", minLength: 1, pattern: SAFE_PATH } as const;
 // NB : pas de champ "$schema" ici — Ajv valide en draft-07 (par défaut).
 // docs/work_order.schema.json garde l'en-tête 2020-12 à titre documentaire.
 export const WORK_ORDER_SCHEMA = {
-  title: "Council Chat Work Order",
+  title: "boby Work Order",
   type: "object",
   additionalProperties: false,
   required: [

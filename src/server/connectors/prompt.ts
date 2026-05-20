@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AskRequest } from "./types.ts";
 
-// Constitution Hermès — chargée une fois au démarrage, préfixée à chaque
+// Constitution boby — chargée une fois au démarrage, préfixée à chaque
 // prompt envoyé à n'importe quel connecteur. Bibi peut éditer le fichier
 // à la racine du repo ; les modifs ne sont prises en compte qu'au redémarrage
 // du backend (relance simple : launchctl unload/load le LaunchAgent).
@@ -32,7 +32,7 @@ function loadConstitution(): string {
 export function flattenPrompt(req: AskRequest): string {
   const parts: string[] = [];
   const constitution = loadConstitution();
-  if (constitution) parts.push(`[Constitution Hermès]\n${constitution}`);
+  if (constitution) parts.push(`[Constitution boby]\n${constitution}`);
   if (req.system) parts.push(`[Consigne]\n${req.system}`);
   if (req.history.length > 0) {
     const ctx = req.history.map((t) => `${t.name}: ${t.content}`).join("\n\n");
@@ -52,7 +52,7 @@ export function toRoleMessages(req: AskRequest): RoleMessage[] {
   const msgs: RoleMessage[] = [];
   const constitution = loadConstitution();
   if (constitution) {
-    msgs.push({ role: "system", content: `[Constitution Hermès]\n${constitution}` });
+    msgs.push({ role: "system", content: `[Constitution boby]\n${constitution}` });
   }
   if (req.system) msgs.push({ role: "system", content: req.system });
   for (const t of req.history) {

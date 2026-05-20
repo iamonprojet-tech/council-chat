@@ -7,14 +7,17 @@ interface Props {
   mode: Mode;
   judgeId: string;
   busy: boolean;
+  maxRounds: number;
   onToggle: (id: string) => void;
   onSelectAll: () => void;
   onJudge: (id: string) => void;
   onSend: (text: string) => void;
+  onMaxRounds: (n: number) => void;
+  onStop: () => void;
 }
 
 export function Composer(props: Props): React.ReactElement {
-  const { connectors, selected, mode, judgeId, busy } = props;
+  const { connectors, selected, mode, judgeId, busy, maxRounds } = props;
   const [text, setText] = useState("");
 
   const send = (): void => {
@@ -65,6 +68,20 @@ export function Composer(props: Props): React.ReactElement {
         </div>
       )}
 
+      {mode === "discussion" && (
+        <div className="field" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
+          <label>Tours auto : {maxRounds}</label>
+          <input
+            type="range"
+            min={1}
+            max={10}
+            value={maxRounds}
+            onChange={(e) => props.onMaxRounds(Number(e.target.value))}
+            disabled={busy}
+          />
+        </div>
+      )}
+
       <div className="composer__row">
         <textarea
           className="composer__input"
@@ -85,6 +102,11 @@ export function Composer(props: Props): React.ReactElement {
         >
           {busy ? "…" : "Envoyer"}
         </button>
+        {mode === "discussion" && busy && (
+          <button className="btn btn--danger" onClick={props.onStop}>
+            Stop
+          </button>
+        )}
       </div>
       <div className="composer__hint">
         {selected.length} participant(s) · mode {mode}

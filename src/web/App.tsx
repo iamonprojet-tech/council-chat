@@ -83,7 +83,9 @@ export function App(): React.ReactElement {
       // backend mort), projRes.projects peut être undefined → fallback.
       const projList = projRes.projects ?? [];
       setProjects(projList);
-      const lastId = localStorage.getItem("hermes.currentProjectId");
+      const lastId =
+        localStorage.getItem("boby.currentProjectId") ??
+        localStorage.getItem("hermes.currentProjectId");
       const initial = projList.find((p) => p.id === lastId) ?? projList[0] ?? null;
       setCurrentProject(initial);
       // Nouvelle conversation liée au projet (ou sans projet si aucun).
@@ -235,7 +237,7 @@ export function App(): React.ReactElement {
   };
   const switchProject = async (p: Project): Promise<void> => {
     setCurrentProject(p);
-    localStorage.setItem("hermes.currentProjectId", p.id);
+    localStorage.setItem("boby.currentProjectId", p.id);
     // Nouvelle conversation liée au projet (UX simple : un switch = une page blanche).
     const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
     setConversationId(conv.id);
@@ -295,7 +297,7 @@ export function App(): React.ReactElement {
     <div className="app">
       <header className="appbar">
         <div className="appbar__brand">
-          🚀 Hermès <span style={{ color: "var(--accent)", fontWeight: 500, fontSize: 12 }}>v0.2</span>
+          🐶 boby <span style={{ color: "var(--accent)", fontWeight: 500, fontSize: 12 }}>v0.2</span>
         </div>
         <ProjectSelector
           projects={projects}
