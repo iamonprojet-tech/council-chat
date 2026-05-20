@@ -543,7 +543,7 @@ app.get("/api/dashboard", async (req) => {
     }),
     activeRuns: listActiveRuns(pid),
     pendingWorkOrders: listPendingWorkOrders(pid),
-    connectors: allConnectorInfo(),
+    connectors: await allConnectorInfo(),
     stats: dashboardStats(pid),
   };
 });
