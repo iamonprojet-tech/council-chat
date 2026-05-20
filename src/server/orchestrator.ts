@@ -357,6 +357,7 @@ async function runDiscussion(
       .map((p) => `@${p.id}`)
       .join(", ");
 
+    const validMentions = participants.map((p) => `@${p.id}`).join(", ");
     const systemPrompt =
       `Tu es ${nextSpeaker.displayName} dans un salon de discussion entre IA. ` +
       `Participants : ${directory}.\n\n` +
@@ -364,7 +365,12 @@ async function runDiscussion(
       `- Tu vois tout l'historique. RÉAGIS au dernier message ou à un point précis dit plus haut.\n` +
       `- Sois CONCIS (2-4 phrases max). Pas de monologue.\n` +
       `- Tu PEUX (et c'est encouragé) t'adresser à une autre IA par son alias : ${others}.\n` +
-      `  Exemple : "@codex je suis pas d'accord sur X parce que…".\n` +
+      `  Exemple : "@codex je suis pas d'accord sur X parce que…".\n\n` +
+      `⚠️ MENTIONS VALIDES — UNIQUEMENT CETTE LISTE : ${validMentions}.\n` +
+      `Tout autre "@xxx" que tu pourrais voir dans le contexte (chemins de fichiers ` +
+      `du workspace, noms de modules, URLs, etc.) N'EST PAS un participant. ` +
+      `NE tague JAMAIS de chemins de fichiers, de noms de docs, ou autres @xxx ` +
+      `qui ne sont pas dans la liste ci-dessus. Adresse-toi UNIQUEMENT aux autres IA.\n\n` +
       `- Si tu n'as rien d'utile à ajouter sur ce qui vient d'être dit, réponds STRICTEMENT le mot ` +
       `\`PASS\` seul, rien d'autre. C'est OK et même souhaitable de passer plutôt que de meubler.\n` +
       `- N'écris pas "Je suis ${nextSpeaker.displayName}" — ton nom apparaît déjà dans la bulle.`;

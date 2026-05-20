@@ -79,10 +79,12 @@ export function App(): React.ReactElement {
       setSettings(await api.settings());
       // Charger les projets ; sélectionner le dernier utilisé.
       const projRes = await api.listProjects();
-      setProjects(projRes.projects);
+      // Défensif : si /api/projects renvoie une erreur (cookie invalide ou
+      // backend mort), projRes.projects peut être undefined → fallback.
+      const projList = projRes.projects ?? [];
+      setProjects(projList);
       const lastId = localStorage.getItem("hermes.currentProjectId");
-      const initial =
-        projRes.projects.find((p) => p.id === lastId) ?? projRes.projects[0] ?? null;
+      const initial = projList.find((p) => p.id === lastId) ?? projList[0] ?? null;
       setCurrentProject(initial);
       // Nouvelle conversation liée au projet (ou sans projet si aucun).
       const conv = await api.createConversation(
@@ -293,7 +295,7 @@ export function App(): React.ReactElement {
     <div className="app">
       <header className="appbar">
         <div className="appbar__brand">
-          Hermès
+          🚀 Hermès <span style={{ color: "var(--accent)", fontWeight: 500, fontSize: 12 }}>v0.2</span>
         </div>
         <ProjectSelector
           projects={projects}

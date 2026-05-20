@@ -93,6 +93,7 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/login",
   "/api/auth/whoami",
   "/api/health",
+  "/api/version",
 ]);
 
 const SESSION_TTL = 12 * 3600;
@@ -403,6 +404,11 @@ const BOOT_TS = Date.now();
 
 // Public minimal : ne fuit aucune info d'inventaire (audit Codex v0.2.0).
 app.get("/api/health", async () => ({ ok: true }));
+app.get("/api/version", async () => ({
+  version: "0.2.1-audit-fixes",
+  build_id: BUILD_HASH,
+  ts: new Date().toISOString(),
+}));
 
 // Readiness détaillée : authed, et CLI checks cachés 30s pour éviter de
 // spawner `--version` à chaque hit.
@@ -712,8 +718,29 @@ app.post("/api/settings/allowed-root", async (req, reply) => {
 // --- Service du frontend buildé (production) -------------------------------
 const distWeb = resolve(process.cwd(), "dist/web");
 if (existsSync(distWeb)) {
-  await app.register(fastifyStatic, { root: distWeb });
+  await app.register(fastifyStatic, {
+    root: distWeb,
+    // Désactive le Cache-Control auto de @fastify/static (sinon il met
+    // `max-age=0` qui laisse le navigateur servir un 304 stale).
+    cacheControl: false,
+    setHeaders: (res, path) => {
+      if (path.endsWith(".html") || path === distWeb) {
+        // no-store = le navigateur ne stocke RIEN. Fini les cas où il
+        // sert l'ancien index.html après un déploiement.
+        res.setHeader("Cache-Control", "no-store, must-revalidate");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("Expires", "0");
+      } else if (path.includes("/assets/")) {
+        // Hashed assets : cachables à vie sans risque.
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    },
+  });
 }
+
+// Endpoint /api/version : permet de vérifier rapidement (curl ou UI) que
+// le navigateur tape bien le bon backend après un rebuild.
+const BUILD_HASH = String(Date.now());
 
 // --- Démarrage -------------------------------------------------------------
 // 1. Token d'auth (créé une fois et stocké dans le Keychain ensuite).
