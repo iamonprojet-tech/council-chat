@@ -141,7 +141,7 @@ function resolveParticipants(ids: string[], emit: Emit): Connector[] {
 }
 
 /** Point d'entrée : exécute un tour de conversation selon le mode choisi. */
-export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
+export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   const { conversationId, mode, text } = input;
   try {
     // Validation : la conversation doit exister (audit Codex v0.2.0).
@@ -181,7 +181,7 @@ export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
           runConnector(
             c,
             conversationId,
-            { prompt: text, history: priorHistory, contextPath },
+            { prompt: text, history: priorHistory, contextPath, signal },
             0,
             emit,
           ),
@@ -191,10 +191,11 @@ export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
       // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
       const additions: ChatTurn[] = [];
       for (const c of participants) {
+        if (signal?.aborted) break;
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: text, history: [...priorHistory, ...additions], contextPath },
+          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal },
           0,
           emit,
         );
@@ -202,6 +203,8 @@ export async function runTurn(input: SendCommand, emit: Emit): Promise<void> {
           additions.push({ role: "assistant", name: m.author_name, content: m.content });
         }
       }
+    } else if (mode === "discussion") {
+      await runDiscussion(input, participants, priorHistory, emit, contextPath, signal);
     } else {
       await runDebate(input, participants, priorHistory, emit, contextPath);
     }
@@ -276,4 +279,140 @@ async function runDebate(
     emit,
     "judge",
   );
+}
+
+/**
+ * Mode discussion : **salon dynamique** entre IA.
+ * - Chaque IA peut s'adresser à une autre via "@nom" → tour mention-driven.
+ * - Sinon round-robin, en sautant le dernier locuteur.
+ * - Chaque IA peut répondre "PASS" si rien d'utile à ajouter.
+ * - La discussion s'arrête quand toutes les IA passent 2 fois d'affilée,
+ *   au Stop utilisateur, ou au plafond de messages (maxRounds × participants).
+ */
+async function runDiscussion(
+  input: SendCommand,
+  participants: Connector[],
+  priorHistory: ChatTurn[],
+  emit: Emit,
+  contextPath: string | undefined,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { conversationId, text, maxRounds } = input;
+  const question: ChatTurn = { role: "user", name: "Vous", content: text };
+  const additions: ChatTurn[] = [question];
+
+  // Mentions acceptées : @id (claude, codex…) ou @DisplayName.
+  const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const mentionRegex = (p: Connector): RegExp =>
+    new RegExp(`@(${escapeRe(p.id)}|${escapeRe(p.displayName)})\\b`, "i");
+
+  // Annuaire des participants (pour le system prompt).
+  const directory = participants
+    .map((p) => `@${p.id} (${p.displayName})`)
+    .join(", ");
+
+  const max = Math.max(1, Math.min(maxRounds ?? 3, 10));
+  const maxTotalMessages = max * participants.length;
+  let messagesSpoken = 0;
+  let consecutivePasses = 0;
+  let lastSpeakerId: string | null = null;
+  // Compteur de prises de parole par IA : assure que toutes parlent au moins
+  // une fois avant qu'aucune ne parle deux fois (fairness, fix utilisateur).
+  const turnCount = new Map<string, number>(participants.map((p) => [p.id, 0]));
+
+  emit({ type: "round.start", round: 1, label: "Discussion ouverte" });
+
+  while (
+    messagesSpoken < maxTotalMessages &&
+    consecutivePasses < participants.length * 2 &&
+    !signal?.aborted
+  ) {
+    // Stratégie de sélection : ne peut JAMAIS parler 2 fois avant que les
+    // autres aient eu leur tour. Mention = simple tie-breaker dans le groupe
+    // des "moins parlants".
+    const candidatesAll = participants.filter((p) => p.id !== lastSpeakerId);
+    if (candidatesAll.length === 0) break;
+    const minCount = Math.min(...candidatesAll.map((p) => turnCount.get(p.id) ?? 0));
+    const fairGroup = candidatesAll.filter((p) => (turnCount.get(p.id) ?? 0) === minCount);
+
+    let nextSpeaker: Connector | null = null;
+    // 1) Mention valide UNIQUEMENT si l'IA mentionnée est dans le groupe fair.
+    if (additions.length > 0 && fairGroup.length > 0) {
+      const last = additions[additions.length - 1];
+      for (const p of fairGroup) {
+        if (mentionRegex(p).test(last.content)) {
+          nextSpeaker = p;
+          break;
+        }
+      }
+    }
+    // 2) Sinon, premier candidat du groupe fair (ordre original = round-robin).
+    if (!nextSpeaker) {
+      nextSpeaker = fairGroup[0];
+    }
+    if (!nextSpeaker) break;
+
+    const others = participants
+      .filter((p) => p.id !== nextSpeaker!.id)
+      .map((p) => `@${p.id}`)
+      .join(", ");
+
+    const systemPrompt =
+      `Tu es ${nextSpeaker.displayName} dans un salon de discussion entre IA. ` +
+      `Participants : ${directory}.\n\n` +
+      `RÈGLES STRICTES :\n` +
+      `- Tu vois tout l'historique. RÉAGIS au dernier message ou à un point précis dit plus haut.\n` +
+      `- Sois CONCIS (2-4 phrases max). Pas de monologue.\n` +
+      `- Tu PEUX (et c'est encouragé) t'adresser à une autre IA par son alias : ${others}.\n` +
+      `  Exemple : "@codex je suis pas d'accord sur X parce que…".\n` +
+      `- Si tu n'as rien d'utile à ajouter sur ce qui vient d'être dit, réponds STRICTEMENT le mot ` +
+      `\`PASS\` seul, rien d'autre. C'est OK et même souhaitable de passer plutôt que de meubler.\n` +
+      `- N'écris pas "Je suis ${nextSpeaker.displayName}" — ton nom apparaît déjà dans la bulle.`;
+
+    const m = await runConnector(
+      nextSpeaker,
+      conversationId,
+      {
+        prompt:
+          "Ta tour. Réagis selon les règles ci-dessus, ou réponds PASS si tu préfères te taire.",
+        history: [...priorHistory, ...additions],
+        system: systemPrompt,
+        contextPath,
+        signal,
+      },
+      Math.floor(messagesSpoken / participants.length) + 1,
+      emit,
+    );
+
+    messagesSpoken++;
+    // Compte la prise de parole quel que soit le résultat (pass ou réponse) :
+    // sinon une IA qui passe systématiquement serait éternellement
+    // re-sélectionnée en bas du fairGroup.
+    turnCount.set(nextSpeaker.id, (turnCount.get(nextSpeaker.id) ?? 0) + 1);
+
+    if (m.status === "done") {
+      const trimmed = m.content.trim();
+      const isPass = /^PASS\b\.?$/i.test(trimmed) || trimmed === "";
+      if (isPass) {
+        consecutivePasses++;
+        updateMessage(m.id, {
+          content: `(${nextSpeaker.displayName} passe son tour)`,
+          status: "done",
+          meta: { ...(m.meta ?? {}), passed: true },
+        });
+      } else {
+        consecutivePasses = 0;
+        additions.push({
+          role: "assistant",
+          name: m.author_name,
+          content: m.content,
+        });
+      }
+      lastSpeakerId = nextSpeaker.id;
+    } else {
+      // Erreur connecteur : on traite comme un pass pour ne pas boucler.
+      consecutivePasses++;
+      lastSpeakerId = nextSpeaker.id;
+    }
+  }
 }
