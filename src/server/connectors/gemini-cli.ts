@@ -44,18 +44,24 @@ export class GeminiCliConnector implements Connector {
     // TERM=dumb : empêche le CLI d'émettre les warnings « 256-color support
     // not detected » et de polluer stdout avec des séquences ANSI.
     const env = { ...safeEnv(ENV_PROFILES.gemini), TERM: "dumb", CI: "1" };
-    // Truncate à 8 KB : Bibi rapportait des « invalid content after all
-    // retries » en mode debate/discussion. Le diagnostic montre que Gemini
-    // rejette les prompts trop longs (history qui grossit aux rounds 2-3).
-    // À 2.5 KB le prompt boby basique passe en 14s ; 8 KB est une marge
-    // confortable qui inclut quelques tours d'historique sans déborder.
-    const safePrompt = prompt.length <= 8_000
+    // Truncate intelligent : on garde la FIN du prompt (la question
+    // utilisateur + l'instruction de réponse) plutôt que le DÉBUT
+    // (Constitution + history complète). Sinon Gemini reçoit le contexte
+    // sans savoir QUOI on lui demande, et boucle en interne → timeout.
+    //
+    // Limite 8 KB choisie empiriquement : au-dessus, Gemini rejette
+    // souvent avec « invalid content after all retries ». À 2.5 KB le
+    // prompt basique passe en 14s.
+    const MAX_LEN = 8_000;
+    const safePrompt = prompt.length <= MAX_LEN
       ? prompt
-      : prompt.slice(0, 8_000) + "\n\n[…historique tronqué pour Gemini…]";
+      : "[…début du contexte tronqué pour rester sous la limite Gemini…]\n\n" +
+        prompt.slice(prompt.length - MAX_LEN);
     const r = await runCli(CLI, ["-p", safePrompt], {
       cwd: contextPath,
-      // 120s suffit pour un prompt borné à 8 KB (test direct : 14s).
-      timeoutMs: 120_000,
+      // 180s : marge pour un prompt 8 KB en condition réelle (l'API
+      // Google peut latencer 30-60s sur tonnages volumineux + retry interne).
+      timeoutMs: 180_000,
       env,
     });
     // Le CLI gemini retourne parfois code != 0 (ex. « API returned invalid
