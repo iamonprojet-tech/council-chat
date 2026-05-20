@@ -4,18 +4,26 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   _testAuditTriggersBlock,
+  appendProjectDecision,
+  appendProjectGotcha,
   completeClientCommand,
   consumeAndCreateRun,
   createConversation,
+  createProject,
   decideWorkOrder,
+  findDecisionsByTag,
   getClientCommand,
+  getProjectMemory,
   getWorkOrder,
   insertAuditEvent,
   insertClientCommand,
   insertWorkOrder,
   listAuditEvents,
   listMessages,
+  listProjectMemories,
+  mergeProjectMemory,
   reserveClientCommand,
+  setProjectMemory,
 } from "./db.ts";
 import { log } from "./logger.ts";
 import { runTurn } from "./orchestrator.ts";
@@ -184,6 +192,81 @@ const a5 = reserveClientCommand({
   session_id: "session-other",
 });
 check("même clé session différente = conflict (scope)", a5.kind === "conflict");
+
+console.log("\n[8] Project Memory (v0.3 — fusion Bibi-Graph)");
+const proj1 = createProject("test-memory-1", null, "#abcdef");
+const proj2 = createProject("test-memory-2", null, "#fedcba");
+
+// Initialisation
+check("getProjectMemory vide retourne null", getProjectMemory(proj1.id) === null);
+
+// Tag unique au run pour isoler des smokes précédents (DB persistante).
+const uniqueTag = `auth-smoke-${Date.now()}`;
+const mem1 = setProjectMemory(proj1.id, {
+  stack: ["TypeScript", "Fastify", "SQLite"],
+  commands: { test: "npm run smoke", check: "npm run check" },
+  architecture_notes: "Backend monolithique Fastify + SQLite",
+  conventions: ["paths explicites en git add", "no --no-verify"],
+  gotchas: ["Gemini CLI 0.42 route parfois vers preview 3.x"],
+  decisions: [{
+    at: new Date().toISOString(),
+    topic: "auth",
+    choice: "OAuth via Keychain macOS",
+    rationale: "Pas de fichier secret en clair, jamais commité",
+    tags: [uniqueTag, "security", "macos"],
+  }],
+});
+check("setProjectMemory persiste", mem1.stack.length === 3);
+check("commands sont stockées", mem1.commands.test === "npm run smoke");
+check("decisions tagées", mem1.decisions[0].tags.includes(uniqueTag));
+
+// Merge partiel
+const mem1b = mergeProjectMemory(proj1.id, { stack: ["TypeScript", "Fastify", "SQLite", "React"] });
+check("merge n'écrase pas les champs non fournis",
+  mem1b.commands.test === "npm run smoke" && mem1b.stack.length === 4);
+
+// Append
+const mem1c = appendProjectGotcha(proj1.id, "Pas de stash auto avant branch switch");
+check("appendProjectGotcha ajoute sans écraser", mem1c.gotchas.length === 2);
+
+// Cross-projet : décision identique tag "auth" sur un autre projet
+setProjectMemory(proj2.id, {
+  stack: ["Python", "FastAPI"],
+  commands: {},
+  architecture_notes: "",
+  conventions: [],
+  gotchas: [],
+  decisions: [{
+    at: new Date().toISOString(),
+    topic: "auth",
+    choice: "JWT stateless avec refresh",
+    rationale: "API publique, pas de session",
+    tags: [uniqueTag, "jwt"],
+  }],
+});
+
+const hits = findDecisionsByTag(uniqueTag);
+check("findDecisionsByTag retourne 2 projets sur tag unique", hits.length === 2);
+check("hits incluent les 2 projets",
+  hits.some((h) => h.project_id === proj1.id) &&
+  hits.some((h) => h.project_id === proj2.id));
+
+const noHits = findDecisionsByTag("nonexistent-tag-xyz");
+check("findDecisionsByTag retourne vide pour tag inconnu", noHits.length === 0);
+
+// listProjectMemories
+const allMems = listProjectMemories();
+check("listProjectMemories retourne au moins 2 mémoires", allMems.length >= 2);
+
+// appendProjectDecision (append-only)
+const memD = appendProjectDecision(proj2.id, {
+  at: new Date().toISOString(),
+  topic: "db",
+  choice: "PostgreSQL",
+  rationale: "Stack standard équipe",
+  tags: ["db", "postgres"],
+});
+check("appendProjectDecision est append-only", memD.decisions.length === 2);
 
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
