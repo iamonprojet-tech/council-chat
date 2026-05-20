@@ -17,8 +17,9 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
   }
   const kind = m.role === "user" ? "user" : m.role === "judge" ? "judge" : "ai";
   const initials = m.role === "user" ? "Moi" : m.author_name.slice(0, 2);
+  const passed = m.meta && (m.meta as { passed?: boolean }).passed === true;
   return (
-    <div className={`msg msg--${kind}`}>
+    <div className={`msg msg--${kind} ${passed ? "msg--passed" : ""}`}>
       <div className="msg__avatar">{initials}</div>
       <div className="msg__bubble">
         {m.role !== "user" && (
@@ -48,9 +49,13 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     return (
       <div className="thread">
         <div className="empty">
-          <b>Council Chat</b>
+          <b>🚀 Hermès</b>
           <br />
           Choisis tes participants et un mode, puis lance la discussion.
+          <br />
+          <span style={{ fontSize: 11.5, opacity: 0.6 }}>
+            (mode <b>Discussion</b> = les IA se répondent entre elles)
+          </span>
         </div>
       </div>
     );
