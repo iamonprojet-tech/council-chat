@@ -351,10 +351,89 @@ export function setContextPath(id: string, contextPath: string | null): boolean 
   return (r.changes ?? 0) === 1;
 }
 
-export function listConversations(): Conversation[] {
+export function listConversations(opts: { projectId?: string | null } = {}): Conversation[] {
+  if (opts.projectId === null) {
+    return db
+      .prepare("SELECT * FROM conversations WHERE project_id IS NULL ORDER BY updated_at DESC")
+      .all() as unknown as Conversation[];
+  }
+  if (typeof opts.projectId === "string") {
+    return db
+      .prepare("SELECT * FROM conversations WHERE project_id = ? ORDER BY updated_at DESC")
+      .all(opts.projectId) as unknown as Conversation[];
+  }
   return db
     .prepare("SELECT * FROM conversations ORDER BY updated_at DESC")
     .all() as unknown as Conversation[];
+}
+
+export interface ConversationWithPreview extends Conversation {
+  last_message_preview: string | null;
+  last_message_role: string | null;
+  last_message_at: string | null;
+  message_count: number;
+}
+
+/**
+ * Liste des conversations enrichies pour la sidebar : titre, projet, dernier
+ * message (snippet 120 chars), nombre total de messages. Tri par
+ * `updated_at` desc. Filtrable par projet (string), conversations sans projet
+ * (null), ou toutes (undefined). Limit hard à 500 pour éviter l'explosion.
+ *
+ * Self-audit : `last_message_preview` est tronqué côté SQL (substr) pour ne
+ * pas renvoyer 50 ko de payload par conv. Pas de secret leak — on renvoie
+ * uniquement ce qui est déjà persisté dans `messages.content`, qui n'a
+ * jamais à contenir un secret (le redactor s'en occupe à l'ingestion).
+ */
+export function listConversationsWithPreview(
+  opts: { projectId?: string | null; limit?: number } = {},
+): ConversationWithPreview[] {
+  const limit = Math.max(1, Math.min(500, opts.limit ?? 200));
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (opts.projectId === null) {
+    where.push("c.project_id IS NULL");
+  } else if (typeof opts.projectId === "string") {
+    where.push("c.project_id = ?");
+    args.push(opts.projectId);
+  }
+  const whereSql = where.length > 0 ? "WHERE " + where.join(" AND ") : "";
+  const sql = `
+    SELECT
+      c.*,
+      (
+        SELECT substr(m.content, 1, 120)
+        FROM messages m
+        WHERE m.conversation_id = c.id
+        ORDER BY m.created_at DESC, m.rowid DESC
+        LIMIT 1
+      ) AS last_message_preview,
+      (
+        SELECT m.role
+        FROM messages m
+        WHERE m.conversation_id = c.id
+        ORDER BY m.created_at DESC, m.rowid DESC
+        LIMIT 1
+      ) AS last_message_role,
+      (
+        SELECT m.created_at
+        FROM messages m
+        WHERE m.conversation_id = c.id
+        ORDER BY m.created_at DESC, m.rowid DESC
+        LIMIT 1
+      ) AS last_message_at,
+      (
+        SELECT COUNT(*)
+        FROM messages m
+        WHERE m.conversation_id = c.id
+      ) AS message_count
+    FROM conversations c
+    ${whereSql}
+    ORDER BY c.updated_at DESC
+    LIMIT ?
+  `;
+  args.push(limit);
+  return db.prepare(sql).all(...args as never[]) as unknown as ConversationWithPreview[];
 }
 
 export function getConversation(id: string): Conversation | null {
@@ -365,6 +444,21 @@ export function getConversation(id: string): Conversation | null {
 
 export function touchConversation(id: string): void {
   db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(now(), id);
+}
+
+export function renameConversation(id: string, title: string): boolean {
+  const trimmed = title.trim();
+  if (trimmed === "") return false;
+  const r = db
+    .prepare("UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?")
+    .run(trimmed.slice(0, 200), now(), id);
+  return (r.changes ?? 0) === 1;
+}
+
+export function deleteConversation(id: string): boolean {
+  // ON DELETE CASCADE sur messages : pas besoin de supprimer manuellement.
+  const r = db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+  return (r.changes ?? 0) === 1;
 }
 
 // ---------------------------------------------------------------------------

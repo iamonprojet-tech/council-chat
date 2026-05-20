@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { api, type GenerateResult, type Settings } from "./lib/api.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type ConversationPreview, type GenerateResult, type Settings } from "./lib/api.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
 import type { ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
@@ -8,6 +8,7 @@ import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
 import { ProjectSelector, type Project } from "./components/ProjectSelector.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
+import { Sidebar } from "./components/Sidebar.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 
 const MODE_LABEL: Record<Mode, string> = {
@@ -43,8 +44,34 @@ export function App(): React.ReactElement {
   const [ctxBusy, setCtxBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
+  const [conversations, setConversations] = useState<ConversationPreview[]>([]);
+  const [convsLoading, setConvsLoading] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem("boby.sidebarCollapsed") === "1"; }
+    catch { return false; }
+  });
 
   const wsRef = useRef<WsClient | null>(null);
+  const currentProjectIdRef = useRef<string | null>(null);
+  currentProjectIdRef.current = currentProject?.id ?? null;
+
+  const refreshConversations = useCallback(async (projectIdOverride?: string | null): Promise<void> => {
+    // projectIdOverride : `undefined` = utilise currentProject, sinon override.
+    // pid `string` = ce projet, `null` = pas de projet courant → toutes les
+    // convs (mode "vue globale").
+    const pid =
+      projectIdOverride === undefined ? currentProjectIdRef.current : projectIdOverride;
+    setConvsLoading(true);
+    try {
+      const r = await api.listConversations({
+        projectId: pid ?? undefined,
+        preview: true,
+      });
+      setConversations(r.conversations ?? []);
+    } finally {
+      setConvsLoading(false);
+    }
+  }, []);
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
@@ -88,17 +115,38 @@ export function App(): React.ReactElement {
         localStorage.getItem("hermes.currentProjectId");
       const initial = projList.find((p) => p.id === lastId) ?? projList[0] ?? null;
       setCurrentProject(initial);
-      // Nouvelle conversation liée au projet (ou sans projet si aucun).
-      const conv = await api.createConversation(
-        initial ? `Conseil — ${initial.name}` : "Conseil",
-        "direct",
-        initial?.id ?? null,
-      );
-      setConversationId(conv.id);
-      // Pré-remplit le contexte avec le root du projet si défini.
-      if (initial?.root_path) {
-        await api.setContext(conv.id, initial.root_path);
-        setContextPathState(initial.root_path);
+      currentProjectIdRef.current = initial?.id ?? null;
+      // Recharge la liste des conversations du projet, puis ouvre la plus
+      // récente. S'il n'y en a aucune, on en crée une (1ère utilisation).
+      const convsRes = await api.listConversations({
+        projectId: initial?.id ?? undefined,
+        preview: true,
+      });
+      const convList = convsRes.conversations ?? [];
+      setConversations(convList);
+      if (convList.length > 0) {
+        const last = convList[0];
+        setConversationId(last.id);
+        // Hydrate messages + contextPath de la conv existante.
+        const detail = await api.conversation(last.id);
+        if (Array.isArray(detail.messages)) setMessages(detail.messages);
+        const ctx = (detail.conversation as { context_path?: string | null } | undefined)
+          ?.context_path ?? null;
+        setContextPathState(ctx);
+      } else {
+        const conv = await api.createConversation(
+          initial ? `Conseil — ${initial.name}` : "Conseil",
+          "direct",
+          initial?.id ?? null,
+        );
+        setConversationId(conv.id);
+        setMessages([]);
+        if (initial?.root_path) {
+          await api.setContext(conv.id, initial.root_path);
+          setContextPathState(initial.root_path);
+        }
+        // Recharge la liste pour faire apparaître la nouvelle conv dans la sidebar.
+        await refreshConversations(initial?.id ?? null);
       }
     })();
 
@@ -138,8 +186,12 @@ export function App(): React.ReactElement {
       );
     } else if (e.type === "turn.complete") {
       setBusy(false);
+      // À la fin d'un tour, la conv a un nouveau dernier message et un
+      // updated_at frais — recharge la sidebar pour refléter le preview.
+      void refreshConversations();
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
+      void refreshConversations();
     } else if (e.type === "error") {
       pushAlert(e.message);
     } else if (e.type === "cooldown") {
@@ -237,18 +289,135 @@ export function App(): React.ReactElement {
   };
   const switchProject = async (p: Project): Promise<void> => {
     setCurrentProject(p);
+    currentProjectIdRef.current = p.id;
     localStorage.setItem("boby.currentProjectId", p.id);
-    // Nouvelle conversation liée au projet (UX simple : un switch = une page blanche).
-    const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
+    // Reprend la dernière conversation du projet plutôt que d'en créer une
+    // nouvelle systématiquement (sinon, switcher de projet polluait la base
+    // de convs vides).
+    const r = await api.listConversations({ projectId: p.id, preview: true });
+    const convList = r.conversations ?? [];
+    setConversations(convList);
+    if (convList.length > 0) {
+      const last = convList[0];
+      setConversationId(last.id);
+      const detail = await api.conversation(last.id);
+      if (Array.isArray(detail.messages)) setMessages(detail.messages);
+      const ctx = (detail.conversation as { context_path?: string | null } | undefined)
+        ?.context_path ?? null;
+      setContextPathState(ctx);
+    } else {
+      const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
+      setConversationId(conv.id);
+      setMessages([]);
+      if (p.root_path) {
+        await api.setContext(conv.id, p.root_path);
+        setContextPathState(p.root_path);
+      } else {
+        setContextPathState(null);
+      }
+      await refreshConversations(p.id);
+    }
+  };
+
+  // ---- Sidebar handlers ------------------------------------------------
+  const loadConversation = async (id: string): Promise<void> => {
+    if (id === conversationId) return;
+    const detail = await api.conversation(id);
+    const conv = detail.conversation as
+      | { id: string; context_path?: string | null; project_id?: string | null }
+      | undefined;
+    if (!conv) {
+      pushAlert("Conversation introuvable.");
+      return;
+    }
+    setConversationId(id);
+    setMessages(Array.isArray(detail.messages) ? detail.messages : []);
+    setContextPathState(conv.context_path ?? null);
+    // Si la conv appartient à un autre projet, synchronise currentProject.
+    if (conv.project_id && conv.project_id !== currentProjectIdRef.current) {
+      const target = projects.find((p) => p.id === conv.project_id);
+      if (target) {
+        setCurrentProject(target);
+        currentProjectIdRef.current = target.id;
+        localStorage.setItem("boby.currentProjectId", target.id);
+      }
+    }
+  };
+
+  const createNewConversation = async (): Promise<void> => {
+    const p = currentProject;
+    const conv = await api.createConversation(
+      p ? `Conseil — ${p.name}` : "Conseil",
+      "direct",
+      p?.id ?? null,
+    );
     setConversationId(conv.id);
     setMessages([]);
-    if (p.root_path) {
+    if (p?.root_path) {
       await api.setContext(conv.id, p.root_path);
       setContextPathState(p.root_path);
     } else {
       setContextPathState(null);
     }
+    await refreshConversations();
   };
+
+  const renameConv = async (id: string, title: string): Promise<void> => {
+    const r = await api.renameConversation(id, title);
+    if (!r.ok) {
+      pushAlert(r.error ?? "Renommage impossible.");
+      return;
+    }
+    // Update optimiste local : pas besoin de re-fetch toute la liste.
+    setConversations((arr) =>
+      arr.map((c) => (c.id === id ? { ...c, title: r.conversation?.title ?? title } : c)),
+    );
+  };
+
+  const deleteConv = async (id: string): Promise<void> => {
+    const r = await api.deleteConversation(id);
+    if (!r.ok) {
+      pushAlert(r.error ?? "Suppression impossible.");
+      return;
+    }
+    setConversations((arr) => arr.filter((c) => c.id !== id));
+    if (conversationId === id) {
+      // La conv active vient d'être supprimée → fallback sur la suivante
+      // ou nouvelle conv si liste vide.
+      const remaining = conversations.filter((c) => c.id !== id);
+      if (remaining.length > 0) {
+        await loadConversation(remaining[0].id);
+      } else {
+        await createNewConversation();
+      }
+    }
+  };
+
+  const toggleSidebar = (): void => {
+    setSidebarCollapsed((c) => {
+      const next = !c;
+      try { localStorage.setItem("boby.sidebarCollapsed", next ? "1" : "0"); } catch { /* ok */ }
+      return next;
+    });
+  };
+
+  // Raccourcis clavier globaux : ⌘B replier sidebar, ⌘⇧O nouvelle conv.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        void createNewConversation();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProject, conversations, conversationId]);
 
   const createProjectAndSwitch = async (name: string, rootPath: string): Promise<void> => {
     const p = (await api.createProject(name, rootPath || null)) as unknown as Project & {
@@ -336,6 +505,18 @@ export function App(): React.ReactElement {
       </header>
 
       <div className="layout">
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          onToggleCollapsed={toggleSidebar}
+          conversations={conversations}
+          currentConversationId={conversationId}
+          currentProject={currentProject}
+          loading={convsLoading}
+          onSelect={(id) => void loadConversation(id)}
+          onNew={() => void createNewConversation()}
+          onRename={(id, title) => void renameConv(id, title)}
+          onDelete={(id) => void deleteConv(id)}
+        />
         <div className="chat">
           <ContextBar
             contextPath={contextPath}

@@ -24,8 +24,11 @@ import {
   insertAuditEvent,
   listAuditEvents,
   listConversations,
+  listConversationsWithPreview,
   listMessages,
   listProjects,
+  renameConversation,
+  deleteConversation,
   pruneAuthSessions,
   pruneClientCommands,
   reconcileRunningRunsAtBoot,
@@ -470,7 +473,20 @@ app.post("/api/tier2", async (req) => {
   return { ok: true, tier2Enabled: tier2Enabled() };
 });
 
-app.get("/api/conversations", async () => ({ conversations: listConversations() }));
+app.get("/api/conversations", async (req) => {
+  const q = (req.query ?? {}) as { projectId?: string; preview?: string };
+  // `projectId` : valeur string filtre sur ce projet ; valeur littérale "none"
+  // filtre les conversations sans projet ; absent = toutes.
+  let projectId: string | null | undefined;
+  if (q.projectId === "none") projectId = null;
+  else if (typeof q.projectId === "string" && q.projectId.length > 0) projectId = q.projectId;
+  else projectId = undefined;
+
+  if (q.preview === "1" || q.preview === "true") {
+    return { conversations: listConversationsWithPreview({ projectId }) };
+  }
+  return { conversations: listConversations({ projectId }) };
+});
 
 app.post("/api/conversations", async (req) => {
   const b = (req.body ?? {}) as {
@@ -483,6 +499,26 @@ app.post("/api/conversations", async (req) => {
     b.mode || "direct",
     b.projectId ?? null,
   );
+});
+
+app.put("/api/conversations/:id", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const b = (req.body ?? {}) as { title?: string };
+  if (typeof b.title !== "string" || b.title.trim() === "") {
+    return reply.code(400).send({ error: "title requis (non vide)." });
+  }
+  const ok = renameConversation(id, b.title);
+  if (!ok) return reply.code(404).send({ error: "Conversation introuvable." });
+  const conv = getConversation(id);
+  return { ok: true, conversation: conv };
+});
+
+app.delete("/api/conversations/:id", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const ok = deleteConversation(id);
+  if (!ok) return reply.code(404).send({ error: "Conversation introuvable." });
+  insertAuditEvent("conversation.delete", "user", { conversationId: id });
+  return { ok: true };
 });
 
 // --- Projets persistants ---------------------------------------------------

@@ -26,6 +26,21 @@ async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<
     }),
   );
 }
+async function jput<T>(url: string, body?: unknown): Promise<T> {
+  return readJson<T>(
+    await fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+async function jdelete<T>(url: string): Promise<T> {
+  return readJson<T>(
+    await fetch(url, { method: "DELETE", credentials: "same-origin" }),
+  );
+}
 
 // Génération d'Idempotency-Key côté client pour les actions critiques.
 function newIdemKey(): string {
@@ -54,6 +69,20 @@ export interface Settings {
   port: number;
 }
 
+export interface ConversationPreview {
+  id: string;
+  title: string;
+  mode: string;
+  project_id: string | null;
+  context_path: string | null;
+  created_at: string;
+  updated_at: string;
+  last_message_preview: string | null;
+  last_message_role: string | null;
+  last_message_at: string | null;
+  message_count: number;
+}
+
 export const api = {
   // --- Auth ---
   whoami: () =>
@@ -72,6 +101,33 @@ export const api = {
 
   createConversation: (title: string, mode: string, projectId?: string | null) =>
     jpost<{ id: string }>("/api/conversations", { title, mode, projectId }),
+
+  /**
+   * Liste les conversations. `projectId` :
+   *  - undefined → toutes les conversations
+   *  - "none"    → uniquement celles sans projet
+   *  - string id → uniquement celles du projet ciblé
+   * `preview: true` enrichit chaque ligne avec last_message_preview et
+   * message_count (pour la sidebar).
+   */
+  listConversations: (
+    opts: { projectId?: string | "none"; preview?: boolean } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (opts.projectId !== undefined) params.set("projectId", opts.projectId);
+    if (opts.preview) params.set("preview", "1");
+    const qs = params.toString();
+    return jget<{ conversations: ConversationPreview[] }>(
+      `/api/conversations${qs ? "?" + qs : ""}`,
+    );
+  },
+  renameConversation: (id: string, title: string) =>
+    jput<{ ok: boolean; conversation?: ConversationPreview; error?: string }>(
+      `/api/conversations/${id}`,
+      { title },
+    ),
+  deleteConversation: (id: string) =>
+    jdelete<{ ok: boolean; error?: string }>(`/api/conversations/${id}`),
 
   listProjects: () =>
     jget<{
