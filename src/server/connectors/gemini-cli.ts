@@ -16,6 +16,7 @@ import {
   runCli,
   safeEnv,
 } from "./process.ts";
+import { CooldownError } from "./types.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
@@ -92,20 +93,40 @@ export class GeminiCliConnector implements Connector {
         ],
         {
           cwd: contextPath,
-          // 180s : marge pour un prompt 8 KB en condition réelle (l'API
-          // Google peut latencer 30-60s sur tonnages volumineux + retry interne).
-          timeoutMs: 180_000,
+          // 90s : avec le truncate à 8 KB et un modèle dispo, gemini répond
+          // en 5-15s. Au-delà = retry interne sur 429 ou hang API → on
+          // n'attend pas plus longtemps. Le cooldown auto 60s (détection
+          // 429 dans stderr ci-dessous) prend le relais pour éviter de
+          // re-cogner Google API immédiatement.
+          timeoutMs: 90_000,
           env,
         },
       );
     } catch (err) {
       if (err instanceof CliTimeoutError) {
-        throw new Error(
-          `gemini CLI a dépassé 180s avec le modèle ${MODEL} — API Google silencieuse ou indisponible`,
-        );
+        // Codex P1 — timeout 429 probable : on bascule en cooldown 60s
+        // pour ne pas re-lancer immédiatement.
+        throw new CooldownError("gemini", "rate-limit", Date.now() + 60_000);
       }
       throw err;
     }
+
+    // Audit 429 : le CLI gemini fait des retries internes 2+ min quand
+    // l'API renvoie 429 RESOURCE_EXHAUSTED, ce qui hang la conv et empile
+    // les procs zombies en mode débat/discussion. Dès qu'on voit le
+    // pattern, on bascule en CooldownError 60s — l'orchestrator gère
+    // (catch CooldownError → cooldownUntil dans l'UI, plus de réutilisation
+    // immédiate du connecteur).
+    const stderrAll = (r.stderr || "").trim();
+    if (
+      /status:\s*429|RESOURCE_EXHAUSTED|rate[- ]?limit|too many requests/i.test(stderrAll) &&
+      // Si stdout a quand même un contenu valide, on ne cooldown pas —
+      // le retry interne a fini par marcher cette fois.
+      stripWarnings(r.stdout).trim().length === 0
+    ) {
+      throw new CooldownError("gemini", "rate-limit", Date.now() + 60_000);
+    }
+
     // Le CLI gemini retourne parfois code != 0 (ex. « API returned invalid
     // content after all retries ») tout en ayant écrit une réponse partielle
     // utile sur stdout. On préfère renvoyer la réponse partielle plutôt que
