@@ -94,11 +94,21 @@ const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
 // Origines autorisées : seule l'UI locale peut parler au backend. Bloque
 // une page web tierce qui tenterait d'atteindre 127.0.0.1 (audit Codex).
+//
+// BOBY_EXTRA_ORIGINS (env var) — liste comma-separated d'origins
+// supplémentaires acceptées. Utile pour exposer boby via Tailscale Serve
+// (URL https://<mac>.<tailnet>.ts.net) ou tout autre proxy de confiance.
+// Exemple : BOBY_EXTRA_ORIGINS=https://mac.tail34b53c.ts.net
+const EXTRA_ORIGINS = (process.env.BOBY_EXTRA_ORIGINS ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => s.length > 0);
 const ALLOWED_ORIGINS = new Set([
   `http://localhost:5173`,
   `http://127.0.0.1:5173`,
   `http://localhost:${PORT}`,
   `http://127.0.0.1:${PORT}`,
+  ...EXTRA_ORIGINS,
 ]);
 function originAllowed(origin: string | undefined): boolean {
   // Pas d'Origin = appel non-navigateur (curl, tests) → toléré en local.
@@ -1049,7 +1059,14 @@ process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGHUP", () => gracefulShutdown("SIGHUP"));
 
-await app.listen({ port: PORT, host: "127.0.0.1" });
+// Binding configurable via COUNCIL_HOST. Par défaut 127.0.0.1 (local seul).
+// Pour exposer via Tailscale : COUNCIL_HOST=0.0.0.0 dans le plist, et
+// l'accès depuis le tailnet se fait via http://<ip-tailscale>:8787.
+// AUDIT : 0.0.0.0 expose AUSSI sur d'autres interfaces (wifi local) — c'est
+// pourquoi on garde l'auth cookie + ALLOWED_ORIGINS. Sur un café public,
+// reste sur 127.0.0.1.
+const HOST = process.env.COUNCIL_HOST || "127.0.0.1";
+await app.listen({ port: PORT, host: HOST });
 log("event", { msg: "backend prêt", port: PORT });
 console.log(`\n  boby — backend : http://127.0.0.1:${PORT}`);
 console.log(
