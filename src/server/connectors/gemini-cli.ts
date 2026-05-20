@@ -19,12 +19,12 @@ import {
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
-// Le CLI 0.42.0 route par défaut vers des modèles preview 3.x, et les logs
-// locaux montrent des retries internes puis « No capacity available » côté
-// gemini-3.1-pro-preview. Pour boby, on privilégie un modèle stable et rapide.
-// Override explicite : GEMINI_CLI_MODEL ou GEMINI_MODEL.
+// Mode élite (Bibi sur Google AI Ultra) : gemini-2.5-pro par défaut. Le CLI
+// 0.42.0 route parfois vers des previews 3.x qui retournent « No capacity
+// available » — pro reste stable et plus puissant que flash.
+// Si l'API Google throttle, fallback recommandé : GEMINI_MODEL=gemini-2.5-flash.
 const MODEL =
-  process.env.GEMINI_CLI_MODEL || process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  process.env.GEMINI_CLI_MODEL || process.env.GEMINI_MODEL || "gemini-2.5-pro";
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
