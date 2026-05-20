@@ -268,5 +268,80 @@ const memD = appendProjectDecision(proj2.id, {
 });
 check("appendProjectDecision est append-only", memD.decisions.length === 2);
 
+console.log("\n[9] Council mature — consensus tiers + profils experts (v0.4 Phase 3 PR-A)");
+
+{
+  const { classifyConsensus, consensusAllowsAutoProceed } =
+    await import("./council/consensus.ts");
+  const { EXPERT_PROFILES, getExpertProfile, listExpertProfiles } =
+    await import("./council/expert_profiles.ts");
+  type Opinion = import("./council/consensus.ts").CouncilOpinion;
+
+  // Unanime
+  const opUnan: Opinion[] = [
+    { agentId: "claude", verdict: "approve", rationale: "x" },
+    { agentId: "gemini", verdict: "approve", rationale: "y" },
+    { agentId: "codex", verdict: "approve", rationale: "z" },
+  ];
+  const r1 = classifyConsensus(opUnan);
+  check("3/3 même verdict → tier unanimous", r1.tier === "unanimous");
+  check("majorityVerdict = approve", r1.majorityVerdict === "approve");
+  check("dissentingAgents vide", r1.dissentingAgents.length === 0);
+
+  // Majoritaire 2/3
+  const opMaj: Opinion[] = [
+    { agentId: "claude", verdict: "approve", rationale: "a" },
+    { agentId: "gemini", verdict: "approve", rationale: "b" },
+    { agentId: "codex", verdict: "reject", rationale: "c" },
+  ];
+  const r2 = classifyConsensus(opMaj);
+  check("2/3 approve → tier majority", r2.tier === "majority");
+  check("dissentingAgents = codex",
+    r2.dissentingAgents.length === 1 && r2.dissentingAgents[0] === "codex");
+
+  // Pas de consensus (3 opinions différentes)
+  const opIndiv: Opinion[] = [
+    { agentId: "claude", verdict: "approve", rationale: "" },
+    { agentId: "gemini", verdict: "reject", rationale: "" },
+    { agentId: "codex", verdict: "needs-clarification", rationale: "" },
+  ];
+  const r3 = classifyConsensus(opIndiv);
+  check("3 verdicts différents → tier individual", r3.tier === "individual");
+  check("majorityVerdict null en individual", r3.majorityVerdict === null);
+
+  // 0 opinions
+  const r4 = classifyConsensus([]);
+  check("0 opinions → individual + summary", r4.tier === "individual" && r4.total === 0);
+
+  // Auto-proceed
+  check("unanimous + requireUnanimous=true → auto",
+    consensusAllowsAutoProceed(r1, { requireUnanimous: true }) === true);
+  check("majority + requireUnanimous=true → BLOQUÉ",
+    consensusAllowsAutoProceed(r2, { requireUnanimous: true }) === false);
+  check("majority + requireUnanimous=false → auto",
+    consensusAllowsAutoProceed(r2, { requireUnanimous: false }) === true);
+  check("individual → toujours BLOQUÉ",
+    consensusAllowsAutoProceed(r3, { requireUnanimous: false }) === false);
+
+  // Profils experts
+  check("5 profils définis (Architect/Auditor/Dev/PO/Devil)",
+    EXPERT_PROFILES.length === 5);
+  const arch = getExpertProfile("architect");
+  check("getExpertProfile retourne Architecte", arch?.displayName === "Architecte");
+  check("Architecte a system prompt non-vide",
+    (arch?.systemPrompt.length ?? 0) > 100);
+
+  const advocate = getExpertProfile("devil-advocate");
+  check("Avocat du Diable défini", advocate !== undefined);
+  check("Avocat du Diable cherche pourquoi le plan échoue",
+    advocate?.systemPrompt.toLowerCase().includes("échouer") ?? false);
+
+  check("getExpertProfile id inconnu → undefined",
+    getExpertProfile("nonexistent" as never) === undefined);
+
+  check("listExpertProfiles retourne une copie",
+    listExpertProfiles().length === EXPERT_PROFILES.length);
+}
+
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
