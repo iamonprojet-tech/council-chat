@@ -321,6 +321,21 @@ export function ChatThread({
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // IMPORTANT — Rules of Hooks : tous les hooks DOIVENT être appelés
+  // au top-level du composant, avant tout early return. Sinon React lance
+  // l'erreur #310 « Rendered fewer/more hooks than expected » et l'arbre
+  // crash en entier (écran noir). Donc useMemo ICI, pas après le if.
+  const attsByMsg = useMemo(() => {
+    const map = new Map<string, Attachment[]>();
+    for (const a of attachments) {
+      if (!a.message_id) continue;
+      const arr = map.get(a.message_id) ?? [];
+      arr.push(a);
+      map.set(a.message_id, arr);
+    }
+    return map;
+  }, [attachments]);
+
   if (messages.length === 0) {
     return (
       <div className="thread">
@@ -336,18 +351,6 @@ export function ChatThread({
       </div>
     );
   }
-
-  // Group attachments par message_id (rapide même sur 500 items).
-  const attsByMsg = useMemo(() => {
-    const map = new Map<string, Attachment[]>();
-    for (const a of attachments) {
-      if (!a.message_id) continue;
-      const arr = map.get(a.message_id) ?? [];
-      arr.push(a);
-      map.set(a.message_id, arr);
-    }
-    return map;
-  }, [attachments]);
 
   let lastRound = 0;
   return (
