@@ -227,6 +227,32 @@ export function App(): React.ReactElement {
     }
     wsRef.current.send(payload);
     setBusy(true);
+
+    // Auto-titre : si la conv a un titre générique ("Conseil — X" ou
+    // "Nouvelle conversation"), on utilise les 60 premiers caractères du
+    // premier message user comme titre. Best-effort : ne bloque pas l'envoi.
+    if (messages.length === 0) {
+      const currentTitle = conversations.find((c) => c.id === conversationId)?.title ?? "";
+      const isGeneric =
+        /^Conseil(\s|$|—)/.test(currentTitle) ||
+        /^Nouvelle conversation/i.test(currentTitle);
+      if (isGeneric) {
+        const newTitle = text.trim().replace(/\s+/g, " ").slice(0, 60) || currentTitle;
+        if (newTitle !== currentTitle) {
+          void api.renameConversation(conversationId, newTitle).then((r) => {
+            if (r.ok) {
+              setConversations((arr) =>
+                arr.map((c) =>
+                  c.id === conversationId
+                    ? { ...c, title: r.conversation?.title ?? newTitle }
+                    : c,
+                ),
+              );
+            }
+          });
+        }
+      }
+    }
   };
 
   const stopDiscussion = (): void => {
@@ -393,23 +419,44 @@ export function App(): React.ReactElement {
     });
   };
 
-  // Raccourcis clavier globaux : ⌘B replier sidebar, ⌘⇧O nouvelle conv.
+  // Raccourcis clavier globaux. Mod = Cmd (Mac) / Ctrl. Nav sans mod (j/k
+  // façon vim) actif uniquement hors champs texte.
   useEffect(() => {
+    const isEditable = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    };
     const onKey = (e: KeyboardEvent): void => {
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+      if (mod) {
+        if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+          e.preventDefault();
+          toggleSidebar();
+        } else if (e.shiftKey && e.key.toLowerCase() === "o") {
+          e.preventDefault();
+          void createNewConversation();
+        } else if (e.key.toLowerCase() === "j" && !e.shiftKey) {
+          e.preventDefault();
+          setView("dashboard");
+        } else if (e.key.toLowerCase() === "k" && !e.shiftKey) {
+          e.preventDefault();
+          setPaletteOpen((o) => !o);
+        }
+        return;
+      }
+      // Nav vim-style hors champs texte.
+      if (isEditable(e.target)) return;
+      if (e.key === "j" || e.key === "k") {
+        if (conversations.length === 0) return;
         e.preventDefault();
-        toggleSidebar();
-      } else if (e.shiftKey && e.key.toLowerCase() === "o") {
-        e.preventDefault();
-        void createNewConversation();
-      } else if (e.key.toLowerCase() === "j" && !e.shiftKey) {
-        e.preventDefault();
-        setView("dashboard");
-      } else if (e.key.toLowerCase() === "k" && !e.shiftKey) {
-        e.preventDefault();
-        setPaletteOpen((o) => !o);
+        const idx = conversations.findIndex((c) => c.id === conversationId);
+        const dir = e.key === "j" ? 1 : -1;
+        let next = idx + dir;
+        if (next < 0) next = conversations.length - 1;
+        if (next >= conversations.length) next = 0;
+        void loadConversation(conversations[next].id);
       }
     };
     window.addEventListener("keydown", onKey);
