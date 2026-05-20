@@ -113,6 +113,14 @@ export interface MCPProjectPolicy {
   allowedServers: MCPServerId[];
   /** Outils spécifiquement bloqués (par "serverId:toolName"). */
   blockedTools: string[];
+  /**
+   * Outils explicitement activés ("serverId:toolName").
+   * REQUIS pour les outils marqués `defaultDisabled: true` — l'allowlist
+   * serveur seule ne suffit pas. Suite à audit Codex 2026-05-20 :
+   * sans cette opt-in, un outil `defaultDisabled` était utilisable dès
+   * que le serveur était dans `allowedServers`.
+   */
+  enabledTools?: string[];
   /** Budget max d'appels par heure (tous outils confondus). */
   maxCallsPerHour: number;
   /** Budget max $/jour (pour les outils payants). */
@@ -123,6 +131,7 @@ export interface MCPProjectPolicy {
 export const DEFAULT_MCP_POLICY: Omit<MCPProjectPolicy, "projectId"> = {
   allowedServers: [],         // aucun serveur par défaut
   blockedTools: [],
+  enabledTools: [],           // aucun defaultDisabled autorisé sans opt-in
   maxCallsPerHour: 60,
   maxUsdPerDay: 0,            // 0 = aucun outil payant autorisé
 };

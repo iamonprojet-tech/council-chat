@@ -74,9 +74,23 @@ export function checkMCPCall(ctx: MCPCallContext): CallVerdict {
     };
   }
 
-  // 3. Outil défaut désactivé ? Doit être explicitement permis (= dans allowedServers)
-  // — pas de blocage supplémentaire ici, le simple fait que le serveur soit
-  // dans l'allowlist vaut autorisation pour ses outils non bloqués.
+  // 3. Outil défaut désactivé : DOIT être explicitement opt-in via
+  //    enabledTools (format "serverId:toolName"). Suite à audit Codex
+  //    2026-05-20 : l'allowlist serveur ne suffit pas — un outil
+  //    `defaultDisabled: true` reste bloqué tant qu'on ne le whitelist
+  //    pas explicitement.
+  if (ctx.tool.defaultDisabled === true) {
+    const enabled = ctx.policy.enabledTools ?? [];
+    if (!enabled.includes(fullToolKey)) {
+      return {
+        allowed: false,
+        reason:
+          `outil ${fullToolKey} est defaultDisabled — l'allowlist serveur ` +
+          `seule ne suffit pas, il doit être listé explicitement dans ` +
+          `policy.enabledTools`,
+      };
+    }
+  }
 
   // 4. Budget horaire
   const now = Date.now();
@@ -144,12 +158,62 @@ export function sanitizeMCPResult(
   ctx: MCPCallContext,
   result: MCPToolCallResult,
 ): MCPToolCallResult {
-  if (!result.ok || result.content === null || result.content === undefined) {
+  // Fix Claude 2026-05-20 : sanitize aussi sur `ok: false`. Un MCP server
+  // malveillant peut injecter via le champ `error`. On vérifie donc
+  // toutes les strings du résultat.
+  if (!result.ok) {
+    if (typeof result.error === "string" && result.error.length > 0) {
+      const hits = detectPromptInjection(result.error);
+      const verdict = injectionVerdict(injectionScore(hits));
+      if (verdict !== "clean") {
+        insertAuditEvent("mcp.tool.error_injection_detected", "system", {
+          projectId: ctx.projectId,
+          serverId: ctx.serverId,
+          toolName: ctx.toolName,
+          verdict,
+          patterns: hits.map((h) => h.pattern),
+        });
+        return {
+          ...result,
+          error: `[BOBY SECURITY] Erreur d'outil contenant prompt-injection ${verdict} bloquée.`,
+        };
+      }
+    }
     return result;
   }
-  const text = typeof result.content === "string"
-    ? result.content
-    : JSON.stringify(result.content);
+
+  if (result.content === null || result.content === undefined) {
+    return result;
+  }
+
+  // Fix Codex 2026-05-20 : try/catch autour de JSON.stringify pour gérer
+  // les objets circulaires (un MCP server malveillant peut renvoyer
+  // une structure qui throw → casse le pipeline de sanitisation).
+  let text: string;
+  if (typeof result.content === "string") {
+    text = result.content;
+  } else {
+    try {
+      text = JSON.stringify(result.content);
+    } catch (err) {
+      insertAuditEvent("mcp.tool.unserializable_content", "system", {
+        projectId: ctx.projectId,
+        serverId: ctx.serverId,
+        toolName: ctx.toolName,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ...result,
+        ok: false,
+        content: null,
+        error:
+          "[BOBY SECURITY] Contenu non-sérialisable retourné par le MCP " +
+          "server (probablement circulaire). Bloqué.",
+        sanitized: true,
+        sanitizationWarnings: ["JSON.stringify a échoué (objet circulaire?)"],
+      };
+    }
+  }
   const validation = validateMessage(text);
   const hits = detectPromptInjection(validation.sanitized);
   const verdict = injectionVerdict(injectionScore(hits));
