@@ -50,6 +50,8 @@ import { runTurn } from "./orchestrator.ts";
 import { generateWorkOrder } from "./workorder.ts";
 import { registerPushRoutes } from "./push/routes.ts";
 import { configureWebPush } from "./push/vapid.ts";
+import { registerMCPRoutes } from "./mcp/routes.ts";
+import { bootstrapMCPServers } from "./mcp/index.ts";
 import {
   addAllowedRoot,
   allowedRoots,
@@ -413,10 +415,14 @@ app.get("/api/version", async () => ({
 }));
 
 // --- Push notifications (Web Push / VAPID) -------------------------------
-// Endpoints : GET /api/push/public-key, GET /api/push/subscriptions,
-// POST /api/push/subscribe, DELETE /api/push/subscriptions/:id,
-// POST /api/push/test. Voir docs/MOBILE_PUSH_SETUP.md.
 registerPushRoutes(app);
+
+// --- MCP runtime : web search + tools cross-IA ----------------------------
+// Endpoints : GET /api/mcp/servers, GET /api/mcp/tools,
+// GET /api/mcp/policy, POST /api/mcp/call. Pipeline obligatoire
+// (check policy → sanitize → audit) défini dans mcp/security.ts.
+bootstrapMCPServers();
+registerMCPRoutes(app);
 
 // Readiness détaillée : authed, et CLI checks cachés 30s pour éviter de
 // spawner `--version` à chaque hit.
