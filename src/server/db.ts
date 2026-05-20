@@ -217,7 +217,7 @@ export interface WorkOrderRow {
 export interface ExecutorRun {
   id: string;
   work_order_id: string;
-  executor: "claude-code" | "codex";
+  executor: "claude-code" | "codex" | "gemini";
   project_path: string;
   status: "queued" | "running" | "done" | "error" | "interrupted";
   exit_code: number | null;
