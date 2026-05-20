@@ -4,6 +4,7 @@
 import { Ajv } from "ajv";
 import { insertMessage, insertWorkOrder, listMessages, type WorkOrderRow } from "./db.ts";
 import { getConnector } from "./connectors/registry.ts";
+import { redactText } from "./redact.ts";
 
 export interface WorkOrder {
   project_name: string;
@@ -146,7 +147,10 @@ export async function generateWorkOrder(
     const handle = await connector.sendMessage({ prompt, history: [] });
     for await (const chunk of connector.fetchReply(handle)) raw += chunk.delta;
   } catch (err) {
-    return { ok: false, errors: [`Échec génération : ${String(err)}`] };
+    // Audit Codex P1 : redact l'erreur avant de la renvoyer à l'API (et
+    // donc à l'UI). Une stderr de connecteur peut contenir un token,
+    // un chemin .env, etc.
+    return { ok: false, errors: [redactText(`Échec génération : ${String(err)}`)] };
   }
 
   const parsed = extractJson(raw);

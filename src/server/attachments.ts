@@ -25,6 +25,8 @@ mkdirSync(ATTACHMENT_ROOT, { recursive: true, mode: 0o700 });
 export const ALLOWED_IMAGE_MIMES = new Set([
   "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif",
 ]);
+// Audit Codex P1 : image/svg+xml EXCLU délibérément. SVG peut contenir des
+// <script> exécutés à l'affichage = XSS sous origine boby authentifiée.
 export const ALLOWED_TEXT_MIMES = new Set([
   "text/plain", "text/markdown", "text/csv", "text/x-markdown",
   "application/json", "application/xml", "text/xml",
@@ -33,16 +35,101 @@ export const ALLOWED_TEXT_MIMES = new Set([
 ]);
 export const PDF_MIME = "application/pdf";
 
-export function detectKind(mimetype: string, filename: string): AttachmentKind | null {
-  if (ALLOWED_IMAGE_MIMES.has(mimetype)) return "image";
-  if (mimetype === PDF_MIME) return "pdf";
-  if (ALLOWED_TEXT_MIMES.has(mimetype)) return "text";
-  // Fallback par extension pour les MIME mal renseignés par le navigateur.
+/**
+ * Détecte le « kind » (image / pdf / text) ET renvoie un MIME canonique
+ * sécurisé. Audit Codex P1 : avant ce fix, on acceptait le MIME utilisateur
+ * tel quel via le fallback extension — un fichier `evil.png` avec MIME
+ * `image/svg+xml` (ou `text/html`) passait, et l'endpoint GET le servait
+ * `inline` avec le MIME original → exécution potentielle de script dans
+ * l'origine boby. Maintenant on FORCE un MIME safe basé sur l'extension
+ * canonique, indépendamment du Content-Type prétendu par le client.
+ */
+export function detectKind(
+  mimetype: string,
+  filename: string,
+): { kind: AttachmentKind; safeMime: string } | null {
+  const lcMime = (mimetype || "").toLowerCase();
+  // Blocklist explicite — même si une whitelist matchait par accident.
+  if (lcMime === "image/svg+xml" || lcMime === "image/svg") return null;
+
   const ext = filename.toLowerCase().split(".").pop() ?? "";
-  if (["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"].includes(ext)) return "image";
-  if (ext === "pdf") return "pdf";
-  if (["txt", "md", "csv", "json", "xml", "js", "ts", "tsx", "jsx", "css", "html", "sh", "py", "rs", "go"].includes(ext)) return "text";
+
+  // Voie n°1 : MIME whitelisté ET extension cohérente → on prend le MIME.
+  if (ALLOWED_IMAGE_MIMES.has(lcMime)) {
+    return { kind: "image", safeMime: lcMime };
+  }
+  if (lcMime === PDF_MIME) {
+    return { kind: "pdf", safeMime: PDF_MIME };
+  }
+  if (ALLOWED_TEXT_MIMES.has(lcMime)) {
+    return { kind: "text", safeMime: lcMime };
+  }
+
+  // Voie n°2 : fallback par extension SI le browser a renseigné un MIME
+  // bidon. On force alors un MIME CANONIQUE safe (jamais celui prétendu
+  // par le client). C'est ce qui empêche un .png déclaré image/svg+xml
+  // de se faire servir en SVG.
+  const EXT_TO_MIME: Record<string, { kind: AttachmentKind; mime: string }> = {
+    jpg:  { kind: "image", mime: "image/jpeg" },
+    jpeg: { kind: "image", mime: "image/jpeg" },
+    png:  { kind: "image", mime: "image/png"  },
+    webp: { kind: "image", mime: "image/webp" },
+    gif:  { kind: "image", mime: "image/gif"  },
+    heic: { kind: "image", mime: "image/heic" },
+    heif: { kind: "image", mime: "image/heif" },
+    pdf:  { kind: "pdf",   mime: "application/pdf" },
+    txt:  { kind: "text",  mime: "text/plain; charset=utf-8" },
+    md:   { kind: "text",  mime: "text/plain; charset=utf-8" },
+    csv:  { kind: "text",  mime: "text/plain; charset=utf-8" },
+    json: { kind: "text",  mime: "text/plain; charset=utf-8" },
+    xml:  { kind: "text",  mime: "text/plain; charset=utf-8" },
+    js:   { kind: "text",  mime: "text/plain; charset=utf-8" },
+    ts:   { kind: "text",  mime: "text/plain; charset=utf-8" },
+    tsx:  { kind: "text",  mime: "text/plain; charset=utf-8" },
+    jsx:  { kind: "text",  mime: "text/plain; charset=utf-8" },
+    css:  { kind: "text",  mime: "text/plain; charset=utf-8" },
+    html: { kind: "text",  mime: "text/plain; charset=utf-8" },
+    sh:   { kind: "text",  mime: "text/plain; charset=utf-8" },
+    py:   { kind: "text",  mime: "text/plain; charset=utf-8" },
+    rs:   { kind: "text",  mime: "text/plain; charset=utf-8" },
+    go:   { kind: "text",  mime: "text/plain; charset=utf-8" },
+  };
+  const mapped = EXT_TO_MIME[ext];
+  if (mapped) return { kind: mapped.kind, safeMime: mapped.mime };
   return null;
+}
+
+/**
+ * Vérifie via magic-bytes (header binaire) que le contenu correspond bien
+ * au kind prétendu. Audit Codex P1 : empêche qu'un fichier nommé `.png`
+ * avec un contenu SVG/HTML soit accepté et servi comme image. Best-effort
+ * — pour `text` on ne sniff pas (déjà borné côté MIME canonique forcé).
+ */
+export function sniffMatchesKind(buf: Buffer, kind: AttachmentKind): boolean {
+  if (kind === "text") return true; // pas de magic byte fiable pour texte
+  if (buf.length < 4) return false;
+  if (kind === "pdf") {
+    return buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46; // %PDF
+  }
+  // kind === "image"
+  // PNG : 89 50 4E 47
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return true;
+  // JPEG : FF D8 FF
+  if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return true;
+  // GIF : 47 49 46 38
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true;
+  // WebP : "RIFF" ... "WEBP"
+  if (
+    buf.length >= 12 &&
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) return true;
+  // HEIC/HEIF : ftyp box at offset 4
+  if (
+    buf.length >= 12 &&
+    buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70
+  ) return true;
+  return false;
 }
 
 /**
@@ -93,12 +180,23 @@ export function storeBuffer(
     );
   }
   const safe = sanitizeFilename(rawFilename || "file");
-  const kind = detectKind(mimetype, safe);
-  if (!kind) {
+  const detected = detectKind(mimetype, safe);
+  if (!detected) {
     throw new Error(
-      `Type non supporté (${mimetype || "?"}). Autorisés : images (jpg/png/webp/gif/heic), PDF, texte (md/csv/json/code…).`,
+      `Type non supporté (${mimetype || "?"}). Autorisés : images (jpg/png/webp/gif/heic), PDF, texte (md/csv/json/code…). SVG refusé (risque XSS).`,
     );
   }
+  const { kind, safeMime } = detected;
+
+  // Audit Codex P1 : magic-byte sniffing — refuse un .png qui serait en
+  // fait du SVG/HTML. On accepte le texte tel quel (forcé en text/plain
+  // côté serving) car il n'y a pas de magic-byte fiable.
+  if (!sniffMatchesKind(buf, kind)) {
+    throw new Error(
+      `Contenu ${kind} invalide : le fichier ne correspond pas à son type prétendu (${mimetype}). Possible spoofing.`,
+    );
+  }
+
   const attachmentId = randomUUID();
   const folder = resolve(ATTACHMENT_ROOT, attachmentId);
   const abs = resolve(folder, safe);
@@ -118,7 +216,10 @@ export function storeBuffer(
     absolutePath: abs,
     sizeBytes: buf.length,
     kind,
-    mimetype,
+    // On STOCKE le MIME canonique (audit Codex P1), pas celui prétendu
+    // par le client. Le serving le réutilise tel quel — pas de risque
+    // qu'un SVG soit servi comme image inline.
+    mimetype: safeMime,
   };
 }
 

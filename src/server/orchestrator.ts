@@ -12,6 +12,7 @@ import {
   type Message,
 } from "./db.ts";
 import { log } from "./logger.ts";
+import { redactText } from "./redact.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { getConnector, getCooldown, isEnabled, setCooldown } from "./connectors/registry.ts";
 import {
@@ -127,9 +128,16 @@ async function runConnector(
       log("cooldown", { connector: c.id, reason: err.reason });
       return { ...msg, content: note, status: "cooldown" };
     }
-    const emsg = `⚠️ Erreur ${c.displayName} : ${
+    // Audit Codex P1 : redact le message d'erreur avant de le persister
+    // en DB et de l'envoyer en clair sur le WebSocket. Les erreurs CLI
+    // peuvent contenir des tokens / clés / chemins sensibles (ex: stderr
+    // qui inclut un Authorization header, un .env path, etc.). Les logs
+    // étaient déjà redactés via le redactor central — mais l'UI/DB
+    // ne l'était pas.
+    const rawEmsg = `⚠️ Erreur ${c.displayName} : ${
       err instanceof Error ? err.message : String(err)
     }`;
+    const emsg = redactText(rawEmsg);
     updateMessage(msg.id, { content: emsg, status: "error" });
     emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
     emit({ type: "message.done", messageId: msg.id, status: "error" });

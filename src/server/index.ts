@@ -61,7 +61,6 @@ import {
   ATTACHMENT_MAX_BYTES,
   TEXT_EXCERPT_LIMIT,
   deleteStoredFile,
-  detectKind,
   extractPdfText,
   readAttachmentBuffer,
   readTextFile,
