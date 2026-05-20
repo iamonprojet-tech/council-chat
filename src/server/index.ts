@@ -10,17 +10,22 @@ import type { WebSocket } from "ws";
 
 import { createHash } from "node:crypto";
 import {
+  archiveProject,
   completeClientCommand,
+  conversationsForProject,
   createAuthSession,
   createConversation,
+  createProject,
   decideWorkOrder,
   getAuthSession,
   getConversation,
+  getProject,
   getWorkOrder,
   insertAuditEvent,
   listAuditEvents,
   listConversations,
   listMessages,
+  listProjects,
   pruneAuthSessions,
   pruneClientCommands,
   reconcileRunningRunsAtBoot,
@@ -28,6 +33,7 @@ import {
   reserveClientCommand,
   revokeAuthSession,
   setContextPath,
+  updateProject,
 } from "./db.ts";
 import { ensureAuthToken, verifyAuthToken } from "./auth.ts";
 import { log } from "./logger.ts";
@@ -53,7 +59,7 @@ import {
   startExecution,
 } from "./executor.ts";
 import { cliAvailable } from "./connectors/process.ts";
-import type { SendCommand, ServerEvent } from "./protocol.ts";
+import type { SendCommand, StopCommand, ServerEvent, ClientCommand } from "./protocol.ts";
 
 try {
   process.loadEnvFile();
@@ -232,7 +238,7 @@ function broadcast(event: ServerEvent): void {
   }
 }
 
-const MODES = new Set(["direct", "group", "debate"]);
+const MODES = new Set(["direct", "group", "debate", "discussion"]);
 const MAX_TEXT = 16_000;
 const MAX_PARTICIPANTS = 8;
 
@@ -249,6 +255,11 @@ function parseSendCommand(raw: unknown): SendCommand | string {
   const ids = [...new Set(c.participantIds.filter((x): x is string => typeof x === "string"))];
   if (ids.length === 0) return "aucun participant";
   if (ids.length > MAX_PARTICIPANTS) return `trop de participants (max ${MAX_PARTICIPANTS})`;
+  let maxRounds: number | undefined;
+  if (c.maxRounds !== undefined) {
+    if (typeof c.maxRounds !== "number" || !Number.isInteger(c.maxRounds)) return "maxRounds doit être un entier";
+    maxRounds = Math.max(1, Math.min(c.maxRounds, 10));
+  }
   return {
     type: "send",
     conversationId: c.conversationId,
@@ -256,12 +267,26 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     text: c.text,
     participantIds: ids,
     judgeId: typeof c.judgeId === "string" ? c.judgeId : undefined,
+    maxRounds,
   };
+}
+
+/** Valide une commande `stop` reçue sur la WebSocket. */
+function parseStopCommand(raw: unknown): StopCommand | string {
+  if (typeof raw !== "object" || raw === null) return "commande illisible";
+  const c = raw as Record<string, unknown>;
+  if (c.type !== "stop") return "type de commande inconnu";
+  if (typeof c.conversationId !== "string" || !c.conversationId) return "conversationId manquant";
+  return { type: "stop", conversationId: c.conversationId };
 }
 
 // Rate-limit WS : K tours/min par session pour éviter qu'un script abuse
 // (audit Codex v0.2.0).
 const WS_RATE_MAX = 30; // sends par minute et par session
+
+// Controllers d'annulation par conversation (mode discussion).
+const discussionControllers = new Map<string, AbortController>();
+
 app.get("/ws", { websocket: true }, (socket: WebSocket, req: FastifyRequest) => {
   if (!originAllowed(req.headers.origin)) {
     socket.close(1008, "origin non autorisée");
@@ -281,6 +306,22 @@ app.get("/ws", { websocket: true }, (socket: WebSocket, req: FastifyRequest) => 
       socket.send(JSON.stringify({ type: "error", message: "trame JSON invalide" }));
       return;
     }
+    // Détection type de commande
+    const type = (payload as Record<string, unknown>)?.type;
+    if (type === "stop") {
+      const cmd = parseStopCommand(payload);
+      if (typeof cmd === "string") {
+        socket.send(JSON.stringify({ type: "error", message: `Commande rejetée : ${cmd}` }));
+        return;
+      }
+      const ctrl = discussionControllers.get(cmd.conversationId);
+      if (ctrl) {
+        ctrl.abort();
+        discussionControllers.delete(cmd.conversationId);
+        broadcast({ type: "discussion.stopped", conversationId: cmd.conversationId });
+      }
+      return;
+    }
     const cmd = parseSendCommand(payload);
     if (typeof cmd === "string") {
       socket.send(JSON.stringify({ type: "error", message: `Commande rejetée : ${cmd}` }));
@@ -291,7 +332,20 @@ app.get("/ws", { websocket: true }, (socket: WebSocket, req: FastifyRequest) => 
       socket.send(JSON.stringify({ type: "error", message: "Trop de commandes (rate-limit WS)" }));
       return;
     }
-    await runTurn(cmd, broadcast);
+    // Discussion : créer un controller d'abort
+    let signal: AbortSignal | undefined;
+    if (cmd.mode === "discussion") {
+      const existing = discussionControllers.get(cmd.conversationId);
+      if (existing) existing.abort();
+      const ctrl = new AbortController();
+      discussionControllers.set(cmd.conversationId, ctrl);
+      signal = ctrl.signal;
+    }
+    await runTurn(cmd, broadcast, signal);
+    // Nettoyage du controller si pas déjà supprimé
+    if (cmd.mode === "discussion") {
+      discussionControllers.delete(cmd.conversationId);
+    }
   });
   socket.on("close", () => clients.delete(socket));
 });
@@ -413,8 +467,52 @@ app.post("/api/tier2", async (req) => {
 app.get("/api/conversations", async () => ({ conversations: listConversations() }));
 
 app.post("/api/conversations", async (req) => {
-  const b = (req.body ?? {}) as { title?: string; mode?: "direct" | "group" | "debate" };
-  return createConversation(b.title || "Nouvelle conversation", b.mode || "direct");
+  const b = (req.body ?? {}) as {
+    title?: string;
+    mode?: "direct" | "group" | "debate" | "discussion";
+    projectId?: string | null;
+  };
+  return createConversation(
+    b.title || "Nouvelle conversation",
+    b.mode || "direct",
+    b.projectId ?? null,
+  );
+});
+
+// --- Projets persistants ---------------------------------------------------
+app.get("/api/projects", async () => ({ projects: listProjects() }));
+
+app.post("/api/projects", async (req, reply) => {
+  const b = (req.body ?? {}) as { name?: string; rootPath?: string | null; color?: string };
+  if (!b.name || typeof b.name !== "string" || b.name.trim() === "") {
+    return reply.code(400).send({ error: "name requis" });
+  }
+  const p = createProject(b.name.trim(), b.rootPath ?? null, b.color);
+  insertAuditEvent("project.create", "user", { projectId: p.id, name: p.name });
+  return p;
+});
+
+app.get("/api/projects/:id", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const p = getProject(id);
+  if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+  return { project: p, conversations: conversationsForProject(id) };
+});
+
+app.put("/api/projects/:id", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const b = (req.body ?? {}) as { name?: string; root_path?: string | null; color?: string };
+  const ok = updateProject(id, b);
+  if (!ok) return reply.code(404).send({ error: "Projet introuvable ou rien à modifier" });
+  return getProject(id);
+});
+
+app.post("/api/projects/:id/archive", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const ok = archiveProject(id);
+  if (!ok) return reply.code(404).send({ error: "Projet introuvable ou déjà archivé" });
+  insertAuditEvent("project.archive", "user", { projectId: id });
+  return { ok: true };
 });
 
 app.get("/api/conversations/:id", async (req, reply) => {

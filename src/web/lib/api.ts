@@ -70,8 +70,30 @@ export const api = {
   killSwitch: (id: string, killed: boolean) =>
     jpost<{ ok: boolean }>(`/api/connectors/${id}/killswitch`, { killed }),
 
-  createConversation: (title: string, mode: string) =>
-    jpost<{ id: string }>("/api/conversations", { title, mode }),
+  createConversation: (title: string, mode: string, projectId?: string | null) =>
+    jpost<{ id: string }>("/api/conversations", { title, mode, projectId }),
+
+  listProjects: () =>
+    jget<{
+      projects: Array<{
+        id: string;
+        name: string;
+        root_path: string | null;
+        color: string;
+        created_at: string;
+        updated_at: string;
+        archived_at: string | null;
+      }>;
+    }>("/api/projects"),
+  createProject: (name: string, rootPath?: string | null, color?: string) =>
+    jpost<{
+      id: string;
+      name: string;
+      root_path: string | null;
+      color: string;
+    }>("/api/projects", { name, rootPath, color }),
+  archiveProject: (id: string) =>
+    jpost<{ ok: boolean }>(`/api/projects/${id}/archive`),
   conversation: (id: string) =>
     jget<{ conversation: unknown; messages: Message[] }>(`/api/conversations/${id}`),
   setContext: (conversationId: string, path: string | null) =>

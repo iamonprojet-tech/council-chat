@@ -6,6 +6,7 @@ import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
+import { ProjectSelector, type Project } from "./components/ProjectSelector.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 
@@ -13,6 +14,7 @@ const MODE_LABEL: Record<Mode, string> = {
   direct: "Direct",
   group: "Groupe",
   debate: "Débat",
+  discussion: "Discussion",
 };
 
 interface WoState {
@@ -31,6 +33,7 @@ export function App(): React.ReactElement {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
+  const [maxRounds, setMaxRounds] = useState(2);
   const [drawer, setDrawer] = useState<"settings" | "workorder" | null>(null);
   const [alerts, setAlerts] = useState<{ id: number; text: string }[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -38,6 +41,8 @@ export function App(): React.ReactElement {
   const [exec, setExec] = useState<ExecState | null>(null);
   const [contextPath, setContextPathState] = useState<string | null>(null);
   const [ctxBusy, setCtxBusy] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [currentProject, setCurrentProject] = useState<Project | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
 
@@ -72,8 +77,25 @@ export function App(): React.ReactElement {
       setSelected(sel);
       setJudgeId(sel[0] ?? "");
       setSettings(await api.settings());
-      const conv = await api.createConversation("Conseil", "direct");
+      // Charger les projets ; sélectionner le dernier utilisé.
+      const projRes = await api.listProjects();
+      setProjects(projRes.projects);
+      const lastId = localStorage.getItem("hermes.currentProjectId");
+      const initial =
+        projRes.projects.find((p) => p.id === lastId) ?? projRes.projects[0] ?? null;
+      setCurrentProject(initial);
+      // Nouvelle conversation liée au projet (ou sans projet si aucun).
+      const conv = await api.createConversation(
+        initial ? `Conseil — ${initial.name}` : "Conseil",
+        "direct",
+        initial?.id ?? null,
+      );
       setConversationId(conv.id);
+      // Pré-remplit le contexte avec le root du projet si défini.
+      if (initial?.root_path) {
+        await api.setContext(conv.id, initial.root_path);
+        setContextPathState(initial.root_path);
+      }
     })();
 
     const ws = connectWs(onEvent, setConnected);
@@ -112,6 +134,8 @@ export function App(): React.ReactElement {
       );
     } else if (e.type === "turn.complete") {
       setBusy(false);
+    } else if (e.type === "discussion.stopped") {
+      setBusy(false);
     } else if (e.type === "error") {
       pushAlert(e.message);
     } else if (e.type === "cooldown") {
@@ -134,15 +158,24 @@ export function App(): React.ReactElement {
   // --- Actions ---
   const send = (text: string): void => {
     if (!conversationId || !wsRef.current) return;
-    wsRef.current.send({
+    const payload: Record<string, unknown> = {
       type: "send",
       conversationId,
       mode,
       text,
       participantIds: selected,
       judgeId: judgeId || selected[0],
-    });
+    };
+    if (mode === "discussion") {
+      payload.maxRounds = maxRounds;
+    }
+    wsRef.current.send(payload);
     setBusy(true);
+  };
+
+  const stopDiscussion = (): void => {
+    if (!conversationId || !wsRef.current) return;
+    wsRef.current.send({ type: "stop", conversationId });
   };
 
   const toggle = (id: string): void => {
@@ -198,6 +231,32 @@ export function App(): React.ReactElement {
       setExec((x) => (x ? { ...x, runId } : { runId, status: "queued", logs: [] }));
     }
   };
+  const switchProject = async (p: Project): Promise<void> => {
+    setCurrentProject(p);
+    localStorage.setItem("hermes.currentProjectId", p.id);
+    // Nouvelle conversation liée au projet (UX simple : un switch = une page blanche).
+    const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
+    setConversationId(conv.id);
+    setMessages([]);
+    if (p.root_path) {
+      await api.setContext(conv.id, p.root_path);
+      setContextPathState(p.root_path);
+    } else {
+      setContextPathState(null);
+    }
+  };
+
+  const createProjectAndSwitch = async (name: string, rootPath: string): Promise<void> => {
+    const p = await api.createProject(name, rootPath || null);
+    if ((p as { error?: string }).error) {
+      pushAlert(`Création projet impossible : ${(p as { error: string }).error}`);
+      return;
+    }
+    const project = p as Project;
+    setProjects((arr) => [project, ...arr]);
+    await switchProject(project);
+  };
+
   const setContext = async (path: string): Promise<void> => {
     if (!conversationId) return;
     setCtxBusy(true);
@@ -233,10 +292,16 @@ export function App(): React.ReactElement {
     <div className="app">
       <header className="appbar">
         <div className="appbar__brand">
-          Council<span> Chat</span>
+          Hermès
         </div>
+        <ProjectSelector
+          projects={projects}
+          current={currentProject}
+          onSwitch={switchProject}
+          onCreate={createProjectAndSwitch}
+        />
         <div className="modes">
-          {(["direct", "group", "debate"] as Mode[]).map((m) => (
+          {(["direct", "group", "debate", "discussion"] as Mode[]).map((m) => (
             <button
               key={m}
               className={`mode-btn ${mode === m ? "mode-btn--active" : ""}`}
@@ -280,10 +345,13 @@ export function App(): React.ReactElement {
             mode={mode}
             judgeId={judgeId}
             busy={busy}
+            maxRounds={maxRounds}
             onToggle={toggle}
             onSelectAll={selectAll}
             onJudge={setJudgeId}
             onSend={send}
+            onMaxRounds={setMaxRounds}
+            onStop={stopDiscussion}
           />
         </div>
 

@@ -130,6 +130,22 @@ try { db.exec("ALTER TABLE client_commands ADD COLUMN route TEXT NOT NULL DEFAUL
 try { db.exec("ALTER TABLE client_commands ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE client_commands ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"); } catch { /* déjà là */ }
 
+// --- v0.2.X : projets persistants ------------------------------------------
+db.exec(`
+  CREATE TABLE IF NOT EXISTS projects (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    root_path    TEXT,
+    color        TEXT DEFAULT '#7c9cff',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    archived_at  TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_projects_archived ON projects(archived_at);
+`);
+try { db.exec("ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL"); } catch { /* déjà là */ }
+try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id, updated_at)"); } catch { /* déjà là */ }
+
 // --- v0.2.0b : run_attempts + heartbeat -----------------------------------
 db.exec(`
   CREATE TABLE IF NOT EXISTS run_attempts (
@@ -150,7 +166,7 @@ db.exec(`
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
-export type Mode = "direct" | "group" | "debate";
+export type Mode = "direct" | "group" | "debate" | "discussion";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
 
 export interface Conversation {
@@ -158,8 +174,19 @@ export interface Conversation {
   title: string;
   mode: Mode;
   context_path: string | null;
+  project_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  root_path: string | null;
+  color: string;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
 }
 
 export interface Message {
@@ -241,19 +268,80 @@ const now = (): string => new Date().toISOString();
 // ---------------------------------------------------------------------------
 // Conversations
 // ---------------------------------------------------------------------------
-export function createConversation(title: string, mode: Mode): Conversation {
+export function createConversation(
+  title: string,
+  mode: Mode,
+  projectId: string | null = null,
+): Conversation {
   const c: Conversation = {
     id: randomUUID(),
     title,
     mode,
     context_path: null,
+    project_id: projectId,
     created_at: now(),
     updated_at: now(),
   };
   db.prepare(
-    "INSERT INTO conversations (id,title,mode,created_at,updated_at) VALUES (?,?,?,?,?)",
-  ).run(c.id, c.title, c.mode, c.created_at, c.updated_at);
+    "INSERT INTO conversations (id,title,mode,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+  ).run(c.id, c.title, c.mode, c.project_id, c.created_at, c.updated_at);
   return c;
+}
+
+// --- Projets -----------------------------------------------------------
+export function createProject(name: string, rootPath: string | null, color?: string): Project {
+  const p: Project = {
+    id: randomUUID(),
+    name,
+    root_path: rootPath,
+    color: color ?? "#7c9cff",
+    created_at: now(),
+    updated_at: now(),
+    archived_at: null,
+  };
+  db.prepare(
+    "INSERT INTO projects (id,name,root_path,color,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+  ).run(p.id, p.name, p.root_path, p.color, p.created_at, p.updated_at);
+  return p;
+}
+
+export function listProjects(includeArchived = false): Project[] {
+  const sql = includeArchived
+    ? "SELECT * FROM projects ORDER BY updated_at DESC"
+    : "SELECT * FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC";
+  return db.prepare(sql).all() as unknown as Project[];
+}
+
+export function getProject(id: string): Project | null {
+  return (db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as unknown as Project) ?? null;
+}
+
+export function updateProject(
+  id: string,
+  patch: { name?: string; root_path?: string | null; color?: string },
+): boolean {
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if (patch.name !== undefined) { sets.push("name = ?"); args.push(patch.name); }
+  if (patch.root_path !== undefined) { sets.push("root_path = ?"); args.push(patch.root_path); }
+  if (patch.color !== undefined) { sets.push("color = ?"); args.push(patch.color); }
+  if (sets.length === 0) return false;
+  sets.push("updated_at = ?"); args.push(now());
+  args.push(id);
+  const r = db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...args as never[]);
+  return (r.changes ?? 0) === 1;
+}
+
+export function archiveProject(id: string): boolean {
+  const r = db.prepare("UPDATE projects SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
+    .run(now(), id);
+  return (r.changes ?? 0) === 1;
+}
+
+export function conversationsForProject(projectId: string): Conversation[] {
+  return db
+    .prepare("SELECT * FROM conversations WHERE project_id = ? ORDER BY updated_at DESC")
+    .all(projectId) as unknown as Conversation[];
 }
 
 export function setContextPath(id: string, contextPath: string | null): boolean {
