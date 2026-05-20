@@ -16,7 +16,7 @@ Node + frontend Vite), réunis en un seul service en production.
 │  SERVEUR  (Fastify, src/server/index.ts)                       │
 │  ┌──────────────┐  ┌──────────────┐  ┌─────────────────────┐  │
 │  │ Orchestrateur│  │ Work order   │  │ Executor            │  │
-│  │ direct/group/│→ │ generator +  │→ │ claude / codex      │  │
+│  │ direct/group/│→ │ generator +  │→ │ claude/codex/gemini │  │
 │  │ debate + juge│  │ validation   │  │ (allowlist, gate)   │  │
 │  └──────┬───────┘  └──────────────┘  └─────────────────────┘  │
 │         ▼                                                      │
@@ -42,7 +42,7 @@ Node + frontend Vite), réunis en un seul service en production.
 5. **Mode débat** — rounds 1/2/3 dans l'orchestrateur.
 6. **Juge / synthèse** — `src/server/judge.ts`.
 7. **Work order generator** — `src/server/workorder.ts` + schéma JSON.
-8. **Executor** — `src/server/executor.ts` : délégation à `claude` / `codex`.
+8. **Executor** — `src/server/executor.ts` : délégation à `claude` / `codex` / `gemini`.
 9. **Journalisation / statuts** — `src/server/logger.ts` (JSONL) + statuts en DB.
 10. **Écran paramètres / fournisseurs** — `src/web/components/SettingsPanel.tsx`.
 
@@ -57,7 +57,7 @@ src/server/
   orchestrator.ts   moteur direct / groupe / débat
   judge.ts          consignes de rounds + synthèse
   workorder.ts      génération + validation (Ajv) du work order
-  executor.ts       spawn claude/codex, allowlist realpath, timeout, kill-tree,
+  executor.ts       spawn claude/codex/gemini, allowlist realpath, timeout, kill-tree,
                     streaming des logs, vérification croisée post-exécution
   protocol.ts       types des événements temps réel
   smoke.ts          test end-to-end (mock)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://council-chat.local/work_order.schema.json",
   "title": "Council Chat Work Order",
-  "description": "Ordre de travail structuré produit par le conseil d'IA, validé manuellement par l'humain avant délégation à Claude Code ou Codex.",
+  "description": "Ordre de travail structuré produit par le conseil d'IA, validé manuellement par l'humain avant délégation à Claude Code, Codex ou Gemini.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,7 @@
     "project_name": { "type": "string", "minLength": 1 },
     "project_path": { "type": "string", "minLength": 1 },
     "goal": { "type": "string", "minLength": 1 },
-    "executor": { "type": "string", "enum": ["claude-code", "codex"] },
+    "executor": { "type": "string", "enum": ["claude-code", "codex", "gemini"] },
     "tasks": {
       "type": "array",
       "minItems": 1,

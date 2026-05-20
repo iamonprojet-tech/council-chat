@@ -152,7 +152,7 @@ fermeture session. **Pas tmux** : job queue SQLite + worker + launchd.
 PWA  --REST idempotent + WS downlink-->  API Fastify (launchd)
                                                   ↕  SQLite WAL
                                           Worker durable (launchd)
-                                                  ↓  spawn caffeinate + claude/codex
+                                                  ↓  spawn caffeinate + claude/codex/gemini
 ```
 
 ### Pièces
