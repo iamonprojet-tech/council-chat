@@ -499,7 +499,7 @@ console.log("\n[12] Web Search MCP — DuckDuckGo + Brave (v0.4 S2.b/S2.c)");
 
   _clearMCPRegistry();
   bootstrapMCPServers();
-  check("bootstrap enregistre les 2 servers", listMCPServers().length === 2);
+  check("bootstrap enregistre au moins 2 servers", listMCPServers().length >= 2);
   check("DuckDuckGo enregistré", getMCPServer("duckduckgo") !== undefined);
   check("Brave Search enregistré", getMCPServer("brave-search") !== undefined);
 
@@ -542,6 +542,50 @@ console.log("\n[12] Web Search MCP — DuckDuckGo + Brave (v0.4 S2.b/S2.c)");
   const ddgEmpty = await ddg.call("search", { query: "" });
   check("DDG query vide → error",
     ddgEmpty.ok === false && (ddgEmpty.error ?? "").includes("query vide"));
+
+  _clearMCPRegistry();
+}
+
+console.log("\n[13] Perplexity MCP (v0.4 S2.d — couche 3 payante)");
+
+{
+  const { PerplexityMCPServer } = await import("./mcp/perplexity.ts");
+  const { _clearMCPRegistry, getMCPServer, listMCPServers } =
+    await import("./mcp/registry.ts");
+  const { bootstrapMCPServers } = await import("./mcp/index.ts");
+
+  _clearMCPRegistry();
+  bootstrapMCPServers();
+  check("bootstrap enregistre 3 servers (DDG + Brave + Perplexity)",
+    listMCPServers().length === 3);
+  check("Perplexity enregistré", getMCPServer("perplexity") !== undefined);
+
+  const ppx = new PerplexityMCPServer();
+  const tools = ppx.listTools();
+  check("Perplexity expose 'ask'",
+    tools.length === 1 && tools[0].name === "ask");
+  check("Perplexity 'ask' est defaultDisabled",
+    tools[0].defaultDisabled === true);
+
+  // Pas de clé → needsConfig
+  const previousKey = process.env.PERPLEXITY_API_KEY;
+  delete process.env.PERPLEXITY_API_KEY;
+  const health = await ppx.healthCheck();
+  check("Perplexity sans clé → needsConfig",
+    !health.ok && health.needsConfig === true);
+  check("Perplexity indique expectedEnv",
+    health.expectedEnv === "PERPLEXITY_API_KEY");
+
+  // Call sans clé → fail gracefully
+  const r1 = await ppx.call("ask", { query: "Quoi de neuf ?" });
+  check("call sans clé → error sans crash",
+    r1.ok === false && (r1.error ?? "").includes("PERPLEXITY_API_KEY"));
+
+  const r2 = await ppx.call("unknown", {});
+  check("outil inconnu → error",
+    r2.ok === false && (r2.error ?? "").includes("inconnu"));
+
+  if (previousKey) process.env.PERPLEXITY_API_KEY = previousKey;
 
   _clearMCPRegistry();
 }

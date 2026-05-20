@@ -10,9 +10,11 @@
 import { registerMCPServer } from "./registry.ts";
 import { DuckDuckGoMCPServer } from "./duckduckgo.ts";
 import { BraveSearchMCPServer } from "./brave.ts";
+import { PerplexityMCPServer } from "./perplexity.ts";
 
 /** Enregistre tous les MCP servers. Appelé une fois au démarrage. */
 export function bootstrapMCPServers(): void {
   registerMCPServer(new DuckDuckGoMCPServer());
   registerMCPServer(new BraveSearchMCPServer());
+  registerMCPServer(new PerplexityMCPServer());
 }
