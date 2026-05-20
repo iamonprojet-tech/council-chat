@@ -1,9 +1,52 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import hljs from "highlight.js/lib/core";
+import bash from "highlight.js/lib/languages/bash";
+import css from "highlight.js/lib/languages/css";
+import diff from "highlight.js/lib/languages/diff";
+import go from "highlight.js/lib/languages/go";
+import javascript from "highlight.js/lib/languages/javascript";
+import json from "highlight.js/lib/languages/json";
+import markdown from "highlight.js/lib/languages/markdown";
+import python from "highlight.js/lib/languages/python";
+import rust from "highlight.js/lib/languages/rust";
+import shell from "highlight.js/lib/languages/shell";
+import sql from "highlight.js/lib/languages/sql";
+import typescript from "highlight.js/lib/languages/typescript";
+import xml from "highlight.js/lib/languages/xml";
+import yaml from "highlight.js/lib/languages/yaml";
 import type { Message } from "../lib/types.ts";
 import { AILogo } from "./AILogo.tsx";
+
+// Langages enregistrés une seule fois au chargement du module (≈ 14
+// langues courantes, ~50 kB bundle). Le reste est ignoré et tombera en
+// texte brut. Le rendu est paresseux : highlight() ne tourne que sur les
+// blocs `````lang` rencontrés.
+hljs.registerLanguage("bash", bash);
+hljs.registerLanguage("css", css);
+hljs.registerLanguage("diff", diff);
+hljs.registerLanguage("go", go);
+hljs.registerLanguage("javascript", javascript);
+hljs.registerLanguage("js", javascript);
+hljs.registerLanguage("json", json);
+hljs.registerLanguage("markdown", markdown);
+hljs.registerLanguage("md", markdown);
+hljs.registerLanguage("python", python);
+hljs.registerLanguage("py", python);
+hljs.registerLanguage("rust", rust);
+hljs.registerLanguage("rs", rust);
+hljs.registerLanguage("shell", shell);
+hljs.registerLanguage("sh", shell);
+hljs.registerLanguage("sql", sql);
+hljs.registerLanguage("ts", typescript);
+hljs.registerLanguage("tsx", typescript);
+hljs.registerLanguage("typescript", typescript);
+hljs.registerLanguage("html", xml);
+hljs.registerLanguage("xml", xml);
+hljs.registerLanguage("yaml", yaml);
+hljs.registerLanguage("yml", yaml);
 
 const ROUND_LABELS: Record<number, string> = {
   1: "Round 1 — réponses indépendantes",
@@ -55,7 +98,7 @@ function withMentions(children: ReactNode): ReactNode {
   return children;
 }
 
-// Code block avec en-tête (langue + bouton copier).
+// Code block avec en-tête (langue + bouton copier) + coloration syntaxique.
 function CodeBlock({
   lang,
   code,
@@ -70,6 +113,20 @@ function CodeBlock({
       setTimeout(() => setCopied(false), 1400);
     });
   };
+
+  // Coloration syntaxique : highlight.js retourne un HTML déjà escapé
+  // (les `<`, `>`, `&` du code sont remplacés). Donc safe pour
+  // dangerouslySetInnerHTML — la lib est dédiée à ça. Si la langue n'est
+  // pas reconnue, on retombe sur du texte brut.
+  const highlighted = useMemo(() => {
+    if (!lang || !hljs.getLanguage(lang)) return null;
+    try {
+      return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+    } catch {
+      return null;
+    }
+  }, [code, lang]);
+
   return (
     <div className="codeblock">
       <div className="codeblock__head">
@@ -79,7 +136,14 @@ function CodeBlock({
         </button>
       </div>
       <pre className="codeblock__pre">
-        <code>{code}</code>
+        {highlighted ? (
+          <code
+            className={`hljs language-${lang}`}
+            dangerouslySetInnerHTML={{ __html: highlighted }}
+          />
+        ) : (
+          <code>{code}</code>
+        )}
       </pre>
     </div>
   );

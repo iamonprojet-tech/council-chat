@@ -22,6 +22,7 @@
     "@fastify/websocket": "^11.0.2",
     "ajv": "^8.17.1",
     "fastify": "^5.2.1",
+    "highlight.js": "^11.11.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",

@@ -661,6 +661,49 @@ textarea, input, select { font: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
+/* ============================================================
+   Highlight.js — thème custom aligné sur la palette boby
+   Token = couleurs sobres sur fond #06070b (déjà utilisé par .codeblock).
+   ============================================================ */
+.hljs {
+  color: #ecedf3;
+  background: transparent; /* hérite du fond codeblock */
+}
+.hljs-comment, .hljs-quote {
+  color: #6b7280; font-style: italic;
+}
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section, .hljs-link {
+  color: #c084fc; /* violet doux */
+}
+.hljs-built_in, .hljs-type, .hljs-class .hljs-title {
+  color: #06b6d4; /* cyan */
+}
+.hljs-string, .hljs-attr, .hljs-symbol, .hljs-bullet, .hljs-meta {
+  color: #84cc16; /* vert lime */
+}
+.hljs-meta-string { color: #4ade80; }
+.hljs-number, .hljs-regexp, .hljs-name {
+  color: #fbbf24; /* amber */
+}
+.hljs-variable, .hljs-template-variable, .hljs-tag {
+  color: #f87171; /* rouge doux */
+}
+.hljs-function .hljs-title, .hljs-title.function_ {
+  color: #fbbf24; font-weight: 600;
+}
+.hljs-params, .hljs-doctag { color: #b0b4c4; }
+.hljs-formula { background: var(--panel-2); }
+.hljs-deletion {
+  color: #f87171; background: rgba(248, 113, 113, .12);
+  display: inline-block; width: 100%;
+}
+.hljs-addition {
+  color: #4ade80; background: rgba(74, 222, 128, .1);
+  display: inline-block; width: 100%;
+}
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
+
 
 /* --- Context bar --- */
 .contextbar {
