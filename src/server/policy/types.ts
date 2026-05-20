@@ -56,6 +56,13 @@ export interface PolicyEvaluation {
   rulesEvaluated: number;
   hits: PolicyRuleHit[];
   verdict: PolicyVerdict;
+  /**
+   * Ids de règles "block-*" que l'appelant a tenté de désactiver via
+   * `disabledRuleIds`. Ces tentatives sont SILENCIEUSEMENT IGNORÉES
+   * (filet rouge non négociable) mais signalées ici pour audit.
+   * Suite à audit Codex 2026-05-20.
+   */
+  protectedRulesAttempted: string[];
 }
 
 export interface PolicyRuleHit {

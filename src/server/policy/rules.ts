@@ -7,17 +7,20 @@ import {
   SENSITIVE_PATH_PATTERNS,
   SENSITIVE_TOPIC_PATTERNS,
   matchAny,
+  matchAnyPath,
 } from "./patterns.ts";
 import type { PolicyRule } from "./types.ts";
 
-/** Concat tous les champs texte du WO en une string pour matching. */
-function woTextBlob(wo: WorkOrder): string {
-  return [
-    wo.goal,
-    ...wo.tasks,
-    ...wo.constraints,
-    ...wo.acceptance_criteria,
-  ].join("\n");
+/**
+ * Concat tous les champs texte du WO en une string pour matching.
+ *
+ * Note : acceptance_criteria EXCLU pour les règles "block-sensitive-topics"
+ * et "warn-never-auto-topic" — sinon faux positif si un critère
+ * dit "ne PAS toucher à prod" (audit Codex 2026-05-20).
+ * Reste inclus pour info-no-acceptance qui ne dépend pas du contenu.
+ */
+function woIntentBlob(wo: WorkOrder): string {
+  return [wo.goal, ...wo.tasks, ...wo.constraints].join("\n");
 }
 
 /** Toutes les paths listées (création + modification). */
@@ -30,12 +33,14 @@ export const DEFAULT_RULES: PolicyRule[] = [
     id: "block-sensitive-paths",
     description:
       "Bloque tout WO touchant des fichiers sensibles (.env, credentials, " +
-      "clés SSH, fichiers de secrets). Ne PEUT PAS être auto-approuvé.",
+      "clés SSH, fichiers de secrets). NON DÉSACTIVABLE via disabledRuleIds.",
     severity: "block",
     evaluate(wo) {
       const reasons: string[] = [];
       for (const p of woAllPaths(wo)) {
-        const m = matchAny(SENSITIVE_PATH_PATTERNS, p);
+        // matchAnyPath normalise (slash, lowercase) → résiste aux paths
+        // Windows et aux variations de casse.
+        const m = matchAnyPath(SENSITIVE_PATH_PATTERNS, p);
         if (m.length) {
           reasons.push(`chemin sensible : ${p} (motif ${m.join(", ")})`);
         }
@@ -51,7 +56,7 @@ export const DEFAULT_RULES: PolicyRule[] = [
       "déploiement, paiement, secrets) dans le goal/tasks/constraints.",
     severity: "block",
     evaluate(wo) {
-      const blob = woTextBlob(wo);
+      const blob = woIntentBlob(wo);
       const m = matchAny(SENSITIVE_TOPIC_PATTERNS, blob);
       return m.map((hit) => `sujet sensible détecté : "${hit}"`);
     },
@@ -106,10 +111,11 @@ export const DEFAULT_RULES: PolicyRule[] = [
     id: "warn-never-auto-topic",
     description:
       "Warn si goal/tasks mentionnent un sujet jamais auto-mergeable " +
-      "(auth, crypto, security, payment, migration, deploy).",
+      "(auth, oauth, jwt, session, login, permissions, rbac, crypto, " +
+      "security, payment, migration, deploy).",
     severity: "warn",
     evaluate(wo) {
-      const blob = woTextBlob(wo);
+      const blob = woIntentBlob(wo);
       const m = matchAny(NEVER_AUTO_TOPICS, blob);
       return m.map((hit) => `topic 'jamais auto-merge' : "${hit}"`);
     },

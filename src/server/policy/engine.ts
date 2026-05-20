@@ -10,12 +10,20 @@
 //   L3 : pareil que L2 + autorise medium-risk si autres conditions OK
 //        (mais le merge final reste manuel — c'est exec qui est auto)
 //   L4 : auto-approve dès que AUCUNE block (warn tolérées hors topics
-//        "never auto" — auth/crypto/payment/etc.)
+//        "never auto" — auth/crypto/payment/etc.) ET scope <= L4_MAX_FILES
 //
 // Une règle "block" empêche TOUJOURS l'auto-approve, à TOUS les niveaux.
 // C'est le filet de sécurité non négociable.
+//
+// Suite à cross-review 2026-05-20 (audit Codex + Gemini) :
+//  - `disabledRuleIds` NE PEUT PAS désactiver les règles "block-*"
+//    (filet rouge intouchable, sinon un appelant compromis bypass tout)
+//  - L4 a un cap dur sur le scope (L4_MAX_FILES = 20)
+//  - Le risk_level peut être OVERRIDÉ à "high" si un fichier sensible
+//    est touché (évite qu'une IA déclare "low" pour bypasser)
 import type { WorkOrder } from "../workorder.ts";
 import { DEFAULT_RULES } from "./rules.ts";
+import { SENSITIVE_PATH_PATTERNS, matchAnyPath } from "./patterns.ts";
 import type {
   AutopilotLevel,
   PolicyEvaluation,
@@ -24,12 +32,41 @@ import type {
   PolicyVerdict,
 } from "./types.ts";
 
+/** Cap dur sur le nombre de fichiers touchés en L4. */
+const L4_MAX_FILES = 20;
+
+/**
+ * Préfixes de règles NON désactivables via `disabledRuleIds`.
+ * C'est le filet rouge — toujours appliqué.
+ */
+const PROTECTED_RULE_PREFIXES = ["block-"];
+
 export interface EvaluateOpts {
   level?: AutopilotLevel;
   /** Permet d'injecter des règles supplémentaires (ex: par projet). */
   extraRules?: PolicyRule[];
-  /** Désactiver certaines règles par id (à utiliser avec prudence). */
+  /**
+   * Désactive des règles par id (à utiliser avec prudence).
+   * IMPORTANT : les règles dont l'id commence par "block-" sont
+   * NON désactivables (filet rouge). Toute tentative est silencieusement
+   * ignorée mais signalée dans evaluation.protectedRulesAttempted.
+   */
   disabledRuleIds?: string[];
+}
+
+/**
+ * Calcule le risk_level effectif. Si un fichier sensible est touché,
+ * on force "high" même si l'IA a déclaré "low" — évite le bypass par
+ * auto-déclaration trompeuse (faille Gemini 2026-05-20).
+ */
+export function effectiveRiskLevel(wo: WorkOrder): WorkOrder["risk_level"] {
+  const allPaths = [...wo.files_to_create, ...wo.files_to_modify];
+  for (const p of allPaths) {
+    if (matchAnyPath(SENSITIVE_PATH_PATTERNS, p).length > 0) {
+      return "high";
+    }
+  }
+  return wo.risk_level;
 }
 
 /**
@@ -42,9 +79,21 @@ export function evaluateWorkOrder(
   opts: EvaluateOpts = {},
 ): PolicyEvaluation {
   const level = opts.level ?? "L1";
-  const disabled = new Set(opts.disabledRuleIds ?? []);
+
+  // Filet rouge : on filtre `disabledRuleIds` pour exclure les règles
+  // protégées (block-*). Le filet de sécurité est non-négociable.
+  const requested = opts.disabledRuleIds ?? [];
+  const protectedAttempted = requested.filter((id) =>
+    PROTECTED_RULE_PREFIXES.some((prefix) => id.startsWith(prefix)),
+  );
+  const safelyDisabled = new Set(
+    requested.filter((id) =>
+      !PROTECTED_RULE_PREFIXES.some((prefix) => id.startsWith(prefix)),
+    ),
+  );
+
   const rules = [
-    ...DEFAULT_RULES.filter((r) => !disabled.has(r.id)),
+    ...DEFAULT_RULES.filter((r) => !safelyDisabled.has(r.id)),
     ...(opts.extraRules ?? []),
   ];
 
@@ -64,6 +113,7 @@ export function evaluateWorkOrder(
     rulesEvaluated: rules.length,
     hits,
     verdict,
+    protectedRulesAttempted: protectedAttempted,
   };
 }
 
@@ -84,6 +134,9 @@ function computeVerdict(
     };
   }
 
+  // Risk effectif : override forcé si fichier sensible (évite bypass IA).
+  const effectiveRisk = effectiveRiskLevel(wo);
+
   // L0 / L1 : on ne décide jamais auto, même sans hit.
   if (level === "L0" || level === "L1") {
     return {
@@ -95,10 +148,10 @@ function computeVerdict(
     };
   }
 
-  // L2 : strict — auto seulement si aucune warn ET risk_level low ET scope raisonnable.
+  // L2 : strict — auto seulement si aucune warn ET risk EFFECTIF low ET scope raisonnable.
   if (level === "L2") {
     const scope = wo.files_to_create.length + wo.files_to_modify.length;
-    if (warns.length === 0 && wo.risk_level === "low" && scope <= 5) {
+    if (warns.length === 0 && effectiveRisk === "low" && scope <= 5) {
       return {
         decision: "auto-approve",
         reasons: [`L2 : low-risk, ${scope} fichiers, aucun warn`],
@@ -108,7 +161,7 @@ function computeVerdict(
       decision: "ask-human",
       reasons: warns.length > 0
         ? warns.map((w) => `[${w.ruleId}] ${w.reason}`)
-        : [`L2 : conditions non remplies (risk=${wo.risk_level}, scope=${scope})`],
+        : [`L2 : conditions non remplies (risk=${effectiveRisk}, scope=${scope})`],
       level,
     };
   }
@@ -119,14 +172,14 @@ function computeVerdict(
     const neverAutoHit = warns.some((w) => w.ruleId === "warn-never-auto-topic");
     if (
       !neverAutoHit &&
-      wo.risk_level !== "high" &&
+      effectiveRisk !== "high" &&
       scope <= 10 &&
       warns.length <= 1
     ) {
       return {
         decision: "auto-approve",
         reasons: [
-          `L3 : risk=${wo.risk_level}, ${scope} fichiers, ${warns.length} warn(s) non critique(s)`,
+          `L3 : risk=${effectiveRisk}, ${scope} fichiers, ${warns.length} warn(s) non critique(s)`,
         ],
       };
     }
@@ -137,18 +190,27 @@ function computeVerdict(
     };
   }
 
-  // L4 : auto dès que pas de block et pas de topic "never auto".
+  // L4 : auto dès que pas de block, pas de topic "never auto", scope <= L4_MAX_FILES.
   if (level === "L4") {
+    const scope = wo.files_to_create.length + wo.files_to_modify.length;
     const neverAutoHit = warns.some((w) => w.ruleId === "warn-never-auto-topic");
-    if (!neverAutoHit && wo.risk_level !== "high") {
+    if (
+      !neverAutoHit &&
+      effectiveRisk !== "high" &&
+      scope <= L4_MAX_FILES
+    ) {
       return {
         decision: "auto-approve",
-        reasons: [`L4 : risk=${wo.risk_level}, ${warns.length} warn(s) tolérées`],
+        reasons: [
+          `L4 : risk=${effectiveRisk}, ${scope}/${L4_MAX_FILES} fichiers, ${warns.length} warn(s) tolérées`,
+        ],
       };
     }
     return {
       decision: "ask-human",
-      reasons: warns.map((w) => `[${w.ruleId}] ${w.reason}`),
+      reasons: warns.length > 0
+        ? warns.map((w) => `[${w.ruleId}] ${w.reason}`)
+        : [`L4 : scope dépassé (${scope} > ${L4_MAX_FILES}) ou risk effectif high`],
       level,
     };
   }
