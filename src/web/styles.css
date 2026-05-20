@@ -577,6 +577,90 @@ textarea, input, select { font: inherit; }
 .conn-tile--ok .conn-tile__status { color: var(--green); }
 .conn-tile--ko .conn-tile__status { color: var(--amber); }
 
+/* ============================================================
+   Command palette (Cmd+K)
+   ============================================================ */
+@keyframes cmdk-in {
+  from { opacity: 0; transform: translate(-50%, -54%) scale(.98); }
+  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+.cmdk__backdrop {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(6, 7, 11, .55);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: msg-in .15s ease;
+}
+.cmdk {
+  position: fixed; top: 38%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(640px, 92vw);
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
+  display: flex; flex-direction: column;
+  max-height: 70vh; overflow: hidden;
+  animation: cmdk-in .18s cubic-bezier(.4, 0, .2, 1);
+}
+.cmdk__head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.cmdk__icon {
+  font-size: 11px; font-weight: 700;
+  background: var(--panel-2); border: 1px solid var(--border-soft);
+  color: var(--accent); padding: 3px 7px; border-radius: 5px;
+  letter-spacing: .5px;
+}
+.cmdk__input {
+  flex: 1; background: transparent; border: 0; outline: none;
+  color: var(--text); font-size: 15px; font-weight: 500;
+}
+.cmdk__input::placeholder { color: var(--muted-dim); }
+.cmdk__hint {
+  font-size: 10.5px; color: var(--muted-dim);
+  white-space: nowrap;
+}
+.cmdk__list {
+  overflow-y: auto;
+  padding: 8px;
+  flex: 1; min-height: 0;
+}
+.cmdk__empty {
+  color: var(--muted); font-size: 13px;
+  padding: 24px 12px; text-align: center;
+}
+.cmdk__group { margin: 6px 0 10px; }
+.cmdk__group-label {
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .8px; color: var(--muted-dim);
+  padding: 4px 10px 6px;
+}
+.cmdk__item {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 8px 11px; border-radius: 7px;
+  background: transparent; border: 0; color: var(--text);
+  font-size: 13px; text-align: left;
+  cursor: pointer;
+  transition: background .08s;
+}
+.cmdk__item--active {
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, .3) inset;
+}
+.cmdk__item-label {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 500;
+}
+.cmdk__item-hint {
+  font-size: 11px; color: var(--muted-dim);
+  font: 11px ui-monospace, "JetBrains Mono", Menlo, monospace;
+  flex-shrink: 0;
+  max-width: 50%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
 
 /* --- Context bar --- */
 .contextbar {

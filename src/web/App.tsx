@@ -3,6 +3,7 @@ import { api, type ConversationPreview, type GenerateResult, type Settings } fro
 import { connectWs, type WsClient } from "./lib/ws.ts";
 import type { ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
+import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
 import { Dashboard } from "./components/Dashboard.tsx";
@@ -54,6 +55,7 @@ export function App(): React.ReactElement {
     catch { return false; }
   });
   const [view, setView] = useState<View>("chat");
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const wsRef = useRef<WsClient | null>(null);
   const currentProjectIdRef = useRef<string | null>(null);
@@ -405,6 +407,9 @@ export function App(): React.ReactElement {
       } else if (e.key.toLowerCase() === "j" && !e.shiftKey) {
         e.preventDefault();
         setView("dashboard");
+      } else if (e.key.toLowerCase() === "k" && !e.shiftKey) {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -580,6 +585,24 @@ export function App(): React.ReactElement {
           </div>
         ))}
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        conversations={conversations}
+        projects={projects}
+        currentProject={currentProject}
+        currentMode={mode}
+        onSelectConversation={(id) => void loadConversation(id)}
+        onSwitchProject={(p) => void switchProject(p)}
+        onSwitchMode={(m) => setMode(m)}
+        onNewConversation={() => void createNewConversation()}
+        onShowDashboard={() => setView("dashboard")}
+        onToggleSidebar={toggleSidebar}
+        onOpenSettings={() => setDrawer("settings")}
+        onOpenWorkOrder={() => setDrawer("workorder")}
+        onLogout={() => void handleLogout()}
+      />
     </div>
   );
 }
