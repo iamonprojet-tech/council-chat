@@ -5,7 +5,14 @@
 // exécution. Le résultat doit passer par sanitizeMCPResult() AVANT
 // d'être renvoyé à un agent.
 
-import { insertAuditEvent } from "../db.ts";
+import {
+  insertAuditEvent,
+  getMCPHourlyCount,
+  incrementMCPHourlyCount,
+  getMCPDailyCostUsd,
+  addMCPDailyCostUsd,
+  _resetMCPCountersDb,
+} from "../db.ts";
 import {
   detectPromptInjection,
   injectionScore,
@@ -35,17 +42,15 @@ function safeStringify(value: unknown): string | null {
   }
 }
 
-/** Compteur de calls par fenêtre glissante 1h, par projet. */
-const callCounters = new Map<string, { windowStart: number; count: number }>();
-
-/** Compteur de coût par jour, par projet. */
-const costCounters = new Map<string, { dayKey: string; usd: number }>();
-
-const ONE_HOUR_MS = 3_600_000;
-
-function currentDayKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+// Compteurs MCP désormais PERSISTÉS en SQLite (fix Codex+Gemini PR #11).
+// Avant : Map en mémoire → crash reset budget, race conditions.
+// Après : transactions SQLite atomiques → budget honoré au redémarrage.
+//
+// Helpers exposés par db.ts :
+//   - getMCPHourlyCount(projectId)
+//   - incrementMCPHourlyCount(projectId)
+//   - getMCPDailyCostUsd(projectId)
+//   - addMCPDailyCostUsd(projectId, usd)
 
 export interface MCPCallContext {
   projectId: string;
@@ -106,23 +111,18 @@ export function checkMCPCall(ctx: MCPCallContext): CallVerdict {
     }
   }
 
-  // 4. Budget horaire
-  const now = Date.now();
-  const counter = callCounters.get(ctx.projectId);
-  if (counter && now - counter.windowStart < ONE_HOUR_MS) {
-    if (counter.count >= ctx.policy.maxCallsPerHour) {
-      return {
-        allowed: false,
-        reason: `budget horaire dépassé (${ctx.policy.maxCallsPerHour} calls/h)`,
-      };
-    }
+  // 4. Budget horaire — SQLite persisté (survit aux redémarrages)
+  const currentHourlyCount = getMCPHourlyCount(ctx.projectId);
+  if (currentHourlyCount >= ctx.policy.maxCallsPerHour) {
+    return {
+      allowed: false,
+      reason: `budget horaire dépassé (${ctx.policy.maxCallsPerHour} calls/h)`,
+    };
   }
 
-  // 5. Budget journalier $
+  // 5. Budget journalier $ — SQLite persisté
   if (ctx.estimatedCostUsd && ctx.estimatedCostUsd > 0) {
-    const today = currentDayKey();
-    const cost = costCounters.get(ctx.projectId);
-    const currentUsd = cost && cost.dayKey === today ? cost.usd : 0;
+    const currentUsd = getMCPDailyCostUsd(ctx.projectId);
     if (currentUsd + ctx.estimatedCostUsd > ctx.policy.maxUsdPerDay) {
       return {
         allowed: false,
@@ -137,26 +137,17 @@ export function checkMCPCall(ctx: MCPCallContext): CallVerdict {
   return { allowed: true };
 }
 
-/** Incrémente les compteurs après un appel réussi. */
+/**
+ * Incrémente les compteurs persistants après un appel réussi.
+ * Transactions SQLite atomiques (résout race condition pointée par Gemini).
+ */
 export function recordMCPCall(
   ctx: MCPCallContext,
   result: MCPToolCallResult,
 ): void {
-  const now = Date.now();
-  const counter = callCounters.get(ctx.projectId);
-  if (!counter || now - counter.windowStart >= ONE_HOUR_MS) {
-    callCounters.set(ctx.projectId, { windowStart: now, count: 1 });
-  } else {
-    counter.count += 1;
-  }
+  incrementMCPHourlyCount(ctx.projectId);
   if (result.estimatedCostUsd && result.estimatedCostUsd > 0) {
-    const today = currentDayKey();
-    const cost = costCounters.get(ctx.projectId);
-    if (!cost || cost.dayKey !== today) {
-      costCounters.set(ctx.projectId, { dayKey: today, usd: result.estimatedCostUsd });
-    } else {
-      cost.usd += result.estimatedCostUsd;
-    }
+    addMCPDailyCostUsd(ctx.projectId, result.estimatedCostUsd);
   }
 }
 
@@ -328,10 +319,9 @@ export function auditMCPCall(
   });
 }
 
-/** Reset des compteurs (pour les tests). */
+/** Reset des compteurs persistants (pour les tests). */
 export function _resetMCPCounters(): void {
-  callCounters.clear();
-  costCounters.clear();
+  _resetMCPCountersDb();
 }
 
 /**

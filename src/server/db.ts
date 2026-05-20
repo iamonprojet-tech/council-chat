@@ -1296,26 +1296,31 @@ export function getMCPHourlyCount(projectId: string): number {
  */
 export function incrementMCPHourlyCount(projectId: string): number {
   const t = Date.now();
-  const tx = db.transaction(() => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
     const row = db.prepare(
       "SELECT window_start_ms, count FROM mcp_call_counters WHERE project_id = ?",
     ).get(projectId) as { window_start_ms: number; count: number } | undefined;
 
+    let newCount = 1;
     if (!row || t - row.window_start_ms >= ONE_HOUR_MS) {
       db.prepare(`
         INSERT INTO mcp_call_counters (project_id, window_start_ms, count)
         VALUES (?, ?, 1)
         ON CONFLICT(project_id) DO UPDATE SET window_start_ms = ?, count = 1
       `).run(projectId, t, t);
-      return 1;
+    } else {
+      newCount = row.count + 1;
+      db.prepare(
+        "UPDATE mcp_call_counters SET count = ? WHERE project_id = ?",
+      ).run(newCount, projectId);
     }
-    const newCount = row.count + 1;
-    db.prepare(
-      "UPDATE mcp_call_counters SET count = ? WHERE project_id = ?",
-    ).run(newCount, projectId);
+    db.exec("COMMIT");
     return newCount;
-  });
-  return tx();
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 function todayKey(): string {
@@ -1336,7 +1341,8 @@ export function getMCPDailyCostUsd(projectId: string): number {
 export function addMCPDailyCostUsd(projectId: string, usd: number): number {
   if (!Number.isFinite(usd) || usd <= 0) return getMCPDailyCostUsd(projectId);
   const day = todayKey();
-  const tx = db.transaction(() => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
     db.prepare(`
       INSERT INTO mcp_cost_counters (project_id, day_key, usd)
       VALUES (?, ?, ?)
@@ -1345,9 +1351,12 @@ export function addMCPDailyCostUsd(projectId: string, usd: number): number {
     const r = db.prepare(
       "SELECT usd FROM mcp_cost_counters WHERE project_id = ? AND day_key = ?",
     ).get(projectId, day) as { usd: number };
+    db.exec("COMMIT");
     return r.usd;
-  });
-  return tx();
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 /** Pour tests : reset les compteurs MCP. */
