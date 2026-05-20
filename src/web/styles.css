@@ -173,6 +173,148 @@ textarea, input, select { font: inherit; }
 
 /* --- Layout --- */
 .layout { flex: 1; display: flex; overflow: hidden; }
+.sidebar-left {
+  width: 240px;
+  flex-shrink: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.sidebar-left__section {
+  padding: 16px 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.sidebar-left__section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--muted);
+  font-weight: 700;
+}
+.sidebar-left__add-btn {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+  transition: background 0.15s;
+}
+.sidebar-left__add-btn:hover {
+  background: var(--panel-2);
+}
+.sidebar-left__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sidebar-left__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: var(--text-2);
+  padding: 7px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  text-align: left;
+  transition: all 0.12s;
+  cursor: pointer;
+}
+.sidebar-left__item:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.sidebar-left__item--active {
+  background: var(--accent-dim);
+  color: var(--text);
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.3);
+}
+.sidebar-left__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.sidebar-left__icon {
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.sidebar-left__item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-left__form {
+  padding: 8px;
+  background: var(--panel-2);
+  border-radius: 8px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sidebar-left__form input {
+  width: 100%;
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.sidebar-left__form input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.sidebar-left__form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.sidebar-left__empty {
+  font-size: 11.5px;
+  color: var(--muted-dim);
+  padding: 8px;
+  text-align: center;
+}
+.sidebar-left__footer {
+  margin-top: auto;
+  padding: 12px;
+  background: rgba(10, 11, 16, 0.4);
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.status-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.status-indicator__lock {
+  font-size: 10px;
+  margin-left: 2px;
+  margin-right: 1px;
+}
+.btn--active {
+  background: var(--accent-dim) !important;
+  color: var(--text) !important;
+  border-color: rgba(129, 140, 248, 0.4) !important;
+}
 .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 
 /* --- Context bar --- */
@@ -344,7 +486,8 @@ textarea, input, select { font: inherit; }
 
 /* --- Drawer (Settings / Work order) --- */
 .drawer {
-  width: 420px; flex-shrink: 0; background: var(--panel);
+  width: 440px; flex-shrink: 0; background: rgba(20, 22, 29, 0.95);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   border-left: 1px solid var(--border-soft); display: flex; flex-direction: column;
 }
 .drawer__head {
@@ -589,5 +732,23 @@ textarea, input, select { font: inherit; }
   background: rgba(255, 255, 255, .12);
   border-color: rgba(255, 255, 255, .25);
   color: #fff;
+}
+
+@media (max-width: 768px) {
+  .layout {
+    flex-direction: column;
+  }
+  .sidebar-left {
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-soft);
+    max-height: 280px;
+  }
+  .drawer {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--border-soft);
+    max-height: 400px;
+  }
 }
 

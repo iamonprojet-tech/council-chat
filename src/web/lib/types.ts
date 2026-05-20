@@ -3,6 +3,23 @@
 export type Mode = "direct" | "group" | "debate" | "discussion";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
 
+export interface Conversation {
+  id: string;
+  title: string;
+  mode: Mode;
+  context_path: string | null;
+  project_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  root_path: string | null;
+  color: string;
+}
+
 export interface Message {
   id: string;
   conversation_id: string;

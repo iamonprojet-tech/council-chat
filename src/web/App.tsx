@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
-import type { ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
+import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
-import { ProjectSelector, type Project } from "./components/ProjectSelector.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 
@@ -34,7 +33,13 @@ export function App(): React.ReactElement {
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
   const [maxRounds, setMaxRounds] = useState(2);
-  const [drawer, setDrawer] = useState<"settings" | "workorder" | null>(null);
+  const [drawer, setDrawer] = useState<"settings" | null>(null);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [showNewProjForm, setShowNewProjForm] = useState(false);
+  const [newProjName, setNewProjName] = useState("");
+  const [newProjPath, setNewProjPath] = useState("");
+  const [newProjBusy, setNewProjBusy] = useState(false);
   const [alerts, setAlerts] = useState<{ id: number; text: string }[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [wo, setWo] = useState<WoState>({ generating: false, result: null, status: "" });
@@ -66,6 +71,64 @@ export function App(): React.ReactElement {
     })();
   }, []);
 
+  const reloadConversations = async (): Promise<void> => {
+    try {
+      const res = await api.listConversations();
+      setConversations(res.conversations ?? []);
+    } catch (e) {
+      console.error("Erreur listConversations :", e);
+    }
+  };
+
+  const handleSelectConversation = async (id: string): Promise<void> => {
+    try {
+      setBusy(true);
+      const res = await api.conversation(id);
+      setConversationId(id);
+      setMessages(res.messages ?? []);
+      const matchingConv = conversations.find((c) => c.id === id);
+      if (matchingConv) {
+        setContextPathState(matchingConv.context_path);
+        if (matchingConv.project_id) {
+          const p = projects.find((x) => x.id === matchingConv.project_id);
+          if (p) {
+            setCurrentProject(p);
+            localStorage.setItem("boby.currentProjectId", p.id);
+          }
+        } else {
+          setCurrentProject(null);
+          localStorage.removeItem("boby.currentProjectId");
+        }
+      }
+    } catch (e) {
+      console.error(e);
+      pushAlert("Impossible de charger la conversation.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateConversation = async (): Promise<void> => {
+    const title = currentProject
+      ? `Conseil — ${currentProject.name} (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+      : `Conseil (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
+    try {
+      const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
+      setConversationId(conv.id);
+      setMessages([]);
+      if (currentProject?.root_path) {
+        await api.setContext(conv.id, currentProject.root_path);
+        setContextPathState(currentProject.root_path);
+      } else {
+        setContextPathState(null);
+      }
+      await reloadConversations();
+    } catch (e) {
+      console.error(e);
+      pushAlert("Impossible de créer une nouvelle conversation.");
+    }
+  };
+
   // --- Montage applicatif : connecteurs, settings, conversation, WebSocket ---
   // Ne se déclenche QUE quand l'utilisateur est authentifié.
   useEffect(() => {
@@ -77,28 +140,60 @@ export function App(): React.ReactElement {
       setSelected(sel);
       setJudgeId(sel[0] ?? "");
       setSettings(await api.settings());
-      // Charger les projets ; sélectionner le dernier utilisé.
+      
+      // Charger les projets
       const projRes = await api.listProjects();
-      // Défensif : si /api/projects renvoie une erreur (cookie invalide ou
-      // backend mort), projRes.projects peut être undefined → fallback.
       const projList = projRes.projects ?? [];
       setProjects(projList);
+      
+      // Charger les conversations existantes
+      let convList: Conversation[] = [];
+      try {
+        const convsRes = await api.listConversations();
+        convList = convsRes.conversations ?? [];
+        setConversations(convList);
+      } catch (err) {
+        console.error("Erreur chargement convs :", err);
+      }
+
       const lastId =
         localStorage.getItem("boby.currentProjectId") ??
         localStorage.getItem("hermes.currentProjectId");
       const initial = projList.find((p) => p.id === lastId) ?? projList[0] ?? null;
       setCurrentProject(initial);
-      // Nouvelle conversation liée au projet (ou sans projet si aucun).
-      const conv = await api.createConversation(
-        initial ? `Conseil — ${initial.name}` : "Conseil",
-        "direct",
-        initial?.id ?? null,
-      );
-      setConversationId(conv.id);
-      // Pré-remplit le contexte avec le root du projet si défini.
-      if (initial?.root_path) {
-        await api.setContext(conv.id, initial.root_path);
-        setContextPathState(initial.root_path);
+
+      // Si une conversation existe déjà pour ce projet, on charge la plus récente
+      const projectConvs = convList.filter((c) => c.project_id === (initial?.id ?? null));
+      let convIdToLoad = projectConvs[0]?.id ?? null;
+
+      if (!convIdToLoad && convList.length > 0 && !initial) {
+        // Fallback si pas de projet : charger la toute dernière conversation
+        convIdToLoad = convList[0].id;
+      }
+
+      if (convIdToLoad) {
+        setConversationId(convIdToLoad);
+        const res = await api.conversation(convIdToLoad);
+        setMessages(res.messages ?? []);
+        // update context path
+        const matchingConv = convList.find((c) => c.id === convIdToLoad);
+        if (matchingConv) {
+          setContextPathState(matchingConv.context_path);
+        }
+      } else {
+        // Nouvelle conversation liée au projet (ou sans projet si aucun).
+        const conv = await api.createConversation(
+          initial ? `Conseil — ${initial.name}` : "Conseil",
+          "direct",
+          initial?.id ?? null,
+        );
+        setConversationId(conv.id);
+        // Pré-remplit le contexte avec le root du projet si défini.
+        if (initial?.root_path) {
+          await api.setContext(conv.id, initial.root_path);
+          setContextPathState(initial.root_path);
+        }
+        await reloadConversations();
       }
     })();
 
@@ -238,15 +333,79 @@ export function App(): React.ReactElement {
   const switchProject = async (p: Project): Promise<void> => {
     setCurrentProject(p);
     localStorage.setItem("boby.currentProjectId", p.id);
-    // Nouvelle conversation liée au projet (UX simple : un switch = une page blanche).
-    const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
-    setConversationId(conv.id);
-    setMessages([]);
-    if (p.root_path) {
-      await api.setContext(conv.id, p.root_path);
-      setContextPathState(p.root_path);
+    
+    // Charger et actualiser la liste des conversations
+    let updatedConvs: Conversation[] = [];
+    try {
+      const res = await api.listConversations();
+      updatedConvs = res.conversations ?? [];
+      setConversations(updatedConvs);
+    } catch (e) {
+      console.error(e);
+    }
+
+    const projectConvs = updatedConvs.filter((c) => c.project_id === p.id);
+    if (projectConvs.length > 0) {
+      const latestConv = projectConvs[0];
+      setConversationId(latestConv.id);
+      try {
+        setBusy(true);
+        const res = await api.conversation(latestConv.id);
+        setMessages(res.messages ?? []);
+        setContextPathState(latestConv.context_path);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setBusy(false);
+      }
     } else {
+      // Nouvelle conversation liée au projet si aucune n'existe
+      const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
+      setConversationId(conv.id);
+      setMessages([]);
+      if (p.root_path) {
+        await api.setContext(conv.id, p.root_path);
+        setContextPathState(p.root_path);
+      } else {
+        setContextPathState(null);
+      }
+      await reloadConversations();
+    }
+  };
+
+  const clearProject = async (): Promise<void> => {
+    setCurrentProject(null);
+    localStorage.removeItem("boby.currentProjectId");
+    
+    let updatedConvs: Conversation[] = [];
+    try {
+      const res = await api.listConversations();
+      updatedConvs = res.conversations ?? [];
+      setConversations(updatedConvs);
+    } catch (e) {
+      console.error(e);
+    }
+
+    const nonProjectConvs = updatedConvs.filter((c) => c.project_id === null);
+    if (nonProjectConvs.length > 0) {
+      const latestConv = nonProjectConvs[0];
+      setConversationId(latestConv.id);
+      try {
+        setBusy(true);
+        const res = await api.conversation(latestConv.id);
+        setMessages(res.messages ?? []);
+        setContextPathState(latestConv.context_path);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setBusy(false);
+      }
+    } else {
+      const conv = await api.createConversation("Conseil", "direct", null);
+      setConversationId(conv.id);
+      setMessages([]);
       setContextPathState(null);
+      await reloadConversations();
     }
   };
 
@@ -286,6 +445,20 @@ export function App(): React.ReactElement {
     }
   };
 
+  const submitNewProject = async () => {
+    const name = newProjName.trim();
+    if (!name) return;
+    setNewProjBusy(true);
+    try {
+      await createProjectAndSwitch(name, newProjPath.trim());
+      setNewProjName("");
+      setNewProjPath("");
+      setShowNewProjForm(false);
+    } finally {
+      setNewProjBusy(false);
+    }
+  };
+
   if (authState === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;
   }
@@ -299,12 +472,6 @@ export function App(): React.ReactElement {
         <div className="appbar__brand">
           🐶 boby <span style={{ color: "var(--accent)", fontWeight: 500, fontSize: 12 }}>v0.2</span>
         </div>
-        <ProjectSelector
-          projects={projects}
-          current={currentProject}
-          onSwitch={switchProject}
-          onCreate={createProjectAndSwitch}
-        />
         <div className="modes">
           {(["direct", "group", "debate", "discussion"] as Mode[]).map((m) => (
             <button
@@ -317,26 +484,157 @@ export function App(): React.ReactElement {
           ))}
         </div>
         <span className="appbar__spacer" />
-        <span className="appbar__status">
-          <span className={`dot dot--${connected ? "on" : "off"}`} />
-          {connected ? "connecté" : "hors-ligne"}
-        </span>
         <button
-          className="btn btn--ghost btn--sm"
-          onClick={() => setDrawer((d) => (d === "workorder" ? null : "workorder"))}
+          className={`btn btn--ghost btn--sm ${rightPanelOpen && drawer !== "settings" ? "btn--active" : ""}`}
+          onClick={() => {
+            if (drawer === "settings") {
+              setDrawer(null);
+              setRightPanelOpen(true);
+            } else {
+              setRightPanelOpen(!rightPanelOpen);
+            }
+          }}
         >
           Work order
         </button>
         <button
-          className="btn btn--ghost btn--sm"
-          onClick={() => setDrawer((d) => (d === "settings" ? null : "settings"))}
+          className={`btn btn--ghost btn--sm ${drawer === "settings" ? "btn--active" : ""}`}
+          onClick={() => {
+            if (drawer === "settings") setDrawer(null);
+            else setDrawer("settings");
+          }}
         >
           Paramètres
         </button>
       </header>
 
       <div className="layout">
-        <div className="chat">
+        {/* Colonne gauche (Sidebar gauche) */}
+        <aside className="sidebar-left">
+          <div className="sidebar-left__section">
+            <div className="sidebar-left__section-header">
+              <span>Projets</span>
+              <button 
+                className="sidebar-left__add-btn" 
+                onClick={() => setShowNewProjForm(!showNewProjForm)}
+                title="Nouveau projet"
+              >
+                {showNewProjForm ? "×" : "+"}
+              </button>
+            </div>
+
+            {showNewProjForm && (
+              <div className="sidebar-left__form">
+                <input
+                  autoFocus
+                  placeholder="Nom du projet"
+                  value={newProjName}
+                  onChange={(e) => setNewProjName(e.target.value)}
+                  disabled={newProjBusy}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void submitNewProject();
+                    else if (e.key === "Escape") setShowNewProjForm(false);
+                  }}
+                />
+                <input
+                  placeholder="Chemin d'accès (optionnel)"
+                  value={newProjPath}
+                  onChange={(e) => setNewProjPath(e.target.value)}
+                  disabled={newProjBusy}
+                />
+                <div className="sidebar-left__form-actions">
+                  <button 
+                    className="btn btn--primary btn--sm" 
+                    disabled={newProjBusy || !newProjName.trim()} 
+                    onClick={() => void submitNewProject()}
+                  >
+                    {newProjBusy ? "…" : "Créer"}
+                  </button>
+                  <button 
+                    className="btn btn--sm btn--ghost" 
+                    onClick={() => setShowNewProjForm(false)}
+                  >
+                    Annuler
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="sidebar-left__list">
+              <button
+                className={`sidebar-left__item ${!currentProject ? "sidebar-left__item--active" : ""}`}
+                onClick={clearProject}
+              >
+                <span className="sidebar-left__dot" style={{ background: "#7c8094" }} />
+                <span className="sidebar-left__item-name">Sans projet</span>
+              </button>
+              
+              {projects.map((p) => (
+                <button
+                  key={p.id}
+                  className={`sidebar-left__item ${currentProject?.id === p.id ? "sidebar-left__item--active" : ""}`}
+                  onClick={() => switchProject(p)}
+                  title={p.root_path ?? ""}
+                >
+                  <span className="sidebar-left__dot" style={{ background: p.color }} />
+                  <span className="sidebar-left__item-name">{p.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="sidebar-left__section">
+            <div className="sidebar-left__section-header">
+              <span>Conversations</span>
+              <button 
+                className="sidebar-left__add-btn" 
+                onClick={() => void handleCreateConversation()}
+                title="Nouvelle conversation"
+              >
+                +
+              </button>
+            </div>
+
+            <div className="sidebar-left__list">
+              {conversations
+                .filter((c) => c.project_id === (currentProject?.id ?? null))
+                .map((c) => (
+                  <button
+                    key={c.id}
+                    className={`sidebar-left__item ${conversationId === c.id ? "sidebar-left__item--active" : ""}`}
+                    onClick={() => void handleSelectConversation(c.id)}
+                    title={c.title}
+                  >
+                    <span className="sidebar-left__icon">💬</span>
+                    <span className="sidebar-left__item-name">{c.title}</span>
+                  </button>
+                ))}
+              {conversations.filter((c) => c.project_id === (currentProject?.id ?? null)).length === 0 && (
+                <div className="sidebar-left__empty">
+                  Aucune conversation
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="sidebar-left__footer">
+            <div className="status-indicator">
+              <span className={`dot dot--${connected ? "on" : "off"}`} />
+              <span>WS: {connected ? "Connecté" : "Hors-ligne"}</span>
+            </div>
+            <div className="status-indicator">
+              <span className={`dot dot--${connected ? "on" : "off"}`} />
+              <span>Serveur: {connected ? "Actif" : "Inactif"}</span>
+            </div>
+            <div className="status-indicator">
+              <span className="status-indicator__lock">🔒</span>
+              <span>Keychain: Actif</span>
+            </div>
+          </div>
+        </aside>
+
+        {/* Colonne centrale (Main Chat) */}
+        <main className="chat">
           <ContextBar
             contextPath={contextPath}
             busy={ctxBusy}
@@ -358,9 +656,10 @@ export function App(): React.ReactElement {
             onMaxRounds={setMaxRounds}
             onStop={stopDiscussion}
           />
-        </div>
+        </main>
 
-        {drawer === "settings" && (
+        {/* Colonne droite (Drawer Settings ou WorkOrder) */}
+        {drawer === "settings" ? (
           <SettingsPanel
             connectors={connectors}
             settings={settings}
@@ -371,8 +670,7 @@ export function App(): React.ReactElement {
             onLogout={handleLogout}
             onClose={() => setDrawer(null)}
           />
-        )}
-        {drawer === "workorder" && (
+        ) : rightPanelOpen ? (
           <WorkOrderPanel
             generating={wo.generating}
             result={wo.result}
@@ -382,9 +680,9 @@ export function App(): React.ReactElement {
             onDecide={decideWO}
             onRun={runExecutor}
             onCancel={cancelRun}
-            onClose={() => setDrawer(null)}
+            onClose={() => setRightPanelOpen(false)}
           />
-        )}
+        ) : null}
       </div>
 
       <div className="alerts">
