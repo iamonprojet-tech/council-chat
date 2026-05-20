@@ -343,5 +343,112 @@ console.log("\n[9] Council mature — consensus tiers + profils experts (v0.4 Ph
     listExpertProfiles().length === EXPERT_PROFILES.length);
 }
 
+console.log("\n[10] Council mature PR-B — anonymous + confidence + adversarial");
+
+{
+  const { anonymizeOpinions, formatForNextRound, reattribute } =
+    await import("./council/anonymous.ts");
+  const { tallyConfidenceVote, combinedConfidence } =
+    await import("./council/confidence_voting.ts");
+  const {
+    buildAdversarialPrompt,
+    parseAdversarialOutput,
+    adversarialAllowsContinuation,
+  } = await import("./council/adversarial.ts");
+  type Op = import("./council/consensus.ts").CouncilOpinion;
+  type CO = import("./council/confidence_voting.ts").ConfidentOpinion;
+
+  // Anonymous
+  const ops: Op[] = [
+    { agentId: "claude", verdict: "approve", rationale: "ça tient" },
+    { agentId: "gemini", verdict: "approve", rationale: "OK" },
+    { agentId: "codex",  verdict: "reject",  rationale: "non" },
+  ];
+  const { anonymous, map } = anonymizeOpinions(ops, { seed: "test-seed-1" });
+  check("anonymizeOpinions retourne 3 opinions", anonymous.length === 3);
+  check("labels A B C", anonymous.map((o) => o.label).join("") === "ABC");
+  check("verdicts préservés", anonymous.some((o) => o.verdict === "approve") &&
+    anonymous.some((o) => o.verdict === "reject"));
+  check("reattribute retourne l'agent",
+    typeof reattribute(map, "A") === "string");
+  check("reattribute pour label inconnu = null",
+    reattribute(map, "Z") === null);
+
+  // Reproductibilité du seed
+  const { anonymous: anon2 } = anonymizeOpinions(ops, { seed: "test-seed-1" });
+  check("même seed → même ordre",
+    anonymous.map((o) => o.verdict).join() === anon2.map((o) => o.verdict).join());
+
+  const text = formatForNextRound(anonymous);
+  check("formatForNextRound contient instruction critique source",
+    text.includes("identité") && text.includes("contenu"));
+
+  // Confidence voting
+  const cops: CO[] = [
+    { agentId: "claude", verdict: "approve", rationale: "x", confidence: 0.9 },
+    { agentId: "gemini", verdict: "approve", rationale: "y", confidence: 0.8 },
+    { agentId: "codex",  verdict: "reject",  rationale: "z", confidence: 0.6 },
+  ];
+  const vote = tallyConfidenceVote(cops);
+  check("winner = approve (1.7 vs 0.6)", vote.winner === "approve");
+  check("ratio environ 74%",
+    vote.winnerRatio > 0.7 && vote.winnerRatio < 0.8);
+  check("confidence = high", vote.confidence === "high");
+  check("warning présent (modèles confiants et faux)",
+    vote.warning.includes("confiants et faux"));
+
+  // Vote serré → confidence low
+  const closeOps: CO[] = [
+    { agentId: "a", verdict: "approve", rationale: "", confidence: 0.5 },
+    { agentId: "b", verdict: "reject",  rationale: "", confidence: 0.5 },
+  ];
+  const closeVote = tallyConfidenceVote(closeOps);
+  check("vote 50/50 → confidence low",
+    closeVote.confidence === "low");
+
+  // Combinaison consensus tier + confidence
+  check("unanimous = strong",
+    combinedConfidence("unanimous", "low") === "strong");
+  check("majority + high vote = strong",
+    combinedConfidence("majority", "high") === "strong");
+  check("majority + low vote = weak",
+    combinedConfidence("majority", "low") === "weak");
+  check("individual = weak",
+    combinedConfidence("individual", "high") === "weak");
+
+  // Adversarial
+  const prompt = buildAdversarialPrompt("Ajouter Perplexity comme connecteur");
+  check("buildAdversarialPrompt contient mission asymétrique",
+    prompt.toLowerCase().includes("avocat") && prompt.toLowerCase().includes("échouer"));
+  check("buildAdversarialPrompt demande JSON",
+    prompt.includes("JSON strict"));
+
+  // Parse output structuré
+  const advOutput = `{"category":"edge-case","severity":"warn","summary":"Si la clé Perplexity expire en plein chat","detail":"Le connecteur retourne une 401 mais l'UI n'affiche rien"}
+{"category":"regression","severity":"block","summary":"L'orchestrator timeout passe de 60s à 30s","detail":"Perplexity peut prendre 5-10s, donc le timer global doit être adapté"}
+{"category":"cascade","severity":"warn","summary":"Si Perplexity crash, le débat s'interrompt","detail":""}
+`;
+  const advResult = parseAdversarialOutput("gemini", advOutput);
+  check("parse 3 objections", advResult.objections.length === 3);
+  check("hasBlockingObjection = true (1 block présent)",
+    advResult.hasBlockingObjection === true);
+  check("adversarial allows continuation = false avec block",
+    adversarialAllowsContinuation(advResult) === false);
+
+  // Avocat sans objection
+  const advNoOut = `{"category":"no-objection","severity":"info","summary":"Aucune objection technique majeure","detail":"Le plan est solide"}`;
+  const advNoResult = parseAdversarialOutput("claude", advNoOut);
+  check("no-objection → pas de blocage",
+    advNoResult.hasBlockingObjection === false);
+  check("adversarial allows continuation = true sans block",
+    adversarialAllowsContinuation(advNoResult) === true);
+
+  // Output cassé → fallback
+  const advBrokenResult = parseAdversarialOutput("codex", "non json random text");
+  check("output non-JSON → fallback no-objection",
+    advBrokenResult.objections.length === 1 &&
+    advBrokenResult.objections[0].category === "no-objection");
+}
+
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
