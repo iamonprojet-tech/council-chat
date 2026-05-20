@@ -44,10 +44,18 @@ export class GeminiCliConnector implements Connector {
     // TERM=dumb : empêche le CLI d'émettre les warnings « 256-color support
     // not detected » et de polluer stdout avec des séquences ANSI.
     const env = { ...safeEnv(ENV_PROFILES.gemini), TERM: "dumb", CI: "1" };
-    const r = await runCli(CLI, ["-p", prompt], {
+    // Truncate à 8 KB : Bibi rapportait des « invalid content after all
+    // retries » en mode debate/discussion. Le diagnostic montre que Gemini
+    // rejette les prompts trop longs (history qui grossit aux rounds 2-3).
+    // À 2.5 KB le prompt boby basique passe en 14s ; 8 KB est une marge
+    // confortable qui inclut quelques tours d'historique sans déborder.
+    const safePrompt = prompt.length <= 8_000
+      ? prompt
+      : prompt.slice(0, 8_000) + "\n\n[…historique tronqué pour Gemini…]";
+    const r = await runCli(CLI, ["-p", safePrompt], {
       cwd: contextPath,
-      // Gemini peut prendre du temps sur prompts longs (5 min vu en prod).
-      timeoutMs: 360_000,
+      // 120s suffit pour un prompt borné à 8 KB (test direct : 14s).
+      timeoutMs: 120_000,
       env,
     });
     // Le CLI gemini retourne parfois code != 0 (ex. « API returned invalid

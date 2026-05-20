@@ -48,11 +48,17 @@ export class KimiCliConnector implements Connector {
         "--output-format", "stream-json",
         "--prompt", prompt,
         "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
+        // --no-thinking : désactive le mode reasoning du modèle. Bibi
+        // signalait que Kimi « tournait en rond » — c'était le thinking
+        // qui prenait 3-5 min par requête. Sans thinking, on tombe sur
+        // ~5s de latence (test direct : 4.7s pour « bonjour »). Le
+        // tradeoff : la qualité de réponse est légèrement moindre, mais
+        // pour un chat de groupe c'est largement suffisant.
+        "--no-thinking",
       ],
-      // Kimi en mode reasoning peut être long (le modèle "pense" avant
-      // de répondre). 4 min était insuffisant en débat groupé.
-      // 10 min couvre les prompts longs sans étouffer l'orchestrateur.
-      { timeoutMs: 600_000, env: safeEnv(ENV_PROFILES.kimi) },
+      // Sans thinking, 90s est plus que suffisant. Si on dépasse,
+      // c'est une vraie panne (auth ou réseau) — fail vite.
+      { timeoutMs: 90_000, env: safeEnv(ENV_PROFILES.kimi) },
     );
     if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
       throw new Error(
