@@ -2,10 +2,13 @@
 // Persiste les messages, diffuse les événements temps réel, gère les
 // erreurs et les cooldowns Tier 2 sans jamais réessayer en aveugle.
 import {
+  bindAttachmentsToMessage,
+  getAttachment,
   getConversation,
   insertMessage,
   listMessages,
   updateMessage,
+  type Attachment,
   type Message,
 } from "./db.ts";
 import { log } from "./logger.ts";
@@ -24,6 +27,32 @@ import {
   buildDebateDigest,
   judgePrompt,
 } from "./judge.ts";
+
+/**
+ * Construit le prompt utilisateur enrichi des attachments. Pour chaque
+ * fichier texte / PDF, on inclut son nom + le texte extrait (déjà borné
+ * à TEXT_EXCERPT_LIMIT côté DB). Pour les images, on indique juste le
+ * nom — les CLI text-only ne peuvent pas les "voir" mais l'IA sait
+ * qu'elles existent dans la conversation.
+ */
+function buildPromptWithAttachments(text: string, attachments: Attachment[]): string {
+  if (attachments.length === 0) return text;
+  const blocks: string[] = [];
+  for (const a of attachments) {
+    if (a.kind === "image") {
+      blocks.push(`[Image jointe : ${a.filename} (${a.mimetype}, ${Math.round(a.size_bytes / 1024)} KB) — contenu binaire non transmis aux CLI text-only]`);
+    } else if (a.kind === "pdf") {
+      const body = a.text_excerpt && a.text_excerpt.trim().length > 0
+        ? a.text_excerpt
+        : "[Texte non extractible — PDF scanné ou protégé]";
+      blocks.push(`[Pièce jointe — PDF : ${a.filename}]\n${body}`);
+    } else {
+      const body = a.text_excerpt ?? "[Contenu non lisible]";
+      blocks.push(`[Pièce jointe — ${a.mimetype || "texte"} : ${a.filename}]\n${body}`);
+    }
+  }
+  return [text, ...blocks].filter((s) => s.trim().length > 0).join("\n\n");
+}
 
 /** Transforme l'historique persisté en contexte pour les connecteurs. */
 function historyTurns(conversationId: string): ChatTurn[] {
@@ -163,17 +192,39 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // Contexte antérieur (avant le message courant).
     const priorHistory = historyTurns(conversationId);
 
-    // Message utilisateur.
+    // Récupère et valide les attachments (doivent appartenir à cette conv).
+    const validAttachments = (input.attachmentIds ?? [])
+      .map((id) => getAttachment(id))
+      .filter((a): a is Attachment => a !== null && a.conversation_id === conversationId);
+
+    // Message utilisateur. Si des attachments sont présents, on les
+    // mentionne dans le content stocké pour que la conversation reste
+    // lisible quand on relit l'historique.
+    const attachmentSummary = validAttachments.length > 0
+      ? "\n\n" + validAttachments.map((a) => `📎 ${a.filename} (${a.kind})`).join("\n")
+      : "";
     const userMsg = insertMessage({
       conversation_id: conversationId,
       role: "user",
       author_id: "user",
       author_name: "Vous",
       tier: 1,
-      content: text,
+      content: text + attachmentSummary,
       status: "done",
+      meta: validAttachments.length > 0
+        ? { attachmentIds: validAttachments.map((a) => a.id) }
+        : undefined,
     });
+    if (validAttachments.length > 0) {
+      bindAttachmentsToMessage(validAttachments.map((a) => a.id), userMsg.id);
+    }
     emit({ type: "message.created", message: userMsg });
+
+    // Construit le prompt enrichi pour les IA : on injecte le contenu
+    // texte des attachments (PDF extrait, fichier brut) ; les images sont
+    // listées par nom seulement (les CLI text-only ne peuvent pas les
+    // voir, mais l'IA sait qu'il y en a).
+    const aiPrompt = buildPromptWithAttachments(text, validAttachments);
 
     if (mode === "direct") {
       await Promise.all(
@@ -181,7 +232,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
           runConnector(
             c,
             conversationId,
-            { prompt: text, history: priorHistory, contextPath, signal },
+            { prompt: aiPrompt, history: priorHistory, contextPath, signal },
             0,
             emit,
           ),
@@ -195,7 +246,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal },
+          { prompt: aiPrompt, history: [...priorHistory, ...additions], contextPath, signal },
           0,
           emit,
         );
@@ -204,9 +255,15 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         }
       }
     } else if (mode === "discussion") {
-      await runDiscussion(input, participants, priorHistory, emit, contextPath, signal);
+      await runDiscussion(
+        { ...input, text: aiPrompt },
+        participants, priorHistory, emit, contextPath, signal,
+      );
     } else {
-      await runDebate(input, participants, priorHistory, emit, contextPath);
+      await runDebate(
+        { ...input, text: aiPrompt },
+        participants, priorHistory, emit, contextPath,
+      );
     }
 
     emit({ type: "turn.complete", conversationId });

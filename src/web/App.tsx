@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ConversationPreview, type GenerateResult, type Settings } from "./lib/api.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
-import type { ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
+import type { Attachment, ConnectorInfo, Message, Mode, ServerEvent } from "./lib/types.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Composer } from "./components/Composer.tsx";
@@ -56,6 +56,9 @@ export function App(): React.ReactElement {
   });
   const [view, setView] = useState<View>("chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<Attachment[]>([]);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [convAttachments, setConvAttachments] = useState<Attachment[]>([]);
 
   const wsRef = useRef<WsClient | null>(null);
   const currentProjectIdRef = useRef<string | null>(null);
@@ -189,6 +192,12 @@ export function App(): React.ReactElement {
       // À la fin d'un tour, la conv a un nouveau dernier message et un
       // updated_at frais — recharge la sidebar pour refléter le preview.
       void refreshConversations();
+      // Re-fetch les attachments : le user msg vient d'être bindé.
+      if (conversationId) {
+        void api.listAttachments(conversationId).then((r) => {
+          setConvAttachments(r.attachments ?? []);
+        });
+      }
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
       void refreshConversations();
@@ -225,8 +234,14 @@ export function App(): React.ReactElement {
     if (mode === "discussion") {
       payload.maxRounds = maxRounds;
     }
+    if (pendingAttachments.length > 0) {
+      payload.attachmentIds = pendingAttachments.map((a) => a.id);
+    }
     wsRef.current.send(payload);
     setBusy(true);
+    // Les attachments viennent d'être bindés au message — on vide la liste
+    // côté UI pour la prochaine question.
+    setPendingAttachments([]);
 
     // Auto-titre : si la conv a un titre générique ("Conseil — X" ou
     // "Nouvelle conversation"), on utilise les 60 premiers caractères du
@@ -258,6 +273,42 @@ export function App(): React.ReactElement {
   const stopDiscussion = (): void => {
     if (!conversationId || !wsRef.current) return;
     wsRef.current.send({ type: "stop", conversationId });
+  };
+
+  // ---- Attachments ----
+  const attachFiles = async (files: File[]): Promise<void> => {
+    if (!conversationId) return;
+    setUploadingCount((n) => n + files.length);
+    try {
+      const r = await api.uploadAttachments(conversationId, files);
+      if (r.error) {
+        pushAlert(`Upload échoué : ${r.error}`);
+        return;
+      }
+      if (r.errors && r.errors.length > 0) {
+        for (const e of r.errors) pushAlert(`« ${e.filename} » : ${e.error}`);
+      }
+      if (r.attachments && r.attachments.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...(r.attachments ?? [])]);
+      }
+    } finally {
+      setUploadingCount((n) => Math.max(0, n - files.length));
+    }
+  };
+
+  const removeAttachment = async (id: string): Promise<void> => {
+    // Optimiste : retire du state, puis supprime côté serveur.
+    setPendingAttachments((prev) => prev.filter((a) => a.id !== id));
+    const r = await api.deleteAttachment(id);
+    if (!r.ok) {
+      pushAlert(r.error ?? "Suppression impossible.");
+      // Rollback en cas d'échec serveur — on re-fetch la liste.
+      if (conversationId) {
+        const fresh = await api.listAttachments(conversationId);
+        const unbinded = (fresh.attachments ?? []).filter((a) => a.message_id === null);
+        setPendingAttachments(unbinded);
+      }
+    }
   };
 
   const toggle = (id: string): void => {
@@ -339,7 +390,12 @@ export function App(): React.ReactElement {
     if (id === conversationId && view === "chat") return;
     setView("chat");
     if (id === conversationId) return;
-    const detail = await api.conversation(id);
+    // Fetch en parallèle : messages + attachments de la conv.
+    const [detail, attRes] = await Promise.all([
+      api.conversation(id),
+      api.listAttachments(id),
+    ]);
+    setConvAttachments(attRes.attachments ?? []);
     const conv = detail.conversation as
       | { id: string; context_path?: string | null; project_id?: string | null }
       | undefined;
@@ -580,7 +636,7 @@ export function App(): React.ReactElement {
               onSet={setContext}
               onClear={clearContext}
             />
-            <ChatThread messages={messages} />
+            <ChatThread messages={messages} attachments={convAttachments} />
             <Composer
               connectors={connectors}
               selected={selected}
@@ -588,12 +644,16 @@ export function App(): React.ReactElement {
               judgeId={judgeId}
               busy={busy}
               maxRounds={maxRounds}
+              attachments={pendingAttachments}
+              uploadingCount={uploadingCount}
               onToggle={toggle}
               onSelectAll={selectAll}
               onJudge={setJudgeId}
               onSend={send}
               onMaxRounds={setMaxRounds}
               onStop={stopDiscussion}
+              onAttach={attachFiles}
+              onRemoveAttachment={(id) => void removeAttachment(id)}
             />
           </div>
         )}

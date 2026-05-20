@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { api } from "../lib/api.ts";
+import type { Attachment } from "../lib/types.ts";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
 import css from "highlight.js/lib/languages/css";
@@ -149,7 +151,61 @@ function CodeBlock({
   );
 }
 
-function MessageBubble({ m }: { m: Message }): React.ReactElement {
+function bytesFmt(n: number): string {
+  if (n < 1024) return n + " o";
+  if (n < 1024 * 1024) return Math.round(n / 1024) + " Ko";
+  return (n / (1024 * 1024)).toFixed(1) + " Mo";
+}
+
+function AttachmentsRow({ items }: { items: Attachment[] }): React.ReactElement {
+  return (
+    <div className="msg__atts">
+      {items.map((a) => {
+        if (a.kind === "image") {
+          return (
+            <a
+              key={a.id}
+              className="msg-att msg-att--image"
+              href={api.attachmentUrl(a.id, true)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={a.filename}
+            >
+              <img src={api.attachmentUrl(a.id, true)} alt={a.filename} />
+            </a>
+          );
+        }
+        return (
+          <a
+            key={a.id}
+            className={`msg-att msg-att--${a.kind}`}
+            href={api.attachmentUrl(a.id, false)}
+            download={a.filename}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span className="msg-att__icon">{a.kind === "pdf" ? "📄" : "📝"}</span>
+            <div className="msg-att__meta">
+              <div className="msg-att__name">{a.filename}</div>
+              <div className="msg-att__sub">
+                {bytesFmt(a.size_bytes)}
+                {a.text_excerpt ? " · texte extrait" : ""}
+              </div>
+            </div>
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+function MessageBubble({
+  m,
+  attachments,
+}: {
+  m: Message;
+  attachments?: Attachment[];
+}): React.ReactElement {
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -245,12 +301,21 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
           )}
           {m.status === "streaming" && <span className="msg__cursor">▍</span>}
         </div>
+        {attachments && attachments.length > 0 && (
+          <AttachmentsRow items={attachments} />
+        )}
       </div>
     </div>
   );
 }
 
-export function ChatThread({ messages }: { messages: Message[] }): React.ReactElement {
+export function ChatThread({
+  messages,
+  attachments = [],
+}: {
+  messages: Message[];
+  attachments?: Attachment[];
+}): React.ReactElement {
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -272,6 +337,18 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     );
   }
 
+  // Group attachments par message_id (rapide même sur 500 items).
+  const attsByMsg = useMemo(() => {
+    const map = new Map<string, Attachment[]>();
+    for (const a of attachments) {
+      if (!a.message_id) continue;
+      const arr = map.get(a.message_id) ?? [];
+      arr.push(a);
+      map.set(a.message_id, arr);
+    }
+    return map;
+  }, [attachments]);
+
   let lastRound = 0;
   return (
     <div className="thread">
@@ -283,7 +360,7 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
             {showSep && (
               <div className="round-sep">{ROUND_LABELS[m.round] ?? `Round ${m.round}`}</div>
             )}
-            <MessageBubble m={m} />
+            <MessageBubble m={m} attachments={attsByMsg.get(m.id)} />
           </div>
         );
       })}

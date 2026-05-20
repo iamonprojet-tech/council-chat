@@ -6,6 +6,7 @@ import Fastify, { type FastifyRequest } from "fastify";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import cookie from "@fastify/cookie";
+import multipart from "@fastify/multipart";
 import type { WebSocket } from "ws";
 
 import { createHash } from "node:crypto";
@@ -22,6 +23,12 @@ import {
   getProject,
   getWorkOrder,
   insertAuditEvent,
+  insertAttachment,
+  getAttachment,
+  listAttachmentsForConversation,
+  listAttachmentsForMessage,
+  bindAttachmentsToMessage,
+  deleteAttachment,
   listActiveRuns,
   listAuditEvents,
   listConversations,
@@ -41,6 +48,16 @@ import {
   setContextPath,
   updateProject,
 } from "./db.ts";
+import {
+  ATTACHMENT_MAX_BYTES,
+  TEXT_EXCERPT_LIMIT,
+  deleteStoredFile,
+  detectKind,
+  extractPdfText,
+  readAttachmentBuffer,
+  readTextFile,
+  storeBuffer,
+} from "./attachments.ts";
 import { ensureAuthToken, verifyAuthToken } from "./auth.ts";
 import { log } from "./logger.ts";
 import {
@@ -91,6 +108,17 @@ function originAllowed(origin: string | undefined): boolean {
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
 await app.register(cookie);
 await app.register(websocket);
+// Upload limite alignée sur ATTACHMENT_MAX_BYTES (10 MB) + marge pour
+// le multipart envelope. Max 5 fichiers par requête (anti-DOS basique).
+await app.register(multipart, {
+  limits: {
+    fileSize: 12 * 1024 * 1024,
+    files: 5,
+    fields: 5,
+    fieldNameSize: 100,
+    fieldSize: 1024,
+  },
+});
 
 // Endpoints REST publics : login (forcément avant d'avoir une session),
 // whoami (pour que l'UI sache si elle doit afficher l'écran de login),
@@ -267,6 +295,13 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     if (typeof c.maxRounds !== "number" || !Number.isInteger(c.maxRounds)) return "maxRounds doit être un entier";
     maxRounds = Math.max(1, Math.min(c.maxRounds, 10));
   }
+  // Attachments : on accepte un array de string IDs, déduplications, max 10.
+  let attachmentIds: string[] | undefined;
+  if (Array.isArray(c.attachmentIds)) {
+    const aids = [...new Set(c.attachmentIds.filter((x): x is string => typeof x === "string"))];
+    if (aids.length > 10) return "trop d'attachments (max 10 par message)";
+    if (aids.length > 0) attachmentIds = aids;
+  }
   return {
     type: "send",
     conversationId: c.conversationId,
@@ -275,6 +310,7 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     participantIds: ids,
     judgeId: typeof c.judgeId === "string" ? c.judgeId : undefined,
     maxRounds,
+    attachmentIds,
   };
 }
 
@@ -521,6 +557,117 @@ app.delete("/api/conversations/:id", async (req, reply) => {
   const ok = deleteConversation(id);
   if (!ok) return reply.code(404).send({ error: "Conversation introuvable." });
   insertAuditEvent("conversation.delete", "user", { conversationId: id });
+  return { ok: true };
+});
+
+/**
+ * Upload d'attachments à une conversation. Multipart/form-data.
+ * Pour chaque fichier : sanitize filename, valide MIME + taille, stocke
+ * sous data/attachments/<uuid>/, extrait le texte (PDF → pdftotext,
+ * texte/code → contenu brut tronqué, image → null).
+ *
+ * Auth : l'endpoint est protégé par le pre-handler global (cookie session).
+ * Retourne la liste des attachments créés avec leurs IDs — l'UI peut les
+ * référencer dans le `send` WebSocket via le champ `attachmentIds`.
+ */
+app.post("/api/conversations/:id/attachments", async (req, reply) => {
+  const { id: conversationId } = req.params as { id: string };
+  const conv = getConversation(conversationId);
+  if (!conv) return reply.code(404).send({ error: "Conversation introuvable." });
+
+  const created: ReturnType<typeof insertAttachment>[] = [];
+  const errors: { filename: string; error: string }[] = [];
+
+  try {
+    const parts = req.parts();
+    for await (const part of parts) {
+      if (part.type !== "file") continue;
+      try {
+        const buf = await part.toBuffer();
+        const stored = storeBuffer(buf, part.filename, part.mimetype);
+        let excerpt: string | null = null;
+        if (stored.kind === "pdf") {
+          const raw = extractPdfText(stored.absolutePath);
+          if (raw) excerpt = raw.slice(0, TEXT_EXCERPT_LIMIT);
+        } else if (stored.kind === "text") {
+          const raw = readTextFile(stored.absolutePath);
+          if (raw) excerpt = raw.slice(0, TEXT_EXCERPT_LIMIT);
+        }
+        const row = insertAttachment({
+          conversation_id: conversationId,
+          message_id: null,
+          filename: stored.filename,
+          storage_path: stored.storagePath,
+          kind: stored.kind,
+          mimetype: stored.mimetype,
+          size_bytes: stored.sizeBytes,
+          text_excerpt: excerpt,
+        });
+        created.push(row);
+      } catch (e) {
+        errors.push({
+          filename: part.filename ?? "?",
+          error: (e as Error).message,
+        });
+      }
+    }
+  } catch (e) {
+    return reply.code(400).send({ error: `Upload échoué : ${(e as Error).message}` });
+  }
+
+  insertAuditEvent("attachments.upload", "user", {
+    conversationId,
+    count: created.length,
+    errors: errors.length,
+  });
+  return reply.code(created.length === 0 && errors.length > 0 ? 400 : 200).send({
+    attachments: created,
+    errors,
+    maxSizeBytes: ATTACHMENT_MAX_BYTES,
+  });
+});
+
+app.get("/api/conversations/:id/attachments", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const conv = getConversation(id);
+  if (!conv) return reply.code(404).send({ error: "Conversation introuvable." });
+  return { attachments: listAttachmentsForConversation(id) };
+});
+
+/**
+ * Sert le binaire d'un attachment. Auth requise (pre-handler global).
+ * Le `inline` query param affiche les images directement ; sinon
+ * Content-Disposition: attachment force le download.
+ */
+app.get("/api/attachments/:id", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const q = (req.query ?? {}) as { inline?: string };
+  const att = getAttachment(id);
+  if (!att) return reply.code(404).send({ error: "Attachment introuvable." });
+  let buf: Buffer;
+  try {
+    buf = readAttachmentBuffer(att.storage_path);
+  } catch (e) {
+    return reply.code(404).send({ error: (e as Error).message });
+  }
+  const inline = q.inline === "1" || q.inline === "true" || att.kind === "image";
+  return reply
+    .header("content-type", att.mimetype)
+    .header(
+      "content-disposition",
+      `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(att.filename)}`,
+    )
+    .header("cache-control", "private, max-age=3600")
+    .send(buf);
+});
+
+app.delete("/api/attachments/:id", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const att = getAttachment(id);
+  if (!att) return reply.code(404).send({ error: "Attachment introuvable." });
+  deleteStoredFile(att.storage_path);
+  deleteAttachment(id);
+  insertAuditEvent("attachments.delete", "user", { attachmentId: id });
   return { ok: true };
 });
 

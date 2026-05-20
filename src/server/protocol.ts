@@ -41,6 +41,13 @@ export interface SendCommand {
   judgeId?: string;
   /** Nombre de tours automatiques après le premier (mode discussion uniquement, 1-10). */
   maxRounds?: number;
+  /**
+   * IDs des attachments à associer au message utilisateur en cours d'envoi.
+   * Les attachments doivent avoir été uploadés au préalable via
+   * POST /api/conversations/:id/attachments. Le serveur lie ces
+   * attachments au message au moment de la création.
+   */
+  attachmentIds?: string[];
 }
 
 export interface StopCommand {

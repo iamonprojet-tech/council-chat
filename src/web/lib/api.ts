@@ -1,5 +1,5 @@
 // Client REST minimal vers le backend local.
-import type { ConnectorInfo, Message, WorkOrder } from "./types.ts";
+import type { Attachment, ConnectorInfo, Message, WorkOrder } from "./types.ts";
 
 // Lecture tolérante : ne jette jamais sur une réponse non-JSON ou une
 // erreur HTTP — renvoie un objet { error } que l'UI sait afficher.
@@ -181,6 +181,36 @@ export const api = {
     const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
     return jget<DashboardData>(`/api/dashboard${qs}`);
   },
+
+  // ---- Attachments ----
+  uploadAttachments: async (conversationId: string, files: File[]) => {
+    const form = new FormData();
+    for (const f of files) form.append("file", f, f.name);
+    const res = await fetch(`/api/conversations/${conversationId}/attachments`, {
+      method: "POST",
+      credentials: "same-origin",
+      body: form,
+    });
+    const text = await res.text();
+    try {
+      return JSON.parse(text) as {
+        attachments?: Attachment[];
+        errors?: { filename: string; error: string }[];
+        maxSizeBytes?: number;
+        error?: string;
+      };
+    } catch {
+      return { error: `Réponse non-JSON du serveur (HTTP ${res.status})` };
+    }
+  },
+  listAttachments: (conversationId: string) =>
+    jget<{ attachments: Attachment[]; error?: string }>(
+      `/api/conversations/${conversationId}/attachments`,
+    ),
+  deleteAttachment: (id: string) =>
+    jdelete<{ ok: boolean; error?: string }>(`/api/attachments/${id}`),
+  attachmentUrl: (id: string, inline = true) =>
+    `/api/attachments/${id}${inline ? "?inline=1" : ""}`,
 
   listProjects: () =>
     jget<{

@@ -1,5 +1,20 @@
 // Types partagés côté frontend (miroir de src/server/protocol.ts + modèle DB).
 
+export type AttachmentKind = "image" | "pdf" | "text";
+
+export interface Attachment {
+  id: string;
+  conversation_id: string;
+  message_id: string | null;
+  filename: string;
+  storage_path: string;
+  kind: AttachmentKind;
+  mimetype: string;
+  size_bytes: number;
+  text_excerpt: string | null;
+  created_at: string;
+}
+
 export type Mode = "direct" | "group" | "debate" | "discussion";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
 

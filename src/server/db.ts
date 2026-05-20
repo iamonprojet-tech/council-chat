@@ -163,6 +163,24 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_run_attempts_heartbeat ON run_attempts(status, last_heartbeat_at);
 `);
 
+// --- v0.2.3 / v0.2.4 : attachments (images + PDF + texte) ------------------
+db.exec(`
+  CREATE TABLE IF NOT EXISTS attachments (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id      TEXT REFERENCES messages(id) ON DELETE SET NULL,
+    filename        TEXT NOT NULL,
+    storage_path    TEXT NOT NULL,                  -- relatif à data/attachments/
+    kind            TEXT NOT NULL,                  -- image | pdf | text
+    mimetype        TEXT NOT NULL,
+    size_bytes      INTEGER NOT NULL,
+    text_excerpt    TEXT,                           -- pdf : pdftotext ; text : 4000 chars ; image : null
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_attachments_conv ON attachments(conversation_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_attachments_msg ON attachments(message_id);
+`);
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
@@ -1179,4 +1197,75 @@ function safeParse(s: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+// ---------------------------------------------------------------------------
+// Attachments (images / PDF / texte)
+// ---------------------------------------------------------------------------
+export type AttachmentKind = "image" | "pdf" | "text";
+
+export interface Attachment {
+  id: string;
+  conversation_id: string;
+  message_id: string | null;
+  filename: string;
+  storage_path: string;
+  kind: AttachmentKind;
+  mimetype: string;
+  size_bytes: number;
+  text_excerpt: string | null;
+  created_at: string;
+}
+
+export function insertAttachment(a: Omit<Attachment, "id" | "created_at">): Attachment {
+  const row: Attachment = { ...a, id: randomUUID(), created_at: now() };
+  db.prepare(
+    `INSERT INTO attachments
+       (id, conversation_id, message_id, filename, storage_path, kind,
+        mimetype, size_bytes, text_excerpt, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    row.id, row.conversation_id, row.message_id, row.filename, row.storage_path,
+    row.kind, row.mimetype, row.size_bytes, row.text_excerpt, row.created_at,
+  );
+  return row;
+}
+
+export function getAttachment(id: string): Attachment | null {
+  return (db
+    .prepare("SELECT * FROM attachments WHERE id = ?")
+    .get(id) as unknown as Attachment) ?? null;
+}
+
+export function listAttachmentsForConversation(conversationId: string): Attachment[] {
+  return db
+    .prepare("SELECT * FROM attachments WHERE conversation_id = ? ORDER BY created_at, rowid")
+    .all(conversationId) as unknown as Attachment[];
+}
+
+export function listAttachmentsForMessage(messageId: string): Attachment[] {
+  return db
+    .prepare("SELECT * FROM attachments WHERE message_id = ? ORDER BY created_at, rowid")
+    .all(messageId) as unknown as Attachment[];
+}
+
+export function bindAttachmentsToMessage(
+  attachmentIds: string[],
+  messageId: string,
+): number {
+  if (attachmentIds.length === 0) return 0;
+  const stmt = db.prepare(
+    "UPDATE attachments SET message_id = ? WHERE id = ? AND message_id IS NULL",
+  );
+  let n = 0;
+  for (const aid of attachmentIds) {
+    const r = stmt.run(messageId, aid);
+    n += Number(r.changes ?? 0);
+  }
+  return n;
+}
+
+export function deleteAttachment(id: string): boolean {
+  const r = db.prepare("DELETE FROM attachments WHERE id = ?").run(id);
+  return (r.changes ?? 0) === 1;
 }
