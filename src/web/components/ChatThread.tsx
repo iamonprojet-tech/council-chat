@@ -185,6 +185,13 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
           {isUser ? (
             // Message utilisateur : pas de markdown, juste pre-wrap.
             <div className="msg__plain">{m.content}</div>
+          ) : (m.status === "pending" ||
+              (m.status === "streaming" && m.content === "")) ? (
+            <div className="skel" aria-label="L'IA réfléchit…">
+              <div className="skel__line" style={{ width: "92%" }} />
+              <div className="skel__line" style={{ width: "78%" }} />
+              <div className="skel__line" style={{ width: "55%" }} />
+            </div>
           ) : (
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}

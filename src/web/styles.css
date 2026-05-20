@@ -704,6 +704,29 @@ textarea, input, select { font: inherit; }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 700; }
 
+/* ============================================================
+   Skeleton loaders (bulle IA en attente / streaming pre-content)
+   ============================================================ */
+@keyframes skel-shimmer {
+  0%   { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+.skel {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 6px 2px;
+}
+.skel__line {
+  height: 9px; border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--panel-2) 0%,
+    var(--panel-3) 50%,
+    var(--panel-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: skel-shimmer 1.6s ease-in-out infinite;
+}
+
 
 /* --- Context bar --- */
 .contextbar {
