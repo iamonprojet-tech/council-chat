@@ -284,7 +284,12 @@ function parseSendCommand(raw: unknown): SendCommand | string {
   if (c.type !== "send") return "type de commande inconnu";
   if (typeof c.conversationId !== "string" || !c.conversationId) return "conversationId manquant";
   if (typeof c.mode !== "string" || !MODES.has(c.mode)) return "mode invalide";
-  if (typeof c.text !== "string" || c.text.trim() === "") return "message vide";
+  if (typeof c.text !== "string") return "message invalide";
+  // Audit Codex P2 : on accepte un texte vide SI des attachments sont
+  // présents (cas « j'envoie juste un PDF, sans question écrite »). Sinon,
+  // texte requis pour avoir quelque chose à dire à l'IA.
+  const hasAttachments = Array.isArray(c.attachmentIds) && c.attachmentIds.length > 0;
+  if (c.text.trim() === "" && !hasAttachments) return "message vide";
   if (c.text.length > MAX_TEXT) return `message trop long (max ${MAX_TEXT})`;
   if (!Array.isArray(c.participantIds)) return "participantIds invalide";
   const ids = [...new Set(c.participantIds.filter((x): x is string => typeof x === "string"))];
@@ -554,9 +559,19 @@ app.put("/api/conversations/:id", async (req, reply) => {
 
 app.delete("/api/conversations/:id", async (req, reply) => {
   const { id } = req.params as { id: string };
+  // Audit Codex P2 : récupère les chemins de stockage AVANT la cascade DB,
+  // sinon les rows attachments sont supprimées et on ne peut plus
+  // nettoyer les fichiers sur disque (fuite de données utilisateur).
+  const attachmentsToClean = listAttachmentsForConversation(id);
   const ok = deleteConversation(id);
   if (!ok) return reply.code(404).send({ error: "Conversation introuvable." });
-  insertAuditEvent("conversation.delete", "user", { conversationId: id });
+  for (const a of attachmentsToClean) {
+    deleteStoredFile(a.storage_path);
+  }
+  insertAuditEvent("conversation.delete", "user", {
+    conversationId: id,
+    attachmentsCleaned: attachmentsToClean.length,
+  });
   return { ok: true };
 });
 
@@ -650,12 +665,30 @@ app.get("/api/attachments/:id", async (req, reply) => {
   } catch (e) {
     return reply.code(404).send({ error: (e as Error).message });
   }
-  const inline = q.inline === "1" || q.inline === "true" || att.kind === "image";
+  // Sécurité (audit Codex P1) : seuls images et PDF peuvent être affichés
+  // `inline`. Pour les fichiers texte, on force le download et on neutralise
+  // le MIME (text/html servi inline = XSS dans l'origine de l'app).
+  // - image : inline avec MIME original.
+  // - pdf : inline avec MIME original (le viewer PDF du browser est sûr).
+  // - text : ATTACHMENT obligatoire, MIME forcé à text/plain ; même si
+  //   c'est du .html, le browser ne l'exécute pas (download direct).
+  let safeMime = att.mimetype;
+  let disposition: "inline" | "attachment" = "attachment";
+  if (att.kind === "image") {
+    disposition = "inline";
+  } else if (att.kind === "pdf") {
+    disposition = (q.inline === "1" || q.inline === "true") ? "inline" : "attachment";
+  } else {
+    // kind === "text" : force text/plain et attachment (jamais inline).
+    safeMime = "text/plain; charset=utf-8";
+    disposition = "attachment";
+  }
   return reply
-    .header("content-type", att.mimetype)
+    .header("content-type", safeMime)
+    .header("x-content-type-options", "nosniff")
     .header(
       "content-disposition",
-      `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(att.filename)}`,
+      `${disposition}; filename*=UTF-8''${encodeURIComponent(att.filename)}`,
     )
     .header("cache-control", "private, max-age=3600")
     .send(buf);

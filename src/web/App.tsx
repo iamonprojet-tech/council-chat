@@ -63,6 +63,11 @@ export function App(): React.ReactElement {
   const wsRef = useRef<WsClient | null>(null);
   const currentProjectIdRef = useRef<string | null>(null);
   currentProjectIdRef.current = currentProject?.id ?? null;
+  // Audit Codex P2 : ref pour la conv courante, car le callback WebSocket
+  // est registered avec une closure qui capture l'état initial. Sans ref,
+  // turn.complete utilise `conversationId === null` au premier boot.
+  const currentConversationIdRef = useRef<string | null>(null);
+  currentConversationIdRef.current = conversationId;
 
   const refreshConversations = useCallback(async (projectIdOverride?: string | null): Promise<void> => {
     // projectIdOverride : `undefined` = utilise currentProject, sinon override.
@@ -137,9 +142,16 @@ export function App(): React.ReactElement {
         const last = convList[0];
         setConversationId(last.id);
         setView("chat");
-        // Hydrate messages + contextPath de la conv existante.
-        const detail = await api.conversation(last.id);
+        // Hydrate messages + contextPath + attachments de la conv existante.
+        // Audit Codex P2 : sans listAttachments ici, les tiles d'une conv
+        // restaurée au boot étaient invisibles tant que l'user n'avait pas
+        // switché.
+        const [detail, attRes] = await Promise.all([
+          api.conversation(last.id),
+          api.listAttachments(last.id),
+        ]);
         if (Array.isArray(detail.messages)) setMessages(detail.messages);
+        setConvAttachments(attRes.attachments ?? []);
         const ctx = (detail.conversation as { context_path?: string | null } | undefined)
           ?.context_path ?? null;
         setContextPathState(ctx);
@@ -193,9 +205,16 @@ export function App(): React.ReactElement {
       // updated_at frais — recharge la sidebar pour refléter le preview.
       void refreshConversations();
       // Re-fetch les attachments : le user msg vient d'être bindé.
-      if (conversationId) {
-        void api.listAttachments(conversationId).then((r) => {
-          setConvAttachments(r.attachments ?? []);
+      // Utilise e.conversationId (event payload) ou le ref — pas le state
+      // capturé par closure qui peut être stale (audit Codex P2).
+      const targetConvId = e.conversationId ?? currentConversationIdRef.current;
+      if (targetConvId) {
+        void api.listAttachments(targetConvId).then((r) => {
+          // N'écrase que si on est toujours sur cette même conv (l'user
+          // a pu changer entre temps).
+          if (currentConversationIdRef.current === targetConvId) {
+            setConvAttachments(r.attachments ?? []);
+          }
         });
       }
     } else if (e.type === "discussion.stopped") {
