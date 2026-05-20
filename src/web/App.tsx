@@ -8,6 +8,7 @@ import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
+import { CommandPalette } from "./components/CommandPalette.tsx";
 
 const MODE_LABEL: Record<Mode, string> = {
   direct: "Direct",

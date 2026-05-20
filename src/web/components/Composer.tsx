@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 
 interface Props {
@@ -14,24 +14,217 @@ interface Props {
   onSend: (text: string) => void;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
+  onSetContext?: (path: string) => Promise<void>;
+  onCommand?: (cmd: string, args?: string) => void;
 }
+
+const COMMANDS = [
+  { id: "wo", name: "/wo", desc: "Générer un Work Order (ex: /wo corriger le bug)", icon: "⚙️" },
+  { id: "clear", name: "/clear", desc: "Démarrer une conversation propre", icon: "🧹" },
+  { id: "verify", name: "/verify", desc: "Activer/désactiver l'auto-vérification", icon: "🧪" },
+  { id: "cost", name: "/cost", desc: "Estimer le coût cumulé de la conversation", icon: "💰" },
+  { id: "test-push", name: "/test-push", desc: "Tester les notifications push système", icon: "🔔" },
+];
 
 export function Composer(props: Props): React.ReactElement {
   const { connectors, selected, mode, judgeId, busy, maxRounds } = props;
   const [text, setText] = useState("");
+  const [menuType, setMenuType] = useState<"mention" | "command" | null>(null);
+  const [menuSearch, setMenuSearch] = useState("");
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [dragActive, setDragActive] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const mentions = [
+    { id: "tous", name: "@Tous", desc: "Sélectionner tous les participants", icon: "👥", connectorId: null },
+    ...connectors.map((c) => ({
+      id: c.id,
+      name: `@${c.displayName}`,
+      desc: c.health?.detail || "connecteur IA",
+      icon: "🤖",
+      connectorId: c.id,
+    })),
+  ];
+
+  const filteredSuggestions = menuType === "command"
+    ? COMMANDS.filter(cmd => cmd.name.toLowerCase().includes(menuSearch.toLowerCase()))
+    : menuType === "mention"
+    ? mentions.filter(m => m.name.toLowerCase().includes(`@${menuSearch.toLowerCase()}`))
+    : [];
+
+  const selectSuggestion = (item: any) => {
+    const cursor = textareaRef.current?.selectionStart ?? 0;
+    const textBeforeCursor = text.slice(0, cursor);
+    const textAfterCursor = text.slice(cursor);
+    
+    if (menuType === "command") {
+      if (item.id === "clear" || item.id === "verify" || item.id === "cost" || item.id === "test-push") {
+        if (props.onCommand) {
+          props.onCommand(item.id);
+        }
+        setText("");
+      } else {
+        setText(`${item.name} ` + textAfterCursor);
+      }
+    } else if (menuType === "mention") {
+      const lastWordIndex = textBeforeCursor.lastIndexOf("@");
+      const beforeMention = text.slice(0, lastWordIndex);
+      const newText = beforeMention + item.name + " " + textAfterCursor;
+      setText(newText);
+      
+      if (item.connectorId) {
+        if (!selected.includes(item.connectorId)) {
+          props.onToggle(item.connectorId);
+        }
+      } else if (item.id === "tous") {
+        props.onSelectAll();
+      }
+    }
+    setMenuType(null);
+    setTimeout(() => textareaRef.current?.focus(), 10);
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setText(val);
+    
+    const cursor = e.target.selectionStart ?? 0;
+    const textBeforeCursor = val.slice(0, cursor);
+    
+    if (textBeforeCursor.startsWith("/") && !textBeforeCursor.includes("\n") && !textBeforeCursor.slice(1).includes(" ")) {
+      setMenuType("command");
+      setMenuSearch(textBeforeCursor.slice(1));
+      setMenuIndex(0);
+    } else {
+      const lastWordMatch = textBeforeCursor.match(/@(\w*)$/);
+      if (lastWordMatch) {
+        setMenuType("mention");
+        setMenuSearch(lastWordMatch[1]);
+        setMenuIndex(0);
+      } else {
+        setMenuType(null);
+      }
+    }
+  };
 
   const send = (): void => {
     const t = text.trim();
-    if (!t || busy || selected.length === 0) return;
+    if (!t || busy) return;
+    
+    if (t.startsWith("/")) {
+      const parts = t.split(" ");
+      const cmd = parts[0].slice(1);
+      const args = parts.slice(1).join(" ");
+      if (props.onCommand) {
+        props.onCommand(cmd, args);
+      }
+      setText("");
+      return;
+    }
+
+    if (selected.length === 0) return;
     props.onSend(t);
     setText("");
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (menuType && filteredSuggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMenuIndex((prev) => (prev + 1) % filteredSuggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMenuIndex((prev) => (prev - 1 + filteredSuggestions.length) % filteredSuggestions.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        selectSuggestion(filteredSuggestions[menuIndex]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuType(null);
+        return;
+      }
+    }
+
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  const handleDrag = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "dragenter" || e.type === "dragover") {
+      setDragActive(true);
+    } else if (e.type === "dragleave") {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    
+    const textData = e.dataTransfer.getData("text/plain")?.trim();
+    if (textData && (textData.startsWith("/") || textData.includes("\\") || textData.includes("/"))) {
+      if (props.onSetContext) {
+        void props.onSetContext(textData);
+      }
+      return;
+    }
+    
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      const file = e.dataTransfer.files[0];
+      alert(`Fichier détecté : ${file.name}. Veuillez copier-coller son chemin absolu pour le configurer en contexte.`);
+    }
   };
 
   const allOn = connectors.length > 0 && connectors.every((c) => selected.includes(c.id));
   const selectedConnectors = connectors.filter((c) => selected.includes(c.id));
 
   return (
-    <div className="composer">
+    <div 
+      className={`composer ${dragActive ? "composer--drag-active" : ""}`}
+      onDragEnter={handleDrag}
+      onDragOver={handleDrag}
+      onDragLeave={handleDrag}
+      onDrop={handleDrop}
+    >
+      {dragActive && (
+        <div className="composer__drag-overlay">
+          <div className="composer__drag-message">
+            📂 Déposez un dossier ou un fichier ici pour le définir comme contexte
+          </div>
+        </div>
+      )}
+
+      {/* Dropdown autocomplétion flottant */}
+      {menuType && filteredSuggestions.length > 0 && (
+        <div className="composer__suggestions">
+          {filteredSuggestions.map((item, idx) => (
+            <div
+              key={item.id}
+              className={`composer__suggestion-item ${idx === menuIndex ? "composer__suggestion-item--active" : ""}`}
+              onClick={() => selectSuggestion(item)}
+              onMouseEnter={() => setMenuIndex(idx)}
+            >
+              <span className="composer__suggestion-icon">{item.icon}</span>
+              <div className="composer__suggestion-details">
+                <span className="composer__suggestion-name">{item.name}</span>
+                {item.desc && <span className="composer__suggestion-desc">{item.desc}</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="participants">
         <button
           className={`chip chip--all ${allOn ? "chip--on" : ""}`}
@@ -84,20 +277,16 @@ export function Composer(props: Props): React.ReactElement {
 
       <div className="composer__row">
         <textarea
+          ref={textareaRef}
           className="composer__input"
-          placeholder="Écris au conseil…  (Entrée = envoyer · Maj+Entrée = nouvelle ligne)"
+          placeholder="Écris au conseil… (Tapez / pour les commandes, @ pour mentionner)"
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
         />
         <button
           className="btn btn--primary"
-          disabled={busy || !text.trim() || selected.length === 0}
+          disabled={busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
           onClick={send}
         >
           {busy ? "…" : "Envoyer"}
@@ -110,7 +299,7 @@ export function Composer(props: Props): React.ReactElement {
       </div>
       <div className="composer__hint">
         {selected.length} participant(s) · mode {mode}
-        {selected.length === 0 && " · sélectionne au moins une IA"}
+        {selected.length === 0 && " · sélectionne au moins une IA ou lance une commande"}
       </div>
     </div>
   );

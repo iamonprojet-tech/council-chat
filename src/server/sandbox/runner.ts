@@ -1,29 +1,28 @@
 // Orchestrateur Pre-execution sandbox.
 //
-// Pipeline :
-//   1. Vérifie allowlist (réutilise isPathAllowed de executor.ts)
-//   2. Sauvegarde la branche actuelle de l'utilisateur (currentBranch)
-//   3. Crée branche éphémère sandbox/<woId>-<ts>
-//   4. Délègue l'exécution réelle à un callback (typically un wrap
-//      de l'executor existant)
-//   5. Capture diff + stats + tests
-//   6. Retourne SandboxResult — l'humain décidera approve/reject
-//   7. cleanupSandboxBranch ou mergeSandboxBranch selon le verdict
+// Pipeline (post-audit Codex + Gemini round 1) :
+//   1. Vérifs préalables (isPathAllowed)
+//   2. Lock par projectPath (anti race conditions parallèles)
+//   3. Crée worktree ISOLÉ data/sandboxes/<woId>/
+//   4. Délègue l'exécution à un callback (l'agent travaille DANS
+//      worktree, jamais dans le projet principal)
+//   5. Auto-commit tout (incluant untracked) — anti faille Codex
+//   6. Capture diff + stats + tests
+//   7. Retourne SandboxResult — humain décide approve/reject
+//   8. applyDecision : merge --no-ff (avec TOCTOU check) OU cleanup
 //
-// Cette PR pose la STRUCTURE. Le branchement réel dans executor.ts
-// (qui appellerait runSandboxed avant l'execution normale) sera une
-// PR séparée pour limiter le risque.
+// Process group kill au timeout (anti faille Gemini : zombies).
 
 import { spawn } from "node:child_process";
 import { insertAuditEvent } from "../db.ts";
 import {
+  autoCommitWorktree,
   captureDiff,
   captureDiffStats,
   captureHeadSha,
-  cleanupSandboxBranch,
-  createSandboxBranch,
-  currentBranch,
-  mergeSandboxBranch,
+  cleanupSandboxWorktree,
+  createSandboxWorktree,
+  mergeSandboxWorktree,
   verifyProjectPath,
 } from "./git_sandbox.ts";
 import type {
@@ -36,68 +35,103 @@ import type {
 const DEFAULT_TEST_TIMEOUT_MS = 5 * 60_000;
 const MAX_TEST_OUTPUT_CHARS = 20_000;
 
+/** Lock par projectPath : sérialise les sandboxes sur un même projet. */
+const projectLocks = new Map<string, Promise<unknown>>();
+
+async function withProjectLock<T>(
+  projectPath: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = projectLocks.get(projectPath) ?? Promise.resolve();
+  let release: () => void = () => undefined;
+  const next = new Promise<void>((res) => { release = res; });
+  // Chaine : on attend la précédente puis on installe la nôtre.
+  const chained = previous.then(() => next);
+  projectLocks.set(projectPath, chained);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    // Cleanup si on est la dernière en file.
+    if (projectLocks.get(projectPath) === chained) {
+      projectLocks.delete(projectPath);
+    }
+  }
+}
+
 /**
- * Run un work order en sandbox (branche éphémère).
+ * Run un work order en sandbox isolée (worktree).
  *
- * `execute` est un callback fourni par l'appelant qui doit faire le
- * vrai travail (typically appelle l'executor avec Claude Code / Codex
- * / Gemini sur la branche checked out). Le runner ne sait pas
- * comment exécuter — il ne fait que :
- *   - préparer la sandbox
- *   - inviter `execute` à muter le code
- *   - capturer ce qui a été muté
- *
- * Si `execute` throw, on capture l'erreur, on cleanup, et on retourne
- * un SandboxResult avec ok=false.
+ * `execute(worktreePath)` est un callback fourni par l'appelant —
+ * IL DOIT TRAVAILLER DANS LE WORKTREE FOURNI, pas dans projectPath.
+ * Un agent (Claude Code / Codex / Gemini) lancé avec `cwd: worktreePath`
+ * naturellement travaille dans le bon dossier.
  */
 export async function runSandboxed(
   config: SandboxConfig,
-  execute: () => Promise<void>,
+  execute: (worktreePath: string) => Promise<void>,
+): Promise<SandboxResult> {
+  return withProjectLock(config.projectPath, () =>
+    doRunSandboxed(config, execute),
+  );
+}
+
+async function doRunSandboxed(
+  config: SandboxConfig,
+  execute: (worktreePath: string) => Promise<void>,
 ): Promise<SandboxResult> {
   const t0 = Date.now();
   const createdAt = new Date(t0).toISOString();
 
-  // 1. Vérifs préalables (lance si projet invalide).
   verifyProjectPath(config.projectPath);
-  const originalBranch = currentBranch(config.projectPath);
 
-  // 2. Crée la branche éphémère.
+  // 1. Crée worktree isolé.
   let branch;
   try {
-    branch = createSandboxBranch(
+    branch = createSandboxWorktree(
       config.projectPath,
       config.workOrderId,
       config.baseRef,
     );
   } catch (err) {
-    return errorResult(config.workOrderId, t0, "create-branch-failed", err);
+    insertAuditEvent("sandbox.create_failed", "sandbox", {
+      workOrderId: config.workOrderId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return errorResult(config.workOrderId, t0, "create-worktree-failed", err);
   }
 
-  insertAuditEvent("sandbox.branch.created", "sandbox", {
+  insertAuditEvent("sandbox.worktree.created", "sandbox", {
     workOrderId: config.workOrderId,
     branch: branch.name,
+    worktreePath: branch.worktreePath,
     baseSha: branch.baseSha,
+    originalBranch: branch.originalBranch,
   });
 
-  // 3. Exécute le callback (l'agent fait son boulot).
+  // 2. Exécution callback (l'agent travaille DANS le worktree).
   let execError: unknown = null;
   try {
-    await execute();
+    await execute(branch.worktreePath);
   } catch (err) {
     execError = err;
   }
 
-  // 4. Capture l'état après exécution, même si execute a throw.
+  // 3. Auto-commit toutes les modifs (incluant untracked) pour que
+  //    captureDiff ne mente pas.
+  const autoCommitSha = autoCommitWorktree(branch);
+
+  // 4. Capture l'état après exécution + commit.
   let diff = "";
   let diffStats = { additions: 0, deletions: 0, filesChanged: 0 };
   let headSha: string | null = null;
   try {
-    headSha = captureHeadSha(config.projectPath);
-    const cap = captureDiff(config.projectPath, branch.baseSha);
+    headSha = captureHeadSha(branch.worktreePath) ?? autoCommitSha;
+    const cap = captureDiff(branch.worktreePath, branch.baseSha);
     diff = cap.diff;
-    diffStats = captureDiffStats(config.projectPath, branch.baseSha);
+    diffStats = captureDiffStats(branch.worktreePath, branch.baseSha);
   } catch (err) {
-    // capture a foiré, on retourne quand même un résultat partiel
     return errorResult(
       config.workOrderId,
       t0,
@@ -113,7 +147,7 @@ export async function runSandboxed(
   let testExitCode: number | null = null;
   if (config.testCommand) {
     const r = await runTestCommand(
-      config.projectPath,
+      branch.worktreePath,
       config.testCommand,
       config.testTimeoutMs ?? DEFAULT_TEST_TIMEOUT_MS,
     );
@@ -150,43 +184,49 @@ export async function runSandboxed(
   insertAuditEvent("sandbox.run.completed", "sandbox", {
     workOrderId: config.workOrderId,
     branch: branch.name,
+    headSha,
     preview,
     ok,
     testStatus,
     durationMs,
     filesChanged: diffStats.filesChanged,
-    originalBranch, // pour le cleanup futur
   });
 
   return result;
 }
 
 /**
- * Applique le verdict humain sur un SandboxResult.
- * - approve-and-merge : merge la branche dans l'originale
- * - reject-and-cleanup : supprime la branche
- * - investigate : laisse la branche en l'état (Bibi inspecte manuellement)
+ * Applique le verdict humain.
+ *
+ * Sécurité ajoutée suite audit Codex round 1 :
+ * - approve-and-merge n'est autorisé QUE si preview === "preview-ready"
+ *   ET result.ok. Refus immédiat sinon avec audit.
+ * - TOCTOU check : la branche doit toujours pointer sur le SHA que
+ *   l'humain a previewé.
  */
 export function applyDecision(
   result: SandboxResult,
   projectPath: string,
-  originalBranch: string,
   decision: ApprovalDecision,
 ): { ok: boolean; message: string } {
   if (decision === "investigate") {
     insertAuditEvent("sandbox.decision.investigate", "user", {
       workOrderId: result.workOrderId,
       branch: result.branch.name,
+      worktreePath: result.branch.worktreePath,
     });
     return {
       ok: true,
-      message: `Branche ${result.branch.name} laissée pour investigation. ` +
-               `Pour cleanup manuel : git branch -D ${result.branch.name}`,
+      message:
+        `Worktree ${result.branch.worktreePath} laissé pour investigation. ` +
+        `Pour cleanup manuel : git -C "${projectPath}" worktree remove ` +
+        `--force "${result.branch.worktreePath}" && git -C "${projectPath}" ` +
+        `branch -D ${result.branch.name}`,
     };
   }
 
   if (decision === "reject-and-cleanup") {
-    const r = cleanupSandboxBranch(projectPath, result.branch, originalBranch);
+    const r = cleanupSandboxWorktree(projectPath, result.branch);
     insertAuditEvent("sandbox.decision.reject", "user", {
       workOrderId: result.workOrderId,
       branch: result.branch.name,
@@ -195,27 +235,51 @@ export function applyDecision(
     return {
       ok: r.cleaned,
       message: r.cleaned
-        ? `Branche ${result.branch.name} supprimée, retour sur ${originalBranch}.`
+        ? `Worktree ${result.branch.worktreePath} supprimé. Aucun impact sur le projet principal.`
         : `Cleanup échoué : ${r.error ?? "inconnu"}`,
     };
   }
 
-  // approve-and-merge
-  const merge = mergeSandboxBranch(
-    projectPath,
-    result.branch,
-    originalBranch,
-    `WO ${result.workOrderId}: merge sandbox preview validé par humain`,
-  );
+  // approve-and-merge — fort guard rails.
+  if (result.preview !== "preview-ready" || !result.ok) {
+    insertAuditEvent("sandbox.decision.approve_refused", "system", {
+      workOrderId: result.workOrderId,
+      branch: result.branch.name,
+      preview: result.preview,
+      resultOk: result.ok,
+    });
+    return {
+      ok: false,
+      message:
+        `Refus de merge : preview="${result.preview}" et ok=${result.ok}. ` +
+        `Une sandbox "broken" ne peut pas être mergée — utilise ` +
+        `reject-and-cleanup ou investigate.`,
+    };
+  }
+  if (!result.branch.headSha) {
+    return {
+      ok: false,
+      message: `Refus de merge : aucun headSha capturé (rien à merger).`,
+    };
+  }
+
+  const merge = mergeSandboxWorktree(projectPath, result.branch, {
+    expectedHeadSha: result.branch.headSha,
+    message: `WO ${result.workOrderId}: merge sandbox preview validé par humain`,
+  });
+
   insertAuditEvent("sandbox.decision.approve", "user", {
     workOrderId: result.workOrderId,
     branch: result.branch.name,
+    expectedHeadSha: result.branch.headSha,
     mergeOk: merge.merged,
   });
+
   return {
     ok: merge.merged,
     message: merge.merged
-      ? `Branche ${result.branch.name} mergée dans ${originalBranch} (merge commit créé).`
+      ? `Merge --no-ff vers ${result.branch.originalBranch} terminé. ` +
+        `Worktree sandbox supprimé. Pour pousser : git push.`
       : `Merge échoué : ${merge.error ?? "inconnu"}`,
   };
 }
@@ -228,6 +292,10 @@ interface TestRunResult {
   exitCode: number | null;
 }
 
+/**
+ * Lance la commande de test dans le worktree, tue tout le PROCESS GROUP
+ * au timeout (anti faille Gemini : enfants orphelins).
+ */
 async function runTestCommand(
   cwd: string,
   command: string,
@@ -239,13 +307,22 @@ async function runTestCommand(
       cwd,
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: true, // nouveau groupe de processus → kill -pid tue tout
     });
 
     let out = "";
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      try { child.kill("SIGKILL"); } catch { /* déjà mort */ }
+      // Tue le GROUPE entier (negative pid = groupe).
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // Process déjà mort ou groupe inexistant : tente le simple kill.
+          try { child.kill("SIGKILL"); } catch { /* déjà mort */ }
+        }
+      }
     }, timeoutMs);
 
     const pump = (data: Buffer): void => {
@@ -287,8 +364,10 @@ function errorResult(
     workOrderId,
     branch: branch ?? {
       name: "<not-created>",
+      worktreePath: "<not-created>",
       baseSha: "",
       headSha: null,
+      originalBranch: "<unknown>",
       createdAt: new Date(t0).toISOString(),
     },
     ok: false,
