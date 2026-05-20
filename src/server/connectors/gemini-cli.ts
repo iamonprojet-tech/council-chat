@@ -41,15 +41,35 @@ export class GeminiCliConnector implements Connector {
       prompt: string;
       contextPath?: string;
     };
+    // TERM=dumb : empêche le CLI d'émettre les warnings « 256-color support
+    // not detected » et de polluer stdout avec des séquences ANSI.
+    const env = { ...safeEnv(ENV_PROFILES.gemini), TERM: "dumb", CI: "1" };
     const r = await runCli(CLI, ["-p", prompt], {
       cwd: contextPath,
-      timeoutMs: 180_000,
-      env: safeEnv(ENV_PROFILES.gemini),
+      // Gemini peut prendre du temps sur prompts longs (5 min vu en prod).
+      timeoutMs: 360_000,
+      env,
     });
-    if (r.code !== 0) {
-      throw new Error(`gemini CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
+    // Le CLI gemini retourne parfois code != 0 (ex. « API returned invalid
+    // content after all retries ») tout en ayant écrit une réponse partielle
+    // utile sur stdout. On préfère renvoyer la réponse partielle plutôt que
+    // de tout perdre — c'est cohérent avec l'esprit « best-effort, on log
+    // l'erreur dans le détail » pour l'utilisateur.
+    const text = stripWarnings(r.stdout).trim();
+    if (text.length > 0) {
+      yield { delta: text };
+      return;
     }
-    yield { delta: r.stdout.trim() };
+    if (r.code !== 0) {
+      const stderr = (r.stderr || "").trim();
+      const hint = inferGeminiErrorHint(stderr);
+      throw new Error(
+        `gemini CLI a échoué (code ${r.code})${hint ? " — " + hint : ""} : ${stderr.slice(0, 400)}`,
+      );
+    }
+    // code === 0 mais stdout vide → renvoyer une chaîne explicite plutôt
+    // que de laisser l'orchestrateur croire à un succès vide.
+    throw new Error("gemini CLI a renvoyé une sortie vide (code 0).");
   }
 
   async healthCheck(): Promise<HealthStatus> {
@@ -62,4 +82,32 @@ export class GeminiCliConnector implements Connector {
           detail: `CLI \`${CLI}\` absent. Installer : npm install -g @google/gemini-cli`,
         };
   }
+}
+
+/**
+ * Retire les warnings non-réponse que le CLI gemini écrit en début de
+ * stdout (« Ripgrep is not available… », « Warning: 256-color… »).
+ * Ces lignes ne sont pas dans stderr — gemini les mélange avec la sortie.
+ */
+function stripWarnings(stdout: string): string {
+  const skipPatterns = [
+    /^Warning:/i,
+    /^Ripgrep is not available/i,
+    /^Loaded cached credentials/i,
+    /^Authenticated/i,
+  ];
+  return stdout
+    .split("\n")
+    .filter((line) => !skipPatterns.some((re) => re.test(line.trim())))
+    .join("\n");
+}
+
+function inferGeminiErrorHint(stderr: string): string {
+  if (/invalid content after all retries/i.test(stderr)) {
+    return "API a refusé le contenu (filtre safety, prompt trop long, ou quota dépassé)";
+  }
+  if (/quota|rate limit|429/i.test(stderr)) return "quota / rate-limit dépassé";
+  if (/unauthor|401|403/i.test(stderr)) return "authentification expirée (re-login Google)";
+  if (/timed? out|deadline/i.test(stderr)) return "timeout réseau";
+  return "";
 }

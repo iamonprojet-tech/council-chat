@@ -49,7 +49,10 @@ export class KimiCliConnector implements Connector {
         "--prompt", prompt,
         "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
       ],
-      { timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.kimi) },
+      // Kimi en mode reasoning peut être long (le modèle "pense" avant
+      // de répondre). 4 min était insuffisant en débat groupé.
+      // 10 min couvre les prompts longs sans étouffer l'orchestrateur.
+      { timeoutMs: 600_000, env: safeEnv(ENV_PROFILES.kimi) },
     );
     if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
       throw new Error(
