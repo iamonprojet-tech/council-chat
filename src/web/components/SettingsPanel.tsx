@@ -15,7 +15,21 @@ interface Props {
 
 export function SettingsPanel(props: Props): React.ReactElement {
   const [root, setRoot] = useState("");
+  const [copiedUrl, setCopiedUrl] = useState("");
   const roots = props.settings?.allowedRoots ?? [];
+  const mobile = props.settings?.mobileAccess;
+  const preferredMobileUrl =
+    mobile?.urls.find((u) => u.kind === "public") ??
+    mobile?.urls.find((u) => u.kind === "tailscale") ??
+    mobile?.urls.find((u) => u.kind === "lan") ??
+    mobile?.urls[0];
+
+  const copyMobileUrl = (url: string): void => {
+    void navigator.clipboard.writeText(url).then(() => {
+      setCopiedUrl(url);
+      setTimeout(() => setCopiedUrl(""), 1400);
+    });
+  };
 
   return (
     <div className="drawer">
@@ -93,6 +107,59 @@ export function SettingsPanel(props: Props): React.ReactElement {
         >
           Ajouter ce dossier
         </button>
+
+        <div className="section-title">Accès mobile</div>
+        <div className={`note ${mobile && !mobile.remoteEnabled ? "note--warn" : ""}`}>
+          {mobile?.remoteEnabled
+            ? "Ouvre ce lien depuis le téléphone connecté au même réseau ou à Tailscale."
+            : "Le backend écoute encore en local seulement. Pour utiliser le lien depuis mobile, mets COUNCIL_HOST=0.0.0.0 dans .env puis relance boby."}
+        </div>
+        {preferredMobileUrl ? (
+          <div className="mobile-link">
+            <div className="mobile-link__label">{preferredMobileUrl.label}</div>
+            <a
+              className="mobile-link__url"
+              href={preferredMobileUrl.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {preferredMobileUrl.url}
+            </a>
+            <button
+              className="btn btn--sm"
+              onClick={() => copyMobileUrl(preferredMobileUrl.url)}
+            >
+              {copiedUrl === preferredMobileUrl.url ? "Copié" : "Copier"}
+            </button>
+          </div>
+        ) : (
+          <div className="connector-row__detail">
+            Aucun lien réseau détecté. Vérifie que le Mac a une IP LAN ou Tailscale.
+          </div>
+        )}
+        {mobile && mobile.urls.length > 1 && (
+          <details className="mobile-link__details">
+            <summary>Autres adresses détectées</summary>
+            {mobile.urls
+              .filter((u) => u.url !== preferredMobileUrl?.url)
+              .map((u) => (
+                <div className="mobile-link mobile-link--compact" key={u.url}>
+                  <div className="mobile-link__label">{u.label}</div>
+                  <a
+                    className="mobile-link__url"
+                    href={u.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {u.url}
+                  </a>
+                  <button className="btn btn--sm" onClick={() => copyMobileUrl(u.url)}>
+                    {copiedUrl === u.url ? "Copié" : "Copier"}
+                  </button>
+                </div>
+              ))}
+          </details>
+        )}
 
         <div className="section-title">Session</div>
         <button className="btn btn--sm" onClick={props.onLogout}>

@@ -67,6 +67,16 @@ export interface Settings {
   ollamaModel: string;
   autoVerify: boolean;
   port: number;
+  mobileAccess?: {
+    bindHost: string;
+    remoteEnabled: boolean;
+    publicUrl: string | null;
+    urls: Array<{
+      label: string;
+      url: string;
+      kind: "public" | "tailscale" | "lan" | "other";
+    }>;
+  };
 }
 
 export interface ConversationPreview {

@@ -6,6 +6,9 @@
 npm run dev          # puis ouvrir http://localhost:5173
 ```
 
+Depuis un téléphone : active `COUNCIL_HOST=0.0.0.0`, relance boby, puis copie
+le lien dans **Paramètres → Accès mobile**. Voir [`MOBILE.md`](MOBILE.md).
+
 ## L'interface
 
 - **Barre du haut** : sélecteur de mode (Direct / Groupe / Débat), état de

@@ -63,6 +63,18 @@ Pour un lancement en un seul service (UI servie par le backend) :
 npm run build && npm start    # tout sur http://127.0.0.1:8787
 ```
 
+## 4 bis. Accès mobile
+
+Pour ouvrir boby depuis un téléphone, active l'écoute réseau :
+
+```bash
+echo 'COUNCIL_HOST=0.0.0.0' >> .env
+npm start
+```
+
+Puis ouvre **Paramètres → Accès mobile** dans boby pour copier le lien Wi-Fi
+ou Tailscale détecté. Détails : [`docs/MOBILE.md`](MOBILE.md).
+
 ## 5. Vérifier
 
 ```bash

@@ -66,6 +66,7 @@ Mode d'emploi complet (avec un exemple débat → exécution) : [`docs/USAGE.md`
 |---|---|
 | [`docs/INSTALL.md`](docs/INSTALL.md) | Installation et configuration des CLI |
 | [`docs/USAGE.md`](docs/USAGE.md) | Mode d'emploi + exemple débat → exécution |
+| [`docs/MOBILE.md`](docs/MOBILE.md) | Accès depuis téléphone via Wi-Fi / Tailscale |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Couches, schéma, carte des fichiers |
 | [`docs/CONNECTORS.md`](docs/CONNECTORS.md) | Connecteurs, limites, décisions honnêtes |
 | [`docs/work_order.schema.json`](docs/work_order.schema.json) | Schéma JSON du work order |

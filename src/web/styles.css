@@ -2764,6 +2764,55 @@ select:disabled {
   margin-top: 12px;
 }
 
+.mobile-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 10px;
+  align-items: center;
+  margin: 10px 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.035);
+  padding: 12px;
+}
+
+.mobile-link--compact {
+  margin: 8px 0;
+  background: transparent;
+}
+
+.mobile-link__label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mobile-link__url {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--accent-2);
+  font: 12px/1.45 "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-link__url:hover {
+  color: #ffffff;
+}
+
+.mobile-link__details {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.mobile-link__details summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
 .spinner {
   color: var(--muted);
   font-size: 13px;
