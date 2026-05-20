@@ -1,7 +1,7 @@
 # Council Chat
 
 **Cockpit personnel local : un chat de groupe où plusieurs IA débattent, concluent,
-et l'on délègue la conclusion à Claude Code ou Codex sur un vrai projet local.**
+et l'on délègue la conclusion à Claude Code, Codex ou Gemini sur un vrai projet local.**
 
 > Outil **strictement personnel et non commercial**. Tourne en local sur macOS,
 > écoute uniquement sur `127.0.0.1`. Aucun secret n'est versionné.
@@ -16,7 +16,7 @@ et l'on délègue la conclusion à Claude Code ou Codex sur un vrai projet local
   - **Groupe** — chaque IA répond en voyant les réponses précédentes du tour.
   - **Débat** — round 1 (réponses indépendantes) → round 2 (critiques croisées) → round 3 (synthèse d'un juge).
   - **Work order** (panneau dédié) — le conseil produit un ordre de travail JSON structuré.
-- **Exécution réelle** — un work order validé à la main est délégué à `claude` ou `codex`
+- **Exécution réelle** — un work order validé à la main est délégué à `claude`, `codex` ou `gemini`
   sur un dossier projet local ; les logs reviennent dans l'interface.
 - **Vérification croisée** — après exécution, l'agent opposé (Codex ↔ Claude Code) relit
   les fichiers réels et rend un verdict PASS/FAIL par critère, directement dans le fil.
@@ -56,8 +56,9 @@ Mode d'emploi complet (avec un exemple débat → exécution) : [`docs/USAGE.md`
 - Le serveur n'écoute que sur `127.0.0.1`.
 - Les secrets éventuels passent par le **Keychain macOS** ; jamais de fichier en clair, jamais dans le repo.
 - L'**executor** ne travaille que dans les dossiers d'une **allowlist** explicite,
-  lance `claude` en `--permission-mode acceptEdits` et `codex` en sandbox
-  `workspace-write` — **jamais** de contournement des permissions.
+  lance `claude` en `--permission-mode acceptEdits`, `codex` en sandbox
+  `workspace-write` et `gemini` en `--approval-mode auto_edit` — **jamais** de
+  contournement des permissions.
 - Aucun work order n'est exécuté sans **validation humaine**.
 
 ## Documentation

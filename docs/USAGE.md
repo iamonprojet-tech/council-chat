@@ -35,7 +35,7 @@ Trois rounds automatiques :
 
 ### D. Work order → exécution
 Le conseil transforme sa conclusion en **ordre de travail JSON**, validé à la
-main, puis délégué à Claude Code ou Codex.
+main, puis délégué à Claude Code, Codex ou Gemini.
 
 ---
 
