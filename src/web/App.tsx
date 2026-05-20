@@ -247,14 +247,15 @@ export function App(): React.ReactElement {
   };
 
   const createProjectAndSwitch = async (name: string, rootPath: string): Promise<void> => {
-    const p = await api.createProject(name, rootPath || null);
-    if ((p as { error?: string }).error) {
-      pushAlert(`Création projet impossible : ${(p as { error: string }).error}`);
+    const p = (await api.createProject(name, rootPath || null)) as unknown as Project & {
+      error?: string;
+    };
+    if (p.error) {
+      pushAlert(`Création projet impossible : ${p.error}`);
       return;
     }
-    const project = p as Project;
-    setProjects((arr) => [project, ...arr]);
-    await switchProject(project);
+    setProjects((arr) => [p, ...arr]);
+    await switchProject(p);
   };
 
   const setContext = async (path: string): Promise<void> => {
