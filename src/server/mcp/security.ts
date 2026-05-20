@@ -1,0 +1,255 @@
+// Security layer pour les appels MCP.
+// Phase 2.2 S2.a — voir docs/COUNCIL_STRATEGY_v0.4.md §3.
+//
+// Toute invocation d'outil MCP doit passer par checkMCPCall() AVANT
+// exécution. Le résultat doit passer par sanitizeMCPResult() AVANT
+// d'être renvoyé à un agent.
+
+import { insertAuditEvent } from "../db.ts";
+import {
+  detectPromptInjection,
+  injectionScore,
+  injectionVerdict,
+} from "../safety/prompt_injection.ts";
+import {
+  validateMessage,
+} from "../safety/message_validation.ts";
+import type {
+  MCPProjectPolicy,
+  MCPServer,
+  MCPToolCallResult,
+  MCPToolDescriptor,
+} from "./types.ts";
+
+/** Compteur de calls par fenêtre glissante 1h, par projet. */
+const callCounters = new Map<string, { windowStart: number; count: number }>();
+
+/** Compteur de coût par jour, par projet. */
+const costCounters = new Map<string, { dayKey: string; usd: number }>();
+
+const ONE_HOUR_MS = 3_600_000;
+
+function currentDayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export interface MCPCallContext {
+  projectId: string;
+  serverId: string;
+  toolName: string;
+  /** Nom de l'agent qui demande l'appel (ex: 'claude', 'gemini'). */
+  callerAgent: string;
+  policy: MCPProjectPolicy;
+  tool: MCPToolDescriptor;
+  estimatedCostUsd?: number;
+}
+
+export type CallVerdict =
+  | { allowed: true }
+  | { allowed: false; reason: string };
+
+/**
+ * Évalue si un appel MCP est autorisé selon la policy projet.
+ * Vérifications :
+ *   1. Le serveur est dans allowedServers
+ *   2. L'outil n'est pas dans blockedTools
+ *   3. Budget horaire respecté
+ *   4. Budget journalier $ respecté (si outil payant)
+ */
+export function checkMCPCall(ctx: MCPCallContext): CallVerdict {
+  // 1. Allowlist serveur
+  if (!ctx.policy.allowedServers.includes(ctx.serverId)) {
+    return {
+      allowed: false,
+      reason: `serveur ${ctx.serverId} pas dans allowlist du projet`,
+    };
+  }
+
+  // 2. Blocked tools (format "serverId:toolName")
+  const fullToolKey = `${ctx.serverId}:${ctx.toolName}`;
+  if (ctx.policy.blockedTools.includes(fullToolKey)) {
+    return {
+      allowed: false,
+      reason: `outil ${fullToolKey} bloqué dans la policy projet`,
+    };
+  }
+
+  // 3. Outil défaut désactivé ? Doit être explicitement permis (= dans allowedServers)
+  // — pas de blocage supplémentaire ici, le simple fait que le serveur soit
+  // dans l'allowlist vaut autorisation pour ses outils non bloqués.
+
+  // 4. Budget horaire
+  const now = Date.now();
+  const counter = callCounters.get(ctx.projectId);
+  if (counter && now - counter.windowStart < ONE_HOUR_MS) {
+    if (counter.count >= ctx.policy.maxCallsPerHour) {
+      return {
+        allowed: false,
+        reason: `budget horaire dépassé (${ctx.policy.maxCallsPerHour} calls/h)`,
+      };
+    }
+  }
+
+  // 5. Budget journalier $
+  if (ctx.estimatedCostUsd && ctx.estimatedCostUsd > 0) {
+    const today = currentDayKey();
+    const cost = costCounters.get(ctx.projectId);
+    const currentUsd = cost && cost.dayKey === today ? cost.usd : 0;
+    if (currentUsd + ctx.estimatedCostUsd > ctx.policy.maxUsdPerDay) {
+      return {
+        allowed: false,
+        reason:
+          `budget journalier dépassé ` +
+          `(${currentUsd.toFixed(2)} + ${ctx.estimatedCostUsd.toFixed(2)} ` +
+          `> ${ctx.policy.maxUsdPerDay.toFixed(2)} $)`,
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
+/** Incrémente les compteurs après un appel réussi. */
+export function recordMCPCall(
+  ctx: MCPCallContext,
+  result: MCPToolCallResult,
+): void {
+  const now = Date.now();
+  const counter = callCounters.get(ctx.projectId);
+  if (!counter || now - counter.windowStart >= ONE_HOUR_MS) {
+    callCounters.set(ctx.projectId, { windowStart: now, count: 1 });
+  } else {
+    counter.count += 1;
+  }
+  if (result.estimatedCostUsd && result.estimatedCostUsd > 0) {
+    const today = currentDayKey();
+    const cost = costCounters.get(ctx.projectId);
+    if (!cost || cost.dayKey !== today) {
+      costCounters.set(ctx.projectId, { dayKey: today, usd: result.estimatedCostUsd });
+    } else {
+      cost.usd += result.estimatedCostUsd;
+    }
+  }
+}
+
+/**
+ * Sanitise un résultat MCP AVANT de le retourner à un agent.
+ *   - Strip caractères de contrôle, oversized, URLs suspectes
+ *   - Détecte prompt injection (les résultats web sont une source
+ *     classique d'injection indirecte)
+ *   - Si verdict dangerous → on remplace le contenu par un placeholder
+ *     et on log un audit. Pas de propagation silencieuse.
+ */
+export function sanitizeMCPResult(
+  ctx: MCPCallContext,
+  result: MCPToolCallResult,
+): MCPToolCallResult {
+  if (!result.ok || result.content === null || result.content === undefined) {
+    return result;
+  }
+  const text = typeof result.content === "string"
+    ? result.content
+    : JSON.stringify(result.content);
+  const validation = validateMessage(text);
+  const hits = detectPromptInjection(validation.sanitized);
+  const verdict = injectionVerdict(injectionScore(hits));
+
+  const warnings = [...validation.warnings];
+
+  if (verdict === "dangerous") {
+    insertAuditEvent("mcp.tool.injection_blocked", "system", {
+      projectId: ctx.projectId,
+      serverId: ctx.serverId,
+      toolName: ctx.toolName,
+      hits: hits.length,
+      patterns: hits.map((h) => h.pattern),
+    });
+    return {
+      ...result,
+      content:
+        "[BOBY SECURITY] Résultat bloqué : prompt injection détectée " +
+        `(${hits.length} hit(s), verdict dangerous). ` +
+        `Catégories : ${[...new Set(hits.map((h) => h.category))].join(", ")}.`,
+      sanitized: true,
+      sanitizationWarnings: [
+        ...warnings,
+        `prompt-injection ${verdict} (${hits.length} hit(s))`,
+      ],
+    };
+  }
+
+  if (verdict === "suspicious") {
+    warnings.push(`prompt-injection suspicious (${hits.length} hit(s))`);
+    insertAuditEvent("mcp.tool.injection_flagged", "system", {
+      projectId: ctx.projectId,
+      serverId: ctx.serverId,
+      toolName: ctx.toolName,
+      hits: hits.length,
+      patterns: hits.map((h) => h.pattern),
+    });
+  }
+
+  return {
+    ...result,
+    content: validation.sanitized,
+    sanitized: validation.modified || verdict !== "clean",
+    sanitizationWarnings: warnings,
+  };
+}
+
+/** Audit log d'un appel MCP réussi. */
+export function auditMCPCall(
+  ctx: MCPCallContext,
+  result: MCPToolCallResult,
+): void {
+  insertAuditEvent("mcp.tool.call", ctx.callerAgent, {
+    projectId: ctx.projectId,
+    serverId: ctx.serverId,
+    toolName: ctx.toolName,
+    ok: result.ok,
+    latencyMs: result.latencyMs,
+    costUsd: result.estimatedCostUsd,
+    sanitized: !!result.sanitized,
+    warningsCount: result.sanitizationWarnings?.length ?? 0,
+  });
+}
+
+/** Reset des compteurs (pour les tests). */
+export function _resetMCPCounters(): void {
+  callCounters.clear();
+  costCounters.clear();
+}
+
+/**
+ * Pipeline complet : check → call → sanitize → audit.
+ * C'est le point d'entrée que l'orchestrateur doit utiliser.
+ */
+export async function invokeMCPTool(
+  server: MCPServer,
+  ctx: MCPCallContext,
+  params: Record<string, unknown>,
+): Promise<MCPToolCallResult> {
+  const verdict = checkMCPCall(ctx);
+  if (!verdict.allowed) {
+    const denied: MCPToolCallResult = {
+      ok: false,
+      content: null,
+      error: `MCP call refusé : ${verdict.reason}`,
+      latencyMs: 0,
+    };
+    insertAuditEvent("mcp.tool.denied", ctx.callerAgent, {
+      projectId: ctx.projectId,
+      serverId: ctx.serverId,
+      toolName: ctx.toolName,
+      reason: verdict.reason,
+    });
+    return denied;
+  }
+  const t0 = Date.now();
+  const raw = await server.call(ctx.toolName, params);
+  raw.latencyMs = raw.latencyMs || (Date.now() - t0);
+  const sanitized = sanitizeMCPResult(ctx, raw);
+  recordMCPCall(ctx, sanitized);
+  auditMCPCall(ctx, sanitized);
+  return sanitized;
+}
