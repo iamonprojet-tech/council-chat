@@ -146,6 +146,23 @@ db.exec(`
 try { db.exec("ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id, updated_at)"); } catch { /* déjà là */ }
 
+// --- v0.3 : Project Memory (fusion Bibi-Graph + Project Memory) ------------
+// Fiche vivante par projet : stack, commandes, archi, conventions, pièges,
+// décisions. Permet à boby de maintenir une cohérence cross-projet.
+// Voir docs/COUNCIL_STRATEGY_v0.3.md §4 Phase 1 A1.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS project_memory (
+    project_id          TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    stack_json          TEXT NOT NULL DEFAULT '[]',
+    commands_json       TEXT NOT NULL DEFAULT '{}',
+    architecture_notes  TEXT NOT NULL DEFAULT '',
+    conventions_json    TEXT NOT NULL DEFAULT '[]',
+    gotchas_json        TEXT NOT NULL DEFAULT '[]',
+    decisions_json      TEXT NOT NULL DEFAULT '[]',
+    updated_at          TEXT NOT NULL
+  );
+`);
+
 // --- v0.2.0b : run_attempts + heartbeat -----------------------------------
 db.exec(`
   CREATE TABLE IF NOT EXISTS run_attempts (
@@ -938,4 +955,198 @@ function safeParse(s: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+// ---------------------------------------------------------------------------
+// Project Memory (v0.3) — fiche vivante par projet
+// ---------------------------------------------------------------------------
+
+export interface ProjectDecision {
+  /** ISO date. */
+  at: string;
+  /** Sujet court : ex. "auth strategy", "DB choice". */
+  topic: string;
+  /** Décision prise. */
+  choice: string;
+  /** Pourquoi cette décision (contraintes, contexte). */
+  rationale: string;
+  /** Tags pour recherche cross-projet (ex: ["auth", "jwt", "session"]). */
+  tags: string[];
+}
+
+export interface ProjectMemory {
+  project_id: string;
+  /** Technologies utilisées (ex: ["TypeScript", "Fastify", "SQLite", "React"]). */
+  stack: string[];
+  /** Commandes courantes (ex: { test: "npm run smoke", check: "npm run check" }). */
+  commands: Record<string, string>;
+  /** Notes d'architecture en markdown. */
+  architecture_notes: string;
+  /** Conventions de code (ex: ["paths explicites en git add", "no -A"]). */
+  conventions: string[];
+  /** Pièges connus / incidents passés. */
+  gotchas: string[];
+  /** Décisions structurées avec date + rationale. */
+  decisions: ProjectDecision[];
+  updated_at: string;
+}
+
+interface ProjectMemoryRow {
+  project_id: string;
+  stack_json: string;
+  commands_json: string;
+  architecture_notes: string;
+  conventions_json: string;
+  gotchas_json: string;
+  decisions_json: string;
+  updated_at: string;
+}
+
+function memoryFromRow(row: ProjectMemoryRow): ProjectMemory {
+  return {
+    project_id: row.project_id,
+    stack: safeParseArray<string>(row.stack_json),
+    commands: safeParse(row.commands_json) as Record<string, string>,
+    architecture_notes: row.architecture_notes,
+    conventions: safeParseArray<string>(row.conventions_json),
+    gotchas: safeParseArray<string>(row.gotchas_json),
+    decisions: safeParseArray<ProjectDecision>(row.decisions_json),
+    updated_at: row.updated_at,
+  };
+}
+
+function safeParseArray<T>(s: string): T[] {
+  try {
+    const v = JSON.parse(s);
+    return Array.isArray(v) ? (v as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Renvoie la mémoire d'un projet, ou null si pas encore initialisée. */
+export function getProjectMemory(projectId: string): ProjectMemory | null {
+  const row = db
+    .prepare("SELECT * FROM project_memory WHERE project_id = ?")
+    .get(projectId) as ProjectMemoryRow | undefined;
+  return row ? memoryFromRow(row) : null;
+}
+
+/**
+ * Crée ou remplace l'intégralité de la mémoire d'un projet.
+ * Pour une mise à jour partielle, préférer mergeProjectMemory().
+ */
+export function setProjectMemory(
+  projectId: string,
+  memory: Omit<ProjectMemory, "project_id" | "updated_at">,
+): ProjectMemory {
+  const updated_at = now();
+  db.prepare(`
+    INSERT INTO project_memory (
+      project_id, stack_json, commands_json, architecture_notes,
+      conventions_json, gotchas_json, decisions_json, updated_at
+    ) VALUES (?,?,?,?,?,?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET
+      stack_json         = excluded.stack_json,
+      commands_json      = excluded.commands_json,
+      architecture_notes = excluded.architecture_notes,
+      conventions_json   = excluded.conventions_json,
+      gotchas_json       = excluded.gotchas_json,
+      decisions_json     = excluded.decisions_json,
+      updated_at         = excluded.updated_at
+  `).run(
+    projectId,
+    JSON.stringify(memory.stack ?? []),
+    JSON.stringify(memory.commands ?? {}),
+    memory.architecture_notes ?? "",
+    JSON.stringify(memory.conventions ?? []),
+    JSON.stringify(memory.gotchas ?? []),
+    JSON.stringify(memory.decisions ?? []),
+    updated_at,
+  );
+  return { project_id: projectId, ...memory, updated_at };
+}
+
+/**
+ * Mise à jour partielle (patch). Les listes/objets fournis remplacent
+ * la valeur existante ; pour ajouter sans remplacer, utiliser
+ * appendProjectDecision / appendProjectGotcha.
+ */
+export function mergeProjectMemory(
+  projectId: string,
+  patch: Partial<Omit<ProjectMemory, "project_id" | "updated_at">>,
+): ProjectMemory {
+  const current = getProjectMemory(projectId) ?? {
+    project_id: projectId,
+    stack: [],
+    commands: {},
+    architecture_notes: "",
+    conventions: [],
+    gotchas: [],
+    decisions: [],
+    updated_at: now(),
+  };
+  return setProjectMemory(projectId, {
+    stack: patch.stack ?? current.stack,
+    commands: patch.commands ?? current.commands,
+    architecture_notes: patch.architecture_notes ?? current.architecture_notes,
+    conventions: patch.conventions ?? current.conventions,
+    gotchas: patch.gotchas ?? current.gotchas,
+    decisions: patch.decisions ?? current.decisions,
+  });
+}
+
+/** Ajoute une décision à l'historique (append-only, jamais d'overwrite). */
+export function appendProjectDecision(
+  projectId: string,
+  decision: ProjectDecision,
+): ProjectMemory {
+  const current = getProjectMemory(projectId);
+  const decisions = [...(current?.decisions ?? []), decision];
+  return mergeProjectMemory(projectId, { decisions });
+}
+
+/** Ajoute un piège/incident à la liste (append-only). */
+export function appendProjectGotcha(
+  projectId: string,
+  gotcha: string,
+): ProjectMemory {
+  const current = getProjectMemory(projectId);
+  const gotchas = [...(current?.gotchas ?? []), gotcha];
+  return mergeProjectMemory(projectId, { gotchas });
+}
+
+/**
+ * Recherche cross-projet : retrouve les décisions taguées sur un mot-clé,
+ * tous projets confondus. Base du "Bibi-Graph" — boby peut suggérer
+ * "tu as choisi X dans tel projet, l'appliquer ici ?".
+ */
+export interface CrossProjectDecisionHit {
+  project_id: string;
+  decision: ProjectDecision;
+}
+
+export function findDecisionsByTag(tag: string): CrossProjectDecisionHit[] {
+  const rows = db
+    .prepare("SELECT project_id, decisions_json FROM project_memory")
+    .all() as { project_id: string; decisions_json: string }[];
+  const needle = tag.toLowerCase();
+  const out: CrossProjectDecisionHit[] = [];
+  for (const r of rows) {
+    const decisions = safeParseArray<ProjectDecision>(r.decisions_json);
+    for (const d of decisions) {
+      if (d.tags.some((t) => t.toLowerCase() === needle)) {
+        out.push({ project_id: r.project_id, decision: d });
+      }
+    }
+  }
+  return out;
+}
+
+/** Liste tous les projets ayant une mémoire initialisée. */
+export function listProjectMemories(): ProjectMemory[] {
+  const rows = db
+    .prepare("SELECT * FROM project_memory ORDER BY updated_at DESC")
+    .all() as unknown as ProjectMemoryRow[];
+  return rows.map(memoryFromRow);
 }
