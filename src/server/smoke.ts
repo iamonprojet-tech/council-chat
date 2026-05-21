@@ -1587,5 +1587,183 @@ console.log("\n[16] PATCH /api/conversations/:id — handler extrait (audit A #2
     VALID_MODES.includes("discussion"));
 }
 
+console.log("\n[17] HTTP via app.inject() — buildApp testable sans réseau");
+{
+  const { buildApp } = await import("./app.ts");
+  const { ensureAuthToken } = await import("./auth.ts");
+
+  // Port arbitraire : sert juste à construire ALLOWED_ORIGINS (pas de listen).
+  const { app } = await buildApp({ port: 8788 });
+  await app.ready();
+
+  try {
+    // 1. /api/health public (pas d'auth)
+    const h = await app.inject({ method: "GET", url: "/api/health" });
+    check("inject: /api/health → 200", h.statusCode === 200);
+    check("inject: /api/health → { ok: true }", h.json().ok === true);
+
+    // 2. /api/version public
+    const v = await app.inject({ method: "GET", url: "/api/version" });
+    check("inject: /api/version → 200", v.statusCode === 200);
+    check("inject: /api/version → version field présent",
+      typeof v.json().version === "string");
+
+    // 3. /api/conversations sans cookie → 401 (route protégée)
+    const unauth = await app.inject({ method: "GET", url: "/api/conversations" });
+    check("inject: GET /api/conversations sans cookie → 401",
+      unauth.statusCode === 401);
+
+    // 4. /api/auth/login avec mauvais token → 401
+    const badLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { token: "wrong-token-xxx" },
+    });
+    check("inject: login token invalide → 401", badLogin.statusCode === 401);
+
+    // 5. /api/auth/login OK → cookie hermes_session
+    const goodToken = ensureAuthToken().token;
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { token: goodToken },
+    });
+    check("inject: login token valide → 200", login.statusCode === 200);
+    const setCookie = login.headers["set-cookie"];
+    const cookieRaw = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+    const sessionCookie =
+      typeof cookieRaw === "string" ? cookieRaw.split(";")[0] : "";
+    check("inject: login → set-cookie hermes_session",
+      sessionCookie.startsWith("hermes_session="));
+
+    // 6. /api/auth/whoami avec session → authenticated:true
+    const whoami = await app.inject({
+      method: "GET",
+      url: "/api/auth/whoami",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: whoami avec session → authenticated:true",
+      whoami.json().authenticated === true);
+
+    // 7. POST /api/conversations (auth) — création
+    const create = await app.inject({
+      method: "POST",
+      url: "/api/conversations",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: { title: "inject-test", mode: "direct" },
+    });
+    check("inject: POST /api/conversations → 200", create.statusCode === 200);
+    const created = create.json() as { id?: string };
+    check("inject: nouvelle conversation a un id",
+      typeof created.id === "string" && created.id.length > 0);
+
+    if (typeof created.id === "string") {
+      // 8. PATCH /api/conversations/:id
+      const patch = await app.inject({
+        method: "PATCH",
+        url: `/api/conversations/${created.id}`,
+        headers: { cookie: sessionCookie, "content-type": "application/json" },
+        payload: { title: "renamed-via-inject" },
+      });
+      check("inject: PATCH conversation → 200", patch.statusCode === 200);
+
+      // 9. GET /api/conversations/:id
+      const get = await app.inject({
+        method: "GET",
+        url: `/api/conversations/${created.id}`,
+        headers: { cookie: sessionCookie },
+      });
+      check("inject: GET conversation → 200", get.statusCode === 200);
+      check("inject: GET conversation → title patché",
+        (get.json().conversation as { title?: string }).title ===
+          "renamed-via-inject");
+
+      // 10. GET conversation inexistante → 404
+      const ghost = await app.inject({
+        method: "GET",
+        url: "/api/conversations/ghost-id-zzz",
+        headers: { cookie: sessionCookie },
+      });
+      check("inject: GET conversation inexistante → 404",
+        ghost.statusCode === 404);
+    }
+
+    // 11. POST /api/projects sans name → 400
+    const projBad = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: {},
+    });
+    check("inject: POST /api/projects sans name → 400",
+      projBad.statusCode === 400);
+
+    // 12. POST /api/projects OK
+    const proj = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: { name: "inject-proj" },
+    });
+    check("inject: POST /api/projects → 200", proj.statusCode === 200);
+
+    // 13. /api/workorder/:id/decision SANS Idempotency-Key → 400
+    const decNoKey = await app.inject({
+      method: "POST",
+      url: "/api/workorder/wo-ghost/decision",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: { decision: "approved" },
+    });
+    check("inject: decision sans Idempotency-Key → 400",
+      decNoKey.statusCode === 400);
+
+    // 14. /api/workorder/:id/decision avec Idempotency-Key sur WO inexistant → 409
+    const idemKey = "inject-smoke-" + Date.now().toString(36) + "-aaaaaa";
+    const dec1 = await app.inject({
+      method: "POST",
+      url: "/api/workorder/wo-ghost/decision",
+      headers: {
+        cookie: sessionCookie,
+        "content-type": "application/json",
+        "idempotency-key": idemKey,
+      },
+      payload: { decision: "approved" },
+    });
+    check("inject: decision avec key sur WO inexistant → 409",
+      dec1.statusCode === 409);
+
+    // 15. Replay même Idempotency-Key + même body → même statut (depuis le cache)
+    const dec2 = await app.inject({
+      method: "POST",
+      url: "/api/workorder/wo-ghost/decision",
+      headers: {
+        cookie: sessionCookie,
+        "content-type": "application/json",
+        "idempotency-key": idemKey,
+      },
+      payload: { decision: "approved" },
+    });
+    check("inject: replay même Idempotency-Key → même statut (409)",
+      dec2.statusCode === 409);
+
+    // 16. /api/auth/logout puis whoami → authenticated:false
+    const logout = await app.inject({
+      method: "POST",
+      url: "/api/auth/logout",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: logout → 200", logout.statusCode === 200);
+    const whoamiAfter = await app.inject({
+      method: "GET",
+      url: "/api/auth/whoami",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: whoami après logout → authenticated:false",
+      whoamiAfter.json().authenticated === false);
+  } finally {
+    await app.close();
+  }
+}
+
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
 process.exit(fail > 0 ? 1 : 0);
