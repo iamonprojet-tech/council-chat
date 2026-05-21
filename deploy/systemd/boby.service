@@ -17,7 +17,9 @@ SyslogIdentifier=boby
 
 # Sécurité
 ProtectSystem=strict
-ReadWritePaths=/home/ubuntu/council-chat/data /home/ubuntu/.config/council-chat /home/ubuntu/council-chat/dist
+# /home/ubuntu/.doppler : fallback secrets local (doppler run l'écrit au boot
+# pour résilience en cas d'outage Doppler). Sans ça, doppler exit code=1.
+ReadWritePaths=/home/ubuntu/council-chat/data /home/ubuntu/.config/council-chat /home/ubuntu/.doppler
 ProtectHome=read-only
 NoNewPrivileges=true
 PrivateTmp=true
