@@ -4,6 +4,33 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>boby — cockpit IA local</title>
+    <script>
+      // Kill-switch SW + caches (bug textarea 21 mai 2026 — refonte UI cassée).
+      // Tourne UNE seule fois pour purger ancien SW + caches + reload propre.
+      (function () {
+        if (!('serviceWorker' in navigator)) return;
+        var FLAG = 'boby-sw-kill-v5';
+        if (sessionStorage.getItem(FLAG) === 'done') return;
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          var needsReload = regs.length > 0;
+          Promise.all(regs.map(function (r) { return r.unregister(); }))
+            .then(function () {
+              return caches && caches.keys
+                ? caches.keys().then(function (ks) {
+                    return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+                  })
+                : null;
+            })
+            .then(function () {
+              sessionStorage.setItem(FLAG, 'done');
+              if (needsReload) location.reload();
+            })
+            .catch(function () {
+              sessionStorage.setItem(FLAG, 'done');
+            });
+        });
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
