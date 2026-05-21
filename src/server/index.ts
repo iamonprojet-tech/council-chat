@@ -28,6 +28,8 @@ import { log } from "./logger.ts";
 import { getActiveRunCount, killAllActiveRuns } from "./executor.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
 import { configureWebPush } from "./push/vapid.ts";
+import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./telegram/index.ts";
+import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
@@ -72,6 +74,24 @@ try {
   log("event", { msg: "VAPID init failed (push notifications désactivées)", err: String(err) });
 }
 
+// 4b. Telegram bot (canal de pilotage mobile principal). Si pas de token
+// dans l'env, le module reste silencieux — boby continue à tourner normalement.
+setActiveRunCountProvider(getActiveRunCount);
+let telegramHandle: TelegramBootstrapResult = { enabled: false };
+try {
+  telegramHandle = await initTelegram();
+  if (telegramHandle.enabled) {
+    log("event", {
+      msg: "telegram bot actif",
+      bot_username: telegramHandle.botUsername ?? null,
+    });
+  } else {
+    log("event", { msg: "telegram bot inactif", reason: telegramHandle.reason });
+  }
+} catch (err) {
+  log("event", { msg: "telegram init failed", err: String(err) });
+}
+
 // 5. Nettoyage périodique des sessions et idempotency-keys expirées.
 setInterval(() => {
   try {
@@ -100,6 +120,11 @@ function gracefulShutdown(sig: string): void {
     killAllActiveRuns();
   } catch {
     /* best-effort */
+  }
+  // Stop propre du poller Telegram (sinon l'event loop reste ouvert
+  // sur le long-polling et le process ne sort jamais).
+  if (telegramHandle.enabled) {
+    stopTelegram(telegramHandle).catch(() => undefined);
   }
   // Laisse 500 ms au killTree pour se propager.
   setTimeout(() => process.exit(0), 500).unref();
