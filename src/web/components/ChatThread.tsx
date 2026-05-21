@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import hljs from "highlight.js/lib/common";
+import "highlight.js/styles/github-dark.css";
 import type { Message } from "../lib/types.ts";
 import { AILogo } from "./AILogo.tsx";
 
@@ -62,6 +64,18 @@ function CodeBlock({
       setTimeout(() => setCopied(false), 1400);
     });
   };
+  const highlighted = useMemo(() => {
+    try {
+      if (lang && hljs.getLanguage(lang)) {
+        return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+      }
+      return hljs.highlightAuto(code).value;
+    } catch {
+      return code.replace(/[&<>"]/g, (c) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
+      );
+    }
+  }, [code, lang]);
   return (
     <div className="codeblock">
       <div className="codeblock__head">
@@ -71,7 +85,10 @@ function CodeBlock({
         </button>
       </div>
       <pre className="codeblock__pre">
-        <code>{code}</code>
+        <code
+          className={`hljs ${lang ? `language-${lang}` : ""}`}
+          dangerouslySetInnerHTML={{ __html: highlighted }}
+        />
       </pre>
     </div>
   );
