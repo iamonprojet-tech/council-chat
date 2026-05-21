@@ -90,10 +90,19 @@ function ensureLanguage(raw: string): Promise<boolean> {
   return p;
 }
 
+// Escape complet : couvre les 5 chars OWASP pour HTML body + attribute
+// (avant on manquait ' et /, qui sont des vecteurs XSS dans certains
+// contextes d'attribut). Audit B #10.
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+  "/": "&#x2F;",
+};
 function escapeHtml(s: string): string {
-  return s.replace(/[&<>"]/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
-  );
+  return s.replace(/[&<>"'/]/g, (c) => HTML_ESCAPE_MAP[c] ?? c);
 }
 
 const ROUND_LABELS: Record<number, string> = {

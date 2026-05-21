@@ -83,9 +83,15 @@ export function CommandCenter({
         <div className="cc-welcome__section-head">
           <span className="cc-welcome__section-title">
             Agents disponibles
-            <span className="cc-welcome__count">
-              {selected.length}/{connectors.length} actifs
-            </span>
+            {connectors.length === 0 ? (
+              <span className="cc-welcome__count cc-welcome__count--empty">
+                aucun connecteur chargé
+              </span>
+            ) : (
+              <span className="cc-welcome__count">
+                {selected.length}/{connectors.length} actifs
+              </span>
+            )}
           </span>
           <button
             className="cc-welcome__all"

@@ -746,7 +746,7 @@ textarea, input, select { font: inherit; }
   background: rgba(251, 191, 36, .05);
 }
 
-.alerts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 9; }
+/* .alerts géré par le bloc Command Center plus bas (bas-droite avec slide-in) */
 .alert {
   background: linear-gradient(135deg, #3a2330, #2a1820);
   border: 1px solid var(--red); color: #ffd5d5;
@@ -3214,3 +3214,4 @@ textarea, input, select { font: inherit; }
 .cc-shell--focus .cc-main:has(.cc-secondary) { grid-template-columns: 56px 1fr !important; }
 /* Mobile : NavDock reste accessible en bandeau horizontal en haut du main (au lieu de display:none) */
 @media (max-width: 640px) { .cc-navdock { display: flex !important; flex-direction: row !important; padding: 6px !important; overflow-x: auto; gap: 4px; } .cc-navdock { aspect-ratio: auto; min-height: 44px; max-height: 44px; } .cc-navdock__items { flex-direction: row; gap: 6px; } .cc-navdock__item { width: 36px !important; height: 36px; aspect-ratio: 1; flex-shrink: 0; } .cc-navdock__item[title]::after { left: 50%; top: calc(100% + 6px); transform: translateX(-50%) translateY(-4px); } .cc-navdock__item:hover::after { transform: translateX(-50%) translateY(0); } .cc-navdock__item--active::before { left: 25%; right: 25%; top: -7px; bottom: auto; height: 3px; width: auto; border-radius: 0 0 3px 3px; } .cc-main { grid-template-rows: 44px 1fr !important; grid-template-columns: 1fr !important; } .cc-main:has(.cc-secondary) { grid-template-columns: 1fr !important; grid-template-rows: 44px auto 1fr !important; } .cc-navdock { grid-column: 1 / -1; grid-row: 1; } .cc-secondary { grid-column: 1 / -1; max-height: 30vh; } .cc-center { grid-column: 1 / -1; } }
+.cc-welcome__count--empty { color: var(--cc-status-error); background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.25); font-style: italic; }
