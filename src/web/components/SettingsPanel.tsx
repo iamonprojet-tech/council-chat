@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Settings } from "../lib/api.ts";
 import type { ConnectorInfo } from "../lib/types.ts";
 import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
+import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -17,13 +18,27 @@ interface Props {
 export function SettingsPanel(props: Props): React.ReactElement {
   const [root, setRoot] = useState("");
   const roots = props.settings?.allowedRoots ?? [];
+  // Focus trap + Escape (audit A #20).
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useDrawerFocus(drawerRef, props.onClose);
 
   return (
-    <div className="drawer">
+    <div
+      className="drawer"
+      ref={drawerRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Paramètres"
+      tabIndex={-1}
+    >
       <div className="drawer__head">
         Paramètres
         <span className="appbar__spacer" />
-        <button className="drawer__close" onClick={props.onClose}>
+        <button
+          className="drawer__close"
+          onClick={props.onClose}
+          aria-label="Fermer les paramètres"
+        >
           ×
         </button>
       </div>

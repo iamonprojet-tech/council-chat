@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import type { GenerateResult } from "../lib/api.ts";
 import type { WorkOrder } from "../lib/types.ts";
+import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 
 export interface ExecState {
   runId: string;
@@ -32,6 +33,9 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
 
   const logEndRef = useRef<HTMLDivElement>(null);
   const logBoxRef = useRef<HTMLDivElement>(null);
+  // Focus trap + Escape (audit A #20).
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useDrawerFocus(drawerRef, props.onClose);
 
   // Stepper horizontal calculations
   const steps = ["Cible", "Approbation", "Exécution"];
@@ -70,11 +74,23 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
   ) ?? [];
 
   return (
-    <div className="drawer">
+    <div
+      className="drawer"
+      ref={drawerRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cockpit Work Order"
+      tabIndex={-1}
+    >
       <div className="drawer__head">
         <span>🐶 Cockpit Work Order</span>
         <span className="appbar__spacer" />
-        <button className="drawer__close" onClick={props.onClose} title="Fermer le panneau">
+        <button
+          className="drawer__close"
+          onClick={props.onClose}
+          title="Fermer le panneau"
+          aria-label="Fermer le cockpit Work Order"
+        >
           ×
         </button>
       </div>

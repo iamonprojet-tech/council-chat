@@ -50,6 +50,26 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
   { value: "discussion", label: "Mode Discussion", hint: "Conversation libre" },
 ];
 
+// Catalogue statique des actions de la palette. Le tag `action` est résolu
+// au runtime par invokeCommand() ci-dessous avec les callbacks props.
+// Évite de reconstruire un objet à chaque render (audit B #14).
+type PaletteAction =
+  | { kind: "exec"; cmd: string }
+  | { kind: "settings" };
+
+const COMMAND_DEFS: ReadonlyArray<{
+  label: string;
+  hint: string;
+  action: PaletteAction;
+}> = [
+  { label: "Work Order",            hint: "Générer un brief d'exécution", action: { kind: "exec", cmd: "wo" } },
+  { label: "Nouvelle conversation", hint: "Vider le thread actuel",       action: { kind: "exec", cmd: "clear" } },
+  { label: "Auto-vérification",     hint: "Lance la self-check IA",       action: { kind: "exec", cmd: "verify" } },
+  { label: "Estimer coût",          hint: "Coût tokens du thread",        action: { kind: "exec", cmd: "cost" } },
+  { label: "Test notification",     hint: "Push de test",                 action: { kind: "exec", cmd: "test-push" } },
+  { label: "Ouvrir Paramètres",     hint: "Drawer Settings",              action: { kind: "settings" } },
+];
+
 function matches(query: string, label: string): boolean {
   if (!query) return true;
   return label.toLowerCase().includes(query.toLowerCase());
@@ -152,55 +172,7 @@ export function CommandPalette(props: Props): ReactElement | null {
       },
     }));
 
-    const commandDefs: Array<{
-      label: string;
-      hint: string;
-      run: () => void | Promise<void>;
-    }> = [
-      {
-        label: "Work Order",
-        hint: "Générer un brief d'exécution",
-        run: async () => {
-          await onExecuteCommand("wo");
-        },
-      },
-      {
-        label: "Nouvelle conversation",
-        hint: "Vider le thread actuel",
-        run: async () => {
-          await onExecuteCommand("clear");
-        },
-      },
-      {
-        label: "Auto-vérification",
-        hint: "Lance la self-check IA",
-        run: async () => {
-          await onExecuteCommand("verify");
-        },
-      },
-      {
-        label: "Estimer coût",
-        hint: "Coût tokens du thread",
-        run: async () => {
-          await onExecuteCommand("cost");
-        },
-      },
-      {
-        label: "Test notification",
-        hint: "Push de test",
-        run: async () => {
-          await onExecuteCommand("test-push");
-        },
-      },
-      {
-        label: "Ouvrir Paramètres",
-        hint: "Drawer Settings",
-        run: () => {
-          onToggleSettings();
-        },
-      },
-    ];
-    const cmdItems: PaletteItem[] = commandDefs
+    const cmdItems: PaletteItem[] = COMMAND_DEFS
       .filter((c) => matches(query, c.label))
       .map((c, i) => ({
         id: `cmd:${i}`,
@@ -208,7 +180,16 @@ export function CommandPalette(props: Props): ReactElement | null {
         icon: "▶",
         label: c.label,
         hint: c.hint,
-        run: c.run,
+        run: async () => {
+          switch (c.action.kind) {
+            case "exec":
+              await onExecuteCommand(c.action.cmd);
+              break;
+            case "settings":
+              onToggleSettings();
+              break;
+          }
+        },
       }));
 
     const out: Section[] = [];
@@ -268,18 +249,21 @@ export function CommandPalette(props: Props): ReactElement | null {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
         return;
       }
       if (e.key === "ArrowDown" || e.key === "Tab") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setActiveIndex((i) => (flatItems.length === 0 ? 0 : (i + 1) % flatItems.length));
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setActiveIndex((i) =>
           flatItems.length === 0 ? 0 : (i - 1 + flatItems.length) % flatItems.length,
         );
@@ -288,6 +272,7 @@ export function CommandPalette(props: Props): ReactElement | null {
       if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         void runItem(flatItems[activeIndex]);
       }
     };
