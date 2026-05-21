@@ -11,7 +11,7 @@ Cette spécification définit l'infrastructure système finale du cockpit **boby
 *   **Ressources** : 6 vCores, 12 Go RAM, 100 Go SSD + 50 Go disque additionnel.
 *   **Services hébergés** :
     *   Orchestrateur Fastify (`council-chat`) sur port local `3000`.
-    *   Base PostgreSQL (base principale de boby) + Litestream répliquant le WAL vers Cloudflare R2 (Rétention continue).
+    *   Base SQLite (`data/council.sqlite` via `node:sqlite`) + Litestream répliquant le WAL SQLite vers Cloudflare R2 (rétention continue).
     *   Reverse Proxy Caddy.
     *   MLflow Model Registry local.
     *   Loki local (stockage des logs forensiques).

@@ -121,11 +121,13 @@ class VLLMClient(LLMClient):
         )
 
 
-def _mean_logprob_to_confidence(logprobs_obj: dict | None) -> float | None:
+def _mean_logprob_to_confidence(
+    logprobs_obj: dict[str, list[float | None]] | None,
+) -> float | None:
     """vLLM renvoie token_logprobs : list[float|None]. Convertit en proba moyenne ∈ [0,1]."""
     if not logprobs_obj:
         return None
-    token_logprobs = logprobs_obj.get("token_logprobs") or []
+    token_logprobs: list[float | None] = logprobs_obj.get("token_logprobs") or []
     valid = [lp for lp in token_logprobs if lp is not None]
     if not valid:
         return None

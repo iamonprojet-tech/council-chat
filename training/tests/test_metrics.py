@@ -28,7 +28,7 @@ def make_result(
     )
 
 
-def test_pass_at_1_only_counts_first_attempts():
+def test_pass_at_1_only_counts_first_attempts() -> None:
     results = [
         make_result("t1", 1, EvalStatus.PASS),
         make_result("t1", 2, EvalStatus.FAIL),
@@ -38,11 +38,11 @@ def test_pass_at_1_only_counts_first_attempts():
     assert pass_at_1(results) == 2 / 3
 
 
-def test_pass_at_1_empty_returns_zero():
+def test_pass_at_1_empty_returns_zero() -> None:
     assert pass_at_1([]) == 0.0
 
 
-def test_recovery_at_3_counts_task_solved_in_k_or_fewer():
+def test_recovery_at_3_counts_task_solved_in_k_or_fewer() -> None:
     results = [
         make_result("t1", 1, EvalStatus.FAIL),
         make_result("t1", 2, EvalStatus.FAIL),
@@ -55,7 +55,7 @@ def test_recovery_at_3_counts_task_solved_in_k_or_fewer():
     assert recovery_at_k(results, 3) == 2 / 3
 
 
-def test_recovery_at_1_equals_pass_at_1_when_one_attempt_each():
+def test_recovery_at_1_equals_pass_at_1_when_one_attempt_each() -> None:
     results = [
         make_result("t1", 1, EvalStatus.PASS),
         make_result("t2", 1, EvalStatus.FAIL),
@@ -63,7 +63,7 @@ def test_recovery_at_1_equals_pass_at_1_when_one_attempt_each():
     assert recovery_at_k(results, 1) == pass_at_1(results)
 
 
-def test_latency_percentiles_sorted_correctly():
+def test_latency_percentiles_sorted_correctly() -> None:
     results = [make_result(f"t{i}", 1, EvalStatus.PASS, latency_ms=float(i)) for i in range(1, 101)]
     avg, p50, p95, p99 = latency_percentiles(results)
     assert avg == 50.5
@@ -72,27 +72,27 @@ def test_latency_percentiles_sorted_correctly():
     assert 99.0 <= p99 <= 100.0
 
 
-def test_ece_zero_when_perfectly_calibrated():
+def test_ece_zero_when_perfectly_calibrated() -> None:
     confidences = [0.05, 0.95, 0.05, 0.95]
     correct = [False, True, False, True]
     assert expected_calibration_error(confidences, correct, n_bins=10) < 0.1
 
 
-def test_ece_high_when_systematically_overconfident():
+def test_ece_high_when_systematically_overconfident() -> None:
     confidences = [0.95] * 10
     correct = [False] * 10
     assert expected_calibration_error(confidences, correct, n_bins=10) > 0.5
 
 
-def test_brier_perfect_predictions():
+def test_brier_perfect_predictions() -> None:
     assert brier_score([1.0, 0.0, 1.0], [True, False, True]) == 0.0
 
 
-def test_brier_worst_case():
+def test_brier_worst_case() -> None:
     assert brier_score([1.0, 0.0], [False, True]) == 1.0
 
 
-def test_compute_run_metrics_aggregates_all_fields():
+def test_compute_run_metrics_aggregates_all_fields() -> None:
     results = [
         make_result("t1", 1, EvalStatus.PASS, latency_ms=50.0, confidence=0.9),
         make_result("t2", 1, EvalStatus.FAIL, latency_ms=80.0, confidence=0.3),

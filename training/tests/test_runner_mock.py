@@ -20,7 +20,7 @@ def make_task(task_id: str, expected_substrings: list[str]) -> SchoolTask:
     )
 
 
-async def test_run_task_passes_when_mock_outputs_match():
+async def test_run_task_passes_when_mock_outputs_match() -> None:
     task = make_task("t1", ["return"])
     client = MockLLMClient(scripted_responder=lambda _p: ("return 42;", 0.7))
     sandbox = StubSandbox()
@@ -30,7 +30,7 @@ async def test_run_task_passes_when_mock_outputs_match():
     assert results[0].attempt_number == 1
 
 
-async def test_run_task_retries_until_pass():
+async def test_run_task_retries_until_pass() -> None:
     task = make_task("t2", ["correct"])
     call_count = {"n": 0}
 
@@ -46,7 +46,7 @@ async def test_run_task_retries_until_pass():
     assert results[1].status == EvalStatus.PASS
 
 
-async def test_run_task_gives_up_after_max_attempts():
+async def test_run_task_gives_up_after_max_attempts() -> None:
     task = make_task("t3", ["never matches"])
     client = MockLLMClient(scripted_responder=lambda _p: ("nope", 0.1))
     sandbox = StubSandbox()
@@ -55,7 +55,7 @@ async def test_run_task_gives_up_after_max_attempts():
     assert all(r.status == EvalStatus.FAIL for r in results)
 
 
-async def test_run_suite_aggregates_metrics_correctly():
+async def test_run_suite_aggregates_metrics_correctly() -> None:
     tasks = [
         make_task("t1", ["alpha"]),
         make_task("t2", ["beta"]),

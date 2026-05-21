@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 
-class EvalStatus(str, Enum):
+class EvalStatus(StrEnum):
     PASS = "pass"
     FAIL = "fail"
     TIMEOUT = "timeout"
