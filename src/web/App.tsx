@@ -9,6 +9,14 @@ import { LoginScreen } from "./components/LoginScreen.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
+import { Topbar } from "./components/Topbar.tsx";
+import { NavDock, type NavId } from "./components/NavDock.tsx";
+import { SystemOverview } from "./components/SystemOverview.tsx";
+import { ActivityFeed, type ActivityEvent } from "./components/ActivityFeed.tsx";
+import { UsageChart } from "./components/UsageChart.tsx";
+import { AgentBar } from "./components/AgentBar.tsx";
+import { Statusbar } from "./components/Statusbar.tsx";
+import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 
 
@@ -53,6 +61,22 @@ export function App(): React.ReactElement {
   const [ctxBusy, setCtxBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
+
+  // --- Command Center state ---
+  const [activeNav, setActiveNav] = useState<NavId>("chats");
+  const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
+
+  const pushActivity = (ev: Omit<ActivityEvent, "id" | "ts">): void => {
+    const full: ActivityEvent = {
+      ...ev,
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      ts: Date.now(),
+    };
+    setActivityEvents((arr) => {
+      const next = [...arr, full];
+      return next.length > 200 ? next.slice(-200) : next;
+    });
+  };
 
   // --- Cost & Budget State ---
   const [dailyBudget, setDailyBudget] = useState<number>(() => {
@@ -264,6 +288,11 @@ export function App(): React.ReactElement {
   function onEvent(e: ServerEvent): void {
     if (e.type === "message.created") {
       setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
+      pushActivity({
+        kind: "msg",
+        actor: e.message.author_name,
+        text: e.message.role === "user" ? "prompt envoyé" : "réponse démarrée",
+      });
     } else if (e.type === "message.chunk") {
       setMessages((m) =>
         m.map((x) => (x.id === e.messageId ? { ...x, content: x.content + e.delta } : x)),
@@ -274,14 +303,22 @@ export function App(): React.ReactElement {
       );
     } else if (e.type === "turn.complete") {
       setBusy(false);
+      pushActivity({ kind: "turn", text: "tour terminé" });
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
+      pushActivity({ kind: "system", text: "discussion stoppée" });
     } else if (e.type === "error") {
       pushAlert(e.message);
       playErrorSound();
+      pushActivity({ kind: "error", text: e.message });
     } else if (e.type === "cooldown") {
       pushAlert(`${e.connectorName} en cooldown (${e.reason}).`);
       playCooldownSound();
+      pushActivity({
+        kind: "error",
+        actor: e.connectorName,
+        text: `cooldown (${e.reason})`,
+      });
     } else if (e.type === "executor.log") {
       setExec((x) =>
         x
@@ -600,14 +637,41 @@ export function App(): React.ReactElement {
 
   const dailyCost = historicalCosts[historicalCosts.length - 1] ?? 0;
 
-  const maxCost = Math.max(...historicalCosts, 0.1);
-  const sparklinePoints = historicalCosts
-    .map((cost, idx) => {
-      const x = (idx / 6) * 60 + 5;
-      const y = 15 - (cost / maxCost) * 12;
-      return `${x},${y}`;
-    })
-    .join(" ");
+  // Tokens & costs par agent (pour Topbar + AgentBar)
+  const tokenCount = messages.reduce(
+    (acc, m) => acc + Math.floor(m.content.length / 4),
+    0,
+  );
+  const costsByAgent: Record<string, number> = (() => {
+    const acc: Record<string, number> = {};
+    for (const m of messages) {
+      if (m.status !== "done" || !m.content) continue;
+      const approxTokens = m.content.length / 4;
+      let rate = 0;
+      if (m.author_id === "claude") rate = m.role === "user" ? 0.000003 : 0.000015;
+      else if (m.author_id === "codex") rate = m.role === "user" ? 0.0000025 : 0.000010;
+      else if (m.author_id === "gemini") rate = m.role === "user" ? 0.00000125 : 0.000005;
+      else if (m.author_id === "kimi") rate = m.role === "user" ? 0.000001 : 0.000004;
+      else if (m.author_id === "perplexity") rate = m.role === "user" ? 0.000005 : 0.000015;
+      else if (m.author_id === "mock") rate = 0.0000001;
+      acc[m.author_id] = (acc[m.author_id] ?? 0) + approxTokens * rate;
+    }
+    return acc;
+  })();
+
+  const promptBudget = (): void => {
+    const val = prompt(
+      "Définir la limite de budget quotidien (USD) :",
+      String(dailyBudget),
+    );
+    if (val) {
+      const parsed = parseFloat(val);
+      if (!isNaN(parsed) && parsed > 0) {
+        setDailyBudget(parsed);
+        localStorage.setItem("boby.dailyBudget", String(parsed));
+      }
+    }
+  };
 
   if (authState === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;
@@ -617,183 +681,193 @@ export function App(): React.ReactElement {
   }
 
   return (
-    <div className="app">
-      <header className="appbar">
-        <div className="appbar__brand">
-          🐶 boby <span style={{ color: "var(--accent)", fontWeight: 500, fontSize: 12 }}>v0.2</span>
-        </div>
-        <div className="modes">
-          {(["direct", "group", "debate", "discussion"] as Mode[]).map((m) => (
-            <button
-              key={m}
-              className={`mode-btn ${mode === m ? "mode-btn--active" : ""}`}
-              onClick={() => setMode(m)}
-            >
-              {MODE_LABEL[m]}
-            </button>
-          ))}
-        </div>
-        <span className="appbar__spacer" />
-        <button
-          className={`btn btn--ghost btn--sm ${rightPanelOpen && drawer !== "settings" ? "btn--active" : ""}`}
-          onClick={() => {
-            if (drawer === "settings") {
+    <div className="cc-shell">
+      <Topbar
+        projectName={currentProject?.name ?? null}
+        mode={mode}
+        connectors={connectors}
+        selected={selected}
+        tokenCount={tokenCount}
+        sessionCost={sessionCost}
+        onOpenSearch={() => setIsCommandPaletteOpen(true)}
+      />
+
+      <div className="cc-main">
+        <NavDock
+          activeId={activeNav}
+          onSelect={(id) => {
+            setActiveNav(id);
+            if (id === "settings") {
+              setDrawer("settings");
+            } else if (id === "workorders") {
               setDrawer(null);
               setRightPanelOpen(true);
             } else {
-              setRightPanelOpen(!rightPanelOpen);
+              setDrawer(null);
             }
           }}
-        >
-          Work order
-        </button>
-        <button
-          className={`btn btn--ghost btn--sm ${drawer === "settings" ? "btn--active" : ""}`}
-          onClick={() => {
-            if (drawer === "settings") setDrawer(null);
-            else setDrawer("settings");
-          }}
-        >
-          Paramètres
-        </button>
-      </header>
+          unreadAlerts={alerts.length}
+        />
 
-      <div className="layout">
-        {/* Colonne gauche (Sidebar gauche) */}
-        {leftPanelOpen && (
-          <aside className="sidebar-left">
-            <div className="sidebar-left__section">
-              <div className="sidebar-left__section-header">
-                <span>Projets</span>
-                <button 
-                  className="sidebar-left__add-btn" 
-                  onClick={() => setShowNewProjForm(!showNewProjForm)}
-                  title="Nouveau projet"
-                >
-                  {showNewProjForm ? "×" : "+"}
-                </button>
-              </div>
-
-              {showNewProjForm && (
-                <div className="sidebar-left__form">
-                  <input
-                    autoFocus
-                    placeholder="Nom du projet"
-                    value={newProjName}
-                    onChange={(e) => setNewProjName(e.target.value)}
-                    disabled={newProjBusy}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void submitNewProject();
-                      else if (e.key === "Escape") setShowNewProjForm(false);
-                    }}
-                  />
-                  <input
-                    placeholder="Chemin d'accès (optionnel)"
-                    value={newProjPath}
-                    onChange={(e) => setNewProjPath(e.target.value)}
-                    disabled={newProjBusy}
-                  />
-                  <div className="sidebar-left__form-actions">
-                    <button 
-                      className="btn btn--primary btn--sm" 
-                      disabled={newProjBusy || !newProjName.trim()} 
-                      onClick={() => void submitNewProject()}
-                    >
-                      {newProjBusy ? "…" : "Créer"}
-                    </button>
-                    <button 
-                      className="btn btn--sm btn--ghost" 
-                      onClick={() => setShowNewProjForm(false)}
-                    >
-                      Annuler
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="sidebar-left__list">
-                <button
-                  className={`sidebar-left__item ${!currentProject ? "sidebar-left__item--active" : ""}`}
-                  onClick={clearProject}
-                >
-                  <span className="sidebar-left__dot" style={{ background: "#7c8094" }} />
-                  <span className="sidebar-left__item-name">Sans projet</span>
-                </button>
-                
-                {projects.map((p) => (
+        {/* Secondary panel : projets / conversations selon activeNav */}
+        {(activeNav === "projects" || activeNav === "chats") && (
+          <aside className="cc-secondary">
+            {activeNav === "projects" ? (
+              <>
+                <div className="cc-secondary__header">
+                  <span>Projets</span>
                   <button
-                    key={p.id}
-                    className={`sidebar-left__item ${currentProject?.id === p.id ? "sidebar-left__item--active" : ""}`}
-                    onClick={() => switchProject(p)}
-                    title={p.root_path ?? ""}
+                    className="cc-secondary__add"
+                    onClick={() => setShowNewProjForm(!showNewProjForm)}
+                    title="Nouveau projet"
                   >
-                    <span className="sidebar-left__dot" style={{ background: p.color }} />
-                    <span className="sidebar-left__item-name">{p.name}</span>
+                    {showNewProjForm ? "×" : "+"}
                   </button>
-                ))}
-              </div>
-            </div>
+                </div>
 
-            <div className="sidebar-left__section">
-              <div className="sidebar-left__section-header">
-                <span>Conversations</span>
-                <button 
-                  className="sidebar-left__add-btn" 
-                  onClick={() => void handleCreateConversation()}
-                  title="Nouvelle conversation"
-                >
-                  +
-                </button>
-              </div>
-
-              <div className="sidebar-left__list">
-                {conversations
-                  .filter((c) => c.project_id === (currentProject?.id ?? null))
-                  .map((c) => (
-                    <button
-                      key={c.id}
-                      className={`sidebar-left__item ${conversationId === c.id ? "sidebar-left__item--active" : ""}`}
-                      onClick={() => void handleSelectConversation(c.id)}
-                      title={c.title}
-                    >
-                      <span className="sidebar-left__icon">💬</span>
-                      <span className="sidebar-left__item-name">{c.title}</span>
-                    </button>
-                  ))}
-                {conversations.filter((c) => c.project_id === (currentProject?.id ?? null)).length === 0 && (
-                  <div className="sidebar-left__empty">
-                    Aucune conversation
+                {showNewProjForm && (
+                  <div className="cc-secondary__form">
+                    <input
+                      autoFocus
+                      placeholder="Nom du projet"
+                      value={newProjName}
+                      onChange={(e) => setNewProjName(e.target.value)}
+                      disabled={newProjBusy}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void submitNewProject();
+                        else if (e.key === "Escape") setShowNewProjForm(false);
+                      }}
+                    />
+                    <input
+                      placeholder="Chemin d'accès (optionnel)"
+                      value={newProjPath}
+                      onChange={(e) => setNewProjPath(e.target.value)}
+                      disabled={newProjBusy}
+                    />
+                    <div className="cc-secondary__form-actions">
+                      <button
+                        className="btn btn--primary btn--sm"
+                        disabled={newProjBusy || !newProjName.trim()}
+                        onClick={() => void submitNewProject()}
+                      >
+                        {newProjBusy ? "…" : "Créer"}
+                      </button>
+                      <button
+                        className="btn btn--sm btn--ghost"
+                        onClick={() => setShowNewProjForm(false)}
+                      >
+                        Annuler
+                      </button>
+                    </div>
                   </div>
                 )}
-              </div>
-            </div>
 
-            <div className="sidebar-left__footer">
-              <div className="status-indicator">
-                <span className={`dot dot--${connected ? "on" : "off"}`} />
-                <span>WS: {connected ? "Connecté" : "Hors-ligne"}</span>
-              </div>
-              <div className="status-indicator">
-                <span className={`dot dot--${connected ? "on" : "off"}`} />
-                <span>Serveur: {connected ? "Actif" : "Inactif"}</span>
-              </div>
-              <div className="status-indicator">
-                <span className="status-indicator__lock">🔒</span>
-                <span>Keychain: Actif</span>
-              </div>
-            </div>
+                <div className="cc-secondary__list">
+                  <button
+                    className={`cc-secondary__item ${!currentProject ? "cc-secondary__item--active" : ""}`}
+                    onClick={clearProject}
+                  >
+                    <span
+                      className="cc-secondary__dot"
+                      style={{ background: "#7c8094" }}
+                    />
+                    <span>Sans projet</span>
+                  </button>
+                  {projects.map((p) => (
+                    <button
+                      key={p.id}
+                      className={`cc-secondary__item ${currentProject?.id === p.id ? "cc-secondary__item--active" : ""}`}
+                      onClick={() => switchProject(p)}
+                      title={p.root_path ?? ""}
+                    >
+                      <span
+                        className="cc-secondary__dot"
+                        style={{ background: p.color }}
+                      />
+                      <span>{p.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="cc-secondary__header">
+                  <span>Conversations</span>
+                  <button
+                    className="cc-secondary__add"
+                    onClick={() => void handleCreateConversation()}
+                    title="Nouvelle conversation"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <div className="cc-secondary__list">
+                  {conversations
+                    .filter(
+                      (c) =>
+                        c.project_id === (currentProject?.id ?? null),
+                    )
+                    .map((c) => (
+                      <button
+                        key={c.id}
+                        className={`cc-secondary__item ${conversationId === c.id ? "cc-secondary__item--active" : ""}`}
+                        onClick={() => void handleSelectConversation(c.id)}
+                        title={c.title}
+                      >
+                        <span className="cc-secondary__icon">💬</span>
+                        <span>{c.title}</span>
+                      </button>
+                    ))}
+                  {conversations.filter(
+                    (c) => c.project_id === (currentProject?.id ?? null),
+                  ).length === 0 && (
+                    <div className="cc-secondary__empty">
+                      Aucune conversation
+                    </div>
+                  )}
+                </div>
+
+                <div className="cc-secondary__modes">
+                  <div className="cc-secondary__modes-label">Mode</div>
+                  {(["direct", "group", "debate", "discussion"] as Mode[]).map(
+                    (m) => (
+                      <button
+                        key={m}
+                        className={`cc-secondary__mode ${mode === m ? "cc-secondary__mode--active" : ""}`}
+                        onClick={() => setMode(m)}
+                      >
+                        {MODE_LABEL[m]}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </>
+            )}
           </aside>
         )}
-
-        {/* Colonne centrale (Main Chat) */}
-        <main className="chat">
+        {/* Center : chat dominant + agentbar */}
+        <main className="cc-center">
           <ContextBar
             contextPath={contextPath}
             busy={ctxBusy}
             onSet={setContext}
             onClear={clearContext}
           />
-          <ChatThread messages={messages} />
+          {messages.length === 0 ? (
+            <CommandCenter
+              connectors={connectors}
+              selected={selected}
+              mode={mode}
+              costsByAgent={costsByAgent}
+              onToggle={toggle}
+              onSelectAll={selectAll}
+              onSwitchMode={setMode}
+              onCommand={handleCommand}
+            />
+          ) : (
+            <ChatThread messages={messages} />
+          )}
           <Composer
             connectors={connectors}
             selected={selected}
@@ -810,125 +884,66 @@ export function App(): React.ReactElement {
             onSetContext={setContext}
             onCommand={handleCommand}
           />
+          <AgentBar
+            connectors={connectors}
+            selected={selected}
+            costsByAgent={costsByAgent}
+            onToggle={toggle}
+            onSelectAll={selectAll}
+          />
         </main>
 
-        {/* Colonne droite (Drawer Settings ou WorkOrder) */}
-        {drawer === "settings" ? (
-          <SettingsPanel
-            connectors={connectors}
-            settings={settings}
-            onKill={killSwitch}
-            onRefresh={refresh}
-            onAddRoot={addRoot}
-            onToggleVerify={toggleVerify}
-            onLogout={handleLogout}
-            onClose={() => setDrawer(null)}
-          />
-        ) : rightPanelOpen ? (
-          <WorkOrderPanel
-            generating={wo.generating}
-            result={wo.result}
-            woStatus={wo.status}
-            exec={exec}
-            onGenerate={generateWO}
-            onDecide={decideWO}
-            onRun={runExecutor}
-            onCancel={cancelRun}
-            onClose={() => setRightPanelOpen(false)}
-          />
-        ) : null}
+        {/* Right : SystemOverview + Activity + Usage OU Drawer (settings / workorders) */}
+        <aside className="cc-right">
+          {drawer === "settings" ? (
+            <SettingsPanel
+              connectors={connectors}
+              settings={settings}
+              onKill={killSwitch}
+              onRefresh={refresh}
+              onAddRoot={addRoot}
+              onToggleVerify={toggleVerify}
+              onLogout={handleLogout}
+              onClose={() => {
+                setDrawer(null);
+                setActiveNav("chats");
+              }}
+            />
+          ) : activeNav === "workorders" ? (
+            <WorkOrderPanel
+              generating={wo.generating}
+              result={wo.result}
+              woStatus={wo.status}
+              exec={exec}
+              onGenerate={generateWO}
+              onDecide={decideWO}
+              onRun={runExecutor}
+              onCancel={cancelRun}
+              onClose={() => setActiveNav("chats")}
+            />
+          ) : (
+            <>
+              <SystemOverview
+                connectors={connectors}
+                wsConnected={connected}
+              />
+              <ActivityFeed events={activityEvents} />
+              <UsageChart costs={historicalCosts} budget={dailyBudget} />
+            </>
+          )}
+        </aside>
       </div>
 
-      {/* Permanent Statusbar */}
-      <footer className="statusbar">
-        <div className="statusbar__section">
-          <span className="statusbar__title">APIs :</span>
-          <div className="statusbar__apis">
-            {connectors.map((c) => {
-              const isSel = selected.includes(c.id);
-              const hasErr = c.health && !c.health.ok;
-              const cooldown = c.health?.cooldownUntil && c.health.cooldownUntil > Date.now();
-              const latency = c.id === "claude" ? "120ms" : c.id === "codex" ? "180ms" : c.id === "gemini" ? "95ms" : "---";
-              
-              let statusClass = "statusbar__api--inactive";
-              let statusLabel = "offline";
-              if (c.enabled) {
-                if (hasErr || cooldown) {
-                  statusClass = "statusbar__api--error";
-                  statusLabel = cooldown ? "cooldown" : "erreur";
-                } else {
-                  statusClass = isSel ? "statusbar__api--active" : "statusbar__api--idle";
-                  statusLabel = isSel ? `actif (${latency})` : "prêt";
-                }
-              }
-              
-              return (
-                <div key={c.id} className={`statusbar__api ${statusClass}`} title={`${c.displayName} : ${statusLabel}`}>
-                  <span className="statusbar__api-dot" />
-                  <span className="statusbar__api-name">{c.id}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <span className="statusbar__divider" />
-
-        <div className="statusbar__section">
-          <span className="statusbar__title">Budget Quotidien :</span>
-          <div className="statusbar__budget">
-            <div className="statusbar__budget-progress">
-              <div 
-                className={`statusbar__budget-fill ${dailyCost >= dailyBudget ? "statusbar__budget-fill--over" : dailyCost >= dailyBudget * 0.8 ? "statusbar__budget-fill--warning" : ""}`}
-                style={{ width: `${Math.min(100, (dailyCost / dailyBudget) * 100)}%` }} 
-              />
-            </div>
-            <span className="statusbar__budget-text">
-              ${dailyCost.toFixed(3)} / ${dailyBudget.toFixed(2)}
-            </span>
-            <button 
-              type="button"
-              className="statusbar__budget-btn"
-              onClick={() => {
-                const val = prompt("Définir la limite de budget quotidien (USD) :", String(dailyBudget));
-                if (val) {
-                  const parsed = parseFloat(val);
-                  if (!isNaN(parsed) && parsed > 0) {
-                    setDailyBudget(parsed);
-                    localStorage.setItem("boby.dailyBudget", String(parsed));
-                  }
-                }
-              }}
-              title="Configurer la limite de budget"
-            >
-              ⚙️
-            </button>
-          </div>
-        </div>
-
-        <span className="statusbar__divider" />
-
-        <div className="statusbar__section">
-          <span className="statusbar__title">Coût Session :</span>
-          <span className="statusbar__session-cost">${sessionCost.toFixed(3)} USD</span>
-        </div>
-
-        <span className="statusbar__divider" />
-
-        <div className="statusbar__section" title="Historique des coûts (7 derniers jours)">
-          <span className="statusbar__title">Activité 7j :</span>
-          <svg className="statusbar__sparkline" width="70" height="18">
-            <polyline
-              fill="none"
-              stroke="var(--accent)"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={sparklinePoints}
-            />
-          </svg>
-        </div>
-      </footer>
+      <Statusbar
+        connectors={connectors}
+        selected={selected}
+        sessionCost={sessionCost}
+        dailyCost={dailyCost}
+        dailyBudget={dailyBudget}
+        historicalCosts={historicalCosts}
+        wsConnected={connected}
+        onSetBudget={promptBudget}
+      />
 
       <div className="alerts">
         {alerts.map((a) => (
