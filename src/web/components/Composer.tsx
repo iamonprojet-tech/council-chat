@@ -7,6 +7,7 @@ interface Props {
   mode: Mode;
   judgeId: string;
   busy: boolean;
+  connected: boolean;
   maxRounds: number;
   onToggle: (id: string) => void;
   onSelectAll: () => void;
@@ -27,7 +28,7 @@ const COMMANDS = [
 ];
 
 export function Composer(props: Props): React.ReactElement {
-  const { connectors, selected, mode, judgeId, busy, maxRounds } = props;
+  const { connectors, selected, mode, judgeId, busy, maxRounds, connected } = props;
   const [text, setText] = useState("");
   const [menuType, setMenuType] = useState<"mention" | "command" | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
@@ -229,6 +230,7 @@ export function Composer(props: Props): React.ReactElement {
         <button
           className={`chip chip--all ${allOn ? "chip--on" : ""}`}
           onClick={props.onSelectAll}
+          data-model="all"
         >
           @Tous
         </button>
@@ -241,8 +243,9 @@ export function Composer(props: Props): React.ReactElement {
               className={`chip ${on ? "chip--on" : ""} ${ko ? "chip--ko" : ""}`}
               title={c.health?.detail ?? "santé non vérifiée"}
               onClick={() => props.onToggle(c.id)}
+              data-model={c.id}
             >
-              <span className="chip__dot">{ko ? "○" : "●"}</span>@{c.displayName}
+              <span className="chip__dot"></span>@{c.displayName}
             </button>
           );
         })}
@@ -279,17 +282,21 @@ export function Composer(props: Props): React.ReactElement {
         <textarea
           ref={textareaRef}
           className="composer__input"
-          placeholder="Écris au conseil… (Tapez / pour les commandes, @ pour mentionner)"
+          placeholder={connected
+            ? "Écris au conseil… (Tapez / pour les commandes, @ pour mentionner)"
+            : "Tu peux écrire pendant la reconnexion — envoi dès que WS revient"}
           value={text}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
+          // Volontairement PAS disabled : on laisse Bibi taper même
+          // pendant une déconnexion temporaire. Le bouton est désactivé.
         />
         <button
-          className="btn btn--primary"
-          disabled={busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
+          className={connected ? "btn btn--primary" : "btn btn--secondary"}
+          disabled={busy || !connected || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
           onClick={send}
         >
-          {busy ? "…" : "Envoyer"}
+          {busy ? "…" : connected ? "Envoyer" : "Hors-ligne"}
         </button>
         {mode === "discussion" && busy && (
           <button className="btn btn--danger" onClick={props.onStop}>
