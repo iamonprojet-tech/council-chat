@@ -4,6 +4,38 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>boby — cockpit IA local</title>
+    <script>
+      // Kill-switch SW + caches (bug textarea 21 mai 2026 — refonte UI cassée).
+      // Tourne UNE seule fois par installation pour purger l'ancien SW + caches.
+      // Flag versionné en localStorage (pas sessionStorage) pour éviter de
+      // redéregistrer le SW à chaque nouveau tab/session, ce qui invalide la
+      // push subscription côté serveur (audit Codex PR #26 P2).
+      (function () {
+        if (!('serviceWorker' in navigator)) return;
+        var FLAG = 'boby-sw-kill-v5';
+        try {
+          if (localStorage.getItem(FLAG) === 'done') return;
+        } catch (_) { /* localStorage indisponible (mode privé strict) */ }
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          var needsReload = regs.length > 0;
+          Promise.all(regs.map(function (r) { return r.unregister(); }))
+            .then(function () {
+              return caches && caches.keys
+                ? caches.keys().then(function (ks) {
+                    return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+                  })
+                : null;
+            })
+            .then(function () {
+              try { localStorage.setItem(FLAG, 'done'); } catch (_) {}
+              if (needsReload) location.reload();
+            })
+            .catch(function () {
+              try { localStorage.setItem(FLAG, 'done'); } catch (_) {}
+            });
+        });
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

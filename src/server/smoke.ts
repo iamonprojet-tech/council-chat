@@ -13,6 +13,7 @@ import {
   decideWorkOrder,
   findDecisionsByTag,
   getClientCommand,
+  getConversation,
   getProjectMemory,
   getWorkOrder,
   insertAuditEvent,
@@ -1432,6 +1433,407 @@ console.log("\n[15] Pre-execution sandbox — worktree isolé (Phase 2.1)");
     check("verifyProjectPath rejette hors allowlist", threwForBadPath);
   } finally {
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* ok */ }
+  }
+}
+
+console.log("\n[16] PATCH /api/conversations/:id — handler extrait (audit A #25)");
+
+{
+  // Le handler patchConversation est extrait dans handlers/conversations.ts
+  // (refacto v0.3 pour testabilité). C'est LE MÊME code exécuté par
+  // l'endpoint Fastify dans index.ts:603 — on teste donc le vrai chemin.
+  const { patchConversation } = await import("./handlers/conversations.ts");
+
+  // Setup
+  const conv = createConversation("smoke-patch", "direct");
+  check("conversation créée pour les tests PATCH",
+    typeof conv.id === "string" && conv.title === "smoke-patch");
+
+  // --- HAPPY PATH ----------------------------------------------------------
+  const r1 = patchConversation(conv.id, { title: "smoke-patch-renamed" });
+  check("PATCH title seul → 200", r1.status === 200);
+  check("PATCH title seul → body.ok",
+    r1.body && (r1.body as { ok: boolean }).ok === true);
+  const c1 = getConversation(conv.id);
+  check("title persisté en DB", c1?.title === "smoke-patch-renamed");
+  check("mode inchangé après update title seul", c1?.mode === "direct");
+
+  const r2 = patchConversation(conv.id, { mode: "debate" });
+  check("PATCH mode seul → 200", r2.status === 200);
+  const c2 = getConversation(conv.id);
+  check("mode passé à debate", c2?.mode === "debate");
+  check("title inchangé après update mode seul",
+    c2?.title === "smoke-patch-renamed");
+
+  const r3 = patchConversation(conv.id, {
+    title: "smoke-patch-final",
+    mode: "discussion",
+  });
+  check("PATCH combiné title+mode → 200", r3.status === 200);
+  const c3 = getConversation(conv.id);
+  check("update combiné applique title", c3?.title === "smoke-patch-final");
+  check("update combiné applique mode", c3?.mode === "discussion");
+
+  const r4 = patchConversation(conv.id, {});
+  check("PATCH body vide → 200 (no-op)", r4.status === 200);
+
+  const rBoundary = patchConversation(conv.id, { title: "x".repeat(200) });
+  check("PATCH title 200 chars (limite) → 200", rBoundary.status === 200);
+
+  const rBoundary1 = patchConversation(conv.id, { title: "y" });
+  check("PATCH title 1 char (limite basse) → 200", rBoundary1.status === 200);
+
+  // --- ERREURS DE VALIDATION (400) -----------------------------------------
+  const e1 = patchConversation(conv.id, { mode: "evil-mode" });
+  check("PATCH mode invalide → 400", e1.status === 400);
+  check("PATCH mode invalide → error 'mode invalide'",
+    (e1.body as { error: string }).error === "mode invalide");
+
+  const e2 = patchConversation(conv.id, { mode: 42 });
+  check("PATCH mode non-string → 400", e2.status === 400);
+
+  const e3 = patchConversation(conv.id, { title: 42 });
+  check("PATCH title non-string → 400", e3.status === 400);
+  check("PATCH title non-string → error 'title doit être une string'",
+    (e3.body as { error: string }).error.includes("string"));
+
+  const e4 = patchConversation(conv.id, { title: "" });
+  check("PATCH title vide → 400", e4.status === 400);
+
+  const e5 = patchConversation(conv.id, { title: "x".repeat(201) });
+  check("PATCH title 201 chars → 400", e5.status === 400);
+  check("PATCH title trop long → error parle de '1-200'",
+    (e5.body as { error: string }).error.includes("1-200"));
+
+  const e6 = patchConversation(conv.id, { title: null });
+  check("PATCH title null → 400 (null n'est pas string)", e6.status === 400);
+
+  const e7 = patchConversation(conv.id, { mode: null });
+  check("PATCH mode null → 400 (null n'est pas string)", e7.status === 400);
+
+  // --- ERREURS DE RESSOURCE (404) ------------------------------------------
+  const eGhost = patchConversation("ghost-id-does-not-exist", {
+    title: "nope",
+  });
+  check("PATCH sur id inexistant → 404", eGhost.status === 404);
+  check("PATCH 404 → error 'Conversation introuvable'",
+    (eGhost.body as { error: string }).error === "Conversation introuvable");
+
+  // PATCH vide sur id inexistant : pas d'effet DB attendu, mais le handler
+  // retourne quand même 200 (updateConversation early-return true sans SQL).
+  // C'est le comportement actuel — documenté ici pour qu'une régression
+  // future le détecte.
+  const eEmptyGhost = patchConversation("ghost-id-2", {});
+  check("PATCH body vide sur ghost id → 200 (early-return updateConversation)",
+    eEmptyGhost.status === 200);
+
+  // --- SÉCURITÉ : contextPath smuggling --------------------------------------
+  // Le commentaire du handler dit explicitement : contextPath doit passer
+  // par /api/conversations/:id/context (validateContextPath). Si on tente
+  // de smuggler contextPath dans le body PATCH, il doit être IGNORÉ.
+  const beforeCtx = getConversation(conv.id)?.context_path;
+  const eSmuggle = patchConversation(conv.id, {
+    title: "ok",
+    contextPath: "/etc/passwd",
+  });
+  check("PATCH avec contextPath smuggled → toujours 200 (title accepté)",
+    eSmuggle.status === 200);
+  const afterCtx = getConversation(conv.id)?.context_path;
+  check("contextPath PAS modifié par le smuggling (sécurité)",
+    afterCtx === beforeCtx);
+
+  // Variante : tentative d'attaque avec UNIQUEMENT contextPath dans le body.
+  // Doit retourner 200 (no-op valide, comme body vide) sans toucher au context.
+  const eSmuggle2 = patchConversation(conv.id, {
+    contextPath: "/etc/shadow",
+  });
+  check("PATCH avec SEULEMENT contextPath → 200 (no-op)",
+    eSmuggle2.status === 200);
+  const afterCtx2 = getConversation(conv.id)?.context_path;
+  check("contextPath PAS modifié (attaque variante)",
+    afterCtx2 === beforeCtx);
+
+  // --- AUDIT TRAIL ---------------------------------------------------------
+  // Chaque mutation réussie doit créer un event "conversation.update".
+  const auditsBefore = listAuditEvents(500).filter(
+    (e) => e.kind === "conversation.update",
+  ).length;
+  patchConversation(conv.id, { title: "audit-check" });
+  const auditsAfter = listAuditEvents(500).filter(
+    (e) => e.kind === "conversation.update",
+  ).length;
+  check("PATCH réussi → 1 audit event 'conversation.update' créé",
+    auditsAfter === auditsBefore + 1);
+
+  // Erreur de validation → PAS d'audit event (le test : on en compte 1 de moins
+  // que prévu si la guard n'arrête pas).
+  const auditsBefore2 = listAuditEvents(500).filter(
+    (e) => e.kind === "conversation.update",
+  ).length;
+  patchConversation(conv.id, { mode: "invalid-xxx" });
+  const auditsAfter2 = listAuditEvents(500).filter(
+    (e) => e.kind === "conversation.update",
+  ).length;
+  check("PATCH refusé → AUCUN audit event créé",
+    auditsAfter2 === auditsBefore2);
+
+  // --- CONSTANTES EXPORTÉES ------------------------------------------------
+  const { VALID_MODES } = await import("./handlers/conversations.ts");
+  check("VALID_MODES contient les 4 modes",
+    VALID_MODES.length === 4 &&
+    VALID_MODES.includes("direct") &&
+    VALID_MODES.includes("group") &&
+    VALID_MODES.includes("debate") &&
+    VALID_MODES.includes("discussion"));
+}
+
+console.log("\n[17] HTTP via app.inject() — buildApp testable sans réseau");
+{
+  const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("./app.ts");
+  // Crée la session de test DIRECTEMENT en DB (audit Codex 566fad1 #P2) :
+  // ne JAMAIS appeler ensureAuthToken() ici — ça écrirait le vrai token dans
+  // le Keychain macOS et casserait l'onboarding (le bootstrap token ne serait
+  // plus jamais affiché au premier `npm start`).
+  const { createAuthSession } = await import("./db.ts");
+
+  // Port arbitraire : sert juste à construire ALLOWED_ORIGINS (pas de listen).
+  const { app } = await buildApp({ port: 8788 });
+  await app.ready();
+
+  try {
+    // 1. /api/health public (pas d'auth)
+    const h = await app.inject({ method: "GET", url: "/api/health" });
+    check("inject: /api/health → 200", h.statusCode === 200);
+    check("inject: /api/health → { ok: true }", h.json().ok === true);
+
+    // 2. /api/version public
+    const v = await app.inject({ method: "GET", url: "/api/version" });
+    check("inject: /api/version → 200", v.statusCode === 200);
+    check("inject: /api/version → version field présent",
+      typeof v.json().version === "string");
+
+    // 3. /api/conversations sans cookie → 401 (route protégée)
+    const unauth = await app.inject({ method: "GET", url: "/api/conversations" });
+    check("inject: GET /api/conversations sans cookie → 401",
+      unauth.statusCode === 401);
+
+    // 4. /api/auth/login avec mauvais token → 401 (couvre verifyAuthToken
+    // sans toucher au Keychain : un token random ne pourra jamais matcher).
+    const badLogin = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { token: "wrong-token-xxx" },
+    });
+    check("inject: login token invalide → 401", badLogin.statusCode === 401);
+
+    // 5. Session valide injectée directement en DB — pas via login.
+    // Le flow login complet n'est PAS testé ici à dessein : il nécessite
+    // ensureAuthToken() qui écrit dans le Keychain (state production).
+    // Audit Codex 566fad1 — P2.
+    const testSession = createAuthSession(SESSION_TTL);
+    const sessionCookie = `${SESSION_COOKIE}=${testSession.id}`;
+    check("inject: session de test créée (sans Keychain)",
+      typeof testSession.id === "string" && testSession.id.length > 0);
+
+    // 6. /api/auth/whoami avec session → authenticated:true
+    const whoami = await app.inject({
+      method: "GET",
+      url: "/api/auth/whoami",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: whoami avec session → authenticated:true",
+      whoami.json().authenticated === true);
+
+    // 7. POST /api/conversations (auth) — création
+    const create = await app.inject({
+      method: "POST",
+      url: "/api/conversations",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: { title: "inject-test", mode: "direct" },
+    });
+    check("inject: POST /api/conversations → 200", create.statusCode === 200);
+    const created = create.json() as { id?: string };
+    check("inject: nouvelle conversation a un id",
+      typeof created.id === "string" && created.id.length > 0);
+
+    if (typeof created.id === "string") {
+      // 8. PATCH /api/conversations/:id
+      const patch = await app.inject({
+        method: "PATCH",
+        url: `/api/conversations/${created.id}`,
+        headers: { cookie: sessionCookie, "content-type": "application/json" },
+        payload: { title: "renamed-via-inject" },
+      });
+      check("inject: PATCH conversation → 200", patch.statusCode === 200);
+
+      // 9. GET /api/conversations/:id
+      const get = await app.inject({
+        method: "GET",
+        url: `/api/conversations/${created.id}`,
+        headers: { cookie: sessionCookie },
+      });
+      check("inject: GET conversation → 200", get.statusCode === 200);
+      check("inject: GET conversation → title patché",
+        (get.json().conversation as { title?: string }).title ===
+          "renamed-via-inject");
+
+      // 10. GET conversation inexistante → 404
+      const ghost = await app.inject({
+        method: "GET",
+        url: "/api/conversations/ghost-id-zzz",
+        headers: { cookie: sessionCookie },
+      });
+      check("inject: GET conversation inexistante → 404",
+        ghost.statusCode === 404);
+    }
+
+    // 11. POST /api/projects sans name → 400
+    const projBad = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: {},
+    });
+    check("inject: POST /api/projects sans name → 400",
+      projBad.statusCode === 400);
+
+    // 12. POST /api/projects OK
+    const proj = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: { name: "inject-proj" },
+    });
+    check("inject: POST /api/projects → 200", proj.statusCode === 200);
+
+    // 13. /api/workorder/:id/decision SANS Idempotency-Key → 400
+    const decNoKey = await app.inject({
+      method: "POST",
+      url: "/api/workorder/wo-ghost/decision",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: { decision: "approved" },
+    });
+    check("inject: decision sans Idempotency-Key → 400",
+      decNoKey.statusCode === 400);
+
+    // 14. /api/workorder/:id/decision avec Idempotency-Key sur WO inexistant → 409
+    const idemKey = "inject-smoke-" + Date.now().toString(36) + "-aaaaaa";
+    const dec1 = await app.inject({
+      method: "POST",
+      url: "/api/workorder/wo-ghost/decision",
+      headers: {
+        cookie: sessionCookie,
+        "content-type": "application/json",
+        "idempotency-key": idemKey,
+      },
+      payload: { decision: "approved" },
+    });
+    check("inject: decision avec key sur WO inexistant → 409",
+      dec1.statusCode === 409);
+
+    // 15. Replay même Idempotency-Key + même body → même statut (depuis le cache)
+    const dec2 = await app.inject({
+      method: "POST",
+      url: "/api/workorder/wo-ghost/decision",
+      headers: {
+        cookie: sessionCookie,
+        "content-type": "application/json",
+        "idempotency-key": idemKey,
+      },
+      payload: { decision: "approved" },
+    });
+    check("inject: replay même Idempotency-Key → même statut (409)",
+      dec2.statusCode === 409);
+
+    // 16. /api/settings — vérifie que le port passé à buildApp() ressort
+    // (audit Antigravity — test gap).
+    const settings = await app.inject({
+      method: "GET",
+      url: "/api/settings",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: GET /api/settings → 200", settings.statusCode === 200);
+    check("inject: /api/settings → port = 8788",
+      (settings.json() as { port?: number }).port === 8788);
+
+    // 17. /api/health/readiness avec session (route authed)
+    // (audit Antigravity — test gap). Vérifie qu'elle ne crash pas et
+    // qu'elle est bien protégée par l'auth.
+    const readinessUnauth = await app.inject({
+      method: "GET",
+      url: "/api/health/readiness",
+    });
+    check("inject: /api/health/readiness sans auth → 401",
+      readinessUnauth.statusCode === 401);
+    const readiness = await app.inject({
+      method: "GET",
+      url: "/api/health/readiness",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: /api/health/readiness avec auth → 200",
+      readiness.statusCode === 200);
+    check("inject: /api/health/readiness → ok:true",
+      (readiness.json() as { ok?: boolean }).ok === true);
+
+    // 18. /api/executor/run — Idempotency-Key OK mais workOrderId manquant → 400
+    // (audit Antigravity — test gap pour endpoint critique non couvert).
+    const runKey = "inject-run-" + Date.now().toString(36) + "-bbbbbb";
+    const runNoWo = await app.inject({
+      method: "POST",
+      url: "/api/executor/run",
+      headers: {
+        cookie: sessionCookie,
+        "content-type": "application/json",
+        "idempotency-key": runKey,
+      },
+      payload: {},
+    });
+    check("inject: executor/run sans workOrderId → 400",
+      runNoWo.statusCode === 400);
+    check("inject: executor/run sans workOrderId → ok:false",
+      (runNoWo.json() as { ok?: boolean }).ok === false);
+
+    // 19. /api/conversations/:id/context — chemin inexistant → 400
+    // (audit Antigravity — test gap pour validateContextPath).
+    if (typeof created.id === "string") {
+      const ctxGhost = await app.inject({
+        method: "POST",
+        url: `/api/conversations/${created.id}/context`,
+        headers: { cookie: sessionCookie, "content-type": "application/json" },
+        payload: { path: "/tmp/__definitely_does_not_exist_xyz__" },
+      });
+      check("inject: context chemin inexistant → 400",
+        ctxGhost.statusCode === 400);
+      check("inject: context chemin inexistant → ok:false",
+        (ctxGhost.json() as { ok?: boolean }).ok === false);
+
+      // Chemin non-absolu → 400 aussi
+      const ctxRel = await app.inject({
+        method: "POST",
+        url: `/api/conversations/${created.id}/context`,
+        headers: { cookie: sessionCookie, "content-type": "application/json" },
+        payload: { path: "relative/path" },
+      });
+      check("inject: context chemin relatif → 400",
+        ctxRel.statusCode === 400);
+    }
+
+    // 20. /api/auth/logout puis whoami → authenticated:false
+    const logout = await app.inject({
+      method: "POST",
+      url: "/api/auth/logout",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: logout → 200", logout.statusCode === 200);
+    const whoamiAfter = await app.inject({
+      method: "GET",
+      url: "/api/auth/whoami",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: whoami après logout → authenticated:false",
+      whoamiAfter.json().authenticated === false);
+  } finally {
+    await app.close();
   }
 }
 

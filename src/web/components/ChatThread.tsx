@@ -1,9 +1,109 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import hljs from "highlight.js/lib/core";
+import "highlight.js/styles/github-dark.css";
 import type { Message } from "../lib/types.ts";
 import { AILogo } from "./AILogo.tsx";
+
+// Lazy-load language grammars to keep the initial JS bundle small.
+// highlight.js/lib/common pulls ~35 langs (~170KB minified); lib/core ships none.
+// Each grammar is fetched once on first use, then cached. While the grammar
+// loads we render plain (escaped) code, then re-render with highlighting.
+const LANG_ALIASES: Record<string, string> = {
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  ts: "typescript",
+  tsx: "typescript",
+  py: "python",
+  rb: "ruby",
+  rs: "rust",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  yml: "yaml",
+  md: "markdown",
+  "c++": "cpp",
+  cs: "csharp",
+  htm: "xml",
+  html: "xml",
+  svg: "xml",
+  vue: "xml",
+};
+
+// Dynamic import map — Vite statically analyses these `import()` calls and
+// emits one async chunk per grammar, so only the requested ones are fetched.
+const LANG_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  javascript: () => import("highlight.js/lib/languages/javascript"),
+  typescript: () => import("highlight.js/lib/languages/typescript"),
+  python: () => import("highlight.js/lib/languages/python"),
+  bash: () => import("highlight.js/lib/languages/bash"),
+  json: () => import("highlight.js/lib/languages/json"),
+  yaml: () => import("highlight.js/lib/languages/yaml"),
+  markdown: () => import("highlight.js/lib/languages/markdown"),
+  xml: () => import("highlight.js/lib/languages/xml"),
+  css: () => import("highlight.js/lib/languages/css"),
+  scss: () => import("highlight.js/lib/languages/scss"),
+  sql: () => import("highlight.js/lib/languages/sql"),
+  rust: () => import("highlight.js/lib/languages/rust"),
+  go: () => import("highlight.js/lib/languages/go"),
+  java: () => import("highlight.js/lib/languages/java"),
+  cpp: () => import("highlight.js/lib/languages/cpp"),
+  c: () => import("highlight.js/lib/languages/c"),
+  csharp: () => import("highlight.js/lib/languages/csharp"),
+  php: () => import("highlight.js/lib/languages/php"),
+  ruby: () => import("highlight.js/lib/languages/ruby"),
+  diff: () => import("highlight.js/lib/languages/diff"),
+  dockerfile: () => import("highlight.js/lib/languages/dockerfile"),
+  ini: () => import("highlight.js/lib/languages/ini"),
+  plaintext: () => import("highlight.js/lib/languages/plaintext"),
+};
+
+const langPromises = new Map<string, Promise<boolean>>();
+
+function resolveLang(raw: string): string {
+  const k = raw.toLowerCase();
+  return LANG_ALIASES[k] ?? k;
+}
+
+function ensureLanguage(raw: string): Promise<boolean> {
+  const lang = resolveLang(raw);
+  if (!lang) return Promise.resolve(false);
+  if (hljs.getLanguage(lang)) return Promise.resolve(true);
+  const loader = LANG_LOADERS[lang];
+  if (!loader) return Promise.resolve(false);
+  let p = langPromises.get(lang);
+  if (!p) {
+    p = loader()
+      .then((mod) => {
+        const def = (mod as { default: unknown }).default;
+        // registerLanguage expects (name, factory)
+        hljs.registerLanguage(lang, def as Parameters<typeof hljs.registerLanguage>[1]);
+        return true;
+      })
+      .catch(() => false);
+    langPromises.set(lang, p);
+  }
+  return p;
+}
+
+// Escape complet : couvre les 5 chars OWASP pour HTML body + attribute
+// (avant on manquait ' et /, qui sont des vecteurs XSS dans certains
+// contextes d'attribut). Audit B #10.
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+  "/": "&#x2F;",
+};
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"'/]/g, (c) => HTML_ESCAPE_MAP[c] ?? c);
+}
 
 const ROUND_LABELS: Record<number, string> = {
   1: "Round 1 — réponses indépendantes",
@@ -56,12 +156,46 @@ function CodeBlock({
   code: string;
 }): React.ReactElement {
   const [copied, setCopied] = useState(false);
+  // Bumped each time a grammar finishes registering, to force re-highlight.
+  const [langReady, setLangReady] = useState(() =>
+    lang ? hljs.getLanguage(resolveLang(lang)) != null : false,
+  );
+
   const copy = (): void => {
     void navigator.clipboard.writeText(code).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     });
   };
+
+  // Kick off async language load (no-op if already registered or unknown).
+  useEffect(() => {
+    if (!lang) return;
+    let alive = true;
+    void ensureLanguage(lang).then((ok) => {
+      if (alive && ok) setLangReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [lang]);
+
+  const highlighted = useMemo(() => {
+    try {
+      const resolved = lang ? resolveLang(lang) : "";
+      if (resolved && hljs.getLanguage(resolved)) {
+        return hljs.highlight(code, { language: resolved, ignoreIllegals: true }).value;
+      }
+      // No grammar (yet) → plain escaped text. Avoids highlightAuto which
+      // would otherwise need every language registered.
+      return escapeHtml(code);
+    } catch {
+      return escapeHtml(code);
+    }
+    // langReady participates in the dep list so we re-run once the async
+    // grammar finishes registering.
+  }, [code, lang, langReady]);
+
   return (
     <div className="codeblock">
       <div className="codeblock__head">
@@ -71,7 +205,10 @@ function CodeBlock({
         </button>
       </div>
       <pre className="codeblock__pre">
-        <code>{code}</code>
+        <code
+          className={`hljs ${lang ? `language-${lang}` : ""}`}
+          dangerouslySetInnerHTML={{ __html: highlighted }}
+        />
       </pre>
     </div>
   );

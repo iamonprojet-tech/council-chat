@@ -122,4 +122,27 @@ export const api = {
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   setAutoVerify: (enabled: boolean) =>
     jpost<{ ok: boolean; autoVerify: boolean }>("/api/settings/auto-verify", { enabled }),
+
+  // --- MCP (web search etc.) ---
+  // Aligné sur le vrai contrat src/server/mcp/types.ts MCPToolCallResult.
+  mcpServers: () =>
+    jget<{
+      servers: Array<{
+        id: string;
+        displayName: string;
+        description?: string;
+        tools: Array<{ name: string; description?: string; category?: string; risk?: string; defaultDisabled?: boolean }>;
+        health: { ok: boolean; detail?: string };
+      }>;
+    }>("/api/mcp/servers"),
+  mcpCall: (serverId: string, toolName: string, params: Record<string, unknown>, estimatedCostUsd?: number) =>
+    jpost<{
+      ok: boolean;
+      content: unknown;
+      error?: string;
+      latencyMs?: number;
+      estimatedCostUsd?: number;
+      sanitized?: boolean;
+      sanitizationWarnings?: string[];
+    }>("/api/mcp/call", { serverId, toolName, params, estimatedCostUsd }, newIdemKey()),
 };

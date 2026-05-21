@@ -1,0 +1,52 @@
+interface Props {
+  activeId: NavId;
+  onSelect: (id: NavId) => void;
+  /** Nombre d'alertes système non vues (toast récents). Affiché sur Paramètres. */
+  alertCount?: number;
+}
+
+export type NavId =
+  | "projects"
+  | "chats"
+  | "workorders"
+  | "settings";
+
+const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
+  { id: "projects", icon: "📁", label: "Projets" },
+  { id: "chats", icon: "💬", label: "Chats" },
+  { id: "workorders", icon: "📋", label: "Work Orders" },
+  { id: "settings", icon: "⚙️", label: "Paramètres" },
+];
+
+export function NavDock({
+  activeId,
+  onSelect,
+  alertCount,
+}: Props): React.ReactElement {
+  return (
+    <aside className="cc-navdock" aria-label="Navigation principale">
+      <div className="cc-navdock__items">
+        {ITEMS.map((it) => {
+          const isActive = activeId === it.id;
+          return (
+            <button
+              key={it.id}
+              className={`cc-navdock__item ${isActive ? "cc-navdock__item--active" : ""}`}
+              onClick={() => onSelect(it.id)}
+              title={it.label}
+              aria-label={it.label}
+              aria-current={isActive ? "page" : undefined}
+            >
+              <span className="cc-navdock__icon">{it.icon}</span>
+              {it.id === "settings" && alertCount && alertCount > 0 ? (
+                <span className="cc-navdock__badge" title={`${alertCount} alerte(s) récente(s)`}>
+                  {alertCount > 9 ? "9+" : alertCount}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}

@@ -20,6 +20,7 @@ interface Props {
 
 const COMMANDS = [
   { id: "wo", name: "/wo", desc: "Générer un Work Order (ex: /wo corriger le bug)", icon: "⚙️" },
+  { id: "search", name: "/search", desc: "Recherche web Perplexity (ex: /search prix BTC)", icon: "🔍" },
   { id: "clear", name: "/clear", desc: "Démarrer une conversation propre", icon: "🧹" },
   { id: "verify", name: "/verify", desc: "Activer/désactiver l'auto-vérification", icon: "🧪" },
   { id: "cost", name: "/cost", desc: "Estimer le coût cumulé de la conversation", icon: "💰" },
@@ -52,7 +53,11 @@ export function Composer(props: Props): React.ReactElement {
     ? mentions.filter(m => m.name.toLowerCase().includes(`@${menuSearch.toLowerCase()}`))
     : [];
 
-  const selectSuggestion = (item: any) => {
+  type Suggestion =
+    | { id: string; name: string; desc: string; icon: string; connectorId?: never }
+    | { id: string; name: string; desc: string; icon: string; connectorId: string | null };
+
+  const selectSuggestion = (item: Suggestion) => {
     const cursor = textareaRef.current?.selectionStart ?? 0;
     const textBeforeCursor = text.slice(0, cursor);
     const textAfterCursor = text.slice(cursor);
