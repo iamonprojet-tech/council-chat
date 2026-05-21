@@ -127,8 +127,13 @@ function originAllowed(origin: string | undefined): boolean {
 
     // Autoriser les plages d'IP privées IPv6
     // Unique Local Addresses (fc00::/7) et Link-Local (fe80::/10)
+    // Note : URL.hostname conserve les crochets [...] pour IPv6 (vérifié
+    // empiriquement : new URL("http://[fe80::1]").hostname === "[fe80::1]")
+    // donc on les strip avant le test de préfixe.
     if (host.includes(":")) {
-      const lower = host.toLowerCase();
+      const cleanHost =
+        host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+      const lower = cleanHost.toLowerCase();
       if (
         lower.startsWith("fe8") ||
         lower.startsWith("fe9") ||

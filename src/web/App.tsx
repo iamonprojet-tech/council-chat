@@ -41,7 +41,6 @@ export function App(): React.ReactElement {
   const [maxRounds, setMaxRounds] = useState(2);
   const [drawer, setDrawer] = useState<"settings" | null>(null);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
-  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
@@ -530,7 +529,9 @@ export function App(): React.ReactElement {
         pushAlert("Usage : /search <requête> — ex: /search prix Bitcoin");
         return;
       }
-      const query = rawQuery.length > 4000 ? rawQuery.slice(0, 4000) : rawQuery;
+      // Perplexity refuse > 2000 chars côté serveur (cf. mcp/perplexity.ts).
+      // On tronque ici pour éviter un blocage policy + alerte cohérente.
+      const query = rawQuery.length > 2000 ? rawQuery.slice(0, 2000) : rawQuery;
       pushActivity({ kind: "system", text: `recherche web : ${query.slice(0, 80)}` });
       pushAlert(`🔍 Perplexity : « ${query.slice(0, 60)} »…`);
       try {
@@ -542,7 +543,8 @@ export function App(): React.ReactElement {
         );
         if (!r.ok) {
           const isPolicyBlock =
-            typeof r.error === "string" && /policy|refus|budget|cooldown/i.test(r.error);
+            typeof r.error === "string" &&
+            /policy|refus|budget|cooldown|bloqu|injection|trop longue/i.test(r.error);
           const label = isPolicyBlock ? "bloquée par la policy" : "erreur";
           pushAlert(`Recherche ${label} : ${r.error ?? "raison inconnue"}`);
           pushActivity({
