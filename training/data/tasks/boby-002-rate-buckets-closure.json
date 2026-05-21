@@ -1,0 +1,19 @@
+{
+  "id": "boby-002",
+  "slug": "rate-buckets-closure",
+  "title": "rateBuckets en closure + try/catch idempotency",
+  "description": "Encapsuler la map rateBuckets dans une closure (factory pattern) plutôt qu'en module-level global, et entourer la branche idempotency-replay d'un try/catch qui renvoie un 500 cohérent en cas d'erreur. Référence : commit 211de9d.",
+  "language": "typescript",
+  "prompt": "Dans src/server/buildApp.ts, la map `rateBuckets` est actuellement déclarée au niveau du module (state partagé entre instances de tests). Refactorise pour qu'elle soit créée à l'intérieur de `buildApp()` (closure locale), ainsi chaque appel d'inject() repart d'un état propre. De plus, la logique d'idempotency-replay (lecture du `cachedResponse` par clé) doit être entourée d'un try/catch qui, en cas d'erreur, renvoie le MÊME body 500 que la première requête (cohérence idempotente). Retourne le code TypeScript.",
+  "tests": [
+    "buildApp",
+    "rateBuckets",
+    "new Map",
+    "try {",
+    "catch",
+    "500"
+  ],
+  "timeout_seconds": 30,
+  "tags": ["refactor", "idempotency", "closure"],
+  "source": "boby"
+}

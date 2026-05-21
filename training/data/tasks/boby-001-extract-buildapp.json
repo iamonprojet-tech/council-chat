@@ -1,0 +1,17 @@
+{
+  "id": "boby-001",
+  "slug": "extract-buildapp",
+  "title": "Extraire buildApp() pour testabilité via inject()",
+  "description": "Refactoriser src/server/server.ts pour exposer une fonction buildApp() qui retourne l'instance Fastify configurée mais non démarrée, afin de permettre les tests unitaires via app.inject() sans binder un port réseau. Référence : commit 566fad1.",
+  "language": "typescript",
+  "prompt": "Refactorise le fichier src/server/server.ts du repo council-chat pour extraire une fonction `buildApp(opts?: { skipKeychain?: boolean }): FastifyInstance`. Cette fonction doit retourner l'instance Fastify avec toutes ses routes et plugins enregistrés, mais SANS appeler `app.listen()`. La logique de démarrage (`app.listen(...)`) reste dans une fonction `start()` ou dans le main bootstrap. L'option `skipKeychain: true` doit permettre aux tests d'éviter toute écriture dans le Keychain macOS. Retourne uniquement le code TypeScript de la nouvelle structure.",
+  "tests": [
+    "export",
+    "buildApp",
+    "FastifyInstance",
+    "skipKeychain"
+  ],
+  "timeout_seconds": 30,
+  "tags": ["refactor", "fastify", "testability"],
+  "source": "boby"
+}
