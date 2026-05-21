@@ -1,18 +1,374 @@
-// Stub temporaire CommandPalette — sera implémenté par Antigravity
-// dans la Phase UI 2 (⌘K palette).
-//
-// Pour l'instant, retourne null. Importé par App.tsx pour que le
-// projet compile pendant que les autres branches travaillent dessus.
+// CommandPalette — ⌘K palette, design ChatGPT/Linear/Raycast.
+// Recherche fuzzy (substring) sur conversations, projets, modes, commandes.
 
-import type { ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import type { Conversation, Mode, Project } from "../lib/types.ts";
 
 interface Props {
-  open?: boolean;
-  onClose?: () => void;
-  // Tous props acceptés en attendant la vraie API.
-  [key: string]: unknown;
+  isOpen: boolean;
+  onClose: () => void;
+  projects: Project[];
+  conversations: Conversation[];
+  currentProject: Project | null;
+  mode: Mode;
+  onSwitchProject: (p: Project) => Promise<void> | void;
+  onSelectConversation: (id: string) => Promise<void> | void;
+  onSwitchMode: (m: Mode) => void;
+  onExecuteCommand: (cmd: string, args?: string) => Promise<void> | void;
+  onToggleRightPanel: () => void;
+  onToggleSettings: () => void;
 }
 
-export function CommandPalette(_props: Props): ReactElement | null {
-  return null;
+type ItemKind = "conversation" | "project" | "mode" | "command";
+
+interface PaletteItem {
+  id: string;
+  kind: ItemKind;
+  icon: string;
+  label: string;
+  hint?: string;
+  run: () => void | Promise<void>;
+}
+
+interface Section {
+  title: string;
+  items: PaletteItem[];
+}
+
+const MODES: { value: Mode; label: string; hint: string }[] = [
+  { value: "direct", label: "Mode Direct", hint: "1 IA à la fois" },
+  { value: "group", label: "Mode Groupe", hint: "Plusieurs IA en parallèle" },
+  { value: "debate", label: "Mode Débat", hint: "Tours contradictoires" },
+  { value: "discussion", label: "Mode Discussion", hint: "Conversation libre" },
+];
+
+function matches(query: string, label: string): boolean {
+  if (!query) return true;
+  return label.toLowerCase().includes(query.toLowerCase());
+}
+
+function highlight(label: string, query: string): ReactNode {
+  if (!query) return label;
+  const lower = label.toLowerCase();
+  const q = query.toLowerCase();
+  const idx = lower.indexOf(q);
+  if (idx < 0) return label;
+  return (
+    <>
+      {label.slice(0, idx)}
+      <span className="cc-palette-hl">{label.slice(idx, idx + query.length)}</span>
+      {label.slice(idx + query.length)}
+    </>
+  );
+}
+
+export function CommandPalette(props: Props): ReactElement | null {
+  const {
+    isOpen,
+    onClose,
+    projects,
+    conversations,
+    mode,
+    onSwitchProject,
+    onSelectConversation,
+    onSwitchMode,
+    onExecuteCommand,
+    onToggleSettings,
+  } = props;
+
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // Reset state à chaque ouverture.
+  useEffect(() => {
+    if (isOpen) {
+      setQuery("");
+      setActiveIndex(0);
+    } else {
+      // Re-focus body au close pour ne pas piéger le focus.
+      if (typeof document !== "undefined") {
+        document.body.focus();
+      }
+    }
+  }, [isOpen]);
+
+  const sections: Section[] = useMemo(() => {
+    const convoItems: PaletteItem[] = conversations
+      .filter((c) => matches(query, c.title || "Conversation"))
+      .slice(0, 8)
+      .map((c) => ({
+        id: `conv:${c.id}`,
+        kind: "conversation",
+        icon: "\u{1F4AC}",
+        label: c.title || "Conversation sans titre",
+        hint: c.mode,
+        run: async () => {
+          await onSelectConversation(c.id);
+        },
+      }));
+
+    const projItems: PaletteItem[] = projects
+      .filter((p) => matches(query, p.name))
+      .slice(0, 8)
+      .map((p) => ({
+        id: `proj:${p.id}`,
+        kind: "project",
+        icon: "\u{1F4C1}",
+        label: p.name,
+        hint: p.root_path ?? undefined,
+        run: async () => {
+          await onSwitchProject(p);
+        },
+      }));
+
+    const modeItems: PaletteItem[] = MODES.filter((m) =>
+      matches(query, m.label),
+    ).map((m) => ({
+      id: `mode:${m.value}`,
+      kind: "mode",
+      icon: "⚙",
+      label: m.label,
+      hint: m.value === mode ? `actif · ${m.hint}` : m.hint,
+      run: () => {
+        onSwitchMode(m.value);
+      },
+    }));
+
+    const commandDefs: Array<{
+      label: string;
+      hint: string;
+      run: () => void | Promise<void>;
+    }> = [
+      {
+        label: "Work Order",
+        hint: "Générer un brief d'exécution",
+        run: async () => {
+          await onExecuteCommand("wo");
+        },
+      },
+      {
+        label: "Nouvelle conversation",
+        hint: "Vider le thread actuel",
+        run: async () => {
+          await onExecuteCommand("clear");
+        },
+      },
+      {
+        label: "Auto-vérification",
+        hint: "Lance la self-check IA",
+        run: async () => {
+          await onExecuteCommand("verify");
+        },
+      },
+      {
+        label: "Estimer coût",
+        hint: "Coût tokens du thread",
+        run: async () => {
+          await onExecuteCommand("cost");
+        },
+      },
+      {
+        label: "Test notification",
+        hint: "Push de test",
+        run: async () => {
+          await onExecuteCommand("test-push");
+        },
+      },
+      {
+        label: "Ouvrir Paramètres",
+        hint: "Drawer Settings",
+        run: () => {
+          onToggleSettings();
+        },
+      },
+    ];
+    const cmdItems: PaletteItem[] = commandDefs
+      .filter((c) => matches(query, c.label))
+      .map((c, i) => ({
+        id: `cmd:${i}`,
+        kind: "command",
+        icon: "▶",
+        label: c.label,
+        hint: c.hint,
+        run: c.run,
+      }));
+
+    const out: Section[] = [];
+    if (convoItems.length > 0) out.push({ title: "Conversations", items: convoItems });
+    if (projItems.length > 0) out.push({ title: "Projets", items: projItems });
+    if (modeItems.length > 0) out.push({ title: "Modes", items: modeItems });
+    if (cmdItems.length > 0) out.push({ title: "Commandes", items: cmdItems });
+    return out;
+  }, [
+    conversations,
+    projects,
+    mode,
+    query,
+    onSelectConversation,
+    onSwitchProject,
+    onSwitchMode,
+    onExecuteCommand,
+    onToggleSettings,
+  ]);
+
+  // Liste plate des items pour navigation clavier.
+  const flatItems: PaletteItem[] = useMemo(
+    () => sections.flatMap((s) => s.items),
+    [sections],
+  );
+
+  // Reset highlight quand la query change.
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  // Clamp activeIndex si la liste rétrécit.
+  useEffect(() => {
+    if (activeIndex >= flatItems.length) {
+      setActiveIndex(Math.max(0, flatItems.length - 1));
+    }
+  }, [flatItems.length, activeIndex]);
+
+  const runItem = useCallback(
+    async (item: PaletteItem | undefined): Promise<void> => {
+      if (!item) return;
+      try {
+        await item.run();
+      } finally {
+        onClose();
+      }
+    },
+    [onClose],
+  );
+
+  // Keyboard handler global pendant l'ouverture.
+  useEffect(() => {
+    if (!isOpen) return;
+    const handler = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "Tab") {
+        e.preventDefault();
+        setActiveIndex((i) => (flatItems.length === 0 ? 0 : (i + 1) % flatItems.length));
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setActiveIndex((i) =>
+          flatItems.length === 0 ? 0 : (i - 1 + flatItems.length) % flatItems.length,
+        );
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void runItem(flatItems[activeIndex]);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [isOpen, flatItems, activeIndex, onClose, runItem]);
+
+  // Scroll auto vers l'item actif.
+  useEffect(() => {
+    if (!listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(
+      `[data-palette-index="${activeIndex}"]`,
+    );
+    if (el) {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
+
+  if (!isOpen) return null;
+
+  // On compute un index global au fur et à mesure du rendu.
+  let runningIndex = -1;
+
+  return (
+    <div
+      className="cc-palette-backdrop"
+      onMouseDown={(e) => {
+        // Ferme sur clic backdrop (pas sur le modal).
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Palette de commandes"
+    >
+      <div className="cc-palette">
+        <div className="cc-palette-input-wrap">
+          <span className="cc-palette-input-icon">⌘K</span>
+          <input
+            ref={inputRef}
+            className="cc-palette-input"
+            type="text"
+            autoFocus
+            value={query}
+            placeholder="Rechercher projets, conversations, agents, commandes…"
+            onChange={(e) => setQuery(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+
+        <div className="cc-palette-list" ref={listRef}>
+          {flatItems.length === 0 ? (
+            <div className="cc-palette-empty">
+              Aucun résultat pour «&nbsp;{query}&nbsp;»
+            </div>
+          ) : (
+            sections.map((section) => (
+              <div className="cc-palette-section" key={section.title}>
+                <div className="cc-palette-section-title">{section.title}</div>
+                {section.items.map((item) => {
+                  runningIndex += 1;
+                  const idx = runningIndex;
+                  const isActive = idx === activeIndex;
+                  return (
+                    <button
+                      type="button"
+                      key={item.id}
+                      data-palette-index={idx}
+                      className={`cc-palette-item${isActive ? " cc-palette-item--active" : ""}`}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => {
+                        void runItem(item);
+                      }}
+                    >
+                      <span className="cc-palette-item-icon">{item.icon}</span>
+                      <span className="cc-palette-item-label">
+                        {highlight(item.label, query)}
+                      </span>
+                      {item.hint ? (
+                        <span className="cc-palette-item-hint">{item.hint}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="cc-palette-footer">
+          <span><kbd>↑↓</kbd> naviguer</span>
+          <span><kbd>⏎</kbd> ouvrir</span>
+          <span><kbd>Esc</kbd> fermer</span>
+        </div>
+      </div>
+    </div>
+  );
 }
