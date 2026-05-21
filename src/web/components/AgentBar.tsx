@@ -31,11 +31,13 @@ export function AgentBar({
     connectors.length > 0 && connectors.every((c) => selected.includes(c.id));
 
   return (
-    <div className="cc-agentbar">
+    <div className="cc-agentbar" role="group" aria-label="Sélection des agents IA">
       <button
         className={`cc-agentbar__all ${allOn ? "cc-agentbar__all--on" : ""}`}
         onClick={onSelectAll}
         title="Tous les agents"
+        aria-label={allOn ? "Désélectionner tous les agents" : "Sélectionner tous les agents"}
+        aria-pressed={allOn}
       >
         @Tous
       </button>
@@ -51,6 +53,8 @@ export function AgentBar({
               onClick={() => onToggle(c.id)}
               data-ai={c.id}
               title={c.health?.detail ?? c.displayName}
+              aria-label={`${c.displayName} (${st.label})`}
+              aria-pressed={isSel}
             >
               <span
                 className={`cc-agentbar__dot cc-agentbar__dot--${st.cls}`}

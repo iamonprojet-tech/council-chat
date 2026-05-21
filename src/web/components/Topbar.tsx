@@ -40,8 +40,10 @@ export function Topbar({
         className="cc-topbar__search"
         onClick={onOpenSearch}
         title="Recherche globale (⌘K)"
+        aria-label="Ouvrir la palette de commandes"
+        aria-keyshortcuts="Meta+K"
       >
-        <span className="cc-topbar__search-icon">⌕</span>
+        <span className="cc-topbar__search-icon" aria-hidden="true">⌕</span>
         <span className="cc-topbar__search-placeholder">
           Rechercher projets, conversations, agents…
         </span>
