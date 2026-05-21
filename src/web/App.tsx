@@ -249,6 +249,10 @@ export function App(): React.ReactElement {
       }
     })();
 
+    // Assign le ref AVANT connectWs : sinon il y aurait une fenêtre
+    // entre l'ouverture du WS et le useEffect post-render qui laisserait
+    // onEventRef.current à sa valeur d'init no-op (audit final).
+    onEventRef.current = onEvent;
     const ws = connectWs((e) => onEventRef.current(e), setConnected);
     wsRef.current = ws;
     return () => ws.close();
@@ -256,9 +260,7 @@ export function App(): React.ReactElement {
   }, [authState]);
 
   // Met à jour le ref à chaque render — connectWs continue d'appeler
-  // la dernière version du handler. Sans ça, onEvent capture les valeurs
-  // de state du PREMIER render uniquement (functional setters compensent
-  // souvent, mais fragile dès qu'on lit une prop non-state).
+  // la dernière version du handler.
   useEffect(() => {
     onEventRef.current = onEvent;
   });
