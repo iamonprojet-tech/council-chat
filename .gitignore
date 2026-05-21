@@ -4,7 +4,8 @@ dist/
 
 # Données locales : base SQLite, logs JSONL, profils de navigateur Tier 2.
 # Rien de tout ça ne doit être versionné (contient sessions / historiques).
-data/
+# Path-only (root) pour ne pas attraper training/data/tasks/ versionné.
+/data/
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal

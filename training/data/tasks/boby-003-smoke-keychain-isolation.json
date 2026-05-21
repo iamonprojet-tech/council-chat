@@ -1,0 +1,17 @@
+{
+  "id": "boby-003",
+  "slug": "smoke-keychain-isolation",
+  "title": "Tests smoke ne touchent plus le Keychain",
+  "description": "Les tests smoke utilisent app.inject() mais buildApp() effectue (lors de la 1ère exécution) une lecture/écriture du Keychain macOS, ce qui pollue l'environnement utilisateur et fait échouer le test en CI Linux. Passer `skipKeychain: true` aux tests, et garantir que le code-path correspondant est entièrement bypassé. Référence : commit 2dd08ab.",
+  "language": "typescript",
+  "prompt": "Modifie src/server/__tests__/smoke.test.ts pour que chaque appel à `buildApp()` reçoive `{ skipKeychain: true }`. Dans buildApp.ts, vérifie qu'aucun import dynamique de `keytar` ni accès à `process.env.KEYCHAIN_*` ne se produit quand cette option est active. Retourne les deux fichiers modifiés (test + buildApp).",
+  "tests": [
+    "skipKeychain: true",
+    "buildApp({",
+    "if (opts?.skipKeychain)",
+    "test("
+  ],
+  "timeout_seconds": 30,
+  "tags": ["tests", "isolation", "ci"],
+  "source": "boby"
+}
