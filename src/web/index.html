@@ -6,11 +6,16 @@
     <title>boby — cockpit IA local</title>
     <script>
       // Kill-switch SW + caches (bug textarea 21 mai 2026 — refonte UI cassée).
-      // Tourne UNE seule fois pour purger ancien SW + caches + reload propre.
+      // Tourne UNE seule fois par installation pour purger l'ancien SW + caches.
+      // Flag versionné en localStorage (pas sessionStorage) pour éviter de
+      // redéregistrer le SW à chaque nouveau tab/session, ce qui invalide la
+      // push subscription côté serveur (audit Codex PR #26 P2).
       (function () {
         if (!('serviceWorker' in navigator)) return;
         var FLAG = 'boby-sw-kill-v5';
-        if (sessionStorage.getItem(FLAG) === 'done') return;
+        try {
+          if (localStorage.getItem(FLAG) === 'done') return;
+        } catch (_) { /* localStorage indisponible (mode privé strict) */ }
         navigator.serviceWorker.getRegistrations().then(function (regs) {
           var needsReload = regs.length > 0;
           Promise.all(regs.map(function (r) { return r.unregister(); }))
@@ -22,11 +27,11 @@
                 : null;
             })
             .then(function () {
-              sessionStorage.setItem(FLAG, 'done');
+              try { localStorage.setItem(FLAG, 'done'); } catch (_) {}
               if (needsReload) location.reload();
             })
             .catch(function () {
-              sessionStorage.setItem(FLAG, 'done');
+              try { localStorage.setItem(FLAG, 'done'); } catch (_) {}
             });
         });
       })();

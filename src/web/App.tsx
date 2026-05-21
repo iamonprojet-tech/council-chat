@@ -625,9 +625,11 @@ export function App(): React.ReactElement {
     }
 
     if (cmd === "wo") {
+      // Le layout rend WorkOrderPanel selon activeNav. Sans ce setActiveNav,
+      // le WO généré reste caché derrière Chats/Projects (audit Codex PR #26 P2).
+      setActiveNav("workorders");
       setRightPanelOpen(true);
-      // Ouvre le volet de droite et force l'affichage du WorkOrderPanel
-      setDrawer(null); 
+      setDrawer(null);
       const projectPath = currentProject?.root_path || contextPath || "";
       const executor = args && ["claude-code", "codex", "gemini"].includes(args.trim())
         ? args.trim()
