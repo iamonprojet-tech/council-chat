@@ -34,9 +34,9 @@ import {
   revokeAuthSession,
   setContextPath,
   updateProject,
-  updateConversation,
 } from "./db.ts";
 import { ensureAuthToken, verifyAuthToken } from "./auth.ts";
+import { patchConversation } from "./handlers/conversations.ts";
 import { log } from "./logger.ts";
 import {
   allConnectorInfo,
@@ -602,41 +602,10 @@ app.post("/api/projects/:id/archive", async (req, reply) => {
 
 app.patch("/api/conversations/:id", async (req, reply) => {
   const { id } = req.params as { id: string };
-  const b = (req.body ?? {}) as {
-    title?: string;
-    mode?: "direct" | "group" | "debate" | "discussion";
-  };
-
-  // Sécurité : on n'accepte PAS contextPath ici — il bypasserait les
-  // allowedRoots. Pour modifier le contexte, passer par la route dédiée
-  // /api/conversations/:id/context qui valide via validateContextPath().
-  if (b.mode !== undefined && !["direct", "group", "debate", "discussion"].includes(b.mode)) {
-    return reply.code(400).send({ error: "mode invalide" });
-  }
-  if (b.title !== undefined) {
-    if (typeof b.title !== "string") {
-      return reply.code(400).send({ error: "title doit être une string" });
-    }
-    if (b.title.length === 0 || b.title.length > 200) {
-      return reply.code(400).send({ error: "title doit faire 1-200 caractères" });
-    }
-  }
-
-  const ok = updateConversation(id, {
-    title: b.title,
-    mode: b.mode,
-  });
-
-  if (!ok) {
-    return reply.code(404).send({ error: "Conversation introuvable" });
-  }
-
-  insertAuditEvent("conversation.update", "user", {
-    id,
-    fields: Object.keys(b).filter((k) => k === "title" || k === "mode"),
-  });
-
-  return { ok: true, conversation: getConversation(id) };
+  // Toute la logique métier est extraite dans handlers/conversations.ts
+  // pour être testable directement (audit A #25, smoke section [16]).
+  const r = patchConversation(id, req.body);
+  return reply.code(r.status).send(r.body);
 });
 
 app.get("/api/conversations/:id", async (req, reply) => {
