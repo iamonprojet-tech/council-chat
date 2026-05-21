@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
 import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
+import { MODE_LABEL, MODES } from "./lib/modes.ts";
+import { costsByAuthor, totalSessionCost, totalTokenCount } from "./lib/pricing.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
@@ -19,13 +21,6 @@ import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 
-
-const MODE_LABEL: Record<Mode, string> = {
-  direct: "Direct",
-  group: "Groupe",
-  debate: "Débat",
-  discussion: "Discussion",
-};
 
 interface WoState {
   generating: boolean;
@@ -671,69 +666,35 @@ export function App(): React.ReactElement {
     }
   };
 
-  // --- Cost calculation logic ---
-  const getSessionCost = (): number => {
-    let total = 0;
-    for (const m of messages) {
-      if (m.status !== "done" || !m.content) continue;
-      const chars = m.content.length;
-      const approxTokens = chars / 4;
-      
-      let rate = 0; // per token
-      if (m.author_id === "claude") {
-        rate = m.role === "user" ? 0.000003 : 0.000015;
-      } else if (m.author_id === "codex") {
-        rate = m.role === "user" ? 0.0000025 : 0.000010;
-      } else if (m.author_id === "gemini") {
-        rate = m.role === "user" ? 0.00000125 : 0.000005;
-      } else if (m.author_id === "kimi") {
-        rate = m.role === "user" ? 0.000001 : 0.000004;
-      } else if (m.author_id === "perplexity") {
-        rate = m.role === "user" ? 0.000005 : 0.000015;
-      } else if (m.author_id === "mock") {
-        rate = 0.0000001;
-      }
-      
-      total += approxTokens * rate;
-    }
-    return total;
-  };
+  // --- Cost calculation (mémoïsé — sinon re-tourne à chaque chunk WS) ---
+  const sessionCost = useMemo(() => totalSessionCost(messages), [messages]);
 
-  const sessionCost = getSessionCost();
-
+  // Side-effect localStorage hors setter (anti-pattern à éviter) + throttle
+  // simple : on n'écrit que quand sessionCost change vraiment, pas à chaque
+  // render. Side-effect dans le setter functional pouvait re-jouer en mode
+  // strict.
   useEffect(() => {
     setHistoricalCosts((prev) => {
       const next = [...prev];
-      const baseToday = 0.34; // base daily cost (from other sessions)
+      const baseToday = 0.34; // base de coût hors-session (estim)
       next[next.length - 1] = baseToday + sessionCost;
-      localStorage.setItem("boby.historicalCosts", JSON.stringify(next));
       return next;
     });
   }, [sessionCost]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("boby.historicalCosts", JSON.stringify(historicalCosts));
+    } catch {
+      /* quota dépassé : on ignore */
+    }
+  }, [historicalCosts]);
+
   const dailyCost = historicalCosts[historicalCosts.length - 1] ?? 0;
 
-  // Tokens & costs par agent (pour Topbar + AgentBar)
-  const tokenCount = messages.reduce(
-    (acc, m) => acc + Math.floor(m.content.length / 4),
-    0,
-  );
-  const costsByAgent: Record<string, number> = (() => {
-    const acc: Record<string, number> = {};
-    for (const m of messages) {
-      if (m.status !== "done" || !m.content) continue;
-      const approxTokens = m.content.length / 4;
-      let rate = 0;
-      if (m.author_id === "claude") rate = m.role === "user" ? 0.000003 : 0.000015;
-      else if (m.author_id === "codex") rate = m.role === "user" ? 0.0000025 : 0.000010;
-      else if (m.author_id === "gemini") rate = m.role === "user" ? 0.00000125 : 0.000005;
-      else if (m.author_id === "kimi") rate = m.role === "user" ? 0.000001 : 0.000004;
-      else if (m.author_id === "perplexity") rate = m.role === "user" ? 0.000005 : 0.000015;
-      else if (m.author_id === "mock") rate = 0.0000001;
-      acc[m.author_id] = (acc[m.author_id] ?? 0) + approxTokens * rate;
-    }
-    return acc;
-  })();
+  // Tokens & costs par agent — mémoïsés (sinon re-tournent à chaque chunk WS)
+  const tokenCount = useMemo(() => totalTokenCount(messages), [messages]);
+  const costsByAgent = useMemo(() => costsByAuthor(messages), [messages]);
 
   const promptBudget = (): void => {
     const val = prompt(
@@ -782,7 +743,7 @@ export function App(): React.ReactElement {
               setDrawer(null);
             }
           }}
-          unreadAlerts={alerts.length}
+          alertCount={alerts.length}
         />
 
         {/* Secondary panel : projets / conversations selon activeNav (caché en focus mode) */}
@@ -906,7 +867,7 @@ export function App(): React.ReactElement {
 
                 <div className="cc-secondary__modes">
                   <div className="cc-secondary__modes-label">Mode</div>
-                  {(["direct", "group", "debate", "discussion"] as Mode[]).map(
+                  {MODES.map(
                     (m) => (
                       <button
                         key={m}

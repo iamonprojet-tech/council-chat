@@ -1,4 +1,6 @@
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
+import { MODE_INFO, MODES } from "../lib/modes.ts";
+import { AILogo } from "./AILogo.tsx";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -10,32 +12,6 @@ interface Props {
   onSwitchMode: (m: Mode) => void;
   onCommand: (cmd: string, args?: string) => void;
 }
-
-const MODE_INFO: Record<
-  Mode,
-  { label: string; icon: string; desc: string }
-> = {
-  direct: {
-    label: "Direct",
-    icon: "💬",
-    desc: "Dialogue 1-to-1 avec l'IA de ton choix",
-  },
-  group: {
-    label: "Groupe",
-    icon: "👥",
-    desc: "Chaque IA répond une fois à ton prompt",
-  },
-  debate: {
-    label: "Débat",
-    icon: "⚖️",
-    desc: "3 rounds contradictoires + synthèse d'un juge",
-  },
-  discussion: {
-    label: "Discussion",
-    icon: "🔄",
-    desc: "Les IA dialoguent entre elles en boucle",
-  },
-};
 
 const AGENT_TAGLINE: Record<string, string> = {
   claude: "Raisonnement & écriture longue",
@@ -85,7 +61,7 @@ export function CommandCenter({
           </span>
         </div>
         <div className="cc-welcome__modes">
-          {(Object.keys(MODE_INFO) as Mode[]).map((m) => {
+          {MODES.map((m) => {
             const info = MODE_INFO[m];
             const active = mode === m;
             return (
@@ -145,7 +121,7 @@ export function CommandCenter({
                     className="cc-welcome__agent-avatar"
                     data-ai={c.id}
                   >
-                    {c.displayName.slice(0, 1).toUpperCase()}
+                    <AILogo id={c.id} size={20} />
                     <span
                       className={`cc-welcome__agent-pulse cc-welcome__agent-pulse--${status.cls}`}
                     />

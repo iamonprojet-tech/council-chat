@@ -1,16 +1,6 @@
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
-
-const MODE_LABEL: Record<Mode, string> = {
-  direct: "Direct",
-  group: "Groupe",
-  debate: "Débat",
-  discussion: "Discussion",
-};
-
-interface Project {
-  id: string;
-  name: string;
-}
+import { MODE_LABEL } from "../lib/modes.ts";
+import { AILogo } from "./AILogo.tsx";
 
 interface Props {
   projectName: string | null;
@@ -75,7 +65,7 @@ export function Topbar({
         </div>
       </div>
 
-      <div className="cc-topbar__agents">
+      <div className="cc-topbar__agents" aria-label="Agents sélectionnés">
         {selectedConnectors.slice(0, 6).map((c) => {
           const ok = c.health?.ok ?? true;
           return (
@@ -84,8 +74,9 @@ export function Topbar({
               className={`cc-topbar__agent cc-topbar__agent--${ok ? "ok" : "ko"}`}
               data-ai={c.id}
               title={`${c.displayName} — ${c.health?.detail ?? "actif"}`}
+              aria-label={`${c.displayName} ${ok ? "actif" : "en erreur"}`}
             >
-              {c.displayName.slice(0, 1).toUpperCase()}
+              <AILogo id={c.id} size={14} />
             </span>
           );
         })}
