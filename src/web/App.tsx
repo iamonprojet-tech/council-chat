@@ -65,6 +65,7 @@ export function App(): React.ReactElement {
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
+  const [focusMode, setFocusMode] = useState(false);
 
   const pushActivity = (ev: Omit<ActivityEvent, "id" | "ts">): void => {
     const full: ActivityEvent = {
@@ -256,10 +257,9 @@ export function App(): React.ReactElement {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        setLeftPanelOpen((prevLeft) => {
-          const next = !prevLeft;
-          setRightPanelOpen(next);
-          pushAlert(next ? "Mode Focus désactivé" : "Mode Focus activé");
+        setFocusMode((prev) => {
+          const next = !prev;
+          pushAlert(next ? "Mode Focus activé (⌘F)" : "Mode Focus désactivé");
           return next;
         });
       }
@@ -530,13 +530,14 @@ export function App(): React.ReactElement {
 
   const handleCommand = async (cmd: string, args?: string): Promise<void> => {
     if (cmd === "search") {
-      const query = (args ?? "").trim();
-      if (!query) {
+      const rawQuery = (args ?? "").trim();
+      if (!rawQuery) {
         pushAlert("Usage : /search <requête> — ex: /search prix Bitcoin");
         return;
       }
-      pushActivity({ kind: "system", text: `recherche web : ${query}` });
-      pushAlert(`🔍 Perplexity : « ${query} »…`);
+      const query = rawQuery.length > 4000 ? rawQuery.slice(0, 4000) : rawQuery;
+      pushActivity({ kind: "system", text: `recherche web : ${query.slice(0, 80)}` });
+      pushAlert(`🔍 Perplexity : « ${query.slice(0, 60)} »…`);
       try {
         const r = await api.mcpCall(
           "perplexity",
@@ -544,44 +545,52 @@ export function App(): React.ReactElement {
           { query, maxTokens: 600 },
           0.005,
         );
-        if (r.blocked) {
-          pushAlert(`Recherche bloquée par la policy : ${r.reason ?? "—"}`);
-          pushActivity({ kind: "error", text: `search bloqué: ${r.reason ?? "policy"}` });
+        if (!r.ok) {
+          const isPolicyBlock =
+            typeof r.error === "string" && /policy|refus|budget|cooldown/i.test(r.error);
+          const label = isPolicyBlock ? "bloquée par la policy" : "erreur";
+          pushAlert(`Recherche ${label} : ${r.error ?? "raison inconnue"}`);
+          pushActivity({
+            kind: "error",
+            text: `search ${label}: ${r.error ?? "raison inconnue"}`,
+          });
           return;
         }
-        if (r.error) {
-          pushAlert(`Erreur recherche : ${r.error}`);
-          pushActivity({ kind: "error", text: `search erreur: ${r.error}` });
-          return;
-        }
-        const payload = (r.sanitized ?? r.result) as
-          | { text?: string; answer?: string; content?: string; citations?: unknown[] }
-          | string
-          | undefined;
+        // Le serveur renvoie content: unknown (Perplexity = string ou
+        // { answer, citations? }). Normaliser en string pour le markdown.
+        const content = r.content;
         const text =
-          typeof payload === "string"
-            ? payload
-            : payload?.answer ?? payload?.text ?? payload?.content ?? JSON.stringify(payload, null, 2);
-        if (!conversationId || !wsRef.current) {
-          pushAlert(text.slice(0, 240));
+          typeof content === "string"
+            ? content
+            : content && typeof content === "object"
+              ? ((content as { answer?: string; text?: string; content?: string }).answer
+                  ?? (content as { text?: string }).text
+                  ?? (content as { content?: string }).content
+                  ?? JSON.stringify(content, null, 2))
+              : "";
+        const safeText = text || "_(réponse vide)_";
+        if (!conversationId) {
+          pushAlert(safeText.slice(0, 240));
         } else {
-          const previewLine = text.split("\n")[0]?.slice(0, 80) ?? text.slice(0, 80);
+          const previewLine = safeText.split("\n")[0]?.slice(0, 80) ?? safeText.slice(0, 80);
           pushActivity({
             kind: "msg",
             actor: "perplexity",
             text: previewLine,
           });
+          const newId =
+            (globalThis.crypto?.randomUUID?.() ?? `search-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`);
           setMessages((m) => [
             ...m,
             {
-              id: `search-${Date.now()}`,
+              id: newId,
               conversation_id: conversationId,
               role: "assistant",
               author_id: "perplexity",
               author_name: "Perplexity",
               tier: 1,
               round: 0,
-              content: `**🔍 Recherche web : « ${query} »**\n\n${text}`,
+              content: `**🔍 Recherche web : « ${query} »**\n\n${safeText}`,
               status: "done",
               meta: {},
               created_at: new Date().toISOString(),
@@ -748,7 +757,7 @@ export function App(): React.ReactElement {
   }
 
   return (
-    <div className="cc-shell">
+    <div className={`cc-shell ${focusMode ? "cc-shell--focus" : ""}`}>
       <Topbar
         projectName={currentProject?.name ?? null}
         mode={mode}
@@ -776,8 +785,8 @@ export function App(): React.ReactElement {
           unreadAlerts={alerts.length}
         />
 
-        {/* Secondary panel : projets / conversations selon activeNav */}
-        {(activeNav === "projects" || activeNav === "chats") && (
+        {/* Secondary panel : projets / conversations selon activeNav (caché en focus mode) */}
+        {!focusMode && (activeNav === "projects" || activeNav === "chats") && (
           <aside className="cc-secondary">
             {activeNav === "projects" ? (
               <>

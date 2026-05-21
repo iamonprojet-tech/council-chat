@@ -124,6 +124,7 @@ export const api = {
     jpost<{ ok: boolean; autoVerify: boolean }>("/api/settings/auto-verify", { enabled }),
 
   // --- MCP (web search etc.) ---
+  // Aligné sur le vrai contrat src/server/mcp/types.ts MCPToolCallResult.
   mcpServers: () =>
     jget<{
       servers: Array<{
@@ -136,11 +137,12 @@ export const api = {
     }>("/api/mcp/servers"),
   mcpCall: (serverId: string, toolName: string, params: Record<string, unknown>, estimatedCostUsd?: number) =>
     jpost<{
-      ok?: boolean;
-      result?: unknown;
-      sanitized?: unknown;
+      ok: boolean;
+      content: unknown;
       error?: string;
-      blocked?: boolean;
-      reason?: string;
+      latencyMs?: number;
+      estimatedCostUsd?: number;
+      sanitized?: boolean;
+      sanitizationWarnings?: string[];
     }>("/api/mcp/call", { serverId, toolName, params, estimatedCostUsd }, newIdemKey()),
 };

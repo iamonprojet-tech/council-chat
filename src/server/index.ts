@@ -100,20 +100,24 @@ function originAllowed(origin: string | undefined): boolean {
     
     // Autoriser localhost et loopbacks
     if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
-    
-    // Autoriser les noms d'hôtes locaux courts (sans point ni deux-points)
-    if (!host.includes(".") && !host.includes(":")) return true;
 
-    // Autoriser les domaines locaux mDNS (.local) et Tailscale (.ts.net)
-    if (host.endsWith(".local") || host.endsWith(".ts.net")) return true;
-    
+    // Autoriser uniquement les domaines mDNS Tailscale (*.ts.net) et les
+    // hôtes mDNS du genre boby*.local (pas n'importe quel .local — un
+    // service malveillant pouvant publier "evil.local" sur le LAN
+    // exploiterait sinon cette permissivité).
+    if (host.endsWith(".ts.net")) return true;
+    if (/^boby[a-z0-9-]*\.local$/i.test(host)) return true;
+
     // Autoriser les plages d'IP privées RFC 1918 et Tailscale (IPv4)
     // 10.0.0.0 – 10.255.255.255
-    // 100.64.0.0 - 100.127.255.255 (Tailscale)
+    // 100.64.0.0 - 100.127.255.255 (Tailscale CGNAT)
     // 172.16.0.0 – 172.31.255.255
     // 192.168.0.0 – 192.168.255.255
     const parts = host.split(".").map(Number);
-    if (parts.length === 4 && parts.every(x => !isNaN(x))) {
+    if (
+      parts.length === 4 &&
+      parts.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)
+    ) {
       const [a, b] = parts;
       if (a === 10) return true;
       if (a === 100 && b >= 64 && b <= 127) return true;
@@ -124,10 +128,7 @@ function originAllowed(origin: string | undefined): boolean {
     // Autoriser les plages d'IP privées IPv6
     // Unique Local Addresses (fc00::/7) et Link-Local (fe80::/10)
     if (host.includes(":")) {
-      const cleanHost = host.startsWith("[") && host.endsWith("]")
-        ? host.slice(1, -1)
-        : host;
-      const lower = cleanHost.toLowerCase();
+      const lower = host.toLowerCase();
       if (
         lower.startsWith("fe8") ||
         lower.startsWith("fe9") ||
@@ -599,22 +600,36 @@ app.patch("/api/conversations/:id", async (req, reply) => {
   const b = (req.body ?? {}) as {
     title?: string;
     mode?: "direct" | "group" | "debate" | "discussion";
-    contextPath?: string | null;
   };
-  
+
+  // Sécurité : on n'accepte PAS contextPath ici — il bypasserait les
+  // allowedRoots. Pour modifier le contexte, passer par la route dédiée
+  // /api/conversations/:id/context qui valide via validateContextPath().
   if (b.mode !== undefined && !["direct", "group", "debate", "discussion"].includes(b.mode)) {
     return reply.code(400).send({ error: "mode invalide" });
+  }
+  if (b.title !== undefined) {
+    if (typeof b.title !== "string") {
+      return reply.code(400).send({ error: "title doit être une string" });
+    }
+    if (b.title.length === 0 || b.title.length > 200) {
+      return reply.code(400).send({ error: "title doit faire 1-200 caractères" });
+    }
   }
 
   const ok = updateConversation(id, {
     title: b.title,
     mode: b.mode,
-    contextPath: b.contextPath,
   });
 
   if (!ok) {
     return reply.code(404).send({ error: "Conversation introuvable" });
   }
+
+  insertAuditEvent("conversation.update", "user", {
+    id,
+    fields: Object.keys(b).filter((k) => k === "title" || k === "mode"),
+  });
 
   return { ok: true, conversation: getConversation(id) };
 });
