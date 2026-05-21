@@ -15,7 +15,7 @@ try {
   /* pas de .env : valeurs par défaut */
 }
 
-import { buildApp, pruneRateBuckets } from "./app.ts";
+import { buildApp } from "./app.ts";
 import { ensureAuthToken } from "./auth.ts";
 import {
   insertAuditEvent,
@@ -31,7 +31,7 @@ import { configureWebPush } from "./push/vapid.ts";
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
-const { app } = await buildApp({ port: PORT });
+const { app, pruneRateBuckets } = await buildApp({ port: PORT });
 
 // --- Démarrage -----------------------------------------------------------
 // 1. Token d'auth (créé une fois et stocké dans le Keychain ensuite).

@@ -1745,7 +1745,80 @@ console.log("\n[17] HTTP via app.inject() — buildApp testable sans réseau");
     check("inject: replay même Idempotency-Key → même statut (409)",
       dec2.statusCode === 409);
 
-    // 16. /api/auth/logout puis whoami → authenticated:false
+    // 16. /api/settings — vérifie que le port passé à buildApp() ressort
+    // (audit Antigravity — test gap).
+    const settings = await app.inject({
+      method: "GET",
+      url: "/api/settings",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: GET /api/settings → 200", settings.statusCode === 200);
+    check("inject: /api/settings → port = 8788",
+      (settings.json() as { port?: number }).port === 8788);
+
+    // 17. /api/health/readiness avec session (route authed)
+    // (audit Antigravity — test gap). Vérifie qu'elle ne crash pas et
+    // qu'elle est bien protégée par l'auth.
+    const readinessUnauth = await app.inject({
+      method: "GET",
+      url: "/api/health/readiness",
+    });
+    check("inject: /api/health/readiness sans auth → 401",
+      readinessUnauth.statusCode === 401);
+    const readiness = await app.inject({
+      method: "GET",
+      url: "/api/health/readiness",
+      headers: { cookie: sessionCookie },
+    });
+    check("inject: /api/health/readiness avec auth → 200",
+      readiness.statusCode === 200);
+    check("inject: /api/health/readiness → ok:true",
+      (readiness.json() as { ok?: boolean }).ok === true);
+
+    // 18. /api/executor/run — Idempotency-Key OK mais workOrderId manquant → 400
+    // (audit Antigravity — test gap pour endpoint critique non couvert).
+    const runKey = "inject-run-" + Date.now().toString(36) + "-bbbbbb";
+    const runNoWo = await app.inject({
+      method: "POST",
+      url: "/api/executor/run",
+      headers: {
+        cookie: sessionCookie,
+        "content-type": "application/json",
+        "idempotency-key": runKey,
+      },
+      payload: {},
+    });
+    check("inject: executor/run sans workOrderId → 400",
+      runNoWo.statusCode === 400);
+    check("inject: executor/run sans workOrderId → ok:false",
+      (runNoWo.json() as { ok?: boolean }).ok === false);
+
+    // 19. /api/conversations/:id/context — chemin inexistant → 400
+    // (audit Antigravity — test gap pour validateContextPath).
+    if (typeof created.id === "string") {
+      const ctxGhost = await app.inject({
+        method: "POST",
+        url: `/api/conversations/${created.id}/context`,
+        headers: { cookie: sessionCookie, "content-type": "application/json" },
+        payload: { path: "/tmp/__definitely_does_not_exist_xyz__" },
+      });
+      check("inject: context chemin inexistant → 400",
+        ctxGhost.statusCode === 400);
+      check("inject: context chemin inexistant → ok:false",
+        (ctxGhost.json() as { ok?: boolean }).ok === false);
+
+      // Chemin non-absolu → 400 aussi
+      const ctxRel = await app.inject({
+        method: "POST",
+        url: `/api/conversations/${created.id}/context`,
+        headers: { cookie: sessionCookie, "content-type": "application/json" },
+        payload: { path: "relative/path" },
+      });
+      check("inject: context chemin relatif → 400",
+        ctxRel.statusCode === 400);
+    }
+
+    // 20. /api/auth/logout puis whoami → authenticated:false
     const logout = await app.inject({
       method: "POST",
       url: "/api/auth/logout",

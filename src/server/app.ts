@@ -95,10 +95,10 @@ const MODES = new Set(["direct", "group", "debate", "discussion"]);
 const MAX_TEXT = 16_000;
 const MAX_PARTICIPANTS = 8;
 
-// --- État partagé (module-level, instance unique côté process) ------------
-const rateBuckets = new Map<string, { count: number; windowStart: number }>();
-
 // --- Helpers purs ---------------------------------------------------------
+// NB : l'état du rate-limit (rateBuckets) est désormais une closure de
+// buildApp() — audit Antigravity P1 #1 — afin qu'aucune instance ne
+// puisse polluer une autre (tests / dev / prod) dans le même process.
 function isAuthed(req: FastifyRequest): boolean {
   const sid = req.cookies?.[SESSION_COOKIE];
   if (!sid) return false;
@@ -171,23 +171,6 @@ async function reserveIdempotency(
 function completeIdempotency(key: string, response: unknown, statusCode = 200): void {
   if (!key) return;
   completeClientCommand(key, statusCode, JSON.stringify(response));
-}
-
-function checkRate(key: string, limit: number): boolean {
-  const t = Date.now();
-  const b = rateBuckets.get(key);
-  if (!b || t - b.windowStart > RATE_WINDOW_MS) {
-    rateBuckets.set(key, { count: 1, windowStart: t });
-    return true;
-  }
-  b.count++;
-  return b.count <= limit;
-}
-export function pruneRateBuckets(): void {
-  const t = Date.now();
-  for (const [k, b] of rateBuckets) {
-    if (t - b.windowStart > 2 * RATE_WINDOW_MS) rateBuckets.delete(k);
-  }
 }
 
 /** Valide et normalise une commande `send` reçue sur la WebSocket. */
@@ -293,6 +276,8 @@ export interface BuiltApp {
   discussionControllers: Map<string, AbortController>;
   buildHash: string;
   port: number;
+  /** Nettoyage périodique du rate-limit interne (audit Antigravity P1 #1). */
+  pruneRateBuckets: () => void;
 }
 
 export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
@@ -372,6 +357,27 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // URL malformée
     }
     return false;
+  }
+
+  // --- État rate-limit (closure, audit Antigravity P1 #1) ----------------
+  // Map locale à l'instance buildApp() : aucune fuite d'état entre instances
+  // (tests, multi-process si jamais on en lance plusieurs).
+  const rateBuckets = new Map<string, { count: number; windowStart: number }>();
+  function checkRate(key: string, limit: number): boolean {
+    const t = Date.now();
+    const b = rateBuckets.get(key);
+    if (!b || t - b.windowStart > RATE_WINDOW_MS) {
+      rateBuckets.set(key, { count: 1, windowStart: t });
+      return true;
+    }
+    b.count++;
+    return b.count <= limit;
+  }
+  function pruneRateBuckets(): void {
+    const t = Date.now();
+    for (const [k, b] of rateBuckets) {
+      if (t - b.windowStart > 2 * RATE_WINDOW_MS) rateBuckets.delete(k);
+    }
   }
 
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
@@ -739,31 +745,42 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return { row, payload: JSON.parse(row.payload) as unknown };
   });
 
+  // Wrapping try/catch sur les routes idempotentes (audit Antigravity P1 #2) :
+  // si une exception non catchée fuit avant completeIdempotency, la clé reste
+  // bloquée en 'pending' → tout rejeu reçoit 425 in-flight pendant 24h.
+  // Pattern : completeIdempotency en 500 dans le catch, puis rethrow pour
+  // laisser Fastify formater la réponse 500.
   app.post("/api/workorder/:id/decision", async (req, reply) => {
     const idem = await reserveIdempotency(req, reply);
     if (!idem.proceed) return reply;
-    const { id } = req.params as { id: string };
-    const { decision } = (req.body ?? {}) as { decision?: string };
-    if (decision !== "approved" && decision !== "rejected") {
-      const response = { error: "Décision invalide (approved|rejected)" };
-      completeIdempotency(idem.key, response, 400);
-      return reply.code(400).send(response);
+    try {
+      const { id } = req.params as { id: string };
+      const { decision } = (req.body ?? {}) as { decision?: string };
+      if (decision !== "approved" && decision !== "rejected") {
+        const response = { error: "Décision invalide (approved|rejected)" };
+        completeIdempotency(idem.key, response, 400);
+        return reply.code(400).send(response);
+      }
+      const ok = decideWorkOrder(id, decision);
+      if (!ok) {
+        // Transition refusée : WO pas en statut 'draft' (déjà décidé / consommé).
+        const response = {
+          ok: false,
+          error: "Décision déjà prise — un work order n'est décidable qu'en statut 'draft'.",
+        };
+        completeIdempotency(idem.key, response, 409);
+        return reply.code(409).send(response);
+      }
+      log("event", { workOrder: id, decision });
+      insertAuditEvent("workorder.decision", "user", { workOrderId: id, decision });
+      const response = { ok: true };
+      completeIdempotency(idem.key, response, 200);
+      return response;
+    } catch (err) {
+      const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
+      completeIdempotency(idem.key, errResponse, 500);
+      throw err;
     }
-    const ok = decideWorkOrder(id, decision);
-    if (!ok) {
-      // Transition refusée : WO pas en statut 'draft' (déjà décidé / consommé).
-      const response = {
-        ok: false,
-        error: "Décision déjà prise — un work order n'est décidable qu'en statut 'draft'.",
-      };
-      completeIdempotency(idem.key, response, 409);
-      return reply.code(409).send(response);
-    }
-    log("event", { workOrder: id, decision });
-    insertAuditEvent("workorder.decision", "user", { workOrderId: id, decision });
-    const response = { ok: true };
-    completeIdempotency(idem.key, response, 200);
-    return response;
   });
 
   // L'exécutant est celui inscrit dans le work order approuvé (pas d'override).
@@ -771,31 +788,43 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/executor/run", async (req, reply) => {
     const idem = await reserveIdempotency(req, reply);
     if (!idem.proceed) return reply;
-    const { workOrderId } = (req.body ?? {}) as { workOrderId?: string };
-    if (!workOrderId) {
-      const response = { ok: false, error: "workOrderId requis" };
-      completeIdempotency(idem.key, response, 400);
-      return reply.code(400).send(response);
+    try {
+      const { workOrderId } = (req.body ?? {}) as { workOrderId?: string };
+      if (!workOrderId) {
+        const response = { ok: false, error: "workOrderId requis" };
+        completeIdempotency(idem.key, response, 400);
+        return reply.code(400).send(response);
+      }
+      const result = await startExecution(workOrderId, broadcast);
+      const status = result.ok ? 200 : 400;
+      completeIdempotency(idem.key, result, status);
+      return reply.code(status).send(result);
+    } catch (err) {
+      const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
+      completeIdempotency(idem.key, errResponse, 500);
+      throw err;
     }
-    const result = await startExecution(workOrderId, broadcast);
-    const status = result.ok ? 200 : 400;
-    completeIdempotency(idem.key, result, status);
-    return reply.code(status).send(result);
   });
 
   app.post("/api/executor/cancel", async (req, reply) => {
     const idem = await reserveIdempotency(req, reply);
     if (!idem.proceed) return reply;
-    const { runId } = (req.body ?? {}) as { runId?: string };
-    if (!runId) {
-      const response = { ok: false, error: "runId requis" };
-      completeIdempotency(idem.key, response, 400);
-      return reply.code(400).send(response);
+    try {
+      const { runId } = (req.body ?? {}) as { runId?: string };
+      if (!runId) {
+        const response = { ok: false, error: "runId requis" };
+        completeIdempotency(idem.key, response, 400);
+        return reply.code(400).send(response);
+      }
+      const result = cancelExecution(runId);
+      const status = result.ok ? 200 : 400;
+      completeIdempotency(idem.key, result, status);
+      return reply.code(status).send(result);
+    } catch (err) {
+      const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
+      completeIdempotency(idem.key, errResponse, 500);
+      throw err;
     }
-    const result = cancelExecution(runId);
-    const status = result.ok ? 200 : 400;
-    completeIdempotency(idem.key, result, status);
-    return reply.code(status).send(result);
   });
 
   app.get("/api/settings", async () => ({
@@ -843,7 +872,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     });
   }
 
-  return { app, broadcast, clients, discussionControllers, buildHash: BUILD_HASH, port: PORT };
+  return {
+    app,
+    broadcast,
+    clients,
+    discussionControllers,
+    buildHash: BUILD_HASH,
+    port: PORT,
+    pruneRateBuckets,
+  };
 }
 
 // Réexport utile aux tests (assertions sur les helpers purs).
