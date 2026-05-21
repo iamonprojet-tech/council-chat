@@ -5,7 +5,15 @@
 // exécution. Le résultat doit passer par sanitizeMCPResult() AVANT
 // d'être renvoyé à un agent.
 
-import { insertAuditEvent } from "../db.ts";
+import {
+  insertAuditEvent,
+  tryReserveMCPHourlySlot,
+  releaseMCPHourlySlot,
+  tryReserveMCPDailyCost,
+  releaseMCPDailyCost,
+  adjustMCPDailyCost,
+  _resetMCPCountersDb,
+} from "../db.ts";
 import {
   detectPromptInjection,
   injectionScore,
@@ -35,17 +43,12 @@ function safeStringify(value: unknown): string | null {
   }
 }
 
-/** Compteur de calls par fenêtre glissante 1h, par projet. */
-const callCounters = new Map<string, { windowStart: number; count: number }>();
-
-/** Compteur de coût par jour, par projet. */
-const costCounters = new Map<string, { dayKey: string; usd: number }>();
-
-const ONE_HOUR_MS = 3_600_000;
-
-function currentDayKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+// Compteurs MCP : SQLite persisté + RÉSERVATION ATOMIQUE.
+// Fix Codex round 2 PR #25 : le pattern "check puis call puis record"
+// avait un TOCTOU (2 appels parallèles voyaient OK et partaient).
+// Nouveau : tryReserve* fait check+update dans la même transaction
+// `BEGIN IMMEDIATE`. La 2e requête attend la 1ère, voit count++ déjà
+// fait, refuse si limit atteint. release*() rollback si appel échoue.
 
 export interface MCPCallContext {
   projectId: string;
@@ -63,12 +66,8 @@ export type CallVerdict =
   | { allowed: false; reason: string };
 
 /**
- * Évalue si un appel MCP est autorisé selon la policy projet.
- * Vérifications :
- *   1. Le serveur est dans allowedServers
- *   2. L'outil n'est pas dans blockedTools
- *   3. Budget horaire respecté
- *   4. Budget journalier $ respecté (si outil payant)
+ * Vérifications NON-budgétaires (allowlist, blocked, defaultDisabled).
+ * Les budgets sont gérés par tryReserve*** dans invokeMCPTool, pas ici.
  */
 export function checkMCPCall(ctx: MCPCallContext): CallVerdict {
   // 1. Allowlist serveur
@@ -89,10 +88,7 @@ export function checkMCPCall(ctx: MCPCallContext): CallVerdict {
   }
 
   // 3. Outil défaut désactivé : DOIT être explicitement opt-in via
-  //    enabledTools (format "serverId:toolName"). Suite à audit Codex
-  //    2026-05-20 : l'allowlist serveur ne suffit pas — un outil
-  //    `defaultDisabled: true` reste bloqué tant qu'on ne le whitelist
-  //    pas explicitement.
+  //    enabledTools (audit Codex 2026-05-20).
   if (ctx.tool.defaultDisabled === true) {
     const enabled = ctx.policy.enabledTools ?? [];
     if (!enabled.includes(fullToolKey)) {
@@ -106,58 +102,27 @@ export function checkMCPCall(ctx: MCPCallContext): CallVerdict {
     }
   }
 
-  // 4. Budget horaire
-  const now = Date.now();
-  const counter = callCounters.get(ctx.projectId);
-  if (counter && now - counter.windowStart < ONE_HOUR_MS) {
-    if (counter.count >= ctx.policy.maxCallsPerHour) {
-      return {
-        allowed: false,
-        reason: `budget horaire dépassé (${ctx.policy.maxCallsPerHour} calls/h)`,
-      };
-    }
-  }
-
-  // 5. Budget journalier $
-  if (ctx.estimatedCostUsd && ctx.estimatedCostUsd > 0) {
-    const today = currentDayKey();
-    const cost = costCounters.get(ctx.projectId);
-    const currentUsd = cost && cost.dayKey === today ? cost.usd : 0;
-    if (currentUsd + ctx.estimatedCostUsd > ctx.policy.maxUsdPerDay) {
-      return {
-        allowed: false,
-        reason:
-          `budget journalier dépassé ` +
-          `(${currentUsd.toFixed(2)} + ${ctx.estimatedCostUsd.toFixed(2)} ` +
-          `> ${ctx.policy.maxUsdPerDay.toFixed(2)} $)`,
-      };
-    }
-  }
-
+  // Note : les checks budget (4. horaire, 5. $ journalier) sont MAINTENANT
+  // gérés via tryReserveMCPHourlySlot + tryReserveMCPDailyCost APRÈS
+  // checkMCPCall, pour éviter le TOCTOU.
   return { allowed: true };
 }
 
-/** Incrémente les compteurs après un appel réussi. */
+/**
+ * No-op exporté pour compat — les compteurs sont maintenant gérés
+ * via tryReserveMCP*** dans invokeMCPTool (avant l'appel, atomique).
+ * Conservé pour ne pas casser un appelant externe qui aurait référencé
+ * cette fonction.
+ *
+ * Si tu fais des appels MCP sans passer par invokeMCPTool (vrai bypass
+ * security layer, à éviter), appelle `tryReserveMCPHourlySlot` et
+ * `tryReserveMCPDailyCost` directement depuis db.ts.
+ */
 export function recordMCPCall(
-  ctx: MCPCallContext,
-  result: MCPToolCallResult,
+  _ctx: MCPCallContext,
+  _result: MCPToolCallResult,
 ): void {
-  const now = Date.now();
-  const counter = callCounters.get(ctx.projectId);
-  if (!counter || now - counter.windowStart >= ONE_HOUR_MS) {
-    callCounters.set(ctx.projectId, { windowStart: now, count: 1 });
-  } else {
-    counter.count += 1;
-  }
-  if (result.estimatedCostUsd && result.estimatedCostUsd > 0) {
-    const today = currentDayKey();
-    const cost = costCounters.get(ctx.projectId);
-    if (!cost || cost.dayKey !== today) {
-      costCounters.set(ctx.projectId, { dayKey: today, usd: result.estimatedCostUsd });
-    } else {
-      cost.usd += result.estimatedCostUsd;
-    }
-  }
+  // No-op : la réservation atomique pre-call remplace cette fonction.
 }
 
 /**
@@ -328,10 +293,9 @@ export function auditMCPCall(
   });
 }
 
-/** Reset des compteurs (pour les tests). */
+/** Reset des compteurs persistants (pour les tests). */
 export function _resetMCPCounters(): void {
-  callCounters.clear();
-  costCounters.clear();
+  _resetMCPCountersDb();
 }
 
 /**
@@ -410,14 +374,62 @@ export async function invokeMCPTool(
     return denied;
   }
 
-  // try/catch obligatoire : si server.call() throw, on doit quand même
-  // passer par sanitize + record + audit.
+  // RÉSERVATION ATOMIQUE des budgets AVANT l'appel (fix Codex round 2).
+  // Pattern : tryReserve → server.call → release si throw, adjust si overrate.
+  const hourlyRes = tryReserveMCPHourlySlot(
+    safeCtx.projectId,
+    safeCtx.policy.maxCallsPerHour,
+  );
+  if (!hourlyRes.reserved) {
+    insertAuditEvent("mcp.tool.denied", safeCtx.callerAgent, {
+      projectId: safeCtx.projectId,
+      serverId: safeCtx.serverId,
+      toolName: safeCtx.toolName,
+      reason: hourlyRes.reason,
+    });
+    return {
+      ok: false,
+      content: null,
+      error: `MCP refusé : ${hourlyRes.reason}`,
+      latencyMs: 0,
+    };
+  }
+
+  const reservedCostUsd = safeCtx.estimatedCostUsd ?? 0;
+  if (reservedCostUsd > 0) {
+    const costRes = tryReserveMCPDailyCost(
+      safeCtx.projectId,
+      reservedCostUsd,
+      safeCtx.policy.maxUsdPerDay,
+    );
+    if (!costRes.reserved) {
+      // Rollback du slot horaire — l'appel n'a pas lieu.
+      releaseMCPHourlySlot(safeCtx.projectId);
+      insertAuditEvent("mcp.tool.denied", safeCtx.callerAgent, {
+        projectId: safeCtx.projectId,
+        serverId: safeCtx.serverId,
+        toolName: safeCtx.toolName,
+        reason: costRes.reason,
+      });
+      return {
+        ok: false,
+        content: null,
+        error: `MCP refusé : ${costRes.reason}`,
+        latencyMs: 0,
+      };
+    }
+  }
+
+  // try/catch obligatoire : si server.call() throw, release les
+  // réservations + passer par sanitize + audit.
   const t0 = Date.now();
   let raw: MCPToolCallResult;
+  let serverThrew = false;
   try {
     raw = await server.call(safeCtx.toolName, params);
     raw.latencyMs = raw.latencyMs || (Date.now() - t0);
   } catch (err) {
+    serverThrew = true;
     raw = {
       ok: false,
       content: null,
@@ -432,8 +444,20 @@ export async function invokeMCPTool(
     });
   }
 
+  // Si throw → release des réservations (l'appel n'a coûté qu'en
+  // latence, pas en quota effectif).
+  if (serverThrew) {
+    releaseMCPHourlySlot(safeCtx.projectId);
+    if (reservedCostUsd > 0) {
+      releaseMCPDailyCost(safeCtx.projectId, reservedCostUsd);
+    }
+  } else if (reservedCostUsd > 0) {
+    // Ajuste le coût réservé (worst-case) vs réel mesuré post-call.
+    const actualCost = raw.estimatedCostUsd ?? 0;
+    adjustMCPDailyCost(safeCtx.projectId, reservedCostUsd, actualCost);
+  }
+
   const sanitized = sanitizeMCPResult(safeCtx, raw);
-  recordMCPCall(safeCtx, sanitized);
   auditMCPCall(safeCtx, sanitized);
   return sanitized;
 }

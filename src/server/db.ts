@@ -181,6 +181,26 @@ db.exec(`
     ON push_subscriptions(created_at);
 `);
 
+// --- MCP counters persistants (SQLite) ------------------------------------
+// Résout les failles "budget mémoire" identifiées par Codex et Gemini
+// dans la cross-review PR #11. Avant : Map en mémoire → crash reset.
+// Après : table SQLite → budget honoré même après redémarrage.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS mcp_call_counters (
+    project_id        TEXT PRIMARY KEY,
+    window_start_ms   INTEGER NOT NULL,
+    count             INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_cost_counters (
+    project_id        TEXT NOT NULL,
+    day_key           TEXT NOT NULL,           -- ISO YYYY-MM-DD
+    usd               REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, day_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_mcp_cost_day ON mcp_cost_counters(day_key);
+`);
+
 // --- v0.2.0b : run_attempts + heartbeat -----------------------------------
 db.exec(`
   CREATE TABLE IF NOT EXISTS run_attempts (
@@ -1243,4 +1263,257 @@ export function deletePushSubscriptionByEndpoint(endpoint: string): boolean {
 export function markPushSubscriptionUsed(id: string): void {
   db.prepare("UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?")
     .run(now(), id);
+}
+
+// ---------------------------------------------------------------------------
+// MCP counters persistants (résout race conditions et perte au crash)
+// Suite cross-review Codex+Gemini PR #11.
+// ---------------------------------------------------------------------------
+
+const ONE_HOUR_MS = 3_600_000;
+
+/**
+ * Lit le compteur horaire pour un projet. Si la fenêtre a expiré
+ * (> 1h depuis windowStart), réinitialise atomiquement.
+ * Retourne le nombre d'appels dans la fenêtre courante.
+ */
+export function getMCPHourlyCount(projectId: string): number {
+  const t = Date.now();
+  const row = db.prepare(
+    "SELECT window_start_ms, count FROM mcp_call_counters WHERE project_id = ?",
+  ).get(projectId) as { window_start_ms: number; count: number } | undefined;
+
+  if (!row || t - row.window_start_ms >= ONE_HOUR_MS) {
+    return 0;
+  }
+  return row.count;
+}
+
+/**
+ * Incrémente le compteur horaire de manière ATOMIQUE.
+ * UPSERT : crée la row ou incrémente selon l'état de la fenêtre.
+ * Cette transaction résout la race condition signalée par Gemini.
+ */
+export function incrementMCPHourlyCount(projectId: string): number {
+  const t = Date.now();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare(
+      "SELECT window_start_ms, count FROM mcp_call_counters WHERE project_id = ?",
+    ).get(projectId) as { window_start_ms: number; count: number } | undefined;
+
+    let newCount = 1;
+    if (!row || t - row.window_start_ms >= ONE_HOUR_MS) {
+      db.prepare(`
+        INSERT INTO mcp_call_counters (project_id, window_start_ms, count)
+        VALUES (?, ?, 1)
+        ON CONFLICT(project_id) DO UPDATE SET window_start_ms = ?, count = 1
+      `).run(projectId, t, t);
+    } else {
+      newCount = row.count + 1;
+      db.prepare(
+        "UPDATE mcp_call_counters SET count = ? WHERE project_id = ?",
+      ).run(newCount, projectId);
+    }
+    db.exec("COMMIT");
+    return newCount;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** Lit le coût journalier accumulé pour un projet (USD). */
+export function getMCPDailyCostUsd(projectId: string): number {
+  const row = db.prepare(
+    "SELECT usd FROM mcp_cost_counters WHERE project_id = ? AND day_key = ?",
+  ).get(projectId, todayKey()) as { usd: number } | undefined;
+  return row?.usd ?? 0;
+}
+
+/**
+ * Ajoute du coût au compteur journalier. Atomique via transaction.
+ */
+export function addMCPDailyCostUsd(projectId: string, usd: number): number {
+  if (!Number.isFinite(usd) || usd <= 0) return getMCPDailyCostUsd(projectId);
+  const day = todayKey();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(`
+      INSERT INTO mcp_cost_counters (project_id, day_key, usd)
+      VALUES (?, ?, ?)
+      ON CONFLICT(project_id, day_key) DO UPDATE SET usd = usd + ?
+    `).run(projectId, day, usd, usd);
+    const r = db.prepare(
+      "SELECT usd FROM mcp_cost_counters WHERE project_id = ? AND day_key = ?",
+    ).get(projectId, day) as { usd: number };
+    db.exec("COMMIT");
+    return r.usd;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Réservations atomiques MCP (fix Codex round 2 PR #25)
+// ---------------------------------------------------------------------------
+// Le pattern "check puis call puis record" laissait une fenêtre TOCTOU :
+// 2 appels parallèles voyaient "budget OK", partaient, puis dépassaient.
+// FIX : tryReserve*** fait SELECT+UPDATE en une seule transaction
+// `BEGIN IMMEDIATE` — la 2e requête attend la 1ère, voit le compteur
+// déjà incrémenté, et refuse si limit dépassée.
+// En cas d'échec d'appel ultérieur, release***() rollback la réservation.
+
+export interface MCPReservationResult {
+  reserved: boolean;
+  currentCount?: number;
+  currentUsd?: number;
+  reason?: string;
+}
+
+/**
+ * RÉSERVE atomiquement un slot dans la fenêtre horaire (check+inc).
+ * Si la fenêtre a expiré, la réinitialise ET réserve = 1.
+ * Si le budget est plein, retourne reserved:false sans incrémenter.
+ */
+export function tryReserveMCPHourlySlot(
+  projectId: string,
+  maxPerHour: number,
+): MCPReservationResult {
+  const t = Date.now();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare(
+      "SELECT window_start_ms, count FROM mcp_call_counters WHERE project_id = ?",
+    ).get(projectId) as { window_start_ms: number; count: number } | undefined;
+
+    // Fenêtre expirée ou inexistante → reset à 1
+    if (!row || t - row.window_start_ms >= ONE_HOUR_MS) {
+      db.prepare(`
+        INSERT INTO mcp_call_counters (project_id, window_start_ms, count)
+        VALUES (?, ?, 1)
+        ON CONFLICT(project_id) DO UPDATE SET window_start_ms = ?, count = 1
+      `).run(projectId, t, t);
+      db.exec("COMMIT");
+      return { reserved: true, currentCount: 1 };
+    }
+    // Fenêtre active : vérifie qu'on n'atteint pas la limite
+    if (row.count >= maxPerHour) {
+      db.exec("ROLLBACK");
+      return {
+        reserved: false,
+        currentCount: row.count,
+        reason: `budget horaire atteint (${row.count}/${maxPerHour})`,
+      };
+    }
+    // OK, incrémente et réserve
+    const newCount = row.count + 1;
+    db.prepare(
+      "UPDATE mcp_call_counters SET count = ? WHERE project_id = ?",
+    ).run(newCount, projectId);
+    db.exec("COMMIT");
+    return { reserved: true, currentCount: newCount };
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch { /* déjà rollback */ }
+    throw err;
+  }
+}
+
+/**
+ * Libère un slot précédemment réservé (rollback en cas d'échec d'appel).
+ * Décrément atomique sans descendre sous 0.
+ */
+export function releaseMCPHourlySlot(projectId: string): void {
+  db.prepare(`
+    UPDATE mcp_call_counters
+    SET count = MAX(0, count - 1)
+    WHERE project_id = ?
+  `).run(projectId);
+}
+
+/**
+ * RÉSERVE atomiquement du budget USD pour la journée (check+add).
+ * Si l'ajout dépasserait maxUsdPerDay, refuse sans ajouter.
+ */
+export function tryReserveMCPDailyCost(
+  projectId: string,
+  costUsd: number,
+  maxUsdPerDay: number,
+): MCPReservationResult {
+  if (!Number.isFinite(costUsd) || costUsd < 0) {
+    return { reserved: false, reason: "cost invalide" };
+  }
+  if (costUsd === 0) {
+    return { reserved: true, currentUsd: 0 };
+  }
+  const day = todayKey();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare(
+      "SELECT usd FROM mcp_cost_counters WHERE project_id = ? AND day_key = ?",
+    ).get(projectId, day) as { usd: number } | undefined;
+    const currentUsd = row?.usd ?? 0;
+    if (currentUsd + costUsd > maxUsdPerDay) {
+      db.exec("ROLLBACK");
+      return {
+        reserved: false,
+        currentUsd,
+        reason:
+          `budget journalier dépasserait : ${currentUsd.toFixed(4)} + ` +
+          `${costUsd.toFixed(4)} > ${maxUsdPerDay.toFixed(2)} $`,
+      };
+    }
+    db.prepare(`
+      INSERT INTO mcp_cost_counters (project_id, day_key, usd)
+      VALUES (?, ?, ?)
+      ON CONFLICT(project_id, day_key) DO UPDATE SET usd = usd + ?
+    `).run(projectId, day, costUsd, costUsd);
+    db.exec("COMMIT");
+    return { reserved: true, currentUsd: currentUsd + costUsd };
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch { /* déjà rollback */ }
+    throw err;
+  }
+}
+
+/** Libère un budget USD précédemment réservé (en cas d'échec d'appel). */
+export function releaseMCPDailyCost(projectId: string, costUsd: number): void {
+  if (!Number.isFinite(costUsd) || costUsd <= 0) return;
+  const day = todayKey();
+  db.prepare(`
+    UPDATE mcp_cost_counters
+    SET usd = MAX(0, usd - ?)
+    WHERE project_id = ? AND day_key = ?
+  `).run(costUsd, projectId, day);
+}
+
+/**
+ * Ajuste un coût réservé vs le coût réel mesuré post-appel.
+ * Ex : on réserve worst-case $0.10, mesuré réel $0.03 → on libère $0.07.
+ * Utilisé après server.call() pour préserver le budget restant.
+ */
+export function adjustMCPDailyCost(
+  projectId: string,
+  reservedUsd: number,
+  actualUsd: number,
+): void {
+  if (!Number.isFinite(reservedUsd) || !Number.isFinite(actualUsd)) return;
+  const delta = reservedUsd - actualUsd;
+  if (delta > 0) {
+    // Surévalué → libérer la différence
+    releaseMCPDailyCost(projectId, delta);
+  } else if (delta < 0) {
+    // Sous-évalué (rare) → ajouter la différence
+    addMCPDailyCostUsd(projectId, -delta);
+  }
+}
+
+/** Pour tests : reset les compteurs MCP. */
+export function _resetMCPCountersDb(): void {
+  db.exec("DELETE FROM mcp_call_counters; DELETE FROM mcp_cost_counters;");
 }
