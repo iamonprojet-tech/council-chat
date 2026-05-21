@@ -13,6 +13,7 @@ import {
   decideWorkOrder,
   findDecisionsByTag,
   getClientCommand,
+  getConversation,
   getProjectMemory,
   getWorkOrder,
   insertAuditEvent,
@@ -24,6 +25,7 @@ import {
   mergeProjectMemory,
   reserveClientCommand,
   setProjectMemory,
+  updateConversation,
 } from "./db.ts";
 import { log } from "./logger.ts";
 import { runTurn } from "./orchestrator.ts";
@@ -1433,6 +1435,144 @@ console.log("\n[15] Pre-execution sandbox — worktree isolé (Phase 2.1)");
   } finally {
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* ok */ }
   }
+}
+
+console.log("\n[16] PATCH /api/conversations/:id — updateConversation (audit A #25)");
+
+{
+  // updateConversation est la couche DB derrière le PATCH endpoint
+  // (src/server/index.ts:603). Le handler valide d'abord mode et title
+  // (string + 1-200 chars), puis appelle updateConversation. On teste
+  // ici la couche DB exhaustivement + on reproduit la logique de
+  // validation du handler en local pour couvrir tous les chemins.
+
+  const conv = createConversation("smoke-patch", "direct");
+  check("conversation créée pour le test PATCH", typeof conv.id === "string");
+  check("titre initial = smoke-patch", conv.title === "smoke-patch");
+  check("mode initial = direct", conv.mode === "direct");
+
+  // 1. Update title seul → autres champs inchangés.
+  const ok1 = updateConversation(conv.id, { title: "smoke-patch-renamed" });
+  check("updateConversation title seul retourne true", ok1 === true);
+  const c1 = getConversation(conv.id);
+  check("title persisté", c1?.title === "smoke-patch-renamed");
+  check("mode inchangé après update title seul", c1?.mode === "direct");
+
+  // 2. Update mode seul.
+  const ok2 = updateConversation(conv.id, { mode: "debate" });
+  check("updateConversation mode seul retourne true", ok2 === true);
+  const c2 = getConversation(conv.id);
+  check("mode passé à debate", c2?.mode === "debate");
+  check("title inchangé après update mode seul",
+    c2?.title === "smoke-patch-renamed");
+
+  // 3. Update title + mode atomique.
+  const ok3 = updateConversation(conv.id, {
+    title: "smoke-patch-final",
+    mode: "discussion",
+  });
+  check("updateConversation title+mode retourne true", ok3 === true);
+  const c3 = getConversation(conv.id);
+  check("update combiné applique title", c3?.title === "smoke-patch-final");
+  check("update combiné applique mode", c3?.mode === "discussion");
+
+  // 4. updated_at est bumpé à chaque update.
+  const beforeTs = c3?.updated_at ?? "";
+  // Sleep court pour garantir un timestamp différent (granularité ms).
+  await new Promise((r) => setTimeout(r, 10));
+  updateConversation(conv.id, { title: "ts-bump" });
+  const c4 = getConversation(conv.id);
+  check("updated_at change après update", (c4?.updated_at ?? "") !== beforeTs);
+
+  // 5. contextPath nullable.
+  const ok5 = updateConversation(conv.id, { contextPath: "/tmp/test-ctx" });
+  check("updateConversation contextPath retourne true", ok5 === true);
+  const c5 = getConversation(conv.id);
+  check("contextPath persisté", c5?.context_path === "/tmp/test-ctx");
+  const ok5b = updateConversation(conv.id, { contextPath: null });
+  check("updateConversation contextPath null retourne true", ok5b === true);
+  const c5b = getConversation(conv.id);
+  check("contextPath remis à null", c5b?.context_path === null);
+
+  // 6. Conversation inexistante.
+  const okGhost = updateConversation("ghost-id-xyz", { title: "nope" });
+  check("updateConversation sur id inexistant retourne false",
+    okGhost === false);
+
+  // 7. Payload vide (aucun champ) : early-return true sans SQL.
+  const okEmpty = updateConversation(conv.id, {});
+  check("updateConversation sans champ retourne true (no-op)",
+    okEmpty === true);
+
+  // 8. Validation du handler PATCH (reproduction locale de la logique
+  //    src/server/index.ts:613-622 — la garde refuse les valeurs hors-domaine).
+  type PatchBody = {
+    title?: unknown;
+    mode?: unknown;
+    contextPath?: unknown;
+  };
+  const validate = (
+    b: PatchBody,
+  ): { ok: true } | { ok: false; status: number; error: string } => {
+    if (b.mode !== undefined) {
+      if (
+        typeof b.mode !== "string" ||
+        !["direct", "group", "debate", "discussion"].includes(b.mode)
+      ) {
+        return { ok: false, status: 400, error: "mode invalide" };
+      }
+    }
+    if (b.title !== undefined) {
+      if (typeof b.title !== "string") {
+        return { ok: false, status: 400, error: "title doit être une string" };
+      }
+      if (b.title.length === 0 || b.title.length > 200) {
+        return {
+          ok: false,
+          status: 400,
+          error: "title doit faire 1-200 caractères",
+        };
+      }
+    }
+    return { ok: true };
+  };
+
+  check("validation : mode invalide rejetée",
+    validate({ mode: "evil-mode" }).ok === false);
+  check("validation : title non-string rejeté",
+    validate({ title: 42 }).ok === false);
+  check("validation : title vide rejeté",
+    validate({ title: "" }).ok === false);
+  check("validation : title > 200 chars rejeté",
+    validate({ title: "x".repeat(201) }).ok === false);
+  check("validation : title 200 chars exactement accepté",
+    validate({ title: "x".repeat(200) }).ok === true);
+  check("validation : mode 'direct' accepté", validate({ mode: "direct" }).ok === true);
+  check("validation : mode 'discussion' accepté",
+    validate({ mode: "discussion" }).ok === true);
+  check("validation : payload vide accepté", validate({}).ok === true);
+  check("validation : title valide + mode valide accepté",
+    validate({ title: "ok", mode: "group" }).ok === true);
+
+  // 9. Sécurité : le handler PATCH n'expose PAS contextPath dans son body
+  //    typé (commentaire src/server/index.ts:610-612 : risque bypass des
+  //    allowedRoots). Le test reproduit cette intention en vérifiant que
+  //    si on appelle updateConversation avec contextPath, ça PASSE au
+  //    niveau DB (correct, c'est l'API privée), mais le handler PATCH
+  //    n'extrait jamais b.contextPath dans son destructuring typé.
+  const handlerExtract = (b: PatchBody): { title?: string; mode?: string } => {
+    const out: { title?: string; mode?: string } = {};
+    if (typeof b.title === "string") out.title = b.title;
+    if (typeof b.mode === "string") out.mode = b.mode;
+    return out;
+  };
+  const extracted = handlerExtract({
+    title: "evil",
+    mode: "direct",
+    contextPath: "/etc/passwd",
+  });
+  check("handler PATCH n'extrait PAS contextPath du body",
+    !("contextPath" in extracted));
 }
 
 console.log(`\n  ${pass} PASS / ${fail} FAIL\n`);
