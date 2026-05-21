@@ -87,18 +87,26 @@ export function CommandPalette(props: Props): ReactElement | null {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  // Restaure le focus à l'élément qui l'avait avant ouverture du palette
+  // (document.body.focus() est no-op sauf si tabindex="-1"). Audit B.
+  const previousActiveRef = useRef<HTMLElement | null>(null);
 
-  // Reset state à chaque ouverture.
+  // Reset state + capture / restore focus à l'ouverture / fermeture.
   useEffect(() => {
     if (isOpen) {
+      previousActiveRef.current =
+        (typeof document !== "undefined"
+          ? (document.activeElement as HTMLElement | null)
+          : null);
       setQuery("");
       setActiveIndex(0);
-    } else {
-      // Re-focus body au close pour ne pas piéger le focus.
-      if (typeof document !== "undefined") {
-        document.body.focus();
+    } else if (previousActiveRef.current) {
+      try {
+        previousActiveRef.current.focus({ preventScroll: true });
+      } catch {
+        /* élément démonté entre temps */
       }
+      previousActiveRef.current = null;
     }
   }, [isOpen]);
 
@@ -251,22 +259,27 @@ export function CommandPalette(props: Props): ReactElement | null {
     [onClose],
   );
 
-  // Keyboard handler global pendant l'ouverture.
+  // Keyboard handler global pendant l'ouverture. CAPTURE phase + stopPropagation
+  // pour passer avant les handlers React du Composer (sinon Enter validerait
+  // à la fois la palette ET le textarea). Audit B #7.
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
         return;
       }
       if (e.key === "ArrowDown" || e.key === "Tab") {
         e.preventDefault();
+        e.stopPropagation();
         setActiveIndex((i) => (flatItems.length === 0 ? 0 : (i + 1) % flatItems.length));
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
+        e.stopPropagation();
         setActiveIndex((i) =>
           flatItems.length === 0 ? 0 : (i - 1 + flatItems.length) % flatItems.length,
         );
@@ -274,11 +287,12 @@ export function CommandPalette(props: Props): ReactElement | null {
       }
       if (e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation();
         void runItem(flatItems[activeIndex]);
       }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
   }, [isOpen, flatItems, activeIndex, onClose, runItem]);
 
   // Scroll auto vers l'item actif.
@@ -312,7 +326,6 @@ export function CommandPalette(props: Props): ReactElement | null {
         <div className="cc-palette-input-wrap">
           <span className="cc-palette-input-icon">⌘K</span>
           <input
-            ref={inputRef}
             className="cc-palette-input"
             type="text"
             autoFocus
