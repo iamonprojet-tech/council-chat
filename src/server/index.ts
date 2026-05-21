@@ -34,6 +34,7 @@ import {
   revokeAuthSession,
   setContextPath,
   updateProject,
+  updateConversation,
 } from "./db.ts";
 import { ensureAuthToken, verifyAuthToken } from "./auth.ts";
 import { log } from "./logger.ts";
@@ -73,17 +74,75 @@ try {
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
-// Origines autorisées : seule l'UI locale peut parler au backend. Bloque
-// une page web tierce qui tenterait d'atteindre 127.0.0.1 (audit Codex).
+// Origines autorisées : seule l'UI locale/réseau privé peut parler au backend.
+// Bloque une page web tierce (ex: evil.com) qui tenterait d'atteindre le serveur local.
 const ALLOWED_ORIGINS = new Set([
   `http://localhost:5173`,
   `http://127.0.0.1:5173`,
   `http://localhost:${PORT}`,
   `http://127.0.0.1:${PORT}`,
 ]);
+
+if (process.env.BOBY_EXTRA_ORIGINS) {
+  for (const orig of process.env.BOBY_EXTRA_ORIGINS.split(",")) {
+    const trimmed = orig.trim();
+    if (trimmed) ALLOWED_ORIGINS.add(trimmed);
+  }
+}
+
 function originAllowed(origin: string | undefined): boolean {
-  // Pas d'Origin = appel non-navigateur (curl, tests) → toléré en local.
-  return !origin || ALLOWED_ORIGINS.has(origin);
+  if (!origin) return true; // Pas d'Origin = appel non-navigateur (curl, tests) → toléré en local.
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  
+  try {
+    const url = new URL(origin);
+    const host = url.hostname;
+    
+    // Autoriser localhost et loopbacks
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+    
+    // Autoriser les noms d'hôtes locaux courts (sans point ni deux-points)
+    if (!host.includes(".") && !host.includes(":")) return true;
+
+    // Autoriser les domaines locaux mDNS (.local) et Tailscale (.ts.net)
+    if (host.endsWith(".local") || host.endsWith(".ts.net")) return true;
+    
+    // Autoriser les plages d'IP privées RFC 1918 et Tailscale (IPv4)
+    // 10.0.0.0 – 10.255.255.255
+    // 100.64.0.0 - 100.127.255.255 (Tailscale)
+    // 172.16.0.0 – 172.31.255.255
+    // 192.168.0.0 – 192.168.255.255
+    const parts = host.split(".").map(Number);
+    if (parts.length === 4 && parts.every(x => !isNaN(x))) {
+      const [a, b] = parts;
+      if (a === 10) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+    }
+
+    // Autoriser les plages d'IP privées IPv6
+    // Unique Local Addresses (fc00::/7) et Link-Local (fe80::/10)
+    if (host.includes(":")) {
+      const cleanHost = host.startsWith("[") && host.endsWith("]")
+        ? host.slice(1, -1)
+        : host;
+      const lower = cleanHost.toLowerCase();
+      if (
+        lower.startsWith("fe8") ||
+        lower.startsWith("fe9") ||
+        lower.startsWith("fea") ||
+        lower.startsWith("feb") ||
+        lower.startsWith("fc") ||
+        lower.startsWith("fd")
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // URL malformée
+  }
+  return false;
 }
 
 const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
@@ -533,6 +592,31 @@ app.post("/api/projects/:id/archive", async (req, reply) => {
   if (!ok) return reply.code(404).send({ error: "Projet introuvable ou déjà archivé" });
   insertAuditEvent("project.archive", "user", { projectId: id });
   return { ok: true };
+});
+
+app.patch("/api/conversations/:id", async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const b = (req.body ?? {}) as {
+    title?: string;
+    mode?: "direct" | "group" | "debate" | "discussion";
+    contextPath?: string | null;
+  };
+  
+  if (b.mode !== undefined && !["direct", "group", "debate", "discussion"].includes(b.mode)) {
+    return reply.code(400).send({ error: "mode invalide" });
+  }
+
+  const ok = updateConversation(id, {
+    title: b.title,
+    mode: b.mode,
+    contextPath: b.contextPath,
+  });
+
+  if (!ok) {
+    return reply.code(404).send({ error: "Conversation introuvable" });
+  }
+
+  return { ok: true, conversation: getConversation(id) };
 });
 
 app.get("/api/conversations/:id", async (req, reply) => {

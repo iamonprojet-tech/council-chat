@@ -343,6 +343,36 @@ export function createConversation(
   return c;
 }
 
+export function updateConversation(
+  id: string,
+  fields: { title?: string; mode?: Mode; contextPath?: string | null }
+): boolean {
+  const parts: string[] = [];
+  const params: any[] = [];
+  if (fields.title !== undefined) {
+    parts.push("title = ?");
+    params.push(fields.title);
+  }
+  if (fields.mode !== undefined) {
+    parts.push("mode = ?");
+    params.push(fields.mode);
+  }
+  if (fields.contextPath !== undefined) {
+    parts.push("context_path = ?");
+    params.push(fields.contextPath);
+  }
+  if (parts.length === 0) return true;
+  parts.push("updated_at = ?");
+  params.push(now());
+  
+  params.push(id);
+  const info = db.prepare(
+    `UPDATE conversations SET ${parts.join(", ")} WHERE id = ?`
+  ).run(...params);
+  return info.changes > 0;
+}
+
+
 // --- Projets -----------------------------------------------------------
 export function createProject(name: string, rootPath: string | null, color?: string): Project {
   const p: Project = {
