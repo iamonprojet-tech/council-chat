@@ -1589,8 +1589,12 @@ console.log("\n[16] PATCH /api/conversations/:id — handler extrait (audit A #2
 
 console.log("\n[17] HTTP via app.inject() — buildApp testable sans réseau");
 {
-  const { buildApp } = await import("./app.ts");
-  const { ensureAuthToken } = await import("./auth.ts");
+  const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("./app.ts");
+  // Crée la session de test DIRECTEMENT en DB (audit Codex 566fad1 #P2) :
+  // ne JAMAIS appeler ensureAuthToken() ici — ça écrirait le vrai token dans
+  // le Keychain macOS et casserait l'onboarding (le bootstrap token ne serait
+  // plus jamais affiché au premier `npm start`).
+  const { createAuthSession } = await import("./db.ts");
 
   // Port arbitraire : sert juste à construire ALLOWED_ORIGINS (pas de listen).
   const { app } = await buildApp({ port: 8788 });
@@ -1613,7 +1617,8 @@ console.log("\n[17] HTTP via app.inject() — buildApp testable sans réseau");
     check("inject: GET /api/conversations sans cookie → 401",
       unauth.statusCode === 401);
 
-    // 4. /api/auth/login avec mauvais token → 401
+    // 4. /api/auth/login avec mauvais token → 401 (couvre verifyAuthToken
+    // sans toucher au Keychain : un token random ne pourra jamais matcher).
     const badLogin = await app.inject({
       method: "POST",
       url: "/api/auth/login",
@@ -1621,20 +1626,14 @@ console.log("\n[17] HTTP via app.inject() — buildApp testable sans réseau");
     });
     check("inject: login token invalide → 401", badLogin.statusCode === 401);
 
-    // 5. /api/auth/login OK → cookie hermes_session
-    const goodToken = ensureAuthToken().token;
-    const login = await app.inject({
-      method: "POST",
-      url: "/api/auth/login",
-      payload: { token: goodToken },
-    });
-    check("inject: login token valide → 200", login.statusCode === 200);
-    const setCookie = login.headers["set-cookie"];
-    const cookieRaw = Array.isArray(setCookie) ? setCookie[0] : setCookie;
-    const sessionCookie =
-      typeof cookieRaw === "string" ? cookieRaw.split(";")[0] : "";
-    check("inject: login → set-cookie hermes_session",
-      sessionCookie.startsWith("hermes_session="));
+    // 5. Session valide injectée directement en DB — pas via login.
+    // Le flow login complet n'est PAS testé ici à dessein : il nécessite
+    // ensureAuthToken() qui écrit dans le Keychain (state production).
+    // Audit Codex 566fad1 — P2.
+    const testSession = createAuthSession(SESSION_TTL);
+    const sessionCookie = `${SESSION_COOKIE}=${testSession.id}`;
+    check("inject: session de test créée (sans Keychain)",
+      typeof testSession.id === "string" && testSession.id.length > 0);
 
     // 6. /api/auth/whoami avec session → authenticated:true
     const whoami = await app.inject({
