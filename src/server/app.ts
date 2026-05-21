@@ -777,9 +777,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       completeIdempotency(idem.key, response, 200);
       return response;
     } catch (err) {
+      // Audit Codex (post-Antigravity) : on NE rethrow PAS, sinon Fastify
+      // formate son propre payload 500 (statusCode/error/message), différent
+      // de ce qu'on cache via completeIdempotency → les rejeux reçoivent un
+      // body distinct du 1er hit, ce qui casse la sémantique idempotente.
+      // On send manuellement le même body que celui mis en cache.
       const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
       completeIdempotency(idem.key, errResponse, 500);
-      throw err;
+      log("event", { msg: "idempotent handler exception", route: req.url, err: String(err) });
+      return reply.code(500).send(errResponse);
     }
   });
 
@@ -800,9 +806,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       completeIdempotency(idem.key, result, status);
       return reply.code(status).send(result);
     } catch (err) {
+      // Audit Codex (post-Antigravity) : on NE rethrow PAS, sinon Fastify
+      // formate son propre payload 500 (statusCode/error/message), différent
+      // de ce qu'on cache via completeIdempotency → les rejeux reçoivent un
+      // body distinct du 1er hit, ce qui casse la sémantique idempotente.
+      // On send manuellement le même body que celui mis en cache.
       const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
       completeIdempotency(idem.key, errResponse, 500);
-      throw err;
+      log("event", { msg: "idempotent handler exception", route: req.url, err: String(err) });
+      return reply.code(500).send(errResponse);
     }
   });
 
@@ -821,9 +833,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       completeIdempotency(idem.key, result, status);
       return reply.code(status).send(result);
     } catch (err) {
+      // Audit Codex (post-Antigravity) : on NE rethrow PAS, sinon Fastify
+      // formate son propre payload 500 (statusCode/error/message), différent
+      // de ce qu'on cache via completeIdempotency → les rejeux reçoivent un
+      // body distinct du 1er hit, ce qui casse la sémantique idempotente.
+      // On send manuellement le même body que celui mis en cache.
       const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
       completeIdempotency(idem.key, errResponse, 500);
-      throw err;
+      log("event", { msg: "idempotent handler exception", route: req.url, err: String(err) });
+      return reply.code(500).send(errResponse);
     }
   });
 
