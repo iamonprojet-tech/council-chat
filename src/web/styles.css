@@ -746,13 +746,7 @@ textarea, input, select { font: inherit; }
   background: rgba(251, 191, 36, .05);
 }
 
-/* .alerts géré par le bloc Command Center plus bas (bas-droite avec slide-in) */
-.alert {
-  background: linear-gradient(135deg, #3a2330, #2a1820);
-  border: 1px solid var(--red); color: #ffd5d5;
-  padding: 9px 16px; border-radius: 9px; font-size: 13px; margin-top: 7px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
-}
+/* .alerts et .alert gérés par le bloc Command Center plus bas (bas-droite avec slide-in) */
 .row-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .spinner { color: var(--muted); font-size: 13px; padding: 7px 0; }
 
