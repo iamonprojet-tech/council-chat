@@ -53,7 +53,11 @@ export function Composer(props: Props): React.ReactElement {
     ? mentions.filter(m => m.name.toLowerCase().includes(`@${menuSearch.toLowerCase()}`))
     : [];
 
-  const selectSuggestion = (item: any) => {
+  type Suggestion =
+    | { id: string; name: string; desc: string; icon: string; connectorId?: never }
+    | { id: string; name: string; desc: string; icon: string; connectorId: string | null };
+
+  const selectSuggestion = (item: Suggestion) => {
     const cursor = textareaRef.current?.selectionStart ?? 0;
     const textBeforeCursor = text.slice(0, cursor);
     const textAfterCursor = text.slice(cursor);

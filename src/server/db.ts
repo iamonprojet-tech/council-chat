@@ -348,7 +348,7 @@ export function updateConversation(
   fields: { title?: string; mode?: Mode; contextPath?: string | null }
 ): boolean {
   const parts: string[] = [];
-  const params: any[] = [];
+  const params: Array<string | null> = [];
   if (fields.title !== undefined) {
     parts.push("title = ?");
     params.push(fields.title);

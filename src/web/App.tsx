@@ -90,6 +90,10 @@ export function App(): React.ReactElement {
   });
 
   const wsRef = useRef<WsClient | null>(null);
+  // Ref vers onEvent : permet à connectWs() de toujours appeler la
+  // dernière version du handler, sans avoir à reconnecter à chaque
+  // render. Évite les closures stales (audit A #9).
+  const onEventRef = useRef<(e: ServerEvent) => void>(() => {});
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
@@ -120,10 +124,17 @@ export function App(): React.ReactElement {
     }
   };
 
+  // Seq token : clic rapide conv A puis B charge en parallèle. Sans ce
+  // garde, la réponse de A peut arriver APRÈS celle de B et écraser
+  // les messages affichés (audit A #16). On ne valide que le résultat
+  // du dernier appel émis.
+  const convSelectSeqRef = useRef(0);
   const handleSelectConversation = async (id: string): Promise<void> => {
+    const seq = ++convSelectSeqRef.current;
     try {
       setBusy(true);
       const res = await api.conversation(id);
+      if (seq !== convSelectSeqRef.current) return; // stale
       setConversationId(id);
       setMessages(res.messages ?? []);
       const matchingConv = conversations.find((c) => c.id === id);
@@ -141,10 +152,11 @@ export function App(): React.ReactElement {
         }
       }
     } catch (e) {
+      if (seq !== convSelectSeqRef.current) return; // stale
       console.error(e);
       pushAlert("Impossible de charger la conversation.");
     } finally {
-      setBusy(false);
+      if (seq === convSelectSeqRef.current) setBusy(false);
     }
   };
 
@@ -237,11 +249,19 @@ export function App(): React.ReactElement {
       }
     })();
 
-    const ws = connectWs(onEvent, setConnected);
+    const ws = connectWs((e) => onEventRef.current(e), setConnected);
     wsRef.current = ws;
     return () => ws.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authState]);
+
+  // Met à jour le ref à chaque render — connectWs continue d'appeler
+  // la dernière version du handler. Sans ça, onEvent capture les valeurs
+  // de state du PREMIER render uniquement (functional setters compensent
+  // souvent, mais fragile dès qu'on lit une prop non-state).
+  useEffect(() => {
+    onEventRef.current = onEvent;
+  });
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -678,8 +698,9 @@ export function App(): React.ReactElement {
   useEffect(() => {
     setHistoricalCosts((prev) => {
       const next = [...prev];
-      const baseToday = 0.34; // base de coût hors-session (estim)
-      next[next.length - 1] = baseToday + sessionCost;
+      // Jour courant = coût de la session en cours. Pas de baseline
+      // hors-session (l'ancien baseToday=0.34 mentait au sparkline).
+      next[next.length - 1] = sessionCost;
       return next;
     });
   }, [sessionCost]);

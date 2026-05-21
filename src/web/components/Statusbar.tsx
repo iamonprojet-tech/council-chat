@@ -21,10 +21,15 @@ export function Statusbar({
   wsConnected,
   onSetBudget,
 }: Props): React.ReactElement {
-  const max = Math.max(...historicalCosts, 0.1);
-  const sparklinePoints = historicalCosts
+  // Guard NaN/négatifs : localStorage corrompu pourrait injecter des
+  // valeurs invalides qui produiraient un SVG silencieusement cassé.
+  const safeCosts = historicalCosts.map((c) =>
+    typeof c === "number" && Number.isFinite(c) && c >= 0 ? c : 0,
+  );
+  const max = Math.max(...safeCosts, 0.1);
+  const sparklinePoints = safeCosts
     .map((c, i) => {
-      const x = (i / (historicalCosts.length - 1 || 1)) * 70;
+      const x = (i / (safeCosts.length - 1 || 1)) * 70;
       const y = 16 - (c / max) * 14;
       return `${x},${y}`;
     })
@@ -86,8 +91,9 @@ export function Statusbar({
             className="cc-statusbar__budget-btn"
             onClick={onSetBudget}
             title="Modifier la limite"
+            aria-label="Modifier la limite de budget quotidien"
           >
-            ⚙
+            <span aria-hidden="true">⚙</span>
           </button>
         </div>
       </div>
@@ -127,6 +133,8 @@ export function Statusbar({
         <span
           className={`cc-statusbar__dot cc-statusbar__dot--${wsConnected ? "live" : "offline"}`}
           title={wsConnected ? "WebSocket connecté" : "WebSocket hors-ligne"}
+          role="status"
+          aria-label={wsConnected ? "WebSocket connecté" : "WebSocket hors-ligne"}
         />
       </div>
     </footer>
