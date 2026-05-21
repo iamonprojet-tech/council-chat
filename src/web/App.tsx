@@ -529,6 +529,73 @@ export function App(): React.ReactElement {
   };
 
   const handleCommand = async (cmd: string, args?: string): Promise<void> => {
+    if (cmd === "search") {
+      const query = (args ?? "").trim();
+      if (!query) {
+        pushAlert("Usage : /search <requête> — ex: /search prix Bitcoin");
+        return;
+      }
+      pushActivity({ kind: "system", text: `recherche web : ${query}` });
+      pushAlert(`🔍 Perplexity : « ${query} »…`);
+      try {
+        const r = await api.mcpCall(
+          "perplexity",
+          "ask",
+          { query, maxTokens: 600 },
+          0.005,
+        );
+        if (r.blocked) {
+          pushAlert(`Recherche bloquée par la policy : ${r.reason ?? "—"}`);
+          pushActivity({ kind: "error", text: `search bloqué: ${r.reason ?? "policy"}` });
+          return;
+        }
+        if (r.error) {
+          pushAlert(`Erreur recherche : ${r.error}`);
+          pushActivity({ kind: "error", text: `search erreur: ${r.error}` });
+          return;
+        }
+        const payload = (r.sanitized ?? r.result) as
+          | { text?: string; answer?: string; content?: string; citations?: unknown[] }
+          | string
+          | undefined;
+        const text =
+          typeof payload === "string"
+            ? payload
+            : payload?.answer ?? payload?.text ?? payload?.content ?? JSON.stringify(payload, null, 2);
+        if (!conversationId || !wsRef.current) {
+          pushAlert(text.slice(0, 240));
+        } else {
+          const previewLine = text.split("\n")[0]?.slice(0, 80) ?? text.slice(0, 80);
+          pushActivity({
+            kind: "msg",
+            actor: "perplexity",
+            text: previewLine,
+          });
+          setMessages((m) => [
+            ...m,
+            {
+              id: `search-${Date.now()}`,
+              conversation_id: conversationId,
+              role: "assistant",
+              author_id: "perplexity",
+              author_name: "Perplexity",
+              tier: 1,
+              round: 0,
+              content: `**🔍 Recherche web : « ${query} »**\n\n${text}`,
+              status: "done",
+              meta: {},
+              created_at: new Date().toISOString(),
+            } as Message,
+          ]);
+          playSuccessSound();
+        }
+      } catch (e) {
+        pushAlert(`Recherche échouée : ${String(e)}`);
+        pushActivity({ kind: "error", text: `search exception: ${String(e)}` });
+      }
+      return;
+    }
+
     if (cmd === "wo") {
       setRightPanelOpen(true);
       // Ouvre le volet de droite et force l'affichage du WorkOrderPanel

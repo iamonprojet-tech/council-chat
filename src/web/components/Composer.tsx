@@ -20,6 +20,7 @@ interface Props {
 
 const COMMANDS = [
   { id: "wo", name: "/wo", desc: "Générer un Work Order (ex: /wo corriger le bug)", icon: "⚙️" },
+  { id: "search", name: "/search", desc: "Recherche web Perplexity (ex: /search prix BTC)", icon: "🔍" },
   { id: "clear", name: "/clear", desc: "Démarrer une conversation propre", icon: "🧹" },
   { id: "verify", name: "/verify", desc: "Activer/désactiver l'auto-vérification", icon: "🧪" },
   { id: "cost", name: "/cost", desc: "Estimer le coût cumulé de la conversation", icon: "💰" },
