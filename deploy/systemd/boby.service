@@ -1,0 +1,26 @@
+[Unit]
+Description=boby council-chat backend
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/council-chat
+ExecStart=/usr/bin/doppler run -- /usr/bin/npm start
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=boby
+
+# Sécurité
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/council-chat/data /home/ubuntu/.config/council-chat /home/ubuntu/council-chat/dist
+ProtectHome=read-only
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
