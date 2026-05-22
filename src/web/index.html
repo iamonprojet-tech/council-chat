@@ -12,7 +12,7 @@
       // push subscription côté serveur (audit Codex PR #26 P2).
       (function () {
         if (!('serviceWorker' in navigator)) return;
-        var FLAG = 'boby-sw-kill-v5';
+        var FLAG = 'boby-sw-kill-v6';
         try {
           if (localStorage.getItem(FLAG) === 'done') return;
         } catch (_) { /* localStorage indisponible (mode privé strict) */ }
