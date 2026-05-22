@@ -1,0 +1,289 @@
+// Tests pour council-runner.ts.
+//
+// Tests UNITAIRES (pas de vrai spawn claude/codex — trop lent + creds
+// + coût) :
+//   - parseVerdictJSON : robustesse au markdown autour, JSON malformé,
+//     champs manquants, verdicts invalides.
+//   - buildSessionSummary : agrégation des votes en 1 ligne lisible.
+//   - formatCouncilForTelegram : formatage final pour Telegram.
+
+import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+
+const TMP = mkdtempSync(join(tmpdir(), "boby-council-runner-test-"));
+process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
+
+const { db } = await import("../db.ts");
+const {
+  CouncilAlreadyInFlightError,
+  buildSessionSummary,
+  formatCouncilForTelegram,
+  parseVerdictJSON,
+  runCouncilOnDiff,
+} = await import("./council-runner.ts");
+
+after(() => {
+  try { db.close(); } catch { /* ignore */ }
+  rmSync(TMP, { recursive: true, force: true });
+});
+
+describe("parseVerdictJSON — fix P2.5 robustesse parser", () => {
+  it("parse un JSON propre PASS", () => {
+    const raw = `{"verdict":"PASS","findings":[],"next_action":"merger"}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "PASS");
+    assert.deepEqual(out.findings, []);
+    assert.equal(out.nextAction, "merger");
+  });
+
+  it("normalise les verdicts lowercase (Pass, pass, PASS)", () => {
+    for (const v of ["pass", "Pass", "PASS", " pass "]) {
+      const out = parseVerdictJSON(`{"verdict":"${v}","findings":[],"next_action":""}`);
+      assert.equal(out.verdict, "PASS", `failed for verdict="${v}"`);
+    }
+    for (const v of ["warn", "Warn", "WARN"]) {
+      const out = parseVerdictJSON(`{"verdict":"${v}","findings":[],"next_action":""}`);
+      assert.equal(out.verdict, "WARN");
+    }
+    for (const v of ["block", "Block", "BLOCK"]) {
+      const out = parseVerdictJSON(`{"verdict":"${v}","findings":[],"next_action":""}`);
+      assert.equal(out.verdict, "BLOCK");
+    }
+  });
+
+  it("stringify les findings nested objects (avant : '[object Object]')", () => {
+    const raw = `{"verdict":"WARN","findings":[{"file":"foo.ts","msg":"bug"},["a","b"]],"next_action":""}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.findings.length, 2);
+    assert.match(out.findings[0]!, /foo\.ts/);
+    assert.match(out.findings[0]!, /bug/);
+    assert.match(out.findings[1]!, /a/);
+  });
+
+  it("extrait JSON balanced quand prose contient accolades", () => {
+    // Le greedy regex précédent prenait { au 1er { et } au dernier },
+    // donc cassait avec ce cas (l'objet ne contient PAS le "}foo{").
+    const raw = `Analyse : { meaningless prose } puis voici le verdict :\n{"verdict":"PASS","findings":["ok"],"next_action":"go"}\nFin.`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "PASS");
+    assert.deepEqual(out.findings, ["ok"]);
+  });
+
+  it("respecte les accolades dans les strings du JSON", () => {
+    // Si findings contient une string avec "}", le parser balanced doit
+    // continuer (les strings sont skip).
+    const raw = `{"verdict":"WARN","findings":["fonction {a, b} mal typée"],"next_action":""}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "WARN");
+    assert.match(out.findings[0]!, /mal typée/);
+  });
+
+  it("extrait du fenced markdown ```json ... ```", () => {
+    const raw = "```json\n{\"verdict\":\"BLOCK\",\"findings\":[\"x\"],\"next_action\":\"\"}\n```";
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "BLOCK");
+  });
+
+  it("parse avec markdown autour (cas réaliste LLM)", () => {
+    const raw = `Voici mon verdict:\n\`\`\`json\n{"verdict":"WARN","findings":["x non testé"],"next_action":"ajouter test"}\n\`\`\`\nVoilà.`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "WARN");
+    assert.deepEqual(out.findings, ["x non testé"]);
+  });
+
+  it("parse BLOCK avec multiple findings", () => {
+    const raw = `{"verdict":"BLOCK","findings":["bug regex","sql injection","race condition"],"next_action":"rejeter"}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "BLOCK");
+    assert.equal(out.findings.length, 3);
+  });
+
+  it("accepte nextAction (camelCase) en plus de next_action", () => {
+    const raw = `{"verdict":"PASS","findings":[],"nextAction":"go"}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.nextAction, "go");
+  });
+
+  it("ERROR si pas de JSON dans la sortie", () => {
+    const raw = "Désolé, je n'ai pas pu auditer.";
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "ERROR");
+    assert.ok(out.findings[0]?.includes("pas de JSON"));
+  });
+
+  it("ERROR si JSON malformé", () => {
+    const raw = `{"verdict": "PASS", findings: [unquoted}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "ERROR");
+    assert.ok(out.findings[0]?.includes("JSON.parse"));
+  });
+
+  it("ERROR si verdict est une valeur inconnue", () => {
+    const raw = `{"verdict":"MAYBE","findings":[],"next_action":""}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "ERROR");
+  });
+
+  it("findings = [] si absent", () => {
+    const raw = `{"verdict":"PASS","next_action":"go"}`;
+    const out = parseVerdictJSON(raw);
+    assert.deepEqual(out.findings, []);
+  });
+
+  it("nextAction = '' si absent", () => {
+    const raw = `{"verdict":"PASS","findings":[]}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.nextAction, "");
+  });
+
+  it("findings non-string sont stringifiés", () => {
+    const raw = `{"verdict":"PASS","findings":[42, true, "ok"],"next_action":""}`;
+    const out = parseVerdictJSON(raw);
+    assert.deepEqual(out.findings, ["42", "true", "ok"]);
+  });
+});
+
+describe("buildSessionSummary", () => {
+  it("recommande APPROUVER si tous PASS", () => {
+    const votes = [
+      { agent: "claude" as const, verdict: "PASS" as const, findings: [], nextAction: "", durationMs: 100, rawOutput: "" },
+      { agent: "codex" as const, verdict: "PASS" as const, findings: [], nextAction: "", durationMs: 110, rawOutput: "" },
+    ];
+    const s = buildSessionSummary(votes);
+    assert.match(s, /APPROUVER ok/);
+  });
+
+  it("recommande REJETER si ≥1 BLOCK", () => {
+    const votes = [
+      { agent: "claude" as const, verdict: "PASS" as const, findings: [], nextAction: "", durationMs: 100, rawOutput: "" },
+      { agent: "codex" as const, verdict: "BLOCK" as const, findings: ["bug"], nextAction: "rejeter", durationMs: 110, rawOutput: "" },
+    ];
+    const s = buildSessionSummary(votes);
+    assert.match(s, /REJETER recommandé/);
+  });
+
+  it("recommande avec attention si ≥1 WARN sans BLOCK", () => {
+    const votes = [
+      { agent: "claude" as const, verdict: "WARN" as const, findings: ["style"], nextAction: "", durationMs: 100, rawOutput: "" },
+      { agent: "codex" as const, verdict: "PASS" as const, findings: [], nextAction: "", durationMs: 110, rawOutput: "" },
+    ];
+    const s = buildSessionSummary(votes);
+    assert.match(s, /attention/);
+  });
+
+  it("dit indispo si tous ERROR", () => {
+    const votes = [
+      { agent: "claude" as const, verdict: "ERROR" as const, findings: [], nextAction: "", durationMs: 100, rawOutput: "" },
+      { agent: "codex" as const, verdict: "ERROR" as const, findings: [], nextAction: "", durationMs: 110, rawOutput: "" },
+    ];
+    const s = buildSessionSummary(votes);
+    assert.match(s, /indispo/);
+  });
+
+  it("inclut le nombre de findings", () => {
+    const votes = [
+      { agent: "claude" as const, verdict: "WARN" as const, findings: ["a", "b"], nextAction: "", durationMs: 100, rawOutput: "" },
+    ];
+    const s = buildSessionSummary(votes);
+    assert.match(s, /2 findings/);
+  });
+});
+
+describe("runCouncilOnDiff — fix P1.2 lock concurrent", () => {
+  it("CouncilAlreadyInFlightError si une session non-finie existe déjà pour le job", async () => {
+    const jobId = `test-job-${Math.random()}`;
+    // Insère manuellement une session in-flight (pas de finished_at).
+    db.prepare(
+      "INSERT INTO council_sessions (id, job_id, diff_bytes, created_at) VALUES (?, ?, 0, ?)",
+    ).run(`s-${Math.random()}`, jobId, new Date().toISOString());
+
+    // Maintenant runCouncilOnDiff doit throw avant de spawner quoi
+    // que ce soit. On force un binaire claude qui prendrait beaucoup
+    // de temps SI on l'appelait — si ce test passe rapidement, c'est
+    // bien que le lock a fait court-circuit.
+    process.env.BOBY_CLAUDE_BIN = "/bin/true";
+    process.env.BOBY_CODEX_BIN = "/bin/true";
+
+    await assert.rejects(
+      () => runCouncilOnDiff(jobId, "fake diff"),
+      (err: unknown) => err instanceof CouncilAlreadyInFlightError,
+    );
+  });
+
+  it("autorise une 2e session pour le même job si la 1ère est finie", async () => {
+    const jobId = `test-job-finished-${Math.random()}`;
+    // Session précédente déjà finie
+    db.prepare(
+      "INSERT INTO council_sessions (id, job_id, diff_bytes, created_at, finished_at) VALUES (?, ?, 0, ?, ?)",
+    ).run(`s-${Math.random()}`, jobId, "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z");
+
+    process.env.BOBY_CLAUDE_BIN = "/bin/echo";
+    process.env.BOBY_CODEX_BIN = "/bin/echo";
+    // /bin/echo renvoie code 0 mais stdout ne contient pas de JSON →
+    // les votes seront ERROR mais la session sera créée et persistée.
+    const result = await runCouncilOnDiff(jobId, "x");
+    assert.ok(result.id);
+    assert.equal(result.jobId, jobId);
+    assert.equal(result.votes.length, 2);
+    assert.ok(result.votes.every((v) => v.verdict === "ERROR"));
+  });
+});
+
+describe("formatCouncilForTelegram", () => {
+  it("formate un session avec PASS+WARN sur 2 lignes par agent", () => {
+    const session = {
+      id: "s1",
+      jobId: "j1",
+      diffBytes: 100,
+      startedAt: "2026-01-01T00:00:00Z",
+      finishedAt: "2026-01-01T00:00:01Z",
+      summary: "Council : claude=PASS, codex=WARN (1 findings). approuver avec attention.",
+      votes: [
+        { agent: "claude" as const, verdict: "PASS" as const, findings: [], nextAction: "merger", durationMs: 100, rawOutput: "" },
+        { agent: "codex" as const, verdict: "WARN" as const, findings: ["edge case manquant"], nextAction: "ajouter test", durationMs: 120, rawOutput: "" },
+      ],
+    };
+    const out = formatCouncilForTelegram(session);
+    assert.match(out, /✅ CLAUDE — PASS/);
+    assert.match(out, /⚠️ CODEX — WARN/);
+    assert.match(out, /edge case manquant/);
+    assert.match(out, /ajouter test/);
+  });
+
+  it("inclut les emojis selon verdict", () => {
+    const session = {
+      id: "s1", jobId: "j1", diffBytes: 0,
+      startedAt: "", finishedAt: "", summary: "",
+      votes: [
+        { agent: "claude" as const, verdict: "BLOCK" as const, findings: ["sql inj"], nextAction: "fix", durationMs: 0, rawOutput: "" },
+        { agent: "codex" as const, verdict: "ERROR" as const, findings: [], nextAction: "", durationMs: 0, rawOutput: "", error: "timeout" },
+      ],
+    };
+    const out = formatCouncilForTelegram(session);
+    assert.match(out, /🛑.*BLOCK/);
+    assert.match(out, /❓.*ERROR/);
+    assert.match(out, /timeout/);
+  });
+
+  it("tronque si trop gros", () => {
+    // Findings très longs (proche du cap 200 chars/finding) pour dépasser
+    // maxBytes même avec seulement 5 affichés.
+    const longFindings = Array.from(
+      { length: 100 },
+      (_, i) => `finding ${i} ` + "x".repeat(190),
+    );
+    const session = {
+      id: "s1", jobId: "j1", diffBytes: 0,
+      startedAt: "", finishedAt: "", summary: "Council long",
+      votes: [
+        { agent: "claude" as const, verdict: "WARN" as const, findings: longFindings, nextAction: "next", durationMs: 0, rawOutput: "" },
+      ],
+    };
+    const out = formatCouncilForTelegram(session, 500);
+    assert.ok(out.length <= 500 + 20, `output too long: ${out.length}`);
+    assert.match(out, /tronqué/);
+  });
+});
