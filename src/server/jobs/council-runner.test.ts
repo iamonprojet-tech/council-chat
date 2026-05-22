@@ -18,9 +18,11 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
 const { db } = await import("../db.ts");
 const {
+  CouncilAlreadyInFlightError,
   buildSessionSummary,
   formatCouncilForTelegram,
   parseVerdictJSON,
+  runCouncilOnDiff,
 } = await import("./council-runner.ts");
 
 after(() => {
@@ -28,13 +30,61 @@ after(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
 
-describe("parseVerdictJSON", () => {
+describe("parseVerdictJSON — fix P2.5 robustesse parser", () => {
   it("parse un JSON propre PASS", () => {
     const raw = `{"verdict":"PASS","findings":[],"next_action":"merger"}`;
     const out = parseVerdictJSON(raw);
     assert.equal(out.verdict, "PASS");
     assert.deepEqual(out.findings, []);
     assert.equal(out.nextAction, "merger");
+  });
+
+  it("normalise les verdicts lowercase (Pass, pass, PASS)", () => {
+    for (const v of ["pass", "Pass", "PASS", " pass "]) {
+      const out = parseVerdictJSON(`{"verdict":"${v}","findings":[],"next_action":""}`);
+      assert.equal(out.verdict, "PASS", `failed for verdict="${v}"`);
+    }
+    for (const v of ["warn", "Warn", "WARN"]) {
+      const out = parseVerdictJSON(`{"verdict":"${v}","findings":[],"next_action":""}`);
+      assert.equal(out.verdict, "WARN");
+    }
+    for (const v of ["block", "Block", "BLOCK"]) {
+      const out = parseVerdictJSON(`{"verdict":"${v}","findings":[],"next_action":""}`);
+      assert.equal(out.verdict, "BLOCK");
+    }
+  });
+
+  it("stringify les findings nested objects (avant : '[object Object]')", () => {
+    const raw = `{"verdict":"WARN","findings":[{"file":"foo.ts","msg":"bug"},["a","b"]],"next_action":""}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.findings.length, 2);
+    assert.match(out.findings[0]!, /foo\.ts/);
+    assert.match(out.findings[0]!, /bug/);
+    assert.match(out.findings[1]!, /a/);
+  });
+
+  it("extrait JSON balanced quand prose contient accolades", () => {
+    // Le greedy regex précédent prenait { au 1er { et } au dernier },
+    // donc cassait avec ce cas (l'objet ne contient PAS le "}foo{").
+    const raw = `Analyse : { meaningless prose } puis voici le verdict :\n{"verdict":"PASS","findings":["ok"],"next_action":"go"}\nFin.`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "PASS");
+    assert.deepEqual(out.findings, ["ok"]);
+  });
+
+  it("respecte les accolades dans les strings du JSON", () => {
+    // Si findings contient une string avec "}", le parser balanced doit
+    // continuer (les strings sont skip).
+    const raw = `{"verdict":"WARN","findings":["fonction {a, b} mal typée"],"next_action":""}`;
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "WARN");
+    assert.match(out.findings[0]!, /mal typée/);
+  });
+
+  it("extrait du fenced markdown ```json ... ```", () => {
+    const raw = "```json\n{\"verdict\":\"BLOCK\",\"findings\":[\"x\"],\"next_action\":\"\"}\n```";
+    const out = parseVerdictJSON(raw);
+    assert.equal(out.verdict, "BLOCK");
   });
 
   it("parse avec markdown autour (cas réaliste LLM)", () => {
@@ -139,6 +189,46 @@ describe("buildSessionSummary", () => {
     ];
     const s = buildSessionSummary(votes);
     assert.match(s, /2 findings/);
+  });
+});
+
+describe("runCouncilOnDiff — fix P1.2 lock concurrent", () => {
+  it("CouncilAlreadyInFlightError si une session non-finie existe déjà pour le job", async () => {
+    const jobId = `test-job-${Math.random()}`;
+    // Insère manuellement une session in-flight (pas de finished_at).
+    db.prepare(
+      "INSERT INTO council_sessions (id, job_id, diff_bytes, created_at) VALUES (?, ?, 0, ?)",
+    ).run(`s-${Math.random()}`, jobId, new Date().toISOString());
+
+    // Maintenant runCouncilOnDiff doit throw avant de spawner quoi
+    // que ce soit. On force un binaire claude qui prendrait beaucoup
+    // de temps SI on l'appelait — si ce test passe rapidement, c'est
+    // bien que le lock a fait court-circuit.
+    process.env.BOBY_CLAUDE_BIN = "/bin/true";
+    process.env.BOBY_CODEX_BIN = "/bin/true";
+
+    await assert.rejects(
+      () => runCouncilOnDiff(jobId, "fake diff"),
+      (err: unknown) => err instanceof CouncilAlreadyInFlightError,
+    );
+  });
+
+  it("autorise une 2e session pour le même job si la 1ère est finie", async () => {
+    const jobId = `test-job-finished-${Math.random()}`;
+    // Session précédente déjà finie
+    db.prepare(
+      "INSERT INTO council_sessions (id, job_id, diff_bytes, created_at, finished_at) VALUES (?, ?, 0, ?, ?)",
+    ).run(`s-${Math.random()}`, jobId, "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z");
+
+    process.env.BOBY_CLAUDE_BIN = "/bin/echo";
+    process.env.BOBY_CODEX_BIN = "/bin/echo";
+    // /bin/echo renvoie code 0 mais stdout ne contient pas de JSON →
+    // les votes seront ERROR mais la session sera créée et persistée.
+    const result = await runCouncilOnDiff(jobId, "x");
+    assert.ok(result.id);
+    assert.equal(result.jobId, jobId);
+    assert.equal(result.votes.length, 2);
+    assert.ok(result.votes.every((v) => v.verdict === "ERROR"));
   });
 });
 

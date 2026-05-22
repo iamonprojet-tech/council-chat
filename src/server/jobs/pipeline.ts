@@ -20,7 +20,11 @@
 import { createJobWorktree, teardownJobWorktree } from "./worktree.ts";
 import { runAgent, type RunAgentOptions } from "./runner.ts";
 import { readJobDiff } from "./deploy.ts";
-import { formatCouncilForTelegram, runCouncilOnDiff } from "./council-runner.ts";
+import {
+  CouncilAlreadyInFlightError,
+  formatCouncilForTelegram,
+  runCouncilOnDiff,
+} from "./council-runner.ts";
 import {
   ConcurrencyError,
   appendRunEvent,
@@ -350,12 +354,27 @@ async function advancePatchReady(
     // Best-effort : si tout le council foire, on continue avec
     // councilSummary vide et Bibi décide manuellement (le job ne reste
     // pas bloqué).
+    //
+    // Fix P1.2 (audit codex aprem) : si un council est déjà en cours
+    // pour ce job (autre worker, restart au milieu), on skip cette
+    // itération du tick et on laisse l'autre worker finir. Le job
+    // reste en PATCH_READY le temps que le council en cours rende
+    // son verdict — au tick suivant on retombera ici, vérifiera
+    // qu'il n'y a plus d'inflight, et procédera normalement.
     let councilSummary = "";
     if (process.env.BOBY_COUNCIL_ENABLED !== "0") {
       try {
         const session = await runCouncilOnDiff(job.id, diff);
         councilSummary = formatCouncilForTelegram(session);
       } catch (councilErr) {
+        if (councilErr instanceof CouncilAlreadyInFlightError) {
+          // Un autre worker a déjà lancé le council. On laisse le job
+          // en PATCH_READY (pas de transition) — il sera repick au
+          // tick suivant. Return true pour que le tick continue à
+          // bosser sur d'autres états (et ne pas re-attaquer ce job
+          // tout de suite dans le même tick).
+          return true;
+        }
         councilSummary = `🏛 Council : erreur (${councilErr instanceof Error ? councilErr.message.slice(0, 200) : String(councilErr).slice(0, 200)}). Décide manuellement.`;
         onError(councilErr, { state: "PATCH_READY", jobId: job.id });
       }
