@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 import type { Message } from "../lib/types.ts";
+import { isApprovalText } from "../lib/consensus.ts";
 import { AILogo } from "./AILogo.tsx";
 
 // Lazy-load language grammars to keep the initial JS bundle small.
@@ -214,93 +215,18 @@ function CodeBlock({
   );
 }
 
-// Trust configuration
-const defaultTrusts: Record<string, { val: number; label: string; desc: string }> = {
-  claude: { val: 95, label: "Fiabilité : 95%", desc: "Expert Principal — Idéal pour l'architecture et les modifications complexes." },
-  codex: { val: 88, label: "Fiabilité : 88%", desc: "Expert Revue — Fort pour la détection de failles de sécurité et la validation SQL." },
-  gemini: { val: 82, label: "Fiabilité : 82%", desc: "Contrôle Qualité — Spécialiste de la recherche de bugs et de scénarios critiques." },
-  kimi: { val: 78, label: "Fiabilité : 78%", desc: "Faisabilité — Garant de la cohérence globale et de l'expérience utilisateur." },
-  ollama: { val: 62, label: "Fiabilité : 62%", desc: "Execution locale — Limité aux tâches simples et sans données sensibles." },
+// Descriptions de rôle par IA. Pas de % de fiabilité chiffré ici : le vrai
+// score doit venir de la suite d'éval, pas d'un chiffre hardcodé client-side
+// (T#8 audit Antigravity P3).
+const AI_ROLE_DESCRIPTIONS: Record<string, string> = {
+  claude: "Architecture et modifications complexes.",
+  codex: "Revue de code, détection de failles, validation SQL.",
+  gemini: "Recherche de bugs et scénarios critiques.",
+  kimi: "Cohérence globale et expérience utilisateur.",
+  ollama: "Exécution locale, tâches simples.",
 };
 
-function getTrustColor(val: number): string {
-  if (val >= 90) return "linear-gradient(90deg, #10b981, #34d399)";
-  if (val >= 80) return "linear-gradient(90deg, #3b82f6, #60a5fa)";
-  if (val >= 70) return "linear-gradient(90deg, #f59e0b, #fbbf24)";
-  return "linear-gradient(90deg, #ef4444, #f87171)";
-}
-
-interface DevilObjection {
-  severity: "BLOCK" | "WARN" | "INFO";
-  summary: string;
-  detail: string;
-}
-
-function getDevilObjections(content: string): DevilObjection[] {
-  const c = content.toLowerCase();
-  if (c.includes("git") || c.includes("branch") || c.includes("sandbox") || c.includes("wo") || c.includes("work order") || c.includes("exécuteur") || c.includes("executor")) {
-    return [
-      {
-        severity: "BLOCK",
-        summary: "Risque de conflit git en Sandbox",
-        detail: "Si le workspace contient des fichiers modifiés non-commités, le checkout de la branche sandbox va échouer ou écraser le travail en cours."
-      },
-      {
-        severity: "WARN",
-        summary: "Sanitisation des variables d'environnement",
-        detail: "Le script sandbox exécute des commandes CLI sans masquer de façon robuste les clés d'API locales injectées via .env."
-      },
-      {
-        severity: "INFO",
-        summary: "Scope de modification trop large",
-        detail: "Plus de 10 fichiers cibles détectés dans l'intention de modification. Un découpage en sous-tâches est fortement recommandé."
-      }
-    ];
-  }
-  
-  if (c.includes("contexte") || c.includes("path") || c.includes("chemin") || c.includes("allowedroots") || c.includes("dossier")) {
-    return [
-      {
-        severity: "BLOCK",
-        summary: "Normalisation de chemin sensible",
-        detail: "L'autorisation d'un chemin relatif peut permettre de bypasser la restriction d'accès hors du workspace avec des liens symboliques."
-      },
-      {
-        severity: "WARN",
-        summary: "Auto-vérification gourmande en jetons",
-        detail: "Activer autoVerify sur de grands répertoires va scanner récursivement tous les fichiers à chaque modification."
-      },
-      {
-        severity: "INFO",
-        summary: "Sécurisation de la clé SSH / Keychain",
-        detail: "La clé privée ssh détectée dans le répertoire parent n'est pas exclue de la recherche sémantique s'il n'y a pas de fichier .gitignore."
-      }
-    ];
-  }
-
-  return [
-    {
-      severity: "BLOCK",
-      summary: "Timeout orchestrateur insuffisant",
-      detail: "Réduire le timeout global risque de faire crash les connexions vers les modèles lents (Perplexity/Kimi) lors de pics de latence."
-    },
-    {
-      severity: "WARN",
-      summary: "Expiration de session cookie",
-      detail: "Si le cookie de session HttpOnly expire pendant un stream WebSocket prolongé, l'affichage console va geler silencieusement."
-    },
-    {
-      severity: "INFO",
-      summary: "Rétention des logs sandbox",
-      detail: "Des variables d'environnement ou secrets temporaires du workspace peuvent fuiter si les regex de redaction manquent de flexibilité."
-    }
-  ];
-}
-
-
 function MessageBubble({ m }: { m: Message }): React.ReactElement {
-  const [showObjections, setShowObjections] = useState(false);
-
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -313,7 +239,7 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
   const passed = m.meta && (m.meta as { passed?: boolean }).passed === true;
   const isUser = m.role === "user";
 
-  const trust = defaultTrusts[m.author_id] || { val: 70, label: "Fiabilité : 70%", desc: "Fiabilité standard." };
+  const roleDesc = AI_ROLE_DESCRIPTIONS[m.author_id];
 
   return (
     <div
@@ -328,70 +254,17 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
             <AILogo id={m.author_id} />
           )}
         </div>
-        
-        {/* IA Trust Indicator Bar */}
-        {!isUser && m.role !== "judge" && (
-          <div className="msg__trust-wrapper" title={trust.desc}>
-            <div className="msg__trust-bar">
-              <div
-                className="msg__trust-fill"
-                style={{
-                  width: `${trust.val}%`,
-                  background: getTrustColor(trust.val),
-                }}
-              />
-            </div>
-            <span className="msg__trust-label">{trust.label}</span>
-          </div>
-        )}
       </div>
 
       <div className="msg__bubble">
         {!isUser && (
           <div className="msg__head">
-            <span className="msg__author">{m.author_name}</span>
+            <span className="msg__author" title={roleDesc ?? undefined}>
+              {m.author_name}
+            </span>
             <span className={`msg__badge ${m.tier === 0 ? "msg__badge--mock" : ""}`}>
               {m.tier === 0 ? "mock" : "CLI"}
             </span>
-            
-            {/* Devil's Advocate Objection Button & Popover */}
-            {m.author_id === "gemini" && (
-              <span className="devil-badge-container">
-                <button
-                  type="button"
-                  className={`devil-badge-btn ${showObjections ? "devil-badge-btn--active" : ""}`}
-                  onClick={() => setShowObjections(!showObjections)}
-                >
-                  😈 Avocat du Diable
-                </button>
-                
-                {showObjections && (
-                  <div className="devil-popover glass-panel">
-                    <div className="devil-popover__title">Objections de l'Avocat du Diable</div>
-                    
-                    <div className="devil-popover__objections">
-                      {getDevilObjections(m.content).map((obj, idx) => (
-                        <div key={idx} className={`devil-popover__item devil-popover__item--${obj.severity.toLowerCase()}`}>
-                          <div className="devil-popover__item-badge">{obj.severity}</div>
-                          <div className="devil-popover__item-content">
-                            <div className="devil-popover__item-summary">{obj.summary}</div>
-                            <div className="devil-popover__item-detail">{obj.detail}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      className="devil-popover__close"
-                      onClick={() => setShowObjections(false)}
-                    >
-                      Fermer ×
-                    </button>
-                  </div>
-                )}
-              </span>
-            )}
           </div>
         )}
         <div className={`msg__body ${m.status === "error" ? "msg__body--err" : ""}`}>
@@ -474,22 +347,17 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     );
   }
 
-  // Calculate consensus for a given round
+  // Heuristique de consensus : `isApprovalText` ignore les approbations
+  // niées ("je n'approuve pas"). Le résultat reste une approximation tant
+  // qu'un signal d'accord côté backend n'existe pas.
   const getRoundConsensus = (roundNum: number) => {
     const roundMsgs = messages.filter(
       (m) => m.round === roundNum && m.role === "assistant" && m.status === "done"
     );
     if (roundMsgs.length < 2) return null;
 
-    const approvals = roundMsgs.filter(
-      (m) =>
-        m.content.toLowerCase().includes("approuve") ||
-        m.content.toLowerCase().includes("d'accord") ||
-        m.content.toLowerCase().includes("favorable") ||
-        m.content.toLowerCase().includes("correct") ||
-        m.content.toLowerCase().includes("valide")
-    ).length;
-
+    const approvers = roundMsgs.filter((m) => isApprovalText(m.content));
+    const approvals = approvers.length;
     const total = roundMsgs.length;
     const ratio = approvals / total;
 
@@ -499,30 +367,23 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
 
     if (approvals === total) {
       tier = "unanimous";
-      verdictText = "UNANIME (CONVERGENCE TOTALE)";
-      summaryText = `Toutes les ${total} IA s'accordent sur la validité de la solution proposée.`;
+      verdictText = "Convergence apparente";
+      summaryText = `Les ${total} IA semblent s'accorder (heuristique textuelle, à confirmer).`;
     } else if (ratio >= 0.6) {
       tier = "majority";
-      verdictText = "MAJORITAIRE (FAVORABLE)";
+      verdictText = "Tendance majoritaire favorable";
       const dissenting = roundMsgs
-        .filter(
-          (m) =>
-            !m.content.toLowerCase().includes("approuve") &&
-            !m.content.toLowerCase().includes("d'accord") &&
-            !m.content.toLowerCase().includes("favorable") &&
-            !m.content.toLowerCase().includes("correct") &&
-            !m.content.toLowerCase().includes("valide")
-        )
+        .filter((m) => !isApprovalText(m.content))
         .map((m) => m.author_name);
-      summaryText = `Majorité favorable (${approvals}/${total}). Dissidents : ${dissenting.join(", ")}.`;
+      summaryText = `Approbation détectée pour ${approvals}/${total}. Restants : ${dissenting.join(", ")}.`;
     } else if (approvals === 0) {
       tier = "unanimous";
-      verdictText = "UNANIME (REJET / AMÉLIORATION REQUISE)";
-      summaryText = `Toutes les ${total} IA rejettent le plan actuel ou demandent des clarifications.`;
+      verdictText = "Aucune approbation explicite détectée";
+      summaryText = `Aucune des ${total} IA n'utilise un marqueur d'approbation clair.`;
     } else {
       tier = "individual";
-      verdictText = "DISSENSUS (POINTS DE VUE DIVERGENTS)";
-      summaryText = `Pas de consensus clair entre les membres du conseil. Les approches diffèrent.`;
+      verdictText = "Pas de tendance claire";
+      summaryText = `${approvals}/${total} approbations détectées — points de vue divergents.`;
     }
 
     return { tier, verdictText, summaryText, total };

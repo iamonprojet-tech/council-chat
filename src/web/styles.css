@@ -1527,167 +1527,6 @@ textarea, input, select { font: inherit; }
   gap: 6px;
   flex-shrink: 0;
 }
-.msg__trust-wrapper {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  cursor: help;
-  width: 50px;
-}
-.msg__trust-bar {
-  width: 100%;
-  height: 4px;
-  background: var(--panel-3);
-  border-radius: 2px;
-  overflow: hidden;
-}
-.msg__trust-fill {
-  height: 100%;
-  border-radius: 2px;
-  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.msg__trust-label {
-  font-size: 8.5px;
-  font-weight: 500;
-  color: var(--muted);
-  white-space: nowrap;
-  letter-spacing: 0.1px;
-}
-.msg__trust-wrapper:hover .msg__trust-label {
-  color: var(--text-dim);
-}
-
-/* Devil's Advocate Badge & Popover */
-.devil-badge-container {
-  position: relative;
-  display: inline-block;
-  margin-left: 8px;
-}
-.devil-badge-btn {
-  background: rgba(139, 92, 246, 0.1);
-  border: 1px solid rgba(139, 92, 246, 0.25);
-  color: #a78bfa;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  transition: all 0.15s ease;
-  outline: none;
-}
-.devil-badge-btn:hover,
-.devil-badge-btn--active {
-  background: rgba(139, 92, 246, 0.2);
-  border-color: #8b5cf6;
-  color: #fff;
-  box-shadow: 0 0 8px rgba(139, 92, 246, 0.3);
-}
-.devil-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  width: 320px;
-  padding: 14px;
-  border-radius: 8px;
-  background: rgba(15, 12, 25, 0.88);
-  border: 1px solid rgba(139, 92, 246, 0.3);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 0 15px rgba(139, 92, 246, 0.15);
-  z-index: 100;
-  backdrop-filter: blur(16px) saturate(140%);
-  animation: devil-pop-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes devil-pop-in {
-  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-.devil-popover__title {
-  font-size: 12px;
-  font-weight: 700;
-  color: #a78bfa;
-  margin-bottom: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-.devil-popover__objections {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-.devil-popover__item {
-  display: flex;
-  gap: 8px;
-  padding: 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--border-soft);
-}
-.devil-popover__item--block {
-  border-color: rgba(239, 68, 68, 0.2);
-  background: rgba(239, 68, 68, 0.03);
-}
-.devil-popover__item--warn {
-  border-color: rgba(245, 158, 11, 0.2);
-  background: rgba(245, 158, 11, 0.03);
-}
-.devil-popover__item--info {
-  border-color: rgba(59, 130, 246, 0.2);
-  background: rgba(59, 130, 246, 0.03);
-}
-.devil-popover__item-badge {
-  font-size: 8px;
-  font-weight: 700;
-  padding: 2px 4px;
-  border-radius: 3px;
-  height: fit-content;
-}
-.devil-popover__item--block .devil-popover__item-badge {
-  background: rgba(239, 68, 68, 0.15);
-  color: #f87171;
-}
-.devil-popover__item--warn .devil-popover__item-badge {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-}
-.devil-popover__item--info .devil-popover__item-badge {
-  background: rgba(59, 130, 246, 0.15);
-  color: #60a5fa;
-}
-.devil-popover__item-content {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.devil-popover__item-summary {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
-}
-.devil-popover__item-detail {
-  font-size: 10px;
-  color: var(--muted);
-  line-height: 1.35;
-}
-.devil-popover__close {
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  font-size: 10px;
-  cursor: pointer;
-  margin-top: 10px;
-  display: block;
-  text-align: right;
-  width: 100%;
-}
-.devil-popover__close:hover {
-  color: var(--text);
-}
-
 /* Consensus Cards in Thread */
 .consensus-card {
   margin: 14px 18px;
@@ -1899,7 +1738,7 @@ textarea, input, select { font: inherit; }
 }
 
 /* Buttons micro-interactions */
-.btn, .mode-btn, .sidebar-left__item, .devil-badge-btn, .statusbar__budget-btn, .command-palette__item {
+.btn, .mode-btn, .sidebar-left__item, .statusbar__budget-btn, .command-palette__item {
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1910,11 +1749,6 @@ textarea, input, select { font: inherit; }
 
 .btn:active, .mode-btn:active {
   transform: translateY(0);
-}
-
-/* Trust bar animations */
-.msg__trust-fill {
-  transition: width 1s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Pulse animation for busy overlay and loaders */
