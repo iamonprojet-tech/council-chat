@@ -43,7 +43,7 @@ export function SystemOverview({
             cy="45"
             r={radius}
             fill="none"
-            stroke="rgba(255,255,255,0.06)"
+            stroke="var(--surface-2)"
             strokeWidth="6"
           />
           <circle

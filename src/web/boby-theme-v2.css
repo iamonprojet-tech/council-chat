@@ -1,4 +1,4 @@
-.boby-root {
+:root {
   /* LIGHT THEME VARIABLES */
   --bg: oklch(0.974 0.018 80);
   --surface: oklch(0.987 0.010 80);
@@ -21,15 +21,31 @@
   --mono:  'Geist Mono', ui-monospace, 'SF Mono', monospace;
   --ease:  cubic-bezier(0.32, 0.72, 0, 1);
 
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--sans);
-  font-feature-settings: "ss01", "cv11";
-  min-height: 100vh;
-  transition: background 250ms var(--ease), color 250ms var(--ease);
+  /* MAP LEGACY VARIABLES FOR BACKWARDS COMPATIBILITY */
+  --panel: var(--surface);
+  --panel-2: var(--surface-2);
+  --panel-3: var(--surface-3);
+  --border-soft: var(--border);
+  --text: var(--fg);
+  --text-2: var(--fg-muted);
+  --muted: var(--fg-muted);
+  --muted-dim: var(--fg-subtle);
+  --accent: var(--primary);
+  --accent-2: var(--primary);
+  --accent-grad: linear-gradient(135deg, var(--primary) 0%, var(--border-strong) 100%);
+  --accent-dim: var(--surface-3);
+  --bg-grad: none;
+
+  /* Command Center DNA variable mappings */
+  --cc-bg-deep: var(--bg);
+  --cc-bg-card: var(--surface);
+  --cc-bg-card-2: var(--surface-2);
+  --cc-border-glow: var(--border);
+  --cc-glow-violet: none;
+  --cc-glow-cyan: none;
 }
 
-.boby-root.dark {
+:root.dark {
   /* DARK THEME VARIABLES */
   --bg: oklch(0.205 0.005 75);
   --surface: oklch(0.235 0.006 75);
@@ -46,6 +62,15 @@
   --success: oklch(0.720 0.110 150);
   --danger: oklch(0.700 0.150 30);
   --idle: oklch(0.600 0.020 75);
+}
+
+.boby-root {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-feature-settings: "ss01", "cv11";
+  min-height: 100vh;
+  transition: background 250ms var(--ease), color 250ms var(--ease);
 }
 
 .boby-root .serif {
@@ -218,3 +243,286 @@
 .boby-root kbd {
   background: var(--surface-2);
 }
+
+/* Scroll fix: disable double scrolling on the legacy .thread element */
+.boby-root .thread {
+  overflow-y: visible;
+  height: auto;
+  flex: none;
+  padding: 22px 0 12px;
+}
+
+/* Premium message bubbles for Boby v2 theme (adapt to light/dark modes dynamically) */
+.boby-root .msg__bubble {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--fg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.boby-root .msg:hover .msg__bubble {
+  border-color: var(--border-strong);
+}
+
+.boby-root .msg--user .msg__bubble {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: transparent;
+  box-shadow: 0 4px 14px color-mix(in oklch, var(--primary) 22%, transparent);
+}
+
+.boby-root .msg--judge .msg__bubble {
+  border-color: var(--primary);
+  background: color-mix(in oklch, var(--primary) 8%, var(--surface-2));
+  box-shadow: 0 4px 12px color-mix(in oklch, var(--primary) 10%, transparent);
+}
+
+.boby-root .msg--system .msg__bubble {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--border);
+  color: var(--fg-muted);
+  box-shadow: none;
+}
+
+/* --- Global Body Override --- */
+body {
+  background: var(--bg) !important;
+  background-image: none !important;
+  color: var(--fg) !important;
+  transition: background 250ms var(--ease), color 250ms var(--ease);
+}
+
+/* --- Appbar Override --- */
+.boby-root .appbar {
+  background: color-mix(in oklch, var(--surface) 85%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+}
+
+/* --- Composer Override --- */
+.boby-root .composer {
+  background: linear-gradient(180deg, color-mix(in oklch, var(--surface) 65%, transparent) 0%, var(--surface) 100%);
+  border-top: 1px solid var(--border);
+}
+
+/* --- Drawer (Settings / Work Order) Overrides --- */
+.boby-root .drawer {
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  color: var(--fg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.boby-root .drawer__head {
+  border-bottom: 1px solid var(--border);
+  color: var(--fg);
+}
+.boby-root .drawer__close {
+  color: var(--fg-muted);
+}
+.boby-root .drawer__close:hover {
+  color: var(--fg);
+}
+
+/* --- Connector Settings & Switches --- */
+.boby-root .connector-row {
+  border-bottom: 1px solid var(--border);
+}
+.boby-root .connector-row__name {
+  color: var(--fg);
+}
+.boby-root .connector-row__detail {
+  color: var(--fg-muted);
+}
+.boby-root .switch {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+.boby-root .switch--on {
+  background: var(--primary);
+  box-shadow: 0 0 10px color-mix(in oklch, var(--primary) 30%, transparent);
+}
+
+/* --- Input Field Controls --- */
+.boby-root .field label {
+  color: var(--fg-muted);
+}
+.boby-root .field input,
+.boby-root .field select,
+.boby-root .field textarea {
+  background: var(--surface-2);
+  color: var(--fg);
+  border-color: var(--border);
+}
+.boby-root .field input:focus,
+.boby-root .field select:focus,
+.boby-root .field textarea:focus {
+  border-color: var(--primary);
+}
+
+/* --- JSON Viewer & Premium LogBox --- */
+.boby-root .wo-json {
+  background: var(--surface-3);
+  border-color: var(--border);
+  color: var(--fg);
+}
+.boby-root .logbox-wrapper {
+  background: var(--surface-3);
+  border-color: var(--border);
+  box-shadow: none;
+}
+.boby-root .logbox-tools {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.boby-root .logbox-search {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--fg);
+}
+.boby-root .logbox-search:focus {
+  border-color: var(--primary);
+}
+.boby-root .logbox {
+  background: var(--surface-3);
+  border-color: var(--border);
+  color: var(--fg);
+}
+.boby-root .logbox-empty {
+  color: var(--fg-subtle);
+}
+
+/* --- GitHub Style Unified Diff Panel --- */
+.boby-root .diff-panel {
+  background: var(--surface);
+  border-color: var(--border);
+}
+.boby-root .diff-panel__head {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.boby-root .diff-panel__head span {
+  color: var(--fg);
+}
+.boby-root .diff-panel__close {
+  background: var(--surface-3);
+  border-color: var(--border);
+  color: var(--fg-muted);
+}
+.boby-root .diff-panel__close:hover {
+  background: var(--primary);
+  color: var(--primary-fg);
+}
+.boby-root .diff-panel__info {
+  background: color-mix(in oklch, var(--primary) 8%, var(--surface));
+  border-bottom: 1px solid var(--border);
+  color: var(--primary);
+}
+.boby-root .diff-lines {
+  background: var(--surface-3);
+}
+.boby-root .diff-line__num {
+  border-right: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg-subtle);
+}
+.boby-root .diff-line--meta {
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+.boby-root .diff-line--add {
+  background: color-mix(in oklch, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.boby-root .diff-line--del {
+  background: color-mix(in oklch, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.boby-root .diff-line--info {
+  color: var(--fg);
+}
+
+/* --- Command Palette Overrides --- */
+.boby-root .command-palette {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.08), 0 0 40px rgba(129, 140, 248, 0.04);
+}
+.boby-root .command-palette__item-badge {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--fg-muted);
+}
+
+/* --- Composer Autocomplete Suggestions --- */
+.boby-root .composer__suggestions {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+}
+
+/* --- Login Card Overrides --- */
+.boby-root .login {
+  background: radial-gradient(circle at 30% 20%, color-mix(in oklch, var(--primary) 8%, var(--bg)) 0%, var(--bg) 100%);
+}
+.boby-root .login__card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.06);
+}
+.boby-root.dark .login__card {
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.45);
+}
+
+/* --- WorkOrder Card & Stepper Overrides --- */
+.boby-root .wo-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.boby-root .wo-card__risk--low {
+  background: color-mix(in oklch, var(--success) 10%, transparent);
+  color: var(--success);
+}
+.boby-root .wo-card__risk--medium {
+  background: color-mix(in oklch, var(--primary) 10%, transparent);
+  color: var(--primary);
+}
+.boby-root .wo-card__risk--high {
+  background: color-mix(in oklch, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+.boby-root .wo-card__check {
+  color: var(--success);
+}
+.boby-root .wo-file-badge {
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.boby-root .wo-file-badge--create {
+  border-color: color-mix(in oklch, var(--success) 30%, transparent);
+  color: var(--success);
+}
+.boby-root .wo-file-badge--create:hover {
+  background: color-mix(in oklch, var(--success) 8%, var(--surface-3));
+}
+.boby-root .wo-file-badge--modify {
+  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
+  color: var(--primary);
+}
+.boby-root .wo-file-badge--modify:hover {
+  background: color-mix(in oklch, var(--primary) 8%, var(--surface-3));
+}
+.boby-root .wo-stepper__step--completed .wo-stepper__circle {
+  background: color-mix(in oklch, var(--success) 10%, transparent);
+  border-color: var(--success);
+  color: var(--success);
+}
+.boby-root .wo-stepper__step--completed .wo-stepper__line {
+  background: var(--success);
+}
+

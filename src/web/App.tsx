@@ -16,10 +16,8 @@ import { SystemOverview } from "./components/SystemOverview.tsx";
 import { ActivityFeed, type ActivityEvent } from "./components/ActivityFeed.tsx";
 import { UsageChart } from "./components/UsageChart.tsx";
 import { AgentBar } from "./components/AgentBar.tsx";
-import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
-import "./boby-theme-v2.css";
 import {
   Menu, Search, BarChart3, Sun, Moon, Plus, ChevronRight, Folder, X, Inbox, Compass, Activity, Cog, ClipboardList, Users, MessageSquare, Scale, RefreshCcw
 } from "lucide-react";
@@ -1187,27 +1185,29 @@ export function App(): React.ReactElement {
           </aside>
         )}
 
-        <main className="flex-1 min-w-0 flex flex-col relative overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+200px)] md:pb-[180px]">
+        <main className="flex-1 min-w-0 flex flex-col relative h-full min-h-0 overflow-hidden">
           <ContextBar
             contextPath={contextPath}
             busy={ctxBusy}
             onSet={setContext}
             onClear={clearContext}
           />
-          {messages.length === 0 ? (
-            <CommandCenter
-              connectors={connectors}
-              selected={selected}
-              mode={mode}
-              costsByAgent={costsByAgent}
-              onToggle={toggle}
-              onSelectAll={selectAll}
-              onSwitchMode={setMode}
-              onCommand={handleCommand}
-            />
-          ) : (
-            <ChatThread messages={messages} />
-          )}
+          <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin">
+            {messages.length === 0 ? (
+              <CommandCenter
+                connectors={connectors}
+                selected={selected}
+                mode={mode}
+                costsByAgent={costsByAgent}
+                onToggle={toggle}
+                onSelectAll={selectAll}
+                onSwitchMode={setMode}
+                onCommand={handleCommand}
+              />
+            ) : (
+              <ChatThread messages={messages} />
+            )}
+          </div>
 
           <Composer
             connectors={connectors}
@@ -1224,6 +1224,9 @@ export function App(): React.ReactElement {
             onStop={stopDiscussion}
             onSetContext={setContext}
             onCommand={handleCommand}
+            dailyCost={dailyCost}
+            dailyBudget={dailyBudget}
+            onSetBudget={promptBudget}
           />
         </main>
 
@@ -1306,18 +1309,6 @@ export function App(): React.ReactElement {
         </aside>
       </div>
 
-      <div className="hidden md:block shrink-0">
-        <Statusbar
-          connectors={connectors}
-          selected={selected}
-          sessionCost={sessionCost}
-          dailyCost={dailyCost}
-          dailyBudget={dailyBudget}
-          historicalCosts={historicalCosts}
-          wsConnected={connected}
-          onSetBudget={promptBudget}
-        />
-      </div>
 
       <div className="alerts">
         {alerts.map((a) => (
