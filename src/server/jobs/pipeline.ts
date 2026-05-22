@@ -82,6 +82,14 @@ export function createPipeline(opts: PipelineOptions): PipelineHandle {
   let stopRequested = false;
   let tickPromise: Promise<void> | null = null;
 
+  // Tracking en mémoire des jobs déjà nettoyés. Évite que cleanupTerminal
+  // re-appelle teardownJobWorktree à chaque tick pour les mêmes jobs DONE/
+  // CANCELLED/ROLLED_BACK, ce qui causait un spin infini (did=true →
+  // pas de sleep → boucle git constante). Audit Codex PR #37 P2.
+  // Pour S1 le Set vit en RAM du process ; au restart on rappellera
+  // teardownJobWorktree (idempotent) une fois par job terminal puis stop.
+  const cleanedJobs = new Set<string>();
+
   async function loop(): Promise<void> {
     while (!stopRequested) {
       const did = await tickOnce();
@@ -103,7 +111,7 @@ export function createPipeline(opts: PipelineOptions): PipelineHandle {
       () => advanceWorktreeReady(opts.agentBuilder, onError),
     ];
     if (teardownOnTerminal) {
-      transitions.push(() => cleanupTerminal(onError));
+      transitions.push(() => cleanupTerminal(onError, cleanedJobs));
     }
     let anyDid = false;
     for (const t of transitions) {
@@ -258,18 +266,25 @@ async function advanceWorktreeReady(
 
 async function cleanupTerminal(
   onError: NonNullable<PipelineOptions["onError"]>,
+  cleanedJobs: Set<string>,
 ): Promise<boolean> {
-  // Pour chaque état terminal, teardown le worktree.
-  // On ne le fait qu'une fois — détection via meta `worktree_torn_down`.
+  // Pour chaque état terminal, teardown le worktree UNE SEULE FOIS.
+  // Sans le Set cleanedJobs, on re-appelait teardownJobWorktree à chaque
+  // tick pour les jobs DONE/CANCELLED/ROLLED_BACK → spin infini (audit
+  // Codex PR #37 P2).
   let did = false;
   for (const state of ["DONE", "CANCELLED", "ROLLED_BACK"] as const) {
     const jobs = listJobsByState(state, 50);
     for (const job of jobs) {
+      if (cleanedJobs.has(job.id)) continue;
       try {
-        // Pour S1, on tente le teardown systématique (idempotent).
         teardownJobWorktree(job.id);
+        cleanedJobs.add(job.id);
         did = true;
       } catch (err) {
+        // Marque comme cleaned malgré l'erreur pour ne pas spin dessus
+        // non-stop. L'erreur est signalée, l'humain peut investiguer.
+        cleanedJobs.add(job.id);
         onError(err, { state, jobId: job.id });
       }
     }

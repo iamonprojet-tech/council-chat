@@ -185,11 +185,17 @@ function spawnWithTimeout(
       resolvePromise(result);
     };
 
+    // Cap inline pour ne pas garder + de 2x STDOUT_TAIL_CAP en mémoire
+    // pendant l'exécution. Un agent verbeux/stuck pouvait gonfler la
+    // RAM du process pendant tout le timeout (audit Codex P2).
+    const memCap = STDOUT_TAIL_CAP * 2;
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
+      if (stdout.length > memCap) stdout = stdout.slice(-STDOUT_TAIL_CAP);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
+      if (stderr.length > memCap) stderr = stderr.slice(-STDOUT_TAIL_CAP);
     });
     child.on("error", (err) => {
       stderr += `\n[runner] spawn error: ${(err as Error).message}\n`;

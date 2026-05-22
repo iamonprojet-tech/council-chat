@@ -30,6 +30,8 @@ import { bootstrapMCPServers } from "./mcp/index.ts";
 import { configureWebPush } from "./push/vapid.ts";
 import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./telegram/index.ts";
 import { setActiveRunCountProvider } from "./telegram/handlers.ts";
+import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
+import { sendApprovalToTelegram } from "./jobs/telegram-bridge.ts";
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
@@ -92,6 +94,55 @@ try {
   log("event", { msg: "telegram init failed", err: String(err) });
 }
 
+// 4c. Pipeline orchestrator boby v3 — chaîne queue → worktree → runner.
+// Toujours actif ; si Telegram est inactif (pas de token), le hook
+// onAwaitingApproval no-op gracieusement et les jobs restent en
+// AWAITING_APPROVAL en attendant un humain.
+//
+// ⚠️ S1 = agent STUB : crée juste un fichier boby-task.md dans le
+// worktree avec l'intent. Aucune exécution d'agent IA. Pour activer
+// un vrai agent (claude/codex/agy), il faut une sandbox (S2). C'est
+// gardé en stub pour éviter arbitrary code exec via prompts Telegram.
+let pipeline: PipelineHandle | null = null;
+try {
+  pipeline = createPipeline({
+    autoApprove: false, // décision humaine via Telegram obligatoire
+    onAwaitingApproval: sendApprovalToTelegram,
+    agentBuilder: (job) => {
+      // Stub agent : écrit l'intent dans boby-task.md, fini. Le worktree
+      // contient un fichier → runner détecte un "patch" → PATCH_READY.
+      // Bibi reçoit la 2e approval Telegram (deploy gate) avec le diff.
+      const intentJson = JSON.stringify(job.intent, null, 2).replace(/'/g, "'\\''");
+      const script = `cat > boby-task.md <<'BOBY_EOF'
+# Boby Task ${job.id.slice(0, 8)}
+
+## Intent reçu
+
+\`\`\`json
+${intentJson}
+\`\`\`
+
+## TODO
+
+S1 utilise un agent stub. Pour activer un vrai agent (claude/codex/agy),
+configure \`agentBuilder\` dans \`src/server/index.ts\` après merge de la
+sandbox S2 (\`feat/s1-docker-sandbox\`). Sans sandbox, on ne lance pas
+de claude --dangerously-skip-permissions sur un prompt Telegram
+(arbitrary code execution sur le VPS).
+BOBY_EOF`;
+      return {
+        command: "sh",
+        args: ["-c", script],
+        timeoutMs: 30_000,
+      };
+    },
+  });
+  pipeline.start();
+  log("event", { msg: "boby pipeline démarré (agent stub S1)" });
+} catch (err) {
+  log("event", { msg: "pipeline init failed", err: String(err) });
+}
+
 // 5. Nettoyage périodique des sessions et idempotency-keys expirées.
 setInterval(() => {
   try {
@@ -125,6 +176,10 @@ function gracefulShutdown(sig: string): void {
   // sur le long-polling et le process ne sort jamais).
   if (telegramHandle.enabled) {
     stopTelegram(telegramHandle).catch(() => undefined);
+  }
+  // Stop propre du pipeline orchestrator (attend la fin du tick courant).
+  if (pipeline) {
+    pipeline.stop().catch(() => undefined);
   }
   // Laisse 500 ms au killTree pour se propager.
   setTimeout(() => process.exit(0), 500).unref();
