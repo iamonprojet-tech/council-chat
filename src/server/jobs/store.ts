@@ -109,7 +109,7 @@ export function getJob(id: string): Job | null {
 export function listJobsByState(state: JobState, limit = 100): Job[] {
   const rows = db
     .prepare(
-      "SELECT id, intent, current_state, created_at, updated_at FROM jobs WHERE current_state = ? ORDER BY created_at ASC LIMIT ?",
+      "SELECT id, intent, current_state, created_at, updated_at FROM jobs WHERE current_state = ? ORDER BY created_at ASC, id ASC LIMIT ?",
     )
     .all(state, limit) as Array<{
     id: string;
