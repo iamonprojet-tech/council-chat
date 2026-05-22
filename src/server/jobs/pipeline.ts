@@ -143,8 +143,13 @@ async function advancePending(
   const job = pickOne("PENDING");
   if (!job) return false;
   try {
-    appendRunEvent(job.id, "PARSED", { picked_at: now() });
+    // Audit Codex P2 PR #36 : parser AVANT toute transition. Sinon une
+    // erreur du parser laissait le job bloqué en PARSED à jamais (rien
+    // ne pick les PARSED, on les saute pour aller à PREFLIGHT_ESTIMATED).
+    // Tradeoff : si 2 workers picking le même PENDING parsent en parallèle
+    // (race), c'est inefficace mais correct — le 2e perdra à l'appendRunEvent.
     const parsed = await parser(job.id, job.intent);
+    appendRunEvent(job.id, "PARSED", { picked_at: now() });
     appendRunEvent(job.id, "PREFLIGHT_ESTIMATED", { parsed });
     return true;
   } catch (err) {
