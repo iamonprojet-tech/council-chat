@@ -1,0 +1,56 @@
+# boby v3 — Sandbox image, profil "saas-test"
+#
+# Profil minimal pour exécuter un agent IA (claude / codex / agy CLI)
+# qui doit modifier un worktree Node/TS. Pas de réseau (le runner passe
+# --network=none), donc toutes les deps doivent être présentes dans
+# l'image. Hydratation des deps projet faite côté host avant de lancer
+# le container (npm ci, etc.) → la sandbox ne tape jamais le registry.
+#
+# Décisions verrouillées (cf AGENTS.md + brief T#S2) :
+#   - Base alpine pour rester < ~80 MB.
+#   - tini PID 1 pour reap proprement les zombies + propager SIGTERM.
+#   - Utilisateur non-root "boby" (UID 1000) pour matcher le worktree
+#     monté en bind depuis le host.
+#   - Pas d'install de claude/codex CLI ici : ils sont fournis via le
+#     mount du host (TODO) ou installés dans un layer suivant quand
+#     les binaires officiels seront disponibles. Pour S1 on lance des
+#     scripts shell triviaux dedans (echo, sh -c ...) → image suffit.
+#
+# Build :
+#   docker build -f deploy/sandbox/Dockerfile.saas-test \
+#                -t boby/sandbox-saas-test:latest deploy/sandbox/
+#
+# Run (exemple, fait par docker-sandbox.ts) :
+#   docker run --rm \
+#     --network=none \
+#     --cap-drop=ALL \
+#     --security-opt=no-new-privileges \
+#     --memory=1g --cpus=1 \
+#     --read-only --tmpfs /tmp:rw,size=64m \
+#     -v /path/to/worktree:/workspace:rw \
+#     -w /workspace \
+#     --user 1000:1000 \
+#     boby/sandbox-saas-test:latest \
+#     sh -c "echo hello > out.txt"
+
+FROM node:22-alpine
+
+# tini : reaper PID 1, propage SIGTERM proprement quand le runner kill.
+# git : nécessaire pour que l'agent puisse interroger l'état du repo.
+# bash : shells riches (les scripts agent peuvent utiliser bash-isms).
+# ca-certificates : utile même offline pour valider des bundles existants.
+RUN apk add --no-cache tini git bash ca-certificates
+
+# Utilisateur non-root. UID 1000 = celui de "ubuntu" sur le VPS host,
+# donc le bind-mount du worktree est read-write sans bricolage de perms.
+# Si l'utilisateur host a un autre UID, surcharge via --user au runtime.
+RUN addgroup -g 1000 boby \
+ && adduser  -D -u 1000 -G boby -s /bin/sh boby
+
+WORKDIR /workspace
+
+# tini en PID 1 → propre reap des zombies + propagation SIGTERM/SIGINT.
+ENTRYPOINT ["/sbin/tini", "--"]
+
+# Default : juste un shell interactif. Le runner passe sa propre cmd.
+CMD ["sh"]

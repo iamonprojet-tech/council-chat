@@ -32,6 +32,7 @@ import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./tele
 import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
 import { sendApprovalToTelegram } from "./jobs/telegram-bridge.ts";
+import { isDockerAvailable, wrapAgentForSandbox } from "./jobs/docker-sandbox.ts";
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
@@ -103,6 +104,39 @@ try {
 // worktree avec l'intent. Aucune exécution d'agent IA. Pour activer
 // un vrai agent (claude/codex/agy), il faut une sandbox (S2). C'est
 // gardé en stub pour éviter arbitrary code exec via prompts Telegram.
+//
+// T#S2 : si BOBY_ENABLE_SANDBOX=1 et Docker dispo, l'agent runner peut
+// désormais exécuter une commande agent DANS un container isolé (cf
+// `./jobs/docker-sandbox.ts`). Le toggle reste OFF par défaut tant que
+// les images saas-test / asset-render / hostile-cyber ne sont pas
+// build sur le VPS — sinon le runner échouerait silencieusement à
+// chaque job. Le câblage effectif dans le pipeline (override de
+// agentBuilder pour wrapper la commande dans docker-sandbox) sera fait
+// dans un commit suivant une fois l'image build et testée bout-en-bout
+// sur le VPS. TODO(2026-05-22) : ajouter `sandboxEnabled` au pipeline
+// + bridge agentBuilder → runInSandbox quand le toggle est ON.
+const sandboxRequested = process.env.BOBY_ENABLE_SANDBOX === "1";
+const sandboxProfile = process.env.BOBY_SANDBOX_PROFILE ?? "saas-test";
+let sandboxActive = false;
+let sandboxUseSudo = false;
+if (sandboxRequested) {
+  const dockerStatus = isDockerAvailable({ noSudo: false });
+  if (!dockerStatus.available) {
+    log("event", {
+      msg: "BOBY_ENABLE_SANDBOX=1 demandé mais Docker indispo — retour au stub direct",
+      reason: dockerStatus.reason ?? null,
+    });
+  } else {
+    sandboxActive = true;
+    sandboxUseSudo = dockerStatus.useSudo;
+    log("event", {
+      msg: "sandbox Docker activée pour l'agent runner",
+      profile: sandboxProfile,
+      use_sudo: sandboxUseSudo,
+    });
+  }
+}
+
 let pipeline: PipelineHandle | null = null;
 try {
   pipeline = createPipeline({
@@ -140,16 +174,32 @@ try {
         "fs.writeFileSync('boby-task.md', lines.join('\\n') + '\\n');"
       ].join("\n");
 
-      return {
+      const inner = {
         command: "node",
-        args: ["-e", script],
+        args: ["-e", script] as readonly string[],
         env,
         timeoutMs: 30_000,
       };
+      if (!sandboxActive) return inner;
+      // Sandbox active : on wrap la commande pour qu'elle tourne DANS
+      // un container Docker isolé (network=none, cap-drop ALL, etc.).
+      // Le worktree host est bind-mounté à /workspace dans le container ;
+      // le runner.ts du host le détecte ensuite via git status habituel.
+      const worktreeRoot = process.env.BOBY_WORKTREE_DIR ?? "/var/lib/boby/worktrees";
+      const worktreePath = resolve(worktreeRoot, job.id);
+      return wrapAgentForSandbox(inner, {
+        worktreePath,
+        profile: sandboxProfile as "saas-test" | "asset-render" | "hostile-cyber",
+        useSudo: sandboxUseSudo,
+      });
     },
   });
   pipeline.start();
-  log("event", { msg: "boby pipeline démarré (agent stub S1)" });
+  log("event", {
+    msg: "boby pipeline démarré (agent stub S1)",
+    sandbox_active: sandboxActive,
+    sandbox_profile: sandboxActive ? sandboxProfile : null,
+  });
 } catch (err) {
   log("event", { msg: "pipeline init failed", err: String(err) });
 }
