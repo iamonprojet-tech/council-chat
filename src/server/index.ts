@@ -112,27 +112,38 @@ try {
       // Stub agent : écrit l'intent dans boby-task.md, fini. Le worktree
       // contient un fichier → runner détecte un "patch" → PATCH_READY.
       // Bibi reçoit la 2e approval Telegram (deploy gate) avec le diff.
-      const intentJson = JSON.stringify(job.intent, null, 2).replace(/'/g, "'\\''");
-      const script = `cat > boby-task.md <<'BOBY_EOF'
-# Boby Task ${job.id.slice(0, 8)}
+      const env = {
+        BOBY_INTENT_JSON: JSON.stringify(job.intent),
+        BOBY_JOB_ID: job.id,
+      };
+      const script = [
+        "const fs = require('node:fs');",
+        "const intent = JSON.parse(process.env.BOBY_INTENT_JSON || '{}');",
+        "const jobId = process.env.BOBY_JOB_ID || '';",
+        "const lines = [",
+        "  '# Boby Task ' + jobId.slice(0, 8),",
+        "  '',",
+        "  '## Intent reçu',",
+        "  '',",
+        "  '```json',",
+        "  JSON.stringify(intent, null, 2),",
+        "  '```',",
+        "  '',",
+        "  '## TODO',",
+        "  '',",
+        "  'S1 utilise un agent stub. Pour activer un vrai agent (claude/codex/agy),',",
+        "  'configure `agentBuilder` dans `src/server/index.ts` après merge de la',",
+        "  'sandbox S2 (`feat/s1-docker-sandbox`). Sans sandbox, on ne lance pas',",
+        "  'de claude --dangerously-skip-permissions sur un prompt Telegram',",
+        "  '(arbitrary code execution sur le VPS).',",
+        "];",
+        "fs.writeFileSync('boby-task.md', lines.join('\\n') + '\\n');"
+      ].join("\n");
 
-## Intent reçu
-
-\`\`\`json
-${intentJson}
-\`\`\`
-
-## TODO
-
-S1 utilise un agent stub. Pour activer un vrai agent (claude/codex/agy),
-configure \`agentBuilder\` dans \`src/server/index.ts\` après merge de la
-sandbox S2 (\`feat/s1-docker-sandbox\`). Sans sandbox, on ne lance pas
-de claude --dangerously-skip-permissions sur un prompt Telegram
-(arbitrary code execution sur le VPS).
-BOBY_EOF`;
       return {
-        command: "sh",
-        args: ["-c", script],
+        command: "node",
+        args: ["-e", script],
+        env,
         timeoutMs: 30_000,
       };
     },

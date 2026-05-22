@@ -994,7 +994,11 @@ export function updateRun(
   id: string,
   patch: Partial<Pick<ExecutorRun, "status" | "exit_code" | "started_at" | "finished_at">>,
 ): void {
+  const allowed = ["status", "exit_code", "started_at", "finished_at"];
   for (const [k, v] of Object.entries(patch)) {
+    if (!allowed.includes(k)) {
+      throw new Error(`Colonnage dynamique invalide pour updateRun: ${k}`);
+    }
     db.prepare(`UPDATE executor_runs SET ${k} = ? WHERE id = ?`).run(v as never, id);
   }
 }

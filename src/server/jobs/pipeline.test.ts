@@ -155,4 +155,65 @@ describe("pipeline end-to-end", () => {
       assert.equal(getJob(j.id)?.currentState, "PATCH_READY");
     }
   });
+
+  it("reprise après crash : job en PARSED avance à PREFLIGHT_ESTIMATED et poursuit", async () => {
+    const { job } = createJob({ intent: "recover from PARSED" });
+    const { appendRunEvent } = await import("./store.ts");
+    appendRunEvent(job.id, "PARSED", { picked_at: new Date().toISOString() });
+
+    const pipeline = createPipeline({
+      autoApprove: true,
+      pollMs: 20,
+      agentBuilder: () => ({
+        command: "sh",
+        args: ["-c", "echo 'recovered' > parsed-rec.txt"],
+        timeoutMs: 5000,
+      }),
+    });
+    pipeline.start();
+    try {
+      await waitForState(job.id, "PATCH_READY", 5000);
+    } finally {
+      await pipeline.stop();
+    }
+    const final = getJob(job.id);
+    assert.equal(final?.currentState, "PATCH_READY");
+  });
+
+  it("retry après RETRY_WAIT : job repassé en ROUTED après backoff", async () => {
+    const { job } = createJob({ intent: "test retry backoff" });
+
+    const { appendRunEvent } = await import("./store.ts");
+    appendRunEvent(job.id, "PARSED");
+    appendRunEvent(job.id, "PREFLIGHT_ESTIMATED");
+    appendRunEvent(job.id, "PLAN_READY");
+    appendRunEvent(job.id, "AWAITING_APPROVAL");
+    appendRunEvent(job.id, "ROUTED");
+
+    appendRunEvent(job.id, "WORKTREE_READY", { worktree_path: join(WORKTREE_ROOT, job.id), branch: "feat/job-" + job.id });
+    appendRunEvent(job.id, "RUNNING");
+    appendRunEvent(job.id, "RETRY_WAIT", { reason: "agent failed" });
+
+    const past = new Date(Date.now() - 15000).toISOString();
+    db.prepare("UPDATE job_events SET created_at = ? WHERE job_id = ? AND to_state = 'RETRY_WAIT'").run(past, job.id);
+
+    const pipeline = createPipeline({
+      autoApprove: true,
+      pollMs: 20,
+      agentBuilder: () => ({
+        command: "sh",
+        args: ["-c", "echo 'fixed' > retry.txt"],
+        timeoutMs: 5000,
+      }),
+    });
+    pipeline.start();
+    try {
+      await waitForState(job.id, "PATCH_READY", 5000);
+    } finally {
+      await pipeline.stop();
+    }
+
+    const final = getJob(job.id);
+    assert.equal(final?.currentState, "PATCH_READY");
+  });
 });
