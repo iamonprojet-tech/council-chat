@@ -13,7 +13,7 @@
 // classroom-test, etc.) — c'est le canal d'approval générique de boby v3
 // (cf. spec architecture S2 : Telegram bot approval gates).
 
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { db, insertAuditEvent } from "../db.ts";
 
 export type ApprovalStatus =
@@ -221,10 +221,13 @@ export function expireOldApprovals(maxAgeMs: number): number {
   return Number(r.changes ?? 0);
 }
 
-/** ID court lisible dans l'UI Telegram (8 caractères base32-like). */
+/** ID court lisible dans l'UI Telegram (8 chars base64url, 48 bits CSPRNG). */
 function shortId(): string {
-  // 6 octets random → 8 char base64url sans padding (assez pour S1, on
-  // utilisera UUID complet dès qu'on aura plus que quelques approvals/jour).
-  const u = randomUUID().replace(/-/g, "");
-  return u.slice(0, 10);
+  // SECURITY (audit Gemini P2 nuit 22-mai) : avant on faisait
+  // `randomUUID().replace(/-/g,"").slice(0,10)` = 10 hex chars = 40 bits
+  // seulement (UUID v4 a 122 bits aléatoires mais on n'en garde que 40
+  // dans les 10 premiers hex), alors que le commentaire annonçait 48.
+  // randomBytes(6).base64url donne vraiment 48 bits CSPRNG (8 chars sans
+  // padding, URL-safe).
+  return randomBytes(6).toString("base64url");
 }

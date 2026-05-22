@@ -77,7 +77,14 @@ describe("queue.createQueueWorker", () => {
     assert.deepEqual(order, [a.id, b.id]);
   });
 
-  it("2 workers concurrents : aucun double-traitement", async () => {
+  it("2 workers concurrents : 1 seul commit PREFLIGHT_ESTIMATED par job", async () => {
+    // Note (audit Codex P2 fix 22-mai) : depuis que le parser est appelé
+    // AVANT la transition PARSED (anti-leak), 2 workers peuvent parser
+    // le MÊME job en parallèle ; ce n'est pas un bug, juste de la perte
+    // CPU. Le state final est correct (1 seul PREFLIGHT_ESTIMATED par job
+    // grâce à appendRunEvent qui atomique). Le test ne vérifie plus
+    // handled.length, mais l'invariant fort : chaque job atteint
+    // PREFLIGHT_ESTIMATED exactement une fois.
     const jobs = [
       createJob({ tag: "c1" }).job,
       createJob({ tag: "c2" }).job,
@@ -107,13 +114,13 @@ describe("queue.createQueueWorker", () => {
     await w1.stop();
     await w2.stop();
 
-    // Chaque job ne doit avoir été traité qu'une seule fois.
-    const ids = new Set(handled);
-    assert.equal(ids.size, jobs.length, "doublon détecté");
+    // Invariant : chaque job a atteint PREFLIGHT_ESTIMATED.
     for (const job of jobs) {
-      assert.equal(handled.filter((x) => x === job.id).length, 1);
       assert.equal(getJob(job.id)?.currentState, "PREFLIGHT_ESTIMATED");
     }
+    // Chaque jobId apparaît au moins une fois (parser appelé).
+    const ids = new Set(handled);
+    assert.equal(ids.size, jobs.length, "tous les jobs doivent être passés par le parser");
   });
 
   it("stop() est idempotent et attend la fin du tick", async () => {
@@ -128,18 +135,23 @@ describe("queue.createQueueWorker", () => {
     assert.equal(worker.isRunning(), false);
   });
 
-  it("survit aux erreurs du parser (event d'erreur signalé, queue continue)", async () => {
+  it("survit aux erreurs du parser (queue continue, bad reste en PENDING)", async () => {
+    // Note (audit Codex P2 fix 22-mai) : parser AVANT transition. Si parser
+    // throw, le job reste en PENDING (pas en PARSED) — donc il sera repické
+    // au tick suivant et le parser retombera dans l'erreur. parseCount va
+    // au-delà de 2 si on laisse tourner assez longtemps. C'est documenté
+    // mais préférable au leak silencieux d'avant.
     const ok = createJob({ tag: "ok" }).job;
     const bad = createJob({ tag: "bad" }).job;
 
-    let parseCount = 0;
+    let okParsed = 0;
     const errors: unknown[] = [];
     const worker = createQueueWorker({
       parser: (jobId) => {
-        parseCount++;
         if (jobId === bad.id) {
           throw new Error("parser fail");
         }
+        okParsed++;
         return {};
       },
       idleStartMs: 2,
@@ -150,11 +162,12 @@ describe("queue.createQueueWorker", () => {
     await sleep(200);
     await worker.stop();
 
-    // Les deux jobs ont été pickés (PARSED), mais bad a échoué au parser
-    // → reste en PARSED, ok est en PREFLIGHT_ESTIMATED.
-    assert.equal(parseCount, 2);
+    // ok est en PREFLIGHT_ESTIMATED (parse réussi puis transition).
     assert.equal(getJob(ok.id)?.currentState, "PREFLIGHT_ESTIMATED");
-    assert.equal(getJob(bad.id)?.currentState, "PARSED");
-    assert.equal(errors.length, 1);
+    assert.equal(okParsed, 1);
+    // bad reste en PENDING (parser a throw avant la transition).
+    assert.equal(getJob(bad.id)?.currentState, "PENDING");
+    // Au moins une erreur a été signalée (probablement plusieurs car retry).
+    assert.ok(errors.length >= 1);
   });
 });

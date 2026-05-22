@@ -83,9 +83,13 @@ export function createQueueWorker(opts: QueueOptions): QueueHandle {
       if (pending.length === 0) return false;
       const job = pending[0]!;
       jobId = job.id;
-      // Lock optimiste : si un autre worker gagne, ConcurrencyError.
-      appendRunEvent(job.id, "PARSED", { picked_at: new Date().toISOString() });
+      // SECURITY (audit Codex P2 nuit 22-mai) : parser AVANT toute
+      // transition. Sinon une erreur du parser laissait le job bloqué
+      // en PARSED — ce worker ne polle que les PENDING. Même fix que
+      // pipeline.ts. Tradeoff : 2 workers qui picent le même PENDING
+      // parsent en // (correct, perdant prend ConcurrencyError au commit).
       const parsed = await opts.parser(job.id, job.intent);
+      appendRunEvent(job.id, "PARSED", { picked_at: new Date().toISOString() });
       appendRunEvent(job.id, "PREFLIGHT_ESTIMATED", { parsed });
       return true;
     } catch (err) {

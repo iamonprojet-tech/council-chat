@@ -240,25 +240,44 @@ describe("docker-sandbox.buildDockerArgs (unit)", () => {
     }
   });
 
-  it("ajoute un mount RO du gitdir pour les git worktrees (audit Codex P2)", () => {
+  it("mount RO du gitdir si fourni explicitement (audit Gemini P1 nuit 22-mai)", () => {
+    // Plus d'auto-détection : seul un composant trusted (worktree.ts qui
+    // connaît BOBY_REPO_ROOT) peut passer gitdirMount. Évite le path
+    // traversal via .git forgé par un agent compromis.
     const root = mkdtempSync(join(tmpdir(), "boby-sb-gitdir-"));
-    // Simule un git worktree : <root>/repo/.git/worktrees/abc et
-    // <root>/wt/.git → "gitdir: <root>/repo/.git/worktrees/abc".
-    const repoGit = join(root, "repo", ".git", "worktrees", "abc");
+    const repoGit = join(root, "repo", ".git");
     mkdirSync(repoGit, { recursive: true });
     const wt = join(root, "wt");
     mkdirSync(wt, { recursive: true });
-    writeFileSync(join(wt, ".git"), `gitdir: ${repoGit}\n`);
+    try {
+      const args = buildDockerArgs(
+        baseOpts({ worktreePath: wt, gitdirMount: repoGit }),
+      );
+      const vIndices = args
+        .map((a, i) => (a === "-v" ? i : -1))
+        .filter((i) => i !== -1);
+      assert.equal(vIndices.length, 2, "deux mounts attendus (worktree + gitdir explicite)");
+      const gitdirMountSpec = args[vIndices[1] + 1];
+      assert.ok(gitdirMountSpec.endsWith(":ro"), "gitdir mount doit être RO");
+      assert.ok(gitdirMountSpec.includes(repoGit));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("PAS de mount auto même si le worktree a un .git forgé (audit Gemini P1)", () => {
+    const root = mkdtempSync(join(tmpdir(), "boby-sb-noauto-"));
+    const wt = join(root, "wt");
+    mkdirSync(wt, { recursive: true });
+    // Un agent compromis a écrit un .git malveillant.
+    writeFileSync(join(wt, ".git"), "gitdir: /root/.doppler/secrets/.git/worktrees/x\n");
     try {
       const args = buildDockerArgs(baseOpts({ worktreePath: wt }));
       const vIndices = args
         .map((a, i) => (a === "-v" ? i : -1))
         .filter((i) => i !== -1);
-      // Doit avoir 2 mounts : worktree + parent du gitdir (.git du repo principal).
-      assert.equal(vIndices.length, 2, "deux mounts attendus (worktree + gitdir)");
-      const gitdirMountSpec = args[vIndices[1] + 1];
-      assert.ok(gitdirMountSpec.endsWith(":ro"), "gitdir mount doit être RO");
-      assert.ok(gitdirMountSpec.includes(join(root, "repo", ".git")));
+      // Un SEUL mount : le worktree. Pas de leak du gitdir forgé.
+      assert.equal(vIndices.length, 1, "un seul mount attendu — pas d'auto-détection");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

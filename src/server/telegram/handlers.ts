@@ -13,7 +13,6 @@
 
 import { hostname } from "node:os";
 import {
-  db,
   insertAuditEvent,
   listAuditEvents,
 } from "../db.ts";
@@ -21,7 +20,7 @@ import type { TelegramClient } from "./client.ts";
 import { isChatAllowed } from "./auth.ts";
 import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
 import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts";
-import { createJob } from "../jobs/store.ts";
+import { createJob, listRecentJobs } from "../jobs/store.ts";
 import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
 
 /**
@@ -110,14 +109,13 @@ async function handleMessage(
   }
 
   if (text.startsWith("/jobs")) {
-    const rows = db
-      .prepare("SELECT id, current_state, created_at FROM jobs ORDER BY created_at DESC LIMIT 10")
-      .all() as Array<{ id: string; current_state: string; created_at: string }>;
-    const lines = rows.map((r) => {
-      const shortId = r.id.slice(0, 8);
-      const state = r.current_state;
-      const time = r.created_at.slice(11, 19);
-      return `${time} [${shortId}] ${state}`;
+    // Fix audit Gemini P3 nuit 22-mai : passer par listRecentJobs du store
+    // au lieu du SQL direct, pour découpler la couche Telegram du schéma.
+    const recent = listRecentJobs(10);
+    const lines = recent.map((j) => {
+      const shortId = j.id.slice(0, 8);
+      const time = j.createdAt.slice(11, 19);
+      return `${time} [${shortId}] ${j.currentState}`;
     });
     await client.sendMessage({
       chat_id: chatId,
