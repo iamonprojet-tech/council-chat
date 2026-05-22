@@ -18,7 +18,7 @@
 // - Multi-repo (futur) : un job peut viser un autre projet que council-chat.
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 export interface WorktreeOptions {
@@ -191,8 +191,14 @@ function runGit(
 
 function extractJobIdFromPath(path: string, root: string): string | null {
   // path = `${root}/${jobId}` — on extrait jobId si path est bien sous root.
-  const resolved = resolve(path);
-  const rootResolved = resolve(root);
+  let resolved = resolve(path);
+  let rootResolved = resolve(root);
+  try {
+    resolved = realpathSync(resolved);
+  } catch {}
+  try {
+    rootResolved = realpathSync(rootResolved);
+  } catch {}
   if (!resolved.startsWith(rootResolved + "/")) {
     return null;
   }

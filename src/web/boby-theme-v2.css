@@ -1,0 +1,220 @@
+.boby-root {
+  /* LIGHT THEME VARIABLES */
+  --bg: oklch(0.974 0.018 80);
+  --surface: oklch(0.987 0.010 80);
+  --surface-2: oklch(0.955 0.018 80);
+  --surface-3: oklch(0.935 0.020 75);
+  --fg: oklch(0.225 0.020 60);
+  --fg-muted: oklch(0.480 0.020 60);
+  --fg-subtle: oklch(0.620 0.014 60);
+  --border: oklch(0.890 0.014 70);
+  --border-strong: oklch(0.790 0.018 65);
+  --primary: oklch(0.605 0.150 42);
+  --primary-hover: oklch(0.555 0.160 42);
+  --primary-fg: oklch(0.985 0.010 80);
+  --success: oklch(0.500 0.110 150);
+  --danger: oklch(0.550 0.180 25);
+  --idle: oklch(0.620 0.020 60);
+
+  --serif: 'Newsreader', 'Iowan Old Style', Palatino, serif;
+  --sans:  'Geist', 'Inter', -apple-system, system-ui, sans-serif;
+  --mono:  'Geist Mono', ui-monospace, 'SF Mono', monospace;
+  --ease:  cubic-bezier(0.32, 0.72, 0, 1);
+
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-feature-settings: "ss01", "cv11";
+  min-height: 100vh;
+  transition: background 250ms var(--ease), color 250ms var(--ease);
+}
+
+.boby-root.dark {
+  /* DARK THEME VARIABLES */
+  --bg: oklch(0.205 0.005 75);
+  --surface: oklch(0.235 0.006 75);
+  --surface-2: oklch(0.270 0.008 75);
+  --surface-3: oklch(0.300 0.009 75);
+  --fg: oklch(0.945 0.018 80);
+  --fg-muted: oklch(0.700 0.012 75);
+  --fg-subtle: oklch(0.520 0.010 75);
+  --border: oklch(0.320 0.010 75);
+  --border-strong: oklch(0.400 0.012 75);
+  --primary: oklch(0.720 0.140 45);
+  --primary-hover: oklch(0.760 0.150 45);
+  --primary-fg: oklch(0.150 0.020 60);
+  --success: oklch(0.720 0.110 150);
+  --danger: oklch(0.700 0.150 30);
+  --idle: oklch(0.600 0.020 75);
+}
+
+.boby-root .serif {
+  font-family: var(--serif);
+  font-feature-settings: "liga","kern";
+  letter-spacing: -0.012em;
+}
+
+.boby-root .mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.boby-root .ring-primary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.boby-root .scrollbar-thin::-webkit-scrollbar {
+  height: 4px;
+  width: 4px;
+}
+
+.boby-root .scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+
+.boby-root .scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.boby-root .mask-fade-r {
+  mask-image: linear-gradient(to right, black 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, black 82%, transparent 100%);
+}
+
+.boby-root .pulse-dot {
+  animation: bb-pulse 2s ease-in-out infinite;
+}
+
+@keyframes bb-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.55; transform: scale(0.85); }
+}
+
+/* Stagger entrance — Motion-translation friendly */
+.boby-root .stagger {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 460ms var(--ease), transform 460ms var(--ease);
+}
+
+.boby-root.mounted .stagger {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.boby-root .stagger.d1 { transition-delay: 0ms; }
+.boby-root .stagger.d2 { transition-delay: 60ms; }
+.boby-root .stagger.d3 { transition-delay: 120ms; }
+.boby-root .stagger.d4 { transition-delay: 180ms; }
+.boby-root .stagger.d5 { transition-delay: 240ms; }
+.boby-root .stagger.d6 { transition-delay: 300ms; }
+
+/* Hover lift sur agents */
+.boby-root .lift {
+  transition: transform 200ms var(--ease), border-color 200ms var(--ease), background 200ms var(--ease), box-shadow 200ms var(--ease);
+}
+
+.boby-root .lift:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+}
+
+.boby-root .lift:active {
+  transform: translateY(0);
+}
+
+/* Drawer slide */
+.boby-root .drawer-r {
+  transform: translateX(100%);
+  transition: transform 280ms var(--ease);
+}
+
+.boby-root .drawer-r.open {
+  transform: translateX(0);
+}
+
+.boby-root .drawer-l {
+  transform: translateX(-100%);
+  transition: transform 280ms var(--ease);
+}
+
+.boby-root .drawer-l.open {
+  transform: translateX(0);
+}
+
+.boby-root .scrim {
+  background: rgba(0,0,0,0);
+  transition: background 260ms var(--ease);
+}
+
+.boby-root .scrim.open {
+  background: rgba(0,0,0,0.42);
+}
+
+/* Composer focus state */
+.boby-root .composer-shell {
+  transition: border-color 180ms var(--ease), box-shadow 180ms var(--ease);
+}
+
+.boby-root .composer-shell:focus-within {
+  border-color: var(--fg-muted);
+  box-shadow: 0 0 0 1px var(--fg-muted);
+}
+
+.boby-root textarea {
+  font-family: var(--sans);
+}
+
+.boby-root textarea::placeholder {
+  color: var(--fg-subtle);
+}
+
+/* Active mode card subtle inset */
+.boby-root .mode-active {
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+/* Tab indicator */
+.boby-root .tab-active::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 50%;
+  transform: translateX(-50%);
+  width: 28px; height: 2px;
+  background: var(--primary);
+  border-radius: 0 0 2px 2px;
+}
+
+/* Send button arrow rotation on hover */
+.boby-root .send-btn .arrow {
+  transition: transform 200ms var(--ease);
+}
+
+.boby-root .send-btn:hover:not(:disabled) .arrow {
+  transform: translateY(-1px);
+}
+
+.boby-root .send-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Custom layout mappings to override legacy styles if necessary */
+.boby-root header {
+  border-color: var(--border);
+}
+.boby-root aside {
+  border-color: var(--border);
+}
+.boby-root input {
+  color: var(--fg);
+}
+.boby-root input::placeholder {
+  color: var(--fg-subtle);
+}
+.boby-root kbd {
+  background: var(--surface-2);
+}

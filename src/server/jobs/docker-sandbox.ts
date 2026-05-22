@@ -34,7 +34,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
@@ -100,6 +100,10 @@ export interface SandboxRunOptions {
    * gitdir → on remonte le dir parent du gitdir cible.
    */
   gitdirMount?: string | null;
+  /** Réseau à associer (default "none"). */
+  network?: string;
+  /** Monter les credentials de l'hôte (default false). */
+  mountCredentials?: boolean;
 }
 
 export interface SandboxRunResult {
@@ -193,10 +197,15 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
     throw new Error(`buildDockerArgs: imageTag invalide "${image}"`);
   }
 
+  const net = opts.network ?? "none";
+  if (!/^[a-zA-Z0-9_-]+$/.test(net)) {
+    throw new Error(`buildDockerArgs: network invalide "${net}"`);
+  }
+
   const args: string[] = [
     "run",
     "--rm",
-    "--network=none",
+    `--network=${net}`,
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
     "--read-only",
@@ -217,6 +226,16 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
       throw new Error(`buildDockerArgs: user invalide "${userSpec}" (attendu uid ou uid:gid)`);
     }
     args.push("--user", userSpec);
+  }
+
+  // --- Mount credentials if requested --------------------------------------
+  if (opts.mountCredentials) {
+    const hostHome = homedir();
+    const claudePath = join(hostHome, ".claude");
+    const codexPath = join(hostHome, ".codex");
+    args.push("-v", `${claudePath}:/home/boby/.claude:ro`);
+    args.push("-v", `${codexPath}:/home/boby/.codex:ro`);
+    args.push("-e", "HOME=/home/boby");
   }
 
   args.push(
@@ -561,6 +580,12 @@ export interface WrapForSandboxOptions {
   cpuLimit?: string;
   /** Force l'utilisation de sudo devant docker (le runner doit accepter). */
   useSudo?: boolean;
+  /** Réseau à associer (default "none"). */
+  network?: string;
+  /** Monter les credentials de l'hôte (default false). */
+  mountCredentials?: boolean;
+  /** Utilisateur à utiliser dans le container. */
+  user?: "auto" | "host" | "rootless" | string | null;
 }
 
 export interface WrappedAgentCommand {
@@ -588,6 +613,9 @@ export function wrapAgentForSandbox(
     env: inner.env,
     command: inner.command,
     args: inner.args,
+    network: sandboxOpts.network,
+    mountCredentials: sandboxOpts.mountCredentials,
+    user: sandboxOpts.user,
   });
   if (sandboxOpts.useSudo) {
     return {

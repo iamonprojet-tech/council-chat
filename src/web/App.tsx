@@ -11,8 +11,7 @@ import { LoginScreen } from "./components/LoginScreen.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
-import { Topbar } from "./components/Topbar.tsx";
-import { NavDock, type NavId } from "./components/NavDock.tsx";
+import { type NavId } from "./components/NavDock.tsx";
 import { SystemOverview } from "./components/SystemOverview.tsx";
 import { ActivityFeed, type ActivityEvent } from "./components/ActivityFeed.tsx";
 import { UsageChart } from "./components/UsageChart.tsx";
@@ -20,6 +19,10 @@ import { AgentBar } from "./components/AgentBar.tsx";
 import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
+import "./boby-theme-v2.css";
+import {
+  Menu, Search, BarChart3, Sun, Moon, Plus, ChevronRight, Folder, X, Inbox, Compass, Activity, Cog, ClipboardList, Users, MessageSquare, Scale, RefreshCcw
+} from "lucide-react";
 
 
 interface WoState {
@@ -60,6 +63,16 @@ export function App(): React.ReactElement {
   const [activeNav, setActiveNav] = useState<NavId>("chats");
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
   const [focusMode, setFocusMode] = useState(false);
+
+  // --- Boby Claude Theme V2 States ---
+  const [dark, setDark] = useState<boolean>(() => {
+    const saved = localStorage.getItem("boby.theme");
+    return saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
+  const [mounted, setMounted] = useState(false);
+  const [convDrawerOpen, setConvDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tab, setTab] = useState("cockpit");
 
   const pushActivity = (ev: Omit<ActivityEvent, "id" | "ts">): void => {
     const full: ActivityEvent = {
@@ -114,6 +127,29 @@ export function App(): React.ReactElement {
       setAuthState(me.authenticated ? "authed" : "anon");
     })();
   }, []);
+
+  // --- Boby Claude Theme V2 - Fonts & Mount Trigger ---
+  useEffect(() => {
+    const id = "boby-fonts-v2";
+    if (!document.getElementById(id)) {
+      const link = document.createElement("link");
+      link.id = id;
+      link.rel = "stylesheet";
+      link.href = "https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400;1,6..72,500&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap";
+      document.head.appendChild(link);
+    }
+    requestAnimationFrame(() => setMounted(true));
+  }, []);
+
+  // --- Boby Claude Theme V2 - Persist Theme & Apply Class ---
+  useEffect(() => {
+    localStorage.setItem("boby.theme", dark ? "dark" : "light");
+    if (dark) {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+  }, [dark]);
 
   const reloadConversations = async (): Promise<void> => {
     try {
@@ -737,6 +773,288 @@ export function App(): React.ReactElement {
     }
   };
 
+  const groupedConversations = useMemo(() => {
+    const filtered = conversations.filter(
+      (c) => c.project_id === (currentProject?.id ?? null)
+    );
+    const groups: { group: string; items: Conversation[] }[] = [
+      { group: "Aujourd'hui", items: [] },
+      { group: "Hier", items: [] },
+      { group: "7 derniers jours", items: [] },
+      { group: "Plus ancien", items: [] },
+    ];
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayStartTime = todayStart.getTime();
+    const yesterdayStartTime = todayStartTime - 24 * 3600 * 1000;
+    const sevenDaysStartTime = todayStartTime - 7 * 24 * 3600 * 1000;
+
+    for (const c of filtered) {
+      const updatedTime = new Date(c.updated_at || c.created_at).getTime();
+      if (updatedTime >= todayStartTime) {
+        groups[0].items.push(c);
+      } else if (updatedTime >= yesterdayStartTime) {
+        groups[1].items.push(c);
+      } else if (updatedTime >= sevenDaysStartTime) {
+        groups[2].items.push(c);
+      } else {
+        groups[3].items.push(c);
+      }
+    }
+
+    return groups.filter((g) => g.items.length > 0);
+  }, [conversations, currentProject]);
+
+  const formatMeta = (updatedAt: string) => {
+    const date = new Date(updatedAt);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffMin = Math.floor(diffMs / 60000);
+    const diffHrs = Math.floor(diffMin / 60);
+
+    if (diffMin < 1) return "à l'instant";
+    if (diffMin < 60) return `il y a ${diffMin} min`;
+    if (diffHrs < 24) return `il y a ${diffHrs} h`;
+    return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  };
+
+  const getModeIcon = (m: Mode) => {
+    switch (m) {
+      case "direct": return MessageSquare;
+      case "group": return Users;
+      case "debate": return Scale;
+      case "discussion": return RefreshCcw;
+      default: return MessageSquare;
+    }
+  };
+
+  const renderLeftSidebar = () => {
+    return (
+      <div className="flex flex-col h-full bg-[var(--bg)] text-[var(--fg)]">
+        <div className="flex items-center justify-between px-4 h-12 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
+          <span className="text-[10px] uppercase tracking-[0.16em] font-medium" style={{ color: 'var(--fg-muted)' }}>
+            Projets ({projects.length})
+          </span>
+          <button
+            onClick={() => setShowNewProjForm(!showNewProjForm)}
+            className="p-1 rounded ring-primary lift"
+            style={{ color: 'var(--fg-muted)' }}
+            title="Nouveau projet"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+
+        {showNewProjForm && (
+          <div className="p-3 border-b shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+            <input
+              autoFocus
+              placeholder="Nom du projet"
+              value={newProjName}
+              onChange={(e) => setNewProjName(e.target.value)}
+              disabled={newProjBusy}
+              className="w-full bg-transparent border rounded p-1.5 text-xs mb-1.5 outline-none"
+              style={{ borderColor: 'var(--border)', color: 'var(--fg)' }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submitNewProject();
+                else if (e.key === "Escape") setShowNewProjForm(false);
+              }}
+            />
+            <input
+              placeholder="Chemin d'accès (optionnel)"
+              value={newProjPath}
+              onChange={(e) => setNewProjPath(e.target.value)}
+              disabled={newProjBusy}
+              className="w-full bg-transparent border rounded p-1.5 text-xs mb-2 outline-none"
+              style={{ borderColor: 'var(--border)', color: 'var(--fg)' }}
+            />
+            <div className="flex items-center gap-1.5">
+              <button
+                className="px-3 h-7 rounded text-[11px] font-medium ring-primary bg-[var(--primary)] text-[var(--primary-fg)] lift"
+                disabled={newProjBusy || !newProjName.trim()}
+                onClick={() => void submitNewProject()}
+              >
+                {newProjBusy ? "..." : "Créer"}
+              </button>
+              <button
+                className="px-3 h-7 rounded text-[11px] font-medium border lift"
+                style={{ borderColor: 'var(--border)', color: 'var(--fg-muted)' }}
+                onClick={() => setShowNewProjForm(false)}
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="px-3 py-2 flex gap-1.5 overflow-x-auto scrollbar-thin border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
+          <button
+            className={`shrink-0 px-2.5 py-1 rounded text-xs ring-primary lift ${!currentProject ? 'font-medium' : ''}`}
+            style={{
+              background: !currentProject ? 'var(--surface-2)' : 'transparent',
+              color: !currentProject ? 'var(--fg)' : 'var(--fg-muted)',
+              border: '1px solid',
+              borderColor: !currentProject ? 'var(--primary)' : 'var(--border)'
+            }}
+            onClick={clearProject}
+          >
+            Sans projet
+          </button>
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              className={`shrink-0 px-2.5 py-1 rounded text-xs ring-primary lift ${currentProject?.id === p.id ? 'font-medium' : ''}`}
+              style={{
+                background: currentProject?.id === p.id ? 'var(--surface-2)' : 'transparent',
+                color: currentProject?.id === p.id ? 'var(--fg)' : 'var(--fg-muted)',
+                border: '1px solid',
+                borderColor: currentProject?.id === p.id ? 'var(--primary)' : 'var(--border)'
+              }}
+              onClick={() => switchProject(p)}
+              title={p.root_path ?? ""}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-2 py-3 scrollbar-thin">
+          {groupedConversations.length === 0 ? (
+            <div className="text-center py-6 text-xs text-[var(--fg-subtle)] italic">
+              Aucune conversation
+            </div>
+          ) : (
+            groupedConversations.map((group, gi) => (
+              <div key={group.group} className={gi > 0 ? 'mt-5' : ''}>
+                <div
+                  className="px-2.5 mb-1.5 text-[10px] uppercase tracking-[0.16em] font-medium"
+                  style={{ color: 'var(--fg-subtle)' }}
+                >
+                  {group.group}
+                </div>
+                {group.items.map(conv => {
+                  const active = conversationId === conv.id;
+                  return (
+                    <button
+                      key={conv.id}
+                      onClick={() => void handleSelectConversation(conv.id)}
+                      className="w-full text-left px-2.5 py-2 rounded-md ring-primary group relative"
+                      style={{
+                        background: active ? 'var(--surface-2)' : 'transparent',
+                        transition: 'background 160ms var(--ease)',
+                      }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13px] truncate" style={{ fontWeight: active ? 500 : 400 }}>
+                          {conv.title}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 mt-0.5 ml-0">
+                        <span className="text-[10px] mono uppercase tracking-wider" style={{ color: 'var(--fg-subtle)' }}>{conv.mode}</span>
+                        <span style={{ color: 'var(--fg-subtle)' }} className="text-[10px]">·</span>
+                        <span className="text-[10px]" style={{ color: 'var(--fg-subtle)' }}>{formatMeta(conv.updated_at || conv.created_at)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="border-t p-2 shrink-0" style={{ borderColor: 'var(--border)' }}>
+          <div className="flex items-center justify-between px-2.5 py-1.5">
+            <div className="text-[10px] uppercase tracking-[0.16em] font-medium" style={{ color: 'var(--fg-subtle)' }}>Mode</div>
+            <button
+              onClick={() => void handleCreateConversation()}
+              className="text-[11px] font-medium flex items-center gap-1 hover:underline"
+              style={{ color: 'var(--primary)' }}
+            >
+              <Plus className="w-3.5 h-3.5" /> Nouveau Chat
+            </button>
+          </div>
+          {MODES.map(m => {
+            const Icon = getModeIcon(m);
+            const active = mode === m;
+            return (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className="w-full flex items-center gap-2 px-2.5 h-9 rounded-md text-[13px] ring-primary"
+                style={{
+                  background: active ? 'var(--surface-2)' : 'transparent',
+                  color: active ? 'var(--fg)' : 'var(--fg-muted)',
+                  fontWeight: active ? 500 : 400,
+                  transition: 'background 160ms var(--ease)',
+                }}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span className="capitalize">{m}</span>
+                {active && <ChevronRight className="w-3.5 h-3.5 ml-auto" style={{ color: 'var(--primary)' }} />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderRightSidebar = () => {
+    if (drawer === "settings") {
+      return (
+        <SettingsPanel
+          connectors={connectors}
+          settings={settings}
+          onKill={killSwitch}
+          onRefresh={refresh}
+          onAddRoot={addRoot}
+          onToggleVerify={toggleVerify}
+          onLogout={handleLogout}
+          onClose={() => {
+            setDrawer(null);
+            setActiveNav("chats");
+            setDrawerOpen(false);
+          }}
+        />
+      );
+    }
+
+    if (activeNav === "workorders") {
+      return (
+        <WorkOrderPanel
+          generating={wo.generating}
+          result={wo.result}
+          woStatus={wo.status}
+          exec={exec}
+          onGenerate={generateWO}
+          onDecide={decideWO}
+          onRun={runExecutor}
+          onCancel={cancelRun}
+          onClose={() => {
+            setActiveNav("chats");
+            setDrawerOpen(false);
+          }}
+        />
+      );
+    }
+
+    return (
+      <div className="flex flex-col h-full bg-[var(--bg)] text-[var(--fg)]">
+        <SystemOverview
+          connectors={connectors}
+          wsConnected={connected}
+        />
+        <div className="flex-1 overflow-y-auto scrollbar-thin">
+          <ActivityFeed events={activityEvents} />
+        </div>
+        <div className="mt-auto border-t shrink-0" style={{ borderColor: 'var(--border)' }}>
+          <UsageChart costs={historicalCosts} budget={dailyBudget} />
+        </div>
+      </div>
+    );
+  };
+
   if (authState === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;
   }
@@ -745,173 +1063,131 @@ export function App(): React.ReactElement {
   }
 
   return (
-    <div className={`cc-shell ${focusMode ? "cc-shell--focus" : ""}`}>
-      <Topbar
-        projectName={currentProject?.name ?? null}
-        mode={mode}
-        connectors={connectors}
-        selected={selected}
-        tokenCount={tokenCount}
-        sessionCost={sessionCost}
-        onOpenSearch={() => setIsCommandPaletteOpen(true)}
-      />
+    <div className={`boby-root flex flex-col h-screen overflow-hidden ${mounted ? "mounted" : ""} ${dark ? "dark" : ""} ${focusMode ? "cc-shell--focus" : ""}`}>
+      <header
+        className="sticky top-0 z-30 backdrop-blur-md border-b flex shrink-0"
+        style={{ background: 'color-mix(in oklch, var(--bg) 86%, transparent)', borderColor: 'var(--border)', height: '56px' }}
+      >
+        <div className="flex items-center gap-2 w-full h-14 px-3 md:px-6">
+          <button
+            onClick={() => setConvDrawerOpen(true)}
+            className="lg:hidden p-2 -ml-2 rounded-md ring-primary"
+            style={{ color: 'var(--fg-muted)' }}
+            aria-label="Conversations"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
 
-      <div className="cc-main">
-        <NavDock
-          activeId={activeNav}
-          onSelect={(id) => {
-            setActiveNav(id);
-            if (id === "settings") {
-              setDrawer("settings");
-            } else if (id === "workorders") {
-              setDrawer(null);
-              setRightPanelOpen(true);
-            } else {
-              setDrawer(null);
-            }
-          }}
-          alertCount={alerts.length}
-        />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-7 h-7 rounded-md grid place-items-center shrink-0"
+              style={{ background: 'var(--primary)', color: 'var(--primary-fg)' }}
+            >
+              <span className="serif text-base font-semibold leading-none">b</span>
+            </div>
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <span className="serif text-[15px] font-semibold tracking-tight">boby</span>
+              <span style={{ color: 'var(--fg-subtle)' }} className="text-xs hidden sm:inline">/</span>
+              <span style={{ color: 'var(--fg-muted)' }} className="text-xs truncate hidden sm:inline">
+                {currentProject?.name ?? "Sans projet"}
+              </span>
+              <span style={{ color: 'var(--fg-subtle)' }} className="text-xs hidden sm:inline">/</span>
+              <span className="text-[10px] mono font-medium uppercase tracking-[0.14em] hidden sm:inline" style={{ color: 'var(--primary)' }}>
+                {mode}
+              </span>
+            </div>
+          </div>
 
-        {/* Secondary panel : projets / conversations selon activeNav (caché en focus mode) */}
-        {!focusMode && (activeNav === "projects" || activeNav === "chats") && (
-          <aside className="cc-secondary">
-            {activeNav === "projects" ? (
-              <>
-                <div className="cc-secondary__header">
-                  <span>Projets</span>
-                  <button
-                    className="cc-secondary__add"
-                    onClick={() => setShowNewProjForm(!showNewProjForm)}
-                    title="Nouveau projet"
-                  >
-                    {showNewProjForm ? "×" : "+"}
-                  </button>
+          <div
+            className="hidden md:flex items-center gap-2 flex-1 max-w-md mx-auto h-9 px-3 rounded-md border cursor-pointer"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+            onClick={() => setIsCommandPaletteOpen(true)}
+          >
+            <Search className="w-3.5 h-3.5" style={{ color: 'var(--fg-subtle)' }} />
+            <span className="text-[13px] flex-1 text-left truncate" style={{ color: "var(--fg-muted)" }}>
+              Rechercher projets, conversations, agents…
+            </span>
+            <kbd className="text-[10px] mono px-1.5 py-0.5 rounded border" style={{ borderColor: 'var(--border)', color: 'var(--fg-subtle)' }}>⌘K</kbd>
+          </div>
+
+          <div className="ml-auto flex items-center gap-0.5">
+            <button
+              onClick={() => setIsCommandPaletteOpen(true)}
+              className="md:hidden p-2 rounded-md ring-primary"
+              style={{ color: 'var(--fg-muted)' }}
+              aria-label="Rechercher"
+            >
+              <Search className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => {
+                setActiveNav("chats");
+                setDrawer(null);
+                setDrawerOpen(true);
+              }}
+              className="md:hidden p-2 rounded-md ring-primary"
+              style={{ color: 'var(--fg-muted)' }}
+              aria-label="Stats"
+            >
+              <BarChart3 className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => {
+                setActiveNav(activeNav === "workorders" ? "chats" : "workorders");
+                setDrawer(null);
+              }}
+              className={`p-2 rounded-md ring-primary lift ${activeNav === "workorders" ? "text-[var(--primary)] bg-[var(--surface-2)]" : ""}`}
+              style={{ color: activeNav === "workorders" ? "var(--primary)" : "var(--fg-muted)" }}
+              title="Work Orders"
+            >
+              <ClipboardList className="w-4.5 h-4.5" />
+            </button>
+            <button
+              onClick={() => {
+                setDrawer((d) => (d === "settings" ? null : "settings"));
+                setActiveNav(drawer === "settings" ? "chats" : "settings");
+              }}
+              className={`p-2 rounded-md ring-primary lift ${drawer === "settings" ? "text-[var(--primary)] bg-[var(--surface-2)]" : ""}`}
+              style={{ color: drawer === "settings" ? "var(--primary)" : "var(--fg-muted)" }}
+              title="Paramètres"
+            >
+              <Cog className="w-4.5 h-4.5" />
+            </button>
+            <button
+              onClick={() => setDark((d) => !d)}
+              className="p-2 rounded-md ring-primary"
+              style={{ color: 'var(--fg-muted)' }}
+              aria-label="Thème"
+            >
+              {dark ? <Sun className="w-4.5 h-4.5" /> : <Moon className="w-4.5 h-4.5" />}
+            </button>
+            <div className="hidden md:flex items-center gap-4 ml-2 pl-3 border-l" style={{ borderColor: 'var(--border)' }}>
+              <div className="text-right">
+                <div className="text-[9px] uppercase tracking-[0.14em]" style={{ color: 'var(--fg-subtle)' }}>tokens</div>
+                <div className="text-[13px] mono leading-tight">
+                  {tokenCount >= 1000 ? `${(tokenCount / 1000).toFixed(1)}K` : tokenCount}
                 </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[9px] uppercase tracking-[0.14em]" style={{ color: 'var(--fg-subtle)' }}>session</div>
+                <div className="text-[13px] mono leading-tight">${sessionCost.toFixed(3)}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
 
-                {showNewProjForm && (
-                  <div className="cc-secondary__form">
-                    <input
-                      autoFocus
-                      placeholder="Nom du projet"
-                      value={newProjName}
-                      onChange={(e) => setNewProjName(e.target.value)}
-                      disabled={newProjBusy}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void submitNewProject();
-                        else if (e.key === "Escape") setShowNewProjForm(false);
-                      }}
-                    />
-                    <input
-                      placeholder="Chemin d'accès (optionnel)"
-                      value={newProjPath}
-                      onChange={(e) => setNewProjPath(e.target.value)}
-                      disabled={newProjBusy}
-                    />
-                    <div className="cc-secondary__form-actions">
-                      <button
-                        className="btn btn--primary btn--sm"
-                        disabled={newProjBusy || !newProjName.trim()}
-                        onClick={() => void submitNewProject()}
-                      >
-                        {newProjBusy ? "…" : "Créer"}
-                      </button>
-                      <button
-                        className="btn btn--sm btn--ghost"
-                        onClick={() => setShowNewProjForm(false)}
-                      >
-                        Annuler
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="cc-secondary__list">
-                  <button
-                    className={`cc-secondary__item ${!currentProject ? "cc-secondary__item--active" : ""}`}
-                    onClick={clearProject}
-                  >
-                    <span
-                      className="cc-secondary__dot"
-                      style={{ background: "#7c8094" }}
-                    />
-                    <span>Sans projet</span>
-                  </button>
-                  {projects.map((p) => (
-                    <button
-                      key={p.id}
-                      className={`cc-secondary__item ${currentProject?.id === p.id ? "cc-secondary__item--active" : ""}`}
-                      onClick={() => switchProject(p)}
-                      title={p.root_path ?? ""}
-                    >
-                      <span
-                        className="cc-secondary__dot"
-                        style={{ background: p.color }}
-                      />
-                      <span>{p.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="cc-secondary__header">
-                  <span>Conversations</span>
-                  <button
-                    className="cc-secondary__add"
-                    onClick={() => void handleCreateConversation()}
-                    title="Nouvelle conversation"
-                  >
-                    +
-                  </button>
-                </div>
-
-                <div className="cc-secondary__list">
-                  {conversations
-                    .filter(
-                      (c) =>
-                        c.project_id === (currentProject?.id ?? null),
-                    )
-                    .map((c) => (
-                      <button
-                        key={c.id}
-                        className={`cc-secondary__item ${conversationId === c.id ? "cc-secondary__item--active" : ""}`}
-                        onClick={() => void handleSelectConversation(c.id)}
-                        title={c.title}
-                      >
-                        <span className="cc-secondary__icon">💬</span>
-                        <span>{c.title}</span>
-                      </button>
-                    ))}
-                  {conversations.filter(
-                    (c) => c.project_id === (currentProject?.id ?? null),
-                  ).length === 0 && (
-                    <div className="cc-secondary__empty">
-                      Aucune conversation
-                    </div>
-                  )}
-                </div>
-
-                <div className="cc-secondary__modes">
-                  <div className="cc-secondary__modes-label">Mode</div>
-                  {MODES.map(
-                    (m) => (
-                      <button
-                        key={m}
-                        className={`cc-secondary__mode ${mode === m ? "cc-secondary__mode--active" : ""}`}
-                        onClick={() => setMode(m)}
-                      >
-                        {MODE_LABEL[m]}
-                      </button>
-                    ),
-                  )}
-                </div>
-              </>
-            )}
+      <div className="flex flex-1 min-h-0 relative">
+        {!focusMode && (
+          <aside
+            className="hidden lg:flex w-[260px] shrink-0 border-r flex-col"
+            style={{ borderColor: 'var(--border)', height: 'calc(100vh - 56px)', position: 'sticky', top: 56 }}
+          >
+            {renderLeftSidebar()}
           </aside>
         )}
-        {/* Center : chat dominant + agentbar */}
-        <main className="cc-center">
+
+        <main className="flex-1 min-w-0 flex flex-col relative overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+200px)] md:pb-[180px]">
           <ContextBar
             contextPath={contextPath}
             busy={ctxBusy}
@@ -932,6 +1208,7 @@ export function App(): React.ReactElement {
           ) : (
             <ChatThread messages={messages} />
           )}
+
           <Composer
             connectors={connectors}
             selected={selected}
@@ -948,66 +1225,99 @@ export function App(): React.ReactElement {
             onSetContext={setContext}
             onCommand={handleCommand}
           />
-          <AgentBar
-            connectors={connectors}
-            selected={selected}
-            costsByAgent={costsByAgent}
-            onToggle={toggle}
-            onSelectAll={selectAll}
-          />
         </main>
 
-        {/* Right : SystemOverview + Activity + Usage OU Drawer (settings / workorders) */}
-        <aside className="cc-right">
-          {drawer === "settings" ? (
-            <SettingsPanel
-              connectors={connectors}
-              settings={settings}
-              onKill={killSwitch}
-              onRefresh={refresh}
-              onAddRoot={addRoot}
-              onToggleVerify={toggleVerify}
-              onLogout={handleLogout}
-              onClose={() => {
-                setDrawer(null);
-                setActiveNav("chats");
+        {!focusMode && (
+          <aside
+            className="hidden md:flex w-[300px] xl:w-[340px] shrink-0 border-l flex-col"
+            style={{ borderColor: 'var(--border)', height: 'calc(100vh - 56px)', position: 'sticky', top: 56 }}
+          >
+            {renderRightSidebar()}
+          </aside>
+        )}
+      </div>
+
+      <nav
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t flex"
+        style={{
+          background: 'color-mix(in oklch, var(--bg) 96%, transparent)',
+          backdropFilter: 'blur(10px)',
+          borderColor: 'var(--border)',
+          paddingBottom: 'env(safe-area-inset-bottom)',
+        }}
+      >
+        {[
+          { id: 'conversations', icon: Inbox,    label: 'Conv.' },
+          { id: 'cockpit',       icon: Compass,  label: 'Cockpit' },
+          { id: 'activity',      icon: Activity, label: 'Activité' },
+          { id: 'settings',      icon: Cog,      label: 'Réglages' },
+        ].map(t => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              onClick={() => {
+                setTab(t.id);
+                if (t.id === 'conversations') {
+                  setConvDrawerOpen(true);
+                } else if (t.id === 'activity') {
+                  setDrawerOpen(true);
+                  setActiveNav("chats");
+                  setDrawer(null);
+                } else if (t.id === 'settings') {
+                  setDrawerOpen(true);
+                  setActiveNav("settings");
+                  setDrawer("settings");
+                } else if (t.id === 'cockpit') {
+                  setConvDrawerOpen(false);
+                  setDrawerOpen(false);
+                }
               }}
-            />
-          ) : activeNav === "workorders" ? (
-            <WorkOrderPanel
-              generating={wo.generating}
-              result={wo.result}
-              woStatus={wo.status}
-              exec={exec}
-              onGenerate={generateWO}
-              onDecide={decideWO}
-              onRun={runExecutor}
-              onCancel={cancelRun}
-              onClose={() => setActiveNav("chats")}
-            />
-          ) : (
-            <>
-              <SystemOverview
-                connectors={connectors}
-                wsConnected={connected}
-              />
-              <ActivityFeed events={activityEvents} />
-              <UsageChart costs={historicalCosts} budget={dailyBudget} />
-            </>
-          )}
+              className={`flex-1 relative flex flex-col items-center justify-center gap-1 h-14 ring-primary ${active ? 'tab-active' : ''}`}
+              style={{ color: active ? 'var(--primary)' : 'var(--fg-muted)' }}
+            >
+              <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.6} />
+              <span className="text-[10px] font-medium">{t.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className={`lg:hidden fixed inset-0 z-40 ${convDrawerOpen ? '' : 'pointer-events-none'}`}>
+        <div className={`absolute inset-0 scrim ${convDrawerOpen ? 'open' : ''}`} onClick={() => setConvDrawerOpen(false)} />
+        <aside className={`absolute left-0 top-0 bottom-0 w-[88%] max-w-[330px] drawer-l ${convDrawerOpen ? 'open' : ''} flex flex-col`} style={{ background: 'var(--bg)' }}>
+          <div className="flex items-center justify-between px-4 h-14 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
+            <span className="serif text-base font-semibold">Conversations</span>
+            <button onClick={() => setConvDrawerOpen(false)} className="p-1.5 rounded ring-primary lift"><X className="w-5 h-5" /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto">{renderLeftSidebar()}</div>
         </aside>
       </div>
 
-      <Statusbar
-        connectors={connectors}
-        selected={selected}
-        sessionCost={sessionCost}
-        dailyCost={dailyCost}
-        dailyBudget={dailyBudget}
-        historicalCosts={historicalCosts}
-        wsConnected={connected}
-        onSetBudget={promptBudget}
-      />
+      <div className={`md:hidden fixed inset-0 z-40 ${drawerOpen ? '' : 'pointer-events-none'}`}>
+        <div className={`absolute inset-0 scrim ${drawerOpen ? 'open' : ''}`} onClick={() => setDrawerOpen(false)} />
+        <aside className={`absolute right-0 top-0 bottom-0 w-[88%] max-w-[340px] drawer-r ${drawerOpen ? 'open' : ''} flex flex-col`} style={{ background: 'var(--bg)' }}>
+          <div className="flex items-center justify-between px-4 h-14 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
+            <span className="serif text-base font-semibold">System & Controls</span>
+            <button onClick={() => setDrawerOpen(false)} className="p-1.5 rounded ring-primary lift"><X className="w-5 h-5" /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto">{renderRightSidebar()}</div>
+        </aside>
+      </div>
+
+      <div className="hidden md:block shrink-0">
+        <Statusbar
+          connectors={connectors}
+          selected={selected}
+          sessionCost={sessionCost}
+          dailyCost={dailyCost}
+          dailyBudget={dailyBudget}
+          historicalCosts={historicalCosts}
+          wsConnected={connected}
+          onSetBudget={promptBudget}
+        />
+      </div>
 
       <div className="alerts">
         {alerts.map((a) => (

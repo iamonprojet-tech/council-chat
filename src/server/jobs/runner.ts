@@ -53,6 +53,12 @@ export interface RunAgentOptions {
     dockerBin?: string;
     /** Bind-mount RO additionnel pour le gitdir (composant trusted only). */
     gitdirMount?: string | null;
+    /** Réseau à associer (default "none"). */
+    network?: string;
+    /** Monter les credentials de l'hôte (default false). */
+    mountCredentials?: boolean;
+    /** Utilisateur à utiliser dans le container. */
+    user?: "auto" | "host" | "rootless" | string | null;
   };
 }
 
@@ -184,6 +190,9 @@ async function runViaSandbox(
     imageTag: sb.imageTag,
     dockerBin: sb.dockerBin,
     gitdirMount: sb.gitdirMount,
+    network: sb.network,
+    mountCredentials: sb.mountCredentials,
+    user: sb.user,
   });
   return {
     exitCode: res.exitCode,

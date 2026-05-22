@@ -171,6 +171,14 @@ try {
       // Cf src/server/jobs/agent-builder.ts pour les détails.
       const inner = buildAgentForJob(job);
       if (!sandboxActive) return inner;
+
+      const agentType = (process.env.BOBY_AGENT ?? "stub").toLowerCase();
+      const isRealAgent = agentType === "claude" || agentType === "codex";
+
+      const network = isRealAgent ? (process.env.BOBY_SANDBOX_NETWORK ?? "bridge") : "none";
+      const mountCredentials = isRealAgent;
+      const user = process.env.BOBY_SANDBOX_USER ?? "auto";
+
       // Sandbox active : on indique au runner qu'il doit exécuter la
       // commande DANS un container via `runInSandbox` (network=none,
       // cap-drop ALL, cidfile cleanup au timeout, etc.). Le runner se
@@ -185,6 +193,9 @@ try {
           // (noSudo:false). Le check au démarrage a déjà capturé useSudo
           // mais on re-détecte au moment du run au cas où la config bouge.
           noSudo: false,
+          network,
+          mountCredentials,
+          user,
         },
       };
     },
