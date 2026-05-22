@@ -238,6 +238,28 @@ db.exec(`
     ON telegram_chat_history(chat_id, created_at DESC);
 `);
 
+// --- s3 : budget cap quotidien --------------------------------------------
+// Track chaque call agent (claude/codex) + chaque call council pour
+// estimer le coût quotidien. Si BOBY_DAILY_BUDGET_USD est dépassé, on
+// refuse les nouveaux spawns avec un message Telegram explicite à
+// Bibi. Évite runaway de coûts (claude boucle, agent broken, etc.).
+//
+// Estimation imprécise mais conservative : claude $0.05/call,
+// codex $0.10/call. Les vrais coûts seront < ces estimates, donc on
+// se trompe en SAFE direction. Pour précision future : parser
+// `claude --output-format=json` qui retourne `{usage: {...}}`.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS daily_agent_calls (
+    day_key       TEXT NOT NULL,           -- ISO YYYY-MM-DD
+    agent         TEXT NOT NULL,           -- claude | codex
+    kind          TEXT NOT NULL,           -- pipeline | council | chat
+    count         INTEGER NOT NULL DEFAULT 0,
+    estimated_usd REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (day_key, agent, kind)
+  );
+  CREATE INDEX IF NOT EXISTS idx_daily_agent_calls_day ON daily_agent_calls(day_key);
+`);
+
 // --- s3 : council deploy gate ---------------------------------------------
 // Quand un job arrive en PATCH_READY (claude a produit un diff), avant
 // de demander la 2e approval Telegram à Bibi, on lance un council d'IA
