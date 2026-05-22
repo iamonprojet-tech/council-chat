@@ -13,6 +13,7 @@
 
 import { hostname } from "node:os";
 import {
+  db,
   insertAuditEvent,
   listAuditEvents,
 } from "../db.ts";
@@ -109,16 +110,18 @@ async function handleMessage(
   }
 
   if (text.startsWith("/jobs")) {
-    // S1 : on n'a pas encore la table `jobs` (T#2). Fallback : afficher
-    // les N derniers audit events significatifs.
-    const events = listAuditEvents(10);
-    const lines = events
-      .filter((e) => /^(workorder|sandbox|executor|telegram\.approval)/.test(e.kind))
-      .slice(0, 10)
-      .map((e) => `${e.ts.slice(11, 19)}  ${e.kind}`);
+    const rows = db
+      .prepare("SELECT id, current_state, created_at FROM jobs ORDER BY created_at DESC LIMIT 10")
+      .all() as Array<{ id: string; current_state: string; created_at: string }>;
+    const lines = rows.map((r) => {
+      const shortId = r.id.slice(0, 8);
+      const state = r.current_state;
+      const time = r.created_at.slice(11, 19);
+      return `${time} [${shortId}] ${state}`;
+    });
     await client.sendMessage({
       chat_id: chatId,
-      text: lines.length ? lines.join("\n") : "Aucune activité récente.",
+      text: lines.length ? lines.join("\n") : "Aucun job trouvé.",
     });
     return;
   }
