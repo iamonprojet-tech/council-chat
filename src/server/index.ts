@@ -32,7 +32,7 @@ import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./tele
 import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
 import { sendApprovalToTelegram } from "./jobs/telegram-bridge.ts";
-import { isDockerAvailable, wrapAgentForSandbox } from "./jobs/docker-sandbox.ts";
+import { isDockerAvailable } from "./jobs/docker-sandbox.ts";
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
@@ -181,17 +181,22 @@ try {
         timeoutMs: 30_000,
       };
       if (!sandboxActive) return inner;
-      // Sandbox active : on wrap la commande pour qu'elle tourne DANS
-      // un container Docker isolé (network=none, cap-drop ALL, etc.).
-      // Le worktree host est bind-mounté à /workspace dans le container ;
-      // le runner.ts du host le détecte ensuite via git status habituel.
-      const worktreeRoot = process.env.BOBY_WORKTREE_DIR ?? "/var/lib/boby/worktrees";
-      const worktreePath = resolve(worktreeRoot, job.id);
-      return wrapAgentForSandbox(inner, {
-        worktreePath,
-        profile: sandboxProfile as "saas-test" | "asset-render" | "hostile-cyber",
-        useSudo: sandboxUseSudo,
-      });
+      // Sandbox active : on indique au runner qu'il doit exécuter la
+      // commande DANS un container via `runInSandbox` (network=none,
+      // cap-drop ALL, cidfile cleanup au timeout, etc.). Le runner se
+      // charge de tout le câblage Docker — on lui passe juste le profil
+      // et le toggle sudo (audit Codex P2 : on passe PAS par
+      // wrapAgentForSandbox qui by-passait le cidfile cleanup).
+      return {
+        ...inner,
+        sandbox: {
+          profile: sandboxProfile as "saas-test" | "asset-render" | "hostile-cyber",
+          // Laissons isDockerAvailable choisir entre direct et sudo
+          // (noSudo:false). Le check au démarrage a déjà capturé useSudo
+          // mais on re-détecte au moment du run au cas où la config bouge.
+          noSudo: false,
+        },
+      };
     },
   });
   pipeline.start();

@@ -13,6 +13,14 @@
 // donc passer dans les deux mondes.
 
 import { strict as assert } from "node:assert";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
@@ -61,11 +69,41 @@ describe("docker-sandbox.buildDockerArgs (unit)", () => {
     assert.equal(args[wIdx + 1], "/workspace");
   });
 
-  it("force --user 1000:1000 (non-root)", () => {
-    const args = buildDockerArgs(baseOpts());
+  it("passe --user uid:gid quand le worktree existe (auto-détecté)", () => {
+    // Crée un dir réel pour stat() owner.
+    const dir = mkdtempSync(join(tmpdir(), "boby-sb-user-"));
+    try {
+      const args = buildDockerArgs(baseOpts({ worktreePath: dir }));
+      const uIdx = args.indexOf("--user");
+      assert.notEqual(uIdx, -1, "--user doit être présent pour un dir existant");
+      assert.match(args[uIdx + 1], /^[0-9]+:[0-9]+$/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passe --user 0:0 pour mode rootless (override explicite)", () => {
+    const args = buildDockerArgs(baseOpts({ user: "rootless" }));
     const uIdx = args.indexOf("--user");
-    assert.notEqual(uIdx, -1);
-    assert.equal(args[uIdx + 1], "1000:1000");
+    assert.equal(args[uIdx + 1], "0:0");
+  });
+
+  it("respecte un --user littéral (legacy)", () => {
+    const args = buildDockerArgs(baseOpts({ user: "1500:1500" }));
+    const uIdx = args.indexOf("--user");
+    assert.equal(args[uIdx + 1], "1500:1500");
+  });
+
+  it("omet --user si user:null (image décide)", () => {
+    const args = buildDockerArgs(baseOpts({ user: null }));
+    assert.equal(args.indexOf("--user"), -1);
+  });
+
+  it("refuse un user spec malformé (anti-flag-injection)", () => {
+    assert.throws(
+      () => buildDockerArgs(baseOpts({ user: "0:0 --privileged" })),
+      /user invalide/,
+    );
   });
 
   it("utilise l'image saas-test par défaut", () => {
@@ -102,7 +140,7 @@ describe("docker-sandbox.buildDockerArgs (unit)", () => {
     assert.throws(
       () =>
         buildDockerArgs(baseOpts({ profile: "unknown-profile" as never })),
-      /profile inconnu/,
+      /profile (inconnu|invalide)/,
     );
   });
 
@@ -186,12 +224,12 @@ describe("docker-sandbox.buildDockerArgs (unit)", () => {
     assert.equal(args.indexOf("--privileged"), -1);
   });
 
-  it("ne monte JAMAIS d'autres paths que le worktree", () => {
-    const args = buildDockerArgs(baseOpts());
+  it("ne monte JAMAIS d'autres paths que le worktree + gitdir (jamais le docker.sock)", () => {
+    const args = buildDockerArgs(baseOpts({ gitdirMount: null }));
     const vIndices = args
       .map((a, i) => (a === "-v" ? i : -1))
       .filter((i) => i !== -1);
-    assert.equal(vIndices.length, 1, "un seul bind-mount autorisé");
+    assert.equal(vIndices.length, 1, "un seul bind-mount par défaut");
     // Pas de --mount, pas de docker socket monté.
     assert.equal(args.indexOf("--mount"), -1);
     for (const a of args) {
@@ -200,6 +238,37 @@ describe("docker-sandbox.buildDockerArgs (unit)", () => {
         `bind-mount du docker socket interdit (trouvé : ${a})`,
       );
     }
+  });
+
+  it("ajoute un mount RO du gitdir pour les git worktrees (audit Codex P2)", () => {
+    const root = mkdtempSync(join(tmpdir(), "boby-sb-gitdir-"));
+    // Simule un git worktree : <root>/repo/.git/worktrees/abc et
+    // <root>/wt/.git → "gitdir: <root>/repo/.git/worktrees/abc".
+    const repoGit = join(root, "repo", ".git", "worktrees", "abc");
+    mkdirSync(repoGit, { recursive: true });
+    const wt = join(root, "wt");
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(join(wt, ".git"), `gitdir: ${repoGit}\n`);
+    try {
+      const args = buildDockerArgs(baseOpts({ worktreePath: wt }));
+      const vIndices = args
+        .map((a, i) => (a === "-v" ? i : -1))
+        .filter((i) => i !== -1);
+      // Doit avoir 2 mounts : worktree + parent du gitdir (.git du repo principal).
+      assert.equal(vIndices.length, 2, "deux mounts attendus (worktree + gitdir)");
+      const gitdirMountSpec = args[vIndices[1] + 1];
+      assert.ok(gitdirMountSpec.endsWith(":ro"), "gitdir mount doit être RO");
+      assert.ok(gitdirMountSpec.includes(join(root, "repo", ".git")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuse un gitdirMount avec ':' (injection)", () => {
+    assert.throws(
+      () => buildDockerArgs(baseOpts({ gitdirMount: "/etc:rw" })),
+      /":"/,
+    );
   });
 });
 

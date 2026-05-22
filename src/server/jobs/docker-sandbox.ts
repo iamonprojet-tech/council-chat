@@ -28,12 +28,25 @@
 //     toucher Docker.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
 export type SandboxProfile = "saas-test" | "asset-render" | "hostile-cyber";
+
+/** Liste runtime des profils valides (pour validation des inputs externes). */
+const VALID_PROFILES: readonly SandboxProfile[] = [
+  "saas-test",
+  "asset-render",
+  "hostile-cyber",
+];
 
 export interface SandboxRunOptions {
   /** Profil → choisit l'image Docker. S1 = "saas-test" only. */
@@ -58,6 +71,36 @@ export interface SandboxRunOptions {
   dockerBin?: string;
   /** Si true, n'utilise PAS sudo même si docker n'est accessible que via sudo. */
   noSudo?: boolean;
+  /**
+   * UID:GID à utiliser pour `--user` dans le container. Par défaut, on
+   * lit le owner du `worktreePath` côté host et on le passe au container
+   * pour que les écritures dans /workspace aient les bonnes perms.
+   *
+   * Cas particulier rootless (audit Codex P1) : en Docker rootless, le
+   * mapping userns fait que `container UID 0 == host service user`, donc
+   * pour que les écritures atterrissent en owner-host correct, il faut
+   * passer `--user 0:0` (root DANS le container, mais c'est en réalité
+   * le user host non-priv via le mapping).
+   *
+   * Valeurs spéciales :
+   *   - "auto" (default) : stat() le worktreePath et utilise son owner.
+   *   - "host" : alias pour "auto".
+   *   - "rootless" : "0:0" (root dans le namespace user du container).
+   *   - "1000:1000" / "uid:gid" : valeur littérale (legacy).
+   *   - null : ne pas passer --user (Docker choisit le user par défaut
+   *     défini dans l'image, ici UID 1000 pour saas-test).
+   */
+  user?: "auto" | "host" | "rootless" | string | null;
+  /**
+   * Chemin host du `.git` (souvent un dir ; pour les git worktrees, le
+   * `.git` du worktree est un FICHIER pointant vers `<repo>/.git/worktrees/<id>`).
+   * Si fourni, monte ce path en read-only dans le container pour que
+   * `git status` / `git diff` fonctionnent (audit Codex P2).
+   *
+   * Par défaut : auto-détection si `worktreePath/.git` est un fichier
+   * gitdir → on remonte le dir parent du gitdir cible.
+   */
+  gitdirMount?: string | null;
 }
 
 export interface SandboxRunResult {
@@ -103,6 +146,14 @@ const WORKSPACE = "/workspace";
  *   - `--pids-limit` : limite forks pour éviter fork bomb.
  */
 export function buildDockerArgs(opts: SandboxRunOptions): string[] {
+  // Audit agy P2 : valider le profil AVANT le fallback imageTag. Sinon un
+  // caller peut passer profile: "unknown" + imageTag: "foo" et bypass la
+  // protection (le check `!image` ne fire pas car imageTag fourni).
+  if (opts.profile !== undefined && !VALID_PROFILES.includes(opts.profile)) {
+    throw new Error(
+      `buildDockerArgs: profile invalide "${opts.profile}" (attendu: ${VALID_PROFILES.join("|")})`,
+    );
+  }
   const profile = opts.profile ?? "saas-test";
   const image = opts.imageTag ?? PROFILE_IMAGES[profile];
   if (!image) {
@@ -150,10 +201,37 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
     `--memory=${mem}`,
     `--cpus=${cpu}`,
     "--pids-limit=256",
-    "--user", "1000:1000",
+  ];
+
+  // --- Choix du user (audit Codex P1) -------------------------------------
+  // En rootless Docker, container UID 0 ↔ host service user (qui owns
+  // le worktree). En rootful, container UID == host UID directement.
+  // On lit l'owner du worktree par défaut, mais on accepte un override
+  // explicite via opts.user pour cas d'install non-standard.
+  const userSpec = resolveUserSpec(opts.user, worktreeAbs);
+  if (userSpec !== null) {
+    if (!/^[0-9]+(:[0-9]+)?$/.test(userSpec)) {
+      throw new Error(`buildDockerArgs: user invalide "${userSpec}" (attendu uid ou uid:gid)`);
+    }
+    args.push("--user", userSpec);
+  }
+
+  args.push(
     "-v", `${worktreeAbs}:${WORKSPACE}:rw`,
     "-w", WORKSPACE,
-  ];
+  );
+
+  // --- Mount du .git "vrai" pour git worktrees (audit Codex P2) -----------
+  // Les worktrees Git ont un `.git` qui est un fichier "gitdir: /path/to/.git/worktrees/<id>".
+  // Sans mount du dir parent, `git status` dans le container échoue car
+  // le path absolu pointé par gitdir n'existe pas côté container.
+  const gitdirMount = resolveGitdirMount(opts.gitdirMount, worktreeAbs);
+  if (gitdirMount) {
+    // Read-only volontairement : l'agent n'a pas à écrire dans le repo
+    // principal. Si un commit est nécessaire, il sera fait côté host
+    // après review.
+    args.push("-v", `${gitdirMount}:${gitdirMount}:ro`);
+  }
 
   // Whitelist d'env vars (jamais le PATH host, jamais les secrets).
   // L'agent doit recevoir uniquement ce qu'on liste explicitement.
@@ -353,6 +431,100 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
     /* ignore */
   }
   return result;
+}
+
+/**
+ * Résout l'argument `--user` Docker selon opts.user et l'owner du worktree.
+ *   - null → retourne null (pas de --user, image default).
+ *   - "rootless" → "0:0" (root dans userns du container).
+ *   - "auto" / "host" / undefined → stat() le worktree, retourne UID:GID host.
+ *   - sinon → valeur littérale.
+ *
+ * Si stat() échoue (worktree pas encore créé) on retombe sur null pour
+ * laisser l'image définir le user par défaut au lieu de crasher.
+ */
+function resolveUserSpec(
+  user: SandboxRunOptions["user"],
+  worktreeAbs: string,
+): string | null {
+  if (user === null) return null;
+  if (user === "rootless") return "0:0";
+  if (user && user !== "auto" && user !== "host") return user;
+  // auto / host / undefined : lis l'owner du worktree.
+  try {
+    const st = statSync(worktreeAbs);
+    return `${st.uid}:${st.gid}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Auto-détecte le dir parent du gitdir pour les git worktrees.
+ *
+ * Pour un git worktree, `<worktree>/.git` est un fichier texte du genre :
+ *   gitdir: /home/user/repo/.git/worktrees/abc123
+ *
+ * On extrait ce chemin, on remonte d'un niveau (`/home/user/repo/.git`)
+ * et on retourne ce dossier — il contient le `commondir` du repo qui
+ * pointe vers `/home/user/repo/.git/`, donc en montant ce dir entier
+ * en RO, le container peut résoudre toute la chaîne.
+ *
+ * Si l'utilisateur passe `opts.gitdirMount` explicitement (ou null), on
+ * respecte. Si `.git` est déjà un dir (pas un worktree, repo normal),
+ * pas besoin de mount additionnel : il est déjà dans le bind /workspace.
+ */
+function resolveGitdirMount(
+  override: SandboxRunOptions["gitdirMount"],
+  worktreeAbs: string,
+): string | null {
+  if (override === null) return null;
+  if (override) {
+    // Validation de l'override : path absolu sans ":" (anti -v injection).
+    if (!override.startsWith("/")) {
+      throw new Error(`buildDockerArgs: gitdirMount doit être absolu (${override})`);
+    }
+    if (override.includes(":")) {
+      throw new Error(`buildDockerArgs: gitdirMount ne doit pas contenir ":" (${override})`);
+    }
+    return override;
+  }
+  // Auto-détection.
+  const dotGit = join(worktreeAbs, ".git");
+  if (!existsSync(dotGit)) return null;
+  let stats;
+  try {
+    stats = statSync(dotGit);
+  } catch {
+    return null;
+  }
+  if (stats.isDirectory()) {
+    // Repo "normal" : .git est dans le bind /workspace, rien à mount.
+    return null;
+  }
+  // .git est un fichier (gitdir pointer). Parsons-le.
+  let content: string;
+  try {
+    content = readFileSync(dotGit, "utf8");
+  } catch {
+    return null;
+  }
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(content);
+  if (!match) return null;
+  let gitdirPath = match[1];
+  if (!gitdirPath.startsWith("/")) {
+    // gitdir relatif au worktree.
+    gitdirPath = resolve(worktreeAbs, gitdirPath);
+  }
+  // On veut le dir parent du gitdir.worktrees/<id>, donc deux dirname()
+  // pour atterrir sur `<repo>/.git/` puis on remonte une fois encore
+  // jusqu'au dir parent du repo. Plus safe : on mount juste `<repo>/.git/`.
+  // Le gitdir typique est `<repo>/.git/worktrees/<id>` → dirname x2 →
+  // `<repo>/.git`.
+  const parentGitDir = dirname(dirname(gitdirPath));
+  if (!existsSync(parentGitDir)) return null;
+  if (parentGitDir.includes(":")) return null;
+  return parentGitDir;
 }
 
 /** Échappe un arg pour log/audit (jamais exécuté via shell, juste joli). */
