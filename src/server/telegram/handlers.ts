@@ -70,10 +70,9 @@ async function handleMessage(
       chat_id: chatId,
       text:
         `boby pilote prêt.\n` +
-        `chat_id: \`${chatId}\`\n` +
+        `chat_id: ${chatId}\n` +
         `host: ${hostname()}\n\n` +
         `Tape /help pour la liste des commandes.`,
-      parse_mode: "MarkdownV2",
     });
     return;
   }
@@ -131,8 +130,7 @@ async function handleMessage(
     for (const a of pending) {
       await client.sendMessage({
         chat_id: chatId,
-        text: `Approval \`${a.id}\` — ${a.subject}\nrequested: ${a.created_at}`,
-        parse_mode: "MarkdownV2",
+        text: `Approval ${a.id} — ${a.subject}\nrequested: ${a.created_at}`,
         reply_markup: approvalKeyboard(a.id),
       });
     }
@@ -203,9 +201,8 @@ async function handleCallback(
     chat_id: chatId,
     message_id: msgId,
     text:
-      `Approval \`${parsed.approvalId}\` — ${approval.subject}\n` +
-      `décision: *${parsed.decision}* par ${cb.from.username ?? cb.from.id}`,
-    parse_mode: "MarkdownV2",
+      `Approval ${parsed.approvalId} — ${approval.subject}\n` +
+      `décision: ${parsed.decision.toUpperCase()} par ${cb.from.username ?? cb.from.id}`,
   });
   await client.answerCallbackQuery({
     callback_query_id: cb.id,

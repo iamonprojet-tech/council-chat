@@ -102,9 +102,9 @@ export async function requestApproval(
 
   const approval = createApproval(input);
   const fullText =
-    `*Approval requise* \`${approval.id}\`\n` +
-    `${escapeMd(approval.subject)}` +
-    (input.details ? `\n\n${escapeMd(input.details)}` : "");
+    `Approval requise — ${approval.id}\n` +
+    `${approval.subject}` +
+    (input.details ? `\n\n${input.details}` : "");
 
   let attached = false;
   for (const chatId of targets) {
@@ -113,7 +113,6 @@ export async function requestApproval(
       const msg = await client.sendMessage({
         chat_id: chatId,
         text: fullText,
-        parse_mode: "MarkdownV2",
         reply_markup: replyMarkup,
       });
       auditTelegramSend(chatId, "approval_request", { approval_id: approval.id });
