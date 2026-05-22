@@ -23,6 +23,7 @@ import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts
 import { createJob, listJobEvents, listRecentJobs } from "../jobs/store.ts";
 import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
 import { handleConversationalMessage } from "./conversational.ts";
+import { handleCouncilCommand } from "./council.ts";
 import { clearChatHistory } from "./history.ts";
 
 /**
@@ -89,10 +90,17 @@ async function handleMessage(
         "/status — état système\n" +
         "/jobs — derniers jobs en cours\n" +
         "/approvals — approvals en attente\n" +
+        "/council <question> — lance claude + codex en parallèle\n" +
         "/reset — efface l'historique conversationnel\n" +
         "/help — ce message\n\n" +
         "Sinon, écris-moi normalement : je distingue chat (réponse direct) et task (création de job avec approval).",
     });
+    return;
+  }
+
+  if (text.startsWith("/council")) {
+    const question = text.slice("/council".length).trim();
+    await handleCouncilCommand(question, chatId, client);
     return;
   }
 
