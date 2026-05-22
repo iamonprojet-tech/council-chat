@@ -18,6 +18,7 @@
 import type React from "react";
 import { useUIStore } from "../../store/uiStore.ts";
 import { CockpitHeader } from "./CockpitHeader.tsx";
+import { ConversationsList } from "./ConversationsList.tsx";
 
 export function CockpitShell(): React.ReactElement {
   const theme = useUIStore((s) => s.theme);
@@ -42,12 +43,7 @@ export function CockpitShell(): React.ReactElement {
             top: 56,
           }}
         >
-          <div
-            className="flex items-center justify-center h-full mono text-[10px] uppercase tracking-[0.14em]"
-            style={{ color: "var(--fg-subtle)" }}
-          >
-            ConversationsList — étape 3
-          </div>
+          <ConversationsList />
         </aside>
 
         {/* ─── Main ────────────────────────────────────────────────── */}
@@ -207,29 +203,20 @@ export function CockpitShell(): React.ReactElement {
           style={{ background: "var(--bg)" }}
         >
           <div
-            className="flex items-center justify-between px-4 h-14 border-b"
+            className="flex items-center justify-end px-2 h-12 border-b"
             style={{ borderColor: "var(--border)" }}
           >
-            <span
-              className="serif text-base font-semibold"
-              style={{ color: "var(--fg)" }}
-            >
-              Conversations
-            </span>
             <button
               onClick={() => setConvDrawerOpen(false)}
-              className="inline-flex items-center justify-center rounded ring-primary lift -mr-1.5"
+              className="inline-flex items-center justify-center rounded ring-primary lift"
               style={{ minWidth: 44, minHeight: 44, color: "var(--fg-muted)" }}
               aria-label="Fermer"
             >
               ×
             </button>
           </div>
-          <div
-            className="flex-1 flex items-center justify-center mono text-[10px] uppercase tracking-[0.14em]"
-            style={{ color: "var(--fg-subtle)" }}
-          >
-            ConversationsList — étape 3 (drawer)
+          <div className="flex-1 min-h-0">
+            <ConversationsList />
           </div>
         </aside>
       </div>
