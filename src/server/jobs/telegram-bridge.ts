@@ -70,15 +70,31 @@ export async function sendPatchApprovalToTelegram(
   jobId: string,
   intent: unknown,
   diff: string,
+  agentSummary = "",
 ): Promise<void> {
   const summary = summarizeIntent(intent);
   const diffPreview = previewDiff(diff);
+  const agentTail = previewAgentSummary(agentSummary);
+  const detailsParts = [
+    `Patch prêt pour ${shortJobId(jobId)}`,
+    "",
+    `Intent: ${summary}`,
+  ];
+  if (agentTail) {
+    detailsParts.push("", "Résumé claude:", agentTail);
+  }
+  detailsParts.push("", "Diff:", diffPreview);
   const ok = await requestApproval({
     kind: "boby.deploy.gate",
     ref_id: jobId,
     subject: `${DEPLOY_ID_PREFIX}${jobId}`,
-    payload: { job_id: jobId, intent_summary: summary, diff_bytes: diff.length },
-    details: `Patch prêt pour ${shortJobId(jobId)}\n\nIntent: ${summary}\n\nDiff:\n${diffPreview}`,
+    payload: {
+      job_id: jobId,
+      intent_summary: summary,
+      diff_bytes: diff.length,
+      agent_summary_bytes: agentSummary.length,
+    },
+    details: detailsParts.join("\n"),
   });
   if (!ok) {
     console.warn(
@@ -233,6 +249,19 @@ function previewDiff(diff: string, maxBytes = 2 * 1024): string {
   if (diff.length === 0) return "(diff vide)";
   if (diff.length <= maxBytes) return diff;
   return diff.slice(0, maxBytes) + `\n…(tronqué, ${diff.length - maxBytes} bytes en plus)`;
+}
+
+/**
+ * Garde le dernier paragraphe du résumé claude (le "résumé final" qu'on
+ * lui demande d'écrire dans agent-builder.wrapPromptForWorktree). Cap à
+ * ~500 bytes pour que le 2e approval reste lisible sur mobile.
+ */
+function previewAgentSummary(s: string, maxBytes = 500): string {
+  if (!s) return "";
+  const trimmed = s.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= maxBytes) return trimmed;
+  return "…" + trimmed.slice(-maxBytes);
 }
 
 function shortJobId(jobId: string): string {

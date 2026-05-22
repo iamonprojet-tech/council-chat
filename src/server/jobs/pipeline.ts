@@ -80,6 +80,7 @@ export interface PipelineOptions {
     jobId: string,
     intent: unknown,
     diff: string,
+    agentSummary: string,
   ) => Promise<void> | void;
 }
 
@@ -341,8 +342,9 @@ async function advancePatchReady(
       ? `${process.env.BOBY_WORKTREE_DIR}/${job.id}`
       : `/var/lib/boby/worktrees/${job.id}`;
     const diff = readJobDiff(worktreePath);
+    const agentSummary = extractAgentSummary(job.id);
     try {
-      await onPatchReady(job.id, job.intent, diff);
+      await onPatchReady(job.id, job.intent, diff, agentSummary);
     } catch (notifyErr) {
       onError(notifyErr, { state: "PATCH_READY", jobId: job.id });
     }
@@ -358,6 +360,29 @@ async function advancePatchReady(
     onError(err, { state: "PATCH_READY", jobId: job.id });
     return false;
   }
+}
+
+/**
+ * Lit le dernier event PATCH_READY du job (déposé par le runner) et
+ * extrait `stdout_tail` du payload — c'est le résumé que claude écrit
+ * en fin de sortie. Renvoie chaîne vide si introuvable.
+ */
+function extractAgentSummary(jobId: string): string {
+  try {
+    const events = listJobEvents(jobId);
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev?.toState === "PATCH_READY") {
+        const payload = ev.payload as Record<string, unknown> | null;
+        const tail = payload?.stdout_tail;
+        if (typeof tail === "string") return tail;
+        return "";
+      }
+    }
+  } catch {
+    /* best-effort */
+  }
+  return "";
 }
 
 async function cleanupTerminal(

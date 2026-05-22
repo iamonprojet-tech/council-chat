@@ -60,16 +60,17 @@ function wrapPromptForWorktree(userPrompt: string, jobId: string): string {
     `Job ID : ${jobId.slice(0, 8)}`,
     ``,
     `Contexte :`,
-    `- Tu es dans un worktree git séparé de la branche principale (HEAD = nouvelle branche jobs/<id>).`,
-    `- Les fichiers que tu modifies seront review par un humain via une approval Telegram avant merge.`,
-    `- Tu n'as pas accès à internet, ni aux secrets/keys hors du worktree.`,
+    `- Tu travailles dans un worktree git séparé (HEAD = branche feat/job-<id>).`,
+    `- Les fichiers que tu modifies seront review par un humain via approval Telegram avant merge.`,
+    `- Reste focalisé sur le worktree courant : pas d'écriture hors de ce répertoire.`,
     `- Pas de questions à l'utilisateur : il a déjà donné sa requête, exécute.`,
+    `- Lis CLAUDE.md / AGENTS.md si présents pour les conventions du projet.`,
     ``,
     `Requête de l'utilisateur :`,
     ``,
     userPrompt,
     ``,
-    `Fin de la requête. Termine par un court résumé (1-2 lignes) de ce que tu as fait.`,
+    `Fin de la requête. Termine ta sortie par un court résumé (1-2 lignes) de ce que tu as fait — ce résumé sera affiché à l'humain qui review ton diff.`,
   ].join("\n");
 }
 
