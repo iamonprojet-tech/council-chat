@@ -107,14 +107,34 @@ export function getJob(id: string): Job | null {
 }
 
 export function listJobsByState(state: JobState, limit = 100): Job[] {
+  // rowid SQLite est monotone par insertion → vrai FIFO même pour jobs
+  // créés à la même ms. id (UUID) serait pseudo-random et casserait FIFO.
+  // Fix audit Codex T#5 P2.
   const rows = db
     .prepare(
-      // rowid SQLite est monotone par insertion → vrai FIFO même pour jobs
-// créés à la même ms. id (UUID) serait pseudo-random et casserait FIFO.
-// Fix audit Codex T#5 P2.
       "SELECT id, intent, current_state, created_at, updated_at FROM jobs WHERE current_state = ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
     )
     .all(state, limit) as Array<{
+    id: string;
+    intent: string;
+    current_state: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  return rows.map(rowToJob);
+}
+
+/**
+ * Liste les N jobs les plus récents (tous états). Utilisée par /jobs Telegram
+ * pour montrer l'activité récente. Évite que les callers fassent du SQL direct
+ * sur la table `jobs` (fix audit Gemini P3 nuit 22-mai).
+ */
+export function listRecentJobs(limit = 10): Job[] {
+  const rows = db
+    .prepare(
+      "SELECT id, intent, current_state, created_at, updated_at FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    )
+    .all(limit) as Array<{
     id: string;
     intent: string;
     current_state: string;
@@ -406,11 +426,22 @@ function rowToJob(row: {
   }
   return {
     id: row.id,
-    intent: JSON.parse(row.intent),
+    // safeJSONParse : si la DB est éditée à la main ou corrompue, on ne
+    // veut pas que le worker crash sur un JSON.parse — on retourne un
+    // marqueur explicite que le caller peut détecter. Fix audit Gemini P3.
+    intent: safeJSONParse(row.intent, { __corrupt: true, raw: row.intent }),
     currentState: row.current_state,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function safeJSONParse(s: string, fallback: unknown): unknown {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return fallback;
+  }
 }
 
 function rowToEvent(row: {
@@ -437,7 +468,7 @@ function rowToEvent(row: {
     seq: row.seq,
     fromState: fromState as JobState | null,
     toState: row.to_state,
-    payload: JSON.parse(row.payload),
+    payload: safeJSONParse(row.payload, { __corrupt: true, raw: row.payload }),
     prevHash: row.prev_hash,
     hash: row.hash,
     createdAt: row.created_at,

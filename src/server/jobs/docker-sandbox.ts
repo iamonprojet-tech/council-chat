@@ -29,14 +29,13 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
 export type SandboxProfile = "saas-test" | "asset-render" | "hostile-cyber";
@@ -186,7 +185,11 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
     throw new Error(`buildDockerArgs: cpuLimit invalide "${cpu}"`);
   }
   // Valide l'imageTag pour éviter injection de flags via le tag.
-  if (!/^[a-zA-Z0-9_./:@-]+$/.test(image)) {
+  // SECURITY (audit Codex P2 nuit 22-mai) : rejeter aussi les tags qui
+  // commencent par "-" — la regex courante les accepterait, et Docker
+  // les parse comme des flags (`docker run ... --privileged` au lieu
+  // d'image name).
+  if (!/^[a-zA-Z0-9_./:@-]+$/.test(image) || image.startsWith("-")) {
     throw new Error(`buildDockerArgs: imageTag invalide "${image}"`);
   }
 
@@ -476,55 +479,26 @@ function resolveUserSpec(
  */
 function resolveGitdirMount(
   override: SandboxRunOptions["gitdirMount"],
-  worktreeAbs: string,
+  _worktreeAbs: string,
 ): string | null {
-  if (override === null) return null;
-  if (override) {
-    // Validation de l'override : path absolu sans ":" (anti -v injection).
-    if (!override.startsWith("/")) {
-      throw new Error(`buildDockerArgs: gitdirMount doit être absolu (${override})`);
-    }
-    if (override.includes(":")) {
-      throw new Error(`buildDockerArgs: gitdirMount ne doit pas contenir ":" (${override})`);
-    }
-    return override;
+  // SECURITY (audit Gemini P1 nuit 22-mai) : NE PAS auto-détecter le
+  // gitdir en lisant le contenu de `${worktreeAbs}/.git`. Ce fichier est
+  // dans le worktree qui est monté RW dans le container ; un agent
+  // compromis peut l'écraser pour pointer vers /root/.doppler/secrets
+  // ou ~/.ssh/, et au prochain run on bind-mount silencieusement ce
+  // dossier sensible RO dans la sandbox → exfil de credentials.
+  //
+  // RÈGLE : seul un composant trusted (worktree.ts ou son appelant, qui
+  // connaît BOBY_REPO_ROOT non-attaqué) peut passer `gitdirMount` en
+  // explicite. Auto-détection retirée.
+  if (override === null || override === undefined) return null;
+  if (!override.startsWith("/")) {
+    throw new Error(`buildDockerArgs: gitdirMount doit être absolu (${override})`);
   }
-  // Auto-détection.
-  const dotGit = join(worktreeAbs, ".git");
-  if (!existsSync(dotGit)) return null;
-  let stats;
-  try {
-    stats = statSync(dotGit);
-  } catch {
-    return null;
+  if (override.includes(":")) {
+    throw new Error(`buildDockerArgs: gitdirMount ne doit pas contenir ":" (${override})`);
   }
-  if (stats.isDirectory()) {
-    // Repo "normal" : .git est dans le bind /workspace, rien à mount.
-    return null;
-  }
-  // .git est un fichier (gitdir pointer). Parsons-le.
-  let content: string;
-  try {
-    content = readFileSync(dotGit, "utf8");
-  } catch {
-    return null;
-  }
-  const match = /^gitdir:\s*(.+?)\s*$/m.exec(content);
-  if (!match) return null;
-  let gitdirPath = match[1];
-  if (!gitdirPath.startsWith("/")) {
-    // gitdir relatif au worktree.
-    gitdirPath = resolve(worktreeAbs, gitdirPath);
-  }
-  // On veut le dir parent du gitdir.worktrees/<id>, donc deux dirname()
-  // pour atterrir sur `<repo>/.git/` puis on remonte une fois encore
-  // jusqu'au dir parent du repo. Plus safe : on mount juste `<repo>/.git/`.
-  // Le gitdir typique est `<repo>/.git/worktrees/<id>` → dirname x2 →
-  // `<repo>/.git`.
-  const parentGitDir = dirname(dirname(gitdirPath));
-  if (!existsSync(parentGitDir)) return null;
-  if (parentGitDir.includes(":")) return null;
-  return parentGitDir;
+  return override;
 }
 
 /** Échappe un arg pour log/audit (jamais exécuté via shell, juste joli). */

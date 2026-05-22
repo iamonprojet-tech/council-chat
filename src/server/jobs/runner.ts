@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
+import { runInSandbox, type SandboxProfile } from "./docker-sandbox.ts";
 import {
   ConcurrencyError,
   appendRunEvent,
@@ -31,6 +32,28 @@ export interface RunAgentOptions {
   env?: Record<string, string>;
   /** Chemin du worktree (défaut : déduit via BOBY_WORKTREE_DIR/{jobId}). */
   worktreePath?: string;
+  /**
+   * Si présent, l'agent est exécuté DANS un container Docker via
+   * `runInSandbox` (network=none, cap-drop ALL, cidfile cleanup au timeout).
+   * Sans ça, la commande tourne direct sur l'host avec `spawnWithTimeout`.
+   *
+   * Fix audit Codex P1 nuit 22-mai : avant, `agentBuilder` ajoutait juste
+   * un property `sandbox` aux options qui était silencieusement ignoré
+   * par runAgent → le toggle BOBY_ENABLE_SANDBOX log "active" mais la
+   * commande tournait quand même sur l'host. Maintenant le routing est
+   * effectif via cette option.
+   */
+  sandbox?: {
+    profile?: SandboxProfile;
+    /** Force/inhibe le sudo devant docker. Default = auto-détection. */
+    noSudo?: boolean;
+    /** Override de l'image (tests / dev). */
+    imageTag?: string;
+    /** Override binaire docker (tests). */
+    dockerBin?: string;
+    /** Bind-mount RO additionnel pour le gitdir (composant trusted only). */
+    gitdirMount?: string | null;
+  };
 }
 
 export interface RunResult {
@@ -84,7 +107,10 @@ export async function runAgent(
   }
 
   const start = Date.now();
-  const result = await spawnWithTimeout(opts, worktreePath, timeoutMs);
+  // Route via Docker sandbox si opts.sandbox présent. Sinon spawn nu host.
+  const result = opts.sandbox
+    ? await runViaSandbox(opts, worktreePath, timeoutMs)
+    : await spawnWithTimeout(opts, worktreePath, timeoutMs);
   const durationMs = Date.now() - start;
 
   const patchStat = result.exitCode === 0 ? readGitStat(worktreePath) : null;
@@ -134,6 +160,38 @@ interface SpawnResult {
   timedOut: boolean;
   stdout: string;
   stderr: string;
+}
+
+/**
+ * Route l'exécution via Docker sandbox (runInSandbox a un cidfile cleanup
+ * au timeout, network=none, cap-drop ALL, etc.). Le shape de retour est
+ * mappé sur SpawnResult pour rester drop-in dans runAgent.
+ */
+async function runViaSandbox(
+  opts: RunAgentOptions,
+  worktreePath: string,
+  timeoutMs: number,
+): Promise<SpawnResult> {
+  const sb = opts.sandbox!;
+  const res = await runInSandbox({
+    worktreePath,
+    command: opts.command,
+    args: opts.args,
+    timeoutMs,
+    env: opts.env,
+    profile: sb.profile,
+    noSudo: sb.noSudo,
+    imageTag: sb.imageTag,
+    dockerBin: sb.dockerBin,
+    gitdirMount: sb.gitdirMount,
+  });
+  return {
+    exitCode: res.exitCode,
+    signal: res.signal,
+    timedOut: res.timedOut,
+    stdout: res.stdout,
+    stderr: res.stderr,
+  };
 }
 
 function spawnWithTimeout(
