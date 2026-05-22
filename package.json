@@ -15,6 +15,7 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "smoke": "node src/server/smoke.ts",
+    "smoke:telegram": "node src/server/telegram/smoke.ts",
     "eval": "node src/server/eval/run-cli.ts"
   },
   "dependencies": {

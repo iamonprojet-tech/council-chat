@@ -1,0 +1,230 @@
+// Persistance des approvals Telegram (subset minimal pour S1).
+//
+// Une approval = demande humaine déclenchée par boby pour valider une étape.
+// Elle est créée par n'importe quelle partie du système (orchestrateur,
+// executor, sandbox), envoyée à l'utilisateur via Telegram, puis attend
+// une décision (approve/reject/defer) cliquée sur un bouton inline.
+//
+// État : pending → approved | rejected | deferred | expired
+// Transition atomique (UPDATE conditionné par status='pending').
+//
+// Note : cette table est intentionnellement séparée de `work_orders` parce
+// qu'elle peut référencer plusieurs types d'objets (work_order, deploy,
+// classroom-test, etc.) — c'est le canal d'approval générique de boby v3
+// (cf. spec architecture S2 : Telegram bot approval gates).
+
+import { randomUUID } from "node:crypto";
+import { db, insertAuditEvent } from "../db.ts";
+
+export type ApprovalStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "deferred"
+  | "expired";
+
+export type ApprovalDecision = "approve" | "reject" | "defer";
+
+export interface Approval {
+  id: string;
+  /** Type d'objet attaché : "work_order", "deploy", "classroom", etc. */
+  kind: string;
+  /** ID externe lié (work_order_id, etc.) — peut être null si standalone. */
+  ref_id: string | null;
+  /** Résumé court affiché à l'humain dans Telegram (1 ligne). */
+  subject: string;
+  /** Payload JSON additionnel pour rejouer le contexte (diff hash, etc). */
+  payload: Record<string, unknown>;
+  status: ApprovalStatus;
+  /** chat_id Telegram du message envoyé (pour edit ultérieur). */
+  tg_chat_id: number | null;
+  /** message_id Telegram (pour edit reply_markup ultérieur). */
+  tg_message_id: number | null;
+  /** Qui a décidé (ex: "telegram:12345" ou "system" pour expiration). */
+  decided_by: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS approvals (
+    id              TEXT PRIMARY KEY,
+    kind            TEXT NOT NULL,
+    ref_id          TEXT,
+    subject         TEXT NOT NULL,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    status          TEXT NOT NULL DEFAULT 'pending',
+    tg_chat_id      INTEGER,
+    tg_message_id   INTEGER,
+    decided_by      TEXT,
+    created_at      TEXT NOT NULL,
+    decided_at      TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
+  CREATE INDEX IF NOT EXISTS idx_approvals_ref ON approvals(kind, ref_id);
+`);
+
+const now = (): string => new Date().toISOString();
+
+function safeParse(s: string): Record<string, unknown> {
+  try {
+    return JSON.parse(s) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+interface RawApproval extends Omit<Approval, "payload"> {
+  payload_json: string;
+}
+
+function fromRow(r: RawApproval): Approval {
+  return {
+    id: r.id,
+    kind: r.kind,
+    ref_id: r.ref_id,
+    subject: r.subject,
+    payload: safeParse(r.payload_json),
+    status: r.status,
+    tg_chat_id: r.tg_chat_id,
+    tg_message_id: r.tg_message_id,
+    decided_by: r.decided_by,
+    created_at: r.created_at,
+    decided_at: r.decided_at,
+  };
+}
+
+export interface CreateApprovalInput {
+  kind: string;
+  ref_id?: string | null;
+  subject: string;
+  payload?: Record<string, unknown>;
+}
+
+export function createApproval(input: CreateApprovalInput): Approval {
+  const row: Approval = {
+    id: shortId(),
+    kind: input.kind,
+    ref_id: input.ref_id ?? null,
+    subject: input.subject,
+    payload: input.payload ?? {},
+    status: "pending",
+    tg_chat_id: null,
+    tg_message_id: null,
+    decided_by: null,
+    created_at: now(),
+    decided_at: null,
+  };
+  db.prepare(
+    `INSERT INTO approvals
+       (id, kind, ref_id, subject, payload_json, status,
+        tg_chat_id, tg_message_id, decided_by, created_at, decided_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    row.id, row.kind, row.ref_id, row.subject, JSON.stringify(row.payload),
+    row.status, row.tg_chat_id, row.tg_message_id, row.decided_by,
+    row.created_at, row.decided_at,
+  );
+  insertAuditEvent("approval.created", "system", {
+    approval_id: row.id,
+    kind: row.kind,
+    ref_id: row.ref_id,
+  });
+  return row;
+}
+
+export function getApproval(id: string): Approval | null {
+  const r = db
+    .prepare("SELECT * FROM approvals WHERE id = ?")
+    .get(id) as RawApproval | undefined;
+  return r ? fromRow(r) : null;
+}
+
+export interface ListApprovalsOpts {
+  status?: ApprovalStatus;
+  limit?: number;
+}
+
+export function listRecentApprovals(opts: ListApprovalsOpts = {}): Approval[] {
+  const limit = Math.max(1, Math.min(opts.limit ?? 20, 200));
+  const rows = opts.status
+    ? db.prepare(
+        "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+      ).all(opts.status, limit)
+    : db.prepare(
+        "SELECT * FROM approvals ORDER BY created_at DESC LIMIT ?",
+      ).all(limit);
+  return (rows as unknown as RawApproval[]).map(fromRow);
+}
+
+/**
+ * Décide d'une approval, atomique. Renvoie `true` si la transition a eu
+ * lieu (= la décision a été enregistrée). Renvoie `false` si l'approval
+ * n'est pas en `pending` (conflit / déjà décidée).
+ */
+export function decideApproval(
+  id: string,
+  decision: ApprovalDecision,
+  ctx: { actor: string } = { actor: "telegram:unknown" },
+): boolean {
+  const status: ApprovalStatus =
+    decision === "approve" ? "approved"
+    : decision === "reject" ? "rejected"
+    : "deferred";
+  const r = db
+    .prepare(
+      "UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? " +
+        "WHERE id = ? AND status = 'pending'",
+    )
+    .run(status, ctx.actor, now(), id);
+  const ok = (r.changes ?? 0) === 1;
+  if (ok) {
+    insertAuditEvent("approval.decided", ctx.actor, {
+      approval_id: id,
+      decision,
+    });
+  }
+  return ok;
+}
+
+/**
+ * Enregistre que la demande d'approval a été envoyée sur Telegram.
+ * Garde le mapping `approval_id -> (chat_id, message_id)` pour les futures
+ * éditions (timeout, status update).
+ */
+export function attachTelegramMessage(
+  id: string,
+  chatId: number,
+  messageId: number,
+): boolean {
+  const r = db
+    .prepare(
+      "UPDATE approvals SET tg_chat_id = ?, tg_message_id = ? " +
+        "WHERE id = ? AND tg_chat_id IS NULL",
+    )
+    .run(chatId, messageId, id);
+  return (r.changes ?? 0) === 1;
+}
+
+/**
+ * Marque les approvals trop anciennes comme `expired`. Retourne le nombre
+ * d'approvals expirées. Utilisé par un tick périodique (S2+).
+ */
+export function expireOldApprovals(maxAgeMs: number): number {
+  const threshold = new Date(Date.now() - maxAgeMs).toISOString();
+  const r = db
+    .prepare(
+      "UPDATE approvals SET status = 'expired', decided_by = 'system', decided_at = ? " +
+        "WHERE status = 'pending' AND created_at < ?",
+    )
+    .run(now(), threshold);
+  return Number(r.changes ?? 0);
+}
+
+/** ID court lisible dans l'UI Telegram (8 caractères base32-like). */
+function shortId(): string {
+  // 6 octets random → 8 char base64url sans padding (assez pour S1, on
+  // utilisera UUID complet dès qu'on aura plus que quelques approvals/jour).
+  const u = randomUUID().replace(/-/g, "");
+  return u.slice(0, 10);
+}
