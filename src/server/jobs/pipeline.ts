@@ -24,6 +24,7 @@ import {
   appendRunEvent,
   getJob,
   listJobsByState,
+  listJobEvents,
 } from "./store.ts";
 import { IllegalTransitionError, type JobState } from "./state-machine.ts";
 
@@ -104,11 +105,13 @@ export function createPipeline(opts: PipelineOptions): PipelineHandle {
     // L'ordre matters peu : un job avance d'un état par tick.
     const transitions: Array<() => Promise<boolean>> = [
       () => advancePending(parser, onError),
+      () => advanceParsed(parser, onError),
       () => advancePreflight(onError),
       () => advancePlanReady(autoApprove, onError, opts.onAwaitingApproval),
       () => advanceAwaitingApproval(autoApprove, onError),
       () => advanceRouted(onError),
       () => advanceWorktreeReady(opts.agentBuilder, onError),
+      () => advanceRetryWait(onError),
     ];
     if (teardownOnTerminal) {
       transitions.push(() => cleanupTerminal(onError, cleanedJobs));
@@ -163,6 +166,47 @@ async function advancePending(
   } catch (err) {
     if (silentContention(err, "PARSED")) return true;
     onError(err, { state: "PENDING", jobId: job.id });
+    return false;
+  }
+}
+
+async function advanceParsed(
+  parser: NonNullable<PipelineOptions["parser"]>,
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  const job = pickOne("PARSED");
+  if (!job) return false;
+  try {
+    const parsed = await parser(job.id, job.intent);
+    appendRunEvent(job.id, "PREFLIGHT_ESTIMATED", { parsed });
+    return true;
+  } catch (err) {
+    if (silentContention(err, "PREFLIGHT_ESTIMATED")) return true;
+    onError(err, { state: "PARSED", jobId: job.id });
+    return false;
+  }
+}
+
+async function advanceRetryWait(
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  const job = pickOne("RETRY_WAIT");
+  if (!job) return false;
+  try {
+    const events = listJobEvents(job.id);
+    const retryEvent = [...events].reverse().find((e) => e.toState === "RETRY_WAIT");
+    if (retryEvent) {
+      const waitTimeMs = 10_000; // 10 secondes backoff
+      const elapsed = Date.now() - new Date(retryEvent.createdAt).getTime();
+      if (elapsed < waitTimeMs) {
+        return false;
+      }
+    }
+    appendRunEvent(job.id, "ROUTED", { retry_after_backoff: true });
+    return true;
+  } catch (err) {
+    if (silentContention(err, "ROUTED")) return true;
+    onError(err, { state: "RETRY_WAIT", jobId: job.id });
     return false;
   }
 }
