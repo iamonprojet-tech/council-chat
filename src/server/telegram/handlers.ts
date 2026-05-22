@@ -137,8 +137,23 @@ async function handleMessage(
     return;
   }
 
-  // Commande inconnue ou message libre : on ignore silencieusement
-  // (pas de réponse parasite). Audit déjà fait au-dessus.
+  // Commande inconnue OU message libre : on accuse réception au lieu
+  // d'ignorer en silence (UX Bibi : sinon on a l'impression que le bot
+  // est mort). Le vrai bridge "texte libre → agent Claude" arrive en S2.
+  if (text.startsWith("/")) {
+    await client.sendMessage({
+      chat_id: chatId,
+      text: `Commande inconnue : ${text.split(/\s+/)[0]}. Tape /help.`,
+    });
+  } else {
+    await client.sendMessage({
+      chat_id: chatId,
+      text:
+        `Reçu : "${text.slice(0, 120)}${text.length > 120 ? "…" : ""}"\n\n` +
+        `Le pont conversation libre → Claude n'est pas encore branché (S2). ` +
+        `Pour l'instant utilise /status, /jobs, /approvals, /help.`,
+    });
+  }
 }
 
 async function handleCallback(
