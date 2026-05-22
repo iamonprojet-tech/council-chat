@@ -19,7 +19,9 @@ interface Agent {
 }
 
 // TODO: brancher au store agents quand le wiring metier sera fait.
-const agents: ReadonlyArray<Agent> = [
+// Exporté pour permettre à CockpitComposer (mentions pills) de réutiliser
+// la même source de vérité (id + status), sans dupliquer la table.
+export const agents: ReadonlyArray<Agent> = [
   { id: "Claude", role: "Raisonnement & écriture longue", status: "live", cost: "$0.000", tier: "stable" },
   { id: "Codex", role: "Code & refactor", status: "live", cost: "$0.000", tier: "stable" },
   { id: "Gemini", role: "Multimodal & search ancré", status: "live", cost: "$0.000", tier: "stable" },

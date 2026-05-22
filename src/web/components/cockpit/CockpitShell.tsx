@@ -19,10 +19,11 @@ import type React from "react";
 import { useState } from "react";
 import { Folder } from "lucide-react";
 import { useUIStore } from "../../store/uiStore.ts";
-import { AgentGrid } from "./AgentGrid.tsx";
+import { AgentGrid, agents } from "./AgentGrid.tsx";
+import { CockpitComposer } from "./CockpitComposer.tsx";
 import { CockpitHeader } from "./CockpitHeader.tsx";
 import { ConversationsList } from "./ConversationsList.tsx";
-import { ModeGrid } from "./ModeGrid.tsx";
+import { ModeGrid, type Mode } from "./ModeGrid.tsx";
 import { SystemPanel } from "./SystemPanel.tsx";
 
 export function CockpitShell(): React.ReactElement {
@@ -44,6 +45,11 @@ export function CockpitShell(): React.ReactElement {
       return next;
     });
   };
+
+  // State composer + mode courant (TODO: store applicatif en phase wiring).
+  const [composerValue, setComposerValue] = useState<string>("");
+  const [composerModel] = useState<string>("Claude");
+  const [currentMode, setCurrentMode] = useState<Mode>("Direct");
 
   return (
     <div className={`boby-root mounted ${theme === "dark" ? "dark" : ""}`}>
@@ -121,7 +127,7 @@ export function CockpitShell(): React.ReactElement {
 
             {/* Mode grid */}
             <div className="mb-8 md:mb-12">
-              <ModeGrid />
+              <ModeGrid currentMode={currentMode} onModeChange={setCurrentMode} />
             </div>
 
             {/* Agent grid */}
@@ -143,33 +149,16 @@ export function CockpitShell(): React.ReactElement {
         </aside>
       </div>
 
-      {/* ─── Composer fixed bottom (placeholder, étape 7) ─────────── */}
-      <div
-        className="fixed left-0 right-0 z-20 lg:left-[260px]"
-        style={{
-          bottom: "calc(env(safe-area-inset-bottom) + 56px)",
-          background:
-            "linear-gradient(to top, var(--bg) 0%, var(--bg) 70%, transparent 100%)",
-          paddingTop: 24,
-        }}
-      >
-        <div className="max-w-3xl mx-auto px-3 md:px-8 pb-3 md:pb-4">
-          <div
-            className="composer-shell rounded-2xl border flex items-center px-4 h-14"
-            style={{
-              background: "var(--surface)",
-              borderColor: "var(--border-strong)",
-            }}
-          >
-            <span
-              className="mono text-[10px] uppercase tracking-[0.14em]"
-              style={{ color: "var(--fg-subtle)" }}
-            >
-              CockpitComposer — étape 7
-            </span>
-          </div>
-        </div>
-      </div>
+      {/* ─── Composer fixed bottom (étape 7) ──────────────────────── */}
+      <CockpitComposer
+        selected={selectedAgents}
+        onToggleAgent={toggleAgent}
+        composer={composerValue}
+        onComposerChange={setComposerValue}
+        composerModel={composerModel}
+        currentMode={currentMode}
+        agents={agents}
+      />
 
       {/* ─── Bottom tabbar mobile (placeholder, étape 9) ──────────── */}
       <nav
