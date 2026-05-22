@@ -27,14 +27,18 @@
     "ajv": "^8.17.1",
     "fastify": "^5.2.1",
     "highlight.js": "^11.11.1",
+    "lucide-react": "^1.16.0",
+    "motion": "^12.40.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "zustand": "^5.0.13"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.0",
     "@types/node": "^22.13.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
@@ -42,6 +46,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "tailwindcss": "^4.3.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.1"
   }

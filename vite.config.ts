@@ -1,11 +1,13 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 // Le frontend vit dans src/web. En dev, Vite sert l'UI sur :5173 et
 // relaie /api + /ws vers le backend Node (:8787).
+// Tailwind v4 : plugin Vite + config CSS via @theme dans styles.css.
 export default defineConfig({
   root: "src/web",
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
     proxy: {
