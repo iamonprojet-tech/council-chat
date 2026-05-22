@@ -62,16 +62,57 @@ systemctl --user enable --now docker
 si l'utilisateur courant n'a pas accès au daemon — TODO : préférer
 strict rootless en production pour éliminer le `sudo`.
 
+## v2 (2026-05-22) — Agents IA bundlés dans l'image
+
+L'image `saas-test` inclut maintenant les binaires claude + codex pour
+que les agents tournent **dedans** la sandbox (au lieu de l'host).
+
+### Build
+
+```bash
+sudo bash deploy/sandbox/build.sh
+```
+
+Le script :
+1. Cherche le binaire claude (`/home/ubuntu/.local/bin/claude` ou
+   `BOBY_CLAUDE_BIN`), suit le symlink, copie le vrai ELF dans
+   `deploy/sandbox/bin/claude`.
+2. `docker build -f Dockerfile.saas-test -t boby/sandbox-saas-test:latest .`
+3. Smoke test `claude --version` + `codex --version` dans le container.
+
+### Compromis sécurité v2
+
+- ✅ `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--read-only`,
+  `--user 1000:1000`, limites RAM/CPU/PID, FS isolé au worktree
+- ⚠️ **PAS de `--network=none`** : claude/codex ont besoin d'appeler
+  `api.anthropic.com` / `api.openai.com`. Compromis accepté pour MVP.
+  Hardening futur : tinyproxy + iptables allowlist domaines spécifiques.
+- ⚠️ Mounts `-v ~/.claude:/home/boby/.claude:ro` + `~/.codex` en
+  read-only — les creds sont accessibles à l'agent (qui en a besoin),
+  mais il ne peut pas les modifier.
+
+### Runtime mounts requis
+
+Le runner doit passer au minimum :
+```
+-v /home/ubuntu/.claude:/home/boby/.claude:ro
+-v /home/ubuntu/.codex:/home/boby/.codex:ro
+-e HOME=/home/boby
+-v /path/to/worktree:/workspace:rw
+-w /workspace
+```
+
+(à wirer dans `docker-sandbox.ts` une fois Docker installé — issue
+`sandbox-v2-network-cred-mounts`).
+
 ## TODO / Blockers
 
-- [ ] Installer Docker (rootless) sur OVH-4 VPS — actuellement absent
-  (`which docker` → introuvable). C'est le blocker principal pour
-  activer la sandbox en prod.
-- [ ] Build l'image `saas-test` via Ansible avant le déploiement.
-- [ ] Ajouter claude CLI / codex CLI dans l'image (offline-friendly,
-  pré-bundle des dépendances npm dans un layer).
+- [ ] **Bloquant** : Docker rootless install sur OVH-4 VPS — patch
+  AppArmor requis : `sudo bash /tmp/apparmor-rootlesskit-fix.sh`.
+- [ ] Wire `docker-sandbox.ts` pour profil `saas-test-v2` (mounts creds
+  + network ouvert, distinct du profil strict actuel).
+- [ ] Build l'image via `build.sh` une fois Docker dispo.
 - [ ] Dockerfile `asset-render` (S5, deps Flux/Higgsfield/Kokoro).
 - [ ] Dockerfile `hostile-cyber` (réseau ciblé, profil seccomp custom).
-- [ ] Hydratation des deps host-side : `npm ci` dans le worktree
-  AVANT `docker run`, pour que le container n'ait pas besoin du
-  registry (toujours `--network=none`).
+- [ ] Hardening réseau : tinyproxy + iptables allowlist
+  api.anthropic.com / api.openai.com / github.com / npm.

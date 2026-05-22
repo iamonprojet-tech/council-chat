@@ -1,20 +1,14 @@
-# boby v3 — Sandbox image, profil "saas-test"
+# boby v3 — Sandbox image, profil "saas-test" avec agents IA bundlés
 #
-# Profil minimal pour exécuter un agent IA (claude / codex / agy CLI)
-# qui doit modifier un worktree Node/TS. Pas de réseau (le runner passe
-# --network=none), donc toutes les deps doivent être présentes dans
-# l'image. Hydratation des deps projet faite côté host avant de lancer
-# le container (npm ci, etc.) → la sandbox ne tape jamais le registry.
+# v2 (2026-05-22) : ajout des binaires claude + codex pour exécuter les
+# agents IA DANS la sandbox (au lieu de leur passer le worktree depuis
+# l'host). Base passée alpine → node:22-slim (Debian) car le binaire
+# claude est compilé contre glibc et ne tourne pas sur musl (alpine).
 #
-# Décisions verrouillées (cf AGENTS.md + brief T#S2) :
-#   - Base alpine pour rester < ~80 MB.
-#   - tini PID 1 pour reap proprement les zombies + propager SIGTERM.
-#   - Utilisateur non-root "boby" (UID 1000) pour matcher le worktree
-#     monté en bind depuis le host.
-#   - Pas d'install de claude/codex CLI ici : ils sont fournis via le
-#     mount du host (TODO) ou installés dans un layer suivant quand
-#     les binaires officiels seront disponibles. Pour S1 on lance des
-#     scripts shell triviaux dedans (echo, sh -c ...) → image suffit.
+# Pré-requis BUILD (à lancer sur le VPS host) :
+#   1. Avoir le binaire claude dans deploy/sandbox/bin/claude (copié
+#      depuis ~/.local/share/claude/versions/X.Y.Z avant le build).
+#   2. npm install -g @openai/codex (pour copier le package node_modules).
 #
 # Build :
 #   docker build -f deploy/sandbox/Dockerfile.saas-test \
@@ -22,35 +16,55 @@
 #
 # Run (exemple, fait par docker-sandbox.ts) :
 #   docker run --rm \
-#     --network=none \
 #     --cap-drop=ALL \
 #     --security-opt=no-new-privileges \
-#     --memory=1g --cpus=1 \
-#     --read-only --tmpfs /tmp:rw,size=64m \
+#     --memory=2g --cpus=1 \
+#     --read-only --tmpfs /tmp:rw,size=128m \
 #     -v /path/to/worktree:/workspace:rw \
+#     -v /home/ubuntu/.claude:/home/boby/.claude:ro \
+#     -v /home/ubuntu/.codex:/home/boby/.codex:ro \
 #     -w /workspace \
 #     --user 1000:1000 \
+#     -e HOME=/home/boby \
 #     boby/sandbox-saas-test:latest \
-#     sh -c "echo hello > out.txt"
+#     claude --print --dangerously-skip-permissions "ta requête"
+#
+# Note réseau : on N'UTILISE PAS --network=none ici parce que claude/codex
+# ont besoin d'appeler api.anthropic.com / api.openai.com. C'est un compromis
+# : isolation FS + caps + RAM, mais accès internet ouvert. Pour serrer plus,
+# il faudra un proxy d'allowlist (tinyproxy + iptables) — futur.
 
-FROM node:22-alpine
+FROM node:22-slim
 
-# tini : reaper PID 1, propage SIGTERM proprement quand le runner kill.
-# git : nécessaire pour que l'agent puisse interroger l'état du repo.
-# bash : shells riches (les scripts agent peuvent utiliser bash-isms).
-# ca-certificates : utile même offline pour valider des bundles existants.
-RUN apk add --no-cache tini git bash ca-certificates
+# Paquets système minimaux pour git + claude (glibc déjà présent dans
+# debian-slim). tini : reaper PID 1 pour propager SIGTERM proprement.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+    tini \
+    git \
+    bash \
+    ca-certificates \
+    curl \
+ && rm -rf /var/lib/apt/lists/*
 
-# Utilisateur non-root. UID 1000 = celui de "ubuntu" sur le VPS host,
-# donc le bind-mount du worktree est read-write sans bricolage de perms.
-# Si l'utilisateur host a un autre UID, surcharge via --user au runtime.
-RUN addgroup -g 1000 boby \
- && adduser  -D -u 1000 -G boby -s /bin/sh boby
+# Utilisateur non-root. UID 1000 = "ubuntu" sur le VPS host, donc le
+# bind-mount du worktree est read-write sans bricolage de perms.
+RUN groupadd -g 1000 boby \
+ && useradd -m -u 1000 -g 1000 -s /bin/bash boby
+
+# Binaire claude (à copier depuis deploy/sandbox/bin/claude au build).
+# Le binaire est un ELF glibc — d'où le passage à node:22-slim.
+COPY bin/claude /usr/local/bin/claude
+RUN chmod +x /usr/local/bin/claude
+
+# codex (Node.js CLI) installé globalement. Cache npm dropé après.
+RUN npm install -g @openai/codex@latest \
+ && npm cache clean --force
 
 WORKDIR /workspace
 
-# tini en PID 1 → propre reap des zombies + propagation SIGTERM/SIGINT.
-ENTRYPOINT ["/sbin/tini", "--"]
+# tini PID 1 pour reaping propre + propagation SIGTERM. Important pour
+# que docker stop / timeout du runner kill claude/codex sans zombie.
+ENTRYPOINT ["/usr/bin/tini", "--"]
 
-# Default : juste un shell interactif. Le runner passe sa propre cmd.
-CMD ["sh"]
+# Pas de CMD : le runner passe la commande explicite (claude / codex / sh).
