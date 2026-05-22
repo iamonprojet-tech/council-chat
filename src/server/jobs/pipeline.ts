@@ -20,6 +20,7 @@
 import { createJobWorktree, teardownJobWorktree } from "./worktree.ts";
 import { runAgent, type RunAgentOptions } from "./runner.ts";
 import { readJobDiff } from "./deploy.ts";
+import { formatCouncilForTelegram, runCouncilOnDiff } from "./council-runner.ts";
 import {
   ConcurrencyError,
   appendRunEvent,
@@ -343,8 +344,28 @@ async function advancePatchReady(
       : `/var/lib/boby/worktrees/${job.id}`;
     const diff = readJobDiff(worktreePath);
     const agentSummary = extractAgentSummary(job.id);
+
+    // Council deploy gate : claude + codex auditent le diff en parallèle
+    // et rendent un verdict structuré (PASS / WARN / BLOCK + findings).
+    // Best-effort : si tout le council foire, on continue avec
+    // councilSummary vide et Bibi décide manuellement (le job ne reste
+    // pas bloqué).
+    let councilSummary = "";
+    if (process.env.BOBY_COUNCIL_ENABLED !== "0") {
+      try {
+        const session = await runCouncilOnDiff(job.id, diff);
+        councilSummary = formatCouncilForTelegram(session);
+      } catch (councilErr) {
+        councilSummary = `🏛 Council : erreur (${councilErr instanceof Error ? councilErr.message.slice(0, 200) : String(councilErr).slice(0, 200)}). Décide manuellement.`;
+        onError(councilErr, { state: "PATCH_READY", jobId: job.id });
+      }
+    }
+
+    const enrichedSummary = councilSummary
+      ? `${agentSummary}\n\n${councilSummary}`.trim()
+      : agentSummary;
     try {
-      await onPatchReady(job.id, job.intent, diff, agentSummary);
+      await onPatchReady(job.id, job.intent, diff, enrichedSummary);
     } catch (notifyErr) {
       onError(notifyErr, { state: "PATCH_READY", jobId: job.id });
     }
@@ -352,6 +373,7 @@ async function advancePatchReady(
     // tick. L'humain prendra la décision après depuis Telegram.
     appendRunEvent(job.id, "AWAITING_DEPLOY_APPROVAL", {
       diff_bytes: diff.length,
+      council_run: councilSummary.length > 0,
       via: "patch_ready_auto_advance",
     });
     return true;

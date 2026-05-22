@@ -238,6 +238,47 @@ db.exec(`
     ON telegram_chat_history(chat_id, created_at DESC);
 `);
 
+// --- s3 : council deploy gate ---------------------------------------------
+// Quand un job arrive en PATCH_READY (claude a produit un diff), avant
+// de demander la 2e approval Telegram à Bibi, on lance un council d'IA
+// (claude + codex en parallèle) qui audite le diff et rend un verdict
+// structuré. Le résultat enrichit le message Telegram pour que Bibi
+// décide en connaissance de cause.
+//
+// - council_sessions : 1 ligne par run de council (lié à un job_id).
+// - council_votes    : 1 ligne par agent qui a voté dans la session.
+//
+// verdict ∈ {PASS, WARN, BLOCK} :
+//   - PASS  : RAS, mergeable en l'état.
+//   - WARN  : findings non-bloquants, à savoir avant d'approuver.
+//   - BLOCK : finding sérieux, recommande de rejeter.
+//
+// findings_json : array de strings, chaque string = une remarque ciblée.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS council_sessions (
+    id           TEXT PRIMARY KEY,
+    job_id       TEXT NOT NULL,
+    diff_bytes   INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    finished_at  TEXT,
+    summary      TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_council_sessions_job ON council_sessions(job_id);
+
+  CREATE TABLE IF NOT EXISTS council_votes (
+    id            TEXT PRIMARY KEY,
+    session_id    TEXT NOT NULL REFERENCES council_sessions(id) ON DELETE CASCADE,
+    agent         TEXT NOT NULL,
+    verdict       TEXT NOT NULL CHECK(verdict IN ('PASS', 'WARN', 'BLOCK', 'ERROR')),
+    findings_json TEXT NOT NULL DEFAULT '[]',
+    next_action   TEXT,
+    duration_ms   INTEGER NOT NULL DEFAULT 0,
+    raw_output    TEXT,
+    created_at    TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_council_votes_session ON council_votes(session_id);
+`);
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
