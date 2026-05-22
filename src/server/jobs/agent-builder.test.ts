@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   buildAgentForJob,
   buildClaudeAgent,
+  buildCodexAgent,
   buildStubAgent,
   extractUserPrompt,
 } from "./agent-builder.ts";
@@ -22,6 +23,9 @@ const SAVED_KEYS = [
   "BOBY_CLAUDE_BIN",
   "BOBY_CLAUDE_TIMEOUT_MS",
   "BOBY_CLAUDE_MODEL",
+  "BOBY_CODEX_BIN",
+  "BOBY_CODEX_TIMEOUT_MS",
+  "BOBY_CODEX_MODEL",
   "HOME",
 ];
 
@@ -35,6 +39,9 @@ beforeEach(() => {
   delete process.env.BOBY_CLAUDE_BIN;
   delete process.env.BOBY_CLAUDE_TIMEOUT_MS;
   delete process.env.BOBY_CLAUDE_MODEL;
+  delete process.env.BOBY_CODEX_BIN;
+  delete process.env.BOBY_CODEX_TIMEOUT_MS;
+  delete process.env.BOBY_CODEX_MODEL;
 });
 
 afterEach(() => {
@@ -155,6 +162,46 @@ describe("buildClaudeAgent", () => {
   });
 });
 
+describe("buildCodexAgent", () => {
+  it("uses absolute codex binary path by default", () => {
+    const opts = buildCodexAgent({ id: "j1", intent: "x" });
+    assert.equal(opts.command, "/usr/bin/codex");
+  });
+
+  it("honors BOBY_CODEX_BIN override", () => {
+    process.env.BOBY_CODEX_BIN = "/usr/local/bin/codex";
+    const opts = buildCodexAgent({ id: "j1", intent: "x" });
+    assert.equal(opts.command, "/usr/local/bin/codex");
+  });
+
+  it("passes exec and --full-auto", () => {
+    const opts = buildCodexAgent({ id: "j1", intent: "x" });
+    assert.equal(opts.args[0], "exec");
+    assert.ok(opts.args.includes("--full-auto"));
+  });
+
+  it("includes -c model=... when BOBY_CODEX_MODEL is set", () => {
+    process.env.BOBY_CODEX_MODEL = "gpt-5";
+    const opts = buildCodexAgent({ id: "j1", intent: "x" });
+    const idx = opts.args.indexOf("-c");
+    assert.ok(idx >= 0);
+    assert.equal(opts.args[idx + 1], "model=gpt-5");
+  });
+
+  it("wraps the prompt with worktree context", () => {
+    const opts = buildCodexAgent({ id: "j1", intent: "écris hello.py" });
+    const prompt = opts.args[opts.args.length - 1] as string;
+    assert.match(prompt, /écris hello\.py/);
+    assert.match(prompt, /worktree/i);
+  });
+
+  it("honors BOBY_CODEX_TIMEOUT_MS override", () => {
+    process.env.BOBY_CODEX_TIMEOUT_MS = "120000";
+    const opts = buildCodexAgent({ id: "j1", intent: "x" });
+    assert.equal(opts.timeoutMs, 120_000);
+  });
+});
+
 describe("buildAgentForJob (selector)", () => {
   it("defaults to stub when BOBY_AGENT unset", () => {
     const opts = buildAgentForJob({ id: "j1", intent: "x" });
@@ -173,10 +220,20 @@ describe("buildAgentForJob (selector)", () => {
     assert.equal(opts.command, "/home/ubuntu/.local/bin/claude");
   });
 
+  it("returns codex builder when BOBY_AGENT=codex", () => {
+    process.env.BOBY_AGENT = "codex";
+    const opts = buildAgentForJob({ id: "j1", intent: "x" });
+    assert.equal(opts.command, "/usr/bin/codex");
+  });
+
   it("is case-insensitive for BOBY_AGENT", () => {
     process.env.BOBY_AGENT = "CLAUDE";
     const opts = buildAgentForJob({ id: "j1", intent: "x" });
     assert.equal(opts.command, "/home/ubuntu/.local/bin/claude");
+
+    process.env.BOBY_AGENT = "CODEX";
+    const opts2 = buildAgentForJob({ id: "j1", intent: "x" });
+    assert.equal(opts2.command, "/usr/bin/codex");
   });
 
   it("treats unknown values as stub (safe default)", () => {

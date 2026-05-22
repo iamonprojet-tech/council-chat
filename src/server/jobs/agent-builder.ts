@@ -23,7 +23,9 @@
 import type { RunAgentOptions } from "./runner.ts";
 
 const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
+const DEFAULT_CODEX_BIN = "/usr/bin/codex";
 const DEFAULT_CLAUDE_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
+const DEFAULT_CODEX_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
 const DEFAULT_STUB_TIMEOUT_MS = 30_000;
 
 export interface AgentJobContext {
@@ -159,11 +161,58 @@ export function buildClaudeAgent(job: AgentJobContext): RunAgentOptions {
 }
 
 /**
+ * Agent codex : lance le binaire codex CLI (OpenAI) en mode exec
+ * (non-interactif), dans le worktree.
+ *
+ * Pré-requis :
+ *   - codex CLI installé (`npm install -g @openai/codex` ou binaire).
+ *   - codex authentifié : `~/.codex/auth.json` + `~/.codex/config.toml`.
+ *   - boby.service : ProtectHome=read-only doit autoriser `/home/ubuntu/.codex`
+ *     en RW (sinon codex crash). Ajouter à ReadWritePaths.
+ *
+ * Sandbox built-in : codex a son propre flag `--full-auto` qui implique
+ * sandbox + auto-edit. On l'utilise pour cadrer l'exécution.
+ *
+ * Override possible via env :
+ *   - `BOBY_CODEX_BIN` : chemin du binaire codex
+ *   - `BOBY_CODEX_TIMEOUT_MS` : timeout (default 10 min)
+ *   - `BOBY_CODEX_MODEL` : passé via `-c model=...` si défini
+ */
+export function buildCodexAgent(job: AgentJobContext): RunAgentOptions {
+  const userPrompt = extractUserPrompt(job.intent);
+  const fullPrompt = wrapPromptForWorktree(userPrompt, job.id);
+  const codexBin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
+  const timeoutMs =
+    Number(process.env.BOBY_CODEX_TIMEOUT_MS) || DEFAULT_CODEX_TIMEOUT_MS;
+
+  // `exec` = non-interactive, `--full-auto` = sandbox built-in + auto-edit.
+  const args: string[] = ["exec", "--full-auto"];
+  const model = process.env.BOBY_CODEX_MODEL;
+  if (model) {
+    args.push("-c", `model=${model}`);
+  }
+  args.push(fullPrompt);
+
+  return {
+    command: codexBin,
+    args: args as readonly string[],
+    env: {
+      HOME: process.env.HOME ?? "/home/ubuntu",
+      BOBY_JOB_ID: job.id,
+    },
+    timeoutMs,
+  };
+}
+
+/**
  * Sélecteur principal : choisit l'agent selon `BOBY_AGENT`.
  * Default = stub (sûr, pas de coût API, pas de risque).
+ *
+ * Valeurs supportées : "stub" | "claude" | "codex"
  */
 export function buildAgentForJob(job: AgentJobContext): RunAgentOptions {
   const mode = (process.env.BOBY_AGENT ?? "stub").toLowerCase();
   if (mode === "claude") return buildClaudeAgent(job);
+  if (mode === "codex") return buildCodexAgent(job);
   return buildStubAgent(job);
 }
