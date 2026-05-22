@@ -20,7 +20,7 @@ import type { TelegramClient } from "./client.ts";
 import { isChatAllowed } from "./auth.ts";
 import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
 import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts";
-import { createJob, listRecentJobs } from "../jobs/store.ts";
+import { createJob, listJobEvents, listRecentJobs } from "../jobs/store.ts";
 import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
 import { handleConversationalMessage } from "./conversational.ts";
 import { clearChatHistory } from "./history.ts";
@@ -128,7 +128,14 @@ async function handleMessage(
     const lines = recent.map((j) => {
       const shortId = j.id.slice(0, 8);
       const time = j.createdAt.slice(11, 19);
-      return `${time} [${shortId}] ${j.currentState}`;
+      // Pour les DONE : trouve l'URL de la PR dans le payload du dernier
+      // event (déposé par handleDeployDecision après gh pr create).
+      let suffix = "";
+      if (j.currentState === "DONE") {
+        const url = findPrUrlFromEvents(j.id);
+        if (url) suffix = `\n   ${url}`;
+      }
+      return `${time} [${shortId}] ${j.currentState}${suffix}`;
     });
     await client.sendMessage({
       chat_id: chatId,
@@ -287,4 +294,23 @@ function formatDuration(sec: number): string {
 function lastAuditTs(): string | null {
   const evts = listAuditEvents(1);
   return evts[0]?.ts ?? null;
+}
+
+/**
+ * Cherche l'URL de la PR dans le payload des events d'un job DONE.
+ * Renvoie null si pas trouvé (job qui n'est pas passé par le deploy
+ * gate Telegram, ou erreur de parsing).
+ */
+function findPrUrlFromEvents(jobId: string): string | null {
+  try {
+    const events = listJobEvents(jobId);
+    for (let i = events.length - 1; i >= 0; i--) {
+      const payload = events[i]?.payload as Record<string, unknown> | null;
+      const url = payload?.pr_url;
+      if (typeof url === "string" && url.startsWith("http")) return url;
+    }
+  } catch {
+    /* best-effort */
+  }
+  return null;
 }
