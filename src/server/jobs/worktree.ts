@@ -86,11 +86,22 @@ export function teardownJobWorktree(
   if (existsSync(path)) {
     // --force pour passer outre les changements non-commités (un agent
     // qui crash en plein milieu d'un patch ne doit pas bloquer le teardown).
-    runGit(opts, ["worktree", "remove", "--force", path], { allowFail: true });
+    // PAS allowFail : si le remove échoue alors que le chemin existe, c'est
+    // une vraie erreur (locked dir, permission, corruption) qu'il faut voir.
+    // Sinon pruneOrphanWorktrees reporte le job comme nettoyé alors que le
+    // directory traîne, et une future createJobWorktree le traitera comme
+    // valide (state stale). Fix audit Codex T#4 P2.
+    runGit(opts, ["worktree", "remove", "--force", path]);
+    if (existsSync(path)) {
+      throw new Error(
+        `teardownJobWorktree: ${path} existe encore après git worktree remove --force`,
+      );
+    }
   }
   // Cleanup référence après suppression manuelle éventuelle du répertoire.
   runGit(opts, ["worktree", "prune"], { allowFail: true });
-  // Supprime la branche jet (si elle existe encore).
+  // Supprime la branche jet (si elle existe encore — allowFail OK : branch -D
+  // "échoue" si la branche n'existe pas, c'est attendu).
   runGit(opts, ["branch", "-D", branch], { allowFail: true });
 }
 
