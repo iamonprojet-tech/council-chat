@@ -16,9 +16,11 @@
 //   6. AgentGrid, 7. CockpitComposer, 8. SlashMenu, 9. MobileTabbar + Drawers.
 
 import type React from "react";
+import { Folder } from "lucide-react";
 import { useUIStore } from "../../store/uiStore.ts";
 import { CockpitHeader } from "./CockpitHeader.tsx";
 import { ConversationsList } from "./ConversationsList.tsx";
+import { ModeGrid } from "./ModeGrid.tsx";
 import { SystemPanel } from "./SystemPanel.tsx";
 
 export function CockpitShell(): React.ReactElement {
@@ -50,15 +52,39 @@ export function CockpitShell(): React.ReactElement {
         {/* ─── Main ────────────────────────────────────────────────── */}
         <main className="flex-1 min-w-0 pb-[calc(env(safe-area-inset-bottom)+260px)] md:pb-[240px]">
           <div className="max-w-3xl mx-auto px-4 md:px-10 py-5 md:py-10">
-            <div className="stagger d1">
+            {/* Contexte projet */}
+            <div
+              className="flex items-center justify-between gap-3 pb-4 mb-6 md:mb-9 border-b stagger d1"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <div
+                className="flex items-center gap-2 min-w-0 text-[13px]"
+                style={{ color: "var(--fg-muted)" }}
+              >
+                <Folder className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
+                <span className="truncate">
+                  Contexte projet : <em className="italic">aucun</em>
+                </span>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 text-[12px] md:text-[13px] px-3 h-8 rounded-md border ring-primary lift"
+                style={{ borderColor: "var(--border)", color: "var(--fg)" }}
+              >
+                définir
+              </button>
+            </div>
+
+            {/* Hero */}
+            <div className="mb-7 md:mb-12 stagger d2">
               <h1
-                className="serif font-medium leading-[1.04] tracking-[-0.02em]"
-                style={{ color: "var(--fg)", fontSize: "clamp(36px, 8vw, 72px)" }}
+                className="serif text-[36px] md:text-6xl font-medium leading-[1.04] tracking-[-0.02em]"
+                style={{ color: "var(--fg)" }}
               >
                 boby
                 <span
-                  className="italic font-normal"
                   style={{ color: "var(--fg-subtle)" }}
+                  className="italic font-normal"
                 >
                   .
                 </span>
@@ -73,52 +99,13 @@ export function CockpitShell(): React.ReactElement {
                 className="mt-4 md:mt-6 text-[14px] md:text-[17px] leading-[1.55] max-w-xl"
                 style={{ color: "var(--fg-muted)" }}
               >
-                CockpitShell — étape 1 livrée (squelette). Les contenus (modes,
-                agents, composer, slash menu, drawers) arrivent en étapes 2 à 9.
+                Pilote tes agents depuis un seul cockpit. Active des participants,
+                choisis un mode, lance le débat.
               </p>
             </div>
 
-            <div
-              className="mt-8 rounded-xl border p-4 stagger d2"
-              style={{ borderColor: "var(--border)", background: "var(--surface)" }}
-            >
-              <div
-                className="text-[10px] uppercase tracking-[0.16em] font-medium mb-2"
-                style={{ color: "var(--fg-subtle)" }}
-              >
-                Test drawers (mobile)
-              </div>
-              <div className="flex gap-2 flex-wrap">
-                <button
-                  onClick={() => setConvDrawerOpen(true)}
-                  className="lg:hidden text-[12px] px-3 h-9 rounded-md border ring-primary lift"
-                  style={{
-                    borderColor: "var(--border)",
-                    color: "var(--fg)",
-                    minHeight: 44,
-                  }}
-                >
-                  Open conv drawer
-                </button>
-                <button
-                  onClick={() => setSystemDrawerOpen(true)}
-                  className="md:hidden text-[12px] px-3 h-9 rounded-md border ring-primary lift"
-                  style={{
-                    borderColor: "var(--border)",
-                    color: "var(--fg)",
-                    minHeight: 44,
-                  }}
-                >
-                  Open system drawer
-                </button>
-                <span
-                  className="hidden md:inline-flex items-center text-[11px] italic"
-                  style={{ color: "var(--fg-subtle)" }}
-                >
-                  Drawers visibles seulement sous lg/md (test en réduisant la fenêtre).
-                </span>
-              </div>
-            </div>
+            {/* Mode grid */}
+            <ModeGrid />
           </div>
         </main>
 
