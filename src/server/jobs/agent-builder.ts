@@ -1,0 +1,218 @@
+// Agent builders pour le pipeline boby v3.
+//
+// Deux modes :
+//
+//   - "stub" : écrit `boby-task.md` dans le worktree avec l'intent — pas
+//     d'IA, juste un patch synthétique pour valider le flow E2E
+//     (Telegram → approval → worktree → patch → 2e approval → merge).
+//     C'est le mode utilisé avant S3, et c'est le défaut sûr en absence
+//     de claude CLI.
+//
+//   - "claude" : exécute le binaire `claude` (Claude Code CLI) en mode
+//     non-interactif sur le worktree, avec `--dangerously-skip-permissions`
+//     pour qu'il puisse écrire les fichiers sans prompt. C'est l'agent
+//     IA réel qui produit un vrai patch à partir du prompt utilisateur.
+//
+// Le mode est sélectionné par la variable d'env `BOBY_AGENT` :
+//   - "claude" → buildClaudeAgent
+//   - sinon (incl. "stub" ou non défini) → buildStubAgent
+//
+// La signature est compatible avec `PipelineOptions["agentBuilder"]` dans
+// `pipeline.ts` (cf createPipeline).
+
+import type { RunAgentOptions } from "./runner.ts";
+
+const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
+const DEFAULT_CODEX_BIN = "/usr/bin/codex";
+const DEFAULT_CLAUDE_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
+const DEFAULT_CODEX_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
+const DEFAULT_STUB_TIMEOUT_MS = 30_000;
+
+export interface AgentJobContext {
+  id: string;
+  intent: unknown;
+}
+
+/**
+ * Extrait le prompt utilisateur d'un intent. Supporte deux shapes :
+ *  - string brut (API directe) → renvoie tel quel
+ *  - objet {intent: string, ...} (Telegram cf handlers.ts) → renvoie .intent
+ *  - fallback : JSON.stringify(intent)
+ */
+export function extractUserPrompt(intent: unknown): string {
+  if (typeof intent === "string") return intent;
+  if (intent && typeof intent === "object") {
+    const obj = intent as Record<string, unknown>;
+    if (typeof obj.intent === "string") return obj.intent;
+    if (typeof obj.prompt === "string") return obj.prompt;
+    if (typeof obj.text === "string") return obj.text;
+  }
+  return JSON.stringify(intent);
+}
+
+/**
+ * Construit le prompt système qu'on envoie à claude. Le but est de cadrer
+ * l'agent : il est dans un worktree git, il doit produire un patch que
+ * Bibi va review avant merge. Pas de "explique-moi", pas de "voici une
+ * idée", juste des modifications de fichiers.
+ */
+function wrapPromptForWorktree(userPrompt: string, jobId: string): string {
+  return [
+    `Tu es boby — un agent IA qui exécute des tâches de dev dans un git worktree isolé.`,
+    `Job ID : ${jobId.slice(0, 8)}`,
+    ``,
+    `Contexte :`,
+    `- Tu travailles dans un worktree git séparé (HEAD = branche feat/job-<id>).`,
+    `- Les fichiers que tu modifies seront review par un humain via approval Telegram avant merge.`,
+    `- Reste focalisé sur le worktree courant : pas d'écriture hors de ce répertoire.`,
+    `- Pas de questions à l'utilisateur : il a déjà donné sa requête, exécute.`,
+    `- Lis CLAUDE.md / AGENTS.md si présents pour les conventions du projet.`,
+    ``,
+    `Requête de l'utilisateur :`,
+    ``,
+    userPrompt,
+    ``,
+    `Fin de la requête. Termine ta sortie par un court résumé (1-2 lignes) de ce que tu as fait — ce résumé sera affiché à l'humain qui review ton diff.`,
+  ].join("\n");
+}
+
+/**
+ * Agent stub : écrit `boby-task.md` avec l'intent. Reproduit le comportement
+ * de l'agentBuilder S1 d'origine (cf src/server/index.ts pré-S3).
+ * Utile comme fallback (BOBY_AGENT≠claude) et pour les tests.
+ */
+export function buildStubAgent(job: AgentJobContext): RunAgentOptions {
+  const env = {
+    BOBY_INTENT_JSON: JSON.stringify(job.intent),
+    BOBY_JOB_ID: job.id,
+  };
+  const script = [
+    "const fs = require('node:fs');",
+    "const intent = JSON.parse(process.env.BOBY_INTENT_JSON || '{}');",
+    "const jobId = process.env.BOBY_JOB_ID || '';",
+    "const lines = [",
+    "  '# Boby Task ' + jobId.slice(0, 8),",
+    "  '',",
+    "  '## Intent reçu',",
+    "  '',",
+    "  '```json',",
+    "  JSON.stringify(intent, null, 2),",
+    "  '```',",
+    "  '',",
+    "  '## Mode',",
+    "  '',",
+    "  'Agent stub (BOBY_AGENT≠claude). Pas d\\'IA, juste un patch synthétique.',",
+    "];",
+    "fs.writeFileSync('boby-task.md', lines.join('\\n') + '\\n');",
+  ].join("\n");
+
+  return {
+    command: "node",
+    args: ["-e", script] as readonly string[],
+    env,
+    timeoutMs: DEFAULT_STUB_TIMEOUT_MS,
+  };
+}
+
+/**
+ * Agent claude : lance le binaire claude CLI en mode --print (non-interactif),
+ * dans le worktree (cwd géré par le runner). Le binaire écrit/modifie les
+ * fichiers sous --dangerously-skip-permissions et termine après une réponse.
+ *
+ * Pré-requis (à valider avant d'enable BOBY_AGENT=claude en prod) :
+ *   - claude CLI installé et auth'd (~/.claude/.credentials.json existe).
+ *   - systemd boby.service : ProtectHome=read-only doit autoriser l'accès
+ *     à ~/.claude (sinon claude crash au démarrage). Ajouter à
+ *     ReadWritePaths : `/home/ubuntu/.claude` (ou pré-copier creds dans
+ *     un HOME isolé via env var HOME).
+ *   - PATH systemd ne contient pas /home/ubuntu/.local/bin → on passe le
+ *     chemin absolu via env var `BOBY_CLAUDE_BIN` (default ci-dessus).
+ *
+ * Override possible via env :
+ *   - `BOBY_CLAUDE_BIN` : chemin du binaire claude
+ *   - `BOBY_CLAUDE_TIMEOUT_MS` : timeout (default 10 min)
+ *   - `BOBY_CLAUDE_MODEL` : passé via --model si défini (sinon défaut CLI)
+ */
+export function buildClaudeAgent(job: AgentJobContext): RunAgentOptions {
+  const userPrompt = extractUserPrompt(job.intent);
+  const fullPrompt = wrapPromptForWorktree(userPrompt, job.id);
+  const claudeBin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
+  const timeoutMs =
+    Number(process.env.BOBY_CLAUDE_TIMEOUT_MS) || DEFAULT_CLAUDE_TIMEOUT_MS;
+
+  const args: string[] = ["--print", "--dangerously-skip-permissions"];
+  const model = process.env.BOBY_CLAUDE_MODEL;
+  if (model) {
+    args.push("--model", model);
+  }
+  args.push(fullPrompt);
+
+  return {
+    command: claudeBin,
+    args: args as readonly string[],
+    env: {
+      // Force HOME explicite : si le service tourne avec un HOME différent
+      // ou que systemd dépouille l'env, claude ne trouve plus ses creds.
+      HOME: process.env.HOME ?? "/home/ubuntu",
+      BOBY_JOB_ID: job.id,
+    },
+    timeoutMs,
+  };
+}
+
+/**
+ * Agent codex : lance le binaire codex CLI (OpenAI) en mode exec
+ * (non-interactif), dans le worktree.
+ *
+ * Pré-requis :
+ *   - codex CLI installé (`npm install -g @openai/codex` ou binaire).
+ *   - codex authentifié : `~/.codex/auth.json` + `~/.codex/config.toml`.
+ *   - boby.service : ProtectHome=read-only doit autoriser `/home/ubuntu/.codex`
+ *     en RW (sinon codex crash). Ajouter à ReadWritePaths.
+ *
+ * Sandbox built-in : codex a son propre flag `--full-auto` qui implique
+ * sandbox + auto-edit. On l'utilise pour cadrer l'exécution.
+ *
+ * Override possible via env :
+ *   - `BOBY_CODEX_BIN` : chemin du binaire codex
+ *   - `BOBY_CODEX_TIMEOUT_MS` : timeout (default 10 min)
+ *   - `BOBY_CODEX_MODEL` : passé via `-c model=...` si défini
+ */
+export function buildCodexAgent(job: AgentJobContext): RunAgentOptions {
+  const userPrompt = extractUserPrompt(job.intent);
+  const fullPrompt = wrapPromptForWorktree(userPrompt, job.id);
+  const codexBin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
+  const timeoutMs =
+    Number(process.env.BOBY_CODEX_TIMEOUT_MS) || DEFAULT_CODEX_TIMEOUT_MS;
+
+  // `exec` = non-interactive, `--full-auto` = sandbox built-in + auto-edit.
+  const args: string[] = ["exec", "--full-auto"];
+  const model = process.env.BOBY_CODEX_MODEL;
+  if (model) {
+    args.push("-c", `model=${model}`);
+  }
+  args.push(fullPrompt);
+
+  return {
+    command: codexBin,
+    args: args as readonly string[],
+    env: {
+      HOME: process.env.HOME ?? "/home/ubuntu",
+      BOBY_JOB_ID: job.id,
+    },
+    timeoutMs,
+  };
+}
+
+/**
+ * Sélecteur principal : choisit l'agent selon `BOBY_AGENT`.
+ * Default = stub (sûr, pas de coût API, pas de risque).
+ *
+ * Valeurs supportées : "stub" | "claude" | "codex"
+ */
+export function buildAgentForJob(job: AgentJobContext): RunAgentOptions {
+  const mode = (process.env.BOBY_AGENT ?? "stub").toLowerCase();
+  if (mode === "claude") return buildClaudeAgent(job);
+  if (mode === "codex") return buildCodexAgent(job);
+  return buildStubAgent(job);
+}

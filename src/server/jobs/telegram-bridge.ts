@@ -21,8 +21,10 @@ import {
   type JobState,
 } from "./state-machine.ts";
 import { appendRunEvent, getJob } from "./store.ts";
+import { pushAndOpenPR } from "./deploy.ts";
 
 const JOB_ID_PREFIX = "boby-job:";
+const DEPLOY_ID_PREFIX = "boby-deploy:";
 
 /**
  * Hook pipeline → Telegram. À passer à createPipeline({ onAwaitingApproval }).
@@ -57,6 +59,51 @@ export async function sendApprovalToTelegram(
 }
 
 /**
+ * Hook pipeline → Telegram pour le 2e approval (deploy gate). Envoyé
+ * quand le job entre en PATCH_READY → AWAITING_DEPLOY_APPROVAL.
+ *
+ * Le subject utilise un préfixe distinct (`boby-deploy:`) pour qu'on
+ * sache au moment de la décision qu'il s'agit du 2e approval (et
+ * qu'il faut ouvrir une PR + DONE, pas avancer vers WORKTREE_READY).
+ */
+export async function sendPatchApprovalToTelegram(
+  jobId: string,
+  intent: unknown,
+  diff: string,
+  agentSummary = "",
+): Promise<void> {
+  const summary = summarizeIntent(intent);
+  const diffPreview = previewDiff(diff);
+  const agentTail = previewAgentSummary(agentSummary);
+  const detailsParts = [
+    `Patch prêt pour ${shortJobId(jobId)}`,
+    "",
+    `Intent: ${summary}`,
+  ];
+  if (agentTail) {
+    detailsParts.push("", "Résumé claude:", agentTail);
+  }
+  detailsParts.push("", "Diff:", diffPreview);
+  const ok = await requestApproval({
+    kind: "boby.deploy.gate",
+    ref_id: jobId,
+    subject: `${DEPLOY_ID_PREFIX}${jobId}`,
+    payload: {
+      job_id: jobId,
+      intent_summary: summary,
+      diff_bytes: diff.length,
+      agent_summary_bytes: agentSummary.length,
+    },
+    details: detailsParts.join("\n"),
+  });
+  if (!ok) {
+    console.warn(
+      `[telegram-bridge] requestApproval (deploy gate) failed pour job ${jobId}`,
+    );
+  }
+}
+
+/**
  * Hook callback Telegram → pipeline. À appeler après `decideApproval`
  * dans handlers.ts.
  *
@@ -75,6 +122,13 @@ export function onApprovalDecided(
 ): boolean {
   const approval = getApproval(approvalId);
   if (!approval) return false;
+
+  // Détection : 1er approval (plan) vs 2e approval (deploy gate)
+  const deployJobId = extractDeployJobIdFromSubject(approval.subject);
+  if (deployJobId) {
+    return handleDeployDecision(deployJobId, decision, approvalId);
+  }
+
   const jobId = extractJobIdFromSubject(approval.subject);
   if (!jobId) return false;
   const job = getJob(jobId);
@@ -107,11 +161,107 @@ export function onApprovalDecided(
   return true;
 }
 
+/**
+ * 2e approval (deploy gate) :
+ *   - approve → push branch + open PR + transition DONE
+ *   - reject  → CANCELLED
+ *   - defer   → FROZEN (Bibi peut reprendre plus tard via /jobs)
+ */
+function handleDeployDecision(
+  jobId: string,
+  decision: "approve" | "reject" | "defer",
+  approvalId: string,
+): boolean {
+  const job = getJob(jobId);
+  if (!job) {
+    console.warn(
+      `[telegram-bridge] deploy approval ${approvalId} → job ${jobId} introuvable, skip`,
+    );
+    return false;
+  }
+
+  if (decision === "reject") {
+    safeAppend(jobId, "CANCELLED", { via: "telegram-deploy-reject", approval_id: approvalId });
+    return true;
+  }
+  if (decision === "defer") {
+    safeAppend(jobId, "FROZEN", { via: "telegram-deploy-defer", approval_id: approvalId });
+    return true;
+  }
+
+  // approve : on tente push + open PR, puis DONE
+  try {
+    const worktreePath = process.env.BOBY_WORKTREE_DIR
+      ? `${process.env.BOBY_WORKTREE_DIR}/${jobId}`
+      : `/var/lib/boby/worktrees/${jobId}`;
+    const branch = `feat/job-${jobId}`;
+    const result = pushAndOpenPR({
+      jobId,
+      worktreePath,
+      branch,
+      intent: job.intent,
+    });
+    safeAppend(jobId, "DONE", {
+      via: "telegram-deploy-approve",
+      approval_id: approvalId,
+      pr_url: result.prUrl,
+      commit_sha: result.commitSha,
+    });
+    return true;
+  } catch (err) {
+    console.error(
+      `[telegram-bridge] deploy approve échoué pour ${jobId}, le job reste en AWAITING_DEPLOY_APPROVAL:`,
+      err,
+    );
+    // Ne fait PAS la transition — on laisse Bibi retry ou cancel
+    // manuellement. Le job reste dans son état actuel.
+    return true;
+  }
+}
+
+function safeAppend(jobId: string, to: JobState, payload: Record<string, unknown>): void {
+  try {
+    appendRunEvent(jobId, to, payload);
+  } catch (err) {
+    if (err instanceof IllegalTransitionError) {
+      console.warn(
+        `[telegram-bridge] transition refusée pour ${jobId} (${err.from} → ${err.to})`,
+      );
+      return;
+    }
+    throw err;
+  }
+}
+
 // --- Helpers --------------------------------------------------------------
 
 function extractJobIdFromSubject(subject: string): string | null {
   if (!subject.startsWith(JOB_ID_PREFIX)) return null;
   return subject.slice(JOB_ID_PREFIX.length);
+}
+
+function extractDeployJobIdFromSubject(subject: string): string | null {
+  if (!subject.startsWith(DEPLOY_ID_PREFIX)) return null;
+  return subject.slice(DEPLOY_ID_PREFIX.length);
+}
+
+function previewDiff(diff: string, maxBytes = 2 * 1024): string {
+  if (diff.length === 0) return "(diff vide)";
+  if (diff.length <= maxBytes) return diff;
+  return diff.slice(0, maxBytes) + `\n…(tronqué, ${diff.length - maxBytes} bytes en plus)`;
+}
+
+/**
+ * Garde le dernier paragraphe du résumé claude (le "résumé final" qu'on
+ * lui demande d'écrire dans agent-builder.wrapPromptForWorktree). Cap à
+ * ~500 bytes pour que le 2e approval reste lisible sur mobile.
+ */
+function previewAgentSummary(s: string, maxBytes = 500): string {
+  if (!s) return "";
+  const trimmed = s.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= maxBytes) return trimmed;
+  return "…" + trimmed.slice(-maxBytes);
 }
 
 function shortJobId(jobId: string): string {
