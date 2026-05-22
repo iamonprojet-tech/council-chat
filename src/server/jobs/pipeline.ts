@@ -19,6 +19,7 @@
 
 import { createJobWorktree, teardownJobWorktree } from "./worktree.ts";
 import { runAgent, type RunAgentOptions } from "./runner.ts";
+import { readJobDiff } from "./deploy.ts";
 import {
   ConcurrencyError,
   appendRunEvent,
@@ -63,6 +64,22 @@ export interface PipelineOptions {
   onAwaitingApproval?: (
     jobId: string,
     intent: unknown,
+  ) => Promise<void> | void;
+  /**
+   * Hook appelé une seule fois par job quand il entre en PATCH_READY
+   * (le runner a produit des changements dans le worktree). Le hook
+   * reçoit le diff complet (cf deploy.readJobDiff) pour pouvoir le
+   * pousser au reviewer humain via Telegram, e-mail, etc.
+   *
+   * Le pipeline transitionne automatiquement le job en
+   * AWAITING_DEPLOY_APPROVAL après le hook — l'approval effective (et
+   * la transition AWAITING_DEPLOY_APPROVAL → DONE ou CANCELLED) reste
+   * humaine.
+   */
+  onPatchReady?: (
+    jobId: string,
+    intent: unknown,
+    diff: string,
   ) => Promise<void> | void;
 }
 
@@ -111,6 +128,7 @@ export function createPipeline(opts: PipelineOptions): PipelineHandle {
       () => advanceAwaitingApproval(autoApprove, onError),
       () => advanceRouted(onError),
       () => advanceWorktreeReady(opts.agentBuilder, onError),
+      () => advancePatchReady(opts.onPatchReady, onError),
       () => advanceRetryWait(onError),
     ];
     if (teardownOnTerminal) {
@@ -308,6 +326,40 @@ async function advanceWorktreeReady(
   }
 }
 
+async function advancePatchReady(
+  onPatchReady: PipelineOptions["onPatchReady"],
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  // Pas de hook = pas de transition (les jobs restent en PATCH_READY,
+  // utile pour tests partiels et pour S5+ où on rebrancherait via
+  // CLASSROOM_TESTING).
+  if (!onPatchReady) return false;
+  const job = pickOne("PATCH_READY");
+  if (!job) return false;
+  try {
+    const worktreePath = process.env.BOBY_WORKTREE_DIR
+      ? `${process.env.BOBY_WORKTREE_DIR}/${job.id}`
+      : `/var/lib/boby/worktrees/${job.id}`;
+    const diff = readJobDiff(worktreePath);
+    try {
+      await onPatchReady(job.id, job.intent, diff);
+    } catch (notifyErr) {
+      onError(notifyErr, { state: "PATCH_READY", jobId: job.id });
+    }
+    // Toujours transitionner — sinon on re-spammerait le hook à chaque
+    // tick. L'humain prendra la décision après depuis Telegram.
+    appendRunEvent(job.id, "AWAITING_DEPLOY_APPROVAL", {
+      diff_bytes: diff.length,
+      via: "patch_ready_auto_advance",
+    });
+    return true;
+  } catch (err) {
+    if (silentContention(err, "AWAITING_DEPLOY_APPROVAL")) return true;
+    onError(err, { state: "PATCH_READY", jobId: job.id });
+    return false;
+  }
+}
+
 async function cleanupTerminal(
   onError: NonNullable<PipelineOptions["onError"]>,
   cleanedJobs: Set<string>,
@@ -364,6 +416,7 @@ function getExpectedFromForTo(to: JobState): JobState | null {
     case "AWAITING_APPROVAL": return "PLAN_READY";
     case "ROUTED": return "AWAITING_APPROVAL";
     case "WORKTREE_READY": return "ROUTED";
+    case "AWAITING_DEPLOY_APPROVAL": return "PATCH_READY";
     default: return null;
   }
 }

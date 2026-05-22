@@ -73,14 +73,23 @@ const TRANSITIONS: Readonly<Record<JobState, readonly JobState[]>> = {
     "CANCELLED",
     "FROZEN",
   ],
-  PATCH_READY: ["CLASSROOM_TESTING", "CANCELLED"],
+  // S3 MVP shortcut : PATCH_READY → AWAITING_DEPLOY_APPROVAL direct,
+  // sans passer par CLASSROOM_TESTING/REVIEWING/READY_TO_DEPLOY (qui
+  // sont S5+ : Caméléon training + multi-IA review). Tant que ces
+  // étapes intermédiaires n'ont pas de logique réelle, on les by-passe
+  // pour livrer un E2E qui marche.
+  PATCH_READY: ["AWAITING_DEPLOY_APPROVAL", "CLASSROOM_TESTING", "CANCELLED"],
   CLASSROOM_TESTING: ["REVIEWING", "REVIEW_FAILED", "CANCELLED"],
   REVIEWING: ["READY_TO_DEPLOY", "REVIEW_FAILED", "CANCELLED"],
   // Un review qui échoue peut soit retourner à ROUTED pour retry avec
   // un autre agent, soit être gelé en attente d'arbitrage humain.
   REVIEW_FAILED: ["ROUTED", "CANCELLED", "FROZEN"],
   READY_TO_DEPLOY: ["AWAITING_DEPLOY_APPROVAL", "CANCELLED"],
-  AWAITING_DEPLOY_APPROVAL: ["DEPLOYING", "CANCELLED", "FROZEN"],
+  // S3 MVP shortcut : AWAITING_DEPLOY_APPROVAL → DONE direct quand
+  // l'approval Telegram réussit + PR opened (le merge effectif est
+  // manuel via GitHub). DEPLOYING/PROD_VERIFYING restent pour le
+  // futur auto-deploy (S5+).
+  AWAITING_DEPLOY_APPROVAL: ["DEPLOYING", "DONE", "CANCELLED", "FROZEN"],
   DEPLOYING: ["PROD_VERIFYING", "ROLLED_BACK", "CANCELLED"],
   PROD_VERIFYING: ["DONE", "ROLLED_BACK", "CANCELLED"],
   // RETRY_WAIT = backoff entre 2 tentatives. Sortie unique : ROUTED.

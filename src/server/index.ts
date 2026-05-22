@@ -31,7 +31,7 @@ import { configureWebPush } from "./push/vapid.ts";
 import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./telegram/index.ts";
 import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
-import { sendApprovalToTelegram } from "./jobs/telegram-bridge.ts";
+import { sendApprovalToTelegram, sendPatchApprovalToTelegram } from "./jobs/telegram-bridge.ts";
 import { isDockerAvailable } from "./jobs/docker-sandbox.ts";
 import { buildAgentForJob } from "./jobs/agent-builder.ts";
 
@@ -143,6 +143,7 @@ try {
   pipeline = createPipeline({
     autoApprove: false, // décision humaine via Telegram obligatoire
     onAwaitingApproval: sendApprovalToTelegram,
+    onPatchReady: sendPatchApprovalToTelegram,
     agentBuilder: (job) => {
       // Sélection via env : BOBY_AGENT=claude → vrai claude CLI, sinon stub.
       // Cf src/server/jobs/agent-builder.ts pour les détails.
