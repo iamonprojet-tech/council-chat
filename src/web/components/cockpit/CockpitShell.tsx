@@ -17,6 +17,7 @@
 
 import type React from "react";
 import { useUIStore } from "../../store/uiStore.ts";
+import { CockpitHeader } from "./CockpitHeader.tsx";
 
 export function CockpitShell(): React.ReactElement {
   const theme = useUIStore((s) => s.theme);
@@ -27,36 +28,8 @@ export function CockpitShell(): React.ReactElement {
 
   return (
     <div className={`boby-root mounted ${theme === "dark" ? "dark" : ""}`}>
-      {/* ─── Header sticky 56px (placeholder, étape 2) ─────────────── */}
-      <header
-        className="sticky top-0 z-30 backdrop-blur-md border-b"
-        style={{
-          background: "color-mix(in oklch, var(--bg) 88%, transparent)",
-          borderColor: "var(--border)",
-          height: 56,
-        }}
-      >
-        <div className="flex items-center h-full px-3 md:px-6 gap-2.5">
-          <div
-            className="w-7 h-7 rounded-md grid place-items-center shrink-0"
-            style={{ background: "var(--primary)", color: "var(--primary-fg)" }}
-          >
-            <span className="serif text-base font-semibold leading-none">b</span>
-          </div>
-          <span
-            className="serif text-[15px] font-semibold tracking-tight"
-            style={{ color: "var(--fg)" }}
-          >
-            boby
-          </span>
-          <span
-            className="ml-auto mono text-[10px] uppercase tracking-[0.14em]"
-            style={{ color: "var(--fg-subtle)" }}
-          >
-            v3 · step 1
-          </span>
-        </div>
-      </header>
+      {/* ─── Header sticky 56px (étape 2) ──────────────────────────── */}
+      <CockpitHeader />
 
       <div className="flex">
         {/* ─── Sidebar gauche (conv) — desktop lg+ ─────────────────── */}
