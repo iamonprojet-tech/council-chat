@@ -16,8 +16,10 @@
 //   6. AgentGrid, 7. CockpitComposer, 8. SlashMenu, 9. MobileTabbar + Drawers.
 
 import type React from "react";
+import { useState } from "react";
 import { Folder } from "lucide-react";
 import { useUIStore } from "../../store/uiStore.ts";
+import { AgentGrid } from "./AgentGrid.tsx";
 import { CockpitHeader } from "./CockpitHeader.tsx";
 import { ConversationsList } from "./ConversationsList.tsx";
 import { ModeGrid } from "./ModeGrid.tsx";
@@ -29,6 +31,19 @@ export function CockpitShell(): React.ReactElement {
   const systemDrawerOpen = useUIStore((s) => s.systemDrawerOpen);
   const setConvDrawerOpen = useUIStore((s) => s.setConvDrawerOpen);
   const setSystemDrawerOpen = useUIStore((s) => s.setSystemDrawerOpen);
+
+  // Sélection locale des agents (TODO: store applicatif en phase wiring).
+  const [selectedAgents, setSelectedAgents] = useState<Set<string>>(
+    () => new Set(["Claude", "Codex", "Gemini"]),
+  );
+  const toggleAgent = (id: string): void => {
+    setSelectedAgents((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   return (
     <div className={`boby-root mounted ${theme === "dark" ? "dark" : ""}`}>
@@ -105,7 +120,12 @@ export function CockpitShell(): React.ReactElement {
             </div>
 
             {/* Mode grid */}
-            <ModeGrid />
+            <div className="mb-8 md:mb-12">
+              <ModeGrid />
+            </div>
+
+            {/* Agent grid */}
+            <AgentGrid selected={selectedAgents} onToggle={toggleAgent} />
           </div>
         </main>
 

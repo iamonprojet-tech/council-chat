@@ -10,6 +10,7 @@
 
 import type React from "react";
 import { motion } from "motion/react";
+import { StatusDot } from "./StatusDot.tsx";
 
 // TODO: brancher au state applicatif (santé WebSocket réel, agents OK depuis
 // store agents, activity feed depuis store events, usage depuis API budget)
@@ -33,25 +34,6 @@ const usage = {
 const RADIUS = 26;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const EASE_OUT_EXPO: [number, number, number, number] = [0.32, 0.72, 0, 1];
-
-type DotStatus = "live" | "error" | "idle";
-
-function StatusDot({ status }: { status: DotStatus }): React.ReactElement {
-  const color =
-    status === "live"
-      ? "var(--success)"
-      : status === "error"
-        ? "var(--danger)"
-        : "var(--idle)";
-  return (
-    <span
-      className={`inline-block w-1.5 h-1.5 rounded-full${
-        status === "live" ? " pulse-dot" : ""
-      }`}
-      style={{ background: color }}
-    />
-  );
-}
 
 export function SystemPanel(): React.ReactElement {
   return (
