@@ -33,6 +33,7 @@ import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
 import { sendApprovalToTelegram } from "./jobs/telegram-bridge.ts";
 import { isDockerAvailable } from "./jobs/docker-sandbox.ts";
+import { buildAgentForJob } from "./jobs/agent-builder.ts";
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
@@ -143,43 +144,9 @@ try {
     autoApprove: false, // décision humaine via Telegram obligatoire
     onAwaitingApproval: sendApprovalToTelegram,
     agentBuilder: (job) => {
-      // Stub agent : écrit l'intent dans boby-task.md, fini. Le worktree
-      // contient un fichier → runner détecte un "patch" → PATCH_READY.
-      // Bibi reçoit la 2e approval Telegram (deploy gate) avec le diff.
-      const env = {
-        BOBY_INTENT_JSON: JSON.stringify(job.intent),
-        BOBY_JOB_ID: job.id,
-      };
-      const script = [
-        "const fs = require('node:fs');",
-        "const intent = JSON.parse(process.env.BOBY_INTENT_JSON || '{}');",
-        "const jobId = process.env.BOBY_JOB_ID || '';",
-        "const lines = [",
-        "  '# Boby Task ' + jobId.slice(0, 8),",
-        "  '',",
-        "  '## Intent reçu',",
-        "  '',",
-        "  '```json',",
-        "  JSON.stringify(intent, null, 2),",
-        "  '```',",
-        "  '',",
-        "  '## TODO',",
-        "  '',",
-        "  'S1 utilise un agent stub. Pour activer un vrai agent (claude/codex/agy),',",
-        "  'configure `agentBuilder` dans `src/server/index.ts` après merge de la',",
-        "  'sandbox S2 (`feat/s1-docker-sandbox`). Sans sandbox, on ne lance pas',",
-        "  'de claude --dangerously-skip-permissions sur un prompt Telegram',",
-        "  '(arbitrary code execution sur le VPS).',",
-        "];",
-        "fs.writeFileSync('boby-task.md', lines.join('\\n') + '\\n');"
-      ].join("\n");
-
-      const inner = {
-        command: "node",
-        args: ["-e", script] as readonly string[],
-        env,
-        timeoutMs: 30_000,
-      };
+      // Sélection via env : BOBY_AGENT=claude → vrai claude CLI, sinon stub.
+      // Cf src/server/jobs/agent-builder.ts pour les détails.
+      const inner = buildAgentForJob(job);
       if (!sandboxActive) return inner;
       // Sandbox active : on indique au runner qu'il doit exécuter la
       // commande DANS un container via `runInSandbox` (network=none,
@@ -201,7 +168,8 @@ try {
   });
   pipeline.start();
   log("event", {
-    msg: "boby pipeline démarré (agent stub S1)",
+    msg: "boby pipeline démarré",
+    agent_mode: process.env.BOBY_AGENT ?? "stub",
     sandbox_active: sandboxActive,
     sandbox_profile: sandboxActive ? sandboxProfile : null,
   });
