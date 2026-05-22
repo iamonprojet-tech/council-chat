@@ -15,7 +15,7 @@
 // brancher après le decideApproval natif des handlers Telegram.
 
 import { getApproval } from "../telegram/approvals.ts";
-import { requestApproval } from "../telegram/notify.ts";
+import { notifyInfo, requestApproval } from "../telegram/notify.ts";
 import {
   IllegalTransitionError,
   type JobState,
@@ -207,11 +207,21 @@ function handleDeployDecision(
       pr_url: result.prUrl,
       commit_sha: result.commitSha,
     });
+    // Notifie Bibi : PR ouverte (sinon il doit aller voir sur GitHub
+    // pour savoir si ça a marché). Best-effort : silent fail si
+    // Telegram indispo.
+    void notifyInfo(
+      `✅ Job ${shortJobId(jobId)} livré.\n${result.prUrl}`,
+    );
     return true;
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
     console.error(
       `[telegram-bridge] deploy approve échoué pour ${jobId}, le job reste en AWAITING_DEPLOY_APPROVAL:`,
       err,
+    );
+    void notifyInfo(
+      `⚠️ Job ${shortJobId(jobId)} : push/open PR a échoué.\n${msg.slice(0, 500)}\n\nLe job reste en AWAITING_DEPLOY_APPROVAL — tu peux retry ou /jobs voir l'état.`,
     );
     // Ne fait PAS la transition — on laisse Bibi retry ou cancel
     // manuellement. Le job reste dans son état actuel.
