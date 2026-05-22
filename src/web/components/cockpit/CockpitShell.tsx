@@ -17,14 +17,18 @@
 
 import type React from "react";
 import { useState } from "react";
-import { Folder } from "lucide-react";
+import { Folder, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AgentGrid, agents } from "./AgentGrid.tsx";
 import { CockpitComposer } from "./CockpitComposer.tsx";
 import { CockpitHeader } from "./CockpitHeader.tsx";
 import { ConversationsList } from "./ConversationsList.tsx";
+import { MobileTabbar } from "./MobileTabbar.tsx";
 import { ModeGrid, type Mode } from "./ModeGrid.tsx";
 import { SystemPanel } from "./SystemPanel.tsx";
+
+const ease: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export function CockpitShell(): React.ReactElement {
   const theme = useUIStore((s) => s.theme);
@@ -32,6 +36,16 @@ export function CockpitShell(): React.ReactElement {
   const systemDrawerOpen = useUIStore((s) => s.systemDrawerOpen);
   const setConvDrawerOpen = useUIStore((s) => s.setConvDrawerOpen);
   const setSystemDrawerOpen = useUIStore((s) => s.setSystemDrawerOpen);
+  const setMobileTab = useUIStore((s) => s.setMobileTab);
+
+  const closeConvDrawer = (): void => {
+    setConvDrawerOpen(false);
+    setMobileTab("cockpit");
+  };
+  const closeSystemDrawer = (): void => {
+    setSystemDrawerOpen(false);
+    setMobileTab("cockpit");
+  };
 
   // Sélection locale des agents (TODO: store applicatif en phase wiring).
   const [selectedAgents, setSelectedAgents] = useState<Set<string>>(
@@ -160,93 +174,109 @@ export function CockpitShell(): React.ReactElement {
         agents={agents}
       />
 
-      {/* ─── Bottom tabbar mobile (placeholder, étape 9) ──────────── */}
-      <nav
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t flex"
-        style={{
-          background: "color-mix(in oklch, var(--bg) 96%, transparent)",
-          backdropFilter: "blur(10px)",
-          borderColor: "var(--border)",
-          paddingBottom: "env(safe-area-inset-bottom)",
-        }}
-      >
-        <div
-          className="flex-1 flex items-center justify-center h-14 mono text-[10px] uppercase tracking-[0.14em]"
-          style={{ color: "var(--fg-subtle)" }}
-        >
-          MobileTabbar — étape 9
-        </div>
-      </nav>
+      {/* ─── Bottom tabbar mobile (étape 9) ───────────────────────── */}
+      <MobileTabbar />
 
-      {/* ─── Drawer gauche (conv) — placeholder structurel ────────── */}
-      <div
-        className={`lg:hidden fixed inset-0 z-40 ${
-          convDrawerOpen ? "" : "pointer-events-none"
-        }`}
-      >
-        <div
-          className={`absolute inset-0 scrim ${convDrawerOpen ? "open" : ""}`}
-          onClick={() => setConvDrawerOpen(false)}
-        />
-        <aside
-          className={`absolute left-0 top-0 bottom-0 w-[88%] max-w-[330px] drawer-l ${
-            convDrawerOpen ? "open" : ""
-          } flex flex-col`}
-          style={{ background: "var(--bg)" }}
-        >
-          <div
-            className="flex items-center justify-end px-2 h-12 border-b"
-            style={{ borderColor: "var(--border)" }}
-          >
-            <button
-              onClick={() => setConvDrawerOpen(false)}
-              className="inline-flex items-center justify-center rounded ring-primary lift"
-              style={{ minWidth: 44, minHeight: 44, color: "var(--fg-muted)" }}
-              aria-label="Fermer"
+      {/* ─── Drawer gauche (conv) — Motion + AnimatePresence ──────── */}
+      <AnimatePresence>
+        {convDrawerOpen && (
+          <div className="lg:hidden fixed inset-0 z-40">
+            <motion.div
+              className="absolute inset-0"
+              style={{ background: "rgba(0,0,0,0.42)" }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.28, ease }}
+              onClick={closeConvDrawer}
+            />
+            <motion.aside
+              className="absolute left-0 top-0 bottom-0 w-[88%] max-w-[330px] flex flex-col"
+              style={{ background: "var(--bg)" }}
+              initial={{ x: "-100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "-100%" }}
+              transition={{ duration: 0.28, ease }}
             >
-              ×
-            </button>
+              <div
+                className="flex items-center justify-between px-4 h-12 border-b"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <span
+                  className="serif text-base font-semibold"
+                  style={{ color: "var(--fg)" }}
+                >
+                  Conversations
+                </span>
+                <button
+                  type="button"
+                  onClick={closeConvDrawer}
+                  className="p-2 rounded ring-primary lift"
+                  style={{ color: "var(--fg-muted)" }}
+                  aria-label="Fermer"
+                >
+                  <X className="w-5 h-5" strokeWidth={1.8} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <ConversationsList
+                  currentMode={currentMode}
+                  onModeChange={setCurrentMode}
+                />
+              </div>
+            </motion.aside>
           </div>
-          <div className="flex-1 min-h-0">
-            <ConversationsList />
-          </div>
-        </aside>
-      </div>
+        )}
+      </AnimatePresence>
 
-      {/* ─── Drawer droit (system) — placeholder structurel ──────── */}
-      <div
-        className={`md:hidden fixed inset-0 z-40 ${
-          systemDrawerOpen ? "" : "pointer-events-none"
-        }`}
-      >
-        <div
-          className={`absolute inset-0 scrim ${systemDrawerOpen ? "open" : ""}`}
-          onClick={() => setSystemDrawerOpen(false)}
-        />
-        <aside
-          className={`absolute right-0 top-0 bottom-0 w-[88%] max-w-[340px] drawer-r ${
-            systemDrawerOpen ? "open" : ""
-          } flex flex-col`}
-          style={{ background: "var(--bg)" }}
-        >
-          <div
-            className="flex items-center justify-start px-2 h-12 border-b"
-            style={{ borderColor: "var(--border)" }}
-          >
-            <button
-              onClick={() => setSystemDrawerOpen(false)}
-              className="inline-flex items-center justify-center rounded ring-primary lift"
-              style={{ minWidth: 44, minHeight: 44, color: "var(--fg-muted)" }}
-              aria-label="Fermer"
+      {/* ─── Drawer droit (system) — Motion + AnimatePresence ─────── */}
+      <AnimatePresence>
+        {systemDrawerOpen && (
+          <div className="md:hidden fixed inset-0 z-40">
+            <motion.div
+              className="absolute inset-0"
+              style={{ background: "rgba(0,0,0,0.42)" }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.28, ease }}
+              onClick={closeSystemDrawer}
+            />
+            <motion.aside
+              className="absolute right-0 top-0 bottom-0 w-[88%] max-w-[340px] flex flex-col"
+              style={{ background: "var(--bg)" }}
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ duration: 0.28, ease }}
             >
-              ×
-            </button>
+              <div
+                className="flex items-center justify-between px-4 h-12 border-b"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <span
+                  className="serif text-base font-semibold"
+                  style={{ color: "var(--fg)" }}
+                >
+                  System
+                </span>
+                <button
+                  type="button"
+                  onClick={closeSystemDrawer}
+                  className="p-2 rounded ring-primary lift"
+                  style={{ color: "var(--fg-muted)" }}
+                  aria-label="Fermer"
+                >
+                  <X className="w-5 h-5" strokeWidth={1.8} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <SystemPanel />
+              </div>
+            </motion.aside>
           </div>
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <SystemPanel />
-          </div>
-        </aside>
-      </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
