@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
+import "./styles/cockpit.css";
 
 // Route minimaliste via hash : pas de react-router, on regarde juste
 // `location.hash` au boot. Ajouter d'autres routes ici si besoin.

@@ -1,0 +1,323 @@
+/* boby cockpit — design tokens V3 (refonte UI cockpit, étape 0).
+ *
+ * Source de vérité visuelle : docs/boby_claude_theme_v3.jsx (validé par Bibi).
+ *
+ * Périmètre :
+ *   - Tokens design oklch (light + dark) scopés sous `.boby-root`
+ *   - Helpers (.serif, .mono, .lift, .drawer-*, .scrim, .composer-shell,
+ *     .slash-menu, .stagger.dN, .pulse-dot, .mask-fade-r, .scrollbar-thin,
+ *     .chip-row, .tab-active::before, .mode-active, .send-btn, .ring-primary)
+ *   - Hardening iOS Safari (100dvh, safe-area, tap-highlight, hover gating,
+ *     scroll-touch, drawer-locked) — basé sur diagnostic codex 22-mai
+ *
+ * Cohabitation avec styles.css legacy :
+ *   - styles.css (3079 lignes, dark-only, hex) garde son `@import "tailwindcss"`
+ *     + son `@theme inline` existant intacts.
+ *   - cockpit.css n'importe PAS tailwindcss (une seule import par bundle).
+ *   - cockpit.css déclare son propre `@theme inline` — Tailwind v4 merge les
+ *     blocs @theme provenant de fichiers différents (vérifié dans la doc v4).
+ *   - Aucun token Tailwind n'est redéfini avec une valeur conflictuelle :
+ *     legacy expose --color-bg/--color-panel/--color-ai-* via var(--bg) sur
+ *     :root (hex), V3 expose --bg/--fg/--primary via var(--bg) sur .boby-root
+ *     (oklch). Le résolveur CSS choisit la valeur selon le scope du nœud.
+ *   - Les breakpoints @theme matchent les defaults Tailwind v4
+ *     (sm 40rem / md 48rem / lg 64rem / xl 80rem). Redéclarés ici pour
+ *     documenter la cible et garantir la stabilité face à un futur upgrade.
+ */
+
+@theme inline {
+  /* Breakpoints — explicits, alignés sur les defaults v4 */
+  --breakpoint-sm: 40rem;   /* 640px */
+  --breakpoint-md: 48rem;   /* 768px */
+  --breakpoint-lg: 64rem;   /* 1024px */
+  --breakpoint-xl: 80rem;   /* 1280px */
+
+  /* Polices V3 — exposées comme utilities font-* Tailwind */
+  --font-sans-v3: 'Geist', 'Inter', -apple-system, system-ui, sans-serif;
+  --font-serif-v3: 'Newsreader', 'Iowan Old Style', Palatino, serif;
+  --font-mono-v3: 'Geist Mono', ui-monospace, 'SF Mono', monospace;
+}
+
+/* ─── Light theme (par défaut) ────────────────────────────────────── */
+.boby-root {
+  --bg:             oklch(0.976 0.018 80);
+  --surface:        oklch(0.992 0.008 80);
+  --surface-2:      oklch(0.955 0.018 80);
+  --surface-3:      oklch(0.930 0.020 75);
+  --fg:             oklch(0.225 0.020 60);
+  --fg-muted:       oklch(0.480 0.020 60);
+  --fg-subtle:      oklch(0.625 0.014 60);
+  --border:         oklch(0.895 0.014 70);
+  --border-strong:  oklch(0.770 0.020 65);
+  --primary:        oklch(0.595 0.155 42);
+  --primary-hover:  oklch(0.545 0.165 42);
+  --primary-fg:     oklch(0.988 0.010 80);
+  --success:        oklch(0.490 0.110 150);
+  --danger:         oklch(0.555 0.180 25);
+  --idle:           oklch(0.620 0.020 60);
+
+  --serif: 'Newsreader', 'Iowan Old Style', Palatino, serif;
+  --sans:  'Geist', 'Inter', -apple-system, system-ui, sans-serif;
+  --mono:  'Geist Mono', ui-monospace, 'SF Mono', monospace;
+  --ease:  cubic-bezier(0.32, 0.72, 0, 1);
+
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-feature-settings: "ss01", "cv11";
+  min-height: 100vh;
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: contain;
+  transition: background 250ms var(--ease), color 250ms var(--ease);
+}
+
+/* ─── Dark theme ──────────────────────────────────────────────────── */
+.boby-root.dark {
+  --bg:             oklch(0.205 0.005 75);
+  --surface:        oklch(0.235 0.006 75);
+  --surface-2:      oklch(0.270 0.008 75);
+  --surface-3:      oklch(0.300 0.009 75);
+  --fg:             oklch(0.945 0.018 80);
+  --fg-muted:       oklch(0.700 0.012 75);
+  --fg-subtle:      oklch(0.520 0.010 75);
+  --border:         oklch(0.320 0.010 75);
+  --border-strong:  oklch(0.400 0.012 75);
+  --primary:        oklch(0.720 0.140 45);
+  --primary-hover:  oklch(0.760 0.150 45);
+  --primary-fg:     oklch(0.150 0.020 60);
+  --success:        oklch(0.720 0.110 150);
+  --danger:         oklch(0.700 0.150 30);
+  --idle:           oklch(0.600 0.020 75);
+}
+
+/* ─── iOS hardening (boutons + liens + drawer scroll lock) ───────── */
+.boby-root button,
+.boby-root [role="button"],
+.boby-root a {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+html.drawer-locked,
+body.drawer-locked {
+  overflow: hidden;
+  touch-action: none;
+}
+
+.boby-root .scroll-touch {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* ─── Helpers typo + focus ────────────────────────────────────────── */
+.boby-root .serif {
+  font-family: var(--serif);
+  font-feature-settings: "liga", "kern";
+  letter-spacing: -0.012em;
+}
+
+.boby-root .mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.boby-root .ring-primary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* ─── Scrollbar fine ──────────────────────────────────────────────── */
+.boby-root .scrollbar-thin::-webkit-scrollbar {
+  height: 4px;
+  width: 4px;
+}
+
+.boby-root .scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+
+.boby-root .scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ─── Masque fade horizontal pour rows scrollables (pills, agents) ── */
+.boby-root .mask-fade-r {
+  mask-image: linear-gradient(to right, black 80%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, black 80%, transparent 100%);
+}
+
+/* ─── Pulse dot (status live) ─────────────────────────────────────── */
+.boby-root .pulse-dot {
+  animation: bb-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes bb-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.5; transform: scale(0.82); }
+}
+
+/* ─── Entrance stagger ────────────────────────────────────────────── */
+.boby-root .stagger {
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 460ms var(--ease),
+    transform 460ms var(--ease);
+}
+
+.boby-root.mounted .stagger {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.boby-root .stagger.d1 { transition-delay: 0ms; }
+.boby-root .stagger.d2 { transition-delay: 50ms; }
+.boby-root .stagger.d3 { transition-delay: 100ms; }
+.boby-root .stagger.d4 { transition-delay: 150ms; }
+.boby-root .stagger.d5 { transition-delay: 200ms; }
+
+/* ─── Lift hover (cards, agents, modes) ───────────────────────────── */
+.boby-root .lift {
+  transition:
+    transform 200ms var(--ease),
+    border-color 200ms var(--ease),
+    background 180ms var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .boby-root .lift:hover {
+    transform: translateY(-1px);
+    border-color: var(--border-strong);
+  }
+}
+
+.boby-root .lift:active {
+  transform: translateY(0);
+}
+
+/* ─── Drawers gauche/droite ───────────────────────────────────────── */
+.boby-root .drawer-r {
+  transform: translateX(100%);
+  transition: transform 300ms var(--ease);
+}
+
+.boby-root .drawer-r.open {
+  transform: translateX(0);
+}
+
+.boby-root .drawer-l {
+  transform: translateX(-100%);
+  transition: transform 300ms var(--ease);
+}
+
+.boby-root .drawer-l.open {
+  transform: translateX(0);
+}
+
+.boby-root .scrim {
+  background: rgba(0, 0, 0, 0);
+  transition: background 280ms var(--ease);
+}
+
+.boby-root .scrim.open {
+  background: rgba(0, 0, 0, 0.42);
+}
+
+/* ─── Composer shell (textarea + toolbar) ─────────────────────────── */
+.boby-root .composer-shell {
+  transition:
+    border-color 180ms var(--ease),
+    box-shadow 180ms var(--ease);
+}
+
+.boby-root .composer-shell:focus-within {
+  border-color: var(--fg-muted);
+  box-shadow: 0 0 0 1px var(--fg-muted);
+}
+
+.boby-root textarea {
+  font-family: var(--sans);
+}
+
+.boby-root textarea::placeholder {
+  color: var(--fg-subtle);
+}
+
+.boby-root textarea:disabled {
+  opacity: 0.5;
+}
+
+/* ─── Mode card actif (inset ring) ────────────────────────────────── */
+.boby-root .mode-active {
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+/* ─── Mobile tab bar — indicateur tab actif ───────────────────────── */
+.boby-root .tab-active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 24px;
+  height: 2px;
+  background: var(--primary);
+  border-radius: 0 0 2px 2px;
+}
+
+/* ─── Send button (composer) ──────────────────────────────────────── */
+.boby-root .send-btn .arrow {
+  transition: transform 180ms var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .boby-root .send-btn:hover:not(:disabled) {
+    background: var(--primary-hover);
+  }
+  .boby-root .send-btn:hover:not(:disabled) .arrow {
+    transform: translateY(-1px);
+  }
+}
+
+.boby-root .send-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ─── Slash menu (popup au-dessus du composer) ────────────────────── */
+.boby-root .slash-menu {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  pointer-events: none;
+  transition:
+    opacity 200ms var(--ease),
+    transform 220ms var(--ease);
+}
+
+.boby-root .slash-menu.open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.boby-root .slash-item {
+  transition: background 140ms var(--ease);
+}
+
+.boby-root .slash-item:hover {
+  background: var(--surface-2);
+}
+
+/* ─── Chip row (mentions pills, mode cards swipeables) ────────────── */
+.boby-root .chip-row {
+  scrollbar-width: none;
+}
+
+.boby-root .chip-row::-webkit-scrollbar {
+  display: none;
+}
