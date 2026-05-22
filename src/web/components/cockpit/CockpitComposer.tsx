@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useUIStore } from "../../store/uiStore.ts";
 import type { Mode } from "./ModeGrid.tsx";
+import { SlashMenu, type QuickActionSlug } from "./SlashMenu.tsx";
 import { type AgentStatus, StatusDot } from "./StatusDot.tsx";
 
 interface CockpitComposerProps {
@@ -71,7 +72,9 @@ export function CockpitComposer({
   agents,
 }: CockpitComposerProps): React.ReactElement {
   const setSlashOpen = useUIStore((s) => s.setSlashOpen);
+  const slashOpen = useUIStore((s) => s.slashOpen);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
 
   // Auto-resize : 1 ligne par défaut, jusqu'à 180 px de hauteur.
   useEffect(() => {
@@ -89,12 +92,42 @@ export function CockpitComposer({
     }
   }, [composer, setSlashOpen]);
 
+  // Outside click → ferme le menu. setTimeout 0 pour éviter que le clic
+  // d'ouverture (sur le bouton Slash de la toolbar) ne le referme dans la
+  // foulée — ce clic remonte sur document après que cet effet s'attache.
+  useEffect(() => {
+    if (!slashOpen) return;
+    const onClick = (e: MouseEvent) => {
+      if (
+        composerRef.current &&
+        !composerRef.current.contains(e.target as Node)
+      ) {
+        setSlashOpen(false);
+      }
+    };
+    const id = window.setTimeout(
+      () => document.addEventListener("click", onClick),
+      0,
+    );
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener("click", onClick);
+    };
+  }, [slashOpen, setSlashOpen]);
+
+  const applyQuickAction = (slug: QuickActionSlug): void => {
+    onComposerChange(`/${slug} `);
+    setSlashOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 50);
+  };
+
   const trimmed = composer.trim();
   const participantsCount = selected.size;
   const modeLower = currentMode.toLowerCase();
 
   return (
     <div
+      ref={composerRef}
       className="fixed left-0 right-0 z-20 lg:left-[260px]"
       style={{
         bottom: "calc(env(safe-area-inset-bottom) + 56px)",
@@ -104,6 +137,9 @@ export function CockpitComposer({
       }}
     >
       <div className="max-w-3xl mx-auto px-3 md:px-8 pb-3 md:pb-4 relative">
+        {/* ─── Slash menu (popup au-dessus du composer) ─────────── */}
+        <SlashMenu onApply={applyQuickAction} />
+
         {/* ─── Mentions row ─────────────────────────────────────── */}
         <div
           className="chip-row flex gap-2 overflow-x-auto mask-fade-r pb-2.5"
@@ -159,10 +195,14 @@ export function CockpitComposer({
               </button>
               <button
                 type="button"
-                onClick={() => setSlashOpen(true)}
+                onClick={() => setSlashOpen(!slashOpen)}
                 className="h-9 w-9 grid place-items-center rounded-lg ring-primary lift shrink-0"
-                style={{ color: "var(--fg-muted)" }}
+                style={{
+                  color: slashOpen ? "var(--primary)" : "var(--fg-muted)",
+                  background: slashOpen ? "var(--surface-2)" : "transparent",
+                }}
                 aria-label="Actions rapides"
+                aria-expanded={slashOpen}
               >
                 <Slash className="w-[18px] h-[18px]" strokeWidth={1.8} />
               </button>
