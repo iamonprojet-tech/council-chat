@@ -222,6 +222,22 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_run_attempts_heartbeat ON run_attempts(status, last_heartbeat_at);
 `);
 
+// --- s3 : historique conversationnel Telegram -----------------------------
+// Stocke les derniers messages échangés avec Bibi sur Telegram pour les
+// re-injecter en contexte des prochaines classifications (sinon chaque
+// message est amnésique — "et donc ?" n'a pas de sens sans history).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS telegram_chat_history (
+    id          TEXT PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    role        TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+    content     TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_telegram_chat_history_chat
+    ON telegram_chat_history(chat_id, created_at DESC);
+`);
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
