@@ -1,11 +1,31 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
+
+// Route minimaliste via hash : pas de react-router, on regarde juste
+// `location.hash` au boot. Ajouter d'autres routes ici si besoin.
+// - `#theme-v2` → mockup UI Claude.ai (démo de design, données mockées)
+// - défaut    → App principale boby
+function pickRoot(): React.ReactElement {
+  if (typeof window !== "undefined" && window.location.hash === "#theme-v2") {
+    return <BobyClaudeThemeV2 />;
+  }
+  return <App />;
+}
 
 // Pas de StrictMode : éviter le double-montage des effets (double WebSocket)
 // en développement.
-const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);
+const rootEl = document.getElementById("root");
+const reactRoot = rootEl ? createRoot(rootEl) : null;
+if (reactRoot) reactRoot.render(pickRoot());
+
+// Re-render au changement de hash pour switch entre routes sans refresh.
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", () => {
+    if (reactRoot) reactRoot.render(pickRoot());
+  });
+}
 
 // Enregistre le Service Worker boby (PWA + Web Push).
 // Pas en dev (Vite a son propre HMR qui se confond avec le SW).
