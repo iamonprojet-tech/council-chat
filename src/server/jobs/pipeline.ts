@@ -51,6 +51,18 @@ export interface PipelineOptions {
   onError?: (err: unknown, ctx: { state: JobState; jobId?: string }) => void;
   /** Cleanup worktree quand le job atteint un état terminal (défaut true). */
   teardownOnTerminal?: boolean;
+  /**
+   * Hook appelé une seule fois par job quand il entre en AWAITING_APPROVAL.
+   * Utilisé par le bridge Telegram pour pousser une approval à Bibi.
+   * Si non fourni, autoApprove gère seul l'avancement.
+   *
+   * IMPORTANT : ne pas faire la transition ROUTED depuis ce hook — c'est
+   * la décision humaine (callback Telegram) qui appelle appendRunEvent.
+   */
+  onAwaitingApproval?: (
+    jobId: string,
+    intent: unknown,
+  ) => Promise<void> | void;
 }
 
 export interface PipelineHandle {
@@ -85,7 +97,7 @@ export function createPipeline(opts: PipelineOptions): PipelineHandle {
     const transitions: Array<() => Promise<boolean>> = [
       () => advancePending(parser, onError),
       () => advancePreflight(onError),
-      () => advancePlanReady(autoApprove, onError),
+      () => advancePlanReady(autoApprove, onError, opts.onAwaitingApproval),
       () => advanceAwaitingApproval(autoApprove, onError),
       () => advanceRouted(onError),
       () => advanceWorktreeReady(opts.agentBuilder, onError),
@@ -161,11 +173,22 @@ async function advancePreflight(
 async function advancePlanReady(
   autoApprove: boolean,
   onError: NonNullable<PipelineOptions["onError"]>,
+  onAwaitingApproval?: NonNullable<PipelineOptions["onAwaitingApproval"]>,
 ): Promise<boolean> {
   const job = pickOne("PLAN_READY");
   if (!job) return false;
   try {
     appendRunEvent(job.id, "AWAITING_APPROVAL", { auto_approve: autoApprove });
+    if (onAwaitingApproval) {
+      // Notification non bloquante : si Telegram down, on ne casse pas
+      // le pipeline. L'approval reste en DB et Bibi peut l'inspecter
+      // via /approvals.
+      try {
+        await onAwaitingApproval(job.id, job.intent);
+      } catch (notifyErr) {
+        onError(notifyErr, { state: "AWAITING_APPROVAL", jobId: job.id });
+      }
+    }
     return true;
   } catch (err) {
     if (silentContention(err, "AWAITING_APPROVAL")) return true;
