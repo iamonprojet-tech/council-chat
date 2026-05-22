@@ -15,6 +15,12 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { db } from "../db.ts";
+import {
+  BudgetExceededError,
+  assertWithinBudget,
+  estimateCallCostUsd,
+  recordAgentCall,
+} from "../billing/budget.ts";
 
 export type CouncilAgent = "claude" | "codex";
 export type CouncilVerdict = "PASS" | "WARN" | "BLOCK" | "ERROR";
@@ -247,8 +253,14 @@ function buildCouncilDiffPrompt(jobId: string, diff: string): string {
 
 async function runAgentVote(agent: CouncilAgent, prompt: string): Promise<CouncilVote> {
   const start = Date.now();
+  const estimatedUsd = estimateCallCostUsd(agent, "council");
   try {
+    // Budget cap : refuse le call si on dépasserait BOBY_DAILY_BUDGET_USD.
+    // Le vote est marqué ERROR avec un message explicite, le council
+    // global continue (l'autre agent peut quand même répondre).
+    assertWithinBudget(estimatedUsd);
     const raw = await spawnAgent(agent, prompt);
+    recordAgentCall(agent, "council", estimatedUsd);
     const durationMs = Date.now() - start;
     const parsed = parseVerdictJSON(raw);
     return {
@@ -260,6 +272,17 @@ async function runAgentVote(agent: CouncilAgent, prompt: string): Promise<Counci
       rawOutput: raw,
     };
   } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      return {
+        agent,
+        verdict: "ERROR",
+        findings: [`Budget quotidien dépassé : ${err.message}`],
+        nextAction: "augmenter BOBY_DAILY_BUDGET_USD ou attendre demain",
+        durationMs: Date.now() - start,
+        rawOutput: "",
+        error: "budget_exceeded",
+      };
+    }
     return {
       agent,
       verdict: "ERROR",

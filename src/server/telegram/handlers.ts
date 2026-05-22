@@ -25,6 +25,7 @@ import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
 import { handleConversationalMessage } from "./conversational.ts";
 import { handleCouncilCommand } from "./council.ts";
 import { clearChatHistory } from "./history.ts";
+import { getDailyBudgetBreakdown } from "../billing/budget.ts";
 
 /**
  * Compteur injectable d'active runs (rempli au boot par index.ts pour
@@ -90,11 +91,30 @@ async function handleMessage(
         "/status — état système\n" +
         "/jobs — derniers jobs en cours\n" +
         "/approvals — approvals en attente\n" +
+        "/budget — coût agent aujourd'hui vs cap\n" +
         "/council <question> — lance claude + codex en parallèle\n" +
         "/reset — efface l'historique conversationnel\n" +
         "/help — ce message\n\n" +
         "Sinon, écris-moi normalement : je distingue chat (réponse direct) et task (création de job avec approval).",
     });
+    return;
+  }
+
+  if (text.startsWith("/budget")) {
+    const b = getDailyBudgetBreakdown();
+    const lines: string[] = [
+      `Budget ${b.dayKey}`,
+      `total : $${b.totalUsd.toFixed(3)} / $${b.budgetUsd.toFixed(2)}`,
+      "",
+    ];
+    if (b.rows.length === 0) {
+      lines.push("(aucun call aujourd'hui)");
+    } else {
+      for (const r of b.rows) {
+        lines.push(`${r.agent} ${r.kind} : ${r.count}× = $${r.estimatedUsd.toFixed(3)}`);
+      }
+    }
+    await client.sendMessage({ chat_id: chatId, text: lines.join("\n") });
     return;
   }
 
