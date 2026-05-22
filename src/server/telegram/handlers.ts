@@ -23,6 +23,7 @@ import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts
 import { createJob, listRecentJobs } from "../jobs/store.ts";
 import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
 import { handleConversationalMessage } from "./conversational.ts";
+import { clearChatHistory } from "./history.ts";
 
 /**
  * Compteur injectable d'active runs (rempli au boot par index.ts pour
@@ -88,7 +89,18 @@ async function handleMessage(
         "/status — état système\n" +
         "/jobs — derniers jobs en cours\n" +
         "/approvals — approvals en attente\n" +
-        "/help — ce message",
+        "/reset — efface l'historique conversationnel\n" +
+        "/help — ce message\n\n" +
+        "Sinon, écris-moi normalement : je distingue chat (réponse direct) et task (création de job avec approval).",
+    });
+    return;
+  }
+
+  if (text.startsWith("/reset")) {
+    const removed = clearChatHistory(chatId);
+    await client.sendMessage({
+      chat_id: chatId,
+      text: `Historique effacé (${removed} messages). Nouveau contexte vierge.`,
     });
     return;
   }

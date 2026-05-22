@@ -18,6 +18,12 @@
 import { spawn } from "node:child_process";
 import { createJob } from "../jobs/store.ts";
 import type { TelegramClient } from "./client.ts";
+import {
+  appendChatMessage,
+  formatHistoryForPrompt,
+  getRecentChatMessages,
+  type ChatHistoryEntry,
+} from "./history.ts";
 
 const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
 const DEFAULT_CLASSIFIER_TIMEOUT_MS = 60_000;
@@ -28,10 +34,12 @@ const TASK_CLOSE = "</TASK>";
 
 /**
  * System prompt : définit le rôle de boby et le contrat de format
- * (TASK vs CHAT). Sera concaténé au message Bibi avant l'appel claude.
+ * (TASK vs CHAT). Sera concaténé à l'historique + message Bibi avant
+ * l'appel claude.
  */
-function buildSystemPrompt(): string {
+function buildSystemPrompt(history: readonly ChatHistoryEntry[]): string {
   const today = new Date().toISOString().slice(0, 10);
+  const historyBlock = formatHistoryForPrompt(history);
   return [
     `Tu es boby, assistant dev personnel de Bibi (Sami Mizouri).`,
     `Aujourd'hui : ${today}.`,
@@ -49,12 +57,15 @@ function buildSystemPrompt(): string {
     `   Réponds en français, court (max ~200 mots), franc, direct.`,
     `   Pas de remplissage, pas de "bonjour je suis boby", pas de "je suis là pour vous aider".`,
     `   Tu peux dire "je sais pas" si tu sais pas.`,
+    `   Utilise l'historique ci-dessous pour comprendre le contexte (références à`,
+    `   "ça", "ce truc", "continue", "et donc ?", etc. — c'est dans l'historique).`,
     ``,
     `Constitution boby : franchise, concision, zéro mensonge.`,
     ``,
     `En cas d'ambiguïté : penche pour CHAT (Bibi peut toujours reformuler en task).`,
     ``,
-    `Message de Bibi :`,
+    historyBlock,
+    `Message courant de Bibi :`,
     ``,
   ].join("\n");
 }
@@ -74,14 +85,20 @@ export interface ClassifierResult {
 }
 
 /**
- * Lance claude --print avec le system prompt + le message utilisateur,
- * parse la sortie pour détecter TASK vs CHAT.
+ * Lance claude --print avec le system prompt + historique + le message
+ * utilisateur, parse la sortie pour détecter TASK vs CHAT.
+ *
+ * `history` est optionnel — si omis, claude n'a aucun contexte de la
+ * conversation précédente (utile pour tests unitaires).
  */
-export async function classifyMessage(userText: string): Promise<ClassifierResult> {
+export async function classifyMessage(
+  userText: string,
+  history: readonly ChatHistoryEntry[] = [],
+): Promise<ClassifierResult> {
   const claudeBin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
   const timeoutMs =
     Number(process.env.BOBY_CHAT_TIMEOUT_MS) || DEFAULT_CLASSIFIER_TIMEOUT_MS;
-  const prompt = buildSystemPrompt() + userText;
+  const prompt = buildSystemPrompt(history) + userText;
 
   const start = Date.now();
   const result = await spawnClaudeCapture(claudeBin, prompt, timeoutMs);
@@ -110,9 +127,13 @@ export async function handleConversationalMessage(
   chatId: number,
   client: TelegramClient,
 ): Promise<void> {
+  // 1. Fetch history pour donner du contexte à claude.
+  const history = getRecentChatMessages(chatId);
+
+  // 2. Classification.
   let result: ClassifierResult;
   try {
-    result = await classifyMessage(text);
+    result = await classifyMessage(text, history);
   } catch (err) {
     console.error(
       `[telegram.conversational] classifier failed, fallback to job creation:`,
@@ -121,6 +142,11 @@ export async function handleConversationalMessage(
     await fallbackToJob(text, chatId, client);
     return;
   }
+
+  // 3. Store le message Bibi APRÈS classification (on l'a déjà passé
+  // comme "message courant" ci-dessus, donc il ne doit pas être dans
+  // l'historique au moment de la query).
+  appendChatMessage(chatId, "user", text);
 
   if (result.kind === "task") {
     try {
@@ -133,12 +159,17 @@ export async function handleConversationalMessage(
       const preview = result.text.length > 100
         ? result.text.slice(0, 97) + "..."
         : result.text;
-      await client.sendMessage({
-        chat_id: chatId,
-        text:
-          `📥 Job ${job.id.slice(0, 8)} créé pour :\n«${preview}»\n\n` +
-          `Le pipeline t'enverra une approval quand le plan sera prêt.`,
-      });
+      const replyText =
+        `📥 Job ${job.id.slice(0, 8)} créé pour :\n«${preview}»\n\n` +
+        `Le pipeline t'enverra une approval quand le plan sera prêt.`;
+      await client.sendMessage({ chat_id: chatId, text: replyText });
+      // Marker dans l'historique : permet à boby de référencer le job
+      // plus tard ("le job d'avant", "celui de tout à l'heure").
+      appendChatMessage(
+        chatId,
+        "assistant",
+        `[J'ai créé un job pour : ${preview}]`,
+      );
     } catch (err) {
       await client.sendMessage({
         chat_id: chatId,
@@ -148,11 +179,13 @@ export async function handleConversationalMessage(
     return;
   }
 
-  // CHAT : envoie la réponse claude direct sur Telegram (split si > limit).
+  // CHAT : envoie la réponse claude direct sur Telegram (split si > limit)
+  // et stocke la réponse dans l'historique.
   const chunks = splitForTelegram(result.text);
   for (const chunk of chunks) {
     await client.sendMessage({ chat_id: chatId, text: chunk });
   }
+  appendChatMessage(chatId, "assistant", result.text);
 }
 
 // --- Helpers --------------------------------------------------------------
