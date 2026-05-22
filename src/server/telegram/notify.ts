@@ -20,6 +20,7 @@ import { getAllowedChatIds } from "./auth.ts";
 import {
   attachTelegramMessage,
   createApproval,
+  decideApproval,
   getApproval,
   type Approval,
   type CreateApprovalInput,
@@ -128,6 +129,19 @@ export async function requestApproval(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  // Audit Codex P2 : si AUCUN sendMessage n'a réussi (chat_id stale, bot
+  // bloqué, Telegram down), retourner pending = piège — un caller qui
+  // utilise cette approval comme gate attend une décision qui ne viendra
+  // jamais. On marque l'approval expired (système) et on retourne null.
+  if (!attached) {
+    decideApproval(approval.id, "defer", { actor: "system:undelivered" });
+    insertAuditEvent("approval.undelivered", "system", {
+      approval_id: approval.id,
+      targets_tried: targets.length,
+    });
+    return null;
   }
 
   // Renvoie l'objet à jour (peut maintenant avoir tg_chat_id / tg_message_id).

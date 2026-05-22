@@ -75,12 +75,17 @@ export class TelegramClient {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     // Combine le signal externe avec notre timeout.
-    if (opts.signal) {
-      if (opts.signal.aborted) {
+    // Listener nommé pour pouvoir le retirer dans finally — sans ça,
+    // un long-polling qui boucle sur le même AbortSignal accumule un
+    // listener par tour de boucle (audit Codex P2 — leak progressif).
+    const externalSignal = opts.signal;
+    const onExternalAbort = (): void => ac.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
         clearTimeout(timer);
         throw new TelegramApiError(method, undefined, "signal already aborted");
       }
-      opts.signal.addEventListener("abort", () => ac.abort(), { once: true });
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     }
     try {
       const res = await fetch(url, {
@@ -114,6 +119,9 @@ export class TelegramClient {
       throw err;
     } finally {
       clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
     }
   }
 
