@@ -28,7 +28,9 @@
 //     toucher Docker.
 
 import { spawn, spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
 export type SandboxProfile = "saas-test" | "asset-render" | "hostile-cyber";
@@ -253,7 +255,16 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
     );
   }
 
+  // cidfile : on récupère le container ID écrit par Docker au démarrage,
+  // pour pouvoir le `docker kill` au timeout. Sans ça, tuer le client
+  // local laisse le container en vie côté daemon (fuite ressources).
+  const cidDir = mkdtempSync(join(tmpdir(), "boby-sandbox-cid-"));
+  const cidPath = join(cidDir, "cid");
+
   const dockerArgs = buildDockerArgs(opts);
+  // Insère --cidfile juste après "run" pour rester en tête.
+  dockerArgs.splice(1, 0, "--cidfile", cidPath);
+
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   // Construction commande effective (avec ou sans sudo).
@@ -262,7 +273,7 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
 
   const invocation = `${execCmd} ${execArgs.map(quoteArg).join(" ")}`;
 
-  return new Promise<SandboxRunResult>((resolvePromise) => {
+  const result = await new Promise<SandboxRunResult>((resolvePromise) => {
     const child = spawn(execCmd, execArgs, {
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
@@ -282,11 +293,32 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
       }
     };
 
+    /** Tue le container Docker via son CID si cidfile a été écrit. */
+    const killContainer = (signal: "SIGTERM" | "SIGKILL") => {
+      let cid: string | null = null;
+      try {
+        cid = readFileSync(cidPath, "utf8").trim();
+      } catch {
+        /* cidfile pas encore écrit → pas de container à tuer */
+      }
+      if (!cid) return;
+      const killArgs = availability.useSudo
+        ? ["-n", dockerBin, "kill", `--signal=${signal}`, cid]
+        : ["kill", `--signal=${signal}`, cid];
+      const killBin = availability.useSudo ? "sudo" : dockerBin;
+      spawnSync(killBin, killArgs, { timeout: 3000 });
+    };
+
     const timer: NodeJS.Timeout = setTimeout(() => {
       timedOut = true;
+      // Tue le container côté daemon ET le client local (process group).
+      killContainer("SIGTERM");
       killGroup("SIGTERM");
       setTimeout(() => {
-        if (!resolved) killGroup("SIGKILL");
+        if (!resolved) {
+          killContainer("SIGKILL");
+          killGroup("SIGKILL");
+        }
       }, 1000);
     }, timeoutMs);
 
@@ -313,6 +345,14 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
       finish({ exitCode: code, signal, timedOut, stdout, stderr });
     });
   });
+
+  // Cleanup du cidDir (best-effort, jamais throw).
+  try {
+    rmSync(cidDir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  return result;
 }
 
 /** Échappe un arg pour log/audit (jamais exécuté via shell, juste joli). */
