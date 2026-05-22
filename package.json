@@ -15,7 +15,8 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "smoke": "node src/server/smoke.ts",
-    "eval": "node src/server/eval/run-cli.ts"
+    "eval": "node src/server/eval/run-cli.ts",
+    "test:jobs": "node --test src/server/jobs/*.test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

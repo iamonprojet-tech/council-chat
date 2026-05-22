@@ -7,7 +7,11 @@ import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
 
-const DB_PATH = resolve(process.cwd(), "data/council.sqlite");
+// BOBY_DB_PATH permet aux tests (et à un éventuel processus isolé) de
+// pointer une autre base SQLite sans toucher data/council.sqlite.
+const DB_PATH = process.env.BOBY_DB_PATH
+  ? resolve(process.env.BOBY_DB_PATH)
+  : resolve(process.cwd(), "data/council.sqlite");
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
