@@ -231,9 +231,17 @@ function spawnClaudeCapture(
   timeoutMs: number,
 ): Promise<SpawnResult> {
   return new Promise<SpawnResult>((resolve, reject) => {
+    // Fix P1 (audit codex 22-mai) : avant on passait
+    // --dangerously-skip-permissions ici. Le classifier n'a PAS besoin
+    // d'écrire des fichiers ni d'exécuter des outils — il doit juste
+    // produire du texte (réponse chat ou marker <TASK>). Avec ce flag,
+    // un prompt injection pouvait potentiellement déclencher des actions
+    // arbitraires sur l'host. Sans le flag, claude reste en mode "réponse
+    // textuelle uniquement" (les tools demandent confirmation, qui
+    // n'arrive jamais en mode --print → ils sont skip).
     const child = spawn(
       claudeBin,
-      ["--print", "--dangerously-skip-permissions", prompt],
+      ["--print", prompt],
       {
         env: { ...process.env, HOME: process.env.HOME ?? "/home/ubuntu" },
         stdio: ["ignore", "pipe", "pipe"],

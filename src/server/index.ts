@@ -116,6 +116,16 @@ try {
 // dans un commit suivant une fois l'image build et testée bout-en-bout
 // sur le VPS. TODO(2026-05-22) : ajouter `sandboxEnabled` au pipeline
 // + bridge agentBuilder → runInSandbox quand le toggle est ON.
+// Fix P1 (audit codex 22-mai) : avant, si BOBY_ENABLE_SANDBOX=1 mais
+// Docker indispo, le log disait "retour au stub direct", MAIS le pipeline
+// continuait d'utiliser buildAgentForJob() qui peut renvoyer claude/codex
+// (selon BOBY_AGENT) — donc l'agent réel tournait sur l'host sans aucune
+// sandbox. Faux sentiment de sécurité.
+//
+// Maintenant : si BOBY_ENABLE_SANDBOX=1 + Docker indispo, on FORCE
+// BOBY_AGENT=stub (fail closed). Pour Bibi qui voulait sandbox + claude :
+// il verra explicitement le warning et saura qu'il faut installer Docker
+// avant de réactiver claude/codex en prod.
 const sandboxRequested = process.env.BOBY_ENABLE_SANDBOX === "1";
 const sandboxProfile = process.env.BOBY_SANDBOX_PROFILE ?? "saas-test";
 let sandboxActive = false;
@@ -123,10 +133,22 @@ let sandboxUseSudo = false;
 if (sandboxRequested) {
   const dockerStatus = isDockerAvailable({ noSudo: false });
   if (!dockerStatus.available) {
-    log("event", {
-      msg: "BOBY_ENABLE_SANDBOX=1 demandé mais Docker indispo — retour au stub direct",
-      reason: dockerStatus.reason ?? null,
-    });
+    const previousAgent = process.env.BOBY_AGENT;
+    if (previousAgent && previousAgent.toLowerCase() !== "stub") {
+      // Fail closed : force stub. Sinon claude/codex tournerait sur l'host
+      // alors que l'opérateur a explicitement demandé une sandbox.
+      process.env.BOBY_AGENT = "stub";
+      log("event", {
+        msg: "⚠️ SECURITY : BOBY_ENABLE_SANDBOX=1 + Docker indispo — BOBY_AGENT forcé à 'stub' (fail closed)",
+        previous_agent: previousAgent,
+        reason: dockerStatus.reason ?? null,
+      });
+    } else {
+      log("event", {
+        msg: "BOBY_ENABLE_SANDBOX=1 demandé mais Docker indispo — stub déjà actif, OK",
+        reason: dockerStatus.reason ?? null,
+      });
+    }
   } else {
     sandboxActive = true;
     sandboxUseSudo = dockerStatus.useSudo;
