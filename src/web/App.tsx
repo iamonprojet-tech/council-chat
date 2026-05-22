@@ -20,6 +20,7 @@ import { AgentBar } from "./components/AgentBar.tsx";
 import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
+import { useUIStore } from "./store/uiStore.ts";
 
 
 interface WoState {
@@ -39,9 +40,15 @@ export function App(): React.ReactElement {
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
   const [maxRounds, setMaxRounds] = useState(2);
-  const [drawer, setDrawer] = useState<"settings" | null>(null);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const drawer = useUIStore((s) => s.drawer);
+  const setDrawer = useUIStore((s) => s.setDrawer);
+  const toggleDrawer = useUIStore((s) => s.toggleDrawer);
+  const rightPanelOpen = useUIStore((s) => s.rightPanelOpen);
+  const setRightPanelOpen = useUIStore((s) => s.setRightPanelOpen);
+  const toggleRightPanel = useUIStore((s) => s.toggleRightPanel);
+  const isCommandPaletteOpen = useUIStore((s) => s.isCommandPaletteOpen);
+  const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen);
+  const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
   const [newProjName, setNewProjName] = useState("");
@@ -59,7 +66,8 @@ export function App(): React.ReactElement {
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
-  const [focusMode, setFocusMode] = useState(false);
+  const focusMode = useUIStore((s) => s.focusMode);
+  const setFocusMode = useUIStore((s) => s.setFocusMode);
 
   const pushActivity = (ev: Omit<ActivityEvent, "id" | "ts">): void => {
     const full: ActivityEvent = {
@@ -269,15 +277,15 @@ export function App(): React.ReactElement {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setIsCommandPaletteOpen((prev) => !prev);
+        toggleCommandPalette();
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        setFocusMode((prev) => {
-          const next = !prev;
-          pushAlert(next ? "Mode Focus activé (⌘F)" : "Mode Focus désactivé");
-          return next;
-        });
+        // Read latest value via store.getState() pour ne pas dépendre du
+        // closure (le useEffect a [] en deps).
+        const next = !useUIStore.getState().focusMode;
+        setFocusMode(next);
+        pushAlert(next ? "Mode Focus activé (⌘F)" : "Mode Focus désactivé");
       }
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
@@ -753,7 +761,7 @@ export function App(): React.ReactElement {
         selected={selected}
         tokenCount={tokenCount}
         sessionCost={sessionCost}
-        onOpenSearch={() => setIsCommandPaletteOpen(true)}
+        onOpenSearch={() => setCommandPaletteOpen(true)}
       />
 
       <div className="cc-main">
@@ -1019,7 +1027,7 @@ export function App(): React.ReactElement {
 
       <CommandPalette
         isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
+        onClose={() => setCommandPaletteOpen(false)}
         projects={projects}
         conversations={conversations}
         currentProject={currentProject}
@@ -1028,8 +1036,8 @@ export function App(): React.ReactElement {
         onSelectConversation={handleSelectConversation}
         onSwitchMode={(m: Mode) => setMode(m)}
         onExecuteCommand={handleCommand}
-        onToggleRightPanel={() => setRightPanelOpen(!rightPanelOpen)}
-        onToggleSettings={() => setDrawer((d) => (d === "settings" ? null : "settings"))}
+        onToggleRightPanel={toggleRightPanel}
+        onToggleSettings={() => toggleDrawer("settings")}
       />
     </div>
   );
