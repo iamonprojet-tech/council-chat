@@ -21,6 +21,7 @@ import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
+import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
 
 
 interface WoState {
@@ -30,6 +31,16 @@ interface WoState {
 }
 
 export function App(): React.ReactElement {
+  // Feature flag refonte UI V3 (cf docs/boby_claude_theme_v3.jsx).
+  // Activation via ?v3=1 dans l'URL — pas de localStorage, pas de cookie,
+  // l'URL est la seule source de vérité tant que la V3 n'est pas validée
+  // bout en bout. Calculé une fois au mount (URL ne change pas en cours
+  // de session sans reload), donc useMemo([], []).
+  const isV3 = useMemo(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("v3") === "1";
+  }, []);
+
   const [authState, setAuthState] = useState<"checking" | "anon" | "authed">("checking");
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
   const [connected, setConnected] = useState(false);
@@ -744,6 +755,13 @@ export function App(): React.ReactElement {
       }
     }
   };
+
+  // V3 feature flag : si ?v3=1, on bypass le legacy et on rend le CockpitShell.
+  // Tous les hooks au-dessus ont été appelés normalement (ordre des hooks
+  // préservé entre les renders), seul le JSX legacy ne s'exécute pas.
+  if (isV3) {
+    return <CockpitShell />;
+  }
 
   if (authState === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;
