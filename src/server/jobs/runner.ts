@@ -1,0 +1,276 @@
+// Agent runner basique pour T#5 S1.
+//
+// Reçoit un job en WORKTREE_READY, l'avance à RUNNING, exécute l'agent
+// CLI (claude/codex/...) dans le worktree, capture stdout/stderr,
+// puis avance à PATCH_READY si l'agent a produit un patch (changements
+// dans git status), sinon RETRY_WAIT.
+//
+// S1 = basique : spawn nu avec timeout + cwd. Pas de systemd-run, pas de
+// bwrap (TODO S2 : sandbox Docker rootless avec systemd-run + cgroup +
+// bwrap pour limiter ressources et FS). Pour S1 mono-user sur VPS de
+// confiance, c'est acceptable.
+
+import { spawn } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+
+import {
+  ConcurrencyError,
+  appendRunEvent,
+  getJob,
+} from "./store.ts";
+
+export interface RunAgentOptions {
+  /** Commande de l'agent (binaire). Ex: "claude" / "codex" / "echo" (tests). */
+  command: string;
+  /** Arguments passés à l'agent. */
+  args: readonly string[];
+  /** Timeout en ms (défaut 5 min). Au-delà, kill + RETRY_WAIT. */
+  timeoutMs?: number;
+  /** Variables d'environnement supplémentaires. */
+  env?: Record<string, string>;
+  /** Chemin du worktree (défaut : déduit via BOBY_WORKTREE_DIR/{jobId}). */
+  worktreePath?: string;
+}
+
+export interface RunResult {
+  jobId: string;
+  finalState: "PATCH_READY" | "RETRY_WAIT";
+  exitCode: number | null;
+  signal: string | null;
+  durationMs: number;
+  stdout: string;
+  stderr: string;
+  patchStat: string | null; // sortie de `git diff --stat` si patch produit, sinon null
+  reason: string; // explication de finalState (utile pour logs/debug)
+}
+
+const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+const STDOUT_TAIL_CAP = 64 * 1024; // 64 KB max conservés en mémoire pour le payload
+
+export async function runAgent(
+  jobId: string,
+  opts: RunAgentOptions,
+): Promise<RunResult> {
+  const job = getJob(jobId);
+  if (!job) {
+    throw new Error(`runAgent: job ${jobId} introuvable`);
+  }
+  if (job.currentState !== "WORKTREE_READY") {
+    throw new Error(
+      `runAgent: job ${jobId} doit être en WORKTREE_READY (état actuel: ${job.currentState})`,
+    );
+  }
+
+  const worktreePath = opts.worktreePath ?? defaultWorktreePath(jobId);
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  // Verrou : on transitionne WORKTREE_READY → RUNNING. Si concurrent, on
+  // laisse l'autre process gérer ce job.
+  try {
+    appendRunEvent(jobId, "RUNNING", {
+      command: opts.command,
+      args: opts.args,
+      worktree: worktreePath,
+      timeout_ms: timeoutMs,
+    });
+  } catch (err) {
+    if (err instanceof ConcurrencyError) {
+      throw new Error(
+        `runAgent: contention sur ${jobId} — un autre worker traite déjà ce job`,
+      );
+    }
+    throw err;
+  }
+
+  const start = Date.now();
+  const result = await spawnWithTimeout(opts, worktreePath, timeoutMs);
+  const durationMs = Date.now() - start;
+
+  const patchStat = result.exitCode === 0 ? readGitStat(worktreePath) : null;
+  const hasPatch = patchStat !== null && patchStat.trim().length > 0;
+
+  const finalState: "PATCH_READY" | "RETRY_WAIT" = hasPatch
+    ? "PATCH_READY"
+    : "RETRY_WAIT";
+
+  const reason = explainOutcome({
+    exitCode: result.exitCode,
+    signal: result.signal,
+    timedOut: result.timedOut,
+    hasPatch,
+  });
+
+  appendRunEvent(jobId, finalState, {
+    exit_code: result.exitCode,
+    signal: result.signal,
+    timed_out: result.timedOut,
+    duration_ms: durationMs,
+    patch_stat: patchStat,
+    has_patch: hasPatch,
+    stdout_tail: tailString(result.stdout, STDOUT_TAIL_CAP),
+    stderr_tail: tailString(result.stderr, STDOUT_TAIL_CAP),
+    reason,
+  });
+
+  return {
+    jobId,
+    finalState,
+    exitCode: result.exitCode,
+    signal: result.signal,
+    durationMs,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    patchStat,
+    reason,
+  };
+}
+
+// --- spawn avec timeout ---------------------------------------------------
+
+interface SpawnResult {
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+function spawnWithTimeout(
+  opts: RunAgentOptions,
+  cwd: string,
+  timeoutMs: number,
+): Promise<SpawnResult> {
+  return new Promise<SpawnResult>((resolvePromise) => {
+    // detached: true → on peut tuer le process group entier (sinon `sh -c
+    // "sleep 5"` laisse sleep orphelin et close attend la fermeture des
+    // pipes du child orphelin → faux timeout).
+    const child = spawn(opts.command, opts.args, {
+      cwd,
+      env: { ...process.env, ...opts.env },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let resolved = false;
+
+    const killGroup = (signal: "SIGTERM" | "SIGKILL") => {
+      try {
+        if (child.pid !== undefined) {
+          // -pid = process group. Le shell + ses enfants meurent ensemble.
+          process.kill(-child.pid, signal);
+        }
+      } catch {
+        // déjà mort
+      }
+    };
+
+    let timer: NodeJS.Timeout | null = setTimeout(() => {
+      timedOut = true;
+      killGroup("SIGTERM");
+      setTimeout(() => {
+        if (!resolved) killGroup("SIGKILL");
+      }, 1000);
+    }, timeoutMs);
+
+    const finish = (result: SpawnResult) => {
+      if (resolved) return;
+      resolved = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      resolvePromise(result);
+    };
+
+    // Cap inline pour ne pas garder + de 2x STDOUT_TAIL_CAP en mémoire
+    // pendant l'exécution. Un agent verbeux/stuck pouvait gonfler la
+    // RAM du process pendant tout le timeout (audit Codex P2).
+    const memCap = STDOUT_TAIL_CAP * 2;
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+      if (stdout.length > memCap) stdout = stdout.slice(-STDOUT_TAIL_CAP);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+      if (stderr.length > memCap) stderr = stderr.slice(-STDOUT_TAIL_CAP);
+    });
+    child.on("error", (err) => {
+      stderr += `\n[runner] spawn error: ${(err as Error).message}\n`;
+      finish({
+        exitCode: null,
+        signal: null,
+        timedOut,
+        stdout,
+        stderr,
+      });
+    });
+    // 'exit' fire dès que le process child se termine, sans attendre la
+    // fermeture des stdio (qui peut traîner si un enfant orphelin garde
+    // un pipe ouvert). Les streams stdout/stderr ont déjà été accumulés
+    // au fil de l'eau via 'data', donc on ne perd rien.
+    child.on("exit", (code, signal) => {
+      finish({
+        exitCode: code,
+        signal,
+        timedOut,
+        stdout,
+        stderr,
+      });
+    });
+  });
+}
+
+// --- helpers --------------------------------------------------------------
+
+function defaultWorktreePath(jobId: string): string {
+  const root = process.env.BOBY_WORKTREE_DIR ?? "/var/lib/boby/worktrees";
+  return resolve(root, jobId);
+}
+
+function readGitStat(worktreePath: string): string | null {
+  const res = spawnSync("git", ["status", "--porcelain=v1"], {
+    cwd: worktreePath,
+    encoding: "utf8",
+  });
+  if (res.status !== 0) {
+    return null;
+  }
+  // status --porcelain renvoie vide si pas de changements ; sinon les lignes
+  // ?? / M / A / D. On considère "patch produit" si non-vide.
+  const porcelain = res.stdout.trim();
+  if (porcelain.length === 0) return "";
+  // Détail tracké via `git diff --stat HEAD`. Attention : ne couvre PAS
+  // les fichiers untracked (??). On concatène donc avec porcelain pour
+  // que les nouveaux fichiers apparaissent dans le payload.
+  const diffStat = spawnSync("git", ["diff", "--stat", "HEAD"], {
+    cwd: worktreePath,
+    encoding: "utf8",
+  });
+  const tracked = diffStat.status === 0 ? diffStat.stdout.trim() : "";
+  const sections: string[] = [];
+  if (tracked.length > 0) sections.push(tracked);
+  sections.push(porcelain);
+  return sections.join("\n");
+}
+
+function explainOutcome(o: {
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  hasPatch: boolean;
+}): string {
+  if (o.timedOut) return "timeout — agent killed";
+  if (o.exitCode === null && o.signal) return `killed by signal ${o.signal}`;
+  if (o.exitCode === null) return "spawn error";
+  if (o.exitCode !== 0) return `agent exited with code ${o.exitCode}`;
+  if (!o.hasPatch) return "agent exited cleanly but produced no patch";
+  return "patch produced";
+}
+
+function tailString(s: string, cap: number): string {
+  if (s.length <= cap) return s;
+  return `[...truncated ${s.length - cap} bytes...]\n${s.slice(-cap)}`;
+}

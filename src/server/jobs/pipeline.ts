@@ -1,0 +1,343 @@
+// Orchestrator pipeline boby v3 S1.
+//
+// Chaîne les briques T#3 queue (PENDING → PARSED → PREFLIGHT_ESTIMATED),
+// T#4 worktree (ROUTED → WORKTREE_READY), T#5 runner (WORKTREE_READY →
+// PATCH_READY) en un pipeline auto-avançant.
+//
+// Architecture :
+// - Une boucle qui, à chaque tick, pick le plus vieux job dans chaque
+//   état auto-avançable et l'avance.
+// - Les états "humains" (AWAITING_APPROVAL, AWAITING_DEPLOY_APPROVAL,
+//   FROZEN, terminaux) ne sont JAMAIS touchés par le pipeline — c'est
+//   l'humain (Telegram bot) qui les fait avancer.
+// - Auto-approval optionnel (opts.autoApprove) pour bypass S1 démo.
+//
+// Pourquoi un seul orchestrator et pas N workers par état :
+// - Simplicité S1 : un seul process, une seule boucle, debug trivial.
+// - Le passage à N workers par état (S2+) est une refacto mécanique
+//   (chaque transition est déjà encapsulée dans une fonction).
+
+import { createJobWorktree, teardownJobWorktree } from "./worktree.ts";
+import { runAgent, type RunAgentOptions } from "./runner.ts";
+import {
+  ConcurrencyError,
+  appendRunEvent,
+  getJob,
+  listJobsByState,
+} from "./store.ts";
+import { IllegalTransitionError, type JobState } from "./state-machine.ts";
+
+export interface PipelineOptions {
+  /** Parser d'intent (T#3 queue). */
+  parser?: (jobId: string, intent: unknown) => Promise<unknown> | unknown;
+  /**
+   * Builder qui retourne la commande agent à exécuter pour un job (T#5).
+   * Reçoit le job complet, doit retourner les options de runAgent.
+   * Si null, le pipeline saute l'étape RUNNING (utile pour tests partiels).
+   */
+  agentBuilder?: (job: {
+    id: string;
+    intent: unknown;
+  }) => RunAgentOptions | null;
+  /**
+   * Si true : auto-approve les jobs en AWAITING_APPROVAL (les fait passer
+   * direct à ROUTED). Sinon : attend une transition manuelle (Telegram).
+   * Pour S1 démo end-to-end on accepte true ; en prod ce sera false.
+   */
+  autoApprove?: boolean;
+  /** Intervalle de poll (défaut 100 ms). */
+  pollMs?: number;
+  /** Callback erreur. */
+  onError?: (err: unknown, ctx: { state: JobState; jobId?: string }) => void;
+  /** Cleanup worktree quand le job atteint un état terminal (défaut true). */
+  teardownOnTerminal?: boolean;
+  /**
+   * Hook appelé une seule fois par job quand il entre en AWAITING_APPROVAL.
+   * Utilisé par le bridge Telegram pour pousser une approval à Bibi.
+   * Si non fourni, autoApprove gère seul l'avancement.
+   *
+   * IMPORTANT : ne pas faire la transition ROUTED depuis ce hook — c'est
+   * la décision humaine (callback Telegram) qui appelle appendRunEvent.
+   */
+  onAwaitingApproval?: (
+    jobId: string,
+    intent: unknown,
+  ) => Promise<void> | void;
+}
+
+export interface PipelineHandle {
+  start(): void;
+  stop(): Promise<void>;
+  isRunning(): boolean;
+}
+
+export function createPipeline(opts: PipelineOptions): PipelineHandle {
+  const pollMs = opts.pollMs ?? 100;
+  const onError = opts.onError ?? defaultOnError;
+  const teardownOnTerminal = opts.teardownOnTerminal ?? true;
+  const parser = opts.parser ?? ((_jobId, intent) => ({ raw: intent }));
+  const autoApprove = opts.autoApprove ?? false;
+
+  let running = false;
+  let stopRequested = false;
+  let tickPromise: Promise<void> | null = null;
+
+  // Tracking en mémoire des jobs déjà nettoyés. Évite que cleanupTerminal
+  // re-appelle teardownJobWorktree à chaque tick pour les mêmes jobs DONE/
+  // CANCELLED/ROLLED_BACK, ce qui causait un spin infini (did=true →
+  // pas de sleep → boucle git constante). Audit Codex PR #37 P2.
+  // Pour S1 le Set vit en RAM du process ; au restart on rappellera
+  // teardownJobWorktree (idempotent) une fois par job terminal puis stop.
+  const cleanedJobs = new Set<string>();
+
+  async function loop(): Promise<void> {
+    while (!stopRequested) {
+      const did = await tickOnce();
+      if (!did) {
+        await sleep(pollMs);
+      }
+    }
+  }
+
+  async function tickOnce(): Promise<boolean> {
+    // Liste des transitions auto, dans l'ordre de priorité.
+    // L'ordre matters peu : un job avance d'un état par tick.
+    const transitions: Array<() => Promise<boolean>> = [
+      () => advancePending(parser, onError),
+      () => advancePreflight(onError),
+      () => advancePlanReady(autoApprove, onError, opts.onAwaitingApproval),
+      () => advanceAwaitingApproval(autoApprove, onError),
+      () => advanceRouted(onError),
+      () => advanceWorktreeReady(opts.agentBuilder, onError),
+    ];
+    if (teardownOnTerminal) {
+      transitions.push(() => cleanupTerminal(onError, cleanedJobs));
+    }
+    let anyDid = false;
+    for (const t of transitions) {
+      const did = await t();
+      if (did) anyDid = true;
+    }
+    return anyDid;
+  }
+
+  return {
+    start(): void {
+      if (running) return;
+      running = true;
+      stopRequested = false;
+      tickPromise = loop();
+    },
+    async stop(): Promise<void> {
+      stopRequested = true;
+      if (tickPromise) {
+        await tickPromise;
+        tickPromise = null;
+      }
+      running = false;
+    },
+    isRunning(): boolean {
+      return running && !stopRequested;
+    },
+  };
+}
+
+// --- Transitions individuelles -------------------------------------------
+
+async function advancePending(
+  parser: NonNullable<PipelineOptions["parser"]>,
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  const job = pickOne("PENDING");
+  if (!job) return false;
+  try {
+    // Audit Codex P2 PR #36 : parser AVANT toute transition. Sinon une
+    // erreur du parser laissait le job bloqué en PARSED à jamais (rien
+    // ne pick les PARSED, on les saute pour aller à PREFLIGHT_ESTIMATED).
+    // Tradeoff : si 2 workers picking le même PENDING parsent en parallèle
+    // (race), c'est inefficace mais correct — le 2e perdra à l'appendRunEvent.
+    const parsed = await parser(job.id, job.intent);
+    appendRunEvent(job.id, "PARSED", { picked_at: now() });
+    appendRunEvent(job.id, "PREFLIGHT_ESTIMATED", { parsed });
+    return true;
+  } catch (err) {
+    if (silentContention(err, "PARSED")) return true;
+    onError(err, { state: "PENDING", jobId: job.id });
+    return false;
+  }
+}
+
+async function advancePreflight(
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  const job = pickOne("PREFLIGHT_ESTIMATED");
+  if (!job) return false;
+  try {
+    // S1 = stub : on accepte directement le plan tel quel.
+    appendRunEvent(job.id, "PLAN_READY", { plan: "stub-s1" });
+    return true;
+  } catch (err) {
+    if (silentContention(err, "PLAN_READY")) return true;
+    onError(err, { state: "PREFLIGHT_ESTIMATED", jobId: job.id });
+    return false;
+  }
+}
+
+async function advancePlanReady(
+  autoApprove: boolean,
+  onError: NonNullable<PipelineOptions["onError"]>,
+  onAwaitingApproval?: NonNullable<PipelineOptions["onAwaitingApproval"]>,
+): Promise<boolean> {
+  const job = pickOne("PLAN_READY");
+  if (!job) return false;
+  try {
+    appendRunEvent(job.id, "AWAITING_APPROVAL", { auto_approve: autoApprove });
+    if (onAwaitingApproval) {
+      // Notification non bloquante : si Telegram down, on ne casse pas
+      // le pipeline. L'approval reste en DB et Bibi peut l'inspecter
+      // via /approvals.
+      try {
+        await onAwaitingApproval(job.id, job.intent);
+      } catch (notifyErr) {
+        onError(notifyErr, { state: "AWAITING_APPROVAL", jobId: job.id });
+      }
+    }
+    return true;
+  } catch (err) {
+    if (silentContention(err, "AWAITING_APPROVAL")) return true;
+    onError(err, { state: "PLAN_READY", jobId: job.id });
+    return false;
+  }
+}
+
+async function advanceAwaitingApproval(
+  autoApprove: boolean,
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  if (!autoApprove) return false;
+  const job = pickOne("AWAITING_APPROVAL");
+  if (!job) return false;
+  try {
+    appendRunEvent(job.id, "ROUTED", { auto_approved: true });
+    return true;
+  } catch (err) {
+    if (silentContention(err, "ROUTED")) return true;
+    onError(err, { state: "AWAITING_APPROVAL", jobId: job.id });
+    return false;
+  }
+}
+
+async function advanceRouted(
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  const job = pickOne("ROUTED");
+  if (!job) return false;
+  try {
+    const wt = createJobWorktree(job.id);
+    appendRunEvent(job.id, "WORKTREE_READY", {
+      worktree_path: wt.path,
+      branch: wt.branch,
+    });
+    return true;
+  } catch (err) {
+    if (silentContention(err, "WORKTREE_READY")) return true;
+    onError(err, { state: "ROUTED", jobId: job.id });
+    return false;
+  }
+}
+
+async function advanceWorktreeReady(
+  agentBuilder: PipelineOptions["agentBuilder"],
+  onError: NonNullable<PipelineOptions["onError"]>,
+): Promise<boolean> {
+  if (!agentBuilder) return false;
+  const job = pickOne("WORKTREE_READY");
+  if (!job) return false;
+  try {
+    const agentOpts = agentBuilder({ id: job.id, intent: job.intent });
+    if (!agentOpts) return false;
+    await runAgent(job.id, agentOpts);
+    return true;
+  } catch (err) {
+    onError(err, { state: "WORKTREE_READY", jobId: job.id });
+    return false;
+  }
+}
+
+async function cleanupTerminal(
+  onError: NonNullable<PipelineOptions["onError"]>,
+  cleanedJobs: Set<string>,
+): Promise<boolean> {
+  // Pour chaque état terminal, teardown le worktree UNE SEULE FOIS.
+  // Sans le Set cleanedJobs, on re-appelait teardownJobWorktree à chaque
+  // tick pour les jobs DONE/CANCELLED/ROLLED_BACK → spin infini (audit
+  // Codex PR #37 P2).
+  let did = false;
+  for (const state of ["DONE", "CANCELLED", "ROLLED_BACK"] as const) {
+    const jobs = listJobsByState(state, 50);
+    for (const job of jobs) {
+      if (cleanedJobs.has(job.id)) continue;
+      try {
+        teardownJobWorktree(job.id);
+        cleanedJobs.add(job.id);
+        did = true;
+      } catch (err) {
+        // Marque comme cleaned malgré l'erreur pour ne pas spin dessus
+        // non-stop. L'erreur est signalée, l'humain peut investiguer.
+        cleanedJobs.add(job.id);
+        onError(err, { state, jobId: job.id });
+      }
+    }
+  }
+  return did;
+}
+
+// --- Helpers --------------------------------------------------------------
+
+function pickOne(state: JobState): { id: string; intent: unknown } | null {
+  const jobs = listJobsByState(state, 1);
+  return jobs.length === 0 ? null : { id: jobs[0]!.id, intent: jobs[0]!.intent };
+}
+
+function silentContention(err: unknown, to: JobState): boolean {
+  if (err instanceof ConcurrencyError) return true;
+  if (
+    err instanceof IllegalTransitionError &&
+    err.to === to &&
+    err.from !== getExpectedFromForTo(to)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getExpectedFromForTo(to: JobState): JobState | null {
+  // Map des "from attendus" pour chaque transition auto-avancée.
+  switch (to) {
+    case "PARSED": return "PENDING";
+    case "PREFLIGHT_ESTIMATED": return "PARSED";
+    case "PLAN_READY": return "PREFLIGHT_ESTIMATED";
+    case "AWAITING_APPROVAL": return "PLAN_READY";
+    case "ROUTED": return "AWAITING_APPROVAL";
+    case "WORKTREE_READY": return "ROUTED";
+    default: return null;
+  }
+}
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function defaultOnError(
+  err: unknown,
+  ctx: { state: JobState; jobId?: string },
+): void {
+  console.error(
+    `[jobs.pipeline] erreur état=${ctx.state} job=${ctx.jobId ?? "?"}:`,
+    err,
+  );
+}

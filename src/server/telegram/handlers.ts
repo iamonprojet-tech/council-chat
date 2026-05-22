@@ -20,6 +20,8 @@ import type { TelegramClient } from "./client.ts";
 import { isChatAllowed } from "./auth.ts";
 import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
 import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts";
+import { createJob } from "../jobs/store.ts";
+import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
 
 /**
  * Compteur injectable d'active runs (rempli au boot par index.ts pour
@@ -146,13 +148,27 @@ async function handleMessage(
       text: `Commande inconnue : ${text.split(/\s+/)[0]}. Tape /help.`,
     });
   } else {
-    await client.sendMessage({
-      chat_id: chatId,
-      text:
-        `Reçu : "${text.slice(0, 120)}${text.length > 120 ? "…" : ""}"\n\n` +
-        `Le pont conversation libre → Claude n'est pas encore branché (S2). ` +
-        `Pour l'instant utilise /status, /jobs, /approvals, /help.`,
-    });
+    // Texte libre → nouveau job. Le pipeline boby v3 prend le relais :
+    // parse → preflight → plan → AWAITING_APPROVAL (qui te repingera ici
+    // avec des boutons inline approve/reject/defer).
+    try {
+      const { job } = createJob({
+        intent: text,
+        source: "telegram",
+        chat_id: chatId,
+      });
+      await client.sendMessage({
+        chat_id: chatId,
+        text:
+          `📥 Job ${job.id.slice(0, 8)} créé en PENDING.\n` +
+          `Le pipeline t'enverra une approval quand le plan sera prêt.`,
+      });
+    } catch (err) {
+      await client.sendMessage({
+        chat_id: chatId,
+        text: `❌ Création de job échouée : ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   }
 }
 
@@ -209,6 +225,16 @@ async function handleCallback(
       show_alert: true,
     });
     return;
+  }
+  // Câblage pipeline : si l'approval correspond à un job boby (subject
+  // préfixé "boby-job:"), avance le state machine.
+  try {
+    onApprovalDecided(parsed.approvalId, parsed.decision);
+  } catch (err) {
+    insertAuditEvent("telegram.bridge_failed", "system", {
+      approval_id: parsed.approvalId,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   // Met à jour le message d'origine : enlève les boutons + affiche la décision.
