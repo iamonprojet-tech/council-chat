@@ -287,6 +287,12 @@
   box-shadow: none;
 }
 
+.boby-root .md-code-inline {
+  background: var(--surface-3);
+  border-color: var(--border);
+  color: var(--fg);
+}
+
 /* --- Global Body Override --- */
 body {
   background: var(--bg) !important;

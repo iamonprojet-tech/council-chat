@@ -1054,10 +1054,18 @@ export function App(): React.ReactElement {
   };
 
   if (authState === "checking") {
-    return <div className="login__busy">Vérification de la session…</div>;
+    return (
+      <div className={`boby-root flex flex-col h-screen overflow-hidden justify-center items-center ${mounted ? "mounted" : ""} ${dark ? "dark" : ""}`}>
+        <div className="login__busy">Vérification de la session…</div>
+      </div>
+    );
   }
   if (authState === "anon") {
-    return <LoginScreen onLogin={handleLogin} />;
+    return (
+      <div className={`boby-root flex flex-col h-screen overflow-hidden ${mounted ? "mounted" : ""} ${dark ? "dark" : ""}`}>
+        <LoginScreen onLogin={handleLogin} />
+      </div>
+    );
   }
 
   return (
