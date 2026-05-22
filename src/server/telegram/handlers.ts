@@ -22,6 +22,7 @@ import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./t
 import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts";
 import { createJob, listRecentJobs } from "../jobs/store.ts";
 import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
+import { handleConversationalMessage } from "./conversational.ts";
 
 /**
  * Compteur injectable d'active runs (rempli au boot par index.ts pour
@@ -140,37 +141,21 @@ async function handleMessage(
     return;
   }
 
-  // Commande inconnue OU message libre : on accuse réception au lieu
-  // d'ignorer en silence (UX Bibi : sinon on a l'impression que le bot
-  // est mort). Le vrai bridge "texte libre → agent Claude" arrive en S2.
+  // Commande slash inconnue : on accuse réception (sinon UX "bot mort").
   if (text.startsWith("/")) {
     await client.sendMessage({
       chat_id: chatId,
       text: `Commande inconnue : ${text.split(/\s+/)[0]}. Tape /help.`,
     });
-  } else {
-    // Texte libre → nouveau job. Le pipeline boby v3 prend le relais :
-    // parse → preflight → plan → AWAITING_APPROVAL (qui te repingera ici
-    // avec des boutons inline approve/reject/defer).
-    try {
-      const { job } = createJob({
-        intent: text,
-        source: "telegram",
-        chat_id: chatId,
-      });
-      await client.sendMessage({
-        chat_id: chatId,
-        text:
-          `📥 Job ${job.id.slice(0, 8)} créé en PENDING.\n` +
-          `Le pipeline t'enverra une approval quand le plan sera prêt.`,
-      });
-    } catch (err) {
-      await client.sendMessage({
-        chat_id: chatId,
-        text: `❌ Création de job échouée : ${err instanceof Error ? err.message : String(err)}`,
-      });
-    }
+    return;
   }
+
+  // Texte libre → classifier claude (chat ou task).
+  // Si task → createJob (flow approval classique).
+  // Si chat → réponse direct sur Telegram.
+  // Le module conversational gère le fallback (job par défaut) si claude
+  // est indisponible — Bibi ne perd jamais un message.
+  await handleConversationalMessage(text, chatId, client);
 }
 
 async function handleCallback(
