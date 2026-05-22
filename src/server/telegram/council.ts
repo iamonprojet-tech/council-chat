@@ -148,13 +148,17 @@ async function runAgentForCouncil(
 function runAgentBinary(agent: CouncilAgent, prompt: string): Promise<string> {
   const timeoutMs =
     Number(process.env.BOBY_COUNCIL_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
+  // Fix P1 (audit codex 22-mai) : pas de --dangerously-skip-permissions
+  // ici, même raison que conversational.ts — le council chat produit du
+  // texte, pas d'écriture de fichiers. Les tools restent skip en --print.
   if (agent === "claude") {
     const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
-    return spawnCapture(bin, ["--print", "--dangerously-skip-permissions", prompt], timeoutMs);
+    return spawnCapture(bin, ["--print", prompt], timeoutMs);
   }
   if (agent === "codex") {
     const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
-    return spawnCapture(bin, ["exec", "--full-auto", prompt], timeoutMs);
+    // codex exec sans --full-auto = mode read-only, pas d'écriture.
+    return spawnCapture(bin, ["exec", prompt], timeoutMs);
   }
   return Promise.reject(new Error(`agent inconnu: ${agent}`));
 }
