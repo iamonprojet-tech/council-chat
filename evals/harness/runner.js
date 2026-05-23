@@ -261,8 +261,8 @@ async function main() {
   }
 
   const total = allResults.length;
-  const passed = allResults.filter((r) => r.pass).length;
   const skipped = allResults.filter((r) => r.skipped).length;
+  const passed = allResults.filter((r) => r.pass && !r.skipped).length;
   console.log(`[runner] done: ${passed}/${total - skipped} passed (${skipped} skipped) in ${durationS}s — cost ≈ $${totalCost.toFixed(4)} — ${outDir}`);
   if (stopReason) console.error(`[runner] EARLY-STOP: ${stopReason}`);
   if (cmp.alert) { console.error(`[runner] REGRESSION ALERT: ${cmp.regressions}/${total}`); process.exit(2); }
