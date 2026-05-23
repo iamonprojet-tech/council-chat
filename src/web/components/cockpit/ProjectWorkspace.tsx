@@ -9,6 +9,7 @@
 // Aucun write workspace : Bibi ne peut PAS modifier le repo depuis l'UI.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { ProjectMemoryPanel } from "./ProjectMemoryPanel.tsx";
 
 interface Project {
   id: string;
@@ -419,6 +420,9 @@ export function ProjectWorkspace(): React.ReactElement {
               {diff?.diff || "(aucun changement)"}
             </pre>
           </details>
+
+          {/* PR4 — Mémoire projet (panel séparé) */}
+          <ProjectMemoryPanel projectId={current.id} />
 
           <div>
             <div className="text-[13px] mb-2" style={{ color: "var(--fg-muted)" }}>
