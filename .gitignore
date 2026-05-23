@@ -20,3 +20,7 @@ dist/
 .DS_Store
 .vite/
 .antigravitycli/
+
+# Eval harness — runs transients, mais on garde baseline/.
+evals/results/
+
