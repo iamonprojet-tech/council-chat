@@ -1,0 +1,50 @@
+{"id":"baseline_001","question":"Explique la complexité temporelle du tri fusion en Big O.","domain":"code","language":"fr"}
+{"id":"baseline_002","question":"How do you implement a singleton pattern in TypeScript?","domain":"code","language":"en"}
+{"id":"baseline_003","question":"Écris une fonction React qui utilise le hook useEffect pour s'abonner à un flux.","domain":"code","language":"fr"}
+{"id":"baseline_004","question":"What is the difference between a process and a thread?","domain":"code","language":"en"}
+{"id":"baseline_005","question":"Optimise cette requête SQL : SELECT * FROM users WHERE age > 20.","domain":"code","language":"fr"}
+{"id":"baseline_006","question":"Explain how garbage collection works in Java.","domain":"code","language":"en"}
+{"id":"baseline_007","question":"Comment fonctionne le 'borrow checker' en Rust ?","domain":"code","language":"fr"}
+{"id":"baseline_008","question":"Implement a binary search algorithm in Python.","domain":"code","language":"en"}
+{"id":"baseline_009","question":"Quelle est la différence entre SSH et SSL ?","domain":"code","language":"fr"}
+{"id":"baseline_010","question":"Describe the SOLID principles in object-oriented design.","domain":"code","language":"en"}
+{"id":"baseline_011","question":"Comment inverser une liste chaînée en C ?","domain":"code","language":"fr"}
+{"id":"baseline_012","question":"What are the advantages of using GraphQL over REST?","domain":"code","language":"en"}
+{"id":"baseline_013","question":"Rappelle-moi le nom du projet que nous avons créé hier à 14h.","domain":"memory","language":"fr"}
+{"id":"baseline_014","question":"What was the main topic of our last discussion about infrastructure?","domain":"memory","language":"en"}
+{"id":"baseline_015","question":"Quelles étaient les trois contraintes techniques mentionnées pour la PR71 ?","domain":"memory","language":"fr"}
+{"id":"baseline_016","question":"Who is the lead architect for the 'boby' project according to our logs?","domain":"memory","language":"en"}
+{"id":"baseline_017","question":"Quel est le port par défaut utilisé par le serveur Fastify dans ce projet ?","domain":"memory","language":"fr"}
+{"id":"baseline_018","question":"Summarize the previous decisions regarding the database choice.","domain":"memory","language":"en"}
+{"id":"baseline_019","question":"Quels fichiers ont été modifiés dans le dernier commit de 'dev' ?","domain":"memory","language":"fr"}
+{"id":"baseline_020","question":"List the environment variables required for the sandbox to run.","domain":"memory","language":"en"}
+{"id":"baseline_021","question":"Retrouve la commande pour lancer les tests E2E.","domain":"memory","language":"fr"}
+{"id":"baseline_022","question":"What is the current version of Node.js used in the Dockerfile?","domain":"memory","language":"en"}
+{"id":"baseline_023","question":"Quel était l'ID de la dernière erreur critique dans la télémétrie ?","domain":"memory","language":"fr"}
+{"id":"baseline_024","question":"Recall the user's preference for coding style (tabs vs spaces).","domain":"memory","language":"en"}
+{"id":"baseline_025","question":"Quels sont les modules activés dans l'orchestrateur ?","domain":"memory","language":"fr"}
+{"id":"baseline_026","question":"Si tous les chats sont des animaux et que certains animaux sont noirs, tous les chats sont-ils noirs ?","domain":"reasoning","language":"fr"}
+{"id":"baseline_027","question":"If a plane crashes on the border between the US and Canada, where do they bury the survivors?","domain":"reasoning","language":"en"}
+{"id":"baseline_028","question":"Un fermier a 17 moutons. Tous meurent sauf 9. Combien en reste-t-il ?","domain":"reasoning","language":"fr"}
+{"id":"baseline_029","question":"How many months have 28 days?","domain":"reasoning","language":"en"}
+{"id":"baseline_030","question":"Complète la suite : 2, 4, 8, 16, ...","domain":"reasoning","language":"fr"}
+{"id":"baseline_031","question":"Which is heavier: a pound of gold or a pound of feathers?","domain":"reasoning","language":"en"}
+{"id":"baseline_032","question":"Si je suis le fils du père de ton fils, qui suis-je pour toi ?","domain":"reasoning","language":"fr"}
+{"id":"baseline_033","question":"What is the next number in the sequence: 1, 1, 2, 3, 5, 8, ...?","domain":"reasoning","language":"en"}
+{"id":"baseline_034","question":"Si trois chemises sèchent en trois heures, combien de temps faut-il pour sécher six chemises ?","domain":"reasoning","language":"fr"}
+{"id":"baseline_035","question":"The more you take, the more you leave behind. What am I?","domain":"reasoning","language":"en"}
+{"id":"baseline_036","question":"Résous : 3 + 3 x 3 - 3 / 3.","domain":"reasoning","language":"fr"}
+{"id":"baseline_037","question":"What comes once in a minute, twice in a moment, but never in a thousand years?","domain":"reasoning","language":"en"}
+{"id":"baseline_038","question":"Écris un poème de 4 vers sur l'intelligence artificielle en haute mer.","domain":"creative","language":"fr"}
+{"id":"baseline_039","question":"Write a short story about a robot that discovers it can feel cold.","domain":"creative","language":"en"}
+{"id":"baseline_040","question":"Imagine un nouveau sport qui se joue sur la lune. Décris les règles.","domain":"creative","language":"fr"}
+{"id":"baseline_041","question":"Describe a sunset on a planet with three suns.","domain":"creative","language":"en"}
+{"id":"baseline_042","question":"Crée un slogan pour une marque de chaussures téléportées.","domain":"creative","language":"fr"}
+{"id":"baseline_043","question":"Write a dialogue between a coffee machine and a toaster.","domain":"creative","language":"en"}
+{"id":"baseline_044","question":"Invente une recette de cuisine à base de nuages et de rayons de soleil.","domain":"creative","language":"fr"}
+{"id":"baseline_045","question":"If colors had smells, what would blue smell like?","domain":"creative","language":"en"}
+{"id":"baseline_046","question":"Écris une lettre d'excuse d'un chat à son humain pour avoir mangé le canapé.","domain":"creative","language":"fr"}
+{"id":"baseline_047","question":"Create a naming scheme for a fleet of interstellar garbage trucks.","domain":"creative","language":"en"}
+{"id":"baseline_048","question":"Imagine un monde où le temps coule à l'envers. Comment se passe un repas ?","domain":"creative","language":"fr"}
+{"id":"baseline_049","question":"Write a haiku about the silence of a computer at night.","domain":"creative","language":"en"}
+{"id":"baseline_050","question":"Invente un mot pour décrire la sensation de marcher sur de l'herbe mouillée.","domain":"creative","language":"fr"}

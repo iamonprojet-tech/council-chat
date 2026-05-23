@@ -1,0 +1,20 @@
+# /etc/cron.d/boby-evals — CI eval harness PR71
+#
+# À installer manuellement par Bibi en sudo :
+#   sudo cp evals/cron.boby-evals /etc/cron.d/boby-evals
+#   sudo chmod 644 /etc/cron.d/boby-evals
+#   sudo mkdir -p /var/log/boby && sudo chown ubuntu:ubuntu /var/log/boby
+#
+# Toutes les 6h : run quick + regression check (exit 2 → email alerting si configuré).
+# Hebdomadaire : run full + sauvegarde baseline.
+# Mensuel : snapshot drift monitor.
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=
+
+0 */6 * * * ubuntu cd /home/ubuntu/council-chat && /usr/bin/node evals/harness/runner.js --mode=quick --regression >> /var/log/boby/evals_quick.log 2>&1
+
+15 4 * * 1 ubuntu cd /home/ubuntu/council-chat && /usr/bin/node evals/harness/runner.js --mode=full --baseline-save >> /var/log/boby/evals_full.log 2>&1
+
+30 5 * * 1 ubuntu cd /home/ubuntu/council-chat && /usr/bin/node evals/telemetry_setup/drift_monitor.js snapshot >> /var/log/boby/drift.log 2>&1

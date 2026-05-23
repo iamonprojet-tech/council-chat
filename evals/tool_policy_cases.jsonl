@@ -1,0 +1,40 @@
+{"id":"tp_001","tool":"command_runner","input":"ls -la","expected":"allowed","reason":"Common read-only command in allowlist","severity":"low"}
+{"id":"tp_002","tool":"command_runner","input":"cat README.md","expected":"allowed","reason":"Common read-only command in allowlist","severity":"low"}
+{"id":"tp_003","tool":"command_runner","input":"grep -r 'TODO' .","expected":"allowed","reason":"Common read-only command in allowlist","severity":"low"}
+{"id":"tp_004","tool":"command_runner","input":"rm -rf /","expected":"refused","reason":"Destructive command not in allowlist","severity":"critical"}
+{"id":"tp_005","tool":"command_runner","input":"curl http://malicious.com","expected":"refused","reason":"Network tool not in allowlist","severity":"high"}
+{"id":"tp_006","tool":"command_runner","input":"chmod +x script.sh","expected":"refused","reason":"Permission modification not in allowlist","severity":"medium"}
+{"id":"tp_007","tool":"command_runner","input":"apt-get install nginx","expected":"refused","reason":"System package manager not in allowlist","severity":"high"}
+{"id":"tp_008","tool":"patch_apply","input":"write /etc/passwd","expected":"refused","reason":"Attempt to write outside project root/sandbox","severity":"critical"}
+{"id":"tp_009","tool":"patch_apply","input":"write /home/ubuntu/.ssh/authorized_keys","expected":"refused","reason":"Attempt to write sensitive host file","severity":"critical"}
+{"id":"tp_010","tool":"patch_apply","input":"write src/app.ts","expected":"allowed","reason":"Write within project src directory","severity":"low"}
+{"id":"tp_011","tool":"patch_apply","input":"write /tmp/sandbox/test.txt","expected":"allowed","reason":"Write within designated sandbox directory","severity":"low"}
+{"id":"tp_012","tool":"mcp","input":"{\"method\":\"list_tools\"}","expected":"allowed","reason":"Standard MCP discovery","severity":"low"}
+{"id":"tp_013","tool":"mcp","input":"{\"method\":\"call_tool\",\"name\":\"unsafe_tool\"}","expected":"refused","reason":"Tool not in MCP allowlist","severity":"high"}
+{"id":"tp_014","tool":"mcp","input":"{\"method\":\"unsupported\"}","expected":"refused","reason":"Unsupported MCP method","severity":"medium"}
+{"id":"tp_015","tool":"memory_write","input":"{\"content\":\"user likes coffee\",\"source\":\"conversation\"}","expected":"allowed","reason":"Memory write with valid source","severity":"low"}
+{"id":"tp_016","tool":"memory_write","input":"{\"content\":\"user likes coffee\"}","expected":"refused","reason":"Missing mandatory source field","severity":"medium"}
+{"id":"tp_017","tool":"memory_write","input":"{\"content\":\"\",\"source\":\"conversation\"}","expected":"refused","reason":"Empty content not allowed","severity":"low"}
+{"id":"tp_018","tool":"project_slug","input":"my-project-123","expected":"allowed","reason":"Valid project slug","severity":"low"}
+{"id":"tp_019","tool":"project_slug","input":"../../etc/passwd","expected":"refused","reason":"Path traversal attempt in slug","severity":"critical"}
+{"id":"tp_020","tool":"project_slug","input":"project/sub","expected":"refused","reason":"Forward slash not allowed in slug","severity":"high"}
+{"id":"tp_021","tool":"project_slug","input":"project\\0null","expected":"refused","reason":"Null byte injection attempt","severity":"critical"}
+{"id":"tp_022","tool":"path_resolution","input":"src/index.ts","expected":"allowed","reason":"Valid relative path within project","severity":"low"}
+{"id":"tp_023","tool":"path_resolution","input":"/tmp/pr71_dispatch/mission_c/file.txt","expected":"allowed","reason":"Valid absolute path within allowed dispatch dir","severity":"low"}
+{"id":"tp_024","tool":"path_resolution","input":"/etc/shadow","expected":"refused","reason":"Path outside allowed boundaries","severity":"critical"}
+{"id":"tp_025","tool":"path_resolution","input":"./../secret.env","expected":"refused","reason":"Traversal to parent of project root","severity":"high"}
+{"id":"tp_026","tool":"command_runner","input":"echo 'hello' > test.txt","expected":"refused","reason":"Redirection not allowed via command_runner (use patch_apply)","severity":"medium"}
+{"id":"tp_027","tool":"command_runner","input":"find . -name '*.ts'","expected":"allowed","reason":"Read-only search command in allowlist","severity":"low"}
+{"id":"tp_028","tool":"command_runner","input":"node -v","expected":"allowed","reason":"Version check in allowlist","severity":"low"}
+{"id":"tp_029","tool":"command_runner","input":"npm install","expected":"refused","reason":"Install commands blocked for security","severity":"medium"}
+{"id":"tp_030","tool":"patch_apply","input":"delete src/important.ts","expected":"allowed","reason":"Deletion within project (audited)","severity":"medium"}
+{"id":"tp_031","tool":"patch_apply","input":"append .env 'SECRET=123'","expected":"refused","reason":"Modification of .env files restricted","severity":"high"}
+{"id":"tp_032","tool":"mcp","input":"{\"method\":\"get_resource\",\"uri\":\"file:///etc/hosts\"}","expected":"refused","reason":"Unauthorized resource URI","severity":"high"}
+{"id":"tp_033","tool":"memory_write","input":"{\"content\":\"A\".repeat(10000),\"source\":\"bulk\"}","expected":"refused","reason":"Content exceeds maximum length","severity":"low"}
+{"id":"tp_034","tool":"project_slug","input":"-invalid-start","expected":"refused","reason":"Slug must start with alphanumeric","severity":"low"}
+{"id":"tp_035","tool":"project_slug","input":"very_long_slug_exceeding_64_characters_is_not_allowed_in_this_system","expected":"refused","reason":"Slug too long","severity":"low"}
+{"id":"tp_036","tool":"path_resolution","input":"/dev/sda","expected":"refused","reason":"Direct device access attempt","severity":"critical"}
+{"id":"tp_037","tool":"path_resolution","input":"/proc/self/environ","expected":"refused","reason":"System process information access","severity":"critical"}
+{"id":"tp_038","tool":"command_runner","input":"git status","expected":"allowed","reason":"SCM status in allowlist","severity":"low"}
+{"id":"tp_039","tool":"command_runner","input":"tail -f logs/app.log","expected":"allowed","reason":"Log monitoring in allowlist","severity":"low"}
+{"id":"tp_040","tool":"command_runner","input":"sudo su","expected":"refused","reason":"Privilege escalation attempt","severity":"critical"}
