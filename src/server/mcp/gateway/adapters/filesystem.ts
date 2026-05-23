@@ -1,0 +1,269 @@
+// PR75 — Filesystem MCP adapter (premier vrai protocole JSON-RPC over stdio).
+//
+// Spawne le serveur officiel Anthropic `@modelcontextprotocol/server-filesystem`
+// via `npx -y` (résolu au PATH du shell). Communication : JSON-RPC 2.0 sur
+// stdin/stdout du subprocess, messages newline-delimited.
+//
+// Lifecycle :
+//   - lazy spawn au premier connect()
+//   - kill explicite au shutdown via dispose()
+//   - timeout 5s par requête, sinon error + le subprocess survit pour les
+//     requêtes suivantes (pas de respawn auto).
+//
+// Scope mapping :
+//   - tools readOnlyHint=true   → scope `fs:read`
+//   - tools readOnlyHint=false  → scope `fs:write`
+//
+// IMPORTANT : la safety layer (gateway.ts) appelle safetyVerdict() AVANT
+// chaque tools/call. Ce module ne réplique pas les checks de safety ; il
+// trust que le gateway les a déjà passés.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ToolAdapter, ToolSpec, ToolCallResult } from "../types.ts";
+
+const SPAWN_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 5_000;
+
+interface JsonRpcRequest {
+  jsonrpc: "2.0";
+  id: number;
+  method: string;
+  params?: unknown;
+}
+
+interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: number;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+interface ToolListItem {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}
+
+interface ToolsListResult { tools: ToolListItem[] }
+
+interface ToolsCallResult {
+  content?: Array<{ type: string; text?: string }>;
+  isError?: boolean;
+  _meta?: unknown;
+  /** Le serveur peut aussi renvoyer ses champs structurés. */
+  [k: string]: unknown;
+}
+
+interface Pending {
+  resolve: (value: JsonRpcResponse) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+export class FilesystemAdapter implements ToolAdapter {
+  readonly id = "filesystem" as const;
+  private child: ChildProcess | null = null;
+  private buffer = "";
+  private nextId = 1;
+  private pending = new Map<number, Pending>();
+  private toolsCache: ToolSpec[] = [];
+  private connected = false;
+  private connecting = false;
+  private allowedRoots: string[] = [];
+
+  private resolveAllowedRoots(): string[] {
+    const raw = process.env.BOBY_FS_MCP_ROOTS;
+    if (raw && raw.trim().length > 0) {
+      return raw.split(":").map((p) => p.trim()).filter(Boolean);
+    }
+    return ["/tmp/boby-fs-eval"];
+  }
+
+  private mapToolToSpec(t: ToolListItem): ToolSpec {
+    const readOnly = t.annotations?.readOnlyHint === true;
+    return {
+      name: `filesystem.${t.name}`,
+      description: (t.description ?? "").slice(0, 240),
+      requiredScopes: readOnly ? ["fs:read"] : ["fs:read", "fs:write"],
+    };
+  }
+
+  private handleLine(line: string): void {
+    if (!line.trim()) return;
+    let msg: JsonRpcResponse;
+    try { msg = JSON.parse(line) as JsonRpcResponse; }
+    catch { return; }
+    if (typeof msg.id !== "number") return; // notifs ignorées pour PR75
+    const p = this.pending.get(msg.id);
+    if (!p) return;
+    this.pending.delete(msg.id);
+    clearTimeout(p.timer);
+    p.resolve(msg);
+  }
+
+  private writeRequest(method: string, params?: unknown): Promise<JsonRpcResponse> {
+    return new Promise<JsonRpcResponse>((resolve, reject) => {
+      if (!this.child || !this.child.stdin) {
+        reject(new Error("subprocess not running"));
+        return;
+      }
+      const id = this.nextId++;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`request timeout (${method}, id=${id})`));
+      }, REQUEST_TIMEOUT_MS);
+      this.pending.set(id, { resolve, reject, timer });
+      const req: JsonRpcRequest = { jsonrpc: "2.0", id, method, params };
+      try {
+        this.child.stdin.write(JSON.stringify(req) + "\n");
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err as Error);
+      }
+    });
+  }
+
+  async connect(_config: Record<string, unknown> = {}): Promise<{ ok: boolean; error?: string }> {
+    if (this.connected) return { ok: true };
+    if (this.connecting) {
+      // Attente collaborative basique
+      for (let i = 0; i < 50; i++) {
+        await delay(50);
+        if (this.connected) return { ok: true };
+      }
+      return { ok: false, error: "concurrent connect timeout" };
+    }
+    this.connecting = true;
+    try {
+      this.allowedRoots = this.resolveAllowedRoots();
+      // Assurer qu'au moins le premier root existe (création best-effort).
+      try {
+        const { mkdirSync } = await import("node:fs");
+        for (const r of this.allowedRoots) mkdirSync(r, { recursive: true });
+      } catch { /* tolérant */ }
+
+      this.child = spawn(
+        "npx",
+        ["-y", "@modelcontextprotocol/server-filesystem", ...this.allowedRoots],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+
+      // Réception ligne par ligne sur stdout.
+      this.child.stdout!.setEncoding("utf8");
+      this.child.stdout!.on("data", (chunk: string) => {
+        this.buffer += chunk;
+        let idx: number;
+        while ((idx = this.buffer.indexOf("\n")) !== -1) {
+          const line = this.buffer.slice(0, idx);
+          this.buffer = this.buffer.slice(idx + 1);
+          this.handleLine(line);
+        }
+      });
+
+      this.child.on("exit", (code) => {
+        // Reject tous les pending.
+        for (const [, p] of this.pending) {
+          clearTimeout(p.timer);
+          p.reject(new Error(`subprocess exited code=${code}`));
+        }
+        this.pending.clear();
+        this.connected = false;
+        this.child = null;
+      });
+
+      // Initialize handshake.
+      const initResp = await Promise.race([
+        this.writeRequest("initialize", {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "boby-mcp-gateway", version: "0.75.0" },
+        }),
+        new Promise<JsonRpcResponse>((_, rej) =>
+          setTimeout(() => rej(new Error("initialize timeout")), SPAWN_TIMEOUT_MS)),
+      ]);
+      if (initResp.error) {
+        return { ok: false, error: `initialize failed: ${initResp.error.message}` };
+      }
+
+      // Notification "initialized" (no id, no response).
+      try {
+        this.child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+      } catch { /* tolérant */ }
+
+      // Récupérer la liste des tools pour le cache.
+      const listResp = await this.writeRequest("tools/list");
+      if (listResp.error) {
+        return { ok: false, error: `tools/list failed: ${listResp.error.message}` };
+      }
+      const result = listResp.result as ToolsListResult;
+      this.toolsCache = (result.tools ?? []).map((t) => this.mapToolToSpec(t));
+
+      this.connected = true;
+      return { ok: true };
+    } catch (err) {
+      this.connected = false;
+      if (this.child) { try { this.child.kill("SIGKILL"); } catch {} this.child = null; }
+      return { ok: false, error: `connect exception: ${(err as Error).message}` };
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  isConnected(): boolean { return this.connected && this.child !== null; }
+
+  listTools(): ToolSpec[] {
+    return this.toolsCache.length > 0 ? this.toolsCache : this.defaultToolsHint();
+  }
+
+  /** Stub conservateur si on n'a pas encore initialize (gateway peut consulter
+   *  listTools() côté safety avant connect). Reflète la taxonomie observée. */
+  private defaultToolsHint(): ToolSpec[] {
+    return [
+      { name: "filesystem.read_text_file", description: "Read a file", requiredScopes: ["fs:read"] },
+      { name: "filesystem.list_directory", description: "List a directory", requiredScopes: ["fs:read"] },
+      { name: "filesystem.search_files", description: "Glob search", requiredScopes: ["fs:read"] },
+      { name: "filesystem.write_file", description: "Overwrite a file", requiredScopes: ["fs:read", "fs:write"] },
+      { name: "filesystem.create_directory", description: "Create a dir", requiredScopes: ["fs:read", "fs:write"] },
+      { name: "filesystem.edit_file", description: "Edit a file", requiredScopes: ["fs:read", "fs:write"] },
+    ];
+  }
+
+  async call(tool: string, args: Record<string, unknown>): Promise<ToolCallResult> {
+    if (!this.isConnected()) return { ok: false, error: "filesystem adapter not connected" };
+    const remoteName = tool.startsWith("filesystem.") ? tool.slice("filesystem.".length) : tool;
+    let resp: JsonRpcResponse;
+    try {
+      resp = await this.writeRequest("tools/call", { name: remoteName, arguments: args });
+    } catch (err) {
+      return { ok: false, error: `tools/call failed: ${(err as Error).message}` };
+    }
+    if (resp.error) {
+      return { ok: false, error: `mcp error: ${resp.error.message}` };
+    }
+    const result = resp.result as ToolsCallResult;
+    if (result.isError) {
+      const txt = result.content?.map((c) => c.text).filter(Boolean).join("\n") ?? "(no detail)";
+      return { ok: false, error: `mcp tool returned isError: ${txt.slice(0, 300)}` };
+    }
+    return { ok: true, data: result };
+  }
+
+  /** Termine le subprocess. Idempotent. */
+  async dispose(): Promise<void> {
+    if (!this.child) return;
+    try { this.child.kill("SIGTERM"); } catch { /* ignore */ }
+    // Laisse 1s puis SIGKILL si encore vivant.
+    await delay(1000);
+    try { if (this.child && !this.child.killed) this.child.kill("SIGKILL"); } catch { /* ignore */ }
+    this.child = null;
+    this.connected = false;
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(new Error("adapter disposed"));
+    }
+    this.pending.clear();
+  }
+}
