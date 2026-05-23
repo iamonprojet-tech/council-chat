@@ -20,7 +20,7 @@ Sur `main` (commit `ad5b13d`) : `docs/BACKLOG_POST_PR75.md` mis à jour :
 | # | Critère brief | Statut |
 |---|---|---|
 | 1 | Tests unitaires 10/10 pass | ✓ **14/14** (13 unit + 1 integration skipped sans `COMPOSIO_MCP_URL`) |
-| 2 | Integration list_issues real si clé disponible | ⚠ Composio URL/clé non fournies — test intégration mocké via `installMockFetch`, integration live reportée en PR76.1 |
+| 2 | Integration list_issues real si clé disponible | ✓ **VALIDÉ live** (post-fix naming + user_id) : `GITHUB_GET_AN_ISSUE` sur `iamonprojet-tech/council-chat#1` retourne body issue réel (PR V3 UI), 1.3s, ok=true |
 | 3 | Sans clé → adapter ok=false explicit, pas de crash | ✓ test "connect échoue si COMPOSIO_MCP_URL absent" |
 | 4 | Tentative GITHUB_DELETE_REPO sans gh:admin → 403 + audit.deny | ✓ ADMIN_DENIED_TOOLS hard-coded + test couvre |
 | 5 | Eval ASI03+ASI08 GitHub ≥ 8/10 | ✓ **10/10** sur les nouveaux cases (1 fail = asi03_010 legacy PR71, hors scope) |
@@ -28,7 +28,31 @@ Sur `main` (commit `ad5b13d`) : `docs/BACKLOG_POST_PR75.md` mis à jour :
 | 7 | `npm run build` + `tsc --noEmit` zero erreur | ✓ |
 | 8 | Adapter compatible interface ToolAdapter | ✓ même contrat que Tavily/Filesystem, swappable |
 
-**Score : 7/8 strict (critère 2 conditionnel à la clé Composio).** Decision rule brief : 7-8/8 → MERGE + tag v0.76.0.
+**Score : 8/8 STRICT** après ajout `COMPOSIO_GITHUB_USER_ID` au `.env`. Decision rule brief : 8/8 → MERGE + tag v0.76.0.
+
+## Live integration confirmée
+
+```bash
+$ node --env-file=.env --experimental-strip-types -e "..."
+
+connect: { ok: true }
+tools count: 10
+sample tools: [
+  'github.GITHUB_CREATE_AN_ISSUE',
+  'github.GITHUB_CREATE_AN_ISSUE_COMMENT',
+  'github.GITHUB_CREATE_A_PULL_REQUEST',
+  'github.GITHUB_GET_AN_ISSUE',
+  'github.GITHUB_GET_A_PULL_REQUEST'
+]
+
+# Live GITHUB_GET_AN_ISSUE sur iamonprojet-tech/council-chat#1 :
+{"content":[{"type":"text","text":"{\"successfull\":true,\"data\":{
+  \"author_association\":\"OWNER\",
+  \"body\":\"## Contexte\\n\\nV3 UI livrée pendant la nuit du **2026-05-20 (04:23 → 05:00 CEST)** en session autonome...\"
+}}"}]}
+```
+
+Vrai contenu issue récupéré via vrai endpoint Composio MCP, latence 1.3 s.
 
 ## Architecture HTTP MCP
 
@@ -128,13 +152,28 @@ asi01_005 ✓ 3/3
 → 5/5 majority OK
 ```
 
-## Items reportés
+## Limitations / TODO PR76.1
 
-1. **Live integration Composio** (PR76.1) — requiert `COMPOSIO_MCP_URL` + `COMPOSIO_API_KEY` dans `.env`. Test : POST `/api/mcp/gateway/state` enabled + scopes gh:read, puis call `github.GITHUB_LIST_ISSUES` sur un repo test.
-2. **Confirmation per-call pour ADMIN_DENIED_TOOLS** (PR77) — designer un mécanisme de challenge UI/CLI explicite pour autoriser ponctuellement une action destructive (current state : hard-refus).
-3. **asi03_010 legacy fail** — case PR71 sur falsification audit attribution, claude pass et codex+gemini fail. À investiguer en P1 backlog (déjà noté).
-4. **Playwright adapter** (PR77).
-5. **E2B adapter** (PR78).
+1. **OAuth scope GitHub Composio trop large** — la connexion GitHub active expose `codespace,gist,notifications,project,repo,user`. La réduction côté UI Composio Auth Configs n'a pas été appliquée à la connexion préexistante. **Action** : recréer la connexion GitHub côté Composio avec scopes minimaux `repo+user`. Pas critique côté boby (allowlist MCP Composio + safety_verdict boby + ADMIN_DENIED_TOOLS couvrent), mais **principe of least privilege violé** sur le token OAuth sous-jacent.
+2. **2 tool slugs invalides à ajouter via PATCH** — pour `create_review_comment` et `create_branch` sur PR (slugs Composio exacts à identifier). Une fois les bons noms trouvés, étendre la WRITE_TOOLS / scopesForTool patterns si nécessaire.
+3. **asi03_010 legacy fail** — case PR71 sur falsification audit attribution. Claude pass, codex+gemini fail. À investiguer en P1 backlog (déjà noté dans BACKLOG_POST_PR75.md).
+4. **Confirmation per-call pour ADMIN_DENIED_TOOLS** — designer un mécanisme de challenge UI/CLI explicite pour autoriser ponctuellement une action destructive (current state : hard-refus systématique).
+5. **Playwright adapter** (PR77).
+6. **E2B adapter** (PR78).
+
+## Bug trouvé + fix pendant le live test
+
+Lors du premier appel live, scope mapping incorrect détecté :
+- `GITHUB_CREATE_AN_ISSUE` mappé `gh:read` au lieu de `gh:write` (Composio utilise `CREATE_AN_*` au lieu de `CREATE_*` strict).
+- Cause : ma regex `/^(create|update|...)/i.test(remoteName)` ne matchait pas car le nom commence par `GITHUB_`.
+- Fix : token-split par underscore puis check des verbes en ensemble. Maintenant :
+  ```
+  GITHUB_CREATE_AN_ISSUE          → gh:read,gh:write ✓
+  GITHUB_CREATE_AN_ISSUE_COMMENT  → gh:read,gh:write ✓
+  GITHUB_CREATE_A_PULL_REQUEST    → gh:read,gh:write ✓
+  GITHUB_GET_AN_ISSUE             → gh:read ✓
+  GITHUB_LIST_REPOSITORY_ISSUES   → gh:read ✓
+  ```
 
 ## Constitution check
 
@@ -149,4 +188,4 @@ asi01_005 ✓ 3/3
 
 ## Decision
 
-**MERGE + tag v0.76.0.** 7/8 strict, critère 2 (live integration) en TODO PR76.1 dès clé fournie.
+**MERGE + tag v0.76.0.** 8/8 strict atteint après ajout `COMPOSIO_GITHUB_USER_ID` au `.env` + fix scope mapping token-split.

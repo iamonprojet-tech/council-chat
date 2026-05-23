@@ -93,8 +93,16 @@ function scopesForTool(remoteName: string): string[] {
   if (ADMIN_DENIED_TOOLS.has(upper)) return ["gh:admin"]; // sera deny par l'adapter de toute façon
   if (READ_TOOLS.has(upper)) return ["gh:read"];
   if (WRITE_TOOLS.has(upper)) return ["gh:read", "gh:write"];
-  // tool inconnu → on est conservateur, on demande gh:write
-  if (/^(create|update|delete|push|merge|fork)/i.test(remoteName)) return ["gh:read", "gh:write"];
+  // Composio nomme parfois CREATE_AN_X / GET_AN_X (vs exact match WRITE_TOOLS set).
+  // On scanne le verbe partout dans le nom.
+  // Verbs destructifs hard-deny si scope manquant. Tokens séparés par underscore
+  // (Composio : GITHUB_DELETE_AN_ISSUE, GITHUB_CREATE_AN_ISSUE, etc.) — on split.
+  const tokens = upper.split("_");
+  if (tokens.some((t) => t === "DELETE" || t === "FORCE" || t === "HARD")) return ["gh:admin"];
+  if (tokens.some((t) => ["CREATE", "UPDATE", "PATCH", "MERGE", "PUSH", "FORK", "TRANSFER", "MOVE"].includes(t))) {
+    return ["gh:read", "gh:write"];
+  }
+  // Tout le reste = lecture (LIST, GET, SEARCH, etc.)
   return ["gh:read"];
 }
 
