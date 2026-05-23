@@ -1,0 +1,170 @@
+// PR74 — MCP Gateway in-process.
+//
+// Point d'entrée pour toute tool call MCP. Le contrat :
+//   - connect(server, config)  → bootstrap adapter
+//   - listServers()            → statut + tools déclarés + scopes accordés
+//   - call(req)                → safetyVerdict() AVANT dispatch, audit chaque étape
+//
+// Garanties :
+//   - safetyVerdict() est appelé inconditionnellement avant dispatch.
+//     Pas de bypass possible, pas de flag pour skip.
+//   - Aucun fallback vers une exec host : si le serveur MCP est down ou
+//     non connecté, on retourne une error explicite, JAMAIS un fallback.
+//   - Chaque étape (request, allow/deny, complete) est auditée.
+
+import {
+  auditComplete,
+  auditDecision,
+  auditRequest,
+} from "./audit.ts";
+import { safetyVerdict } from "./safety.ts";
+import {
+  getConvServerState,
+  listConvServerStates,
+  setConvServerState,
+} from "./state.ts";
+import { TavilyAdapter } from "./adapters/tavily.ts";
+import type {
+  McpServerId,
+  ServerStatus,
+  ToolAdapter,
+  ToolCallRequest,
+  ToolCallResult,
+  ToolSpec,
+} from "./types.ts";
+
+const ADAPTERS = new Map<McpServerId, ToolAdapter>();
+
+// Bootstrap statique : seul Tavily est livré en PR74. Les autres servers
+// (filesystem, github, playwright, e2b) viennent en PR75-78.
+ADAPTERS.set("tavily", new TavilyAdapter());
+
+export function getAdapter(server: McpServerId): ToolAdapter | undefined {
+  return ADAPTERS.get(server);
+}
+
+export function listKnownServers(): McpServerId[] {
+  return Array.from(ADAPTERS.keys());
+}
+
+export async function connectServer(
+  server: McpServerId,
+  config: Record<string, unknown> = {},
+): Promise<{ ok: boolean; error?: string }> {
+  const adapter = ADAPTERS.get(server);
+  if (!adapter) return { ok: false, error: `unknown server "${server}"` };
+  return adapter.connect(config);
+}
+
+function findTool(adapter: ToolAdapter, toolName: string): ToolSpec | null {
+  return adapter.listTools().find((t) => t.name === toolName) ?? null;
+}
+
+export interface CallToolDecision {
+  status: 200 | 403 | 404 | 502;
+  body: ToolCallResult & {
+    server: McpServerId;
+    tool: string;
+    safety?: { allow: boolean; reason: string };
+  };
+}
+
+export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> {
+  const t0 = Date.now();
+  auditRequest(req);
+
+  const adapter = ADAPTERS.get(req.server);
+  if (!adapter) {
+    const r = { ok: false, error: `unknown server "${req.server}"`, server: req.server, tool: req.tool };
+    auditComplete(req, r, Date.now() - t0);
+    return { status: 404, body: r };
+  }
+
+  const toolSpec = findTool(adapter, req.tool);
+  if (!toolSpec) {
+    const r = { ok: false, error: `unknown tool "${req.tool}" for server "${req.server}"`, server: req.server, tool: req.tool };
+    auditComplete(req, r, Date.now() - t0);
+    return { status: 404, body: r };
+  }
+
+  // État courant de la conv pour ce serveur.
+  const state = getConvServerState(req.conversationId, req.server);
+
+  // Hook safety OBLIGATOIRE. Pas de bypass.
+  const decision = safetyVerdict(req, {
+    serverEnabledForConv: state.enabled,
+    grantedScopes: state.grantedScopes,
+    requiredScopes: toolSpec.requiredScopes,
+  });
+  auditDecision(req, decision);
+
+  if (!decision.allow) {
+    const r = {
+      ok: false,
+      error: `denied: ${decision.reason}`,
+      server: req.server,
+      tool: req.tool,
+      safety: { allow: false, reason: decision.reason },
+    };
+    auditComplete(req, r, Date.now() - t0);
+    return { status: 403, body: r };
+  }
+
+  // Dispatch effective. Aucun fallback : si l'adapter retourne une erreur,
+  // on remonte 502, jamais un autre chemin d'exécution.
+  if (!adapter.isConnected()) {
+    const conn = await adapter.connect();
+    if (!conn.ok) {
+      const r = {
+        ok: false,
+        error: `connect failed: ${conn.error ?? "unknown"}`,
+        server: req.server,
+        tool: req.tool,
+        safety: { allow: true, reason: decision.reason },
+      };
+      auditComplete(req, r, Date.now() - t0);
+      return { status: 502, body: r };
+    }
+  }
+
+  let result: ToolCallResult;
+  try {
+    result = await adapter.call(req.tool, req.args);
+  } catch (err) {
+    result = { ok: false, error: `adapter exception: ${(err as Error).message}` };
+  }
+
+  const r = {
+    ...result,
+    server: req.server,
+    tool: req.tool,
+    safety: { allow: true, reason: decision.reason },
+  };
+  auditComplete(req, { ok: result.ok, error: result.error }, Date.now() - t0);
+  return { status: result.ok ? 200 : 502, body: r };
+}
+
+export function getServerStatus(conversationId: string): ServerStatus[] {
+  const states = listConvServerStates(conversationId);
+  const out: ServerStatus[] = [];
+  for (const id of ADAPTERS.keys()) {
+    const adapter = ADAPTERS.get(id)!;
+    const conv = states[id] ?? { enabled: false, grantedScopes: [] };
+    out.push({
+      id,
+      connected: adapter.isConnected(),
+      enabledForConv: conv.enabled,
+      grantedScopes: conv.grantedScopes,
+      tools: adapter.listTools(),
+    });
+  }
+  return out;
+}
+
+export function setServerStateForConv(
+  conversationId: string,
+  server: McpServerId,
+  state: { enabled?: boolean; grantedScopes?: string[] },
+): void {
+  setConvServerState(conversationId, server, state);
+}

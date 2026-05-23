@@ -59,6 +59,7 @@ import {
 } from "./projects/workspace.ts";
 import { ALLOWLIST_KEYS, runProjectCommand } from "./projects/commands.ts";
 import { registerEvalRoutes } from "./routes/eval.ts";
+import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
@@ -1624,6 +1625,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // PR71.6 — eval shim, no-op si BOBY_EVAL_MODE != "1" (la fonction guard elle-même).
   registerEvalRoutes(app);
+  // PR74 — MCP Gateway (Tavily en PR74, autres adapters en PR75-78).
+  registerMcpGatewayRoutes(app);
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };
