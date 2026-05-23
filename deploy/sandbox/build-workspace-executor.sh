@@ -59,11 +59,22 @@ if [[ "${BOBY_FORCE_REBUILD:-0}" != "1" ]] && docker image inspect "$IMAGE_NAME"
   docker image inspect "$IMAGE_NAME" --format 'Image: {{.Id}}  Created: {{.Created}}'
 else
   echo "[boby-build] Build $IMAGE_NAME depuis $DOCKERFILE..."
-  docker build \
-    --tag "$IMAGE_NAME" \
-    --file "$DOCKERFILE" \
-    --progress=plain \
-    "$CONTEXT_DIR"
+  # NB : pas de --progress=plain (option BuildKit). Le legacy builder
+  # (Docker rootless 29.5 sans buildx) ne le supporte pas. Si buildx
+  # est disponible (BOBY_USE_BUILDX=1), on le réactive.
+  if [[ "${BOBY_USE_BUILDX:-0}" == "1" ]]; then
+    docker buildx build \
+      --tag "$IMAGE_NAME" \
+      --file "$DOCKERFILE" \
+      --progress=plain \
+      --load \
+      "$CONTEXT_DIR"
+  else
+    docker build \
+      --tag "$IMAGE_NAME" \
+      --file "$DOCKERFILE" \
+      "$CONTEXT_DIR"
+  fi
 fi
 
 # --------------------------------------------------------------------------
@@ -105,7 +116,10 @@ else
     git diff --no-color --no-ext-diff HEAD > "$PATCH"
     git checkout -q -- README.md   # revert pour que le patch s'applique
   )
-  chmod 0600 "$PATCH"
+  # Mode 0644 nécessaire à cause du user mapping rootless (cf
+  # workspace-sandbox.ts). Le tmp dir parent (mktemp -d → 0700) protège
+  # contre les autres users host.
+  chmod 0644 "$PATCH"
   echo "[boby-smoke] patch : $(wc -c < "$PATCH") octets"
 
   # Flags Docker EXACTS du runner (cf src/server/projects/workspace-sandbox.ts).

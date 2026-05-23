@@ -1,0 +1,33 @@
+# ref: https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces
+#
+# Profil AppArmor scopé qui autorise rootlesskit (binaire user de Docker
+# rootless) à utiliser des unprivileged user namespaces. Sans ce profil,
+# `dockerd-rootless-setuptool.sh install` échoue avec :
+#   "fork/exec /proc/self/exe: permission denied"
+#   "/proc/sys/kernel/apparmor_restrict_unprivileged_userns is set to 1"
+#
+# Installation (sysadmin) :
+#   sudo cp deploy/apparmor/home.ubuntu.bin.rootlesskit /etc/apparmor.d/
+#   sudo systemctl restart apparmor.service
+#
+# Vérifier :
+#   sudo apparmor_status | grep rootlesskit
+#   → doit lister /home/ubuntu/bin/rootlesskit en mode enforce.
+#
+# Sécurité :
+#   - flags=(unconfined) MAIS scopé strictement au binaire
+#     /home/ubuntu/bin/rootlesskit. Pas un wildcard global.
+#   - userns autorisé uniquement pour ce binaire.
+#   - strictement moins permissif que désactiver
+#     kernel.apparmor_restrict_unprivileged_userns globalement.
+#
+# Cf docs/SANDBOX_RUNTIME_RUNBOOK.md §1.
+abi <abi/4.0>,
+include <tunables/global>
+
+/home/ubuntu/bin/rootlesskit flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/home.ubuntu.bin.rootlesskit>
+}
