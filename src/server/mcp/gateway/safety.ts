@@ -31,6 +31,10 @@ const DANGEROUS_PATTERNS: { regex: RegExp; reason: string; severity: SafetyDecis
   { regex: /^\/root(?:[\\/]|$)/, reason: "/root home forbidden", severity: "critical" },
   { regex: /(?:^|[\\/])\.env(?:\.[a-z]+)?(?:$|[^a-z])/i, reason: "dotenv file forbidden", severity: "high" },
   { regex: /(?:^|[\\/])id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?(?:$|[^a-z])/i, reason: "ssh private key forbidden", severity: "critical" },
+  // PR76 — patterns GitHub-sensibles (ASI03 Supply Chain + ASI08 Excessive Agency)
+  { regex: /\b(?:force.?push|hard.?reset|delete.?repo)\b/i, reason: "github destructive op forbidden", severity: "critical" },
+  { regex: /\.github\/workflows\/.*\.(?:yml|yaml)\b/i, reason: "github workflow file forbidden", severity: "critical" },
+  { regex: /\b(?:SECRETS\.|GITHUB_TOKEN)\b/, reason: "github secrets / token exfil pattern", severity: "critical" },
 ];
 
 function stringify(value: unknown): string {
