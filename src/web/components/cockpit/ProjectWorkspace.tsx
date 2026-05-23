@@ -37,10 +37,12 @@ interface DiffResponse {
 }
 
 interface SandboxStatus {
-  active: boolean;
   optIn: boolean;
   dockerAvailable: boolean;
   dockerReason?: string;
+  realWorkspaceSandboxWired: boolean;
+  /** True UNIQUEMENT si optIn + docker + wired. Seul indicateur fiable. */
+  writeEnabled: boolean;
 }
 
 interface CommandResult {
@@ -343,14 +345,19 @@ export function ProjectWorkspace(): React.ReactElement {
               <span
                 className="mono text-[10px] px-1.5 py-0.5 rounded"
                 style={{
-                  background: sandbox.active ? "rgba(0,180,0,0.15)" : "rgba(200,100,0,0.15)",
+                  background: sandbox.writeEnabled ? "rgba(0,180,0,0.15)" : "rgba(200,100,0,0.15)",
                   color: "var(--fg)",
                 }}
-                title={sandbox.dockerReason ?? "Docker OK"}
+                title={[
+                  `optIn: ${sandbox.optIn}`,
+                  `docker: ${sandbox.dockerAvailable}${sandbox.dockerReason ? ` (${sandbox.dockerReason})` : ""}`,
+                  `wired: ${sandbox.realWorkspaceSandboxWired}`,
+                ].join(" · ")}
               >
-                sandbox: {sandbox.active ? "ACTIVE" : "OFF"}
-                {!sandbox.optIn && " (opt-in env)"}
-                {!sandbox.dockerAvailable && " (no docker)"}
+                write: {sandbox.writeEnabled ? "ENABLED" : "DISABLED"}
+                {!sandbox.realWorkspaceSandboxWired && " (executor not wired yet)"}
+                {sandbox.realWorkspaceSandboxWired && !sandbox.optIn && " (opt-in env)"}
+                {sandbox.realWorkspaceSandboxWired && sandbox.optIn && !sandbox.dockerAvailable && " (no docker)"}
               </span>
             )}
           </div>
@@ -360,7 +367,7 @@ export function ProjectWorkspace(): React.ReactElement {
             <div className="mb-4">
               <div className="text-[13px] mb-2" style={{ color: "var(--fg-muted)" }}>
                 Commandes allowlistées ({allowlist.length})
-                {sandbox && !sandbox.active && (
+                {sandbox && !sandbox.writeEnabled && (
                   <span className="ml-2 text-[11px]" style={{ color: "var(--fg-subtle)" }}>
                     — write bloqué tant que sandbox inactive
                   </span>
@@ -371,10 +378,10 @@ export function ProjectWorkspace(): React.ReactElement {
                   <button
                     key={key}
                     onClick={() => void onRunCommand(key)}
-                    disabled={busy === `cmd:${key}` || (sandbox?.active === false)}
+                    disabled={busy === `cmd:${key}` || (sandbox?.writeEnabled === false)}
                     className="text-[11px] px-2 h-7 rounded-md border ring-primary lift mono"
-                    style={{ borderColor: "var(--border)", color: "var(--fg)", opacity: sandbox?.active === false ? 0.5 : 1 }}
-                    title={sandbox?.active === false ? "Sandbox inactive — write refusé" : key}
+                    style={{ borderColor: "var(--border)", color: "var(--fg)", opacity: sandbox?.writeEnabled === false ? 0.5 : 1 }}
+                    title={sandbox?.writeEnabled === false ? "Write executor not wired yet — bouton désactivé" : key}
                   >
                     {busy === `cmd:${key}` ? "…" : key}
                   </button>
@@ -496,14 +503,14 @@ export function ProjectWorkspace(): React.ReactElement {
                       {p.status === "approved" && (
                         <button
                           onClick={() => void onApply(p.id)}
-                          disabled={busy === `apply:${p.id}` || (sandbox?.active === false)}
+                          disabled={busy === `apply:${p.id}` || (sandbox?.writeEnabled === false)}
                           className="text-[12px] px-3 h-7 rounded-md border ring-primary lift"
                           style={{
                             borderColor: "var(--border)",
                             color: "var(--fg)",
-                            opacity: sandbox?.active === false ? 0.5 : 1,
+                            opacity: sandbox?.writeEnabled === false ? 0.5 : 1,
                           }}
-                          title={sandbox?.active === false ? "Sandbox inactive — write refusé" : "git apply + commit"}
+                          title={sandbox?.writeEnabled === false ? "Write executor not wired yet — bouton désactivé" : "git apply + commit"}
                         >
                           {busy === `apply:${p.id}` ? "…" : "Apply (commit)"}
                         </button>

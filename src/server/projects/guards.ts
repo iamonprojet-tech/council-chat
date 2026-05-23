@@ -6,17 +6,26 @@
 // fonction. Si une condition manque → throw WriteRefusedError, l'appelant
 // répond 403 avec la raison.
 //
-// Les conditions sont issues du contrat PR3 figé par Bibi :
-//   - auth active (vérif déléguée au middleware Fastify — vu plus haut)
-//   - audit log actif (toujours true à ce stade, vérifié défensivement)
-//   - budget guard actif (présence env BOBY_DAILY_BUDGET_USD non zéro
-//     n'est PAS un check ici — c'est le runner qui assertWithinBudget
-//     au moment du spawn agent. La présence du module suffit ici.)
+// CRITIQUE (audit Bibi post-PR3) :
+//   En PR3, l'executor réel workspace-write N'EST PAS câblé dans Docker
+//   rootless / bwrap. L'exécution est sur le host avec cwd forcé. Pour
+//   éviter de présenter du write host comme sandboxé dès que Docker
+//   sera installé + opt-in fait, on impose un troisième gate explicite :
+//   REAL_WORKSPACE_SANDBOX_WIRED. Tant que cette constante est false,
+//   AUCUN write ne peut transiter, même si BOBY_SANDBOX_ACTIVE=true et
+//   Docker est dispo. PR4+ flippera cette constante à true UNIQUEMENT
+//   quand git apply / npm test tourneront réellement dans Docker
+//   rootless avec mount du repo.
+//
+// Conditions cumulatives pour write :
+//   - auth active (middleware Fastify, hors de ce module)
+//   - audit log actif (triggers SQL append-only, hors de ce module)
+//   - budget guard actif (assertWithinBudget côté runner, hors de ce module)
 //   - projet sélectionné + existe en DB
-//   - repo_path realpath sous /var/lib/boby/projects
-//   - sandbox active explicite (Docker disponible + opt-in via env)
+//   - repo_path realpath sous PROJECTS_ROOT
+//   - writeEnabled = optIn (env) && dockerAvailable && realWorkspaceSandboxWired
 //   - si commande : présence dans l'allowlist
-//   - approval humaine : check côté endpoint (pas ici, contexte-spécifique)
+//   - approval humaine (gérée côté endpoint, contexte-spécifique)
 
 import { realpathSync } from "node:fs";
 import { isDockerAvailable } from "../jobs/docker-sandbox.ts";
@@ -25,6 +34,17 @@ import {
   PathTraversalError,
   PROJECTS_ROOT,
 } from "./workspace.ts";
+
+/**
+ * Verrou hardcodé : tant que le workspace executor (git apply, npm test,
+ * etc.) n'exécute pas réellement dans Docker rootless avec mount du repo,
+ * cette constante reste false. PR4+ la passera à true APRÈS audit du
+ * câblage Docker. Ne pas modifier sans validation explicite.
+ *
+ * NB : intentionnellement NON contrôlable par env — un flip env ne doit
+ * pas suffire à autoriser le write.
+ */
+export const REAL_WORKSPACE_SANDBOX_WIRED = false;
 
 export class WriteRefusedError extends Error {
   readonly reason: string;
@@ -44,8 +64,16 @@ export interface WriteGuardInput {
   commandKey?: string;
   /** Allowlist des command keys autorisées. */
   allowlist?: ReadonlySet<string>;
-  /** Override sandbox active (utile pour tests). Sinon lit env BOBY_SANDBOX_ACTIVE. */
-  sandboxActiveOverride?: boolean;
+  /**
+   * TESTS UNIQUEMENT : simule writeEnabled=true (= futur câblage Docker
+   * complet). NE PERMET PAS de bypasser un check isolé : cet override
+   * remplace LE résultat agrégé de getSandboxStatus().writeEnabled, et
+   * doit donc être utilisé UNIQUEMENT par les tests qui veulent vérifier
+   * le happy path post-câblage (PR4+).
+   *
+   * Aucun appel de prod ne doit jamais passer cette option.
+   */
+  writeEnabledOverride?: boolean;
 }
 
 /**
@@ -85,12 +113,36 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
     throw err;
   }
 
-  // 3. Sandbox active
-  const sandboxActive = input.sandboxActiveOverride ?? isSandboxActive();
-  if (!sandboxActive) {
-    throw new WriteRefusedError("sandbox non active (BOBY_SANDBOX_ACTIVE != true ou Docker injoignable)", {
-      sandboxActiveEnv: process.env.BOBY_SANDBOX_ACTIVE ?? null,
-    });
+  // 3. writeEnabled = (opt-in env) ET (docker dispo) ET (wired).
+  // L'override TESTS bypasse les 3 d'un coup pour simuler le futur état.
+  const writeEnabled = input.writeEnabledOverride ?? isWriteEnabled();
+  if (!writeEnabled) {
+    const s = getSandboxStatus();
+    // Priorité du message : wired d'abord, car c'est le check NOUVEAU
+    // (audit Bibi). Même si optIn et docker sont OK, tant que wired=false,
+    // on doit dire la vérité : l'executor n'est pas câblé.
+    if (!s.realWorkspaceSandboxWired) {
+      throw new WriteRefusedError("workspace write executor not wired yet", {
+        realWorkspaceSandboxWired: false,
+        sandboxOptIn: s.optIn,
+        dockerAvailable: s.dockerAvailable,
+        note: "PR3 ne câble PAS l'executor Docker — flip REAL_WORKSPACE_SANDBOX_WIRED en PR4+ uniquement après audit du mount Docker rootless.",
+      });
+    }
+    if (!s.optIn) {
+      throw new WriteRefusedError("sandbox non active (BOBY_SANDBOX_ACTIVE != true)", {
+        sandboxActiveEnv: process.env.BOBY_SANDBOX_ACTIVE ?? null,
+      });
+    }
+    if (!s.dockerAvailable) {
+      throw new WriteRefusedError("Docker injoignable", {
+        dockerReason: s.dockerReason ?? null,
+      });
+    }
+    // Cas pathologique : writeEnabled false alors que les 3 sont true.
+    // Ne devrait jamais arriver (writeEnabled = AND des 3). On refuse
+    // par défaut pour fail-closed.
+    throw new WriteRefusedError("write disabled (état incohérent — fail-closed)");
   }
 
   // 4. Allowlist si commande
@@ -110,35 +162,40 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
 }
 
 /**
- * Sandbox active si :
- *   - env BOBY_SANDBOX_ACTIVE = "true" explicite (opt-in déclaratif), ET
- *   - Docker répond effectivement (binaire + daemon joignable).
- *
- * On exige les deux. L'env seule ne suffit pas — si Docker tombe, on
- * doit refuser le write même si l'admin a oublié de toggle. À l'inverse,
- * Docker dispo seul ne suffit pas — l'admin doit explicitement activer.
+ * Status détaillé du gating write. Toujours exposé via
+ * GET /api/sandbox/status pour que Bibi voit en clair pourquoi le write
+ * est OFF.
  */
-export function isSandboxActive(): boolean {
-  const optIn = (process.env.BOBY_SANDBOX_ACTIVE ?? "").toLowerCase() === "true";
-  if (!optIn) return false;
-  return isDockerAvailable().available;
-}
-
-/** Détail diagnostique pour l'UI / l'endpoint de status. */
 export interface SandboxStatus {
-  active: boolean;
+  /** BOBY_SANDBOX_ACTIVE === "true". */
   optIn: boolean;
+  /** `docker version` répond. */
   dockerAvailable: boolean;
+  /** Détail si Docker indispo. */
   dockerReason?: string;
+  /** Constante hardcodée — false tant que PR4+ n'a pas câblé l'executor. */
+  realWorkspaceSandboxWired: boolean;
+  /**
+   * TRUE uniquement si les 3 conditions sont réunies. Seul indicateur
+   * fiable pour la prod. Tout endpoint write doit gater là-dessus.
+   */
+  writeEnabled: boolean;
 }
 
 export function getSandboxStatus(): SandboxStatus {
   const optIn = (process.env.BOBY_SANDBOX_ACTIVE ?? "").toLowerCase() === "true";
   const docker = isDockerAvailable();
+  const wired = REAL_WORKSPACE_SANDBOX_WIRED;
   return {
-    active: optIn && docker.available,
     optIn,
     dockerAvailable: docker.available,
     dockerReason: docker.reason,
+    realWorkspaceSandboxWired: wired,
+    writeEnabled: optIn && docker.available && wired,
   };
+}
+
+/** Shortcut. Équivalent à `getSandboxStatus().writeEnabled`. */
+export function isWriteEnabled(): boolean {
+  return getSandboxStatus().writeEnabled;
 }

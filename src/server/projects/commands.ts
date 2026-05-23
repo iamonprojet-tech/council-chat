@@ -6,11 +6,18 @@
 //   - timeout dur
 //   - stdout/stderr capturés et tronqués
 //   - audit event `project.command.executed`
-//   - refus si projet inconnu / hors workspace / sandbox inactive
+//   - refus si projet inconnu / hors workspace / writeEnabled=false
 //
-// PR3 V1 : exécution sur le host avec cwd forcé. Le gate sandbox_active
-// joue le rôle de garde-fou applicatif (Bibi a explicitement activé).
-// Docker mount du repo viendra en PR4+ (Firecracker probablement).
+// CRITIQUE (audit Bibi post-PR3) :
+// PR3 ne câble PAS l'executor réel dans Docker rootless. L'exécution
+// serait sur le host avec cwd forcé. Pour ne pas présenter du write
+// host comme sandboxé, le gate `REAL_WORKSPACE_SANDBOX_WIRED` (dans
+// guards.ts) est false. Cette fonction renverra donc TOUJOURS 403
+// "workspace write executor not wired yet" en prod, même avec
+// BOBY_SANDBOX_ACTIVE=true et Docker dispo.
+//
+// PR4+ flippera la constante UNIQUEMENT quand cette fonction exécutera
+// réellement via Docker rootless avec mount du repo + uid mapping.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -43,8 +50,11 @@ export interface RunCommandInput {
   commandKey: string;
   timeoutMs?: number;
   actor?: string; // user | agent:<id>
-  /** Test override : skip le guard sandbox (cf assertWriteAllowed). */
-  sandboxActiveOverride?: boolean;
+  /**
+   * TESTS UNIQUEMENT : simule writeEnabled=true (= futur câblage PR4+).
+   * NE PAS passer en prod — bypasse le gate REAL_WORKSPACE_SANDBOX_WIRED.
+   */
+  writeEnabledOverride?: boolean;
 }
 
 export interface RunCommandResult {
@@ -66,7 +76,7 @@ export async function runProjectCommand(input: RunCommandInput): Promise<RunComm
     project: input.project,
     commandKey: input.commandKey,
     allowlist: ALLOWLIST_KEYS,
-    sandboxActiveOverride: input.sandboxActiveOverride,
+    writeEnabledOverride: input.writeEnabledOverride,
   });
 
   const argv = COMMAND_ALLOWLIST[input.commandKey];

@@ -43,8 +43,11 @@ export interface ApplyInput {
   actor?: string;
   /** Force base_ref check off (déconseillé — utile que pour tests). */
   skipBaseRefCheck?: boolean;
-  /** Test : override sandbox gate. */
-  sandboxActiveOverride?: boolean;
+  /**
+   * TESTS UNIQUEMENT : simule writeEnabled=true (= futur câblage PR4+).
+   * NE PAS passer en prod — bypasse le gate REAL_WORKSPACE_SANDBOX_WIRED.
+   */
+  writeEnabledOverride?: boolean;
   /** Commit message ; defaut "patch: <title>". */
   commitMessage?: string;
 }
@@ -75,10 +78,13 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     });
   }
 
-  // 2. Gate write — toutes les conditions PR3 incluant sandbox_active.
+  // 2. Gate write — toutes les conditions PR3 incluant
+  //    REAL_WORKSPACE_SANDBOX_WIRED (qui est hardcodé false en PR3, donc
+  //    en prod cette route renverra "workspace write executor not wired
+  //    yet" tant que PR4+ n'a pas câblé le mount Docker).
   const { repoPathCanonical } = assertWriteAllowed({
     project: input.project,
-    sandboxActiveOverride: input.sandboxActiveOverride,
+    writeEnabledOverride: input.writeEnabledOverride,
     // pas de commandKey ici — apply n'est pas une commande user, c'est
     // une opération applicative gated par le statut "approved".
   });

@@ -92,12 +92,12 @@ describe("applyPatchProposal — refus", () => {
       baseRef,
     });
     await assert.rejects(
-      applyPatchProposal({ project, patch, sandboxActiveOverride: true }),
+      applyPatchProposal({ project, patch, writeEnabledOverride: true }),
       (e: unknown) => e instanceof PatchApplyError && e.reason.includes("non approved"),
     );
   });
 
-  it("refuse si sandbox inactive (gate)", async () => {
+  it("refuse en prod (wired=false hardcodé) — message 'not wired yet'", async () => {
     const { project, baseRef, diff } = await setupRepoWithFile("apply-sandbox-off");
     const patch = createPatchProposal({
       projectId: project.id, title: "T", diffText: diff, baseRef,
@@ -107,7 +107,28 @@ describe("applyPatchProposal — refus", () => {
     delete process.env.BOBY_SANDBOX_ACTIVE;
     await assert.rejects(
       applyPatchProposal({ project, patch: approved }),
-      (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("sandbox"),
+      (e: unknown) =>
+        e instanceof WriteRefusedError &&
+        e.reason === "workspace write executor not wired yet",
+    );
+  });
+
+  it("refuse même si BOBY_SANDBOX_ACTIVE=true (wired prioritaire)", async () => {
+    // Cas critique audit Bibi : opt-in fait + on suppose Docker dispo
+    // → quand même 403 "not wired yet". Personne ne doit jamais croire
+    // que opt-in suffit.
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-optin-but-not-wired");
+    const patch = createPatchProposal({
+      projectId: project.id, title: "T", diffText: diff, baseRef,
+    });
+    approve(patch.id);
+    const approved = fetchPatch(patch.id);
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    await assert.rejects(
+      applyPatchProposal({ project, patch: approved }),
+      (e: unknown) =>
+        e instanceof WriteRefusedError &&
+        e.reason === "workspace write executor not wired yet",
     );
   });
 
@@ -121,7 +142,7 @@ describe("applyPatchProposal — refus", () => {
     const approved = fetchPatch(patch.id);
     void baseRef;
     await assert.rejects(
-      applyPatchProposal({ project, patch: approved, sandboxActiveOverride: true }),
+      applyPatchProposal({ project, patch: approved, writeEnabledOverride: true }),
       (e: unknown) => e instanceof PatchApplyError && e.reason.includes("base_ref"),
     );
   });
@@ -137,7 +158,7 @@ describe("applyPatchProposal — refus", () => {
       applyPatchProposal({
         project: { ...project, id: "other-id" },
         patch: approved,
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof PatchApplyError && e.reason.includes("ne correspond pas"),
     );
@@ -159,7 +180,7 @@ describe("applyPatchProposal — refus", () => {
     approve(patch.id);
     const approved = fetchPatch(patch.id);
     await assert.rejects(
-      applyPatchProposal({ project, patch: approved, sandboxActiveOverride: true }),
+      applyPatchProposal({ project, patch: approved, writeEnabledOverride: true }),
       (e: unknown) => e instanceof PatchApplyError && e.reason.includes("apply --check"),
     );
   });
@@ -174,7 +195,7 @@ describe("applyPatchProposal — happy path (avec sandbox override)", () => {
     approve(patch.id);
     const approved = fetchPatch(patch.id);
     const result = await applyPatchProposal({
-      project, patch: approved, sandboxActiveOverride: true,
+      project, patch: approved, writeEnabledOverride: true,
     });
     assert.equal(result.applied, true);
     assert.ok(result.commitSha && result.commitSha !== baseRef, "nouveau commit");

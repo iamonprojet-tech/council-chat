@@ -12,7 +12,13 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 mkdirSync(process.env.BOBY_PROJECTS_ROOT, { recursive: true });
 
 const { db } = await import("../db.ts");
-const { assertWriteAllowed, WriteRefusedError, isSandboxActive } = await import("./guards.ts");
+const {
+  assertWriteAllowed,
+  WriteRefusedError,
+  isWriteEnabled,
+  getSandboxStatus,
+  REAL_WORKSPACE_SANDBOX_WIRED,
+} = await import("./guards.ts");
 const { ensureRepoExists } = await import("./workspace.ts");
 
 after(() => {
@@ -45,20 +51,24 @@ describe("assertWriteAllowed — projet manquant", () => {
     assert.throws(
       () => assertWriteAllowed({
         project: { id: "x", repo_path: null, slug: null },
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("repo_path"),
     );
   });
 });
 
-describe("assertWriteAllowed — sandbox", () => {
-  it("refuse si sandbox inactive (env not true)", async () => {
+describe("assertWriteAllowed — write gating", () => {
+  it("refuse si rien n'est setup (env vide) — priorité au message 'not wired yet'", async () => {
     const p = await makeProject("sandbox-off");
     delete process.env.BOBY_SANDBOX_ACTIVE;
+    // PR3 : wired=false est prioritaire dans la chaîne de messages, car
+    // c'est le SEUL check vraiment hardcodé et non-flippable par env.
     assert.throws(
       () => assertWriteAllowed({ project: p }),
-      (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("sandbox"),
+      (e: unknown) =>
+        e instanceof WriteRefusedError &&
+        e.reason === "workspace write executor not wired yet",
     );
   });
 
@@ -71,10 +81,33 @@ describe("assertWriteAllowed — sandbox", () => {
     );
   });
 
-  it("accepte si override true (skip Docker check)", async () => {
+  it("accepte si writeEnabledOverride=true (simule futur câblage PR4+)", async () => {
+    // CETTE OPTION N'EXISTE QUE POUR LES TESTS — elle simule le state
+    // post-PR4 où Docker rootless est câblé. Aucun code prod ne doit la
+    // passer.
     const p = await makeProject("sandbox-override");
-    const r = assertWriteAllowed({ project: p, sandboxActiveOverride: true });
+    const r = assertWriteAllowed({ project: p, writeEnabledOverride: true });
     assert.ok(r.repoPathCanonical.endsWith("/sandbox-override/repo"));
+  });
+});
+
+describe("assertWriteAllowed — REAL_WORKSPACE_SANDBOX_WIRED gate (audit Bibi post-PR3)", () => {
+  it("REAL_WORKSPACE_SANDBOX_WIRED est false en PR3 (hardcodé)", () => {
+    assert.equal(REAL_WORKSPACE_SANDBOX_WIRED, false, "PR3 ne câble pas l'executor — doit rester false");
+  });
+
+  it("refuse avec message 'workspace write executor not wired yet' même si BOBY_SANDBOX_ACTIVE=true", async () => {
+    // Cas critique audit Bibi : si Docker devient dispo + opt-in fait,
+    // le write doit RESTER bloqué tant que wired=false. Le message
+    // d'erreur doit être explicite pour ne pas tromper Bibi.
+    const p = await makeProject("wired-gate");
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    assert.throws(
+      () => assertWriteAllowed({ project: p }),
+      (e: unknown) =>
+        e instanceof WriteRefusedError &&
+        e.reason === "workspace write executor not wired yet",
+    );
   });
 });
 
@@ -84,7 +117,7 @@ describe("assertWriteAllowed — path traversal / symlink", () => {
     assert.throws(
       () => assertWriteAllowed({
         project: { id: "x", repo_path: "/tmp", slug: "bad" },
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("traversal"),
     );
@@ -97,7 +130,7 @@ describe("assertWriteAllowed — path traversal / symlink", () => {
     assert.throws(
       () => assertWriteAllowed({
         project: { id: "x", repo_path: sym, slug: "evil" },
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("traversal"),
     );
@@ -108,7 +141,7 @@ describe("assertWriteAllowed — path traversal / symlink", () => {
     assert.throws(
       () => assertWriteAllowed({
         project: { id: "x", repo_path: join(process.env.BOBY_PROJECTS_ROOT!, "does-not-exist"), slug: "ghost" },
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("realpath"),
     );
@@ -123,7 +156,7 @@ describe("assertWriteAllowed — allowlist commandes", () => {
         project: p,
         commandKey: "rm.rf",
         allowlist: new Set(["git.status", "npm.test"]),
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("allowlist"),
     );
@@ -136,7 +169,7 @@ describe("assertWriteAllowed — allowlist commandes", () => {
         project: p,
         commandKey: "anything",
         allowlist: new Set(),
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof WriteRefusedError,
     );
@@ -148,22 +181,32 @@ describe("assertWriteAllowed — allowlist commandes", () => {
       project: p,
       commandKey: "git.status",
       allowlist: new Set(["git.status"]),
-      sandboxActiveOverride: true,
+      writeEnabledOverride: true,
     });
     assert.ok(r.repoPathCanonical);
   });
 });
 
-describe("isSandboxActive", () => {
-  it("false si env != true", () => {
+describe("isWriteEnabled / getSandboxStatus", () => {
+  it("isWriteEnabled = false par défaut en prod (wired=false)", () => {
     delete process.env.BOBY_SANDBOX_ACTIVE;
-    assert.equal(isSandboxActive(), false);
-    process.env.BOBY_SANDBOX_ACTIVE = "false";
-    assert.equal(isSandboxActive(), false);
-    process.env.BOBY_SANDBOX_ACTIVE = "yes";
-    assert.equal(isSandboxActive(), false);
+    assert.equal(isWriteEnabled(), false);
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    // Même avec opt-in true, wired=false → writeEnabled doit rester false.
+    assert.equal(isWriteEnabled(), false, "wired gate doit dominer");
   });
 
-  // Note : on ne teste pas le cas "Docker dispo" parce que ça dépend de
-  // l'env de test — couvert par les tests inject quand le service tourne.
+  it("getSandboxStatus expose realWorkspaceSandboxWired:false + writeEnabled:false", () => {
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    const s = getSandboxStatus();
+    assert.equal(s.optIn, true);
+    assert.equal(s.realWorkspaceSandboxWired, false, "PR3 — wired hardcodé false");
+    assert.equal(s.writeEnabled, false, "wired=false force writeEnabled=false");
+  });
+
+  it("aucun test ne doit laisser croire que opt-in seul = prod prête", () => {
+    // Vérification documentaire : opt-in vrai sans wired ne suffit pas.
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    assert.equal(isWriteEnabled(), false);
+  });
 });

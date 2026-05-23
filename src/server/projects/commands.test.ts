@@ -50,12 +50,14 @@ describe("ALLOWLIST", () => {
 });
 
 describe("runProjectCommand — refus", () => {
-  it("refuse si sandbox inactive (gate)", async () => {
+  it("refuse en prod (wired=false hardcodé) — message 'not wired yet'", async () => {
     const p = await makeProject("cmd-sandbox-off");
     delete process.env.BOBY_SANDBOX_ACTIVE;
     await assert.rejects(
       runProjectCommand({ project: p, commandKey: "git.status" }),
-      (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("sandbox"),
+      (e: unknown) =>
+        e instanceof WriteRefusedError &&
+        e.reason === "workspace write executor not wired yet",
     );
   });
 
@@ -65,9 +67,23 @@ describe("runProjectCommand — refus", () => {
       runProjectCommand({
         project: p,
         commandKey: "rm.rf",
-        sandboxActiveOverride: true,
+        writeEnabledOverride: true,
       }),
       (e: unknown) => e instanceof WriteRefusedError && e.reason.includes("allowlist"),
+    );
+  });
+
+  it("refuse même si BOBY_SANDBOX_ACTIVE=true (wired prioritaire)", async () => {
+    // Vecteur critique Bibi : opt-in fait + on suppose Docker dispo
+    // → quand même 403 "not wired yet". Personne ne doit jamais croire
+    // que opt-in suffit.
+    const p = await makeProject("cmd-optin-but-not-wired");
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    await assert.rejects(
+      runProjectCommand({ project: p, commandKey: "git.status" }),
+      (e: unknown) =>
+        e instanceof WriteRefusedError &&
+        e.reason === "workspace write executor not wired yet",
     );
   });
 });
@@ -80,7 +96,7 @@ describe("runProjectCommand — exec (avec sandbox override)", () => {
     const r = await runProjectCommand({
       project: p,
       commandKey: "git.status",
-      sandboxActiveOverride: true,
+      writeEnabledOverride: true,
     });
     assert.equal(r.ok, true);
     assert.equal(r.exitCode, 0);
@@ -92,7 +108,7 @@ describe("runProjectCommand — exec (avec sandbox override)", () => {
     await runProjectCommand({
       project: p,
       commandKey: "git.status",
-      sandboxActiveOverride: true,
+      writeEnabledOverride: true,
     });
     const evs = listAuditEvents(50).filter((e) => e.kind === "project.command.executed");
     assert.ok(evs.length >= 1, "au moins un audit event commande");
@@ -110,7 +126,7 @@ describe("runProjectCommand — exec (avec sandbox override)", () => {
       project: p,
       commandKey: "git.status",
       timeoutMs: 1,
-      sandboxActiveOverride: true,
+      writeEnabledOverride: true,
     });
     // Soit timedOut, soit OK très rapide selon CPU/cache
     if (!r.ok) {
