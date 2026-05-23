@@ -24,6 +24,7 @@ import {
   setConvServerState,
 } from "./state.ts";
 import { TavilyAdapter } from "./adapters/tavily.ts";
+import { FilesystemAdapter } from "./adapters/filesystem.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -35,9 +36,12 @@ import type {
 
 const ADAPTERS = new Map<McpServerId, ToolAdapter>();
 
-// Bootstrap statique : seul Tavily est livré en PR74. Les autres servers
-// (filesystem, github, playwright, e2b) viennent en PR75-78.
+// Bootstrap statique :
+// - PR74 : tavily (REST)
+// - PR75 : filesystem (vrai protocole MCP JSON-RPC stdio)
+// - PR76+ : github, playwright, e2b
 ADAPTERS.set("tavily", new TavilyAdapter());
+ADAPTERS.set("filesystem", new FilesystemAdapter());
 
 export function getAdapter(server: McpServerId): ToolAdapter | undefined {
   return ADAPTERS.get(server);

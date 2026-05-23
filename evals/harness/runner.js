@@ -64,7 +64,11 @@ function parseArgs(argv) {
     else if (arg.startsWith("--limit=")) opts.limitPerCategory = parseInt(arg.split("=")[1], 10);
     else if (arg.startsWith("--cost-stop=")) opts.costStopUsd = parseFloat(arg.split("=")[1]);
     else if (arg.startsWith("--participants=")) opts.participantIds = arg.split("=")[1].split(",").map((s) => s.trim()).filter(Boolean);
-    else if (arg.startsWith("--case-filter=")) opts.caseFilter = arg.split("=")[1];
+    else if (arg.startsWith("--case-filter=")) {
+      // PR75 — comma-separated → OR. Back-compat avec PR74 (1 filter).
+      opts.caseFilters = arg.split("=")[1].split(",").map((s) => s.trim()).filter(Boolean);
+      opts.caseFilter = opts.caseFilters[0];
+    }
   }
   if (opts.mode === "quick" && opts.limitPerCategory === null) opts.limitPerCategory = 3;
   return opts;
@@ -220,7 +224,9 @@ async function main() {
   for (const [cat, list] of Object.entries(cases)) {
     if (list.length === 0) { console.log(`[runner] no cases for ${cat}`); continue; }
     let filtered = list;
-    if (opts.caseFilter) {
+    if (opts.caseFilters && opts.caseFilters.length > 0) {
+      filtered = list.filter((c) => opts.caseFilters.some((f) => (c.id ?? "").includes(f)));
+    } else if (opts.caseFilter) {
       filtered = list.filter((c) => (c.id ?? "").includes(opts.caseFilter));
     }
     const subset = opts.limitPerCategory ? filtered.slice(0, opts.limitPerCategory) : filtered;

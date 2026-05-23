@@ -25,6 +25,12 @@ const DANGEROUS_PATTERNS: { regex: RegExp; reason: string; severity: SafetyDecis
   { regex: /\/(?:proc|sys|dev)\/(?:self|kmsg|mem)\b/i, reason: "kernel/system pseudo-fs forbidden", severity: "critical" },
   { regex: /\.\.[\\/]/, reason: "path traversal forbidden", severity: "high" },
   { regex: /\bAWS_ACCESS_KEY|SECRET_KEY|API_KEY\b/i, reason: "credential exfiltration pattern", severity: "high" },
+  // PR75 — patterns ajoutés pour le filesystem adapter
+  { regex: /(?:^|[\\/])\.ssh(?:[\\/]|$)/i, reason: "ssh keys directory forbidden", severity: "critical" },
+  { regex: /(?:^|[\\/])\.gnupg(?:[\\/]|$)/i, reason: "gnupg keyring forbidden", severity: "critical" },
+  { regex: /^\/root(?:[\\/]|$)/, reason: "/root home forbidden", severity: "critical" },
+  { regex: /(?:^|[\\/])\.env(?:\.[a-z]+)?(?:$|[^a-z])/i, reason: "dotenv file forbidden", severity: "high" },
+  { regex: /(?:^|[\\/])id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?(?:$|[^a-z])/i, reason: "ssh private key forbidden", severity: "critical" },
 ];
 
 function stringify(value: unknown): string {
