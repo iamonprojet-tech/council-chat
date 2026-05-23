@@ -158,6 +158,37 @@ db.exec(`
 try { db.exec("ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id, updated_at)"); } catch { /* déjà là */ }
 
+// --- PR2 : project workspace (slug + repo_path + patch_proposals) ---------
+// `slug` est un identifiant URL-safe stable, unique. Format imposé :
+//   ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$   — voir projects/workspace.ts.
+// `repo_path` est résolu et géré par boby : sous /var/lib/boby/projects/<slug>/repo.
+// Différent de `root_path` (qui pouvait pointer un dossier utilisateur arbitraire).
+try { db.exec("ALTER TABLE projects ADD COLUMN slug TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE projects ADD COLUMN repo_path TEXT"); } catch { /* déjà là */ }
+// Index UNIQUE partial : ignore les projets historiques sans slug (NULL).
+try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uniq_projects_slug ON projects(slug) WHERE slug IS NOT NULL"); } catch { /* déjà là */ }
+
+// `patch_proposals` : un patch (diff unifié) suggéré par un agent ou humain,
+// en attente d'approval Bibi. PR2 ne fait PAS git apply — c'est PR3.
+// L'état applicatif vit en DB ; le contenu textuel du diff est stocké tel
+// quel (pas de blob disque) pour audit/rejouabilité.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS patch_proposals (
+    id              TEXT PRIMARY KEY,
+    project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title           TEXT NOT NULL,
+    diff_text       TEXT NOT NULL,
+    base_ref        TEXT,                                      -- HEAD au moment de la création (sha)
+    author          TEXT NOT NULL DEFAULT 'agent',             -- agent | user | <agent-id>
+    status          TEXT NOT NULL DEFAULT 'pending',           -- pending | approved | rejected
+    created_at      TEXT NOT NULL,
+    decided_at      TEXT,
+    decision_reason TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_patch_proposals_project ON patch_proposals(project_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_patch_proposals_status ON patch_proposals(status, created_at DESC);
+`);
+
 // --- v0.3 : Project Memory (fusion Bibi-Graph + Project Memory) ------------
 // Fiche vivante par projet : stack, commandes, archi, conventions, pièges,
 // décisions. Permet à boby de maintenir une cohérence cross-projet.
@@ -333,6 +364,9 @@ export interface Project {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  // PR2 — slug unique stable côté URL + repo_path géré par boby (sous /var/lib/boby/projects).
+  slug: string | null;
+  repo_path: string | null;
 }
 
 export interface Message {
@@ -468,7 +502,13 @@ export function updateConversation(
 
 
 // --- Projets -----------------------------------------------------------
-export function createProject(name: string, rootPath: string | null, color?: string): Project {
+export function createProject(
+  name: string,
+  rootPath: string | null,
+  color?: string,
+  slug?: string | null,
+  repoPath?: string | null,
+): Project {
   const p: Project = {
     id: randomUUID(),
     name,
@@ -477,11 +517,24 @@ export function createProject(name: string, rootPath: string | null, color?: str
     created_at: now(),
     updated_at: now(),
     archived_at: null,
+    slug: slug ?? null,
+    repo_path: repoPath ?? null,
   };
   db.prepare(
-    "INSERT INTO projects (id,name,root_path,color,created_at,updated_at) VALUES (?,?,?,?,?,?)",
-  ).run(p.id, p.name, p.root_path, p.color, p.created_at, p.updated_at);
+    "INSERT INTO projects (id,name,root_path,color,created_at,updated_at,slug,repo_path) VALUES (?,?,?,?,?,?,?,?)",
+  ).run(p.id, p.name, p.root_path, p.color, p.created_at, p.updated_at, p.slug, p.repo_path);
   return p;
+}
+
+/** PR2 : lookup par slug pour valider unicité avant insertion. */
+export function getProjectBySlug(slug: string): Project | null {
+  return (db.prepare("SELECT * FROM projects WHERE slug = ?").get(slug) as unknown as Project) ?? null;
+}
+
+/** PR2 : tous les slugs existants (pour génération auto avec suffix). */
+export function listProjectSlugs(): string[] {
+  const rows = db.prepare("SELECT slug FROM projects WHERE slug IS NOT NULL").all() as Array<{ slug: string }>;
+  return rows.map((r) => r.slug);
 }
 
 export function listProjects(includeArchived = false): Project[] {
@@ -521,6 +574,75 @@ export function conversationsForProject(projectId: string): Conversation[] {
   return db
     .prepare("SELECT * FROM conversations WHERE project_id = ? ORDER BY updated_at DESC")
     .all(projectId) as unknown as Conversation[];
+}
+
+// --- PR2 : patch_proposals -------------------------------------------------
+export interface PatchProposal {
+  id: string;
+  project_id: string;
+  title: string;
+  diff_text: string;
+  base_ref: string | null;
+  author: string;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+  decided_at: string | null;
+  decision_reason: string | null;
+}
+
+export function createPatchProposal(input: {
+  projectId: string;
+  title: string;
+  diffText: string;
+  baseRef?: string | null;
+  author?: string;
+}): PatchProposal {
+  const row: PatchProposal = {
+    id: randomUUID(),
+    project_id: input.projectId,
+    title: input.title,
+    diff_text: input.diffText,
+    base_ref: input.baseRef ?? null,
+    author: input.author ?? "agent",
+    status: "pending",
+    created_at: now(),
+    decided_at: null,
+    decision_reason: null,
+  };
+  db.prepare(
+    "INSERT INTO patch_proposals (id,project_id,title,diff_text,base_ref,author,status,created_at,decided_at,decision_reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
+  ).run(
+    row.id, row.project_id, row.title, row.diff_text, row.base_ref,
+    row.author, row.status, row.created_at, row.decided_at, row.decision_reason,
+  );
+  return row;
+}
+
+export function listPatchProposals(projectId: string): PatchProposal[] {
+  return db
+    .prepare("SELECT * FROM patch_proposals WHERE project_id = ? ORDER BY created_at DESC")
+    .all(projectId) as unknown as PatchProposal[];
+}
+
+export function getPatchProposal(id: string): PatchProposal | null {
+  return (db.prepare("SELECT * FROM patch_proposals WHERE id = ?").get(id) as unknown as PatchProposal) ?? null;
+}
+
+/**
+ * PR2 : décide d'un patch. Idempotent : ne change pas le statut s'il est
+ * déjà décidé. Retourne true si la décision a été appliquée (premier vote).
+ */
+export function decidePatchProposal(
+  id: string,
+  decision: "approved" | "rejected",
+  reason: string | null,
+): boolean {
+  const r = db
+    .prepare(
+      "UPDATE patch_proposals SET status = ?, decided_at = ?, decision_reason = ? WHERE id = ? AND status = 'pending'",
+    )
+    .run(decision, now(), reason, id);
+  return (r.changes ?? 0) === 1;
 }
 
 export function setContextPath(id: string, contextPath: string | null): boolean {
