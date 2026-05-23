@@ -21,6 +21,8 @@ import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
+import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
+import BobyClaudeThemeV3Monolith from "./components/cockpit/BobyClaudeThemeV3Monolith.tsx";
 
 
 interface WoState {
@@ -30,6 +32,20 @@ interface WoState {
 }
 
 export function App(): React.ReactElement {
+  // Feature flag refonte UI V3 (cf docs/boby_claude_theme_v3.jsx).
+  // Activation via ?v3=1 dans l'URL — pas de localStorage, pas de cookie,
+  // l'URL est la seule source de vérité tant que la V3 n'est pas validée
+  // bout en bout. Calculé une fois au mount (URL ne change pas en cours
+  // de session sans reload), donc useMemo([], []).
+  const v3Flag = useMemo<"" | "1" | "monolith">(() => {
+    if (typeof window === "undefined") return "";
+    const v = new URLSearchParams(window.location.search).get("v3");
+    if (v === "1") return "1";
+    if (v === "monolith") return "monolith";
+    return "";
+  }, []);
+  const isV3 = v3Flag === "1";
+
   const [authState, setAuthState] = useState<"checking" | "anon" | "authed">("checking");
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
   const [connected, setConnected] = useState(false);
@@ -744,6 +760,17 @@ export function App(): React.ReactElement {
       }
     }
   };
+
+  // V3 feature flag : si ?v3=1, on bypass le legacy et on rend le CockpitShell.
+  // ?v3=monolith → BobyClaudeThemeV3Monolith (diagnostic, maquette inline).
+  // Tous les hooks au-dessus ont été appelés normalement (ordre des hooks
+  // préservé entre les renders), seul le JSX legacy ne s'exécute pas.
+  if (v3Flag === "monolith") {
+    return <BobyClaudeThemeV3Monolith />;
+  }
+  if (isV3) {
+    return <CockpitShell />;
+  }
 
   if (authState === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;

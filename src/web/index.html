@@ -2,7 +2,9 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>boby — cockpit IA local</title>
     <script>
       // Kill-switch SW + caches (bug textarea 21 mai 2026 — refonte UI cassée).
@@ -12,7 +14,7 @@
       // push subscription côté serveur (audit Codex PR #26 P2).
       (function () {
         if (!('serviceWorker' in navigator)) return;
-        var FLAG = 'boby-sw-kill-v6';
+        var FLAG = 'boby-sw-kill-v7';
         try {
           if (localStorage.getItem(FLAG) === 'done') return;
         } catch (_) { /* localStorage indisponible (mode privé strict) */ }
@@ -40,6 +42,10 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
   </head>
