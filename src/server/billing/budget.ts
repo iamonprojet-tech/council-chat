@@ -1,0 +1,147 @@
+// Budget cap quotidien pour les calls agent (claude/codex).
+//
+// Avant chaque spawn :
+//   1. `assertWithinBudget(estimatedUsd)` : throw BudgetExceededError si
+//      le total du jour + estimatedUsd dépasserait BOBY_DAILY_BUDGET_USD.
+//   2. (post-spawn) `recordAgentCall(agent, kind, estimatedUsd)` : upsert
+//      dans daily_agent_calls pour le jour courant.
+//
+// Estimation conservative (overcount = safe) :
+//   - claude pipeline : $0.05 (Sonnet 4.6, ~10K tokens in + 5K out)
+//   - codex pipeline  : $0.10 (gpt-5, plus cher)
+//   - claude council  : $0.03 (prompt court + verdict bref)
+//   - codex council   : $0.05
+//   - claude chat     : $0.01 (juste classifier ou réponse courte)
+//
+// L'estimate ne reflète pas le vrai usage — il sera affiné quand
+// claude --output-format=json sera utilisé (issue future).
+//
+// Budget default : 5 USD/jour. Override via BOBY_DAILY_BUDGET_USD.
+
+import { db } from "../db.ts";
+
+export type AgentName = "claude" | "codex";
+export type CallKind = "pipeline" | "council" | "chat";
+
+const DEFAULT_BUDGET_USD = 5;
+
+// Estimation par (agent, kind) — conservative (overcount = safe).
+const ESTIMATES_USD: Record<AgentName, Record<CallKind, number>> = {
+  claude: { pipeline: 0.05, council: 0.03, chat: 0.01 },
+  codex:  { pipeline: 0.10, council: 0.05, chat: 0.05 },
+};
+
+export class BudgetExceededError extends Error {
+  readonly dailyTotalUsd: number;
+  readonly budgetUsd: number;
+  readonly wouldSpendUsd: number;
+
+  constructor(dailyTotalUsd: number, budgetUsd: number, wouldSpendUsd: number) {
+    super(
+      `Budget quotidien dépassé : déjà $${dailyTotalUsd.toFixed(3)} dépensés, ` +
+      `tentative de $${wouldSpendUsd.toFixed(3)} de plus, cap = $${budgetUsd.toFixed(2)}/jour`,
+    );
+    this.name = "BudgetExceededError";
+    this.dailyTotalUsd = dailyTotalUsd;
+    this.budgetUsd = budgetUsd;
+    this.wouldSpendUsd = wouldSpendUsd;
+  }
+}
+
+/**
+ * Estimation du coût d'un call. Centralisé pour cohérence.
+ */
+export function estimateCallCostUsd(agent: AgentName, kind: CallKind): number {
+  return ESTIMATES_USD[agent][kind];
+}
+
+/**
+ * Budget quotidien en USD. Default 5 USD, override via env.
+ */
+export function getDailyBudgetUsd(): number {
+  const raw = process.env.BOBY_DAILY_BUDGET_USD;
+  if (!raw) return DEFAULT_BUDGET_USD;
+  const parsed = parseFloat(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_BUDGET_USD;
+  return parsed;
+}
+
+/**
+ * Somme des coûts estimés enregistrés aujourd'hui (UTC).
+ */
+export function getDailyCostUsd(dayKey = todayKey()): number {
+  const row = db
+    .prepare("SELECT COALESCE(SUM(estimated_usd), 0) AS total FROM daily_agent_calls WHERE day_key = ?")
+    .get(dayKey) as { total: number };
+  return row.total ?? 0;
+}
+
+/**
+ * Détail par (agent, kind) du jour — pour `/budget` Telegram et debug.
+ */
+export interface DailyBudgetBreakdown {
+  dayKey: string;
+  totalUsd: number;
+  budgetUsd: number;
+  rows: Array<{ agent: AgentName; kind: CallKind; count: number; estimatedUsd: number }>;
+}
+
+export function getDailyBudgetBreakdown(dayKey = todayKey()): DailyBudgetBreakdown {
+  const rows = db
+    .prepare(
+      "SELECT agent, kind, count, estimated_usd FROM daily_agent_calls WHERE day_key = ? ORDER BY agent, kind",
+    )
+    .all(dayKey) as Array<{ agent: AgentName; kind: CallKind; count: number; estimated_usd: number }>;
+  const totalUsd = rows.reduce((acc, r) => acc + r.estimated_usd, 0);
+  return {
+    dayKey,
+    totalUsd,
+    budgetUsd: getDailyBudgetUsd(),
+    rows: rows.map((r) => ({
+      agent: r.agent,
+      kind: r.kind,
+      count: r.count,
+      estimatedUsd: r.estimated_usd,
+    })),
+  };
+}
+
+/**
+ * Throw BudgetExceededError si dépenser `estimatedUsd` aujourd'hui
+ * ferait passer le total au-dessus du cap. À appeler AVANT chaque spawn.
+ *
+ * No-op si BOBY_DAILY_BUDGET_USD=0 (désactivation explicite).
+ */
+export function assertWithinBudget(estimatedUsd: number): void {
+  const budgetUsd = getDailyBudgetUsd();
+  if (budgetUsd === 0) return; // cap désactivé
+  const dailyTotal = getDailyCostUsd();
+  if (dailyTotal + estimatedUsd > budgetUsd) {
+    throw new BudgetExceededError(dailyTotal, budgetUsd, estimatedUsd);
+  }
+}
+
+/**
+ * Enregistre un call agent. Upsert (incrémente count + estimatedUsd
+ * pour la clé composite jour/agent/kind).
+ */
+export function recordAgentCall(
+  agent: AgentName,
+  kind: CallKind,
+  estimatedUsd: number = estimateCallCostUsd(agent, kind),
+): void {
+  const dayKey = todayKey();
+  db.prepare(
+    `INSERT INTO daily_agent_calls (day_key, agent, kind, count, estimated_usd)
+     VALUES (?, ?, ?, 1, ?)
+     ON CONFLICT (day_key, agent, kind) DO UPDATE SET
+       count = count + 1,
+       estimated_usd = estimated_usd + excluded.estimated_usd`,
+  ).run(dayKey, agent, kind, estimatedUsd);
+}
+
+// --- Helpers --------------------------------------------------------------
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}

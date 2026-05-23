@@ -115,6 +115,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
 `);
 
+// AH4 (audit auth v0.4) : visibilité sur les sessions actives.
+// IP source (Tailscale 100.x.x.x) + user-agent + revoked_at pour tracer
+// les sessions sans casser l'existant. Migrations idempotentes.
+try { db.exec("ALTER TABLE auth_sessions ADD COLUMN ip TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE auth_sessions ADD COLUMN revoked_at TEXT"); } catch { /* déjà là */ }
+try { db.exec("CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked ON auth_sessions(revoked_at)"); } catch { /* déjà là */ }
+
 // Migration approval one-shot sur work_orders.
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_by_run_id TEXT"); } catch { /* déjà là */ }
@@ -236,6 +244,28 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_telegram_chat_history_chat
     ON telegram_chat_history(chat_id, created_at DESC);
+`);
+
+// --- s3 : budget cap quotidien --------------------------------------------
+// Track chaque call agent (claude/codex) + chaque call council pour
+// estimer le coût quotidien. Si BOBY_DAILY_BUDGET_USD est dépassé, on
+// refuse les nouveaux spawns avec un message Telegram explicite à
+// Bibi. Évite runaway de coûts (claude boucle, agent broken, etc.).
+//
+// Estimation imprécise mais conservative : claude $0.05/call,
+// codex $0.10/call. Les vrais coûts seront < ces estimates, donc on
+// se trompe en SAFE direction. Pour précision future : parser
+// `claude --output-format=json` qui retourne `{usage: {...}}`.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS daily_agent_calls (
+    day_key       TEXT NOT NULL,           -- ISO YYYY-MM-DD
+    agent         TEXT NOT NULL,           -- claude | codex
+    kind          TEXT NOT NULL,           -- pipeline | council | chat
+    count         INTEGER NOT NULL DEFAULT 0,
+    estimated_usd REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (day_key, agent, kind)
+  );
+  CREATE INDEX IF NOT EXISTS idx_daily_agent_calls_day ON daily_agent_calls(day_key);
 `);
 
 // --- s3 : council deploy gate ---------------------------------------------
@@ -365,6 +395,9 @@ export interface AuthSession {
   created_at: string;
   expires_at: string;
   last_seen_at: string;
+  ip: string | null;
+  user_agent: string | null;
+  revoked_at: string | null;
 }
 
 export interface RunAttempt {
@@ -813,7 +846,10 @@ export function pruneClientCommands(): void {
 // ---------------------------------------------------------------------------
 // Sessions d'authentification (cookie HttpOnly côté UI)
 // ---------------------------------------------------------------------------
-export function createAuthSession(ttlSeconds: number): AuthSession {
+export function createAuthSession(
+  ttlSeconds: number,
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+): AuthSession {
   const created = now();
   const expires = new Date(Date.now() + ttlSeconds * 1000).toISOString();
   const row: AuthSession = {
@@ -821,10 +857,13 @@ export function createAuthSession(ttlSeconds: number): AuthSession {
     created_at: created,
     expires_at: expires,
     last_seen_at: created,
+    ip: meta.ip ?? null,
+    user_agent: meta.userAgent ?? null,
+    revoked_at: null,
   };
   db.prepare(
-    "INSERT INTO auth_sessions (id, created_at, expires_at, last_seen_at) VALUES (?,?,?,?)",
-  ).run(row.id, row.created_at, row.expires_at, row.last_seen_at);
+    "INSERT INTO auth_sessions (id, created_at, expires_at, last_seen_at, ip, user_agent, revoked_at) VALUES (?,?,?,?,?,?,?)",
+  ).run(row.id, row.created_at, row.expires_at, row.last_seen_at, row.ip, row.user_agent, row.revoked_at);
   return row;
 }
 
@@ -834,6 +873,8 @@ export function getAuthSession(id: string, slideTtlSeconds = 12 * 3600): AuthSes
     | AuthSession
     | undefined;
   if (!r) return null;
+  // AH4 : session révoquée explicitement → invalide même si pas encore expirée.
+  if (r.revoked_at) return null;
   if (r.expires_at < now()) {
     db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
     return null;
@@ -847,12 +888,37 @@ export function getAuthSession(id: string, slideTtlSeconds = 12 * 3600): AuthSes
   return { ...r, last_seen_at: seen, expires_at: expires };
 }
 
+/**
+ * AH4 : on marque `revoked_at` au lieu de DELETE pour garder une trace
+ * audit. Le pruning supprimera la ligne plus tard.
+ */
 export function revokeAuthSession(id: string): void {
-  db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
+  db.prepare(
+    "UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+  ).run(now(), id);
 }
 
+/**
+ * Supprime les sessions expirées ou révoquées depuis plus de 7 jours.
+ * Garde un peu d'historique pour audit.
+ */
 export function pruneAuthSessions(): void {
-  db.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").run(now());
+  const cutoff = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  db.prepare(
+    "DELETE FROM auth_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)",
+  ).run(now(), cutoff);
+}
+
+/**
+ * AH4 : liste des sessions actives (non révoquées, non expirées) pour
+ * l'endpoint /api/auth/sessions.
+ */
+export function listActiveAuthSessions(): AuthSession[] {
+  return db
+    .prepare(
+      "SELECT * FROM auth_sessions WHERE revoked_at IS NULL AND expires_at >= ? ORDER BY last_seen_at DESC",
+    )
+    .all(now()) as unknown as AuthSession[];
 }
 
 // ---------------------------------------------------------------------------
