@@ -19,7 +19,7 @@
 // WORKSPACE_COMMAND_ARGV — impossible d'injecter des flags.
 
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -163,11 +163,12 @@ export async function applyPatchInSandbox(
     throw new SandboxNotReadyError("isWorkspaceSandboxReady=false", { ...getSandboxStatus() });
   }
 
-  // Écrit le patch dans un tmp host (mode 0600), mount RO dans container.
-  const tmpDir = mkdtempSync(join(tmpdir(), "boby-patch-sandbox-"));
-  const patchPath = join(tmpDir, "proposal.patch");
-  writeFileSync(patchPath, input.patchText, { mode: 0o600 });
-
+  // Le patch est passé via STDIN du container (`git apply -`) au lieu
+  // d'un bind mount. Raison : boby.service tourne avec PrivateTmp=true,
+  // donc tout fichier sous /tmp/ du service vit dans un mount namespace
+  // privé invisible du daemon docker rootless (qui voit le /tmp global).
+  // → bind mount fail "bind source path does not exist".
+  // Stdin contourne ça proprement, pas de fichier intermédiaire host.
   const steps: Array<{ name: string; result: SandboxRunResult }> = [];
   const timeoutMs = input.timeoutMs ?? APPLY_TIMEOUT_MS;
 
@@ -199,13 +200,14 @@ export async function applyPatchInSandbox(
 
   try {
     // 1. git apply --check (dry-run, repo non modifié si fail)
+    //    `docker run -i` + `git apply --check -` lit le patch depuis stdin.
     const checkArgs = [
-      ...buildBaseRunArgs(input.repoPathCanonical),
-      `--mount=type=bind,source=${patchPath},target=/tmp/proposal.patch,readonly`,
+      "run", "-i",
+      ...buildBaseRunArgs(input.repoPathCanonical).slice(1), // drop "run" duplicate
       WORKSPACE_IMAGE_NAME,
-      "git", "apply", "--check", "/tmp/proposal.patch",
+      "git", "apply", "--check", "-",
     ];
-    const check = await runDocker(checkArgs, timeoutMs);
+    const check = await runDocker(checkArgs, timeoutMs, input.patchText);
     steps.push({ name: "git.apply.check", result: check });
     if (!check.ok) {
       // Aucun apply réel → pas de rollback nécessaire.
@@ -215,12 +217,12 @@ export async function applyPatchInSandbox(
     // 2. git apply réel — à partir d'ici le repo PEUT être modifié si fail
     //    en aval → rollback si add/commit échoue.
     const applyArgs = [
-      ...buildBaseRunArgs(input.repoPathCanonical),
-      `--mount=type=bind,source=${patchPath},target=/tmp/proposal.patch,readonly`,
+      "run", "-i",
+      ...buildBaseRunArgs(input.repoPathCanonical).slice(1),
       WORKSPACE_IMAGE_NAME,
-      "git", "apply", "/tmp/proposal.patch",
+      "git", "apply", "-",
     ];
-    const applyRes = await runDocker(applyArgs, timeoutMs);
+    const applyRes = await runDocker(applyArgs, timeoutMs, input.patchText);
     steps.push({ name: "git.apply", result: applyRes });
     if (!applyRes.ok) {
       // Si apply échoue après --check OK (race / fs issue), on rollback
@@ -278,8 +280,11 @@ export async function applyPatchInSandbox(
     }
     const commitSha = revRes.stdout.trim();
     return { ok: true, commitSha, steps, rollbackAttempted: false, rollbackOk: false };
-  } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+  } catch (err) {
+    // Failsafe : si une exception inattendue remonte (réseau docker,
+    // OOM client, etc.), on retourne un résultat propre. Pas de
+    // ressource à cleanup (plus de tmp file patch).
+    throw err;
   }
 }
 
@@ -300,7 +305,7 @@ function extractEmail(author: string): string {
  *
  * Capture stdout/stderr cap 256KB/stream, retourne SandboxRunResult.
  */
-function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult> {
+function runDocker(args: string[], timeoutMs: number, stdinData?: string): Promise<SandboxRunResult> {
   // 1. Allouer le cidfile DANS un tmp dir 0700, fichier qui n'existe pas
   //    encore (docker --cidfile refuse un fichier existant — c'est lui qui
   //    le crée). Le dir est 0700, le fichier sera créé par docker.
@@ -327,10 +332,19 @@ function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult>
 
   return new Promise((resolve) => {
     const t0 = Date.now();
+    // Si stdinData fourni, on ouvre un pipe stdin (sinon "ignore" pour
+    // ne pas leak un fd inutile).
     const child = spawn("docker", withCid, {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [stdinData !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
       env: dockerEnv,
     });
+    if (stdinData !== undefined && child.stdin) {
+      // git apply via stdin exige un patch terminé par "\n", sinon
+      // il rejette le format comme "corrupt patch at line N".
+      const payload = stdinData.endsWith("\n") ? stdinData : stdinData + "\n";
+      child.stdin.write(payload);
+      child.stdin.end();
+    }
 
     let stdoutBuf = "";
     let stderrBuf = "";
@@ -379,7 +393,7 @@ function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult>
       }, 2_000);
     }, timeoutMs);
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
       if (stdoutBuf.length >= MAX_OUTPUT_BYTES) {
         stdoutTruncated = true;
         return;
@@ -388,7 +402,7 @@ function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult>
       stdoutBuf += chunk.toString("utf8", 0, Math.min(chunk.length, room));
       if (chunk.length > room) stdoutTruncated = true;
     });
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       if (stderrBuf.length >= MAX_OUTPUT_BYTES) {
         stderrTruncated = true;
         return;

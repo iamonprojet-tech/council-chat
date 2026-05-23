@@ -29,14 +29,21 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && rm -rf /var/lib/apt/lists/* \
  && node --version && npm --version && git --version
 
-# Utilisateur non-root pour double défense (en plus du userns rootless host).
-# uid 1000 pour matcher l'ownership des fichiers mountés depuis le host
-# (ubuntu uid 1000 sur le VPS).
-RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin boby
+# Audit Bibi PR5 : "non-root si compatible rootless". Avec un bind mount
+# RW d'un repo owned ubuntu(uid 1000) host, un USER non-root dans le
+# container ne peut PAS écrire (le user mapping userns rootless mappe
+# uid container → uid host distinct du propriétaire host des fichiers).
+#
+# Choix : on garde l'image SANS USER explicite. Le container tournera en
+# root container, MAIS via userns rootless ce "root" = uid 1000 host
+# (= ubuntu, le vrai propriétaire des fichiers). PAS le vrai root système.
+#
+# Défense en profondeur conservée par les flags docker run :
+#   --cap-drop=ALL, --network=none, --read-only, --no-new-privileges,
+#   --pids-limit, --memory, --cpus, mount unique repo.
+# Cf src/server/projects/workspace-sandbox.ts buildBaseRunArgs.
 
-# Configure git globalement pour ce user (committer name/email par défaut,
-# overridable via GIT_AUTHOR_NAME/EMAIL et GIT_COMMITTER_NAME/EMAIL).
-USER boby
+# Configure git globalement pour root container (= ubuntu host via userns).
 RUN git config --global user.name "boby" \
  && git config --global user.email "boby@local" \
  && git config --global init.defaultBranch main \

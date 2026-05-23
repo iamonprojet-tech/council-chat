@@ -190,3 +190,61 @@ describe("PR5 fix 2 — rollback type ApplyInSandboxResult expose rollbackAttemp
     assert.equal(typeof fake.rollbackOk, "boolean");
   });
 });
+
+describe("PR6 — patch via stdin (pas de bind mount /tmp/proposal.patch)", () => {
+  // Audit Bibi PR6 : le bind mount de /tmp/proposal.patch ne fonctionne
+  // PAS quand boby.service tourne avec PrivateTmp=true (le /tmp du
+  // service est dans un mount namespace privé invisible du daemon
+  // docker rootless). Le patch est désormais piped via stdin
+  // (`git apply -`). Ces tests garantissent qu'aucune régression ne
+  // ré-introduit le bind mount du patch.
+
+  it("buildBaseRunArgs ne contient AUCUN bind /tmp/proposal.patch", () => {
+    const args = _internals.buildBaseRunArgs("/var/lib/boby/projects/foo/repo");
+    // 1 seul --mount=type=bind autorisé : le repo.
+    const binds = args.filter((a) => a.startsWith("--mount=type=bind"));
+    assert.equal(binds.length, 1, "exactly one bind mount");
+    assert.ok(!binds[0].includes("proposal.patch"), "pas de patch tmp file mount");
+    assert.ok(!binds[0].includes("/tmp/proposal"), "pas de /tmp/proposal");
+  });
+
+  it("buildBaseRunArgs ne monte QUE repo_path en /workspace", () => {
+    const REPO = "/var/lib/boby/projects/test/repo";
+    const args = _internals.buildBaseRunArgs(REPO);
+    const bind = args.find((a) => a.startsWith("--mount=type=bind"));
+    assert.ok(bind);
+    assert.ok(bind!.includes(`source=${REPO}`));
+    assert.ok(bind!.includes("target=/workspace"));
+    // PAS de target=/tmp/* (patch ne doit pas y être monté)
+    assert.ok(!bind!.includes("target=/tmp"), "aucun mount sur /tmp");
+  });
+
+  it("WORKSPACE_COMMAND_ARGV ne contient PAS de référence à /tmp/proposal.patch", () => {
+    for (const [key, argv] of Object.entries(WORKSPACE_COMMAND_ARGV)) {
+      const argvStr = argv.join(" ");
+      assert.ok(
+        !argvStr.includes("/tmp/proposal.patch"),
+        `${key} ne doit pas référencer /tmp/proposal.patch`,
+      );
+    }
+  });
+});
+
+describe("PR6 — Dockerfile sans USER non-root (compat userns rootless)", () => {
+  // Audit Bibi PR6 : retrait du `USER boby` du Dockerfile justifié par
+  // l'incompatibilité avec le user mapping userns rootless + bind RW
+  // d'un repo owned ubuntu host. Test documentaire pour empêcher la
+  // ré-introduction par un futur agent.
+  //
+  // Ce test ne lit pas le Dockerfile (pas de FS access en test pur) — il
+  // documente l'invariant. La vérification réelle est dans le smoke
+  // build (deploy/sandbox/build-workspace-executor.sh).
+  it("flags docker run remplacent la défense USER non-root", () => {
+    const args = _internals.buildBaseRunArgs("/var/lib/boby/projects/x/repo");
+    // Ces 4 flags compensent l'absence de USER non-root dans le Dockerfile.
+    assert.ok(args.includes("--cap-drop=ALL"));
+    assert.ok(args.includes("--security-opt=no-new-privileges"));
+    assert.ok(args.includes("--read-only"));
+    assert.ok(args.includes("--network=none"));
+  });
+});
