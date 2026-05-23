@@ -58,6 +58,18 @@ export function safeEnv(opts: {
     if (v === undefined) continue;
     if (exact.has(k) || prefixes.some((p) => k.startsWith(p))) out[k] = v;
   }
+  // Certains CLI (kimi via `uv tool install`, autres outils Python user-scope)
+  // sont installés dans ~/.local/bin, absent du PATH systemd par défaut.
+  // On l'ajoute en queue pour qu'ils soient résolvables sans toucher au unit.
+  const home = out.HOME;
+  if (home) {
+    const userBin = `${home}/.local/bin`;
+    const currentPath = out.PATH ?? "";
+    const segments = currentPath.split(":");
+    if (!segments.includes(userBin)) {
+      out.PATH = currentPath ? `${currentPath}:${userBin}` : userBin;
+    }
+  }
   return out;
 }
 

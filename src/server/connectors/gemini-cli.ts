@@ -41,7 +41,11 @@ export class GeminiCliConnector implements Connector {
       prompt: string;
       contextPath?: string;
     };
-    const r = await runCli(CLI, ["-p", prompt], {
+    // --skip-trust : depuis gemini-cli 0.42, le CLI refuse de tourner dans
+    // un répertoire non « trusted » et bloque sur un prompt interactif quand
+    // on l'invoque headless → timeout à 180 s côté boby. On opte-out du check
+    // pour cette session ; le sandbox du process boby reste la barrière.
+    const r = await runCli(CLI, ["--skip-trust", "-p", prompt], {
       cwd: contextPath,
       timeoutMs: 180_000,
       env: safeEnv(ENV_PROFILES.gemini),

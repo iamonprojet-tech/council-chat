@@ -28,6 +28,7 @@ import {
   getProject,
   getWorkOrder,
   insertAuditEvent,
+  listActiveAuthSessions,
   listAuditEvents,
   listConversations,
   listMessages,
@@ -37,7 +38,14 @@ import {
   setContextPath,
   updateProject,
 } from "./db.ts";
-import { verifyAuthToken } from "./auth.ts";
+import {
+  getAuthTokenAgeDays,
+  isAuthTokenExpired,
+  rotateAuthToken,
+  TOKEN_MAX_AGE_DAYS,
+  verifyAuthToken,
+} from "./auth.ts";
+import { createLoginFailureTracker } from "./safety/auth_guards.ts";
 import { patchConversation } from "./handlers/conversations.ts";
 import { log } from "./logger.ts";
 import {
@@ -363,6 +371,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Map locale à l'instance buildApp() : aucune fuite d'état entre instances
   // (tests, multi-process si jamais on en lance plusieurs).
   const rateBuckets = new Map<string, { count: number; windowStart: number }>();
+
+  // AH3 (audit auth v0.4) : tracker bruteforce auth, scopé closure (idem).
+  // Le rate-limit générique au-dessus compte chaque tentative ; ce tracker-ci
+  // ne compte que les ÉCHECS et applique un lockout dur de 5min après 5
+  // échecs en 60s.
+  const loginFailures = createLoginFailureTracker();
   function checkRate(key: string, limit: number): boolean {
     const t = Date.now();
     const b = rateBuckets.get(key);
@@ -396,6 +410,17 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       const authed = isAuthed(req);
       if (!PUBLIC_PATHS.has(path) && !authed) {
         await reply.code(401).send({ error: "Non authentifié" });
+        return;
+      }
+      // AH3 : lockout bruteforce sur /api/auth/login — bloque AVANT toute
+      // tentative de verify (sinon un attaquant utilise le timing du verify
+      // pour mesurer son progrès).
+      if (path === "/api/auth/login" && loginFailures.isLocked(req.ip)) {
+        const retryAfterMs = loginFailures.retryAfterMs(req.ip);
+        await reply
+          .header("Retry-After", String(Math.ceil(retryAfterMs / 1000)))
+          .code(429)
+          .send({ error: "Trop d'échecs récents, IP temporairement bloquée." });
         return;
       }
       // Rate-limit : strict sur /api/auth/login (anti brute-force), généreux sinon.
@@ -496,14 +521,48 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // --- Authentification --------------------------------------------------
   app.post("/api/auth/login", async (req, reply) => {
     const { token } = (req.body ?? {}) as { token?: string };
+    const ip = req.ip ?? null;
+    const ua = (req.headers["user-agent"] as string | undefined) ?? null;
+
     if (typeof token !== "string" || !verifyAuthToken(token)) {
+      // AH3 : compte l'échec, lockout au seuil.
+      const ipKey = ip ?? "unknown";
+      const r = loginFailures.recordFailure(ipKey);
       insertAuditEvent("auth.login.failed", "anon", {
-        ip: req.ip ?? null,
-        ua: req.headers["user-agent"] ?? null,
+        ip,
+        ua,
+        failuresInWindow: r.failuresInWindow,
+        locked: r.locked,
       });
+      if (r.justLocked) {
+        insertAuditEvent("auth.bruteforce.detected", "system", {
+          ip,
+          ua,
+          failuresInWindow: r.failuresInWindow,
+        });
+      }
       return reply.code(401).send({ error: "Token invalide" });
     }
-    const session = createAuthSession(SESSION_TTL);
+
+    // AH2 : token expiré → on refuse le login, Bibi doit rotater.
+    if (isAuthTokenExpired()) {
+      const ageDays = getAuthTokenAgeDays();
+      insertAuditEvent("auth.token.expired", "system", {
+        ip,
+        ua,
+        ageDays,
+        maxAgeDays: TOKEN_MAX_AGE_DAYS,
+      });
+      return reply.code(401).send({
+        error: "token_expired",
+        message: `Token expiré (âge ${ageDays?.toFixed(1)}j > ${TOKEN_MAX_AGE_DAYS}j). Lance \`npm run rotate-token\` ou utilise POST /api/auth/rotate.`,
+      });
+    }
+
+    // AH3 : succès → reset compteur d'échecs pour cette IP.
+    loginFailures.recordSuccess(ip ?? "unknown");
+    // AH4 : on enregistre IP + user-agent dans la session.
+    const session = createAuthSession(SESSION_TTL, { ip, userAgent: ua });
     // Secure cookie activable via env quand on est servi en HTTPS (Tailscale
     // cert, reverse-proxy TLS, etc.). Audit Codex v0.2.0.
     const secureCookie =
@@ -515,10 +574,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       secure: secureCookie,
       maxAge: SESSION_TTL,
     });
-    insertAuditEvent("auth.login", session.id, {
-      ip: req.ip ?? null,
-      ua: req.headers["user-agent"] ?? null,
-    });
+    insertAuditEvent("auth.login", session.id, { ip, ua });
+    insertAuditEvent("auth.session.opened", session.id, { ip, ua });
     return { ok: true };
   });
 
@@ -527,6 +584,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (sid) {
       revokeAuthSession(sid);
       insertAuditEvent("auth.logout", sid, {});
+      insertAuditEvent("auth.session.closed", sid, { reason: "logout" });
     }
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
     return { ok: true };
@@ -536,9 +594,72 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const sid = req.cookies?.[SESSION_COOKIE];
     const session = sid ? getAuthSession(sid, SESSION_TTL) : null;
     // Ne pas exposer le sessionId (audit Codex v0.2.0).
+    // Expose tokenAgeDays pour permettre à l'UI de prévenir Bibi quand le
+    // token approche de l'expiration (warning à 25j par ex.).
+    const ageDays = getAuthTokenAgeDays();
     return session
-      ? { authenticated: true, expiresAt: session.expires_at }
+      ? {
+          authenticated: true,
+          expiresAt: session.expires_at,
+          tokenAgeDays: ageDays,
+          tokenMaxAgeDays: TOKEN_MAX_AGE_DAYS,
+        }
       : { authenticated: false };
+  });
+
+  // AH2 : rotation explicite du token maître. Demande authentification
+  // (cookie session valide) — Bibi doit donc être loggué avant que le
+  // token expire pour éviter le lock-out total. Renvoie le NOUVEAU token
+  // une seule fois pour qu'elle le copie. Audit event séparé.
+  app.post("/api/auth/rotate", async (req, reply) => {
+    const sid = req.cookies?.[SESSION_COOKIE] ?? "?";
+    const newToken = rotateAuthToken();
+    insertAuditEvent("auth.token.rotated", sid, {
+      ip: req.ip ?? null,
+      ua: req.headers["user-agent"] ?? null,
+    });
+    return reply.code(200).send({
+      ok: true,
+      newToken,
+      message:
+        "Token rotated. Copy it now — it won't be shown again. Old token revoked.",
+    });
+  });
+
+  // AH4 : liste les sessions actives (visibilité Bibi pour audit).
+  // Ne renvoie pas le sid complet — seulement un préfixe pour identifier
+  // sans permettre une attaque par devinette.
+  app.get("/api/auth/sessions", async (req) => {
+    const currentSid = req.cookies?.[SESSION_COOKIE] ?? null;
+    const sessions = listActiveAuthSessions();
+    return {
+      sessions: sessions.map((s) => ({
+        idPrefix: s.id.slice(0, 8),
+        createdAt: s.created_at,
+        lastSeenAt: s.last_seen_at,
+        expiresAt: s.expires_at,
+        ip: s.ip,
+        userAgent: s.user_agent,
+        isCurrent: s.id === currentSid,
+      })),
+    };
+  });
+
+  // AH4 : Bibi peut révoquer une session spécifique (panic button).
+  app.post("/api/auth/sessions/revoke", async (req, reply) => {
+    const { idPrefix } = (req.body ?? {}) as { idPrefix?: string };
+    if (typeof idPrefix !== "string" || idPrefix.length < 8) {
+      return reply.code(400).send({ error: "idPrefix (>=8 chars) requis" });
+    }
+    const sessions = listActiveAuthSessions();
+    const target = sessions.find((s) => s.id.startsWith(idPrefix));
+    if (!target) return reply.code(404).send({ error: "session introuvable" });
+    revokeAuthSession(target.id);
+    insertAuditEvent("auth.session.closed", target.id, {
+      reason: "manual_revoke",
+      revokedBy: req.cookies?.[SESSION_COOKIE] ?? null,
+    });
+    return { ok: true, revokedIdPrefix: target.id.slice(0, 8) };
   });
 
   // --- API REST ----------------------------------------------------------
@@ -587,6 +708,57 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       activeRuns: getActiveRunCount(),
     };
     readinessCache = { ts: NOW, data };
+    return data;
+  });
+
+  // Health agents agrégé (authed) : un seul appel pour récupérer le statut
+  // de tous les connecteurs avec leur latence. Source unique pour le donut
+  // de santé du SystemPanel V3 et pour le monitoring externe (cron, push).
+  // Cache court (5s) pour éviter de spammer les healthChecks si plusieurs
+  // tabs UI rafraîchissent en parallèle.
+  let healthAgentsCache: { ts: number; data: unknown } | null = null;
+  app.get("/api/health/agents", async () => {
+    const NOW = Date.now();
+    if (healthAgentsCache && NOW - healthAgentsCache.ts < 5_000) {
+      return healthAgentsCache.data;
+    }
+    const infos = await allConnectorInfo();
+    const agents = await Promise.all(
+      infos.map(async (info) => {
+        // info.health peut être null (Tier 2 skip). On re-check pour avoir
+        // une latence mesurée par cet endpoint (utile au monitoring).
+        const t0 = Date.now();
+        const c = getConnector(info.id);
+        let ok = false;
+        let detail = "no connector";
+        if (c) {
+          try {
+            const h = await c.healthCheck();
+            ok = h.ok;
+            detail = h.detail ?? (h.ok ? "ok" : "unknown");
+          } catch (err) {
+            ok = false;
+            detail = `healthCheck threw: ${String(err)}`;
+          }
+        }
+        return {
+          id: info.id,
+          displayName: info.displayName,
+          tier: info.tier,
+          kind: info.kind,
+          enabled: info.enabled,
+          ok,
+          detail,
+          latencyMs: Date.now() - t0,
+        };
+      }),
+    );
+    const data = {
+      ok: agents.every((a) => !a.enabled || a.ok),
+      ts: new Date().toISOString(),
+      agents,
+    };
+    healthAgentsCache = { ts: NOW, data };
     return data;
   });
 

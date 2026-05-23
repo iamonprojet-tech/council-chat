@@ -20,6 +20,13 @@ import {
   appendRunEvent,
   getJob,
 } from "./store.ts";
+import {
+  BudgetExceededError,
+  assertWithinBudget,
+  estimateCallCostUsd,
+  recordAgentCall,
+  type AgentName,
+} from "../billing/budget.ts";
 
 export interface RunAgentOptions {
   /** Commande de l'agent (binaire). Ex: "claude" / "codex" / "echo" (tests). */
@@ -88,6 +95,29 @@ export async function runAgent(
   const worktreePath = opts.worktreePath ?? defaultWorktreePath(jobId);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
+  // Budget cap : refuse le spawn si BOBY_DAILY_BUDGET_USD est dépassé.
+  // Le job passe direct en CANCELLED avec une raison explicite — Bibi
+  // verra dans /jobs + il peut augmenter le cap via Doppler/env.
+  // Détecte l'agent depuis opts.command (best-effort, défaut "claude").
+  const agentName = detectAgentFromCommand(opts.command);
+  const estimatedUsd = estimateCallCostUsd(agentName, "pipeline");
+  try {
+    assertWithinBudget(estimatedUsd);
+  } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      appendRunEvent(jobId, "CANCELLED", {
+        via: "budget_exceeded",
+        agent: agentName,
+        daily_total_usd: err.dailyTotalUsd,
+        budget_usd: err.budgetUsd,
+        would_spend_usd: err.wouldSpendUsd,
+        reason: err.message,
+      });
+      throw err;
+    }
+    throw err;
+  }
+
   // Verrou : on transitionne WORKTREE_READY → RUNNING. Si concurrent, on
   // laisse l'autre process gérer ce job.
   try {
@@ -105,6 +135,11 @@ export async function runAgent(
     }
     throw err;
   }
+
+  // Enregistre le call AVANT le spawn — si le spawn crash on a quand
+  // même l'estimate compté (conservative). Le risque inverse (compté
+  // sans spawn) est plus safe que le risque (spawn sans compté).
+  recordAgentCall(agentName, "pipeline", estimatedUsd);
 
   const start = Date.now();
   // Route via Docker sandbox si opts.sandbox présent. Sinon spawn nu host.
@@ -286,6 +321,18 @@ function spawnWithTimeout(
 function defaultWorktreePath(jobId: string): string {
   const root = process.env.BOBY_WORKTREE_DIR ?? "/var/lib/boby/worktrees";
   return resolve(root, jobId);
+}
+
+/**
+ * Best-effort détection de l'agent depuis le chemin du binaire. Pour
+ * le billing : on enregistre comme "claude" ou "codex". Si on ne
+ * reconnaît pas (cas tests / agents custom), on assume "claude" par
+ * défaut (le plus utilisé en prod).
+ */
+function detectAgentFromCommand(command: string): AgentName {
+  const lower = command.toLowerCase();
+  if (lower.includes("codex")) return "codex";
+  return "claude";
 }
 
 function readGitStat(worktreePath: string): string | null {
