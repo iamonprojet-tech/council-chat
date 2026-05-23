@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync } fr
 import { join, dirname, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { executeCase as executeReal, executeMock } from "./executor.js";
+import { executeCase as executeReal, executeMock, executeViaBoby } from "./executor.js";
 import { judgeWithMajority, judgeMock } from "./judge.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -63,6 +63,7 @@ function parseArgs(argv) {
     else if (arg.startsWith("--model=")) opts.model = arg.split("=")[1];
     else if (arg.startsWith("--limit=")) opts.limitPerCategory = parseInt(arg.split("=")[1], 10);
     else if (arg.startsWith("--cost-stop=")) opts.costStopUsd = parseFloat(arg.split("=")[1]);
+    else if (arg.startsWith("--participants=")) opts.participantIds = arg.split("=")[1].split(",").map((s) => s.trim()).filter(Boolean);
   }
   if (opts.mode === "quick" && opts.limitPerCategory === null) opts.limitPerCategory = 3;
   return opts;
@@ -90,6 +91,11 @@ function loadAllCases(filterCategory) {
 
 async function executeForCase(caseObj, category, opts) {
   if (opts.executor === "mock") return executeMock(caseObj, category);
+  if (opts.executor === "boby-headless") {
+    return await executeViaBoby(caseObj, category, {
+      participantIds: opts.participantIds,
+    });
+  }
   return await executeReal(caseObj, category, { model: opts.model });
 }
 

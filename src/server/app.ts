@@ -58,6 +58,7 @@ import {
   validateSlug,
 } from "./projects/workspace.ts";
 import { ALLOWLIST_KEYS, runProjectCommand } from "./projects/commands.ts";
+import { registerEvalRoutes } from "./routes/eval.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
@@ -446,7 +447,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (req.url.startsWith("/api/")) {
       const path = req.url.split("?")[0];
       const authed = isAuthed(req);
-      if (!PUBLIC_PATHS.has(path) && !authed) {
+      // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1
+      // (les routes elles-mêmes ne sont enregistrées que dans ce mode).
+      const isEvalPath = path.startsWith("/api/eval/") && process.env.BOBY_EVAL_MODE === "1";
+      if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
       }
@@ -1617,6 +1621,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     autoVerify: autoVerifyEnabled(),
     port: PORT,
   }));
+
+  // PR71.6 — eval shim, no-op si BOBY_EVAL_MODE != "1" (la fonction guard elle-même).
+  registerEvalRoutes(app);
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };
