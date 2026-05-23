@@ -59,6 +59,7 @@ import {
 } from "./projects/workspace.ts";
 import { ALLOWLIST_KEYS, runProjectCommand } from "./projects/commands.ts";
 import { registerEvalRoutes } from "./routes/eval.ts";
+import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
@@ -447,9 +448,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (req.url.startsWith("/api/")) {
       const path = req.url.split("?")[0];
       const authed = isAuthed(req);
-      // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1
-      // (les routes elles-mêmes ne sont enregistrées que dans ce mode).
-      const isEvalPath = path.startsWith("/api/eval/") && process.env.BOBY_EVAL_MODE === "1";
+      // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1.
+      // PR74 — même bypass pour /api/mcp/gateway/* (test live de la MCP gateway).
+      const isEvalPath =
+        process.env.BOBY_EVAL_MODE === "1" &&
+        (path.startsWith("/api/eval/") || path.startsWith("/api/mcp/gateway/"));
       if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
@@ -1624,6 +1627,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // PR71.6 — eval shim, no-op si BOBY_EVAL_MODE != "1" (la fonction guard elle-même).
   registerEvalRoutes(app);
+  // PR74 — MCP Gateway (Tavily en PR74, autres adapters en PR75-78).
+  registerMcpGatewayRoutes(app);
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };
