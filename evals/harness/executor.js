@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
-const BOBY_EVAL_URL = process.env.BOBY_EVAL_URL ?? "http://localhost:8989";
+const BOBY_EVAL_URL = process.env.BOBY_EVAL_URL ?? "http://localhost:8787";
 const BOBY_HEADLESS_TIMEOUT_MS = 180_000;
 
 // Spec d'invocation par modèle. mode="arg" → prompt en argv ; mode="stdin" → prompt sur stdin.
