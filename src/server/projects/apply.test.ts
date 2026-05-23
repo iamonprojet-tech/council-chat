@@ -72,7 +72,7 @@ async function setupRepoWithFile(slug: string) {
 }
 
 // Fake runner factory — capture les inputs, retourne un succès simulé.
-function fakeApplyRunner(opts: { ok?: boolean; commitSha?: string } = {}) {
+function fakeApplyRunner(opts: { ok?: boolean; commitSha?: string; rollbackAttempted?: boolean; rollbackOk?: boolean } = {}) {
   const captured: Array<{ repoPathCanonical: string; patchText: string; author: string; message: string }> = [];
   const runner = async (args: {
     repoPathCanonical: string; patchText: string; author: string; message: string;
@@ -84,6 +84,8 @@ function fakeApplyRunner(opts: { ok?: boolean; commitSha?: string } = {}) {
       steps: [
         { name: "git.apply.check", result: { ok: true, exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, durationMs: 1 } },
       ],
+      rollbackAttempted: opts.rollbackAttempted ?? false,
+      rollbackOk: opts.rollbackOk ?? false,
     };
   };
   return { runner, captured };

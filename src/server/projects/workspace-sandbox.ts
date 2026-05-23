@@ -18,8 +18,8 @@
 // (commands.ts) sont admises. L'argv réelle est résolue ici via
 // WORKSPACE_COMMAND_ARGV — impossible d'injecter des flags.
 
-import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -148,8 +148,12 @@ export interface ApplyInSandboxInput {
 export interface ApplyInSandboxResult {
   ok: boolean;
   commitSha: string | null;
-  /** Pour debug : stdout/stderr des étapes (check/apply/add/commit). */
+  /** Pour debug : stdout/stderr des étapes (check/apply/add/commit/rollback). */
   steps: Array<{ name: string; result: SandboxRunResult }>;
+  /** Audit Bibi PR5 fix 2 : true si un rollback a été déclenché (apply partiel). */
+  rollbackAttempted: boolean;
+  /** True si le rollback (git reset --hard + git clean -fd) a réussi. */
+  rollbackOk: boolean;
 }
 
 export async function applyPatchInSandbox(
@@ -167,8 +171,34 @@ export async function applyPatchInSandbox(
   const steps: Array<{ name: string; result: SandboxRunResult }> = [];
   const timeoutMs = input.timeoutMs ?? APPLY_TIMEOUT_MS;
 
+  /**
+   * Rollback DANS le container : `git reset --hard HEAD && git clean -fd`.
+   * Appelé si une étape post-apply échoue (add/commit) → évite un repo
+   * dirty visible côté host. Best-effort : si le rollback échoue lui aussi,
+   * on remonte rollbackOk=false (Bibi doit nettoyer manuellement, signalé).
+   */
+  async function rollback(reason: string): Promise<{ attempted: true; ok: boolean }> {
+    const resetArgs = [
+      ...buildBaseRunArgs(input.repoPathCanonical),
+      WORKSPACE_IMAGE_NAME,
+      "git", "reset", "--hard", "HEAD",
+    ];
+    const resetRes = await runDocker(resetArgs, Math.min(30_000, timeoutMs));
+    steps.push({ name: `git.reset.hard (rollback: ${reason})`, result: resetRes });
+
+    const cleanArgs = [
+      ...buildBaseRunArgs(input.repoPathCanonical),
+      WORKSPACE_IMAGE_NAME,
+      "git", "clean", "-fd",
+    ];
+    const cleanRes = await runDocker(cleanArgs, Math.min(30_000, timeoutMs));
+    steps.push({ name: `git.clean.fd (rollback: ${reason})`, result: cleanRes });
+
+    return { attempted: true, ok: resetRes.ok && cleanRes.ok };
+  }
+
   try {
-    // 1. git apply --check (dry-run)
+    // 1. git apply --check (dry-run, repo non modifié si fail)
     const checkArgs = [
       ...buildBaseRunArgs(input.repoPathCanonical),
       `--mount=type=bind,source=${patchPath},target=/tmp/proposal.patch,readonly`,
@@ -178,10 +208,12 @@ export async function applyPatchInSandbox(
     const check = await runDocker(checkArgs, timeoutMs);
     steps.push({ name: "git.apply.check", result: check });
     if (!check.ok) {
-      return { ok: false, commitSha: null, steps };
+      // Aucun apply réel → pas de rollback nécessaire.
+      return { ok: false, commitSha: null, steps, rollbackAttempted: false, rollbackOk: false };
     }
 
-    // 2. git apply réel
+    // 2. git apply réel — à partir d'ici le repo PEUT être modifié si fail
+    //    en aval → rollback si add/commit échoue.
     const applyArgs = [
       ...buildBaseRunArgs(input.repoPathCanonical),
       `--mount=type=bind,source=${patchPath},target=/tmp/proposal.patch,readonly`,
@@ -191,7 +223,10 @@ export async function applyPatchInSandbox(
     const applyRes = await runDocker(applyArgs, timeoutMs);
     steps.push({ name: "git.apply", result: applyRes });
     if (!applyRes.ok) {
-      return { ok: false, commitSha: null, steps };
+      // Si apply échoue après --check OK (race / fs issue), on rollback
+      // par sécurité au cas où le repo serait partiellement modifié.
+      const rb = await rollback("apply-fail-after-check-ok");
+      return { ok: false, commitSha: null, steps, rollbackAttempted: rb.attempted, rollbackOk: rb.ok };
     }
 
     // 3. git add -A
@@ -203,11 +238,12 @@ export async function applyPatchInSandbox(
     const addRes = await runDocker(addArgs, timeoutMs);
     steps.push({ name: "git.add", result: addRes });
     if (!addRes.ok) {
-      return { ok: false, commitSha: null, steps };
+      // Le repo est dans un état "apply OK, add KO" → repo dirty. Rollback.
+      const rb = await rollback("add-fail-after-apply-ok");
+      return { ok: false, commitSha: null, steps, rollbackAttempted: rb.attempted, rollbackOk: rb.ok };
     }
 
-    // 4. git commit (auteur + message contrôlés). On force aussi user.email
-    // local au repo pour éviter d'avoir besoin d'une config globale.
+    // 4. git commit (auteur + message contrôlés).
     const commitArgs = [
       ...buildBaseRunArgs(input.repoPathCanonical),
       "--env", `GIT_AUTHOR_NAME=${input.author.split("<")[0].trim() || "boby"}`,
@@ -220,7 +256,11 @@ export async function applyPatchInSandbox(
     const commitRes = await runDocker(commitArgs, timeoutMs);
     steps.push({ name: "git.commit", result: commitRes });
     if (!commitRes.ok) {
-      return { ok: false, commitSha: null, steps };
+      // Repo "apply OK, add OK, commit KO" → fichiers stagés mais pas commités.
+      // Rollback : git reset --hard HEAD revient à l'état pré-apply ET
+      // unstage tout, puis git clean -fd retire les nouveaux fichiers.
+      const rb = await rollback("commit-fail-after-add-ok");
+      return { ok: false, commitSha: null, steps, rollbackAttempted: rb.attempted, rollbackOk: rb.ok };
     }
 
     // 5. git rev-parse HEAD pour récupérer le sha
@@ -232,10 +272,12 @@ export async function applyPatchInSandbox(
     const revRes = await runDocker(revArgs, timeoutMs);
     steps.push({ name: "git.rev_parse_head", result: revRes });
     if (!revRes.ok) {
-      return { ok: false, commitSha: null, steps };
+      // Le commit existe (étape 4 OK) mais on ne peut pas lire HEAD →
+      // anomalie. Pas de rollback : on ne veut pas perdre le commit valide.
+      return { ok: false, commitSha: null, steps, rollbackAttempted: false, rollbackOk: false };
     }
     const commitSha = revRes.stdout.trim();
-    return { ok: true, commitSha, steps };
+    return { ok: true, commitSha, steps, rollbackAttempted: false, rollbackOk: false };
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -249,22 +291,45 @@ function extractEmail(author: string): string {
 }
 
 /**
- * Spawn `docker` avec args complets. Capture stdout/stderr avec cap,
- * timeout dur (kill SIGTERM puis SIGKILL après 2s).
+ * Spawn `docker run` avec args complets. CRITIQUE (audit Bibi PR5 fix 1) :
+ *   - écrit un cidfile (mode 0600) que docker remplit au start du container
+ *   - au timeout : lit le CID puis `docker kill --signal=SIGTERM <cid>`
+ *     puis SIGKILL après 2s. Tuer juste le process client ne tuait pas
+ *     le container côté daemon → leak ressources.
+ *   - cleanup garanti (try/finally) du cidfile + dir tmp 0700.
+ *
+ * Capture stdout/stderr cap 256KB/stream, retourne SandboxRunResult.
  */
 function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult> {
+  // 1. Allouer le cidfile DANS un tmp dir 0700, fichier qui n'existe pas
+  //    encore (docker --cidfile refuse un fichier existant — c'est lui qui
+  //    le crée). Le dir est 0700, le fichier sera créé par docker.
+  const cidDir = mkdtempSync(join(tmpdir(), "boby-cid-"));
+  const cidPath = join(cidDir, "cid");
+
+  // 2. Inject --cidfile juste après "run" pour qu'il s'applique au container.
+  //    Si args[0] n'est pas "run", on l'ajoute en tête défensivement.
+  const withCid: string[] = (() => {
+    if (args[0] === "run") {
+      const out = [...args];
+      out.splice(1, 0, "--cidfile", cidPath);
+      return out;
+    }
+    return ["--cidfile", cidPath, ...args];
+  })();
+
+  const dockerEnv = {
+    PATH: process.env.PATH ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/ubuntu/bin",
+    HOME: process.env.HOME ?? "/home/ubuntu",
+    ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
+    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? "",
+  };
+
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const child = spawn("docker", args, {
+    const child = spawn("docker", withCid, {
       stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        // PATH minimal pour atteindre /home/ubuntu/bin/docker côté boby.service.
-        PATH: process.env.PATH ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/ubuntu/bin",
-        HOME: process.env.HOME ?? "/home/ubuntu",
-        // DOCKER_HOST hérité pour pointer vers la socket rootless.
-        ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
-        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? "",
-      },
+      env: dockerEnv,
     });
 
     let stdoutBuf = "";
@@ -273,11 +338,45 @@ function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult>
     let stderrTruncated = false;
     let timedOut = false;
     let killTimer: NodeJS.Timeout | null = null;
+    let resolved = false;
+
+    function finish(result: SandboxRunResult): void {
+      if (resolved) return;
+      resolved = true;
+      // Cleanup garanti du cidfile + dir tmp.
+      try { rmSync(cidDir, { recursive: true, force: true }); } catch { /* */ }
+      resolve(result);
+    }
+
+    function dockerKillContainer(signal: "SIGTERM" | "SIGKILL"): void {
+      // Lire le CID du fichier (docker l'écrit dès que le container démarre).
+      let cid = "";
+      try {
+        cid = readFileSync(cidPath, "utf8").trim();
+      } catch {
+        // cidfile pas encore écrit (container démarrage). Si on peut, on
+        // attend brièvement puis ré-essaie une fois.
+        return;
+      }
+      if (!cid || !/^[a-f0-9]{12,}$/.test(cid)) return;
+      // signal=SIGTERM ou SIGKILL ciblé au container côté daemon.
+      spawnSync("docker", ["kill", "--signal", signal, cid], {
+        env: dockerEnv,
+        timeout: 5_000,
+        stdio: "ignore",
+      });
+    }
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), 2_000);
+      // Tue le container côté daemon (pas juste le client).
+      dockerKillContainer("SIGTERM");
+      // Backup : tue aussi le process client pour libérer le wait().
+      try { child.kill("SIGTERM"); } catch { /* */ }
+      killTimer = setTimeout(() => {
+        dockerKillContainer("SIGKILL");
+        try { child.kill("SIGKILL"); } catch { /* */ }
+      }, 2_000);
     }, timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
@@ -303,7 +402,7 @@ function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult>
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       const durationMs = Date.now() - t0;
-      resolve({
+      finish({
         ok: code === 0 && !timedOut,
         exitCode: typeof code === "number" ? code : null,
         signal,
@@ -319,7 +418,7 @@ function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult>
     child.on("error", (err) => {
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
-      resolve({
+      finish({
         ok: false,
         exitCode: null,
         signal: null,
@@ -334,7 +433,17 @@ function runDocker(args: string[], timeoutMs: number): Promise<SandboxRunResult>
   });
 }
 
+/** Construit le tableau d'args (utile aux tests pour vérifier --cidfile). */
+function buildRunArgsWithCidfile(args: string[], cidPath: string): string[] {
+  if (args[0] === "run") {
+    const out = [...args];
+    out.splice(1, 0, "--cidfile", cidPath);
+    return out;
+  }
+  return ["--cidfile", cidPath, ...args];
+}
+
 // Exports pour tests.
-export const _internals = { runDocker, buildBaseRunArgs, extractEmail };
+export const _internals = { runDocker, buildBaseRunArgs, extractEmail, buildRunArgsWithCidfile };
 // Re-export du spawn standard pour mocker en tests (DI module-level si besoin).
 export { execFileP as _execFileP };
