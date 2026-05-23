@@ -16,6 +16,7 @@ import { CockpitHeader } from "./CockpitHeader.tsx";
 import { ConversationsList } from "./ConversationsList.tsx";
 import { MobileTabbar } from "./MobileTabbar.tsx";
 import { type Mode, ModeGrid } from "./ModeGrid.tsx";
+import { ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { SystemPanel } from "./SystemPanel.tsx";
 
 export function CockpitShell(): React.ReactElement {
@@ -78,6 +79,8 @@ export function CockpitShell(): React.ReactElement {
                 Pilote tes agents depuis un seul cockpit. Active des participants, choisis un mode, lance le débat.
               </p>
             </div>
+
+            <ProjectWorkspace />
 
             <ModeGrid mode={mode} setMode={setMode} />
 

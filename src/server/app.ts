@@ -21,23 +21,40 @@ import {
   conversationsForProject,
   createAuthSession,
   createConversation,
+  createPatchProposal,
   createProject,
+  decidePatchProposal,
   decideWorkOrder,
   getAuthSession,
   getConversation,
+  getPatchProposal,
   getProject,
+  getProjectBySlug,
   getWorkOrder,
   insertAuditEvent,
   listActiveAuthSessions,
   listAuditEvents,
   listConversations,
   listMessages,
+  listPatchProposals,
   listProjects,
   reserveClientCommand,
   revokeAuthSession,
   setContextPath,
   updateProject,
 } from "./db.ts";
+import {
+  ensureRepoExists,
+  getRepoDiff,
+  getRepoHead,
+  nextAvailableSlug,
+  PathTraversalError,
+  PROJECTS_ROOT,
+  SLUG_REGEX,
+  SlugError,
+  slugify,
+  validateSlug,
+} from "./projects/workspace.ts";
 import {
   getAuthTokenAgeDays,
   isAuthTokenExpired,
@@ -815,13 +832,74 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // --- Projets persistants -----------------------------------------------
   app.get("/api/projects", async () => ({ projects: listProjects() }));
 
+  /**
+   * PR2 — création projet enrichie.
+   * Body : { name, slug?, color?, rootPath? }
+   *  - Si `slug` fourni : validation regex + 409 si déjà pris.
+   *  - Sinon : slugify(name) + suffix -2/-3 auto si collision.
+   *  - Création du repo sous /var/lib/boby/projects/<slug>/repo + git init.
+   *  - Persistance du repo_path canonique en DB.
+   */
   app.post("/api/projects", async (req, reply) => {
-    const b = (req.body ?? {}) as { name?: string; rootPath?: string | null; color?: string };
+    const b = (req.body ?? {}) as {
+      name?: string;
+      slug?: string;
+      rootPath?: string | null;
+      color?: string;
+    };
     if (!b.name || typeof b.name !== "string" || b.name.trim() === "") {
       return reply.code(400).send({ error: "name requis" });
     }
-    const p = createProject(b.name.trim(), b.rootPath ?? null, b.color);
-    insertAuditEvent("project.create", "user", { projectId: p.id, name: p.name });
+    const name = b.name.trim();
+
+    let slug: string;
+    if (typeof b.slug === "string" && b.slug.length > 0) {
+      // Slug explicite : valider + check conflit dur (pas de suffix auto).
+      try {
+        validateSlug(b.slug);
+      } catch (err) {
+        return reply.code(400).send({
+          error: "slug invalide",
+          detail: err instanceof SlugError ? err.message : String(err),
+        });
+      }
+      if (getProjectBySlug(b.slug)) {
+        return reply.code(409).send({ error: "slug déjà pris", slug: b.slug });
+      }
+      slug = b.slug;
+    } else {
+      // Slug auto depuis le nom : slugify + collision suffix -2/-3.
+      try {
+        slug = nextAvailableSlug(slugify(name));
+      } catch (err) {
+        return reply.code(500).send({
+          error: "impossible de générer un slug",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    // Provisioning workspace : mkdir + git init + realpath check.
+    let repoPath: string;
+    try {
+      repoPath = await ensureRepoExists(slug);
+    } catch (err) {
+      if (err instanceof PathTraversalError) {
+        return reply.code(400).send({ error: "path traversal détecté", detail: err.message });
+      }
+      return reply.code(500).send({
+        error: "provisioning workspace échoué",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    const p = createProject(name, b.rootPath ?? null, b.color, slug, repoPath);
+    insertAuditEvent("project.create", "user", {
+      projectId: p.id,
+      name: p.name,
+      slug: p.slug,
+      repoPath: p.repo_path,
+    });
     return p;
   });
 
@@ -846,6 +924,123 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!ok) return reply.code(404).send({ error: "Projet introuvable ou déjà archivé" });
     insertAuditEvent("project.archive", "user", { projectId: id });
     return { ok: true };
+  });
+
+  /**
+   * PR2 — diff actuel du workspace du projet (git diff HEAD).
+   * Read-only : ne touche jamais le repo. Renvoie {head, diff} pour que
+   * l'UI affiche le diff complet en vue d'approval.
+   */
+  app.get("/api/projects/:id/diff", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    if (!p.repo_path) {
+      return reply.code(409).send({
+        error: "projet sans repo_path (créé avant PR2 ?)",
+      });
+    }
+    try {
+      const head = await getRepoHead(p.repo_path);
+      const diff = await getRepoDiff(p.repo_path);
+      return { head, diff, repoPath: p.repo_path };
+    } catch (err) {
+      return reply.code(500).send({
+        error: "git diff a échoué",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  /**
+   * PR2 — patch proposals (état applicatif en DB, pas d'application disque).
+   * Bibi (ou un agent, en PR3) crée un patch proposal contenant un diff
+   * unifié textuel. Le patch reste `pending` jusqu'à approval/rejet humain.
+   * PR2 N'APPLIQUE PAS le diff sur disque — c'est PR3.
+   */
+  app.post("/api/projects/:id/patches", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    const b = (req.body ?? {}) as {
+      title?: string;
+      diff?: string;
+      author?: string;
+    };
+    if (!b.title || typeof b.title !== "string" || b.title.trim() === "") {
+      return reply.code(400).send({ error: "title requis" });
+    }
+    if (!b.diff || typeof b.diff !== "string" || b.diff.length === 0) {
+      return reply.code(400).send({ error: "diff requis (chaîne non vide)" });
+    }
+    const baseRef = p.repo_path ? await getRepoHead(p.repo_path).catch(() => null) : null;
+    const patch = createPatchProposal({
+      projectId: id,
+      title: b.title.trim(),
+      diffText: b.diff,
+      baseRef,
+      author: typeof b.author === "string" ? b.author : "user",
+    });
+    insertAuditEvent("patch.proposal.created", "user", {
+      patchId: patch.id,
+      projectId: id,
+      title: patch.title,
+      baseRef,
+      diffSize: patch.diff_text.length,
+    });
+    return patch;
+  });
+
+  app.get("/api/projects/:id/patches", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    return { patches: listPatchProposals(id) };
+  });
+
+  app.post("/api/patches/:patchId/approve", async (req, reply) => {
+    const { patchId } = req.params as { patchId: string };
+    const p = getPatchProposal(patchId);
+    if (!p) return reply.code(404).send({ error: "Patch introuvable" });
+    if (p.status !== "pending") {
+      return reply.code(409).send({ error: "patch déjà décidé", status: p.status });
+    }
+    const { reason } = (req.body ?? {}) as { reason?: string };
+    const ok = decidePatchProposal(patchId, "approved", reason ?? null);
+    if (!ok) return reply.code(409).send({ error: "décision concurrente détectée" });
+    insertAuditEvent("patch.proposal.approved", "user", {
+      patchId,
+      projectId: p.project_id,
+      reason: reason ?? null,
+    });
+    // NB : PR2 N'APPLIQUE PAS le patch sur disque — c'est PR3.
+    // L'état applicatif est juste mis à jour en DB.
+    return { ok: true, applied: false, note: "Approval enregistrée. L'application disque est dans PR3." };
+  });
+
+  app.post("/api/patches/:patchId/reject", async (req, reply) => {
+    const { patchId } = req.params as { patchId: string };
+    const p = getPatchProposal(patchId);
+    if (!p) return reply.code(404).send({ error: "Patch introuvable" });
+    if (p.status !== "pending") {
+      return reply.code(409).send({ error: "patch déjà décidé", status: p.status });
+    }
+    const { reason } = (req.body ?? {}) as { reason?: string };
+    const ok = decidePatchProposal(patchId, "rejected", reason ?? null);
+    if (!ok) return reply.code(409).send({ error: "décision concurrente détectée" });
+    insertAuditEvent("patch.proposal.rejected", "user", {
+      patchId,
+      projectId: p.project_id,
+      reason: reason ?? null,
+    });
+    return { ok: true };
+  });
+
+  app.get("/api/patches/:patchId", async (req, reply) => {
+    const { patchId } = req.params as { patchId: string };
+    const p = getPatchProposal(patchId);
+    if (!p) return reply.code(404).send({ error: "Patch introuvable" });
+    return p;
   });
 
   app.patch("/api/conversations/:id", async (req, reply) => {

@@ -4,6 +4,7 @@ After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]
+Environment=BOBY_AGENT=claude
 Type=simple
 User=ubuntu
 Group=ubuntu
@@ -19,7 +20,9 @@ SyslogIdentifier=boby
 ProtectSystem=strict
 # /home/ubuntu/.doppler : fallback secrets local (doppler run l'écrit au boot
 # pour résilience en cas d'outage Doppler). Sans ça, doppler exit code=1.
-ReadWritePaths=/home/ubuntu/council-chat/data /home/ubuntu/.config/council-chat /home/ubuntu/.doppler
+# /var/lib/boby/worktrees : worktrees git éphémères (pipeline jobs).
+# /var/lib/boby/projects : workspace projets persistants (PR2).
+ReadWritePaths=/home/ubuntu/council-chat/data /home/ubuntu/.config/council-chat /home/ubuntu/.doppler /home/ubuntu/council-chat/.git /var/lib/boby/worktrees /var/lib/boby/projects /home/ubuntu/.claude /home/ubuntu/.codex /home/ubuntu/.kimi /home/ubuntu/.gemini
 ProtectHome=read-only
 NoNewPrivileges=true
 PrivateTmp=true
