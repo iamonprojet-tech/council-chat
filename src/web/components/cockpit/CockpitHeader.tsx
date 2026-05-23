@@ -27,7 +27,7 @@ export function CockpitHeader({ mode, project }: CockpitHeaderProps): React.Reac
       <div className="flex items-center gap-1.5 h-14 px-3 md:px-6">
         <button
           onClick={() => setConvDrawerOpen(true)}
-          className="lg:hidden p-2 -ml-1 rounded-md ring-primary"
+          className="p-2 -ml-1 rounded-md ring-primary"
           style={{ color: "var(--fg-muted)" }}
           aria-label="Menu"
         >

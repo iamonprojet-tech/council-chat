@@ -30,7 +30,7 @@ export function ModeGrid({ mode, setMode }: ModeGridProps): React.ReactElement {
   return (
     <section className="mb-8 md:mb-11 stagger d3">
       <h2 className="text-[10px] uppercase tracking-[0.16em] font-medium mb-3.5" style={{ color: "var(--fg-muted)" }}>Mode de session</h2>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-3">
+      <div className="grid grid-cols-2 gap-2.5 md:gap-3">
         {modes.map((m) => {
           const Icon = m.icon;
           const active = mode === m.id;

@@ -106,7 +106,7 @@ export function CockpitComposer({
   return (
     <div
       ref={composerRef}
-      className="fixed left-0 right-0 z-20 lg:left-[260px]"
+      className="fixed left-0 right-0 z-20"
       style={{
         bottom: "calc(env(safe-area-inset-bottom) + 56px)",
         background: "linear-gradient(to top, var(--bg) 0%, var(--bg) 70%, transparent 100%)",

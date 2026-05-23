@@ -51,13 +51,6 @@ export function CockpitShell(): React.ReactElement {
       <CockpitHeader mode={mode} project={project} />
 
       <div className="flex">
-        <aside
-          className="hidden lg:flex w-[260px] shrink-0 border-r flex-col"
-          style={{ borderColor: "var(--border)", height: "calc(100vh - 56px)", position: "sticky", top: 56 }}
-        >
-          <ConversationsList mode={mode} setMode={setMode} project={project} />
-        </aside>
-
         <main className="flex-1 min-w-0 pb-[calc(env(safe-area-inset-bottom)+260px)] md:pb-[240px]">
           <div className="max-w-3xl mx-auto px-4 md:px-10 py-5 md:py-10">
 
@@ -111,7 +104,7 @@ export function CockpitShell(): React.ReactElement {
 
       <MobileTabbar />
 
-      <div className={`lg:hidden fixed inset-0 z-40 ${convDrawerOpen ? "" : "pointer-events-none"}`}>
+      <div className={`fixed inset-0 z-40 ${convDrawerOpen ? "" : "pointer-events-none"}`}>
         <div className={`absolute inset-0 scrim ${convDrawerOpen ? "open" : ""}`} onClick={() => setConvDrawerOpen(false)} />
         <aside className={`absolute left-0 top-0 bottom-0 w-[88%] max-w-[330px] drawer-l ${convDrawerOpen ? "open" : ""} flex flex-col`} style={{ background: "var(--bg)" }}>
           <div className="flex items-center justify-between px-4 h-14 border-b" style={{ borderColor: "var(--border)" }}>
