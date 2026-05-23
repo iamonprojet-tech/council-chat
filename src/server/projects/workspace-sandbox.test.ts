@@ -1,0 +1,143 @@
+// PR5 — tests workspace-sandbox.ts (logique pure : argv builder, extractEmail,
+// vérifie que isWorkspaceSandboxReady reflète getSandboxStatus correctement).
+//
+// Pas de test d'exécution Docker réel ici — couvert par les tests CI smoke
+// quand Docker rootless est dispo (cf README pr5).
+
+import { strict as assert } from "node:assert";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, afterEach, beforeEach, describe, it } from "node:test";
+
+const TMP = mkdtempSync(join(tmpdir(), "boby-sandbox-test-"));
+process.env.BOBY_PROJECTS_ROOT = join(TMP, "projects");
+process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
+mkdirSync(process.env.BOBY_PROJECTS_ROOT, { recursive: true });
+
+const { db } = await import("../db.ts");
+const {
+  WORKSPACE_COMMAND_ARGV,
+  isWorkspaceSandboxReady,
+  _internals,
+} = await import("./workspace-sandbox.ts");
+
+after(() => {
+  try { db.close(); } catch { /* */ }
+  rmSync(TMP, { recursive: true, force: true });
+});
+
+let savedSandbox: string | undefined;
+beforeEach(() => { savedSandbox = process.env.BOBY_SANDBOX_ACTIVE; });
+afterEach(() => {
+  if (savedSandbox === undefined) delete process.env.BOBY_SANDBOX_ACTIVE;
+  else process.env.BOBY_SANDBOX_ACTIVE = savedSandbox;
+});
+
+describe("WORKSPACE_COMMAND_ARGV — argv figée, anti-injection", () => {
+  it("6 commandes attendues PR5", () => {
+    const keys = Object.keys(WORKSPACE_COMMAND_ARGV).sort();
+    assert.deepEqual(
+      keys,
+      ["git.diff", "git.log", "git.status", "npm.build", "npm.lint", "npm.test"],
+    );
+  });
+
+  it("git.* commandes commencent par 'git', npm.* par 'npm'", () => {
+    for (const [key, argv] of Object.entries(WORKSPACE_COMMAND_ARGV)) {
+      const expectedBin = key.split(".")[0];
+      assert.equal(argv[0], expectedBin, `${key} doit commencer par ${expectedBin}`);
+    }
+  });
+
+  it("argv en lecture seule (ReadonlyArray) — pas modifiable au runtime", () => {
+    const argv = WORKSPACE_COMMAND_ARGV["git.status"];
+    assert.ok(Array.isArray(argv));
+    assert.ok(argv.length >= 2);
+  });
+});
+
+describe("buildBaseRunArgs — sécurité Docker run", () => {
+  const REPO = "/var/lib/boby/projects/test/repo";
+
+  it("inclut --network=none", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    assert.ok(args.includes("--network=none"));
+  });
+
+  it("inclut --cap-drop=ALL + no-new-privileges + read-only", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    assert.ok(args.includes("--cap-drop=ALL"));
+    assert.ok(args.includes("--security-opt=no-new-privileges"));
+    assert.ok(args.includes("--read-only"));
+  });
+
+  it("inclut tmpfs /tmp + tmpfs /run", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    assert.ok(args.some((a) => a.startsWith("--tmpfs=/tmp")));
+    assert.ok(args.some((a) => a.startsWith("--tmpfs=/run")));
+  });
+
+  it("inclut --pids-limit + --memory + --cpus", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    assert.ok(args.some((a) => a.startsWith("--pids-limit=")));
+    assert.ok(args.some((a) => a.startsWith("--memory=")));
+    assert.ok(args.some((a) => a.startsWith("--cpus=")));
+  });
+
+  it("mount uniquement le repo canonique en /workspace", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    const mounts = args.filter((a) => a.startsWith("--mount=type=bind"));
+    assert.equal(mounts.length, 1, "exactly one bind mount (le repo)");
+    assert.ok(mounts[0].includes(`source=${REPO}`));
+    assert.ok(mounts[0].includes("target=/workspace"));
+  });
+
+  it("cwd = /workspace", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    assert.ok(args.includes("--workdir=/workspace"));
+  });
+
+  it("env minimal : HOME=/tmp, LANG, PATH — pas de leak", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    const envIdx = args.reduce<number[]>((acc, a, i) => (a === "--env" ? [...acc, i] : acc), []);
+    const envValues = envIdx.map((i) => args[i + 1]);
+    // HOME doit être /tmp (pas le HOME host)
+    assert.ok(envValues.includes("HOME=/tmp"), `HOME=/tmp doit être présent: ${envValues}`);
+    // PAS de DOCKER_HOST/DOPPLER_TOKEN/etc passés au container
+    assert.ok(!envValues.some((v) => v.startsWith("DOPPLER")), "pas de leak Doppler");
+    assert.ok(!envValues.some((v) => v.startsWith("DOCKER_HOST")), "pas de leak DOCKER_HOST");
+  });
+
+  it("aucun bind mount /home ou /var/lib/boby complet", () => {
+    const args = _internals.buildBaseRunArgs(REPO);
+    const mounts = args.filter((a) => a.startsWith("--mount=type=bind"));
+    for (const m of mounts) {
+      assert.ok(!m.includes("source=/home,"), `mount /home complet refusé: ${m}`);
+      assert.ok(!m.includes("source=/home "), `mount /home complet refusé: ${m}`);
+      assert.ok(!m.includes("source=/var/lib/boby,"), `mount /var/lib/boby complet refusé: ${m}`);
+    }
+  });
+});
+
+describe("extractEmail — auteur commit propre", () => {
+  it("extrait email depuis 'Name <email>'", () => {
+    assert.equal(_internals.extractEmail("Claude <claude@anthropic>"), "claude@anthropic");
+  });
+
+  it("fabrique un email pseudo si format simple", () => {
+    assert.equal(_internals.extractEmail("agent"), "agent@boby.local");
+  });
+
+  it("sanitize les caractères dangereux", () => {
+    const r = _internals.extractEmail("foo bar/baz");
+    assert.ok(/^[a-zA-Z0-9._@-]+$/.test(r), `email sain attendu: ${r}`);
+  });
+});
+
+describe("isWorkspaceSandboxReady — gate runtime", () => {
+  it("false en CI (pas de Docker rootless + image)", () => {
+    // En CI : daemon down OU rootless absent → ready=false.
+    assert.equal(isWorkspaceSandboxReady(), false);
+  });
+});

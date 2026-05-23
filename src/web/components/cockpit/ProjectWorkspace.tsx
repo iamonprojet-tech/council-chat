@@ -41,8 +41,11 @@ interface SandboxStatus {
   optIn: boolean;
   dockerAvailable: boolean;
   dockerReason?: string;
+  dockerRootless: boolean;
+  dockerEndpoint?: string;
+  workspaceImageAvailable: boolean;
   realWorkspaceSandboxWired: boolean;
-  /** True UNIQUEMENT si optIn + docker + wired. Seul indicateur fiable. */
+  /** True UNIQUEMENT si optIn + docker + rootless + image + wired. */
   writeEnabled: boolean;
 }
 
@@ -352,13 +355,23 @@ export function ProjectWorkspace(): React.ReactElement {
                 title={[
                   `optIn: ${sandbox.optIn}`,
                   `docker: ${sandbox.dockerAvailable}${sandbox.dockerReason ? ` (${sandbox.dockerReason})` : ""}`,
+                  `dockerRootless: ${sandbox.dockerRootless}${sandbox.dockerEndpoint ? ` (${sandbox.dockerEndpoint})` : ""}`,
+                  `imageAvailable: ${sandbox.workspaceImageAvailable}`,
                   `wired: ${sandbox.realWorkspaceSandboxWired}`,
-                ].join(" · ")}
+                  `→ writeEnabled: ${sandbox.writeEnabled}`,
+                ].join("\n")}
               >
                 write: {sandbox.writeEnabled ? "ENABLED" : "DISABLED"}
-                {!sandbox.realWorkspaceSandboxWired && " (executor not wired yet)"}
-                {sandbox.realWorkspaceSandboxWired && !sandbox.optIn && " (opt-in env)"}
-                {sandbox.realWorkspaceSandboxWired && sandbox.optIn && !sandbox.dockerAvailable && " (no docker)"}
+                {!sandbox.writeEnabled && (
+                  <>
+                    {" — "}
+                    {!sandbox.optIn && "opt-in env manquant"}
+                    {sandbox.optIn && !sandbox.dockerAvailable && "Docker injoignable"}
+                    {sandbox.optIn && sandbox.dockerAvailable && !sandbox.dockerRootless && "Docker rootful refusé"}
+                    {sandbox.optIn && sandbox.dockerAvailable && sandbox.dockerRootless && !sandbox.workspaceImageAvailable && "image workspace absente"}
+                    {sandbox.optIn && sandbox.dockerAvailable && sandbox.dockerRootless && sandbox.workspaceImageAvailable && !sandbox.realWorkspaceSandboxWired && "executor not wired yet"}
+                  </>
+                )}
               </span>
             )}
           </div>
@@ -382,7 +395,7 @@ export function ProjectWorkspace(): React.ReactElement {
                     disabled={busy === `cmd:${key}` || (sandbox?.writeEnabled === false)}
                     className="text-[11px] px-2 h-7 rounded-md border ring-primary lift mono"
                     style={{ borderColor: "var(--border)", color: "var(--fg)", opacity: sandbox?.writeEnabled === false ? 0.5 : 1 }}
-                    title={sandbox?.writeEnabled === false ? "Write executor not wired yet — bouton désactivé" : key}
+                    title={sandbox?.writeEnabled === false ? "Write disabled — voir badge sandbox pour la raison" : key}
                   >
                     {busy === `cmd:${key}` ? "…" : key}
                   </button>
@@ -514,7 +527,7 @@ export function ProjectWorkspace(): React.ReactElement {
                             color: "var(--fg)",
                             opacity: sandbox?.writeEnabled === false ? 0.5 : 1,
                           }}
-                          title={sandbox?.writeEnabled === false ? "Write executor not wired yet — bouton désactivé" : "git apply + commit"}
+                          title={sandbox?.writeEnabled === false ? "Write disabled — voir badge sandbox pour la raison" : "git apply + commit"}
                         >
                           {busy === `apply:${p.id}` ? "…" : "Apply (commit)"}
                         </button>

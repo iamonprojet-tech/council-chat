@@ -1,30 +1,36 @@
-// PR3 — Patch apply : applique un diff approved dans le workspace.
+// PR3 + PR5 — Patch apply : applique un diff approved dans le workspace.
+//
+// PR3 livrait un git apply host gated par REAL_WORKSPACE_SANDBOX_WIRED.
+// PR5 remplace par git apply DANS le container Docker rootless. Aucun
+// git op sur le host. Si writeEnabled=false → 403.
 //
 // Contrat strict :
 //   1. Le patch DOIT avoir été approved en DB (status='approved').
 //   2. Le projet DOIT avoir un repo_path realpath sous PROJECTS_ROOT.
-//   3. Le sandbox DOIT être actif (assertWriteAllowed gate).
+//   3. Le sandbox DOIT être ready (writeEnabled=true).
 //   4. base_ref du patch DOIT matcher HEAD courant (sinon conflit/dérive).
-//   5. `git apply --check` DOIT passer avant l'apply réel.
+//   5. `git apply --check` (dans container) DOIT passer avant l'apply réel.
 //   6. Council review du diff DOIT avoir un verdict décidé par Bibi.
 //   7. Le commit DOIT être déclenché par un POST authed humain
 //      (l'endpoint /api/patches/:id/apply, pas un timer / pas un agent).
 //
-// Si une étape échoue → rien n'est écrit sur disque.
+// Si une étape échoue → rien n'est committé.
 
-import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   type PatchProposal,
   insertAuditEvent,
 } from "../db.ts";
-import { getRepoHead } from "./workspace.ts";
 import { assertWriteAllowed } from "./guards.ts";
+import { getRepoHead } from "./workspace.ts";
+import {
+  applyPatchInSandbox,
+  type ApplyInSandboxResult,
+} from "./workspace-sandbox.ts";
 
 const execFileP = promisify(execFile);
+void execFileP; // garde l'import pour le typing — plus de git host op.
 
 export class PatchApplyError extends Error {
   readonly reason: string;
@@ -44,10 +50,21 @@ export interface ApplyInput {
   /** Force base_ref check off (déconseillé — utile que pour tests). */
   skipBaseRefCheck?: boolean;
   /**
-   * TESTS UNIQUEMENT : simule writeEnabled=true (= futur câblage PR4+).
-   * NE PAS passer en prod — bypasse le gate REAL_WORKSPACE_SANDBOX_WIRED.
+   * TESTS UNIQUEMENT : simule writeEnabled=true. NE BYPASSE PAS
+   * l'appel au runner sandbox — utiliser `sandboxApplyRunner` pour
+   * mocker le runner lui-même.
    */
   writeEnabledOverride?: boolean;
+  /**
+   * TESTS UNIQUEMENT : runner sandbox personnalisé (fake/mock). Doit
+   * retourner un ApplyInSandboxResult.
+   */
+  sandboxApplyRunner?: (args: {
+    repoPathCanonical: string;
+    patchText: string;
+    author: string;
+    message: string;
+  }) => Promise<ApplyInSandboxResult>;
   /** Commit message ; defaut "patch: <title>". */
   commitMessage?: string;
 }
@@ -59,8 +76,10 @@ export interface ApplyResult {
 }
 
 /**
- * Apply le patch. Throw PatchApplyError si une condition manque ou si
- * git apply échoue. Au succès : un nouveau commit existe dans le repo.
+ * Apply le patch dans le container Docker rootless. Throw PatchApplyError
+ * si une condition manque ou si git apply échoue. Au succès : un nouveau
+ * commit existe dans le repo (et seulement dans le repo — aucun fichier
+ * extérieur n'est touché).
  */
 export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult> {
   // 1. Vérifs métier
@@ -78,19 +97,17 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     });
   }
 
-  // 2. Gate write — toutes les conditions PR3 incluant
-  //    REAL_WORKSPACE_SANDBOX_WIRED (qui est hardcodé false en PR3, donc
-  //    en prod cette route renverra "workspace write executor not wired
-  //    yet" tant que PR4+ n'a pas câblé le mount Docker).
+  // 2. Gate write — toutes les conditions PR3+PR5 (sandbox ready inclus).
+  //    En prod sans Docker rootless, ce check throw WriteRefusedError
+  //    AVANT toute interaction filesystem.
   const { repoPathCanonical } = assertWriteAllowed({
     project: input.project,
     writeEnabledOverride: input.writeEnabledOverride,
-    // pas de commandKey ici — apply n'est pas une commande user, c'est
-    // une opération applicative gated par le statut "approved".
   });
 
-  // 3. base_ref check : HEAD courant doit matcher base_ref du patch
-  // (sinon le diff a été calculé sur une autre base → conflit attendu).
+  // 3. base_ref check : HEAD courant doit matcher base_ref du patch.
+  //    On lit HEAD via `git rev-parse` HOST (lecture seule, autorisée
+  //    car le repo est sur le host fs). Pas de write.
   const currentHead = await getRepoHead(repoPathCanonical);
   if (!currentHead) {
     throw new PatchApplyError("repo sans HEAD", {});
@@ -102,65 +119,38 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     });
   }
 
-  // 4. Écrit le diff dans un tmp file (git apply lit depuis stdin OK
-  // mais on garde le fichier pour audit/forensics).
-  const tmp = mkdtempSync(join(tmpdir(), "boby-patch-"));
-  const patchPath = join(tmp, "proposal.patch");
-  try {
-    writeFileSync(patchPath, input.patch.diff_text, { mode: 0o600 });
+  // 4. Apply DANS le container.
+  const runner = input.sandboxApplyRunner ?? applyPatchInSandbox;
+  const author = input.patch.author || "agent";
+  const message = input.commitMessage ?? `patch: ${input.patch.title}`;
+  const result = await runner({
+    repoPathCanonical,
+    patchText: input.patch.diff_text,
+    author,
+    message,
+  });
 
-    // 5. Dry-run check AVANT toute écriture
-    try {
-      await execFileP("git", ["apply", "--check", patchPath], {
-        cwd: repoPathCanonical,
-        timeout: 30_000,
-      });
-    } catch (err) {
-      const e = err as { stderr?: string };
-      throw new PatchApplyError("git apply --check a échoué (conflit ou patch invalide)", {
-        gitStderr: (e.stderr ?? "").slice(0, 1024),
-      });
-    }
-
-    // 6. Apply réel
-    try {
-      await execFileP("git", ["apply", patchPath], {
-        cwd: repoPathCanonical,
-        timeout: 30_000,
-      });
-    } catch (err) {
-      const e = err as { stderr?: string };
-      throw new PatchApplyError("git apply a échoué après --check OK (race ?)", {
-        gitStderr: (e.stderr ?? "").slice(0, 1024),
-      });
-    }
-
-    // 7. git add + commit (avec message attribué)
-    const message = input.commitMessage ?? `patch: ${input.patch.title}`;
-    await execFileP("git", ["add", "-A"], { cwd: repoPathCanonical, timeout: 10_000 });
-    await execFileP(
-      "git",
-      ["commit", "-q", "-m", message, "--author", `${input.patch.author} <agent@boby.local>`],
-      { cwd: repoPathCanonical, timeout: 10_000 },
-    );
-
-    const newHead = await getRepoHead(repoPathCanonical);
-    if (!newHead) throw new PatchApplyError("HEAD introuvable post-commit (anomalie)", {});
-
-    insertAuditEvent("patch.applied", input.actor ?? "user", {
-      patchId: input.patch.id,
-      projectId: input.project.id,
-      slug: input.project.slug,
-      baseRef: currentHead,
-      commitSha: newHead,
-      diffSize: input.patch.diff_text.length,
+  if (!result.ok || !result.commitSha) {
+    // On remonte le détail des steps pour debug (--check, apply, etc.).
+    throw new PatchApplyError("apply sandbox a échoué", {
+      steps: result.steps.map((s) => ({
+        name: s.name,
+        exitCode: s.result.exitCode,
+        timedOut: s.result.timedOut,
+        stderrTail: s.result.stderr.slice(-512),
+      })),
     });
-
-    return { applied: true, commitSha: newHead, baseRef: currentHead };
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
   }
-}
 
-// Tiny helper non utilisé directement mais exporté pour les tests.
-export { spawn as _spawn };
+  insertAuditEvent("patch.applied", input.actor ?? "user", {
+    patchId: input.patch.id,
+    projectId: input.project.id,
+    slug: input.project.slug,
+    baseRef: currentHead,
+    commitSha: result.commitSha,
+    diffSize: input.patch.diff_text.length,
+    runner: "docker-rootless",
+  });
+
+  return { applied: true, commitSha: result.commitSha, baseRef: currentHead };
+}

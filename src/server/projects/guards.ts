@@ -1,4 +1,4 @@
-// PR3 — Garde-fous write workspace.
+// PR3 + PR5 — Garde-fous write workspace.
 //
 // `assertWriteAllowed` est le verrou unique pour TOUTE opération qui
 // touche au repo géré par boby. Aucun endpoint write (apply patch, run
@@ -6,27 +6,23 @@
 // fonction. Si une condition manque → throw WriteRefusedError, l'appelant
 // répond 403 avec la raison.
 //
-// CRITIQUE (audit Bibi post-PR3) :
-//   En PR3, l'executor réel workspace-write N'EST PAS câblé dans Docker
-//   rootless / bwrap. L'exécution est sur le host avec cwd forcé. Pour
-//   éviter de présenter du write host comme sandboxé dès que Docker
-//   sera installé + opt-in fait, on impose un troisième gate explicite :
-//   REAL_WORKSPACE_SANDBOX_WIRED. Tant que cette constante est false,
-//   AUCUN write ne peut transiter, même si BOBY_SANDBOX_ACTIVE=true et
-//   Docker est dispo. PR4+ flippera cette constante à true UNIQUEMENT
-//   quand git apply / npm test tourneront réellement dans Docker
-//   rootless avec mount du repo.
+// PR3 — verrou hardcodé `REAL_WORKSPACE_SANDBOX_WIRED = false` empêchait
+// tout write tant que l'executor n'était pas câblé.
 //
-// Conditions cumulatives pour write :
-//   - auth active (middleware Fastify, hors de ce module)
-//   - audit log actif (triggers SQL append-only, hors de ce module)
-//   - budget guard actif (assertWithinBudget côté runner, hors de ce module)
-//   - projet sélectionné + existe en DB
-//   - repo_path realpath sous PROJECTS_ROOT
-//   - writeEnabled = optIn (env) && dockerAvailable && realWorkspaceSandboxWired
-//   - si commande : présence dans l'allowlist
-//   - approval humaine (gérée côté endpoint, contexte-spécifique)
+// PR5 — l'executor RÉEL est désormais câblé (workspace-sandbox.ts qui
+// utilise Docker rootless). Le verrou est levé MAIS gated par 5 sous-checks
+// cumulatifs :
+//   1. optIn = BOBY_SANDBOX_ACTIVE === "true" (admin a explicitement opt-in)
+//   2. dockerAvailable = `docker version` répond (sans sudo)
+//   3. dockerRootless = le socket utilisé vit sous /run/user/<uid> ou ~/.docker/run/
+//   4. workspaceImageAvailable = l'image `boby-workspace-executor:v1` est présente
+//   5. realWorkspaceSandboxWired = true (constante TS hardcodée — PR5 flip)
+//
+// writeEnabled = optIn && dockerAvailable && dockerRootless && workspaceImageAvailable && wired.
+//
+// Tout faux → 403 avec message diagnostique.
 
+import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isDockerAvailable } from "../jobs/docker-sandbox.ts";
 import {
@@ -36,15 +32,18 @@ import {
 } from "./workspace.ts";
 
 /**
- * Verrou hardcodé : tant que le workspace executor (git apply, npm test,
- * etc.) n'exécute pas réellement dans Docker rootless avec mount du repo,
- * cette constante reste false. PR4+ la passera à true APRÈS audit du
- * câblage Docker. Ne pas modifier sans validation explicite.
+ * Verrou code (TS hardcodé) : passe à true UNIQUEMENT quand l'executor
+ * RÉEL workspace-sandbox.ts est câblé et que les sous-checks runtime
+ * (rootless + image) sont en place. PR5 flip à true — toute désactivation
+ * future doit redescendre à false.
  *
- * NB : intentionnellement NON contrôlable par env — un flip env ne doit
- * pas suffire à autoriser le write.
+ * NB : ce verrou seul ne suffit pas. Le `writeEnabled` exige aussi
+ * dockerRootless=true et workspaceImageAvailable=true à runtime.
  */
-export const REAL_WORKSPACE_SANDBOX_WIRED = false;
+export const REAL_WORKSPACE_SANDBOX_WIRED = true;
+
+/** Nom de l'image Docker du workspace executor. */
+export const WORKSPACE_IMAGE_NAME = "boby-workspace-executor:v1";
 
 export class WriteRefusedError extends Error {
   readonly reason: string;
@@ -65,11 +64,9 @@ export interface WriteGuardInput {
   /** Allowlist des command keys autorisées. */
   allowlist?: ReadonlySet<string>;
   /**
-   * TESTS UNIQUEMENT : simule writeEnabled=true (= futur câblage Docker
-   * complet). NE PERMET PAS de bypasser un check isolé : cet override
-   * remplace LE résultat agrégé de getSandboxStatus().writeEnabled, et
-   * doit donc être utilisé UNIQUEMENT par les tests qui veulent vérifier
-   * le happy path post-câblage (PR4+).
+   * TESTS UNIQUEMENT : simule writeEnabled=true (= sandbox real ready).
+   * NE PERMET PAS de bypasser un check isolé : cet override remplace
+   * LE résultat agrégé de getSandboxStatus().writeEnabled.
    *
    * Aucun appel de prod ne doit jamais passer cette option.
    */
@@ -113,20 +110,14 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
     throw err;
   }
 
-  // 3. writeEnabled = (opt-in env) ET (docker dispo) ET (wired).
-  // L'override TESTS bypasse les 3 d'un coup pour simuler le futur état.
+  // 3. writeEnabled — l'override TESTS bypasse l'agrégation d'un coup.
   const writeEnabled = input.writeEnabledOverride ?? isWriteEnabled();
   if (!writeEnabled) {
     const s = getSandboxStatus();
-    // Priorité du message : wired d'abord, car c'est le check NOUVEAU
-    // (audit Bibi). Même si optIn et docker sont OK, tant que wired=false,
-    // on doit dire la vérité : l'executor n'est pas câblé.
+    // Ordonnance les messages du check le plus structurel au plus runtime.
     if (!s.realWorkspaceSandboxWired) {
       throw new WriteRefusedError("workspace write executor not wired yet", {
         realWorkspaceSandboxWired: false,
-        sandboxOptIn: s.optIn,
-        dockerAvailable: s.dockerAvailable,
-        note: "PR3 ne câble PAS l'executor Docker — flip REAL_WORKSPACE_SANDBOX_WIRED en PR4+ uniquement après audit du mount Docker rootless.",
       });
     }
     if (!s.optIn) {
@@ -139,9 +130,17 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
         dockerReason: s.dockerReason ?? null,
       });
     }
-    // Cas pathologique : writeEnabled false alors que les 3 sont true.
-    // Ne devrait jamais arriver (writeEnabled = AND des 3). On refuse
-    // par défaut pour fail-closed.
+    if (!s.dockerRootless) {
+      throw new WriteRefusedError("Docker en mode rootful ou via sudo refusé (rootless requis)", {
+        dockerEndpoint: s.dockerEndpoint ?? null,
+      });
+    }
+    if (!s.workspaceImageAvailable) {
+      throw new WriteRefusedError(`image workspace ${WORKSPACE_IMAGE_NAME} introuvable (build via deploy/sandbox/build-workspace-executor.sh)`, {
+        imageName: WORKSPACE_IMAGE_NAME,
+      });
+    }
+    // Cas pathologique : writeEnabled false alors que tous les sous-checks sont true.
     throw new WriteRefusedError("write disabled (état incohérent — fail-closed)");
   }
 
@@ -169,14 +168,20 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
 export interface SandboxStatus {
   /** BOBY_SANDBOX_ACTIVE === "true". */
   optIn: boolean;
-  /** `docker version` répond. */
+  /** `docker version` répond sans sudo. */
   dockerAvailable: boolean;
   /** Détail si Docker indispo. */
   dockerReason?: string;
-  /** Constante hardcodée — false tant que PR4+ n'a pas câblé l'executor. */
+  /** Daemon en mode rootless (socket sous /run/user/<uid> ou ~/.docker/run/). */
+  dockerRootless: boolean;
+  /** Endpoint Docker (utile pour diagnostic). */
+  dockerEndpoint?: string;
+  /** Image workspace boby-workspace-executor:v1 présente. */
+  workspaceImageAvailable: boolean;
+  /** Constante hardcodée TS. */
   realWorkspaceSandboxWired: boolean;
   /**
-   * TRUE uniquement si les 3 conditions sont réunies. Seul indicateur
+   * TRUE uniquement si TOUS les 5 sous-checks sont vrais. Seul indicateur
    * fiable pour la prod. Tout endpoint write doit gater là-dessus.
    */
   writeEnabled: boolean;
@@ -184,18 +189,77 @@ export interface SandboxStatus {
 
 export function getSandboxStatus(): SandboxStatus {
   const optIn = (process.env.BOBY_SANDBOX_ACTIVE ?? "").toLowerCase() === "true";
-  const docker = isDockerAvailable();
+  const docker = isDockerAvailable({ noSudo: true });
+  const rootlessProbe = docker.available ? detectRootless() : { rootless: false, endpoint: undefined };
+  const imageOk = docker.available && rootlessProbe.rootless ? isWorkspaceImageAvailable() : false;
   const wired = REAL_WORKSPACE_SANDBOX_WIRED;
   return {
     optIn,
     dockerAvailable: docker.available,
     dockerReason: docker.reason,
+    dockerRootless: rootlessProbe.rootless,
+    dockerEndpoint: rootlessProbe.endpoint,
+    workspaceImageAvailable: imageOk,
     realWorkspaceSandboxWired: wired,
-    writeEnabled: optIn && docker.available && wired,
+    writeEnabled:
+      optIn &&
+      docker.available &&
+      rootlessProbe.rootless &&
+      imageOk &&
+      wired,
   };
 }
 
-/** Shortcut. Équivalent à `getSandboxStatus().writeEnabled`. */
 export function isWriteEnabled(): boolean {
   return getSandboxStatus().writeEnabled;
+}
+
+/**
+ * Sniff rootless : on inspecte le context default. Rootless = socket
+ * sous `/run/user/<uid>/...` ou `~/.docker/run/docker.sock`. Tout autre
+ * endpoint (notamment `/var/run/docker.sock`) est considéré rootful et
+ * refusé par PR5 (audit Bibi : pas de sudo, pas de rootful pour le write).
+ */
+function detectRootless(): { rootless: boolean; endpoint?: string } {
+  // Si DOCKER_HOST est défini, on regarde sa valeur directement.
+  const envHost = process.env.DOCKER_HOST;
+  if (envHost && envHost.length > 0) {
+    return { rootless: isRootlessEndpoint(envHost), endpoint: envHost };
+  }
+  // Sinon : inspect default context. `docker context inspect default` → JSON.
+  const r = spawnSync(
+    "docker",
+    ["context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}"],
+    { encoding: "utf8", timeout: 3000 },
+  );
+  if (r.status !== 0) {
+    return { rootless: false, endpoint: undefined };
+  }
+  const endpoint = (r.stdout ?? "").trim();
+  return { rootless: isRootlessEndpoint(endpoint), endpoint };
+}
+
+function isRootlessEndpoint(endpoint: string): boolean {
+  if (!endpoint) return false;
+  // unix:///run/user/<uid>/docker.sock (XDG_RUNTIME_DIR par défaut)
+  if (/^unix:\/\/\/run\/user\/\d+\//.test(endpoint)) return true;
+  // unix:///home/<user>/.docker/run/docker.sock (override courant)
+  if (/^unix:\/\/.*\/\.docker\/run\/docker\.sock$/.test(endpoint)) return true;
+  // tcp://localhost:... avec preuve rootless serait nécessaire (rare) →
+  // on refuse pour fail-closed.
+  return false;
+}
+
+/**
+ * `docker image inspect <name>` → exit 0 si l'image est présente
+ * localement. Pas de pull automatique (le pull est une opération réseau
+ * dépendante du registry).
+ */
+function isWorkspaceImageAvailable(): boolean {
+  const r = spawnSync(
+    "docker",
+    ["image", "inspect", WORKSPACE_IMAGE_NAME, "--format", "{{.Id}}"],
+    { encoding: "utf8", timeout: 5000 },
+  );
+  return r.status === 0;
 }

@@ -58,17 +58,13 @@ describe("assertWriteAllowed — projet manquant", () => {
   });
 });
 
-describe("assertWriteAllowed — write gating", () => {
-  it("refuse si rien n'est setup (env vide) — priorité au message 'not wired yet'", async () => {
+describe("assertWriteAllowed — write gating (PR5)", () => {
+  it("refuse en prod : env vide → WriteRefusedError (Docker/rootless/image manquants)", async () => {
     const p = await makeProject("sandbox-off");
     delete process.env.BOBY_SANDBOX_ACTIVE;
-    // PR3 : wired=false est prioritaire dans la chaîne de messages, car
-    // c'est le SEUL check vraiment hardcodé et non-flippable par env.
     assert.throws(
       () => assertWriteAllowed({ project: p }),
-      (e: unknown) =>
-        e instanceof WriteRefusedError &&
-        e.reason === "workspace write executor not wired yet",
+      (e: unknown) => e instanceof WriteRefusedError,
     );
   });
 
@@ -81,32 +77,46 @@ describe("assertWriteAllowed — write gating", () => {
     );
   });
 
-  it("accepte si writeEnabledOverride=true (simule futur câblage PR4+)", async () => {
+  it("accepte si writeEnabledOverride=true (simule sandbox real ready)", async () => {
     // CETTE OPTION N'EXISTE QUE POUR LES TESTS — elle simule le state
-    // post-PR4 où Docker rootless est câblé. Aucun code prod ne doit la
-    // passer.
+    // post-build (Docker rootless + image présente + opt-in). Aucun code
+    // prod ne doit la passer.
     const p = await makeProject("sandbox-override");
     const r = assertWriteAllowed({ project: p, writeEnabledOverride: true });
     assert.ok(r.repoPathCanonical.endsWith("/sandbox-override/repo"));
   });
 });
 
-describe("assertWriteAllowed — REAL_WORKSPACE_SANDBOX_WIRED gate (audit Bibi post-PR3)", () => {
-  it("REAL_WORKSPACE_SANDBOX_WIRED est false en PR3 (hardcodé)", () => {
-    assert.equal(REAL_WORKSPACE_SANDBOX_WIRED, false, "PR3 ne câble pas l'executor — doit rester false");
+describe("PR5 — REAL_WORKSPACE_SANDBOX_WIRED + sous-checks runtime", () => {
+  it("REAL_WORKSPACE_SANDBOX_WIRED = true en PR5 (executor câblé)", () => {
+    assert.equal(REAL_WORKSPACE_SANDBOX_WIRED, true, "PR5 — executor câblé Docker rootless");
   });
 
-  it("refuse avec message 'workspace write executor not wired yet' même si BOBY_SANDBOX_ACTIVE=true", async () => {
-    // Cas critique audit Bibi : si Docker devient dispo + opt-in fait,
-    // le write doit RESTER bloqué tant que wired=false. Le message
-    // d'erreur doit être explicite pour ne pas tromper Bibi.
-    const p = await makeProject("wired-gate");
+  it("Docker rootful/sudo ne suffit pas — writeEnabled reste false", () => {
+    // En CI / VPS sans Docker rootless, getSandboxStatus retourne au
+    // moins un sous-check false. La preuve : opt-in true seul ne suffit pas.
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    const s = getSandboxStatus();
+    assert.ok(
+      !s.dockerAvailable || !s.dockerRootless || !s.workspaceImageAvailable,
+      `attendu au moins un sous-check false : ${JSON.stringify(s)}`,
+    );
+    assert.equal(s.writeEnabled, false);
+  });
+
+  it("opt-in=false → writeEnabled=false (peu importe Docker)", () => {
+    delete process.env.BOBY_SANDBOX_ACTIVE;
+    const s = getSandboxStatus();
+    assert.equal(s.optIn, false);
+    assert.equal(s.writeEnabled, false);
+  });
+
+  it("refuse même si BOBY_SANDBOX_ACTIVE=true (sous-checks runtime tiennent)", async () => {
+    const p = await makeProject("wired-no-docker");
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     assert.throws(
       () => assertWriteAllowed({ project: p }),
-      (e: unknown) =>
-        e instanceof WriteRefusedError &&
-        e.reason === "workspace write executor not wired yet",
+      (e: unknown) => e instanceof WriteRefusedError,
     );
   });
 });
@@ -187,26 +197,29 @@ describe("assertWriteAllowed — allowlist commandes", () => {
   });
 });
 
-describe("isWriteEnabled / getSandboxStatus", () => {
-  it("isWriteEnabled = false par défaut en prod (wired=false)", () => {
+describe("isWriteEnabled / getSandboxStatus (PR5 shape)", () => {
+  it("isWriteEnabled = false par défaut en prod (sous-checks runtime)", () => {
     delete process.env.BOBY_SANDBOX_ACTIVE;
     assert.equal(isWriteEnabled(), false);
     process.env.BOBY_SANDBOX_ACTIVE = "true";
-    // Même avec opt-in true, wired=false → writeEnabled doit rester false.
-    assert.equal(isWriteEnabled(), false, "wired gate doit dominer");
+    // PR5 : wired=true mais Docker rootless / image absents en CI →
+    // writeEnabled doit RESTER false.
+    assert.equal(isWriteEnabled(), false, "sous-checks runtime doivent dominer");
   });
 
-  it("getSandboxStatus expose realWorkspaceSandboxWired:false + writeEnabled:false", () => {
+  it("shape PR5 : 6 champs booléens + dockerEndpoint/dockerReason optionnels", () => {
+    const s = getSandboxStatus();
+    for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "writeEnabled"] as const) {
+      assert.equal(typeof s[k], "boolean", `${k} doit être boolean`);
+    }
+    assert.equal(s.realWorkspaceSandboxWired, true);
+  });
+
+  it("opt-in seul ne suffit JAMAIS (audit Bibi PR5)", () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     const s = getSandboxStatus();
     assert.equal(s.optIn, true);
-    assert.equal(s.realWorkspaceSandboxWired, false, "PR3 — wired hardcodé false");
-    assert.equal(s.writeEnabled, false, "wired=false force writeEnabled=false");
-  });
-
-  it("aucun test ne doit laisser croire que opt-in seul = prod prête", () => {
-    // Vérification documentaire : opt-in vrai sans wired ne suffit pas.
-    process.env.BOBY_SANDBOX_ACTIVE = "true";
-    assert.equal(isWriteEnabled(), false);
+    // sous-checks runtime non remplis → writeEnabled false
+    assert.equal(s.writeEnabled, false);
   });
 });
