@@ -136,7 +136,7 @@ export function CockpitComposer({
         paddingTop: 24,
       }}
     >
-      <div className="max-w-3xl mx-auto px-3 md:px-8 pb-3 md:pb-4 relative">
+      <div className="max-w-5xl mx-auto px-3 md:px-12 pb-3 md:pb-4 relative">
         {/* ─── Slash menu (popup au-dessus du composer) ─────────── */}
         <SlashMenu onApply={applyQuickAction} />
 

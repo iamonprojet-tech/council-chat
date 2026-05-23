@@ -86,7 +86,7 @@ export function CockpitShell(): React.ReactElement {
 
         {/* ─── Main ────────────────────────────────────────────────── */}
         <main className="flex-1 min-w-0 pb-[calc(env(safe-area-inset-bottom)+260px)] md:pb-[240px]">
-          <div className="max-w-3xl mx-auto px-4 md:px-10 py-5 md:py-10">
+          <div className="max-w-5xl mx-auto px-4 md:px-12 py-5 md:py-8">
             {/* Contexte projet */}
             <div
               className="flex items-center justify-between gap-3 pb-4 mb-6 md:mb-9 border-b stagger d1"
@@ -111,9 +111,9 @@ export function CockpitShell(): React.ReactElement {
             </div>
 
             {/* Hero */}
-            <div className="mb-7 md:mb-12 stagger d2">
+            <div className="mb-6 md:mb-8 stagger d2">
               <h1
-                className="serif text-[36px] md:text-6xl font-medium leading-[1.04] tracking-[-0.02em]"
+                className="serif text-[34px] md:text-[44px] lg:text-5xl font-medium leading-[1.04] tracking-[-0.02em]"
                 style={{ color: "var(--fg)" }}
               >
                 boby
@@ -140,7 +140,7 @@ export function CockpitShell(): React.ReactElement {
             </div>
 
             {/* Mode grid */}
-            <div className="mb-8 md:mb-12">
+            <div className="mb-6 md:mb-9">
               <ModeGrid currentMode={currentMode} onModeChange={setCurrentMode} />
             </div>
 

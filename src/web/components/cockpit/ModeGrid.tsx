@@ -53,8 +53,8 @@ export function ModeGrid({
                 active ? " mode-active" : ""
               }`}
               style={{
-                background: active ? "var(--surface)" : "transparent",
-                borderColor: active ? "var(--primary)" : "var(--border)",
+                background: "var(--surface)",
+                borderColor: active ? "var(--primary)" : "var(--border-strong)",
                 minHeight: 110,
               }}
             >

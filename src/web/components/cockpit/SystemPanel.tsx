@@ -64,7 +64,7 @@ export function SystemPanel(): React.ReactElement {
               stroke="var(--surface-2)"
               strokeWidth={5}
             />
-            <motion.circle
+            <circle
               cx={32}
               cy={32}
               r={RADIUS}
@@ -72,11 +72,10 @@ export function SystemPanel(): React.ReactElement {
               stroke="var(--primary)"
               strokeWidth={5}
               strokeLinecap="round"
-              initial={{ strokeDasharray: `0 ${CIRCUMFERENCE}` }}
-              animate={{
-                strokeDasharray: `${(healthPercent / 100) * CIRCUMFERENCE} ${CIRCUMFERENCE}`,
+              strokeDasharray={`${(healthPercent / 100) * CIRCUMFERENCE} ${CIRCUMFERENCE}`}
+              style={{
+                transition: "stroke-dasharray 600ms cubic-bezier(0.32, 0.72, 0, 1)",
               }}
-              transition={{ duration: 0.6, ease: EASE_OUT_EXPO }}
             />
           </svg>
           <div>

@@ -94,8 +94,8 @@ export function AgentGrid({
               onClick={() => onToggle(a.id)}
               className="text-left p-3.5 md:p-4 rounded-xl border ring-primary lift"
               style={{
-                background: isSelected ? "var(--surface)" : "transparent",
-                borderColor: isSelected ? "var(--primary)" : "var(--border)",
+                background: "var(--surface)",
+                borderColor: isSelected ? "var(--primary)" : "var(--border-strong)",
                 opacity: a.status === "error" ? 0.7 : 1,
               }}
             >
