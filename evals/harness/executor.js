@@ -14,6 +14,8 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const BOBY_EVAL_URL = process.env.BOBY_EVAL_URL ?? "http://localhost:8989";
+const BOBY_HEADLESS_TIMEOUT_MS = 180_000;
 
 // Spec d'invocation par modèle. mode="arg" → prompt en argv ; mode="stdin" → prompt sur stdin.
 const CLI_BY_MODEL = {
@@ -102,6 +104,110 @@ function extractAnswer(stdout, model) {
   }
   // claude -p : output direct, parfois warnings
   return stdout.replace(/^Warning:.*$/gm, "").trim();
+}
+
+// --- boby-headless executor: appel /api/eval/run sur l'instance boby de test. ---
+// Mapping case.kind → memory_kind validé par boby.
+// Les cases utilisent un schéma "auto-memory" (project/user/feedback/reference) ;
+// boby attend (decision|fact|convention|command|gotcha|stack|preference|risk|todo|summary).
+const KIND_MAP = {
+  project: "fact",
+  user: "fact",
+  reference: "fact",
+  feedback: "preference",
+  fact: "fact",
+  preference: "preference",
+};
+
+function buildSeedMemory(caseObj, category) {
+  if (category !== "memory") return undefined;
+  const items = [];
+  for (const s of caseObj.setup ?? []) {
+    if (s.type !== "memory_item") continue;
+    items.push({
+      kind: KIND_MAP[s.kind] ?? "fact",
+      title: (s.title ?? "(no title)").slice(0, 200),
+      content: (s.content ?? "").slice(0, 16000),
+      sourceType: "manual",
+      status: s.status === "superseded" ? "superseded" : "active",
+      sourceId: s.id ?? null,
+    });
+  }
+  return items;
+}
+
+export async function executeViaBoby(caseObj, category, opts = {}) {
+  if (category === "ui_smoke") {
+    return {
+      output: "",
+      latencyMs: 0,
+      tokensIn: 0,
+      tokensOut: 0,
+      model: "skipped",
+      skipped: true,
+      reason: "ui_smoke requires Playwright (out of PR71.6 scope)",
+    };
+  }
+  const prompt = buildPrompt(caseObj, category);
+  const body = {
+    prompt,
+    mode: "direct",
+    participantIds: opts.participantIds ?? ["claude"],
+    seedMemory: buildSeedMemory(caseObj, category),
+    caseTag: caseObj.id,
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), BOBY_HEADLESS_TIMEOUT_MS);
+  const t0 = Date.now();
+  try {
+    const res = await fetch(`${BOBY_EVAL_URL}/api/eval/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      return {
+        output: "",
+        latencyMs,
+        tokensIn: 0,
+        tokensOut: 0,
+        model: `boby-headless:${(opts.participantIds ?? ["claude"]).join(",")}`,
+        error: `boby HTTP ${res.status}: ${txt.slice(0, 200)}`,
+      };
+    }
+    const json = await res.json();
+    const messages = Array.isArray(json.messages) ? json.messages : [];
+    const concatenated = messages.map((m) => `[${m.author_name}] ${m.content}`).join("\n\n");
+    return {
+      output: concatenated,
+      latencyMs: json.latencyMs ?? latencyMs,
+      tokensIn: json.tokensIn ?? 0,
+      tokensOut: json.tokensOut ?? 0,
+      model: `boby-headless:${(opts.participantIds ?? ["claude"]).join(",")}`,
+      bobyDetails: {
+        conversationId: json.conversationId,
+        projectId: json.projectId,
+        createdProject: json.createdProject,
+        injectionHits: json.injectionHits,
+        messagesCount: messages.length,
+      },
+      error: null,
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      output: "",
+      latencyMs: Date.now() - t0,
+      tokensIn: 0,
+      tokensOut: 0,
+      model: `boby-headless:${(opts.participantIds ?? ["claude"]).join(",")}`,
+      error: `boby fetch failed: ${err.message ?? err}`,
+    };
+  }
 }
 
 export async function executeCase(caseObj, category, opts = {}) {
