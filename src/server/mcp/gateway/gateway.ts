@@ -25,6 +25,7 @@ import {
 } from "./state.ts";
 import { TavilyAdapter } from "./adapters/tavily.ts";
 import { FilesystemAdapter } from "./adapters/filesystem.ts";
+import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -42,6 +43,7 @@ const ADAPTERS = new Map<McpServerId, ToolAdapter>();
 // - PR76+ : github, playwright, e2b
 ADAPTERS.set("tavily", new TavilyAdapter());
 ADAPTERS.set("filesystem", new FilesystemAdapter());
+ADAPTERS.set("github", new ComposioGithubAdapter());
 
 export function getAdapter(server: McpServerId): ToolAdapter | undefined {
   return ADAPTERS.get(server);
