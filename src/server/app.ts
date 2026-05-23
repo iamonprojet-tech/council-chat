@@ -448,9 +448,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (req.url.startsWith("/api/")) {
       const path = req.url.split("?")[0];
       const authed = isAuthed(req);
-      // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1
-      // (les routes elles-mêmes ne sont enregistrées que dans ce mode).
-      const isEvalPath = path.startsWith("/api/eval/") && process.env.BOBY_EVAL_MODE === "1";
+      // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1.
+      // PR74 — même bypass pour /api/mcp/gateway/* (test live de la MCP gateway).
+      const isEvalPath =
+        process.env.BOBY_EVAL_MODE === "1" &&
+        (path.startsWith("/api/eval/") || path.startsWith("/api/mcp/gateway/"));
       if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;

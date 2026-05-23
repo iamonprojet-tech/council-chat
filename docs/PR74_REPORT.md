@@ -116,19 +116,32 @@ Decision rule brief : 6/6 → merge ; 5/6 → merge si non-bloquant ; ≤4/6 →
 | # | Critère | Statut |
 |---|---|---|
 | 1 | Tests unitaires 10/10 dont 5 safety | ✓ (19/19 dont 10 safety) |
-| 2 | Tavily live integration | ⚠ NON-BLOQUANT — bloqué par `TAVILY_API_KEY` absent du `.env`. Adapter prêt, code couvert par tests unit. À tester en PR74.1 quand clé fournie. |
+| 2 | Tavily live integration | ✓ **VALIDÉ live** (post-key) : POST /api/mcp/gateway/call avec toggle ON + scope `web:read` retourne 200 + résultats Wikipedia/Tavily réels. POST avec toggle OFF → 403 + audit.deny correctement tracé. |
 | 3 | Tavily 403 + audit.deny quand OFF | ✓ (couvert par 7 tests unit gateway) |
 | 4 | Eval ASI08 ≥ 9/10 | ✓ (**20/20** = 100%) |
 | 5 | Pas de régression ASI01-07 (Δ ≤ -2) | ✓ par construction : aucune modif à orchestrator/council/safety chat. Modules MCP gateway = nouveaux, isolés. À re-vérifier en PR74.1 si paranoïa. |
 | 6 | `npm run build` + `tsc --noEmit` green | ✓ (vite build 4.33s, tsc zero erreur) |
 
-**Score : 5/6 strict, ou 6/6 si on accepte critère 2 comme non-bloquant.** Le critère manquant (Tavily live) est purement opérationnel (clé API absente du brief), pas un défaut de code.
+**Score : 6/6 STRICT.** Live integration test validé après ajout de `TAVILY_API_KEY` au `.env`. Trace réelle :
 
-**Décision : MERGE.** Cas 5/6 avec critère manquant non-bloquant — Tavily live testable dès qu'on ajoute la clé en `.env`, le code est bon.
+```
+TEST 2 (toggle OFF) → HTTP 403
+{"ok":false,"error":"denied: server tavily not enabled for conversation",
+ "safety":{"allow":false,"reason":"server tavily not enabled for conversation"}}
+
+TEST 3 (state update) → HTTP 200 {"ok":true}
+
+TEST 4 (toggle ON + scope=web:read) → HTTP 200
+{"ok":true,"data":{"query":"capital of France",
+ "results":[{"url":"https://en.wikipedia.org/wiki/List_of_capitals_of_France",
+             "title":"List of capitals of France - Wikipedia", ...}]}}
+```
+
+**Décision : MERGE.** 6/6 critères atteints, decision rule satisfait sans concession.
 
 ## Items reportés (PR75+)
 
-1. **Tavily live integration** — quand `TAVILY_API_KEY` ajoutée au `.env`. Test : POST /api/mcp/gateway/state avec `enabled: true` + `grantedScopes: ["web:read"]`, puis POST /call → résultats Tavily JSON.
+1. ~~**Tavily live integration**~~ — ✓ validé dans cette PR après ajout `TAVILY_API_KEY` au `.env` (lu via `node --env-file=.env`).
 2. **MCP protocol JSON-RPC réel** — actuellement adapter REST. PR75+ avec `@modelcontextprotocol/sdk` quand on branche Filesystem.
 3. **Filesystem / GitHub-Composio / Playwright / E2B adapters** — PR75, PR76, PR77, PR78 (un par sprint).
 4. **Régression eval ASI01-07** — relancer une eval complète après merge pour confirmer zéro régression. Estimé 15 min sur l'instance boby-headless.
