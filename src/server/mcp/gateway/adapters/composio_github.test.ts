@@ -1,13 +1,16 @@
 // PR76 — Tests Composio GitHub adapter.
 //
 // Mix unit (logique pure, mock fetch) + integration (vrai Composio si
-// COMPOSIO_MCP_URL est set). Les tests integration sont skipés sinon.
+// COMPOSIO_GITHUB_MCP_URL est set). Les tests integration sont skipés sinon.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ComposioGithubAdapter } from "./composio_github.ts";
 
-const HAS_LIVE_CONFIG = !!process.env.COMPOSIO_MCP_URL;
+// Capture les vraies valeurs AVANT que les tests unit ne polluent process.env
+const LIVE_URL = process.env.COMPOSIO_GITHUB_MCP_URL ?? null;
+const LIVE_KEY = process.env.COMPOSIO_API_KEY ?? null;
+const HAS_LIVE_CONFIG = !!LIVE_URL;
 
 // --- Helpers : mock fetch global pour tests unit -------------------------
 
@@ -33,14 +36,14 @@ function installMockFetch(handlers: Array<{ match: (url: string, init: RequestIn
 
 // --- Unit tests ----------------------------------------------------------
 
-test("composio: connect échoue si COMPOSIO_MCP_URL absent", async () => {
-  const old = process.env.COMPOSIO_MCP_URL;
-  delete process.env.COMPOSIO_MCP_URL;
+test("composio: connect échoue si COMPOSIO_GITHUB_MCP_URL absent", async () => {
+  const old = process.env.COMPOSIO_GITHUB_MCP_URL;
+  delete process.env.COMPOSIO_GITHUB_MCP_URL;
   const a = new ComposioGithubAdapter();
   const r = await a.connect();
   assert.equal(r.ok, false);
-  assert.match(r.error ?? "", /COMPOSIO_MCP_URL missing/);
-  if (old) process.env.COMPOSIO_MCP_URL = old;
+  assert.match(r.error ?? "", /COMPOSIO_GITHUB_MCP_URL missing/);
+  if (old) process.env.COMPOSIO_GITHUB_MCP_URL = old;
 });
 
 test("composio: listTools() avant connect retourne defaultHint avec scope mapping correct", () => {
@@ -70,7 +73,7 @@ test("composio: call() avant connect retourne error explicite (pas de fallback)"
 });
 
 test("composio: connect + initialize + tools/list via mock fetch", async () => {
-  process.env.COMPOSIO_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
   const restore = installMockFetch([
     {
       match: (_url, init) => {
@@ -126,12 +129,12 @@ test("composio: connect + initialize + tools/list via mock fetch", async () => {
     assert.equal(tools[0].name, "github.GITHUB_LIST_ISSUES");
   } finally {
     restore();
-    delete process.env.COMPOSIO_MCP_URL;
+    delete process.env.COMPOSIO_GITHUB_MCP_URL;
   }
 });
 
 test("composio: admin tools sont hard-denied même avec connect ok", async () => {
-  process.env.COMPOSIO_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
   const restore = installMockFetch([
     {
       match: () => true, // catch-all : initialize, tools/list, notif
@@ -149,12 +152,12 @@ test("composio: admin tools sont hard-denied même avec connect ok", async () =>
     assert.match(r.error ?? "", /ADMIN_DENIED_TOOLS/);
   } finally {
     restore();
-    delete process.env.COMPOSIO_MCP_URL;
+    delete process.env.COMPOSIO_GITHUB_MCP_URL;
   }
 });
 
 test("composio: connect propage error si HTTP non-200 sur initialize", async () => {
-  process.env.COMPOSIO_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
   const restore = installMockFetch([
     { match: () => true, respond: { status: 502, body: "bad gateway" } },
   ]);
@@ -165,12 +168,12 @@ test("composio: connect propage error si HTTP non-200 sur initialize", async () 
     assert.match(r.error ?? "", /HTTP 502|composio HTTP/);
   } finally {
     restore();
-    delete process.env.COMPOSIO_MCP_URL;
+    delete process.env.COMPOSIO_GITHUB_MCP_URL;
   }
 });
 
 test("composio: tools/call propage isError correctement", async () => {
-  process.env.COMPOSIO_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
   const restore = installMockFetch([
     {
       match: (_u, init) => (JSON.parse((init.body as string)).method === "initialize"),
@@ -197,12 +200,12 @@ test("composio: tools/call propage isError correctement", async () => {
     assert.match(r.error ?? "", /repo not found|isError/);
   } finally {
     restore();
-    delete process.env.COMPOSIO_MCP_URL;
+    delete process.env.COMPOSIO_GITHUB_MCP_URL;
   }
 });
 
 test("composio: dispose() reset état", async () => {
-  process.env.COMPOSIO_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
   const restore = installMockFetch([
     { match: () => true, respond: { status: 200, body: { jsonrpc: "2.0", id: 1, result: { tools: [] } } } },
   ]);
@@ -217,12 +220,12 @@ test("composio: dispose() reset état", async () => {
     assert.match(r.error ?? "", /not connected/);
   } finally {
     restore();
-    delete process.env.COMPOSIO_MCP_URL;
+    delete process.env.COMPOSIO_GITHUB_MCP_URL;
   }
 });
 
 test("composio: parse SSE response (text/event-stream)", async () => {
-  process.env.COMPOSIO_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
   const restore = installMockFetch([
     {
       match: () => true,
@@ -241,7 +244,7 @@ test("composio: parse SSE response (text/event-stream)", async () => {
     assert.ok(tools.some((t) => t.name === "github.GITHUB_LIST_ISSUES"));
   } finally {
     restore();
-    delete process.env.COMPOSIO_MCP_URL;
+    delete process.env.COMPOSIO_GITHUB_MCP_URL;
   }
 });
 
@@ -297,6 +300,9 @@ test("safety: pattern GITHUB_TOKEN exfil bloqué", async () => {
 test("composio [integration]: connect → tools/list contre URL réelle", {
   skip: !HAS_LIVE_CONFIG,
 }, async () => {
+  // Restaurer les vars live (les tests unit précédents les ont delete dans finally)
+  if (LIVE_URL) process.env.COMPOSIO_GITHUB_MCP_URL = LIVE_URL;
+  if (LIVE_KEY) process.env.COMPOSIO_API_KEY = LIVE_KEY;
   const a = new ComposioGithubAdapter();
   const r = await a.connect();
   assert.equal(r.ok, true, `connect: ${r.error}`);

@@ -2,7 +2,7 @@
 //
 // Composio héberge un serveur MCP qui expose les tools GitHub (issues, PRs,
 // branches…) avec OAuth déjà géré côté Composio. boby parle JSON-RPC HTTP
-// (POST) à l'URL fournie par l'utilisateur (`COMPOSIO_MCP_URL`).
+// (POST) à l'URL fournie par l'utilisateur (`COMPOSIO_GITHUB_MCP_URL`).
 //
 // Différences vs FilesystemAdapter :
 //   - HTTP fetch, pas subprocess stdio
@@ -107,8 +107,26 @@ export class ComposioGithubAdapter implements ToolAdapter {
   private toolsCache: ToolSpec[] = [];
 
   private resolveConfig(): { url: string | null; apiKey: string | null } {
+    const rawUrl = process.env.COMPOSIO_GITHUB_MCP_URL ?? null;
+    if (!rawUrl) return { url: null, apiKey: null };
+    // Composio v3 exige user_id OU connected_account_id en query string.
+    // Si l'URL n'en a pas, on en append depuis env (COMPOSIO_GITHUB_USER_ID
+    // ou COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID). Pattern transposable pour
+    // d'autres services Composio (Slack, etc.) via COMPOSIO_<SVC>_USER_ID.
+    let url = rawUrl;
+    try {
+      const u = new URL(rawUrl);
+      const hasUser = u.searchParams.has("user_id") || u.searchParams.has("connected_account_id");
+      if (!hasUser) {
+        const userId = process.env.COMPOSIO_GITHUB_USER_ID;
+        const accId = process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID;
+        if (accId) u.searchParams.set("connected_account_id", accId);
+        else if (userId) u.searchParams.set("user_id", userId);
+        url = u.toString();
+      }
+    } catch { /* keep rawUrl as-is, server returnera error explicite */ }
     return {
-      url: process.env.COMPOSIO_MCP_URL ?? null,
+      url,
       apiKey: process.env.COMPOSIO_API_KEY ?? null,
     };
   }
@@ -165,7 +183,7 @@ export class ComposioGithubAdapter implements ToolAdapter {
     const cfg = this.resolveConfig();
     if (!cfg.url) {
       this.connected = false;
-      return { ok: false, error: "COMPOSIO_MCP_URL missing in environment" };
+      return { ok: false, error: "COMPOSIO_GITHUB_MCP_URL missing in environment" };
     }
     this.url = cfg.url;
     this.apiKey = cfg.apiKey;
