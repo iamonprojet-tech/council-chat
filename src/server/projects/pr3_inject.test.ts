@@ -208,46 +208,43 @@ describe("PR3 — review verdict aggregation", () => {
   });
 });
 
-describe("PR3 — sandbox status endpoint (authed)", () => {
-  it("retourne writeEnabled:false en prod (wired hardcodé false)", async () => {
+describe("PR5 — sandbox status endpoint (authed, shape étendue)", () => {
+  it("expose shape PR5 complète (optIn/dockerAvailable/dockerRootless/imageAvailable/wired/writeEnabled)", async () => {
     const r = await authedGet("/api/sandbox/status");
     assert.equal(r.statusCode, 200);
     const body = r.json() as {
       optIn: boolean;
       dockerAvailable: boolean;
+      dockerRootless: boolean;
+      workspaceImageAvailable: boolean;
       realWorkspaceSandboxWired: boolean;
       writeEnabled: boolean;
     };
-    // Tous les champs attendus présents
-    assert.equal(typeof body.optIn, "boolean");
-    assert.equal(typeof body.dockerAvailable, "boolean");
-    assert.equal(typeof body.realWorkspaceSandboxWired, "boolean");
-    assert.equal(typeof body.writeEnabled, "boolean");
-    // Contrat critique : wired=false en PR3, writeEnabled=false toujours
-    assert.equal(body.realWorkspaceSandboxWired, false, "PR3 hardcoded wired=false");
-    assert.equal(body.writeEnabled, false, "writeEnabled doit être false tant que wired=false");
+    for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "writeEnabled"] as const) {
+      assert.equal(typeof body[k], "boolean", `${k} doit être boolean`);
+    }
+    // PR5 : wired hardcoded true
+    assert.equal(body.realWorkspaceSandboxWired, true, "PR5 — executor câblé");
+    // En CI : sous-checks runtime manquants → writeEnabled false
+    assert.equal(body.writeEnabled, false);
   });
 
-  it("writeEnabled reste false même avec BOBY_SANDBOX_ACTIVE=true (wired prioritaire)", async () => {
+  it("writeEnabled reste false même avec BOBY_SANDBOX_ACTIVE=true (rootless/image manquants)", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
       const r = await authedGet("/api/sandbox/status");
       const body = r.json() as { optIn: boolean; writeEnabled: boolean; realWorkspaceSandboxWired: boolean };
-      assert.equal(body.optIn, true, "opt-in reflète l'env");
-      assert.equal(body.realWorkspaceSandboxWired, false);
-      assert.equal(body.writeEnabled, false, "wired=false force writeEnabled=false");
+      assert.equal(body.optIn, true);
+      assert.equal(body.realWorkspaceSandboxWired, true);
+      assert.equal(body.writeEnabled, false, "opt-in seul ne suffit pas");
     } finally {
       delete process.env.BOBY_SANDBOX_ACTIVE;
     }
   });
 });
 
-describe("PR3 — audit Bibi : opt-in + (hypothétique Docker) + wired=false → 403 'not wired yet'", () => {
-  // Ces tests prouvent que même si Docker était dispo et que l'admin a
-  // fait l'opt-in, le write reste bloqué tant que wired=false. C'est le
-  // contrat critique de l'audit post-PR3.
-
-  it("/commands renvoie 403 'workspace write executor not wired yet'", async () => {
+describe("PR5 — opt-in + Docker manquant → 403 sur /commands et /apply", () => {
+  it("/commands renvoie 403 WriteRefusedError", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
       const r = await authedPost(`/api/projects/${project.id}/commands`, {
@@ -255,17 +252,21 @@ describe("PR3 — audit Bibi : opt-in + (hypothétique Docker) + wired=false →
       });
       assert.equal(r.statusCode, 403);
       const body = r.json() as { error: string };
-      assert.equal(
-        body.error,
-        "workspace write executor not wired yet",
-        `attendu message wired, got: ${body.error}`,
+      // Message peut varier : "Docker injoignable" / "rootful refusé" / "image introuvable"
+      assert.ok(
+        body.error.toLowerCase().includes("docker") ||
+        body.error.toLowerCase().includes("rootless") ||
+        body.error.toLowerCase().includes("image") ||
+        body.error.toLowerCase().includes("sandbox") ||
+        body.error.toLowerCase().includes("wired"),
+        `attendu raison gating dans error, got: ${body.error}`,
       );
     } finally {
       delete process.env.BOBY_SANDBOX_ACTIVE;
     }
   });
 
-  it("/apply renvoie 403 'workspace write executor not wired yet'", async () => {
+  it("/apply renvoie 403 WriteRefusedError", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
       const patch = createPatchProposal({
@@ -275,10 +276,13 @@ describe("PR3 — audit Bibi : opt-in + (hypothétique Docker) + wired=false →
       const r = await authedPost(`/api/patches/${patch.id}/apply`, {});
       assert.equal(r.statusCode, 403);
       const body = r.json() as { error: string };
-      assert.equal(
-        body.error,
-        "workspace write executor not wired yet",
-        `attendu message wired, got: ${body.error}`,
+      assert.ok(
+        body.error.toLowerCase().includes("docker") ||
+        body.error.toLowerCase().includes("rootless") ||
+        body.error.toLowerCase().includes("image") ||
+        body.error.toLowerCase().includes("sandbox") ||
+        body.error.toLowerCase().includes("wired"),
+        `attendu raison gating dans error, got: ${body.error}`,
       );
     } finally {
       delete process.env.BOBY_SANDBOX_ACTIVE;

@@ -1,8 +1,11 @@
-// PR3 — tests patch apply.
+// PR5 — tests patch apply (post-refactor sandbox).
+//
+// Comme commands.test.ts, on utilise DI (sandboxApplyRunner) pour prouver
+// le câblage sans Docker installé en CI.
 
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
@@ -23,11 +26,8 @@ after(() => {
 });
 
 beforeEach(() => {
-  // FK: patch_proposals → projects, donc on supprime patches d'abord.
   db.prepare("DELETE FROM patch_proposals").run();
   db.prepare("DELETE FROM projects").run();
-  // audit_events est append-only (trigger SQL) — on ne le purge pas, on
-  // filtre les events récents dans les assertions à la place.
 });
 
 let savedSandbox: string | undefined;
@@ -41,10 +41,6 @@ async function makeProject(slug: string) {
   const repo = await ensureRepoExists(slug);
   const p = createProject(slug, null, undefined, slug, repo);
   return { id: p.id, repo_path: repo, slug };
-}
-
-function approve(patchId: string): void {
-  decidePatchProposal(patchId, "approved", null);
 }
 
 function fetchPatch(id: string) {
@@ -63,87 +59,48 @@ function fetchPatch(id: string) {
   };
 }
 
-// Helper : crée un fichier dans le repo, commit, retourne le diff modifiant ce fichier
-async function setupRepoWithFile(slug: string): Promise<{ project: { id: string; repo_path: string; slug: string }; baseRef: string; diff: string }> {
+async function setupRepoWithFile(slug: string) {
   const project = await makeProject(slug);
-  // Premier commit d'un README pour avoir un fichier à modifier
   writeFileSync(join(project.repo_path, "README.md"), "hello\n");
   execFileSync("git", ["add", "README.md"], { cwd: project.repo_path });
   execFileSync("git", ["commit", "-q", "-m", "add readme"], { cwd: project.repo_path });
   const baseRef = (await getRepoHead(project.repo_path))!;
-  // Modifier et garder le diff
   writeFileSync(join(project.repo_path, "README.md"), "world\n");
-  const diff = execFileSync("git", ["diff", "--no-color", "HEAD"], {
-    cwd: project.repo_path,
-    encoding: "utf8",
-  });
-  // Reset le working tree pour repartir propre
+  const diff = execFileSync("git", ["diff", "--no-color", "HEAD"], { cwd: project.repo_path, encoding: "utf8" });
   execFileSync("git", ["checkout", "--", "README.md"], { cwd: project.repo_path });
   return { project, baseRef, diff };
 }
 
-describe("applyPatchProposal — refus", () => {
+// Fake runner factory — capture les inputs, retourne un succès simulé.
+function fakeApplyRunner(opts: { ok?: boolean; commitSha?: string; rollbackAttempted?: boolean; rollbackOk?: boolean } = {}) {
+  const captured: Array<{ repoPathCanonical: string; patchText: string; author: string; message: string }> = [];
+  const runner = async (args: {
+    repoPathCanonical: string; patchText: string; author: string; message: string;
+  }) => {
+    captured.push(args);
+    return {
+      ok: opts.ok ?? true,
+      commitSha: opts.ok === false ? null : (opts.commitSha ?? "deadbeefcafe1234567890abcd"),
+      steps: [
+        { name: "git.apply.check", result: { ok: true, exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, durationMs: 1 } },
+      ],
+      rollbackAttempted: opts.rollbackAttempted ?? false,
+      rollbackOk: opts.rollbackOk ?? false,
+    };
+  };
+  return { runner, captured };
+}
+
+describe("applyPatchProposal — refus métier", () => {
   it("refuse si patch non approved (status=pending)", async () => {
     const { project, baseRef, diff } = await setupRepoWithFile("apply-not-approved");
     const patch = createPatchProposal({
-      projectId: project.id,
-      title: "T",
-      diffText: diff,
-      baseRef,
+      projectId: project.id, title: "T", diffText: diff, baseRef,
     });
+    const { runner } = fakeApplyRunner();
     await assert.rejects(
-      applyPatchProposal({ project, patch, writeEnabledOverride: true }),
+      applyPatchProposal({ project, patch, writeEnabledOverride: true, sandboxApplyRunner: runner }),
       (e: unknown) => e instanceof PatchApplyError && e.reason.includes("non approved"),
-    );
-  });
-
-  it("refuse en prod (wired=false hardcodé) — message 'not wired yet'", async () => {
-    const { project, baseRef, diff } = await setupRepoWithFile("apply-sandbox-off");
-    const patch = createPatchProposal({
-      projectId: project.id, title: "T", diffText: diff, baseRef,
-    });
-    approve(patch.id);
-    const approved = fetchPatch(patch.id);
-    delete process.env.BOBY_SANDBOX_ACTIVE;
-    await assert.rejects(
-      applyPatchProposal({ project, patch: approved }),
-      (e: unknown) =>
-        e instanceof WriteRefusedError &&
-        e.reason === "workspace write executor not wired yet",
-    );
-  });
-
-  it("refuse même si BOBY_SANDBOX_ACTIVE=true (wired prioritaire)", async () => {
-    // Cas critique audit Bibi : opt-in fait + on suppose Docker dispo
-    // → quand même 403 "not wired yet". Personne ne doit jamais croire
-    // que opt-in suffit.
-    const { project, baseRef, diff } = await setupRepoWithFile("apply-optin-but-not-wired");
-    const patch = createPatchProposal({
-      projectId: project.id, title: "T", diffText: diff, baseRef,
-    });
-    approve(patch.id);
-    const approved = fetchPatch(patch.id);
-    process.env.BOBY_SANDBOX_ACTIVE = "true";
-    await assert.rejects(
-      applyPatchProposal({ project, patch: approved }),
-      (e: unknown) =>
-        e instanceof WriteRefusedError &&
-        e.reason === "workspace write executor not wired yet",
-    );
-  });
-
-  it("refuse si base_ref mismatch (repo a divergé)", async () => {
-    const { project, baseRef, diff } = await setupRepoWithFile("apply-base-mismatch");
-    const patch = createPatchProposal({
-      projectId: project.id, title: "T", diffText: diff,
-      baseRef: "deadbeef0000000000000000000000000000abcd",
-    });
-    approve(patch.id);
-    const approved = fetchPatch(patch.id);
-    void baseRef;
-    await assert.rejects(
-      applyPatchProposal({ project, patch: approved, writeEnabledOverride: true }),
-      (e: unknown) => e instanceof PatchApplyError && e.reason.includes("base_ref"),
     );
   });
 
@@ -152,58 +109,110 @@ describe("applyPatchProposal — refus", () => {
     const patch = createPatchProposal({
       projectId: project.id, title: "T", diffText: diff, baseRef,
     });
-    approve(patch.id);
+    decidePatchProposal(patch.id, "approved", null);
     const approved = fetchPatch(patch.id);
+    const { runner } = fakeApplyRunner();
     await assert.rejects(
       applyPatchProposal({
         project: { ...project, id: "other-id" },
         patch: approved,
         writeEnabledOverride: true,
+        sandboxApplyRunner: runner,
       }),
       (e: unknown) => e instanceof PatchApplyError && e.reason.includes("ne correspond pas"),
     );
   });
 
-  it("refuse si git apply --check échoue (diff invalide)", async () => {
-    const project = await makeProject("apply-bad-diff");
-    // Premier commit pour avoir HEAD
-    writeFileSync(join(project.repo_path, "x.txt"), "a\n");
-    execFileSync("git", ["add", "x.txt"], { cwd: project.repo_path });
-    execFileSync("git", ["commit", "-q", "-m", "add x"], { cwd: project.repo_path });
-    const head = (await getRepoHead(project.repo_path))!;
+  it("refuse si base_ref mismatch", async () => {
+    const { project, diff } = await setupRepoWithFile("apply-base-mismatch");
     const patch = createPatchProposal({
-      projectId: project.id,
-      title: "garbage",
-      diffText: "this is not a diff at all\nnope\n",
-      baseRef: head,
+      projectId: project.id, title: "T", diffText: diff,
+      baseRef: "deadbeef0000000000000000000000000000abcd",
     });
-    approve(patch.id);
+    decidePatchProposal(patch.id, "approved", null);
     const approved = fetchPatch(patch.id);
+    const { runner } = fakeApplyRunner();
     await assert.rejects(
-      applyPatchProposal({ project, patch: approved, writeEnabledOverride: true }),
-      (e: unknown) => e instanceof PatchApplyError && e.reason.includes("apply --check"),
+      applyPatchProposal({ project, patch: approved, writeEnabledOverride: true, sandboxApplyRunner: runner }),
+      (e: unknown) => e instanceof PatchApplyError && e.reason.includes("base_ref"),
     );
   });
 });
 
-describe("applyPatchProposal — happy path (avec sandbox override)", () => {
-  it("applique le patch, crée un commit, audit présent", async () => {
+describe("applyPatchProposal — refus gate (writeEnabled=false en prod)", () => {
+  it("refuse en prod (sans Docker rootless) → WriteRefusedError", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-prod");
+    const patch = createPatchProposal({
+      projectId: project.id, title: "T", diffText: diff, baseRef,
+    });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    delete process.env.BOBY_SANDBOX_ACTIVE;
+    await assert.rejects(
+      applyPatchProposal({ project, patch: approved }),
+      (e: unknown) => e instanceof WriteRefusedError,
+    );
+  });
+
+  it("refuse même avec BOBY_SANDBOX_ACTIVE=true (rootless/image manquants)", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-optin");
+    const patch = createPatchProposal({
+      projectId: project.id, title: "T", diffText: diff, baseRef,
+    });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    await assert.rejects(
+      applyPatchProposal({ project, patch: approved }),
+      (e: unknown) => e instanceof WriteRefusedError,
+    );
+  });
+});
+
+describe("applyPatchProposal — happy path via sandbox mock (DI)", () => {
+  it("appelle le sandbox apply runner et persiste commit + audit", async () => {
     const { project, baseRef, diff } = await setupRepoWithFile("apply-happy");
     const patch = createPatchProposal({
-      projectId: project.id, title: "Update README", diffText: diff, baseRef,
+      projectId: project.id, title: "Update README", diffText: diff, baseRef, author: "claude",
     });
-    approve(patch.id);
+    decidePatchProposal(patch.id, "approved", null);
     const approved = fetchPatch(patch.id);
+    const { runner, captured } = fakeApplyRunner({ ok: true, commitSha: "abc1234567890def" });
     const result = await applyPatchProposal({
-      project, patch: approved, writeEnabledOverride: true,
+      project, patch: approved,
+      writeEnabledOverride: true,
+      sandboxApplyRunner: runner,
     });
     assert.equal(result.applied, true);
-    assert.ok(result.commitSha && result.commitSha !== baseRef, "nouveau commit");
-    // Le fichier doit avoir changé sur disque
-    const content = readFileSync(join(project.repo_path, "README.md"), "utf8");
-    assert.equal(content, "world\n");
-    // Audit présent
+    assert.equal(result.commitSha, "abc1234567890def");
+    assert.equal(result.baseRef, baseRef);
+    // Le runner sandbox a été appelé avec le bon repo + patch + author + message
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].patchText, diff);
+    assert.equal(captured[0].author, "claude");
+    assert.ok(captured[0].message.includes("Update README"));
+    assert.ok(captured[0].repoPathCanonical.endsWith("/apply-happy/repo"));
+    // Audit patch.applied avec runner='docker-rootless'
     const evs = listAuditEvents(50).filter((e) => e.kind === "patch.applied");
     assert.ok(evs.length >= 1);
+    assert.equal(evs[0].payload.runner, "docker-rootless");
+  });
+
+  it("propage l'échec du runner (git apply --check fail dans container)", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-fail");
+    const patch = createPatchProposal({
+      projectId: project.id, title: "T", diffText: diff, baseRef,
+    });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    const { runner } = fakeApplyRunner({ ok: false });
+    await assert.rejects(
+      applyPatchProposal({
+        project, patch: approved,
+        writeEnabledOverride: true,
+        sandboxApplyRunner: runner,
+      }),
+      (e: unknown) => e instanceof PatchApplyError && e.reason.includes("sandbox a échoué"),
+    );
   });
 });
