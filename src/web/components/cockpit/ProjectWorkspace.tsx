@@ -36,6 +36,32 @@ interface DiffResponse {
   repoPath: string;
 }
 
+interface SandboxStatus {
+  active: boolean;
+  optIn: boolean;
+  dockerAvailable: boolean;
+  dockerReason?: string;
+}
+
+interface CommandResult {
+  ok: boolean;
+  commandKey: string;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  timedOut: boolean;
+}
+
+interface ReviewSummary {
+  verdict: "PASS" | "WARN" | "BLOCK" | "ERROR";
+  sessionId: string;
+  summary: string;
+  votes: Array<{ agent: string; verdict: string; findings: unknown[] }>;
+}
+
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, {
     credentials: "same-origin",
@@ -59,6 +85,12 @@ export function ProjectWorkspace(): React.ReactElement {
   const [newSlug, setNewSlug] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  // PR3 : commands, review, apply
+  const [sandbox, setSandbox] = useState<SandboxStatus | null>(null);
+  const [allowlist, setAllowlist] = useState<string[]>([]);
+  const [commandOutput, setCommandOutput] = useState<CommandResult | null>(null);
+  const [reviewByPatch, setReviewByPatch] = useState<Record<string, ReviewSummary>>({});
 
   const current = useMemo(
     () => projects.find((p) => p.id === currentId) ?? null,
@@ -98,6 +130,99 @@ export function ProjectWorkspace(): React.ReactElement {
   useEffect(() => {
     if (currentId) void refreshProjectData(currentId);
     else { setDiff(null); setPatches([]); }
+  }, [currentId, refreshProjectData]);
+
+  // PR3 : load sandbox status (au mount + à chaque change projet)
+  useEffect(() => {
+    void jsonFetch<SandboxStatus>("/api/sandbox/status")
+      .then(setSandbox)
+      .catch(() => { /* silent */ });
+  }, [currentId]);
+
+  // PR3 : load command allowlist quand projet change
+  useEffect(() => {
+    if (!currentId) { setAllowlist([]); return; }
+    void jsonFetch<{ allowlist: string[] }>(`/api/projects/${currentId}/commands`)
+      .then((r) => setAllowlist(r.allowlist))
+      .catch(() => setAllowlist([]));
+  }, [currentId]);
+
+  const onRunCommand = useCallback(async (commandKey: string) => {
+    if (!currentId) return;
+    setBusy(`cmd:${commandKey}`);
+    setCommandOutput(null);
+    setErr(null);
+    try {
+      const r = await fetch(`/api/projects/${currentId}/commands`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ commandKey }),
+      });
+      if (r.status === 403) {
+        const body = await r.json() as { error: string };
+        setErr(`Refusé: ${body.error}`);
+        return;
+      }
+      if (!r.ok) {
+        const t = await r.text();
+        setErr(`Command: ${r.status} ${t}`);
+        return;
+      }
+      setCommandOutput(await r.json() as CommandResult);
+    } catch (e) {
+      setErr(`Command: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [currentId]);
+
+  const onReview = useCallback(async (patchId: string) => {
+    setBusy(`review:${patchId}`);
+    setErr(null);
+    try {
+      const r = await fetch(`/api/patches/${patchId}/review`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!r.ok) {
+        const body = await r.json() as { error: string };
+        setErr(`Review: ${body.error}`);
+        return;
+      }
+      const summary = await r.json() as ReviewSummary;
+      setReviewByPatch((prev) => ({ ...prev, [patchId]: summary }));
+    } catch (e) {
+      setErr(`Review: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  const onApply = useCallback(async (patchId: string) => {
+    if (!confirm("Appliquer ce patch ? Cette action est irréversible (commit Git).")) return;
+    setBusy(`apply:${patchId}`);
+    setErr(null);
+    try {
+      const r = await fetch(`/api/patches/${patchId}/apply`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = await r.json() as Record<string, unknown>;
+      if (!r.ok) {
+        setErr(`Apply: ${body.error ?? r.status} — ${JSON.stringify(body.detail ?? "")}`);
+        return;
+      }
+      if (currentId) await refreshProjectData(currentId);
+    } catch (e) {
+      setErr(`Apply: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
   }, [currentId, refreshProjectData]);
 
   const onCreate = useCallback(async () => {
@@ -210,11 +335,71 @@ export function ProjectWorkspace(): React.ReactElement {
 
       {current && (
         <>
-          <div className="text-[12px] mb-3" style={{ color: "var(--fg-muted)" }}>
-            <code className="mono">slug:</code> {current.slug ?? "—"} ·{" "}
-            <code className="mono">repo:</code> {current.repo_path ?? "—"}
-            {diff?.head && <> · <code className="mono">HEAD:</code> {diff.head.slice(0, 8)}</>}
+          <div className="text-[12px] mb-3 flex flex-wrap gap-x-3 gap-y-1" style={{ color: "var(--fg-muted)" }}>
+            <span><code className="mono">slug:</code> {current.slug ?? "—"}</span>
+            <span><code className="mono">repo:</code> {current.repo_path ?? "—"}</span>
+            {diff?.head && <span><code className="mono">HEAD:</code> {diff.head.slice(0, 8)}</span>}
+            {sandbox && (
+              <span
+                className="mono text-[10px] px-1.5 py-0.5 rounded"
+                style={{
+                  background: sandbox.active ? "rgba(0,180,0,0.15)" : "rgba(200,100,0,0.15)",
+                  color: "var(--fg)",
+                }}
+                title={sandbox.dockerReason ?? "Docker OK"}
+              >
+                sandbox: {sandbox.active ? "ACTIVE" : "OFF"}
+                {!sandbox.optIn && " (opt-in env)"}
+                {!sandbox.dockerAvailable && " (no docker)"}
+              </span>
+            )}
           </div>
+
+          {/* PR3 — commandes allowlistées */}
+          {allowlist.length > 0 && (
+            <div className="mb-4">
+              <div className="text-[13px] mb-2" style={{ color: "var(--fg-muted)" }}>
+                Commandes allowlistées ({allowlist.length})
+                {sandbox && !sandbox.active && (
+                  <span className="ml-2 text-[11px]" style={{ color: "var(--fg-subtle)" }}>
+                    — write bloqué tant que sandbox inactive
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {allowlist.map((key) => (
+                  <button
+                    key={key}
+                    onClick={() => void onRunCommand(key)}
+                    disabled={busy === `cmd:${key}` || (sandbox?.active === false)}
+                    className="text-[11px] px-2 h-7 rounded-md border ring-primary lift mono"
+                    style={{ borderColor: "var(--border)", color: "var(--fg)", opacity: sandbox?.active === false ? 0.5 : 1 }}
+                    title={sandbox?.active === false ? "Sandbox inactive — write refusé" : key}
+                  >
+                    {busy === `cmd:${key}` ? "…" : key}
+                  </button>
+                ))}
+              </div>
+              {commandOutput && (
+                <details open className="mt-2">
+                  <summary className="text-[12px] cursor-pointer" style={{ color: "var(--fg-muted)" }}>
+                    {commandOutput.commandKey} · exit={commandOutput.exitCode ?? "?"} · {commandOutput.durationMs}ms
+                    {commandOutput.timedOut && " · TIMEOUT"}
+                  </summary>
+                  {commandOutput.stdout && (
+                    <pre className="mono text-[11px] mt-1 p-2 rounded max-h-48 overflow-auto" style={{ background: "var(--bg-elev, rgba(0,0,0,0.04))" }}>
+                      {commandOutput.stdout}{commandOutput.stdoutTruncated ? "\n…(truncated)" : ""}
+                    </pre>
+                  )}
+                  {commandOutput.stderr && (
+                    <pre className="mono text-[11px] mt-1 p-2 rounded max-h-48 overflow-auto" style={{ background: "rgba(200,40,40,0.08)" }}>
+                      {commandOutput.stderr}{commandOutput.stderrTruncated ? "\n…(truncated)" : ""}
+                    </pre>
+                  )}
+                </details>
+              )}
+            </div>
+          )}
 
           <details open className="mb-3">
             <summary className="text-[13px] cursor-pointer" style={{ color: "var(--fg-muted)" }}>
@@ -261,26 +446,69 @@ export function ProjectWorkspace(): React.ReactElement {
                         by {p.author} · {new Date(p.created_at).toLocaleString()}
                       </span>
                     </div>
-                    {p.status === "pending" && (
-                      <div className="flex gap-2 mt-2">
-                        <button
-                          onClick={() => void onDecide(p.id, "approve")}
-                          disabled={busy === `approve:${p.id}`}
-                          className="text-[12px] px-3 h-7 rounded-md border ring-primary lift"
-                          style={{ borderColor: "var(--border)", color: "var(--fg)" }}
+                    {reviewByPatch[p.id] && (
+                      <div className="text-[11px] mt-1 flex items-center gap-2">
+                        <span
+                          className="mono px-1.5 py-0.5 rounded"
+                          style={{
+                            background: reviewByPatch[p.id].verdict === "PASS" ? "rgba(0,180,0,0.15)" :
+                                        reviewByPatch[p.id].verdict === "WARN" ? "rgba(250,180,0,0.15)" :
+                                        reviewByPatch[p.id].verdict === "BLOCK" ? "rgba(200,40,40,0.15)" :
+                                        "rgba(120,120,120,0.15)",
+                            color: "var(--fg)",
+                          }}
                         >
-                          {busy === `approve:${p.id}` ? "…" : "Approve"}
-                        </button>
-                        <button
-                          onClick={() => void onDecide(p.id, "reject")}
-                          disabled={busy === `reject:${p.id}`}
-                          className="text-[12px] px-3 h-7 rounded-md border ring-primary lift"
-                          style={{ borderColor: "var(--border)", color: "var(--fg)" }}
-                        >
-                          {busy === `reject:${p.id}` ? "…" : "Reject"}
-                        </button>
+                          council: {reviewByPatch[p.id].verdict}
+                        </span>
+                        <span style={{ color: "var(--fg-subtle)" }}>{reviewByPatch[p.id].summary}</span>
                       </div>
                     )}
+                    <div className="flex gap-2 mt-2 flex-wrap">
+                      {p.status === "pending" && (
+                        <>
+                          <button
+                            onClick={() => void onDecide(p.id, "approve")}
+                            disabled={busy === `approve:${p.id}`}
+                            className="text-[12px] px-3 h-7 rounded-md border ring-primary lift"
+                            style={{ borderColor: "var(--border)", color: "var(--fg)" }}
+                          >
+                            {busy === `approve:${p.id}` ? "…" : "Approve"}
+                          </button>
+                          <button
+                            onClick={() => void onDecide(p.id, "reject")}
+                            disabled={busy === `reject:${p.id}`}
+                            className="text-[12px] px-3 h-7 rounded-md border ring-primary lift"
+                            style={{ borderColor: "var(--border)", color: "var(--fg)" }}
+                          >
+                            {busy === `reject:${p.id}` ? "…" : "Reject"}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        onClick={() => void onReview(p.id)}
+                        disabled={busy === `review:${p.id}`}
+                        className="text-[12px] px-3 h-7 rounded-md border ring-primary lift"
+                        style={{ borderColor: "var(--border)", color: "var(--fg)" }}
+                        title="Council Claude+Codex review du diff"
+                      >
+                        {busy === `review:${p.id}` ? "…" : "Council review"}
+                      </button>
+                      {p.status === "approved" && (
+                        <button
+                          onClick={() => void onApply(p.id)}
+                          disabled={busy === `apply:${p.id}` || (sandbox?.active === false)}
+                          className="text-[12px] px-3 h-7 rounded-md border ring-primary lift"
+                          style={{
+                            borderColor: "var(--border)",
+                            color: "var(--fg)",
+                            opacity: sandbox?.active === false ? 0.5 : 1,
+                          }}
+                          title={sandbox?.active === false ? "Sandbox inactive — write refusé" : "git apply + commit"}
+                        >
+                          {busy === `apply:${p.id}` ? "…" : "Apply (commit)"}
+                        </button>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>

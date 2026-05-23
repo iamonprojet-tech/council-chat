@@ -32,11 +32,13 @@ import {
   getProjectBySlug,
   getWorkOrder,
   insertAuditEvent,
+  insertProjectWorkOrder,
   listActiveAuthSessions,
   listAuditEvents,
   listConversations,
   listMessages,
   listPatchProposals,
+  listProjectWorkOrders,
   listProjects,
   reserveClientCommand,
   revokeAuthSession,
@@ -55,6 +57,11 @@ import {
   slugify,
   validateSlug,
 } from "./projects/workspace.ts";
+import { ALLOWLIST_KEYS, runProjectCommand } from "./projects/commands.ts";
+import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
+import { reviewPatchWithCouncil } from "./projects/review.ts";
+import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
+import { CouncilAlreadyInFlightError } from "./jobs/council-runner.ts";
 import {
   getAuthTokenAgeDays,
   isAuthTokenExpired,
@@ -1041,6 +1048,158 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const p = getPatchProposal(patchId);
     if (!p) return reply.code(404).send({ error: "Patch introuvable" });
     return p;
+  });
+
+  // --- PR3 : sandbox status (toujours accessible, info diagnostique) -----
+  app.get("/api/sandbox/status", async () => getSandboxStatus());
+
+  // --- PR3 : commandes allowlistées dans le workspace projet -------------
+  // Liste des commandes autorisées (pour l'UI).
+  app.get("/api/projects/:id/commands", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    return { allowlist: Array.from(ALLOWLIST_KEYS) };
+  });
+
+  // Exécute une commande allowlistée. Throws WriteRefusedError si une
+  // condition manque → 403. exit_code≠0 reste 200 (info utile à l'UI).
+  app.post("/api/projects/:id/commands", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = getProject(id);
+    if (!project) return reply.code(404).send({ error: "Projet introuvable" });
+    const { commandKey } = (req.body ?? {}) as { commandKey?: string };
+    if (typeof commandKey !== "string" || commandKey.length === 0) {
+      return reply.code(400).send({ error: "commandKey requis" });
+    }
+    try {
+      const result = await runProjectCommand({
+        project,
+        commandKey,
+        actor: "user",
+      });
+      return result;
+    } catch (err) {
+      if (err instanceof WriteRefusedError) {
+        return reply.code(403).send({ error: err.reason, detail: err.detail });
+      }
+      return reply.code(500).send({
+        error: "command runner échoué",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // --- PR3 : council review d'un patch -----------------------------------
+  // Lance claude+codex en parallèle sur le diff_text du patch et retourne
+  // verdict agrégé + session complète. Informatif : Bibi reste seule juge.
+  app.post("/api/patches/:patchId/review", async (req, reply) => {
+    const { patchId } = req.params as { patchId: string };
+    const patch = getPatchProposal(patchId);
+    if (!patch) return reply.code(404).send({ error: "Patch introuvable" });
+    try {
+      const summary = await reviewPatchWithCouncil({
+        patch,
+        projectId: patch.project_id,
+        actor: "user",
+      });
+      return {
+        verdict: summary.verdict,
+        sessionId: summary.session.id,
+        summary: summary.session.summary,
+        votes: summary.session.votes.map((v) => ({
+          agent: v.agent,
+          verdict: v.verdict,
+          findings: v.findings,
+          nextAction: v.nextAction,
+        })),
+      };
+    } catch (err) {
+      if (err instanceof CouncilAlreadyInFlightError) {
+        return reply.code(409).send({ error: "review déjà en cours pour ce patch" });
+      }
+      return reply.code(500).send({
+        error: "council review échoué",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // --- PR3 : patch apply (commit, gated par toutes les conditions) -------
+  // CRITIQUE : ne s'exécute QUE si toutes les conditions PR3 sont OK :
+  //   - patch status = 'approved' (premier acte humain)
+  //   - sandbox active (BOBY_SANDBOX_ACTIVE=true + Docker dispo)
+  //   - repo_path realpath sous PROJECTS_ROOT
+  //   - base_ref matche HEAD courant
+  //   - git apply --check passe
+  // Le POST lui-même est le SECOND acte humain (validation explicite Bibi).
+  app.post("/api/patches/:patchId/apply", async (req, reply) => {
+    const { patchId } = req.params as { patchId: string };
+    const patch = getPatchProposal(patchId);
+    if (!patch) return reply.code(404).send({ error: "Patch introuvable" });
+    const project = getProject(patch.project_id);
+    if (!project) return reply.code(404).send({ error: "Projet introuvable" });
+    const { commitMessage } = (req.body ?? {}) as { commitMessage?: string };
+    try {
+      const result = await applyPatchProposal({
+        project,
+        patch,
+        actor: "user",
+        commitMessage: typeof commitMessage === "string" && commitMessage.length > 0
+          ? commitMessage
+          : undefined,
+      });
+      return { ok: true, ...result };
+    } catch (err) {
+      if (err instanceof WriteRefusedError) {
+        return reply.code(403).send({ error: err.reason, detail: err.detail });
+      }
+      if (err instanceof PatchApplyError) {
+        return reply.code(409).send({ error: err.reason, detail: err.detail });
+      }
+      return reply.code(500).send({
+        error: "apply échoué",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // --- PR3 : work orders projet (réutilisation table existante) ----------
+  app.get("/api/projects/:id/work-orders", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    return { workOrders: listProjectWorkOrders(id) };
+  });
+
+  app.post("/api/projects/:id/work-orders", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    const b = (req.body ?? {}) as {
+      title?: string;
+      goal?: string;
+      assignedAgent?: string;
+    };
+    if (!b.title || typeof b.title !== "string") {
+      return reply.code(400).send({ error: "title requis" });
+    }
+    if (!b.goal || typeof b.goal !== "string") {
+      return reply.code(400).send({ error: "goal requis" });
+    }
+    const wo = insertProjectWorkOrder({
+      projectId: id,
+      title: b.title.trim(),
+      goal: b.goal.trim(),
+      assignedAgent: typeof b.assignedAgent === "string" ? b.assignedAgent : null,
+    });
+    insertAuditEvent("project.work_order.created", "user", {
+      workOrderId: wo.id,
+      projectId: id,
+      title: b.title.trim(),
+      assignedAgent: b.assignedAgent ?? null,
+    });
+    return wo;
   });
 
   app.patch("/api/conversations/:id", async (req, reply) => {

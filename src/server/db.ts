@@ -127,6 +127,15 @@ try { db.exec("CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked ON auth_sess
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_by_run_id TEXT"); } catch { /* déjà là */ }
 
+// --- PR3 : work orders liés à un projet (extension minimale) --------------
+// Garde la table existante (réutilisation explicite Bibi PR3 §4). Ajout des
+// colonnes nécessaires pour le tracking projet. Migrations idempotentes.
+try { db.exec("ALTER TABLE work_orders ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE work_orders ADD COLUMN title TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE work_orders ADD COLUMN goal TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE work_orders ADD COLUMN assigned_agent TEXT"); } catch { /* déjà là */ }
+try { db.exec("CREATE INDEX IF NOT EXISTS idx_work_orders_project ON work_orders(project_id, created_at DESC)"); } catch { /* déjà là */ }
+
 // One-shot strict : un seul run total par work order (audit Codex v0.2.0).
 // On supprime l'ancien index partiel s'il existait avant.
 try { db.exec("DROP INDEX IF EXISTS uniq_active_run_per_wo"); } catch { /* ok */ }
@@ -757,6 +766,53 @@ export function insertWorkOrder(
     "INSERT INTO work_orders (id,conversation_id,payload,status,created_at,decided_at) VALUES (?,?,?,?,?,?)",
   ).run(row.id, row.conversation_id, row.payload, row.status, row.created_at, row.decided_at);
   return row;
+}
+
+/**
+ * PR3 — work order lié à un projet avec title/goal/assigned_agent.
+ * Réutilise la table existante (pas de système parallèle). status part
+ * en 'draft' comme insertWorkOrder ; Bibi le passe en 'approved' via
+ * decideWorkOrder existant si besoin.
+ */
+export function insertProjectWorkOrder(input: {
+  projectId: string;
+  title: string;
+  goal: string;
+  assignedAgent?: string | null;
+}): WorkOrderRow {
+  const id = randomUUID();
+  const ts = now();
+  db.prepare(
+    `INSERT INTO work_orders (id, conversation_id, payload, status, created_at, decided_at, project_id, title, goal, assigned_agent)
+     VALUES (?, NULL, '{}', 'draft', ?, NULL, ?, ?, ?, ?)`,
+  ).run(id, ts, input.projectId, input.title, input.goal, input.assignedAgent ?? null);
+  return {
+    id,
+    conversation_id: null,
+    payload: "{}",
+    status: "draft",
+    created_at: ts,
+    decided_at: null,
+    consumed_at: null,
+    consumed_by_run_id: null,
+  };
+}
+
+/** PR3 — liste des work orders d'un projet. */
+export function listProjectWorkOrders(projectId: string): Array<WorkOrderRow & {
+  project_id: string | null;
+  title: string | null;
+  goal: string | null;
+  assigned_agent: string | null;
+}> {
+  return db
+    .prepare("SELECT * FROM work_orders WHERE project_id = ? ORDER BY created_at DESC")
+    .all(projectId) as unknown as Array<WorkOrderRow & {
+      project_id: string | null;
+      title: string | null;
+      goal: string | null;
+      assigned_agent: string | null;
+    }>;
 }
 
 /**
