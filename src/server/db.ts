@@ -202,6 +202,10 @@ db.exec(`
 // Fiche vivante par projet : stack, commandes, archi, conventions, pièges,
 // décisions. Permet à boby de maintenir une cohérence cross-projet.
 // Voir docs/COUNCIL_STRATEGY_v0.3.md §4 Phase 1 A1.
+//
+// PR4 NOTE : table conservée comme résumé/cache projet. La nouvelle table
+// `memory_items` ci-dessous est le store fine-grained avec source/status/
+// confidence/FTS5. Les deux coexistent — aucune migration de données.
 db.exec(`
   CREATE TABLE IF NOT EXISTS project_memory (
     project_id          TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -214,6 +218,70 @@ db.exec(`
     updated_at          TEXT NOT NULL
   );
 `);
+
+// --- PR4 : Project Memory V1 — fine-grained memory items ------------------
+// Sécurité :
+//   - aucun item ne devient `active` automatiquement (les agents proposent
+//     en `draft`, Bibi valide pour active) ;
+//   - les supprimés sont `archived`/`superseded`, jamais DELETE ;
+//   - chaque item a une source (manual|message|conversation|work_order|patch|audit|system) ;
+//   - project_id FK CASCADE → isolation stricte par projet.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS memory_items (
+    id              TEXT PRIMARY KEY,
+    project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    content         TEXT NOT NULL,
+    source_type     TEXT NOT NULL,
+    source_id       TEXT,
+    confidence      REAL NOT NULL DEFAULT 1.0,
+    status          TEXT NOT NULL DEFAULT 'active',
+    supersedes_id   TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    last_used_at    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_memory_items_project ON memory_items(project_id, status, kind);
+  CREATE INDEX IF NOT EXISTS idx_memory_items_updated ON memory_items(project_id, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_memory_items_supersedes ON memory_items(supersedes_id);
+`);
+
+// FTS5 virtual table + triggers de synchro. Si FTS5 absent dans la build
+// SQLite (rare avec node:sqlite), on tombe en fallback LIKE — exposé via
+// /api/memory/status pour que Bibi sache.
+let memoryFtsAvailable = false;
+try {
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS memory_items_fts USING fts5(
+      title, content, kind, project_id UNINDEXED,
+      content='memory_items', content_rowid='rowid',
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS memory_items_ai AFTER INSERT ON memory_items BEGIN
+      INSERT INTO memory_items_fts(rowid, title, content, kind, project_id)
+        VALUES (new.rowid, new.title, new.content, new.kind, new.project_id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS memory_items_ad AFTER DELETE ON memory_items BEGIN
+      INSERT INTO memory_items_fts(memory_items_fts, rowid, title, content, kind, project_id)
+        VALUES ('delete', old.rowid, old.title, old.content, old.kind, old.project_id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS memory_items_au AFTER UPDATE ON memory_items BEGIN
+      INSERT INTO memory_items_fts(memory_items_fts, rowid, title, content, kind, project_id)
+        VALUES ('delete', old.rowid, old.title, old.content, old.kind, old.project_id);
+      INSERT INTO memory_items_fts(rowid, title, content, kind, project_id)
+        VALUES (new.rowid, new.title, new.content, new.kind, new.project_id);
+    END;
+  `);
+  memoryFtsAvailable = true;
+} catch {
+  memoryFtsAvailable = false;
+}
+
+/** True si SQLite a FTS5 (et donc memory_items_fts est utilisable). */
+export function isMemoryFtsAvailable(): boolean {
+  return memoryFtsAvailable;
+}
 
 // --- Push subscriptions (Web Push API) ------------------------------------
 // Permet à boby d'envoyer des notifs sur le tel de Bibi (PWA installée).
@@ -1855,4 +1923,196 @@ export function adjustMCPDailyCost(
 /** Pour tests : reset les compteurs MCP. */
 export function _resetMCPCountersDb(): void {
   db.exec("DELETE FROM mcp_call_counters; DELETE FROM mcp_cost_counters;");
+}
+
+// ---------------------------------------------------------------------------
+// PR4 — Project Memory V1 (memory_items)
+// ---------------------------------------------------------------------------
+export type MemoryKind =
+  | "decision" | "fact" | "convention" | "command" | "gotcha"
+  | "stack" | "preference" | "risk" | "todo" | "summary";
+export type MemoryStatus = "draft" | "active" | "superseded" | "archived";
+export type MemorySourceType =
+  | "manual" | "message" | "conversation" | "work_order" | "patch" | "audit" | "system";
+
+export interface MemoryItem {
+  id: string;
+  project_id: string;
+  kind: MemoryKind;
+  title: string;
+  content: string;
+  source_type: MemorySourceType;
+  source_id: string | null;
+  confidence: number;
+  status: MemoryStatus;
+  supersedes_id: string | null;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+}
+
+export interface CreateMemoryItemInput {
+  projectId: string;
+  kind: MemoryKind;
+  title: string;
+  content: string;
+  sourceType: MemorySourceType;
+  sourceId?: string | null;
+  confidence?: number;
+  status?: MemoryStatus;          // default 'active' pour source=manual, 'draft' pour le reste
+  supersedesId?: string | null;
+}
+
+export function createMemoryItemRow(input: CreateMemoryItemInput): MemoryItem {
+  const ts = now();
+  const row: MemoryItem = {
+    id: randomUUID(),
+    project_id: input.projectId,
+    kind: input.kind,
+    title: input.title,
+    content: input.content,
+    source_type: input.sourceType,
+    source_id: input.sourceId ?? null,
+    confidence: input.confidence ?? 1.0,
+    status: input.status ?? (input.sourceType === "manual" ? "active" : "draft"),
+    supersedes_id: input.supersedesId ?? null,
+    created_at: ts,
+    updated_at: ts,
+    last_used_at: null,
+  };
+  db.prepare(
+    `INSERT INTO memory_items
+      (id, project_id, kind, title, content, source_type, source_id, confidence,
+       status, supersedes_id, created_at, updated_at, last_used_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    row.id, row.project_id, row.kind, row.title, row.content, row.source_type,
+    row.source_id, row.confidence, row.status, row.supersedes_id,
+    row.created_at, row.updated_at, row.last_used_at,
+  );
+  return row;
+}
+
+export interface ListMemoryItemsFilter {
+  projectId: string;
+  kind?: MemoryKind;
+  /** Si omis : status active seulement. "all" pour tout récupérer. */
+  status?: MemoryStatus | "all";
+  limit?: number;
+}
+
+export function listMemoryItemsRow(filter: ListMemoryItemsFilter): MemoryItem[] {
+  const where: string[] = ["project_id = ?"];
+  const args: unknown[] = [filter.projectId];
+  if (filter.status === undefined) {
+    where.push("status = 'active'");
+  } else if (filter.status !== "all") {
+    where.push("status = ?");
+    args.push(filter.status);
+  }
+  if (filter.kind) {
+    where.push("kind = ?");
+    args.push(filter.kind);
+  }
+  const limit = Math.min(Math.max(filter.limit ?? 200, 1), 1000);
+  const sql = `SELECT * FROM memory_items WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT ${limit}`;
+  return db.prepare(sql).all(...args as never[]) as unknown as MemoryItem[];
+}
+
+export function getMemoryItemRow(id: string): MemoryItem | null {
+  return (db.prepare("SELECT * FROM memory_items WHERE id = ?").get(id) as unknown as MemoryItem) ?? null;
+}
+
+/** Marque archived. Idempotent : ne change pas si déjà archived. */
+export function archiveMemoryItemRow(id: string): boolean {
+  const r = db
+    .prepare("UPDATE memory_items SET status = 'archived', updated_at = ? WHERE id = ? AND status != 'archived'")
+    .run(now(), id);
+  return (r.changes ?? 0) === 1;
+}
+
+/** Marque superseded. Lié à un new item (qui doit déjà exister). */
+export function supersedeMemoryItemRow(oldId: string, newId: string): boolean {
+  const r = db
+    .prepare(
+      "UPDATE memory_items SET status = 'superseded', updated_at = ?, supersedes_id = NULL WHERE id = ? AND status IN ('draft','active')",
+    )
+    .run(now(), oldId);
+  if (r.changes !== 1) return false;
+  // Le NEW item référence le OLD via supersedes_id (lien forward).
+  db.prepare("UPDATE memory_items SET supersedes_id = ?, updated_at = ? WHERE id = ?")
+    .run(oldId, now(), newId);
+  return true;
+}
+
+/** Promote draft → active (validation humaine). */
+export function activateMemoryItemRow(id: string): boolean {
+  const r = db
+    .prepare("UPDATE memory_items SET status = 'active', updated_at = ? WHERE id = ? AND status = 'draft'")
+    .run(now(), id);
+  return (r.changes ?? 0) === 1;
+}
+
+/** Touch last_used_at — appelé quand l'item est inclus dans un context pack. */
+export function touchMemoryItemRow(id: string): void {
+  db.prepare("UPDATE memory_items SET last_used_at = ? WHERE id = ?").run(now(), id);
+}
+
+/**
+ * Recherche full-text via FTS5 si dispo, sinon fallback LIKE.
+ * Filtre par project_id (jamais de leak inter-projets).
+ */
+export function searchMemoryItemsRow(input: {
+  projectId: string;
+  query: string;
+  status?: MemoryStatus | "all";
+  limit?: number;
+}): MemoryItem[] {
+  const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
+  const statusClause =
+    input.status === undefined ? "AND mi.status = 'active'" :
+    input.status === "all" ? "" :
+    "AND mi.status = ?";
+  const statusArgs = input.status && input.status !== "all" ? [input.status] : [];
+
+  if (isMemoryFtsAvailable()) {
+    // FTS5 match : escape les caractères réservés en wrappant en quotes.
+    // Recherche par préfixe par défaut pour matcher comme attendu.
+    const ftsQuery = sanitizeFtsQuery(input.query);
+    const sql = `
+      SELECT mi.* FROM memory_items mi
+      JOIN memory_items_fts ON memory_items_fts.rowid = mi.rowid
+      WHERE memory_items_fts MATCH ?
+        AND mi.project_id = ?
+        ${statusClause}
+      ORDER BY bm25(memory_items_fts) ASC
+      LIMIT ${limit}
+    `;
+    return db.prepare(sql).all(ftsQuery, input.projectId, ...statusArgs as never[]) as unknown as MemoryItem[];
+  }
+  // Fallback LIKE — pas d'ordering pertinent, juste matchage.
+  const like = `%${input.query.replace(/[%_]/g, (c) => `\\${c}`)}%`;
+  const sql = `
+    SELECT * FROM memory_items mi
+    WHERE mi.project_id = ?
+      AND (mi.title LIKE ? ESCAPE '\\' OR mi.content LIKE ? ESCAPE '\\')
+      ${statusClause}
+    ORDER BY updated_at DESC
+    LIMIT ${limit}
+  `;
+  return db.prepare(sql).all(input.projectId, like, like, ...statusArgs as never[]) as unknown as MemoryItem[];
+}
+
+/**
+ * Échappe les caractères réservés FTS5 et enveloppe les tokens en quotes.
+ * Préserve la sémantique préfixe en ajoutant * sur le dernier token.
+ */
+function sanitizeFtsQuery(raw: string): string {
+  const tokens = raw
+    .replace(/["()]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+    .slice(0, 16);
+  if (tokens.length === 0) return '""';
+  return tokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
 }

@@ -63,6 +63,20 @@ import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
 import { CouncilAlreadyInFlightError } from "./jobs/council-runner.ts";
 import {
+  activateMemoryItem,
+  archiveMemoryItem,
+  createMemoryItem,
+  getMemoryItem,
+  listMemoryItems,
+  MEMORY_KINDS,
+  MEMORY_STATUSES,
+  MemoryValidationError,
+  memoryStatus,
+  searchMemoryItems,
+  supersedeMemoryItem,
+} from "./memory/items.ts";
+import { getMemoryContextForProject } from "./memory/inject.ts";
+import {
   getAuthTokenAgeDays,
   isAuthTokenExpired,
   rotateAuthToken,
@@ -1200,6 +1214,231 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       assignedAgent: b.assignedAgent ?? null,
     });
     return wo;
+  });
+
+  // ===== PR4 — Project Memory V1 =====================================
+  // Toutes les routes authed. Isolation projet stricte. Aucun item ne
+  // devient `active` automatiquement (les agents proposent en draft).
+  // Cf docs/PR4 + src/server/memory/.
+
+  app.get("/api/memory/status", async () => ({
+    ...memoryStatus(),
+    kinds: MEMORY_KINDS,
+    statuses: MEMORY_STATUSES,
+  }));
+
+  app.get("/api/projects/:id/memory", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    const q = (req.query ?? {}) as { kind?: string; status?: string; limit?: string };
+    const items = listMemoryItems({
+      projectId: id,
+      kind: (typeof q.kind === "string" && (MEMORY_KINDS as readonly string[]).includes(q.kind))
+        ? (q.kind as (typeof MEMORY_KINDS)[number])
+        : undefined,
+      status: typeof q.status === "string" && q.status.length > 0
+        ? (q.status as never)
+        : undefined,
+      limit: typeof q.limit === "string" ? parseInt(q.limit, 10) : undefined,
+    });
+    return { items };
+  });
+
+  app.post("/api/projects/:id/memory", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const item = createMemoryItem({
+        projectId: id,
+        kind: b.kind,
+        title: b.title,
+        content: b.content,
+        sourceType: b.sourceType ?? b.source_type,
+        sourceId: b.sourceId ?? b.source_id,
+        confidence: b.confidence,
+        status: b.status,
+      });
+      insertAuditEvent("memory.created", "user", {
+        memoryId: item.id,
+        projectId: id,
+        kind: item.kind,
+        sourceType: item.source_type,
+        sourceId: item.source_id,
+        status: item.status,
+      });
+      return item;
+    } catch (err) {
+      if (err instanceof MemoryValidationError) {
+        return reply.code(400).send({ error: err.message, field: err.field });
+      }
+      throw err;
+    }
+  });
+
+  app.get("/api/projects/:id/memory/search", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    const q = (req.query ?? {}) as { q?: string; status?: string; limit?: string };
+    if (typeof q.q !== "string" || q.q.trim().length === 0) {
+      return reply.code(400).send({ error: "query parameter `q` requis" });
+    }
+    const items = searchMemoryItems({
+      projectId: id,
+      query: q.q,
+      status: typeof q.status === "string" && q.status.length > 0
+        ? (q.status as never)
+        : undefined,
+      limit: typeof q.limit === "string" ? parseInt(q.limit, 10) : undefined,
+    });
+    return { items, ftsAvailable: memoryStatus().ftsAvailable };
+  });
+
+  /**
+   * Context pack pour prompt agent. Inclut SEULEMENT les items active,
+   * cap items/chars, citations internes. Isolation projet stricte.
+   */
+  app.get("/api/projects/:id/memory/context", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    const q = (req.query ?? {}) as { q?: string; maxItems?: string; maxChars?: string };
+    const pack = getMemoryContextForProject(id, {
+      query: typeof q.q === "string" ? q.q : undefined,
+      maxItems: typeof q.maxItems === "string" ? parseInt(q.maxItems, 10) : undefined,
+      maxChars: typeof q.maxChars === "string" ? parseInt(q.maxChars, 10) : undefined,
+      touch: false, // /context endpoint = preview pour Bibi, pas un usage prompt réel
+    });
+    return {
+      text: pack.text,
+      itemIds: pack.items.map((i) => i.id),
+      truncated: pack.truncated,
+    };
+  });
+
+  app.post("/api/memory/:memoryId/archive", async (req, reply) => {
+    const { memoryId } = req.params as { memoryId: string };
+    const item = getMemoryItem(memoryId);
+    if (!item) return reply.code(404).send({ error: "Memory item introuvable" });
+    const ok = archiveMemoryItem(memoryId);
+    if (!ok) return reply.code(409).send({ error: "déjà archived" });
+    insertAuditEvent("memory.archived", "user", {
+      memoryId,
+      projectId: item.project_id,
+      kind: item.kind,
+    });
+    return { ok: true };
+  });
+
+  app.post("/api/memory/:memoryId/activate", async (req, reply) => {
+    const { memoryId } = req.params as { memoryId: string };
+    const item = getMemoryItem(memoryId);
+    if (!item) return reply.code(404).send({ error: "Memory item introuvable" });
+    if (item.status !== "draft") {
+      return reply.code(409).send({ error: "seul un draft peut être activé", status: item.status });
+    }
+    activateMemoryItem(memoryId);
+    insertAuditEvent("memory.activated", "user", {
+      memoryId,
+      projectId: item.project_id,
+      kind: item.kind,
+    });
+    return { ok: true };
+  });
+
+  /**
+   * Supersede : remplace un memory existant par un nouveau. Body :
+   *   { newItem: { kind, title, content, sourceType, sourceId?, confidence? } }
+   * Le projectId du new est forcé à celui du old (anti cross-project).
+   */
+  app.post("/api/memory/:memoryId/supersede", async (req, reply) => {
+    const { memoryId } = req.params as { memoryId: string };
+    const old = getMemoryItem(memoryId);
+    if (!old) return reply.code(404).send({ error: "Memory item introuvable" });
+    const b = (req.body ?? {}) as { newItem?: Record<string, unknown> };
+    if (!b.newItem || typeof b.newItem !== "object") {
+      return reply.code(400).send({ error: "newItem requis (objet)" });
+    }
+    try {
+      const r = supersedeMemoryItem({
+        oldId: memoryId,
+        newInput: {
+          projectId: old.project_id,
+          kind: b.newItem.kind,
+          title: b.newItem.title,
+          content: b.newItem.content,
+          sourceType: b.newItem.sourceType ?? b.newItem.source_type,
+          sourceId: b.newItem.sourceId ?? b.newItem.source_id,
+          confidence: b.newItem.confidence,
+        },
+      });
+      if (!r) return reply.code(409).send({ error: "supersede impossible (état invalide ou item introuvable)" });
+      insertAuditEvent("memory.superseded", "user", {
+        oldMemoryId: r.old.id,
+        newMemoryId: r.new_.id,
+        projectId: old.project_id,
+      });
+      return { ok: true, old: r.old, new: r.new_ };
+    } catch (err) {
+      if (err instanceof MemoryValidationError) {
+        return reply.code(400).send({ error: err.message, field: err.field });
+      }
+      throw err;
+    }
+  });
+
+  /**
+   * From-message : crée un memory item à partir d'un message ou
+   * conversation. Par défaut status='draft' (Bibi doit valider).
+   * Body : { messageId | conversationId, kind, title, content, status? }.
+   */
+  app.post("/api/projects/:id/memory/from-message", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = getProject(id);
+    if (!p) return reply.code(404).send({ error: "Projet introuvable" });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const messageId = typeof b.messageId === "string" ? b.messageId : null;
+    const conversationId = typeof b.conversationId === "string" ? b.conversationId : null;
+    if (!messageId && !conversationId) {
+      return reply.code(400).send({ error: "messageId ou conversationId requis" });
+    }
+    try {
+      const item = createMemoryItem({
+        projectId: id,
+        kind: b.kind,
+        title: b.title,
+        content: b.content,
+        sourceType: messageId ? "message" : "conversation",
+        sourceId: messageId ?? conversationId,
+        confidence: typeof b.confidence === "number" ? b.confidence : 0.8,
+        // Par défaut draft (validation humaine obligatoire pour active).
+        status: typeof b.status === "string" ? b.status : "draft",
+      });
+      insertAuditEvent("memory.created", "user", {
+        memoryId: item.id,
+        projectId: id,
+        kind: item.kind,
+        sourceType: item.source_type,
+        sourceId: item.source_id,
+        status: item.status,
+      });
+      return item;
+    } catch (err) {
+      if (err instanceof MemoryValidationError) {
+        return reply.code(400).send({ error: err.message, field: err.field });
+      }
+      throw err;
+    }
+  });
+
+  app.get("/api/memory/:memoryId", async (req, reply) => {
+    const { memoryId } = req.params as { memoryId: string };
+    const item = getMemoryItem(memoryId);
+    if (!item) return reply.code(404).send({ error: "Memory item introuvable" });
+    return item;
   });
 
   app.patch("/api/conversations/:id", async (req, reply) => {

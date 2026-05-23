@@ -24,6 +24,7 @@ import {
   buildDebateDigest,
   judgePrompt,
 } from "./judge.ts";
+import { withMemoryPrefix } from "./memory/inject.ts";
 
 /** Transforme l'historique persisté en contexte pour les connecteurs. */
 function historyTurns(conversationId: string): ChatTurn[] {
@@ -44,7 +45,14 @@ async function runConnector(
   round: number,
   emit: Emit,
   role: Message["role"] = "assistant",
+  /** PR4 — si fourni, prefixe le system prompt du Project Memory Context Pack. */
+  projectId: string | null = null,
 ): Promise<Message> {
+  // PR4 — injection mémoire projet (no-op si pas de projectId ou pas
+  // d'items active). Touch last_used_at sur les items inclus.
+  if (projectId) {
+    req = { ...req, system: withMemoryPrefix(req.system ?? "", projectId, { touch: true }) };
+  }
   const msg = insertMessage({
     conversation_id: conversationId,
     role,
@@ -175,6 +183,9 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     });
     emit({ type: "message.created", message: userMsg });
 
+    // PR4 — projectId pour l'injection mémoire (no-op si null).
+    const projectId: string | null = conv.project_id ?? null;
+
     if (mode === "direct") {
       await Promise.all(
         participants.map((c) =>
@@ -184,6 +195,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
             { prompt: text, history: priorHistory, contextPath, signal },
             0,
             emit,
+            "assistant",
+            projectId,
           ),
         ),
       );
@@ -198,15 +211,17 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
           { prompt: text, history: [...priorHistory, ...additions], contextPath, signal },
           0,
           emit,
+          "assistant",
+          projectId,
         );
         if (m.status === "done") {
           additions.push({ role: "assistant", name: m.author_name, content: m.content });
         }
       }
     } else if (mode === "discussion") {
-      await runDiscussion(input, participants, priorHistory, emit, contextPath, signal);
+      await runDiscussion(input, participants, priorHistory, emit, contextPath, signal, projectId);
     } else {
-      await runDebate(input, participants, priorHistory, emit, contextPath);
+      await runDebate(input, participants, priorHistory, emit, contextPath, projectId);
     }
 
     emit({ type: "turn.complete", conversationId });
@@ -224,6 +239,7 @@ async function runDebate(
   priorHistory: ChatTurn[],
   emit: Emit,
   contextPath: string | undefined,
+  projectId: string | null = null,
 ): Promise<void> {
   const { conversationId, text } = input;
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
@@ -238,6 +254,8 @@ async function runDebate(
         { prompt: text, history: priorHistory, system: DEBATE_R1_SYSTEM, contextPath },
         1,
         emit,
+        "assistant",
+        projectId,
       ),
     ),
   );
@@ -260,6 +278,8 @@ async function runDebate(
       },
       2,
       emit,
+      "assistant",
+      projectId,
     );
     r2.push(m);
   }
@@ -278,6 +298,7 @@ async function runDebate(
     3,
     emit,
     "judge",
+    projectId,
   );
 }
 
@@ -296,6 +317,7 @@ async function runDiscussion(
   emit: Emit,
   contextPath: string | undefined,
   signal?: AbortSignal,
+  projectId: string | null = null,
 ): Promise<void> {
   const { conversationId, text, maxRounds } = input;
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
@@ -388,6 +410,8 @@ async function runDiscussion(
       },
       Math.floor(messagesSpoken / participants.length) + 1,
       emit,
+      "assistant",
+      projectId,
     );
 
     messagesSpoken++;
