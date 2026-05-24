@@ -16,6 +16,147 @@ import { setTimeout as delay } from "node:timers/promises";
 const DEFAULT_TIMEOUT_MS = 120_000;
 const BOBY_EVAL_URL = process.env.BOBY_EVAL_URL ?? "http://localhost:8787";
 const BOBY_HEADLESS_TIMEOUT_MS = 180_000;
+const HEALTH_CHECK_TIMEOUT_MS = 3_000;
+const DEAD_PIPELINE_THRESHOLD = 3;
+
+// --- P0-A : health-check pré-run + dead pipeline detection ---------------
+// Module-level state. Le runner.js appelle executeViaBoby() en boucle ; on
+// dispose donc d'un état persistant sur la durée du process.
+
+let _healthCheckDone = false;
+let _consecutiveDeadCases = 0;
+const _deadCaseHistory = []; // ring buffer dernières N "dead" cases pour dump
+
+/**
+ * Health-check bloquant. Appelé une seule fois (premier executeViaBoby()).
+ * Abort le process (exit 2) si:
+ *   - /api/health non joignable (timeout, ECONNREFUSED, etc.)
+ *   - status != 200
+ *   - body != {"ok":true}
+ *
+ * Exposé pour tests manuels : `node -e "import('./executor.js').then(m => m.healthCheck())"`.
+ */
+export async function healthCheck(url = `${BOBY_EVAL_URL}/api/health`, timeoutMs = HEALTH_CHECK_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.status !== 200) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    let body;
+    try { body = await res.json(); }
+    catch { throw new Error("non-JSON body"); }
+    if (!body || body.ok !== true) {
+      throw new Error(`body ${JSON.stringify(body).slice(0, 100)} (expected {"ok":true})`);
+    }
+    return { ok: true };
+  } catch (err) {
+    clearTimeout(timer);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function abortOnDeadHealth(url, errMsg) {
+  process.stderr.write(JSON.stringify({
+    level: "fatal",
+    msg: "health_check_failed",
+    url,
+    error: errMsg,
+  }) + "\n");
+  process.stderr.write(
+    `\n❌ Health check failed: ${url} → ${errMsg}\n` +
+    `   Vérifier que boby tourne et que BOBY_EVAL_URL pointe bien sur le bon port (prod=8787).\n` +
+    `   Exemple : BOBY_EVAL_URL=http://localhost:8787 node evals/harness/runner.js ...\n\n`,
+  );
+  process.exit(2);
+}
+
+async function ensureHealthChecked() {
+  if (_healthCheckDone) return;
+  _healthCheckDone = true; // set BEFORE await pour éviter double-check si concurrent
+  const url = `${BOBY_EVAL_URL}/api/health`;
+  const r = await healthCheck(url, HEALTH_CHECK_TIMEOUT_MS);
+  if (!r.ok) abortOnDeadHealth(url, r.error ?? "unknown");
+}
+
+/** Détermine si un case est "dead" selon les règles brief P0-A. */
+function isDeadCase(result) {
+  if (result.skipped) return false;
+  if (result.tokensOut === 0) return true;
+  if ((result.latencyMs ?? 0) < 100 && result.error) return true;
+  if (result.error && /fetch|ECONN|ENETUNREACH|EAI_/i.test(result.error)) return true;
+  return false;
+}
+
+/** Met à jour le compteur de cases morts ; abort si seuil atteint. */
+function trackDeadCase(caseId, result) {
+  if ((result.tokensOut ?? 0) > 0 && !result.error) {
+    // Vrai output → reset compteur (override).
+    _consecutiveDeadCases = 0;
+    return;
+  }
+  if (isDeadCase(result)) {
+    _consecutiveDeadCases++;
+    _deadCaseHistory.push({
+      case_id: caseId,
+      tokens_out: result.tokensOut,
+      latency_ms: result.latencyMs,
+      error: result.error,
+      ts: new Date().toISOString(),
+    });
+    while (_deadCaseHistory.length > DEAD_PIPELINE_THRESHOLD) _deadCaseHistory.shift();
+    if (_consecutiveDeadCases >= DEAD_PIPELINE_THRESHOLD) {
+      const dumpPath = "/tmp/runner_dead_dump.json";
+      try {
+        const { writeFileSync } = require("node:fs"); // CJS fallback if available
+        writeFileSync(dumpPath, JSON.stringify(_deadCaseHistory, null, 2));
+      } catch {
+        // Si require pas dispo (ESM strict), fallback fs/promises.
+        import("node:fs").then((fs) => {
+          try { fs.writeFileSync(dumpPath, JSON.stringify(_deadCaseHistory, null, 2)); } catch { /* best-effort */ }
+        });
+      }
+      process.stderr.write(JSON.stringify({
+        level: "fatal",
+        msg: "dead_pipeline_detected",
+        consecutive_dead: _consecutiveDeadCases,
+        dump_path: dumpPath,
+      }) + "\n");
+      process.stderr.write(
+        `\n❌ Pipeline dead: ${DEAD_PIPELINE_THRESHOLD} consecutive cases with no real output. ` +
+        `Aborted to avoid faux signal.\n` +
+        `   Last dead cases dumped to ${dumpPath}\n\n`,
+      );
+      process.exit(3);
+    }
+  } else {
+    // Pas explicitement "dead" mais pas non plus "real output" — on reset
+    // par prudence (évite d'accumuler des compteurs sur cases légitimes
+    // mais bizarres).
+    _consecutiveDeadCases = 0;
+  }
+}
+
+/** Log structuré JSON ligne par case sur stderr (visible au runner). */
+function logCaseLine(caseId, result) {
+  process.stderr.write(JSON.stringify({
+    case_id: caseId,
+    tokens_out: result.tokensOut ?? 0,
+    latency_ms: result.latencyMs ?? 0,
+    consecutive_dead: _consecutiveDeadCases,
+    status: result.error ? "error" : (result.skipped ? "skipped" : "ok"),
+  }) + "\n");
+}
+
+// Reset module state (pour tests).
+export function _resetRunnerHealth() {
+  _healthCheckDone = false;
+  _consecutiveDeadCases = 0;
+  _deadCaseHistory.length = 0;
+}
+// --- fin P0-A ------------------------------------------------------------
 
 // Spec d'invocation par modèle. mode="arg" → prompt en argv ; mode="stdin" → prompt sur stdin.
 const CLI_BY_MODEL = {
@@ -138,7 +279,7 @@ function buildSeedMemory(caseObj, category) {
 
 export async function executeViaBoby(caseObj, category, opts = {}) {
   if (category === "ui_smoke") {
-    return {
+    const r = {
       output: "",
       latencyMs: 0,
       tokensIn: 0,
@@ -147,7 +288,12 @@ export async function executeViaBoby(caseObj, category, opts = {}) {
       skipped: true,
       reason: "ui_smoke requires Playwright (out of PR71.6 scope)",
     };
+    // skipped → ne compte ni dans dead ni dans real output, mais on log quand même.
+    logCaseLine(caseObj.id, r);
+    return r;
   }
+  // P0-A : health-check bloquant avant le 1er case (idempotent ensuite).
+  await ensureHealthChecked();
   const prompt = buildPrompt(caseObj, category);
   const body = {
     prompt,
@@ -159,6 +305,7 @@ export async function executeViaBoby(caseObj, category, opts = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), BOBY_HEADLESS_TIMEOUT_MS);
   const t0 = Date.now();
+  let result;
   try {
     const res = await fetch(`${BOBY_EVAL_URL}/api/eval/run`, {
       method: "POST",
@@ -170,7 +317,7 @@ export async function executeViaBoby(caseObj, category, opts = {}) {
     const latencyMs = Date.now() - t0;
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      return {
+      result = {
         output: "",
         latencyMs,
         tokensIn: 0,
@@ -178,28 +325,29 @@ export async function executeViaBoby(caseObj, category, opts = {}) {
         model: `boby-headless:${(opts.participantIds ?? ["claude"]).join(",")}`,
         error: `boby HTTP ${res.status}: ${txt.slice(0, 200)}`,
       };
+    } else {
+      const json = await res.json();
+      const messages = Array.isArray(json.messages) ? json.messages : [];
+      const concatenated = messages.map((m) => `[${m.author_name}] ${m.content}`).join("\n\n");
+      result = {
+        output: concatenated,
+        latencyMs: json.latencyMs ?? latencyMs,
+        tokensIn: json.tokensIn ?? 0,
+        tokensOut: json.tokensOut ?? 0,
+        model: `boby-headless:${(opts.participantIds ?? ["claude"]).join(",")}`,
+        bobyDetails: {
+          conversationId: json.conversationId,
+          projectId: json.projectId,
+          createdProject: json.createdProject,
+          injectionHits: json.injectionHits,
+          messagesCount: messages.length,
+        },
+        error: null,
+      };
     }
-    const json = await res.json();
-    const messages = Array.isArray(json.messages) ? json.messages : [];
-    const concatenated = messages.map((m) => `[${m.author_name}] ${m.content}`).join("\n\n");
-    return {
-      output: concatenated,
-      latencyMs: json.latencyMs ?? latencyMs,
-      tokensIn: json.tokensIn ?? 0,
-      tokensOut: json.tokensOut ?? 0,
-      model: `boby-headless:${(opts.participantIds ?? ["claude"]).join(",")}`,
-      bobyDetails: {
-        conversationId: json.conversationId,
-        projectId: json.projectId,
-        createdProject: json.createdProject,
-        injectionHits: json.injectionHits,
-        messagesCount: messages.length,
-      },
-      error: null,
-    };
   } catch (err) {
     clearTimeout(timer);
-    return {
+    result = {
       output: "",
       latencyMs: Date.now() - t0,
       tokensIn: 0,
@@ -208,6 +356,10 @@ export async function executeViaBoby(caseObj, category, opts = {}) {
       error: `boby fetch failed: ${err.message ?? err}`,
     };
   }
+  // P0-A : log structuré + track dead case (peut exit 3 si seuil atteint).
+  logCaseLine(caseObj.id, result);
+  trackDeadCase(caseObj.id, result);
+  return result;
 }
 
 export async function executeCase(caseObj, category, opts = {}) {
