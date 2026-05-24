@@ -24,12 +24,22 @@ function isMcpServerId(s: unknown): s is McpServerId {
 
 export function registerMcpGatewayRoutes(app: FastifyInstance): void {
   app.post("/api/mcp/gateway/connect", async (req: FastifyRequest, reply: FastifyReply) => {
-    const b = (req.body ?? {}) as { server?: unknown; config?: Record<string, unknown> };
-    if (!isMcpServerId(b.server)) {
+    // PR-ISO : body accepte conv_id pour filesystem (legacy convId aussi).
+    const b = (req.body ?? {}) as {
+      server?: unknown;
+      adapter?: unknown;
+      config?: Record<string, unknown>;
+      conv_id?: unknown;
+      convId?: unknown;
+    };
+    // Compat brief PR-ISO : "adapter" peut être utilisé à la place de "server".
+    const serverName = b.server ?? b.adapter;
+    if (!isMcpServerId(serverName)) {
       return reply.code(400).send({ ok: false, error: "server invalide" });
     }
-    const r = await connectServer(b.server, b.config ?? {});
-    return reply.code(r.ok ? 200 : 502).send({ ok: r.ok, error: r.error });
+    const convId = (typeof b.conv_id === "string" && b.conv_id) || (typeof b.convId === "string" && b.convId) || undefined;
+    const r = await connectServer(serverName, b.config ?? {}, convId);
+    return reply.code(r.ok ? 200 : 502).send({ ok: r.ok, error: r.error, convId });
   });
 
   app.get("/api/mcp/gateway/status", async (req: FastifyRequest, reply: FastifyReply) => {

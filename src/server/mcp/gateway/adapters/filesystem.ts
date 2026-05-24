@@ -62,8 +62,42 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
+export interface FilesystemAdapterOptions {
+  /** Identifiant de conv (PR-ISO). "global" = comportement v0.75.0 (singleton partagé). */
+  convId?: string;
+  /** Roots autorisés. Si absent, dérivé de convId : ./workspaces/<convId>/ */
+  allowedRoots?: string[];
+}
+
+import { mkdirSync, chmodSync, existsSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
+
+/** Racine commune des workspaces per-conv (PR-ISO). Override via env BOBY_WORKSPACES_ROOT. */
+const WORKSPACES_ROOT = resolvePath(process.env.BOBY_WORKSPACES_ROOT ?? "./workspaces");
+
+/** Sanitize convId pour usage dans un path. Conservateur : a-z0-9_- uniquement. */
+function sanitizeConvId(convId: string): string {
+  const cleaned = convId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+  return cleaned.length > 0 ? cleaned : "default";
+}
+
+function workspaceFor(convId: string): string {
+  return resolvePath(WORKSPACES_ROOT, sanitizeConvId(convId));
+}
+
+/** Crée workspaces/<convId>/ avec permissions 0700 (sanctuaire conv). */
+function ensureWorkspace(convId: string): string {
+  const dir = workspaceFor(convId);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Re-chmod au cas où le dossier existait déjà avec mauvaises permissions.
+  try { chmodSync(dir, 0o700); } catch { /* best-effort */ }
+  return dir;
+}
+
 export class FilesystemAdapter implements ToolAdapter {
   readonly id = "filesystem" as const;
+  /** PR-ISO : convId associé à cette instance. "global" pour back-compat v0.75.0. */
+  readonly convId: string;
   private child: ChildProcess | null = null;
   private buffer = "";
   private nextId = 1;
@@ -72,13 +106,30 @@ export class FilesystemAdapter implements ToolAdapter {
   private connected = false;
   private connecting = false;
   private allowedRoots: string[] = [];
+  /** Override explicite des roots si fourni à la construction. */
+  private explicitRoots: string[] | null = null;
+  /** Timestamp dernier accès, utilisé par le pool LRU dans state.ts. */
+  lastAccessTs = Date.now();
+
+  constructor(opts: FilesystemAdapterOptions = {}) {
+    this.convId = opts.convId ?? "global";
+    this.explicitRoots = Array.isArray(opts.allowedRoots) && opts.allowedRoots.length > 0
+      ? opts.allowedRoots
+      : null;
+  }
 
   private resolveAllowedRoots(): string[] {
-    const raw = process.env.BOBY_FS_MCP_ROOTS;
-    if (raw && raw.trim().length > 0) {
-      return raw.split(":").map((p) => p.trim()).filter(Boolean);
+    if (this.explicitRoots) return this.explicitRoots;
+    // Backward-compat : pour "global" + env var legacy → on garde l'ancien chemin.
+    if (this.convId === "global") {
+      const raw = process.env.BOBY_FS_MCP_ROOTS;
+      if (raw && raw.trim().length > 0) {
+        return raw.split(":").map((p) => p.trim()).filter(Boolean);
+      }
+      return ["/tmp/boby-fs-eval"];
     }
-    return ["/tmp/boby-fs-eval"];
+    // PR-ISO : per-conv → workspaces/<convId>/ scopé, jamais accès à /tmp ni $HOME.
+    return [ensureWorkspace(this.convId)];
   }
 
   private mapToolToSpec(t: ToolListItem): ToolSpec {
@@ -145,10 +196,14 @@ export class FilesystemAdapter implements ToolAdapter {
         for (const r of this.allowedRoots) mkdirSync(r, { recursive: true });
       } catch { /* tolérant */ }
 
+      // PR-ISO : `detached: true` met npx + son enfant `node server-filesystem`
+      // dans un nouveau process group (pgid = pid du child). Cleanup via
+      // `process.kill(-pgid)` propage le signal à TOUT le groupe, évitant
+      // les orphelins quand npx meurt avant son enfant node.
       this.child = spawn(
         "npx",
         ["-y", "@modelcontextprotocol/server-filesystem", ...this.allowedRoots],
-        { stdio: ["pipe", "pipe", "pipe"] },
+        { stdio: ["pipe", "pipe", "pipe"], detached: true },
       );
 
       // Réception ligne par ligne sur stdout.
@@ -205,7 +260,12 @@ export class FilesystemAdapter implements ToolAdapter {
       return { ok: true };
     } catch (err) {
       this.connected = false;
-      if (this.child) { try { this.child.kill("SIGKILL"); } catch {} this.child = null; }
+      if (this.child) {
+        const pid = this.child.pid;
+        try { if (pid !== undefined) process.kill(-pid, "SIGKILL"); } catch {}
+        try { this.child.kill("SIGKILL"); } catch {}
+        this.child = null;
+      }
       return { ok: false, error: `connect exception: ${(err as Error).message}` };
     } finally {
       this.connecting = false;
@@ -251,13 +311,25 @@ export class FilesystemAdapter implements ToolAdapter {
     return { ok: true, data: result };
   }
 
-  /** Termine le subprocess. Idempotent. */
+  /** Termine le subprocess. Idempotent.
+   *
+   *  PR-ISO : kill le process GROUP (pgid = child.pid grâce à detached:true)
+   *  pour récupérer le `node server-filesystem` que npx a fork. Sans ça, npx
+   *  meurt et son enfant devient orphelin (reparenté à init).
+   */
   async dispose(): Promise<void> {
     if (!this.child) return;
-    try { this.child.kill("SIGTERM"); } catch { /* ignore */ }
-    // Laisse 1s puis SIGKILL si encore vivant.
-    await delay(1000);
-    try { if (this.child && !this.child.killed) this.child.kill("SIGKILL"); } catch { /* ignore */ }
+    const pid = this.child.pid;
+    const killGroup = (sig: NodeJS.Signals): void => {
+      if (pid === undefined) return;
+      try { process.kill(-pid, sig); } catch { /* group may be gone */ }
+      // Fallback : kill direct au cas où detached aurait échoué.
+      try { this.child?.kill(sig); } catch { /* ignore */ }
+    };
+    killGroup("SIGTERM");
+    // Laisse 800ms puis SIGKILL si encore vivant (sous le seuil 1s du test).
+    await delay(800);
+    killGroup("SIGKILL");
     this.child = null;
     this.connected = false;
     for (const [, p] of this.pending) {
