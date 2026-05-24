@@ -52,7 +52,7 @@ export class ClaudeCliConnector implements Connector {
     const r = await runCli(CLI, args, {
       input: prompt,
       cwd: contextPath,
-      timeoutMs: 180_000,
+      timeoutMs: 30_000,
       env: safeEnv(ENV_PROFILES.claude),
     });
     if (r.code !== 0) {

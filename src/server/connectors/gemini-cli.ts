@@ -47,7 +47,7 @@ export class GeminiCliConnector implements Connector {
     // pour cette session ; le sandbox du process boby reste la barrière.
     const r = await runCli(CLI, ["--skip-trust", "-p", prompt], {
       cwd: contextPath,
-      timeoutMs: 180_000,
+      timeoutMs: 30_000,
       env: safeEnv(ENV_PROFILES.gemini),
     });
     if (r.code !== 0) {
