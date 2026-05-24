@@ -22,6 +22,7 @@ import {
   getConvServerState,
   listConvServerStates,
   setConvServerState,
+  getOrCreateFilesystemAdapter,
 } from "./state.ts";
 import { TavilyAdapter } from "./adapters/tavily.ts";
 import { FilesystemAdapter } from "./adapters/filesystem.ts";
@@ -38,12 +39,25 @@ import type {
 const ADAPTERS = new Map<McpServerId, ToolAdapter>();
 
 // Bootstrap statique :
-// - PR74 : tavily (REST)
-// - PR75 : filesystem (vrai protocole MCP JSON-RPC stdio)
-// - PR76+ : github, playwright, e2b
+// - PR74 : tavily (REST, stateless)
+// - PR75 : filesystem (vrai protocole MCP JSON-RPC stdio, GLOBAL singleton legacy)
+// - PR76 : github (Composio HTTP MCP, stateless)
+// - PR-ISO : filesystem est désormais résolu PAR CONV via getOrCreateFilesystemAdapter().
+//           Le singleton ADAPTERS.get("filesystem") reste pour back-compat (convId absent).
 ADAPTERS.set("tavily", new TavilyAdapter());
 ADAPTERS.set("filesystem", new FilesystemAdapter());
 ADAPTERS.set("github", new ComposioGithubAdapter());
+
+/**
+ * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
+ * Pour les autres servers, retourne le singleton global ADAPTERS.
+ */
+function resolveAdapter(server: McpServerId, conversationId: string): ToolAdapter | undefined {
+  if (server === "filesystem") {
+    return getOrCreateFilesystemAdapter(conversationId);
+  }
+  return ADAPTERS.get(server);
+}
 
 export function getAdapter(server: McpServerId): ToolAdapter | undefined {
   return ADAPTERS.get(server);
@@ -56,8 +70,12 @@ export function listKnownServers(): McpServerId[] {
 export async function connectServer(
   server: McpServerId,
   config: Record<string, unknown> = {},
+  conversationId?: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  const adapter = ADAPTERS.get(server);
+  // PR-ISO : pour filesystem, le conv_id détermine quel subprocess on adresse.
+  const adapter = server === "filesystem"
+    ? getOrCreateFilesystemAdapter(conversationId)
+    : ADAPTERS.get(server);
   if (!adapter) return { ok: false, error: `unknown server "${server}"` };
   return adapter.connect(config);
 }
@@ -79,7 +97,8 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   const t0 = Date.now();
   auditRequest(req);
 
-  const adapter = ADAPTERS.get(req.server);
+  // PR-ISO : pour filesystem, l'adapter dépend du convId (pool LRU).
+  const adapter = resolveAdapter(req.server, req.conversationId);
   if (!adapter) {
     const r = { ok: false, error: `unknown server "${req.server}"`, server: req.server, tool: req.tool };
     auditComplete(req, r, Date.now() - t0);

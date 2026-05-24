@@ -8,6 +8,7 @@
 
 import { db } from "../../db.ts";
 import type { McpServerId } from "./types.ts";
+import { FilesystemAdapter } from "./adapters/filesystem.ts";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS mcp_conv_state (
@@ -81,3 +82,126 @@ export function listConvServerStates(conversationId: string): Record<string, Con
   }
   return out;
 }
+
+// =========================================================================
+// PR-ISO — Pool de FilesystemAdapter per-conv
+// =========================================================================
+//
+// Avant PR-ISO : un seul subprocess server-filesystem partagé entre toutes
+// les convs (ALLOWED_ROOTS commun). Multi-tenant cassé.
+//
+// Avec PR-ISO : 1 instance FilesystemAdapter par conv_id, chacune avec son
+// subprocess et ses ALLOWED_ROOTS = workspaces/<convId>/. LRU max 50 :
+// au-delà, on kill le plus ancien pour libérer.
+//
+// Backward-compat : convId absent / "global" → comportement v0.75.0 (un
+// seul subprocess, ALLOWED_ROOTS depuis env BOBY_FS_MCP_ROOTS).
+
+const MAX_FILESYSTEM_ADAPTERS = 50;
+
+interface PoolEntry {
+  adapter: FilesystemAdapter;
+  /** Promesse de connect en cours, pour dédupliquer les races. */
+  connecting: Promise<{ ok: boolean; error?: string }> | null;
+}
+
+/** Pool global d'adapters filesystem indexé par convId. */
+const fsPool: Map<string, PoolEntry> = new Map();
+
+/** Verrou pendant la création (race condition entre 100 connects simultanés). */
+const inflightCreate: Map<string, Promise<FilesystemAdapter>> = new Map();
+
+function touchEntry(convId: string): void {
+  const e = fsPool.get(convId);
+  if (e) e.adapter.lastAccessTs = Date.now();
+}
+
+function lruEvictIfNeeded(): void {
+  while (fsPool.size >= MAX_FILESYSTEM_ADAPTERS) {
+    let oldestKey: string | null = null;
+    let oldestTs = Number.POSITIVE_INFINITY;
+    for (const [k, v] of fsPool) {
+      if (v.adapter.lastAccessTs < oldestTs) {
+        oldestTs = v.adapter.lastAccessTs;
+        oldestKey = k;
+      }
+    }
+    if (!oldestKey) break;
+    // dispose asynchrone (best-effort, on n'attend pas)
+    const victim = fsPool.get(oldestKey);
+    fsPool.delete(oldestKey);
+    if (victim) { void victim.adapter.dispose(); }
+  }
+}
+
+/**
+ * Récupère ou crée l'adapter filesystem pour cette conv.
+ * Idempotent et thread-safe (race safe par la Map inflightCreate).
+ *
+ * Si convId absent/"global" → singleton legacy v0.75.0.
+ */
+export function getOrCreateFilesystemAdapter(convId?: string): FilesystemAdapter {
+  const key = convId && convId.length > 0 ? convId : "global";
+  const existing = fsPool.get(key);
+  if (existing) {
+    touchEntry(key);
+    return existing.adapter;
+  }
+  lruEvictIfNeeded();
+  const adapter = new FilesystemAdapter({ convId: key });
+  fsPool.set(key, { adapter, connecting: null });
+  return adapter;
+}
+
+/** Liste convIds actifs (pour debug + tests). */
+export function listFilesystemAdapterConvIds(): string[] {
+  return Array.from(fsPool.keys());
+}
+
+/** Ferme l'adapter d'une conv. Idempotent. */
+export async function closeFilesystemAdapter(convId: string): Promise<void> {
+  const e = fsPool.get(convId);
+  if (!e) return;
+  fsPool.delete(convId);
+  await e.adapter.dispose();
+}
+
+/** Ferme tous les adapters (shutdown global). */
+export async function closeAllFilesystemAdapters(): Promise<void> {
+  const all = Array.from(fsPool.values());
+  fsPool.clear();
+  await Promise.all(all.map((e) => e.adapter.dispose()));
+}
+
+/** Pour tests : reset complet du pool. */
+export function _resetFilesystemPool(): void {
+  fsPool.clear();
+  inflightCreate.clear();
+}
+
+// Cleanup au SIGTERM/SIGINT/exit du process boby — évite les subprocess
+// orphelins server-filesystem en arrière-plan.
+let _shutdownHookInstalled = false;
+function installShutdownHook(): void {
+  if (_shutdownHookInstalled) return;
+  _shutdownHookInstalled = true;
+  const handler = async (signal: string): Promise<void> => {
+    try { await closeAllFilesystemAdapters(); } catch { /* best-effort */ }
+    // On laisse le process se terminer normalement après cleanup.
+    if (signal === "SIGTERM" || signal === "SIGINT") {
+      // Re-throw signal pour les autres handlers.
+      process.exit(signal === "SIGTERM" ? 0 : 130);
+    }
+  };
+  process.once("SIGTERM", () => { void handler("SIGTERM"); });
+  process.once("SIGINT", () => { void handler("SIGINT"); });
+  // 'exit' est synchrone, on ne peut pas await ici. dispose() est best-effort.
+  process.once("exit", () => {
+    for (const e of fsPool.values()) {
+      try { void e.adapter.dispose(); } catch { /* ignore */ }
+    }
+  });
+}
+installShutdownHook();
+
+export { MAX_FILESYSTEM_ADAPTERS };

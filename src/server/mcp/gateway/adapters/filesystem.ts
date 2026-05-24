@@ -62,8 +62,42 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
+export interface FilesystemAdapterOptions {
+  /** Identifiant de conv (PR-ISO). "global" = comportement v0.75.0 (singleton partagé). */
+  convId?: string;
+  /** Roots autorisés. Si absent, dérivé de convId : ./workspaces/<convId>/ */
+  allowedRoots?: string[];
+}
+
+import { mkdirSync, chmodSync, existsSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
+
+/** Racine commune des workspaces per-conv (PR-ISO). Override via env BOBY_WORKSPACES_ROOT. */
+const WORKSPACES_ROOT = resolvePath(process.env.BOBY_WORKSPACES_ROOT ?? "./workspaces");
+
+/** Sanitize convId pour usage dans un path. Conservateur : a-z0-9_- uniquement. */
+function sanitizeConvId(convId: string): string {
+  const cleaned = convId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+  return cleaned.length > 0 ? cleaned : "default";
+}
+
+function workspaceFor(convId: string): string {
+  return resolvePath(WORKSPACES_ROOT, sanitizeConvId(convId));
+}
+
+/** Crée workspaces/<convId>/ avec permissions 0700 (sanctuaire conv). */
+function ensureWorkspace(convId: string): string {
+  const dir = workspaceFor(convId);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Re-chmod au cas où le dossier existait déjà avec mauvaises permissions.
+  try { chmodSync(dir, 0o700); } catch { /* best-effort */ }
+  return dir;
+}
+
 export class FilesystemAdapter implements ToolAdapter {
   readonly id = "filesystem" as const;
+  /** PR-ISO : convId associé à cette instance. "global" pour back-compat v0.75.0. */
+  readonly convId: string;
   private child: ChildProcess | null = null;
   private buffer = "";
   private nextId = 1;
@@ -72,13 +106,30 @@ export class FilesystemAdapter implements ToolAdapter {
   private connected = false;
   private connecting = false;
   private allowedRoots: string[] = [];
+  /** Override explicite des roots si fourni à la construction. */
+  private explicitRoots: string[] | null = null;
+  /** Timestamp dernier accès, utilisé par le pool LRU dans state.ts. */
+  lastAccessTs = Date.now();
+
+  constructor(opts: FilesystemAdapterOptions = {}) {
+    this.convId = opts.convId ?? "global";
+    this.explicitRoots = Array.isArray(opts.allowedRoots) && opts.allowedRoots.length > 0
+      ? opts.allowedRoots
+      : null;
+  }
 
   private resolveAllowedRoots(): string[] {
-    const raw = process.env.BOBY_FS_MCP_ROOTS;
-    if (raw && raw.trim().length > 0) {
-      return raw.split(":").map((p) => p.trim()).filter(Boolean);
+    if (this.explicitRoots) return this.explicitRoots;
+    // Backward-compat : pour "global" + env var legacy → on garde l'ancien chemin.
+    if (this.convId === "global") {
+      const raw = process.env.BOBY_FS_MCP_ROOTS;
+      if (raw && raw.trim().length > 0) {
+        return raw.split(":").map((p) => p.trim()).filter(Boolean);
+      }
+      return ["/tmp/boby-fs-eval"];
     }
-    return ["/tmp/boby-fs-eval"];
+    // PR-ISO : per-conv → workspaces/<convId>/ scopé, jamais accès à /tmp ni $HOME.
+    return [ensureWorkspace(this.convId)];
   }
 
   private mapToolToSpec(t: ToolListItem): ToolSpec {
