@@ -1,0 +1,8 @@
+{"event": "extract_start", "holdout": 100, "max": 1000, "phase": "phase2", "repo": "/home/ubuntu/council-chat", "ts": "2026-05-24T13:12:57Z"}
+{"by_source": {"docs": 421, "eval_jsonl": 181, "git_commit": 300, "repo_file": 95, "training_task": 3}, "event": "extract_complete", "holdout": 100, "phase": "phase2", "total": 1000, "ts": "2026-05-24T13:12:59Z"}
+{"budget": 30.0, "event": "dry_run", "phase": "phase3", "problems": 2, "providers": [], "ts": "2026-05-24T13:13:25Z"}
+{"budget": 20.0, "event": "dry_run", "judges": [], "phase": "phase4", "responses": 0, "ts": "2026-05-24T13:13:33Z"}
+{"config": "/home/ubuntu/council-chat/classroom/configs/providers.example.json", "event": "blocked_no_providers", "phase": "phase3", "ts": "2026-05-24T13:47:28Z"}
+{"config": "/home/ubuntu/council-chat/classroom/configs/providers.example.json", "event": "blocked_no_judges", "phase": "phase4", "ts": "2026-05-24T13:48:40Z"}
+{"event": "setup_start", "host": "runpod-boby", "phase": "phase5", "ts": "2026-05-24T13:48:54Z"}
+{"event": "complete", "failures": ["teacher providers ready: 0 < 5", "judge providers ready: 0 < 3", "SFT dataset too small: 0 < 300", "preference pairs too small: 0 < 200"], "holdout": 100, "judge_providers_ready": [], "ok": false, "phase": "preflight", "preference_pairs": 0, "problems": 1000, "responses": 0, "sft": 0, "teacher_providers_ready": [], "ts": "2026-05-24T14:38:35Z"}

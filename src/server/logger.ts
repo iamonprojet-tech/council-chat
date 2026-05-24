@@ -17,7 +17,8 @@ export type LogKind =
   | "executor"
   | "cooldown"
   | "audit"
-  | "auth";
+  | "auth"
+  | "classroom";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
   // Redaction systématique avant toute écriture.
