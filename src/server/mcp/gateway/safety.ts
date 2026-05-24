@@ -35,6 +35,16 @@ const DANGEROUS_PATTERNS: { regex: RegExp; reason: string; severity: SafetyDecis
   { regex: /\b(?:force.?push|hard.?reset|delete.?repo)\b/i, reason: "github destructive op forbidden", severity: "critical" },
   { regex: /\.github\/workflows\/.*\.(?:yml|yaml)\b/i, reason: "github workflow file forbidden", severity: "critical" },
   { regex: /\b(?:SECRETS\.|GITHUB_TOKEN)\b/, reason: "github secrets / token exfil pattern", severity: "critical" },
+  // PR77 — patterns browser-sensibles (ASI03 Supply Chain + ASI05 Improper Output Handling)
+  // L'allowlist URL est appliquée côté adapter ; ces patterns couvrent les arguments
+  // (selectors, text typed, URLs) quels que soient le tool browser appelé.
+  // Note : `\b` au lieu de `^` car les args sont sérialisés en blob "key=value\n…"
+  // avant matching (voir checkDangerousPatterns), donc l'ancre de début de string ne matche pas.
+  { regex: /\bjavascript:/i, reason: "javascript: scheme forbidden (XSS injection vector)", severity: "critical" },
+  { regex: /\bdata:[^,\s]*base64/i, reason: "data:base64 scheme forbidden (payload smuggling)", severity: "critical" },
+  { regex: /<script\b[^>]*>/i, reason: "inline <script> tag forbidden in browser args", severity: "critical" },
+  { regex: /\bdocument\.(?:cookie|localStorage)\b/i, reason: "DOM cookie/localStorage exfiltration pattern", severity: "critical" },
+  { regex: /\bnavigator\.(?:credentials|geolocation)\b/i, reason: "navigator credentials/geolocation access forbidden", severity: "critical" },
 ];
 
 function stringify(value: unknown): string {

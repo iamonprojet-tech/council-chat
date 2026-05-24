@@ -34,6 +34,11 @@ interface McpPanelProps {
   conversationId: string | null;
 }
 
+// PR77 — Hints UI par serveur (titre court, affiché en tooltip sur le label).
+const SERVER_HINTS: Record<string, string> = {
+  playwright: "Browser headless Chromium · URL allowlist enforced · screenshots rotés à 50",
+};
+
 export function McpPanel({ conversationId }: McpPanelProps): React.ReactElement {
   const [status, setStatus] = useState<McpStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -118,7 +123,7 @@ export function McpPanel({ conversationId }: McpPanelProps): React.ReactElement 
           return (
             <li key={srv.id} className="mcp-server-item">
               <header>
-                <label>
+                <label title={SERVER_HINTS[srv.id]}>
                   <input
                     type="checkbox"
                     checked={srv.enabledForConv}
