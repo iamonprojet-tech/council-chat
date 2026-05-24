@@ -6,20 +6,20 @@ Base: `main @ e3c27850378b2734385c538c6c9390d7bae04689`
 
 ## Verdict
 
-No merge. No `v0.80.0` tag.
+Paused. No merge. No `v0.80.0` tag.
 
-The local classroom scaffold is ready and verified, but the mandatory RunPod and paid multi-teacher phases did not run. The decision rule is not met.
+The local classroom scaffold is ready and verified, and SSH to RunPod now works via `runpod-boby`. The pipeline is intentionally paused because the paid teacher/judge credentials are absent, no filtered SFT/DPO datasets exist, and the first pod setup attempt exposed two infra issues now addressed in scripts: RunPod proxy has no SFTP/scp subsystem, and unconstrained `pip install axolotl[deepspeed]` spends too long backtracking/installing. The decision rule is not met.
 
 ## Phase Status
 
 | Phase | Status | Evidence |
 | --- | --- | --- |
-| 1 SSH VPS -> Pod | Failed | Key created at `/home/ubuntu/.ssh/runpod_pod`; test command returns `Permission denied (publickey)`. |
+| 1 SSH VPS -> Pod | Passed | `~/.ssh/config` alias `runpod-boby` works with `RequestTTY force` and `BatchMode yes`; `hostname` returned `359de8ba65d8`. |
 | 2 Scaffolding + dataset extraction | Passed | `classroom/datasets/raw/problems_v1.jsonl`: 1000 records; `holdout_v1.jsonl`: 100 records. |
-| 3 5 teachers answer | Blocked | No provider API key present in environment; dry-run only; no paid calls. |
-| 4 3 judges filter | Blocked | No teacher responses and no judge API key; dry-run only. |
-| 5 Pod training setup | Blocked | SSH denied, cannot stop vLLM or install train venv. |
-| 6 SFT QLoRA | Not run | Requires phase 5 and filtered SFT dataset. |
+| 3 5 teachers answer | Blocked | No provider API key present in `.env` or Doppler `boby/prd`; real run exits before cost. |
+| 4 3 judges filter | Blocked | No teacher responses and no judge API key; real run exits before cost. |
+| 5 Pod training setup | Paused | vLLM stopped, GPU idle, classroom transferred by base64 over PTY; initial unconstrained pip install interrupted after ~35 min with partial venv. Scripts now use constraints and skip importable packages on resume. |
+| 6 SFT QLoRA | Not run | Requires filtered SFT dataset and completed pod setup. |
 | 7 DPO refinement | Not run | Requires SFT adapter and preference pairs. |
 | 8 Comparative eval | Not run | Requires trained adapters and judges. |
 | 9 vLLM with adapter | Not run | Requires trained adapter and pod access. |
@@ -75,6 +75,9 @@ Not available.
 - `classroom/scripts/pod_train_sft.sh`
 - `classroom/scripts/pod_train_dpo.sh`
 - `classroom/scripts/pod_restart_vllm_lora.sh`
+- `classroom/scripts/preflight.py`
+- `classroom/scripts/push_classroom_to_pod.sh`
+- `classroom/configs/train_constraints.txt`
 - `classroom/configs/providers.example.json`
 - `classroom/configs/sft_qwen36_27b_qlora.yml`
 - `classroom/configs/dpo_qwen36_27b_qlora.yml`
@@ -95,27 +98,22 @@ Not available.
 
 ## Blockers
 
-1. RunPod SSH still rejects the generated key:
+1. Provider credentials are absent on the VPS for the configured OpenAI-compatible teacher/judge gateway. `classroom/scripts/preflight.py --require-filtered` currently reports 0/5 teachers and 0/3 judges ready.
 
-```text
-q7o0bel54vulqh-64411dbf@ssh.runpod.io: Permission denied (publickey).
-```
+2. No judged datasets exist yet: `sft_dataset.jsonl` has 0 records and `preference_pairs.jsonl` has 0 records. Training would be invalid.
 
-The public key that must be present in the pod authorized keys is:
+3. RunPod proxy requires a PTY and does not expose a working `scp`/SFTP subsystem. `classroom/scripts/push_classroom_to_pod.sh` now transfers a tarball as base64 over `ssh -tt runpod-boby` and extracts with `tar --no-same-owner`.
 
-```text
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMQ2c++394tf6aLT/zNxK7hVdSeoGCDsDGiZs/Rqbs1R ubuntu@vps-7111fde8
-```
+4. The first unconstrained Axolotl install was interrupted after ~35 minutes. Pod state after pause: no `pip`, no `vllm`, no training process; GPU memory ~2 MiB; `.venv-train` is partial (`bitsandbytes` and `huggingface_hub` import, `axolotl/peft/accelerate/datasets/trl/transformers` do not). `pod_setup_training.sh` now uses `classroom/configs/train_constraints.txt` to reduce resolver backtracking on resume.
 
-2. Provider credentials are absent on the VPS for the configured OpenAI-compatible teacher/judge gateway.
-
-3. Phase 10 is intentionally minimal. To expose `boby_local` through existing HTTP gateway routes, a follow-up must extend `McpServerId` and route validation. That was not done here because the guardrail allowed only the adapter file and the registry line under `src/server/mcp/gateway/*`.
+5. Phase 10 is intentionally minimal. To expose `boby_local` through existing HTTP gateway routes, a follow-up must extend `McpServerId` and route validation. That was not done here because the guardrail allowed only the adapter file and the registry line under `src/server/mcp/gateway/*`.
 
 ## Decision Rule Checklist
 
 | Criterion | Status |
 | --- | --- |
 | 11 phases without fatal error | Failed |
+| preflight secrets/providers | Failed, 0/5 teacher and 0/3 judge providers ready |
 | SFT dataset >=300 examples | Failed, no judged SFT output |
 | preference pairs >=200 | Failed, no judged pairs |
 | convergent training loss | Not available |
@@ -125,5 +123,5 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMQ2c++394tf6aLT/zNxK7hVdSeoGCDsDGiZs/Rqbs1R
 | report complete | Passed |
 | cost <= $60 | Passed |
 
-Recommendation: do not merge and do not tag. Resume PR-CLASS-0 after SSH is fixed and provider keys/budget source are available. PR-CLASS-1 should make the gateway route/type/UI exposure for `boby_local` explicit once the adapter has a live vLLM target.
+Recommendation: do not merge and do not tag. Resume PR-CLASS-0 only after `python3 classroom/scripts/preflight.py --require-filtered` passes. Immediate next fixes: add a real OpenAI-compatible provider key with the requested teacher/judge model routing, rerun phases 3-4, then resume `bash classroom/scripts/pod_setup_training.sh` with constrained dependencies. PR-CLASS-1 should make the gateway route/type/UI exposure for `boby_local` explicit once the adapter has a live vLLM target.
 

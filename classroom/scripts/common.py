@@ -23,6 +23,25 @@ ROOT = Path(__file__).resolve().parents[2]
 RUN_LOG = ROOT / "classroom" / "reports" / "run_log.jsonl"
 
 
+def load_dotenv(path: Path | None = None) -> None:
+    env_path = path or ROOT / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        value = value.strip().strip('"').strip("'")
+        os.environ[key] = value
+
+
+load_dotenv()
+
+
 def stable_id(*parts: str, prefix: str = "cls") -> str:
     digest = sha256("\n".join(parts).encode("utf-8", "replace")).hexdigest()[:16]
     return f"{prefix}_{digest}"
