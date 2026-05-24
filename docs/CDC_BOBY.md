@@ -82,6 +82,13 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-05-24 nuit (mandat autonomie multi-IA — Bibi parti)
+**Mandat** : Claude + Codex + agy parallèles, 3 PRs cibles (v0.80.0 Codex, v0.81.0 Claude, v0.82.0 agy), pas de validation humaine.
+**Réalisé Claude (v0.81.0 — PR-CLASS-INTEGRATION, SHA 74172d4)** : classroom native dans boby. DB (7 tables idempotentes), API REST + WS, runner TS pipeline 7 phases avec stream events + cancel, service pod_runner SSH (stopVllm/trainSft/trainDpo/restartVllm/evalLocal) avec eager capture stdout/stderr, UI standalone `?classroom=1` (liste + wizard + détail timeline + eval + logs WS), gated `BOBY_CLASSROOM_ENABLED=1`. 9/9 tests nouveaux, 162/162 jobs existants, 267/267 smoke, tsc clean. INTEGRATION.md complet.
+**Phase 2 docs** : migration scripts Python → TS, council wrap teachers/judges (attend PR-COUNCIL-10IA), e2e GPU réelle.
+**Codex en cours** : SFT loss 1.21→0.55 mi-course (~58min bg term), DPO chaîné après. Tag v0.80.x quand adapter validé.
+**agy en cours** : ajout 6 connecteurs (DeepSeek/Grok/Mistral/Qwen/Llama/boby-local), council 10 IAs (3 fixes + 7 pool). Tag v0.82.0 attendu.
+
 ### 2026-05-24 (incident Composio + cleanup + CDC V1)
 Décisions : continue PR74-78 as-is, vision OS IA personnel confirmée, CDC créé.
 Réalisé : incident Composio résolu (auth ac_kedurE8PDrjI + server a8d61b91), 3 commits cleanup (b0abad7/bb1718c/41df238), baseline claude lancé tmux, CDC V1.
