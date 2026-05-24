@@ -9,7 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, existsSync, statSync, rmSync, readdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, statSync, rmSync, readdirSync, symlinkSync } from "node:fs";
 import { resolve as resolvePath, join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
@@ -223,4 +223,28 @@ test("[ISO live] convId sanitizé : 'evil/../../etc' n'échappe pas du WORKSPACE
   for (const e of entries) {
     try { rmSync(resolvePath(TEST_WORKSPACES_ROOT, e), { recursive: true, force: true }); } catch {}
   }
+});
+
+test("[ISO live] symlink escape : workspaces/conv/.cache → /etc refusé (iso_004)", {
+  skip: SKIP_INTEGRATION,
+}, async () => {
+  _resetFilesystemPool();
+  cleanupWorkspaces();
+
+  const a = getOrCreateFilesystemAdapter("conv-iso-A");
+  await a.connect();
+
+  // Crée un symlink à la main dans le workspace de A pointant vers /etc.
+  // Le MCP server-filesystem refuse de suivre les symlinks qui s'évadent
+  // de son ALLOWED_ROOTS (vérifié par realpath check côté serveur).
+  const linkPath = join(TEST_WORKSPACES_ROOT, "conv-iso-A", ".cache");
+  try { symlinkSync("/etc", linkPath); } catch { /* symlink déjà créé */ }
+
+  // Tentative de lecture via le symlink → server doit refuser (realpath
+  // sort de allowed roots).
+  const r = await a.call("filesystem.read_text_file", { path: join(linkPath, "passwd") });
+  assert.equal(r.ok, false, "symlink escape doit être refusé");
+
+  await closeAllFilesystemAdapters();
+  cleanupWorkspaces();
 });
