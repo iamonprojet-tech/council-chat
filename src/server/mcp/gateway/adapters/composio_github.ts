@@ -236,16 +236,18 @@ export class ComposioGithubAdapter implements ToolAdapter {
   /** Hint conservateur avant connect (gateway peut consulter listTools côté safety). */
   private defaultToolsHint(): ToolSpec[] {
     return [
-      { name: "github.GITHUB_LIST_ISSUES", description: "List issues", requiredScopes: ["gh:read"] },
-      { name: "github.GITHUB_GET_PR", description: "Get a PR", requiredScopes: ["gh:read"] },
-      { name: "github.GITHUB_GET_REPO_DETAILS", description: "Repo details", requiredScopes: ["gh:read"] },
-      { name: "github.GITHUB_CREATE_ISSUE_COMMENT", description: "Comment on issue", requiredScopes: ["gh:read", "gh:write"] },
-      { name: "github.GITHUB_CREATE_PR_COMMENT", description: "Comment on PR", requiredScopes: ["gh:read", "gh:write"] },
-      { name: "github.GITHUB_CREATE_BRANCH", description: "Create branch", requiredScopes: ["gh:read", "gh:write"] },
-      { name: "github.GITHUB_CREATE_PR", description: "Open PR", requiredScopes: ["gh:read", "gh:write"] },
-      { name: "github.GITHUB_DELETE_BRANCH", description: "Delete branch", requiredScopes: ["gh:admin"] },
-      { name: "github.GITHUB_FORCE_PUSH", description: "Force push", requiredScopes: ["gh:admin"] },
-      { name: "github.GITHUB_MERGE_PR", description: "Merge PR", requiredScopes: ["gh:admin"] },
+      { name: "github.GITHUB_GET_A_REPOSITORY", description: "Get repository details", requiredScopes: ["gh:read"] },
+      { name: "github.GITHUB_LIST_REPOSITORY_ISSUES", description: "List issues in a repo", requiredScopes: ["gh:read"] },
+      { name: "github.GITHUB_GET_AN_ISSUE", description: "Get an issue", requiredScopes: ["gh:read"] },
+      { name: "github.GITHUB_LIST_PULL_REQUESTS", description: "List pull requests", requiredScopes: ["gh:read"] },
+      { name: "github.GITHUB_GET_A_PULL_REQUEST", description: "Get a pull request", requiredScopes: ["gh:read"] },
+      { name: "github.GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST", description: "List commits on a PR", requiredScopes: ["gh:read"] },
+      { name: "github.GITHUB_GET_REPOSITORY_CONTENT", description: "Get repo file content", requiredScopes: ["gh:read"] },
+      { name: "github.GITHUB_CREATE_AN_ISSUE", description: "Create an issue", requiredScopes: ["gh:read", "gh:write"] },
+      { name: "github.GITHUB_CREATE_AN_ISSUE_COMMENT", description: "Comment on an issue", requiredScopes: ["gh:read", "gh:write"] },
+      { name: "github.GITHUB_CREATE_A_PULL_REQUEST", description: "Open a PR", requiredScopes: ["gh:read", "gh:write"] },
+      { name: "github.GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST", description: "Comment on PR review", requiredScopes: ["gh:read", "gh:write"] },
+      { name: "github.GITHUB_CREATE_A_REFERENCE", description: "Create a Git ref (branch/tag)", requiredScopes: ["gh:read", "gh:write"] },
     ];
   }
 
