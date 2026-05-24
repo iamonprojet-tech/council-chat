@@ -1,0 +1,97 @@
+# CDC boby + classroom
+
+Source unique de vérité. Màj 2026-05-24.
+
+## 1. VISION
+
+**boby** = OS IA personnel multi-domaine (sites/e-commerce/vidéo/marketing/logiciels/trading/prospection/training open-source). Pas SaaS. Pour Bibi seul.
+
+**classroom** = pilot fine-tune local pour indépendance APIs frontier. Cible boby-code + boby-devops sur terrain boby (PRs, diffs, reviews, mémoires, work orders).
+
+**Pourquoi** : autonomie économique, contrôle total (audit/safety/isolation/on-prem), multi-domaine, effet levier 3 IA codeuses parallèle ~3.5×.
+
+## 2. ARCHITECTURE
+
+### Council multi-LLM
+Actuel 3 fixes (Claude Opus 4.7 + Codex GPT-5 + Gemini 2.5 Pro). Cible pool 10 IA (arxiv 2603.20324 selection bottleneck) activation 3-5/tâche (intent classifier pas implémenté). Validé +30 pts ASI01 isolés council vs claude standalone.
+
+### MCP Gateway in-process (src/server/mcp/gateway/)
+4 adapters opérationnels :
+- tavily v0.74.0 — HTTP REST web search, allowlist domains
+- filesystem v0.75.0+v0.77.0 — stdio JSON-RPC, per-conv isolation Map<conv_id>, max 50 LRU, perms 0700
+- composio_github v0.76.0+v0.76.1 — HTTP MCP server a8d61b91, 12 tools, auth ac_kedurE8PDrjI scopes repo+user
+- playwright v0.78.0+PR77.1 — Node lib direct, Chromium headless, allowlist GitHub/Wiki/SO, 6 safety patterns
+
+Safety_verdict unifié, audit R2 hash-chained + OTLP, scopes par-tool, allowlist server-side. Écart : custom REST/JSON-RPC pas SDK officiel.
+
+### Safety layer
+Verdict 3-judge majority. ADMIN_DENIED_TOOLS hard-deny + allowlist. Per-conv isolation. Subprocess hygiene detached:true + kill(-pgid). Sandbox Docker rootless + E2B option.
+
+### Memory
+V1 memory_items + FTS5 (PR68 100% réel). V2 benchmark cible MemMachine 93%. Mem0 rejeté.
+
+### Eval harness
+326 cases (golden 56/memory 40/security 132/red_team 60/tool_policy 40/ui_smoke 30). OWASP ASI01-10. Judge LLM 3-judge majority. Runner v0.75.1 health-check + dead detection.
+
+### Classroom
+Base Qwen3.6-27B (Apache 2.0, 262K, SWE-bench V 77.2%). HW 2× RTX PRO 6000 Blackwell 96GB (~$8.5K/c), single-GPU train + 2e vLLM serving, Spheron $0.88/h burst. Axolotl QLoRA r=128. ChatML multi-turn. Pipeline 11 étapes (baseline→corpus→Curator→Distilabel 5 profs→rejection sampling 3 judges≥9/10→SFT→preference→DPO/SimPO→canary→substitution). Eval boby + benchmarks publics. Déploiement vLLM adapter MCP boby-local.
+
+### Infra VPS
+ubuntu@100.99.195.63, repo /home/ubuntu/council-chat, systemd boby port 8787, logs /var/log/boby/, .env gitignored COMPOSIO_<TOOLKIT>_*.
+
+## 3. ÉTAT ACTUEL (2026-05-24)
+
+Tags : v0.74.0→v0.78.0 (Tavily, Filesystem, Runner safety, Composio GH, per-conv iso, Playwright).
+Commits récents : b0abad7 handoff, bb1718c PR77.1 registry, 41df238 PR76.1 slugs+admin removed.
+Incidents résolus : 682 zombies subprocess (process-group kill fix), crash loop EADDRINUSE auto-résolu 01h52, BOBY_EVAL_URL 8989→8787, incident sécu Composio May 23 (nouvelle auth+server).
+Baselines : gemini full 326 polluée, claude-opus-4-7 standalone full en cours tmux claude-baseline.
+
+TODOs priorité décroissante :
+1. Routing ASI01 option C — brief PR-ASI01 prêt à dispatcher (voir output shell ci-dessous)
+2. Récupérer baseline claude propre (~3h35)
+3. Brief PR-CLASS-0 classroom
+4. PR72 hardening sécu (ASI02/05/08) sautée
+5. Fix gemini-cli crash formats longs
+6. Cleanup Composio orphelin 48f7ade3 UI dashboard
+7. Rotation préventive COMPOSIO_API_KEY
+8. Pool 10 IA dynamique
+9. Skills auto-actifs intent classifier
+10. Memory V2 benchmark
+11. Adapters business + content
+12. Cleanup untracked V3_STEP1_REPORT.md, real_boby_iso.jsonl
+
+## 4. ROADMAP
+
+Court (semaine) : routing ASI01 C, brief PR-CLASS-0, baseline claude récupéré, PR72 hardening.
+Moyen (sem +1-2) : Memory V2, skills auto-actifs, adapters business+content, pool 10 IA.
+Long (sem +3-28) : classroom pilot sem+3-4, télémétrie 30j → H24, boby V2 ~11 sem, HGM self-evolving sem+12+.
+
+## 5. DÉCISIONS CLÉS
+
+Stack adopté : vLLM, SGLang, R2 hash-chained, OTLP, Docker rootless + E2B option, subprocess claude -p + APIs officielles.
+Rejeté : LangGraph (redondant), CrewAI (4 CVE 2026), AutoGen (maintenance), Mem0 (MemMachine supérieur), SDK MCP officiel (écart documenté).
+Naming : env COMPOSIO_<TOOLKIT>_<USAGE>, branches feat/pr<N>-<short>, tags vMAJOR.MINOR.PATCH, commits PR<N>: <verb>.
+Sécurité : OWASP ASI01-10 couvert, hard-deny admin + allowlist server-side, per-conv isolation, audit R2 immuable.
+Légal classroom : distillation multi-teacher perso non-commercial = zone grise tolérée. Commercial = exclu.
+
+## 6. CONSTITUTION BIBI
+
+Zéro flatterie/invention/hedging/laziness. Vérification web/code avant assertion. Single bloc copy-pasteable jamais fichier downloader. Brief Hermes multi-step >5min. Français direct abrégé. Pas mémoire business/IA projets/juridique.
+Règle ouverture : vérif shell concrète avant assertion système. Sans sortie réelle = "non vérifié".
+Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
+
+## 7. JOURNAL
+
+### 2026-05-24 (incident Composio + cleanup + CDC V1)
+Décisions : continue PR74-78 as-is, vision OS IA personnel confirmée, CDC créé.
+Réalisé : incident Composio résolu (auth ac_kedurE8PDrjI + server a8d61b91), 3 commits cleanup (b0abad7/bb1718c/41df238), baseline claude lancé tmux, CDC V1.
+Pending : routing ASI01 C dispatch, brief PR-CLASS-0, récupérer baseline.
+
+### 2026-05-23 (nuit empilement PR74-78)
+6 tags livrés 24h, bug zombies fixé, crash loop auto-résolu.
+4 adapters MCP opérationnels, 682 zombies cleanupés.
+Pending : routing ASI01 (4 fails gemini), PR72 sautée.
+
+## 8. BRIEFS HERMES EN ATTENTE
+
+PR-ASI01 routing defense-in-depth : généré via echo en sortie shell au moment du dispatch (regénérable session Claude).
