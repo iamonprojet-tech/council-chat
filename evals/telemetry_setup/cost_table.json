@@ -27,5 +27,9 @@
     "input_per_1m": 0,
     "output_per_1m": 0
   },
-  "_comment": "// TODO verify pricing 2026-05"
+  "_comment": "// TODO verify pricing 2026-05",
+  "boby-headless:claude": {
+    "input_per_1m": 15,
+    "output_per_1m": 75
+  }
 }
