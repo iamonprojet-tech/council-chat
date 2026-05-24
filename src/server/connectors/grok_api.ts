@@ -1,3 +1,11 @@
+// Grok connector — route auto :
+//   1. XAI_API_KEY (clé directe xAI)        → api.x.ai
+//   2. OPENROUTER_API_KEY                    → x-ai/grok-4.20
+//   3. aucune                                → mock
+//
+// Thinking : Grok-4 expose un champ `reasoning` natif côté OpenRouter ; capté
+// par le client partagé.
+
 import type {
   AskRequest,
   Connector,
@@ -6,10 +14,18 @@ import type {
   ReplyHandle,
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
+import {
+  openRouterKey,
+  resolveRoute,
+  streamOpenAICompatible,
+} from "./openrouter_base.ts";
 
-const API_KEY = process.env.XAI_API_KEY || "";
-const API_URL = "https://api.x.ai/v1/chat/completions";
-const MODEL_NAME = "grok-4.3"; // standard flagship Grok-4 model in May 2026
+const DIRECT_KEY = process.env.XAI_API_KEY || "";
+const DIRECT_BASE = "https://api.x.ai/v1";
+const DIRECT_MODEL = "grok-4.3";
+// `x-ai/grok-4.20` est l'ID exact sur OpenRouter au 2026-05-24 (cf
+// docs/OPENROUTER_INTEGRATION.md). Override possible via env.
+const OR_MODEL = process.env.GROK_OPENROUTER_MODEL || "x-ai/grok-4.20";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();
@@ -20,7 +36,7 @@ function getMockResponse(req: AskRequest, displayName: string): string {
   if (sys.includes("synthèse") || sys.includes("juge")) {
     return `[${displayName} (Mock)] Synthèse Grok : La solution optimale réside dans un équilibre entre performance et lisibilité du code. Question : « ${q} ».`;
   }
-  return `[${displayName} (Mock)] Réponse simulée de Grok. Demande : « ${q} ». (XAI_API_KEY manquante)`;
+  return `[${displayName} (Mock)] Réponse simulée de Grok. Demande : « ${q} ». (aucune clé API)`;
 }
 
 export class GrokApiConnector implements Connector {
@@ -57,7 +73,15 @@ export class GrokApiConnector implements Connector {
       req: AskRequest;
     };
 
-    if (!API_KEY) {
+    const route = resolveRoute({
+      directKey: DIRECT_KEY,
+      directBaseUrl: DIRECT_BASE,
+      directModel: DIRECT_MODEL,
+      openRouterModel: OR_MODEL,
+      providerLabel: "Grok",
+    });
+
+    if (route.kind === "mock") {
       const mockText = getMockResponse(req, this.displayName);
       for (const token of mockText.split(/(\s+)/)) {
         if (signal?.aborted) return;
@@ -67,73 +91,28 @@ export class GrokApiConnector implements Connector {
       return;
     }
 
-    const timeout = AbortSignal.timeout(30_000);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-
-    const res = await fetch(API_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "authorization": `Bearer ${API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: MODEL_NAME,
-        messages,
-        stream: true,
-      }),
-      signal: combined,
+    yield* streamOpenAICompatible({
+      baseUrl: route.baseUrl,
+      apiKey: route.apiKey,
+      model: route.model,
+      messages,
+      signal,
+      includeReasoning: true,
+      reasoningEffort: "high",
+      title: "boby council-chat / Grok",
     });
-
-    if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`Grok API a répondu ${res.status}: ${errText.slice(0, 300)}`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          const cleanLine = line.trim();
-          if (!cleanLine) continue;
-          if (cleanLine === "data: [DONE]") break;
-          if (cleanLine.startsWith("data: ")) {
-            const dataStr = cleanLine.slice(6);
-            try {
-              const data = JSON.parse(dataStr);
-              const delta = data.choices?.[0]?.delta?.content ?? "";
-              if (delta) {
-                yield { delta };
-              }
-            } catch {
-              // Ignore incomplete JSON chunks
-            }
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (!API_KEY) {
-      return {
-        ok: false,
-        detail: "Grok API: XAI_API_KEY non configurée (mode simulation actif).",
-      };
+    if (DIRECT_KEY) {
+      return { ok: true, detail: "Grok API (clé directe xAI) prête." };
+    }
+    if (openRouterKey()) {
+      return { ok: true, detail: `Grok via OpenRouter (${OR_MODEL}) prêt.` };
     }
     return {
-      ok: true,
-      detail: "Grok API configurée et prête.",
+      ok: false,
+      detail: "Grok: ni XAI_API_KEY ni OPENROUTER_API_KEY (mock).",
     };
   }
 }

@@ -57,13 +57,13 @@ export class KimiCliConnector implements Connector {
           "(OAuth « Kimi Code ») une fois.",
       );
     }
-    const answer = extractKimiAnswer(r.stdout);
+    const { answer, thinking } = extractKimiAnswerAndThinking(r.stdout);
     if (!answer && r.code !== 0) {
       throw new Error(
         `kimi CLI a échoué (code ${r.code}) : ${(r.stderr || r.stdout).slice(0, 300)}`,
       );
     }
-    yield { delta: answer };
+    yield { delta: answer, thinking: thinking || undefined };
   }
 
   async healthCheck(): Promise<HealthStatus> {
@@ -81,47 +81,72 @@ export class KimiCliConnector implements Connector {
 }
 
 /** Extrait la réponse de la sortie `kimi --print --output-format stream-json`. */
-function extractKimiAnswer(stdout: string): string {
-  let fromJson = "";
+export function extractKimiAnswer(stdout: string): string {
+  return extractKimiAnswerAndThinking(stdout).answer;
+}
+
+/**
+ * PR-WIRE-5IA — extraction conjointe answer + thinking pour Kimi K2.x.
+ * Kimi émet en stream-json : { role:"assistant", content:[{type:"think",...},{type:"text",...}] }
+ * On capture les deux types.
+ */
+export function extractKimiAnswerAndThinking(stdout: string): { answer: string; thinking: string } {
+  let fromJsonText = "";
+  const thinkParts: string[] = [];
   const plain: string[] = [];
   for (const line of stdout.split("\n")) {
     const t = line.trim();
     if (!t) continue;
     if (t.startsWith("{")) {
       try {
-        const txt = pickText(JSON.parse(t) as Record<string, unknown>);
-        if (txt) fromJson = txt;
+        const ev = JSON.parse(t) as Record<string, unknown>;
+        const { text, think } = pickTextAndThink(ev);
+        if (text) fromJsonText = text;
+        if (think) thinkParts.push(think);
         continue;
       } catch {
         /* pas du JSON exploitable */
       }
     }
-    // sortie texte : on écarte le cadrage TurnBegin/TurnEnd
     if (/^Turn(Begin|End)\(/.test(t) || t === "LLM not set") continue;
     plain.push(t);
   }
-  return (fromJson || plain.join("\n")).trim();
+  return {
+    answer: (fromJsonText || plain.join("\n")).trim(),
+    thinking: thinkParts.join("\n").trim(),
+  };
 }
 
-function pickText(ev: Record<string, unknown>): string {
-  if (typeof ev.text === "string") return ev.text;
-  if (typeof ev.content === "string") return ev.content;
-  // Kimi --print --output-format stream-json :
-  //   { "role": "assistant", "content": [ {type:"think",...}, {type:"text",text:"..."} ] }
-  // On ne garde QUE les blocs `text` (on jette le `think` interne).
+function pickTextAndThink(ev: Record<string, unknown>): { text: string; think: string } {
+  let text = "";
+  let think = "";
+  if (typeof ev.text === "string") text = ev.text;
+  else if (typeof ev.content === "string") text = ev.content;
+
   if (Array.isArray(ev.content)) {
-    const out: string[] = [];
+    const textOut: string[] = [];
+    const thinkOut: string[] = [];
     for (const raw of ev.content) {
       const block = raw as Record<string, unknown> | null;
-      if (block && block.type === "text" && typeof block.text === "string") {
-        out.push(block.text);
+      if (!block) continue;
+      if (block.type === "text" && typeof block.text === "string") {
+        textOut.push(block.text);
+      } else if (block.type === "think" && typeof block.text === "string") {
+        thinkOut.push(block.text);
+      } else if (block.type === "thinking" && typeof block.text === "string") {
+        thinkOut.push(block.text);
       }
     }
-    if (out.length > 0) return out.join("\n");
+    if (textOut.length > 0) text = textOut.join("\n");
+    if (thinkOut.length > 0) think = thinkOut.join("\n");
   }
-  const message = ev.message as { content?: unknown } | undefined;
-  if (message && typeof message.content === "string") return message.content;
-  const item = ev.item as { text?: unknown } | undefined;
-  if (item && typeof item.text === "string") return item.text;
-  return "";
+  if (!text) {
+    const message = ev.message as { content?: unknown } | undefined;
+    if (message && typeof message.content === "string") text = message.content;
+    else {
+      const item = ev.item as { text?: unknown } | undefined;
+      if (item && typeof item.text === "string") text = item.text;
+    }
+  }
+  return { text, think };
 }

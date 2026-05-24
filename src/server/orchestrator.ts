@@ -26,7 +26,24 @@ import {
   judgePrompt,
 } from "./judge.ts";
 import { withMemoryPrefix } from "./memory/inject.ts";
+import { withMemoryV2Prefix } from "./memory_v2/inject.ts";
 import { decideAsi01Routing } from "./safety/index.ts";
+
+/** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
+ *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
+function lastUserText(req: AskRequest): string | null {
+  if (typeof req.prompt === "string" && req.prompt.trim().length > 0) {
+    return req.prompt;
+  }
+  const turns = req.history ?? [];
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t && t.role === "user" && typeof t.content === "string") {
+      return t.content;
+    }
+  }
+  return null;
+}
 
 /** Transforme l'historique persisté en contexte pour les connecteurs. */
 function historyTurns(conversationId: string): ChatTurn[] {
@@ -50,11 +67,19 @@ async function runConnector(
   /** PR4 — si fourni, prefixe le system prompt du Project Memory Context Pack. */
   projectId: string | null = null,
 ): Promise<Message> {
-  // PR4 — injection mémoire projet (no-op si pas de projectId ou pas
+  // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {
     req = { ...req, system: withMemoryPrefix(req.system ?? "", projectId, { touch: true }) };
   }
+  // PR-MEM-V2 — injection mémoire massive auto-indexée (RAG sur code/docs/git).
+  // No-op si toggle désactivé OU pas de chunks. Indépendant de V1.
+  // Query = dernier message user (ou texte de la requête). Cap budget 32K chars.
+  const v2Query = lastUserText(req) ?? "";
+  req = {
+    ...req,
+    system: withMemoryV2Prefix(req.system ?? "", v2Query, { k: 10, budgetChars: 32_000 }),
+  };
   const msg = insertMessage({
     conversation_id: conversationId,
     role,
@@ -138,7 +163,11 @@ function asTurns(messages: Message[]): ChatTurn[] {
 }
 
 /**
- * PR-UX-V2 — Default sharing : ON pour débat/discussion, OFF pour direct/group.
+ * PR-UX-V2 — Default sharing : ON pour débat/discussion (multi-rounds), OFF
+ * pour direct/group. PR-WIRE-5IA — Le toggle UI couvre maintenant aussi
+ * group (multi-IA séquentiel) ; quand activé explicitement, on injecte les
+ * pensées des IA précédentes en cours de tour.
+ *
  * Le client peut forcer via SendCommand.shareThinking (true|false).
  * Exporté pour tests.
  */
@@ -317,13 +346,19 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       );
     } else if (mode === "group") {
       // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
+      // PR-WIRE-5IA — Si shareThinking est explicitement ON, on injecte aussi
+      // le `thinking` des IA précédentes en prefix du system prompt.
+      const share = effectiveShareThinking(input);
       const additions: ChatTurn[] = [];
+      const prevMessages: Message[] = [];
       for (const c of participants) {
         if (signal?.aborted) break;
+        const thinkingPrefix = share ? buildThinkingPrefix(prevMessages) : "";
+        const system = thinkingPrefix.length > 0 ? thinkingPrefix : undefined;
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal },
+          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal, system },
           0,
           emit,
           "assistant",
@@ -332,6 +367,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         if (m.status === "done") {
           additions.push({ role: "assistant", name: m.author_name, content: m.content });
         }
+        prevMessages.push(m);
       }
     } else if (mode === "discussion") {
       await runDiscussion(input, participants, priorHistory, emit, contextPath, signal, projectId);

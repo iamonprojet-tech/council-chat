@@ -283,13 +283,17 @@ export function Composer(props: Props): React.ReactElement {
         </div>
       )}
 
-      {(mode === "debate" || mode === "discussion") && (
+      {(mode === "group" || mode === "debate" || mode === "discussion") && (
         <div className="field" style={{ marginBottom: 8 }}>
           <button
             type="button"
             className={`cc-share-thinking ${shareThinking ? "cc-share-thinking--on" : ""}`}
             onClick={() => setShareThinking(!shareThinking)}
-            title="En débat/discussion, chaque IA voit le raisonnement (thinking) des IA précédentes via une balise <agent_thinking>."
+            title={
+              mode === "group"
+                ? "En groupe, le raisonnement (thinking) de chaque IA est partagé aux suivantes via une balise <agent_thinking>."
+                : "En débat/discussion, chaque IA voit le raisonnement (thinking) des IA précédentes via une balise <agent_thinking>."
+            }
             disabled={busy}
           >
             <span>🧠</span>
