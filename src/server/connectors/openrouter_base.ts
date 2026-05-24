@@ -1,0 +1,277 @@
+// Client OpenAI-compatible partagé pour OpenRouter.
+//
+// Stratégie de routing (par connecteur, du plus spécifique au plus général) :
+//   1. Si DIRECT_KEY (ex: DEEPSEEK_API_KEY) est défini → on tape l'API native.
+//   2. Sinon si OPENROUTER_API_KEY est défini → on tape OpenRouter.
+//   3. Sinon → mock graceful (laisse l'appelant gérer la réponse mockée).
+//
+// Capture du « thinking » (raisonnement) — multi-format pour résilience :
+//   - delta.reasoning            (OpenRouter normalise grok/openai/anthropic ici)
+//   - delta.reasoning_content    (DeepSeek-style, certains providers)
+//   - <think>…</think> inline    (Qwen, boby-local, fallback générique)
+//
+// Le client retourne un AsyncIterable<ReplyChunk> qui peut émettre :
+//   - { delta: "...", thinking: undefined }  → contenu visible
+//   - { delta: undefined, thinking: "..." }  → token de raisonnement
+//   - { delta: "...", thinking: "..." }      → les deux dans le même chunk
+//
+// L'orchestrateur côté boby concatène les deux flux séparément (cf. types.ts).
+
+import type { ReplyChunk } from "./types.ts";
+import type { RoleMessage } from "./prompt.ts";
+
+const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+export interface OpenAIChatOptions {
+  /** URL complète de l'endpoint /chat/completions (incluant /v1/). */
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: RoleMessage[];
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** Si true, on demande explicitement le reasoning à OpenRouter. */
+  includeReasoning?: boolean;
+  /** Effort de raisonnement (low/medium/high) — pour modèles qui le supportent. */
+  reasoningEffort?: "low" | "medium" | "high";
+  /** Header optionnels (ex: HTTP-Referer pour OpenRouter). */
+  extraHeaders?: Record<string, string>;
+  /** Source label OpenRouter (champ "x-title"). */
+  title?: string;
+}
+
+/**
+ * Détecte si on tape OpenRouter (par baseUrl) — utile pour conditionner
+ * les paramètres « OpenRouter only » (reasoning include, headers).
+ */
+function isOpenRouter(baseUrl: string): boolean {
+  return baseUrl.startsWith(OPENROUTER_BASE_URL);
+}
+
+export function openRouterBaseUrl(): string {
+  return OPENROUTER_BASE_URL;
+}
+
+/**
+ * Retourne la clé OpenRouter si présente, sinon "" (mode non-OpenRouter).
+ */
+export function openRouterKey(): string {
+  return process.env.OPENROUTER_API_KEY || "";
+}
+
+/**
+ * Helper pour les connecteurs : choisit la route LIVE à utiliser entre
+ * (direct API native, OpenRouter, mock) selon les clés disponibles.
+ */
+export interface ResolvedRoute {
+  kind: "direct" | "openrouter" | "mock";
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  /** Nom lisible du provider (debug + healthCheck detail). */
+  providerLabel: string;
+}
+
+export interface ResolveRouteParams {
+  /** Clé directe (env var déjà résolue). */
+  directKey: string;
+  /** Endpoint API direct (ex: "https://api.deepseek.com/v1"). */
+  directBaseUrl: string;
+  /** Modèle direct (ex: "deepseek-chat"). */
+  directModel: string;
+  /** Modèle OpenRouter (ex: "deepseek/deepseek-v3.2"). */
+  openRouterModel: string;
+  /** Override OpenRouter pour ce connecteur (ex: process.env.LLAMA_OPENROUTER_MODEL). */
+  openRouterModelOverride?: string;
+  /** Label provider pour debug. */
+  providerLabel: string;
+}
+
+export function resolveRoute(p: ResolveRouteParams): ResolvedRoute {
+  if (p.directKey) {
+    return {
+      kind: "direct",
+      apiKey: p.directKey,
+      baseUrl: p.directBaseUrl,
+      model: p.directModel,
+      providerLabel: `${p.providerLabel} (clé directe)`,
+    };
+  }
+  const orKey = openRouterKey();
+  if (orKey) {
+    return {
+      kind: "openrouter",
+      apiKey: orKey,
+      baseUrl: OPENROUTER_BASE_URL,
+      model: p.openRouterModelOverride || p.openRouterModel,
+      providerLabel: `${p.providerLabel} via OpenRouter`,
+    };
+  }
+  return {
+    kind: "mock",
+    apiKey: "",
+    baseUrl: "",
+    model: "",
+    providerLabel: `${p.providerLabel} (mock — aucune clé)`,
+  };
+}
+
+/**
+ * Stream chat completion via une API OpenAI-compatible (provider direct OU
+ * OpenRouter). Émet à la fois du `delta` (contenu) et du `thinking`
+ * (reasoning), en s'adaptant aux différents formats de chaque provider.
+ */
+export async function* streamOpenAICompatible(
+  opts: OpenAIChatOptions,
+): AsyncIterable<ReplyChunk> {
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const combined = opts.signal
+    ? AbortSignal.any([opts.signal, timeout])
+    : timeout;
+
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "authorization": `Bearer ${opts.apiKey}`,
+    ...(opts.extraHeaders ?? {}),
+  };
+
+  if (isOpenRouter(opts.baseUrl)) {
+    // OpenRouter recommande HTTP-Referer + X-Title pour l'attribution.
+    headers["HTTP-Referer"] = headers["HTTP-Referer"] ?? "https://github.com/iamonprojet-tech/council-chat";
+    headers["X-Title"] = headers["X-Title"] ?? (opts.title || "boby council-chat");
+  }
+
+  const body: Record<string, unknown> = {
+    model: opts.model,
+    messages: opts.messages,
+    stream: true,
+  };
+
+  if (opts.includeReasoning !== false && isOpenRouter(opts.baseUrl)) {
+    // OpenRouter unifie le reasoning sous { reasoning: { ... } }.
+    body.reasoning = {
+      effort: opts.reasoningEffort ?? "medium",
+    };
+  }
+
+  const url = `${opts.baseUrl.replace(/\/$/, "")}/chat/completions`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal: combined,
+  });
+
+  if (!res.ok || !res.body) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(
+      `OpenAI-compat API (${opts.baseUrl}) a répondu ${res.status}: ${errText.slice(0, 300)}`,
+    );
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  // Détection inline <think>…</think> dans le contenu (Qwen, boby-local).
+  let inThinkTag = false;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        const cleanLine = line.trim();
+        if (!cleanLine) continue;
+        if (cleanLine === "data: [DONE]") return;
+        if (!cleanLine.startsWith("data: ")) continue;
+        const dataStr = cleanLine.slice(6);
+        let data: Record<string, unknown>;
+        try {
+          data = JSON.parse(dataStr) as Record<string, unknown>;
+        } catch {
+          continue; // chunk JSON incomplet — on saute
+        }
+        const choices = data.choices as Array<Record<string, unknown>> | undefined;
+        const choice = choices?.[0];
+        if (!choice) continue;
+        const delta = choice.delta as Record<string, unknown> | undefined;
+        if (!delta) continue;
+
+        // 1) Reasoning explicite (OpenRouter standard + DeepSeek)
+        const reasoningField =
+          (typeof delta.reasoning === "string" ? delta.reasoning : "") ||
+          (typeof delta.reasoning_content === "string" ? delta.reasoning_content : "");
+
+        // 2) Contenu visible (parsing <think> tags inline pour Qwen)
+        const rawContent = typeof delta.content === "string" ? delta.content : "";
+
+        const parsed = splitThinkTags(rawContent, inThinkTag);
+        inThinkTag = parsed.inThinkTag;
+
+        const visible = parsed.visible;
+        const inlineThinking = parsed.thinking;
+
+        const thinkingOut = (reasoningField + inlineThinking) || undefined;
+        const deltaOut = visible || undefined;
+
+        if (thinkingOut || deltaOut) {
+          yield { delta: deltaOut ?? "", thinking: thinkingOut };
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Sépare le contenu visible des balises <think>…</think> inline.
+ * Gère le streaming : si la balise est ouverte entre deux chunks, on
+ * mémorise l'état via `inThinkTag`.
+ *
+ * Retourne :
+ *   - visible : contenu hors balises <think>
+ *   - thinking : contenu DANS les balises <think>
+ *   - inThinkTag : état pour le chunk suivant
+ */
+export function splitThinkTags(
+  raw: string,
+  startInThink: boolean,
+): { visible: string; thinking: string; inThinkTag: boolean } {
+  if (!raw) {
+    return { visible: "", thinking: "", inThinkTag: startInThink };
+  }
+  let inThink = startInThink;
+  let visible = "";
+  let thinking = "";
+  let i = 0;
+  while (i < raw.length) {
+    if (inThink) {
+      const close = raw.indexOf("</think>", i);
+      if (close === -1) {
+        thinking += raw.slice(i);
+        i = raw.length;
+      } else {
+        thinking += raw.slice(i, close);
+        i = close + "</think>".length;
+        inThink = false;
+      }
+    } else {
+      const open = raw.indexOf("<think>", i);
+      if (open === -1) {
+        visible += raw.slice(i);
+        i = raw.length;
+      } else {
+        visible += raw.slice(i, open);
+        i = open + "<think>".length;
+        inThink = true;
+      }
+    }
+  }
+  return { visible, thinking, inThinkTag: inThink };
+}

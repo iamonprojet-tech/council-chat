@@ -7,6 +7,7 @@ import type {
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
 import { BobyLocalAdapter } from "../mcp/gateway/adapters/boby_local.ts";
+import { splitThinkTags } from "./openrouter_base.ts";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();
@@ -85,7 +86,15 @@ export class BobyLocalConnector implements Connector {
 
     const data = res.data as any;
     const content = data?.choices?.[0]?.message?.content ?? "";
-    yield { delta: content };
+    // PR-WIRE-5IA — Le serveur vLLM peut émettre <think>…</think> dans le
+    // contenu (Qwen3-style). On les extrait pour alimenter le canal thinking.
+    const reasoningField = data?.choices?.[0]?.message?.reasoning_content ?? "";
+    const parsed = splitThinkTags(content, false);
+    const thinkingOut = ((reasoningField || "") + (parsed.thinking || "")).trim();
+    yield {
+      delta: parsed.visible,
+      thinking: thinkingOut || undefined,
+    };
   }
 
   async healthCheck(): Promise<HealthStatus> {
