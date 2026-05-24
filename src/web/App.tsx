@@ -24,6 +24,7 @@ import { useUIStore } from "./store/uiStore.ts";
 import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
 import BobyClaudeThemeV3Monolith from "./components/cockpit/BobyClaudeThemeV3Monolith.tsx";
 import { ClassroomPanel } from "./components/ClassroomPanel.tsx";
+import { TerminalPanel } from "./components/TerminalPanel.tsx";
 
 
 interface WoState {
@@ -47,10 +48,9 @@ export function App(): React.ReactElement {
   }, []);
   const isV3 = v3Flag === "1";
 
-  // PR-CLASS-INTEGRATION — UI Classroom standalone, activée par ?classroom=1.
-  // Court-circuit total : on ne mount aucun de l'App quand le flag est posé,
-  // pour éviter les side effects (WebSocket /ws, polling settings, etc.) en
-  // attendant l'intégration cockpit (suivi).
+  // PR-UX-V2 — Classroom standalone (?classroom=1) conservé en backward
+  // compat. La voie principale est désormais l'onglet "Classroom" du NavDock
+  // (cf activeNav === "classroom" plus bas).
   const classroomFlag = useMemo<boolean>(() => {
     if (typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("classroom") === "1";
@@ -348,9 +348,25 @@ export function App(): React.ReactElement {
       setMessages((m) =>
         m.map((x) => (x.id === e.messageId ? { ...x, content: x.content + e.delta } : x)),
       );
+    } else if (e.type === "message.thinking") {
+      setMessages((m) =>
+        m.map((x) =>
+          x.id === e.messageId
+            ? { ...x, thinking: (x.thinking ?? "") + e.delta }
+            : x,
+        ),
+      );
     } else if (e.type === "message.done") {
       setMessages((m) =>
-        m.map((x) => (x.id === e.messageId ? { ...x, status: e.status } : x)),
+        m.map((x) =>
+          x.id === e.messageId
+            ? {
+                ...x,
+                status: e.status,
+                thinking: e.thinking !== undefined ? e.thinking : x.thinking,
+              }
+            : x,
+        ),
       );
     } else if (e.type === "turn.complete") {
       setBusy(false);
@@ -403,6 +419,11 @@ export function App(): React.ReactElement {
     };
     if (mode === "discussion") {
       payload.maxRounds = maxRounds;
+    }
+    // PR-UX-V2 — shareThinking n'a d'effet que pour debate/discussion côté
+    // backend. On envoie quand même la pref pour rester explicite.
+    if (mode === "debate" || mode === "discussion") {
+      payload.shareThinking = useUIStore.getState().shareThinking;
     }
     wsRef.current.send(payload);
     setBusy(true);
@@ -812,6 +833,10 @@ export function App(): React.ReactElement {
             } else if (id === "workorders") {
               setDrawer(null);
               setRightPanelOpen(true);
+            } else if (id === "classroom") {
+              // Classroom prend tout le center : on ferme drawer + right panel
+              // pour laisser la place au panneau dédié.
+              setDrawer(null);
             } else {
               setDrawer(null);
             }
@@ -956,8 +981,12 @@ export function App(): React.ReactElement {
             )}
           </aside>
         )}
-        {/* Center : chat dominant + agentbar */}
+        {/* Center : chat dominant + agentbar — OU Classroom plein écran. */}
         <main className="cc-center">
+          {activeNav === "classroom" ? (
+            <ClassroomPanel />
+          ) : (
+          <>
           <ContextBar
             contextPath={contextPath}
             busy={ctxBusy}
@@ -1001,6 +1030,8 @@ export function App(): React.ReactElement {
             onToggle={toggle}
             onSelectAll={selectAll}
           />
+          </>
+          )}
         </main>
 
         {/* Right : SystemOverview + Activity + Usage OU Drawer (settings / workorders) */}
@@ -1043,6 +1074,8 @@ export function App(): React.ReactElement {
           )}
         </aside>
       </div>
+
+      <TerminalPanel />
 
       <Statusbar
         connectors={connectors}

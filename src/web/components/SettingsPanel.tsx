@@ -4,6 +4,7 @@ import type { ConnectorInfo } from "../lib/types.ts";
 import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 import { Council } from "../pages/Settings/Council.tsx";
+import { useUIStore } from "../store/uiStore.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -22,6 +23,10 @@ export function SettingsPanel(props: Props): React.ReactElement {
   // Focus trap + Escape (audit A #20).
   const drawerRef = useRef<HTMLDivElement>(null);
   useDrawerFocus(drawerRef, props.onClose);
+
+  // PR-UX-V2 — préférence d'affichage des thinking tokens.
+  const showThinking = useUIStore((s) => s.showThinking);
+  const setShowThinking = useUIStore((s) => s.setShowThinking);
 
   return (
     <div
@@ -99,6 +104,23 @@ export function SettingsPanel(props: Props): React.ReactElement {
             className={`switch ${props.settings?.autoVerify ? "switch--on" : ""}`}
             title="vérification croisée automatique"
             onClick={props.onToggleVerify}
+          />
+        </div>
+
+        <div className="section-title">Affichage des pensées (🧠)</div>
+        <div className="connector-row">
+          <div className="connector-row__main">
+            <div className="connector-row__name">Afficher les thinking tokens</div>
+            <div className="connector-row__detail">
+              Chaque bulle d'IA affiche un toggle 🧠 pour dérouler le
+              raisonnement interne du modèle (Claude extended-thinking,
+              OpenAI o-series, etc.) quand il est disponible.
+            </div>
+          </div>
+          <button
+            className={`switch ${showThinking ? "switch--on" : ""}`}
+            title="afficher les pensées (global)"
+            onClick={() => setShowThinking(!showThinking)}
           />
         </div>
 

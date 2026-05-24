@@ -31,6 +31,13 @@ export interface AskRequest {
 
 export interface ReplyChunk {
   delta: string;
+  /**
+   * PR-UX-V2 — Reasoning/thinking token émis par le modèle (extended thinking
+   * Claude, reasoning OpenAI o-series, etc.). Optionnel et indépendant de
+   * `delta` : un même chunk peut porter du contenu visible ET du thinking,
+   * ou juste l'un des deux. Concaténé côté orchestrateur pour persistance.
+   */
+  thinking?: string;
 }
 
 /** Handle opaque renvoyé par sendMessage() et consommé par fetchReply(). */

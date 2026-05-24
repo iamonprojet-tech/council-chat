@@ -1,0 +1,181 @@
+// PR-UX-V2 — Routes Terminal intégré (REST + WebSocket).
+//
+//   POST   /api/terminal/sessions          — crée une session (renvoie id)
+//   GET    /api/terminal/status            — flags d'activation
+//   GET    /ws/terminal/:sessionId         — bridge stdio bash ↔ navigateur
+//
+// Gating : BOBY_TERMINAL_ENABLED=1. Si off, ni REST ni WS ne sont
+// enregistrés (404 propre).
+//
+// Auth : `/api/terminal/*` est protégé par le hook global onRequest. Pour
+// le WS, on duplique le check (cookie session + origin) comme `/ws`.
+
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import type { WebSocket } from "ws";
+
+import {
+  isTerminalEnabled,
+  createTerminalSession,
+  getTerminalSession,
+  closeTerminalSession,
+  checkSandbox,
+} from "../services/terminal_pty.ts";
+import { insertAuditEvent } from "../db.ts";
+
+// Doit matcher SESSION_COOKIE de src/server/app.ts.
+const SESSION_COOKIE = "hermes_session";
+
+// Frame format navigateur → serveur :
+//   { type: "input",  data: "ls\r" }
+//   { type: "resize", cols: 120, rows: 40 }
+//   { type: "ping" }
+// Frame format serveur → navigateur :
+//   { type: "output", data: "..." }
+//   { type: "exit", code: number, signal: string | null }
+//   { type: "blocked", pattern: "rm -rf /" }
+//   { type: "error", message: "..." }
+
+interface TerminalRouteDeps {
+  isAuthed: (req: FastifyRequest) => boolean;
+  originAllowed: (origin: string | undefined) => boolean;
+}
+
+export function registerTerminalRoutes(
+  app: FastifyInstance,
+  deps: TerminalRouteDeps,
+): void {
+  if (!isTerminalEnabled()) {
+    app.log.info({ msg: "[terminal] BOBY_TERMINAL_ENABLED not set — terminal routes NOT registered" });
+    return;
+  }
+  app.log.warn({ msg: "[terminal] BOBY_TERMINAL_ENABLED=1 — /api/terminal/* + /ws/terminal/:id ENABLED" });
+
+  // -------------------------------------------------------------------------
+  // POST /api/terminal/sessions
+  // -------------------------------------------------------------------------
+  app.post("/api/terminal/sessions", async (req: FastifyRequest, reply: FastifyReply) => {
+    const body = (req.body ?? {}) as { cwd?: string; cols?: number; rows?: number };
+    const actor = req.cookies?.[SESSION_COOKIE] ?? "user";
+    try {
+      const sess = createTerminalSession({
+        cwd: body.cwd,
+        cols: body.cols,
+        rows: body.rows,
+        actor,
+      });
+      return reply.code(201).send({
+        ok: true,
+        sessionId: sess.id,
+        startCwd: sess.startCwd,
+      });
+    } catch (err) {
+      return reply.code(500).send({ ok: false, error: String(err) });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // GET /api/terminal/status
+  // -------------------------------------------------------------------------
+  app.get("/api/terminal/status", async () => ({
+    ok: true,
+    enabled: true,
+    dangerousAllowed: process.env.BOBY_TERMINAL_ALLOW_DANGEROUS === "1",
+  }));
+
+  // -------------------------------------------------------------------------
+  // GET /ws/terminal/:sessionId
+  // -------------------------------------------------------------------------
+  app.get("/ws/terminal/:sessionId", { websocket: true }, (
+    socket: WebSocket,
+    req: FastifyRequest,
+  ) => {
+    if (!deps.originAllowed(req.headers.origin)) {
+      socket.close(1008, "origin non autorisée");
+      return;
+    }
+    if (!deps.isAuthed(req)) {
+      socket.close(1008, "non authentifié");
+      return;
+    }
+
+    const params = req.params as { sessionId?: string };
+    const sessionId = params.sessionId ?? "";
+    const sess = getTerminalSession(sessionId);
+    if (!sess) {
+      socket.close(1008, "session inconnue");
+      return;
+    }
+
+    const actor = req.cookies?.[SESSION_COOKIE] ?? "user";
+    let closed = false;
+
+    const send = (frame: Record<string, unknown>): void => {
+      if (closed) return;
+      try {
+        socket.send(JSON.stringify(frame));
+      } catch {
+        /* socket fermé */
+      }
+    };
+
+    // PTY → WebSocket
+    const onData = sess.pty.onData((data: string) => {
+      send({ type: "output", data });
+    });
+    const onExit = sess.pty.onExit(({ exitCode, signal }) => {
+      send({ type: "exit", code: exitCode, signal: signal ?? null });
+      try {
+        socket.close(1000, "pty exited");
+      } catch {
+        /* ignore */
+      }
+    });
+
+    // WebSocket → PTY
+    socket.on("message", (raw: Buffer) => {
+      let frame: { type?: string; data?: string; cols?: number; rows?: number };
+      try {
+        frame = JSON.parse(raw.toString()) as typeof frame;
+      } catch {
+        send({ type: "error", message: "trame JSON invalide" });
+        return;
+      }
+      if (frame.type === "input" && typeof frame.data === "string") {
+        const verdict = checkSandbox(frame.data);
+        if (!verdict.ok) {
+          insertAuditEvent("terminal.command.blocked", actor, {
+            sessionId,
+            pattern: verdict.pattern,
+            preview: frame.data.slice(0, 200),
+          });
+          send({ type: "blocked", pattern: verdict.pattern });
+          // Envoie un newline + bannière à l'utilisateur pour signaler
+          // visuellement le blocage. Sans toucher au shell réel.
+          send({
+            type: "output",
+            data: `\r\n\x1b[31m⛔ Commande bloquée par la sandbox (pattern: ${verdict.pattern}). Set BOBY_TERMINAL_ALLOW_DANGEROUS=1 pour autoriser.\x1b[0m\r\n`,
+          });
+          return;
+        }
+        sess.pty.write(frame.data);
+      } else if (frame.type === "resize") {
+        const cols = Math.max(20, Math.min(Number(frame.cols) || 80, 400));
+        const rows = Math.max(8, Math.min(Number(frame.rows) || 24, 200));
+        try {
+          sess.pty.resize(cols, rows);
+        } catch {
+          /* ignore */
+        }
+      } else if (frame.type === "ping") {
+        send({ type: "pong" });
+      }
+    });
+
+    socket.on("close", () => {
+      closed = true;
+      try { onData.dispose(); } catch { /* ignore */ }
+      try { onExit.dispose(); } catch { /* ignore */ }
+      closeTerminalSession(sessionId, actor, "ws-close");
+    });
+  });
+}

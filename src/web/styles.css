@@ -3077,3 +3077,35 @@ textarea, input, select { font: inherit; }
 /* Mobile : NavDock reste accessible en bandeau horizontal en haut du main (au lieu de display:none) */
 @media (max-width: 640px) { .cc-navdock { display: flex !important; flex-direction: row !important; padding: 6px !important; overflow-x: auto; gap: 4px; } .cc-navdock { aspect-ratio: auto; min-height: 44px; max-height: 44px; } .cc-navdock__items { flex-direction: row; gap: 6px; } .cc-navdock__item { width: 36px !important; height: 36px; aspect-ratio: 1; flex-shrink: 0; } .cc-navdock__item[title]::after { left: 50%; top: calc(100% + 6px); transform: translateX(-50%) translateY(-4px); } .cc-navdock__item:hover::after { transform: translateX(-50%) translateY(0); } .cc-navdock__item--active::before { left: 25%; right: 25%; top: -7px; bottom: auto; height: 3px; width: auto; border-radius: 0 0 3px 3px; } .cc-main { grid-template-rows: 44px 1fr !important; grid-template-columns: 1fr !important; } .cc-main:has(.cc-secondary) { grid-template-columns: 1fr !important; grid-template-rows: 44px auto 1fr !important; } .cc-navdock { grid-column: 1 / -1; grid-row: 1; } .cc-secondary { grid-column: 1 / -1; max-height: 30vh; } .cc-center { grid-column: 1 / -1; } }
 .cc-welcome__count--empty { color: var(--cc-status-error); background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.25); font-style: italic; }
+
+/* === PR-UX-V2 — Terminal drawer === */
+.cc-terminal { position: fixed; left: 0; right: 0; bottom: 22px; z-index: 35; display: flex; flex-direction: column; background: var(--cc-bg-card, #0d0d14); border-top: 1px solid var(--border, #2a2a36); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35); transition: max-height 220ms ease; }
+.cc-terminal--collapsed { max-height: 32px; }
+.cc-terminal--open { max-height: 42vh; }
+.cc-terminal__toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 14px; height: 32px; background: transparent; border: 0; color: var(--muted, #8a8a96); font-family: var(--cc-mono, monospace); font-size: 11.5px; text-align: left; cursor: pointer; letter-spacing: 0.04em; text-transform: uppercase; }
+.cc-terminal__toggle:hover { background: rgba(255, 255, 255, 0.04); color: var(--text, #e6e6ec); }
+.cc-terminal__toggle-icon { display: inline-block; transition: transform 200ms ease; opacity: 0.7; font-size: 10px; }
+.cc-terminal--open .cc-terminal__toggle-icon { transform: rotate(90deg); }
+.cc-terminal__toggle-label { flex: 0 0 auto; }
+.cc-terminal__dot { width: 7px; height: 7px; border-radius: 50%; }
+.cc-terminal__dot--ok { background: #22c55e; box-shadow: 0 0 6px rgba(34, 197, 94, 0.45); }
+.cc-terminal__badge { margin-left: auto; font-size: 9.5px; padding: 2px 6px; border-radius: 3px; letter-spacing: 0.06em; }
+.cc-terminal__badge--danger { background: #b91c1c; color: white; }
+.cc-terminal__body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 10px 10px; background: #0b0b10; }
+.cc-terminal__placeholder { color: var(--muted, #8a8a96); font-size: 12.5px; padding: 8px; }
+.cc-terminal__placeholder code { background: rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 3px; font-family: var(--cc-mono, monospace); }
+.cc-terminal__xterm { flex: 1; min-height: 0; }
+.cc-terminal__error { position: absolute; right: 14px; bottom: calc(22px + 8px); background: #b91c1c; color: white; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+
+/* === PR-UX-V2 — Thinking bubble === */
+.msg__thinking { margin: 0 0 6px 0; }
+.msg__thinking-toggle { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid var(--border-soft, rgba(255,255,255,0.08)); color: var(--muted, #8a8a96); font-size: 11.5px; padding: 2px 8px 2px 6px; border-radius: 999px; cursor: pointer; font-family: inherit; }
+.msg__thinking-toggle:hover { color: var(--text, #e6e6ec); border-color: var(--border, #2a2a36); }
+.msg__thinking-icon { font-size: 13px; }
+.msg__thinking-caret { font-size: 9px; opacity: 0.7; }
+.msg__thinking-body { margin-top: 6px; padding: 8px 10px; border-left: 2px solid rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.05); border-radius: 0 6px 6px 0; font-style: italic; color: var(--muted, #aaa); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+
+/* === PR-UX-V2 — Toggle "Partager pensées" === */
+.cc-share-thinking { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; background: transparent; border: 1px solid var(--border-soft, rgba(255,255,255,0.08)); color: var(--muted, #8a8a96); font-size: 11.5px; cursor: pointer; }
+.cc-share-thinking:hover { color: var(--text, #e6e6ec); }
+.cc-share-thinking--on { color: #a78bfa; border-color: rgba(167, 139, 250, 0.4); }

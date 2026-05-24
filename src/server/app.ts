@@ -60,6 +60,7 @@ import {
 import { ALLOWLIST_KEYS, runProjectCommand } from "./projects/commands.ts";
 import { registerEvalRoutes } from "./routes/eval.ts";
 import { registerClassroomRoutes } from "./routes/classroom.ts";
+import { registerTerminalRoutes } from "./routes/terminal.ts";
 import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
@@ -240,6 +241,7 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     if (typeof c.maxRounds !== "number" || !Number.isInteger(c.maxRounds)) return "maxRounds doit être un entier";
     maxRounds = Math.max(1, Math.min(c.maxRounds, 10));
   }
+  const shareThinking = typeof c.shareThinking === "boolean" ? c.shareThinking : undefined;
   return {
     type: "send",
     conversationId: c.conversationId,
@@ -248,6 +250,7 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     participantIds: ids,
     judgeId: typeof c.judgeId === "string" ? c.judgeId : undefined,
     maxRounds,
+    shareThinking,
   };
 }
 
@@ -1651,6 +1654,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMcpGatewayRoutes(app);
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app);
+  // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.
+  registerTerminalRoutes(app, { isAuthed, originAllowed });
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };

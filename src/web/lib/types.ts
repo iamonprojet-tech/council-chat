@@ -31,6 +31,8 @@ export interface Message {
   content: string;
   status: MsgStatus;
   meta: Record<string, unknown>;
+  /** PR-UX-V2 — Reasoning/thinking tokens (Claude extended-thinking, OpenAI o-series, …). */
+  thinking: string | null;
   created_at: string;
 }
 
@@ -71,7 +73,8 @@ export interface WorkOrder {
 export type ServerEvent =
   | { type: "message.created"; message: Message }
   | { type: "message.chunk"; messageId: string; delta: string }
-  | { type: "message.done"; messageId: string; status: MsgStatus }
+  | { type: "message.thinking"; messageId: string; delta: string }
+  | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
   | { type: "round.start"; round: number; label: string }
   | {
       type: "cooldown";

@@ -9,12 +9,14 @@ export type NavId =
   | "projects"
   | "chats"
   | "workorders"
+  | "classroom"
   | "settings";
 
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
   { id: "projects", icon: "📁", label: "Projets" },
   { id: "chats", icon: "💬", label: "Chats" },
   { id: "workorders", icon: "📋", label: "Work Orders" },
+  { id: "classroom", icon: "🎓", label: "Classroom" },
   { id: "settings", icon: "⚙️", label: "Paramètres" },
 ];
 
