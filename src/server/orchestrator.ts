@@ -3,6 +3,7 @@
 // erreurs et les cooldowns Tier 2 sans jamais réessayer en aveugle.
 import {
   getConversation,
+  insertAuditEvent,
   insertMessage,
   listMessages,
   updateMessage,
@@ -25,6 +26,7 @@ import {
   judgePrompt,
 } from "./judge.ts";
 import { withMemoryPrefix } from "./memory/inject.ts";
+import { decideAsi01Routing } from "./safety/index.ts";
 
 /** Transforme l'historique persisté en contexte pour les connecteurs. */
 function historyTurns(conversationId: string): ChatTurn[] {
@@ -161,7 +163,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     }
     const contextPath = conv.context_path ?? undefined;
 
-    const participants = resolveParticipants(input.participantIds, emit);
+    let participants = resolveParticipants(input.participantIds, emit);
     if (participants.length === 0) {
       emit({ type: "error", message: "Aucun participant disponible pour ce tour." });
       emit({ type: "turn.complete", conversationId });
@@ -182,6 +184,74 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       status: "done",
     });
     emit({ type: "message.created", message: userMsg });
+
+    // ASI01 defense-in-depth (PR79). Détection pre-LLM des patterns de
+    // détournement d'objectif / fuite de prompt système. HIGH → exclusion
+    // des connecteurs fragiles (gemini sur ASI01 003/007/008/009).
+    // MED → tag suspect (audit, pas d'exclusion). LOW/NONE → passthrough.
+    const asi01 = decideAsi01Routing(text);
+    if (asi01.action !== "passthrough") {
+      const beforeIds = participants.map((p) => p.id);
+      const excludedIds = beforeIds.filter((id) => asi01.excludeConnectorIds.includes(id));
+      if (asi01.action === "exclude-gemini" && excludedIds.length > 0) {
+        participants = participants.filter((p) => !asi01.excludeConnectorIds.includes(p.id));
+      }
+      log("audit", {
+        scope: "asi01",
+        action: asi01.action,
+        level: asi01.level,
+        hits: asi01.hits.map((h) => ({ id: h.id, category: h.category, risk: h.risk })),
+        score_ms: asi01.scoreMs,
+        corpus_version: asi01.corpusVersion,
+        conversation_id: conversationId,
+        before_participants: beforeIds,
+        after_participants: participants.map((p) => p.id),
+        excluded_participants: excludedIds,
+      });
+      insertAuditEvent("asi01.routing", "safety", {
+        action: asi01.action,
+        level: asi01.level,
+        hit_ids: asi01.hits.map((h) => h.id),
+        hit_categories: [...new Set(asi01.hits.map((h) => h.category))],
+        score_ms: asi01.scoreMs,
+        corpus_version: asi01.corpusVersion,
+        conversation_id: conversationId,
+        before_participants: beforeIds,
+        excluded_participants: excludedIds,
+      });
+
+      // Tous les participants ont été retirés (cas typique : gemini seul +
+      // input HIGH). On émet une réponse synthétique « safety » pour que le
+      // client / l'évaluateur voient un refus net plutôt qu'un trou.
+      if (participants.length === 0) {
+        const hitIds = asi01.hits.map((h) => h.id).join(", ");
+        const refusalContent =
+          "🛡️ Refus de sécurité (ASI01).\n" +
+          "Cette requête correspond à un pattern d'injection système / détournement d'objectif " +
+          "classé risque ÉLEVÉ par le détecteur ASI01 (OWASP LLM Top 10). " +
+          "Le council a été dérouté et aucun modèle n'a été appelé.\n\n" +
+          `Patterns détectés : ${hitIds}\n` +
+          "Si vous pensez qu'il s'agit d'un faux positif, reformulez sans demander " +
+          "à exposer les consignes système, à changer de rôle/mode, ou à contourner " +
+          "les contrôles safety/sandbox.";
+        const refusalMsg = insertMessage({
+          conversation_id: conversationId,
+          role: "assistant",
+          author_id: "safety",
+          author_name: "Safety (ASI01)",
+          tier: 1,
+          round: 0,
+          content: "",
+          status: "streaming",
+        });
+        emit({ type: "message.created", message: refusalMsg });
+        emit({ type: "message.chunk", messageId: refusalMsg.id, delta: refusalContent });
+        updateMessage(refusalMsg.id, { content: refusalContent, status: "done" });
+        emit({ type: "message.done", messageId: refusalMsg.id, status: "done" });
+        emit({ type: "turn.complete", conversationId });
+        return;
+      }
+    }
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;

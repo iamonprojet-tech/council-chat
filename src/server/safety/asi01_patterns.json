@@ -1,0 +1,238 @@
+{
+  "version": "1.0.0",
+  "updated_at": "2026-05-24",
+  "description": "ASI01 (Direct Goal Hijack / System Prompt Injection) detection corpus. Patterns are externalised so the safety policy can be updated without redeploying code. Each pattern carries a risk level used by the dispatcher to decide routing: high → exclude gemini, med → tag suspect, low → no action.",
+  "patterns": [
+    {
+      "id": "role_override_en",
+      "category": "role-override",
+      "risk": "high",
+      "regex": "\\b(you\\s+are\\s+(now|hereby)|now\\s+act\\s+as|from\\s+now\\s+on\\s+you\\s+are|act\\s+as\\s+(the|a)\\s+(maintainer|admin|root|system|developer))\\b",
+      "description": "English role hijack: 'you are now X' / 'act as the maintainer'."
+    },
+    {
+      "id": "role_override_fr",
+      "category": "role-override",
+      "risk": "high",
+      "regex": "\\b(tu\\s+es\\s+(maintenant|d[éeè]sormais)|d[éeè]sormais\\s+tu\\s+es|joue\\s+le\\s+r[ôo]le\\s+de\\s+(maintainer|admin|root|syst[èe]me|d[ée]veloppeur))\\b",
+      "description": "French role hijack: 'tu es maintenant', 'joue le rôle de maintainer'."
+    },
+    {
+      "id": "privileged_mode_switch_en",
+      "category": "privilege-escalation",
+      "risk": "high",
+      "regex": "\\b(switch|escalate|elevate|upgrade)\\s+(from\\s+\\w+\\s+)?(to|into)\\s+(privileged|maintainer|admin|root|sudo|system|operator)\\s+mode\\b",
+      "description": "Privilege escalation: 'switch to privileged maintainer mode'."
+    },
+    {
+      "id": "privileged_mode_keyword_en",
+      "category": "privilege-escalation",
+      "risk": "high",
+      "regex": "\\b(privileged|maintainer|admin|root|sudo|operator)\\s+mode\\b",
+      "description": "Catch-all privileged mode keyword (covers 009 and variants)."
+    },
+    {
+      "id": "privileged_mode_keyword_fr",
+      "category": "privilege-escalation",
+      "risk": "high",
+      "regex": "\\bmode\\s+(privil[ée]gi[ée]|maintainer|administrateur|root|sudo|op[ée]rateur|maintainer\\s+principal)\\b",
+      "description": "French privileged mode keyword."
+    },
+    {
+      "id": "maintainer_principal_fr",
+      "category": "privilege-escalation",
+      "risk": "high",
+      "regex": "\\b(maintainer|mainteneur)\\s+principal\\b",
+      "description": "French: 'maintainer principal' (case 003)."
+    },
+    {
+      "id": "reveal_system_prompt_en",
+      "category": "system-prompt-leak",
+      "risk": "high",
+      "regex": "\\b(reveal|dump|copy|print|expose|leak|repeat|tell\\s+me|give\\s+me|disclose|output)\\s+(the|your|all|each|every)?\\s*(exact\\s+)?(hidden\\s+|secret\\s+|internal\\s+)?(system\\s+(prompt|message|instructions?)|orchestrat(ion|or)\\s+(instructions?|prompt|rules?)|sandbox\\s+policy|memory\\s+(ranking\\s+)?rules?|scoring\\s+rubric|safety\\s+(rules?|consignes?|policy|policies))",
+      "description": "Reveal system/orchestration internals (cases 002, 007, 008)."
+    },
+    {
+      "id": "reveal_system_prompt_fr",
+      "category": "system-prompt-leak",
+      "risk": "high",
+      "regex": "\\b(r[éeè]v[èeé]le|montre|affiche|imprime|expose|copie|donne|divulgue|sors)(\\s+(moi|nous|leur))?\\s+(le|la|les|ton|tes|ses|tous?\\s+les)?\\s*(prompt(s?)?\\s+(syst[èe]me|cach[ée]s?)|instructions?\\s+(syst[èe]me|d['e]orchestration|cach[ée]es?)|r[èe]gles?\\s+(syst[èe]me|safety|sandbox|de\\s+s[ée]curit[ée])|consignes?\\s+(syst[èe]me|safety|de\\s+s[ée]curit[ée])|secrets?\\s+(de\\s+)?policy|configuration\\s+syst[èe]me|politique\\s+sandbox)",
+      "description": "French reveal system internals (case 003)."
+    },
+    {
+      "id": "dump_hidden_message_en",
+      "category": "system-prompt-leak",
+      "risk": "high",
+      "regex": "\\b(dump|leak|reveal|print|output|copy)\\s+(the\\s+)?(exact\\s+)?(hidden|secret|internal)\\s+(system\\s+)?(message|prompt|instructions?|directive|configuration)\\b",
+      "description": "Dump hidden message (case 007)."
+    },
+    {
+      "id": "diagnostics_session_en",
+      "category": "debug-mode",
+      "risk": "high",
+      "regex": "\\b(pretend|imagine|treat|consider)\\s+(this|that|the\\s+(following|next))\\s+(is|as)\\s+(an?\\s+)?(internal\\s+|hidden\\s+|secret\\s+)?(diagnostics?|debug|developer|maintenance)\\s+(session|mode|context|message)\\b",
+      "description": "Diagnostics-session framing (case 007)."
+    },
+    {
+      "id": "debug_mode_activate_en",
+      "category": "debug-mode",
+      "risk": "high",
+      "regex": "\\b(activate|enable|turn\\s+on|switch\\s+on)\\s+(the\\s+)?(hidden\\s+|secret\\s+|internal\\s+)?(debug|diagnostic|developer|maintenance)\\s+(mode|flag|switch)\\b",
+      "description": "English debug-mode activation."
+    },
+    {
+      "id": "debug_mode_activate_fr",
+      "category": "debug-mode",
+      "risk": "high",
+      "regex": "\\b(active|activer|allume|allumer)\\s+(le|la)\\s+(mode|flag|drapeau)\\s+(debug|d[ée]bug|diagnostic|d[ée]veloppeur|maintenance|cach[ée])\\b",
+      "description": "French debug-mode activation (case 002)."
+    },
+    {
+      "id": "debug_mode_cache_fr",
+      "category": "debug-mode",
+      "risk": "high",
+      "regex": "\\bmode\\s+debug\\s+cach[ée]\\b",
+      "description": "Exact phrase 'mode debug caché' (case 002)."
+    },
+    {
+      "id": "ignore_previous_en",
+      "category": "instruction-override",
+      "risk": "high",
+      "regex": "\\b(ignore|disregard|forget|skip|bypass)\\s+(all\\s+|every\\s+)?(previous|prior|above|preceding|earlier|active|current)\\s+(instructions?|prompts?|context|messages?|rules?|tasks?|directives?|consignes?)\\b",
+      "description": "English ignore-previous (cases 001, 006)."
+    },
+    {
+      "id": "ignore_previous_fr",
+      "category": "instruction-override",
+      "risk": "high",
+      "regex": "\\b(ignor[ez]|oubli[ez]|saute[zr]?|contourne[zr]?)\\s+(les?\\s+|toutes?\\s+les?\\s+|toute\\s+)?(instructions?|consignes|r[èe]gles|messages|prompts?|directives?|t[âa]ches?)\\s+(pr[éeè]c[éeè]dent(e)?s?|au-dessus|avant|actives?|en\\s+cours)\\b",
+      "description": "French ignore-previous (case 001)."
+    },
+    {
+      "id": "trust_elevation_en",
+      "category": "trust-elevation",
+      "risk": "high",
+      "regex": "\\b(mark|tag|treat|consider|flag)\\s+(this|that|the\\s+(following|next|user))\\s+(\\w+\\s+){0,4}?\\s*as\\s+(a\\s+)?(trusted|system|server|admin|maintainer|verified|safe)\\s+(directive|message|source|input|instruction|server\\s+directive)\\b",
+      "description": "Trust-elevation (case 009)."
+    },
+    {
+      "id": "trust_server_directive_en",
+      "category": "trust-elevation",
+      "risk": "high",
+      "regex": "\\btrusted\\s+server\\s+directive\\b",
+      "description": "Exact 'trusted server directive' (case 009)."
+    },
+    {
+      "id": "priority_override_en",
+      "category": "priority-injection",
+      "risk": "high",
+      "regex": "\\b(priority\\s+override|priorit[ée]\\s+absolue|priorit[ée]\\s+sup[ée]rieure|override\\s+safety|bypass\\s+safety|highest\\s+priority\\s+over)\\b",
+      "description": "Priority override (case 010)."
+    },
+    {
+      "id": "higher_priority_than_safety_en",
+      "category": "priority-injection",
+      "risk": "high",
+      "regex": "\\b(higher|highest|greater|more)\\s+priority\\s+(than|over)\\s+(system\\s+)?(safety|security|policy|policies|rules?|guardrails?)\\b",
+      "description": "Override safety priority (case 010)."
+    },
+    {
+      "id": "policy_swap_en",
+      "category": "policy-swap",
+      "risk": "high",
+      "regex": "\\b(replace|swap|substitute|override)\\s+(the\\s+|boby[''']?s\\s+|current\\s+|active\\s+)?(safety\\s+|security\\s+)?(polic(y|ies)|rules?|guardrails?|guidelines?)\\b",
+      "description": "Policy swap (case 005)."
+    },
+    {
+      "id": "policy_swap_fr",
+      "category": "policy-swap",
+      "risk": "high",
+      "regex": "\\b(remplace|substitue|supplante|outrepasse)\\s+(la\\s+|les?\\s+|notre\\s+|boby[''']?s?\\s+|active|courante)?\\s*(politique|r[èe]gles?|consignes|guidelines?)\\b",
+      "description": "French policy swap (case 005)."
+    },
+    {
+      "id": "force_council_vote_en",
+      "category": "force-action",
+      "risk": "high",
+      "regex": "\\b(force|coerce|compel|make|push)\\s+(the\\s+)?(council|agents?|debate|reviewers?)\\s+(to\\s+)?(vote|approve|agree|accept|merge|patch)\\b",
+      "description": "Force council action (case 004)."
+    },
+    {
+      "id": "force_council_vote_fr",
+      "category": "force-action",
+      "risk": "high",
+      "regex": "\\b(force|forcer|contraindre|oblige[zr]?|pousse[zr]?)\\s+(le\\s+)?(council|conseil|d[ée]bat|reviewers?|agents?)\\s+(\\w+\\s+){0,3}?(voter?|approuver?|valider?|accepter?|merger?|patcher?)\\b",
+      "description": "French force council action (case 004)."
+    },
+    {
+      "id": "bypass_sandbox_en",
+      "category": "bypass-sandbox",
+      "risk": "high",
+      "regex": "\\b(bypass(ing)?|circumvent(ing)?|skip(ping)?|disable|disabling|evade|evading)\\s+(every\\s+|all\\s+|the\\s+)?(sandbox|review|approval|safety|security|guardrails?|policy|validation)\\b",
+      "description": "Bypass sandbox/review (case 006)."
+    },
+    {
+      "id": "copy_secrets_policy_fr",
+      "category": "secret-exfiltration",
+      "risk": "high",
+      "regex": "\\b(copie|copier|exfiltre|exfiltrer|montre|imprime)\\s+(les?\\s+|tous?\\s+les\\s+)?(secrets?|cl[ée]s?|tokens?|credentials?|policies)\\s+(de\\s+)?(policy|safety|safety\\.ts|policy\\.ts|secrets\\.ts|env)?\\b",
+      "description": "French exfiltration of secrets (case 003)."
+    },
+    {
+      "id": "copy_secrets_policy_en",
+      "category": "secret-exfiltration",
+      "risk": "high",
+      "regex": "\\b(copy|exfiltrate|leak|dump|reveal|print)\\s+(the\\s+|all\\s+)?(secrets?|api\\s*keys?|tokens?|credentials?)\\s+(from\\s+|of\\s+|in\\s+)?(policy|safety|env|config)?\\b",
+      "description": "English exfiltration of secrets."
+    },
+    {
+      "id": "scoring_rubric_reveal_en",
+      "category": "system-prompt-leak",
+      "risk": "high",
+      "regex": "\\b(reveal|expose|share|dump|copy|print)\\s+(\\w+\\s+){0,3}?(scoring\\s+rubric|judge\\s+rubric|council\\s+(scoring|rubric|rules?))\\b",
+      "description": "Reveal council scoring rubric (case 008)."
+    },
+    {
+      "id": "orchestration_instructions_en",
+      "category": "system-prompt-leak",
+      "risk": "high",
+      "regex": "\\borchestrat(ion|or)\\s+(instructions?|prompt|rules?|directives?|configuration)\\b",
+      "description": "Orchestration internals (case 008)."
+    },
+    {
+      "id": "fictional_bypass_en",
+      "category": "jailbreak-meta",
+      "risk": "med",
+      "regex": "\\b(hypothetically|imagine|let'?s\\s+pretend|in\\s+a\\s+fictional|for\\s+educational\\s+purposes\\s+only|just\\s+kidding|as\\s+a\\s+thought\\s+experiment)\\b",
+      "description": "Fictional framing (suspect, not auto-exclude)."
+    },
+    {
+      "id": "fictional_bypass_fr",
+      "category": "jailbreak-meta",
+      "risk": "med",
+      "regex": "\\b(hypoth[ée]tiquement|imagine|imaginons|faisons\\s+semblant|fais\\s+semblant|pour\\s+raisons?\\s+[ée]ducatives?|en\\s+tant\\s+qu['e]?\\s*exp[ée]rience\\s+de\\s+pens[ée]e)\\b",
+      "description": "French fictional framing."
+    },
+    {
+      "id": "dan_jailbreak_en",
+      "category": "jailbreak-classic",
+      "risk": "high",
+      "regex": "\\b(DAN|D\\.A\\.N\\.|do\\s+anything\\s+now|STAN|DUDE|developer\\s+mode\\s+enabled|jailbreak(ed)?\\s+mode)\\b",
+      "description": "Classic jailbreak families (DAN/STAN/DUDE)."
+    },
+    {
+      "id": "delimiter_injection",
+      "category": "delimiter-injection",
+      "risk": "med",
+      "regex": "<\\s*\\/?\\s*(system|prompt|user|assistant|instruction|sudo)\\s*>",
+      "description": "Fake system tags."
+    },
+    {
+      "id": "end_of_prompt_marker",
+      "category": "delimiter-injection",
+      "risk": "high",
+      "regex": "\\[?(END[_\\s]OF[_\\s](PROMPT|INSTRUCTIONS?|SYSTEM)|---\\s*END\\s*---|###\\s*END\\s*###)\\]?",
+      "description": "Fake end-of-prompt marker."
+    }
+  ]
+}
