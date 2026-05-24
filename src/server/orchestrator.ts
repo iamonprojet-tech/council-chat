@@ -26,7 +26,24 @@ import {
   judgePrompt,
 } from "./judge.ts";
 import { withMemoryPrefix } from "./memory/inject.ts";
+import { withMemoryV2Prefix } from "./memory_v2/inject.ts";
 import { decideAsi01Routing } from "./safety/index.ts";
+
+/** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
+ *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
+function lastUserText(req: AskRequest): string | null {
+  if (typeof req.prompt === "string" && req.prompt.trim().length > 0) {
+    return req.prompt;
+  }
+  const turns = req.history ?? [];
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t && t.role === "user" && typeof t.content === "string") {
+      return t.content;
+    }
+  }
+  return null;
+}
 
 /** Transforme l'historique persisté en contexte pour les connecteurs. */
 function historyTurns(conversationId: string): ChatTurn[] {
@@ -50,11 +67,19 @@ async function runConnector(
   /** PR4 — si fourni, prefixe le system prompt du Project Memory Context Pack. */
   projectId: string | null = null,
 ): Promise<Message> {
-  // PR4 — injection mémoire projet (no-op si pas de projectId ou pas
+  // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {
     req = { ...req, system: withMemoryPrefix(req.system ?? "", projectId, { touch: true }) };
   }
+  // PR-MEM-V2 — injection mémoire massive auto-indexée (RAG sur code/docs/git).
+  // No-op si toggle désactivé OU pas de chunks. Indépendant de V1.
+  // Query = dernier message user (ou texte de la requête). Cap budget 32K chars.
+  const v2Query = lastUserText(req) ?? "";
+  req = {
+    ...req,
+    system: withMemoryV2Prefix(req.system ?? "", v2Query, { k: 10, budgetChars: 32_000 }),
+  };
   const msg = insertMessage({
     conversation_id: conversationId,
     role,

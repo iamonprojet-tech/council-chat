@@ -25,6 +25,7 @@ import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
 import BobyClaudeThemeV3Monolith from "./components/cockpit/BobyClaudeThemeV3Monolith.tsx";
 import { ClassroomPanel } from "./components/ClassroomPanel.tsx";
 import { TerminalPanel } from "./components/TerminalPanel.tsx";
+import { MemoryPage } from "./pages/Memory.tsx";
 
 
 interface WoState {
@@ -985,6 +986,8 @@ export function App(): React.ReactElement {
         <main className="cc-center">
           {activeNav === "classroom" ? (
             <ClassroomPanel />
+          ) : activeNav === "memory" ? (
+            <MemoryPage />
           ) : (
           <>
           <ContextBar

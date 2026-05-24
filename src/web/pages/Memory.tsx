@@ -1,0 +1,372 @@
+// PR-MEM-V2 — Page /memory : recherche, stats, timeline, reindex.
+//
+// UX :
+//   - Header : total chunks + by_source + last_indexed + bouton reindex
+//   - Search box (q + source filter) → liste chunks scorés
+//   - Timeline (40 derniers chunks par source_ts desc)
+//   - Toggle "Mémoire projet V2" (POST /api/memory/v2/toggle)
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api.ts";
+
+type ChunkPreview = {
+  id: string;
+  source: string;
+  source_path: string;
+  title: string;
+  content_preview: string;
+  priority_boost: number;
+  source_ts: string | null;
+  indexed_at: string;
+  score: number;
+  bm25: number;
+  recency: number;
+};
+
+type Stats = {
+  enabled: boolean;
+  fts_available: boolean;
+  total_chunks: number;
+  by_source: { source: string; n: number }[];
+  last_indexed_at: string | null;
+  indexing: boolean;
+  last_run: { startedAt: string; stats: { duration_ms: number; indexed: number } } | null;
+  repo_root: string;
+};
+
+type TimelineItem = {
+  id: string;
+  source: string;
+  source_path: string;
+  title: string;
+  source_ts: string | null;
+  indexed_at: string;
+  priority_boost: number;
+};
+
+const SOURCES = ["", "code", "doc", "cdc", "git", "classroom", "conversation"];
+const SOURCE_LABEL: Record<string, string> = {
+  "": "Toutes",
+  code: "Code",
+  doc: "Docs",
+  cdc: "CDC",
+  git: "Git",
+  classroom: "Classroom",
+  conversation: "Conversations",
+};
+
+async function apiGet<T>(path: string): Promise<T> {
+  const r = await fetch(path, { credentials: "include" });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return (await r.json()) as T;
+}
+
+async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return (await r.json()) as T;
+}
+
+export function MemoryPage(): React.ReactElement {
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [q, setQ] = useState("");
+  const [source, setSource] = useState("");
+  const [results, setResults] = useState<ChunkPreview[]>([]);
+  const [timeline, setTimeline] = useState<TimelineItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [reindexing, setReindexing] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedContent, setExpandedContent] = useState<string | null>(null);
+
+  const loadStats = useCallback(async () => {
+    try {
+      const s = await apiGet<Stats>("/api/memory/v2/stats");
+      setStats(s);
+    } catch (e) {
+      setErr(String(e));
+    }
+  }, []);
+
+  const loadTimeline = useCallback(async () => {
+    try {
+      const t = await apiGet<{ items: TimelineItem[] }>("/api/memory/v2/timeline?limit=40");
+      setTimeline(t.items);
+    } catch (e) {
+      // silencieux
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStats();
+    void loadTimeline();
+  }, [loadStats, loadTimeline]);
+
+  useEffect(() => {
+    if (!reindexing) return;
+    const id = setInterval(async () => {
+      const s = await apiGet<Stats>("/api/memory/v2/stats");
+      setStats(s);
+      if (!s.indexing) {
+        setReindexing(false);
+        await loadTimeline();
+      }
+    }, 1500);
+    return () => clearInterval(id);
+  }, [reindexing, loadTimeline]);
+
+  const search = useCallback(async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const url = new URL("/api/memory/v2/search", window.location.origin);
+      url.searchParams.set("q", q);
+      url.searchParams.set("k", "20");
+      if (source) url.searchParams.set("source", source);
+      const r = await apiGet<{ results: ChunkPreview[] }>(url.pathname + url.search);
+      setResults(r.results);
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [q, source]);
+
+  const reindex = useCallback(async () => {
+    setErr(null);
+    try {
+      await apiPost("/api/memory/v2/reindex");
+      setReindexing(true);
+    } catch (e) {
+      setErr(String(e));
+    }
+  }, []);
+
+  const toggleEnabled = useCallback(async () => {
+    if (!stats) return;
+    const next = !stats.enabled;
+    try {
+      await apiPost<{ enabled: boolean }>("/api/memory/v2/toggle", { enabled: next });
+      await loadStats();
+    } catch (e) {
+      setErr(String(e));
+    }
+  }, [stats, loadStats]);
+
+  const openChunk = useCallback(async (id: string) => {
+    if (expandedId === id) {
+      setExpandedId(null);
+      setExpandedContent(null);
+      return;
+    }
+    try {
+      const c = await apiGet<{ content: string }>(`/api/memory/v2/chunk/${id}`);
+      setExpandedId(id);
+      setExpandedContent(c.content);
+    } catch (e) {
+      setErr(String(e));
+    }
+  }, [expandedId]);
+
+  const totalBySource = useMemo(() => {
+    if (!stats) return 0;
+    return stats.by_source.reduce((acc, s) => acc + s.n, 0);
+  }, [stats]);
+
+  return (
+    <div style={{
+      padding: "20px 28px",
+      fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+      color: "#e5e7eb",
+      background: "#0a0a0a",
+      minHeight: "100vh",
+      overflowY: "auto",
+    }}>
+      <header style={{ marginBottom: 24 }}>
+        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>
+          🧠 Mémoire projet V2
+        </h1>
+        <p style={{ color: "#9ca3af", fontSize: 13, margin: "6px 0 0 0" }}>
+          Index FTS5 BM25 + recency + CDC boost · auto-injection top-K=10 dans chaque appel IA
+        </p>
+      </header>
+
+      {err && (
+        <div style={{
+          background: "#451a1a", border: "1px solid #7f1d1d",
+          padding: "8px 12px", borderRadius: 6, color: "#fecaca",
+          marginBottom: 16, fontSize: 12,
+        }}>
+          ⚠️ {err}
+        </div>
+      )}
+
+      <section style={{
+        display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+        gap: 12, marginBottom: 20,
+      }}>
+        <StatCard label="Chunks indexés" value={stats?.total_chunks ?? "—"} />
+        <StatCard label="Status" value={stats?.indexing ? "🔄 indexing…" : "✓ idle"} />
+        <StatCard label="FTS5" value={stats?.fts_available ? "✓ active" : "✗ fallback LIKE"} />
+        <StatCard label="V2 toggle" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
+        <StatCard
+          label="Dernier index"
+          value={stats?.last_indexed_at
+            ? new Date(stats.last_indexed_at).toLocaleString("fr-FR")
+            : "—"}
+        />
+      </section>
+
+      <section style={{
+        display: "flex", gap: 8, marginBottom: 20, alignItems: "center", flexWrap: "wrap",
+      }}>
+        <input
+          type="text"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && search()}
+          placeholder="Recherche dans la mémoire (ex: PRs mergées cette semaine)"
+          style={{
+            flex: "1 1 280px",
+            background: "#171717", border: "1px solid #2a2a2a",
+            color: "#e5e7eb", padding: "8px 12px", borderRadius: 6, fontSize: 14,
+          }}
+        />
+        <select
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+          style={{
+            background: "#171717", border: "1px solid #2a2a2a",
+            color: "#e5e7eb", padding: "8px 12px", borderRadius: 6, fontSize: 14,
+          }}
+        >
+          {SOURCES.map((s) => (
+            <option key={s || "all"} value={s}>{SOURCE_LABEL[s] ?? s}</option>
+          ))}
+        </select>
+        <button onClick={search} disabled={busy} style={btnPrimary}>
+          {busy ? "…" : "Chercher"}
+        </button>
+        <button onClick={reindex} disabled={reindexing || stats?.indexing} style={btnSecondary}>
+          {reindexing || stats?.indexing ? "Reindex en cours…" : "Reindex"}
+        </button>
+      </section>
+
+      <section style={{ marginBottom: 28 }}>
+        {results.length === 0 && !busy && (
+          <p style={{ color: "#6b7280", fontSize: 13 }}>
+            (Tape une requête ou clique Chercher pour explorer la mémoire.)
+          </p>
+        )}
+        {results.map((c) => (
+          <div key={c.id} style={chunkRow} onClick={() => openChunk(c.id)}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 12, color: "#6b7280" }}>
+                  <span style={sourceTag(c.source)}>{c.source}</span>
+                  <span style={{ marginLeft: 8 }}>{c.source_path}</span>
+                  {c.priority_boost > 0 && (
+                    <span style={{ marginLeft: 8, color: "#fbbf24" }}>★ boost {c.priority_boost.toFixed(1)}</span>
+                  )}
+                </div>
+                <div style={{ fontWeight: 600, fontSize: 14, marginTop: 4 }}>{c.title || "(sans titre)"}</div>
+                <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 4, whiteSpace: "pre-wrap" }}>
+                  {c.content_preview}
+                </div>
+              </div>
+              <div style={{ textAlign: "right", flexShrink: 0, fontSize: 11, color: "#6b7280" }}>
+                <div>score {c.score.toFixed(2)}</div>
+                <div>bm25 {c.bm25.toFixed(2)}</div>
+                <div>rec {c.recency.toFixed(2)}</div>
+              </div>
+            </div>
+            {expandedId === c.id && expandedContent && (
+              <pre style={{
+                marginTop: 12, padding: 12, background: "#0a0a0a",
+                border: "1px solid #1f1f1f", borderRadius: 4,
+                color: "#cbd5e1", fontSize: 11, overflow: "auto",
+                whiteSpace: "pre-wrap",
+              }}>{expandedContent}</pre>
+            )}
+          </div>
+        ))}
+      </section>
+
+      <section>
+        <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Timeline (40 derniers)</h2>
+        <div style={{ fontSize: 12, color: "#9ca3af" }}>
+          {timeline.length === 0 ? "(empty)" : null}
+          {timeline.map((t) => (
+            <div key={t.id} style={{
+              padding: "6px 0", borderBottom: "1px solid #1f1f1f",
+              display: "flex", gap: 12, alignItems: "center",
+            }}>
+              <span style={sourceTag(t.source)}>{t.source}</span>
+              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {t.title || t.source_path}
+              </span>
+              <span style={{ fontSize: 11, color: "#6b7280" }}>
+                {t.source_ts ? new Date(t.source_ts).toLocaleDateString("fr-FR") : "—"}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function StatCard({ label, value, onClick }: {
+  label: string;
+  value: React.ReactNode;
+  onClick?: () => void;
+}): React.ReactElement {
+  return (
+    <div
+      onClick={onClick}
+      style={{
+        background: "#171717",
+        border: "1px solid #2a2a2a",
+        padding: "12px 14px",
+        borderRadius: 6,
+        cursor: onClick ? "pointer" : "default",
+      }}
+    >
+      <div style={{ fontSize: 11, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</div>
+      <div style={{ fontSize: 18, fontWeight: 600, marginTop: 4 }}>{value}</div>
+    </div>
+  );
+}
+
+const btnPrimary: React.CSSProperties = {
+  background: "#1d4ed8", color: "#fff", border: "none", padding: "8px 14px",
+  borderRadius: 6, fontSize: 14, cursor: "pointer", fontWeight: 600,
+};
+const btnSecondary: React.CSSProperties = {
+  background: "transparent", color: "#e5e7eb", border: "1px solid #2a2a2a",
+  padding: "8px 14px", borderRadius: 6, fontSize: 14, cursor: "pointer",
+};
+const chunkRow: React.CSSProperties = {
+  background: "#171717", border: "1px solid #1f1f1f",
+  padding: 12, borderRadius: 6, marginBottom: 8, cursor: "pointer",
+};
+function sourceTag(src: string): React.CSSProperties {
+  const colors: Record<string, string> = {
+    code: "#3b82f6", doc: "#10b981", cdc: "#fbbf24",
+    git: "#a78bfa", classroom: "#ec4899", conversation: "#f97316",
+  };
+  return {
+    background: (colors[src] || "#6b7280") + "33",
+    color: colors[src] || "#9ca3af",
+    padding: "2px 6px",
+    borderRadius: 3,
+    fontSize: 10,
+    fontWeight: 600,
+    textTransform: "uppercase",
+  };
+}
