@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
+import { useUIStore } from "../store/uiStore.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -29,6 +30,8 @@ const COMMANDS = [
 
 export function Composer(props: Props): React.ReactElement {
   const { connectors, selected, mode, judgeId, busy, maxRounds } = props;
+  const shareThinking = useUIStore((s) => s.shareThinking);
+  const setShareThinking = useUIStore((s) => s.setShareThinking);
   const [text, setText] = useState("");
   const [menuType, setMenuType] = useState<"mention" | "command" | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
@@ -277,6 +280,24 @@ export function Composer(props: Props): React.ReactElement {
             onChange={(e) => props.onMaxRounds(Number(e.target.value))}
             disabled={busy}
           />
+        </div>
+      )}
+
+      {(mode === "debate" || mode === "discussion") && (
+        <div className="field" style={{ marginBottom: 8 }}>
+          <button
+            type="button"
+            className={`cc-share-thinking ${shareThinking ? "cc-share-thinking--on" : ""}`}
+            onClick={() => setShareThinking(!shareThinking)}
+            title="En débat/discussion, chaque IA voit le raisonnement (thinking) des IA précédentes via une balise <agent_thinking>."
+            disabled={busy}
+          >
+            <span>🧠</span>
+            <span>Partager les pensées entre IAs</span>
+            <span style={{ opacity: 0.7, fontSize: 10.5 }}>
+              {shareThinking ? "ON" : "OFF"}
+            </span>
+          </button>
         </div>
       )}
 

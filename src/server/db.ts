@@ -76,6 +76,15 @@ try {
   /* colonne déjà présente */
 }
 
+// PR-UX-V2 — colonne thinking sur messages. Stocke les reasoning/thinking
+// tokens des connecteurs qui en émettent (Claude extended-thinking, OpenAI
+// o-series, etc.). Affiché en collapsible 🧠 côté UI. NULL = pas de pensée.
+try {
+  db.exec("ALTER TABLE messages ADD COLUMN thinking TEXT");
+} catch {
+  /* colonne déjà présente */
+}
+
 // --- v0.2.0 : socle sécurité ----------------------------------------------
 // Journal d'audit append-only. Triggers SQL qui interdisent UPDATE/DELETE
 // pour garantir l'immuabilité au niveau base, indépendamment du code.
@@ -457,6 +466,8 @@ export interface Message {
   content: string;
   status: MsgStatus;
   meta: Record<string, unknown>;
+  /** Reasoning/thinking tokens du connecteur (Claude extended-thinking, OpenAI o-series…). NULL si absent. */
+  thinking: string | null;
   created_at: string;
 }
 
@@ -758,6 +769,7 @@ export interface NewMessage {
   content?: string;
   status?: MsgStatus;
   meta?: Record<string, unknown>;
+  thinking?: string | null;
 }
 
 export function insertMessage(m: NewMessage): Message {
@@ -772,16 +784,17 @@ export function insertMessage(m: NewMessage): Message {
     content: m.content ?? "",
     status: m.status ?? "done",
     meta: m.meta ?? {},
+    thinking: m.thinking ?? null,
     created_at: now(),
   };
   db.prepare(
     `INSERT INTO messages
-       (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+       (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,thinking,created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     row.id, row.conversation_id, row.role, row.author_id, row.author_name,
     row.tier, row.round, row.content, row.status, JSON.stringify(row.meta),
-    row.created_at,
+    row.thinking, row.created_at,
   );
   touchConversation(row.conversation_id);
   return row;
@@ -789,7 +802,7 @@ export function insertMessage(m: NewMessage): Message {
 
 export function updateMessage(
   id: string,
-  patch: { content?: string; status?: MsgStatus; meta?: Record<string, unknown> },
+  patch: { content?: string; status?: MsgStatus; meta?: Record<string, unknown>; thinking?: string | null },
 ): void {
   if (patch.content !== undefined) {
     db.prepare("UPDATE messages SET content = ? WHERE id = ?").run(patch.content, id);
@@ -802,6 +815,9 @@ export function updateMessage(
       JSON.stringify(patch.meta), id,
     );
   }
+  if (patch.thinking !== undefined) {
+    db.prepare("UPDATE messages SET thinking = ? WHERE id = ?").run(patch.thinking, id);
+  }
 }
 
 interface RawMessage extends Omit<Message, "meta"> { meta: string; }
@@ -810,7 +826,7 @@ export function listMessages(conversationId: string): Message[] {
   const rows = db
     .prepare("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at, rowid")
     .all(conversationId) as unknown as RawMessage[];
-  return rows.map((r) => ({ ...r, meta: safeParse(r.meta) }));
+  return rows.map((r) => ({ ...r, meta: safeParse(r.meta), thinking: r.thinking ?? null }));
 }
 
 // ---------------------------------------------------------------------------

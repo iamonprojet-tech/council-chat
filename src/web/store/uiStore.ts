@@ -55,6 +55,12 @@ interface UIState {
   // V3 — bottom tabbar mobile
   mobileTab: MobileTab;
   setMobileTab: (tab: MobileTab) => void;
+
+  // PR-UX-V2 — Affichage des thinking tokens (Settings global) + sharing inter-IA.
+  showThinking: boolean;
+  setShowThinking: (on: boolean) => void;
+  shareThinking: boolean;
+  setShareThinking: (on: boolean) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -100,4 +106,26 @@ export const useUIStore = create<UIState>((set) => ({
   // V3 — mobile tab
   mobileTab: "cockpit",
   setMobileTab: (mobileTab) => set({ mobileTab }),
+
+  // PR-UX-V2 — préférences thinking (persistées via localStorage côté App.tsx)
+  showThinking: (() => {
+    try {
+      const v = typeof localStorage !== "undefined" ? localStorage.getItem("boby.showThinking") : null;
+      return v === null ? true : v === "1";
+    } catch { return true; }
+  })(),
+  setShowThinking: (on) => {
+    try { localStorage.setItem("boby.showThinking", on ? "1" : "0"); } catch { /* quota */ }
+    set({ showThinking: on });
+  },
+  shareThinking: (() => {
+    try {
+      const v = typeof localStorage !== "undefined" ? localStorage.getItem("boby.shareThinking") : null;
+      return v === null ? true : v === "1";
+    } catch { return true; }
+  })(),
+  setShareThinking: (on) => {
+    try { localStorage.setItem("boby.shareThinking", on ? "1" : "0"); } catch { /* quota */ }
+    set({ shareThinking: on });
+  },
 }));

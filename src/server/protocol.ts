@@ -4,7 +4,8 @@ import type { Message, MsgStatus } from "./db.ts";
 export type ServerEvent =
   | { type: "message.created"; message: Message }
   | { type: "message.chunk"; messageId: string; delta: string }
-  | { type: "message.done"; messageId: string; status: MsgStatus }
+  | { type: "message.thinking"; messageId: string; delta: string }
+  | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
   | { type: "round.start"; round: number; label: string }
   | {
       type: "cooldown";
@@ -41,6 +42,13 @@ export interface SendCommand {
   judgeId?: string;
   /** Nombre de tours automatiques après le premier (mode discussion uniquement, 1-10). */
   maxRounds?: number;
+  /**
+   * PR-UX-V2 — Si true, en mode débat/discussion, le système inclut le
+   * thinking d'une IA dans le prompt de la suivante (sous balise
+   * <agent_thinking>). Par défaut true en débat/discussion, false ailleurs.
+   * Le client peut forcer la valeur via cette propriété.
+   */
+  shareThinking?: boolean;
 }
 
 export interface StopCommand {

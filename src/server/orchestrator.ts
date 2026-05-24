@@ -78,17 +78,25 @@ async function runConnector(
   }
 
   let content = "";
+  let thinking = "";
   try {
     const handle = await c.sendMessage(req);
     for await (const chunk of c.fetchReply(handle)) {
       if (req.signal?.aborted) break;
-      content += chunk.delta;
-      emit({ type: "message.chunk", messageId: msg.id, delta: chunk.delta });
+      if (chunk.delta) {
+        content += chunk.delta;
+        emit({ type: "message.chunk", messageId: msg.id, delta: chunk.delta });
+      }
+      if (chunk.thinking) {
+        thinking += chunk.thinking;
+        emit({ type: "message.thinking", messageId: msg.id, delta: chunk.thinking });
+      }
     }
-    updateMessage(msg.id, { content, status: "done" });
-    emit({ type: "message.done", messageId: msg.id, status: "done" });
-    log("orchestrator", { connector: c.id, round, chars: content.length });
-    return { ...msg, content, status: "done" };
+    const finalThinking = thinking.length > 0 ? thinking : null;
+    updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
+    emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
+    log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
+    return { ...msg, content, status: "done", thinking: finalThinking };
   } catch (err) {
     if (err instanceof CooldownError) {
       setCooldown(err.connectorId, err.cooldownUntil);
@@ -127,6 +135,43 @@ function asTurns(messages: Message[]): ChatTurn[] {
       name: m.author_name,
       content: m.content,
     }));
+}
+
+/**
+ * PR-UX-V2 — Default sharing : ON pour débat/discussion, OFF pour direct/group.
+ * Le client peut forcer via SendCommand.shareThinking (true|false).
+ * Exporté pour tests.
+ */
+export function effectiveShareThinking(input: SendCommand): boolean {
+  if (typeof input.shareThinking === "boolean") return input.shareThinking;
+  return input.mode === "debate" || input.mode === "discussion";
+}
+
+/**
+ * PR-UX-V2 — Construit un bloc `<agent_thinking>` à préfixer au system
+ * prompt de l'IA suivante. `from` = messages des IA dont on partage la
+ * pensée. Vide → chaîne vide (no-op). Exporté pour tests.
+ */
+export function buildThinkingPrefix(from: Message[]): string {
+  const blocks: string[] = [];
+  for (const m of from) {
+    const t = m.thinking;
+    if (!t || t.trim().length === 0) continue;
+    // Tronqué à 4000 chars par bloc — un thinking de 10k tokens coûte cher
+    // à re-envoyer à chaque IA, donc on cap.
+    const truncated = t.length > 4000 ? t.slice(0, 4000) + "…[tronqué]" : t;
+    blocks.push(
+      `<agent_thinking name="${m.author_id}">\n${truncated}\n</agent_thinking>`,
+    );
+  }
+  if (blocks.length === 0) return "";
+  return (
+    `# Pensées partagées des IA précédentes\n` +
+    `Ces blocs <agent_thinking> contiennent le raisonnement interne des autres IA. ` +
+    `Tu peux t'en inspirer pour critiquer, prolonger ou contredire — sans répéter mot pour mot.\n\n` +
+    blocks.join("\n\n") +
+    `\n\n# Fin des pensées partagées\n\n`
+  );
 }
 
 /** Résout les ids de participants en connecteurs réellement disponibles. */
@@ -293,6 +338,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     } else {
       await runDebate(input, participants, priorHistory, emit, contextPath, projectId);
     }
+    // PR-UX-V2 — `shareThinking` est wired plus bas dans runDebate/runDiscussion
+    // via `effectiveShareThinking(input)` ; le default est ON pour ces modes.
 
     emit({ type: "turn.complete", conversationId });
   } catch (err) {
@@ -332,9 +379,14 @@ async function runDebate(
 
   // --- Round 2 : critiques croisées ---
   emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées" });
+  const share = effectiveShareThinking(input);
   const r2: Message[] = [];
   for (const c of participants) {
-    const others = asTurns(r1.filter((m) => m.author_id !== c.id));
+    const otherR1 = r1.filter((m) => m.author_id !== c.id);
+    const others = asTurns(otherR1);
+    // PR-UX-V2 — Sharing : injecter le thinking des autres IA en prefix
+    // du system prompt. Seulement si shareThinking est ON.
+    const thinkingPrefix = share ? buildThinkingPrefix(otherR1) : "";
     const m = await runConnector(
       c,
       conversationId,
@@ -343,7 +395,7 @@ async function runDebate(
           "Critique les réponses du round 1 ci-dessus, puis défends, " +
           "nuance ou corrige ta propre position.",
         history: [...priorHistory, question, ...others],
-        system: DEBATE_R2_SYSTEM,
+        system: thinkingPrefix + DEBATE_R2_SYSTEM,
         contextPath,
       },
       2,
@@ -361,10 +413,14 @@ async function runDebate(
     participants.find((c) => c.id === "claude") ??
     participants[0];
   const digest = buildDebateDigest([...r1, ...r2]);
+  // PR-UX-V2 — Juge voit aussi le thinking des deux rounds précédents
+  // (sauf le sien si déjà juge — mais on l'inclut pareil : il connaît
+  // déjà son propre raisonnement).
+  const judgeThinkingPrefix = share ? buildThinkingPrefix([...r1, ...r2]) : "";
   await runConnector(
     judge,
     conversationId,
-    { prompt: judgePrompt(text, digest), history: [], system: JUDGE_SYSTEM, contextPath },
+    { prompt: judgePrompt(text, digest), history: [], system: judgeThinkingPrefix + JUDGE_SYSTEM, contextPath },
     3,
     emit,
     "judge",
@@ -390,8 +446,12 @@ async function runDiscussion(
   projectId: string | null = null,
 ): Promise<void> {
   const { conversationId, text, maxRounds } = input;
+  const share = effectiveShareThinking(input);
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
   const additions: ChatTurn[] = [question];
+  // PR-UX-V2 — Track messages persistés des speakers précédents pour pouvoir
+  // ré-injecter leur thinking dans le system prompt du suivant.
+  const spokenMessages: Message[] = [];
 
   // Mentions acceptées : @id (claude, codex…) ou @DisplayName.
   const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -450,7 +510,14 @@ async function runDiscussion(
       .join(", ");
 
     const validMentions = participants.map((p) => `@${p.id}`).join(", ");
+    // PR-UX-V2 — Sharing thinking : on partage le thinking des derniers
+    // speakers (max 3 derniers) à l'IA qui prend la parole, sauf le sien.
+    const recentOthers = spokenMessages
+      .filter((m) => m.author_id !== nextSpeaker!.id)
+      .slice(-3);
+    const thinkingPrefix = share ? buildThinkingPrefix(recentOthers) : "";
     const systemPrompt =
+      thinkingPrefix +
       `Tu es ${nextSpeaker.displayName} dans un salon de discussion entre IA. ` +
       `Participants : ${directory}.\n\n` +
       `RÈGLES STRICTES :\n` +
@@ -489,6 +556,9 @@ async function runDiscussion(
     // sinon une IA qui passe systématiquement serait éternellement
     // re-sélectionnée en bas du fairGroup.
     turnCount.set(nextSpeaker.id, (turnCount.get(nextSpeaker.id) ?? 0) + 1);
+    // PR-UX-V2 — Mémoriser le message complet (pour récupérer m.thinking
+    // au prochain tour). Inclus même les pass (thinking peut exister).
+    spokenMessages.push(m);
 
     if (m.status === "done") {
       const trimmed = m.content.trim();

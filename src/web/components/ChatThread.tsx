@@ -6,6 +6,7 @@ import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 import type { Message } from "../lib/types.ts";
 import { isApprovalText } from "../lib/consensus.ts";
+import { useUIStore } from "../store/uiStore.ts";
 import { AILogo } from "./AILogo.tsx";
 
 // Lazy-load language grammars to keep the initial JS bundle small.
@@ -226,7 +227,36 @@ const AI_ROLE_DESCRIPTIONS: Record<string, string> = {
   ollama: "Exécution locale, tâches simples.",
 };
 
-function MessageBubble({ m }: { m: Message }): React.ReactElement {
+function approxTokenCount(text: string): number {
+  // Approximation grossière : ~4 chars / token. Suffisant pour un label
+  // "Réflexion (N tokens)" — pas un coût exact.
+  return Math.max(1, Math.round(text.length / 4));
+}
+
+function ThinkingBlock({ text }: { text: string }): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const tokens = approxTokenCount(text);
+  return (
+    <div className="msg__thinking">
+      <button
+        type="button"
+        className="msg__thinking-toggle"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title="Pensée du modèle (reasoning tokens). Cliquer pour dérouler."
+      >
+        <span className="msg__thinking-icon">🧠</span>
+        <span>Réflexion (~{tokens} tokens)</span>
+        <span className="msg__thinking-caret">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="msg__thinking-body">{text}</div>
+      )}
+    </div>
+  );
+}
+
+function MessageBubble({ m, showThinking }: { m: Message; showThinking: boolean }): React.ReactElement {
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -240,6 +270,7 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
   const isUser = m.role === "user";
 
   const roleDesc = AI_ROLE_DESCRIPTIONS[m.author_id];
+  const hasThinking = !isUser && showThinking && typeof m.thinking === "string" && m.thinking.trim().length > 0;
 
   return (
     <div
@@ -267,6 +298,7 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
             </span>
           </div>
         )}
+        {hasThinking && <ThinkingBlock text={m.thinking as string} />}
         <div className={`msg__body ${m.status === "error" ? "msg__body--err" : ""}`}>
           {isUser ? (
             <div className="msg__plain">{m.content}</div>
@@ -326,6 +358,7 @@ function MessageBubble({ m }: { m: Message }): React.ReactElement {
 
 export function ChatThread({ messages }: { messages: Message[] }): React.ReactElement {
   const endRef = useRef<HTMLDivElement>(null);
+  const showThinking = useUIStore((s) => s.showThinking);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -425,8 +458,8 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
                 <div className="round-sep">{ROUND_LABELS[m.round] ?? `Round ${m.round}`}</div>
               </>
             )}
-            <MessageBubble m={m} />
-            
+            <MessageBubble m={m} showThinking={showThinking} />
+
             {/* If it's the last message and we are at the end, render consensus of this round if applicable */}
             {index === messages.length - 1 && m.round > 0 && renderConsensusBanner(m.round)}
           </div>

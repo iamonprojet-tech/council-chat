@@ -59,14 +59,32 @@ export class ClaudeCliConnector implements Connector {
       throw new Error(`claude CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
     }
     let result = "";
+    let thinking = "";
     try {
-      const parsed = JSON.parse(r.stdout) as { result?: string; is_error?: boolean };
+      const parsed = JSON.parse(r.stdout) as {
+        result?: string;
+        is_error?: boolean;
+        // PR-UX-V2 — divers schémas possibles selon version CLI / extended-thinking.
+        thinking?: string;
+        reasoning?: string;
+        thinking_blocks?: Array<{ thinking?: string; text?: string }>;
+      };
       if (parsed.is_error) throw new Error("claude a renvoyé une erreur applicative");
       result = parsed.result ?? "";
+      if (typeof parsed.thinking === "string" && parsed.thinking.trim().length > 0) {
+        thinking = parsed.thinking;
+      } else if (typeof parsed.reasoning === "string" && parsed.reasoning.trim().length > 0) {
+        thinking = parsed.reasoning;
+      } else if (Array.isArray(parsed.thinking_blocks)) {
+        thinking = parsed.thinking_blocks
+          .map((b) => b.thinking ?? b.text ?? "")
+          .filter((x) => x.length > 0)
+          .join("\n");
+      }
     } catch {
       result = r.stdout.trim(); // sortie inattendue : on renvoie le brut
     }
-    yield { delta: result };
+    yield { delta: result, thinking: thinking || undefined };
   }
 
   async healthCheck(): Promise<HealthStatus> {

@@ -62,7 +62,8 @@ export class CodexCliConnector implements Connector {
     if (r.code !== 0 && !r.stdout.trim()) {
       throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
     }
-    yield { delta: extractCodexAnswer(r.stdout) };
+    const { answer, reasoning } = extractCodexAnswerAndReasoning(r.stdout);
+    yield { delta: answer, thinking: reasoning || undefined };
   }
 
   async healthCheck(): Promise<HealthStatus> {
@@ -78,7 +79,18 @@ export class CodexCliConnector implements Connector {
  * Tolérant aux variations de schéma : à défaut, renvoie le stdout brut.
  */
 export function extractCodexAnswer(stdout: string): string {
+  return extractCodexAnswerAndReasoning(stdout).answer;
+}
+
+/**
+ * PR-UX-V2 — extraction conjointe answer + reasoning (thinking).
+ * Codex exec --json émet plusieurs events JSONL : on prend le dernier
+ * `agent_message` pour le contenu, et on concatène tous les `reasoning`
+ * (ou item type `reasoning`) pour le bloc thinking.
+ */
+export function extractCodexAnswerAndReasoning(stdout: string): { answer: string; reasoning: string } {
   let answer = "";
+  const reasoningParts: string[] = [];
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) continue;
@@ -94,9 +106,21 @@ export function extractCodexAnswer(stdout: string): string {
         const msg = ev.msg as Record<string, unknown> | undefined;
         if (msg && typeof msg.message === "string") answer = msg.message;
       }
+      // Reasoning : plusieurs schémas possibles selon la version codex.
+      if (item && String(item.type ?? "").includes("reasoning")) {
+        const txt = typeof item.text === "string" ? item.text : "";
+        if (txt) reasoningParts.push(txt);
+      } else if (ev.type === "agent_reasoning" && typeof ev.text === "string") {
+        reasoningParts.push(ev.text);
+      } else if (ev.type === "reasoning" && typeof ev.text === "string") {
+        reasoningParts.push(ev.text);
+      }
     } catch {
       // ligne non-JSON : ignorée
     }
   }
-  return answer.trim() || stdout.trim();
+  return {
+    answer: answer.trim() || stdout.trim(),
+    reasoning: reasoningParts.join("\n").trim(),
+  };
 }
