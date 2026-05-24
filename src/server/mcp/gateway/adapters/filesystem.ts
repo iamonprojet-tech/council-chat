@@ -196,10 +196,14 @@ export class FilesystemAdapter implements ToolAdapter {
         for (const r of this.allowedRoots) mkdirSync(r, { recursive: true });
       } catch { /* tolérant */ }
 
+      // PR-ISO : `detached: true` met npx + son enfant `node server-filesystem`
+      // dans un nouveau process group (pgid = pid du child). Cleanup via
+      // `process.kill(-pgid)` propage le signal à TOUT le groupe, évitant
+      // les orphelins quand npx meurt avant son enfant node.
       this.child = spawn(
         "npx",
         ["-y", "@modelcontextprotocol/server-filesystem", ...this.allowedRoots],
-        { stdio: ["pipe", "pipe", "pipe"] },
+        { stdio: ["pipe", "pipe", "pipe"], detached: true },
       );
 
       // Réception ligne par ligne sur stdout.
@@ -256,7 +260,12 @@ export class FilesystemAdapter implements ToolAdapter {
       return { ok: true };
     } catch (err) {
       this.connected = false;
-      if (this.child) { try { this.child.kill("SIGKILL"); } catch {} this.child = null; }
+      if (this.child) {
+        const pid = this.child.pid;
+        try { if (pid !== undefined) process.kill(-pid, "SIGKILL"); } catch {}
+        try { this.child.kill("SIGKILL"); } catch {}
+        this.child = null;
+      }
       return { ok: false, error: `connect exception: ${(err as Error).message}` };
     } finally {
       this.connecting = false;
@@ -302,13 +311,25 @@ export class FilesystemAdapter implements ToolAdapter {
     return { ok: true, data: result };
   }
 
-  /** Termine le subprocess. Idempotent. */
+  /** Termine le subprocess. Idempotent.
+   *
+   *  PR-ISO : kill le process GROUP (pgid = child.pid grâce à detached:true)
+   *  pour récupérer le `node server-filesystem` que npx a fork. Sans ça, npx
+   *  meurt et son enfant devient orphelin (reparenté à init).
+   */
   async dispose(): Promise<void> {
     if (!this.child) return;
-    try { this.child.kill("SIGTERM"); } catch { /* ignore */ }
-    // Laisse 1s puis SIGKILL si encore vivant.
-    await delay(1000);
-    try { if (this.child && !this.child.killed) this.child.kill("SIGKILL"); } catch { /* ignore */ }
+    const pid = this.child.pid;
+    const killGroup = (sig: NodeJS.Signals): void => {
+      if (pid === undefined) return;
+      try { process.kill(-pid, sig); } catch { /* group may be gone */ }
+      // Fallback : kill direct au cas où detached aurait échoué.
+      try { this.child?.kill(sig); } catch { /* ignore */ }
+    };
+    killGroup("SIGTERM");
+    // Laisse 800ms puis SIGKILL si encore vivant (sous le seuil 1s du test).
+    await delay(800);
+    killGroup("SIGKILL");
     this.child = null;
     this.connected = false;
     for (const [, p] of this.pending) {
