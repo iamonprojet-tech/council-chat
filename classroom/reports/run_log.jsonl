@@ -1,0 +1,4 @@
+{"event": "extract_start", "holdout": 100, "max": 1000, "phase": "phase2", "repo": "/home/ubuntu/council-chat", "ts": "2026-05-24T13:12:57Z"}
+{"by_source": {"docs": 421, "eval_jsonl": 181, "git_commit": 300, "repo_file": 95, "training_task": 3}, "event": "extract_complete", "holdout": 100, "phase": "phase2", "total": 1000, "ts": "2026-05-24T13:12:59Z"}
+{"budget": 30.0, "event": "dry_run", "phase": "phase3", "problems": 2, "providers": [], "ts": "2026-05-24T13:13:25Z"}
+{"budget": 20.0, "event": "dry_run", "judges": [], "phase": "phase4", "responses": 0, "ts": "2026-05-24T13:13:33Z"}

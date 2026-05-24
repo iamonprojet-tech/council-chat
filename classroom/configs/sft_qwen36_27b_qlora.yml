@@ -1,0 +1,51 @@
+base_model: /workspace/hf-cache/hub/Qwen3.6-27B-BF16
+model_type: AutoModelForCausalLM
+tokenizer_type: AutoTokenizer
+
+load_in_4bit: true
+strict: false
+bf16: true
+tf32: true
+
+datasets:
+  - path: /workspace/classroom/datasets/filtered/sft_dataset.jsonl
+    type: chat_template
+    field_messages: messages
+chat_template: chatml
+dataset_prepared_path: /workspace/classroom/datasets/prepared/sft
+val_set_size: 0.03
+output_dir: /workspace/classroom/checkpoints/boby-code-sft-v1
+
+sequence_len: 4096
+sample_packing: true
+pad_to_sequence_len: true
+
+adapter: qlora
+lora_r: 128
+lora_alpha: 256
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+micro_batch_size: 1
+gradient_accumulation_steps: 16
+num_epochs: 3
+learning_rate: 0.0002
+lr_scheduler: cosine
+warmup_steps: 50
+optimizer: adamw_bnb_8bit
+
+gradient_checkpointing: true
+flash_attention: true
+logging_steps: 5
+saves_per_epoch: 1
+evals_per_epoch: 1
+save_total_limit: 3
+seed: 42
+

@@ -1,0 +1,50 @@
+base_model: /workspace/hf-cache/hub/Qwen3.6-27B-BF16
+model_type: AutoModelForCausalLM
+tokenizer_type: AutoTokenizer
+
+load_in_4bit: true
+strict: false
+bf16: true
+tf32: true
+
+rl: dpo
+dpo_beta: 0.1
+datasets:
+  - path: /workspace/classroom/datasets/filtered/preference_pairs.jsonl
+    type: chat_template
+    field_prompt: prompt
+    field_chosen: chosen
+    field_rejected: rejected
+chat_template: chatml
+dataset_prepared_path: /workspace/classroom/datasets/prepared/dpo
+output_dir: /workspace/classroom/checkpoints/boby-code-sft-dpo-v1
+
+adapter: qlora
+adapter_name_or_path: /workspace/classroom/checkpoints/boby-code-sft-v1
+lora_r: 128
+lora_alpha: 256
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+sequence_len: 4096
+sample_packing: false
+pad_to_sequence_len: true
+micro_batch_size: 1
+gradient_accumulation_steps: 16
+num_epochs: 1
+learning_rate: 0.000005
+lr_scheduler: cosine
+optimizer: adamw_bnb_8bit
+gradient_checkpointing: true
+flash_attention: true
+logging_steps: 5
+saves_per_epoch: 1
+seed: 43
+

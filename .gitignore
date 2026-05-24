@@ -16,6 +16,7 @@ dist/
 .env.local
 
 # Divers
+__pycache__/
 *.log
 .DS_Store
 .vite/
