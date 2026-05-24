@@ -1,0 +1,243 @@
+// PR-CLASS-INTEGRATION — wrapper SSH pour les opérations distantes sur le pod
+// RunPod (training SFT/DPO, restart vLLM avec LoRA, eval local).
+//
+// Conventions :
+//   - Toutes les ops passent par l'alias SSH `runpod-boby` configuré dans
+//     ~/.ssh/config (HostName=ssh.runpod.io, IdentityFile=~/.ssh/runpod_pod).
+//     Override possible via env `BOBY_POD_SSH_ALIAS`.
+//   - Chaque méthode est non-bloquante : retourne un handle qui expose
+//     `.stream()` (AsyncIterable<string> ligne par ligne), `.wait()`
+//     (Promise<{code,signal}>), et `.cancel()` (SIGTERM puis SIGKILL après 5 s).
+//   - Pas de logique métier ici : on exécute des scripts shell existants
+//     (classroom/scripts/pod_*.sh) ou des commandes triviales sur le pod.
+//   - Pas d'auto-retry : laisser le caller décider (idempotence des scripts
+//     non garantie côté pod).
+//
+// Capture eager : les listeners stdout/stderr sont attachés DÈS le spawn,
+// pas à l'appel de stream() — sinon une commande courte (echo ok, pkill)
+// fire 'close' avant que le test n'ait branché ses listeners, et la
+// promise du for-await ne résout jamais.
+
+import { spawn, type ChildProcess } from "node:child_process";
+
+export interface PodRunHandle {
+  /** Code de sortie + signal du process SSH (résolu à la fin). */
+  wait: () => Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  /** Lignes stdout+stderr fusionnées (interleavées dans l'ordre d'arrivée). */
+  stream: () => AsyncIterable<string>;
+  /** Demande l'arrêt (SIGTERM puis SIGKILL après 5 s). */
+  cancel: () => void;
+  /** PID local du process SSH (utile pour les tests / logs). */
+  pid: number | undefined;
+}
+
+export interface PodRunnerOptions {
+  /** Alias SSH (défaut : env BOBY_POD_SSH_ALIAS ou "runpod-boby"). */
+  sshAlias?: string;
+  /** Chemin du repo local (défaut : cwd). Utilisé pour résoudre les scripts. */
+  repoRoot?: string;
+  /** Si fourni, redirigé en variable d'env vers le process (pour tests). */
+  env?: NodeJS.ProcessEnv;
+  /** Override de la commande ssh (utile en test pour pointer vers `bash` local). */
+  sshBin?: string;
+}
+
+function resolveAlias(opts: PodRunnerOptions): string {
+  return opts.sshAlias ?? opts.env?.BOBY_POD_SSH_ALIAS ?? process.env.BOBY_POD_SSH_ALIAS ?? "runpod-boby";
+}
+
+/** Capture eager : accumule les lignes dès le spawn dans un buffer interne. */
+interface EagerCapture {
+  lines: string[];
+  ended: boolean;
+  waiters: Array<(v: IteratorResult<string>) => void>;
+  err: Error | null;
+}
+
+function attachEagerCapture(child: ChildProcess): EagerCapture {
+  const cap: EagerCapture = { lines: [], ended: false, waiters: [], err: null };
+  const stdout = child.stdout;
+  const stderr = child.stderr;
+  if (!stdout || !stderr) {
+    cap.ended = true;
+    return cap;
+  }
+  const buf = { stdout: "", stderr: "" };
+  const emitLines = (key: "stdout" | "stderr", chunk: string): void => {
+    buf[key] += chunk;
+    let idx = buf[key].indexOf("\n");
+    while (idx >= 0) {
+      const line = buf[key].slice(0, idx);
+      buf[key] = buf[key].slice(idx + 1);
+      const w = cap.waiters.shift();
+      if (w) w({ value: line, done: false });
+      else cap.lines.push(line);
+      idx = buf[key].indexOf("\n");
+    }
+  };
+  stdout.setEncoding("utf8");
+  stderr.setEncoding("utf8");
+  stdout.on("data", (c: string) => emitLines("stdout", c));
+  stderr.on("data", (c: string) => emitLines("stderr", c));
+
+  const finalize = (): void => {
+    if (cap.ended) return;
+    if (buf.stdout) emitLines("stdout", "\n");
+    if (buf.stderr) emitLines("stderr", "\n");
+    cap.ended = true;
+    while (cap.waiters.length > 0) {
+      const w = cap.waiters.shift()!;
+      w({ value: undefined as unknown as string, done: true });
+    }
+  };
+  child.on("close", finalize);
+  child.on("error", (err) => { cap.err = err; finalize(); });
+  return cap;
+}
+
+function captureIterator(cap: EagerCapture): AsyncIterable<string> {
+  return {
+    [Symbol.asyncIterator](): AsyncIterator<string> {
+      return {
+        next(): Promise<IteratorResult<string>> {
+          if (cap.err) return Promise.reject(cap.err);
+          if (cap.lines.length > 0) {
+            return Promise.resolve({ value: cap.lines.shift()!, done: false });
+          }
+          if (cap.ended) return Promise.resolve({ value: undefined as unknown as string, done: true });
+          return new Promise((resolve) => { cap.waiters.push(resolve); });
+        },
+      };
+    },
+  };
+}
+
+function spawnAndWrap(child: ChildProcess): PodRunHandle {
+  const cap = attachEagerCapture(child);
+
+  // On capture le résultat dans la closure dès que 'close' fire — comme ça
+  // wait() est idempotente même si appelée bien après la fin du process.
+  let result: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+  const closeWaiters: Array<(v: { code: number | null; signal: NodeJS.Signals | null }) => void> = [];
+  child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
+    result = { code, signal };
+    while (closeWaiters.length > 0) closeWaiters.shift()!(result);
+  });
+
+  let killed = false;
+  const cancel = (): void => {
+    if (killed || child.killed) return;
+    killed = true;
+    try { child.kill("SIGTERM"); } catch { /* déjà mort */ }
+    const t = setTimeout(() => {
+      if (!child.killed) {
+        try { child.kill("SIGKILL"); } catch { /* idem */ }
+      }
+    }, 5000);
+    t.unref();
+  };
+  const wait = (): Promise<{ code: number | null; signal: NodeJS.Signals | null }> => {
+    if (result) return Promise.resolve(result);
+    return new Promise((resolve) => { closeWaiters.push(resolve); });
+  };
+  return {
+    wait,
+    stream: () => captureIterator(cap),
+    cancel,
+    pid: child.pid,
+  };
+}
+
+function spawnSsh(
+  alias: string,
+  remoteCommand: string,
+  opts: PodRunnerOptions,
+): PodRunHandle {
+  const sshBin = opts.sshBin ?? "ssh";
+  // ssh: alias + cmd. bash (test mode): -c cmd.
+  const args = sshBin === "ssh" ? [alias, remoteCommand] : ["-c", remoteCommand];
+  const child = spawn(sshBin, args, {
+    env: { ...process.env, ...(opts.env ?? {}) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return spawnAndWrap(child);
+}
+
+// --- API publique ---------------------------------------------------------
+
+export class PodRunner {
+  private readonly opts: PodRunnerOptions;
+  constructor(opts: PodRunnerOptions = {}) {
+    this.opts = opts;
+  }
+
+  /** Vérif rapide : `echo ok` distant. Throw si SSH KO. */
+  async ping(): Promise<boolean> {
+    const handle = spawnSsh(resolveAlias(this.opts), "echo ok", this.opts);
+    const { code } = await handle.wait();
+    return code === 0;
+  }
+
+  /** Arrête le serveur vLLM courant (si tourne). Idempotent. */
+  stopVllm(): PodRunHandle {
+    return spawnSsh(
+      resolveAlias(this.opts),
+      "pkill -f 'vllm.entrypoints.openai.api_server' || true",
+      this.opts,
+    );
+  }
+
+  /** Redémarre vLLM avec l'adapter LoRA fusionné (script pod_restart_vllm_lora.sh). */
+  restartVllm(opts: { adapterPath?: string } = {}): PodRunHandle {
+    const env = opts.adapterPath ? ` BOBY_LORA_PATH='${opts.adapterPath}'` : "";
+    return spawnSsh(
+      resolveAlias(this.opts),
+      `${env} bash /workspace/classroom/scripts/pod_restart_vllm_lora.sh`,
+      this.opts,
+    );
+  }
+
+  /** Lance le training SFT distant. Long (heures). */
+  trainSft(): PodRunHandle {
+    return spawnSsh(
+      resolveAlias(this.opts),
+      "bash /workspace/classroom/scripts/pod_train_sft.sh",
+      this.opts,
+    );
+  }
+
+  /** Lance le training DPO distant. Long (heures). */
+  trainDpo(): PodRunHandle {
+    return spawnSsh(
+      resolveAlias(this.opts),
+      "bash /workspace/classroom/scripts/pod_train_dpo.sh",
+      this.opts,
+    );
+  }
+
+  /** Eval comparatif local (sur le pod) — exécute `eval_compare.py` distant. */
+  evalLocal(holdoutPath: string, reportPath: string): PodRunHandle {
+    const safeHold = holdoutPath.replace(/'/g, "'\\''");
+    const safeReport = reportPath.replace(/'/g, "'\\''");
+    return spawnSsh(
+      resolveAlias(this.opts),
+      `python3 /workspace/classroom/scripts/eval_compare.py --holdout '${safeHold}' --report '${safeReport}'`,
+      this.opts,
+    );
+  }
+
+  /**
+   * Pousse l'arborescence classroom locale vers /workspace/classroom sur le pod
+   * (utilise le script existant push_classroom_to_pod.sh — rsync sous le capot).
+   * On execute le script LOCALEMENT : c'est lui qui ouvre la connexion SSH.
+   */
+  pushClassroom(): PodRunHandle {
+    const alias = resolveAlias(this.opts);
+    const repoRoot = this.opts.repoRoot ?? process.cwd();
+    const child = spawn("bash", [`${repoRoot}/classroom/scripts/push_classroom_to_pod.sh`, alias], {
+      env: { ...process.env, ...(this.opts.env ?? {}) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return spawnAndWrap(child);
+  }
+}

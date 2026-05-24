@@ -23,6 +23,7 @@ import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sound
 import { useUIStore } from "./store/uiStore.ts";
 import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
 import BobyClaudeThemeV3Monolith from "./components/cockpit/BobyClaudeThemeV3Monolith.tsx";
+import { ClassroomPanel } from "./components/ClassroomPanel.tsx";
 
 
 interface WoState {
@@ -45,6 +46,16 @@ export function App(): React.ReactElement {
     return "";
   }, []);
   const isV3 = v3Flag === "1";
+
+  // PR-CLASS-INTEGRATION — UI Classroom standalone, activée par ?classroom=1.
+  // Court-circuit total : on ne mount aucun de l'App quand le flag est posé,
+  // pour éviter les side effects (WebSocket /ws, polling settings, etc.) en
+  // attendant l'intégration cockpit (suivi).
+  const classroomFlag = useMemo<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("classroom") === "1";
+  }, []);
+  if (classroomFlag) return <ClassroomPanel />;
 
   const [authState, setAuthState] = useState<"checking" | "anon" | "authed">("checking");
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
