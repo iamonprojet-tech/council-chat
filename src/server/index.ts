@@ -78,6 +78,30 @@ try {
   log("event", { msg: "VAPID init failed (push notifications désactivées)", err: String(err) });
 }
 
+// 4a-bis. PR-MEM-V2 — Mémoire massive : indexation initiale + cron horaire.
+// Best-effort, ne bloque jamais le boot. Désactivable via BOBY_MEMORY_V2_BOOT_INDEX=0.
+if (process.env.BOBY_MEMORY_V2_BOOT_INDEX !== "0") {
+  void (async () => {
+    try {
+      const { runFullIndex, startHourlyReindex, lastRun } = await import(
+        "./memory_v2/indexer.ts"
+      );
+      if (!lastRun()) {
+        const stats = await runFullIndex();
+        log("event", {
+          msg: "memory_v2 boot index",
+          indexed: stats.indexed,
+          by_source: stats.by_source,
+          duration_ms: stats.duration_ms,
+        });
+      }
+      startHourlyReindex();
+    } catch (err) {
+      log("event", { msg: "memory_v2 boot index failed", err: String(err) });
+    }
+  })();
+}
+
 // 4b. Telegram bot (canal de pilotage mobile principal). Si pas de token
 // dans l'env, le module reste silencieux — boby continue à tourner normalement.
 setActiveRunCountProvider(getActiveRunCount);
