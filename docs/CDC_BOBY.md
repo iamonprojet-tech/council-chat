@@ -102,3 +102,10 @@ Pending : routing ASI01 (4 fails gemini), PR72 sautée.
 ## 8. BRIEFS HERMES EN ATTENTE
 
 PR-ASI01 routing defense-in-depth : généré via echo en sortie shell au moment du dispatch (regénérable session Claude).
+
+## ANNEXE INSTRUCTIONS CROSS-IA (2026-05-24)
+Tous les agents IA (Claude Code, Codex CLI, agy/Antigravity, Gemini CLI, Kimi, Cursor, Aider, Continue, Windsurf, Zed, Cline, etc.) reçoivent les mêmes instructions via:
+- Racine repo: AGENTS.md, CLAUDE.md, GEMINI.md, CODEX.md, PROJECT_INSTRUCTIONS.md, .cursorrules
+- Dossiers dédiés: .claude/, .codex/, .gemini/, .kimi/, .deepseek/, .grok/, .mistral/, .qwen/, .llama/, .agy/, .cursor/, .aider/, .continue/, .windsurf/, .zed/, .cline/, .general/
+- Mémoire Anthropic user_edits #8 (Claude.ai web/iOS/Android/desktop)
+- Système prompt boby orchestrator (sera injecté auto via PR-MEM-V2 RAG quand mergé)
