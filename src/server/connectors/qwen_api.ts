@@ -1,3 +1,11 @@
+// Qwen connector — route auto :
+//   1. DASHSCOPE_API_KEY (clé directe Aliyun)  → dashscope.aliyuncs.com (OpenAI-compat)
+//   2. OPENROUTER_API_KEY                       → qwen/qwen3.6-plus
+//   3. aucune                                   → mock
+//
+// Thinking : Qwen3 émet `<think>…</think>` inline dans le contenu ; le client
+// partagé extrait ces balises et alimente le champ `thinking`.
+
 import type {
   AskRequest,
   Connector,
@@ -6,10 +14,16 @@ import type {
   ReplyHandle,
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
+import {
+  openRouterKey,
+  resolveRoute,
+  streamOpenAICompatible,
+} from "./openrouter_base.ts";
 
-const API_KEY = process.env.DASHSCOPE_API_KEY || "";
-const API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
-const MODEL_NAME = "qwen3.6-plus";
+const DIRECT_KEY = process.env.DASHSCOPE_API_KEY || "";
+const DIRECT_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+const DIRECT_MODEL = "qwen3.6-plus";
+const OR_MODEL = process.env.QWEN_OPENROUTER_MODEL || "qwen/qwen3.6-plus";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();
@@ -20,7 +34,7 @@ function getMockResponse(req: AskRequest, displayName: string): string {
   if (sys.includes("synthèse") || sys.includes("juge")) {
     return `[${displayName} (Mock)] Synthèse Qwen : Un consensus se dégage pour l'utilisation d'APIs standardisées et d'interfaces unifiées pour « ${q} ».`;
   }
-  return `[${displayName} (Mock)] Réponse simulée de Qwen. Demande : « ${q} ». (DASHSCOPE_API_KEY manquante)`;
+  return `[${displayName} (Mock)] Réponse simulée de Qwen. Demande : « ${q} ». (aucune clé API)`;
 }
 
 export class QwenApiConnector implements Connector {
@@ -57,7 +71,15 @@ export class QwenApiConnector implements Connector {
       req: AskRequest;
     };
 
-    if (!API_KEY) {
+    const route = resolveRoute({
+      directKey: DIRECT_KEY,
+      directBaseUrl: DIRECT_BASE,
+      directModel: DIRECT_MODEL,
+      openRouterModel: OR_MODEL,
+      providerLabel: "Qwen",
+    });
+
+    if (route.kind === "mock") {
       const mockText = getMockResponse(req, this.displayName);
       for (const token of mockText.split(/(\s+)/)) {
         if (signal?.aborted) return;
@@ -67,73 +89,28 @@ export class QwenApiConnector implements Connector {
       return;
     }
 
-    const timeout = AbortSignal.timeout(30_000);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-
-    const res = await fetch(API_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "authorization": `Bearer ${API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: MODEL_NAME,
-        messages,
-        stream: true,
-      }),
-      signal: combined,
+    yield* streamOpenAICompatible({
+      baseUrl: route.baseUrl,
+      apiKey: route.apiKey,
+      model: route.model,
+      messages,
+      signal,
+      includeReasoning: true,
+      reasoningEffort: "medium",
+      title: "boby council-chat / Qwen",
     });
-
-    if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`Qwen API a répondu ${res.status}: ${errText.slice(0, 300)}`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          const cleanLine = line.trim();
-          if (!cleanLine) continue;
-          if (cleanLine === "data: [DONE]") break;
-          if (cleanLine.startsWith("data: ")) {
-            const dataStr = cleanLine.slice(6);
-            try {
-              const data = JSON.parse(dataStr);
-              const delta = data.choices?.[0]?.delta?.content ?? "";
-              if (delta) {
-                yield { delta };
-              }
-            } catch {
-              // Ignore incomplete JSON chunks
-            }
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (!API_KEY) {
-      return {
-        ok: false,
-        detail: "Qwen API: DASHSCOPE_API_KEY non configurée (mode simulation actif).",
-      };
+    if (DIRECT_KEY) {
+      return { ok: true, detail: "Qwen API (clé directe DashScope) prête." };
+    }
+    if (openRouterKey()) {
+      return { ok: true, detail: `Qwen via OpenRouter (${OR_MODEL}) prêt.` };
     }
     return {
-      ok: true,
-      detail: "Qwen API configurée et prête.",
+      ok: false,
+      detail: "Qwen: ni DASHSCOPE_API_KEY ni OPENROUTER_API_KEY (mock).",
     };
   }
 }

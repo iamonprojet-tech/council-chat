@@ -163,7 +163,11 @@ function asTurns(messages: Message[]): ChatTurn[] {
 }
 
 /**
- * PR-UX-V2 — Default sharing : ON pour débat/discussion, OFF pour direct/group.
+ * PR-UX-V2 — Default sharing : ON pour débat/discussion (multi-rounds), OFF
+ * pour direct/group. PR-WIRE-5IA — Le toggle UI couvre maintenant aussi
+ * group (multi-IA séquentiel) ; quand activé explicitement, on injecte les
+ * pensées des IA précédentes en cours de tour.
+ *
  * Le client peut forcer via SendCommand.shareThinking (true|false).
  * Exporté pour tests.
  */
@@ -342,13 +346,19 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       );
     } else if (mode === "group") {
       // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
+      // PR-WIRE-5IA — Si shareThinking est explicitement ON, on injecte aussi
+      // le `thinking` des IA précédentes en prefix du system prompt.
+      const share = effectiveShareThinking(input);
       const additions: ChatTurn[] = [];
+      const prevMessages: Message[] = [];
       for (const c of participants) {
         if (signal?.aborted) break;
+        const thinkingPrefix = share ? buildThinkingPrefix(prevMessages) : "";
+        const system = thinkingPrefix.length > 0 ? thinkingPrefix : undefined;
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal },
+          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal, system },
           0,
           emit,
           "assistant",
@@ -357,6 +367,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         if (m.status === "done") {
           additions.push({ role: "assistant", name: m.author_name, content: m.content });
         }
+        prevMessages.push(m);
       }
     } else if (mode === "discussion") {
       await runDiscussion(input, participants, priorHistory, emit, contextPath, signal, projectId);

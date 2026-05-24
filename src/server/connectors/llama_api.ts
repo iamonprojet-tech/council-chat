@@ -1,3 +1,12 @@
+// Llama connector — route auto :
+//   1. TOGETHER_API_KEY  → api.together.xyz (Together AI, Llama 4 Scout)
+//   2. GROQ_API_KEY      → api.groq.com (Llama 3.3 70B versatile)
+//   3. OPENROUTER_API_KEY → meta-llama/llama-4-maverick (par défaut sur OR)
+//   4. aucune            → mock
+//
+// Llama (toute version Meta) n'expose pas de raisonnement natif : le champ
+// thinking sera vide (graceful).
+
 import type {
   AskRequest,
   Connector,
@@ -6,27 +15,38 @@ import type {
   ReplyHandle,
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
+import {
+  openRouterKey,
+  streamOpenAICompatible,
+} from "./openrouter_base.ts";
 
-function getApiKey(): { key: string; provider: "together" | "groq" | null } {
+const OR_MODEL = process.env.LLAMA_OPENROUTER_MODEL || "meta-llama/llama-4-maverick";
+
+interface DirectRoute {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  label: string;
+}
+
+function resolveDirect(): DirectRoute | null {
   if (process.env.TOGETHER_API_KEY) {
-    return { key: process.env.TOGETHER_API_KEY, provider: "together" };
+    return {
+      baseUrl: "https://api.together.xyz/v1",
+      apiKey: process.env.TOGETHER_API_KEY,
+      model: "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+      label: "Together AI",
+    };
   }
   if (process.env.GROQ_API_KEY) {
-    return { key: process.env.GROQ_API_KEY, provider: "groq" };
+    return {
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: process.env.GROQ_API_KEY,
+      model: "llama-3.3-70b-versatile",
+      label: "Groq",
+    };
   }
-  return { key: "", provider: null };
-}
-
-function getApiUrl(provider: "together" | "groq" | null): string {
-  if (provider === "together") return "https://api.together.xyz/v1/chat/completions";
-  if (provider === "groq") return "https://api.groq.com/openai/v1/chat/completions";
-  return "";
-}
-
-function getModelName(provider: "together" | "groq" | null): string {
-  if (provider === "together") return "meta-llama/Llama-4-Scout-17B-16E-Instruct";
-  if (provider === "groq") return "llama-3.3-70b-versatile";
-  return "";
+  return null;
 }
 
 function getMockResponse(req: AskRequest, displayName: string): string {
@@ -38,7 +58,7 @@ function getMockResponse(req: AskRequest, displayName: string): string {
   if (sys.includes("synthèse") || sys.includes("juge")) {
     return `[${displayName} (Mock)] Synthèse Llama : Il est recommandé de privilégier des patterns ouverts et robustes pour traiter « ${q} ».`;
   }
-  return `[${displayName} (Mock)] Réponse simulée de Llama. Demande : « ${q} ». (TOGETHER_API_KEY/GROQ_API_KEY manquante)`;
+  return `[${displayName} (Mock)] Réponse simulée de Llama. Demande : « ${q} ». (aucune clé API)`;
 }
 
 export class LlamaApiConnector implements Connector {
@@ -75,87 +95,53 @@ export class LlamaApiConnector implements Connector {
       req: AskRequest;
     };
 
-    const { key, provider } = getApiKey();
-    if (!key || !provider) {
-      const mockText = getMockResponse(req, this.displayName);
-      for (const token of mockText.split(/(\s+)/)) {
-        if (signal?.aborted) return;
-        yield { delta: token };
-        await new Promise((r) => setTimeout(r, 20));
-      }
+    const direct = resolveDirect();
+    if (direct) {
+      yield* streamOpenAICompatible({
+        baseUrl: direct.baseUrl,
+        apiKey: direct.apiKey,
+        model: direct.model,
+        messages,
+        signal,
+        includeReasoning: false,
+        title: `boby council-chat / Llama (${direct.label})`,
+      });
       return;
     }
 
-    const apiUrl = getApiUrl(provider);
-    const modelName = getModelName(provider);
-    const timeout = AbortSignal.timeout(30_000);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-
-    const res = await fetch(apiUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "authorization": `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: modelName,
+    if (openRouterKey()) {
+      yield* streamOpenAICompatible({
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: openRouterKey(),
+        model: OR_MODEL,
         messages,
-        stream: true,
-      }),
-      signal: combined,
-    });
-
-    if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`Llama API (${provider}) a répondu ${res.status}: ${errText.slice(0, 300)}`);
+        signal,
+        includeReasoning: false,
+        title: "boby council-chat / Llama",
+      });
+      return;
     }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          const cleanLine = line.trim();
-          if (!cleanLine) continue;
-          if (cleanLine === "data: [DONE]") break;
-          if (cleanLine.startsWith("data: ")) {
-            const dataStr = cleanLine.slice(6);
-            try {
-              const data = JSON.parse(dataStr);
-              const delta = data.choices?.[0]?.delta?.content ?? "";
-              if (delta) {
-                yield { delta };
-              }
-            } catch {
-              // Ignore incomplete JSON chunks
-            }
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
+    // Mock graceful.
+    const mockText = getMockResponse(req, this.displayName);
+    for (const token of mockText.split(/(\s+)/)) {
+      if (signal?.aborted) return;
+      yield { delta: token };
+      await new Promise((r) => setTimeout(r, 20));
     }
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    const { key, provider } = getApiKey();
-    if (!key || !provider) {
-      return {
-        ok: false,
-        detail: "Llama API: TOGETHER_API_KEY ou GROQ_API_KEY non configurée (mode simulation actif).",
-      };
+    const direct = resolveDirect();
+    if (direct) {
+      return { ok: true, detail: `Llama API (${direct.label}, ${direct.model}) prêt.` };
+    }
+    if (openRouterKey()) {
+      return { ok: true, detail: `Llama via OpenRouter (${OR_MODEL}) prêt.` };
     }
     return {
-      ok: true,
-      detail: `Llama API configurée et prête via ${provider === "together" ? "Together AI" : "Groq"}.`,
+      ok: false,
+      detail: "Llama: ni TOGETHER_API_KEY ni GROQ_API_KEY ni OPENROUTER_API_KEY (mock).",
     };
   }
 }

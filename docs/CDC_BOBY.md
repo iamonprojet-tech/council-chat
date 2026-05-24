@@ -102,3 +102,120 @@ Pending : routing ASI01 (4 fails gemini), PR72 sautée.
 ## 8. BRIEFS HERMES EN ATTENTE
 
 PR-ASI01 routing defense-in-depth : généré via echo en sortie shell au moment du dispatch (regénérable session Claude).
+
+---
+
+## SESSION 2026-05-24 SOIRÉE (22h00-23h00 UTC) — PR-OMEGA dispatched
+
+### État livrables avant session
+- v0.79.0 PR-ASI01 ✓ (matin)
+- v0.81.0 PR-CLASS-INTEGRATION ✓ (nuit 23-24)
+- v0.82.0 PR-COUNCIL-10IA ✓ (nuit 23-24)
+- v0.83.0 PR-UX-V2 ✓ (nuit 23-24, cockpit + classroom nav + terminal + thinking Claude/Codex)
+- PR-CLASS-0 ❌ pas tagué (Qwen+DPO 2.99/10 vs Claude 5.10/10, branche feat/pr-class0-boby-code @ 89221c6 conservée pour PR-CLASS-1)
+
+### Décisions techniques validées cette session (vérifiées web SOTA 2026)
+
+**Architecture cible** : OS IA personnel omni-capable multi-tenant ready
+- Tools branchés sur PLATEFORME boby (MCP Gateway central, pas par IA)
+- 10 IAs council partagent les mêmes tools via API standardisée MCP
+- Auto-discovery: IA détecte manque outil → suggère MCP → Bibi valide → install auto
+- Multi-tenancy: credentials encrypted AES-256-GCM per user_id
+
+**Memory framework** (PR-MEM-V2 v0.85.0):
+- Évaluer Hindsight (91.4% LongMemEval, MCP-native, MIT Docker) vs custom FTS5+FAISS
+- Mem0 = 49% trop faible. MemMachine = 93% alternative. SuperLocalMemory = 87.7% local-first
+- Décision techno dans docs/memory/MEMORY_V2_DECISION.md à produire
+- Permanente (pas de decay), ~4-5 GB sur 10 ans, CDC injecté priorité absolue
+
+**Connecteurs IA** (PR-WIRE-5IA v0.84.0):
+- 5 IAs (DeepSeek/Grok/Mistral/Qwen/Llama) refactor vers OpenRouter unifié
+- Single OPENROUTER_API_KEY validée (sk-or-v1-a90...851, is_free_tier:false)
+- Backward compat clés directes si présentes
+- Thinking pour 10 IAs dans TOUS modes (Direct/Groupe/Débat/Discussion)
+
+**Multimodal** (PR-OMEGA-2 v0.87.0):
+- VIDÉO 2026: Veo 3.1 (leader), Runway Gen-4.5, Kling 3.0, Seedance 2.0 (audio-vidéo unifié), Luma Ray3, Wan 2.6 (open-source)
+- **Sora discontinué** (web avril 2026, API septembre 2026) — exclu
+- IMAGE 2026: Flux 2, Imagen 4 (avril 2026 S-tier), Midjourney v7, GPT Image 1.5, Recraft V4, Ideogram 3.0, Adobe Firefly 3, Stable Diffusion 4
+- Aggregator: Fal.ai (industry standard) + Replicate fallback
+
+**MCP Gateway** (PR-OMEGA-1 v0.86.0):
+- Pattern ContextForge (open-source Python/Docker) ou TrueFoundry (identity/policy-scoped discovery)
+- Dynamic tool discovery via FAISS + semantic search
+- OAuth 2.1 standard (Stripe MCP compliant)
+- OpenTelemetry traces toutes invocations
+- Human confirmation OBLIGATOIRE pour actions monétaires/irréversibles (Stripe MCP recommendation anti-prompt-injection)
+
+**MCPs officiels confirmés** (PR-OMEGA-3 v0.88.0):
+- Shopify (4 servers officiels), Stripe (mcp.stripe.com remote), PayPal, Razorpay, Supabase (RLS-aware), Slack, Telegram, Gmail, AWS (awslabs/mcp 9K stars), Notion, Linear
+- À construire/community: Google Ads, Meta Ads, TikTok Ads, Amazon SP-API, Pennylane, Indy
+- OpenAI Assistants API deprecated mi-2026 → migration MCP obligatoire
+
+**Agentic Workflows** (PR-OMEGA-4 v0.89.0):
+- Framework: Claude Agent SDK (Anthropic-native, MCP-natif, alimente Claude Code) > LangGraph (#1 production stateful)
+- Auto-discovery outils: web search → eval (stars, license, last commit) → suggest UI modal → install npm/pip après OK Bibi → sandbox smoke test → register gateway → audit log
+- Whitelist anti-typosquatting
+
+**Auto-Improve** (PR-OMEGA-5 v0.90.0):
+- Basé SOTA 2026: ICLR RSI Workshop, NIST autonomous AI standards Feb 2026, GUARDRAILS.md protocol
+- **7 garde-fous obligatoires**:
+  1. Holdout figé hash SHA256, jamais touché par fine-tune
+  2. 3 métriques simultanées (task_success ≥85%, unit_cost ≤X, risk_score ≤Y) — régression >5% sur 7j = STOP
+  3. 4 niveaux autonomie L0-L3 (default L1, L3 auto-merge INTERDIT)
+  4. GUARDRAILS.md persistant cross-context, injecté priorité absolue
+  5. Refinement-based PAS naive fine-tuning (arxiv 2405.16236, leçon PR-CLASS-0)
+  6. OpenTelemetry observability sur tous loops
+  7. Kill switch BOBY_AUTO_IMPROVE=0
+- 5 modules: self-eval nightly, self-prompt PR generator, self-bench continuous, self-fine-tune mensuel, self-monitor
+- Cost cap auto -15/jour
+- Sandbagging detection (ICLR 2026): rotation aléatoire holdouts
+
+**Mobile/Desktop** (PR-MOBILE-DESKTOP v0.91.0 — brief sauvegardé):
+- Phase 1 PWA (1-2j): manifest + service worker, installable iOS/Android/Mac/Windows, WebPush
+- Phase 2 Capacitor v6 (1-2 sem): wrap React webapp en iOS/Android natifs, App Store + Google Play
+- Phase 3 Tauri v2 (2-3j): Mac DMG signed + Windows MSI + Linux, 0.8s startup <10MB, system tray + auto-update
+- Monitoring intégré: /status dashboard + push notifs (crash, cost cap, régression eval)
+- Coûts récurrents Bibi: Apple Dev 9/an + Code signing Windows ~00/an
+
+**Device Audit** (PR-DEVICE-AUDIT v0.92.0 — brief sauvegardé):
+- iOS limites Apple sandbox HONNÊTE: PAS d'antivirus userspace possible
+  Capable: permissions audit, photos dedup, network monitor VPN, MDM profile detection, Lockdown Mode suggest
+- macOS complet: LuLu, KnockKnock, BlockBlock, RansomWhere?, ReiKey (Patrick Wardle suite), dupeGuru, chkrootkit, mas CLI, MVT pour Pegasus
+- Daemon optionnel launchd /Library/LaunchDaemons/ai.boby.agent.plist — surveillance continue opt-in
+- Windows: Sysinternals (Autoruns, Process Explorer, TCPView) + Defender CLI
+
+### Coûts roadmap projetés
+| PR | Cap | Cumul |
+|---|---|---|
+| v0.84 WIRE-5IA | 0 | 0 |
+| v0.85 MEM-V2 | 0 | 0 |
+| v0.86-90 OMEGA (5 PRs) | 50 | 00 |
+| v0.91 MOBILE-DESKTOP | 0 + 9/an Apple + 00/an Win signing | 50+récurrents |
+| v0.92 DEVICE-AUDIT | 0 | 80 |
+
+### Sessions tmux actives fin session
+- claude-wire5ia (PR-WIRE-5IA Phase 1 refactor 5 connectors)
+- claude-memv2 (PR-MEM-V2 web search SOTA + lecture CDC)
+- claude-master (PR-OMEGA absorbe brief 10.4k tokens, attendra v0.84+v0.85)
+- claude-uxv2, claude-integration, claude-asi01, antigravity-council, codex-class0 (idle)
+
+### Briefs sauvegardés
+- docs/briefs/PR-WIRE-5IA.md (dispatché)
+- docs/briefs/PR-MEM-V2.md (dispatché)
+- docs/briefs/PR-OMEGA-v2.md (master dispatché, attend tags)
+- docs/briefs/PR-MOBILE-DESKTOP.md (à dispatcher après v0.91)
+- docs/briefs/PR-DEVICE-AUDIT.md (à dispatcher après v0.91)
+
+### Avertissement honnête iOS spyware
+Si Bibi soupçonne mouchard iOS sophistiqué (Pegasus/Predator): 
+1. Activer Lockdown Mode iOS (Settings > Privacy & Security)
+2. Backup iTunes iPhone sur Mac → lancer MVT (Mobile Verification Toolkit Amnesty International, open-source) sur le backup
+Aucune app App Store iOS ne peut faire ce check directement (sandbox Apple).
+
+### Prochains points décisionnels (réveil Bibi)
+1. Check tags v0.84.0 + v0.85.0 au réveil — si OK, claude-master dispatch automatique
+2. Décider mix IA pour PR-OMEGA sous-PRs (tout Claude Code OU mix Claude/agy/Codex selon forces)
+3. Bench Promptfoo Qwen (5) optionnel avant éventuel PR-CLASS-1
+4. Dispatch PR-MOBILE-DESKTOP en parallèle ou attendre v0.90
+

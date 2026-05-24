@@ -45,7 +45,9 @@ export class GeminiCliConnector implements Connector {
     // un répertoire non « trusted » et bloque sur un prompt interactif quand
     // on l'invoque headless → timeout à 180 s côté boby. On opte-out du check
     // pour cette session ; le sandbox du process boby reste la barrière.
-    const r = await runCli(CLI, ["--skip-trust", "-p", prompt], {
+    // PR-WIRE-5IA — `--output-format json` permet de récupérer le bloc
+    // `thoughts` (Gemini 2.5+ thinking) en plus du texte.
+    const r = await runCli(CLI, ["--skip-trust", "--output-format", "json", "-p", prompt], {
       cwd: contextPath,
       timeoutMs: 30_000,
       env: safeEnv(ENV_PROFILES.gemini),
@@ -53,7 +55,8 @@ export class GeminiCliConnector implements Connector {
     if (r.code !== 0) {
       throw new Error(`gemini CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
     }
-    yield { delta: r.stdout.trim() };
+    const { answer, thinking } = extractGeminiAnswer(r.stdout);
+    yield { delta: answer, thinking: thinking || undefined };
   }
 
   async healthCheck(): Promise<HealthStatus> {
@@ -65,5 +68,45 @@ export class GeminiCliConnector implements Connector {
           needsLogin: false,
           detail: `CLI \`${CLI}\` absent. Installer : npm install -g @google/gemini-cli`,
         };
+  }
+}
+
+/**
+ * PR-WIRE-5IA — parse `gemini --output-format json` ; tolérant aux schémas.
+ * Le CLI émet un objet JSON avec `response` (texte) et éventuellement
+ * `thoughts` ou `thinking` (Gemini 2.5+ extended thinking). Fallback : texte brut.
+ */
+export function extractGeminiAnswer(stdout: string): { answer: string; thinking: string } {
+  const trimmed = stdout.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    return { answer: trimmed, thinking: "" };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const answer =
+      (typeof parsed.response === "string" && parsed.response) ||
+      (typeof parsed.result === "string" && parsed.result) ||
+      (typeof parsed.text === "string" && parsed.text) ||
+      "";
+    const thoughtsRaw =
+      (typeof parsed.thoughts === "string" && parsed.thoughts) ||
+      (typeof parsed.thinking === "string" && parsed.thinking) ||
+      "";
+    const thinking = Array.isArray(parsed.thoughts)
+      ? (parsed.thoughts as unknown[])
+          .map((t) =>
+            typeof t === "string"
+              ? t
+              : (t as Record<string, unknown>)?.text ?? "",
+          )
+          .filter((t): t is string => typeof t === "string" && t.length > 0)
+          .join("\n")
+      : thoughtsRaw;
+    return {
+      answer: (answer || trimmed).trim(),
+      thinking: thinking.trim(),
+    };
+  } catch {
+    return { answer: trimmed, thinking: "" };
   }
 }
