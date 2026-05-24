@@ -27,6 +27,7 @@ import {
 import { TavilyAdapter } from "./adapters/tavily.ts";
 import { FilesystemAdapter } from "./adapters/filesystem.ts";
 import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
+import { PlaywrightAdapter } from "./adapters/playwright.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -47,6 +48,7 @@ const ADAPTERS = new Map<McpServerId, ToolAdapter>();
 ADAPTERS.set("tavily", new TavilyAdapter());
 ADAPTERS.set("filesystem", new FilesystemAdapter());
 ADAPTERS.set("github", new ComposioGithubAdapter());
+ADAPTERS.set("playwright", new PlaywrightAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
