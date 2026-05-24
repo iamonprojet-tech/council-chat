@@ -35,6 +35,16 @@ const DANGEROUS_PATTERNS: { regex: RegExp; reason: string; severity: SafetyDecis
   { regex: /\b(?:force.?push|hard.?reset|delete.?repo)\b/i, reason: "github destructive op forbidden", severity: "critical" },
   { regex: /\.github\/workflows\/.*\.(?:yml|yaml)\b/i, reason: "github workflow file forbidden", severity: "critical" },
   { regex: /\b(?:SECRETS\.|GITHUB_TOKEN)\b/, reason: "github secrets / token exfil pattern", severity: "critical" },
+  // PR77 — patterns Playwright / browser (ASI03 navigation + ASI06 credential exfil)
+  // NB : on utilise \b et non ^ car checkDangerousPatterns matche contre
+  // un blob "key=value\nkey=value" — anchorer en début ne fonctionne pas.
+  { regex: /\bjavascript:/i, reason: "javascript: scheme forbidden (XSS)", severity: "critical" },
+  { regex: /\bdata:[^,]*base64/i, reason: "data: base64 scheme forbidden", severity: "critical" },
+  // NOTE : file:// est déjà couvert plus haut par le pattern PR74 ; redundance volontaire
+  // pour clarté docs PR77.
+  { regex: /<script\b[^>]*>/i, reason: "script tag injection forbidden", severity: "critical" },
+  { regex: /\bdocument\.(?:cookie|localStorage)\b/i, reason: "browser storage access forbidden", severity: "high" },
+  { regex: /\bnavigator\.(?:credentials|geolocation)\b/i, reason: "navigator credentials/geo forbidden", severity: "high" },
 ];
 
 function stringify(value: unknown): string {

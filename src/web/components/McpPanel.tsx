@@ -112,6 +112,9 @@ export function McpPanel({ conversationId }: McpPanelProps): React.ReactElement 
         Default : tous les serveurs sont <strong>désactivés</strong>. Activez seulement les serveurs et scopes nécessaires.
         Chaque appel passe par un safety hook obligatoire et est audit-logged.
       </p>
+      <p className="muted mcp-pr77-hint">
+        PR77 : <code>playwright</code> (browser:* tools, headless Chromium, URL allowlist) inscrit au registry — wiring routes en PR77.1.
+      </p>
       <ul className="mcp-server-list">
         {status.servers.map((srv) => {
           const allScopes = Array.from(new Set(srv.tools.flatMap((t) => t.requiredScopes)));
