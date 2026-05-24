@@ -3,6 +3,7 @@ import type { Settings } from "../lib/api.ts";
 import type { ConnectorInfo } from "../lib/types.ts";
 import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
+import { Council } from "../pages/Settings/Council.tsx";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -43,41 +44,11 @@ export function SettingsPanel(props: Props): React.ReactElement {
         </button>
       </div>
       <div className="drawer__body">
-        <div className="section-title">Connecteurs IA</div>
-        <div className="note">
-          Chaque connecteur a un <b>kill switch</b> : désactive-le pour l'exclure
-          instantanément du conseil.
-        </div>
-        {props.connectors.map((c) => (
-          <div className="connector-row" key={c.id}>
-            <div className="connector-row__main">
-              <div className="connector-row__name">
-                {c.displayName} <span className="msg__badge">{c.kind}</span>
-              </div>
-              <div
-                className={`connector-row__detail ${
-                  c.health
-                    ? c.health.ok
-                      ? "connector-row__detail--ok"
-                      : "connector-row__detail--ko"
-                    : ""
-                }`}
-              >
-                {c.health ? c.health.detail : "santé non vérifiée"}
-              </div>
-            </div>
-            <button
-              className={`switch ${c.enabled ? "switch--on" : ""}`}
-              title={c.enabled ? "activé — cliquer pour couper" : "désactivé (kill switch)"}
-              onClick={() => props.onKill(c.id, c.enabled)}
-            />
-          </div>
-        ))}
-        <div className="row-actions">
-          <button className="btn btn--sm" onClick={props.onRefresh}>
-            Rafraîchir les santés
-          </button>
-        </div>
+        <Council
+          connectors={props.connectors}
+          onKill={props.onKill}
+          onRefresh={props.onRefresh}
+        />
 
         <div className="section-title">Executor — dossiers autorisés</div>
         <div className="note">

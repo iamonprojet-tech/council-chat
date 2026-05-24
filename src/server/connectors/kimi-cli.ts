@@ -49,7 +49,7 @@ export class KimiCliConnector implements Connector {
         "--prompt", prompt,
         "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
       ],
-      { timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.kimi) },
+      { timeoutMs: 30_000, env: safeEnv(ENV_PROFILES.kimi) },
     );
     if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
       throw new Error(

@@ -8,16 +8,27 @@ import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
+import { DeepSeekApiConnector } from "./deepseek_api.ts";
+import { GrokApiConnector } from "./grok_api.ts";
+import { MistralApiConnector } from "./mistral_api.ts";
+import { QwenApiConnector } from "./qwen_api.ts";
+import { LlamaApiConnector } from "./llama_api.ts";
+import { BobyLocalConnector } from "./boby-local.ts";
 import { OllamaConnector } from "./ollama.ts";
 import { PerplexityChatConnector } from "./perplexity-chat.ts";
 
-// Conseil 100% CLI officiels + modèles locaux + Perplexity HTTP
-// (gated par PERPLEXITY_API_KEY, appels routés via MCP security layer).
+// Conseil 100% 10 IAs + utility/local/mock connectors
 const CONNECTORS: Connector[] = [
   new ClaudeCliConnector(),
   new CodexCliConnector(),
   new GeminiCliConnector(),
   new KimiCliConnector(),
+  new DeepSeekApiConnector(),
+  new GrokApiConnector(),
+  new MistralApiConnector(),
+  new QwenApiConnector(),
+  new LlamaApiConnector(),
+  new BobyLocalConnector(),
   new OllamaConnector(), // modèle généraliste local (cf. OLLAMA_MODEL)
   new OllamaConnector({
     id: "deepseek",

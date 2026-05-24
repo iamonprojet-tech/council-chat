@@ -815,6 +815,25 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     tier2Enabled: tier2Enabled(),
   }));
 
+  app.get("/api/council/pool", async () => {
+    const poolIds = [
+      "claude",
+      "codex",
+      "gemini",
+      "kimi",
+      "deepseek_api",
+      "grok_api",
+      "mistral_api",
+      "qwen_api",
+      "llama_api",
+      "boby-local",
+    ];
+    const infos = await allConnectorInfo();
+    return {
+      connectors: infos.filter((c) => poolIds.includes(c.id)),
+    };
+  });
+
   app.post("/api/connectors/:id/health", async (req) => {
     const { id } = req.params as { id: string };
     const c = getConnector(id);

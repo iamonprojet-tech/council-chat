@@ -1,0 +1,113 @@
+import type {
+  AskRequest,
+  Connector,
+  HealthStatus,
+  ReplyChunk,
+  ReplyHandle,
+} from "./types.ts";
+import { toRoleMessages } from "./prompt.ts";
+import { BobyLocalAdapter } from "../mcp/gateway/adapters/boby_local.ts";
+
+function getMockResponse(req: AskRequest, displayName: string): string {
+  const sys = (req.system ?? "").toLowerCase();
+  const q = req.prompt.trim().slice(0, 180);
+  if (sys.includes("critique") || sys.includes("réagis")) {
+    return `[${displayName} (Mock)] boby-local réagit : Les contraintes de la sandbox doivent être strictement respectées lors de la modification de « ${q} ».`;
+  }
+  if (sys.includes("synthèse") || sys.includes("juge")) {
+    return `[${displayName} (Mock)] Synthèse boby-local : Je préconise d'écrire des scripts isolés pour valider le comportement de « ${q} ».`;
+  }
+  return `[${displayName} (Mock)] Réponse simulée de boby-local. Demande : « ${q} ». (BOBY_LOCAL_VLLM_URL manquante)`;
+}
+
+export class BobyLocalConnector implements Connector {
+  readonly id = "boby-local";
+  readonly displayName = "boby-local";
+  readonly tier = 1 as const;
+  readonly kind = "http";
+
+  private readonly adapter = new BobyLocalAdapter();
+
+  requiresManualLogin(): boolean {
+    return false;
+  }
+  supportsGroupDebate(): boolean {
+    return true;
+  }
+  supportsStreaming(): boolean {
+    return false; // Adapter runs with stream: false
+  }
+
+  async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    if (!this.adapter.isConnected()) {
+      await this.adapter.connect().catch(() => {});
+    }
+    return {
+      connectorId: this.id,
+      internal: {
+        messages: toRoleMessages(req),
+        signal: req.signal,
+        req,
+      },
+    };
+  }
+
+  async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
+    const { messages, signal, req } = handle.internal as {
+      messages: ReturnType<typeof toRoleMessages>;
+      signal?: AbortSignal;
+      req: AskRequest;
+    };
+
+    const vllmUrl = process.env.BOBY_LOCAL_VLLM_URL || "";
+    if (!vllmUrl) {
+      // Mock mode
+      const mockText = getMockResponse(req, this.displayName);
+      for (const token of mockText.split(/(\s+)/)) {
+        if (signal?.aborted) return;
+        yield { delta: token };
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return;
+    }
+
+    if (!this.adapter.isConnected()) {
+      const conn = await this.adapter.connect();
+      if (!conn.ok) {
+        throw new Error(`boby-local adapter connection failed: ${conn.error}`);
+      }
+    }
+
+    const res = await this.adapter.call("boby_local.chat", { messages });
+    if (!res.ok) {
+      throw new Error(`boby-local échec : ${res.error}`);
+    }
+
+    const data = res.data as any;
+    const content = data?.choices?.[0]?.message?.content ?? "";
+    yield { delta: content };
+  }
+
+  async healthCheck(): Promise<HealthStatus> {
+    const vllmUrl = process.env.BOBY_LOCAL_VLLM_URL || "";
+    if (!vllmUrl) {
+      return {
+        ok: false,
+        detail: "boby-local: BOBY_LOCAL_VLLM_URL non configuré (mode simulation actif).",
+      };
+    }
+    if (!this.adapter.isConnected()) {
+      const res = await this.adapter.connect();
+      if (!res.ok) {
+        return {
+          ok: false,
+          detail: `boby-local connection failed: ${res.error}`,
+        };
+      }
+    }
+    return {
+      ok: true,
+      detail: `boby-local connecté à ${vllmUrl}`,
+    };
+  }
+}

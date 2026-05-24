@@ -57,7 +57,7 @@ export class CodexCliConnector implements Connector {
         "--json",
         prompt,
       ],
-      { cwd, timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
+      { cwd, timeoutMs: 30_000, env: safeEnv(ENV_PROFILES.codex) },
     );
     if (r.code !== 0 && !r.stdout.trim()) {
       throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
