@@ -203,4 +203,10 @@ Actions :
 2. `git checkout main && git merge --no-ff feat/pr-asi01-defense-in-depth`.
 3. `git tag -a v0.79.0 -m "PR79 — ASI01 defense-in-depth routing"`.
 
-Commit hash + tag SHA inscrits ci-dessous après push.
+Pushed :
+
+```
+commit 8561ff6  PR79: ASI01 defense-in-depth routing (exclude gemini on HIGH)
+merge   93a3112  Merge PR79: ASI01 defense-in-depth (v0.79.0)
+tag     v0.79.0  pushed to origin
+```
