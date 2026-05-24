@@ -12,7 +12,7 @@ dpo_beta: 0.1
 datasets:
   - path: /workspace/classroom/datasets/filtered/preference_pairs.jsonl
     type: chat_template
-    field_prompt: prompt
+    field_messages: prompt
     field_chosen: chosen
     field_rejected: rejected
 chat_template: chatml
@@ -47,4 +47,3 @@ flash_attention: true
 logging_steps: 5
 saves_per_epoch: 1
 seed: 43
-

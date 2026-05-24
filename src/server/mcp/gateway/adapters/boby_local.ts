@@ -5,7 +5,7 @@
 
 import type { McpServerId, ToolAdapter, ToolCallResult, ToolSpec } from "../types.ts";
 
-const DEFAULT_VLLM_URL = "http://213.173.111.111:8000";
+const DEFAULT_VLLM_URL = "http://127.0.0.1:18000";
 const DEFAULT_MODEL = "boby-code";
 const TIMEOUT_MS = 120_000;
 
@@ -122,4 +122,3 @@ export class BobyLocalAdapter implements ToolAdapter {
     }
   }
 }
-

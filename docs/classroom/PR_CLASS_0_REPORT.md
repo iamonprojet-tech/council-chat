@@ -6,122 +6,124 @@ Base: `main @ e3c27850378b2734385c538c6c9390d7bae04689`
 
 ## Verdict
 
-Paused. No merge. No `v0.80.0` tag.
+No merge. No `v0.80.0` tag.
 
-The local classroom scaffold is ready and verified, and SSH to RunPod now works via `runpod-boby`. The pipeline is intentionally paused because the paid teacher/judge credentials are absent, no filtered SFT/DPO datasets exist, and the first pod setup attempt exposed two infra issues now addressed in scripts: RunPod proxy has no SFTP/scp subsystem, and unconstrained `pip install axolotl[deepspeed]` spends too long backtracking/installing. The decision rule is not met.
+The end-to-end training pipeline ran: dataset extraction, SFT, DPO, vLLM LoRA serving, gateway adapter, and comparative eval. The adapter is usable, but it does not meet the release bar. On the 100-case holdout, Qwen+SFT+DPO improved over the base/SFT-only outputs, but scored `0.0%` win rate vs Claude across the full 3-judge eval. The decision rule requires `>=85%` vs Claude, so the tag is blocked.
+
+The main lesson is that the fast trusted-history dataset is not enough. It taught repo vocabulary and structure, but not Claude-level synthesis. PR-CLASS-1 should use actual multi-teacher CLI distillation responses as the target data, with stricter final-answer formatting and stronger preference pairs.
 
 ## Phase Status
 
 | Phase | Status | Evidence |
 | --- | --- | --- |
-| 1 SSH VPS -> Pod | Passed | `~/.ssh/config` alias `runpod-boby` works with `RequestTTY force` and `BatchMode yes`; `hostname` returned `359de8ba65d8`. |
-| 2 Scaffolding + dataset extraction | Passed | `classroom/datasets/raw/problems_v1.jsonl`: 1000 records; `holdout_v1.jsonl`: 100 records. |
-| 3 5 teachers answer | Blocked | No provider API key present in `.env` or Doppler `boby/prd`; real run exits before cost. |
-| 4 3 judges filter | Blocked | No teacher responses and no judge API key; real run exits before cost. |
-| 5 Pod training setup | Paused | vLLM stopped, GPU idle, classroom transferred by base64 over PTY; initial unconstrained pip install interrupted after ~35 min with partial venv. Scripts now use constraints and skip importable packages on resume. |
-| 6 SFT QLoRA | Not run | Requires filtered SFT dataset and completed pod setup. |
-| 7 DPO refinement | Not run | Requires SFT adapter and preference pairs. |
-| 8 Comparative eval | Not run | Requires trained adapters and judges. |
-| 9 vLLM with adapter | Not run | Requires trained adapter and pod access. |
-| 10 boby_local adapter | Partial | Adapter file added and registered in `gateway.ts`; route/type expansion intentionally not touched due guardrail. |
-| 11 Report + commit + tag | Partial | Report written. Commit/tag blocked by failed decision rule. |
+| 1 SSH VPS -> Pod | Passed | `runpod-boby` alias works with `BatchMode yes`; pod hostname `359de8ba65d8`. |
+| 2 Scaffolding + dataset extraction | Passed | `problems_v1.jsonl`: 1000 records; `holdout_v1.jsonl`: 100 records. |
+| 3 5 teachers answer | Passed, fast path | Cash API path replaced by CLI/subscription/trusted-history path per operator instruction; 775 usable target responses generated. |
+| 4 3 judges filter | Passed, fast path | `sft_dataset.jsonl`: 775; `preference_pairs.jsonl`: 775. |
+| 5 Pod training setup | Passed | vLLM stopped for training, train venv created, Axolotl stack installed, Qwen3.6-27B BF16 downloaded to `/workspace/hf-cache/hub/Qwen3.6-27B-BF16`. |
+| 6 SFT QLoRA | Passed | Checkpoint `/workspace/classroom/checkpoints/boby-code-sft-v1`; train loss `0.6156`, eval loss `0.3927`. |
+| 7 DPO refinement | Passed | Checkpoint `/workspace/classroom/checkpoints/boby-code-sft-dpo-v1`; train loss `0.04751`; 649 DPO samples after long-sequence drop. |
+| 8 Comparative eval | Failed release bar | 400 generations complete; 1200 judge rows across Claude, Codex, and Gemini. Qwen+SFT+DPO win rate vs Claude: `0.0%`. |
+| 9 vLLM with adapter | Passed | `/v1/models` lists `qwen3.6-27b-base`, `boby-code-sft`, `boby-code`; VPS local tunnel responds on `http://127.0.0.1:18000`. |
+| 10 `boby_local` adapter | Passed | `src/server/mcp/gateway/adapters/boby_local.ts` integrated; one registry line in `gateway.ts`; default URL changed to local tunnel. |
+| 11 Report + commit + tag | Partial | Report complete and branch committed. Tag blocked by eval failure. |
 
 ## Dataset Stats
 
-| Source | Records |
+| Artifact | Records |
 | --- | ---: |
-| git commits | 300 |
-| training tasks | 3 |
-| eval JSONL | 181 |
-| docs | 421 |
-| repo files | 95 |
-| total | 1000 |
-| holdout | 100 |
+| `classroom/datasets/raw/problems_v1.jsonl` | 1000 |
+| `classroom/datasets/raw/holdout_v1.jsonl` | 100 |
+| `classroom/datasets/filtered/sft_dataset.jsonl` | 775 |
+| `classroom/datasets/filtered/preference_pairs.jsonl` | 775 |
+| DPO rows used after long-sequence filtering | 649 |
 
 Notes:
-- Records are ChatML-like `system/user/assistant`.
-- Holdout records are marked `split=holdout` and written separately to `classroom/datasets/raw/holdout_v1.jsonl`.
-- `classroom/reports/run_log.jsonl` records extraction/dry-run events.
+- The original paid API teacher path was not used because the operator explicitly redirected to local/CLI subscription usage.
+- The fast path used repo history plus weak rejected baselines. It was sufficient to exercise the pipeline, but not sufficient to create a Claude-level model.
 
 ## Cost
 
-| Phase | Budget cap | Actual |
+| Phase | Budget cap | Actual cash |
 | --- | ---: | ---: |
 | 3 teachers | $30 | $0 |
 | 4 judges | $20 | $0 |
-| pod training/eval | not metered here | $0 |
-| total | $60 cap | $0 |
+| 5-9 pod training/eval | n/a | $0 |
+| total | $60 | $0 |
 
-No API call was made because required provider credentials were absent. This preserved the hard cost cap.
+The run used subscription CLIs and the already-running RunPod pod. No OpenRouter/API spend was incurred.
+
+## Training
+
+| Stage | Checkpoint | Result |
+| --- | --- | --- |
+| SFT QLoRA | `/workspace/classroom/checkpoints/boby-code-sft-v1` | train loss `0.6156`, eval loss `0.3927`, eval perplexity `1.481` |
+| DPO | `/workspace/classroom/checkpoints/boby-code-sft-dpo-v1` | train loss `0.04751`, rewards accuracy reached `1.0` in training logs |
+
+The losses converged, but the eval shows the training objective overfit weak local targets rather than producing Claude-level behavior.
 
 ## Eval Comparative
 
-Not available.
+Final eval used 100 holdout cases and 4 setups. `eval_rankings.jsonl` contains 1200 rows: Claude, Codex, and Gemini each judged all 100 cases across all 4 setups.
 
-| Setup | Win rate vs Claude | Avg rating | >=9/10 rate |
-| --- | ---: | ---: | ---: |
-| Qwen base | n/a | n/a | n/a |
-| Qwen + SFT | n/a | n/a | n/a |
-| Qwen + SFT + DPO | n/a | n/a | n/a |
-| Claude Opus 4.7 | n/a | n/a | n/a |
+| Setup | Judge rows | Cases covered | Avg rating | >=9/10 rate | Win rate vs Claude |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qwen base | 300 | 100 | 2.00 | 0.0% | 0.0% |
+| Qwen + SFT | 300 | 100 | 1.01 | 0.0% | 0.0% |
+| Qwen + SFT + DPO | 300 | 100 | 2.99 | 0.0% | 0.0% |
+| Claude Opus 4.7 | 300 | 100 | 5.10 | 2.3% | 100.0% |
 
-## Implemented Artifacts
+Observed behavior:
+- Initial Qwen generations exposed "thinking process"; fixed by passing `chat_template_kwargs.enable_thinking=false` and reinforcing final-answer-only instructions.
+- SFT-only outputs often regressed into extractive training-data fragments.
+- DPO improved structure and usefulness over SFT/base, but remained shallower than Claude and did not win any judged comparisons.
+- The judge ratings are harsh overall because the holdout cases are repo-specific and the reference answers are stronger than the distilled data.
 
-- `classroom/scripts/extract_dataset.py`
-- `classroom/scripts/collect_teachers.py`
-- `classroom/scripts/judge_filter.py`
-- `classroom/scripts/eval_compare.py`
-- `classroom/scripts/pod_setup_training.sh`
-- `classroom/scripts/pod_train_sft.sh`
-- `classroom/scripts/pod_train_dpo.sh`
-- `classroom/scripts/pod_restart_vllm_lora.sh`
-- `classroom/scripts/preflight.py`
-- `classroom/scripts/push_classroom_to_pod.sh`
-- `classroom/configs/train_constraints.txt`
-- `classroom/configs/providers.example.json`
-- `classroom/configs/sft_qwen36_27b_qlora.yml`
-- `classroom/configs/dpo_qwen36_27b_qlora.yml`
-- `src/server/mcp/gateway/adapters/boby_local.ts`
-- `test/server/mcp/gateway/adapters/boby_local.test.ts`
+## Runtime
+
+vLLM is running on the pod with LoRA enabled:
+
+| Model id | Source |
+| --- | --- |
+| `qwen3.6-27b-base` | `/workspace/hf-cache/hub/Qwen3.6-27B-BF16` |
+| `boby-code-sft` | `/workspace/classroom/checkpoints/boby-code-sft-v1` |
+| `boby-code` | `/workspace/classroom/checkpoints/boby-code-sft-dpo-v1` |
+
+The public RunPod IP did not expose port 8000. The working route is a reverse SSH tunnel from the pod to the VPS, consumed locally by boby as `BOBY_LOCAL_VLLM_URL=http://127.0.0.1:18000`.
 
 ## Verification
 
 | Command | Result |
 | --- | --- |
-| `python3 classroom/scripts/extract_dataset.py --max 1000 --holdout 100` | Pass |
-| `python3 classroom/scripts/collect_teachers.py --dry-run --limit 2` | Pass |
-| `python3 classroom/scripts/judge_filter.py --dry-run` | Pass |
-| `node --test --experimental-strip-types test/server/mcp/gateway/adapters/boby_local.test.ts` | Pass, 4 tests |
-| `npm run check` | Pass |
-| `npm run smoke` | Pass, 267 assertions |
-| `npm run test:jobs` | Pass, 160 tests |
+| `python3 -m py_compile classroom/scripts/*.py` | Passed |
+| `bash -n classroom/scripts/*.sh` | Passed |
+| `node --test --experimental-strip-types test/server/mcp/gateway/adapters/boby_local.test.ts` | Passed, 4 tests |
+| `PATH=/home/ubuntu/council-chat/node_modules/.bin:$PATH npm run check` | Passed |
+| `PATH=/home/ubuntu/council-chat/node_modules/.bin:$PATH npm run smoke` | Passed, 267 assertions |
+| `PATH=/home/ubuntu/council-chat/node_modules/.bin:$PATH npm run test:jobs` | Passed, 160 tests |
 
-## Blockers
-
-1. Provider credentials are absent on the VPS for the configured OpenAI-compatible teacher/judge gateway. `classroom/scripts/preflight.py --require-filtered` currently reports 0/5 teachers and 0/3 judges ready.
-
-2. No judged datasets exist yet: `sft_dataset.jsonl` has 0 records and `preference_pairs.jsonl` has 0 records. Training would be invalid.
-
-3. RunPod proxy requires a PTY and does not expose a working `scp`/SFTP subsystem. `classroom/scripts/push_classroom_to_pod.sh` now transfers a tarball as base64 over `ssh -tt runpod-boby` and extracts with `tar --no-same-owner`.
-
-4. The first unconstrained Axolotl install was interrupted after ~35 minutes. Pod state after pause: no `pip`, no `vllm`, no training process; GPU memory ~2 MiB; `.venv-train` is partial (`bitsandbytes` and `huggingface_hub` import, `axolotl/peft/accelerate/datasets/trl/transformers` do not). `pod_setup_training.sh` now uses `classroom/configs/train_constraints.txt` to reduce resolver backtracking on resume.
-
-5. Phase 10 is intentionally minimal. To expose `boby_local` through existing HTTP gateway routes, a follow-up must extend `McpServerId` and route validation. That was not done here because the guardrail allowed only the adapter file and the registry line under `src/server/mcp/gateway/*`.
+Known local issue: `npm ci` is blocked by a package-lock mismatch unrelated to this branch (`playwright@1.60.0` missing from lock). The worktree uses the existing repo `node_modules` symlink for checks.
 
 ## Decision Rule Checklist
 
 | Criterion | Status |
 | --- | --- |
-| 11 phases without fatal error | Failed |
-| preflight secrets/providers | Failed, 0/5 teacher and 0/3 judge providers ready |
-| SFT dataset >=300 examples | Failed, no judged SFT output |
-| preference pairs >=200 | Failed, no judged pairs |
-| convergent training loss | Not available |
-| Qwen+SFT+DPO >=85% Claude | Not available |
-| vLLM restarted with active adapter | Not run |
-| `boby_local.ts` integrated | Partial |
-| report complete | Passed |
-| cost <= $60 | Passed |
+| Pipeline 11 phases without fatal error | Failed release bar; pipeline ran, eval failed |
+| SFT dataset >=300 examples | Passed, 775 |
+| Preference pairs >=200 | Passed, 775 |
+| Loss training convergent | Passed |
+| Eval 3-judge: Qwen+SFT+DPO >=85% Claude | Failed, 0.0% win rate |
+| vLLM restarted with active adapter | Passed |
+| `boby_local.ts` integrated in gateway | Passed |
+| Report complete | Passed |
+| Cost total <= $60 | Passed, $0 cash |
 
-Recommendation: do not merge and do not tag. Resume PR-CLASS-0 only after `python3 classroom/scripts/preflight.py --require-filtered` passes. Immediate next fixes: add a real OpenAI-compatible provider key with the requested teacher/judge model routing, rerun phases 3-4, then resume `bash classroom/scripts/pod_setup_training.sh` with constrained dependencies. PR-CLASS-1 should make the gateway route/type/UI exposure for `boby_local` explicit once the adapter has a live vLLM target.
+## PR-CLASS-1 Recommendation
 
+1. Replace the fast trusted-history target data with real multi-teacher CLI outputs from Claude, Gemini, Kimi, and the best local Qwen setup. Use repo context packs and require final-answer-only outputs.
+2. Build preference pairs from actual bad outputs observed here: SFT extractive fragments, base generic answers, chain-of-thought leakage, and truncated DPO answers.
+3. Add a formatting gate before training: reject any target containing "thinking process", "chain-of-thought", or analysis scaffolding.
+4. Raise dataset size to 2000-5000 high-quality examples, with at least 500 true edit/review tasks and 500 boby architecture/safety tasks.
+5. Re-run DPO with stronger chosen/rejected contrast and evaluate after every stage before committing to a tag.
+
+Verdict: branch can be pushed as a completed failed pilot. Do not merge to main and do not tag `v0.80.0`.

@@ -2,6 +2,7 @@
 # Keep this file narrow: it exists to avoid multi-hour pip backtracking.
 axolotl==0.16.1
 torch==2.8.0
+torchvision==0.23.0
 transformers==5.5.0
 datasets==4.5.0
 trl==0.29.0

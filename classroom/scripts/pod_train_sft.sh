@@ -10,12 +10,15 @@ if [ ! -d /workspace ]; then
   for arg in "$@"; do
     REMOTE_ARGS="$REMOTE_ARGS $(printf "%q" "$arg")"
   done
-  exec ssh -tt "$ALIAS" "bash /workspace/classroom/scripts/$(basename "$0")$REMOTE_ARGS"
+  printf 'bash /workspace/classroom/scripts/%s%s\nexit\n' "$(basename "$0")" "$REMOTE_ARGS" | exec ssh -tt "$ALIAS"
 fi
 
 source /workspace/personal-ai-os/.venv-train/bin/activate
 export HF_HOME=/workspace/hf-cache
+export WANDB_MODE=disabled
+export WANDB_DISABLED=true
+export DISABLE_MLFLOW_INTEGRATION=true
+export TOKENIZERS_PARALLELISM=false
 mkdir -p /workspace/classroom/reports
 
 axolotl train /workspace/classroom/configs/sft_qwen36_27b_qlora.yml 2>&1 | tee /workspace/classroom/reports/sft_train.log
-
