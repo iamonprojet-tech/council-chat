@@ -76,6 +76,7 @@ import {
   getBobyContextMeta,
   reloadBobyContext,
 } from "./prompts/boby_context.ts";
+import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
@@ -1664,6 +1665,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     bobyContextEnabled: isBobyContextEnabled(),
     bobyContextVerbosity: getVerbosity(),
     bobyContextMeta: getBobyContextMeta(),
+    perfMode: isPerfModeEnabled(),
     port: PORT,
   }));
 
@@ -1716,6 +1718,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/admin/reload-context", async () => {
     const meta = reloadBobyContext();
     return { ok: true, meta };
+  });
+
+  // PR-C v0.89.1 — Toggle Performance Mode (default ON pour user Bibi)
+  app.post("/api/settings/perf-mode", async (req) => {
+    const { enabled } = (req.body ?? {}) as { enabled?: boolean };
+    if (typeof enabled === "boolean") setPerfModeEnabled(enabled);
+    return { ok: true, perfMode: isPerfModeEnabled() };
   });
 
   app.post("/api/settings/allowed-root", async (req, reply) => {
