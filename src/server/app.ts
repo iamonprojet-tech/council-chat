@@ -66,6 +66,7 @@ import { registerTerminalRoutes } from "./routes/terminal.ts";
 import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { registerToolsV2Routes } from "./mcp/gateway/routes_v2.ts";
 import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
+import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
@@ -80,6 +81,7 @@ import {
 } from "./prompts/boby_context.ts";
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
+import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
@@ -1809,6 +1811,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMcpGatewayRoutes(app);
   // PR-OMEGA PR-1 v0.86.0 — Tool Gateway central API /api/tools/* + bootstrap
   registerToolsV2Routes(app);
+  // v0.96 — External MCP servers (HTTP/stdio JSON-RPC) + discovery.
+  registerMcpExternalRoutes(app);
   bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
@@ -1818,6 +1822,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   bootstrapIntegrationsTools();
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
   registerWorkflowsRoutes(app);
+  // PR-B v0.96 — Project lifecycle + templates (Kimi)
+  registerProjectLifecycleRoutes(app);
   // PR-ROCKET v0.95.0 — Autonomy daemon (scan health/logs/PRs → propose workflows pending_approval)
   // Default OPT-IN : ne démarre que si setting "autonomy.daemon.enabled" = true.
   registerAutonomyRoutes(app);

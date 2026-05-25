@@ -1,0 +1,335 @@
+import React, { useEffect, useState } from "react";
+import { api } from "../lib/api.ts";
+import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
+import { 
+  Plus, 
+  RefreshCw, 
+  Trash2, 
+  Play, 
+  ChevronDown, 
+  ChevronRight, 
+  Settings, 
+  ShieldCheck, 
+  ShieldAlert,
+  Server,
+  Key
+} from "lucide-react";
+
+export function ConnectorsAdmin(): React.ReactElement {
+  const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
+  const [legacyTools, setLegacyTools] = useState<ToolRegistryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showAddMcp, setShowAddMcp] = useState(false);
+  const [showConfigLegacy, setShowConfigLegacy] = useState<string | null>(null);
+  const [expandedServer, setExpandedServer] = useState<string | null>(null);
+
+  // Form states
+  const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as "http" | "stdio", endpoint: "", auth_token: "" });
+  const [legacyValue, setLegacyValue] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const fetchData = async () => {
+    setLoading(true);
+    try {
+      // Fix cross-audit Codex : on récupère TOUS les tools du registry,
+      // pas seulement pending — sinon les ready (configurés) disparaissent
+      // de la liste. L'UI filtre côté client si besoin.
+      const [mcpRes, allRes] = await Promise.all([
+        api.listMcpServers(),
+        api.listTools()
+      ]);
+      setMcpServers(mcpRes.servers || []);
+      setLegacyTools(allRes.tools || []);
+    } catch (e) {
+      console.error("Failed to fetch connectors:", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const handleAddMcp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await api.addMcpServer(newMcp);
+      if (res.ok) {
+        setShowAddMcp(false);
+        setNewMcp({ name: "", transport: "http", endpoint: "", auth_token: "" });
+        fetchData();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestMcp = async (id: string) => {
+    const res = await api.testMcpServer(id);
+    alert(res.ok ? "Test réussi : " + (res.health.detail || "OK") : "Test échoué");
+    fetchData();
+  };
+
+  const handleRefreshMcp = async (id: string) => {
+    await api.refreshMcpTools(id);
+    fetchData();
+  };
+
+  const handleDeleteMcp = async (id: string) => {
+    if (!confirm("Supprimer ce serveur MCP ?")) return;
+    const res = await api.deleteMcpServer(id);
+    if (res.ok) fetchData();
+  };
+
+  const handleConfigLegacy = async (serviceName: string) => {
+    setBusy(true);
+    try {
+      const res = await api.setToolCredential(serviceName, "api_key", legacyValue);
+      if (res.ok) {
+        setShowConfigLegacy(null);
+        setLegacyValue("");
+        fetchData();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) return <div className="p-8 text-muted">Chargement des connecteurs...</div>;
+
+  return (
+    <div className="connectors-admin p-6 max-w-5xl mx-auto space-y-12 overflow-y-auto h-full">
+      {/* SECTION A: MCP SERVERS */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Server className="text-accent" size={24} />
+            <h2 className="text-xl font-bold">MCP Servers</h2>
+          </div>
+          <button 
+            className="btn btn--primary flex items-center gap-2"
+            onClick={() => setShowAddMcp(true)}
+          >
+            <Plus size={16} /> Add MCP Server
+          </button>
+        </div>
+        
+        <div className="grid gap-4">
+          {mcpServers.length === 0 && (
+            <div className="p-8 border border-dashed border-border rounded-xl text-center text-muted">
+              Aucun serveur MCP configuré.
+            </div>
+          )}
+          {mcpServers.map(server => (
+            <div key={server.id} className="bg-panel rounded-xl border border-border overflow-hidden">
+              <div className="p-4 flex items-center justify-between">
+                <div className="flex items-center gap-4">
+                  <button 
+                    onClick={() => setExpandedServer(expandedServer === server.id ? null : server.id)}
+                    className="text-muted hover:text-text"
+                  >
+                    {expandedServer === server.id ? <ChevronDown size={20} /> : <ChevronRight size={20} />}
+                  </button>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold">{server.name}</span>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        server.install_status === 'installed' ? 'bg-green/10 text-green border border-green/20' : 
+                        server.install_status === 'error' ? 'bg-red/10 text-red border border-red/20' : 
+                        'bg-amber/10 text-amber border border-amber/20'
+                      }`}>
+                        {server.install_status}
+                      </span>
+                    </div>
+                    <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
+                  </div>
+                </div>
+                
+                <div className="flex items-center gap-6">
+                  <div className="text-right">
+                    <div className="text-sm font-bold">{server.tools_count}</div>
+                    <div className="text-[10px] uppercase text-muted tracking-wider">Tools</div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button className="btn btn--sm flex items-center gap-1" onClick={() => handleTestMcp(server.id)}>
+                      <Play size={12} /> Test
+                    </button>
+                    <button className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
+                      <RefreshCw size={12} /> Refresh
+                    </button>
+                    <button className="btn btn--sm btn--ghost text-red hover:bg-red/10" onClick={() => handleDeleteMcp(server.id)}>
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+              
+              {expandedServer === server.id && server.tools && (
+                <div className="bg-cc-bg-deep border-t border-border p-4 space-y-2">
+                  <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Tools discovered</h4>
+                  <div className="grid grid-cols-2 gap-2">
+                    {server.tools.map(tool => (
+                      <div key={tool.name} className="p-2 bg-panel-2 rounded border border-border-soft">
+                        <div className="font-bold text-xs">{tool.name}</div>
+                        <div className="text-[10px] text-muted-dim line-clamp-1">{tool.description}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* SECTION B: LEGACY API KEYS */}
+      <section className="space-y-4">
+        <div className="flex items-center gap-3">
+          <Key className="text-amber" size={24} />
+          <h2 className="text-xl font-bold">Legacy API Keys</h2>
+        </div>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {legacyTools.length === 0 && (
+            <div className="col-span-full p-8 border border-dashed border-border rounded-xl text-center text-muted">
+              Toutes les API keys legacy sont configurées ou aucun service en attente.
+            </div>
+          )}
+          {/* Grouping logic by server_id could be added here if needed */}
+          {legacyTools.map(tool => (
+            <div key={tool.id} className="bg-panel p-4 rounded-xl border border-border flex flex-col justify-between space-y-4">
+              <div className="flex justify-between items-start">
+                <div>
+                  <div className="font-bold capitalize">{tool.server_id}</div>
+                  <div className="text-xs text-muted line-clamp-2">{tool.description}</div>
+                </div>
+                {tool.status === 'ready' ? 
+                  <ShieldCheck className="text-green" size={20} /> : 
+                  <ShieldAlert className="text-amber" size={20} />
+                }
+              </div>
+              
+              <div className="flex gap-2">
+                <button 
+                  className="btn btn--sm flex-1 flex items-center justify-center gap-2"
+                  onClick={() => setShowConfigLegacy(tool.server_id)}
+                >
+                  <Settings size={14} /> Configurer
+                </button>
+                <button 
+                  className="btn btn--sm btn--ghost"
+                  onClick={async () => {
+                    const res = await api.testToolService(tool.server_id);
+                    alert(res.ok ? "Service opérationnel" : "Erreur: " + res.detail);
+                  }}
+                >
+                  Tester
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* MODAL: ADD MCP */}
+      {showAddMcp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <form onSubmit={handleAddMcp} className="p-6 space-y-4">
+              <h3 className="text-lg font-bold">Add MCP Server</h3>
+              
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-muted uppercase">Name</label>
+                <input 
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  value={newMcp.name}
+                  onChange={e => setNewMcp({...newMcp, name: e.target.value})}
+                  placeholder="e.g. My Custom Server"
+                  required
+                />
+              </div>
+              
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-muted uppercase">Transport</label>
+                <select 
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  value={newMcp.transport}
+                  onChange={e => setNewMcp({...newMcp, transport: e.target.value as "http" | "stdio"})}
+                >
+                  <option value="http">HTTP</option>
+                  <option value="stdio">Stdio</option>
+                </select>
+              </div>
+              
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-muted uppercase">Endpoint / Command</label>
+                <input 
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  value={newMcp.endpoint}
+                  onChange={e => setNewMcp({...newMcp, endpoint: e.target.value})}
+                  placeholder="http://localhost:3000/mcp or npx @modelcontextprotocol/server-memory"
+                  required
+                />
+              </div>
+              
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-muted uppercase">Auth Token (optional)</label>
+                <input 
+                  type="password"
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  value={newMcp.auth_token}
+                  onChange={e => setNewMcp({...newMcp, auth_token: e.target.value})}
+                  placeholder="Bearer token..."
+                />
+              </div>
+              
+              <div className="flex gap-3 pt-2">
+                <button type="button" className="btn flex-1" onClick={() => setShowAddMcp(false)}>Cancel</button>
+                <button type="submit" className="btn btn--primary flex-1" disabled={busy}>
+                  {busy ? "Adding..." : "Add Server"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIG LEGACY */}
+      {showConfigLegacy && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="p-6 space-y-4">
+              <h3 className="text-lg font-bold">Configurer {showConfigLegacy}</h3>
+              <p className="text-sm text-muted">Saisissez votre clé d'API pour activer ce service.</p>
+              
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-muted uppercase">Clé d'API / Token</label>
+                <input 
+                  type="password"
+                  autoFocus
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  value={legacyValue}
+                  onChange={e => setLegacyValue(e.target.value)}
+                  placeholder="sk-..."
+                />
+              </div>
+              
+              <div className="flex gap-3 pt-2">
+                <button className="btn flex-1" onClick={() => setShowConfigLegacy(null)}>Annuler</button>
+                <button 
+                  className="btn btn--primary flex-1" 
+                  onClick={() => handleConfigLegacy(showConfigLegacy)}
+                  disabled={busy || !legacyValue.trim()}
+                >
+                  {busy ? "Enregistrement..." : "Enregistrer"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -36,6 +36,49 @@ export interface Message {
   created_at: string;
 }
 
+export interface McpServer {
+  id: string;
+  name: string;
+  transport: "http" | "stdio";
+  endpoint: string;
+  install_status: "pending" | "installed" | "error";
+  tools_count: number;
+  tools?: Array<{ name: string; description?: string }>;
+}
+
+export interface ToolRegistryItem {
+  id: string;
+  server_id: string;
+  name: string;
+  description: string;
+  status: "ready" | "pending";
+}
+
+export interface ProjectTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  ask_for: Array<{
+    name: string;
+    label: string;
+    type: "string" | "text" | "select";
+    options?: string[];
+    required: boolean;
+  }>;
+}
+
+export interface ProjectV2 extends Project {
+  status: "idle" | "planning" | "building" | "review" | "deployed" | "failed";
+  template_id: string;
+  last_workflow_id: string | null;
+  created_at: string;
+  progress?: {
+    done: number;
+    total: number;
+  };
+}
+
 export interface HealthStatus {
   ok: boolean;
   detail: string;

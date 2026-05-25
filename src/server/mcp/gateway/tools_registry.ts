@@ -75,6 +75,11 @@ const FORCED_DEV_TOOL_POLICY: Record<string, {
   "git.commit": { risk_level: "high", capabilities: ["irreversible"] },
   "gh.create_pr": { risk_level: "high", capabilities: ["external_write", "credential_required"] },
   "npm.test": { risk_level: "medium", capabilities: [] },
+  // PR-PROJECTS v0.96 — extensions gh + nouveau higgsfield
+  "gh.issue": { risk_level: "high", capabilities: ["external_write", "credential_required"] },
+  "gh.merge_pr": { risk_level: "high", capabilities: ["irreversible", "external_write", "credential_required"] },
+  "gh.release_create": { risk_level: "high", capabilities: ["external_write", "credential_required", "irreversible"] },
+  "higgsfield.generate_video": { risk_level: "medium", capabilities: ["external_write", "credential_required", "monetary"] },
 };
 
 interface DbRow {
