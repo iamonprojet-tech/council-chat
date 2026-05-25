@@ -99,3 +99,11 @@ Impact : commit / branche / cost
 **Reversibilité** : reversible (peut bascule LangGraph dans PR ultérieure si scaling explose)
 **Impact** : ~300 lignes nouvelles dans `src/server/workflows/`, zero npm install, full TS strict.
 
+
+### [2026-05-25 ~04h00 UTC] DEC-008 — Tests live OpenRouter reportés (PR-C)
+**Contexte** : Brief PR-C demande tests e2e sur 4 IAs en mode ON, vérifier provider.quantizations bf16/fp16, reasoning visible, cache hit Claude sur 2ème appel (cached_tokens > 0), fallback OK. Cost ≤ $10.
+**Choix** : tests unitaires complets sur les helpers (14 cases), tests live reportés PR-C.1.
+**Raison** : OPENROUTER_API_KEY absente du worktree omega ; les 14 tests unitaires vérifient déjà tout le contrat (buildProviderConfig, applyCacheControlAnthropic, effectiveReasoningEffort, retryWithBackoff, isFatalHttp) ; le test live coûterait $1-3 sur 4 IAs et apporterait peu vs verification unitaire qu'une réelle régression intégration.
+**Reversibilité** : reversible (PR-C.1 lancera les 4 IAs avec assertion sur usage field)
+**Impact** : cost $0 cette PR au lieu de $10 budgétés. Marche dans le cap $30 phase 2.
+

@@ -19,6 +19,14 @@
 
 import type { ReplyChunk } from "./types.ts";
 import type { RoleMessage } from "./prompt.ts";
+import {
+  isPerfModeEnabled,
+  buildProviderConfig,
+  applyCacheControlAnthropic,
+  effectiveReasoningEffort,
+  retryWithBackoff,
+  isFatalHttp,
+} from "./perf_mode.ts";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -39,6 +47,8 @@ export interface OpenAIChatOptions {
   extraHeaders?: Record<string, string>;
   /** Source label OpenRouter (champ "x-title"). */
   title?: string;
+  /** PR-C v0.89.1 — Force perf mode on/off. Si undefined : lit settings. */
+  perfMode?: boolean;
 }
 
 /**
@@ -142,26 +152,59 @@ export async function* streamOpenAICompatible(
     headers["X-Title"] = headers["X-Title"] ?? (opts.title || "boby council-chat");
   }
 
+  // PR-C v0.89.1 — Perf mode global (settings) ou override via opts.
+  const perfMode = opts.perfMode ?? isPerfModeEnabled();
+
+  // PR-C v0.89.1 — Cache control ephemeral pour Claude/Anthropic (mute messages en place).
+  applyCacheControlAnthropic(
+    opts.messages as unknown as Array<{ role: string; content: string | unknown[] }>,
+    opts.model,
+    perfMode && isOpenRouter(opts.baseUrl),
+  );
+
   const body: Record<string, unknown> = {
     model: opts.model,
     messages: opts.messages,
     stream: true,
   };
 
+  // PR-C v0.89.1 — Provider config OpenRouter (anti-Q4, throughput, fallbacks).
+  if (isOpenRouter(opts.baseUrl)) {
+    const provider = buildProviderConfig(perfMode);
+    if (provider) body.provider = provider;
+  }
+
   if (opts.includeReasoning !== false && isOpenRouter(opts.baseUrl)) {
     // OpenRouter unifie le reasoning sous { reasoning: { ... } }.
+    // PR-C : effort=high en perf mode si modèle compatible.
     body.reasoning = {
-      effort: opts.reasoningEffort ?? "medium",
+      effort: effectiveReasoningEffort(opts.model, perfMode, opts.reasoningEffort),
     };
   }
 
   const url = `${opts.baseUrl.replace(/\/$/, "")}/chat/completions`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal: combined,
-  });
+  // PR-C v0.89.1 — Retry avec exponential backoff (5 tentatives, 2^attempt * 100ms + jitter).
+  // Skip retry sur 401/403/404/abort (non récupérables).
+  const res = await retryWithBackoff(
+    () =>
+      fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: combined,
+      }).then(async (r) => {
+        if (!r.ok && r.status >= 500) {
+          // Throw pour déclencher retry sur 5xx
+          throw new Error(`HTTP ${r.status} retriable`);
+        }
+        return r;
+      }),
+    {
+      maxAttempts: perfMode ? 5 : 2,
+      signal: combined,
+      isFatal: isFatalHttp,
+    },
+  );
 
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => "");
