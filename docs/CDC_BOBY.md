@@ -388,3 +388,61 @@ PR-HEALTH-MONITOR-UI (v0.89.4) : widget Settings + sparkline 24h + toggle on/off
 - Repair `sudo systemctl restart boby-vllm-tunnel` maintenant autorisé depuis boby
 - Re-test e2e complet non refait pour ne pas perturber prod 2× ; prochaine panne réelle validera
 - Autres protections systemd conservées (ProtectSystem strict, ProtectHome read-only, PrivateTmp, ReadWritePaths restreint, sudoers limité 1 commande)
+
+---
+## UPDATE 2026-05-25 ~12h50 UTC — BRIEF 1 LIVRÉ (v0.89.4 + v0.90.0)
+
+Livré par Claude Code (Opus 4.7, 1M ctx) — branche `feat/pr-stab-tools-25mai` pushée. 2 tags : `v0.89.4` (sécu) + `v0.90.0` (tools dispatch live). Durée wall-time : **~2h** (budget 4h, sous le cap).
+
+### Phase A — Stabilisation (commit f77df0e)
+
+- **A1 boby-local 32K context** : doc complète `docs/runbooks/boby-local-context-upgrade.md`. Bloqué côté Claude (pas accès SSH pod RunPod) → procédure manuelle pour Bibi (docker run --max-model-len 32768).
+- **A2-A4 CLIs timeouts** : bump 30s→60s (claude-cli, gemini-cli, kimi-cli, codex-cli). Tous les CLIs répondent OK standalone (1-2s) — le timeout 30s était la cause du symptôme sur prompts longs council.
+- **A5 Mistral mock leak** (CRITIQUE) : `prompt.ts` filtre les turns history contenant `(Mock)` avant envoi LLM. AVANT: Mistral/Llama regurgitaient "Claude: [Mock]..." parce que l'history contenait des réponses mock antérieures.
+- **A6 Llama agency hallucination** : `constitution.md` section "Agency réelle vs apparente" appendée. Liste explicite des actions interdites + phrases interdites ("je vais demander à l'admin de…"). Restart boby pour invalider cache.
+
+### Phase B — Sécurité Codex P1/P2 (commit 39b9ad0, tag v0.89.4)
+
+- **B1 safeAgentEnv whitelist** : `src/server/jobs/safe-env.ts` — env whitelist par profil agent (claude-code/codex/gemini/kimi/shell). AVANT: `runner.ts` exposait BOBY_GATEWAY_KEY, DOPPLER_*, OPENROUTER_* aux agents spawnés. MAINTENANT: profil inconnu → erreur (pas de fallback permissif). 8/8 tests ✓.
+- **B2 EVAL_MODE bypass scope** : `app.ts` — bypass auth limité à `/api/eval/*` (avant : aussi `/api/mcp/gateway/*`, risque si flag oublié activé). Warning au boot si flag actif + NODE_ENV=production.
+- **B3 BOBY_GATEWAY_KEY obligatoire prod** : `credentials.ts` — NODE_ENV=production + clé absente → FATAL + process.exit(1). Dev : fallback DB autorisé avec warn. `docs/runbooks/secrets-setup.md` créé (procédure Doppler + rotation). 3/3 tests ✓.
+
+### Phase C — Tools dispatch live (commit 6ebe49e, tag v0.90.0)
+
+- **C1 Fix `/api/tools/invoke`** : `routes_v2.ts:284` AVANT strippait le namespace (`tavily.search` → `search`) cassant le matching adapter. MAINTENANT: tool_id passé intact. Validé via test live avec fetch stub.
+- **C2 Integrations live dispatch** : slack/telegram/pennylane routés via `integrations/service.ts.invokeTool` directement (pas de ToolAdapter par intégration). `LIVE_INTEGRATIONS = ["slack", "telegram", "pennylane"]`.
+- **C3 Perplexity adapter** : `adapters/perplexity.ts` créé. 2 modes: quick (sonar) ou deep (sonar-deep-research). REST `/chat/completions` style OpenAI. Recency filter + citations. `McpServerId` += perplexity + boby_local (cast retiré). `bootstrap.ts` : catégorie search, risk low, tags ["search","web","research","deep-research","sourced"].
+- **C4 Tests dispatch** : `dispatch.test.ts` 5/5 tests e2e (fetch stub) — tavily full name, perplexity quick+deep, missing API key, unknown tool 404.
+
+### Tests e2e finaux
+- **tsc strict** : 0 erreur sur tout le repo.
+- **Tests neufs** : prompt + safe-env + credentials.prod + dispatch = 20/20 ✓.
+- **Smoke test:jobs** : 170/170 ✓.
+- **boby /health** : `{"ok":true,"version":"0.90.0","uptime_s":...}`.
+- **Down time** : 3 restart de boby pendant la session, jamais >5s consécutives.
+
+### Budget consommé
+- API externe live : **$0** (tous les tests utilisent fetch stub, pas d'appel Tavily/Perplexity/Telegram).
+- Wall-time : ~2h, sous le cap 5h.
+
+### Décisions Bibi requises (ordre prio)
+
+1. **PERPLEXITY_API_KEY** : obtenir clé sur perplexity.ai/settings/api et ajouter à Doppler. Sans clé : tool perplexity.search dispo en registry mais retourne erreur claire à l'appel.
+2. **boby-local 32K upgrade** : exécuter procédure `docs/runbooks/boby-local-context-upgrade.md` côté pod RunPod (Claude n'a pas accès SSH). Sinon : workaround max_tokens=1024 reste actif (coupe les longues réponses Qwen3.6).
+3. **BOBY_GATEWAY_KEY prod** : générer `openssl rand -hex 32`, ajouter à Doppler (procédure dans `docs/runbooks/secrets-setup.md`). Sans la clé en prod, prochain redémarrage boby fera FATAL. Pour l'instant NODE_ENV n'est pas set dans le service → fallback DB (warn). Décision : set NODE_ENV=production + clé Doppler, ou rester ainsi.
+4. **Merge feat/pr-stab-tools-25mai → main** : après validation UI Bibi (test Mistral propre, test Llama agency, test tools dispatch via UI Settings si dispo).
+
+### Limites / dette livrée honnêtement
+
+- Tests live Tavily/Perplexity/Telegram non exécutés (économie API + clés manquantes/configurées). Seulement tests fetch-stub. Bibi devra valider en UI.
+- Le perplexity CONNECTOR existant (pool council) et le perplexity ADAPTER (gateway tool) coexistent — même PERPLEXITY_API_KEY mais deux usages distincts (chat vs recherche sourcée). Pas de conflit, juste verbose en health log.
+- C2 dispatcher integrations: pas de tests dédiés écrits (uniquement la branche logique). À faire en suivant si bug remonte.
+- A1 (boby-local 32K) bloqué accès pod : seule la doc est livrée, pas le fix réel.
+- A2-A4 CLIs : timeout bump appliqué, mais l'observation "30s timeout" Bibi pourrait aussi venir d'autre chose (auth perdue intermittente) — à re-tester en UI après bump.
+
+### Next steps (Brief 2 suggéré au réveil Bibi)
+
+- Workflows executor non-mock (Codex BLOQUANT #2)
+- Reprise après confirmation humaine (workflows checkpoints)
+- Boss mode (autonomie agent host avec autorisation déléguée) v0.92.0
+- Constitution finale + sharing intelligent inter-IA
