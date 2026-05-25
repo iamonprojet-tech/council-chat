@@ -15,6 +15,7 @@ const DB_PATH = process.env.BOBY_DB_PATH
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
+db.exec("PRAGMA busy_timeout = 5000;");
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA foreign_keys = ON;");
 
@@ -493,7 +494,28 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_tools_pending_user
     ON tools_pending_confirm(user_id, status);
+
+  CREATE TABLE IF NOT EXISTS mcp_external_servers (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,
+    transport        TEXT NOT NULL CHECK(transport IN ('http', 'stdio')),
+    endpoint         TEXT NOT NULL,
+    auth_token_b64   TEXT,
+    install_status   TEXT NOT NULL DEFAULT 'pending',
+    last_seen        TEXT,
+    tools_count      INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_mcp_external_servers_status
+    ON mcp_external_servers(install_status);
 `);
+
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN name TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN transport TEXT NOT NULL DEFAULT 'http'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN auth_token_b64 TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN install_status TEXT NOT NULL DEFAULT 'pending'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN last_seen TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN tools_count INTEGER NOT NULL DEFAULT 0"); } catch { /* déjà là */ }
 
 // ---------------------------------------------------------------------------
 // PR-OMEGA PR-2 — Multimodal media (v0.87.0)
