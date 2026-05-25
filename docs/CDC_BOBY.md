@@ -82,6 +82,25 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-05-25 nuit (PR-OMEGA v2 dispatched — Bibi parti)
+**Mandat** : directive autonome valable toute la nuit, GO solo séquentiel sur v0.86 → v0.87 → v0.88, jamais demander sauf 3 exceptions critiques (safety, money×2 cap, data loss).
+
+**Préalable mergé en parallèle par autres agents avant kick-off** :
+- v0.84.0 PR-WIRE-5IA (5 IAs LIVE via OpenRouter + thinking actif 8/10)
+- v0.85.0 PR-MEM-V2 (mémoire massive permanente boby)
+
+**Réalisé Claude OMEGA dans worktree isolé `/home/ubuntu/council-chat-omega`** (DEC-004 après incident collision claude-wire5ia) :
+
+- **v0.86.0 — PR-OMEGA PR-1 TOOL-GATEWAY-MCP (commit 34d4189)** : src/server/mcp/gateway/ refactor : tools_registry (SQLite + keyword search + filtres), credentials AES-256-GCM par (user_id, service), policy identity-scoped + rate limiting, human_confirm state-machine (HMAC-SHA256, TTL 15min) pour monetary/irreversible, discovery catalogue MCP 18 candidats mai 2026, install workflow npm/pip avec typosquatting check (levenshtein) + license + stars (dry-run par défaut, BOBY_GATEWAY_AUTO_INSTALL_ENABLED=1 pour exec), routes /api/tools/{,/all,/pending,/confirm,/discover,/install,/rollback,/invoke,/:tool_id}, bootstrap auto au boot. 33/33 tests ✓.
+
+- **v0.87.0 — PR-OMEGA PR-2 MULTIMODAL (commit e33e0d7)** : src/server/media/ catalog 15 modèles SOTA mai 2026 (Veo 3.1 / Runway G4.5 / Kling 3 / Seedance 2 / Luma Ray3 / Wan 2.6 / Pika 2.5 / Flux 2 / Imagen 4 / Midjourney v7 / GPT Image 1.5 / Recraft V4 / Ideogram 3 / Firefly 3 / SD4, **sans Sora** discontinué), fal_client queue.fal.run, service pipeline async generate→submit→poll(5min)→download→spend, budget caps $10/jour $200/mois auto-reset, storage data/media/, routes /api/media/*, bootstrap enregistre les modèles comme tools `media.<id>` avec requires_confirm=true si coût ≥$0.15/s ou ≥$0.10/image. Mock mode si FAL_KEY absent. 13/13 tests ✓.
+
+- **v0.88.0 — PR-OMEGA PR-3 INTEGRATIONS-MAX (commit bb9ad6c)** : src/server/integrations/ framework générique sur Tool Gateway PR-1. Catalog 16 entrées : 3 **live** (Slack post_message/list_channels, Telegram send_message + default_chat_id, Pennylane list_invoices/create_draft_invoice avec requires_confirm) + 9 **wired** catalogue+creds+tools_registry (Stripe, Shopify Admin, Notion, Linear, Gmail OAuth, Supabase, AWS, Indy, Amazon SP-API) + 4 **planned** (PayPal, Google Ads, Meta Ads, Airtable). Doc complète docs/integrations/MCP_CATALOG_2026.md. 11/11 tests ✓.
+
+**Bilan** : 3 tags + 57 tests neufs + tsc strict clean × 3 + 267/267 smoke préservé × 3. **Cost API externe : $0** (mock mode défaut). Garde-fous src/server/safety/* + .env + AES-256-GCM + audit chain + human-in-the-loop respectés.
+
+**Reporté à prochaine session** : PR-4 WORKFLOWS (v0.89) + PR-5 AUTO-IMPROVE (v0.90), conformément DEC-002 (cible nuit = 3 PRs).
+
 ### 2026-05-24 nuit (mandat autonomie multi-IA — Bibi parti)
 **Mandat** : Claude + Codex + agy parallèles, 3 PRs cibles (v0.80.0 Codex, v0.81.0 Claude, v0.82.0 agy), pas de validation humaine.
 **Réalisé Claude (v0.81.0 — PR-CLASS-INTEGRATION, SHA 74172d4)** : classroom native dans boby. DB (7 tables idempotentes), API REST + WS, runner TS pipeline 7 phases avec stream events + cancel, service pod_runner SSH (stopVllm/trainSft/trainDpo/restartVllm/evalLocal) avec eager capture stdout/stderr, UI standalone `?classroom=1` (liste + wizard + détail timeline + eval + logs WS), gated `BOBY_CLASSROOM_ENABLED=1`. 9/9 tests nouveaux, 162/162 jobs existants, 267/267 smoke, tsc clean. INTEGRATION.md complet.
