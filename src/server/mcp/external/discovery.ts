@@ -9,7 +9,17 @@ import {
 } from "./registry_table.ts";
 import { upsertEntry, type ToolCapability, type ToolCategory, type RiskLevel } from "../gateway/tools_registry.ts";
 
-const CONFIRM_NAME_RE = /(create|delete|update|deploy|send|post|write|publish)/i;
+// Fix audit final agy : la regex précédente ratait des verbes destructifs.
+// Élargie pour couvrir destruction, exécution, exfil, mutations. Un tool
+// externe nommé "destroy_all_data" ou "exec_shell" passe désormais bien
+// en requires_confirm=true.
+const CONFIRM_NAME_RE =
+  /(create|delete|update|deploy|send|post|write|publish|destroy|remove|drop|wipe|exec|run|eval|kill|purge|terminate|reset|push|merge|release|install|uninstall|revoke|grant|transfer|charge|pay|invoke|spawn|fork|launch|shutdown|stop|start|restart)/i;
+// Anti-faux-positif : si le tool name commence par un verbe read-only
+// reconnu (list_runs, get_published_posts), on revient à confirm=false
+// même si une sous-chaîne plus loin match (ex: "_run", "publish_status").
+const READ_ONLY_NAME_RE =
+  /^(list|get|read|search|fetch|find|query|describe|inspect|preview|view|show|status|ping|health|info|head|check|count|browse)(_|\.|$)/i;
 
 export interface DiscoverToolsResult {
   server_id: `mcp:${string}`;
@@ -80,6 +90,11 @@ export function rawToolNameFromRegistryId(serverId: string, toolId: string): str
 
 export function requiresConfirmForTool(tool: MCPToolDefinition): boolean {
   if (tool.annotations?.destructiveHint === true) return true;
+  // Fix audit final agy : si le tool annonce readOnlyHint=true OU si son nom
+  // commence par un verbe read-only reconnu → on FORCE confirm=false même si
+  // le nom contient ailleurs un verbe destructif (anti-faux-positif).
+  if (tool.annotations?.readOnlyHint === true) return false;
+  if (READ_ONLY_NAME_RE.test(tool.name)) return false;
   return CONFIRM_NAME_RE.test(tool.name);
 }
 

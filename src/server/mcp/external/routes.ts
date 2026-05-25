@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MCPExternalClient } from "./client.ts";
 import { discoverTools } from "./discovery.ts";
+import { getSetting } from "../../db.ts";
 import {
   decryptMcpExternalAuthToken,
   deleteMcpExternalServer,
@@ -12,6 +13,33 @@ import {
   type MCPExternalInstallStatus,
   type MCPExternalServerRow,
 } from "./registry_table.ts";
+
+// Fix audit final agy : POST /api/mcp/servers permet d'enregistrer un MCP
+// server stdio qui se lance immédiatement via spawn → vecteur RCE si la
+// route est exposée sans auth. Gates :
+//   - mcp.external.routes.enabled (default true) : kill switch global
+//   - mcp.external.add_stdio_enabled (default FALSE) : enregistrement
+//     stdio doit être opt-in explicite par Bibi (vu qu'il accepte une
+//     commande arbitraire à spawn).
+function settingBool(key: string, def: boolean): boolean {
+  const s = getSetting(key);
+  if (s === null) return def;
+  return s === "1" || s === "true";
+}
+
+function isAddAllowed(transport: "http" | "stdio"): { ok: boolean; error?: string } {
+  if (!settingBool("mcp.external.routes.enabled", true)) {
+    return { ok: false, error: "mcp.external.routes.enabled=false (kill switch global)" };
+  }
+  if (transport === "stdio" && !settingBool("mcp.external.add_stdio_enabled", false)) {
+    return {
+      ok: false,
+      error:
+        "transport=stdio désactivé par défaut (vecteur RCE). Active explicitement avec setting mcp.external.add_stdio_enabled=1.",
+    };
+  }
+  return { ok: true };
+}
 
 interface CreateServerBody {
   name?: unknown;
@@ -53,6 +81,9 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
     if (typeof b.endpoint !== "string" || b.endpoint.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "endpoint requis" });
     }
+    // Fix audit final agy : kill switch + stdio opt-in.
+    const gate = isAddAllowed(b.transport);
+    if (!gate.ok) return reply.code(403).send({ ok: false, error: gate.error });
     const authToken = typeof b.auth_token === "string" && b.auth_token.length > 0
       ? b.auth_token
       : null;
