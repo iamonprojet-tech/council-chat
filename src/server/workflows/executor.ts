@@ -12,7 +12,7 @@
 
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { handleMissingTool } from "./discovery.ts";
-import { evaluateCheckpoint } from "./checkpoints.ts";
+import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
 import { appendAudit } from "./audit_log.ts";
 import {
   getWorkflow,
@@ -22,8 +22,67 @@ import {
   type CreateWorkflowInput,
 } from "./store.ts";
 import type { WorkflowRow, WorkflowStepRow } from "./types.ts";
+// Brief 2 v0.91.0 — branchement live executor → tool dispatcher central.
+// Réutilise la même logique que routes_v2.ts: integrations live routées via
+// integrations/service.ts, autres via gateway.callTool.
+import { callTool, getAdapter, listKnownServers } from "../mcp/gateway/gateway.ts";
+import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
 
 const MOCK_MODE = () => process.env.BOBY_WORKFLOWS_MOCK === "1";
+
+const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set(["slack", "telegram", "pennylane"]);
+
+// Cache des server_id connus du gateway pour validation rapide.
+function isGatewayServer(server_id: string): boolean {
+  return listKnownServers().some((id) => id === server_id);
+}
+
+// Injection facultative pour tests : permet de remplacer le dispatcher live.
+// Par défaut: undefined → utilise dispatchLive ci-dessous.
+let dispatchOverride: DispatchFn | null = null;
+type DispatchFn = (
+  tool_id: string,
+  server_id: string,
+  args: Record<string, unknown>,
+  ctx: { user_id: string; conversation_id: string },
+) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
+
+/** Test-only: substitue le dispatcher live (réinitialiser à null après usage). */
+export function _setDispatchForTest(fn: DispatchFn | null): void {
+  dispatchOverride = fn;
+}
+
+async function dispatchLive(
+  tool_id: string,
+  server_id: string,
+  args: Record<string, unknown>,
+  ctx: { user_id: string; conversation_id: string },
+): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  // 1. Live integrations (slack/telegram/pennylane) → integrations service.
+  if (LIVE_INTEGRATIONS.has(server_id)) {
+    const r = await invokeIntegrationTool({
+      user_id: ctx.user_id,
+      spec_id: server_id,
+      tool_name: tool_id,
+      args,
+    });
+    return r;
+  }
+  // 2. Gateway servers (tavily/perplexity/filesystem/github/playwright/boby_local).
+  if (isGatewayServer(server_id)) {
+    const r = await callTool({
+      server: server_id as Parameters<typeof callTool>[0]["server"],
+      tool: tool_id,
+      args,
+      conversationId: ctx.conversation_id,
+    });
+    return { ok: r.body.ok, data: r.body.data, error: r.body.error };
+  }
+  return {
+    ok: false,
+    error: `server_id "${server_id}" non dispatchable (ni live integration ni gateway adapter)`,
+  };
+}
 
 export interface ExecuteResult {
   ok: boolean;
@@ -52,9 +111,10 @@ function resolveArgs(
 async function invokeTool(
   tool_id: string,
   args: Record<string, unknown>,
+  ctx: { user_id: string; conversation_id: string },
 ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   if (MOCK_MODE()) {
-    // Mode mock : retourne un résultat synthétique pour les tests e2e
+    // Mode mock pour CI/tests offline : retourne un résultat synthétique.
     return {
       ok: true,
       data: {
@@ -65,19 +125,15 @@ async function invokeTool(
       },
     };
   }
-  // Production : appel direct HTTP local au serveur boby.
-  // Pour la nuit on garde simple : on appellera via PR-1 callTool() en
-  // import direct (pas de fetch self), mais le branchement complet pour
-  // tous les server_id (media, integrations…) viendra en PR-B.1.
+  // Brief 2 v0.91.0 — Codex BLOQUANT #2 fix: branchement LIVE.
+  // Plus de "mock-only" return ; on dispatche réellement via gateway ou
+  // integrations selon le server_id du tool registry.
   const entry = getEntry(tool_id);
   if (!entry) {
     return { ok: false, error: `tool ${tool_id} not in registry` };
   }
-  return {
-    ok: false,
-    error:
-      "executor en mode mock-only pour PR-B nuit ; branchement live via callTool prévu PR-B.1",
-  };
+  const dispatch = dispatchOverride ?? dispatchLive;
+  return dispatch(tool_id, entry.server_id, args, ctx);
 }
 
 export async function execute(workflow_id: string): Promise<ExecuteResult> {
@@ -148,23 +204,77 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
     }
 
     // 2. Checkpoint si requires_confirm
-    const cp = evaluateCheckpoint(workflow_id, wf.user_id, spec, wf.test_mode);
-    if (cp.needs_human) {
-      updateStep(workflow_id, s.step_index, { status: "pending" });
-      updateWorkflow(workflow_id, {
-        status: "paused",
-        current_step: s.step_index,
-        confirm_id: cp.confirm_id,
-      });
-      return {
-        ok: false,
-        workflow: getWorkflow(workflow_id)!,
-        needs_human: {
-          confirm_id: cp.confirm_id!,
-          step_index: s.step_index,
-          reason: cp.reason,
-        },
-      };
+    // Brief 2 v0.91.0 — Codex CRITIQUE fix: si un confirm_id existe déjà sur
+    // le workflow ET concerne ce step, on consomme la décision existante au
+    // lieu de toujours recréer un pending. Sans ça, /execute après /approve
+    // recréait une demande au lieu de reprendre l'exécution.
+    if (spec.requires_confirm && !wf.test_mode && wf.confirm_id && wf.current_step === s.step_index) {
+      const decision = isDecided(wf.confirm_id);
+      if (decision === "approved") {
+        appendAudit({
+          ts: new Date().toISOString(),
+          workflow_id,
+          kind: "checkpoint.approved",
+          payload: { step_index: s.step_index, tool_id: s.tool_id, confirm_id: wf.confirm_id, resumed: true },
+        });
+        // Clear confirm_id pour ne pas le re-consommer sur un step ultérieur.
+        updateWorkflow(workflow_id, { confirm_id: null });
+        wf = getWorkflow(workflow_id)!;
+        // Tombe dans le path "Resolve args + invoke" ci-dessous.
+      } else if (decision === "denied" || decision === "expired") {
+        appendAudit({
+          ts: new Date().toISOString(),
+          workflow_id,
+          kind: "checkpoint.denied",
+          payload: { step_index: s.step_index, tool_id: s.tool_id, confirm_id: wf.confirm_id, decision },
+        });
+        updateWorkflow(workflow_id, {
+          status: "cancelled",
+          error: `workflow cancelled : confirm ${wf.confirm_id} ${decision}`,
+          finished_at: new Date().toISOString(),
+        });
+        appendAudit({
+          ts: new Date().toISOString(),
+          workflow_id,
+          kind: "workflow.cancelled",
+          payload: { reason: `confirm ${decision}` },
+        });
+        return {
+          ok: false,
+          workflow: getWorkflow(workflow_id)!,
+          error: `confirm ${decision}`,
+        };
+      } else {
+        // pending → on reste en pause, pas de nouvelle confirmation.
+        return {
+          ok: false,
+          workflow: getWorkflow(workflow_id)!,
+          needs_human: {
+            confirm_id: wf.confirm_id,
+            step_index: s.step_index,
+            reason: "awaiting approval (existing confirm)",
+          },
+        };
+      }
+    } else {
+      const cp = evaluateCheckpoint(workflow_id, wf.user_id, spec, wf.test_mode);
+      if (cp.needs_human) {
+        updateStep(workflow_id, s.step_index, { status: "pending" });
+        updateWorkflow(workflow_id, {
+          status: "paused",
+          current_step: s.step_index,
+          confirm_id: cp.confirm_id,
+        });
+        return {
+          ok: false,
+          workflow: getWorkflow(workflow_id)!,
+          needs_human: {
+            confirm_id: cp.confirm_id!,
+            step_index: s.step_index,
+            reason: cp.reason,
+          },
+        };
+      }
     }
 
     // 3. Resolve args + invoke
@@ -180,7 +290,10 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
       payload: { step_index: s.step_index, tool_id: s.tool_id },
     });
 
-    const result = await invokeTool(s.tool_id, args);
+    const result = await invokeTool(s.tool_id, args, {
+      user_id: wf.user_id,
+      conversation_id: `workflow:${workflow_id}`,
+    });
     if (!result.ok) {
       updateStep(workflow_id, s.step_index, {
         status: "failed",

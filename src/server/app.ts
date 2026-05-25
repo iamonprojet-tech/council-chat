@@ -30,6 +30,7 @@ import {
   getPatchProposal,
   getProject,
   getProjectBySlug,
+  getSetting,
   getWorkOrder,
   insertAuditEvent,
   insertProjectWorkOrder,
@@ -43,6 +44,7 @@ import {
   reserveClientCommand,
   revokeAuthSession,
   setContextPath,
+  setSetting,
   updateProject,
 } from "./db.ts";
 import {
@@ -150,7 +152,7 @@ const PUBLIC_PATHS = new Set([
 
 // PR-CLEANUP v0.89.2 : version affichée via /health racine.
 // Source: tag git le plus récent au boot, fallback "dev".
-const BOBY_VERSION = process.env.BOBY_VERSION || "0.89.2";
+const BOBY_VERSION = process.env.BOBY_VERSION || "0.92.0";
 
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
@@ -162,7 +164,8 @@ const RATE_MAX_LOGIN = 8;
 // (audit Codex v0.2.0).
 const WS_RATE_MAX = 30;
 
-const MODES = new Set(["direct", "group", "debate", "discussion"]);
+// Brief 2 v0.92.0 — mode "boss" (chef + auditeurs + synthèse).
+const MODES = new Set(["direct", "group", "debate", "discussion", "boss"]);
 const MAX_TEXT = 16_000;
 const MAX_PARTICIPANTS = 12;
 
@@ -356,6 +359,17 @@ export interface BuiltApp {
 export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   const PORT = opts.port ?? Number(process.env.COUNCIL_PORT || 8787);
 
+  // Brief 1 v0.89.4 / Codex P1 fix — warn loud si flag eval reste actif en prod.
+  // Le bypass auth est désormais limité à /api/eval/* mais reste un risque si
+  // oublié activé en production.
+  if (process.env.BOBY_EVAL_MODE === "1" && process.env.NODE_ENV === "production") {
+    // eslint-disable-next-line no-console
+    console.warn(
+      "⚠️ BOBY_EVAL_MODE=1 in production — /api/eval/* bypass auth. " +
+        "/api/mcp/gateway/* est SÉCURISÉ (auth obligatoire). Retire ce flag si non-eval.",
+    );
+  }
+
   // Origines autorisées : seule l'UI locale/réseau privé peut parler au backend.
   // Bloque une page web tierce (ex: evil.com) qui tenterait d'atteindre le serveur local.
   const ALLOWED_ORIGINS = new Set([
@@ -474,10 +488,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       const path = req.url.split("?")[0];
       const authed = isAuthed(req);
       // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1.
-      // PR74 — même bypass pour /api/mcp/gateway/* (test live de la MCP gateway).
+      // Brief 1 v0.89.4 / Codex P1 fix: le bypass /api/mcp/gateway/* est retiré.
+      // Garder un flag eval oublié en prod = ouvrir la gateway MCP sans session.
+      // Désormais BOBY_EVAL_MODE bypass uniquement /api/eval/* (réservé harness).
       const isEvalPath =
-        process.env.BOBY_EVAL_MODE === "1" &&
-        (path.startsWith("/api/eval/") || path.startsWith("/api/mcp/gateway/"));
+        process.env.BOBY_EVAL_MODE === "1" && path.startsWith("/api/eval/");
       if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
@@ -1529,6 +1544,49 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return item;
   });
 
+  // Brief 2 v0.92.0 — Approve workflow lié à une conversation (mode boss).
+  // Relai vers POST /api/workflows/:id/approve avec audit conversation.
+  app.post("/api/conversations/:id/approve", async (req, reply) => {
+    const { id: conversationId } = req.params as { id: string };
+    const b = (req.body ?? {}) as { workflow_id?: string; confirm_id?: string; decision?: "approved" | "denied" };
+    if (typeof b.workflow_id !== "string" || b.workflow_id.length === 0) {
+      return reply.code(400).send({ ok: false, error: "workflow_id requis" });
+    }
+    const conv = getConversation(conversationId);
+    if (!conv) return reply.code(404).send({ ok: false, error: "conversation introuvable" });
+
+    const { decideConfirm: _decideConfirm } = await import("./mcp/gateway/human_confirm.ts");
+    const { getWorkflow: _getWorkflow } = await import("./workflows/store.ts");
+    const { execute: _execute } = await import("./workflows/executor.ts");
+
+    const wf = _getWorkflow(b.workflow_id);
+    if (!wf) return reply.code(404).send({ ok: false, error: "workflow introuvable" });
+
+    const confirm_id = b.confirm_id ?? wf.confirm_id ?? "";
+    if (!confirm_id) {
+      return reply.code(400).send({ ok: false, error: "confirm_id requis (workflow sans pending)" });
+    }
+    const decision = b.decision === "denied" ? "denied" : "approved";
+    const r = _decideConfirm(confirm_id, wf.user_id, decision);
+    insertAuditEvent("conversation.workflow.approve", "user", {
+      conversationId,
+      workflow_id: b.workflow_id,
+      confirm_id,
+      decision,
+      ok: r.ok,
+    });
+    if (!r.ok) {
+      return reply.code(400).send({ ok: false, error: r.error, final: r.final });
+    }
+    if (decision === "denied") {
+      return reply.send({ ok: true, decision: "denied", workflow_id: b.workflow_id });
+    }
+    const exec = await _execute(b.workflow_id);
+    return reply
+      .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
+      .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
+  });
+
   app.patch("/api/conversations/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     // Toute la logique métier est extraite dans handlers/conversations.ts
@@ -1707,8 +1765,41 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     bobyContextVerbosity: getVerbosity(),
     bobyContextMeta: getBobyContextMeta(),
     perfMode: isPerfModeEnabled(),
+    // Brief 2 v0.92.0 — boss_mode settings
+    bossMode: {
+      chefId: getSetting("boss_mode.chef_id") ?? "claude",
+      auditorsLimit: Math.max(1, Math.min(8, Number(getSetting("boss_mode.auditors_limit")) || 5)),
+      autoApproveSafe: getSetting("boss_mode.auto_approve_safe") === "1",
+    },
     port: PORT,
   }));
+
+  // Brief 2 v0.92.0 — Settings boss_mode (chef + limite auditeurs + auto-approve)
+  app.post("/api/settings/boss-mode", async (req, reply) => {
+    const b = (req.body ?? {}) as {
+      chefId?: string;
+      auditorsLimit?: number;
+      autoApproveSafe?: boolean;
+    };
+    if (typeof b.chefId === "string" && b.chefId.length > 0) {
+      setSetting("boss_mode.chef_id", b.chefId);
+    }
+    if (typeof b.auditorsLimit === "number") {
+      const v = Math.max(1, Math.min(8, Math.floor(b.auditorsLimit)));
+      setSetting("boss_mode.auditors_limit", String(v));
+    }
+    if (typeof b.autoApproveSafe === "boolean") {
+      setSetting("boss_mode.auto_approve_safe", b.autoApproveSafe ? "1" : "0");
+    }
+    return reply.send({
+      ok: true,
+      bossMode: {
+        chefId: getSetting("boss_mode.chef_id") ?? "claude",
+        auditorsLimit: Math.max(1, Math.min(8, Number(getSetting("boss_mode.auditors_limit")) || 5)),
+        autoApproveSafe: getSetting("boss_mode.auto_approve_safe") === "1",
+      },
+    });
+  });
 
   // PR71.6 — eval shim, no-op si BOBY_EVAL_MODE != "1" (la fonction guard elle-même).
   registerEvalRoutes(app);

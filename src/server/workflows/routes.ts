@@ -6,6 +6,9 @@ import { createWorkflow, getWorkflow, listWorkflows, listSteps } from "./store.t
 import { execute, cancel } from "./executor.ts";
 import { auditPath } from "./audit_log.ts";
 import { readFileSync, existsSync } from "node:fs";
+// Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
+// la même API que /api/tools/confirm (decideConfirm).
+import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -45,6 +48,39 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     const ok = cancel(id);
     return reply.send({ ok });
   });
+
+  // Brief 2 v0.91.0 — Approve workflow paused. Consomme le confirm_id puis
+  // relance execute() qui détectera que confirm est approved et reprendra
+  // au step paused.
+  app.post(
+    "/api/workflows/:id/approve",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const id = (req.params as { id?: string }).id ?? "";
+      const b = (req.body ?? {}) as { confirm_id?: string; decision?: "approved" | "denied" };
+      const user_id = userIdFromReq(req);
+      const wf = getWorkflow(id);
+      if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
+      const confirm_id = b.confirm_id ?? wf.confirm_id ?? "";
+      if (!confirm_id) {
+        return reply.code(400).send({ ok: false, error: "confirm_id requis (workflow sans confirm pendant)" });
+      }
+      const decision = b.decision === "denied" ? "denied" : "approved";
+      const r = decideConfirm(confirm_id, user_id, decision);
+      if (!r.ok) {
+        return reply.code(400).send({ ok: false, error: r.error, final: r.final });
+      }
+      // Si rejected, on stoppe ici (execute() ferait cancellation aussi mais on
+      // évite un round-trip inutile).
+      if (decision === "denied") {
+        return reply.send({ ok: true, decision: "denied", confirm_id });
+      }
+      // Relance auto execute() pour reprendre.
+      const exec = await execute(id);
+      return reply
+        .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
+        .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
+    },
+  );
 
   app.get("/api/workflows", async (req: FastifyRequest, reply: FastifyReply) => {
     const q = req.query as { limit?: string };

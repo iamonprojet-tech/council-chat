@@ -29,13 +29,27 @@ function loadConstitution(): string {
   return cachedConstitution;
 }
 
+// Brief 1 v0.89.4 — filtre anti-leak des réponses mock dans l'history.
+// Symptôme : Mistral/Llama regurgitaient "Claude: [Mock]... Codex: [Mock]..."
+// dans leurs réponses parce que l'history contenait des turns mock précédents
+// (connecteur sans clé API au moment du turn, ou MockConnector hidden).
+// Marqueur unique partagé par tous les fallbacks : "(Mock)" entre parenthèses.
+function isMockTurn(content: string): boolean {
+  return /\(Mock\)/.test(content);
+}
+
+function filterHistory<T extends { content: string }>(history: readonly T[]): T[] {
+  return history.filter((t) => !isMockTurn(t.content));
+}
+
 export function flattenPrompt(req: AskRequest): string {
   const parts: string[] = [];
   const constitution = loadConstitution();
   if (constitution) parts.push(`[Constitution boby]\n${constitution}`);
   if (req.system) parts.push(`[Consigne]\n${req.system}`);
-  if (req.history.length > 0) {
-    const ctx = req.history.map((t) => `${t.name}: ${t.content}`).join("\n\n");
+  const cleanHistory = filterHistory(req.history);
+  if (cleanHistory.length > 0) {
+    const ctx = cleanHistory.map((t) => `${t.name}: ${t.content}`).join("\n\n");
     parts.push(`[Contexte de la conversation]\n${ctx}`);
   }
   parts.push(`[Message à traiter]\n${req.prompt}`);
@@ -59,7 +73,7 @@ export function toRoleMessages(req: AskRequest): RoleMessage[] {
   if (systemParts.length > 0) {
     msgs.push({ role: "system", content: systemParts.join("\n\n") });
   }
-  for (const t of req.history) {
+  for (const t of filterHistory(req.history)) {
     msgs.push({
       role: t.role === "assistant" ? "assistant" : "user",
       content: t.role === "user" ? t.content : `${t.name}: ${t.content}`,

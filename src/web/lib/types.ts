@@ -1,6 +1,6 @@
 // Types partagés côté frontend (miroir de src/server/protocol.ts + modèle DB).
 
-export type Mode = "direct" | "group" | "debate" | "discussion";
+export type Mode = "direct" | "group" | "debate" | "discussion" | "boss";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
 
 export interface Conversation {

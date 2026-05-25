@@ -41,6 +41,15 @@ import { listCatalog, searchCatalog, getCandidate } from "./discovery.ts";
 import { performInstall, rollbackInstall, planInstall } from "./install.ts";
 import { callTool } from "./gateway.ts";
 import type { McpServerId } from "./types.ts";
+// Brief 1 v0.90.0 / Codex BLOQUANT — bridge dispatcher → integrations service.
+// Permet à /api/tools/invoke de router slack.*, telegram.*, pennylane.*
+// (live integrations) sans devoir créer un ToolAdapter par intégration.
+import { invokeTool as invokeIntegrationTool } from "../../integrations/service.ts";
+
+// Live integrations dispatchables via /api/tools/invoke. Format aligné
+// avec catalog.ts (status="live"). Pour passer "wired"→"live", ajouter
+// le spec_id ici + implémenter la branche dans integrations/service.ts.
+const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set(["slack", "telegram", "pennylane"]);
 
 function isMcpServerId(s: unknown): s is McpServerId {
   return (
@@ -49,7 +58,8 @@ function isMcpServerId(s: unknown): s is McpServerId {
     s === "github" ||
     s === "playwright" ||
     s === "e2b" ||
-    s === "boby_local"
+    s === "boby_local" ||
+    s === "perplexity"
   );
 }
 
@@ -275,18 +285,40 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       }
     }
 
+    // Brief 1 v0.90.0 — route les live integrations (slack/telegram/pennylane)
+    // directement via integrations/service.ts. Pas besoin de ToolAdapter par
+    // intégration : service.ts gère déjà credentials + dispatch interne.
+    if (LIVE_INTEGRATIONS.has(entry.server_id)) {
+      const r = await invokeIntegrationTool({
+        user_id: identity.user_id,
+        spec_id: entry.server_id,
+        tool_name: b.tool_id,
+        args,
+      });
+      return reply.code(r.ok ? 200 : 502).send({
+        ok: r.ok,
+        data: r.data,
+        error: r.error,
+        server: entry.server_id,
+        tool: b.tool_id,
+      });
+    }
+
     if (!isMcpServerId(entry.server_id)) {
       return reply.code(502).send({
         ok: false,
         error: `server_id "${entry.server_id}" non encore supporté par dispatch (auto-installed)`,
       });
     }
-    const toolName = b.tool_id.startsWith(`${entry.server_id}.`)
-      ? b.tool_id.slice(entry.server_id.length + 1)
-      : b.tool_id;
+    // Brief 1 v0.90.0 / Codex BLOQUANT #1 fix — passer le tool_id intact.
+    // AVANT: on strippait le préfixe `<server>.` → `tavily.search` devenait
+    // `search` et ne matchait plus l'adapter (findTool: tool.name === toolName).
+    // MAINTENANT: les adapters tolèrent tous le full name (tavily strict,
+    // boby_local strict, filesystem/github strippent le préfixe, playwright
+    // utilise son propre schéma `browser:*` sans préfixe server_id).
     const result = await callTool({
       server: entry.server_id,
-      tool: toolName,
+      tool: b.tool_id,
       args,
       conversationId: b.conversation_id,
     });

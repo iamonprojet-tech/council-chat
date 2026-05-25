@@ -283,6 +283,28 @@ export function Composer(props: Props): React.ReactElement {
         </div>
       )}
 
+      {mode === "boss" && (
+        <div
+          className="field"
+          style={{
+            marginBottom: 8,
+            padding: "10px 12px",
+            borderRadius: 8,
+            background: "var(--surface, rgba(255,200,80,.07))",
+            border: "1px solid var(--border, rgba(255,200,80,.25))",
+            fontSize: 12.5,
+            lineHeight: 1.45,
+          }}
+        >
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>👑 Mode Boss</div>
+          <div style={{ opacity: 0.85 }}>
+            Le 1er participant sélectionné est <b>chef</b> (ou le chef configuré dans Settings).
+            Les autres deviennent <b>auditeurs</b> (max 8). Le chef propose, les auditeurs critiquent,
+            puis synthèse finale. <b>Bibi seul autorise</b> les workflows.
+          </div>
+        </div>
+      )}
+
       {(mode === "group" || mode === "debate" || mode === "discussion") && (
         <div className="field" style={{ marginBottom: 8 }}>
           <button
