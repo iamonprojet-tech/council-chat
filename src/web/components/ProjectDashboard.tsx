@@ -1,0 +1,256 @@
+import React, { useEffect, useState } from "react";
+import { api } from "../lib/api.ts";
+import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
+import { 
+  Rocket, 
+  Plus, 
+  Play, 
+  Info, 
+  CheckCircle2, 
+  Clock, 
+  AlertCircle, 
+  Construction, 
+  Search,
+  ExternalLink,
+  ChevronRight
+} from "lucide-react";
+
+export function ProjectDashboard(): React.ReactElement {
+  const [projects, setProjects] = useState<ProjectV2[]>([]);
+  const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showLaunchModal, setShowLaunchModal] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<ProjectTemplate | null>(null);
+  const [formInputs, setFormInputs] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  const fetchData = async () => {
+    setLoading(true);
+    try {
+      const [projRes, tempRes] = await Promise.all([
+        api.listProjects(),
+        api.listProjectTemplates()
+      ]);
+      // Note: api.listProjects returns Project[], but we expect ProjectV2 features from Kimi backend
+      setProjects((projRes.projects as unknown as ProjectV2[]) || []);
+      setTemplates(tempRes.templates || []);
+    } catch (e) {
+      console.error("Failed to fetch projects/templates:", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const handleLaunch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTemplate) return;
+    setBusy(true);
+    try {
+      const res = await api.launchProject(selectedTemplate.id, formInputs);
+      if (res.ok) {
+        setShowLaunchModal(false);
+        setSelectedTemplate(null);
+        setFormInputs({});
+        fetchData();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResume = async (id: string) => {
+    await api.resumeProject(id);
+    fetchData();
+  };
+
+  const getStatusIcon = (status: ProjectV2["status"]) => {
+    switch (status) {
+      case "idle": return <Clock size={16} className="text-muted" />;
+      case "planning": return <Search size={16} className="text-accent" />;
+      case "building": return <Construction size={16} className="text-amber animate-pulse" />;
+      case "review": return <Info size={16} className="text-accent-2" />;
+      case "deployed": return <CheckCircle2 size={16} className="text-green" />;
+      case "failed": return <AlertCircle size={16} className="text-red" />;
+      default: return <Clock size={16} />;
+    }
+  };
+
+  if (loading) return <div className="p-8 text-muted">Chargement du dashboard...</div>;
+
+  return (
+    <div className="project-dashboard p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-3">
+            <Rocket className="text-accent" size={28} /> Projets
+          </h1>
+          <p className="text-muted text-sm">Gérez le cycle de vie de vos prototypes et déploiements.</p>
+        </div>
+        <button 
+          className="btn btn--primary flex items-center gap-2"
+          onClick={() => setShowLaunchModal(true)}
+        >
+          <Plus size={18} /> Lancer un projet
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {projects.length === 0 && (
+          <div className="col-span-full p-12 border border-dashed border-border rounded-2xl text-center space-y-4">
+            <div className="text-muted">Aucun projet actif. Commencez par utiliser un template.</div>
+            <button className="btn btn--sm" onClick={() => setShowLaunchModal(true)}>Découvrir les templates</button>
+          </div>
+        )}
+        {projects.map(project => (
+          <div key={project.id} className="bg-panel rounded-2xl border border-border overflow-hidden flex flex-col group hover:border-accent/30 transition-all">
+            <div className="p-5 space-y-4 flex-1">
+              <div className="flex justify-between items-start">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-xl" style={{ backgroundColor: project.color + '20', color: project.color }}>
+                    {project.name.charAt(0)}
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-lg">{project.name}</h3>
+                    <div className="text-[10px] text-muted uppercase tracking-wider font-bold">{project.template_id || "Custom"}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft">
+                  {getStatusIcon(project.status)}
+                  <span className="text-[10px] font-bold uppercase">{project.status}</span>
+                </div>
+              </div>
+
+              {project.progress && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-bold uppercase text-muted">
+                    <span>Progrès</span>
+                    <span>{project.progress.done} / {project.progress.total} étapes</span>
+                  </div>
+                  <div className="h-1.5 bg-cc-bg-deep rounded-full overflow-hidden border border-border-soft">
+                    <div 
+                      className="h-full bg-accent transition-all duration-500" 
+                      style={{ width: `${(project.progress.done / project.progress.total) * 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="text-xs text-muted-dim line-clamp-2">
+                Créé le {new Date(project.created_at).toLocaleDateString()}
+              </div>
+            </div>
+
+            <div className="p-4 bg-panel-2 border-t border-border flex gap-2">
+              <button className="btn btn--sm flex-1 flex items-center justify-center gap-2">
+                Voir détails <ExternalLink size={12} />
+              </button>
+              {project.status === 'failed' && (
+                <button className="btn btn--sm flex-1 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
+                  <Play size={12} /> Reprendre
+                </button>
+              )}
+              {project.last_workflow_id && (
+                <button className="btn btn--sm btn--ghost px-2" title="Voir le workflow">
+                  <ChevronRight size={16} />
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* MODAL: LAUNCH PROJECT */}
+      {showLaunchModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="p-6 border-bottom border-border flex justify-between items-center">
+              <h3 className="text-xl font-bold">Lancer un nouveau projet</h3>
+              <button className="text-muted hover:text-text" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {!selectedTemplate ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {templates.map(temp => (
+                    <div 
+                      key={temp.id} 
+                      className="p-4 rounded-xl border border-border hover:border-accent cursor-pointer bg-panel-2 transition-all group"
+                      onClick={() => {
+                        setSelectedTemplate(temp);
+                        const initial: Record<string, string> = {};
+                        temp.ask_for.forEach(f => initial[f.name] = "");
+                        setFormInputs(initial);
+                      }}
+                    >
+                      <div className="flex justify-between items-start mb-2">
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">{temp.category}</span>
+                      </div>
+                      <h4 className="font-bold mb-1 group-hover:text-accent transition-colors">{temp.name}</h4>
+                      <p className="text-xs text-muted line-clamp-2">{temp.description}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <form onSubmit={handleLaunch} className="space-y-6">
+                  <div className="flex items-center gap-2 text-sm text-accent">
+                    <button type="button" onClick={() => setSelectedTemplate(null)} className="hover:underline">Templates</button>
+                    <ChevronRight size={14} />
+                    <span className="text-text font-bold">{selectedTemplate.name}</span>
+                  </div>
+
+                  <div className="grid gap-4">
+                    {selectedTemplate.ask_for.map(field => (
+                      <div key={field.name} className="space-y-1.5">
+                        <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
+                          {field.label} {field.required && <span className="text-red">*</span>}
+                        </label>
+                        {field.type === 'select' ? (
+                          <select 
+                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
+                            value={formInputs[field.name]}
+                            onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
+                            required={field.required}
+                          >
+                            <option value="">Sélectionner...</option>
+                            {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                          </select>
+                        ) : field.type === 'text' ? (
+                          <textarea 
+                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm min-h-[100px]"
+                            value={formInputs[field.name]}
+                            onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
+                            required={field.required}
+                            placeholder="..."
+                          />
+                        ) : (
+                          <input 
+                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
+                            value={formInputs[field.name]}
+                            onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
+                            required={field.required}
+                            placeholder="..."
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex gap-4 pt-4">
+                    <button type="button" className="btn flex-1 p-3" onClick={() => setSelectedTemplate(null)}>Retour</button>
+                    <button type="submit" className="btn btn--primary flex-1 p-3" disabled={busy}>
+                      {busy ? "Lancement en cours..." : "Confirmer le lancement"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

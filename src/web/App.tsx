@@ -14,6 +14,8 @@ const SettingsPanel = lazy(() => import("./components/SettingsPanel.tsx").then((
 const ClassroomPanel = lazy(() => import("./components/ClassroomPanel.tsx").then((m) => ({ default: m.ClassroomPanel })));
 const TerminalPanel = lazy(() => import("./components/TerminalPanel.tsx").then((m) => ({ default: m.TerminalPanel })));
 const MemoryPage = lazy(() => import("./pages/Memory.tsx").then((m) => ({ default: m.MemoryPage })));
+const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").then((m) => ({ default: m.ProjectDashboard })));
+const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const BobyClaudeThemeV3Monolith = lazy(() => import("./components/cockpit/BobyClaudeThemeV3Monolith.tsx"));
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
@@ -994,6 +996,10 @@ export function App(): React.ReactElement {
             <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>
           ) : activeNav === "memory" ? (
             <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
+          ) : activeNav === "projects" ? (
+            <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>
+          ) : activeNav === "connectors" ? (
+            <Suspense fallback={<LazyFallback />}><ConnectorsAdmin /></Suspense>
           ) : (
           <>
           <ContextBar
