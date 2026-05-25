@@ -82,6 +82,37 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-05-25 nuit — PHASE 2 (PR-A + PR-B + PR-C, Bibi parti, 4 principes Karpathy)
+**Mandat** : `docs/AUTONOMOUS_DIRECTIVE.md` mis à jour avec 4 principes Karpathy + pattern AutoResearch Loop. Phase 2 = 3 PRs séquentielles puis stop. PR-OMEGA-5 AUTO-IMPROVE explicitement reporté à Bibi (territoire safety).
+
+**Réalisé Claude OMEGA dans worktree `/home/ubuntu/council-chat-omega`** :
+
+- **v0.85.1 — PR-A SYSTEM-PROMPT-UNIFIED (commit 596f00c)** : injection `BOBY_AGENT_CONTEXT.md` (~500 tokens, 31 lignes) en tête du system prompt des 11 IAs council via `src/server/prompts/boby_context.ts` (cache + reload + fallback hardcodé). Point d'injection UNIQUE dans `orchestrator.ts.runConnector()` — Karpathy SURGICAL (1 import + 4 lignes, couvre les 5 call sites direct/group/debate×3/judge). Settings persistants : toggle `boby_context.enabled` default ON + verbosité compact/standard/extended. Routes `/api/settings/boby-context` + `/api/admin/reload-context`. Ordre final system : `[BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM]`. 13/13 tests ✓. Doc `docs/architecture/SYSTEM_PROMPT_FLOW.md`. Décisions : DEC-005 (copie BOBY_AGENT_CONTEXT.md depuis branche wire5ia non mergée), DEC-006 (point d'injection unique).
+
+- **v0.89.0 — PR-B PR-OMEGA-4 AGENTIC-WORKFLOWS (commit 0e5318d)** : custom TypeScript orchestration (DEC-007 : repo pur TS, LangChain ecosystem trop lourd, brief autorise fallback custom). Modules `src/server/workflows/` : `planner.ts` (heuristique deterministe pour la nuit, LLM en PR-B.1), `executor.ts` (mock mode `BOBY_WORKFLOWS_MOCK=1`), `checkpoints.ts` (wrap PR-1 human_confirm pour destructive `delete|drop|format|rm|purge|truncate|force` + monetary>$5, test_mode bypass), `discovery.ts` (anti-typosquat Levenshtein >0.85 + suggest MCP candidates, PAS auto-install), `audit_log.ts` (JSONL append-only + mirror audit_events hash-chained), `store.ts` (CRUD SQLite), `routes.ts` (6 endpoints `/api/workflows/*`). E2E brief vérifié : "trouve 5 articles sur X et envoie résumé à Slack" → planner décompose en `tavily.search → boby_local.summarize → slack.post_message`, exécution mock 3 steps done, audit JSONL écrit. 10/10 tests ✓.
+
+- **v0.89.1 — PR-C PERFORMANCE-MODE (commit f1c9587)** : `src/server/connectors/perf_mode.ts` (toggle persistant default ON pour Bibi) + patch SURGICAL `openrouter_base.ts`. Provider config OpenRouter mai 2026 : `sort=throughput`, `allow_fallbacks=true`, `require_parameters=true`, `quantizations=["bf16","fp16"]` (CRITIQUE anti-Q4), `data_collection=deny`. Cache control `ephemeral` sur system message Claude/Anthropic via OpenRouter (réduit cost RAG répété). `reasoning.effort=high` en perf mode si modèle compatible (Claude/GPT-5/Gemini/Grok/DeepSeek/GLM/Qwen). Retry exp backoff 5 tentatives (perf ON) / 2 (perf OFF), skip 401/403/404/abort. Routes `/api/settings/perf-mode`. 14/14 tests ✓. DEC-008 : tests live OpenRouter reportés en PR-C.1 (clé absente du worktree, 14 unitaires couvrent le contrat, cost économisé ~$10).
+
+**Bilan phase 2** : 3 tags + 37 tests neufs (13+10+14) tous ✓ + tsc strict clean × 3 + 267/267 smoke préservé × 3. **Cost API externe : $0**. Cap phase 2 $30 préservé.
+
+**Garde-fous absolus respectés** :
+- `src/server/safety/*` jamais touché (verrou ASI01)
+- `.env` jamais indexé/commit/exposé
+- Audit chain hash-chained via `audit_events` + JSONL miroir workflows
+- Anti-typosquat Levenshtein >0.85 sur tools manquants
+- Checkpoints obligatoires destructive/monetary>$5
+- Retry skip non-récupérables (pas de DoS sur 401/403/404)
+- Quantizations whitelist explicite [bf16,fp16]
+- Cache control appliqué uniquement pour Anthropic via OpenRouter
+
+**4 principes Karpathy appliqués** :
+- THINK BEFORE CODING : DEC-005/006/007/008 toutes loggées avec analyse options
+- SIMPLICITY FIRST : custom TS workflows (~300L) vs LangGraph (50+ deps)
+- SURGICAL CHANGES : PR-A 1 import + 4 lignes orchestrator ; PR-C patch isolé openrouter_base.ts
+- GOAL-DRIVEN EXECUTION : critères mesurables (13/10/14 tests, 267/267 smoke, tsc clean)
+
+**PR-OMEGA-5 AUTO-IMPROVE-V1** : différé jour matin Bibi (territoire safety, oversight humain requis pour 7 garde-fous + L3 INTERDIT + sandbagging detection).
+
 ### 2026-05-25 nuit (PR-OMEGA v2 dispatched — Bibi parti)
 **Mandat** : directive autonome valable toute la nuit, GO solo séquentiel sur v0.86 → v0.87 → v0.88, jamais demander sauf 3 exceptions critiques (safety, money×2 cap, data loss).
 
