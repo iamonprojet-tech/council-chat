@@ -91,6 +91,9 @@ export interface AuditEntry {
     | "workflow.approved"
     | "workflow.rejected"
     | "workflow.expired"
-    | "safety.blocked";
+    | "safety.blocked"
+    // P1.2 — auto-approve + retry
+    | "workflow.auto_approved"
+    | "step.retry";
   payload: Record<string, unknown>;
 }
