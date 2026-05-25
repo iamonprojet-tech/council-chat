@@ -110,7 +110,7 @@ export function ProjectDashboard(): React.ReactElement {
             <div className="p-5 space-y-4 flex-1">
               <div className="flex justify-between items-start">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-xl" style={{ backgroundColor: project.color + '20', color: project.color }}>
+                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-xl" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
                     {project.name.charAt(0)}
                   </div>
                   <div>
@@ -124,16 +124,16 @@ export function ProjectDashboard(): React.ReactElement {
                 </div>
               </div>
 
-              {project.progress && (
+              {project.progress && project.progress.total > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-[10px] font-bold uppercase text-muted">
                     <span>Progrès</span>
                     <span>{project.progress.done} / {project.progress.total} étapes</span>
                   </div>
                   <div className="h-1.5 bg-cc-bg-deep rounded-full overflow-hidden border border-border-soft">
-                    <div 
-                      className="h-full bg-accent transition-all duration-500" 
-                      style={{ width: `${(project.progress.done / project.progress.total) * 100}%` }}
+                    <div
+                      className="h-full bg-accent transition-all duration-500"
+                      style={{ width: `${Math.max(0, Math.min(100, (project.progress.done / project.progress.total) * 100))}%` }}
                     />
                   </div>
                 </div>

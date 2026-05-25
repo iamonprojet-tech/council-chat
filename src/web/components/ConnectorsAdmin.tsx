@@ -31,12 +31,15 @@ export function ConnectorsAdmin(): React.ReactElement {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [mcpRes, legacyRes] = await Promise.all([
+      // Fix cross-audit Codex : on récupère TOUS les tools du registry,
+      // pas seulement pending — sinon les ready (configurés) disparaissent
+      // de la liste. L'UI filtre côté client si besoin.
+      const [mcpRes, allRes] = await Promise.all([
         api.listMcpServers(),
-        api.listPendingTools()
+        api.listTools()
       ]);
       setMcpServers(mcpRes.servers || []);
-      setLegacyTools(legacyRes.tools || []);
+      setLegacyTools(allRes.tools || []);
     } catch (e) {
       console.error("Failed to fetch connectors:", e);
     } finally {

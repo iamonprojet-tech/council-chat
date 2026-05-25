@@ -145,7 +145,9 @@ export const api = {
   deleteMcpServer: async (id: string) =>
     readJson<{ ok: boolean }>(await fetch(`/api/mcp/servers/${id}`, { method: "DELETE", credentials: "same-origin" })),
 
-  // Legacy API keys
+  // Legacy API keys — fix cross-audit Codex : on liste TOUT le registry,
+  // l'UI filtre par install_status pour montrer ready ET pending.
+  listTools: () => jget<{ tools: import("./types.ts").ToolRegistryItem[] }>("/api/tools/registry"),
   listPendingTools: () => jget<{ tools: import("./types.ts").ToolRegistryItem[] }>("/api/tools/registry?status=pending"),
   setToolCredential: (service_name: string, field_name: string, value: string) =>
     jpost<{ ok: boolean }>("/api/tools/credentials", { service_name, field_name, value }),
