@@ -539,6 +539,47 @@ db.exec(`
 `);
 
 // ---------------------------------------------------------------------------
+// PR-OMEGA PR-4 — Agentic workflows (v0.89.0)
+// workflows           : goal utilisateur + DAG planifié + état d'exécution
+// workflow_steps      : un step du DAG (tool_id, args, status, result, etc.)
+// workflow_audit      : trace JSONL miroir (mirror dans data/workflows/audit.log.jsonl)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS workflows (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    goal            TEXT NOT NULL,
+    dag_json        TEXT NOT NULL DEFAULT '[]',     -- JSON array de steps
+    status          TEXT NOT NULL DEFAULT 'planned',-- planned | running | paused | done | failed | cancelled
+    current_step    INTEGER NOT NULL DEFAULT 0,
+    confirm_id      TEXT,                            -- ref vers tools_pending_confirm si checkpoint actif
+    test_mode       INTEGER NOT NULL DEFAULT 0,      -- 1 = skip checkpoints (E2E test)
+    cost_usd        REAL NOT NULL DEFAULT 0,
+    error           TEXT,
+    created_at      TEXT NOT NULL,
+    started_at      TEXT,
+    finished_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_workflows_user_created ON workflows(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_workflows_status      ON workflows(status);
+
+  CREATE TABLE IF NOT EXISTS workflow_steps (
+    id              TEXT PRIMARY KEY,
+    workflow_id     TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    step_index      INTEGER NOT NULL,
+    tool_id         TEXT NOT NULL,
+    args_json       TEXT NOT NULL DEFAULT '{}',
+    depends_on      TEXT NOT NULL DEFAULT '[]',     -- JSON array of step_index
+    status          TEXT NOT NULL DEFAULT 'pending',-- pending | running | done | failed | skipped
+    result_json     TEXT,
+    error           TEXT,
+    started_at      TEXT,
+    finished_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_workflow_steps_wf ON workflow_steps(workflow_id, step_index);
+`);
+
+// ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
 export type Mode = "direct" | "group" | "debate" | "discussion";

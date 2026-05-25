@@ -1,0 +1,82 @@
+// PR-B v0.89.0 — Types des workflows agentic.
+
+export interface WorkflowStepSpec {
+  /** Position dans le DAG (0-indexed). */
+  index: number;
+  /** Tool à invoquer, format "server.tool" (registry PR-1). */
+  tool_id: string;
+  /** Arguments du tool. */
+  args: Record<string, unknown>;
+  /** Index des steps dont celui-ci dépend (exécution parallèle si vide). */
+  depends_on: number[];
+  /** Description courte pour audit + UI. */
+  description: string;
+  /** Si true, requiert confirmation Bibi (destructive / monetary > $5). */
+  requires_confirm: boolean;
+}
+
+export type WorkflowStatus =
+  | "planned"
+  | "running"
+  | "paused"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export type StepStatus = "pending" | "running" | "done" | "failed" | "skipped";
+
+export interface WorkflowRow {
+  id: string;
+  user_id: string;
+  title: string;
+  goal: string;
+  dag: WorkflowStepSpec[];
+  status: WorkflowStatus;
+  current_step: number;
+  confirm_id: string | null;
+  test_mode: boolean;
+  cost_usd: number;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface WorkflowStepRow {
+  id: string;
+  workflow_id: string;
+  step_index: number;
+  tool_id: string;
+  args: Record<string, unknown>;
+  depends_on: number[];
+  status: StepStatus;
+  result: unknown;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface PlanInput {
+  user_id: string;
+  goal: string;
+  test_mode?: boolean;
+}
+
+export interface AuditEntry {
+  ts: string;
+  workflow_id: string;
+  kind:
+    | "plan"
+    | "step.start"
+    | "step.done"
+    | "step.failed"
+    | "checkpoint.request"
+    | "checkpoint.approved"
+    | "checkpoint.denied"
+    | "tool.missing"
+    | "tool.suggested"
+    | "workflow.done"
+    | "workflow.failed"
+    | "workflow.cancelled";
+  payload: Record<string, unknown>;
+}
