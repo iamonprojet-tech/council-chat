@@ -62,3 +62,23 @@ Impact : commit / branche / cost
 **Impact** : `git worktree add -b feat/pr-tool-gateway-mcp-v2 /home/ubuntu/council-chat-omega origin/main`. Toutes les commandes ultérieures utilisent chemins absolus `/home/ubuntu/council-chat-omega/...`. Branche renommée avec suffix `-v2` car `feat/pr-tool-gateway-mcp` reste sur council-chat (sans contenu valide).
 
 ---
+
+### [2026-05-25 ~03h00 UTC] DEC-005 — Copie BOBY_AGENT_CONTEXT.md depuis council-chat (PR-A)
+**Contexte** : Brief PR-A demande d'injecter BOBY_AGENT_CONTEXT.md dans system prompt. Fichier présent dans `/home/ubuntu/council-chat` (branche `feat/pr-wire-5ia-fix-v2` non mergée) mais ABSENT d'origin/main.
+**Options** :
+- A. Attendre que wire5ia merge sa branche (dépendance externe, indéfini)
+- B. Copier BOBY_AGENT_CONTEXT.md dans ma branche feat/pr-system-prompt-unified et le commit avec
+- C. Stop et attendre Bibi
+**Choix** : B
+**Raison** : le contexte est petit (~500 tokens, 31 lignes) et stable ; copier garantit que la PR-A est self-contained (testable + mergeable sans dépendance) ; backward compat si wire5ia merge aussi le même fichier (le contenu sera identique, merge propre).
+**Reversibilité** : reversible
+**Impact** : 1 fichier ajouté à racine repo dans ce commit. Si wire5ia merge plus tard avec différences, regénérer via cat sur la version la plus récente.
+
+---
+
+### [2026-05-25 ~03h05 UTC] DEC-006 — Karpathy SURGICAL : single point d'injection runConnector
+**Contexte** : Brief mentionne ordre `[BOBY_CONTEXT] + [RAG_CHUNKS] + [MODE_SPECIFIC] + [USER_VARS]`. L'orchestrator a 5 call sites runConnector. Question : modifier 5 fois ou 1 fois ?
+**Choix** : injection UNIQUE dans `runConnector()` après `withMemoryV2Prefix`, AVANT `c.sendMessage(req)`.
+**Raison** : Karpathy principe 3 (Surgical Changes). Tous les 5 call sites passent par runConnector (vérifié grep). 1 ligne ajoutée au lieu de 5. Ordre final correct car les memory injects précèdent.
+**Impact** : 1 import + 1 ligne d'injection dans orchestrator.ts. Zero régression possible (toggle OFF par settings = no-op).
+
