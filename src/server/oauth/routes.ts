@@ -14,9 +14,16 @@ import type { OAuthProviderId } from "./types.ts";
 
 const PUBLIC_URL_ERROR = "OAuth nécessite URL publique. Utilise PAT/api_key via marketplace à la place.";
 
+// Fix cross-audit Gemini : fallback "bibi" est OK en mono-tenant boby
+// (pattern partagé par toutes les routes existantes — workflows, projects,
+// connectors, etc.). Pour migration multi-tenant future, set
+// BOBY_OAUTH_REQUIRE_USER_HEADER=true → throw au lieu de fallback.
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
   if (typeof h === "string" && h.length > 0) return h;
+  if (process.env.BOBY_OAUTH_REQUIRE_USER_HEADER === "true") {
+    throw new Error("x-boby-user header requis (mode strict)");
+  }
   return "bibi";
 }
 
