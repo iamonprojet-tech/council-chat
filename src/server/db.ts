@@ -579,6 +579,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_workflow_steps_wf ON workflow_steps(workflow_id, step_index);
 `);
 
+// PR-AGENCY v0.93.0 — workflows proposés par IA via chat.
+//   payload_sha256       : hash SHA-256 du JSON canonique des steps au moment
+//                          de la proposition. Vérifié à l'approve pour
+//                          empêcher la substitution (anti-tampering).
+//   proposal_message_id  : lien vers le message chat où l'IA a proposé le
+//                          workflow (alimente le bandeau UI).
+//   expires_at           : TTL pending_approval (1h par défaut). Au-delà,
+//                          status → "expired" automatiquement.
+try { db.exec("ALTER TABLE workflows ADD COLUMN payload_sha256 TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE workflows ADD COLUMN proposal_message_id TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE workflows ADD COLUMN expires_at TEXT"); } catch { /* déjà là */ }
+
 // ---------------------------------------------------------------------------
 // PR-HEALTH-MONITOR — v0.89.3
 // connector_health_log : trace périodique du healthCheck() de chaque connector
