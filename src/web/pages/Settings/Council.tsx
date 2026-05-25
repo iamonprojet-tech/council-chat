@@ -42,34 +42,40 @@ const METADATA: Record<string, ConnectorMetadata> = {
     latency: "~3.0s",
   },
   deepseek_api: {
-    provider: "DeepSeek",
-    version: "DeepSeek-V4-Pro",
-    cost: "$0.435 / $0.87",
+    provider: "DeepSeek (OpenRouter)",
+    version: "DeepSeek-V4 Flash",
+    cost: "$0.10 / $0.20",
     latency: "~2.5s",
   },
   grok_api: {
-    provider: "xAI",
+    provider: "xAI (OpenRouter)",
     version: "Grok 4.3",
     cost: "$1.25 / $2.50",
     latency: "~1.6s",
   },
   mistral_api: {
-    provider: "Mistral AI",
-    version: "Codestral 25.x",
-    cost: "$1.00 / $3.00",
+    provider: "Mistral AI (OpenRouter)",
+    version: "Medium 3.1",
+    cost: "$0.40 / $2.00",
     latency: "~1.2s",
   },
   qwen_api: {
-    provider: "Alibaba Cloud",
-    version: "Qwen3.6-Plus",
-    cost: "$0.50 / $1.50",
+    provider: "Alibaba (OpenRouter)",
+    version: "Qwen 3.5 Plus 04-20",
+    cost: "$0.30 / $1.80",
     latency: "~1.5s",
   },
   llama_api: {
-    provider: "Meta (Together/Groq)",
-    version: "Llama 4 Scout",
-    cost: "$0.20 / $0.20",
+    provider: "Meta (OpenRouter)",
+    version: "Llama 4 Maverick",
+    cost: "$0.15 / $0.60",
     latency: "~0.9s",
+  },
+  glm_api: {
+    provider: "Zhipu AI (OpenRouter)",
+    version: "GLM-5.1",
+    cost: "$0.98 / $3.08",
+    latency: "~1.4s",
   },
   "boby-local": {
     provider: "Local (vLLM)",
@@ -95,7 +101,7 @@ export function Council(props: Props): React.ReactElement {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight text-[var(--fg)]">Membres du Conseil (10 IAs)</h2>
+          <h2 className="text-xl font-semibold tracking-tight text-[var(--fg)]">Membres du Conseil (11 IAs)</h2>
           <p className="text-sm text-[var(--fg-muted)]">
             Configurez et testez en temps réel l'ensemble du pool de modèles disponibles.
           </p>

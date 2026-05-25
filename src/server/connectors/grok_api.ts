@@ -6,10 +6,22 @@ import type {
   ReplyHandle,
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
+import { streamOpenRouter, type ReasoningEffort } from "./openrouter_client.ts";
 
-const API_KEY = process.env.XAI_API_KEY || "";
-const API_URL = "https://api.x.ai/v1/chat/completions";
-const MODEL_NAME = "grok-4.3"; // standard flagship Grok-4 model in May 2026
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || "";
+const DIRECT_KEY = process.env.XAI_API_KEY || "";
+const DIRECT_URL = "https://api.x.ai/v1/chat/completions";
+const DIRECT_MODEL = "grok-4.3";
+
+// Default via OpenRouter : Grok-4.3 ($1.25/$2.50, 1M ctx).
+const OR_MODEL = process.env.GROK_MODEL || "x-ai/grok-4.3";
+
+function reasoningEffort(): ReasoningEffort | null {
+  const raw = (process.env.GROK_REASONING || "medium").toLowerCase();
+  if (raw === "off" || raw === "none" || raw === "false") return null;
+  if (raw === "low" || raw === "medium" || raw === "high") return raw;
+  return "medium";
+}
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();
@@ -20,7 +32,7 @@ function getMockResponse(req: AskRequest, displayName: string): string {
   if (sys.includes("synthèse") || sys.includes("juge")) {
     return `[${displayName} (Mock)] Synthèse Grok : La solution optimale réside dans un équilibre entre performance et lisibilité du code. Question : « ${q} ».`;
   }
-  return `[${displayName} (Mock)] Réponse simulée de Grok. Demande : « ${q} ». (XAI_API_KEY manquante)`;
+  return `[${displayName} (Mock)] Réponse simulée de Grok. Demande : « ${q} ». (XAI_API_KEY/OPENROUTER_API_KEY manquantes)`;
 }
 
 export class GrokApiConnector implements Connector {
@@ -57,7 +69,18 @@ export class GrokApiConnector implements Connector {
       req: AskRequest;
     };
 
-    if (!API_KEY) {
+    if (OPENROUTER_KEY) {
+      yield* streamOpenRouter({
+        model: OR_MODEL,
+        messages,
+        apiKey: OPENROUTER_KEY,
+        signal,
+        reasoning: reasoningEffort(),
+      });
+      return;
+    }
+
+    if (!DIRECT_KEY) {
       const mockText = getMockResponse(req, this.displayName);
       for (const token of mockText.split(/(\s+)/)) {
         if (signal?.aborted) return;
@@ -70,14 +93,14 @@ export class GrokApiConnector implements Connector {
     const timeout = AbortSignal.timeout(30_000);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
-    const res = await fetch(API_URL, {
+    const res = await fetch(DIRECT_URL, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "authorization": `Bearer ${API_KEY}`,
+        "authorization": `Bearer ${DIRECT_KEY}`,
       },
       body: JSON.stringify({
-        model: MODEL_NAME,
+        model: DIRECT_MODEL,
         messages,
         stream: true,
       }),
@@ -125,15 +148,21 @@ export class GrokApiConnector implements Connector {
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (!API_KEY) {
+    if (OPENROUTER_KEY) {
+      return {
+        ok: true,
+        detail: `Grok live via OpenRouter (model=${OR_MODEL}, reasoning=${reasoningEffort() ?? "off"}).`,
+      };
+    }
+    if (!DIRECT_KEY) {
       return {
         ok: false,
-        detail: "Grok API: XAI_API_KEY non configurée (mode simulation actif).",
+        detail: "Grok : ni OPENROUTER_API_KEY ni XAI_API_KEY (mode simulation actif).",
       };
     }
     return {
       ok: true,
-      detail: "Grok API configurée et prête.",
+      detail: "Grok live via API directe (XAI_API_KEY).",
     };
   }
 }

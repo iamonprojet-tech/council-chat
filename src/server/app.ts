@@ -830,6 +830,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       "mistral_api",
       "qwen_api",
       "llama_api",
+      "glm_api",
       "boby-local",
     ];
     const infos = await allConnectorInfo();

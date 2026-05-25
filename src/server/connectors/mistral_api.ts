@@ -7,9 +7,14 @@ import type {
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
 import { Mistral } from "@mistralai/mistralai";
+import { streamOpenRouter } from "./openrouter_client.ts";
 
-const API_KEY = process.env.MISTRAL_API_KEY || "";
-const MODEL_NAME = "codestral-latest"; // Mistral/Codestral 25.x
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || "";
+const DIRECT_KEY = process.env.MISTRAL_API_KEY || "";
+const DIRECT_MODEL = "codestral-latest";
+
+// Mistral Medium 3.1 — frontier multimodal (avril 2026) via OpenRouter.
+const OR_MODEL = process.env.MISTRAL_MODEL || "mistralai/mistral-medium-3.1";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();
@@ -20,7 +25,7 @@ function getMockResponse(req: AskRequest, displayName: string): string {
   if (sys.includes("synthèse") || sys.includes("juge")) {
     return `[${displayName} (Mock)] Synthèse Mistral : Un code propre et des tests unitaires solides résoudront les ambiguïtés sur « ${q} ».`;
   }
-  return `[${displayName} (Mock)] Réponse simulée de Mistral. Demande : « ${q} ». (MISTRAL_API_KEY manquante)`;
+  return `[${displayName} (Mock)] Réponse simulée de Mistral. Demande : « ${q} ». (MISTRAL_API_KEY/OPENROUTER_API_KEY manquantes)`;
 }
 
 export class MistralApiConnector implements Connector {
@@ -57,7 +62,18 @@ export class MistralApiConnector implements Connector {
       req: AskRequest;
     };
 
-    if (!API_KEY) {
+    if (OPENROUTER_KEY) {
+      yield* streamOpenRouter({
+        model: OR_MODEL,
+        messages,
+        apiKey: OPENROUTER_KEY,
+        signal,
+        reasoning: null,
+      });
+      return;
+    }
+
+    if (!DIRECT_KEY) {
       const mockText = getMockResponse(req, this.displayName);
       for (const token of mockText.split(/(\s+)/)) {
         if (signal?.aborted) return;
@@ -68,9 +84,9 @@ export class MistralApiConnector implements Connector {
     }
 
     try {
-      const client = new Mistral({ apiKey: API_KEY });
+      const client = new Mistral({ apiKey: DIRECT_KEY });
       const stream = await client.chat.stream({
-        model: MODEL_NAME,
+        model: DIRECT_MODEL,
         messages: messages.map((m) => ({
           role: m.role,
           content: m.content,
@@ -91,15 +107,21 @@ export class MistralApiConnector implements Connector {
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (!API_KEY) {
+    if (OPENROUTER_KEY) {
+      return {
+        ok: true,
+        detail: `Mistral live via OpenRouter (model=${OR_MODEL}).`,
+      };
+    }
+    if (!DIRECT_KEY) {
       return {
         ok: false,
-        detail: "Mistral API: MISTRAL_API_KEY non configurée (mode simulation actif).",
+        detail: "Mistral : ni OPENROUTER_API_KEY ni MISTRAL_API_KEY (mode simulation actif).",
       };
     }
     return {
       ok: true,
-      detail: "Mistral API configurée et prête.",
+      detail: "Mistral live via API directe (MISTRAL_API_KEY).",
     };
   }
 }

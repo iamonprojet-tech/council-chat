@@ -6,8 +6,15 @@ import type {
   ReplyHandle,
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
+import { streamOpenRouter } from "./openrouter_client.ts";
 
-function getApiKey(): { key: string; provider: "together" | "groq" | null } {
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || "";
+
+// Default = Llama-4 Maverick (multimodal 1M ctx, $0.15/$0.60).
+// Override env LLAMA_MODEL pour meta-llama/llama-4-scout (10M ctx).
+const OR_MODEL = process.env.LLAMA_MODEL || "meta-llama/llama-4-maverick";
+
+function getDirectKey(): { key: string; provider: "together" | "groq" | null } {
   if (process.env.TOGETHER_API_KEY) {
     return { key: process.env.TOGETHER_API_KEY, provider: "together" };
   }
@@ -38,7 +45,7 @@ function getMockResponse(req: AskRequest, displayName: string): string {
   if (sys.includes("synthèse") || sys.includes("juge")) {
     return `[${displayName} (Mock)] Synthèse Llama : Il est recommandé de privilégier des patterns ouverts et robustes pour traiter « ${q} ».`;
   }
-  return `[${displayName} (Mock)] Réponse simulée de Llama. Demande : « ${q} ». (TOGETHER_API_KEY/GROQ_API_KEY manquante)`;
+  return `[${displayName} (Mock)] Réponse simulée de Llama. Demande : « ${q} ». (OPENROUTER_API_KEY/TOGETHER_API_KEY/GROQ_API_KEY manquantes)`;
 }
 
 export class LlamaApiConnector implements Connector {
@@ -75,7 +82,18 @@ export class LlamaApiConnector implements Connector {
       req: AskRequest;
     };
 
-    const { key, provider } = getApiKey();
+    if (OPENROUTER_KEY) {
+      yield* streamOpenRouter({
+        model: OR_MODEL,
+        messages,
+        apiKey: OPENROUTER_KEY,
+        signal,
+        reasoning: null,
+      });
+      return;
+    }
+
+    const { key, provider } = getDirectKey();
     if (!key || !provider) {
       const mockText = getMockResponse(req, this.displayName);
       for (const token of mockText.split(/(\s+)/)) {
@@ -146,16 +164,22 @@ export class LlamaApiConnector implements Connector {
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    const { key, provider } = getApiKey();
+    if (OPENROUTER_KEY) {
+      return {
+        ok: true,
+        detail: `Llama live via OpenRouter (model=${OR_MODEL}).`,
+      };
+    }
+    const { key, provider } = getDirectKey();
     if (!key || !provider) {
       return {
         ok: false,
-        detail: "Llama API: TOGETHER_API_KEY ou GROQ_API_KEY non configurée (mode simulation actif).",
+        detail: "Llama : ni OPENROUTER_API_KEY ni TOGETHER_API_KEY ni GROQ_API_KEY (mode simulation actif).",
       };
     }
     return {
       ok: true,
-      detail: `Llama API configurée et prête via ${provider === "together" ? "Together AI" : "Groq"}.`,
+      detail: `Llama live via ${provider === "together" ? "Together AI" : "Groq"}.`,
     };
   }
 }

@@ -13,11 +13,12 @@ import { GrokApiConnector } from "./grok_api.ts";
 import { MistralApiConnector } from "./mistral_api.ts";
 import { QwenApiConnector } from "./qwen_api.ts";
 import { LlamaApiConnector } from "./llama_api.ts";
+import { GlmApiConnector } from "./glm_api.ts";
 import { BobyLocalConnector } from "./boby-local.ts";
 import { OllamaConnector } from "./ollama.ts";
 import { PerplexityChatConnector } from "./perplexity-chat.ts";
 
-// Conseil 100% 10 IAs + utility/local/mock connectors
+// Conseil 100% 11 IAs (PR-WIRE-5IA-FIX-V2 — ajout GLM) + utility/local/mock.
 const CONNECTORS: Connector[] = [
   new ClaudeCliConnector(),
   new CodexCliConnector(),
@@ -28,6 +29,7 @@ const CONNECTORS: Connector[] = [
   new MistralApiConnector(),
   new QwenApiConnector(),
   new LlamaApiConnector(),
+  new GlmApiConnector(),
   new BobyLocalConnector(),
   new OllamaConnector(), // modèle généraliste local (cf. OLLAMA_MODEL)
   new OllamaConnector({

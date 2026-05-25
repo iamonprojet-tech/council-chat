@@ -6,7 +6,7 @@ import { runTurn } from "../../../src/server/orchestrator.ts";
 import type { ServerEvent } from "../../../src/server/protocol.ts";
 
 describe("Pool Connectors — Unit Tests", () => {
-  const newConnectorIds = ["deepseek_api", "grok_api", "mistral_api", "qwen_api", "llama_api", "boby-local"];
+  const newConnectorIds = ["deepseek_api", "grok_api", "mistral_api", "qwen_api", "llama_api", "glm_api", "boby-local"];
 
   for (const id of newConnectorIds) {
     describe(`Connector: ${id}`, () => {

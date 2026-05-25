@@ -102,3 +102,12 @@ Pending : routing ASI01 (4 fails gemini), PR72 sautée.
 ## 8. BRIEFS HERMES EN ATTENTE
 
 PR-ASI01 routing defense-in-depth : généré via echo en sortie shell au moment du dispatch (regénérable session Claude).
+
+## ANNEXE — PRINCIPES KARPATHY + AUTORESEARCH (2026-05-25)
+Référence multica-ai/andrej-karpathy-skills (152k stars) + karpathy/autoresearch (66k stars).
+4 principes ajoutés à AGENTS.md/CLAUDE.md/AUTONOMOUS_DIRECTIVE.md.
+Pattern Karpathy Loop = moteur de référence pour:
+- PR-AUTO-IMPROVE-V1 (v0.90.0) — boucles self-eval/self-improve
+- PR-BOBY-LAB (v0.95.0) — dissection/reproduction outils OSS
+- PR-CLASS-1 — fine-tune Qwen via micro-experiments overnight (vs gros run risqué)
+- Toute optim future: time budget + single metric + git rollback

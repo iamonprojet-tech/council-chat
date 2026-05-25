@@ -6,10 +6,23 @@ import type {
   ReplyHandle,
 } from "./types.ts";
 import { toRoleMessages } from "./prompt.ts";
+import { streamOpenRouter, type ReasoningEffort } from "./openrouter_client.ts";
 
-const API_KEY = process.env.DEEPSEEK_API_KEY || "";
-const API_URL = "https://api.deepseek.com/v1/chat/completions";
-const MODEL_NAME = "deepseek-chat";
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || "";
+const DIRECT_KEY = process.env.DEEPSEEK_API_KEY || "";
+const DIRECT_URL = "https://api.deepseek.com/v1/chat/completions";
+const DIRECT_MODEL = "deepseek-chat";
+
+// Default = V4-flash (cheap, $0.10/$0.20, 1M ctx). Override via env DEEPSEEK_MODEL
+// pour basculer sur deepseek/deepseek-v4-pro ($0.435/$0.87) si besoin frontier.
+const OR_MODEL = process.env.DEEPSEEK_MODEL || "deepseek/deepseek-v4-flash";
+
+function reasoningEffort(): ReasoningEffort | null {
+  const raw = (process.env.DEEPSEEK_REASONING || "medium").toLowerCase();
+  if (raw === "off" || raw === "none" || raw === "false") return null;
+  if (raw === "low" || raw === "medium" || raw === "high") return raw;
+  return "medium";
+}
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();
@@ -20,7 +33,7 @@ function getMockResponse(req: AskRequest, displayName: string): string {
   if (sys.includes("synthèse") || sys.includes("juge")) {
     return `[${displayName} (Mock)] Synthèse : Nous devrions valider le fonctionnement global de cette fonctionnalité avant le déploiement sur « ${q} ».`;
   }
-  return `[${displayName} (Mock)] Réponse simulée de DeepSeek. Demande : « ${q} ». (DEEPSEEK_API_KEY manquante)`;
+  return `[${displayName} (Mock)] Réponse simulée de DeepSeek. Demande : « ${q} ». (DEEPSEEK_API_KEY/OPENROUTER_API_KEY manquantes)`;
 }
 
 export class DeepSeekApiConnector implements Connector {
@@ -45,7 +58,7 @@ export class DeepSeekApiConnector implements Connector {
       internal: {
         messages: toRoleMessages(req),
         signal: req.signal,
-        req, // pass original for mock fallback
+        req,
       },
     };
   }
@@ -57,8 +70,18 @@ export class DeepSeekApiConnector implements Connector {
       req: AskRequest;
     };
 
-    if (!API_KEY) {
-      // Mock mode
+    if (OPENROUTER_KEY) {
+      yield* streamOpenRouter({
+        model: OR_MODEL,
+        messages,
+        apiKey: OPENROUTER_KEY,
+        signal,
+        reasoning: reasoningEffort(),
+      });
+      return;
+    }
+
+    if (!DIRECT_KEY) {
       const mockText = getMockResponse(req, this.displayName);
       for (const token of mockText.split(/(\s+)/)) {
         if (signal?.aborted) return;
@@ -68,17 +91,17 @@ export class DeepSeekApiConnector implements Connector {
       return;
     }
 
-    const timeout = AbortSignal.timeout(30_000); // 30s timeout per brief
+    const timeout = AbortSignal.timeout(30_000);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
-    const res = await fetch(API_URL, {
+    const res = await fetch(DIRECT_URL, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "authorization": `Bearer ${API_KEY}`,
+        "authorization": `Bearer ${DIRECT_KEY}`,
       },
       body: JSON.stringify({
-        model: MODEL_NAME,
+        model: DIRECT_MODEL,
         messages,
         stream: true,
       }),
@@ -126,15 +149,21 @@ export class DeepSeekApiConnector implements Connector {
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (!API_KEY) {
+    if (OPENROUTER_KEY) {
+      return {
+        ok: true,
+        detail: `DeepSeek live via OpenRouter (model=${OR_MODEL}, reasoning=${reasoningEffort() ?? "off"}).`,
+      };
+    }
+    if (!DIRECT_KEY) {
       return {
         ok: false,
-        detail: "DeepSeek API: DEEPSEEK_API_KEY non configurée (mode simulation actif).",
+        detail: "DeepSeek : ni OPENROUTER_API_KEY ni DEEPSEEK_API_KEY (mode simulation actif).",
       };
     }
     return {
       ok: true,
-      detail: "DeepSeek API configurée et prête.",
+      detail: "DeepSeek live via API directe (DEEPSEEK_API_KEY).",
     };
   }
 }
