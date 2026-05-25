@@ -182,8 +182,8 @@ function rowToEntry(r: DbRow): ToolRegistryEntry {
 export function upsertEntry(input: UpsertEntryInput): ToolRegistryEntry {
   const now = new Date().toISOString();
   const existing = db
-    .prepare("SELECT created_at FROM tools_registry WHERE tool_id = ?")
-    .get(input.tool_id) as { created_at?: string } | undefined;
+    .prepare("SELECT created_at, requires_confirm FROM tools_registry WHERE tool_id = ?")
+    .get(input.tool_id) as { created_at?: string; requires_confirm?: number } | undefined;
 
   const created_at = existing?.created_at ?? now;
   const forcedPolicy = FORCED_DEV_TOOL_POLICY[input.tool_id];
@@ -194,6 +194,8 @@ export function upsertEntry(input: UpsertEntryInput): ToolRegistryEntry {
   const requires_confirm =
     forcedPolicy
       ? true
+      : existing !== undefined
+      ? existing.requires_confirm === 1
       : input.requires_confirm !== undefined
       ? input.requires_confirm
       : capabilities.includes("monetary") || capabilities.includes("irreversible");

@@ -19,7 +19,7 @@ import {
 import type { McpServerId } from "./types.ts";
 
 function isMcpServerId(s: unknown): s is McpServerId {
-  return s === "tavily" || s === "filesystem" || s === "github" || s === "playwright" || s === "e2b";
+  return s === "tavily" || s === "filesystem" || s === "github" || s === "playwright" || s === "e2b" || s === "e2b_sandbox";
 }
 
 export function registerMcpGatewayRoutes(app: FastifyInstance): void {
