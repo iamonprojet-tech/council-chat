@@ -137,7 +137,10 @@ async function invokeTool(
   return dispatch(tool_id, entry.server_id, args, ctx);
 }
 
-const TRANSIENT_ERROR_RE = /timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|HTTP 5\d\d/i;
+// Fix cross-audit Codex : strict whitelist par spec brief.
+// - timeout générique retiré (matchait des messages applicatifs non-transient)
+// - ECONNREFUSED retiré (= service down/misconfigured, le retry retarde le fail diagnostique)
+const TRANSIENT_ERROR_RE = /\bETIMEDOUT\b|\bECONNRESET\b|HTTP 5\d\d/i;
 
 function isTransientError(err: string | undefined): boolean {
   if (!err) return false;

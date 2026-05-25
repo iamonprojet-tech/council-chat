@@ -18,6 +18,7 @@ import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
 import { execute } from "./executor.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
+import { log } from "../logger.ts";
 
 export interface ProposalAttempt {
   ok: boolean;
@@ -30,7 +31,10 @@ export interface ProposalAttempt {
 const PENDING_TTL_MS = 60 * 60 * 1000;
 
 function isAutoApproveEnabled(): boolean {
-  return process.env.BOBY_AUTO_APPROVE_ENABLED !== "false";
+  // Fix cross-audit Codex : OPT-IN par défaut (false). L'auto-approve est un
+  // changement de comportement majeur (bypass UI approval) qui doit être
+  // explicitement activé, sinon régression silencieuse en prod.
+  return process.env.BOBY_AUTO_APPROVE_ENABLED === "true";
 }
 
 export function tryCreateProposalFromMessage(opts: {
@@ -83,10 +87,13 @@ export function tryCreateProposalFromMessage(opts: {
       const entry = getEntry(s.tool_id);
       return entry && entry.risk_level === "low" && entry.requires_confirm === false;
     });
+    // Fix cross-audit Codex : "ASI01 clean" = level === "none" UNIQUEMENT.
+    // level === "low" signifie qu'un pattern a déjà été détecté ; on ne
+    // peut pas bypasser l'approbation humaine sur du contenu suspect.
     const asiPayload = `${proposal.goal}\n${proposal.summary}\n${dag.map((s) => JSON.stringify(s.args)).join("\n")}`;
     const asiVerdict = detectAsi01(asiPayload);
     asiLevel = asiVerdict.level;
-    const asiOk = asiVerdict.level === "none" || asiVerdict.level === "low";
+    const asiOk = asiVerdict.level === "none";
     autoApprove = allLowRisk && asiOk;
   }
 
@@ -135,7 +142,14 @@ export function tryCreateProposalFromMessage(opts: {
       },
     });
     // Fire-and-forget : l'executor déroule le workflow sans attendre l'UI.
-    execute(wf.id).catch(() => {});
+    // Fix cross-audit Codex : on log l'erreur sinon diagnostic perdu.
+    execute(wf.id).catch((err) => {
+      log("event", {
+        msg: "autoapprove.execute.error",
+        workflow_id: wf.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
   }
 
   return { ok: true, workflow: wf };
