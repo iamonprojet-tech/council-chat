@@ -137,6 +137,17 @@ async function invokeTool(
   return dispatch(tool_id, entry.server_id, args, ctx);
 }
 
+const TRANSIENT_ERROR_RE = /timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|HTTP 5\d\d/i;
+
+function isTransientError(err: string | undefined): boolean {
+  if (!err) return false;
+  return TRANSIENT_ERROR_RE.test(err);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((res) => setTimeout(res, ms));
+}
+
 // PR-PERF v0.94.0 — Phase d'invocation isolée pour pouvoir paralléliser
 // les steps indépendants via Promise.all. Inclut le safety hook ASI01 +
 // l'appel dispatcher + la persistance du résultat. NE touche PAS au status
@@ -181,37 +192,61 @@ async function invokeStepWithSafety(opts: {
     payload: { step_index: s.step_index, tool_id: s.tool_id },
   });
 
-  const result = await invokeTool(s.tool_id, args, {
-    user_id,
-    conversation_id: `workflow:${workflow_id}`,
-  });
-  if (!result.ok) {
-    updateStep(workflow_id, s.step_index, {
-      status: "failed",
-      error: result.error ?? "unknown",
-      finished_at: new Date().toISOString(),
+  const MAX_RETRIES = 3;
+  const BASE_DELAYS_MS = [1000, 2000, 4000];
+  let lastError: string | undefined;
+
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const result = await invokeTool(s.tool_id, args, {
+      user_id,
+      conversation_id: `workflow:${workflow_id}`,
     });
-    appendAudit({
-      ts: new Date().toISOString(),
-      workflow_id,
-      kind: "step.failed",
-      payload: { step_index: s.step_index, tool_id: s.tool_id, error: result.error },
-    });
-    return { ok: false, error: result.error ?? "step failed" };
+    if (result.ok) {
+      updateStep(workflow_id, s.step_index, {
+        status: "done",
+        result: result.data,
+        finished_at: new Date().toISOString(),
+      });
+      appendAudit({
+        ts: new Date().toISOString(),
+        workflow_id,
+        kind: "step.done",
+        payload: { step_index: s.step_index, tool_id: s.tool_id },
+      });
+      return { ok: true, data: result.data };
+    }
+
+    lastError = result.error ?? "step failed";
+
+    if (attempt < MAX_RETRIES && isTransientError(lastError)) {
+      const jitter = 0.8 + Math.random() * 0.4; // ±20 %
+      const delay = Math.round(BASE_DELAYS_MS[attempt]! * jitter);
+      appendAudit({
+        ts: new Date().toISOString(),
+        workflow_id,
+        kind: "step.retry",
+        payload: { step_index: s.step_index, tool_id: s.tool_id, attempt: attempt + 1, error: lastError },
+      });
+      await sleep(delay);
+      continue;
+    }
+
+    // Fatal ou retries épuisés → échec définitif.
+    break;
   }
 
   updateStep(workflow_id, s.step_index, {
-    status: "done",
-    result: result.data,
+    status: "failed",
+    error: lastError ?? "unknown",
     finished_at: new Date().toISOString(),
   });
   appendAudit({
     ts: new Date().toISOString(),
     workflow_id,
-    kind: "step.done",
-    payload: { step_index: s.step_index, tool_id: s.tool_id },
+    kind: "step.failed",
+    payload: { step_index: s.step_index, tool_id: s.tool_id, error: lastError },
   });
-  return { ok: true, data: result.data };
+  return { ok: false, error: lastError ?? "step failed" };
 }
 
 export async function execute(workflow_id: string): Promise<ExecuteResult> {
