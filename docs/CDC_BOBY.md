@@ -631,3 +631,115 @@ Commit unique : `d180e1e perf: PR-PERF v0.94.0 — boby devient une fusée`
 - Tag v0.93.0 (agency) puis v0.94.0 (perf) après merge.
 - Test e2e UI réel quand pod stable.
 - Réintégration future de Qwen pod / Perplexity : décommenter 2 lignes dans `registry.ts`.
+
+---
+
+## SESSION 25-MAI 2026 SOIR — v0.97.1 PR-COHESION (marketplace + adapter activation + scrub creds)
+
+### Contexte d'entrée
+
+- Boby v0.97.0 mergé sur main la veille (Marketplace + OAuth + Browser Agent + MCP Snapshot + E2B).
+- Bibi remarque "page blanche" sur `https://myboby.org` (nouveau domaine Cloudflare + tunnel) → diagnostic = CORS check refuse l'origin (whitelist `*.ts.net` seulement, pas `myboby.org`).
+- Bibi : "marketplace = défaut" (rapporté par précédent Claude). Demande audit complet v0.97.
+
+### Setup nouveau domaine
+
+- Domaine `myboby.org` acheté chez Cloudflare Registrar.
+- Cloudflare Tunnel `boby` créé (UUID `9ae71dd4-5ee5-49e5-ba8f-c45f30cd3bc2`), service systemd `cloudflared`.
+- Ingress : `myboby.org` + `www.myboby.org` → `http://localhost:8787`.
+- HTTPS Universal SSL auto (<1 min provisioning).
+- Bot Fight Mode désactivé (bloquait les requêtes navigateur).
+- `BOBY_EXTRA_ORIGINS=https://myboby.org,https://www.myboby.org` ajouté à `.env` pour passer le CORS check.
+- Detail dans `memory/reference_domain_myboby.md`.
+
+### Audit v0.97 (statique)
+
+**Trous identifiés** :
+1. **OAuth backend ≠ catalog** : backend supporte `github/slack/notion`, catalog UI liste OAuth pour `gmail/jira/calendar/hubspot` → cliquer "Install" → 500.
+2. **MCP snapshot incomplet** : 20 entries au lieu de 30 promis, dont 5 doublons silencieux après mon premier patch (audit Codex).
+3. **Browser Agent / E2B absents du catalog** : adapters codés, jamais exposés dans le marketplace UI.
+4. **`status_already_native` mensonger** sur quelques entrées (Supabase marqué `false`, mais sans wiring backend).
+
+### Livré
+
+#### `fix/v097-cohesion` (PR-COHESION v0.97.1)
+
+- **Catalog** : flag `coming_soon` + `notes` sur `MarketplaceEntry`. Les 4 OAuth cassées (gmail/jira/calendar/hubspot) passent `coming_soon`. Ajout `e2b_sandbox` (api_key), `browser_agent` (coming_soon, 2 secrets nécessaires), `inngest` (coming_soon Vague 2).
+- **Routes marketplace install** : endpoint `/install` retourne 409 `coming_soon` si la carte n'a pas de backend. Au store de cred pour les adapters built-in (e2b/higgsfield/tavily/perplexity), appelle `adapter.connect()` live + invalide `agencyCache`.
+- **MCP snapshot** : 20 → 24 entries **uniques** (sentry, tavily, exa, playwright officiel Microsoft ajoutés ; les 5 doublons stripe/vercel/cloudflare/fly_io/airtable de mon premier patch retirés après audit Codex).
+- **UI ConnectorsMarketplace** : badge "Bientôt" + icône Clock sur les cartes coming_soon. Modal affiche notes user-friendly + carte "Bientôt disponible" qui remplace le bouton install.
+
+#### `fix/v097-cohesion` — activation adapter live + boot reload
+
+- **routes.ts** : mapping `ADAPTER_ENV_VAR` (e2b/higgsfield/tavily/perplexity) → après `storeCredential`, push la cred dans `process.env[X]`, call `adapter.connect()`, force `install_status='ready'` en DB, invalide `agencyCache`.
+- **bootstrap.ts** : au boot, pour chaque adapter mappé, si env var absente, charge depuis `tools_credentials` table la cred la plus récente et l'injecte dans process.env. Permet de survivre un restart serveur sans recoller la clé via l'UI (single-user assumption).
+
+#### Audit Codex (cross-IA)
+
+**FIX FIRST** sur le commit cohesion initial :
+1. 5 doublons d'ID dans `snapshot.ts` → `findSnapshotEntry()` unreachable pour les nouvelles entrées. **Retirés**.
+2. `fly-mcp` n'existe pas sur npm (E404), `vercel-mcp` source_url faux. **Entrées supprimées**.
+3. `SENTRY_AUTH_TOKEN` → `SENTRY_ACCESS_TOKEN`, `STRIPE_API_KEY` → `STRIPE_SECRET_KEY`. **Fixé**.
+4. `browser_agent` auth_type=api_key avec UI 1-champ mais adapter exige 2 vars → **passé en coming_soon** avec note explicite.
+
+**Audit Codex sur généralisation** (bloquant sécu attrapé) :
+- `process.env[VAR] = key` puis `{...process.env}` dans 3 spawn sites (terminal_pty, pod_runner, classroom_job) → fuite des creds adapter via env vars.
+- **Fix** : module `src/server/services/env_scrub.ts` avec `scrubbedEnv()` qui retire les vars listées dans `ADAPTER_SECRET_ENV_VARS`. Wiré dans les 3 sites.
+- **Choix** : module dans `services/` (pas `safety/` qui est verrouillé par ASI01 lock CLAUDE.md règle).
+
+#### Audit Gemini (cross-IA)
+
+**FIX FIRST** sur les notes UI :
+- Notes exposaient des chemins `src/server/mcp/gateway/...` (info leak dev → user). **Réécrites** en langage user (ex: "Crée un compte E2B puis colle ta clé").
+- 4 autres findings = faux positifs (gemini avait `read_file: File not found` pendant l'audit → hallucinations type-check inexistantes).
+
+### Test live multi-IA (fibonacci(30) dans E2B)
+
+Question : *"écris et exécute un script Python qui calcule fibonacci(30)"* postée au council.
+
+**Résultat** :
+- 6/10 IAs proposent un workflow valide avec `tool_id: "sandbox.run_code"` (Claude, DeepSeek, Grok, Qwen, GLM, + Codex partiellement)
+- Mistral : "30/72 tools listés, pas vu" → probablement agencyCache stale au moment de la query (cache 60s)
+- Llama : tool_id faux `e2b_sandbox.run` (concat server_id + .run, hallucination LLM)
+- Gemini + Kimi : output vide / timeout
+
+**Avant la fix** : 0/10 voyait E2B. **Après** : 6/10 proposent un workflow valide approuvable par Bibi.
+
+### Tags / commits / push
+
+- **Tag** : `v0.97.1` (annotated, message : "marketplace cohérence + activation adapter live + scrub creds (audit Codex)")
+- **Branche feature** : `fix/v097-cohesion` pushée sur origin pour traçabilité PR (https://github.com/iamonprojet-tech/council-chat/pull/new/fix/v097-cohesion)
+- **Main** : 6 commits pushés (`cfe480e..294e6e4`) → origin/main + tag v0.97.1
+- **Boby redémarré** sur main, 53 tools `ready` (vs 30/72 visible avant)
+
+### Métriques
+
+```
+$ npm run check                  → 0 erreur tsc
+$ npm run build                  → ✓ 5.14s, bundle 573 KB initial
+$ tools registry ready           → 53 (e2b/git/gh/filesystem/github composio/media.fal/browser/etc.)
+$ test live multi-IA             → 6/10 IAs proposent workflow valide e2b_sandbox
+```
+
+### Décisions Bibi (verrouillées)
+
+1. **Push main** : Bibi autorise explicitement le push direct sur main (classifier bloque sinon).
+2. **Single-user assumption** : boby reste mono-utilisateur. Le pattern `process.env` comme bus de cred est acceptable + scrub des spawn. Pour multi-user un jour, refaire le design des creds.
+3. **CLAUDE.md ASI01 verrou strict** : ne RIEN écrire dans `src/server/safety/` même un nouveau fichier non lié à ASI01. Utiliser `services/`.
+4. **Pattern multi-IA + cross-audit confirmé efficace** : Codex a chopé 4 bloquants vrais (doublons silencieux, packages npm inventés, secrets noms erronés, fuite env). Gemini 1 vrai + 4 faux positifs. ROI clair.
+
+### Limites / dette honnête
+
+- **14 cartes api_key SANS adapter** (fly_io, discord, sendgrid, notion, linear, trello, turso, airtable, fal, midjourney, elevenlabs, brave, exa, stripe, shopify, zapier) : cred stockée mais aucun tool exposé. Adapter par service à écrire (PR-V098 dédié).
+- **7 cartes mcp_url** (gitlab/bitbucket/vercel/netlify/postgres/sqlite/n8n) : flow `npx install + discovery` existe mais jamais testé live. Risque sécu (code untrusted).
+- **Vercel adapter manque** : pour le use case "déploie un site internet" qu'on a discuté, il faut soit écrire un adapter Vercel, soit faire marcher le mcp_url Vercel (officiel = https://mcp.vercel.com).
+- **Mistral agencyCache** : à investiguer si problème persiste sur 2e query.
+- **Llama hallucine tool_id** : pas fixable côté boby, dépend du modèle.
+
+### Reste à faire (next session)
+
+- **PR-V098 adapter Vercel** : permettre "demande un site → déploie auto". Adapter dédié OU mcp_url officiel à wirer.
+- **Memory V2 sprint design** (Hindsight vs Mem0) : multiplicateur le plus fort selon audit. Brief existe (`PR-MEM-V2.md`).
+- **Boss mode Chef replanner auto** : si workflow.failed, relance Chef avec contexte.
+- **Vague 2 Voice + Inngest** : repoussée selon audit (priorité faible vs F memory).
+
