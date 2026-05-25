@@ -80,6 +80,7 @@ import {
 } from "./prompts/boby_context.ts";
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
+import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
@@ -1818,6 +1819,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   bootstrapIntegrationsTools();
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
   registerWorkflowsRoutes(app);
+  // PR-B v0.96 — Project lifecycle + templates (Kimi)
+  registerProjectLifecycleRoutes(app);
   // PR-ROCKET v0.95.0 — Autonomy daemon (scan health/logs/PRs → propose workflows pending_approval)
   // Default OPT-IN : ne démarre que si setting "autonomy.daemon.enabled" = true.
   registerAutonomyRoutes(app);
