@@ -3,8 +3,43 @@ import { MARKETPLACE } from "./catalog.ts";
 import { listAll as listAllTools } from "../mcp/gateway/tools_registry.ts";
 import { listMcpExternalServers, upsertMcpExternalServer, setMcpExternalServerStatus } from "../mcp/external/registry_table.ts";
 import { discoverTools } from "../mcp/external/discovery.ts";
-import { listCredentialsForUser, storeCredential } from "../mcp/gateway/credentials.ts";
-import { getSetting } from "../db.ts";
+import { listCredentialsForUser, storeCredential, getCredentialValue } from "../mcp/gateway/credentials.ts";
+import { getAdapter } from "../mcp/gateway/gateway.ts";
+import { _invalidateAgencyCache } from "../connectors/prompt.ts";
+import { getSetting, db } from "../db.ts";
+
+// Mapping service_name (marketplace id) → env var name attendue par
+// l'adapter built-in. Permet d'activer l'adapter live après install via
+// l'UI sans nécessiter un restart serveur.
+const ADAPTER_ENV_VAR: Record<string, string> = {
+  e2b_sandbox: "E2B_API_KEY",
+};
+
+/**
+ * Active un adapter built-in après stockage de sa credential via l'UI :
+ * 1) Met l'env var en mémoire (process actuel uniquement, pas persistée)
+ * 2) Appelle adapter.connect() qui valide la clé et met
+ *    tools_registry.install_status = "ready" pour tous les tools du server.
+ * 3) Invalide l'agencyCache pour que le council voie le tool au prochain prompt.
+ */
+async function activateBuiltinAdapter(serviceName: string, userId: string): Promise<{ ok: boolean; error?: string }> {
+  const envVar = ADAPTER_ENV_VAR[serviceName];
+  if (!envVar) return { ok: true }; // pas un adapter built-in concerné, no-op
+  const key = getCredentialValue(userId, serviceName, "api_key");
+  if (!key) return { ok: false, error: "credential not found after store" };
+  process.env[envVar] = key;
+  const adapter = getAdapter(serviceName as Parameters<typeof getAdapter>[0]);
+  if (!adapter) return { ok: false, error: `no adapter registered for ${serviceName}` };
+  const res = await adapter.connect({ [envVar]: key });
+  if (!res.ok) return { ok: false, error: res.error ?? "adapter connect failed" };
+  // L'adapter met lui-même tools_registry à "ready" dans son connect() pour
+  // les tools partageant ce server_id. Belt-and-suspenders : on force ici aussi.
+  try {
+    db.prepare("UPDATE tools_registry SET install_status = 'ready' WHERE server_id = ?").run(serviceName);
+  } catch { /* ignore */ }
+  _invalidateAgencyCache();
+  return { ok: true };
+}
 
 // Fix cross-audit Codex : marketplace contournait le gate stdio v0.96 et
 // marquait install_status="ready" sans discovery. Helpers ré-injectés ici.
@@ -87,7 +122,18 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
           field_name: "api_key",
           value: body.api_key
         });
-        return reply.send({ ok: true, message: "Credentials saved" });
+        const activation = await activateBuiltinAdapter(entry.id, userId);
+        if (!activation.ok) {
+          // Cred est stockée, mais l'adapter n'a pas pu valider. Le tool
+          // reste pending. On informe le user au lieu de prétendre que
+          // tout marche.
+          return reply.send({
+            ok: true,
+            message: "Credentials saved, adapter activation failed",
+            adapter_error: activation.error,
+          });
+        }
+        return reply.send({ ok: true, message: "Credentials saved and adapter activated" });
       }
 
       if (entry.auth_type === "mcp_url") {
