@@ -82,3 +82,20 @@ Impact : commit / branche / cost
 **Raison** : Karpathy principe 3 (Surgical Changes). Tous les 5 call sites passent par runConnector (vérifié grep). 1 ligne ajoutée au lieu de 5. Ordre final correct car les memory injects précèdent.
 **Impact** : 1 import + 1 ligne d'injection dans orchestrator.ts. Zero régression possible (toggle OFF par settings = no-op).
 
+
+### [2026-05-25 ~03h30 UTC] DEC-007 — Custom TypeScript orchestration (sans LangGraph) pour PR-B
+**Contexte** : Brief PR-B pré-tranche LangGraph mais autorise "fallback Claude Agent SDK avec wrapper OpenRouter custom" si blocant en 30min POC.
+**Analyse** :
+- Repo : pur TypeScript (Node 22 natif, node:sqlite, fastify, ESM strict). Zero Python infra.
+- `@langchain/langgraph` npm = ajoute LangChain ecosystem (50+ deps transitives, @langchain/core, langchain, etc.)
+- Brief composants minimaux (planner, executor, checkpoints, discovery, audit, anti-typosquat) = ~300 lignes custom TS clean
+- LangGraph aurait nécessité boilerplate config + wrapper OpenRouter + serialization DAG vs node:sqlite
+**Options** :
+- A. Installer @langchain/langgraph (50+ deps, ~30min setup + apprentissage)
+- B. Custom TS minimaliste (~300L, intégré à connectors/gateway existants)
+- C. Claude Agent SDK officiel (Anthropic-only, brief précisément rejette pour council 11 IAs)
+**Choix** : B
+**Raison** : Karpathy SIMPLICITY FIRST (minimum code). Le brief liste les composants requis, tous implementables custom en TS sans nouvelle dep. Multi-LLM native déjà acquise via les 11 connectors existants. Sérialisation DAG = JSON dans SQLite. Cost installation: 0. Cost run: utilise les connectors live existants.
+**Reversibilité** : reversible (peut bascule LangGraph dans PR ultérieure si scaling explose)
+**Impact** : ~300 lignes nouvelles dans `src/server/workflows/`, zero npm install, full TS strict.
+

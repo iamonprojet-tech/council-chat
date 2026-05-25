@@ -76,6 +76,7 @@ import {
   getBobyContextMeta,
   reloadBobyContext,
 } from "./prompts/boby_context.ts";
+import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
@@ -1679,6 +1680,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);
   bootstrapIntegrationsTools();
+  // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
+  registerWorkflowsRoutes(app);
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app);
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.
