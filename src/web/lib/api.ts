@@ -169,4 +169,9 @@ export const api = {
       sanitized?: boolean;
       sanitizationWarnings?: string[];
     }>("/api/mcp/call", { serverId, toolName, params, estimatedCostUsd }, newIdemKey()),
+
+  // Connectors Marketplace
+  marketplace: () => jget<{ ok: boolean; marketplace: any[] }>("/api/connectors/marketplace"),
+  installMarketplaceConnector: (id: string, body: { api_key?: string; mcp_url?: string }) =>
+    jpost<{ ok: boolean; message?: string }>("/api/connectors/marketplace/install/" + id, body),
 };
