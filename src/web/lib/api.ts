@@ -157,7 +157,7 @@ export const api = {
   listProjectTemplates: () => jget<{ templates: import("./types.ts").ProjectTemplate[] }>("/api/projects/templates"),
   launchProject: (template_id: string, inputs: Record<string, string>) =>
     jpost<{ ok: boolean; project_id: string }>("/api/projects/launch", { template_id, inputs }),
-  resumeProject: (id: string) => jpost<{ ok: boolean }>(`/api/projects/${id}/resume`),
+  resumeProject: (id: string) => jpost<{ ok: boolean }>(`/api/projects/lifecycle/${id}/resume`),
 
   mcpCall: (serverId: string, toolName: string, params: Record<string, unknown>, estimatedCostUsd?: number) =>
     jpost<{

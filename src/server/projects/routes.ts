@@ -66,8 +66,9 @@ export function registerProjectLifecycleRoutes(app: FastifyInstance): void {
     });
   });
 
-  // GET /api/projects/:id — status complet
-  app.get("/api/projects/:id", async (req, reply) => {
+  // GET /api/projects/lifecycle/:id — status complet (renommé v0.97 pour
+  // éviter collision avec /api/projects/:id de PR4 Memory).
+  app.get("/api/projects/lifecycle/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const status = getProjectStatus(id);
     if (!status) {
@@ -76,8 +77,8 @@ export function registerProjectLifecycleRoutes(app: FastifyInstance): void {
     return reply.send({ ok: true, ...status });
   });
 
-  // POST /api/projects/:id/resume — reprend après crash
-  app.post("/api/projects/:id/resume", async (req, reply) => {
+  // POST /api/projects/lifecycle/:id/resume — reprend après crash (renommé v0.97).
+  app.post("/api/projects/lifecycle/:id/resume", async (req, reply) => {
     const { id } = req.params as { id: string };
     const result = resumeProject(id);
     if (!result.ok) {
