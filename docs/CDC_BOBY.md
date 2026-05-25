@@ -692,3 +692,83 @@ $ git diff base..rocket --stat   → 30 files, +1906 / -63
 ### Méta-vision
 
 PR-ROCKET valide le pattern *multi-IA + cross-audit* sur boby. C'est reproductible : un brief Hermes peut désormais être délivré par N IAs en parallèle avec un cycle d'audit qui rattrape les hallucinations individuelles. Le coût est l'orchestration humaine (moi) — ~30% du wall-clock total.
+
+---
+
+## SESSION 25-MAI 2026 — BRIEF "PROJECTS" v0.96.0 (PR-PROJECTS multi-IA)
+
+### Demande Bibi
+
+> "boby doit pouvoir lancer des projets (site web, app mobile, logiciel, fine-tune IA, marketing, prospection, automatisation) de l'idée à la réalisation, avec tous les connecteurs possibles, et Higgsfield aussi."
+
+### Pattern testé : MCP-first + 4 IAs parallèles + cross-audit + agy final
+
+Bibi a explicitement validé l'orientation MCP-first (modèle ouvert Anthropic + écosystème mid-2026 + self-hosted possible). Au lieu de coder 25 adapters un par un (audit unanime des 4 IAs en pré-flight : "sur-ingéniéré"), v0.96 ajoute UN client MCP universel qui permet de plugger n'importe quel MCP server externe (Apify, Linear officiel, Vercel, etc.) → auto-discovery des tools dans le registry.
+
+### Livré
+
+**Inventaire avant** : 63 tools registry, 18 server_id, 46 ready + 17 pending. Beaucoup d'intégrations déjà natives (slack, telegram, pennylane) ou via Composio (github 12 tools).
+
+**4 chantiers parallèles** :
+
+- **A — MCP external client (Codex)** : HTTP+stdio, discovery JSON-RPC auto, dispatcher (mcp:* server_id), table mcp_external_servers + routes /api/mcp/servers/*. **60/60 tests gateway** (Codex a même fixé 24 pré-existants).
+- **B — Project lifecycle (Kimi)** : extend table projects (status, template_id, env_scope, secrets_scope, acceptance_criteria), nouvelle project_workflows. **7 templates pré-validés** : web-vitrine, web-blog, mobile-expo, cli-node, fine-tune, marketing-campagne, prospection-cold. State machine persistante au boot.
+- **C — UI (Gemini)** : ConnectorsAdmin (MCP servers + 17 legacy keys) + ProjectDashboard (templates + lancement + suivi).
+- **D — Cleanup + Higgsfield + gh ops + helpers (Claude/moi)** : retrait fake `boby_local.summarize` du planner, Higgsfield adapter REST (HIGGSFIELD_API_KEY), gh.issue+gh.merge_pr+gh.release_create avec whitelist stricte, helpers (resolveCredsRef + scaffoldProjectDirectory + emitProjectAuditEvent).
+
+### Cross-audits : 7 bloquants attrapés
+
+| Patch | Auditeur | Bloquants critiques fixés |
+|---|---|---|
+| Codex A | Gemini | MERGE direct (notes mineures) |
+| Kimi B | Gemini | **RCE template cli-node** (`replace` insuffisant → JSON.stringify) + user_id "anonymous" fallback → header x-boby-user |
+| Gemini C | Codex | Cast unsafe ProjectV2, `color + '20'` undefined, div/0, ConnectorsAdmin filter (pending only → all) |
+| Claude D | agy | **Path traversal** scaffoldProjectDirectory (regex stricte + path.relative check), resolveCredsRef étendu aux arrays |
+
+### Audit final agy sur diff intégré : 2 bloquants critiques en plus
+
+1. **Bypass requires_confirm** : regex CONFIRM_NAME_RE de Codex ratait `destroy/remove/drop/wipe/exec/run/eval/kill/etc.` — un MCP server externe pouvait exposer un tool destructeur sans gate confirm. Élargi à 30+ verbes + anti-faux-positif via READ_ONLY_NAME_RE + respect annotations MCP `destructiveHint`/`readOnlyHint`.
+2. **POST /api/mcp/servers stdio = RCE** : commande arbitraire spawn sans validation. 2 gates : `mcp.external.routes.enabled` (default true, kill switch) + `mcp.external.add_stdio_enabled` (default **FALSE** — stdio doit être explicitement opt-in par Bibi).
+
+### Métriques
+
+```
+$ npm run check                  → 0 erreur tsc
+$ npm run test:workflows         → 42/42
+$ npm run test:gateway           → 60/60 (vs 36 fails sur main pré-v0.96 !)
+$ npm run build                  → ✓ 5.49s
+$ git diff main..feat/pr-projects-25mai --stat → 25 files, +2900+ lignes
+```
+
+**Wall-clock** : ~3h pour 4 chantiers parallèles + 6 audits (vs ~8-10h séquentiel estimé). Gain x2.5-3x.
+
+### Use cases couverts via templates
+
+| Template | Workflow type |
+|---|---|
+| web-vitrine | filesystem write + npm scaffolding + git + gh repo + vercel.deploy (via MCP) |
+| web-blog | Astro+MDX scaffolding + gh + deploy |
+| mobile-expo | expo init + git push (deploy stores manuels) |
+| cli-node | npm init + tests + git + gh release |
+| fine-tune | filesystem dataset prep + classroom existant + monitor |
+| marketing-campagne | media.fal.flux-2 image hero + Higgsfield video + slack/telegram posts |
+| prospection-cold | tavily search + playwright scrape + email send (gmail pending clé) + Linear log |
+
+### Décisions Bibi pour la suite
+
+1. **Activation** : `mcp.external.add_stdio_enabled=1` quand Bibi veut tester un MCP server local. HTTP est OK par défaut.
+2. **Configurer les 17 legacy keys** via UI Connectors admin : Stripe, Notion, Linear, Gmail, AWS, Supabase, Shopify, etc.
+3. **Tester un projet réel** : lancer un template web-vitrine pour valider l'e2e (workflow → vercel.deploy).
+4. **MCP servers à plugger en priorité** : Apify (scraping), Linear officiel, Vercel officiel, Notion officiel, Stripe officiel quand stable.
+
+### Dette honnête
+
+- **Concurrency executor** : signalée par Gemini sur Kimi B (fire-and-forget execute() bypass `getActiveRunCount`). NON fixé — décision : la concurrency v0.95 était au niveau des steps, pas des workflows. À réévaluer si surcharge observée.
+- **reconcileProjectsAtBoot** : signalée par Gemini comme "duplication d'état". GARDÉ — utile pour récupération après crash daemon, c'est une garantie supplémentaire.
+- **MCP stdio process tracking** : signalé par agy, pas de référence centrale pour killer un process orphelin. À ajouter si on observe des fuites.
+- **scanLogs readFileSync v0.95** : déjà fixé en v0.95 (lecture pread async).
+
+### Coût session
+
+- 4 IAs codeuses + 4 cross-audits + 1 audit final agy ≈ ~80-120€ API estimé.
+- Wall-clock total ~3h (pré-audits plan + setup + coding + audits + intégration).
