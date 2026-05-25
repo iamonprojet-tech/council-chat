@@ -164,7 +164,7 @@ const WS_RATE_MAX = 30;
 
 const MODES = new Set(["direct", "group", "debate", "discussion"]);
 const MAX_TEXT = 16_000;
-const MAX_PARTICIPANTS = 8;
+const MAX_PARTICIPANTS = 12;
 
 // --- Helpers purs ---------------------------------------------------------
 // NB : l'état du rate-limit (rateBuckets) est désormais une closure de
@@ -878,7 +878,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
 
   app.get("/api/connectors", async () => ({
-    connectors: await allConnectorInfo(),
+    // PR-CLEANUP v0.89.2 — exclut hideFromCouncil (mock) du frontend UI.
+    // Cohérent avec /api/council/pool. Pour la liste complète interne, utiliser
+    // listConnectors() directement côté serveur.
+    connectors: (await allConnectorInfo()).filter((c) => !c.hideFromCouncil),
     tier2Enabled: tier2Enabled(),
   }));
 
