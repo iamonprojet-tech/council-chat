@@ -150,7 +150,7 @@ const PUBLIC_PATHS = new Set([
 
 // PR-CLEANUP v0.89.2 : version affichée via /health racine.
 // Source: tag git le plus récent au boot, fallback "dev".
-const BOBY_VERSION = process.env.BOBY_VERSION || "0.89.4";
+const BOBY_VERSION = process.env.BOBY_VERSION || "0.90.0";
 
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";

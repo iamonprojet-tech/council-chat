@@ -10,7 +10,15 @@
 // mais respecte le contrat ToolAdapter pour qu'on puisse swap quand on
 // aura le SDK officiel.
 
-export type McpServerId = "tavily" | "filesystem" | "github" | "playwright" | "e2b";
+// Brief 1 v0.90.0 — perplexity + boby_local ajoutés (boby_local n'est plus casté).
+export type McpServerId =
+  | "tavily"
+  | "filesystem"
+  | "github"
+  | "playwright"
+  | "e2b"
+  | "perplexity"
+  | "boby_local";
 
 export interface ToolSpec {
   /** Identifiant du tool, ex: "tavily.search". */

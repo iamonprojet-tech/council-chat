@@ -14,6 +14,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   github: "dev",
   playwright: "automation",
   boby_local: "dev",
+  perplexity: "search",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -22,6 +23,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   github: "high",
   playwright: "medium",
   boby_local: "medium",
+  perplexity: "low",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -30,6 +32,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   github: ["github", "code", "vcs", "issues", "pr"],
   playwright: ["browser", "playwright", "scraping"],
   boby_local: ["self", "boby", "introspection"],
+  perplexity: ["search", "web", "research", "deep-research", "sourced"],
 };
 
 let bootstrapped = false;

@@ -29,6 +29,7 @@ import { FilesystemAdapter } from "./adapters/filesystem.ts";
 import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
 import { PlaywrightAdapter } from "./adapters/playwright.ts";
 import { BobyLocalAdapter } from "./adapters/boby_local.ts";
+import { PerplexityAdapter } from "./adapters/perplexity.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -50,7 +51,9 @@ ADAPTERS.set("tavily", new TavilyAdapter());
 ADAPTERS.set("filesystem", new FilesystemAdapter());
 ADAPTERS.set("github", new ComposioGithubAdapter());
 ADAPTERS.set("playwright", new PlaywrightAdapter());
-ADAPTERS.set("boby_local" as McpServerId, new BobyLocalAdapter());
+ADAPTERS.set("boby_local", new BobyLocalAdapter());
+// Brief 1 v0.90.0 — Perplexity adapter (recherche profonde sourced).
+ADAPTERS.set("perplexity", new PerplexityAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
