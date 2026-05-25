@@ -103,6 +103,18 @@ Pending : routing ASI01 (4 fails gemini), PR72 sautée.
 
 PR-ASI01 routing defense-in-depth : généré via echo en sortie shell au moment du dispatch (regénérable session Claude).
 
+### 2026-05-25 nuit (PR-WIRE-5IA-FIX-V2 — v0.84.1, Claude autonome)
+**Cible** : refactor 5 connectors API directes → OpenRouter (clé unique) + ajout GLM 11ᵉ IA + capture thinking unifiée.
+**Livré sur feat/pr-wire-5ia-fix-v2, tag v0.84.1** :
+- Helper partagé `src/server/connectors/openrouter_client.ts` (streamOpenRouter avec headers HTTP-Referer/X-Title + capture `reasoning`→`thinking`).
+- 5 connectors refactos (DeepSeek/Grok/Mistral/Qwen/Llama) : OpenRouter prioritaire, fallback API directe (backward compat), reasoning configurable via env `<PROVIDER>_REASONING`.
+- 1 nouveau connector `glm_api.ts` (z-ai/glm-5.1, OpenRouter-only, tier 1).
+- Modèles défaut OpenRouter mai 2026 : `deepseek-v4-flash` ($0.10/$0.20), `grok-4.3` ($1.25/$2.50), `mistral-medium-3.1` ($0.40/$2.00), `qwen3.5-plus-20260420` ($0.30/$1.80), `llama-4-maverick` ($0.15/$0.60), `glm-5.1` ($0.98/$3.08).
+- Registry pool 10→11 IAs ; `/api/council/pool` retourne 11 ; UI Settings/Council card GLM + libellé "11 IAs".
+- Tests live : 6/6 OK via OpenRouter (latence 314-5835ms), thinking visible pour DeepSeek/Grok/Qwen/GLM (4 modèles à reasoning configurable).
+- tsc strict clean, smoke 267/267 PASS. Coût test < $0.001.
+**Coexistence claude-master (PR-OMEGA parallèle)** : décisions D1-D4 dans `docs/AUTONOMOUS_DECISIONS_PR_WIRE_5IA.md`. Helper concurrent `openrouter_base.ts` (v3.2 model) reste sur la branche PR-OMEGA ; isolation par branche.
+
 ## ANNEXE — PRINCIPES KARPATHY + AUTORESEARCH (2026-05-25)
 Référence multica-ai/andrej-karpathy-skills (152k stars) + karpathy/autoresearch (66k stars).
 4 principes ajoutés à AGENTS.md/CLAUDE.md/AUTONOMOUS_DIRECTIVE.md.
