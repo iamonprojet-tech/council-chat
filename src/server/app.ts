@@ -66,6 +66,7 @@ import { registerTerminalRoutes } from "./routes/terminal.ts";
 import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { registerToolsV2Routes } from "./mcp/gateway/routes_v2.ts";
 import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
+import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
@@ -1809,6 +1810,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMcpGatewayRoutes(app);
   // PR-OMEGA PR-1 v0.86.0 — Tool Gateway central API /api/tools/* + bootstrap
   registerToolsV2Routes(app);
+  // v0.96 — External MCP servers (HTTP/stdio JSON-RPC) + discovery.
+  registerMcpExternalRoutes(app);
   bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
