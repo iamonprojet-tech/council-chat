@@ -441,7 +441,8 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     auth_help_url: "https://www.browserbase.com/settings",
     tools_preview: ["browser.act", "browser.extract", "browser.observe"],
     free_tier: true,
-    notes: "Adapter MCP gateway (src/server/mcp/gateway/adapters/browser_agent.ts). Set BROWSERBASE_API_KEY + BROWSERBASE_PROJECT_ID dans .env."
+    coming_soon: true,
+    notes: "Adapter codé (src/server/mcp/gateway/adapters/browser_agent.ts) mais UI install attend 1 seul champ alors qu'il faut 2 env vars (BROWSERBASE_API_KEY + BROWSERBASE_PROJECT_ID). Pour l'instant set ces 2 vars directement dans .env — UI install activé en v0.97.2."
   },
   {
     id: "inngest",
