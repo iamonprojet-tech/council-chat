@@ -13,6 +13,7 @@ import { GrokApiConnector } from "./grok_api.ts";
 import { MistralApiConnector } from "./mistral_api.ts";
 import { QwenApiConnector } from "./qwen_api.ts";
 import { LlamaApiConnector } from "./llama_api.ts";
+import { GlmApiConnector } from "./glm_api.ts";
 import { BobyLocalConnector } from "./boby-local.ts";
 // PR-CLEANUP v0.89.2 : OllamaConnector retiré du registre live (les 2
 // instances "ollama" et "deepseek (local)" polluaient le pool council).
@@ -30,6 +31,7 @@ const CONNECTORS: Connector[] = [
   new MistralApiConnector(),
   new QwenApiConnector(),
   new LlamaApiConnector(),
+  new GlmApiConnector(),
   new BobyLocalConnector(),
   new PerplexityChatConnector(),
   new MockConnector(),
