@@ -67,6 +67,7 @@ import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { registerToolsV2Routes } from "./mcp/gateway/routes_v2.ts";
 import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
+import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
@@ -1816,6 +1817,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerToolsV2Routes(app);
   // v0.96 — External MCP servers (HTTP/stdio JSON-RPC) + discovery.
   registerMcpExternalRoutes(app);
+  // v0.97 — Marketplace MCP snapshot local (30 entries curated, 1-clic install).
+  registerMcpMarketplaceRoutes(app);
   bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
