@@ -1,0 +1,125 @@
+// PR-OMEGA PR-2 — tests catalog + budget + service (mock mode).
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+
+process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-media-test.sqlite";
+delete process.env.FAL_KEY;
+delete process.env.FAL_API_KEY;
+
+const cat = await import("./catalog.ts");
+const bud = await import("./budget.ts");
+const svc = await import("./service.ts");
+const fal = await import("./fal_client.ts");
+
+beforeEach(() => {
+  bud._resetForTest();
+  svc._resetForTest();
+});
+
+test("catalog listAllModels >= 13 models", () => {
+  const all = cat.listAllModels();
+  assert.ok(all.length >= 13, `expected >=13, got ${all.length}`);
+});
+
+test("catalog excludes Sora 2/2.5 (discontinued)", () => {
+  const all = cat.listAllModels();
+  const sora = all.filter((m) =>
+    /sora/i.test(m.id) || /sora/i.test(m.display_name),
+  );
+  assert.equal(sora.length, 0, "Sora doit être absent du catalogue");
+});
+
+test("catalog includes Veo 3.1 + Flux 2 + Imagen 4", () => {
+  assert.ok(cat.getModel("fal.veo-3-1"));
+  assert.ok(cat.getModel("fal.flux-2"));
+  assert.ok(cat.getModel("fal.imagen-4"));
+});
+
+test("fal client is in mock mode without FAL_KEY", () => {
+  assert.equal(fal.isMockMode(), true);
+});
+
+test("budget default = $10/day, $200/month", () => {
+  const b = bud.getBudget("bibi");
+  assert.equal(b.daily_cap_usd, 10);
+  assert.equal(b.monthly_cap_usd, 200);
+  assert.equal(b.spent_today_usd, 0);
+});
+
+test("budget setCaps updates daily + monthly", () => {
+  const b = bud.setCaps("bibi", { daily_cap_usd: 5, monthly_cap_usd: 50 });
+  assert.equal(b.daily_cap_usd, 5);
+  assert.equal(b.monthly_cap_usd, 50);
+});
+
+test("budget recordSpend accumulates", () => {
+  bud.recordSpend("bibi", 1.5);
+  bud.recordSpend("bibi", 2.0);
+  const b = bud.getBudget("bibi");
+  assert.equal(b.spent_today_usd, 3.5);
+  assert.equal(b.spent_month_usd, 3.5);
+});
+
+test("budget checkBudget rejects over daily cap", () => {
+  bud.setCaps("bibi", { daily_cap_usd: 5, monthly_cap_usd: 100 });
+  bud.recordSpend("bibi", 4);
+  const c = bud.checkBudget("bibi", 2);
+  assert.equal(c.allow, false);
+  assert.match(c.reason ?? "", /daily cap exceeded/);
+});
+
+test("budget checkBudget rejects over monthly cap", () => {
+  bud.setCaps("bibi", { daily_cap_usd: 100, monthly_cap_usd: 5 });
+  bud.recordSpend("bibi", 4);
+  const c = bud.checkBudget("bibi", 2);
+  assert.equal(c.allow, false);
+  assert.match(c.reason ?? "", /monthly cap exceeded/);
+});
+
+test("service.generate (mock mode) inserts queued row", async () => {
+  bud.setCaps("bibi", { daily_cap_usd: 100, monthly_cap_usd: 100 });
+  const g = await svc.generate({
+    user_id: "bibi",
+    model_id: "fal.flux-2",
+    prompt: "a cat astronaut",
+  });
+  assert.equal(g.user_id, "bibi");
+  assert.equal(g.tool_id, "fal.flux-2");
+  assert.equal(g.media_type, "image");
+  assert.equal(g.prompt, "a cat astronaut");
+  assert.equal(g.provider, "fal");
+  // status est queued ou (en mock instantané) déjà done
+  assert.ok(["queued", "running", "done"].includes(g.status));
+  // cost_usd = flux-2 cost_unit_kind=per_image, donc 0.04
+  assert.equal(g.cost_usd, 0.04);
+});
+
+test("service.generate unknown model throws", async () => {
+  await assert.rejects(
+    () => svc.generate({ user_id: "bibi", model_id: "nope", prompt: "x" }),
+    /unknown model/,
+  );
+});
+
+test("service.generate exceeded budget throws budget:", async () => {
+  bud.setCaps("bibi", { daily_cap_usd: 0.01, monthly_cap_usd: 100 });
+  await assert.rejects(
+    () =>
+      svc.generate({
+        user_id: "bibi",
+        model_id: "fal.flux-2",
+        prompt: "x",
+      }),
+    /budget/,
+  );
+});
+
+test("service.listGenerations returns most recent first", async () => {
+  bud.setCaps("bibi", { daily_cap_usd: 100, monthly_cap_usd: 100 });
+  await svc.generate({ user_id: "bibi", model_id: "fal.flux-2", prompt: "first" });
+  await new Promise((r) => setTimeout(r, 50));
+  await svc.generate({ user_id: "bibi", model_id: "fal.flux-2", prompt: "second" });
+  const list = svc.listGenerations("bibi");
+  assert.equal(list.length, 2);
+  assert.equal(list[0].prompt, "second");
+});
