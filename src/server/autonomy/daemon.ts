@@ -30,6 +30,7 @@ const PENDING_TTL_MS = 60 * 60 * 1000;
 interface DaemonState {
   timer: NodeJS.Timeout | null;
   bootTimer: NodeJS.Timeout | null;   // Fix cross-audit Codex : trackable
+  cycleRunning: boolean;              // Fix audit final Gemini : anti-overlap
   lastCycle: CycleReport | null;
   totalCycles: number;
   totalSignals: number;
@@ -41,6 +42,7 @@ interface DaemonState {
 const state: DaemonState = {
   timer: null,
   bootTimer: null,
+  cycleRunning: false,
   lastCycle: null,
   totalCycles: 0,
   totalSignals: 0,
@@ -254,16 +256,25 @@ export function startAutonomyDaemon(): void {
   // Premier tick après 10 s pour laisser le boot finir, puis interval.
   // Le bootTimer est tracké pour permettre stopAutonomyDaemon() même
   // pendant la fenêtre 10s initiale (sinon daemon non-stoppable).
+  //
+  // Fix audit final Gemini : guard anti-overlap. Si runCycle dépasse l'interval
+  // (scanner lent, ex: gh CLI bloqué), on ne lance pas un cycle parallèle.
+  // Le cycle suivant skip et log "overlap_skipped" pour observabilité.
+  const safeRunCycle = (): void => {
+    if (state.cycleRunning) {
+      log("event", { msg: "autonomy.cycle.overlap_skipped" });
+      return;
+    }
+    state.cycleRunning = true;
+    runCycle()
+      .catch((e) => log("event", { msg: "autonomy.cycle.error", error: String(e).slice(0, 200) }))
+      .finally(() => { state.cycleRunning = false; });
+  };
+
   state.bootTimer = setTimeout(() => {
     state.bootTimer = null;
-    runCycle().catch((e) =>
-      log("event", { msg: "autonomy.cycle.error", error: String(e).slice(0, 200) }),
-    );
-    state.timer = setInterval(() => {
-      runCycle().catch((e) =>
-        log("event", { msg: "autonomy.cycle.error", error: String(e).slice(0, 200) }),
-      );
-    }, interval);
+    safeRunCycle();
+    state.timer = setInterval(safeRunCycle, interval);
     if (state.timer.unref) state.timer.unref();
   }, 10_000);
   if (state.bootTimer.unref) state.bootTimer.unref();
