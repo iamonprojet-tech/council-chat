@@ -156,7 +156,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     tools_preview: ["gmail.list_messages", "gmail.send_email"],
     free_tier: true,
     coming_soon: true,
-    notes: "OAuth Google pas encore wired côté backend (PR-OAUTH-GOOGLE planifié)."
+    notes: "Authentification Google OAuth en cours d'intégration."
   },
   {
     id: "sendgrid",
@@ -204,7 +204,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     tools_preview: ["jira.create_issue", "jira.search_issues"],
     free_tier: true,
     coming_soon: true,
-    notes: "OAuth Atlassian pas encore wired (PR-OAUTH-ATLASSIAN planifié)."
+    notes: "Authentification Atlassian OAuth en cours d'intégration."
   },
   {
     id: "trello",
@@ -228,7 +228,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     tools_preview: ["calendar.list_events", "calendar.create_event"],
     free_tier: true,
     coming_soon: true,
-    notes: "OAuth Google pas encore wired (PR-OAUTH-GOOGLE planifié)."
+    notes: "Authentification Google OAuth en cours d'intégration."
   },
 
   // === DATA ===
@@ -415,7 +415,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     tools_preview: ["hubspot.list_contacts", "hubspot.create_deal"],
     free_tier: true,
     coming_soon: true,
-    notes: "OAuth HubSpot pas encore wired (PR-OAUTH-HUBSPOT planifié)."
+    notes: "Authentification HubSpot OAuth en cours d'intégration."
   },
 
   // === DEV TOOLS (sandboxes & agents, v0.97 wave 1) ===
@@ -429,7 +429,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     auth_help_url: "https://e2b.dev/dashboard?tab=keys",
     tools_preview: ["e2b.run_code", "e2b.upload_file", "e2b.list_files"],
     free_tier: true,
-    notes: "Adapter MCP gateway (src/server/mcp/gateway/adapters/e2b_sandbox.ts). Set E2B_API_KEY dans .env."
+    notes: "Crée un compte E2B (free tier 1h CPU/mois) puis colle ta clé ci-dessous."
   },
   {
     id: "browser_agent",
@@ -442,7 +442,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     tools_preview: ["browser.act", "browser.extract", "browser.observe"],
     free_tier: true,
     coming_soon: true,
-    notes: "Adapter codé (src/server/mcp/gateway/adapters/browser_agent.ts) mais UI install attend 1 seul champ alors qu'il faut 2 env vars (BROWSERBASE_API_KEY + BROWSERBASE_PROJECT_ID). Pour l'instant set ces 2 vars directement dans .env — UI install activé en v0.97.2."
+    notes: "Nécessite 2 secrets (clé API + ID projet Browserbase). Formulaire 2 champs prévu en v0.97.2."
   },
   {
     id: "inngest",
@@ -455,7 +455,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     tools_preview: ["inngest.send_event", "inngest.list_runs"],
     free_tier: true,
     coming_soon: true,
-    notes: "Backend pas encore wired (PR-INNGEST planifié, Vague 2 v0.98)."
+    notes: "Intégration prévue Vague 2 (v0.98) — daemon workflows indestructible aux crashs."
   },
 
   // === AUTOMATION ===
