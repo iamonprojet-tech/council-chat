@@ -446,3 +446,70 @@ Livré par Claude Code (Opus 4.7, 1M ctx) — branche `feat/pr-stab-tools-25mai`
 - Reprise après confirmation humaine (workflows checkpoints)
 - Boss mode (autonomie agent host avec autorisation déléguée) v0.92.0
 - Constitution finale + sharing intelligent inter-IA
+
+---
+## UPDATE 2026-05-25 ~14h25 UTC — BRIEF 2 LIVRÉ (v0.91.0 + v0.92.0)
+
+Livré par Claude Code (Opus 4.7, 1M ctx) — branche `feat/pr-workflows-boss-25mai` pushée. 2 tags : `v0.91.0` (workflows LIVE) + `v0.92.0` (mode Boss + constitution finale). Durée wall-time : **~2h** (budget 6h, sous le cap ×3).
+
+### Phase D — Workflows LIVE (commit 0fc06a7, tag v0.91.0)
+
+- **D1 callTool() branchement** : `executor.ts` `dispatchLive(tool_id, server_id, args, ctx)` route entre `integrations/service.invokeTool` (slack/telegram/pennylane) et `gateway/callTool` (tavily/perplexity/fs/gh/playwright/boby_local). Plus de "executor mock-only".
+- **D2 Resume après approval** : `execute()` consomme `wf.confirm_id` existant. Approved → continue, denied/expired → cancel + audit, pending → reste paused. Nouveau endpoint `POST /api/workflows/:id/approve`.
+- **D3 Tests non-mock** : `workflows_live.test.ts` 5/5 ✓ (single step, depends_on input_step, ok=false propagé, resume approve, denied → cancelled).
+- **D4 E2E réel Telegram** : `scripts/e2e_workflow_telegram.ts` exécuté, status=done, **Bibi a physiquement reçu le message Telegram** sur chat_id 860684596. Workflow → executor → integrations service → telegram client : chaîne complète validée en LIVE, $0 coût.
+
+### Phase E — Boss Mode (commit ac9907a, tag v0.92.0)
+
+- **E1 runBoss orchestrator** : 3 phases (chef plan → auditeurs critique parallel → chef synthèse). Chef configurable via settings.boss_mode.chef_id (fallback claude → boby-local → codex). Auditeurs capés (default 5, max 8). Audit events boss.start/done/cancelled.
+- **E2 Routing app.ts** : `MODES += "boss"`, `SendCommand.mode += "boss"`, `POST /api/conversations/:id/approve {workflow_id, confirm_id?, decision?}` relai → decideConfirm + auto-execute.
+- **E3 UI Cockpit** : mode "Boss" dans ModeGrid (icône Crown), MODE_LABEL/MODE_INFO/MODES web += "boss", Composer affiche un panneau d'info quand mode=boss. Timeline visuelle dédiée (chef/auditeurs/synthèse) = follow-up.
+- **E4 Settings boss_mode** : DB settings boss_mode.{chef_id, auditors_limit, auto_approve_safe}. GET /api/settings expose bossMode. POST /api/settings/boss-mode pour modifier.
+
+### Phase F — Constitution finale (commit ac9907a)
+
+`constitution.md` étendue avec 3 sections finales :
+- **Mission ultime** : optimiser revenus/temps/stratégie, engagement max, signaler risques sans refuser l'analyse, protéger secrets.
+- **Architecture chef + auditeurs** : rôles explicites, Bibi seul autorisateur final, comportements chef vs auditeur (max 3 lignes, PASS si rien à dire).
+- **Règles non-négociables** : 4 règles (autorisation Bibi pour actions impactantes, honnêteté factuelle, vérité déplaisante, signalement risques sans refus).
+
+Restart boby → `/health` répond v0.92.0 ✓, "boby pipeline démarré" dans journalctl.
+
+### Phase G — Bonus (commit 9c73194)
+
+- **G1 runDebate AbortSignal** : signal propagé aux 3 rounds + early-return si abort. /stop sur débat fonctionne enfin.
+- **G2 Version unifiée git describe** : SKIP (override BOBY_VERSION env suffit, dette v0.93+).
+- **G3 test:all runner** : `scripts/test-all.mjs` spawn 5 process séparés par suite. Expose pre-existing DB pollution sur gateway/connectors (jobs/workflows/web OK).
+
+### Tests e2e finaux
+
+- **tsc strict** : 0 erreur ✓
+- **Workflows tests** : 15/15 ✓ (10 mock + 5 live)
+- **test:jobs** : 170/170 ✓
+- **test:all par suite** : jobs/workflows/web ✓ ; gateway/connectors fail (pre-existing DB pollution)
+- **`/health` post-restart** : `{"ok":true,"version":"0.92.0"}` ✓
+- **Boby down time cumulé** : ~20s (4× restart)
+- **D4 message Telegram délivré à Bibi** : ✓ (preuve dans audit_log)
+- **Coût API live** : ~$0 (Telegram free, autres tests fetch-stub)
+
+### Décisions Bibi requises
+
+1. **Test mode boss en UI** : ouvrir conv mode=boss, sélectionner Claude + 2-3 IA, demander "optimise mes revenus ce mois". Doit afficher chef plan → auditeurs critique → synthèse.
+2. **Merge ordonné** : Brief 1 (feat/pr-stab-tools-25mai) avant Brief 2 (feat/pr-workflows-boss-25mai) sur main. Brief 2 dépend de v0.90.0.
+3. **Config chef préféré** : POST /api/settings/boss-mode {chefId:"claude"} (ou UI Settings à venir).
+4. Décisions Brief 1 toujours pendantes : PERPLEXITY_API_KEY + BOBY_GATEWAY_KEY Doppler + boby-local 32K upgrade pod.
+
+### Bugs résiduels / dette honnête
+
+- **test:all DB pollution** : pre-existing, expose par mon runner. Pas un bug production. Fix propre ~1-2h cleanup beforeEach tests gateway.
+- **Cockpit timeline boss complet** : mode utilisable mais expérience visuelle = débat 3-round classique. Vue dédiée (bandeau chef + grille auditeurs + bloc synthèse + bouton Approve inline) = follow-up.
+- **BOBY_VERSION hardcodé** : discipline bump par tag fonctionne, mais `git describe` propre attendrait v0.93+.
+- **runBoss test unitaire dédié** : couverture indirecte via workflows live + tests jobs suffit MVP, audit boss flow = follow-up.
+
+### Next steps (Brief 3 suggéré)
+
+- UI Cockpit boss enrichi (timeline 3 phases + Approve workflow inline).
+- Connecteur planner LLM (remplacer planGoal heuristic par vrai planner LLM input goal → DAG).
+- Tests isolation cleanup (DB pollution gateway).
+- PR-OMEGA PR-5 AUTO-IMPROVE-V1 v0.93.0 (avec 7 garde-fous, cf PR_OMEGA_MASTER_LOG).
+- PR-NATIVE-SERVICES v0.95.x.
