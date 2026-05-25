@@ -27,6 +27,7 @@ import {
 } from "./judge.ts";
 import { withMemoryPrefix } from "./memory/inject.ts";
 import { withMemoryV2Prefix } from "./memory_v2/inject.ts";
+import { withBobyContextPrefix } from "./prompts/boby_context.ts";
 import { decideAsi01Routing } from "./safety/index.ts";
 
 /** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
@@ -80,6 +81,10 @@ async function runConnector(
     ...req,
     system: withMemoryV2Prefix(req.system ?? "", v2Query, { k: 10, budgetChars: 32_000 }),
   };
+  // PR-A v0.85.1 — préambule boby (BOBY_AGENT_CONTEXT.md) en tête du system
+  // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
+  // No-op si settings("boby_context.enabled")=false.
+  req = { ...req, system: withBobyContextPrefix(req.system ?? "") };
   const msg = insertMessage({
     conversation_id: conversationId,
     role,

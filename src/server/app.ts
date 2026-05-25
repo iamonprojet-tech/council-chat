@@ -68,6 +68,14 @@ import { registerMediaRoutes } from "./media/routes.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
+import {
+  isBobyContextEnabled,
+  setBobyContextEnabled,
+  getVerbosity,
+  setVerbosity,
+  getBobyContextMeta,
+  reloadBobyContext,
+} from "./prompts/boby_context.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
@@ -1652,6 +1660,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     allowedRoots: allowedRoots(),
     ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
     autoVerify: autoVerifyEnabled(),
+    bobyContextEnabled: isBobyContextEnabled(),
+    bobyContextVerbosity: getVerbosity(),
+    bobyContextMeta: getBobyContextMeta(),
     port: PORT,
   }));
 
@@ -1679,6 +1690,29 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };
     setAutoVerify(enabled === true);
     return { ok: true, autoVerify: autoVerifyEnabled() };
+  });
+
+  // PR-A v0.85.1 — toggle injection BOBY_AGENT_CONTEXT.md + verbosity + reload
+  app.post("/api/settings/boby-context", async (req) => {
+    const { enabled, verbosity } = (req.body ?? {}) as {
+      enabled?: boolean;
+      verbosity?: "compact" | "standard" | "extended";
+    };
+    if (typeof enabled === "boolean") setBobyContextEnabled(enabled);
+    if (verbosity === "compact" || verbosity === "standard" || verbosity === "extended") {
+      setVerbosity(verbosity);
+    }
+    return {
+      ok: true,
+      enabled: isBobyContextEnabled(),
+      verbosity: getVerbosity(),
+      meta: getBobyContextMeta(),
+    };
+  });
+
+  app.post("/api/admin/reload-context", async () => {
+    const meta = reloadBobyContext();
+    return { ok: true, meta };
   });
 
   app.post("/api/settings/allowed-root", async (req, reply) => {
