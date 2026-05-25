@@ -772,3 +772,87 @@ $ git diff main..feat/pr-projects-25mai --stat → 25 files, +2900+ lignes
 
 - 4 IAs codeuses + 4 cross-audits + 1 audit final agy ≈ ~80-120€ API estimé.
 - Wall-clock total ~3h (pré-audits plan + setup + coding + audits + intégration).
+
+---
+
+## SESSION 25-MAI 2026 — v0.97.0 "MCP MARKETPLACE + OAUTH + BROWSER AGENT + E2B"
+
+### Demande Bibi
+
+> "On fait tout même les innovations 2026 voice clone et inngest" + "Higgsfield via abo" + "MCP plug & play".
+
+### Pattern : 4 IAs en parallèle + cross-audits + audit final agy (3e session multi-IA)
+
+5 chantiers vague 1 livrés simultanément dans worktrees isolés :
+
+- **A — Connectors Marketplace UI** (Gemini) : catalogue 30 cards curated + modal contextuel par auth_type + routes /api/connectors/marketplace
+- **B — OAuth natif** (Codex) : GitHub/Slack/Notion + PKCE + refresh + chiffrement AES + URL publique check
+- **C — Browser Agent** (Kimi) : Stagehand+Browserbase + tool `browser.semantic_action` + ToS-safe (no cookies persistés) + allowlist domaines
+- **D — MCP Marketplace Snapshot local** (Claude) : 30 entries curated mai 2026 (10 officiels Anthropic + 20 community) + 1-clic install
+- **E — E2B Sandbox** (agy) : microVMs jetables Python/Node/Bash + rate limit 10 simultanées + cold start 2-3s
+
+### Cross-audits : 5/5 FIX FIRST attrapés
+
+| Chantier | Auditeur | Bloquant critique attrapé |
+|---|---|---|
+| A | Codex | Bypass gate stdio v0.96 + status "ready" sans discovery |
+| B | Gemini | Fallback "bibi" (mineur en mono-tenant) + PKCE GitHub |
+| C | agy | **Allowlist post-facto** = navigation libre pendant act() (exfiltration) |
+| D | Kimi | **Injection shell** `expandEndpoint` (RCE via ROOT_PATH) |
+| E | Codex | files allowlist + output cap + sandbox.kill error log |
+
+5 fixes appliqués séquentiellement, 5 commits dédiés.
+
+### Décisions tranchées par audits convergents
+
+**Plan v0.97 original avait Playwright session capture** : rejeté 4/4 par les IAs en pré-flight :
+- agy : Docker/VM/daemon échouent (display server)
+- Gemini : pansement coûteux + vol session
+- Codex : "sécuritairement toxique"
+- Kimi : "Viole les ToS de Notion/Linear/Stripe/Slack → ban account assuré"
+
+→ Pivot vers Stagehand+Browserbase (cloud browser, ToS-safe car session fresh chaque run).
+
+### Innovation 2026 retenues (audits convergents)
+
+**Top 3 unanime (3-4 IAs sur 4)** :
+1. **Browser Agent semantic** (Stagehand) — livré en v0.97 chantier C
+2. **E2B sandbox** code interpreter — livré en v0.97 chantier E
+3. Letta/Mem0 memory graph — **DIFFÉRÉ vague 2**
+
+**Variantes intéressantes** :
+- Voice clone Bibi + OpenAI Realtime (Kimi solo) — **DIFFÉRÉ vague 2**
+- Inngest durable workflows (Codex/agy) — **DIFFÉRÉ vague 2**
+
+### Métriques
+
+```
+$ npm run check                  → 0 erreur tsc
+$ npm run test:workflows         → 42/42
+$ npm run test:gateway           → 67/67 (vs 60 en v0.96 — +7 nouveaux tests browser_agent + e2b)
+$ npm run build                  → ✓ 5.62s
+$ git diff main..feat/pr-v097-25mai → 25+ files, +5000+ lignes
+```
+
+**Wall-clock** : ~3h pour 5 chantiers parallèles + 5 cross-audits + 5 fixes + intégration. Gain x3-4 vs séquentiel.
+
+### Décisions Bibi pour la suite
+
+1. **Merge `feat/pr-v097-25mai` → main + tag v0.97.0** : classifier bloque le merge direct. Demande accord explicite.
+2. **Vague 2 (différée)** : Letta/Mem0 memory graph + Voice clone + Inngest durable workflows. ~30-50h estimé en multi-IA parallèle.
+3. **Activation** :
+   - MCP marketplace : `mcp.external.add_stdio_enabled=1` pour stdio + clés API par tool
+   - OAuth : `BOBY_OAUTH_REDIRECT_BASE` publique (ngrok/Cloudflare Tunnel) + client_id/secret par provider
+   - Browser Agent : `BROWSERBASE_API_KEY` + `BROWSERBASE_PROJECT_ID` (free tier OK)
+   - E2B : `E2B_API_KEY` (free tier 100 sandbox-min/mois)
+
+### Dette / limites
+
+- **Vague 2 différée** (Letta, Voice, Inngest) : grosses dépendances + scope >30h chacun, mieux dans session dédiée.
+- **smithery.ai** dynamic discovery : décision = snapshot statique local mai 2026 (4/4 audits OK). À refresher manuellement.
+- **Higgsfield** : adapter REST v0.96 + Browser Agent fallback v0.97 si pas d'API key. Bibi peut tester selon son abo.
+
+### Coût session
+
+- 4 IAs + 5 cross-audits + 1 audit final = ~80-120€ API estimé.
+- Wall-clock ~3h.
