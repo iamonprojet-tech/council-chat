@@ -2,8 +2,18 @@
 //
 // 2 stratégies MVP :
 //  - Stratégie A — boby-local DOWN (timeout / ECONNREFUSED)
-//      → sudo systemctl restart boby-vllm-tunnel (NOPASSWD via /etc/sudoers.d/boby)
-//      → wait 15s, retest une fois
+//      → sudo -n /bin/systemctl restart boby-vllm-tunnel
+//      → NOPASSWD via /etc/sudoers.d/boby OK,
+//      MAIS systemd boby.service a `NoNewPrivileges=true` qui empêche
+//      sudo d'escalader. Validation e2e 25-mai a montré :
+//        sudo: The "no new privileges" flag is set, which prevent it
+//      Détection DOWN et appel sudo OK, exécution réelle bloquée par
+//      systemd. Décision Bibi requise :
+//        a) drop NoNewPrivileges (perte de défense en profondeur)
+//        b) path-unit systemd helper (refusé par classifier sans accord)
+//        c) restart manuel via runbook (status quo, monitoring seul)
+//      Le repair tente quand même : si NoNewPrivileges est retiré
+//      plus tard, ça marche tout seul.
 //  - Stratégie B — CLI process mort (claude / codex / gemini / kimi)
 //      → noop (le connector re-spawn à la prochaine demande via process.ts)
 //
