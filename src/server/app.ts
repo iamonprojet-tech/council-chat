@@ -71,6 +71,7 @@ import { registerMediaRoutes } from "./media/routes.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
+import { registerOAuthRoutes } from "./oauth/routes.ts";
 import {
   isBobyContextEnabled,
   setBobyContextEnabled,
@@ -498,7 +499,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // Désormais BOBY_EVAL_MODE bypass uniquement /api/eval/* (réservé harness).
       const isEvalPath =
         process.env.BOBY_EVAL_MODE === "1" && path.startsWith("/api/eval/");
-      if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
+      const isOAuthCallbackPath = path.startsWith("/api/oauth/callback/");
+      if (!PUBLIC_PATHS.has(path) && !isOAuthCallbackPath && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
       }
@@ -1821,6 +1823,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);
   bootstrapIntegrationsTools();
+  // v0.97 — OAuth natif providers utiles (GitHub/Slack/Notion), PKCE + refresh chiffré.
+  registerOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
   registerWorkflowsRoutes(app);
   // v0.97 — Connectors Marketplace
