@@ -68,6 +68,15 @@ export interface UpsertEntryInput {
   requires_confirm?: boolean;
 }
 
+const FORCED_DEV_TOOL_POLICY: Record<string, {
+  risk_level: RiskLevel;
+  capabilities: ToolCapability[];
+}> = {
+  "git.commit": { risk_level: "high", capabilities: ["irreversible"] },
+  "gh.create_pr": { risk_level: "high", capabilities: ["external_write", "credential_required"] },
+  "npm.test": { risk_level: "medium", capabilities: [] },
+};
+
 interface DbRow {
   tool_id: string;
   server_id: string;
@@ -172,11 +181,18 @@ export function upsertEntry(input: UpsertEntryInput): ToolRegistryEntry {
     .get(input.tool_id) as { created_at?: string } | undefined;
 
   const created_at = existing?.created_at ?? now;
-  const capabilities = input.capabilities ?? [];
+  const forcedPolicy = FORCED_DEV_TOOL_POLICY[input.tool_id];
+  const capabilities = Array.from(new Set([
+    ...(input.capabilities ?? []),
+    ...(forcedPolicy?.capabilities ?? []),
+  ]));
   const requires_confirm =
-    input.requires_confirm !== undefined
+    forcedPolicy
+      ? true
+      : input.requires_confirm !== undefined
       ? input.requires_confirm
       : capabilities.includes("monetary") || capabilities.includes("irreversible");
+  const risk_level = forcedPolicy?.risk_level ?? input.risk_level ?? "low";
 
   db.prepare(
     `INSERT INTO tools_registry
@@ -210,7 +226,7 @@ export function upsertEntry(input: UpsertEntryInput): ToolRegistryEntry {
     input.package_name ?? null,
     input.package_version ?? null,
     input.install_status ?? "ready",
-    input.risk_level ?? "low",
+    risk_level,
     requires_confirm ? 1 : 0,
     now,
     created_at,

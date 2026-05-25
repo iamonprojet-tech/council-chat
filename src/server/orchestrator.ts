@@ -113,19 +113,41 @@ async function runConnector(
 
   let content = "";
   let thinking = "";
+
+  // P2.4 — Batching des chunks pour réduire la pression sur le DOM client.
+  // On accumule pendant 50ms avant d'envoyer un `message.chunk.batch`.
+  let chunkBuffer = "";
+  let chunkTimer: NodeJS.Timeout | null = null;
+  const flushChunks = () => {
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    if (chunkBuffer) {
+      emit({ type: "message.chunk.batch", messageId: msg.id, delta: chunkBuffer });
+      chunkBuffer = "";
+    }
+  };
+
   try {
     const handle = await c.sendMessage(req);
     for await (const chunk of c.fetchReply(handle)) {
       if (req.signal?.aborted) break;
       if (chunk.delta) {
         content += chunk.delta;
-        emit({ type: "message.chunk", messageId: msg.id, delta: chunk.delta });
+        chunkBuffer += chunk.delta;
+        if (!chunkTimer) {
+          chunkTimer = setTimeout(flushChunks, 50);
+        }
       }
       if (chunk.thinking) {
+        // Thinking reste en live (souvent moins dense que le content)
         thinking += chunk.thinking;
         emit({ type: "message.thinking", messageId: msg.id, delta: chunk.thinking });
       }
     }
+    flushChunks();
+
     const finalThinking = thinking.length > 0 ? thinking : null;
     updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
     emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });

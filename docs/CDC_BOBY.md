@@ -631,3 +631,64 @@ Commit unique : `d180e1e perf: PR-PERF v0.94.0 — boby devient une fusée`
 - Tag v0.93.0 (agency) puis v0.94.0 (perf) après merge.
 - Test e2e UI réel quand pod stable.
 - Réintégration future de Qwen pod / Perplexity : décommenter 2 lignes dans `registry.ts`.
+
+---
+
+## SESSION 25-MAI 2026 — BRIEF "ROCKET" v0.95.0 (PR-ROCKET multi-IA)
+
+### Pattern testé : 4 IAs en parallèle + cross-audit + audit final
+
+**Phases :**
+1. Brief précis par chantier (Claude/moi)
+2. Coding parallèle dans 4 worktrees isolés : Codex P1.1, Kimi P1.2, Gemini P2, Claude P0
+3. Cross-audit mutuel (rotation Gemini↔Codex↔Kimi)
+4. Fix appliqués en lot (8 bloquants attrapés par cross-audit)
+5. Audit final consolidé Gemini sur diff intégré (1 vrai bloquant supplémentaire fix : anti-overlap setInterval)
+6. Intégration séquentielle + tsc + tests entre chaque merge
+
+**Wall-clock** : ~1h pour 4 chantiers parallèles (vs ~3h séquentiel estimé).
+
+### Livré
+
+- **P0 — Autonomy daemon** (`src/server/autonomy/*`) : OPT-IN setInterval 5min + 4 scanners (health/logs/prs) + Telegram rate-limited. Bibi reçoit notif "boby a détecté X" avec lien direct vers le bandeau approval.
+- **P1.1 — Dispatchers dev** : `git.commit` + `gh.create_pr` + `npm.test` via `spawn shell:false` + whitelist args + `BOBY_DEV_TOOLS_ROOT` enforced.
+- **P1.2 — Auto-approve** : OPT-IN `BOBY_AUTO_APPROVE_ENABLED=true`, low-risk + ASI01 `none` only + retry strict (ETIMEDOUT/ECONNRESET/5xx uniquement).
+- **P2 — UX runtime** : `@tanstack/react-virtual` conditionnel ≥50 messages + hook `useThrottledValue` corrigé (latestRef + setInterval indépendant) + `React.memo` MessageBubble + WS event batching server-side 50ms.
+
+### Cross-audit a attrapé 8 bloquants
+
+3 sur P0 (safety hook au create, bug timer, routes débug non gated), 3 sur P1.2 (ASI01 low accepté, default ON, retry hors spec), 2 sur P2 (chunks perdus, virtualisation YAGNI). Sans cross-audit = code buggé en prod.
+
+### Métriques
+
+```
+$ npm run check                  → 0 erreur tsc
+$ npm run test:workflows         → 42/42
+$ npm run test:connectors        → 30/31 (1 pré-existant perf_mode)
+$ npm run build                  → ✓ 5.51s, bundle 571 KB initial
+$ git diff base..rocket --stat   → 30 files, +1906 / -63
+```
+
+### Commits
+
+- 4 chantiers : `f7f7ad2` (P1.1) `85394cb` (P1.2) `119dcfc` (P2) `2c98664` (P0)
+- 3 fix cross-audit : `3095785` (P0) `775f591` (P1.2) `b1366d0` (P2)
+- 3 merge sur branche intégration : `c1c9bac` `ebc2a66` `c1952c8`
+- 1 fix audit final : `8a40c38` (anti-overlap daemon)
+
+### Décisions Bibi requises
+
+1. **Merge `feat/pr-rocket-25mai` → main + tag v0.95.0** : classifier auto bloque le merge direct. Demande accord explicite.
+2. Activer `autonomy.daemon.enabled=1` pour tester en réel.
+3. Auto-approve : `BOBY_AUTO_APPROVE_ENABLED=true` pour activer (default false, OPT-IN).
+
+### Dette / limites
+
+- **Faux positifs audit final** : Gemini a réclamé un fix WS batching côté client qui était déjà fait (il n'a pas relu son propre wiring P2). Idem pour bootTimer.
+- **scanLogs readFileSync** : OK tant que JSONL < 100 MB. Follow-up optim.
+- **gh.create_pr title commençant par `-`** : ajouter `--` séparateur en follow-up.
+- **Coût session** : 4 IAs codeuses + 4 audits cross + 1 audit final = ~50-80€ API estimé (vs 0€ d'un seul humain expérimenté en 1h15).
+
+### Méta-vision
+
+PR-ROCKET valide le pattern *multi-IA + cross-audit* sur boby. C'est reproductible : un brief Hermes peut désormais être délivré par N IAs en parallèle avec un cycle d'audit qui rattrape les hallucinations individuelles. Le coût est l'orchestration humaine (moi) — ~30% du wall-clock total.

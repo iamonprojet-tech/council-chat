@@ -73,6 +73,7 @@ export interface WorkOrder {
 export type ServerEvent =
   | { type: "message.created"; message: Message }
   | { type: "message.chunk"; messageId: string; delta: string }
+  | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
   | { type: "round.start"; round: number; label: string }
