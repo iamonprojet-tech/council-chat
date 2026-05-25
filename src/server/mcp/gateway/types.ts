@@ -17,6 +17,7 @@ export type McpServerId =
   | "github"
   | "playwright"
   | "e2b"
+  | "e2b_sandbox"
   | "perplexity"
   | "boby_local"
   // PR-PROJECTS v0.96 — Higgsfield (générateur vidéo IA, REST)

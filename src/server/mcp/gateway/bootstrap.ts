@@ -16,6 +16,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   boby_local: "dev",
   perplexity: "search",
   browser_agent: "automation",
+  e2b_sandbox: "dev",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -26,6 +27,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   boby_local: "medium",
   perplexity: "low",
   browser_agent: "high",
+  e2b_sandbox: "medium",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -36,6 +38,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   boby_local: ["self", "boby", "introspection"],
   perplexity: ["search", "web", "research", "deep-research", "sourced"],
   browser_agent: ["browser", "stagehand", "semantic", "automation", "cloud"],
+  e2b_sandbox: ["sandbox", "e2b", "execution", "python", "node", "bash"],
 };
 
 let bootstrapped = false;
@@ -58,6 +61,9 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
+      const isE2B = sid === "e2b_sandbox";
+      const install_status = (isE2B && !process.env.E2B_API_KEY) ? "pending" : "ready";
+
       upsertEntry({
         tool_id: tool.name,
         server_id: sid,
@@ -68,7 +74,8 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
         tags,
         source: "builtin",
         risk_level: risk,
-        requires_confirm: false,
+        requires_confirm: isE2B ? true : false,
+        install_status,
       });
       count++;
     }

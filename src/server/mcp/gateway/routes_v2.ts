@@ -58,6 +58,7 @@ function isMcpServerId(s: unknown): s is McpServerId {
     s === "github" ||
     s === "playwright" ||
     s === "e2b" ||
+    s === "e2b_sandbox" ||
     s === "boby_local" ||
     s === "perplexity"
   );
