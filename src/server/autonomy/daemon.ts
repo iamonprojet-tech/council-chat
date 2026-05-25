@@ -14,6 +14,10 @@ import { hashSteps } from "../workflows/proposal.ts";
 import { appendAudit } from "../workflows/audit_log.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { notifyInfo, isTelegramReady } from "../telegram/notify.ts";
+// Fix cross-audit Codex : avant créa workflow, scanner ASI01 le payload des
+// steps proposés par le daemon (les scanners injectent eux-mêmes du texte
+// dans args.text/etc — risque d'exfil ou de social engineering).
+import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { scanHealth } from "./scanners/health.ts";
 import { scanLogs } from "./scanners/logs.ts";
 import { scanPrs } from "./scanners/prs.ts";
@@ -25,6 +29,7 @@ const PENDING_TTL_MS = 60 * 60 * 1000;
 
 interface DaemonState {
   timer: NodeJS.Timeout | null;
+  bootTimer: NodeJS.Timeout | null;   // Fix cross-audit Codex : trackable
   lastCycle: CycleReport | null;
   totalCycles: number;
   totalSignals: number;
@@ -35,6 +40,7 @@ interface DaemonState {
 
 const state: DaemonState = {
   timer: null,
+  bootTimer: null,
   lastCycle: null,
   totalCycles: 0,
   totalSignals: 0,
@@ -77,6 +83,21 @@ async function createProposalFromSignal(signal: Signal): Promise<string | null> 
   }
   if (missing.length > 0) {
     log("event", { msg: "autonomy.proposal.missing_tools", dedup: signal.dedupKey, missing });
+    return null;
+  }
+
+  // Fix cross-audit Codex : safety hook ASI01 AVANT la création.
+  // Évite de propulser un workflow dont le payload (msg Telegram, args)
+  // contient un pattern dangereux issu d'un log empoisonné ou d'une PR
+  // au titre malveillant. Si level=high → on drop le signal, on alerte.
+  const safetyText = `${signal.summary}\n${JSON.stringify(signal.suggested_workflow.steps)}`;
+  const asi = detectAsi01(safetyText);
+  if (asi.level === "high") {
+    log("event", {
+      msg: "autonomy.proposal.asi01_blocked",
+      dedup: signal.dedupKey,
+      hits: asi.hits.map((h) => h.id),
+    });
     return null;
   }
 
@@ -217,7 +238,9 @@ export async function runCycle(): Promise<CycleReport> {
 }
 
 export function startAutonomyDaemon(): void {
-  if (state.timer !== null) {
+  // Fix cross-audit Codex : on guard sur les DEUX timers pour empêcher
+  // double-démarrage pendant la fenêtre de boot 10s.
+  if (state.timer !== null || state.bootTimer !== null) {
     log("event", { msg: "autonomy.daemon.already_running" });
     return;
   }
@@ -229,7 +252,10 @@ export function startAutonomyDaemon(): void {
   log("event", { msg: "autonomy.daemon.start", interval_ms: interval });
 
   // Premier tick après 10 s pour laisser le boot finir, puis interval.
-  setTimeout(() => {
+  // Le bootTimer est tracké pour permettre stopAutonomyDaemon() même
+  // pendant la fenêtre 10s initiale (sinon daemon non-stoppable).
+  state.bootTimer = setTimeout(() => {
+    state.bootTimer = null;
     runCycle().catch((e) =>
       log("event", { msg: "autonomy.cycle.error", error: String(e).slice(0, 200) }),
     );
@@ -240,9 +266,14 @@ export function startAutonomyDaemon(): void {
     }, interval);
     if (state.timer.unref) state.timer.unref();
   }, 10_000);
+  if (state.bootTimer.unref) state.bootTimer.unref();
 }
 
 export function stopAutonomyDaemon(): void {
+  if (state.bootTimer) {
+    clearTimeout(state.bootTimer);
+    state.bootTimer = null;
+  }
   if (state.timer) {
     clearInterval(state.timer);
     state.timer = null;
