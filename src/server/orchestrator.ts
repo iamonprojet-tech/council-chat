@@ -720,7 +720,8 @@ async function runBoss(
 
   // 1. Identifier le chef via settings + fallbacks.
   const preferredChefId = getSetting("boss_mode.chef_id") ?? "claude";
-  const fallbackOrder = [preferredChefId, "claude", "boby-local", "codex"];
+  // PR-PERF v0.94.0 — boby-local retiré du pool, fallback ajusté.
+  const fallbackOrder = [preferredChefId, "claude", "codex", "gemini"];
   let chef: Connector | null = null;
   for (const id of fallbackOrder) {
     const c = participants.find((p) => p.id === id);

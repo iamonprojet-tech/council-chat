@@ -196,6 +196,55 @@ test("e2e Test 4: dag_json modifié après création → hash mismatch détectab
   assert.notEqual(recomputed, originalHash, "le hash recalculé doit diverger");
 });
 
+// --- Test perf : parallélisation steps indépendants -------------------------
+
+test("perf: 3 steps indépendants exécutés en parallèle (Kahn wave)", async () => {
+  // 3 tools low-risk, no confirm. 3 steps sans depends_on entre eux.
+  for (const id of ["par.a", "par.b", "par.c"]) {
+    reg.upsertEntry({
+      tool_id: id,
+      server_id: id.split(".")[0]!,
+      description: "parallel test",
+      risk_level: "low",
+      requires_confirm: false,
+      install_status: "ready",
+    });
+  }
+
+  // Chaque dispatch sleep 200 ms. Si parallèle : ~200 ms total. Si séquentiel : ~600 ms.
+  const startedAt: number[] = [];
+  exec._setDispatchForTest(async (tool_id, _server, args, _ctx) => {
+    startedAt.push(Date.now());
+    await new Promise((r) => setTimeout(r, 200));
+    return { ok: true, data: { tool_id, args } };
+  });
+
+  const wf = store.createWorkflow({
+    user_id: "bibi",
+    title: "parallel test",
+    goal: "test waves",
+    dag: [
+      { index: 1, tool_id: "par.a", args: {}, depends_on: [], description: "a", requires_confirm: false },
+      { index: 2, tool_id: "par.b", args: {}, depends_on: [], description: "b", requires_confirm: false },
+      { index: 3, tool_id: "par.c", args: {}, depends_on: [], description: "c", requires_confirm: false },
+    ],
+    test_mode: false,
+  });
+
+  const t0 = Date.now();
+  const r = await exec.execute(wf.id);
+  const elapsed = Date.now() - t0;
+
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.workflow.status, "done");
+  assert.equal(startedAt.length, 3);
+  // 3 dispatch ont démarré dans une fenêtre < 50 ms = vraiment en parallèle
+  const spread = Math.max(...startedAt) - Math.min(...startedAt);
+  assert.ok(spread < 50, `dispatches doivent démarrer dans <50ms (vu ${spread}ms)`);
+  // Wall-time total < 450 ms = beaucoup < 600 ms séquentiel
+  assert.ok(elapsed < 450, `parallèle attendu (<450ms), reçu ${elapsed}ms`);
+});
+
 // --- Test 5 : TTL expiration -------------------------------------------------
 
 test("e2e Test 5: pending_approval expiré → expireOldProposals le bascule en 'expired'", async () => {

@@ -22,7 +22,7 @@ import {
   updateWorkflow,
   type CreateWorkflowInput,
 } from "./store.ts";
-import type { WorkflowRow, WorkflowStepRow } from "./types.ts";
+import type { WorkflowRow, WorkflowStepRow, WorkflowStepSpec } from "./types.ts";
 // Brief 2 v0.91.0 — branchement live executor → tool dispatcher central.
 // Réutilise la même logique que routes_v2.ts: integrations live routées via
 // integrations/service.ts, autres via gateway.callTool.
@@ -137,15 +137,88 @@ async function invokeTool(
   return dispatch(tool_id, entry.server_id, args, ctx);
 }
 
+// PR-PERF v0.94.0 — Phase d'invocation isolée pour pouvoir paralléliser
+// les steps indépendants via Promise.all. Inclut le safety hook ASI01 +
+// l'appel dispatcher + la persistance du résultat. NE touche PAS au status
+// du workflow (responsabilité du caller pour rester déterministe entre vagues).
+async function invokeStepWithSafety(opts: {
+  workflow_id: string;
+  s: WorkflowStepRow;
+  spec: WorkflowStepSpec;
+  priorResults: Record<number, unknown>;
+  user_id: string;
+}): Promise<{ ok: true; data: unknown } | { ok: false; error: string; safety_blocked?: boolean }> {
+  const { workflow_id, s, spec, priorResults, user_id } = opts;
+  const args = resolveArgs(spec.args, priorResults);
+
+  // Safety hook ASI01 — defense-in-depth après approve (cf. Brief 3 bloquant #1).
+  const safetyText = `${s.tool_id}\n${JSON.stringify(args)}`;
+  const safetyVerdict = detectAsi01(safetyText);
+  if (safetyVerdict.level === "high") {
+    const reason = `safety ASI01 block (hits: ${safetyVerdict.hits.map((h) => h.id).join(",")})`;
+    updateStep(workflow_id, s.step_index, {
+      status: "failed",
+      error: reason,
+      finished_at: new Date().toISOString(),
+    });
+    appendAudit({
+      ts: new Date().toISOString(),
+      workflow_id,
+      kind: "safety.blocked",
+      payload: { step_index: s.step_index, tool_id: s.tool_id, hits: safetyVerdict.hits },
+    });
+    return { ok: false, error: reason, safety_blocked: true };
+  }
+
+  updateStep(workflow_id, s.step_index, {
+    status: "running",
+    started_at: new Date().toISOString(),
+  });
+  appendAudit({
+    ts: new Date().toISOString(),
+    workflow_id,
+    kind: "step.start",
+    payload: { step_index: s.step_index, tool_id: s.tool_id },
+  });
+
+  const result = await invokeTool(s.tool_id, args, {
+    user_id,
+    conversation_id: `workflow:${workflow_id}`,
+  });
+  if (!result.ok) {
+    updateStep(workflow_id, s.step_index, {
+      status: "failed",
+      error: result.error ?? "unknown",
+      finished_at: new Date().toISOString(),
+    });
+    appendAudit({
+      ts: new Date().toISOString(),
+      workflow_id,
+      kind: "step.failed",
+      payload: { step_index: s.step_index, tool_id: s.tool_id, error: result.error },
+    });
+    return { ok: false, error: result.error ?? "step failed" };
+  }
+
+  updateStep(workflow_id, s.step_index, {
+    status: "done",
+    result: result.data,
+    finished_at: new Date().toISOString(),
+  });
+  appendAudit({
+    ts: new Date().toISOString(),
+    workflow_id,
+    kind: "step.done",
+    payload: { step_index: s.step_index, tool_id: s.tool_id },
+  });
+  return { ok: true, data: result.data };
+}
+
 export async function execute(workflow_id: string): Promise<ExecuteResult> {
   let wf = getWorkflow(workflow_id);
   if (!wf) return { ok: false, workflow: null as unknown as WorkflowRow, error: "workflow not found" };
-  if (wf.status === "done") {
-    return { ok: true, workflow: wf };
-  }
-  if (wf.status === "cancelled") {
-    return { ok: false, workflow: wf, error: "workflow cancelled" };
-  }
+  if (wf.status === "done") return { ok: true, workflow: wf };
+  if (wf.status === "cancelled") return { ok: false, workflow: wf, error: "workflow cancelled" };
 
   if (wf.status === "planned") {
     updateWorkflow(workflow_id, {
@@ -155,233 +228,190 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
     wf = getWorkflow(workflow_id)!;
   }
 
-  const steps = listSteps(workflow_id);
+  // État partagé entre les vagues
   const priorResults: Record<number, unknown> = {};
-  // Pré-charge les résultats des steps déjà done
-  for (const s of steps) {
+  for (const s of listSteps(workflow_id)) {
     if (s.status === "done" && s.result !== null) {
       priorResults[s.step_index] = s.result;
     }
   }
 
-  for (const s of steps) {
-    if (s.status === "done" || s.status === "skipped") continue;
-    if (s.status === "failed") {
-      return { ok: false, workflow: getWorkflow(workflow_id)!, error: `step ${s.step_index} previously failed` };
+  // PR-PERF v0.94.0 — exécution par VAGUES topologiques (Kahn's algorithm).
+  // Chaque vague = ensemble de steps dont tous les depends_on sont done.
+  // Les steps d'une même vague s'exécutent en parallèle via Promise.all.
+  // Gain : workflow N→[A,B,C]→Z où A,B,C sont indépendants finit en
+  // T(N) + max(T(A),T(B),T(C)) + T(Z) au lieu de la somme.
+  while (true) {
+    const stepsNow = listSteps(workflow_id);
+
+    // Si un step a déjà failed (run antérieur), on signale immédiatement.
+    const previouslyFailed = stepsNow.find((s) => s.status === "failed");
+    if (previouslyFailed) {
+      return {
+        ok: false,
+        workflow: getWorkflow(workflow_id)!,
+        error: `step ${previouslyFailed.step_index} previously failed`,
+      };
     }
 
-    const spec = wf.dag.find((d) => d.index === s.step_index);
-    if (!spec) {
-      updateStep(workflow_id, s.step_index, { status: "failed", error: "spec missing for step" });
-      updateWorkflow(workflow_id, { status: "failed", error: `spec missing index=${s.step_index}` });
-      return { ok: false, workflow: getWorkflow(workflow_id)!, error: "spec missing" };
-    }
+    const doneSet = new Set(
+      stepsNow.filter((s) => s.status === "done" || s.status === "skipped").map((s) => s.step_index),
+    );
+    // Tout fini ? → break
+    if (stepsNow.every((s) => doneSet.has(s.step_index))) break;
 
-    // 1. Discovery : tool_id existe ?
-    const entry = getEntry(s.tool_id);
-    if (!entry) {
-      const report = handleMissingTool(workflow_id, s.tool_id);
-      const warning = report.warning
-        ? `${report.warning} ; candidates: ${report.candidates.slice(0, 3).map((c) => c.id).join(", ") || "none"}`
-        : `tool ${s.tool_id} absent ; candidates: ${report.candidates.slice(0, 3).map((c) => c.id).join(", ") || "none"}`;
-      updateStep(workflow_id, s.step_index, {
-        status: "failed",
-        error: warning,
-      });
-      appendAudit({
-        ts: new Date().toISOString(),
-        workflow_id,
-        kind: "step.failed",
-        payload: { step_index: s.step_index, tool_id: s.tool_id, reason: "missing_tool", typosquat_blocked: report.typosquat_blocked },
-      });
-      updateWorkflow(workflow_id, { status: "failed", error: warning, finished_at: new Date().toISOString() });
-      appendAudit({
-        ts: new Date().toISOString(),
-        workflow_id,
-        kind: "workflow.failed",
-        payload: { error: warning },
-      });
-      return { ok: false, workflow: getWorkflow(workflow_id)!, error: warning };
-    }
+    // Identification des steps "ready" : pending + tous depends_on done.
+    // On accepte aussi "running" pour rattraper un état laissé en l'air après pause/redémarrage.
+    const ready = stepsNow.filter((s) => {
+      if (s.status !== "pending" && s.status !== "running") return false;
+      const sp = wf!.dag.find((d) => d.index === s.step_index);
+      if (!sp) return false;
+      return sp.depends_on.every((d) => doneSet.has(d));
+    });
+    if (ready.length === 0) break; // deadlock ou tout est paused
 
-    // PR-AGENCY v0.93.0 — bloquant #2 : `requires_confirm` est calculé côté
-    // SERVEUR depuis tools_registry. Si l'IA a menti dans le JSON proposal
-    // (ou si le DAG en DB a été tampered), le registry tranche. Defense-
-    // in-depth.
-    const effectiveSpec = { ...spec, requires_confirm: entry.requires_confirm };
+    // --- Pré-validation séquentielle : discovery + checkpoint ---
+    // Reste séquentielle car peut return early (pause/cancel/fail-fast).
+    const validated: { s: WorkflowStepRow; spec: WorkflowStepSpec }[] = [];
+    for (const s of ready) {
+      const spec = wf.dag.find((d) => d.index === s.step_index);
+      if (!spec) {
+        updateStep(workflow_id, s.step_index, { status: "failed", error: "spec missing for step" });
+        updateWorkflow(workflow_id, { status: "failed", error: `spec missing index=${s.step_index}` });
+        return { ok: false, workflow: getWorkflow(workflow_id)!, error: "spec missing" };
+      }
 
-    // 2. Checkpoint si requires_confirm
-    // Brief 2 v0.91.0 — Codex CRITIQUE fix: si un confirm_id existe déjà sur
-    // le workflow ET concerne ce step, on consomme la décision existante au
-    // lieu de toujours recréer un pending. Sans ça, /execute après /approve
-    // recréait une demande au lieu de reprendre l'exécution.
-    if (effectiveSpec.requires_confirm && !wf.test_mode && wf.confirm_id && wf.current_step === s.step_index) {
-      const decision = isDecided(wf.confirm_id);
-      if (decision === "approved") {
+      // Discovery : tool_id existe ?
+      const entry = getEntry(s.tool_id);
+      if (!entry) {
+        const report = handleMissingTool(workflow_id, s.tool_id);
+        const warning = report.warning
+          ? `${report.warning} ; candidates: ${report.candidates.slice(0, 3).map((c) => c.id).join(", ") || "none"}`
+          : `tool ${s.tool_id} absent ; candidates: ${report.candidates.slice(0, 3).map((c) => c.id).join(", ") || "none"}`;
+        updateStep(workflow_id, s.step_index, { status: "failed", error: warning });
         appendAudit({
           ts: new Date().toISOString(),
           workflow_id,
-          kind: "checkpoint.approved",
-          payload: { step_index: s.step_index, tool_id: s.tool_id, confirm_id: wf.confirm_id, resumed: true },
+          kind: "step.failed",
+          payload: { step_index: s.step_index, tool_id: s.tool_id, reason: "missing_tool", typosquat_blocked: report.typosquat_blocked },
         });
-        // Clear confirm_id pour ne pas le re-consommer sur un step ultérieur.
-        updateWorkflow(workflow_id, { confirm_id: null });
-        wf = getWorkflow(workflow_id)!;
-        // Tombe dans le path "Resolve args + invoke" ci-dessous.
-      } else if (decision === "denied" || decision === "expired") {
+        updateWorkflow(workflow_id, { status: "failed", error: warning, finished_at: new Date().toISOString() });
         appendAudit({
           ts: new Date().toISOString(),
           workflow_id,
-          kind: "checkpoint.denied",
-          payload: { step_index: s.step_index, tool_id: s.tool_id, confirm_id: wf.confirm_id, decision },
+          kind: "workflow.failed",
+          payload: { error: warning },
         });
+        return { ok: false, workflow: getWorkflow(workflow_id)!, error: warning };
+      }
+
+      // requires_confirm calculé côté serveur depuis registry (bloquant #2).
+      const effectiveSpec: WorkflowStepSpec = { ...spec, requires_confirm: entry.requires_confirm };
+
+      // Checkpoint resume : confirm_id existant pour ce step ?
+      if (effectiveSpec.requires_confirm && !wf.test_mode && wf.confirm_id && wf.current_step === s.step_index) {
+        const decision = isDecided(wf.confirm_id);
+        if (decision === "approved") {
+          appendAudit({
+            ts: new Date().toISOString(),
+            workflow_id,
+            kind: "checkpoint.approved",
+            payload: { step_index: s.step_index, tool_id: s.tool_id, confirm_id: wf.confirm_id, resumed: true },
+          });
+          updateWorkflow(workflow_id, { confirm_id: null });
+          wf = getWorkflow(workflow_id)!;
+        } else if (decision === "denied" || decision === "expired") {
+          appendAudit({
+            ts: new Date().toISOString(),
+            workflow_id,
+            kind: "checkpoint.denied",
+            payload: { step_index: s.step_index, tool_id: s.tool_id, confirm_id: wf.confirm_id, decision },
+          });
+          updateWorkflow(workflow_id, {
+            status: "cancelled",
+            error: `workflow cancelled : confirm ${wf.confirm_id} ${decision}`,
+            finished_at: new Date().toISOString(),
+          });
+          appendAudit({
+            ts: new Date().toISOString(),
+            workflow_id,
+            kind: "workflow.cancelled",
+            payload: { reason: `confirm ${decision}` },
+          });
+          return { ok: false, workflow: getWorkflow(workflow_id)!, error: `confirm ${decision}` };
+        } else {
+          return {
+            ok: false,
+            workflow: getWorkflow(workflow_id)!,
+            needs_human: {
+              confirm_id: wf.confirm_id,
+              step_index: s.step_index,
+              reason: "awaiting approval (existing confirm)",
+            },
+          };
+        }
+      } else {
+        const cp = evaluateCheckpoint(workflow_id, wf.user_id, effectiveSpec, wf.test_mode);
+        if (cp.needs_human) {
+          updateStep(workflow_id, s.step_index, { status: "pending" });
+          updateWorkflow(workflow_id, {
+            status: "paused",
+            current_step: s.step_index,
+            confirm_id: cp.confirm_id,
+          });
+          return {
+            ok: false,
+            workflow: getWorkflow(workflow_id)!,
+            needs_human: {
+              confirm_id: cp.confirm_id!,
+              step_index: s.step_index,
+              reason: cp.reason,
+            },
+          };
+        }
+      }
+
+      validated.push({ s, spec });
+    }
+
+    if (validated.length === 0) break;
+
+    // --- Phase parallèle : invoke + safety + persist via Promise.all ---
+    const invocations = validated.map((v) =>
+      invokeStepWithSafety({
+        workflow_id,
+        s: v.s,
+        spec: v.spec,
+        priorResults,
+        user_id: wf!.user_id,
+      }),
+    );
+    const results = await Promise.all(invocations);
+
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i]!;
+      const step_index = validated[i]!.s.step_index;
+      if (r.ok) {
+        priorResults[step_index] = r.data;
+      } else {
         updateWorkflow(workflow_id, {
-          status: "cancelled",
-          error: `workflow cancelled : confirm ${wf.confirm_id} ${decision}`,
+          status: "failed",
+          error: r.error,
           finished_at: new Date().toISOString(),
         });
         appendAudit({
           ts: new Date().toISOString(),
           workflow_id,
-          kind: "workflow.cancelled",
-          payload: { reason: `confirm ${decision}` },
+          kind: "workflow.failed",
+          payload: { error: r.error, blocked_by_safety: r.safety_blocked === true },
         });
-        return {
-          ok: false,
-          workflow: getWorkflow(workflow_id)!,
-          error: `confirm ${decision}`,
-        };
-      } else {
-        // pending → on reste en pause, pas de nouvelle confirmation.
-        return {
-          ok: false,
-          workflow: getWorkflow(workflow_id)!,
-          needs_human: {
-            confirm_id: wf.confirm_id,
-            step_index: s.step_index,
-            reason: "awaiting approval (existing confirm)",
-          },
-        };
-      }
-    } else {
-      const cp = evaluateCheckpoint(workflow_id, wf.user_id, effectiveSpec, wf.test_mode);
-      if (cp.needs_human) {
-        updateStep(workflow_id, s.step_index, { status: "pending" });
-        updateWorkflow(workflow_id, {
-          status: "paused",
-          current_step: s.step_index,
-          confirm_id: cp.confirm_id,
-        });
-        return {
-          ok: false,
-          workflow: getWorkflow(workflow_id)!,
-          needs_human: {
-            confirm_id: cp.confirm_id!,
-            step_index: s.step_index,
-            reason: cp.reason,
-          },
-        };
+        return { ok: false, workflow: getWorkflow(workflow_id)!, error: r.error };
       }
     }
 
-    // 3. Resolve args + invoke
-    const args = resolveArgs(spec.args, priorResults);
-
-    // PR-AGENCY v0.93.0 — safety hook obligatoire AVANT chaque tool call.
-    // Defense-in-depth : même si Bibi a approuvé le workflow, le safety
-    // detector ASI01 peut bloquer un step dont les args contiennent un
-    // pattern dangereux (rm -rf /, sudo, exfiltration de credentials, etc.).
-    // Politique : level=high → fail step + audit ; level=med/low → pass.
-    // Tools read-only (entry.risk_level === "low" && !entry.requires_confirm)
-    // sont scannés malgré tout — si un fs.read essaie de lire /etc/shadow
-    // c'est aussi un signal qu'on veut voir.
-    const safetyText = `${s.tool_id}\n${JSON.stringify(args)}`;
-    const safetyVerdict = detectAsi01(safetyText);
-    if (safetyVerdict.level === "high") {
-      const reason = `safety ASI01 block (hits: ${safetyVerdict.hits.map((h) => h.id).join(",")})`;
-      updateStep(workflow_id, s.step_index, {
-        status: "failed",
-        error: reason,
-        finished_at: new Date().toISOString(),
-      });
-      appendAudit({
-        ts: new Date().toISOString(),
-        workflow_id,
-        kind: "safety.blocked",
-        payload: {
-          step_index: s.step_index,
-          tool_id: s.tool_id,
-          hits: safetyVerdict.hits,
-        },
-      });
-      updateWorkflow(workflow_id, {
-        status: "failed",
-        error: reason,
-        finished_at: new Date().toISOString(),
-      });
-      appendAudit({
-        ts: new Date().toISOString(),
-        workflow_id,
-        kind: "workflow.failed",
-        payload: { error: reason, blocked_by_safety: true },
-      });
-      return { ok: false, workflow: getWorkflow(workflow_id)!, error: reason };
-    }
-
-    updateStep(workflow_id, s.step_index, {
-      status: "running",
-      started_at: new Date().toISOString(),
-    });
-    appendAudit({
-      ts: new Date().toISOString(),
-      workflow_id,
-      kind: "step.start",
-      payload: { step_index: s.step_index, tool_id: s.tool_id },
-    });
-
-    const result = await invokeTool(s.tool_id, args, {
-      user_id: wf.user_id,
-      conversation_id: `workflow:${workflow_id}`,
-    });
-    if (!result.ok) {
-      updateStep(workflow_id, s.step_index, {
-        status: "failed",
-        error: result.error ?? "unknown",
-        finished_at: new Date().toISOString(),
-      });
-      appendAudit({
-        ts: new Date().toISOString(),
-        workflow_id,
-        kind: "step.failed",
-        payload: { step_index: s.step_index, tool_id: s.tool_id, error: result.error },
-      });
-      updateWorkflow(workflow_id, {
-        status: "failed",
-        error: result.error ?? "step failed",
-        finished_at: new Date().toISOString(),
-      });
-      appendAudit({
-        ts: new Date().toISOString(),
-        workflow_id,
-        kind: "workflow.failed",
-        payload: { error: result.error },
-      });
-      return { ok: false, workflow: getWorkflow(workflow_id)!, error: result.error };
-    }
-
-    priorResults[s.step_index] = result.data;
-    updateStep(workflow_id, s.step_index, {
-      status: "done",
-      result: result.data,
-      finished_at: new Date().toISOString(),
-    });
-    appendAudit({
-      ts: new Date().toISOString(),
-      workflow_id,
-      kind: "step.done",
-      payload: { step_index: s.step_index, tool_id: s.tool_id },
-    });
-    updateWorkflow(workflow_id, { current_step: s.step_index + 1 });
+    // current_step = max index réussi + 1 (compat resume path).
+    const maxIdx = Math.max(...validated.map((v) => v.s.step_index));
+    updateWorkflow(workflow_id, { current_step: maxIdx + 1 });
   }
 
   updateWorkflow(workflow_id, {
@@ -392,7 +422,7 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
     ts: new Date().toISOString(),
     workflow_id,
     kind: "workflow.done",
-    payload: { steps: steps.length },
+    payload: { steps: listSteps(workflow_id).length },
   });
   return { ok: true, workflow: getWorkflow(workflow_id)! };
 }
