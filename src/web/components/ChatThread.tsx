@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 import type { Message } from "../lib/types.ts";
 import { isApprovalText } from "../lib/consensus.ts";
 import { useUIStore } from "../store/uiStore.ts";
+import { useThrottledValue } from "../hooks/useThrottledValue.ts";
 import { AILogo } from "./AILogo.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 
@@ -257,7 +259,7 @@ function ThinkingBlock({ text }: { text: string }): React.ReactElement {
   );
 }
 
-function MessageBubble({ m, showThinking }: { m: Message; showThinking: boolean }): React.ReactElement {
+function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking: boolean }): React.ReactElement {
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -272,6 +274,11 @@ function MessageBubble({ m, showThinking }: { m: Message; showThinking: boolean 
 
   const roleDesc = AI_ROLE_DESCRIPTIONS[m.author_id];
   const hasThinking = !isUser && showThinking && typeof m.thinking === "string" && m.thinking.trim().length > 0;
+
+  // P2.2 — Throttle ReactMarkdown pendant le streaming (pas debounce).
+  // On limite le re-render Markdown à 50ms pour économiser du CPU sur les longs threads.
+  const throttledContent = useThrottledValue(m.content, m.status === "streaming" ? 50 : 0);
+  const displayContent = m.status === "streaming" ? throttledContent : m.content;
 
   return (
     <div
@@ -351,7 +358,7 @@ function MessageBubble({ m, showThinking }: { m: Message; showThinking: boolean 
                 },
               }}
             >
-              {m.content || ""}
+              {displayContent || ""}
             </ReactMarkdown>
           )}
           {m.status === "streaming" && <span className="msg__cursor">▍</span>}
@@ -361,13 +368,65 @@ function MessageBubble({ m, showThinking }: { m: Message; showThinking: boolean 
   );
 }
 
+// P2.3 — Memoization avec comparator strict.
+// Seul le message en cours de streaming doit re-render.
+const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
+  return (
+    prev.m.id === next.m.id &&
+    prev.m.content === next.m.content &&
+    prev.m.status === next.m.status &&
+    prev.m.thinking === next.m.thinking &&
+    prev.showThinking === next.showThinking
+  );
+});
+
+interface ThreadItem {
+  type: "message" | "round-sep" | "consensus-banner";
+  id: string;
+  message?: Message;
+  round?: number;
+}
+
 export function ChatThread({ messages }: { messages: Message[] }): React.ReactElement {
-  const endRef = useRef<HTMLDivElement>(null);
+  const parentRef = useRef<HTMLDivElement>(null);
   const showThinking = useUIStore((s) => s.showThinking);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  // P2.1 — Virtualisation : on aplatit messages + séparateurs + bannières
+  const items = useMemo(() => {
+    const out: ThreadItem[] = [];
+    let lastRound = 0;
+    messages.forEach((m, index) => {
+      const showSep = m.round > 0 && m.round !== lastRound;
+      const prevRound = lastRound;
+      if (showSep) {
+        if (prevRound > 0) {
+          out.push({ type: "consensus-banner", id: `consensus-${prevRound}`, round: prevRound });
+        }
+        out.push({ type: "round-sep", id: `sep-${m.round}`, round: m.round });
+      }
+      out.push({ type: "message", id: m.id, message: m });
+      lastRound = m.round;
+
+      if (index === messages.length - 1 && m.round > 0) {
+        out.push({ type: "consensus-banner", id: `consensus-${m.round}`, round: m.round });
+      }
+    });
+    return out;
   }, [messages]);
+
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 200,
+    overscan: 5,
+  });
+
+  // Auto-scroll au fond quand de nouveaux messages arrivent
+  useEffect(() => {
+    if (messages.length > 0) {
+      virtualizer.scrollToIndex(items.length - 1, { behavior: "smooth" });
+    }
+  }, [messages.length, items.length, virtualizer]);
 
   if (messages.length === 0) {
     return (
@@ -385,9 +444,6 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     );
   }
 
-  // Heuristique de consensus : `isApprovalText` ignore les approbations
-  // niées ("je n'approuve pas"). Le résultat reste une approximation tant
-  // qu'un signal d'accord côté backend n'existe pas.
   const getRoundConsensus = (roundNum: number) => {
     const roundMsgs = messages.filter(
       (m) => m.round === roundNum && m.role === "assistant" && m.status === "done"
@@ -430,9 +486,7 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
   const renderConsensusBanner = (roundNum: number) => {
     const cons = getRoundConsensus(roundNum);
     if (!cons) return null;
-
     const icon = cons.tier === "unanimous" ? "✓" : cons.tier === "majority" ? "⚖" : "⚡";
-    
     return (
       <div className={`consensus-card consensus-card--${cons.tier}`}>
         <div className="consensus-card__head">
@@ -446,31 +500,41 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     );
   };
 
-  let lastRound = 0;
   return (
-    <div className="thread">
-      {messages.map((m, index) => {
-        const showSep = m.round > 0 && m.round !== lastRound;
-        const prevRound = lastRound;
-        lastRound = m.round;
-        
-        return (
-          <div key={m.id}>
-            {showSep && (
-              <>
-                {/* Render the consensus card of the round that just ended */}
-                {prevRound > 0 && renderConsensusBanner(prevRound)}
-                <div className="round-sep">{ROUND_LABELS[m.round] ?? `Round ${m.round}`}</div>
-              </>
-            )}
-            <MessageBubble m={m} showThinking={showThinking} />
-
-            {/* If it's the last message and we are at the end, render consensus of this round if applicable */}
-            {index === messages.length - 1 && m.round > 0 && renderConsensusBanner(m.round)}
-          </div>
-        );
-      })}
-      <div ref={endRef} />
+    <div className="thread" ref={parentRef}>
+      <div
+        style={{
+          height: `${virtualizer.getTotalSize()}px`,
+          width: "100%",
+          position: "relative",
+        }}
+      >
+        {virtualizer.getVirtualItems().map((v) => {
+          const item = items[v.index];
+          return (
+            <div
+              key={v.key}
+              data-index={v.index}
+              ref={virtualizer.measureElement}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: "100%",
+                transform: `translateY(${v.start}px)`,
+              }}
+            >
+              {item.type === "message" && item.message && (
+                <MessageBubble m={item.message} showThinking={showThinking} />
+              )}
+              {item.type === "round-sep" && item.round && (
+                <div className="round-sep">{ROUND_LABELS[item.round] ?? `Round ${item.round}`}</div>
+              )}
+              {item.type === "consensus-banner" && item.round && renderConsensusBanner(item.round)}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

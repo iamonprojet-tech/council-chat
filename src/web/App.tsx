@@ -351,7 +351,7 @@ export function App(): React.ReactElement {
         actor: e.message.author_name,
         text: e.message.role === "user" ? "prompt envoyé" : "réponse démarrée",
       });
-    } else if (e.type === "message.chunk") {
+    } else if (e.type === "message.chunk" || e.type === "message.chunk.batch") {
       setMessages((m) =>
         m.map((x) => (x.id === e.messageId ? { ...x, content: x.content + e.delta } : x)),
       );
