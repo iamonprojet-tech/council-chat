@@ -62,6 +62,8 @@ import { registerEvalRoutes } from "./routes/eval.ts";
 import { registerClassroomRoutes } from "./routes/classroom.ts";
 import { registerTerminalRoutes } from "./routes/terminal.ts";
 import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
+import { registerToolsV2Routes } from "./mcp/gateway/routes_v2.ts";
+import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
@@ -1653,6 +1655,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerEvalRoutes(app);
   // PR74 — MCP Gateway (Tavily en PR74, autres adapters en PR75-78).
   registerMcpGatewayRoutes(app);
+  // PR-OMEGA PR-1 v0.86.0 — Tool Gateway central API /api/tools/* + bootstrap
+  registerToolsV2Routes(app);
+  bootstrapToolsRegistry();
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app);
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.

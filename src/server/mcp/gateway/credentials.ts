@@ -1,0 +1,241 @@
+// PR-OMEGA PR-1 v0.86.0 — Credentials store AES-256-GCM.
+//
+// Stockage chiffré des credentials tools (api_key, oauth_token, …).
+// Key derivation :
+//   1. BOBY_GATEWAY_KEY env (32 bytes hex) → utilisée telle quelle
+//   2. Sinon, dérivée au premier boot et persistée dans settings (key="gateway.master_key")
+//
+// Algo : AES-256-GCM via node:crypto. IV 12 bytes random, auth tag 16 bytes.
+// Format DB : ciphertext_b64 || iv_b64 || auth_tag_b64 séparés.
+// JAMAIS de plaintext en log, jamais dans audit, jamais en mémoire au-delà
+// du strict nécessaire (caller responsable de zeroize).
+
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { db } from "../../db.ts";
+
+const ALGO = "aes-256-gcm";
+const KEY_BYTES = 32;
+const IV_BYTES = 12;
+
+let cachedKey: Buffer | null = null;
+
+function loadOrCreateMasterKey(): Buffer {
+  if (cachedKey) return cachedKey;
+
+  const envKey = process.env.BOBY_GATEWAY_KEY;
+  if (envKey && /^[0-9a-fA-F]{64}$/.test(envKey)) {
+    cachedKey = Buffer.from(envKey, "hex");
+    return cachedKey;
+  }
+
+  const row = db
+    .prepare("SELECT value FROM settings WHERE key = ?")
+    .get("gateway.master_key") as { value?: string } | undefined;
+  if (row?.value && /^[0-9a-fA-F]{64}$/.test(row.value)) {
+    cachedKey = Buffer.from(row.value, "hex");
+    return cachedKey;
+  }
+
+  const fresh = randomBytes(KEY_BYTES);
+  db.prepare(
+    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+  ).run("gateway.master_key", fresh.toString("hex"));
+  cachedKey = fresh;
+  return cachedKey;
+}
+
+export interface EncryptedField {
+  ciphertext_b64: string;
+  iv_b64: string;
+  auth_tag_b64: string;
+}
+
+export function encryptValue(plaintext: string): EncryptedField {
+  if (typeof plaintext !== "string") {
+    throw new TypeError("encryptValue: plaintext must be a string");
+  }
+  const key = loadOrCreateMasterKey();
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv(ALGO, key, iv);
+  const ct = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    ciphertext_b64: ct.toString("base64"),
+    iv_b64: iv.toString("base64"),
+    auth_tag_b64: tag.toString("base64"),
+  };
+}
+
+export function decryptValue(field: EncryptedField): string {
+  const key = loadOrCreateMasterKey();
+  const iv = Buffer.from(field.iv_b64, "base64");
+  const tag = Buffer.from(field.auth_tag_b64, "base64");
+  const ct = Buffer.from(field.ciphertext_b64, "base64");
+  const decipher = createDecipheriv(ALGO, key, iv);
+  decipher.setAuthTag(tag);
+  const pt = Buffer.concat([decipher.update(ct), decipher.final()]);
+  return pt.toString("utf8");
+}
+
+export interface CredentialRow {
+  id: string;
+  user_id: string;
+  service_name: string;
+  field_name: string;
+  scopes: string[];
+  created_at: string;
+  updated_at: string;
+  expires_at: string | null;
+}
+
+export interface StoreCredentialInput {
+  user_id: string;
+  service_name: string;
+  field_name: string;
+  value: string;
+  scopes?: string[];
+  expires_at?: string | null;
+}
+
+export function storeCredential(input: StoreCredentialInput): CredentialRow {
+  const enc = encryptValue(input.value);
+  const now = new Date().toISOString();
+  const existing = db
+    .prepare(
+      "SELECT id, created_at FROM tools_credentials WHERE user_id=? AND service_name=? AND field_name=?",
+    )
+    .get(input.user_id, input.service_name, input.field_name) as
+      | { id: string; created_at: string }
+      | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE tools_credentials
+       SET ciphertext_b64=?, iv_b64=?, auth_tag_b64=?, scopes=?, updated_at=?, expires_at=?
+       WHERE id=?`,
+    ).run(
+      enc.ciphertext_b64,
+      enc.iv_b64,
+      enc.auth_tag_b64,
+      JSON.stringify(input.scopes ?? []),
+      now,
+      input.expires_at ?? null,
+      existing.id,
+    );
+    return {
+      id: existing.id,
+      user_id: input.user_id,
+      service_name: input.service_name,
+      field_name: input.field_name,
+      scopes: input.scopes ?? [],
+      created_at: existing.created_at,
+      updated_at: now,
+      expires_at: input.expires_at ?? null,
+    };
+  }
+
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO tools_credentials
+       (id, user_id, service_name, field_name, ciphertext_b64, iv_b64, auth_tag_b64, scopes, created_at, updated_at, expires_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    id,
+    input.user_id,
+    input.service_name,
+    input.field_name,
+    enc.ciphertext_b64,
+    enc.iv_b64,
+    enc.auth_tag_b64,
+    JSON.stringify(input.scopes ?? []),
+    now,
+    now,
+    input.expires_at ?? null,
+  );
+  return {
+    id,
+    user_id: input.user_id,
+    service_name: input.service_name,
+    field_name: input.field_name,
+    scopes: input.scopes ?? [],
+    created_at: now,
+    updated_at: now,
+    expires_at: input.expires_at ?? null,
+  };
+}
+
+export function getCredentialValue(
+  user_id: string,
+  service_name: string,
+  field_name: string,
+): string | null {
+  const row = db
+    .prepare(
+      `SELECT ciphertext_b64, iv_b64, auth_tag_b64
+       FROM tools_credentials
+       WHERE user_id=? AND service_name=? AND field_name=?`,
+    )
+    .get(user_id, service_name, field_name) as
+      | { ciphertext_b64: string; iv_b64: string; auth_tag_b64: string }
+      | undefined;
+  if (!row) return null;
+  try {
+    return decryptValue(row);
+  } catch {
+    return null;
+  }
+}
+
+export function listCredentialsForUser(user_id: string): CredentialRow[] {
+  const rows = db
+    .prepare(
+      `SELECT id, user_id, service_name, field_name, scopes, created_at, updated_at, expires_at
+       FROM tools_credentials WHERE user_id=? ORDER BY service_name, field_name`,
+    )
+    .all(user_id) as {
+      id: string;
+      user_id: string;
+      service_name: string;
+      field_name: string;
+      scopes: string;
+      created_at: string;
+      updated_at: string;
+      expires_at: string | null;
+    }[];
+  return rows.map((r) => ({
+    id: r.id,
+    user_id: r.user_id,
+    service_name: r.service_name,
+    field_name: r.field_name,
+    scopes: safeParseArr(r.scopes),
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+    expires_at: r.expires_at,
+  }));
+}
+
+export function deleteCredential(
+  user_id: string,
+  service_name: string,
+  field_name: string,
+): boolean {
+  const r = db
+    .prepare(
+      "DELETE FROM tools_credentials WHERE user_id=? AND service_name=? AND field_name=?",
+    )
+    .run(user_id, service_name, field_name);
+  return r.changes > 0;
+}
+
+function safeParseArr(s: string): string[] {
+  try {
+    const v = JSON.parse(s);
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function _resetKeyCacheForTest(): void {
+  cachedKey = null;
+}

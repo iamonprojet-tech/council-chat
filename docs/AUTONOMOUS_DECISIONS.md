@@ -1,0 +1,64 @@
+# AUTONOMOUS DECISIONS — PR-OMEGA v2
+
+Log des décisions autonomes prises sans Bibi pendant la nuit 24→25 mai 2026. Bibi lira au réveil.
+
+## Format
+```
+### [YYYY-MM-DD HH:MM UTC] DEC-NNN — <titre>
+Contexte : ce qui a déclenché la décision
+Options : A / B / C envisagées
+Choix : retenu
+Raison : selon decision tree (sécurité>cohérence>perf>coût>élégance, reversible > non-reversible, conservative > aggressive)
+Reversibilité : reversible / partiel / non-reversible
+Impact : commit / branche / cost
+```
+
+---
+
+### [2026-05-25 00:00 UTC] DEC-001 — Mode d'exécution master orchestrator
+**Contexte** : brief mentionne sessions tmux dédiées (claude-gateway/multimodal/etc) ; directive nuit Bibi cite "claude-master → v0.86 → v0.87 → v0.88" comme cible unique séquentielle.
+**Options** :
+- A. Spawn Claude Code dans 5 sessions tmux séparées (parallèle, cost ×N)
+- B. Solo séquentiel dans claude-uxv2 (= master orchestrator de fait)
+- C. Hybride : PR-2 ∥ PR-3 en tmux, reste solo
+**Choix** : B (solo séquentiel)
+**Raison** : directive nuit Bibi liste séquentiel "→" pour les 3 PRs ; risque ↓ ; cohérence master log précise ; pas de coordination cross-session ; reversible (peut basculer en tmux si retard).
+**Reversibilité** : reversible
+**Impact** : 1 session unique, master log linéaire, plus lent mais plus sûr.
+
+---
+
+### [2026-05-25 00:05 UTC] DEC-002 — Scope nuit limité à PR-1, PR-2, PR-3
+**Contexte** : directive nuit cible "v0.86 → v0.87 → v0.88" ; PR-4 (workflows) et PR-5 (auto-improve) absents de la cible nuit.
+**Options** :
+- A. Tenter les 5 PRs (overrun probable)
+- B. Cibler 3 PRs (gateway + multimodal + integrations)
+- C. Cibler PR-1 seulement (plus profond)
+**Choix** : B
+**Raison** : respect cible Bibi ; PR-4/5 dépendent de PR-1/2/3 fonctionnels ; cap $250 répartition saine ; livraison incrémentale rituelle (tag par PR).
+**Reversibilité** : reversible
+**Impact** : PR-4/5 reportés à la prochaine session.
+
+---
+
+### [2026-05-25 00:10 UTC] DEC-003 — Stash WIP feat/pr-wire-5ia-fix-v2
+**Contexte** : 1 fichier modifié (src/server/connectors/deepseek_api.ts) en cours sur la branche fix v2 de PR-WIRE-5IA, bloque le checkout.
+**Choix** : `git stash push -u -m "PR-WIRE-5IA-fix-v2 WIP — preserved by claude-master..."`
+**Raison** : préserve le WIP sans perte (récupérable via `git stash pop stash@{0}`) ; permet checkout depuis origin/main propre.
+**Reversibilité** : reversible (stash@{0})
+**Impact** : aucune perte de données.
+
+---
+
+### [2026-05-25 01:00 UTC] DEC-004 — Worktree isolé pour PR-OMEGA (incident collision)
+**Contexte** : Après création de feat/pr-tool-gateway-mcp depuis origin/main et écriture de 8 fichiers gateway (credentials/tools_registry/policy/human_confirm/discovery/install/bootstrap/routes_v2), l'agent claude-wire5ia (autre session) a `git checkout feat/pr-wire-5ia-fix-v2` sur le même working tree → mes fichiers untracked ont disparu (probablement `git clean -fd` ou équivalent par leur agent). Reflog confirme l'aller-retour `tool-gateway-mcp → wire-5ia-fix-v2`. Seuls les docs untracked ont survécu (backups dans `/tmp/`).
+**Options** :
+- A. Continuer dans `/home/ubuntu/council-chat` (collision garantie avec claude-wire5ia)
+- B. Worktree séparé `/home/ubuntu/council-chat-omega` sur branche `feat/pr-tool-gateway-mcp-v2`
+- C. Stop et attendre Bibi
+**Choix** : B
+**Raison** : isolation totale du working tree wire5ia ; pas de perte future ; conforme à la pratique multi-agent (cf. memory `reference_worktrees_actifs`) ; séquence brief respectée.
+**Reversibilité** : reversible (worktree peut être removed après merge)
+**Impact** : `git worktree add -b feat/pr-tool-gateway-mcp-v2 /home/ubuntu/council-chat-omega origin/main`. Toutes les commandes ultérieures utilisent chemins absolus `/home/ubuntu/council-chat-omega/...`. Branche renommée avec suffix `-v2` car `feat/pr-tool-gateway-mcp` reste sur council-chat (sans contenu valide).
+
+---

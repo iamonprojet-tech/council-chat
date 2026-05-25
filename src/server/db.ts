@@ -427,6 +427,75 @@ db.exec(`
 `);
 
 // ---------------------------------------------------------------------------
+// PR-OMEGA PR-1 — Tool Gateway MCP (v0.86.0)
+// tools_registry      : catalogue central de tous les tools exposés via la
+//                       gateway (built-in + auto-installés via /api/tools/install).
+// tools_credentials   : credentials chiffrés AES-256-GCM par (user_id, service).
+//                       JAMAIS de plaintext. Master key vient de
+//                       BOBY_GATEWAY_KEY (env) ou est dérivée+stockée dans
+//                       settings("gateway.master_key") au premier boot.
+// tools_pending_confirm : human-in-the-loop pour actions monétaires /
+//                         irréversibles. TTL 15 min, args signés HMAC-SHA256.
+//
+// L'audit reste sur audit_events (hash-chained + append-only) avec kinds
+// "mcp.tool.*", "mcp.tool.install.*", "mcp.tool.confirm.*".
+db.exec(`
+  CREATE TABLE IF NOT EXISTS tools_registry (
+    tool_id          TEXT PRIMARY KEY,
+    server_id        TEXT NOT NULL,
+    description      TEXT NOT NULL DEFAULT '',
+    required_scopes  TEXT NOT NULL DEFAULT '[]',
+    category         TEXT NOT NULL DEFAULT 'dev',
+    capabilities     TEXT NOT NULL DEFAULT '[]',
+    tags             TEXT NOT NULL DEFAULT '[]',
+    source           TEXT NOT NULL DEFAULT 'builtin',
+    package_name     TEXT,
+    package_version  TEXT,
+    install_status   TEXT NOT NULL DEFAULT 'ready',
+    risk_level       TEXT NOT NULL DEFAULT 'low',
+    requires_confirm INTEGER NOT NULL DEFAULT 0,
+    last_seen        TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_tools_registry_server   ON tools_registry(server_id);
+  CREATE INDEX IF NOT EXISTS idx_tools_registry_category ON tools_registry(category);
+  CREATE INDEX IF NOT EXISTS idx_tools_registry_source   ON tools_registry(source);
+
+  CREATE TABLE IF NOT EXISTS tools_credentials (
+    id               TEXT PRIMARY KEY,
+    user_id          TEXT NOT NULL,
+    service_name     TEXT NOT NULL,
+    field_name       TEXT NOT NULL,
+    ciphertext_b64   TEXT NOT NULL,
+    iv_b64           TEXT NOT NULL,
+    auth_tag_b64     TEXT NOT NULL,
+    scopes           TEXT NOT NULL DEFAULT '[]',
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL,
+    expires_at       TEXT,
+    UNIQUE(user_id, service_name, field_name)
+  );
+  CREATE INDEX IF NOT EXISTS idx_tools_credentials_user_service
+    ON tools_credentials(user_id, service_name);
+
+  CREATE TABLE IF NOT EXISTS tools_pending_confirm (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL,
+    tool_id         TEXT NOT NULL,
+    args_json       TEXT NOT NULL,
+    risk_level      TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    estimated_cost  TEXT,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    created_at      TEXT NOT NULL,
+    decided_at      TEXT,
+    expires_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_tools_pending_user
+    ON tools_pending_confirm(user_id, status);
+`);
+
+// ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
 export type Mode = "direct" | "group" | "debate" | "discussion";
