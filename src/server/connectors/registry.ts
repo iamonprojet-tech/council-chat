@@ -14,7 +14,9 @@ import { MistralApiConnector } from "./mistral_api.ts";
 import { QwenApiConnector } from "./qwen_api.ts";
 import { LlamaApiConnector } from "./llama_api.ts";
 import { BobyLocalConnector } from "./boby-local.ts";
-import { OllamaConnector } from "./ollama.ts";
+// PR-CLEANUP v0.89.2 : OllamaConnector retiré du registre live (les 2
+// instances "ollama" et "deepseek (local)" polluaient le pool council).
+// Le fichier ollama.ts est gardé pour réutilisation future.
 import { PerplexityChatConnector } from "./perplexity-chat.ts";
 
 // Conseil 100% 10 IAs + utility/local/mock connectors
@@ -29,12 +31,6 @@ const CONNECTORS: Connector[] = [
   new QwenApiConnector(),
   new LlamaApiConnector(),
   new BobyLocalConnector(),
-  new OllamaConnector(), // modèle généraliste local (cf. OLLAMA_MODEL)
-  new OllamaConnector({
-    id: "deepseek",
-    model: process.env.DEEPSEEK_MODEL || "deepseek-r1",
-    displayName: "DeepSeek (local)",
-  }),
   new PerplexityChatConnector(),
   new MockConnector(),
 ];
