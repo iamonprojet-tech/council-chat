@@ -7,6 +7,35 @@
 import { listKnownServers, getAdapter } from "./gateway.ts";
 import { upsertEntry, type ToolCategory } from "./tools_registry.ts";
 import type { McpServerId } from "./types.ts";
+import { db } from "../../db.ts";
+import { getCredentialValue } from "./credentials.ts";
+
+// Mapping adapter built-in → env var attendue. Permet de charger les creds
+// depuis la DB au boot et de marquer le tool ready sans nécessiter que
+// Bibi recolle sa clé après chaque restart.
+const ADAPTER_ENV_VAR: Record<string, string> = {
+  e2b_sandbox: "E2B_API_KEY",
+  higgsfield: "HIGGSFIELD_API_KEY",
+  tavily: "TAVILY_API_KEY",
+  perplexity: "PERPLEXITY_API_KEY",
+};
+
+/** Charge depuis tools_credentials la première clé pour ce service, ou
+ *  null si aucune. Toléré single-user (boby = bibi).
+ */
+function loadStoredCredential(serviceName: string, fieldName = "api_key"): string | null {
+  try {
+    const row = db
+      .prepare(
+        "SELECT user_id FROM tools_credentials WHERE service_name = ? AND field_name = ? ORDER BY updated_at DESC LIMIT 1",
+      )
+      .get(serviceName, fieldName) as { user_id: string } | undefined;
+    if (!row) return null;
+    return getCredentialValue(row.user_id, serviceName, fieldName);
+  } catch {
+    return null;
+  }
+}
 
 const SERVER_CATEGORY: Record<string, ToolCategory> = {
   tavily: "search",
@@ -58,11 +87,24 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     const category = SERVER_CATEGORY[sid] ?? "dev";
     const risk = SERVER_RISK[sid] ?? "low";
     const tags = SERVER_TAGS[sid] ?? [];
+    // Pour les adapters built-in qui ont besoin d'une env var, charge la
+    // cred stockée en DB au boot. Ça permet de survivre un restart sans
+    // que Bibi recolle sa clé via l'UI. Single-user assumption (boby = bibi).
+    const envVar = ADAPTER_ENV_VAR[sid];
+    if (envVar && !process.env[envVar]) {
+      const stored = loadStoredCredential(sid);
+      if (stored) {
+        process.env[envVar] = stored;
+      }
+    }
+
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
+      // Tout adapter mappé dans ADAPTER_ENV_VAR sans env var → pending.
+      const requiredVar = ADAPTER_ENV_VAR[sid];
+      const install_status = (requiredVar && !process.env[requiredVar]) ? "pending" : "ready";
       const isE2B = sid === "e2b_sandbox";
-      const install_status = (isE2B && !process.env.E2B_API_KEY) ? "pending" : "ready";
 
       upsertEntry({
         tool_id: tool.name,

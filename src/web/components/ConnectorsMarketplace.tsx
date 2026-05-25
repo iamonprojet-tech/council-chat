@@ -10,7 +10,8 @@ import {
   Globe,
   Lock,
   Zap,
-  Filter
+  Filter,
+  Clock
 } from "lucide-react";
 
 export interface MarketplaceEntry {
@@ -26,6 +27,8 @@ export interface MarketplaceEntry {
   tools_preview: string[];
   free_tier: boolean;
   status: "ready" | "pending" | "not_installed" | "disabled";
+  coming_soon?: boolean;
+  notes?: string;
 }
 
 const CATEGORIES = [
@@ -146,13 +149,14 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 </div>
                 <div className="flex flex-col items-end gap-1">
                   <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                    item.status === 'ready' ? 'bg-green/10 text-green border border-green/20' : 
-                    item.status === 'pending' ? 'bg-amber/10 text-amber border border-amber/20' : 
+                    item.coming_soon ? 'bg-cc-bg-deep text-muted-dim border border-border-soft' :
+                    item.status === 'ready' ? 'bg-green/10 text-green border border-green/20' :
+                    item.status === 'pending' ? 'bg-amber/10 text-amber border border-amber/20' :
                     'bg-cc-bg-deep text-muted border border-border-soft'
                   }`}>
-                    {item.status === 'ready' ? 'Configured' : item.status === 'pending' ? 'Pending' : 'Not Connected'}
+                    {item.coming_soon ? 'Bientôt' : item.status === 'ready' ? 'Configured' : item.status === 'pending' ? 'Pending' : 'Not Connected'}
                   </span>
-                  {item.free_tier && <span className="text-[9px] font-bold text-accent uppercase tracking-tighter">Free Tier</span>}
+                  {item.free_tier && !item.coming_soon && <span className="text-[9px] font-bold text-accent uppercase tracking-tighter">Free Tier</span>}
                 </div>
               </div>
               
@@ -171,8 +175,8 @@ export function ConnectorsMarketplace(): React.ReactElement {
 
             <div className="mt-6 flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold text-muted-dim tracking-widest">{item.category}</span>
-              <div className="text-accent group-hover:translate-x-1 transition-transform">
-                {item.status === 'ready' ? <CheckCircle2 size={18} /> : <PlusCircle size={18} />}
+              <div className={item.coming_soon ? "text-muted-dim" : "text-accent group-hover:translate-x-1 transition-transform"}>
+                {item.coming_soon ? <Clock size={18} /> : item.status === 'ready' ? <CheckCircle2 size={18} /> : <PlusCircle size={18} />}
               </div>
             </div>
           </div>
@@ -227,8 +231,22 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 </div>
               </div>
 
+              {selected.notes && (
+                <div className="bg-amber/5 border border-amber/20 rounded-xl px-3 py-2 text-xs text-amber/80">
+                  {selected.notes}
+                </div>
+              )}
+
               <div className="space-y-4 pt-2">
-                {selected.auth_type === 'native' ? (
+                {selected.coming_soon ? (
+                  <div className="p-6 bg-cc-bg-deep border border-border-soft rounded-2xl space-y-3 text-center">
+                    <Clock className="mx-auto text-muted" size={32} />
+                    <div className="font-bold text-muted">Bientôt disponible</div>
+                    <p className="text-xs text-muted-dim leading-relaxed">
+                      Le backend de ce connecteur n'est pas encore wired. Reviens à la prochaine version de boby.
+                    </p>
+                  </div>
+                ) : selected.auth_type === 'native' ? (
                   <div className="p-4 bg-green/5 border border-green/20 rounded-2xl text-center space-y-2">
                     <CheckCircle2 className="mx-auto text-green" size={32} />
                     <div className="font-bold text-green">Connector is ready</div>
