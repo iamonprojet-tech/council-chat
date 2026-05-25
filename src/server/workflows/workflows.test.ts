@@ -54,18 +54,16 @@ function seedTools(): void {
   });
 }
 
-test("planner heuristic decompose 'search→summarize→slack' goal", async () => {
+test("planner heuristic decompose 'search→slack' goal (v0.96 retrait fake summarize)", async () => {
   seedTools();
   const p = await planner.planGoal({
     user_id: "bibi",
     goal: "trouve 5 articles sur les LLMs open-source mai 2026 et envoie résumé à Slack",
   });
-  assert.equal(p.dag.length, 3);
+  assert.equal(p.dag.length, 2);
   assert.equal(p.dag[0].tool_id, "tavily.search");
-  assert.equal(p.dag[1].tool_id, "boby_local.summarize");
-  assert.equal(p.dag[2].tool_id, "slack.post_message");
+  assert.equal(p.dag[1].tool_id, "slack.post_message");
   assert.deepEqual(p.dag[1].depends_on, [0]);
-  assert.deepEqual(p.dag[2].depends_on, [1]);
   assert.equal(p.used_llm, false);
 });
 
@@ -97,11 +95,11 @@ test("createWorkflow + listSteps", async () => {
   assert.equal(wf.current_step, 0);
   assert.equal(wf.test_mode, true);
   const steps = store.listSteps(p.workflow_id);
-  assert.equal(steps.length, 3);
+  assert.equal(steps.length, 2);
   assert.equal(steps[0].tool_id, "tavily.search");
 });
 
-test("executor e2e (mock) — workflow done après 3 steps", async () => {
+test("executor e2e (mock) — workflow done après 2 steps", async () => {
   seedTools();
   const p = await planner.planGoal({
     user_id: "bibi",
