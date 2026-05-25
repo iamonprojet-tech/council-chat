@@ -496,6 +496,49 @@ db.exec(`
 `);
 
 // ---------------------------------------------------------------------------
+// PR-OMEGA PR-2 — Multimodal media (v0.87.0)
+// media_generations : trace de chaque génération (image/vidéo) avec cost +
+//                     storage path + status. Référence un tool de la
+//                     gateway pour l'audit chain. Servira aussi /media UI.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS media_generations (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL,
+    tool_id         TEXT NOT NULL,                    -- ex: "fal.veo-3-1"
+    media_type      TEXT NOT NULL CHECK(media_type IN ('image', 'video', 'audio')),
+    prompt          TEXT NOT NULL,
+    negative_prompt TEXT,
+    duration_s      REAL,                             -- vidéo
+    resolution      TEXT,                             -- "1080p" / "4K"
+    aspect_ratio    TEXT,                             -- "16:9" / "9:16" / "1:1"
+    seed            INTEGER,
+    provider        TEXT NOT NULL,                    -- 'fal' | 'replicate' | 'direct'
+    provider_request_id TEXT,
+    status          TEXT NOT NULL DEFAULT 'queued',   -- queued | running | done | failed
+    output_path     TEXT,                             -- data/media/<id>.mp4
+    thumbnail_path  TEXT,                             -- data/media/<id>_thumb.jpg
+    cost_usd        REAL NOT NULL DEFAULT 0,
+    error           TEXT,
+    meta            TEXT NOT NULL DEFAULT '{}',       -- JSON pour stocker model_version, options
+    created_at      TEXT NOT NULL,
+    started_at      TEXT,
+    finished_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_media_gen_user_created ON media_generations(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_media_gen_status      ON media_generations(status);
+
+  CREATE TABLE IF NOT EXISTS media_budget (
+    user_id           TEXT PRIMARY KEY,
+    daily_cap_usd     REAL NOT NULL DEFAULT 10,
+    monthly_cap_usd   REAL NOT NULL DEFAULT 200,
+    spent_today_usd   REAL NOT NULL DEFAULT 0,
+    spent_month_usd   REAL NOT NULL DEFAULT 0,
+    last_reset_day    TEXT NOT NULL,
+    last_reset_month  TEXT NOT NULL
+  );
+`);
+
+// ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
 export type Mode = "direct" | "group" | "debate" | "discussion";
