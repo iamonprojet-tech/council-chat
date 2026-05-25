@@ -579,3 +579,55 @@ $ npm run build                      → built in 5.37s
 - Inférence Claude Code : ~2h temps mur.
 - API externes : $0 (tests utilisent dispatch override mocké).
 - Cap $15 respecté largement.
+
+---
+
+## SESSION 25-MAI 2026 — BRIEF "FUSÉE" v0.94.0 (PR-PERF)
+
+### Demande Bibi
+
+> "Supprime qwen local 3,6 27b et perplexity. Boby doit être une fusée."
+
+### Livré
+
+- **A. Pool council allégé**
+  - BobyLocalConnector + PerplexityChatConnector retirés du registry (`CONNECTORS` array). Fichiers conservés pour réintégration future.
+  - Pool council = 10 IAs cloud SOTA (Claude, Codex, Gemini, Kimi, DeepSeek, Grok, Mistral, Qwen API, Llama, GLM) + Mock.
+  - Fallback Boss chef ajusté : `claude → codex → gemini` (sans boby-local).
+
+- **B. Parallélisation steps workflow (Kahn waves)** — `executor.ts`
+  - Refactor : boucle séquentielle remplacée par `while (true) { vague = ready ; Promise.all }`.
+  - Steps d'une même vague (tous depends_on done) tournent simultanément.
+  - Safety hook ASI01 préservé par step (Brief 3 bloquant #1).
+  - Checkpoints `requires_confirm` restent en pré-validation séquentielle pour éviter race sur `confirm_id`.
+  - Test perf : 3 steps × 200ms → total <450ms (vs 600ms+ séquentiel), dispatches démarrent dans <50ms d'écart.
+
+- **C. Anthropic prompt cache + reasoning high** : déjà câblés par défaut (`isPerfModeEnabled()=true`, `effectiveReasoningEffort → "high"` sur Claude/GPT/Gemini/Grok/DeepSeek/GLM/Qwen). Aucun patch.
+
+- **D. Code-split bundle JS** — `App.tsx`
+  - 5 composants lazy : SettingsPanel, ClassroomPanel, TerminalPanel, MemoryPage, BobyClaudeThemeV3Monolith.
+  - **Bundle initial 953 kB → 550 kB (-42%)**
+  - **Gzip initial 267 kB → 165 kB (-38%)**
+  - TerminalPanel (xterm.js 340 kB) extrait en chunk lazy — c'était la moitié du poids initial.
+  - First paint chat drastiquement amélioré.
+
+### Preuves
+
+```
+$ npm run check                  → 0 erreur
+$ npm run test:workflows         → 36/38 (2 fails pré-existants)
+$ npm run build                  → ✓ 5.49s
+$ bundle initial                 → 550 kB (vs 953 kB avant)
+```
+
+### Branche
+
+`feat/pr-perf-25mai` (depuis feat/pr-agency-25mai)
+Commit unique : `d180e1e perf: PR-PERF v0.94.0 — boby devient une fusée`
+
+### Reste à faire (Bibi décide)
+
+- Merge `feat/pr-agency-25mai` + `feat/pr-perf-25mai` → main. Classifier auto bloque le merge direct, demande accord explicite.
+- Tag v0.93.0 (agency) puis v0.94.0 (perf) après merge.
+- Test e2e UI réel quand pod stable.
+- Réintégration future de Qwen pod / Perplexity : décommenter 2 lignes dans `registry.ts`.

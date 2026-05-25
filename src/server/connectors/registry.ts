@@ -14,11 +14,12 @@ import { MistralApiConnector } from "./mistral_api.ts";
 import { QwenApiConnector } from "./qwen_api.ts";
 import { LlamaApiConnector } from "./llama_api.ts";
 import { GlmApiConnector } from "./glm_api.ts";
-import { BobyLocalConnector } from "./boby-local.ts";
-// PR-CLEANUP v0.89.2 : OllamaConnector retiré du registre live (les 2
-// instances "ollama" et "deepseek (local)" polluaient le pool council).
-// Le fichier ollama.ts est gardé pour réutilisation future.
-import { PerplexityChatConnector } from "./perplexity-chat.ts";
+// PR-PERF v0.94.0 — boby-local (Qwen3.6 27B sur pod) et PerplexityChat
+// retirés du council pour alléger le pool et focus sur les IAs SOTA cloud.
+// Fichiers conservés pour réintégration ultérieure (cf. BobyLocalConnector,
+// PerplexityChatConnector). Import à dé-commenter quand prêt à revenir.
+// import { BobyLocalConnector } from "./boby-local.ts";
+// import { PerplexityChatConnector } from "./perplexity-chat.ts";
 
 // Conseil 100% 10 IAs + utility/local/mock connectors
 const CONNECTORS: Connector[] = [
@@ -32,8 +33,8 @@ const CONNECTORS: Connector[] = [
   new QwenApiConnector(),
   new LlamaApiConnector(),
   new GlmApiConnector(),
-  new BobyLocalConnector(),
-  new PerplexityChatConnector(),
+  // new BobyLocalConnector(),   // PR-PERF v0.94.0 — soft-removed
+  // new PerplexityChatConnector(), // PR-PERF v0.94.0 — soft-removed
   new MockConnector(),
 ];
 

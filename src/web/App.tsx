@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
 import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
@@ -8,7 +8,13 @@ import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
-import { SettingsPanel } from "./components/SettingsPanel.tsx";
+// PR-PERF v0.94.0 — lazy-load des panels lourds pour réduire le bundle initial.
+// Le chat (ChatThread + Composer) reste eager. Suspense fallback simple.
+const SettingsPanel = lazy(() => import("./components/SettingsPanel.tsx").then((m) => ({ default: m.SettingsPanel })));
+const ClassroomPanel = lazy(() => import("./components/ClassroomPanel.tsx").then((m) => ({ default: m.ClassroomPanel })));
+const TerminalPanel = lazy(() => import("./components/TerminalPanel.tsx").then((m) => ({ default: m.TerminalPanel })));
+const MemoryPage = lazy(() => import("./pages/Memory.tsx").then((m) => ({ default: m.MemoryPage })));
+const BobyClaudeThemeV3Monolith = lazy(() => import("./components/cockpit/BobyClaudeThemeV3Monolith.tsx"));
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
@@ -22,10 +28,10 @@ import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
 import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
-import BobyClaudeThemeV3Monolith from "./components/cockpit/BobyClaudeThemeV3Monolith.tsx";
-import { ClassroomPanel } from "./components/ClassroomPanel.tsx";
-import { TerminalPanel } from "./components/TerminalPanel.tsx";
-import { MemoryPage } from "./pages/Memory.tsx";
+
+const LazyFallback = (): React.ReactElement => (
+  <div style={{ padding: 20, color: "var(--muted, #888)", fontSize: 13 }}>Chargement…</div>
+);
 
 
 interface WoState {
@@ -56,7 +62,7 @@ export function App(): React.ReactElement {
     if (typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("classroom") === "1";
   }, []);
-  if (classroomFlag) return <ClassroomPanel />;
+  if (classroomFlag) return <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>;
 
   const [authState, setAuthState] = useState<"checking" | "anon" | "authed">("checking");
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
@@ -799,7 +805,7 @@ export function App(): React.ReactElement {
   // Tous les hooks au-dessus ont été appelés normalement (ordre des hooks
   // préservé entre les renders), seul le JSX legacy ne s'exécute pas.
   if (v3Flag === "monolith") {
-    return <BobyClaudeThemeV3Monolith />;
+    return <Suspense fallback={<LazyFallback />}><BobyClaudeThemeV3Monolith /></Suspense>;
   }
   if (isV3) {
     return <CockpitShell />;
@@ -985,9 +991,9 @@ export function App(): React.ReactElement {
         {/* Center : chat dominant + agentbar — OU Classroom plein écran. */}
         <main className="cc-center">
           {activeNav === "classroom" ? (
-            <ClassroomPanel />
+            <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>
           ) : activeNav === "memory" ? (
-            <MemoryPage />
+            <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
           ) : (
           <>
           <ContextBar
@@ -1040,19 +1046,21 @@ export function App(): React.ReactElement {
         {/* Right : SystemOverview + Activity + Usage OU Drawer (settings / workorders) */}
         <aside className="cc-right">
           {drawer === "settings" ? (
-            <SettingsPanel
-              connectors={connectors}
-              settings={settings}
-              onKill={killSwitch}
-              onRefresh={refresh}
-              onAddRoot={addRoot}
-              onToggleVerify={toggleVerify}
-              onLogout={handleLogout}
-              onClose={() => {
-                setDrawer(null);
-                setActiveNav("chats");
-              }}
-            />
+            <Suspense fallback={<LazyFallback />}>
+              <SettingsPanel
+                connectors={connectors}
+                settings={settings}
+                onKill={killSwitch}
+                onRefresh={refresh}
+                onAddRoot={addRoot}
+                onToggleVerify={toggleVerify}
+                onLogout={handleLogout}
+                onClose={() => {
+                  setDrawer(null);
+                  setActiveNav("chats");
+                }}
+              />
+            </Suspense>
           ) : activeNav === "workorders" ? (
             <WorkOrderPanel
               generating={wo.generating}
@@ -1078,7 +1086,7 @@ export function App(): React.ReactElement {
         </aside>
       </div>
 
-      <TerminalPanel />
+      <Suspense fallback={null}><TerminalPanel /></Suspense>
 
       <Statusbar
         connectors={connectors}
