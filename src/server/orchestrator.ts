@@ -843,6 +843,10 @@ async function runBoss(
     `\n` +
     `Plan initial:\n---\n${plan}\n---`;
 
+  // PR-AGENCY v0.93.0 — La synthèse du chef en mode Boss est PARSABLE pour
+  // proposal de workflow. Les auditeurs (round 2) ne le sont pas, eux ne
+  // proposent que des critiques. Seul le plan FINAL du chef peut devenir
+  // un workflow exécutable.
   await runConnector(
     chef,
     conversationId,
@@ -851,6 +855,7 @@ async function runBoss(
     emit,
     "assistant",
     projectId,
+    true, // parseProposal — synthèse du chef uniquement
   );
 
   insertAuditEvent("boss.done", "orchestrator", {
