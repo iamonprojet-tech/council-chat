@@ -191,9 +191,15 @@ const cliNode: ProjectTemplate = {
         path: `${dir}/package.json`,
         content: JSON.stringify({ name: dir, version: "0.1.0", bin: { [dir]: "dist/cli.js" }, scripts: { test: "node --test" } }, null, 2),
       }, [0]),
+      // Fix cross-audit Gemini : RCE critique. L'ancien template construisait
+      // du JS par concaténation avec un escape `.replace(/"/g, '\\"')` qui ne
+      // gère pas \n, backticks, $(...) ou \u-sequences → injection triviale
+      // exécutée par npm.test au step suivant. Solution : JSON.stringify pour
+      // produire une string littérale JS bien échappée par le parser JSON,
+      // sûre dans tous les contextes.
       step(2, "filesystem.write_file", "Écrit src/cli.ts", {
         path: `${dir}/src/cli.ts`,
-        content: `#!/usr/bin/env node\nconsole.log("${purpose.replace(/"/g, '\\"')}");`,
+        content: `#!/usr/bin/env node\nconsole.log(${JSON.stringify(purpose)});\n`,
       }, [0, 1]),
       step(3, "filesystem.write_file", "Écrit un test basique", {
         path: `${dir}/src/cli.test.ts`,

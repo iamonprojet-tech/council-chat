@@ -41,8 +41,11 @@ export function registerProjectLifecycleRoutes(app: FastifyInstance): void {
       return reply.status(400).send({ ok: false, error: `template_id inconnu : ${template_id}` });
     }
 
-    // user_id depuis l'auth (ou "anonymous" en fallback dev)
-    const user_id = (req as unknown as Record<string, unknown>).user_id as string ?? "anonymous";
+    // Fix cross-audit Gemini : user_id résolu via header x-boby-user (pattern
+    // utilisé par les routes workflows existantes). Default "bibi" (single
+    // tenant). Pas de fallback "anonymous" qui casse l'auditabilité.
+    const headerUser = req.headers["x-boby-user"];
+    const user_id = typeof headerUser === "string" && headerUser.length > 0 ? headerUser : "bibi";
 
     const result = launchProject({ user_id, template_id, name, inputs });
     if (!result.ok) {
