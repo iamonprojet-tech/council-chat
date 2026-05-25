@@ -5,6 +5,7 @@ export const MODE_LABEL: Record<Mode, string> = {
   group: "Groupe",
   debate: "Débat",
   discussion: "Discussion",
+  boss: "Boss",
 };
 
 export const MODE_INFO: Record<
@@ -31,6 +32,12 @@ export const MODE_INFO: Record<
     icon: "🔄",
     desc: "Les IA dialoguent entre elles en boucle",
   },
+  // Brief 2 v0.92.0 — Boss : chef + auditeurs + synthèse + workflow approve.
+  boss: {
+    label: "Boss",
+    icon: "👑",
+    desc: "Un chef propose, les auditeurs critiquent, synthèse + plan",
+  },
 };
 
-export const MODES: Mode[] = ["direct", "group", "debate", "discussion"];
+export const MODES: Mode[] = ["direct", "group", "debate", "discussion", "boss"];

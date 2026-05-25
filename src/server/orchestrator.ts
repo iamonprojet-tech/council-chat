@@ -3,6 +3,7 @@
 // erreurs et les cooldowns Tier 2 sans jamais réessayer en aveugle.
 import {
   getConversation,
+  getSetting,
   insertAuditEvent,
   insertMessage,
   listMessages,
@@ -376,6 +377,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       }
     } else if (mode === "discussion") {
       await runDiscussion(input, participants, priorHistory, emit, contextPath, signal, projectId);
+    } else if (mode === "boss") {
+      await runBoss(input, participants, priorHistory, emit, contextPath, signal, projectId);
     } else {
       await runDebate(input, participants, priorHistory, emit, contextPath, projectId);
     }
@@ -626,4 +629,176 @@ async function runDiscussion(
       lastSpeakerId = nextSpeaker.id;
     }
   }
+}
+
+/**
+ * Brief 2 v0.92.0 — Mode Boss : un CHEF propose un plan, des AUDITEURS le
+ * critiquent, le chef synthétise. Bibi reste seul autorisateur final pour
+ * toute action ayant un impact réel (workflow approve).
+ *
+ * Pipeline (3 phases) :
+ *   1. CHEF (settings.boss_mode.chef_id, défaut "claude") : prompt "analyse
+ *      la demande + propose un PLAN structuré (compréhension / steps / risques /
+ *      validation requise)".
+ *   2. AUDITEURS (autres participants, capés à boss_mode.auditors_limit) :
+ *      prompt "critique ce plan en max 3 lignes, identifie les angles morts".
+ *   3. CHEF synthèse finale : prompt "voici les retours, synthétise : garder /
+ *      ajuster / abandonner. Si action prête, décris exactement le workflow."
+ *
+ * `participants` est résolu en amont (resolveParticipants). Si le chef
+ * configuré n'est pas dans la liste, on tombe sur des fallbacks (boby-local
+ * puis codex puis le 1er participant disponible).
+ */
+async function runBoss(
+  input: SendCommand,
+  participants: Connector[],
+  priorHistory: ChatTurn[],
+  emit: Emit,
+  contextPath: string | undefined,
+  signal: AbortSignal | undefined,
+  projectId: string | null,
+): Promise<void> {
+  const { conversationId, text } = input;
+
+  // 1. Identifier le chef via settings + fallbacks.
+  const preferredChefId = getSetting("boss_mode.chef_id") ?? "claude";
+  const fallbackOrder = [preferredChefId, "claude", "boby-local", "codex"];
+  let chef: Connector | null = null;
+  for (const id of fallbackOrder) {
+    const c = participants.find((p) => p.id === id);
+    if (c) {
+      chef = c;
+      break;
+    }
+  }
+  if (!chef) {
+    chef = participants[0]!;
+  }
+
+  // 2. Auditeurs = autres participants, capés.
+  const limitRaw = getSetting("boss_mode.auditors_limit");
+  const limit = Math.max(1, Math.min(8, Number(limitRaw) || 5));
+  const auditors = participants.filter((p) => p.id !== chef!.id).slice(0, limit);
+
+  insertAuditEvent("boss.start", "orchestrator", {
+    conversation_id: conversationId,
+    chef_id: chef.id,
+    auditor_ids: auditors.map((a) => a.id),
+    participants_total: participants.length,
+  });
+
+  emit({
+    type: "round.start",
+    round: 1,
+    label: `Phase 1 — Plan du chef (${chef.displayName})`,
+  });
+
+  // === Phase 1 : Chef propose un plan ===
+  const planSystem =
+    `Tu es le CHEF de ce tour boby. Bibi te confie une décision/action.\n` +
+    `Analyse la demande et propose un PLAN structuré, en français, max 20 lignes:\n` +
+    `1) Compréhension de la demande (1-2 lignes)\n` +
+    `2) Plan en steps numérotés. Pour chaque step, indique:\n` +
+    `   - Action concrète\n` +
+    `   - Tool/connecteur nécessaire si applicable (ex: tavily.search, telegram.send_message)\n` +
+    `3) Risques identifiés (max 3 puces)\n` +
+    `4) Validation requise Bibi: oui/non + pourquoi (si action destructive, payante, externe)\n` +
+    `\n` +
+    `Tu ne déclenches RIEN ici. Tu PROPOSES seulement. Pas de flatterie, pas de hedging.`;
+  const planMsg = await runConnector(
+    chef,
+    conversationId,
+    { prompt: text, history: priorHistory, contextPath, signal, system: planSystem },
+    1,
+    emit,
+    "assistant",
+    projectId,
+  );
+  const plan = planMsg.status === "done" ? planMsg.content : "";
+
+  if (signal?.aborted || !plan) {
+    insertAuditEvent("boss.cancelled", "orchestrator", {
+      conversation_id: conversationId,
+      reason: signal?.aborted ? "aborted" : "chef_plan_empty",
+    });
+    return;
+  }
+
+  // === Phase 2 : Auditeurs critiquent en parallèle (max 3 lignes chacun) ===
+  emit({
+    type: "round.start",
+    round: 2,
+    label: `Phase 2 — Audit (${auditors.length} auditeur${auditors.length > 1 ? "s" : ""})`,
+  });
+
+  const auditSystem =
+    `Tu es AUDITEUR de ce plan boby. Réponds en MAX 3 lignes, français, direct:\n` +
+    `- Pointe 1-2 angles morts / risques que le chef a oublié.\n` +
+    `- Si tu vois une alternative plus simple/rentable, propose-la.\n` +
+    `- Si le plan est solide tel quel: réponds "PASS" seul.\n` +
+    `\n` +
+    `Plan du chef à auditer:\n---\n${plan}\n---`;
+
+  const auditResults = await Promise.all(
+    auditors.map((a) =>
+      runConnector(
+        a,
+        conversationId,
+        { prompt: text, history: priorHistory, contextPath, signal, system: auditSystem },
+        2,
+        emit,
+        "assistant",
+        projectId,
+      ),
+    ),
+  );
+
+  if (signal?.aborted) {
+    insertAuditEvent("boss.cancelled", "orchestrator", {
+      conversation_id: conversationId,
+      reason: "aborted_after_audit",
+    });
+    return;
+  }
+
+  const audits = auditResults
+    .filter((m) => m.status === "done" && m.content.trim().length > 0)
+    .map((m) => `[${m.author_name}] ${m.content.trim()}`)
+    .join("\n\n");
+
+  // === Phase 3 : Chef synthétise et propose action finale ===
+  emit({
+    type: "round.start",
+    round: 3,
+    label: `Phase 3 — Synthèse du chef`,
+  });
+
+  const synthSystem =
+    `Tu es de nouveau le CHEF. Voici les retours des auditeurs:\n---\n${audits || "(aucun retour exploitable)"}\n---\n\n` +
+    `Synthétise en français, max 15 lignes:\n` +
+    `1) Quels retours tu retiens (et pourquoi tu ignores les autres)\n` +
+    `2) Plan FINAL ajusté (steps numérotés, tools si action)\n` +
+    `3) Si action prête à exécuter via boby:\n` +
+    `   - Décris exactement le workflow (tool_id, args clés)\n` +
+    `   - Indique si Bibi doit confirmer (action externe / payante / destructive)\n` +
+    `   - Sinon: explicite que tu attends son OK pour passer à l'action\n` +
+    `\n` +
+    `Plan initial:\n---\n${plan}\n---`;
+
+  await runConnector(
+    chef,
+    conversationId,
+    { prompt: text, history: priorHistory, contextPath, signal, system: synthSystem },
+    3,
+    emit,
+    "assistant",
+    projectId,
+  );
+
+  insertAuditEvent("boss.done", "orchestrator", {
+    conversation_id: conversationId,
+    chef_id: chef.id,
+    auditor_count: auditors.length,
+    audits_with_content: auditResults.filter((m) => m.status === "done" && m.content.trim().length > 0).length,
+  });
 }

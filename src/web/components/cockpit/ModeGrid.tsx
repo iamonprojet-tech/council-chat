@@ -5,6 +5,7 @@
 
 import type React from "react";
 import {
+  Crown,
   MessageSquare,
   RefreshCcw,
   Scale,
@@ -12,13 +13,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-export type Mode = "Direct" | "Groupe" | "Débat" | "Discussion";
+export type Mode = "Direct" | "Groupe" | "Débat" | "Discussion" | "Boss";
 
 export const modes: ReadonlyArray<{ id: Mode; icon: LucideIcon; desc: string }> = [
   { id: "Direct",     icon: MessageSquare, desc: "1-to-1 avec l'IA de ton choix" },
   { id: "Groupe",     icon: Users,         desc: "Chaque IA répond une fois" },
   { id: "Débat",      icon: Scale,         desc: "3 rounds + synthèse" },
   { id: "Discussion", icon: RefreshCcw,    desc: "Les IA dialoguent en boucle" },
+  // Brief 2 v0.92.0 — mode Boss: 1 chef + N auditeurs + synthèse.
+  { id: "Boss",       icon: Crown,         desc: "Chef + auditeurs + synthèse plan" },
 ];
 
 interface ModeGridProps {
