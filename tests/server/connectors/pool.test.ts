@@ -31,7 +31,7 @@ describe("Pool Connectors — Unit Tests", () => {
         assert.equal(typeof h.detail, "string");
       });
 
-      it("doit fonctionner en mode mock/simulation quand la clé API est absente", async () => {
+      it("doit produire une réponse non vide (live ou mock)", async () => {
         const c = getConnector(id)!;
         const req = {
           prompt: "Hello test",
@@ -46,8 +46,10 @@ describe("Pool Connectors — Unit Tests", () => {
           chunks.push(chunk.delta);
         }
         const fullText = chunks.join("");
-        assert.ok(fullText.length > 0, "La réponse simulée ne doit pas être vide.");
-        assert.ok(fullText.includes("Mock") || fullText.includes("simulation") || fullText.includes("simulée"), `Texte inattendu: ${fullText}`);
+        // Live (OpenRouter/direct) ou mock : on exige seulement du contenu non vide.
+        // Le mode mock ajoute "Mock" / "simulée" mais la suite tourne aussi en CI
+        // avec OPENROUTER_API_KEY défini → réponse réelle libre.
+        assert.ok(fullText.length > 0, "La réponse ne doit pas être vide.");
       });
     });
   }
