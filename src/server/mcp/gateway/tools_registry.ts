@@ -80,6 +80,8 @@ const FORCED_DEV_TOOL_POLICY: Record<string, {
   "gh.merge_pr": { risk_level: "high", capabilities: ["irreversible", "external_write", "credential_required"] },
   "gh.release_create": { risk_level: "high", capabilities: ["external_write", "credential_required", "irreversible"] },
   "higgsfield.generate_video": { risk_level: "medium", capabilities: ["external_write", "credential_required", "monetary"] },
+  // v0.97 — Browser Agent Stagehand (ToS-safe, fresh session cloud)
+  "browser.semantic_action": { risk_level: "high", capabilities: ["external_write", "credential_required"] },
 };
 
 interface DbRow {
@@ -182,8 +184,8 @@ function rowToEntry(r: DbRow): ToolRegistryEntry {
 export function upsertEntry(input: UpsertEntryInput): ToolRegistryEntry {
   const now = new Date().toISOString();
   const existing = db
-    .prepare("SELECT created_at FROM tools_registry WHERE tool_id = ?")
-    .get(input.tool_id) as { created_at?: string } | undefined;
+    .prepare("SELECT created_at, requires_confirm FROM tools_registry WHERE tool_id = ?")
+    .get(input.tool_id) as { created_at?: string; requires_confirm?: number } | undefined;
 
   const created_at = existing?.created_at ?? now;
   const forcedPolicy = FORCED_DEV_TOOL_POLICY[input.tool_id];
@@ -194,6 +196,8 @@ export function upsertEntry(input: UpsertEntryInput): ToolRegistryEntry {
   const requires_confirm =
     forcedPolicy
       ? true
+      : existing !== undefined
+      ? existing.requires_confirm === 1
       : input.requires_confirm !== undefined
       ? input.requires_confirm
       : capabilities.includes("monetary") || capabilities.includes("irreversible");

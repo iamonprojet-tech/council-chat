@@ -67,10 +67,12 @@ import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { registerToolsV2Routes } from "./mcp/gateway/routes_v2.ts";
 import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
+import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
+import { registerOAuthRoutes } from "./oauth/routes.ts";
 import {
   isBobyContextEnabled,
   setBobyContextEnabled,
@@ -81,6 +83,7 @@ import {
 } from "./prompts/boby_context.ts";
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
+import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
@@ -497,7 +500,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // Désormais BOBY_EVAL_MODE bypass uniquement /api/eval/* (réservé harness).
       const isEvalPath =
         process.env.BOBY_EVAL_MODE === "1" && path.startsWith("/api/eval/");
-      if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
+      const isOAuthCallbackPath = path.startsWith("/api/oauth/callback/");
+      if (!PUBLIC_PATHS.has(path) && !isOAuthCallbackPath && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
       }
@@ -1813,6 +1817,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerToolsV2Routes(app);
   // v0.96 — External MCP servers (HTTP/stdio JSON-RPC) + discovery.
   registerMcpExternalRoutes(app);
+  // v0.97 — Marketplace MCP snapshot local (30 entries curated, 1-clic install).
+  registerMcpMarketplaceRoutes(app);
   bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
@@ -1820,8 +1826,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);
   bootstrapIntegrationsTools();
+  // v0.97 — OAuth natif providers utiles (GitHub/Slack/Notion), PKCE + refresh chiffré.
+  registerOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
   registerWorkflowsRoutes(app);
+  // v0.97 — Connectors Marketplace
+  registerMarketplaceRoutes(app);
   // PR-B v0.96 — Project lifecycle + templates (Kimi)
   registerProjectLifecycleRoutes(app);
   // PR-ROCKET v0.95.0 — Autonomy daemon (scan health/logs/PRs → propose workflows pending_approval)

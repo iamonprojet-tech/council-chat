@@ -15,6 +15,7 @@ const ClassroomPanel = lazy(() => import("./components/ClassroomPanel.tsx").then
 const TerminalPanel = lazy(() => import("./components/TerminalPanel.tsx").then((m) => ({ default: m.TerminalPanel })));
 const MemoryPage = lazy(() => import("./pages/Memory.tsx").then((m) => ({ default: m.MemoryPage })));
 const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").then((m) => ({ default: m.ProjectDashboard })));
+const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const BobyClaudeThemeV3Monolith = lazy(() => import("./components/cockpit/BobyClaudeThemeV3Monolith.tsx"));
 import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
@@ -842,10 +843,10 @@ export function App(): React.ReactElement {
             } else if (id === "workorders") {
               setDrawer(null);
               setRightPanelOpen(true);
-            } else if (id === "classroom") {
-              // Classroom prend tout le center : on ferme drawer + right panel
-              // pour laisser la place au panneau dédié.
+            } else if (id === "classroom" || id === "marketplace") {
+              // Classroom and Marketplace take the center : close drawer + right panel
               setDrawer(null);
+              setRightPanelOpen(false);
             } else {
               setDrawer(null);
             }
@@ -998,6 +999,8 @@ export function App(): React.ReactElement {
             <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
           ) : activeNav === "projects" ? (
             <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>
+          ) : activeNav === "marketplace" ? (
+            <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
           ) : activeNav === "connectors" ? (
             <Suspense fallback={<LazyFallback />}><ConnectorsAdmin /></Suspense>
           ) : (
