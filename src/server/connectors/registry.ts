@@ -88,7 +88,16 @@ export function getConnector(id: string): Connector | undefined {
 export function listConnectors(): Connector[] {
   return [...CONNECTORS];
 }
+/**
+ * Connecteurs activés visibles dans le council UI.
+ * Exclut les hideFromCouncil (mock) tout en gardant l'accès direct via
+ * getConnector() pour tests/smoke/eval.
+ */
 export function getEnabledConnectors(): Connector[] {
+  return CONNECTORS.filter((c) => isEnabled(c) && !c.hideFromCouncil);
+}
+/** Tous les connecteurs enabled (y compris hideFromCouncil) — pour internals. */
+export function getEnabledConnectorsInternal(): Connector[] {
   return CONNECTORS.filter(isEnabled);
 }
 
@@ -119,6 +128,7 @@ export async function connectorInfo(
     supportsGroupDebate: c.supportsGroupDebate(),
     supportsStreaming: c.supportsStreaming(),
     enabled: isEnabled(c),
+    hideFromCouncil: c.hideFromCouncil === true,
     health,
   };
 }

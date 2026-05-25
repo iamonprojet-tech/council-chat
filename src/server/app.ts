@@ -836,21 +836,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   }));
 
   app.get("/api/council/pool", async () => {
-    const poolIds = [
-      "claude",
-      "codex",
-      "gemini",
-      "kimi",
-      "deepseek_api",
-      "grok_api",
-      "mistral_api",
-      "qwen_api",
-      "llama_api",
-      "boby-local",
-    ];
+    // PR-CLEANUP v0.89.2 : on filtre par hideFromCouncil au lieu de la whitelist
+    // figée. Permet aux nouveaux connecteurs (ex GLM) d'apparaître automatiquement
+    // dans le pool, et exclut mock + futurs internes.
     const infos = await allConnectorInfo();
     return {
-      connectors: infos.filter((c) => poolIds.includes(c.id)),
+      connectors: infos.filter((c) => !c.hideFromCouncil),
     };
   });
 
