@@ -269,3 +269,64 @@ Aucune app App Store iOS ne peut faire ce check directement (sandbox Apple).
 3. Bench Promptfoo Qwen (5) optionnel avant éventuel PR-CLASS-1
 4. Dispatch PR-MOBILE-DESKTOP en parallèle ou attendre v0.90
 
+
+═══════════════════════════════════════════════════════════════
+# UPDATE 2026-05-25 ~11h00 UTC — POST-AUDIT CODE + RCA TUNNEL SSH
+═══════════════════════════════════════════════════════════════
+
+## DÉCOUVERTES AUDIT CODE (à corriger PR-CLEANUP v0.89.2)
+1. **2× OllamaConnector dans registry.ts** (général + déguisé "DeepSeek (local)") → supprimer les deux
+2. **GLM-5.1 JAMAIS intégré** malgré promesse PR-WIRE-5IA-FIX-V2 → glm_api.ts manquant, à créer
+3. **mock.ts visible UI council** alors qu'utility tests → ajouter hideFromCouncil flag
+4. **Bug mkdir recursive** dans workflows/discovery.ts (cause incident 25 mai) → fix
+
+## INFRASTRUCTURE HEALTH EXISTANTE (bonne nouvelle)
+- types.ts a déjà HealthStatus interface
+- registry.ts a connectorInfo() + allConnectorInfo()
+- app.ts expose /api/health, /api/health/readiness, /api/health/agents, /api/connectors
+- POST /api/connectors/:id/health, killswitch, cooldown déjà là
+- → PR-HEALTH-MONITOR scope = juste ajouter monitor loop + persistance + 2 repair stratégies
+
+## INCIDENT TAILSCALE 25 MAI (documenté docs/incidents/)
+- Cause: daemon Tailscale crashed sur pod RunPod, non détecté 3 jours
+- Solution: tunnel SSH systemd boby-vllm-tunnel.service avec Restart=always
+- Limite: IP/port RunPod changent si pod restart → procédure manuelle update
+- Mitigation: PR-HEALTH-MONITOR détectera et alertera
+
+## ROADMAP PRIORISÉE (re-clarifiée)
+
+### URGENT (aujourd'hui)
+1. **PR-CLEANUP v0.89.2** (~30-60 min)
+   - Retirer 2× Ollama du pool
+   - Créer GLM connector (vraiment cette fois)
+   - Filtrer mock.ts UI council
+   - Fix bug mkdir recursive
+   - Ajouter /health racine
+
+### IMPORTANT (cette semaine)
+2. **PR-HEALTH-MONITOR v0.89.3** (~2h)
+   - Monitor loop périodique (60s)
+   - Persistance status DB
+   - Repair stratégies: boby-local tunnel + CLI process
+   - Telegram alerts sur down >5 min
+
+### PUIS PR-OMEGA-5 (territoire safety)
+3. **PR-OMEGA-5 AUTO-IMPROVE-V1 (v0.90.0)** — avec Bibi conscient
+   - 7 garde-fous (cf PR_OMEGA_MASTER_LOG.md)
+   - Kill switch BOBY_AUTO_IMPROVE=0
+
+### APPS & AUDIT
+4. v0.91.0 PR-MOBILE-DESKTOP
+5. v0.92.0 PR-DEVICE-AUDIT
+6. v0.94.x PR-AUDIT-DEPS + PR-BOBY-LAB
+7. v0.95.x PR-NATIVE-SERVICES
+
+### FINE-TUNE LOCAL
+8. **PR-CLASS-1 via AutoResearch micro-experiments**
+   - Pattern Karpathy Loop sur Qwen3.6-27B + LoRA boby-code
+   - 100 micro-experiments overnight
+   - Cible: 85% Claude Opus 4.7 sur SWE-Pro perso
+
+═══════════════════════════════════════════════════════════════
+FIN UPDATE 2026-05-25 11h00 UTC
+═══════════════════════════════════════════════════════════════
