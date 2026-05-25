@@ -18,7 +18,11 @@
     "smoke:telegram": "node src/server/telegram/smoke.ts",
     "eval": "node src/server/eval/run-cli.ts",
     "test:jobs": "node --test src/server/jobs/*.test.ts",
-    "test:web": "node --test src/web/lib/*.test.ts"
+    "test:web": "node --test src/web/lib/*.test.ts",
+    "test:workflows": "node --test src/server/workflows/*.test.ts",
+    "test:gateway": "node --test src/server/mcp/gateway/*.test.ts",
+    "test:connectors": "node --test src/server/connectors/*.test.ts",
+    "test:all": "node scripts/test-all.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

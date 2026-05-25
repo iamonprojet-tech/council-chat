@@ -35,7 +35,10 @@ before(() => {
 after(() => {
   process.exit = originalExit;
   console.error = originalConsoleError;
-  for (const [k, v] of restore) {
+  // Reverse pour restaurer la valeur d'origine (premier capture = la vraie
+  // valeur avant tout setEnv). Sinon, les setEnv successifs sur la même clé
+  // laissaient l'env contaminé entre fichiers de tests.
+  for (const [k, v] of [...restore].reverse()) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }

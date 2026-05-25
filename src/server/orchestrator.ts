@@ -380,7 +380,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     } else if (mode === "boss") {
       await runBoss(input, participants, priorHistory, emit, contextPath, signal, projectId);
     } else {
-      await runDebate(input, participants, priorHistory, emit, contextPath, projectId);
+      await runDebate(input, participants, priorHistory, emit, contextPath, signal, projectId);
     }
     // PR-UX-V2 — `shareThinking` est wired plus bas dans runDebate/runDiscussion
     // via `effectiveShareThinking(input)` ; le default est ON pour ces modes.
@@ -400,6 +400,9 @@ async function runDebate(
   priorHistory: ChatTurn[],
   emit: Emit,
   contextPath: string | undefined,
+  // Brief 2 v0.92.0 / Codex MAJEUR fix — propagation AbortSignal aux 3 rounds.
+  // Avant : signal absent → un /stop laissait les rounds finir avant de couper.
+  signal: AbortSignal | undefined,
   projectId: string | null = null,
 ): Promise<void> {
   const { conversationId, text } = input;
@@ -412,7 +415,7 @@ async function runDebate(
       runConnector(
         c,
         conversationId,
-        { prompt: text, history: priorHistory, system: DEBATE_R1_SYSTEM, contextPath },
+        { prompt: text, history: priorHistory, system: DEBATE_R1_SYSTEM, contextPath, signal },
         1,
         emit,
         "assistant",
@@ -420,12 +423,14 @@ async function runDebate(
       ),
     ),
   );
+  if (signal?.aborted) return;
 
   // --- Round 2 : critiques croisées ---
   emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées" });
   const share = effectiveShareThinking(input);
   const r2: Message[] = [];
   for (const c of participants) {
+    if (signal?.aborted) break;
     const otherR1 = r1.filter((m) => m.author_id !== c.id);
     const others = asTurns(otherR1);
     // PR-UX-V2 — Sharing : injecter le thinking des autres IA en prefix
@@ -441,6 +446,7 @@ async function runDebate(
         history: [...priorHistory, question, ...others],
         system: thinkingPrefix + DEBATE_R2_SYSTEM,
         contextPath,
+        signal,
       },
       2,
       emit,
@@ -449,6 +455,7 @@ async function runDebate(
     );
     r2.push(m);
   }
+  if (signal?.aborted) return;
 
   // --- Round 3 : synthèse du juge ---
   emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge" });
@@ -464,7 +471,7 @@ async function runDebate(
   await runConnector(
     judge,
     conversationId,
-    { prompt: judgePrompt(text, digest), history: [], system: judgeThinkingPrefix + JUDGE_SYSTEM, contextPath },
+    { prompt: judgePrompt(text, digest), history: [], system: judgeThinkingPrefix + JUDGE_SYSTEM, contextPath, signal },
     3,
     emit,
     "judge",
