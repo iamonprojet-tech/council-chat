@@ -26,7 +26,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { scrubbedEnv } from "../safety/env_scrub.ts";
+import { scrubbedEnv } from "../services/env_scrub.ts";
 
 import { log } from "../logger.ts";
 import { insertAuditEvent } from "../db.ts";

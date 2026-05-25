@@ -19,7 +19,7 @@
 // promise du for-await ne résout jamais.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { scrubbedEnv } from "../safety/env_scrub.ts";
+import { scrubbedEnv } from "./env_scrub.ts";
 
 export interface PodRunHandle {
   /** Code de sortie + signal du process SSH (résolu à la fin). */

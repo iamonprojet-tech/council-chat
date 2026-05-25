@@ -18,7 +18,7 @@ import { spawn as ptySpawn, type IPty } from "node-pty";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { insertAuditEvent } from "../db.ts";
-import { scrubbedEnv } from "../safety/env_scrub.ts";
+import { scrubbedEnv } from "./env_scrub.ts";
 import { log } from "../logger.ts";
 
 const ENV_FLAG = "BOBY_TERMINAL_ENABLED";
