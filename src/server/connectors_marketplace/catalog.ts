@@ -12,6 +12,8 @@ export interface MarketplaceEntry {
   tools_preview: string[];           // 3-5 tool names indicatifs
   free_tier: boolean;
   status_already_native?: boolean;   // déjà natif dans boby (slack/telegram/pennylane/github composio)
+  coming_soon?: boolean;             // backend pas wired — UI affiche "Bientôt", install bouton désactivé
+  notes?: string;                    // info supplémentaire affichée dans la modal
 }
 
 export const MARKETPLACE: MarketplaceEntry[] = [
@@ -152,7 +154,9 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     auth_type: "oauth",
     auth_help_url: "https://developers.google.com/gmail/api",
     tools_preview: ["gmail.list_messages", "gmail.send_email"],
-    free_tier: true
+    free_tier: true,
+    coming_soon: true,
+    notes: "OAuth Google pas encore wired côté backend (PR-OAUTH-GOOGLE planifié)."
   },
   {
     id: "sendgrid",
@@ -198,7 +202,9 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     auth_type: "oauth",
     auth_help_url: "https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/",
     tools_preview: ["jira.create_issue", "jira.search_issues"],
-    free_tier: true
+    free_tier: true,
+    coming_soon: true,
+    notes: "OAuth Atlassian pas encore wired (PR-OAUTH-ATLASSIAN planifié)."
   },
   {
     id: "trello",
@@ -220,7 +226,9 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     auth_type: "oauth",
     auth_help_url: "https://developers.google.com/calendar",
     tools_preview: ["calendar.list_events", "calendar.create_event"],
-    free_tier: true
+    free_tier: true,
+    coming_soon: true,
+    notes: "OAuth Google pas encore wired (PR-OAUTH-GOOGLE planifié)."
   },
 
   // === DATA ===
@@ -405,7 +413,48 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     auth_type: "oauth",
     auth_help_url: "https://developers.hubspot.com/docs/api/overview",
     tools_preview: ["hubspot.list_contacts", "hubspot.create_deal"],
-    free_tier: true
+    free_tier: true,
+    coming_soon: true,
+    notes: "OAuth HubSpot pas encore wired (PR-OAUTH-HUBSPOT planifié)."
+  },
+
+  // === DEV TOOLS (sandboxes & agents, v0.97 wave 1) ===
+  {
+    id: "e2b_sandbox",
+    name: "E2B Sandbox",
+    description: "Sandbox cloud microVM jetable pour exécuter code Python/Node/Bash isolé.",
+    category: "dev",
+    icon_url: "📦",
+    auth_type: "api_key",
+    auth_help_url: "https://e2b.dev/dashboard?tab=keys",
+    tools_preview: ["e2b.run_code", "e2b.upload_file", "e2b.list_files"],
+    free_tier: true,
+    notes: "Adapter MCP gateway (src/server/mcp/gateway/adapters/e2b_sandbox.ts). Set E2B_API_KEY dans .env."
+  },
+  {
+    id: "browser_agent",
+    name: "Browser Agent (Stagehand)",
+    description: "Agent web autonome via Browserbase + Stagehand pour navigation/scraping piloté par LLM.",
+    category: "automation",
+    icon_url: "🌐",
+    auth_type: "api_key",
+    auth_help_url: "https://www.browserbase.com/settings",
+    tools_preview: ["browser.act", "browser.extract", "browser.observe"],
+    free_tier: true,
+    notes: "Adapter MCP gateway (src/server/mcp/gateway/adapters/browser_agent.ts). Set BROWSERBASE_API_KEY + BROWSERBASE_PROJECT_ID dans .env."
+  },
+  {
+    id: "inngest",
+    name: "Inngest (workflows durables)",
+    description: "Moteur de workflows durables avec retry/cron/event-driven — résistant aux crashs serveur.",
+    category: "automation",
+    icon_url: "♾️",
+    auth_type: "api_key",
+    auth_help_url: "https://app.inngest.com/env/production/manage/signing-key",
+    tools_preview: ["inngest.send_event", "inngest.list_runs"],
+    free_tier: true,
+    coming_soon: true,
+    notes: "Backend pas encore wired (PR-INNGEST planifié, Vague 2 v0.98)."
   },
 
   // === AUTOMATION ===

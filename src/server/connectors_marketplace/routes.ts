@@ -43,7 +43,9 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
       const hasCreds = credentials.some(c => c.service_name === entry.id);
 
       let status: "ready" | "pending" | "not_installed" | "disabled" = "not_installed";
-      if (entry.status_already_native) {
+      if (entry.coming_soon) {
+        status = "disabled";
+      } else if (entry.status_already_native) {
         status = "ready";
       } else if (isInstalled || mcpStatus === "ready" || (entry.auth_type === "api_key" && hasCreds)) {
         status = "ready";
@@ -65,6 +67,14 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const entry = MARKETPLACE.find(e => e.id === id);
     if (!entry) return reply.code(404).send({ ok: false, error: "Connector not found" });
+
+    if (entry.coming_soon) {
+      return reply.code(409).send({
+        ok: false,
+        error: "coming_soon",
+        message: entry.notes || "Connecteur pas encore wired. Reviens plus tard.",
+      });
+    }
 
     const userId = userIdFromReq(req);
     const body = (req.body ?? {}) as { api_key?: string; mcp_url?: string };
