@@ -2,13 +2,21 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { planGoal } from "./planner.ts";
-import { createWorkflow, getWorkflow, listWorkflows, listSteps } from "./store.ts";
+import {
+  createWorkflow,
+  getWorkflow,
+  listWorkflows,
+  listSteps,
+  updateWorkflow,
+  expireOldProposals,
+} from "./store.ts";
 import { execute, cancel } from "./executor.ts";
-import { auditPath } from "./audit_log.ts";
+import { auditPath, appendAudit } from "./audit_log.ts";
 import { readFileSync, existsSync } from "node:fs";
 // Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
 // la même API que /api/tools/confirm (decideConfirm).
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
+import { hashSteps, type ProposedStep } from "./proposal.ts";
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -52,29 +60,111 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
   // Brief 2 v0.91.0 — Approve workflow paused. Consomme le confirm_id puis
   // relance execute() qui détectera que confirm est approved et reprendra
   // au step paused.
+  //
+  // PR-AGENCY v0.93.0 — surcharge : si workflow.status === "pending_approval"
+  // (proposé par IA via parser), c'est l'approbation INITIALE. On vérifie le
+  // payload_sha256 (anti-substitution) + TTL, puis on bascule en "planned"
+  // et on lance execute().
   app.post(
     "/api/workflows/:id/approve",
     async (req: FastifyRequest, reply: FastifyReply) => {
       const id = (req.params as { id?: string }).id ?? "";
-      const b = (req.body ?? {}) as { confirm_id?: string; decision?: "approved" | "denied" };
+      const b = (req.body ?? {}) as {
+        confirm_id?: string;
+        decision?: "approved" | "denied" | "approve" | "reject";
+        payload_sha256?: string;
+      };
       const user_id = userIdFromReq(req);
+
+      // GC : passe à "expired" les pending_approval dont le TTL est dépassé
+      // avant toute lecture de wf.
+      expireOldProposals();
+
       const wf = getWorkflow(id);
       if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
+
+      const decisionNorm =
+        b.decision === "denied" || b.decision === "reject" ? "denied" : "approved";
+
+      // -- Chemin v0.93.0 : workflow proposé par IA en attente d'approbation --
+      if (wf.status === "pending_approval") {
+        if (wf.user_id !== user_id) {
+          return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+        }
+
+        // Hash check : recalcule depuis le DAG en DB et compare au stocké +
+        // à celui fourni par le client. Trois doivent matcher.
+        const proposedSteps: ProposedStep[] = wf.dag.map((s) => ({
+          step: s.index,
+          tool_id: s.tool_id,
+          args: s.args,
+          depends_on: s.depends_on,
+        }));
+        const currentHash = hashSteps(proposedSteps);
+        if (wf.payload_sha256 && currentHash !== wf.payload_sha256) {
+          appendAudit({
+            ts: new Date().toISOString(),
+            workflow_id: id,
+            kind: "workflow.failed",
+            payload: { reason: "payload tampered", expected: wf.payload_sha256, got: currentHash },
+          });
+          return reply.code(409).send({
+            ok: false,
+            error: "payload modifié depuis la proposition (tampering détecté)",
+          });
+        }
+        if (typeof b.payload_sha256 === "string" && b.payload_sha256 !== currentHash) {
+          return reply.code(409).send({
+            ok: false,
+            error: `payload_sha256 client (${b.payload_sha256.slice(0, 8)}…) ne correspond pas au workflow (${currentHash.slice(0, 8)}…)`,
+          });
+        }
+
+        if (decisionNorm === "denied") {
+          updateWorkflow(id, {
+            status: "cancelled",
+            error: "rejected by user",
+            finished_at: new Date().toISOString(),
+          });
+          appendAudit({
+            ts: new Date().toISOString(),
+            workflow_id: id,
+            kind: "workflow.rejected",
+            payload: { user_id, hash: currentHash.slice(0, 8) },
+          });
+          return reply.send({ ok: true, decision: "rejected", workflow: getWorkflow(id) });
+        }
+
+        // Approve : bascule en planned + execute. confirm_id par step reste
+        // géré par l'executor (evaluateCheckpoint) pour les steps high-risk.
+        updateWorkflow(id, { status: "planned" });
+        appendAudit({
+          ts: new Date().toISOString(),
+          workflow_id: id,
+          kind: "workflow.approved",
+          payload: { user_id, hash: currentHash.slice(0, 8) },
+        });
+        const exec = await execute(id);
+        return reply
+          .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
+          .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
+      }
+
+      // -- Chemin v0.91.0 : workflow paused sur un step requires_confirm --
       const confirm_id = b.confirm_id ?? wf.confirm_id ?? "";
       if (!confirm_id) {
-        return reply.code(400).send({ ok: false, error: "confirm_id requis (workflow sans confirm pendant)" });
+        return reply.code(400).send({
+          ok: false,
+          error: `workflow status=${wf.status} sans confirm_id pendant — rien à approuver`,
+        });
       }
-      const decision = b.decision === "denied" ? "denied" : "approved";
-      const r = decideConfirm(confirm_id, user_id, decision);
+      const r = decideConfirm(confirm_id, user_id, decisionNorm);
       if (!r.ok) {
         return reply.code(400).send({ ok: false, error: r.error, final: r.final });
       }
-      // Si rejected, on stoppe ici (execute() ferait cancellation aussi mais on
-      // évite un round-trip inutile).
-      if (decision === "denied") {
+      if (decisionNorm === "denied") {
         return reply.send({ ok: true, decision: "denied", confirm_id });
       }
-      // Relance auto execute() pour reprendre.
       const exec = await execute(id);
       return reply
         .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
@@ -83,6 +173,7 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
   );
 
   app.get("/api/workflows", async (req: FastifyRequest, reply: FastifyReply) => {
+    expireOldProposals();
     const q = req.query as { limit?: string };
     const limit = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 50;
     return reply.send({ ok: true, workflows: listWorkflows(userIdFromReq(req), limit) });

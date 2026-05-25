@@ -21,7 +21,11 @@ export type WorkflowStatus =
   | "paused"
   | "done"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  // PR-AGENCY v0.93.0 — workflow proposé par IA en attente de validation Bibi
+  | "pending_approval"
+  // TTL pending_approval dépassé (default 1h)
+  | "expired";
 
 export type StepStatus = "pending" | "running" | "done" | "failed" | "skipped";
 
@@ -40,6 +44,10 @@ export interface WorkflowRow {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  // PR-AGENCY v0.93.0 — anti-tampering + TTL + lien chat
+  payload_sha256: string | null;
+  proposal_message_id: string | null;
+  expires_at: string | null;
 }
 
 export interface WorkflowStepRow {
@@ -77,6 +85,12 @@ export interface AuditEntry {
     | "tool.suggested"
     | "workflow.done"
     | "workflow.failed"
-    | "workflow.cancelled";
+    | "workflow.cancelled"
+    // PR-AGENCY v0.93.0
+    | "workflow.proposed"
+    | "workflow.approved"
+    | "workflow.rejected"
+    | "workflow.expired"
+    | "safety.blocked";
   payload: Record<string, unknown>;
 }

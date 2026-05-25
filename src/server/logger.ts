@@ -19,7 +19,11 @@ export type LogKind =
   | "audit"
   | "auth"
   | "classroom"
-  | "terminal";
+  | "terminal"
+  // PR-AGENCY v0.93.0
+  | "workflow.proposed"
+  | "workflow.proposal.reject"
+  | "workflow.proposal.exception";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
   // Redaction systématique avant toute écriture.

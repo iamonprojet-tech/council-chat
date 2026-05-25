@@ -14,6 +14,7 @@ import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { handleMissingTool } from "./discovery.ts";
 import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
 import { appendAudit } from "./audit_log.ts";
+import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import {
   getWorkflow,
   listSteps,
@@ -203,12 +204,18 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
       return { ok: false, workflow: getWorkflow(workflow_id)!, error: warning };
     }
 
+    // PR-AGENCY v0.93.0 — bloquant #2 : `requires_confirm` est calculé côté
+    // SERVEUR depuis tools_registry. Si l'IA a menti dans le JSON proposal
+    // (ou si le DAG en DB a été tampered), le registry tranche. Defense-
+    // in-depth.
+    const effectiveSpec = { ...spec, requires_confirm: entry.requires_confirm };
+
     // 2. Checkpoint si requires_confirm
     // Brief 2 v0.91.0 — Codex CRITIQUE fix: si un confirm_id existe déjà sur
     // le workflow ET concerne ce step, on consomme la décision existante au
     // lieu de toujours recréer un pending. Sans ça, /execute après /approve
     // recréait une demande au lieu de reprendre l'exécution.
-    if (spec.requires_confirm && !wf.test_mode && wf.confirm_id && wf.current_step === s.step_index) {
+    if (effectiveSpec.requires_confirm && !wf.test_mode && wf.confirm_id && wf.current_step === s.step_index) {
       const decision = isDecided(wf.confirm_id);
       if (decision === "approved") {
         appendAudit({
@@ -257,7 +264,7 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
         };
       }
     } else {
-      const cp = evaluateCheckpoint(workflow_id, wf.user_id, spec, wf.test_mode);
+      const cp = evaluateCheckpoint(workflow_id, wf.user_id, effectiveSpec, wf.test_mode);
       if (cp.needs_human) {
         updateStep(workflow_id, s.step_index, { status: "pending" });
         updateWorkflow(workflow_id, {
@@ -279,6 +286,48 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
 
     // 3. Resolve args + invoke
     const args = resolveArgs(spec.args, priorResults);
+
+    // PR-AGENCY v0.93.0 — safety hook obligatoire AVANT chaque tool call.
+    // Defense-in-depth : même si Bibi a approuvé le workflow, le safety
+    // detector ASI01 peut bloquer un step dont les args contiennent un
+    // pattern dangereux (rm -rf /, sudo, exfiltration de credentials, etc.).
+    // Politique : level=high → fail step + audit ; level=med/low → pass.
+    // Tools read-only (entry.risk_level === "low" && !entry.requires_confirm)
+    // sont scannés malgré tout — si un fs.read essaie de lire /etc/shadow
+    // c'est aussi un signal qu'on veut voir.
+    const safetyText = `${s.tool_id}\n${JSON.stringify(args)}`;
+    const safetyVerdict = detectAsi01(safetyText);
+    if (safetyVerdict.level === "high") {
+      const reason = `safety ASI01 block (hits: ${safetyVerdict.hits.map((h) => h.id).join(",")})`;
+      updateStep(workflow_id, s.step_index, {
+        status: "failed",
+        error: reason,
+        finished_at: new Date().toISOString(),
+      });
+      appendAudit({
+        ts: new Date().toISOString(),
+        workflow_id,
+        kind: "safety.blocked",
+        payload: {
+          step_index: s.step_index,
+          tool_id: s.tool_id,
+          hits: safetyVerdict.hits,
+        },
+      });
+      updateWorkflow(workflow_id, {
+        status: "failed",
+        error: reason,
+        finished_at: new Date().toISOString(),
+      });
+      appendAudit({
+        ts: new Date().toISOString(),
+        workflow_id,
+        kind: "workflow.failed",
+        payload: { error: reason, blocked_by_safety: true },
+      });
+      return { ok: false, workflow: getWorkflow(workflow_id)!, error: reason };
+    }
+
     updateStep(workflow_id, s.step_index, {
       status: "running",
       started_at: new Date().toISOString(),
