@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 import { runInSandbox, type SandboxProfile } from "./docker-sandbox.ts";
+import { detectAgentProfile, safeAgentEnv, type AgentProfile } from "./safe-env.ts";
 import {
   ConcurrencyError,
   appendRunEvent,
@@ -238,9 +239,15 @@ function spawnWithTimeout(
     // detached: true → on peut tuer le process group entier (sinon `sh -c
     // "sleep 5"` laisse sleep orphelin et close attend la fermeture des
     // pipes du child orphelin → faux timeout).
+    // Brief 1 v0.89.4 — Codex P1 fix: env whitelist par profil agent.
+    // AVANT: `{...process.env, ...opts.env}` exposait BOBY_GATEWAY_KEY,
+    // DOPPLER_*, OPENROUTER_*, etc. aux agents spawnés. MAINTENANT: seules
+    // les variables système (PATH/HOME/locale) + celles du profil agent
+    // détecté (claude/codex/gemini/kimi/shell) sont transmises.
+    const profile: AgentProfile = detectAgentProfile(opts.command);
     const child = spawn(opts.command, opts.args, {
       cwd,
-      env: { ...process.env, ...opts.env },
+      env: { ...safeAgentEnv(profile), ...opts.env },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });

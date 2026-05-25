@@ -28,11 +28,30 @@ function loadOrCreateMasterKey(): Buffer {
     return cachedKey;
   }
 
+  // Brief 1 v0.89.4 / Codex MAJOR fix — en prod, refuser le fallback DB.
+  // Stocker la master key dans la même DB que les ciphertexts annule la
+  // protection en cas de vol de DB. En prod, BOBY_GATEWAY_KEY (env) est
+  // OBLIGATOIRE (cf docs/runbooks/secrets-setup.md).
+  if (process.env.NODE_ENV === "production") {
+    // eslint-disable-next-line no-console
+    console.error(
+      "FATAL: BOBY_GATEWAY_KEY required in production. " +
+        "Generate one with: openssl rand -hex 32 — then add to Doppler / .env. " +
+        "Cf docs/runbooks/secrets-setup.md.",
+    );
+    process.exit(1);
+  }
+
+  // Dev / test : fallback DB autorisé avec warning.
   const row = db
     .prepare("SELECT value FROM settings WHERE key = ?")
     .get("gateway.master_key") as { value?: string } | undefined;
   if (row?.value && /^[0-9a-fA-F]{64}$/.test(row.value)) {
     cachedKey = Buffer.from(row.value, "hex");
+    // eslint-disable-next-line no-console
+    console.warn(
+      "[gateway/credentials] BOBY_GATEWAY_KEY absente, master key chargée depuis DB (dev only).",
+    );
     return cachedKey;
   }
 
@@ -41,6 +60,10 @@ function loadOrCreateMasterKey(): Buffer {
     "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
   ).run("gateway.master_key", fresh.toString("hex"));
   cachedKey = fresh;
+  // eslint-disable-next-line no-console
+  console.warn(
+    "[gateway/credentials] BOBY_GATEWAY_KEY absente, master key fraîche générée et stockée en DB (dev only).",
+  );
   return cachedKey;
 }
 

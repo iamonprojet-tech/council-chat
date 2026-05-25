@@ -150,7 +150,7 @@ const PUBLIC_PATHS = new Set([
 
 // PR-CLEANUP v0.89.2 : version affichée via /health racine.
 // Source: tag git le plus récent au boot, fallback "dev".
-const BOBY_VERSION = process.env.BOBY_VERSION || "0.89.2";
+const BOBY_VERSION = process.env.BOBY_VERSION || "0.89.4";
 
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
@@ -356,6 +356,17 @@ export interface BuiltApp {
 export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   const PORT = opts.port ?? Number(process.env.COUNCIL_PORT || 8787);
 
+  // Brief 1 v0.89.4 / Codex P1 fix — warn loud si flag eval reste actif en prod.
+  // Le bypass auth est désormais limité à /api/eval/* mais reste un risque si
+  // oublié activé en production.
+  if (process.env.BOBY_EVAL_MODE === "1" && process.env.NODE_ENV === "production") {
+    // eslint-disable-next-line no-console
+    console.warn(
+      "⚠️ BOBY_EVAL_MODE=1 in production — /api/eval/* bypass auth. " +
+        "/api/mcp/gateway/* est SÉCURISÉ (auth obligatoire). Retire ce flag si non-eval.",
+    );
+  }
+
   // Origines autorisées : seule l'UI locale/réseau privé peut parler au backend.
   // Bloque une page web tierce (ex: evil.com) qui tenterait d'atteindre le serveur local.
   const ALLOWED_ORIGINS = new Set([
@@ -474,10 +485,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       const path = req.url.split("?")[0];
       const authed = isAuthed(req);
       // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1.
-      // PR74 — même bypass pour /api/mcp/gateway/* (test live de la MCP gateway).
+      // Brief 1 v0.89.4 / Codex P1 fix: le bypass /api/mcp/gateway/* est retiré.
+      // Garder un flag eval oublié en prod = ouvrir la gateway MCP sans session.
+      // Désormais BOBY_EVAL_MODE bypass uniquement /api/eval/* (réservé harness).
       const isEvalPath =
-        process.env.BOBY_EVAL_MODE === "1" &&
-        (path.startsWith("/api/eval/") || path.startsWith("/api/mcp/gateway/"));
+        process.env.BOBY_EVAL_MODE === "1" && path.startsWith("/api/eval/");
       if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
