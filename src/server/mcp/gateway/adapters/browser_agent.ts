@@ -264,6 +264,47 @@ export class BrowserAgentAdapter implements ToolAdapter {
       });
 
       await stagehand.init();
+
+      // Fix cross-audit agy : interception réseau au niveau Playwright AVANT
+      // toute action. Bloque les requêtes vers domaines hors-allowlist
+      // pendant act() — sinon le LLM peut rediriger vers attacker.com,
+      // saisir des credentials, exfiltrer. page.route("**/*") attrape TOUT.
+      try {
+        const pageWithRoute = stagehand.page as unknown as {
+          route?: (
+            pattern: string,
+            handler: (route: { request: () => { url: () => string }; abort: () => Promise<void>; continue: () => Promise<void> }) => Promise<void>,
+          ) => Promise<void>;
+        };
+        if (typeof pageWithRoute.route === "function") {
+          await pageWithRoute.route("**/*", async (route) => {
+            try {
+              const reqUrl = route.request().url();
+              const check = isUrlAllowed(reqUrl);
+              if (!check.allowed) {
+                await route.abort();
+                return;
+              }
+              await route.continue();
+            } catch {
+              try { await route.abort(); } catch { /* ignore */ }
+            }
+          });
+        }
+      } catch {
+        // Si page.route n'est pas dispo (Stagehand mock test), on continue —
+        // mais le post-check finalUrl reste actif comme dernière ligne de défense.
+      }
+
+      // Fix cross-audit agy : maxSteps inopérant — Stagehand le supporte
+      // selon version. Best-effort via setMaxSteps si exposé.
+      try {
+        const stagehandWithSteps = stagehand as unknown as { setMaxSteps?: (n: number) => void };
+        if (typeof stagehandWithSteps.setMaxSteps === "function") {
+          stagehandWithSteps.setMaxSteps(maxSteps);
+        }
+      } catch { /* mock test path */ }
+
       await stagehand.page.goto(targetUrl);
 
       // Pre-action screenshot
