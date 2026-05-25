@@ -19,8 +19,9 @@ export function registerProjectLifecycleRoutes(app: FastifyInstance): void {
     return reply.send({ templates });
   });
 
-  // GET /api/projects — liste les projets du user (tous pour l'instant, filtré non-archivés)
-  app.get("/api/projects", async (_req, reply) => {
+  // GET /api/projects/lifecycle — liste des projets v0.96 (lifecycle Kimi).
+  // Renommé pour éviter collision avec /api/projects existant (PR4 Memory).
+  app.get("/api/projects/lifecycle", async (_req, reply) => {
     const projects = listProjects();
     return reply.send({ projects });
   });
