@@ -238,3 +238,54 @@ Aucune app App Store iOS ne peut faire ce check directement (sandbox Apple).
 3. Bench Promptfoo Qwen (5) optionnel avant éventuel PR-CLASS-1
 4. Dispatch PR-MOBILE-DESKTOP en parallèle ou attendre v0.90
 
+
+---
+## UPDATE 2026-05-25 — PR-CLEANUP (v0.89.2) + PR-HEALTH-MONITOR (v0.89.3)
+
+Livré par Claude Code (Opus 4.7, 1M ctx) — branche `feat/pr-cleanup`, en attente merge main après validation UI Bibi.
+
+### Faits livrés v0.89.2 (PR-CLEANUP)
+
+- Fix vLLM Qwen3.6 : merge constitution + req.system en 1 seul message system (`prompt.ts`)
+- Fix OpenRouter 404 : retrait `quantizations:["bf16","fp16"]` du provider config (`perf_mode.ts`)
+- Fix crash boot systemd : `workflows/discovery.ts` redirige `missing_tools.md` vers `data/` (était bloqué par ProtectSystem=strict sur `docs/`)
+- Suppression 2× `OllamaConnector` du registry (pool council = 10 IAs + perplexity + mock caché)
+- `hideFromCouncil` flag + filtre auto pour `/api/council/pool` (mock exclu, futurs connecteurs apparaissent auto)
+- **GLM connector** livré (promis v0.84.1) : `z-ai/glm-5.1` via OpenRouter, $0.98/$3.08 par 1M tok, ctx 202K, reasoning capturé via streamOpenAICompatible
+- Endpoint `/health` racine pour monitoring externe (uptime, version, uptime_s) — différent de `/api/health/*`
+- Runbook `docs/runbooks/cli-auth.md` : 4 CLIs (claude/codex/gemini/kimi) validés, procédure re-login manuelle documentée
+
+### Faits livrés v0.89.3 (PR-HEALTH-MONITOR)
+
+- Table SQLite `connector_health_log` + 5 helpers (`insertConnectorHealth`, `latestConnectorHealth`, `recentConnectorHealth`, `consecutiveDownCount`, `pruneConnectorHealth` retention 7j)
+- `src/server/health/monitor.ts` : boucle 60s configurable (env `HEALTH_CHECK_INTERVAL_MS` ou setting DB `health_monitor.interval_seconds`), transitions ok↔down, repair après 2 cycles down, alerte Telegram après 5 cycles (rate-limit 1×/connector/30min)
+- `src/server/health/repair.ts` : 2 stratégies (tunnel-restart pour boby-local, cli-noop pour CLIs), API connectors gérés par retry interne, max 3 tentatives/h/connector
+- `boby-local.healthCheck()` patché : fetch live `/v1/models` 5s timeout (avant : validait juste l'URL, ne détectait jamais tunnel down)
+- Endpoint `/api/health/connectors` (cache 30s) : état persisté du monitor pour 11 connectors
+- Bootstrap `startHealthMonitor()` dans `index.ts` après `app.listen` (lazy import)
+
+### E2E test résultats (interval=15s)
+
+- Détection DOWN tunnel SSH : **15s** (1 cycle, objectif 2 min largement atteint)
+- Repair trigger après 2 cycles down : OK
+- Sudo systemctl restart : **bloqué par `NoNewPrivileges=true`** du service boby.service
+- Rate-limit 3/h : OK (4e tentative refusée)
+- Recovery détectée après restart manuel : OK (latency_ms=54)
+
+### Décisions Bibi requises au réveil
+
+1. **Merge `feat/pr-cleanup` sur main** après vérification UI : pool council = 11 IAs propres (incluant GLM), mock exclu, /health répond, boby-local visible
+2. **NoNewPrivileges** : drop ou pas dans `boby.service` ? Sans le drop, le monitor détecte mais ne répare pas (option C status quo). Avec le drop, repair auto fonctionne (perte d'une couche d'isolation systemd, mais sudoers limite déjà strictement à `/bin/systemctl restart boby-vllm-tunnel`). Recommandation Claude : drop.
+
+### Limites / dette technique
+
+- C8 Widget UI Settings différé v0.89.4 (selon brief)
+- Validation `/api/council/pool` live via session authentifiée : à faire par Bibi via UI
+- BOBY_VERSION hardcodé "0.89.2" dans app.ts — devrait lire `git describe --tags` au boot
+- Recovery alert émise même après down bref (pas de seuil minimum)
+- Compteur repair in-memory : non-persisté entre restart boby
+- `degraded` status défini mais jamais émis (pas de seuil latence)
+
+### Prochaine étape suggérée
+
+PR-HEALTH-MONITOR-UI (v0.89.4) : widget Settings + sparkline 24h + toggle on/off + bouton "force repair" admin. OU PR-MEM-V2 si Bibi préfère pousser memory framework.
