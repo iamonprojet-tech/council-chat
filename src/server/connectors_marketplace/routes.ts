@@ -1,8 +1,18 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { MARKETPLACE } from "./catalog.ts";
 import { listAll as listAllTools } from "../mcp/gateway/tools_registry.ts";
-import { listMcpExternalServers, upsertMcpExternalServer } from "../mcp/external/registry_table.ts";
+import { listMcpExternalServers, upsertMcpExternalServer, setMcpExternalServerStatus } from "../mcp/external/registry_table.ts";
+import { discoverTools } from "../mcp/external/discovery.ts";
 import { listCredentialsForUser, storeCredential } from "../mcp/gateway/credentials.ts";
+import { getSetting } from "../db.ts";
+
+// Fix cross-audit Codex : marketplace contournait le gate stdio v0.96 et
+// marquait install_status="ready" sans discovery. Helpers ré-injectés ici.
+function settingBool(key: string, def: boolean): boolean {
+  const s = getSetting(key);
+  if (s === null) return def;
+  return s === "1" || s === "true";
+}
 
 // Helper to get userId from request
 function userIdFromReq(req: FastifyRequest): string {
@@ -74,14 +84,44 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
         const mcpUrl = body.mcp_url || entry.mcp_url;
         if (!mcpUrl) return reply.code(400).send({ ok: false, error: "MCP URL required" });
 
-        upsertMcpExternalServer({
+        const transport = entry.mcp_transport || "http";
+
+        // Fix cross-audit Codex : 1) gate stdio opt-in v0.96 réutilisé,
+        // 2) install_status="pending" puis discovery → tools réellement enregistrés,
+        // 3) status passé à "ready" seulement après discovery réussie.
+        if (transport === "stdio" && !settingBool("mcp.external.add_stdio_enabled", false)) {
+          return reply.code(403).send({
+            ok: false,
+            error:
+              "transport=stdio désactivé par défaut (RCE gate v0.96). Active mcp.external.add_stdio_enabled=1.",
+          });
+        }
+        if (!settingBool("mcp.external.routes.enabled", true)) {
+          return reply.code(503).send({ ok: false, error: "mcp.external.routes.enabled=false" });
+        }
+
+        const server = upsertMcpExternalServer({
           id: entry.id,
           name: entry.name,
-          transport: entry.mcp_transport || "http",
+          transport,
           endpoint: mcpUrl,
-          install_status: "ready"
+          install_status: "pending",
         });
-        return reply.send({ ok: true, message: "MCP server installed" });
+        try {
+          const discovery = await discoverTools(server.id as `mcp:${string}`);
+          return reply.send({
+            ok: true,
+            message: "MCP server installed",
+            tools_installed: discovery.tools_count,
+          });
+        } catch (err) {
+          setMcpExternalServerStatus(server.id as `mcp:${string}`, "failed", { touchLastSeen: true });
+          return reply.code(502).send({
+            ok: false,
+            error: `discovery failed: ${(err as Error).message}`,
+            server_id: server.id,
+          });
+        }
       }
 
       return reply.send({ ok: true, message: "No action required for this connector type" });
