@@ -33,6 +33,7 @@ import { PerplexityAdapter } from "./adapters/perplexity.ts";
 import { GitLocalAdapter } from "./adapters/git_local.ts";
 import { GhLocalAdapter } from "./adapters/gh_local.ts";
 import { NpmLocalAdapter } from "./adapters/npm_local.ts";
+import { HiggsfieldAdapter } from "./adapters/higgsfield.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -61,6 +62,8 @@ ADAPTERS.set("perplexity", new PerplexityAdapter());
 ADAPTERS.set("git" as McpServerId, new GitLocalAdapter());
 ADAPTERS.set("gh" as McpServerId, new GhLocalAdapter());
 ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
+// PR-PROJECTS v0.96 — Higgsfield (générateur vidéo IA, REST).
+ADAPTERS.set("higgsfield" as McpServerId, new HiggsfieldAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
