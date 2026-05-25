@@ -39,6 +39,7 @@
     "lucide-react": "^1.16.0",
     "motion": "^12.40.0",
     "node-pty": "^1.1.0",
+    "@browserbasehq/stagehand": "^2.0.0",
     "playwright": "^1.50.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

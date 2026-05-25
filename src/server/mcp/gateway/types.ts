@@ -20,7 +20,9 @@ export type McpServerId =
   | "perplexity"
   | "boby_local"
   // PR-PROJECTS v0.96 — Higgsfield (générateur vidéo IA, REST)
-  | "higgsfield";
+  | "higgsfield"
+  // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique)
+  | "browser_agent";
 
 export interface ToolSpec {
   /** Identifiant du tool, ex: "tavily.search". */

@@ -15,6 +15,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   playwright: "automation",
   boby_local: "dev",
   perplexity: "search",
+  browser_agent: "automation",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -24,6 +25,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   playwright: "medium",
   boby_local: "medium",
   perplexity: "low",
+  browser_agent: "high",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -33,6 +35,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   playwright: ["browser", "playwright", "scraping"],
   boby_local: ["self", "boby", "introspection"],
   perplexity: ["search", "web", "research", "deep-research", "sourced"],
+  browser_agent: ["browser", "stagehand", "semantic", "automation", "cloud"],
 };
 
 let bootstrapped = false;
