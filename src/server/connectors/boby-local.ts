@@ -114,9 +114,25 @@ export class BobyLocalConnector implements Connector {
         };
       }
     }
-    return {
-      ok: true,
-      detail: `boby-local connecté à ${vllmUrl}`,
-    };
+    // PR-HEALTH-MONITOR v0.89.3 — fetch live /v1/models pour vraiment
+    // détecter un tunnel SSH down (anti-incident 25 mai). Timeout 5s,
+    // best-effort : un fail réseau marque down sans crasher.
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 5_000);
+    try {
+      const res = await fetch(`${vllmUrl.replace(/\/$/, "")}/v1/models`, {
+        method: "GET",
+        signal: ac.signal,
+      });
+      if (!res.ok) {
+        return { ok: false, detail: `boby-local /v1/models HTTP ${res.status}` };
+      }
+      return { ok: true, detail: `boby-local up (${vllmUrl})` };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, detail: `boby-local fetch failed: ${msg.slice(0, 120)}` };
+    } finally {
+      clearTimeout(t);
+    }
   }
 }

@@ -15,11 +15,18 @@ import { searchCatalog, type McpCandidate } from "../mcp/gateway/discovery.ts";
 import { listAll } from "../mcp/gateway/tools_registry.ts";
 import { appendAudit } from "./audit_log.ts";
 
+// Fix 2026-05-25 : systemd ProtectSystem=strict bloque écriture dans docs/.
+// On déplace vers data/workflows/ qui est dans ReadWritePaths.
 const DOCS_DIR = process.env.BOBY_WORKFLOWS_DIR
   ? resolve(process.env.BOBY_WORKFLOWS_DIR, "missing_tools.md")
-  : resolve(process.cwd(), "docs/workflows/missing_tools.md");
+  : resolve(process.cwd(), "data/workflows/missing_tools.md");
 
-mkdirSync(resolve(DOCS_DIR, ".."), { recursive: true });
+try {
+  mkdirSync(resolve(DOCS_DIR, ".."), { recursive: true });
+} catch (e) {
+  // Best-effort : si filesystem est read-only, on log mais on n'empêche pas le boot.
+  console.warn("[workflows.discovery] mkdir failed:", (e as Error).message);
+}
 
 function levenshtein(a: string, b: string): number {
   if (a === b) return 0;

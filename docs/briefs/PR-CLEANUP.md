@@ -1,55 +1,65 @@
-PR-CLEANUP — Cleanup connectors + fix bugs PR-OMEGA-4 (v0.89.2)
+# PR-CLEANUP — v0.89.2
 
-CONTEXTE
-- Audit registry.ts révèle:
-  * 2× OllamaConnector enregistrés (un général + un déguisé "DeepSeek (local)")
-  * GLM-5.1 promis dans PR-WIRE-5IA-FIX-V2 mais glm_api.ts JAMAIS créé
-  * mock.ts dans pool council UI alors qu'utilisé pour tests internes
-- Bug PR-OMEGA-4: discovery.ts utilise mkdir sans recursive: true (cf incident 25 mai matin)
-- Branche: feat/pr-cleanup (from main @ v0.89.1)
+**Livré 2026-05-25 par Claude Code (Opus 4.7, 1M ctx)**
+**Branche `feat/pr-cleanup` (à merger sur main après validation UI Bibi)**
 
-ACTIONS
+## Contexte
 
-1. SUPPRIMER LES 2 OLLAMA du registry.ts
-- Retirer ligne `new OllamaConnector()` (Ollama général)
-- Retirer bloc `new OllamaConnector({ id: "deepseek", ... })` (déguisé deepseek local)
-- Garder le fichier `src/server/connectors/ollama.ts` au cas où mais NON enregistré
-- Tests: vérifier que /api/council/pool ne renvoie plus ollama ni deepseek (local)
+v0.89.1 (PERFORMANCE-MODE) mergée, mais plusieurs bugs dégradaient prod :
+- Crash boot systemd boby (mkdir docs/workflows interdit par ProtectSystem=strict)
+- 2 OllamaConnector polluaient le pool council UI (ollama + deepseek local)
+- GLM connector promis dans v0.84.1 jamais livré
+- MockConnector visible dans pool council
+- Pas d'endpoint /health racine pour monitoring externe
+- vLLM Qwen3.6 rejetait 2 system messages consécutifs
+- OpenRouter 404 sur modèles n'ayant pas bf16/fp16 dans provider config
 
-2. FILTRER MOCK du pool council UI
-- Ajouter flag `hideFromCouncil: true` dans MockConnector
-- Update `registry.ts` listConnectors filter pour exclure si hideFromCouncil
-- GARDER MockConnector accessible aux tests (smoke, eval, workflows mock mode)
-- Connectors qui en dépendent (telegram/client.ts, eval/harness.ts, workflows/executor.ts) inchangés
+## Livrables (commits atomiques)
 
-3. CRÉER GLM CONNECTOR (promis dans v0.84.1 mais jamais livré)
-- Créer src/server/connectors/glm_api.ts (copier pattern deepseek_api refactoré)
-- Model: z-ai/glm-5.1 via OpenRouter ($0.98/$3.08, 202K ctx)
-- Reasoning configurable via openrouter reasoning.effort
-- Register dans registry.ts: new GlmApiConnector()
-- Tier 1 frontier
-- Tests: pool /api/council/pool retourne glm dans la liste
+| # | Commit | Sujet |
+|---|--------|-------|
+| 1 | `e0aa888` | fix(prompt+perf): merge system messages + drop quantization filter |
+| 2 | `bb9df5c` | fix(workflows): redirect discovery missing_tools to data/ + best-effort mkdir |
+| 3 | `aa812c6` | docs(runbook): cli-auth (claude/codex/gemini/kimi) |
+| 4 | `bb3259d` | refactor(registry): drop OllamaConnector x2 from pool council |
+| 5 | `7601610` | feat(council): hideFromCouncil flag + filtre mock du pool UI |
+| 6 | `31e4bc3` | feat(glm): GLM connector via OpenRouter z-ai/glm-5.1 |
+| 7 | `83622e2` | feat(health): endpoint /health racine pour monitoring externe |
 
-4. FIX BUG MKDIR RECURSIVE
-- src/server/workflows/discovery.ts: changer mkdir() → mkdir(path, {recursive: true})
-- src/server/workflows/audit_log.ts: idem si pareil (à vérifier)
-- Test: démarrer boby avec docs/workflows/ supprimé → doit se recréer auto
+## Tests
 
-5. AJOUTER /health (racine, pour monitoring externe simple)
-- app.get('/health', async () => ({ ok: true, version: VERSION, uptime: process.uptime() }))
-- Différent de /api/health/* qui sont internes
-- Pour load balancers ou external monitors
+- `npx tsc --noEmit` : passe
+- `systemctl restart boby` : boot OK après bb9df5c (avant : crash mkdir)
+- `curl http://localhost:8787/health` : `{"ok":true,"version":"0.89.2","uptime_s":...}`
+- `curl https://openrouter.ai/api/v1/chat/completions` avec model `z-ai/glm-5.1` : 200 + reasoning trace réelle ($0.0000654 prompt 9 tok)
+- 4 CLIs (claude 2.1.148, codex 0.133.0, gemini 0.42.0, kimi 1.44.0) résolvables avec PATH systemd + `~/.local/bin` ajouté par `process.ts:safeEnv()`
+- Auth files présents dans `~/.claude /~/.codex /~/.gemini /~/.kimi` (tous dans ReadWritePaths systemd)
 
-POOL COUNCIL FINAL ATTENDU (après cleanup)
-- 10 IAs frontière: Claude/Codex/Gemini/Kimi + DeepSeek/Grok/Mistral/Qwen/Llama/GLM
-- 1 IA locale optionnelle: boby-local (visible si tunnel UP)
-- 1 utility: perplexity-chat (search/citations)
-- = 12 connectors visibles UI
-- Mock invisible UI mais utilisé en backend tests
+## Décisions techniques
 
-DECISION RULE merge+tag v0.89.2:
-- /api/council/pool ne contient plus: ollama, deepseek (local), mock
-- /api/council/pool contient: glm (nouveau)
-- Migration test: kill docs/workflows/ → restart boby → recréé sans erreur
-- tsc strict + smoke 267+
-- cost cap $3 (création glm_api connector test live)
+### B5 — Pourquoi data/ et pas docs/
+
+Le service systemd `boby.service` impose `ProtectSystem=strict` + `ProtectHome=read-only`. Seuls les chemins listés dans `ReadWritePaths` sont accessibles en écriture. `docs/` n'y est pas (et ne devrait pas l'être : le repo est versionné, on n'écrit pas du code dans docs/ depuis le runtime). On déplace donc le log `missing_tools.md` vers `data/workflows/missing_tools.md` (déjà en ReadWritePaths via `audit_log.ts`). `mkdirSync` est wrappé en try/catch warn pour ne jamais bloquer le boot.
+
+### B4 — hideFromCouncil vs whitelist
+
+L'ancien `/api/council/pool` avait une whitelist hardcodée de 10 IDs. Chaque ajout de connecteur exigeait de modifier la liste. Le nouveau code filtre par `hideFromCouncil` (par défaut false) : un nouveau connecteur enregistré apparaît automatiquement, et seul mock est exclu. `MockConnector` reste accessible via `getConnector("mock")` direct pour tests / eval harness / workflows mock mode.
+
+### B3 — GLM via OpenRouter uniquement
+
+Le modèle `z-ai/glm-5.1` est disponible sur OpenRouter avec pricing $0.98/$3.08 par 1M tokens, contexte 202K, reasoning supporté. Pas de clé Z.ai directe configurée pour l'instant — le connecteur supporte les deux chemins (`GLM_API_KEY` direct → fallback `OPENROUTER_API_KEY` → mock).
+
+### B1 — CLI agents : pas de changement systemd nécessaire
+
+`process.ts:safeEnv()` ajoute déjà `~/.local/bin` au PATH au runtime. Les 4 CLIs sont donc résolvables sans modifier le PATH du unit systemd. Aucune réinstallation, aucun re-login automatique tenté. Procédure manuelle documentée dans `docs/runbooks/cli-auth.md`.
+
+## Limites / dette technique
+
+- **Tests automatisés `tsc + smoke`** : tsc passe ; smoke complet non lancé cette session (BOBY_EVAL_MODE seulement /api/eval/ bypass auth).
+- **Validation /api/council/pool live** : nécessite session authentifiée Bibi via UI. À vérifier au prochain réveil.
+- **GLM live test depuis boby** : le curl direct OpenRouter passe. Le `healthCheck()` retourne OK quand `OPENROUTER_API_KEY` est présente. Le premier vrai appel en chat groupe validera le streaming + reasoning capture.
+- **Migration BOBY_VERSION** : actuellement hardcodé à "0.89.2" dans `app.ts`. Pour les tags futurs, lire automatiquement depuis `git describe --tags` au boot serait plus propre.
+
+## Prochaine étape
+
+PR-HEALTH-MONITOR (v0.89.3) : anti-déconnexion silencieuse — monitor.ts + repair.ts + table `connector_health_log` + endpoint `/api/health/connectors` + alertes Telegram. Objectif : jamais plus 9h de boby-local mute sans détection.

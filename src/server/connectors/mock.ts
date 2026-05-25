@@ -16,6 +16,11 @@ export class MockConnector implements Connector {
   readonly displayName: string;
   readonly tier = 0 as const;
   readonly kind = "mock";
+  /**
+   * PR-CLEANUP v0.89.2 : exclu du pool council UI. Reste utilisable par
+   * tests, smoke, eval harness, et workflows en mode mock (via getConnector).
+   */
+  readonly hideFromCouncil = true;
 
   constructor(id = "mock", displayName = "Mock") {
     this.id = id;

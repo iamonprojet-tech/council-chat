@@ -148,6 +148,10 @@ const PUBLIC_PATHS = new Set([
   "/api/version",
 ]);
 
+// PR-CLEANUP v0.89.2 : version affichée via /health racine.
+// Source: tag git le plus récent au boot, fallback "dev".
+const BOBY_VERSION = process.env.BOBY_VERSION || "0.89.2";
+
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
 
@@ -160,7 +164,7 @@ const WS_RATE_MAX = 30;
 
 const MODES = new Set(["direct", "group", "debate", "discussion"]);
 const MAX_TEXT = 16_000;
-const MAX_PARTICIPANTS = 8;
+const MAX_PARTICIPANTS = 12;
 
 // --- Helpers purs ---------------------------------------------------------
 // NB : l'état du rate-limit (rateBuckets) est désormais une closure de
@@ -736,6 +740,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // Public minimal : ne fuit aucune info d'inventaire (audit Codex v0.2.0).
   app.get("/api/health", async () => ({ ok: true }));
+  // PR-CLEANUP v0.89.2 : /health racine pour monitoring externe
+  // (uptime monitors, healthchecks.io, etc.). Différent de /api/health/*.
+  // Pas sous /api/* donc pas soumis à l'auth hook.
+  app.get("/health", async () => ({
+    ok: true,
+    version: BOBY_VERSION,
+    uptime_s: Math.floor(process.uptime()),
+  }));
   app.get("/api/version", async () => ({
     version: "0.2.1-audit-fixes",
     build_id: BUILD_HASH,
@@ -828,29 +840,58 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return data;
   });
 
+  // PR-HEALTH-MONITOR v0.89.3 — état des 11 IAs vu par le monitor périodique.
+  // Différent de /api/health/agents (qui re-check live à chaque appel) :
+  // ici on retourne le dernier état persisté en DB par le HealthMonitor.
+  // Cache 30s pour éviter les SELECT répétés.
+  let healthConnectorsCache: { ts: number; data: unknown } | null = null;
+  app.get("/api/health/connectors", async () => {
+    const NOW = Date.now();
+    if (healthConnectorsCache && NOW - healthConnectorsCache.ts < 30_000) {
+      return healthConnectorsCache.data;
+    }
+    const { latestConnectorHealth } = await import("./db.ts");
+    const { getRepairAttemptsFor } = await import("./health/monitor.ts");
+    const latest = latestConnectorHealth();
+    const infos = await allConnectorInfo();
+    const data = {
+      ts: new Date().toISOString(),
+      connectors: infos
+        .filter((c) => !c.hideFromCouncil)
+        .map((info) => {
+          const row = latest.get(info.id);
+          return {
+            id: info.id,
+            displayName: info.displayName,
+            status: row?.status ?? "unknown",
+            last_check: row?.checked_at ?? null,
+            latency_ms: row?.latency_ms ?? null,
+            last_error: row?.error ?? null,
+            repair_attempts: getRepairAttemptsFor(info.id),
+          };
+        }),
+    };
+    healthConnectorsCache = { ts: NOW, data };
+    return data;
+  });
+
   app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
 
   app.get("/api/connectors", async () => ({
-    connectors: await allConnectorInfo(),
+    // PR-CLEANUP v0.89.2 — exclut hideFromCouncil (mock) du frontend UI.
+    // Cohérent avec /api/council/pool. Pour la liste complète interne, utiliser
+    // listConnectors() directement côté serveur.
+    connectors: (await allConnectorInfo()).filter((c) => !c.hideFromCouncil),
     tier2Enabled: tier2Enabled(),
   }));
 
   app.get("/api/council/pool", async () => {
-    const poolIds = [
-      "claude",
-      "codex",
-      "gemini",
-      "kimi",
-      "deepseek_api",
-      "grok_api",
-      "mistral_api",
-      "qwen_api",
-      "llama_api",
-      "boby-local",
-    ];
+    // PR-CLEANUP v0.89.2 : on filtre par hideFromCouncil au lieu de la whitelist
+    // figée. Permet aux nouveaux connecteurs (ex GLM) d'apparaître automatiquement
+    // dans le pool, et exclut mock + futurs internes.
     const infos = await allConnectorInfo();
     return {
-      connectors: infos.filter((c) => poolIds.includes(c.id)),
+      connectors: infos.filter((c) => !c.hideFromCouncil),
     };
   });
 

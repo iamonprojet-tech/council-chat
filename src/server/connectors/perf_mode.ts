@@ -31,7 +31,7 @@ export function setPerfModeEnabled(enabled: boolean): void {
  * - allow_fallbacks=true pour résilience si provider primary down
  * - require_parameters=true pour exiger que le provider supporte les
  *   paramètres demandés (sinon fallback)
- * - quantizations=["bf16","fp16"] CRITIQUE : exclut Q4 et inférieurs
+ * - quantizations: retiré 2026-05-25 (OpenRouter 404 sur modèles sans bf16/fp16 dispo)
  * - data_collection="deny" pour privacy
  */
 export function buildProviderConfig(perfMode: boolean): Record<string, unknown> | null {
@@ -40,7 +40,6 @@ export function buildProviderConfig(perfMode: boolean): Record<string, unknown> 
     sort: "throughput",
     allow_fallbacks: true,
     require_parameters: true,
-    quantizations: ["bf16", "fp16"],
     data_collection: "deny",
   };
 }

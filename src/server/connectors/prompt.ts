@@ -51,10 +51,14 @@ export interface RoleMessage {
 export function toRoleMessages(req: AskRequest): RoleMessage[] {
   const msgs: RoleMessage[] = [];
   const constitution = loadConstitution();
-  if (constitution) {
-    msgs.push({ role: "system", content: `[Constitution boby]\n${constitution}` });
+  // FIX bug vLLM Qwen3.6: refuse 2 system messages consécutifs.
+  // On merge constitution + req.system en 1 seul message system.
+  const systemParts: string[] = [];
+  if (constitution) systemParts.push(`[Constitution boby]\n${constitution}`);
+  if (req.system) systemParts.push(req.system);
+  if (systemParts.length > 0) {
+    msgs.push({ role: "system", content: systemParts.join("\n\n") });
   }
-  if (req.system) msgs.push({ role: "system", content: req.system });
   for (const t of req.history) {
     msgs.push({
       role: t.role === "assistant" ? "assistant" : "user",

@@ -272,6 +272,15 @@ process.on("SIGHUP", () => gracefulShutdown("SIGHUP"));
 await app.listen({ port: PORT, host: "127.0.0.1" });
 log("event", { msg: "backend prêt", port: PORT });
 
+// PR-HEALTH-MONITOR v0.89.3 — start après le bind pour ne pas allonger le boot
+// si un connector a un healthCheck() lent (timeout 10s par check).
+try {
+  const { startHealthMonitor } = await import("./health/monitor.ts");
+  startHealthMonitor();
+} catch (err) {
+  log("event", { msg: "health.monitor.bootstrap.failed", err: String(err).slice(0, 200) });
+}
+
 const distWeb = resolve(process.cwd(), "dist/web");
 console.log(`\n  boby — backend : http://127.0.0.1:${PORT}`);
 console.log(

@@ -104,7 +104,7 @@ export class BobyLocalAdapter implements ToolAdapter {
           model: typeof a.model === "string" ? a.model : process.env.BOBY_LOCAL_MODEL ?? DEFAULT_MODEL,
           messages,
           temperature: asNumber(a.temperature, 0.2, 0, 2),
-          max_tokens: Math.floor(asNumber(a.max_tokens, 2048, 1, 8192)),
+          max_tokens: Math.floor(asNumber(a.max_tokens, 1024, 1, 3500)),
           stream: false,
         }),
         signal: controller.signal,

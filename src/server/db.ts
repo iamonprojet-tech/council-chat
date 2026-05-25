@@ -580,6 +580,23 @@ db.exec(`
 `);
 
 // ---------------------------------------------------------------------------
+// PR-HEALTH-MONITOR — v0.89.3
+// connector_health_log : trace périodique du healthCheck() de chaque connector
+// Retention 7 jours (cleanup quotidien dans health/monitor.ts).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS connector_health_log (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    connector_id  TEXT NOT NULL,
+    checked_at    TEXT NOT NULL,
+    status        TEXT NOT NULL,   -- ok | degraded | down
+    latency_ms    INTEGER,
+    error         TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_chl_connector_time
+    ON connector_health_log(connector_id, checked_at DESC);
+`);
+
+// ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
 export type Mode = "direct" | "group" | "debate" | "discussion";
@@ -2284,4 +2301,92 @@ function sanitizeFtsQuery(raw: string): string {
     .slice(0, 16);
   if (tokens.length === 0) return '""';
   return tokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// PR-HEALTH-MONITOR — Helpers connector_health_log
+// ---------------------------------------------------------------------------
+
+export interface ConnectorHealthRow {
+  id: number;
+  connector_id: string;
+  checked_at: string;
+  status: "ok" | "degraded" | "down";
+  latency_ms: number | null;
+  error: string | null;
+}
+
+export function insertConnectorHealth(row: {
+  connector_id: string;
+  status: "ok" | "degraded" | "down";
+  latency_ms: number | null;
+  error: string | null;
+}): void {
+  db.prepare(
+    `INSERT INTO connector_health_log (connector_id, checked_at, status, latency_ms, error)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(
+    row.connector_id,
+    new Date().toISOString(),
+    row.status,
+    row.latency_ms,
+    row.error,
+  );
+}
+
+/** Dernière entrée par connector. Utilisé par /api/health/connectors. */
+export function latestConnectorHealth(): Map<string, ConnectorHealthRow> {
+  const rows = db
+    .prepare(
+      `SELECT chl.* FROM connector_health_log chl
+       INNER JOIN (
+         SELECT connector_id, MAX(id) AS max_id
+         FROM connector_health_log
+         GROUP BY connector_id
+       ) latest ON chl.id = latest.max_id`,
+    )
+    .all() as unknown as ConnectorHealthRow[];
+  const map = new Map<string, ConnectorHealthRow>();
+  for (const r of rows) map.set(r.connector_id, r);
+  return map;
+}
+
+/** N dernières entrées pour un connector (timeline debug). */
+export function recentConnectorHealth(
+  connectorId: string,
+  limit = 50,
+): ConnectorHealthRow[] {
+  return db
+    .prepare(
+      `SELECT * FROM connector_health_log
+       WHERE connector_id = ?
+       ORDER BY id DESC LIMIT ?`,
+    )
+    .all(connectorId, limit) as unknown as ConnectorHealthRow[];
+}
+
+/** Compte les N derniers statuts "down" consécutifs (pour détection escalade). */
+export function consecutiveDownCount(connectorId: string): number {
+  const rows = db
+    .prepare(
+      `SELECT status FROM connector_health_log
+       WHERE connector_id = ?
+       ORDER BY id DESC LIMIT 20`,
+    )
+    .all(connectorId) as { status: string }[];
+  let n = 0;
+  for (const r of rows) {
+    if (r.status === "down") n++;
+    else break;
+  }
+  return n;
+}
+
+/** Cleanup retention (7 jours par défaut). */
+export function pruneConnectorHealth(retentionDays = 7): number {
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 3600 * 1000).toISOString();
+  const r = db
+    .prepare(`DELETE FROM connector_health_log WHERE checked_at < ?`)
+    .run(cutoff);
+  return Number(r.changes);
 }

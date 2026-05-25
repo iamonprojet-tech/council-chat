@@ -85,6 +85,12 @@ export interface Connector {
   readonly tier: Tier;
   /** 'mock' | 'cli' | 'http' | 'web' — informatif pour l'UI. */
   readonly kind: string;
+  /**
+   * PR-CLEANUP v0.89.2 : true pour exclure du pool council UI sans
+   * désactiver le connecteur (mock reste utilisable par tests, eval, et
+   * workflows en mode mock).
+   */
+  readonly hideFromCouncil?: boolean;
 
   // --- Capacités déclarées ---
   requiresManualLogin(): boolean;
@@ -111,5 +117,6 @@ export interface ConnectorInfo {
   supportsGroupDebate: boolean;
   supportsStreaming: boolean;
   enabled: boolean; // false si kill switch actif ou Tier 2 globalement désactivé
+  hideFromCouncil: boolean;
   health: HealthStatus | null;
 }

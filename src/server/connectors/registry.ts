@@ -13,8 +13,11 @@ import { GrokApiConnector } from "./grok_api.ts";
 import { MistralApiConnector } from "./mistral_api.ts";
 import { QwenApiConnector } from "./qwen_api.ts";
 import { LlamaApiConnector } from "./llama_api.ts";
+import { GlmApiConnector } from "./glm_api.ts";
 import { BobyLocalConnector } from "./boby-local.ts";
-import { OllamaConnector } from "./ollama.ts";
+// PR-CLEANUP v0.89.2 : OllamaConnector retiré du registre live (les 2
+// instances "ollama" et "deepseek (local)" polluaient le pool council).
+// Le fichier ollama.ts est gardé pour réutilisation future.
 import { PerplexityChatConnector } from "./perplexity-chat.ts";
 
 // Conseil 100% 10 IAs + utility/local/mock connectors
@@ -28,13 +31,8 @@ const CONNECTORS: Connector[] = [
   new MistralApiConnector(),
   new QwenApiConnector(),
   new LlamaApiConnector(),
+  new GlmApiConnector(),
   new BobyLocalConnector(),
-  new OllamaConnector(), // modèle généraliste local (cf. OLLAMA_MODEL)
-  new OllamaConnector({
-    id: "deepseek",
-    model: process.env.DEEPSEEK_MODEL || "deepseek-r1",
-    displayName: "DeepSeek (local)",
-  }),
   new PerplexityChatConnector(),
   new MockConnector(),
 ];
@@ -92,7 +90,16 @@ export function getConnector(id: string): Connector | undefined {
 export function listConnectors(): Connector[] {
   return [...CONNECTORS];
 }
+/**
+ * Connecteurs activés visibles dans le council UI.
+ * Exclut les hideFromCouncil (mock) tout en gardant l'accès direct via
+ * getConnector() pour tests/smoke/eval.
+ */
 export function getEnabledConnectors(): Connector[] {
+  return CONNECTORS.filter((c) => isEnabled(c) && !c.hideFromCouncil);
+}
+/** Tous les connecteurs enabled (y compris hideFromCouncil) — pour internals. */
+export function getEnabledConnectorsInternal(): Connector[] {
   return CONNECTORS.filter(isEnabled);
 }
 
@@ -123,6 +130,7 @@ export async function connectorInfo(
     supportsGroupDebate: c.supportsGroupDebate(),
     supportsStreaming: c.supportsStreaming(),
     enabled: isEnabled(c),
+    hideFromCouncil: c.hideFromCouncil === true,
     health,
   };
 }
