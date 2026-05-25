@@ -1,0 +1,220 @@
+// PR-OMEGA PR-1 v0.86.0 — Human-in-the-loop confirmations.
+//
+// State machine pour actions nécessitant validation humaine (monetary,
+// irreversible). Args signés via HMAC-SHA256(masterKey, JSON(args)) pour
+// empêcher tampering entre demande et confirmation. TTL 15min.
+
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { db, insertAuditEvent } from "../../db.ts";
+
+const TTL_MS = 15 * 60 * 1000;
+
+export type ConfirmStatus = "pending" | "approved" | "denied" | "expired";
+
+export interface PendingConfirm {
+  id: string;
+  user_id: string;
+  tool_id: string;
+  args_json: string;
+  args_signature: string;
+  risk_level: "low" | "medium" | "high";
+  reason: string;
+  estimated_cost: string | null;
+  status: ConfirmStatus;
+  created_at: string;
+  decided_at: string | null;
+  expires_at: string;
+}
+
+interface ArgsEnvelope {
+  args: Record<string, unknown>;
+  sig: string;
+}
+
+function getMasterKey(): Buffer {
+  const row = db.prepare("SELECT value FROM settings WHERE key=?").get(
+    "gateway.master_key",
+  ) as { value?: string } | undefined;
+  if (row?.value && /^[0-9a-fA-F]{64}$/.test(row.value)) {
+    return Buffer.from(row.value, "hex");
+  }
+  const env = process.env.BOBY_GATEWAY_KEY ?? "";
+  if (/^[0-9a-fA-F]{64}$/.test(env)) return Buffer.from(env, "hex");
+  throw new Error("gateway.master_key not initialized");
+}
+
+function signArgs(args: Record<string, unknown>): string {
+  const payload = JSON.stringify(args);
+  const h = createHmac("sha256", getMasterKey());
+  h.update(payload);
+  return h.digest("hex");
+}
+
+export function verifyArgsSignature(
+  args: Record<string, unknown>,
+  signature: string,
+): boolean {
+  const expected = signArgs(args);
+  if (expected.length !== signature.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(signature, "hex"));
+  } catch {
+    return false;
+  }
+}
+
+export interface CreateConfirmInput {
+  user_id: string;
+  tool_id: string;
+  args: Record<string, unknown>;
+  risk_level: "low" | "medium" | "high";
+  reason: string;
+  estimated_cost?: string;
+}
+
+export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm {
+  const id = randomUUID();
+  const now = new Date();
+  const expires = new Date(now.getTime() + TTL_MS);
+  const args_signature = signArgs(input.args);
+  db.prepare(
+    `INSERT INTO tools_pending_confirm
+       (id, user_id, tool_id, args_json, risk_level, reason, estimated_cost, status, created_at, decided_at, expires_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    id,
+    input.user_id,
+    input.tool_id,
+    JSON.stringify({ args: input.args, sig: args_signature } satisfies ArgsEnvelope),
+    input.risk_level,
+    input.reason,
+    input.estimated_cost ?? null,
+    "pending",
+    now.toISOString(),
+    null,
+    expires.toISOString(),
+  );
+  insertAuditEvent("mcp.tool.confirm.request", "mcp.gateway", {
+    confirm_id: id,
+    user_id: input.user_id,
+    tool_id: input.tool_id,
+    risk_level: input.risk_level,
+    reason: input.reason,
+  });
+  return {
+    id,
+    user_id: input.user_id,
+    tool_id: input.tool_id,
+    args_json: JSON.stringify(input.args),
+    args_signature,
+    risk_level: input.risk_level,
+    reason: input.reason,
+    estimated_cost: input.estimated_cost ?? null,
+    status: "pending",
+    created_at: now.toISOString(),
+    decided_at: null,
+    expires_at: expires.toISOString(),
+  };
+}
+
+export function getPendingConfirm(id: string): PendingConfirm | null {
+  const row = db
+    .prepare("SELECT * FROM tools_pending_confirm WHERE id=?")
+    .get(id) as
+      | {
+          id: string;
+          user_id: string;
+          tool_id: string;
+          args_json: string;
+          risk_level: string;
+          reason: string;
+          estimated_cost: string | null;
+          status: string;
+          created_at: string;
+          decided_at: string | null;
+          expires_at: string;
+        }
+      | undefined;
+  if (!row) return null;
+
+  let args_json = "{}";
+  let args_signature = "";
+  try {
+    const env = JSON.parse(row.args_json) as ArgsEnvelope;
+    args_json = JSON.stringify(env.args ?? {});
+    args_signature = typeof env.sig === "string" ? env.sig : "";
+  } catch {
+    /* corrupted row */
+  }
+
+  let status = row.status as ConfirmStatus;
+  if (status === "pending" && Date.parse(row.expires_at) < Date.now()) {
+    db.prepare(
+      "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=?",
+    ).run("expired", new Date().toISOString(), id);
+    status = "expired";
+  }
+
+  const risk_level: "low" | "medium" | "high" =
+    row.risk_level === "high" || row.risk_level === "medium"
+      ? (row.risk_level as "high" | "medium")
+      : "low";
+
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    tool_id: row.tool_id,
+    args_json,
+    args_signature,
+    risk_level,
+    reason: row.reason,
+    estimated_cost: row.estimated_cost,
+    status,
+    created_at: row.created_at,
+    decided_at: row.decided_at,
+    expires_at: row.expires_at,
+  };
+}
+
+export function decideConfirm(
+  id: string,
+  user_id: string,
+  decision: "approved" | "denied",
+): { ok: boolean; error?: string; final: ConfirmStatus } {
+  const current = getPendingConfirm(id);
+  if (!current) return { ok: false, error: "confirm not found", final: "expired" };
+  if (current.user_id !== user_id) {
+    return { ok: false, error: "user mismatch", final: current.status };
+  }
+  if (current.status !== "pending") {
+    return { ok: false, error: `already ${current.status}`, final: current.status };
+  }
+  const now = new Date().toISOString();
+  db.prepare(
+    "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=?",
+  ).run(decision, now, id);
+  const auditKind =
+    decision === "approved" ? "mcp.tool.confirm.allow" : "mcp.tool.confirm.deny";
+  insertAuditEvent(auditKind, "mcp.gateway", {
+    confirm_id: id,
+    user_id,
+    tool_id: current.tool_id,
+    risk_level: current.risk_level,
+  });
+  return { ok: true, final: decision };
+}
+
+export function listPendingForUser(user_id: string): PendingConfirm[] {
+  const rows = db
+    .prepare(
+      "SELECT id FROM tools_pending_confirm WHERE user_id=? AND status='pending' ORDER BY created_at DESC",
+    )
+    .all(user_id) as { id: string }[];
+  return rows
+    .map((r) => getPendingConfirm(r.id))
+    .filter((r): r is PendingConfirm => r !== null);
+}
+
+export function _resetForTest(): void {
+  db.exec("DELETE FROM tools_pending_confirm");
+}

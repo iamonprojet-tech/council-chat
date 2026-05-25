@@ -1,0 +1,313 @@
+// PR-OMEGA PR-1 v0.86.0 — Routes /api/tools/* (gateway unifiée pour 10-IAs).
+//
+// Endpoints :
+//   GET  /api/tools                       → list / search registry
+//   GET  /api/tools/all                   → debug list sans filtre identité
+//   GET  /api/tools/pending               → list pending confirms
+//   POST /api/tools/confirm               → decide a pending confirm
+//   GET  /api/tools/discover              → search catalogue MCP
+//   GET  /api/tools/discover/:id          → détail candidat MCP
+//   POST /api/tools/install               → planInstall + (si execute) performInstall
+//   POST /api/tools/rollback              → désinstaller un auto-install
+//   POST /api/tools/invoke                → wrapper safety+policy+invoke
+//   GET  /api/tools/:tool_id              → détail d'un tool (catch-all à la fin)
+//
+// Toutes les routes sous /api/* sont gardées par l'auth session existante.
+
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import {
+  listAll,
+  searchEntries,
+  getEntry,
+  type ToolCategory,
+  type ToolSource,
+  type InstallStatus,
+  type RiskLevel,
+} from "./tools_registry.ts";
+import {
+  filterVisibleTools,
+  policyVerdict,
+  checkRateLimit,
+  type AgentIdentity,
+} from "./policy.ts";
+import {
+  createPendingConfirm,
+  decideConfirm,
+  getPendingConfirm,
+  listPendingForUser,
+  verifyArgsSignature,
+} from "./human_confirm.ts";
+import { listCatalog, searchCatalog, getCandidate } from "./discovery.ts";
+import { performInstall, rollbackInstall, planInstall } from "./install.ts";
+import { callTool } from "./gateway.ts";
+import type { McpServerId } from "./types.ts";
+
+function isMcpServerId(s: unknown): s is McpServerId {
+  return (
+    s === "tavily" ||
+    s === "filesystem" ||
+    s === "github" ||
+    s === "playwright" ||
+    s === "e2b" ||
+    s === "boby_local"
+  );
+}
+
+function userIdFromReq(req: FastifyRequest): string {
+  const h = req.headers["x-boby-user"];
+  if (typeof h === "string" && h.length > 0) return h;
+  return "bibi";
+}
+
+function agentIdFromReq(req: FastifyRequest): string {
+  const h = req.headers["x-boby-agent"];
+  if (typeof h === "string" && h.length > 0) return h;
+  return "human";
+}
+
+export function registerToolsV2Routes(app: FastifyInstance): void {
+  app.get("/api/tools", async (req: FastifyRequest, reply: FastifyReply) => {
+    const q = req.query as {
+      query?: string;
+      category?: string;
+      source?: string;
+      install_status?: string;
+      max_risk?: string;
+    };
+    const identity: AgentIdentity = {
+      user_id: userIdFromReq(req),
+      agent_id: agentIdFromReq(req),
+    };
+    const filters: {
+      query?: string;
+      category?: ToolCategory;
+      source?: ToolSource;
+      install_status?: InstallStatus;
+      max_risk?: RiskLevel;
+    } = {};
+    if (q.query) filters.query = q.query;
+    if (q.category) filters.category = q.category as ToolCategory;
+    if (q.source) filters.source = q.source as ToolSource;
+    if (q.install_status) filters.install_status = q.install_status as InstallStatus;
+    if (q.max_risk) filters.max_risk = q.max_risk as RiskLevel;
+
+    const scored = searchEntries(filters);
+    const visible = filterVisibleTools(
+      identity,
+      scored.map((s) => s.entry),
+    );
+    const visibleIds = new Set(visible.map((v) => v.tool_id));
+    return reply.send({
+      ok: true,
+      total: visible.length,
+      tools: scored
+        .filter((s) => visibleIds.has(s.entry.tool_id))
+        .map((s) => ({ ...s.entry, score: s.score })),
+    });
+  });
+
+  app.get("/api/tools/all", async (_req: FastifyRequest, reply: FastifyReply) => {
+    return reply.send({ ok: true, tools: listAll() });
+  });
+
+  app.get("/api/tools/pending", async (req: FastifyRequest, reply: FastifyReply) => {
+    const uid = userIdFromReq(req);
+    return reply.send({ ok: true, pending: listPendingForUser(uid) });
+  });
+
+  app.post("/api/tools/confirm", async (req: FastifyRequest, reply: FastifyReply) => {
+    const b = (req.body ?? {}) as {
+      confirm_id?: string;
+      decision?: "approved" | "denied";
+    };
+    if (typeof b.confirm_id !== "string" || !b.confirm_id) {
+      return reply.code(400).send({ ok: false, error: "confirm_id requis" });
+    }
+    if (b.decision !== "approved" && b.decision !== "denied") {
+      return reply.code(400).send({ ok: false, error: "decision invalide" });
+    }
+    const r = decideConfirm(b.confirm_id, userIdFromReq(req), b.decision);
+    return reply.code(r.ok ? 200 : 400).send(r);
+  });
+
+  app.get("/api/tools/discover", async (req: FastifyRequest, reply: FastifyReply) => {
+    const q = (req.query as { query?: string }).query;
+    const results = q && q.length > 0 ? searchCatalog(q) : listCatalog();
+    return reply.send({
+      ok: true,
+      query: q ?? null,
+      candidates: results,
+    });
+  });
+
+  app.get(
+    "/api/tools/discover/:id",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const id = (req.params as { id?: string }).id ?? "";
+      const cand = getCandidate(id);
+      if (!cand) return reply.code(404).send({ ok: false, error: "candidate not found" });
+      return reply.send({ ok: true, candidate: cand });
+    },
+  );
+
+  app.post("/api/tools/install", async (req: FastifyRequest, reply: FastifyReply) => {
+    const b = (req.body ?? {}) as {
+      candidate_id?: string;
+      execute?: boolean;
+      force?: boolean;
+    };
+    if (typeof b.candidate_id !== "string" || !b.candidate_id) {
+      return reply.code(400).send({ ok: false, error: "candidate_id requis" });
+    }
+    const uid = userIdFromReq(req);
+    try {
+      if (!b.execute) {
+        const plan = planInstall(b.candidate_id);
+        return reply.send({ ok: true, dry_run: true, plan });
+      }
+      const result = performInstall(b.candidate_id, {
+        user_id: uid,
+        execute: true,
+        force: b.force === true,
+      });
+      return reply.code(result.ok ? 200 : 400).send(result);
+    } catch (err) {
+      return reply.code(400).send({
+        ok: false,
+        error: (err as Error).message,
+      });
+    }
+  });
+
+  app.post("/api/tools/rollback", async (req: FastifyRequest, reply: FastifyReply) => {
+    const b = (req.body ?? {}) as { candidate_id?: string };
+    if (typeof b.candidate_id !== "string" || !b.candidate_id) {
+      return reply.code(400).send({ ok: false, error: "candidate_id requis" });
+    }
+    const uid = userIdFromReq(req);
+    const ok = rollbackInstall(b.candidate_id, uid);
+    return reply.send({ ok });
+  });
+
+  app.post("/api/tools/invoke", async (req: FastifyRequest, reply: FastifyReply) => {
+    const b = (req.body ?? {}) as {
+      tool_id?: string;
+      args?: Record<string, unknown>;
+      conversation_id?: string;
+      confirm_id?: string;
+    };
+    if (typeof b.tool_id !== "string" || b.tool_id.length === 0) {
+      return reply.code(400).send({ ok: false, error: "tool_id requis" });
+    }
+    if (typeof b.conversation_id !== "string" || b.conversation_id.length === 0) {
+      return reply.code(400).send({ ok: false, error: "conversation_id requis" });
+    }
+    const args = b.args ?? {};
+
+    const identity: AgentIdentity = {
+      user_id: userIdFromReq(req),
+      agent_id: agentIdFromReq(req),
+    };
+
+    const policy = policyVerdict(identity, b.tool_id);
+    if (!policy.allow) {
+      return reply.code(403).send({
+        ok: false,
+        error: `policy: ${policy.reason}`,
+        requires_confirm: policy.requires_confirm,
+      });
+    }
+
+    const rl = checkRateLimit(identity.user_id, b.tool_id);
+    if (!rl.allow) {
+      return reply.code(429).send({
+        ok: false,
+        error: `rate limit exceeded (${rl.calls_in_window}/min)`,
+      });
+    }
+
+    const entry = getEntry(b.tool_id);
+    if (!entry) {
+      return reply.code(404).send({ ok: false, error: "tool not in registry" });
+    }
+
+    if (policy.requires_confirm) {
+      if (!b.confirm_id) {
+        const pending = createPendingConfirm({
+          user_id: identity.user_id,
+          tool_id: b.tool_id,
+          args,
+          risk_level: entry.risk_level,
+          reason:
+            entry.capabilities.includes("monetary")
+              ? "monetary action (cost/billing impact)"
+              : entry.capabilities.includes("irreversible")
+                ? "irreversible action"
+                : "high risk tool",
+        });
+        return reply.code(202).send({
+          ok: false,
+          requires_confirm: true,
+          confirm_id: pending.id,
+          expires_at: pending.expires_at,
+          risk_level: pending.risk_level,
+          reason: pending.reason,
+        });
+      }
+      const confirm = getPendingConfirm(b.confirm_id);
+      if (!confirm) {
+        return reply.code(404).send({ ok: false, error: "confirm_id not found" });
+      }
+      if (confirm.tool_id !== b.tool_id || confirm.user_id !== identity.user_id) {
+        return reply.code(403).send({ ok: false, error: "confirm_id mismatch" });
+      }
+      if (confirm.status !== "approved") {
+        return reply.code(403).send({
+          ok: false,
+          error: `confirm status=${confirm.status}`,
+        });
+      }
+      if (!verifyArgsSignature(args, confirm.args_signature)) {
+        return reply.code(403).send({
+          ok: false,
+          error: "args mismatch with original confirm",
+        });
+      }
+    }
+
+    if (!isMcpServerId(entry.server_id)) {
+      return reply.code(502).send({
+        ok: false,
+        error: `server_id "${entry.server_id}" non encore supporté par dispatch (auto-installed)`,
+      });
+    }
+    const toolName = b.tool_id.startsWith(`${entry.server_id}.`)
+      ? b.tool_id.slice(entry.server_id.length + 1)
+      : b.tool_id;
+    const result = await callTool({
+      server: entry.server_id,
+      tool: toolName,
+      args,
+      conversationId: b.conversation_id,
+    });
+    return reply.code(result.status).send(result.body);
+  });
+
+  // Catch-all à la fin pour éviter de masquer les autres /api/tools/*
+  app.get(
+    "/api/tools/:tool_id",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const tid = (req.params as { tool_id?: string }).tool_id ?? "";
+      const entry = getEntry(tid);
+      if (!entry) {
+        return reply.code(404).send({ ok: false, error: "tool not found" });
+      }
+      const identity: AgentIdentity = {
+        user_id: userIdFromReq(req),
+        agent_id: agentIdFromReq(req),
+      };
+      const policy = policyVerdict(identity, tid);
+      return reply.send({ ok: true, tool: entry, policy });
+    },
+  );
+}
