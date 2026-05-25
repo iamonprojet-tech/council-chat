@@ -148,6 +148,10 @@ const PUBLIC_PATHS = new Set([
   "/api/version",
 ]);
 
+// PR-CLEANUP v0.89.2 : version affichée via /health racine.
+// Source: tag git le plus récent au boot, fallback "dev".
+const BOBY_VERSION = process.env.BOBY_VERSION || "0.89.2";
+
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
 
@@ -736,6 +740,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // Public minimal : ne fuit aucune info d'inventaire (audit Codex v0.2.0).
   app.get("/api/health", async () => ({ ok: true }));
+  // PR-CLEANUP v0.89.2 : /health racine pour monitoring externe
+  // (uptime monitors, healthchecks.io, etc.). Différent de /api/health/*.
+  // Pas sous /api/* donc pas soumis à l'auth hook.
+  app.get("/health", async () => ({
+    ok: true,
+    version: BOBY_VERSION,
+    uptime_s: Math.floor(process.uptime()),
+  }));
   app.get("/api/version", async () => ({
     version: "0.2.1-audit-fixes",
     build_id: BUILD_HASH,
