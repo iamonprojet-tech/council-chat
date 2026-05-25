@@ -840,6 +840,41 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return data;
   });
 
+  // PR-HEALTH-MONITOR v0.89.3 — état des 11 IAs vu par le monitor périodique.
+  // Différent de /api/health/agents (qui re-check live à chaque appel) :
+  // ici on retourne le dernier état persisté en DB par le HealthMonitor.
+  // Cache 30s pour éviter les SELECT répétés.
+  let healthConnectorsCache: { ts: number; data: unknown } | null = null;
+  app.get("/api/health/connectors", async () => {
+    const NOW = Date.now();
+    if (healthConnectorsCache && NOW - healthConnectorsCache.ts < 30_000) {
+      return healthConnectorsCache.data;
+    }
+    const { latestConnectorHealth } = await import("./db.ts");
+    const { getRepairAttemptsFor } = await import("./health/monitor.ts");
+    const latest = latestConnectorHealth();
+    const infos = await allConnectorInfo();
+    const data = {
+      ts: new Date().toISOString(),
+      connectors: infos
+        .filter((c) => !c.hideFromCouncil)
+        .map((info) => {
+          const row = latest.get(info.id);
+          return {
+            id: info.id,
+            displayName: info.displayName,
+            status: row?.status ?? "unknown",
+            last_check: row?.checked_at ?? null,
+            latency_ms: row?.latency_ms ?? null,
+            last_error: row?.error ?? null,
+            repair_attempts: getRepairAttemptsFor(info.id),
+          };
+        }),
+    };
+    healthConnectorsCache = { ts: NOW, data };
+    return data;
+  });
+
   app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
 
   app.get("/api/connectors", async () => ({
