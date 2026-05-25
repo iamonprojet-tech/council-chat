@@ -414,19 +414,32 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     return out;
   }, [messages]);
 
+  // Fix cross-audit Kimi : virtualisation rendue conditionnelle.
+  // - threads courts (< VIRT_THRESHOLD) : rendu direct = Ctrl+F natif, pas de
+  //   measureElement en cascade qui crée des sauts visuels pendant streaming
+  // - threads longs : virtualisation pour éviter d'écrouler le DOM
+  const VIRT_THRESHOLD = 50;
+  const useVirt = items.length >= VIRT_THRESHOLD;
+
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 200,
     overscan: 5,
+    // En mode non-virt, on ne déclenche pas le mesurage dynamique.
+    enabled: useVirt,
   });
 
   // Auto-scroll au fond quand de nouveaux messages arrivent
   useEffect(() => {
-    if (messages.length > 0) {
+    if (messages.length === 0) return;
+    if (useVirt) {
       virtualizer.scrollToIndex(items.length - 1, { behavior: "smooth" });
+    } else if (parentRef.current) {
+      // Scroll DOM natif en mode rendu direct.
+      parentRef.current.scrollTop = parentRef.current.scrollHeight;
     }
-  }, [messages.length, items.length, virtualizer]);
+  }, [messages.length, items.length, virtualizer, useVirt]);
 
   if (messages.length === 0) {
     return (
@@ -500,6 +513,30 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     );
   };
 
+  const renderItem = (item: ThreadItem): React.ReactNode => (
+    <>
+      {item.type === "message" && item.message && (
+        <MessageBubble m={item.message} showThinking={showThinking} />
+      )}
+      {item.type === "round-sep" && item.round && (
+        <div className="round-sep">{ROUND_LABELS[item.round] ?? `Round ${item.round}`}</div>
+      )}
+      {item.type === "consensus-banner" && item.round && renderConsensusBanner(item.round)}
+    </>
+  );
+
+  // Rendu direct pour les threads courts (préserve Ctrl+F, évite jank streaming).
+  if (!useVirt) {
+    return (
+      <div className="thread" ref={parentRef}>
+        {items.map((item) => (
+          <div key={item.id}>{renderItem(item)}</div>
+        ))}
+      </div>
+    );
+  }
+
+  // Rendu virtualisé pour les threads longs.
   return (
     <div className="thread" ref={parentRef}>
       <div
@@ -511,6 +548,7 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
       >
         {virtualizer.getVirtualItems().map((v) => {
           const item = items[v.index];
+          if (!item) return null;
           return (
             <div
               key={v.key}
@@ -524,13 +562,7 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
                 transform: `translateY(${v.start}px)`,
               }}
             >
-              {item.type === "message" && item.message && (
-                <MessageBubble m={item.message} showThinking={showThinking} />
-              )}
-              {item.type === "round-sep" && item.round && (
-                <div className="round-sep">{ROUND_LABELS[item.round] ?? `Round ${item.round}`}</div>
-              )}
-              {item.type === "consensus-banner" && item.round && renderConsensusBanner(item.round)}
+              {renderItem(item)}
             </div>
           );
         })}
