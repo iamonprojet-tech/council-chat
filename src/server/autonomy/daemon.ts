@@ -168,32 +168,59 @@ export async function runCycle(): Promise<CycleReport> {
   const errors: CycleReport["errors"] = [];
   const proposedWorkflowIds: string[] = [];
 
-  // Scanners parallèles, chacun protégé par try/catch.
+  // Fix audit final agy : timeout global par scanner pour qu'un I/O bloqué
+  // (gh pr list freeze réseau, fs lent) ne tue pas le daemon.
+  const SCANNER_TIMEOUT_MS = 30_000;
+  function withTimeout<T>(p: Promise<T>, label: string, fallback: T): Promise<T> {
+    return Promise.race<T>([
+      p,
+      new Promise<T>((_, reject) =>
+        setTimeout(() => reject(new Error(`${label} timeout >${SCANNER_TIMEOUT_MS}ms`)), SCANNER_TIMEOUT_MS),
+      ),
+    ]).catch((e) => {
+      errors.push({ scanner: label, error: (e as Error).message });
+      return fallback;
+    });
+  }
+
+  // Scanners parallèles, chacun protégé par try/catch + timeout global.
   const tasks: Promise<{ name: string; res: Signal[] }>[] = [
-    (async () => {
-      try {
-        return { name: "health", res: scanHealth() };
-      } catch (e) {
-        errors.push({ scanner: "health", error: (e as Error).message });
-        return { name: "health", res: [] };
-      }
-    })(),
-    (async () => {
-      try {
-        return { name: "logs", res: scanLogs() };
-      } catch (e) {
-        errors.push({ scanner: "logs", error: (e as Error).message });
-        return { name: "logs", res: [] };
-      }
-    })(),
-    (async () => {
-      try {
-        return { name: "prs", res: await scanPrs() };
-      } catch (e) {
-        errors.push({ scanner: "prs", error: (e as Error).message });
-        return { name: "prs", res: [] };
-      }
-    })(),
+    withTimeout(
+      (async () => {
+        try {
+          return { name: "health", res: scanHealth() };
+        } catch (e) {
+          errors.push({ scanner: "health", error: (e as Error).message });
+          return { name: "health", res: [] };
+        }
+      })(),
+      "health",
+      { name: "health", res: [] },
+    ),
+    withTimeout(
+      (async () => {
+        try {
+          return { name: "logs", res: scanLogs() };
+        } catch (e) {
+          errors.push({ scanner: "logs", error: (e as Error).message });
+          return { name: "logs", res: [] };
+        }
+      })(),
+      "logs",
+      { name: "logs", res: [] },
+    ),
+    withTimeout(
+      (async () => {
+        try {
+          return { name: "prs", res: await scanPrs() };
+        } catch (e) {
+          errors.push({ scanner: "prs", error: (e as Error).message });
+          return { name: "prs", res: [] };
+        }
+      })(),
+      "prs",
+      { name: "prs", res: [] },
+    ),
   ];
 
   const results = await Promise.all(tasks);

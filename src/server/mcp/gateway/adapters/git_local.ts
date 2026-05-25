@@ -235,7 +235,18 @@ export class GitLocalAdapter implements ToolAdapter {
       env: minimalEnv(),
     });
     if (!commit.ok) {
-      return { ok: false, error: `git commit failed: ${commit.error}`, data: { add, commit } };
+      // Fix audit final agy : si commit échoue (hook pre-commit, rien à commit,
+      // etc.), rollback les fichiers stagés pour ne pas laisser l'index sale.
+      // best-effort : on log l'échec du rollback mais on ne masque pas l'erreur
+      // commit originale.
+      const rollback = await runLocalCommand("git", ["-C", cwd, "reset", "HEAD", "--", ...files], {
+        env: minimalEnv(),
+      });
+      return {
+        ok: false,
+        error: `git commit failed: ${commit.error}`,
+        data: { add, commit, rollback },
+      };
     }
 
     return { ok: true, data: { add, commit } };

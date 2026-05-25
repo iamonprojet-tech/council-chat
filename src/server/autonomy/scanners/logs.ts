@@ -4,7 +4,7 @@
 // les patterns d'erreur. Si un même pattern (kind="error" + connector ou
 // scope) revient >= 3× en moins d'1h, émet un Signal.
 
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Signal } from "../types.ts";
 
@@ -27,22 +27,48 @@ function todayPath(): string {
   return resolve(LOG_DIR, `${day}.jsonl`);
 }
 
+// Fix audit final agy + Gemini : remplace readFileSync (qui fige l'event loop
+// sur logs JSONL > quelques MiB) par une lecture des derniers octets via
+// pread + fallback split de lignes. Bornée à READ_TAIL_BYTES pour ne jamais
+// lire plus que nécessaire, quelle que soit la taille du fichier.
+const READ_TAIL_BYTES = 1024 * 1024; // 1 MiB suffit largement pour 1000 lignes JSONL typiques
+
 function readTail(path: string, maxLines: number): LogEntry[] {
   if (!existsSync(path)) return [];
-  // Lecture full puis tail — pour 1000 lignes c'est négligeable.
-  const content = readFileSync(path, "utf8");
-  const lines = content.trim().split("\n").slice(-maxLines);
-  const out: LogEntry[] = [];
-  for (const l of lines) {
-    if (!l) continue;
-    try {
-      const e = JSON.parse(l) as LogEntry;
-      if (e && typeof e === "object") out.push(e);
-    } catch {
-      /* ligne corrompue : skip */
+  let fd: number | null = null;
+  try {
+    const size = statSync(path).size;
+    if (size === 0) return [];
+    const readSize = Math.min(size, READ_TAIL_BYTES);
+    const start = size - readSize;
+    fd = openSync(path, "r");
+    const buf = Buffer.alloc(readSize);
+    readSync(fd, buf, 0, readSize, start);
+    // Si on est au milieu d'une ligne, drop la 1re ligne partielle.
+    let chunk = buf.toString("utf8");
+    if (start > 0) {
+      const firstNewline = chunk.indexOf("\n");
+      if (firstNewline >= 0) chunk = chunk.slice(firstNewline + 1);
+    }
+    const lines = chunk.trim().split("\n").slice(-maxLines);
+    const out: LogEntry[] = [];
+    for (const l of lines) {
+      if (!l) continue;
+      try {
+        const e = JSON.parse(l) as LogEntry;
+        if (e && typeof e === "object") out.push(e);
+      } catch {
+        /* ligne corrompue : skip */
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) {
+      try { closeSync(fd); } catch { /* ignore */ }
     }
   }
-  return out;
 }
 
 export function scanLogs(): Signal[] {
