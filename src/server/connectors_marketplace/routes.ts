@@ -11,8 +11,13 @@ import { getSetting, db } from "../db.ts";
 // Mapping service_name (marketplace id) → env var name attendue par
 // l'adapter built-in. Permet d'activer l'adapter live après install via
 // l'UI sans nécessiter un restart serveur.
+// browser_agent reste hors mapping : nécessite 2 secrets, UI install ne
+// gère que 1 champ → marqué coming_soon en attendant un form 2-champs.
 const ADAPTER_ENV_VAR: Record<string, string> = {
   e2b_sandbox: "E2B_API_KEY",
+  higgsfield: "HIGGSFIELD_API_KEY",
+  tavily: "TAVILY_API_KEY",
+  perplexity: "PERPLEXITY_API_KEY",
 };
 
 /**

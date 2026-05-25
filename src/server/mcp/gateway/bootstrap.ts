@@ -15,6 +15,9 @@ import { getCredentialValue } from "./credentials.ts";
 // Bibi recolle sa clé après chaque restart.
 const ADAPTER_ENV_VAR: Record<string, string> = {
   e2b_sandbox: "E2B_API_KEY",
+  higgsfield: "HIGGSFIELD_API_KEY",
+  tavily: "TAVILY_API_KEY",
+  perplexity: "PERPLEXITY_API_KEY",
 };
 
 /** Charge depuis tools_credentials la première clé pour ce service, ou
@@ -98,8 +101,10 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
+      // Tout adapter mappé dans ADAPTER_ENV_VAR sans env var → pending.
+      const requiredVar = ADAPTER_ENV_VAR[sid];
+      const install_status = (requiredVar && !process.env[requiredVar]) ? "pending" : "ready";
       const isE2B = sid === "e2b_sandbox";
-      const install_status = (isE2B && !process.env.E2B_API_KEY) ? "pending" : "ready";
 
       upsertEntry({
         tool_id: tool.name,
