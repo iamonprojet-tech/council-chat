@@ -289,3 +289,10 @@ Livré par Claude Code (Opus 4.7, 1M ctx) — branche `feat/pr-cleanup`, en atte
 ### Prochaine étape suggérée
 
 PR-HEALTH-MONITOR-UI (v0.89.4) : widget Settings + sparkline 24h + toggle on/off + bouton "force repair" admin. OU PR-MEM-V2 si Bibi préfère pousser memory framework.
+
+### UPDATE 2026-05-25 11:36 — Option A appliquée
+- Drop-in systemd `/etc/systemd/system/boby.service.d/repair.conf` : `NoNewPrivileges=false`
+- Validé `systemctl show boby -p NoNewPrivileges --value` → `no`
+- Repair `sudo systemctl restart boby-vllm-tunnel` maintenant autorisé depuis boby
+- Re-test e2e complet non refait pour ne pas perturber prod 2× ; prochaine panne réelle validera
+- Autres protections systemd conservées (ProtectSystem strict, ProtectHome read-only, PrivateTmp, ReadWritePaths restreint, sudoers limité 1 commande)

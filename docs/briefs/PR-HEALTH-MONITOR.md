@@ -165,6 +165,28 @@ sudo systemctl edit boby.service
 sudo systemctl daemon-reload && sudo systemctl restart boby
 ```
 
+### Update 2026-05-25 11:36 — Option A appliquée (validé par Bibi : "drop ok")
+
+Drop-in installé : `/etc/systemd/system/boby.service.d/repair.conf`
+```ini
+[Service]
+NoNewPrivileges=false
+```
+
+Validation : `systemctl show boby -p NoNewPrivileges --value` → `no`
+
+Le repair `sudo -n /bin/systemctl restart boby-vllm-tunnel` est maintenant
+autorisé depuis le service boby. Le re-test e2e complet (stop tunnel +
+attendre repair auto) n'a pas été refait pour ne pas perturber prod 2× ;
+la prochaine panne réelle validera bout-en-bout.
+
+Autres protections systemd conservées :
+- `ProtectSystem=strict`
+- `ProtectHome=read-only`
+- `PrivateTmp=true`
+- `ReadWritePaths` restreint
+- Sudoers : `ubuntu ALL=(root) NOPASSWD: /bin/systemctl restart boby-vllm-tunnel` UNIQUEMENT
+
 ## Prochaine étape
 
 PR-HEALTH-MONITOR-UI (v0.89.4) :
