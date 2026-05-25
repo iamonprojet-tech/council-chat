@@ -2,8 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { flattenPrompt, toRoleMessages } from "./prompt.ts";
+import { flattenPrompt, toRoleMessages, buildAgencySection, _invalidateAgencyCache } from "./prompt.ts";
 import type { AskRequest, ChatTurn } from "./types.ts";
+import { upsertEntry } from "../mcp/gateway/tools_registry.ts";
+import { db } from "../db.ts";
 
 function buildReq(history: ChatTurn[]): AskRequest {
   return {
@@ -50,4 +52,64 @@ test("toRoleMessages: history vide reste vide (juste user)", () => {
   const userMsgs = msgs.filter((m) => m.role === "user");
   assert.equal(userMsgs.length, 1);
   assert.equal(userMsgs[0]!.content, "Continue.");
+});
+
+// PR-AGENCY v0.93.0 — section AGENCY injectée
+test("buildAgencySection: contient le titre Agency et le format workflow", () => {
+  _invalidateAgencyCache();
+  const out = buildAgencySection();
+  assert.match(out, /## Agency/);
+  assert.match(out, /```workflow/);
+  assert.match(out, /"tool_id"/);
+  assert.match(out, /"steps"/);
+});
+
+test("buildAgencySection: liste les tools du registry (ready uniquement)", () => {
+  // Insère un tool test + un tool pending (qui doit être exclu)
+  upsertEntry({
+    tool_id: "test.agency.send",
+    server_id: "test",
+    description: "Test send message tool",
+    category: "comms",
+    risk_level: "low",
+    install_status: "ready",
+  });
+  upsertEntry({
+    tool_id: "test.agency.pending",
+    server_id: "test",
+    description: "Should not appear",
+    install_status: "pending",
+  });
+  _invalidateAgencyCache();
+  const out = buildAgencySection();
+  assert.match(out, /test\.agency\.send/);
+  assert.doesNotMatch(out, /test\.agency\.pending/);
+  // cleanup
+  db.prepare("DELETE FROM tools_registry WHERE tool_id LIKE 'test.agency.%'").run();
+});
+
+test("buildAgencySection: fallback gracieux si registry vide", () => {
+  // Sauvegarde + clear registry temporairement
+  const saved = db.prepare("SELECT * FROM tools_registry").all() as Record<string, unknown>[];
+  db.prepare("DELETE FROM tools_registry").run();
+  _invalidateAgencyCache();
+  const out = buildAgencySection();
+  assert.match(out, /## Agency/);
+  assert.match(out, /aucun tool installé/);
+  // restore
+  for (const row of saved) {
+    const cols = Object.keys(row).join(", ");
+    const placeholders = Object.keys(row).map(() => "?").join(", ");
+    const stmt = db.prepare(`INSERT INTO tools_registry (${cols}) VALUES (${placeholders})`);
+    stmt.run(...(Object.values(row) as (string | number | null)[]));
+  }
+  _invalidateAgencyCache();
+});
+
+test("toRoleMessages: section AGENCY présente dans le system message", () => {
+  const msgs = toRoleMessages(buildReq([]));
+  const systemMsg = msgs.find((m) => m.role === "system");
+  assert.ok(systemMsg, "expected a system message");
+  assert.match(systemMsg!.content, /## Agency/);
+  assert.match(systemMsg!.content, /```workflow/);
 });

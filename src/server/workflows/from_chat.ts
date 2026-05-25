@@ -1,0 +1,101 @@
+// PR-AGENCY v0.93.0 — Helper : depuis une réponse IA contenant un bloc
+// ```workflow```, créer un workflow pending_approval lié à un message chat.
+//
+// Validation côté serveur :
+//   - chaque tool_id doit exister dans tools_registry (rejet si invalide) ;
+//   - `requires_confirm` est DÉRIVÉ du registry (l'IA ne décide pas, B2-fix
+//     du brief) ;
+//   - max 20 steps (déjà cappé par parseWorkflowProposal) ;
+//   - payload_sha256 calculé sur les steps canoniques (anti-tampering).
+//
+// Lié à un message chat via proposal_message_id pour que le bandeau UI
+// puisse résoudre la correspondance.
+
+import { parseWorkflowProposal, type WorkflowProposal } from "./proposal.ts";
+import { getEntry } from "../mcp/gateway/tools_registry.ts";
+import { createWorkflow } from "./store.ts";
+import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
+import { appendAudit } from "./audit_log.ts";
+
+export interface ProposalAttempt {
+  ok: boolean;
+  workflow?: WorkflowRow;
+  parse_error?: string;
+  validation_error?: string;
+}
+
+/** TTL d'un workflow pending_approval (1h). Configurable plus tard si besoin. */
+const PENDING_TTL_MS = 60 * 60 * 1000;
+
+export function tryCreateProposalFromMessage(opts: {
+  user_id: string;
+  content: string;
+  message_id: string;
+  conversation_id: string;
+}): ProposalAttempt {
+  const parsed = parseWorkflowProposal(opts.content);
+  if (parsed === null) {
+    return { ok: false }; // pas de bloc workflow — réponse informative normale
+  }
+  if (!parsed.ok) {
+    return { ok: false, parse_error: parsed.reason };
+  }
+
+  const proposal: WorkflowProposal = parsed.proposal;
+
+  // Validation : tous les tool_id doivent exister dans le registry.
+  const missing: string[] = [];
+  const dag: WorkflowStepSpec[] = [];
+  for (const s of proposal.steps) {
+    const entry = getEntry(s.tool_id);
+    if (!entry) {
+      missing.push(s.tool_id);
+      continue;
+    }
+    // requires_confirm overridé par registry (B2-fix : IA ne décide pas).
+    dag.push({
+      index: s.step,
+      tool_id: s.tool_id,
+      args: s.args,
+      depends_on: s.depends_on,
+      description: `${proposal.summary} — step ${s.step}`,
+      requires_confirm: entry.requires_confirm === true,
+    });
+  }
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      validation_error: `tool_id inconnu(s) dans le registry : ${missing.join(", ")}`,
+    };
+  }
+
+  const expiresAt = new Date(Date.now() + PENDING_TTL_MS).toISOString();
+  const wf = createWorkflow({
+    user_id: opts.user_id,
+    title: proposal.summary.slice(0, 200),
+    goal: proposal.goal,
+    dag,
+    initial_status: "pending_approval",
+    payload_sha256: proposal.payload_sha256,
+    proposal_message_id: opts.message_id,
+    expires_at: expiresAt,
+  });
+
+  appendAudit({
+    ts: new Date().toISOString(),
+    workflow_id: wf.id,
+    kind: "workflow.proposed",
+    payload: {
+      user_id: opts.user_id,
+      conversation_id: opts.conversation_id,
+      message_id: opts.message_id,
+      goal: proposal.goal,
+      summary: proposal.summary,
+      n_steps: dag.length,
+      hash: proposal.payload_sha256.slice(0, 8),
+      expires_at: expiresAt,
+    },
+  });
+
+  return { ok: true, workflow: wf };
+}

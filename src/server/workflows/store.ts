@@ -25,6 +25,9 @@ interface DbWorkflow {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  payload_sha256: string | null;
+  proposal_message_id: string | null;
+  expires_at: string | null;
 }
 
 interface DbStep {
@@ -42,7 +45,13 @@ interface DbStep {
 }
 
 function asStatus(s: string): WorkflowStatus {
-  return s === "running" || s === "paused" || s === "done" || s === "failed" || s === "cancelled"
+  return s === "running" ||
+    s === "paused" ||
+    s === "done" ||
+    s === "failed" ||
+    s === "cancelled" ||
+    s === "pending_approval" ||
+    s === "expired"
     ? (s as WorkflowStatus)
     : "planned";
 }
@@ -96,6 +105,9 @@ function rowToWorkflow(r: DbWorkflow): WorkflowRow {
     created_at: r.created_at,
     started_at: r.started_at,
     finished_at: r.finished_at,
+    payload_sha256: r.payload_sha256 ?? null,
+    proposal_message_id: r.proposal_message_id ?? null,
+    expires_at: r.expires_at ?? null,
   };
 }
 
@@ -128,6 +140,11 @@ export interface CreateWorkflowInput {
   goal: string;
   dag: WorkflowStepSpec[];
   test_mode?: boolean;
+  // PR-AGENCY v0.93.0
+  initial_status?: WorkflowStatus;
+  payload_sha256?: string | null;
+  proposal_message_id?: string | null;
+  expires_at?: string | null;
 }
 
 export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
@@ -135,15 +152,15 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
   const now = new Date().toISOString();
   db.prepare(
     `INSERT INTO workflows
-     (id, user_id, title, goal, dag_json, status, current_step, confirm_id, test_mode, cost_usd, error, created_at, started_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     (id, user_id, title, goal, dag_json, status, current_step, confirm_id, test_mode, cost_usd, error, created_at, started_at, finished_at, payload_sha256, proposal_message_id, expires_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.user_id,
     input.title,
     input.goal,
     JSON.stringify(input.dag),
-    "planned",
+    input.initial_status ?? "planned",
     0,
     null,
     input.test_mode ? 1 : 0,
@@ -152,6 +169,9 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
     now,
     null,
     null,
+    input.payload_sha256 ?? null,
+    input.proposal_message_id ?? null,
+    input.expires_at ?? null,
   );
   for (const spec of input.dag) {
     db.prepare(
@@ -208,6 +228,9 @@ export function updateWorkflow(
     error: string | null;
     started_at: string | null;
     finished_at: string | null;
+    payload_sha256: string | null;
+    proposal_message_id: string | null;
+    expires_at: string | null;
   }>,
 ): void {
   const sets: string[] = [];
@@ -252,4 +275,23 @@ export function updateStep(
 
 export function _resetForTest(): void {
   db.exec("DELETE FROM workflow_steps; DELETE FROM workflows;");
+}
+
+// PR-AGENCY v0.93.0 — passe à "expired" tous les workflows pending_approval
+// dont expires_at est dépassé. À appeler avant tout listing UI / approve.
+// Retourne le nb de workflows expirés.
+export function expireOldProposals(now = new Date()): number {
+  const cutoff = now.toISOString();
+  const rows = db
+    .prepare(
+      "SELECT id FROM workflows WHERE status='pending_approval' AND expires_at IS NOT NULL AND expires_at <= ?",
+    )
+    .all(cutoff) as { id: string }[];
+  if (rows.length === 0) return 0;
+  for (const r of rows) {
+    db.prepare(
+      "UPDATE workflows SET status='expired', error='TTL pending_approval dépassé', finished_at=? WHERE id=?",
+    ).run(cutoff, r.id);
+  }
+  return rows.length;
 }

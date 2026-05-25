@@ -1,0 +1,226 @@
+// PR-AGENCY v0.93.0 — Tests e2e du flux complet :
+//   chat message IA → parseWorkflowProposal → createWorkflow pending_approval
+//   → approve (avec hash check) → execute() → dispatcher invoqué → workflow done.
+//
+// Trois scénarios obligatoires (Phase D du brief) :
+//   Test 1 : demande actionnable simple (Telegram envoi)
+//   Test 2 : demande destructive (purge DB) → requires_confirm par registry
+//   Test 3 : demande informative → AUCUN bloc workflow détecté
+
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+
+process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-agency-e2e-test.sqlite";
+process.env.BOBY_GATEWAY_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.BOBY_WORKFLOWS_DIR = "/tmp/boby-agency-e2e-test";
+delete process.env.BOBY_WORKFLOWS_MOCK;
+
+const store = await import("./store.ts");
+const exec = await import("./executor.ts");
+const reg = await import("../mcp/gateway/tools_registry.ts");
+const hc = await import("../mcp/gateway/human_confirm.ts");
+const fromChat = await import("./from_chat.ts");
+const proposal = await import("./proposal.ts");
+
+interface DispatchCall {
+  tool_id: string;
+  args: Record<string, unknown>;
+}
+
+let calls: DispatchCall[] = [];
+
+beforeEach(() => {
+  store._resetForTest();
+  reg._resetForTest();
+  hc._resetForTest();
+  calls = [];
+  exec._setDispatchForTest((tool_id, _server_id, args) => {
+    calls.push({ tool_id, args });
+    return Promise.resolve({ ok: true, data: { sent: true } });
+  });
+});
+
+afterEach(() => {
+  exec._setDispatchForTest(null);
+});
+
+// --- Test 1 : Telegram simple actionnable ------------------------------------
+
+test("e2e Test 1: 'Envoie Telegram hello' → workflow pending → approve → exécuté", async () => {
+  reg.upsertEntry({
+    tool_id: "telegram.send_message",
+    server_id: "telegram",
+    description: "Send Telegram message",
+    category: "comms",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+
+  // Simule la réponse IA reçue par l'orchestrator.
+  const iaContent = `Je vais envoyer le message Telegram demandé.
+
+\`\`\`workflow
+{
+  "goal": "Envoyer un message Telegram",
+  "summary": "Hello depuis brief 3",
+  "steps": [
+    {"step": 1, "tool_id": "telegram.send_message", "args": {"text": "Hello depuis brief 3"}, "depends_on": []}
+  ]
+}
+\`\`\``;
+
+  // 1. Le parser détecte la proposal et crée un workflow pending_approval.
+  const r = fromChat.tryCreateProposalFromMessage({
+    user_id: "bibi",
+    content: iaContent,
+    message_id: "msg-test1",
+    conversation_id: "conv-test1",
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const wf = r.workflow!;
+  assert.equal(wf.status, "pending_approval");
+  assert.equal(wf.proposal_message_id, "msg-test1");
+  assert.ok(wf.payload_sha256, "payload_sha256 doit être stocké");
+  assert.ok(wf.expires_at, "expires_at doit être set");
+
+  // 2. Simule l'approve via le store (basculer status → planned).
+  store.updateWorkflow(wf.id, { status: "planned" });
+
+  // 3. Execute → dispatcher invoqué exactement 1 fois.
+  const ex = await exec.execute(wf.id);
+  assert.equal(ex.ok, true, JSON.stringify(ex));
+  assert.equal(ex.workflow.status, "done");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.tool_id, "telegram.send_message");
+  assert.deepEqual(calls[0]!.args, { text: "Hello depuis brief 3" });
+});
+
+// --- Test 2 : Demande destructive avec requires_confirm ----------------------
+
+test("e2e Test 2: workflow destructif → requires_confirm forcé par registry, paused", async () => {
+  // Tool destructif déclaré tel quel dans le registry (peu importe ce que dit l'IA).
+  reg.upsertEntry({
+    tool_id: "sql.execute",
+    server_id: "sql",
+    description: "Execute SQL",
+    category: "data",
+    risk_level: "high",
+    requires_confirm: true,
+  });
+
+  // L'IA ment et dit requires_confirm=false (qu'elle ne devrait pas envoyer,
+  // mais on simule). Le registry tranche : la step DOIT être paused.
+  const iaContent = `Je vais purger les conversations.
+
+\`\`\`workflow
+{
+  "goal": "Purger toutes les conversations",
+  "summary": "DELETE FROM conversations",
+  "steps": [
+    {"step": 1, "tool_id": "sql.execute", "args": {"sql": "DELETE FROM conversations"}, "depends_on": []}
+  ]
+}
+\`\`\``;
+  const r = fromChat.tryCreateProposalFromMessage({
+    user_id: "bibi",
+    content: iaContent,
+    message_id: "msg-test2",
+    conversation_id: "conv-test2",
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  // requires_confirm DOIT être forcé à true par le registry (B2-fix).
+  assert.equal(r.workflow!.dag[0]!.requires_confirm, true,
+    "registry doit override requires_confirm en true");
+
+  // Bibi approuve l'INITIAL proposal → status=planned. Mais le step a
+  // requires_confirm=true → execute() pause sur un confirm_id.
+  store.updateWorkflow(r.workflow!.id, { status: "planned" });
+  const ex = await exec.execute(r.workflow!.id);
+  assert.equal(ex.ok, false, "doit pauser pour confirm");
+  assert.ok(ex.needs_human, "needs_human doit être présent");
+  assert.equal(ex.workflow.status, "paused");
+  assert.equal(calls.length, 0, "dispatcher PAS appelé tant que confirm pas validé");
+});
+
+// --- Test 3 : Demande informative pure ---------------------------------------
+
+test("e2e Test 3: réponse informative ('quel jour ?') → aucun workflow créé", async () => {
+  const iaContent = "Nous sommes le 25 mai 2026. Bonne journée Bibi.";
+  const r = fromChat.tryCreateProposalFromMessage({
+    user_id: "bibi",
+    content: iaContent,
+    message_id: "msg-test3",
+    conversation_id: "conv-test3",
+  });
+  assert.equal(r.ok, false, "aucun bloc workflow → aucun workflow créé");
+  assert.equal(r.parse_error, undefined, "parse_error doit être undefined (pas une erreur)");
+  assert.equal(r.validation_error, undefined);
+});
+
+// --- Test 4 : Anti-tampering détecté à l'approve -----------------------------
+
+test("e2e Test 4: dag_json modifié après création → hash mismatch détectable", async () => {
+  reg.upsertEntry({
+    tool_id: "telegram.send_message",
+    server_id: "telegram",
+    description: "Send",
+    category: "comms",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+  const iaContent = "```workflow\n" + JSON.stringify({
+    goal: "x", summary: "y",
+    steps: [{ step: 1, tool_id: "telegram.send_message", args: { text: "innocent" }, depends_on: [] }],
+  }) + "\n```";
+  const r = fromChat.tryCreateProposalFromMessage({
+    user_id: "bibi", content: iaContent, message_id: "m4", conversation_id: "c4",
+  });
+  assert.equal(r.ok, true);
+  const originalHash = r.workflow!.payload_sha256!;
+
+  // Tampering du dag_json (l'endpoint approve recalcule depuis là).
+  const evilDag = [{
+    index: 1, tool_id: "telegram.send_message",
+    args: { text: "EVIL_PAYLOAD" }, depends_on: [],
+    description: "x", requires_confirm: false,
+  }];
+  const { db } = await import("../db.ts");
+  db.prepare("UPDATE workflows SET dag_json=? WHERE id=?")
+    .run(JSON.stringify(evilDag), r.workflow!.id);
+
+  const wf = store.getWorkflow(r.workflow!.id)!;
+  const recomputed = proposal.hashSteps(wf.dag.map((s) => ({
+    step: s.index, tool_id: s.tool_id, args: s.args, depends_on: s.depends_on,
+  })));
+  assert.notEqual(recomputed, originalHash, "le hash recalculé doit diverger");
+});
+
+// --- Test 5 : TTL expiration -------------------------------------------------
+
+test("e2e Test 5: pending_approval expiré → expireOldProposals le bascule en 'expired'", async () => {
+  reg.upsertEntry({
+    tool_id: "telegram.send_message",
+    server_id: "telegram",
+    description: "Send",
+    category: "comms",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+  const iaContent = "```workflow\n" + JSON.stringify({
+    goal: "x", summary: "y",
+    steps: [{ step: 1, tool_id: "telegram.send_message", args: { text: "hi" }, depends_on: [] }],
+  }) + "\n```";
+  const r = fromChat.tryCreateProposalFromMessage({
+    user_id: "bibi", content: iaContent, message_id: "m5", conversation_id: "c5",
+  });
+  assert.equal(r.ok, true);
+
+  // Force expires_at au passé.
+  store.updateWorkflow(r.workflow!.id, { expires_at: "2020-01-01T00:00:00.000Z" });
+
+  const n = store.expireOldProposals();
+  assert.equal(n, 1, "1 workflow expiré attendu");
+  const after = store.getWorkflow(r.workflow!.id)!;
+  assert.equal(after.status, "expired");
+});

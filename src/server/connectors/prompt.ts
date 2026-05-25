@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AskRequest } from "./types.ts";
+import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
 
 // Constitution boby — chargée une fois au démarrage, préfixée à chaque
 // prompt envoyé à n'importe quel connecteur. Bibi peut éditer le fichier
@@ -42,10 +43,102 @@ function filterHistory<T extends { content: string }>(history: readonly T[]): T[
   return history.filter((t) => !isMockTurn(t.content));
 }
 
+// PR-AGENCY v0.93.0 — Section AGENCY injectée dans le system prompt.
+// L'IA apprend qu'elle peut proposer un workflow exécutable au lieu de
+// répondre par "voici la commande à taper toi-même".
+//
+// Liste de tools chargée dynamiquement depuis tools_registry, cachée 60s
+// pour ne pas re-query la DB à chaque tour. Filtrée :
+//   - install_status === 'ready' uniquement (skip pending/failed/disabled)
+//   - top 30, trié risk asc puis category puis tool_id
+//   - description tronquée à 80 chars
+
+const AGENCY_CACHE_TTL_MS = 60_000;
+let agencyCache: { text: string; expiresAt: number } | null = null;
+
+function rankRisk(level: "low" | "medium" | "high"): number {
+  return level === "low" ? 0 : level === "medium" ? 1 : 2;
+}
+
+function formatToolLine(e: ToolRegistryEntry): string {
+  const desc = e.description.replace(/\s+/g, " ").slice(0, 80);
+  const flags: string[] = [e.category];
+  flags.push(`${e.risk_level} risk`);
+  if (e.requires_confirm) flags.push("requires_confirm");
+  return `- ${e.tool_id} [${flags.join(", ")}] : ${desc}`;
+}
+
+export function buildAgencySection(): string {
+  const now = Date.now();
+  if (agencyCache && agencyCache.expiresAt > now) return agencyCache.text;
+
+  let entries: ToolRegistryEntry[] = [];
+  try {
+    entries = listAll();
+  } catch {
+    entries = [];
+  }
+  const ready = entries
+    .filter((e) => e.install_status === "ready")
+    .sort((a, b) => {
+      const r = rankRisk(a.risk_level) - rankRisk(b.risk_level);
+      if (r !== 0) return r;
+      const c = a.category.localeCompare(b.category);
+      if (c !== 0) return c;
+      return a.tool_id.localeCompare(b.tool_id);
+    })
+    .slice(0, 30);
+
+  const toolsBlock = ready.length === 0
+    ? "(aucun tool installé pour l'instant — propose un workflow vide ou réponds normalement)"
+    : ready.map(formatToolLine).join("\n");
+
+  const text = `## Agency — tu peux AGIR via workflows
+
+Tu as accès à des tools réels via le workflow engine de boby. Si la demande de Bibi requiert UNE ACTION (créer, supprimer, envoyer, déployer, lire un fichier, exécuter une commande, etc.), tu DOIS proposer un workflow exécutable au lieu d'expliquer la procédure à Bibi.
+
+Tools disponibles (extrait, ${ready.length}/${entries.length} listés) :
+${toolsBlock}
+
+### Format de réponse quand une action est requise
+
+Réponds en TEXTE NORMAL (résumé de ce que tu vas faire), puis termine ta réponse par UN SEUL bloc :
+
+\`\`\`workflow
+{
+  "goal": "<description courte de l'objectif>",
+  "summary": "<une phrase pour le bandeau d'approbation>",
+  "steps": [
+    {"step": 1, "tool_id": "<tool_id exact de la liste ci-dessus>", "args": {"<clé>": "<valeur>"}, "depends_on": []},
+    {"step": 2, "tool_id": "<...>", "args": {"<...>": "<...>"}, "depends_on": [1]}
+  ]
+}
+\`\`\`
+
+Règles strictes :
+- Les clés JSON sont en anglais et figées : \`goal\`, \`summary\`, \`steps\`, \`step\`, \`tool_id\`, \`args\`, \`depends_on\`.
+- \`tool_id\` doit correspondre EXACTEMENT à un id de la liste ci-dessus (le serveur rejette les autres).
+- N'invente pas de tool_id : si rien dans la liste ne convient, dis-le clairement au lieu de bricoler.
+- \`depends_on\` est un tableau d'index de steps précédents (vide pour le premier).
+- Ne tague PAS toi-même \`requires_confirm\` : le serveur le calcule depuis le registry.
+- Bibi recevra un bouton [Approuver] et c'est lui qui décide. Tu ne déclenches rien tout seul.
+
+Si la demande est purement informative (question, conseil, explication), réponds normalement SANS bloc workflow.`;
+
+  agencyCache = { text, expiresAt: now + AGENCY_CACHE_TTL_MS };
+  return text;
+}
+
+// Test helper : invalider le cache (utile pour les tests qui modifient registry)
+export function _invalidateAgencyCache(): void {
+  agencyCache = null;
+}
+
 export function flattenPrompt(req: AskRequest): string {
   const parts: string[] = [];
   const constitution = loadConstitution();
   if (constitution) parts.push(`[Constitution boby]\n${constitution}`);
+  parts.push(`[Agency]\n${buildAgencySection()}`);
   if (req.system) parts.push(`[Consigne]\n${req.system}`);
   const cleanHistory = filterHistory(req.history);
   if (cleanHistory.length > 0) {
@@ -69,6 +162,7 @@ export function toRoleMessages(req: AskRequest): RoleMessage[] {
   // On merge constitution + req.system en 1 seul message system.
   const systemParts: string[] = [];
   if (constitution) systemParts.push(`[Constitution boby]\n${constitution}`);
+  systemParts.push(buildAgencySection());
   if (req.system) systemParts.push(req.system);
   if (systemParts.length > 0) {
     msgs.push({ role: "system", content: systemParts.join("\n\n") });

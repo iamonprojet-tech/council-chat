@@ -8,6 +8,7 @@ import type { Message } from "../lib/types.ts";
 import { isApprovalText } from "../lib/consensus.ts";
 import { useUIStore } from "../store/uiStore.ts";
 import { AILogo } from "./AILogo.tsx";
+import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 
 // Lazy-load language grammars to keep the initial JS bundle small.
 // highlight.js/lib/common pulls ~35 langs (~170KB minified); lib/core ships none.
@@ -297,6 +298,10 @@ function MessageBubble({ m, showThinking }: { m: Message; showThinking: boolean 
               {m.tier === 0 ? "mock" : "CLI"}
             </span>
           </div>
+        )}
+        {/* PR-AGENCY v0.93.0 — bandeau workflow si meta.workflow_id présent */}
+        {!isUser && m.meta && typeof (m.meta as { workflow_id?: unknown }).workflow_id === "string" && (
+          <WorkflowApprovalBanner meta={m.meta} />
         )}
         {hasThinking && <ThinkingBlock text={m.thinking as string} />}
         <div className={`msg__body ${m.status === "error" ? "msg__body--err" : ""}`}>

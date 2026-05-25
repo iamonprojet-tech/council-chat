@@ -30,6 +30,7 @@ import { withMemoryPrefix } from "./memory/inject.ts";
 import { withMemoryV2Prefix } from "./memory_v2/inject.ts";
 import { withBobyContextPrefix } from "./prompts/boby_context.ts";
 import { decideAsi01Routing } from "./safety/index.ts";
+import { tryCreateProposalFromMessage } from "./workflows/from_chat.ts";
 
 /** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
  *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
@@ -68,6 +69,8 @@ async function runConnector(
   role: Message["role"] = "assistant",
   /** PR4 — si fourni, prefixe le system prompt du Project Memory Context Pack. */
   projectId: string | null = null,
+  /** PR-AGENCY v0.93.0 — si true, parse la réponse pour proposer un workflow. */
+  parseProposal: boolean = false,
 ): Promise<Message> {
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
@@ -127,6 +130,51 @@ async function runConnector(
     updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
     emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
     log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
+
+    // PR-AGENCY v0.93.0 — Si le caller (mode direct ou synthèse Boss) a
+    // demandé de parser une proposal, on tente l'extraction. Pas de throw
+    // si parse échoue : l'IA peut juste avoir répondu en mode informatif.
+    if (parseProposal && content.length > 0) {
+      try {
+        const attempt = tryCreateProposalFromMessage({
+          user_id: "bibi",
+          content,
+          message_id: msg.id,
+          conversation_id: conversationId,
+        });
+        if (attempt.ok && attempt.workflow) {
+          // Stocker workflow_id dans meta du message pour que l'UI puisse
+          // résoudre et afficher le bandeau d'approval.
+          const meta = {
+            workflow_id: attempt.workflow.id,
+            workflow_summary: attempt.workflow.title,
+            workflow_n_steps: attempt.workflow.dag.length,
+            workflow_payload_sha256: attempt.workflow.payload_sha256,
+            workflow_expires_at: attempt.workflow.expires_at,
+          };
+          updateMessage(msg.id, { meta });
+          emit({
+            type: "workflow.proposed",
+            messageId: msg.id,
+            workflowId: attempt.workflow.id,
+            summary: attempt.workflow.title,
+            nSteps: attempt.workflow.dag.length,
+            payloadSha256: attempt.workflow.payload_sha256,
+          } as unknown as Parameters<Emit>[0]);
+          log("workflow.proposed", { workflow_id: attempt.workflow.id, n_steps: attempt.workflow.dag.length });
+        } else if (attempt.parse_error || attempt.validation_error) {
+          // Log mais ne bloque pas : l'utilisateur voit la réponse normale.
+          log("workflow.proposal.reject", {
+            connector: c.id,
+            parse_error: attempt.parse_error,
+            validation_error: attempt.validation_error,
+          });
+        }
+      } catch (err) {
+        log("workflow.proposal.exception", { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
     return { ...msg, content, status: "done", thinking: finalThinking };
   } catch (err) {
     if (err instanceof CooldownError) {
@@ -337,6 +385,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     const projectId: string | null = conv.project_id ?? null;
 
     if (mode === "direct") {
+      // PR-AGENCY v0.93.0 — En mode direct, on parse les proposals workflow.
+      // L'IA seule peut donc proposer une action exécutable.
       await Promise.all(
         participants.map((c) =>
           runConnector(
@@ -347,6 +397,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
             emit,
             "assistant",
             projectId,
+            true, // parseProposal
           ),
         ),
       );
@@ -792,6 +843,10 @@ async function runBoss(
     `\n` +
     `Plan initial:\n---\n${plan}\n---`;
 
+  // PR-AGENCY v0.93.0 — La synthèse du chef en mode Boss est PARSABLE pour
+  // proposal de workflow. Les auditeurs (round 2) ne le sont pas, eux ne
+  // proposent que des critiques. Seul le plan FINAL du chef peut devenir
+  // un workflow exécutable.
   await runConnector(
     chef,
     conversationId,
@@ -800,6 +855,7 @@ async function runBoss(
     emit,
     "assistant",
     projectId,
+    true, // parseProposal — synthèse du chef uniquement
   );
 
   insertAuditEvent("boss.done", "orchestrator", {
