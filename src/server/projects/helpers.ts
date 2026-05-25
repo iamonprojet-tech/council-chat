@@ -10,11 +10,16 @@
 //     cycle de vie projet (launched, build_started, deployed, failed, etc.).
 
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, relative, isAbsolute } from "node:path";
 import { insertAuditEvent } from "../db.ts";
 import { getCredentialValue } from "../mcp/gateway/credentials.ts";
 
 const PROJECTS_ROOT_DEFAULT = "/var/lib/boby/projects";
+
+// Fix audit agy : path traversal. Le project_id doit être strictement
+// alphanumérique (+ tirets/underscores) pour empêcher toute injection ../
+// ou /absolute/path. Tout caractère hors regex → throw.
+const PROJECT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 
 export function projectsRoot(): string {
   return process.env.BOBY_PROJECTS_ROOT ?? PROJECTS_ROOT_DEFAULT;
@@ -30,26 +35,31 @@ export function projectsRoot(): string {
  * manque, on garde la string brute (le dispatcher en aval renverra une
  * erreur explicite à l'exécution).
  */
+function resolveSingleValue(v: unknown, user_id: string): unknown {
+  if (typeof v === "string" && v.startsWith("creds:")) {
+    const refKey = v.slice("creds:".length);
+    const [service, field] = refKey.split(".", 2);
+    if (!service || !field) return v;
+    const value = getCredentialValue(user_id, service, field);
+    return value ?? v;
+  }
+  if (Array.isArray(v)) {
+    // Fix audit agy : étendre la résolution aux éléments d'array.
+    return v.map((item) => resolveSingleValue(item, user_id));
+  }
+  if (v && typeof v === "object") {
+    return resolveCredsRef(v as Record<string, unknown>, user_id);
+  }
+  return v;
+}
+
 export function resolveCredsRef(
   args: Record<string, unknown>,
   user_id: string,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args)) {
-    if (typeof v === "string" && v.startsWith("creds:")) {
-      const refKey = v.slice("creds:".length);
-      const [service, field] = refKey.split(".", 2);
-      if (!service || !field) {
-        out[k] = v; // invalide, on laisse tel quel
-        continue;
-      }
-      const value = getCredentialValue(user_id, service, field);
-      out[k] = value ?? v;
-    } else if (v && typeof v === "object" && !Array.isArray(v)) {
-      out[k] = resolveCredsRef(v as Record<string, unknown>, user_id);
-    } else {
-      out[k] = v;
-    }
+    out[k] = resolveSingleValue(v, user_id);
   }
   return out;
 }
@@ -66,7 +76,17 @@ export function scaffoldProjectDirectory(opts: {
   project_name: string;
   template_id: string;
 }): string {
-  const dir = resolve(projectsRoot(), opts.project_id);
+  // Fix audit agy : valider strictement project_id pour éviter path traversal.
+  if (!PROJECT_ID_RE.test(opts.project_id)) {
+    throw new Error(`invalid project_id "${opts.project_id}" — must match ${PROJECT_ID_RE}`);
+  }
+  const root = projectsRoot();
+  const dir = resolve(root, opts.project_id);
+  // Defense in depth : vérifier que le path résolu reste sous root.
+  const rel = relative(root, dir);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`project_id resolves outside projects root: ${opts.project_id}`);
+  }
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true });
     const readme = `# ${opts.project_name}

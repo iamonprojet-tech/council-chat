@@ -69,3 +69,57 @@ test("emitProjectAuditEvent ne crash pas", () => {
   // qu'aucune exception ne remonte.
   assert.ok(true);
 });
+
+// Fix audit agy
+test("scaffoldProjectDirectory refuse project_id avec ../ (path traversal)", () => {
+  assert.throws(
+    () =>
+      helpers.scaffoldProjectDirectory({
+        project_id: "../etc-passwd",
+        project_name: "evil",
+        template_id: "web-vitrine",
+      }),
+    /invalid project_id/,
+  );
+});
+
+test("scaffoldProjectDirectory refuse project_id avec NUL", () => {
+  assert.throws(
+    () =>
+      helpers.scaffoldProjectDirectory({
+        project_id: "ok\0evil",
+        project_name: "x",
+        template_id: "web-vitrine",
+      }),
+    /invalid project_id/,
+  );
+});
+
+test("scaffoldProjectDirectory refuse project_id avec /", () => {
+  assert.throws(
+    () =>
+      helpers.scaffoldProjectDirectory({
+        project_id: "ok/evil",
+        project_name: "x",
+        template_id: "web-vitrine",
+      }),
+    /invalid project_id/,
+  );
+});
+
+test("resolveCredsRef descend dans les arrays (fix audit agy)", () => {
+  const out = helpers.resolveCredsRef(
+    {
+      labels: ["a", "creds:gh.token"],
+      nested: { tokens: ["creds:notion.api_key", "static"] },
+    },
+    "bibi",
+  );
+  const labels = out.labels as unknown[];
+  assert.equal(labels[0], "a");
+  // Pas de creds stocké → string brute préservée (dispatcher fail au runtime).
+  assert.equal(labels[1], "creds:gh.token");
+  const nested = (out.nested as Record<string, unknown>).tokens as unknown[];
+  assert.equal(nested[0], "creds:notion.api_key");
+  assert.equal(nested[1], "static");
+});
