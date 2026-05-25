@@ -18,6 +18,7 @@ import { spawn as ptySpawn, type IPty } from "node-pty";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { insertAuditEvent } from "../db.ts";
+import { scrubbedEnv } from "../safety/env_scrub.ts";
 import { log } from "../logger.ts";
 
 const ENV_FLAG = "BOBY_TERMINAL_ENABLED";
@@ -96,12 +97,14 @@ export function createTerminalSession(opts: {
   const rows = Math.max(8, Math.min(opts.rows ?? 30, 200));
 
   // PS1 minimaliste pour ne pas dépendre du bashrc de l'utilisateur.
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
+  // scrubbedEnv() retire les creds adapter injectées dynamiquement
+  // (E2B_API_KEY, HIGGSFIELD_API_KEY, ...) pour ne pas les fuiter dans
+  // le terminal interactif. Audit Codex v0.97.2.
+  const env: NodeJS.ProcessEnv = scrubbedEnv({
     TERM: "xterm-256color",
     BOBY_TERMINAL: "1",
     PS1: "\\[\\e[36m\\]boby\\[\\e[0m\\]:\\w$ ",
-  };
+  });
 
   const pty = ptySpawn("/bin/bash", ["--login"], {
     name: "xterm-256color",

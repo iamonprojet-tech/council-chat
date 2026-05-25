@@ -26,6 +26,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { scrubbedEnv } from "../safety/env_scrub.ts";
 
 import { log } from "../logger.ts";
 import { insertAuditEvent } from "../db.ts";
@@ -97,9 +98,11 @@ async function runPython(
   if (!existsSync(scriptAbs)) {
     throw new Error(`script absent: ${scriptAbs}`);
   }
+  // Audit Codex v0.97.2 : scrub des creds adapter pour ne pas les fuiter
+  // vers les jobs classroom Python.
   const child = spawn("python3", [scriptAbs, ...args], {
     cwd: ctx.repoRoot,
-    env: { ...process.env, PYTHONUNBUFFERED: "1" },
+    env: scrubbedEnv({ PYTHONUNBUFFERED: "1" }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   ctx.signal.addEventListener("abort", () => {
