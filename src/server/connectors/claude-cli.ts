@@ -52,7 +52,9 @@ export class ClaudeCliConnector implements Connector {
     const r = await runCli(CLI, args, {
       input: prompt,
       cwd: contextPath,
-      timeoutMs: 30_000,
+      // Brief 1 v0.89.4 — bump 30→60s : Claude CLI peut prendre 30-50s
+      // sur prompts longs (history riche, fast_mode off) → timeout faux positif.
+      timeoutMs: 60_000,
       env: safeEnv(ENV_PROFILES.claude),
     });
     if (r.code !== 0) {
