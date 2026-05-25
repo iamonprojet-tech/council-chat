@@ -3109,3 +3109,57 @@ textarea, input, select { font: inherit; }
 .cc-share-thinking { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; background: transparent; border: 1px solid var(--border-soft, rgba(255,255,255,0.08)); color: var(--muted, #8a8a96); font-size: 11.5px; cursor: pointer; }
 .cc-share-thinking:hover { color: var(--text, #e6e6ec); }
 .cc-share-thinking--on { color: #a78bfa; border-color: rgba(167, 139, 250, 0.4); }
+
+/* === PR-AGENCY v0.93.0 — Workflow approval banner === */
+.wf-banner {
+  margin: 8px 0 10px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #2a2a36);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 13px;
+}
+.wf-banner--pending { border-color: #f59e0b; background: rgba(245, 158, 11, 0.06); }
+.wf-banner--running { border-color: #3b82f6; background: rgba(59, 130, 246, 0.06); }
+.wf-banner--done    { border-color: #10b981; background: rgba(16, 185, 129, 0.07); }
+.wf-banner--failed  { border-color: #ef4444; background: rgba(239, 68, 68, 0.06); }
+.wf-banner--loading { color: var(--muted, #8a8a96); font-style: italic; }
+.wf-banner--error   { border-color: #ef4444; color: #ef4444; }
+
+.wf-banner__head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.wf-banner__title { font-weight: 600; color: var(--text, #e6e6ec); }
+.wf-banner__warn { background: #b91c1c; color: white; padding: 1px 8px; border-radius: 4px; font-size: 11px; }
+
+.wf-banner__meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted, #aaa); margin-bottom: 8px; }
+.wf-banner__summary { color: var(--text, #e6e6ec); }
+.wf-banner__hash { font-family: var(--cc-mono, monospace); opacity: 0.7; }
+.wf-banner__ttl { opacity: 0.85; }
+
+.wf-banner__err { background: rgba(239, 68, 68, 0.1); border-left: 3px solid #ef4444; padding: 4px 8px; margin: 6px 0; font-size: 12px; color: #fca5a5; }
+
+.wf-banner__actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.wf-banner__btn-details, .wf-banner__btn-approve, .wf-banner__btn-reject {
+  padding: 4px 12px; border-radius: 6px; font-size: 12.5px; cursor: pointer;
+  font-family: inherit; border: 1px solid transparent;
+}
+.wf-banner__btn-details { background: transparent; border-color: var(--border, #2a2a36); color: var(--muted, #aaa); }
+.wf-banner__btn-details:hover { color: var(--text, #e6e6ec); border-color: var(--text, #e6e6ec); }
+.wf-banner__btn-approve { background: #10b981; color: white; }
+.wf-banner__btn-approve:hover:not(:disabled) { background: #059669; }
+.wf-banner__btn-reject  { background: #6b7280; color: white; }
+.wf-banner__btn-reject:hover:not(:disabled) { background: #4b5563; }
+.wf-banner__btn-approve:disabled, .wf-banner__btn-reject:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.wf-banner__details { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border, #2a2a36); }
+.wf-banner__goal { font-size: 12.5px; margin-bottom: 8px; color: var(--muted, #aaa); }
+
+.wf-step { display: grid; grid-template-columns: 24px 1fr auto auto; gap: 8px; align-items: start; padding: 4px 0; font-size: 12px; }
+.wf-step__idx { font-family: var(--cc-mono, monospace); color: var(--muted, #8a8a96); }
+.wf-step__tool { font-family: var(--cc-mono, monospace); color: var(--text, #e6e6ec); }
+.wf-step__status { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: rgba(255,255,255,0.05); color: var(--muted, #aaa); text-transform: uppercase; letter-spacing: 0.05em; }
+.wf-step--done .wf-step__status   { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+.wf-step--failed .wf-step__status { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+.wf-step--running .wf-step__status { background: rgba(59, 130, 246, 0.15); color: #3b82f6; }
+.wf-step__deps { font-size: 11px; color: var(--muted, #8a8a96); }
+.wf-step__args { grid-column: 2 / -1; margin: 2px 0 0 0; padding: 4px 6px; background: rgba(255,255,255,0.03); border-radius: 4px; font-size: 11px; color: var(--muted, #aaa); white-space: pre-wrap; word-break: break-all; font-family: var(--cc-mono, monospace); }
+.wf-step__err { grid-column: 2 / -1; color: #fca5a5; font-size: 11.5px; margin-top: 2px; }
