@@ -97,12 +97,27 @@ export class E2BSandboxAdapter implements ToolAdapter {
         timeoutMs: timeoutMs + 10_000, // 10s grace period for safety
       });
 
-      // Write files before code execution
+      // Fix cross-audit Codex : allowlist files (/tmp/ ou /home/user/, pas de
+      // chemins absolus arbitraires) + limites taille/nombre.
       if (files) {
-        for (const [path, content] of Object.entries(files)) {
-          if (typeof content === "string") {
-            await sandbox.files.write(path, content);
+        const fileEntries = Object.entries(files);
+        if (fileEntries.length > 20) {
+          return { ok: false, error: "max 20 files per call" };
+        }
+        let totalBytes = 0;
+        for (const [path, content] of fileEntries) {
+          if (typeof content !== "string") continue;
+          if (!/^(\/tmp\/|\/home\/user\/)/.test(path) || path.includes("..") || path.includes("\0")) {
+            return { ok: false, error: `file path "${path}" hors allowlist (/tmp/ ou /home/user/, pas de ..)` };
           }
+          if (content.length > 1024 * 1024) {
+            return { ok: false, error: `file "${path}" trop gros (>1 MiB)` };
+          }
+          totalBytes += content.length;
+          if (totalBytes > 4 * 1024 * 1024) {
+            return { ok: false, error: "total files >4 MiB" };
+          }
+          await sandbox.files.write(path, content);
         }
       }
 
@@ -127,13 +142,25 @@ export class E2BSandboxAdapter implements ToolAdapter {
 
       const duration_ms = Date.now() - t0;
 
+      // Fix cross-audit Codex : plafond stdout/stderr 256 KB chacun pour
+      // éviter qu'un run qui imprime "while true" mange toute la mémoire/log.
+      const OUTPUT_CAP_BYTES = 256 * 1024;
+      const capString = (s: string): string => {
+        if (typeof s !== "string") return "";
+        if (s.length <= OUTPUT_CAP_BYTES) return s;
+        return s.slice(0, OUTPUT_CAP_BYTES) + `\n…[tronqué à ${OUTPUT_CAP_BYTES} bytes]`;
+      };
+
       return {
         ok: true,
         data: {
-          stdout: runResult.stdout,
-          stderr: runResult.stderr,
+          stdout: capString(runResult.stdout ?? ""),
+          stderr: capString(runResult.stderr ?? ""),
           exit_code: runResult.exitCode,
           duration_ms,
+          truncated:
+            (runResult.stdout?.length ?? 0) > OUTPUT_CAP_BYTES ||
+            (runResult.stderr?.length ?? 0) > OUTPUT_CAP_BYTES,
         },
       };
     } catch (err) {
@@ -155,7 +182,11 @@ export class E2BSandboxAdapter implements ToolAdapter {
         try {
           await sandbox.kill();
         } catch (closeErr) {
-          // ignore
+          // Fix cross-audit Codex : si kill échoue, on logue au lieu de
+          // swallow silencieux. La microVM survivra jusqu'au timeout E2B
+          // mais on a la trace pour diagnostic / facturation.
+          const msg = closeErr instanceof Error ? closeErr.message : String(closeErr);
+          console.warn("[e2b_sandbox] sandbox.kill() failed:", msg.slice(0, 200));
         }
       }
     }
