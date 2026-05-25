@@ -513,3 +513,69 @@ Restart boby → `/health` répond v0.92.0 ✓, "boby pipeline démarré" dans j
 - Tests isolation cleanup (DB pollution gateway).
 - PR-OMEGA PR-5 AUTO-IMPROVE-V1 v0.93.0 (avec 7 garde-fous, cf PR_OMEGA_MASTER_LOG).
 - PR-NATIVE-SERVICES v0.95.x.
+
+---
+
+## SESSION 25-MAI 2026 — BRIEF 3 v0.93.0 (PR-AGENCY)
+
+### Livré
+
+**Vision livrée** : boby franchit le pont **dialogue → autonomie supervisée**.
+
+- **Phase A** — `connectors/prompt.ts` : section AGENCY injectée dans system message, liste dynamique top 30 tools du registry (ready, risk asc, category, tool_id), cache 60s, format JSON figé clés en anglais (goal/summary/steps).
+- **Phase B** — Parser proposal + integration orchestrator + SAFETY (3 bloquants identifiés en review pré-lancement, tous corrigés) :
+  - `workflows/proposal.ts` : extraction dernier bloc, fence variants tolérés, schema strict, max 20 steps, depends_on cohérent, SHA-256 canonique.
+  - `workflows/from_chat.ts` : validation tools, **`requires_confirm` dérivé du registry** (l'IA ne décide pas).
+  - `workflows/executor.ts` : **safety hook ASI01 avant chaque tool call** (defense-in-depth) + `effectiveSpec` override.
+  - `workflows/routes.ts` : endpoint `/approve` étendu, vérification SHA-256 stocké == dag_json == client (3-way), TTL 1h.
+  - `workflows/store.ts` + `db.ts` : 3 colonnes (`payload_sha256`, `proposal_message_id`, `expires_at`), `expireOldProposals()`.
+  - `orchestrator.ts` : `parseProposal=true` activé en mode **direct** uniquement (puis Boss synthèse en E).
+- **Phase C** — `web/components/WorkflowApprovalBanner.tsx` : bandeau 4 tons, hash 8 chars, countdown TTL, Approuver/Refuser, Détails expandable avec status par step. Polling 2s pendant running. Intégré dans ChatThread.
+- **Phase D** — 5 tests e2e tous OK (`agency_e2e.test.ts`) : Telegram simple, destructif requires_confirm forcé, informatif sans workflow, anti-tampering hash mismatch, TTL expiration.
+- **Phase E** — `runBoss()` round 3 synthèse parseable. Auditeurs round 2 muets.
+- **Phase F** — Ce CDC append + `docs/briefs/PR-AGENCY-25MAI.md` détaillé.
+
+### Améliorations apportées au brief initial (review Sonnet pré-exécution)
+
+3 bloquants identifiés et corrigés AVANT lancement :
+1. **Safety hook absent** → ajouté en B2bis (detectAsi01 par step).
+2. **`requires_confirm` calculé par l'IA** → corrigé : registry tranche.
+3. **Race / substitution** → corrigé : SHA-256 + 3-way match à l'approve.
+
+Plus : bouton Modifier retiré (orphelin), TTL 1h, parser tolérant, mode multi-IA non parsé pour éviter chaos.
+
+### Preuves
+
+```
+$ npm run check                      → 0 erreur
+$ npm run test:workflows             → 35/37 (2 fails pré-existants)
+$ npm run test:connectors            → 30/31 (1 fail pré-existant perf_mode)
+$ npm run build                      → built in 5.37s
+```
+
+### Commits (branche `feat/pr-agency-25mai`)
+
+- `fix(boby-local): max_tokens clamp 16384` (pré-flight)
+- `feat(agency): Phase A — section AGENCY`
+- `feat(agency): Phase B — parser + SAFETY + anti-tampering`
+- `feat(agency): Phase C — UI bandeau approval`
+- `test+feat(agency): Phase D+E — e2e tests + Boss synthèse`
+
+### Décisions Bibi pour la suite (v0.94+)
+
+1. **Tools manquants dans registry** : pour "crée un site et déploie", il faut ajouter `gh.create_repo`, `gh.push`, `vercel.deploy`, etc. C'est le prochain brief.
+2. **Test e2e UI** : pod RunPod stable + supervisor → mode direct Bibi tape "Envoie Telegram hello" → bandeau approval visible → Approve → Telegram reçu.
+3. **Polling vs SSE** : v0.93.0 utilise polling 2s. Si latence ressentie, switch SSE en PR ultérieure.
+
+### Limites / dette honnête
+
+- Bouton "Modifier" non implémenté (volontaire).
+- Polling 2s côté UI (acceptable MVP).
+- Boss replanning auto si workflow.failed : non spécifié, différé.
+- 2 tests pré-existants `live: resume/denied` toujours fail (indépendants).
+
+### Coût
+
+- Inférence Claude Code : ~2h temps mur.
+- API externes : $0 (tests utilisent dispatch override mocké).
+- Cap $15 respecté largement.
