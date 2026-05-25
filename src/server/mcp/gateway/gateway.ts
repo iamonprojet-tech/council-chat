@@ -30,6 +30,9 @@ import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
 import { PlaywrightAdapter } from "./adapters/playwright.ts";
 import { BobyLocalAdapter } from "./adapters/boby_local.ts";
 import { PerplexityAdapter } from "./adapters/perplexity.ts";
+import { GitLocalAdapter } from "./adapters/git_local.ts";
+import { GhLocalAdapter } from "./adapters/gh_local.ts";
+import { NpmLocalAdapter } from "./adapters/npm_local.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -54,6 +57,10 @@ ADAPTERS.set("playwright", new PlaywrightAdapter());
 ADAPTERS.set("boby_local", new BobyLocalAdapter());
 // Brief 1 v0.90.0 — Perplexity adapter (recherche profonde sourced).
 ADAPTERS.set("perplexity", new PerplexityAdapter());
+// P1.1 — dedicated local dev-tool dispatchers. No generic shell fallback.
+ADAPTERS.set("git" as McpServerId, new GitLocalAdapter());
+ADAPTERS.set("gh" as McpServerId, new GhLocalAdapter());
+ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
