@@ -1020,3 +1020,72 @@ Boot clean, port 8787 listen, pas de crash. `npm run check` passe.
 - Retrait du flag `status_already_native` du catalog connectors_marketplace (cleanup mort code) si Bibi le veut.
 - PR-V098 adapter Vercel toujours en file.
 
+---
+
+## Session 26-mai matin — PR-V099 Council Truth + Auto-Repair Réel
+
+**Trigger** : Bibi en plein débat multi-IA voit Qwen "timeout", Kimi "60000ms dépassé", Llama/GLM "PASS" sans contribution. Demande "auto-repair claimé mais j'en ai jamais vu la couleur". Puis : "il faut le faire marcher pour tout ce que contient boby, IA comprise".
+
+### Audit triple-IA (Claude/Gemini/Codex, mode parallèle)
+
+Brief : `/tmp/audit_council_repair.md` — 8 questions ciblées (timeouts, retry policy, fallback, PASS sources, health monitor, UI feedback, council runner, claims doc).
+
+**Convergence 3/3** : timeout 30s tue les reasoning models, `isFatal` capture l'abort interne, PASS silencieux sur erreur, repair API connectors = no-op total. Codex chopé 5 findings uniques (Mistral SDK sans AbortSignal, `perf_mode.ts:156` force `reasoning=high`, `buildDebateDigest` masque les échecs, `buildSessionSummary` approuve avec ERROR, retry ne couvre pas 408/429).
+
+### Phase 1 livrée (`011fbf7`) — bugs council multi-IA
+
+- `openrouter_base.ts` : timeout dynamique 30s normal / 90s si reasoning (nouvelle const `REASONING_TIMEOUT_MS`), retry sur 408/429 avec `Retry-After` header, retry default 3 au lieu de 2
+- `perf_mode.ts` : nouvelle signature `isFatalHttp(err, userSignal?)` qui distingue user abort (fatal) de timeout interne (retry possible)
+- `mistral_api.ts` : `AbortSignal.any([signal, timeoutSignal])` + timeout 60s (avant : SDK sans AbortSignal pouvait coincer le tour)
+- `llama_api.ts` : modèle par défaut → `nousresearch/hermes-3-llama-3.1-405b` (fine-tune anti-hallucination, source OpenRouter rankings April 2026)
+- `{kimi,gemini,claude,codex}-cli.ts` : timeout 60→120s pour débat multi-round
+- `orchestrator.ts:runDiscussion` : sanitize @mentions invalides (retire `@` pour les paths/docs) + différencie PASS volontaire vs erreur connecteur (badge `⚠️ <IA> indisponible`)
+- `judge.ts:buildDebateDigest` : inclut `status:"error"` comme "indisponible — connecteur en erreur" pour que le juge ait conscience du quorum dégradé
+
+### Phase 2 livrée (`cdb6390`) — vrai auto-repair
+
+Nouveau module `src/server/health/circuit_breaker.ts` (pattern standard) :
+- States Closed / Open / Half-Open
+- 3 échecs consécutifs → ouvert, cooldown 30s, exp 2x à chaque ré-ouverture (max 600s)
+- 2 succès consécutifs en half-open → ferme + reset cooldown
+- API : `canCall(id)`, `recordSuccess(id)`, `recordFailure(id, err)`, `getBreakerState(id)`, `resetBreaker(id)`, `listBreakers()`
+
+Hook dans `orchestrator.runConnector` :
+- Avant fetch : si `!canCall(c.id)` → message `⏸️ <IA> en cooldown auto (N échecs, retry dans Xs)` avec status "error" + meta `circuit_open: true`
+- Après succès : `recordSuccess(c.id)`
+- Après échec : `recordFailure(c.id, err)`
+
+`repair.ts:repairConnector()` : reset le breaker pour tous les CLI + API connectors (au lieu de noop). Le prochain appel sert de probe live.
+
+`/api/health/connectors` (GET) : expose maintenant pour chaque IA — `breaker_state`, `breaker_consecutive_failures`, `breaker_cooldown_remaining_ms`, `breaker_last_error`. Plus de mensonge `auto_repair: true`.
+
+`/api/health/connectors/:id/repair` (POST) : nouveau, pour le bouton "force repair" UI futur.
+
+### Audit Phase 1+2 (en cours)
+
+Codex + Gemini en parallèle sur le diff `011fbf7..cdb6390`. Brief : `/tmp/audit_pr_v099_diff.md` — 12 questions ciblées (state machine, race conditions, isFatal contract, retry blocking, AbortSignal.any, sanitize regex, digest downstream, auth /repair endpoint, in-memory state, Hermes model ID, tests manquants, doc CDC).
+
+### Phase 3 (non livrée, scope Phase suivante)
+
+- UI Settings → Health Status panel qui consomme `/api/health/connectors` (WebSocket live + bouton Repair par carte IA)
+- Émission events `agent.retry`, `agent.fallback`, `agent.timeout`, `agent.failed` côté frontend
+- Doc honnête : update `PR-HEALTH-MONITOR.md` ("repair désormais actif via circuit breaker") + `THINKING_GUIDE.md` (claim faux sur partial persistence)
+- Aligner badges UI : "CLI" / "HTTP" / "Mock" au lieu de tout "CLI" pour tier 1
+
+### Phase 4 (PR-V100) — OAuth boby pour extension Manifest V3
+
+Voie 2 validée par Bibi : extension navigateur installable qui pilote ses tabs SaaS déjà loggés (zéro session à stocker, MFA déjà passée, OAuth-like consent par action).
+
+- Endpoints `/api/oauth/authorize` + `/api/oauth/token` + `/api/oauth/refresh`
+- Authorization Code + PKCE (RFC 7636, standard 2026 pour SPA/extensions)
+- Scopes par site (`notion:write`, `slack:read`, etc.)
+- Manifest V3 + offscreen documents pour OAuth flow
+- WebSocket boby ↔ extension via `/api/extension/ws`
+- Pairing initial via token QR code
+
+### Décisions Bibi
+
+- "Auto-repair pour tout ce que contient boby, IA comprise" — pas juste virer le claim, vraiment l'implémenter
+- "Llama performant — vérifie sur le net" → Hermes-3-Llama-3.1-405B confirmé par OpenRouter rankings + recherche web
+- "OAuth qu'on crée nous-mêmes" → Authorization Code + PKCE entre boby et extension (le SaaS reste inchangé)
+
