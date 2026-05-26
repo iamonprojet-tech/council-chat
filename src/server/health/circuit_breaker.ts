@@ -1,0 +1,163 @@
+// PR-V099 Phase 2 — Circuit breaker per-connector.
+//
+// Pattern standard (cf https://www.getmaxim.ai/articles/retries-fallbacks-and-circuit-breakers-in-llm-apps) :
+//   - Closed     = traffic passe normalement
+//   - Open       = traffic bloqué, cooldown exp (30s, 60s, 120s, 240s, max 600s)
+//   - Half-Open  = un seul appel test autorisé après cooldown ; si succès → Closed
+//
+// Audit 3-IA v0.97.2 a confirmé que sans circuit breaker, un connecteur down
+// (Qwen timeout, Kimi crash) est ré-essayé à chaque tour de débat → retry
+// storm + UI saturée d'erreurs. Le breaker garde une mémoire courte des
+// échecs et coupe le robinet temporairement.
+//
+// Une seule instance globale (single-user boby = bibi).
+
+export type BreakerState = "closed" | "open" | "half_open";
+
+interface BreakerEntry {
+  state: BreakerState;
+  consecutiveFailures: number;
+  consecutiveSuccesses: number;
+  openedAt: number | null;
+  cooldownMs: number;
+  lastError: string | null;
+}
+
+const FAILURES_TO_OPEN = 3;
+const BASE_COOLDOWN_MS = 30_000;
+const MAX_COOLDOWN_MS = 600_000;
+const SUCCESSES_TO_CLOSE = 2; // 2 succès en half-open → close
+
+const breakers = new Map<string, BreakerEntry>();
+
+function getOrCreate(connectorId: string): BreakerEntry {
+  let b = breakers.get(connectorId);
+  if (!b) {
+    b = {
+      state: "closed",
+      consecutiveFailures: 0,
+      consecutiveSuccesses: 0,
+      openedAt: null,
+      cooldownMs: BASE_COOLDOWN_MS,
+      lastError: null,
+    };
+    breakers.set(connectorId, b);
+  }
+  return b;
+}
+
+/** Renvoie true si on peut appeler le connecteur (closed ou half_open après cooldown). */
+export function canCall(connectorId: string): boolean {
+  const b = getOrCreate(connectorId);
+  if (b.state === "closed") return true;
+  if (b.state === "half_open") return true;
+  // open : check si cooldown écoulé
+  if (b.openedAt !== null && Date.now() - b.openedAt >= b.cooldownMs) {
+    b.state = "half_open";
+    return true;
+  }
+  return false;
+}
+
+/** À appeler après un succès. Reset failures, ferme le circuit si half_open
+ *  après assez de succès consécutifs. */
+export function recordSuccess(connectorId: string): void {
+  const b = getOrCreate(connectorId);
+  b.consecutiveFailures = 0;
+  b.lastError = null;
+  if (b.state === "half_open") {
+    b.consecutiveSuccesses++;
+    if (b.consecutiveSuccesses >= SUCCESSES_TO_CLOSE) {
+      b.state = "closed";
+      b.consecutiveSuccesses = 0;
+      b.cooldownMs = BASE_COOLDOWN_MS; // reset cooldown
+      b.openedAt = null;
+    }
+  } else {
+    b.consecutiveSuccesses = 0;
+  }
+}
+
+/** À appeler après un échec. Ouvre le circuit après N échecs consécutifs.
+ *  Cooldown exponentiel si déjà ouvert plusieurs fois. */
+export function recordFailure(connectorId: string, err: unknown): void {
+  const b = getOrCreate(connectorId);
+  b.consecutiveSuccesses = 0;
+  b.consecutiveFailures++;
+  b.lastError = err instanceof Error ? err.message : String(err);
+  if (b.state === "half_open") {
+    // Test fail : on ré-ouvre avec cooldown doublé
+    b.state = "open";
+    b.cooldownMs = Math.min(b.cooldownMs * 2, MAX_COOLDOWN_MS);
+    b.openedAt = Date.now();
+  } else if (b.state === "closed" && b.consecutiveFailures >= FAILURES_TO_OPEN) {
+    b.state = "open";
+    b.openedAt = Date.now();
+    // cooldownMs reste à sa valeur courante (base ou exp si déjà passé open)
+  }
+}
+
+/** État courant du connecteur — utile pour UI Settings/Health. */
+export function getBreakerState(connectorId: string): {
+  state: BreakerState;
+  consecutiveFailures: number;
+  lastError: string | null;
+  cooldownRemainingMs: number;
+} {
+  const b = getOrCreate(connectorId);
+  let cooldownRemainingMs = 0;
+  if (b.state === "open" && b.openedAt !== null) {
+    cooldownRemainingMs = Math.max(0, b.cooldownMs - (Date.now() - b.openedAt));
+  }
+  return {
+    state: b.state,
+    consecutiveFailures: b.consecutiveFailures,
+    lastError: b.lastError,
+    cooldownRemainingMs,
+  };
+}
+
+/** Liste tous les breakers connus — pour endpoint /api/health/connectors. */
+export function listBreakers(): Array<{
+  id: string;
+  state: BreakerState;
+  consecutiveFailures: number;
+  lastError: string | null;
+  cooldownRemainingMs: number;
+}> {
+  return Array.from(breakers.entries()).map(([id, _b]) => ({
+    id,
+    ...getBreakerState(id),
+  }));
+}
+
+/** Force le reset d'un breaker (bouton "Force repair" côté UI). */
+export function resetBreaker(connectorId: string): void {
+  const b = getOrCreate(connectorId);
+  b.state = "closed";
+  b.consecutiveFailures = 0;
+  b.consecutiveSuccesses = 0;
+  b.openedAt = null;
+  b.cooldownMs = BASE_COOLDOWN_MS;
+  b.lastError = null;
+}
+
+/** Pour les tests : reset complet. */
+export function _resetAllForTest(): void {
+  breakers.clear();
+}
+
+export class CircuitOpenError extends Error {
+  readonly connectorId: string;
+  readonly cooldownRemainingMs: number;
+  constructor(connectorId: string, cooldownRemainingMs: number) {
+    super(
+      `Connector "${connectorId}" en cooldown (circuit breaker ouvert, retry dans ${Math.ceil(
+        cooldownRemainingMs / 1000,
+      )}s)`,
+    );
+    this.connectorId = connectorId;
+    this.cooldownRemainingMs = cooldownRemainingMs;
+    this.name = "CircuitOpenError";
+  }
+}

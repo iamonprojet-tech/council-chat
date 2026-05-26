@@ -875,6 +875,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
     const { latestConnectorHealth } = await import("./db.ts");
     const { getRepairAttemptsFor } = await import("./health/monitor.ts");
+    // PR-V099 Phase 2 — Expose circuit breaker state pour que l'UI voie le
+    // cooldown actif (au lieu de prétendre via auto_repair:true comme avant).
+    const { getBreakerState } = await import("./health/circuit_breaker.ts");
     const latest = latestConnectorHealth();
     const infos = await allConnectorInfo();
     const data = {
@@ -883,6 +886,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         .filter((c) => !c.hideFromCouncil)
         .map((info) => {
           const row = latest.get(info.id);
+          const breaker = getBreakerState(info.id);
           return {
             id: info.id,
             displayName: info.displayName,
@@ -891,11 +895,25 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
             latency_ms: row?.latency_ms ?? null,
             last_error: row?.error ?? null,
             repair_attempts: getRepairAttemptsFor(info.id),
+            // PR-V099 Phase 2 — Vraie info auto-repair : circuit breaker.
+            breaker_state: breaker.state,
+            breaker_consecutive_failures: breaker.consecutiveFailures,
+            breaker_cooldown_remaining_ms: breaker.cooldownRemainingMs,
+            breaker_last_error: breaker.lastError,
           };
         }),
     };
     healthConnectorsCache = { ts: NOW, data };
     return data;
+  });
+
+  // PR-V099 Phase 2 — Force repair (UI bouton "réinitialiser ce connecteur").
+  // Reset le circuit breaker du connecteur → prochain appel = probe live.
+  app.post<{ Params: { id: string } }>("/api/health/connectors/:id/repair", async (req, reply) => {
+    const { repairConnector } = await import("./health/repair.ts");
+    const result = await repairConnector(req.params.id);
+    healthConnectorsCache = null; // bust cache pour rafraîchir l'UI direct
+    return reply.send({ ok: true, ...result });
   });
 
   app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));

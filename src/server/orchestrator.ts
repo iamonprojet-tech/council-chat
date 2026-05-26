@@ -12,6 +12,7 @@ import {
 } from "./db.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
+import { canCall, getBreakerState, recordFailure, recordSuccess } from "./health/circuit_breaker.ts";
 import { getConnector, getCooldown, isEnabled, setCooldown } from "./connectors/registry.ts";
 import {
   CooldownError,
@@ -111,6 +112,23 @@ async function runConnector(
     return { ...msg, content: note, status: "cooldown" };
   }
 
+  // PR-V099 Phase 2 — Circuit breaker per-connector : si Qwen a timeout 3x
+  // d'affilée, on ne le retape pas pendant 30s. Évite le retry storm sur
+  // un connecteur down et donne du feedback visible à Bibi.
+  if (!canCall(c.id)) {
+    const breakerState = getBreakerState(c.id);
+    const sec = Math.ceil(breakerState.cooldownRemainingMs / 1000);
+    const note = `⏸️ ${c.displayName} en cooldown auto (${breakerState.consecutiveFailures} échecs consécutifs, retry dans ${sec}s)`;
+    updateMessage(msg.id, {
+      content: note,
+      status: "error",
+      meta: { connector_error: true, circuit_open: true, cooldown_remaining_ms: breakerState.cooldownRemainingMs },
+    });
+    emit({ type: "message.done", messageId: msg.id, status: "error" });
+    log("cooldown", { connector: c.id, kind: "circuit_breaker", cooldown_remaining_ms: breakerState.cooldownRemainingMs });
+    return { ...msg, content: note, status: "error" };
+  }
+
   let content = "";
   let thinking = "";
 
@@ -152,6 +170,8 @@ async function runConnector(
     updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
     emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
     log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
+    // PR-V099 Phase 2 — Circuit breaker : succès, reset compteurs.
+    recordSuccess(c.id);
 
     // PR-AGENCY v0.93.0 — Si le caller (mode direct ou synthèse Boss) a
     // demandé de parser une proposal, on tente l'extraction. Pas de throw
@@ -224,6 +244,9 @@ async function runConnector(
     emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
     emit({ type: "message.done", messageId: msg.id, status: "error" });
     log("error", { connector: c.id, error: emsg });
+    // PR-V099 Phase 2 — Circuit breaker : échec, incrémente compteur.
+    // Au 3e échec consécutif, le breaker passe en "open" → 30s cooldown.
+    recordFailure(c.id, err);
     return { ...msg, content: emsg, status: "error" };
   }
 }
