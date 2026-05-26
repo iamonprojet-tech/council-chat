@@ -73,6 +73,7 @@ import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
 import { registerOAuthRoutes } from "./oauth/routes.ts";
+import { registerExtensionOAuthRoutes } from "./oauth/extension.ts";
 import {
   isBobyContextEnabled,
   setBobyContextEnabled,
@@ -501,7 +502,22 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       const isEvalPath =
         process.env.BOBY_EVAL_MODE === "1" && path.startsWith("/api/eval/");
       const isOAuthCallbackPath = path.startsWith("/api/oauth/callback/");
-      if (!PUBLIC_PATHS.has(path) && !isOAuthCallbackPath && !authed && !isEvalPath) {
+      // PR-V100 — Endpoints OAuth pour l'extension : token/refresh/revoke
+      // sont appelés par l'extension Chrome qui n'a pas de cookie session
+      // boby. L'authentification se fait via le code PKCE + refresh token.
+      // En revanche /authorize et /clients restent gated (user session).
+      const isExtensionOAuthPublic =
+        path === "/api/oauth/extension/token" ||
+        path === "/api/oauth/extension/refresh" ||
+        path === "/api/oauth/extension/revoke" ||
+        path === "/api/oauth/extension/register";
+      if (
+        !PUBLIC_PATHS.has(path) &&
+        !isOAuthCallbackPath &&
+        !isExtensionOAuthPublic &&
+        !authed &&
+        !isEvalPath
+      ) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
       }
@@ -1849,6 +1865,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   bootstrapIntegrationsTools();
   // v0.97 — OAuth natif providers utiles (GitHub/Slack/Notion), PKCE + refresh chiffré.
   registerOAuthRoutes(app);
+  registerExtensionOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
   registerWorkflowsRoutes(app);
   // v0.97 — Connectors Marketplace
