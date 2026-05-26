@@ -13,7 +13,7 @@
 
 import { parseWorkflowProposal, type WorkflowProposal } from "./proposal.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
-import { createWorkflow, findRecentPendingProposal } from "./store.ts";
+import { createWorkflow, findRecentPendingProposal, findRecentWorkflowByPayload } from "./store.ts";
 import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
 import { execute } from "./executor.ts";
@@ -58,16 +58,38 @@ export function tryCreateProposalFromMessage(opts: {
 
   const proposal: WorkflowProposal = parsed.proposal;
 
-  // PR-V101 Bug 1 — Dédup council multi-IA : si un workflow pending_approval
-  // avec le même goal existe déjà pour ce user dans la fenêtre de dédup, on
-  // le retourne au lieu d'en créer un nouveau. Évite la cascade de 7-9
+  // PR-V101 Bug 1 — Dédup council multi-IA : si un workflow avec le même
+  // payload_sha256 existe déjà pour ce user dans la fenêtre de dédup, on
+  // le retourne au lieu d'en créer un nouveau. Évite la cascade de N
   // workflows quand le council débat sur une seule demande.
+  //
+  // PR-V101.2 — dédup par payload_sha256 au lieu de goal : les IAs varient
+  // leur formulation ("Lire h1 de" vs "...sur" vs "...via extension") mais
+  // le hash sur les steps canoniques (tool_id + args) est identique.
+  const existingByPayload = findRecentWorkflowByPayload(
+    opts.user_id,
+    proposal.payload_sha256,
+    DEDUP_WINDOW_MS,
+  );
+  if (existingByPayload) {
+    log("workflow.proposal.deduped", {
+      existing_id: existingByPayload.id,
+      existing_status: existingByPayload.status,
+      payload_sha256: proposal.payload_sha256.slice(0, 16),
+      message_id: opts.message_id,
+      via: "payload_sha256",
+    });
+    return { ok: true, workflow: existingByPayload };
+  }
+  // Fallback ancien : dédup par goal exact pour les workflows pre-v101.2
+  // qui n'ont pas de payload_sha256 stocké correctement.
   const existing = findRecentPendingProposal(opts.user_id, proposal.goal, DEDUP_WINDOW_MS);
   if (existing) {
     log("workflow.proposal.deduped", {
       existing_id: existing.id,
       goal: proposal.goal.slice(0, 80),
       message_id: opts.message_id,
+      via: "goal",
     });
     return { ok: true, workflow: existing };
   }

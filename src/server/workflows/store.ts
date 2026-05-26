@@ -299,6 +299,30 @@ export function findRecentPendingProposal(
   return rowToWorkflow(row);
 }
 
+// PR-V101.2 — Dédup par payload_sha256 (= tool_id + args canoniques).
+// Plus robuste que par goal car les IAs varient leur formulation
+// "Lire le h1 de duckduckgo.com" / "...sur duckduckgo.com" / "...via extension"
+// mais le payload_sha256 est identique pour la même action. Cherche tous
+// les statuts non-terminés ET les statuts terminés récents (pour bloquer
+// les re-soumissions trop rapides).
+export function findRecentWorkflowByPayload(
+  user_id: string,
+  payload_sha256: string,
+  withinMs: number,
+): WorkflowRow | null {
+  const cutoff = new Date(Date.now() - withinMs).toISOString();
+  const row = db
+    .prepare(
+      `SELECT * FROM workflows
+       WHERE user_id = ? AND payload_sha256 = ?
+       AND created_at >= ?
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(user_id, payload_sha256, cutoff) as DbWorkflow | undefined;
+  if (!row) return null;
+  return rowToWorkflow(row);
+}
+
 // PR-AGENCY v0.93.0 — passe à "expired" tous les workflows pending_approval
 // dont expires_at est dépassé. À appeler avant tout listing UI / approve.
 // Retourne le nb de workflows expirés.
