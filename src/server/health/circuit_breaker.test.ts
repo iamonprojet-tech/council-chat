@@ -15,10 +15,24 @@ import {
   recordSuccess,
   getBreakerState,
   resetBreaker,
+  releaseProbeInFlight,
   _resetAllForTest,
+  _setOpenedAtForTest,
 } from "./circuit_breaker.ts";
 
 const ID = "test_connector";
+
+/** Force breaker en half_open en bypassant le timing du cooldown.
+ *  Méthode : ouvrir le breaker (3 fails), backdate openedAt loin dans le
+ *  passé, appeler canCall qui détecte cooldown écoulé → half_open + probeInFlight=true. */
+function forceHalfOpen(id: string): void {
+  recordFailure(id, new Error("forced 1"));
+  recordFailure(id, new Error("forced 2"));
+  recordFailure(id, new Error("forced 3"));
+  // backdate à 1h dans le passé pour garantir que le cooldown est écoulé
+  _setOpenedAtForTest(id, Date.now() - 3_600_000);
+  canCall(id); // transition open → half_open
+}
 
 test("breaker démarre en closed", () => {
   _resetAllForTest();
@@ -64,47 +78,43 @@ test("resetBreaker remet à zéro depuis open", () => {
 
 test("anti-thundering-herd : 1 seul probe en half_open", () => {
   _resetAllForTest();
-  // Force open
-  recordFailure(ID, new Error("a"));
-  recordFailure(ID, new Error("b"));
-  recordFailure(ID, new Error("c"));
-  // Force la transition open → half_open en bypassant le cooldown via reset
-  // partiel : on ne peut pas avancer le temps dans node:test, donc on
-  // utilise un connector_id séparé avec un reset complet pour simuler la
-  // transition manuelle.
-  resetBreaker(ID); // closed
-  // Maintenant on met directement en half_open via le mécanisme
-  // canCall + cooldown écoulé. Comme on ne peut pas avancer le temps,
-  // on teste le verrou directement via 2 canCall consécutifs après
-  // mise en half_open simulée.
-  // → On accepte que ce test soit limité (pas de mock du temps) mais
-  //   on vérifie au moins la cohérence probeInFlight après recordSuccess.
-  recordSuccess(ID);
-  assert.equal(canCall(ID), true);
-  assert.equal(canCall(ID), true); // closed → toujours true
+  forceHalfOpen(ID);
+  // Le 1er canCall qui a fait la transition a déjà pris le probe.
+  // Les appels concurrents doivent renvoyer false.
+  assert.equal(getBreakerState(ID).state, "half_open");
+  assert.equal(canCall(ID), false, "concurrent probe doit être refusé");
+  assert.equal(canCall(ID), false, "encore refusé");
 });
 
-test("recordSuccess en half_open : 2 succès → closed + reset cooldown", () => {
+test("recordSuccess en half_open : 1er succès garde half_open, 2e ferme", () => {
   _resetAllForTest();
-  // Simuler : open → cooldown écoulé → half_open. Sans contrôle du temps,
-  // on bidouille en utilisant resetBreaker partiel via _resetAllForTest.
-  // Test plus simple : valider la logique recordSuccess seule.
-  recordFailure(ID, new Error("a"));
-  recordFailure(ID, new Error("b"));
-  recordFailure(ID, new Error("c"));
-  // À ce stade : state=open. Le test direct de half_open nécessiterait
-  // un mock du timer Date.now(), hors scope. On valide au moins le reset.
-  resetBreaker(ID);
+  forceHalfOpen(ID);
+  recordSuccess(ID); // 1er succès en half_open
+  assert.equal(getBreakerState(ID).state, "half_open");
+  // Le probe est libéré, un nouveau peut prendre
+  assert.equal(canCall(ID), true);
+  recordSuccess(ID); // 2e succès → closed
   assert.equal(getBreakerState(ID).state, "closed");
 });
 
 test("recordFailure en half_open ré-ouvre avec cooldown doublé", () => {
-  // Test conceptuel : on ne peut pas atteindre half_open sans avancer le
-  // temps. On valide au moins que la logique "consecutiveFailures incrément
-  // par failure" tient depuis l'état closed.
   _resetAllForTest();
-  for (let i = 0; i < 3; i++) recordFailure(ID, new Error(`fail ${i}`));
-  const s1 = getBreakerState(ID);
-  assert.equal(s1.state, "open");
-  assert.equal(s1.consecutiveFailures, 3);
+  forceHalfOpen(ID);
+  const before = getBreakerState(ID);
+  assert.equal(before.state, "half_open");
+  recordFailure(ID, new Error("probe failed"));
+  const after = getBreakerState(ID);
+  assert.equal(after.state, "open");
+  // cooldown doublé : 30s → 60s
+  assert.equal(after.cooldownRemainingMs > 30_000, true, "cooldown doit être >30s (doublé)");
+});
+
+test("releaseProbeInFlight libère sans toucher au state", () => {
+  _resetAllForTest();
+  forceHalfOpen(ID);
+  assert.equal(getBreakerState(ID).state, "half_open");
+  assert.equal(canCall(ID), false); // probe pris
+  releaseProbeInFlight(ID);
+  assert.equal(getBreakerState(ID).state, "half_open"); // state inchangé
+  assert.equal(canCall(ID), true); // probe re-dispo
 });

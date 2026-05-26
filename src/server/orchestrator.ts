@@ -12,7 +12,7 @@ import {
 } from "./db.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
-import { canCall, getBreakerState, recordFailure, recordSuccess } from "./health/circuit_breaker.ts";
+import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
 import { getConnector, getCooldown, isEnabled, setCooldown } from "./connectors/registry.ts";
 import {
   CooldownError,
@@ -248,11 +248,17 @@ async function runConnector(
     // Audit Codex P2 : si l'erreur vient d'un abort utilisateur (Bibi a
     // cliqué Stop), on ne doit PAS polluer le breaker. Sinon 3 stops
     // user → connecteur ouvert à tort.
+    // Audit Gemini Phase 3 P1.2 : si on était en probe half_open, le
+    // verrou probeInFlight doit être libéré sinon le connecteur reste
+    // stuck à vie. releaseProbeInFlight() libère le flag sans toucher
+    // au state ni aux compteurs.
     const isUserAbort =
       req.signal?.aborted === true ||
       (err instanceof Error &&
         /aborted by user|user.?abort/i.test(err.message));
-    if (!isUserAbort) {
+    if (isUserAbort) {
+      releaseProbeInFlight(c.id);
+    } else {
       recordFailure(c.id, err);
     }
     return { ...msg, content: emsg, status: "error" };
@@ -563,8 +569,11 @@ async function runDebate(
 
   // --- Round 3 : synthèse du juge ---
   emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge" });
-  // Audit Codex P2 : si le juge demandé est en breaker open, on fallback
-  // sur un participant sain. Sinon le round 3 est juste un message d'erreur.
+  // Audit Codex P2 + Phase 3.1 P1 : si le juge demandé est en breaker open,
+  // on fallback sur un participant sain. Sinon le round 3 est juste un
+  // message d'erreur. IMPORTANT : on utilise getBreakerState() (read-only)
+  // au lieu de canCall() (side-effect prend le probe en half_open), sinon
+  // runConnector reçoit un probe déjà pris → deadlock half_open.
   const judgeFallbackOrder = [
     input.judgeId,
     "claude",
@@ -575,7 +584,7 @@ async function runDebate(
   let judge: Connector | null = null;
   for (const id of judgeFallbackOrder) {
     const cand = participants.find((c) => c.id === id);
-    if (cand && canCall(cand.id)) {
+    if (cand && getBreakerState(cand.id).state !== "open") {
       judge = cand;
       break;
     }
@@ -745,15 +754,18 @@ async function runDiscussion(
       // tel quel (juste affichés bruts si pas de mention IA valide).
       const validIds = new Set(participants.map((p) => p.id));
       const validNames = new Set(participants.map((p) => p.displayName.toLowerCase()));
+      // Audit Gemini Phase 3 P1.1 : `\b` matchait entre `e` et `/` →
+      // `@scope/pkg` (npm) était strippé en `scope/pkg`. Fix : lookahead
+      // explicite sur whitespace, fin de chaîne, ou ponctuation finale
+      // (exclut `/` et `.` mid-word qui signalent path/scope).
       const cleaned = m.content.replace(
-        /(^|[\s,;:(\[<])@([a-zA-Z][a-zA-Z0-9_]{0,30})(?=\b|$)/g,
-        (full, prefix: string, name: string) => {
+        /(^|[\s,;:(\[<])@([a-zA-Z][a-zA-Z0-9_]{0,30})(?=$|[\s,;:!?])/g,
+        (_full, prefix: string, name: string) => {
           const lower = name.toLowerCase();
           if (validIds.has(name) || validIds.has(lower) || validNames.has(lower)) {
             return `${prefix}@${name}`; // mention valide, garder le @
           }
           return `${prefix}${name}`; // mention invalide simple, retirer le @
-          void full;
         },
       );
       if (cleaned !== m.content) {
@@ -832,11 +844,13 @@ async function runBoss(
   // PR-PERF v0.94.0 — boby-local retiré du pool, fallback ajusté.
   // PR-V099 Phase 3 (audit Codex P2) : skip les chefs en breaker open,
   // sinon le mode boss devient juste un message d'erreur.
+  // Phase 3.1 (audit Codex P1) : utiliser getBreakerState() (read-only)
+  // au lieu de canCall() qui prend le probe et provoque deadlock.
   const fallbackOrder = [preferredChefId, "claude", "codex", "gemini"];
   let chef: Connector | null = null;
   for (const id of fallbackOrder) {
     const c = participants.find((p) => p.id === id);
-    if (c && canCall(c.id)) {
+    if (c && getBreakerState(c.id).state !== "open") {
       chef = c;
       break;
     }
@@ -844,7 +858,7 @@ async function runBoss(
   // Fallback élargi : n'importe quel participant sain
   if (!chef) {
     for (const c of participants) {
-      if (canCall(c.id)) {
+      if (getBreakerState(c.id).state !== "open") {
         chef = c;
         break;
       }

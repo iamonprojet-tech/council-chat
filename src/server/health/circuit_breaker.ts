@@ -161,6 +161,23 @@ export function resetBreaker(connectorId: string): void {
   b.probeInFlight = false;
 }
 
+/** Libère uniquement le flag probeInFlight, sans toucher au state ni aux
+ *  compteurs. À appeler quand un probe a été interrompu pour une raison
+ *  qui ne reflète pas la santé du connecteur (user abort, par exemple).
+ *  Audit Gemini Phase 3 P1.2 : sans cette fonction, un user abort en
+ *  half_open laissait le verrou bloqué → connecteur stuck à vie. */
+export function releaseProbeInFlight(connectorId: string): void {
+  const b = getOrCreate(connectorId);
+  b.probeInFlight = false;
+}
+
+/** Pour les tests : avance manuellement openedAt pour simuler le passage
+ *  du temps sans avoir à wait le cooldown réel. */
+export function _setOpenedAtForTest(connectorId: string, ts: number | null): void {
+  const b = getOrCreate(connectorId);
+  b.openedAt = ts;
+}
+
 /** Pour les tests : reset complet. */
 export function _resetAllForTest(): void {
   breakers.clear();
