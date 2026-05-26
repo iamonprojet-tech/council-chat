@@ -82,11 +82,13 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
       // Check if credentials exist
       const hasCreds = credentials.some(c => c.service_name === entry.id);
 
+      // v0.97.2 PR-MARKETPLACE-TRUTH : le flag status_already_native ne bypass
+      // plus le check. tools_registry (alimenté par les 2 bootstraps avec vérif
+      // creds réelle) est la seule source de vérité. Une carte "ready" implique
+      // un tool concrètement appelable, pas juste un slot vide dans le catalog.
       let status: "ready" | "pending" | "not_installed" | "disabled" = "not_installed";
       if (entry.coming_soon) {
         status = "disabled";
-      } else if (entry.status_already_native) {
-        status = "ready";
       } else if (isInstalled || mcpStatus === "ready" || (entry.auth_type === "api_key" && hasCreds)) {
         status = "ready";
       } else if (mcpStatus === "pending") {

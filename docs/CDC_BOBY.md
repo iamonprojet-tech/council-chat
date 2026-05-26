@@ -968,3 +968,55 @@ $ test live multi-IA             → 6/10 IAs proposent workflow valide e2b_sand
 - **Boss mode Chef replanner auto** : si workflow.failed, relance Chef avec contexte.
 - **Vague 2 Voice + Inngest** : repoussée selon audit (priorité faible vs F memory).
 
+---
+
+## Session 26-mai matin — PR-V097.2 PR-MARKETPLACE-TRUTH
+
+**Trigger** : Bibi : "je penses qu il y a un bug beaucoup sont afficher configurer alors que je n ai meme pas de compte chez eux".
+
+### Symptôme
+
+UI marketplace affichait `ready` (configuré) pour slack, telegram, pennylane, browser_agent — alors qu'aucune cred n'était stockée et qu'aucune `*_BOT_TOKEN` n'est en `.env`. Conséquence : les IAs voyaient ces tools comme dispo, proposaient des workflows incluant `slack.post_message` etc., et l'exécution failait avec "bot_token absent" côté integrations/service.ts:invokeTool.
+
+### Diagnostic (DB prod council-chat-class/data/council.sqlite)
+
+Le mensonge venait de deux endroits :
+
+1. **`src/server/integrations/bootstrap.ts`** marquait `install_status: "ready"` dès que `spec.status === "live"` dans le catalog integrations, **sans** vérifier si les `fields` required avaient une cred stockée dans tools_credentials. Touchait : slack, telegram, pennylane.
+2. **`src/server/connectors_marketplace/routes.ts`** calculait le status UI avec un short-circuit `if (entry.status_already_native) { status = "ready" }` **avant** la vérif `hasCreds/isInstalled`. Touchait : github (OK), slack, telegram, pennylane, tavily, perplexity, higgsfield (les 3 derniers ont l'env var serveur, donc cohérent fonctionnellement mais sémantique fausse).
+
+### Fix
+
+- `src/server/integrations/bootstrap.ts` : nouveau helper `hasAllRequiredCreds(spec)` qui boucle sur `spec.fields.required` et appelle `getCredentialValue(SINGLE_USER, spec.id, field.name)`. `install_status = "ready"` ssi `spec.status === "live" && credsReady`.
+- `src/server/connectors_marketplace/routes.ts` : retrait du bypass `status_already_native`. Le calc devient : `coming_soon → disabled` ; `isInstalled || mcpStatus===ready || (api_key && hasCreds) → ready` ; `mcpStatus===pending → pending` ; sinon `not_installed`. `tools_registry` redevient source de vérité unique.
+
+### Vérification (post-restart)
+
+```
+$ kill -INT 1818148 && nohup npm start &
+$ tail boby log → "backend prêt port 8787", "telegram: TELEGRAM_BOT_TOKEN absent, module désactivé"
+$ sqlite3 data/council.sqlite "SELECT server_id, install_status FROM tools_registry ..."
+  ready    : github (composio 12 tools), higgsfield, e2b_sandbox, tavily
+  pending  : slack, telegram, pennylane, perplexity, gmail, stripe, shopify, notion, linear, aws, indy, sp_api, supabase
+  ready (faux) : browser_agent (mais coming_soon=true → UI affiche "Bientôt", pas critique)
+```
+
+Boot clean, port 8787 listen, pas de crash. `npm run check` passe.
+
+### Limites / dette laissée
+
+- **browser_agent** marqué ready dans tools_registry car `src/server/mcp/gateway/bootstrap.ts` ne mappe pas ses 2 vars (BROWSERBASE_API_KEY + BROWSERBASE_PROJECT_ID) dans ADAPTER_ENV_VAR (single-var only). UI pas impactée (coming_soon: true). Fix futur : étendre ADAPTER_ENV_VAR pour adapters multi-var (browser_agent + composio_github COMPOSIO_API_KEY/COMPOSIO_GITHUB_USER_ID).
+- **status_already_native** dans `connectors_marketplace/catalog.ts` reste sur 7 cartes (github/slack/telegram/pennylane/tavily/perplexity/higgsfield) mais est neutralisé dans routes.ts. Cleanup catalog → PR-V097.3 si besoin de propreté.
+- **Test live tool call** : skipped (auth requis sur /api/mcp/call). DB cohérence post-restart suffit comme preuve.
+
+### Décisions
+
+- Source de vérité unique = `tools_registry` (alimenté par les 2 bootstraps avec vérif réelle). Tout autre flag (`status_already_native`, etc.) est cosmétique.
+- Single-user `bibi` codé en dur dans `integrations/bootstrap.ts` (cohérent avec assumption boby mono-user déjà documentée).
+
+### Reste à faire (next session)
+
+- Test live un tool ready (tavily.search ou higgsfield.generate_video) pour confirmer end-to-end après merge.
+- Retrait du flag `status_already_native` du catalog connectors_marketplace (cleanup mort code) si Bibi le veut.
+- PR-V098 adapter Vercel toujours en file.
+
