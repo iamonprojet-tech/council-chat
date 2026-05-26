@@ -29,7 +29,10 @@ import {
 } from "./perf_mode.ts";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+// PR-V099 — Timeout dynamique : reasoning models peuvent prendre 40-90s,
+// les non-reasoning restent à 30s. Override via opts.timeoutMs.
 const DEFAULT_TIMEOUT_MS = 30_000;
+const REASONING_TIMEOUT_MS = 90_000;
 
 export interface OpenAIChatOptions {
   /** URL complète de l'endpoint /chat/completions (incluant /v1/). */
@@ -135,7 +138,14 @@ export function resolveRoute(p: ResolveRouteParams): ResolvedRoute {
 export async function* streamOpenAICompatible(
   opts: OpenAIChatOptions,
 ): AsyncIterable<ReplyChunk> {
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  // PR-V099 — Timeout dynamique : si includeReasoning != false ET on tape
+  // OpenRouter (qui ajoute la latence reasoning), on bump à 90s. Sinon 30s.
+  // Audit 3-IA : Qwen3.6/DeepSeek/GLM avec reasoning dépassent souvent 30s,
+  // d'où les abort timeouts visibles à Bibi en plein débat.
+  const isReasoningCall =
+    opts.includeReasoning !== false && isOpenRouter(opts.baseUrl);
+  const defaultTimeoutMs = isReasoningCall ? REASONING_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? defaultTimeoutMs);
   const combined = opts.signal
     ? AbortSignal.any([opts.signal, timeout])
     : timeout;
@@ -183,8 +193,11 @@ export async function* streamOpenAICompatible(
   }
 
   const url = `${opts.baseUrl.replace(/\/$/, "")}/chat/completions`;
-  // PR-C v0.89.1 — Retry avec exponential backoff (5 tentatives, 2^attempt * 100ms + jitter).
-  // Skip retry sur 401/403/404/abort (non récupérables).
+  // PR-C v0.89.1 + PR-V099 — Retry exponentiel.
+  // Retry sur : 5xx, 408 Request Timeout, 429 rate-limit (avec Retry-After
+  // si fourni), AbortError quand abort vient du timeout interne (pas de
+  // l'utilisateur — détecté via opts.signal.aborted).
+  // Audit 3-IA : sans retry sur 429, OpenRouter rate-limit kill l'IA.
   const res = await retryWithBackoff(
     () =>
       fetch(url, {
@@ -193,16 +206,26 @@ export async function* streamOpenAICompatible(
         body: JSON.stringify(body),
         signal: combined,
       }).then(async (r) => {
-        if (!r.ok && r.status >= 500) {
-          // Throw pour déclencher retry sur 5xx
+        if (!r.ok && (r.status >= 500 || r.status === 408 || r.status === 429)) {
+          // 429 : respecter Retry-After si présent (limite à 30s pour pas bloquer trop longtemps)
+          if (r.status === 429) {
+            const ra = r.headers.get("retry-after");
+            if (ra) {
+              const sec = Number.parseInt(ra, 10);
+              if (Number.isFinite(sec) && sec > 0) {
+                const waitMs = Math.min(sec * 1000, 30_000);
+                await new Promise((res) => setTimeout(res, waitMs));
+              }
+            }
+          }
           throw new Error(`HTTP ${r.status} retriable`);
         }
         return r;
       }),
     {
-      maxAttempts: perfMode ? 5 : 2,
+      maxAttempts: perfMode ? 5 : 3, // PR-V099 : minimum 3 retry par défaut (était 2)
       signal: combined,
-      isFatal: isFatalHttp,
+      isFatal: (err) => isFatalHttp(err, opts.signal),
     },
   );
 

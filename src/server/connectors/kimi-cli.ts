@@ -51,7 +51,9 @@ export class KimiCliConnector implements Connector {
       ],
       // Brief 1 v0.89.4 — bump 30→60s : kimi-cli stream-json + thinking
       // bloque 25-40s sur prompts longs.
-      { timeoutMs: 60_000, env: safeEnv(ENV_PROFILES.kimi) },
+      // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
+      // (vu en live, "Délai dépassé 60000 ms pour kimi").
+      { timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.kimi) },
     );
     if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
       throw new Error(

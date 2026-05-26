@@ -685,6 +685,24 @@ async function runDiscussion(
     spokenMessages.push(m);
 
     if (m.status === "done") {
+      // PR-V099 — Sanitize @mentions invalides : si une IA tague un path
+      // de fichier (e.g. @src/server/connectors/claude-cli.ts), on retire
+      // le @ pour ne garder que le texte. Évite les faux tags qui polluent
+      // l'UI (audit Bibi : Gemini tag souvent des paths comme des @mention).
+      const validIds = new Set(participants.map((p) => p.id));
+      const validNames = new Set(participants.map((p) => p.displayName.toLowerCase()));
+      const cleaned = m.content.replace(/@([\w/.\-]+)/g, (full, name: string) => {
+        const lower = name.toLowerCase();
+        if (validIds.has(name) || validIds.has(lower) || validNames.has(lower)) {
+          return full; // mention valide, garder le @
+        }
+        return name; // mention invalide (path, doc, etc.), retirer le @
+      });
+      if (cleaned !== m.content) {
+        updateMessage(m.id, { content: cleaned, status: "done" });
+        m.content = cleaned;
+      }
+
       const trimmed = m.content.trim();
       const isPass = /^PASS\b\.?$/i.test(trimmed) || trimmed === "";
       if (isPass) {
@@ -704,8 +722,19 @@ async function runDiscussion(
       }
       lastSpeakerId = nextSpeaker.id;
     } else {
-      // Erreur connecteur : on traite comme un pass pour ne pas boucler.
+      // PR-V099 — Erreur connecteur : différencier visiblement d'un PASS
+      // volontaire. Avant, l'UI affichait silencieusement "passe son tour"
+      // alors que l'IA avait timeout/crashé → Bibi croyait que ces IAs
+      // n'avaient rien à dire. Maintenant on affiche le vrai motif.
       consecutivePasses++;
+      const errorMsg = m.content && m.content.trim().length > 0
+        ? m.content.trim()
+        : "indisponible (timeout ou erreur connecteur)";
+      updateMessage(m.id, {
+        content: `⚠️ ${nextSpeaker.displayName} ${errorMsg}`,
+        status: "error",
+        meta: { ...(m.meta ?? {}), connector_error: true },
+      });
       lastSpeakerId = nextSpeaker.id;
     }
   }

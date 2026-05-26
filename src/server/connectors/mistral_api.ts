@@ -73,7 +73,15 @@ export class MistralApiConnector implements Connector {
     };
 
     // Clé directe Mistral → SDK natif (préserve l'API connue + retries).
+    // PR-V099 — Ajout timeout 60s : sans ça, le SDK peut bloquer le tour
+    // indéfiniment (audit codex). Distinction user abort vs timeout via
+    // AbortSignal.any.
     if (DIRECT_KEY) {
+      const MISTRAL_TIMEOUT_MS = 60_000;
+      const timeoutSignal = AbortSignal.timeout(MISTRAL_TIMEOUT_MS);
+      const combined = signal
+        ? AbortSignal.any([signal, timeoutSignal])
+        : timeoutSignal;
       try {
         const client = new Mistral({ apiKey: DIRECT_KEY });
         const stream = await client.chat.stream({
@@ -81,7 +89,13 @@ export class MistralApiConnector implements Connector {
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
         });
         for await (const chunk of stream) {
-          if (signal?.aborted) break;
+          if (combined.aborted) {
+            throw new Error(
+              signal?.aborted
+                ? "Mistral stream aborted by user"
+                : "Mistral stream timeout (60s)",
+            );
+          }
           const rawContent = chunk.data.choices?.[0]?.delta?.content ?? "";
           const delta = typeof rawContent === "string" ? rawContent : "";
           if (delta) yield { delta };
