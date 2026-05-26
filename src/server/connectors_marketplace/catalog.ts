@@ -287,9 +287,22 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     category: "media",
     icon_url: "🎬",
     auth_type: "api_key",
+    auth_help_url: "https://higgsfield.ai/dashboard",
     tools_preview: ["higgsfield.generate_video"],
+    free_tier: false
+  },
+  {
+    id: "runway",
+    name: "Runway",
+    description: "Gen-3 Alpha — text-to-video et image-to-video haut de gamme.",
+    category: "media",
+    icon_url: "🎥",
+    auth_type: "api_key",
+    auth_help_url: "https://dev.runwayml.com/",
+    tools_preview: ["runway.generate_video", "runway.image_to_video"],
     free_tier: false,
-    status_already_native: true
+    coming_soon: true,
+    notes: "Adapter à écrire (PR-V098 vague media). Cred slot prêt, runtime client TODO."
   },
   {
     id: "fal",

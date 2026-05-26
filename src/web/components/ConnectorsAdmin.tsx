@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
-import { 
-  Plus, 
-  RefreshCw, 
-  Trash2, 
-  Play, 
-  ChevronDown, 
-  ChevronRight, 
-  Settings, 
-  ShieldCheck, 
+import {
+  Plus,
+  RefreshCw,
+  Trash2,
+  Play,
+  ChevronDown,
+  ChevronRight,
+  Settings,
+  ShieldCheck,
   ShieldAlert,
   Server,
-  Key
+  Key,
+  Wrench
 } from "lucide-react";
 
 export function ConnectorsAdmin(): React.ReactElement {
@@ -100,7 +101,16 @@ export function ConnectorsAdmin(): React.ReactElement {
   if (loading) return <div className="p-8 text-muted">Chargement des connecteurs...</div>;
 
   return (
-    <div className="connectors-admin p-6 max-w-5xl mx-auto space-y-12 overflow-y-auto h-full">
+    <div className="connectors-admin p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
+      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2 text-text">
+            <Wrench className="text-accent" /> Connectors Administration
+          </h1>
+          <p className="text-muted text-sm">Manage MCP servers and legacy API keys connected to your council.</p>
+        </div>
+      </header>
+
       {/* SECTION A: MCP SERVERS */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
