@@ -245,8 +245,16 @@ async function runConnector(
     emit({ type: "message.done", messageId: msg.id, status: "error" });
     log("error", { connector: c.id, error: emsg });
     // PR-V099 Phase 2 — Circuit breaker : échec, incrémente compteur.
-    // Au 3e échec consécutif, le breaker passe en "open" → 30s cooldown.
-    recordFailure(c.id, err);
+    // Audit Codex P2 : si l'erreur vient d'un abort utilisateur (Bibi a
+    // cliqué Stop), on ne doit PAS polluer le breaker. Sinon 3 stops
+    // user → connecteur ouvert à tort.
+    const isUserAbort =
+      req.signal?.aborted === true ||
+      (err instanceof Error &&
+        /aborted by user|user.?abort/i.test(err.message));
+    if (!isUserAbort) {
+      recordFailure(c.id, err);
+    }
     return { ...msg, content: emsg, status: "error" };
   }
 }
@@ -555,10 +563,26 @@ async function runDebate(
 
   // --- Round 3 : synthèse du juge ---
   emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge" });
-  const judge =
-    participants.find((c) => c.id === input.judgeId) ??
-    participants.find((c) => c.id === "claude") ??
-    participants[0];
+  // Audit Codex P2 : si le juge demandé est en breaker open, on fallback
+  // sur un participant sain. Sinon le round 3 est juste un message d'erreur.
+  const judgeFallbackOrder = [
+    input.judgeId,
+    "claude",
+    "codex",
+    "gemini",
+    ...participants.map((p) => p.id),
+  ].filter((id): id is string => !!id);
+  let judge: Connector | null = null;
+  for (const id of judgeFallbackOrder) {
+    const cand = participants.find((c) => c.id === id);
+    if (cand && canCall(cand.id)) {
+      judge = cand;
+      break;
+    }
+  }
+  // Si TOUS les participants ont leur breaker ouvert, on prend quand
+  // même le premier — l'erreur sera explicit dans la bulle.
+  if (!judge) judge = participants[0];
   const digest = buildDebateDigest([...r1, ...r2]);
   // PR-UX-V2 — Juge voit aussi le thinking des deux rounds précédents
   // (sauf le sien si déjà juge — mais on l'inclut pareil : il connaît
@@ -713,20 +737,23 @@ async function runDiscussion(
       // le @ pour ne garder que le texte. Évite les faux tags qui polluent
       // l'UI (audit Bibi : Gemini tag souvent des paths comme des @mention).
       //
-      // Audit Gemini PR-V099 P1 : la regex globale corrompait les emails
-      // (user@domain.com → userdomain.com). Fix : on n'accepte le @ que
-      // s'il est en début de chaîne OU précédé d'un whitespace/ponctuation
-      // (donc PAS au milieu d'un email où le @ vient après un caractère word).
+      // Audit Gemini P1 : regex globale corrompait les emails
+      // (user@domain.com → userdomain.com). Fix : prefix anchor.
+      // Audit Codex P2 : @scope/pkg npm aussi cassé. Fix v2 : on ne touche
+      // au `@<X>` que si X est une mention simple (lettres+chiffres+_, max
+      // 30 chars, pas de / ni .). Les paths/scopes/URLs gardent leur `@`
+      // tel quel (juste affichés bruts si pas de mention IA valide).
       const validIds = new Set(participants.map((p) => p.id));
       const validNames = new Set(participants.map((p) => p.displayName.toLowerCase()));
       const cleaned = m.content.replace(
-        /(^|[\s,;:(\[<])@([\w/.\-]+)/g,
-        (_full, prefix: string, name: string) => {
+        /(^|[\s,;:(\[<])@([a-zA-Z][a-zA-Z0-9_]{0,30})(?=\b|$)/g,
+        (full, prefix: string, name: string) => {
           const lower = name.toLowerCase();
           if (validIds.has(name) || validIds.has(lower) || validNames.has(lower)) {
             return `${prefix}@${name}`; // mention valide, garder le @
           }
-          return `${prefix}${name}`; // mention invalide (path, doc, etc.), retirer le @
+          return `${prefix}${name}`; // mention invalide simple, retirer le @
+          void full;
         },
       );
       if (cleaned !== m.content) {
@@ -803,15 +830,27 @@ async function runBoss(
   // 1. Identifier le chef via settings + fallbacks.
   const preferredChefId = getSetting("boss_mode.chef_id") ?? "claude";
   // PR-PERF v0.94.0 — boby-local retiré du pool, fallback ajusté.
+  // PR-V099 Phase 3 (audit Codex P2) : skip les chefs en breaker open,
+  // sinon le mode boss devient juste un message d'erreur.
   const fallbackOrder = [preferredChefId, "claude", "codex", "gemini"];
   let chef: Connector | null = null;
   for (const id of fallbackOrder) {
     const c = participants.find((p) => p.id === id);
-    if (c) {
+    if (c && canCall(c.id)) {
       chef = c;
       break;
     }
   }
+  // Fallback élargi : n'importe quel participant sain
+  if (!chef) {
+    for (const c of participants) {
+      if (canCall(c.id)) {
+        chef = c;
+        break;
+      }
+    }
+  }
+  // Dernier recours : 1er participant même si breaker open
   if (!chef) {
     chef = participants[0]!;
   }

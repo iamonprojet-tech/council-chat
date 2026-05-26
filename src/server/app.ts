@@ -866,11 +866,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-HEALTH-MONITOR v0.89.3 — état des 11 IAs vu par le monitor périodique.
   // Différent de /api/health/agents (qui re-check live à chaque appel) :
   // ici on retourne le dernier état persisté en DB par le HealthMonitor.
-  // Cache 30s pour éviter les SELECT répétés.
+  // Audit Codex P2 : cache 30s rendait breaker_state stale pendant le
+  // cooldown initial (30s). Réduit à 2s pour que l'UI voie le cooldown
+  // se décrémenter en quasi-temps réel.
   let healthConnectorsCache: { ts: number; data: unknown } | null = null;
   app.get("/api/health/connectors", async () => {
     const NOW = Date.now();
-    if (healthConnectorsCache && NOW - healthConnectorsCache.ts < 30_000) {
+    if (healthConnectorsCache && NOW - healthConnectorsCache.ts < 2_000) {
       return healthConnectorsCache.data;
     }
     const { latestConnectorHealth } = await import("./db.ts");
@@ -909,11 +911,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // PR-V099 Phase 2 — Force repair (UI bouton "réinitialiser ce connecteur").
   // Reset le circuit breaker du connecteur → prochain appel = probe live.
+  // Audit Codex P2 : ok doit refléter result.success (et non true par défaut).
   app.post<{ Params: { id: string } }>("/api/health/connectors/:id/repair", async (req, reply) => {
     const { repairConnector } = await import("./health/repair.ts");
     const result = await repairConnector(req.params.id);
     healthConnectorsCache = null; // bust cache pour rafraîchir l'UI direct
-    return reply.send({ ok: true, ...result });
+    return reply.send({ ok: result.success, ...result });
   });
 
   app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
