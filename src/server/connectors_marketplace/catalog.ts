@@ -296,15 +296,15 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "runway",
     name: "Runway",
-    description: "Gen-3 Alpha — text-to-video et image-to-video haut de gamme.",
+    description: "Gen-3 Alpha — text-to-video et image-to-video haut de gamme via MCP (abo).",
     category: "media",
     icon_url: "🎥",
-    auth_type: "api_key",
+    auth_type: "mcp_url",
     auth_help_url: "https://dev.runwayml.com/",
+    mcp_transport: "http",
     tools_preview: ["runway.generate_video", "runway.image_to_video"],
     free_tier: false,
-    coming_soon: true,
-    notes: "Adapter à écrire (PR-V098 vague media). Cred slot prêt, runtime client TODO."
+    notes: "Récupère l'endpoint MCP depuis ton account RunwayML (abo requis)."
   },
   {
     id: "fal",
