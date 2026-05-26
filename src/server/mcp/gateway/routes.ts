@@ -19,7 +19,22 @@ import {
 import type { McpServerId } from "./types.ts";
 
 function isMcpServerId(s: unknown): s is McpServerId {
-  return s === "tavily" || s === "filesystem" || s === "github" || s === "playwright" || s === "e2b" || s === "e2b_sandbox";
+  // Audit Codex PR-V099 P1.6 + PR-V100 — liste maintenue cohérente avec
+  // gateway.ts ADAPTERS. Sinon : "server invalide" sur les built-in
+  // adapters non listés (higgsfield, browser_agent, browser_extension, etc.)
+  return (
+    s === "tavily" ||
+    s === "filesystem" ||
+    s === "github" ||
+    s === "playwright" ||
+    s === "e2b" ||
+    s === "e2b_sandbox" ||
+    s === "boby_local" ||
+    s === "perplexity" ||
+    s === "higgsfield" ||
+    s === "browser_agent" ||
+    s === "browser_extension"
+  );
 }
 
 export function registerMcpGatewayRoutes(app: FastifyInstance): void {

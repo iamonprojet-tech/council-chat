@@ -52,6 +52,9 @@ import { invokeTool as invokeIntegrationTool } from "../../integrations/service.
 const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set(["slack", "telegram", "pennylane"]);
 
 function isMcpServerId(s: unknown): s is McpServerId {
+  // Audit Codex PR-V099 P1.6 + PR-V100 — liste maintenue cohérente avec
+  // gateway.ts ADAPTERS. Sinon /api/tools/invoke retourne 502 pour les
+  // built-in adapters non listés (higgsfield/browser_agent/extension).
   return (
     s === "tavily" ||
     s === "filesystem" ||
@@ -60,7 +63,10 @@ function isMcpServerId(s: unknown): s is McpServerId {
     s === "e2b" ||
     s === "e2b_sandbox" ||
     s === "boby_local" ||
-    s === "perplexity"
+    s === "perplexity" ||
+    s === "higgsfield" ||
+    s === "browser_agent" ||
+    s === "browser_extension"
   );
 }
 

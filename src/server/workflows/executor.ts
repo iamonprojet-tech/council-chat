@@ -26,7 +26,7 @@ import type { WorkflowRow, WorkflowStepRow, WorkflowStepSpec } from "./types.ts"
 // Brief 2 v0.91.0 — branchement live executor → tool dispatcher central.
 // Réutilise la même logique que routes_v2.ts: integrations live routées via
 // integrations/service.ts, autres via gateway.callTool.
-import { callTool, getAdapter, listKnownServers } from "../mcp/gateway/gateway.ts";
+import { callTool, getAdapter, listKnownServers, setServerStateForConv } from "../mcp/gateway/gateway.ts";
 import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
 
 const MOCK_MODE = () => process.env.BOBY_WORKFLOWS_MOCK === "1";
@@ -71,6 +71,17 @@ async function dispatchLive(
   }
   // 2. Gateway servers (tavily/perplexity/filesystem/github/playwright/boby_local).
   if (isGatewayServer(server_id)) {
+    // PR-V100 — Auto-enable le server pour la conv workflow + grant scopes
+    // du tool. L'approbation du workflow par l'user implique le consent
+    // sur les servers/scopes utilisés (le user a vu la proposition).
+    // Sans ça, safetyVerdict rejette avec "server X not enabled for conv".
+    const entry = getEntry(tool_id);
+    const requiredScopes = entry?.required_scopes ?? [];
+    setServerStateForConv(
+      ctx.conversation_id,
+      server_id as Parameters<typeof setServerStateForConv>[1],
+      { enabled: true, grantedScopes: requiredScopes },
+    );
     const r = await callTool({
       server: server_id as Parameters<typeof callTool>[0]["server"],
       tool: tool_id,
