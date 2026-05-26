@@ -283,15 +283,16 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "higgsfield",
     name: "Higgsfield",
-    description: "AI video generation and editing — via MCP server (abo perso).",
+    description: "AI video + cinematic images via MCP officiel Higgsfield.",
     category: "media",
     icon_url: "🎬",
     auth_type: "mcp_url",
     auth_help_url: "https://higgsfield.ai/dashboard",
+    mcp_url: "https://mcp.higgsfield.ai/mcp",
     mcp_transport: "http",
-    tools_preview: ["higgsfield.generate_video"],
+    tools_preview: ["higgsfield.generate_video", "higgsfield.generate_image"],
     free_tier: false,
-    notes: "Récupère l'endpoint MCP depuis ton account higgsfield.ai (abo requis). Adapter built-in api_key existant reste en fallback si endpoint MCP non saisi."
+    notes: "MCP server officiel Higgsfield. Sign in avec ton compte Higgsfield au moment de l'install (abo perso requis)."
   },
   {
     id: "runway",
