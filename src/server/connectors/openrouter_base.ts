@@ -142,13 +142,21 @@ export async function* streamOpenAICompatible(
   // OpenRouter (qui ajoute la latence reasoning), on bump à 90s. Sinon 30s.
   // Audit 3-IA : Qwen3.6/DeepSeek/GLM avec reasoning dépassent souvent 30s,
   // d'où les abort timeouts visibles à Bibi en plein débat.
+  //
+  // Audit Codex PR-V099 P1.1 : on ne capture PAS le timeout signal ici car
+  // il serait réutilisé entre tentatives (et l'AbortSignal.timeout reste
+  // aborted après son déclenchement). À la place, on crée un signal frais
+  // dans CHAQUE tentative via makePerAttemptSignal(). Le opts.signal user
+  // est combiné à chaque fois pour préserver l'abort utilisateur.
   const isReasoningCall =
     opts.includeReasoning !== false && isOpenRouter(opts.baseUrl);
   const defaultTimeoutMs = isReasoningCall ? REASONING_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? defaultTimeoutMs);
-  const combined = opts.signal
-    ? AbortSignal.any([opts.signal, timeout])
-    : timeout;
+  const attemptTimeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
+
+  function makePerAttemptSignal(): AbortSignal {
+    const timeout = AbortSignal.timeout(attemptTimeoutMs);
+    return opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  }
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -198,13 +206,18 @@ export async function* streamOpenAICompatible(
   // si fourni), AbortError quand abort vient du timeout interne (pas de
   // l'utilisateur — détecté via opts.signal.aborted).
   // Audit 3-IA : sans retry sur 429, OpenRouter rate-limit kill l'IA.
+  // Audit Codex P1.1 fix : on capture le signal "actif" en cours pour la
+  // lecture SSE post-retry. Mis à jour à chaque tentative.
+  let streamSignal: AbortSignal = makePerAttemptSignal();
   const res = await retryWithBackoff(
-    () =>
-      fetch(url, {
+    () => {
+      // Signal frais à CHAQUE tentative — sinon timeout reste aborté.
+      streamSignal = makePerAttemptSignal();
+      return fetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: combined,
+        signal: streamSignal,
       }).then(async (r) => {
         if (!r.ok && (r.status >= 500 || r.status === 408 || r.status === 429)) {
           // 429 : respecter Retry-After si présent (limite à 30s pour pas bloquer trop longtemps)
@@ -221,10 +234,11 @@ export async function* streamOpenAICompatible(
           throw new Error(`HTTP ${r.status} retriable`);
         }
         return r;
-      }),
+      });
+    },
     {
       maxAttempts: perfMode ? 5 : 3, // PR-V099 : minimum 3 retry par défaut (était 2)
-      signal: combined,
+      signal: opts.signal, // ne PAS passer streamSignal ici, sinon le retry s'auto-abort
       isFatal: (err) => isFatalHttp(err, opts.signal),
     },
   );
