@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "boby bridge",
   "version": "0.1.0",
+  "minimum_chrome_version": "120",
   "description": "Pont entre ton boby et tes SaaS web (Notion, Slack, Figma...) via ton browser quotidien. Pas d'API, pas de MCP, pas de scraping.",
   "permissions": [
     "activeTab",
@@ -10,7 +11,8 @@
     "storage",
     "sidePanel",
     "offscreen",
-    "identity"
+    "identity",
+    "alarms"
   ],
   "host_permissions": [
     "https://myboby.org/*"
@@ -40,6 +42,6 @@
     "128": "icons/icon-128.png"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://myboby.org wss://myboby.org"
+    "extension_pages": "script-src 'self'; worker-src 'self'; object-src 'self'; connect-src 'self' https://myboby.org wss://myboby.org"
   }
 }

@@ -3,27 +3,36 @@
 // Rôles :
 //   1. OAuth client (PKCE S256) avec boby Authorization Server
 //   2. Persistance tokens dans chrome.storage.local (chiffrement Web Crypto)
-//   3. WebSocket vers wss://myboby.org/api/extension/ws (Bearer token)
+//   3. SSE vers https://myboby.org/api/extension/sse via offscreen document
 //   4. Dispatch des commandes boby → content.js sur tab approprié
 //   5. Aggregation des consentements (via side panel) et envoi des réponses
 //
 // Sécurité :
 //   - Token jamais loggé en clair (logs masqués)
-//   - WebSocket auto-reconnect avec backoff exp
+//   - SSE auto-reconnect avec backoff exp hors service worker MV3
 //   - Tokens refresh auto avant expiration (5 min de marge)
-//   - Bibi peut révoquer depuis le side panel → DELETE token + close WS
+//   - Bibi peut révoquer depuis le side panel → DELETE token + close SSE
 
 const BOBY_BASE_URL = "https://myboby.org";
 // PR-V100 — Pivot SSE : Cloudflare Tunnel + HTTP/2 ne route pas le WS
 // upgrade (404 en HTTP/2, 101 en HTTP/1.1 seulement). On utilise un
 // long-poll text/event-stream qui passe nativement via CF. Sens unique
 // server → extension via SSE ; replies extension via POST /response.
+//
+// MV3 : un fetch() streaming dans le service worker ne le garde pas vivant.
+// Le SSE tourne donc dans offscreen.html -> offscreen-sse-worker.js, et le
+// service worker reste un orchestrateur réveillable par messages/alarms.
 const SSE_URL = "https://myboby.org/api/extension/sse";
 const RESPONSE_URL = "https://myboby.org/api/extension/response";
+const OFFSCREEN_DOCUMENT_PATH = "offscreen.html";
 const STORAGE_KEY_CLIENT = "boby_oauth_client";
 const STORAGE_KEY_TOKENS = "boby_oauth_tokens";
 const STORAGE_KEY_PENDING_AUTH = "boby_pending_auth";
 const ACCESS_TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000; // refresh 5 min avant expiration
+const SSE_KEEPALIVE_ALARM = "boby.sse.keepalive";
+const SSE_RETRY_ALARM = "boby.sse.retry";
+const SSE_RECONNECT_MAX_MS = 60_000;
+const SSE_ALARM_PERIOD_MINUTES = 0.5; // Chrome 120+ : minimum 30s
 
 // ============================================================
 // PKCE helpers
@@ -180,14 +189,14 @@ async function startAuthFlow(scopes) {
   });
   await chrome.storage.local.remove(STORAGE_KEY_PENDING_AUTH);
   console.log("[boby] paired successfully");
-  ensureWebSocket();
+  await ensureWebSocket();
   return tokens.scope;
 }
 
-async function refreshTokensIfNeeded() {
+async function refreshTokensIfNeeded(forceRefresh = false) {
   const tokens = await loadTokens();
   if (!tokens) return null;
-  if (Date.now() < tokens.expires_at - ACCESS_TOKEN_REFRESH_MARGIN_MS) {
+  if (!forceRefresh && Date.now() < tokens.expires_at - ACCESS_TOKEN_REFRESH_MARGIN_MS) {
     return tokens; // encore valide
   }
   // Refresh
@@ -203,6 +212,7 @@ async function refreshTokensIfNeeded() {
   if (!data.ok) {
     console.error("[boby] refresh failed, need re-pairing");
     await clearTokens();
+    await stopOffscreenSse("refresh_failed");
     return null;
   }
   const updated = {
@@ -217,117 +227,193 @@ async function refreshTokensIfNeeded() {
 
 async function revokeTokens() {
   const tokens = await loadTokens();
-  if (!tokens) return;
-  try {
-    await fetch(`${BOBY_BASE_URL}/api/oauth/extension/revoke`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: tokens.refresh_token }),
-    });
-  } catch (e) {
-    console.error("[boby] revoke API failed:", e.message);
+  if (tokens) {
+    try {
+      await fetch(`${BOBY_BASE_URL}/api/oauth/extension/revoke`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: tokens.refresh_token }),
+      });
+    } catch (e) {
+      console.error("[boby] revoke API failed:", e.message);
+    }
   }
   await clearTokens();
-  if (sseAbortController) {
-    sseAbortController.abort();
-    sseAbortController = null;
-  }
-  lastAccessTokenUsed = null;
+  await stopOffscreenSse("unpair");
 }
 
 // ============================================================
-// SSE vers boby (canal server → extension)
+// SSE vers boby (canal server → extension) - via Offscreen Document
 // ============================================================
 
-let sseAbortController = null;
-let sseReconnectMs = 1000;
 let lastAccessTokenUsed = null;
-const SSE_RECONNECT_MAX_MS = 60_000;
+let offscreenCreating = null;
+let sseReconnectMs = 1000;
+let sseManualStop = false;
+let sseState = {
+  connected: false,
+  phase: "idle",
+  lastEventAt: null,
+  lastCloseAt: null,
+  lastError: null,
+};
 
-async function ensureWebSocket() {
-  // Naming gardé pour minimiser le diff ; en réalité c'est SSE maintenant.
-  if (sseAbortController && !sseAbortController.signal.aborted) {
-    return; // déjà en cours
+async function hasOffscreenDocument() {
+  const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_DOCUMENT_PATH);
+  if ("getContexts" in chrome.runtime) {
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: ["OFFSCREEN_DOCUMENT"],
+      documentUrls: [offscreenUrl],
+    });
+    return contexts.length > 0;
   }
+  const matchedClients = await clients.matchAll();
+  return matchedClients.some((client) => client.url === offscreenUrl);
+}
+
+async function ensureOffscreenDocument() {
+  if (await hasOffscreenDocument()) return;
+  if (offscreenCreating) {
+    await offscreenCreating;
+    return;
+  }
+  offscreenCreating = chrome.offscreen.createDocument({
+    url: OFFSCREEN_DOCUMENT_PATH,
+    reasons: ["WORKERS"],
+    justification: "Run the boby SSE stream in an extension worker while the MV3 service worker sleeps.",
+  });
+  try {
+    await offscreenCreating;
+    console.log("[boby] offscreen document created");
+  } finally {
+    offscreenCreating = null;
+  }
+}
+
+async function sendToOffscreen(message) {
+  await ensureOffscreenDocument();
+  return chrome.runtime.sendMessage({ ...message, target: "offscreen" });
+}
+
+async function getOffscreenSseStatus() {
+  if (!(await hasOffscreenDocument())) return { connected: false, phase: "closed" };
+  try {
+    const response = await chrome.runtime.sendMessage({
+      target: "offscreen",
+      kind: "sse.status",
+    });
+    if (response?.ok) return response.state;
+  } catch (e) {
+    console.error("[boby] offscreen status failed:", e.message);
+  }
+  return sseState;
+}
+
+async function stopOffscreenSse(reason) {
+  sseManualStop = true;
+  await chrome.alarms.clear(SSE_KEEPALIVE_ALARM);
+  await chrome.alarms.clear(SSE_RETRY_ALARM);
+  if (await hasOffscreenDocument()) {
+    try {
+      await chrome.runtime.sendMessage({
+        target: "offscreen",
+        kind: "sse.disconnect",
+        reason,
+      });
+    } catch {
+      // Le document peut déjà être en train de disparaître.
+    }
+    await chrome.offscreen.closeDocument().catch((e) => {
+      console.error("[boby] offscreen close failed:", e.message);
+    });
+  }
+  sseState = {
+    connected: false,
+    phase: "stopped",
+    lastEventAt: sseState.lastEventAt,
+    lastCloseAt: Date.now(),
+    lastError: reason,
+  };
+  lastAccessTokenUsed = null;
+}
+
+// Fonction legacy pour compatibilité avec le reste du code de background.js
+async function ensureWebSocket() {
   const tokens = await refreshTokensIfNeeded();
   if (!tokens) {
     console.log("[boby] no tokens, SSE not opened");
     return;
   }
+  sseManualStop = false;
   lastAccessTokenUsed = tokens.access_token;
-  sseAbortController = new AbortController();
-  const url = `${SSE_URL}?token=${encodeURIComponent(tokens.access_token)}`;
-  try {
-    const resp = await fetch(url, {
-      method: "GET",
-      headers: { Accept: "text/event-stream" },
-      signal: sseAbortController.signal,
-    });
-    if (!resp.ok) {
-      console.error(`[boby] SSE HTTP ${resp.status}`);
-      if (resp.status === 401) {
-        await clearTokens();
-        sseAbortController = null;
-        return;
-      }
-      throw new Error(`SSE HTTP ${resp.status}`);
-    }
-    console.log("[boby] SSE connected");
-    sseReconnectMs = 1000;
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split("\n\n");
-      buffer = events.pop() ?? "";
-      for (const ev of events) {
-        const lines = ev.split("\n");
-        const dataLines = lines
-          .filter((l) => l.startsWith("data: "))
-          .map((l) => l.slice(6));
-        if (dataLines.length === 0) continue; // heartbeat ou comment
-        try {
-          const msg = JSON.parse(dataLines.join("\n"));
-          handleBobyCommand(msg);
-        } catch (e) {
-          console.error("[boby] SSE parse error:", e.message);
-        }
-      }
-    }
-    console.log("[boby] SSE stream ended");
-  } catch (e) {
-    if (e.name === "AbortError") return;
-    console.error("[boby] SSE error:", e.message);
-  } finally {
-    sseAbortController = null;
-  }
-  // Reconnect avec backoff exp
-  setTimeout(() => ensureWebSocket(), sseReconnectMs);
-  sseReconnectMs = Math.min(sseReconnectMs * 2, SSE_RECONNECT_MAX_MS);
+  await sendToOffscreen({
+    kind: "sse.connect",
+    url: SSE_URL,
+    token: tokens.access_token,
+    expires_at: tokens.expires_at,
+    refresh_margin_ms: ACCESS_TOKEN_REFRESH_MARGIN_MS,
+  });
+  await chrome.alarms.create(SSE_KEEPALIVE_ALARM, {
+    periodInMinutes: SSE_ALARM_PERIOD_MINUTES,
+  });
+  sseReconnectMs = 1000;
 }
 
 async function sendWS(payload) {
   // Envoi via POST (le sens ext → server). Nom gardé pour minimiser diff.
-  if (!lastAccessTokenUsed) {
-    const tokens = await loadTokens();
-    if (!tokens) return;
-    lastAccessTokenUsed = tokens.access_token;
-  }
+  let tokens = await refreshTokensIfNeeded();
+  if (!tokens) return;
+  lastAccessTokenUsed = tokens.access_token;
   try {
-    await fetch(RESPONSE_URL, {
+    let resp = await fetch(RESPONSE_URL, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${lastAccessTokenUsed}`,
+        authorization: `Bearer ${tokens.access_token}`,
       },
       body: JSON.stringify(payload),
     });
+    if (resp.status === 401) {
+      tokens = await refreshTokensIfNeeded(true);
+      if (!tokens) return;
+      lastAccessTokenUsed = tokens.access_token;
+      resp = await fetch(RESPONSE_URL, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${tokens.access_token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+    }
+    if (!resp.ok) {
+      console.error(`[boby] response POST HTTP ${resp.status}`);
+    }
   } catch (e) {
     console.error("[boby] response POST error:", e.message);
   }
+}
+
+async function refreshOffscreenToken(forceRefresh) {
+  const tokens = await refreshTokensIfNeeded(forceRefresh);
+  if (!tokens) return null;
+  await ensureWebSocket();
+  return tokens;
+}
+
+function scheduleSseRetry(reason) {
+  if (sseManualStop) return;
+  const delayMs = Math.min(sseReconnectMs, SSE_RECONNECT_MAX_MS);
+  console.warn(`[boby] scheduling SSE retry after ${delayMs}ms: ${reason}`);
+  setTimeout(() => {
+    ensureWebSocket().catch((e) => console.error("[boby] SSE retry failed:", e.message));
+  }, delayMs);
+  chrome.alarms
+    .create(SSE_RETRY_ALARM, {
+      delayInMinutes: Math.max(SSE_ALARM_PERIOD_MINUTES, delayMs / 60_000),
+    })
+    .catch((e) => console.error("[boby] retry alarm failed:", e.message));
+  sseReconnectMs = Math.min(sseReconnectMs * 2, SSE_RECONNECT_MAX_MS);
 }
 
 // ============================================================
@@ -434,16 +520,77 @@ async function executeOnTab(tabId, action, params) {
 // Listeners
 // ============================================================
 
+async function ensureSseAlarm() {
+  const tokens = await loadTokens();
+  if (!tokens) {
+    await chrome.alarms.clear(SSE_KEEPALIVE_ALARM);
+    return;
+  }
+  await chrome.alarms.create(SSE_KEEPALIVE_ALARM, {
+    periodInMinutes: SSE_ALARM_PERIOD_MINUTES,
+  });
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   console.log("[boby] extension installed");
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  ensureSseAlarm().catch((e) => console.error("[boby] alarm setup failed:", e.message));
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  ensureWebSocket();
+  ensureWebSocket().catch((e) => {
+    console.error("[boby] startup SSE failed:", e.message);
+    scheduleSseRetry("startup_failed");
+  });
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === SSE_KEEPALIVE_ALARM || alarm.name === SSE_RETRY_ALARM) {
+    ensureWebSocket().catch((e) => {
+      console.error(`[boby] ${alarm.name} failed:`, e.message);
+      scheduleSseRetry(alarm.name);
+    });
+  }
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.source === "offscreen") {
+    if (msg.kind === "offscreen.sse.message") {
+      handleBobyCommand(msg.payload).catch((e) => {
+        console.error("[boby] command dispatch failed:", e.message);
+        if (msg.payload?.id) sendWS({ id: msg.payload.id, ok: false, error: e.message });
+      });
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (msg.kind === "offscreen.sse.state") {
+      sseState = { ...sseState, ...msg.state };
+      if (sseState.connected) sseReconnectMs = 1000;
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (msg.kind === "offscreen.sse.refresh_needed") {
+      refreshOffscreenToken(false)
+        .then((tokens) => sendResponse({ ok: !!tokens }))
+        .catch((e) => sendResponse({ ok: false, error: e.message }));
+      return true;
+    }
+    if (msg.kind === "offscreen.sse.auth_error") {
+      refreshOffscreenToken(true)
+        .then((tokens) => {
+          if (!tokens) return sendResponse({ ok: false, error: "refresh_failed" });
+          sendResponse({ ok: true });
+        })
+        .catch((e) => sendResponse({ ok: false, error: e.message }));
+      return true;
+    }
+    if (msg.kind === "offscreen.sse.retry_exhausted") {
+      scheduleSseRetry(msg.reason || "offscreen_retry_exhausted");
+      sendResponse({ ok: true });
+      return false;
+    }
+  }
+
   if (msg.kind === "pair") {
     startAuthFlow(msg.scopes || ["extension:control"])
       .then((scope) => sendResponse({ ok: true, scope }))
@@ -451,16 +598,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true; // async
   }
   if (msg.kind === "status") {
-    loadTokens().then((tokens) => {
-      sendResponse({
-        ok: true,
-        paired: !!tokens,
-        // ws_state legacy : 1 = connected (SSE actif), -1 = not connected.
-        ws_state: sseAbortController && !sseAbortController.signal.aborted ? 1 : -1,
-        expires_at: tokens?.expires_at,
-        scope: tokens?.scope,
+    Promise.all([loadTokens(), getOffscreenSseStatus()])
+      .then(([tokens, offscreenStatus]) => {
+        sendResponse({
+          ok: true,
+          paired: !!tokens,
+          // ws_state legacy : 1 = connected (SSE actif), -1 = not connected.
+          ws_state: offscreenStatus?.connected ? 1 : -1,
+          sse_state: offscreenStatus,
+          expires_at: tokens?.expires_at,
+          scope: tokens?.scope,
+        });
+      })
+      .catch((e) => {
+        sendResponse({ ok: false, error: e.message });
       });
-    });
     return true;
   }
   if (msg.kind === "unpair") {
@@ -469,10 +621,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }
+
   return false;
 });
 
 // Bootstrap : si déjà paired, ouvrir WS
 loadTokens().then((tokens) => {
-  if (tokens) ensureWebSocket();
+  if (tokens) {
+    ensureWebSocket().catch((e) => {
+      console.error("[boby] bootstrap SSE failed:", e.message);
+      scheduleSseRetry("bootstrap_failed");
+    });
+  }
 });
