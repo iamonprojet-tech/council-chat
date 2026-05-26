@@ -100,11 +100,43 @@ function renderNextConsent() {
   consentCard.hidden = false;
 }
 
-function answerConsent(decision) {
+async function answerConsent(decision) {
   const id = consentCard.dataset.currentId;
   if (!id) return;
   const entry = pendingConsents.get(id);
   if (!entry) return;
+
+  // PR-V100 — Si allow, demander host_permission au browser pour ce site.
+  // chrome.permissions.request DOIT être appelé depuis un user gesture
+  // (ce click "Allow"). Sinon Chrome rejette avec "Extension manifest
+  // must request permission to access this host".
+  if (decision === "allow_once" || decision === "allow_1h") {
+    const site = entry.msg.site;
+    const origin = `https://${site}/*`;
+    try {
+      const hasPermission = await chrome.permissions.contains({ origins: [origin] });
+      if (!hasPermission) {
+        const granted = await chrome.permissions.request({ origins: [origin] });
+        if (!granted) {
+          entry.resolve({ decision: "deny", reason: "host_permission_denied" });
+          logEntry(`Host permission refusée pour ${site}`, "err");
+          pendingConsents.delete(id);
+          delete consentCard.dataset.currentId;
+          renderNextConsent();
+          return;
+        }
+        logEntry(`Host permission accordée pour ${site}`, "ok");
+      }
+    } catch (e) {
+      entry.resolve({ decision: "deny", reason: `permission error: ${e.message}` });
+      logEntry(`Erreur permission: ${e.message}`, "err");
+      pendingConsents.delete(id);
+      delete consentCard.dataset.currentId;
+      renderNextConsent();
+      return;
+    }
+  }
+
   entry.resolve({ decision });
   logEntry(`Consent → ${decision} (${entry.msg.site}:${entry.msg.action})`,
     decision === "deny" ? "err" : "ok");
