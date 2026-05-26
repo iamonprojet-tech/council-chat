@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>boby bridge</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #1a1d23;
+      --border: #2a2e36;
+      --text: #e8e8ea;
+      --muted: #8a8e95;
+      --accent: #22c55e;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font: 14px/1.5 system-ui;
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    h1 {
+      font-size: 18px;
+      margin: 0 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .status-dot.live { background: var(--accent); }
+    .status-dot.err { background: var(--danger); }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; }
+    button {
+      font: inherit;
+      padding: 8px 14px;
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+      margin-right: 6px;
+    }
+    .btn-primary { background: var(--accent); color: var(--bg); font-weight: bold; }
+    .btn-danger { background: var(--danger); color: white; }
+    .btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .muted { color: var(--muted); font-size: 12px; }
+    code {
+      background: #0a0c10;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 11px;
+    }
+    #consent {
+      border-color: var(--warn);
+      background: rgba(245, 158, 11, 0.08);
+    }
+    #consent-actions { margin-top: 12px; }
+    .log {
+      max-height: 240px;
+      overflow-y: auto;
+      font: 11px/1.4 ui-monospace, monospace;
+    }
+    .log-entry { padding: 4px 0; border-bottom: 1px solid var(--border); }
+    .log-entry.err { color: var(--danger); }
+    .log-entry.ok { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h1>
+    <span id="status-dot" class="status-dot"></span>
+    boby bridge
+  </h1>
+
+  <div id="pairing-card" class="card" hidden>
+    <p>Non lié à boby. Lance le pairing pour autoriser cette extension à recevoir des commandes.</p>
+    <button id="btn-pair" class="btn-primary">Pair with boby</button>
+  </div>
+
+  <div id="paired-card" class="card" hidden>
+    <div class="row">
+      <div>
+        <strong>Paired</strong>
+        <div class="muted" id="paired-info">…</div>
+      </div>
+      <button id="btn-unpair" class="btn-danger">Unpair</button>
+    </div>
+  </div>
+
+  <div id="consent" class="card" hidden>
+    <strong>Boby demande une action</strong>
+    <div id="consent-body" style="margin-top: 10px"></div>
+    <div id="consent-actions">
+      <button id="btn-allow-once" class="btn-primary">Autoriser une fois</button>
+      <button id="btn-allow-1h" class="btn-ghost">Autoriser 1h</button>
+      <button id="btn-deny" class="btn-ghost">Refuser</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <strong>Activité récente</strong>
+    <div id="log" class="log"></div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

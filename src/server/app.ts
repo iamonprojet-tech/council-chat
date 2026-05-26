@@ -510,7 +510,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         path === "/api/oauth/extension/token" ||
         path === "/api/oauth/extension/refresh" ||
         path === "/api/oauth/extension/revoke" ||
-        path === "/api/oauth/extension/register";
+        path === "/api/oauth/extension/register" ||
+        // WebSocket extension : auth via query token, vérifiée dans le handler
+        path === "/api/extension/ws";
       if (
         !PUBLIC_PATHS.has(path) &&
         !isOAuthCallbackPath &&

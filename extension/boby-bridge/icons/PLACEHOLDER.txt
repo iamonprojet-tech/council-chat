@@ -1,0 +1,5 @@
+Place ici icon-16.png, icon-48.png, icon-128.png pour que l'extension affiche un visuel.
+
+En attendant, Chrome utilisera un icon par défaut (le manifest définit les chemins mais ne crashe pas si les fichiers sont absents — il met juste un placeholder gris).
+
+Format : PNG carré, fond transparent ou sombre. Simplet : un "b" stylisé en blanc/vert sur fond sombre, à mettre dans 3 tailles.

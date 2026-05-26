@@ -405,4 +405,59 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
       .all(user_id);
     return reply.send({ ok: true, clients: rows });
   });
+
+  // 7) WebSocket /api/extension/ws : channel temps-réel boby ↔ extension.
+  //    Auth via query token (Bearer pas supporté côté handshake WS dans
+  //    Chrome — on passe ?token=<access_token>). Vérifié via verifyAccessToken.
+  //    Boby push commandes {action, site, params, reason} ; extension répond
+  //    {id, ok, data|error}.
+  app.get("/api/extension/ws", { websocket: true }, (socket, req) => {
+    const q = req.query as { token?: string };
+    if (!q.token) {
+      socket.close(4401, "no token");
+      return;
+    }
+    const v = verifyAccessToken(q.token);
+    if (!v.valid) {
+      socket.close(4401, v.reason || "invalid token");
+      return;
+    }
+    log("auth", { kind: "extension.ws.open", user_id: v.user_id, client_id: v.client_id });
+    // Enregistrer le socket pour dispatch côté serveur (registre simple)
+    extensionSockets.set(v.client_id!, socket);
+    socket.on("close", () => {
+      log("auth", { kind: "extension.ws.close", client_id: v.client_id });
+      extensionSockets.delete(v.client_id!);
+    });
+    socket.on("message", (raw) => {
+      // Pour l'instant on log juste ; le dispatch boby→ext est initié côté
+      // serveur via sendExtensionCommand() ; les messages entrants sont des
+      // réponses aux commandes.
+      try {
+        const msg = JSON.parse(raw.toString());
+        // Module 4 : router vers le caller en attente via msg.id
+        log("event", { kind: "extension.ws.message", client_id: v.client_id, msg_id: msg.id });
+      } catch {
+        // ignore
+      }
+    });
+  });
+}
+
+// Registre simple des sockets extension actifs (single-user, in-memory)
+const extensionSockets = new Map<string, { send(data: string): void }>();
+
+/** Helper exporté pour le dispatch boby → extension dans Module 4. */
+export function sendExtensionCommand(
+  clientId: string,
+  payload: { id: string; action: string; site: string; params?: unknown; reason?: string },
+): boolean {
+  const sock = extensionSockets.get(clientId);
+  if (!sock) return false;
+  sock.send(JSON.stringify(payload));
+  return true;
+}
+
+export function listConnectedExtensions(): string[] {
+  return Array.from(extensionSockets.keys());
 }
