@@ -712,15 +712,23 @@ async function runDiscussion(
       // de fichier (e.g. @src/server/connectors/claude-cli.ts), on retire
       // le @ pour ne garder que le texte. Évite les faux tags qui polluent
       // l'UI (audit Bibi : Gemini tag souvent des paths comme des @mention).
+      //
+      // Audit Gemini PR-V099 P1 : la regex globale corrompait les emails
+      // (user@domain.com → userdomain.com). Fix : on n'accepte le @ que
+      // s'il est en début de chaîne OU précédé d'un whitespace/ponctuation
+      // (donc PAS au milieu d'un email où le @ vient après un caractère word).
       const validIds = new Set(participants.map((p) => p.id));
       const validNames = new Set(participants.map((p) => p.displayName.toLowerCase()));
-      const cleaned = m.content.replace(/@([\w/.\-]+)/g, (full, name: string) => {
-        const lower = name.toLowerCase();
-        if (validIds.has(name) || validIds.has(lower) || validNames.has(lower)) {
-          return full; // mention valide, garder le @
-        }
-        return name; // mention invalide (path, doc, etc.), retirer le @
-      });
+      const cleaned = m.content.replace(
+        /(^|[\s,;:(\[<])@([\w/.\-]+)/g,
+        (_full, prefix: string, name: string) => {
+          const lower = name.toLowerCase();
+          if (validIds.has(name) || validIds.has(lower) || validNames.has(lower)) {
+            return `${prefix}@${name}`; // mention valide, garder le @
+          }
+          return `${prefix}${name}`; // mention invalide (path, doc, etc.), retirer le @
+        },
+      );
       if (cleaned !== m.content) {
         updateMessage(m.id, { content: cleaned, status: "done" });
         m.content = cleaned;

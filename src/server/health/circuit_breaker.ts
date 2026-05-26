@@ -21,6 +21,8 @@ interface BreakerEntry {
   openedAt: number | null;
   cooldownMs: number;
   lastError: string | null;
+  /** Audit Gemini P2.1 — en half_open, un seul probe autorisé à la fois. */
+  probeInFlight: boolean;
 }
 
 const FAILURES_TO_OPEN = 3;
@@ -40,20 +42,34 @@ function getOrCreate(connectorId: string): BreakerEntry {
       openedAt: null,
       cooldownMs: BASE_COOLDOWN_MS,
       lastError: null,
+      probeInFlight: false,
     };
     breakers.set(connectorId, b);
   }
   return b;
 }
 
-/** Renvoie true si on peut appeler le connecteur (closed ou half_open après cooldown). */
+/** Renvoie true si on peut appeler le connecteur.
+ *
+ * Audit Gemini PR-V099 P2.1 (thundering herd) : en half_open, N appels
+ * concurrents passaient tous et chacun pouvait recordFailure → cooldown
+ * doublé N fois pour un seul incident. Fix : on autorise UN seul appel
+ * probe en half_open, les concurrents voient open et attendent. Le 1er
+ * appel verrouille (probeInFlight=true) et libère via recordSuccess /
+ * recordFailure. */
 export function canCall(connectorId: string): boolean {
   const b = getOrCreate(connectorId);
   if (b.state === "closed") return true;
-  if (b.state === "half_open") return true;
+  if (b.state === "half_open") {
+    // half_open : autoriser UN seul probe à la fois
+    if (b.probeInFlight) return false;
+    b.probeInFlight = true;
+    return true;
+  }
   // open : check si cooldown écoulé
   if (b.openedAt !== null && Date.now() - b.openedAt >= b.cooldownMs) {
     b.state = "half_open";
+    b.probeInFlight = true; // ce caller est le probe autorisé
     return true;
   }
   return false;
@@ -65,6 +81,7 @@ export function recordSuccess(connectorId: string): void {
   const b = getOrCreate(connectorId);
   b.consecutiveFailures = 0;
   b.lastError = null;
+  b.probeInFlight = false; // libère le probe pour permettre le prochain
   if (b.state === "half_open") {
     b.consecutiveSuccesses++;
     if (b.consecutiveSuccesses >= SUCCESSES_TO_CLOSE) {
@@ -85,6 +102,7 @@ export function recordFailure(connectorId: string, err: unknown): void {
   b.consecutiveSuccesses = 0;
   b.consecutiveFailures++;
   b.lastError = err instanceof Error ? err.message : String(err);
+  b.probeInFlight = false; // libère le probe
   if (b.state === "half_open") {
     // Test fail : on ré-ouvre avec cooldown doublé
     b.state = "open";
@@ -140,6 +158,7 @@ export function resetBreaker(connectorId: string): void {
   b.openedAt = null;
   b.cooldownMs = BASE_COOLDOWN_MS;
   b.lastError = null;
+  b.probeInFlight = false;
 }
 
 /** Pour les tests : reset complet. */
