@@ -426,7 +426,20 @@ async function handleBobyCommand(msg) {
   // Réponse : { id, ok, data?, error? }
   const consent = await requestConsent(msg);
   if (!consent.granted) {
-    sendWS({ id: msg.id, ok: false, error: "user_denied" });
+    // Différencier les causes pour debug user-facing :
+    // - "denied" : user a cliqué Refuser dans le side panel
+    // - "host_permission_denied" : user a refusé le popup Chrome host
+    // - "consent_timeout" : 30s sans réponse côté side panel
+    // - "no_sidepanel" : side panel pas ouvert quand boby a poussé
+    const errorMap = {
+      denied: "user clicked Refuser in side panel",
+      host_permission_denied: "user refused Chrome host_permission popup",
+      consent_timeout: "consent popup timeout 30s (side panel inattentif)",
+      no_sidepanel: "side panel not open — open it via icon click",
+    };
+    const reason = consent.reason || "denied";
+    const detail = errorMap[reason] || reason;
+    sendWS({ id: msg.id, ok: false, error: `${reason}: ${detail}` });
     return;
   }
   try {
