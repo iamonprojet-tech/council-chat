@@ -12,7 +12,8 @@
     "sidePanel",
     "offscreen",
     "identity",
-    "alarms"
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "https://myboby.org/*"

@@ -116,6 +116,17 @@ export function tryCreateProposalFromMessage(opts: {
     autoApprove = allLowRisk && asiOk;
   }
 
+  // PR-V101 — Auto-approve TOUJOURS pour les workflows qui n'utilisent que
+  // des tools `extension.*` : le consent par site est déjà géré côté Chrome
+  // dans le side panel boby-bridge (popup explicite par action avec scope
+  // site). Double approbation UI boby + side panel = friction inutile et
+  // source de bugs (boutons absents, TTL expiré). Le consent extension est
+  // plus fin et reste obligatoire pour chaque action sensible.
+  const allExtensionOnly = dag.length > 0 && dag.every((s) => s.tool_id.startsWith("extension."));
+  if (allExtensionOnly) {
+    autoApprove = true;
+  }
+
   const expiresAt = new Date(Date.now() + PENDING_TTL_MS).toISOString();
   const wf = createWorkflow({
     user_id: opts.user_id,

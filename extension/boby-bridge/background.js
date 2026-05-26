@@ -466,24 +466,50 @@ async function requestConsent(msg) {
   // PR-V101 Bug 4 — passé de 30s à 5min : Bibi a besoin du temps de basculer
   // vers Chrome, ouvrir le side panel et lire la demande avant de cliquer.
   const CONSENT_TIMEOUT_MS = 5 * 60 * 1000;
-  // PR-V101 Bug 4 — ouvre le side panel automatiquement sur la fenêtre
-  // active pour que le user voie le consent popup sans avoir à cliquer
-  // l'icône de l'extension à chaque fois.
+  // PR-V101 Bug 4 — Signaler à l'utilisateur qu'un consent attend, sans
+  // user gesture disponible (donc sidePanel.open() peut throw). On combine
+  // 3 signaux : badge rouge sur l'icône + notification système + tentative
+  // sidePanel.open (fallback si gesture disponible).
+  try {
+    chrome.action.setBadgeText({ text: "!" });
+    chrome.action.setBadgeBackgroundColor({ color: "#ef4444" });
+  } catch (e) {
+    console.warn("[boby] badge set failed:", e?.message ?? e);
+  }
+  try {
+    chrome.notifications.create("boby-consent-" + msg.id, {
+      type: "basic",
+      iconUrl: "icons/icon-128.png",
+      title: "boby — consentement requis",
+      message: `${msg.action} sur ${msg.site}`,
+      priority: 2,
+      requireInteraction: true,
+    });
+  } catch (e) {
+    console.warn("[boby] notification create failed:", e?.message ?? e);
+  }
   try {
     const win = await chrome.windows.getCurrent({ populate: false });
     if (win?.id != null) {
       await chrome.sidePanel.open({ windowId: win.id });
     }
   } catch (e) {
-    // sidePanel.open() requires a user gesture in some Chrome versions.
-    // Pas bloquant — le user peut toujours ouvrir manuellement.
+    // sidePanel.open() nécessite user gesture en MV3 — sans gesture il
+    // throw, mais le badge + notification servent de signal alternatif.
     console.warn("[boby] sidePanel.open auto failed:", e?.message ?? e);
   }
+  // Helper PR-V101 Bug 4 — clean up badge + notification quand le consent
+  // est résolu (timeout, denied, granted, no_sidepanel).
+  const cleanupConsentSignals = () => {
+    try { chrome.action.setBadgeText({ text: "" }); } catch {}
+    try { chrome.notifications.clear("boby-consent-" + msg.id); } catch {}
+  };
   return new Promise((resolve) => {
     let resolved = false;
     const timer = setTimeout(() => {
       if (resolved) return;
       resolved = true;
+      cleanupConsentSignals();
       resolve({ granted: false, reason: "consent_timeout" });
     }, CONSENT_TIMEOUT_MS);
     chrome.runtime.sendMessage(
@@ -492,6 +518,7 @@ async function requestConsent(msg) {
         if (resolved) return;
         resolved = true;
         clearTimeout(timer);
+        cleanupConsentSignals();
         if (chrome.runtime.lastError || !response) {
           resolve({ granted: false, reason: "no_sidepanel" });
           return;
