@@ -103,49 +103,58 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
     }
   }, [workflowId]);
 
-  useEffect(() => {
-    fetchWf();
-  }, [fetchWf]);
-
-  // PR-V101.3 — Polling unifié : tourne tant que le workflow n'est pas
-  // dans un statut terminal (done/failed/cancelled/expired). Couvre tous
-  // les cas :
-  //   - pending_approval : workflow vient d'être créé, attend approbation
-  //   - planned / running / paused : exécution en cours
-  //   - workflow auto-approuvé qui passe planned→running→done en qq 100ms
+  // PR-V101.4 — Polling en async loop autonome, plutôt que setInterval
+  // dépendant des deps useEffect. La version précédente avait wf en deps
+  // → chaque setWf re-trigger l'effect, clearInterval + recreateInterval
+  // → fenêtre de race où aucun polling ne tourne le temps que React batch.
   //
-  // Avant v101.3, le polling skipait pending_approval ET terminal → trou
-  // de visibilité pour les workflows extension.* auto-approuvés qui
-  // bouclent vite. Bibi devait refresh la page pour voir le done.
+  // Ici, une seule fonction tick() async qui s'auto-relance après
+  // POLL_INTERVAL_MS, indépendamment du cycle React. Cancel via closure.
   useEffect(() => {
     if (!workflowId) return;
-    if (wf && TERMINAL.has(wf.status)) return;
-    const t = setInterval(fetchWf, POLL_INTERVAL_MS);
-    return () => clearInterval(t);
-  }, [workflowId, wf, fetchWf]);
+    let cancelled = false;
+    let isTerminal = false;
+    let fastPollUntil = Date.now() + INITIAL_PENDING_POLL_WINDOW_MS;
 
-  // PR-V101 Bug 2 — Polling rapide initial pour gérer la race entre
-  // l'event workflow.proposed (stream chat) et la persistance DB. Si le
-  // 1er fetchWf renvoie 404 (workflow pas encore commit en DB), on retry
-  // toutes les 1s pendant 15s jusqu'à voir un wf défini.
-  useEffect(() => {
-    if (!workflowId) return;
-    const startedAt = Date.now();
-    const t = setInterval(() => {
-      if (Date.now() - startedAt > INITIAL_PENDING_POLL_WINDOW_MS) {
-        clearInterval(t);
-        return;
+    const tick = async () => {
+      if (cancelled || isTerminal) return;
+      try {
+        const r = await fetch(`/api/workflows/${workflowId}`);
+        if (cancelled) return;
+        const j = (await r.json()) as FetchOk | FetchErr;
+        if (cancelled) return;
+        if (j.ok && j.workflow) {
+          setWf(j.workflow);
+          setSteps(j.steps);
+          setErrMsg(null);
+          if (TERMINAL.has(j.workflow.status)) {
+            isTerminal = true;
+            setLoading(false);
+            return;
+          }
+        } else if (j.ok === false && j.error) {
+          // 404 ou workflow introuvable — silent retry (poll continue)
+        }
+      } catch {
+        // erreur réseau — silent retry
+      } finally {
+        setLoading(false);
       }
-      // Stoppe dès qu'on a un wf chargé (le polling régulier prend le
-      // relais pour les transitions vers terminal).
-      if (wf) {
-        clearInterval(t);
-        return;
-      }
-      fetchWf();
-    }, INITIAL_PENDING_POLL_INTERVAL_MS);
-    return () => clearInterval(t);
-  }, [workflowId, wf, fetchWf]);
+      if (cancelled || isTerminal) return;
+      // Polling rapide (1s) pendant la fenêtre initiale pour catch
+      // les workflows pas encore commit DB, puis cadence normale (2s).
+      const nextDelay =
+        Date.now() < fastPollUntil
+          ? INITIAL_PENDING_POLL_INTERVAL_MS
+          : POLL_INTERVAL_MS;
+      setTimeout(tick, nextDelay);
+    };
+    tick();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [workflowId]);
 
   const decide = useCallback(
     async (decision: "approved" | "denied") => {
