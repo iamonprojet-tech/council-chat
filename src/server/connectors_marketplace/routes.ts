@@ -179,7 +179,10 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
           });
         } catch (err) {
           setMcpExternalServerStatus(server.id as `mcp:${string}`, "failed", { touchLastSeen: true });
-          return reply.code(502).send({
+          // v0.97.2 fix : on renvoie 200 + ok:false pour éviter que Cloudflare
+          // wrap notre 502 avec sa propre page HTML (le frontend voyait alors
+          // "Réponse non-JSON HTTP 502" au lieu du vrai message d'erreur).
+          return reply.send({
             ok: false,
             error: `discovery failed: ${(err as Error).message}`,
             server_id: server.id,
@@ -189,7 +192,8 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
 
       return reply.send({ ok: true, message: "No action required for this connector type" });
     } catch (err) {
-      return reply.code(500).send({ ok: false, error: (err as Error).message });
+      // Idem : 200 + ok:false pour bypass le wrapping CF des 5xx.
+      return reply.send({ ok: false, error: (err as Error).message });
     }
   });
 
