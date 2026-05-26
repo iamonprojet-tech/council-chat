@@ -260,8 +260,16 @@ async function ensureWebSocket() {
       console.error("[boby] WS parse error:", e.message);
     }
   });
-  ws.addEventListener("close", () => {
-    console.log(`[boby] WS closed, reconnect in ${wsReconnectMs}ms`);
+  ws.addEventListener("close", (ev) => {
+    // Audit Gemini P2.4 — détecter les codes auth (4401 custom) pour
+    // stopper la boucle infinie de reconnect quand refresh fail aussi.
+    if (ev.code === 4401) {
+      console.error("[boby] WS auth rejected, clearing tokens — re-pair needed");
+      clearTokens();
+      ws = null;
+      return; // pas de reconnect
+    }
+    console.log(`[boby] WS closed (code=${ev.code}), reconnect in ${wsReconnectMs}ms`);
     setTimeout(() => ensureWebSocket(), wsReconnectMs);
     wsReconnectMs = Math.min(wsReconnectMs * 2, WS_RECONNECT_MAX_MS);
   });
@@ -307,13 +315,24 @@ async function requestConsent(msg) {
   if (cached && cached > Date.now()) {
     return { granted: true, source: "cached" };
   }
-  // Affiche un popup via side panel (relayé via chrome.runtime.sendMessage)
+  // Audit Gemini P1.3 / Codex P2.5 — timeout 30s pour éviter de pendre
+  // indéfiniment si l'utilisateur n'ouvre pas le side panel ou ne clique
+  // rien. Refus auto au timeout.
+  const CONSENT_TIMEOUT_MS = 30_000;
   return new Promise((resolve) => {
+    let resolved = false;
+    const timer = setTimeout(() => {
+      if (resolved) return;
+      resolved = true;
+      resolve({ granted: false, reason: "consent_timeout" });
+    }, CONSENT_TIMEOUT_MS);
     chrome.runtime.sendMessage(
       { kind: "consent.request", payload: msg },
       (response) => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(timer);
         if (chrome.runtime.lastError || !response) {
-          // Side panel pas ouvert : on refuse par défaut (sécurité par défaut)
           resolve({ granted: false, reason: "no_sidepanel" });
           return;
         }

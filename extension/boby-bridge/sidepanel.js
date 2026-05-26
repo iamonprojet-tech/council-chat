@@ -9,7 +9,10 @@ const consentCard = $("consent");
 const consentBody = $("consent-body");
 const logEl = $("log");
 
-let pendingConsent = null; // { resolve, msg }
+// Audit Codex P2.6 — map des consents en attente (par msg.id) pour gérer
+// les commandes concurrentes. Avant : une seule pendingConsent →
+// deuxième écrasait la 1ère qui ne résolvait jamais.
+const pendingConsents = new Map(); // id → { resolve, msg }
 
 function logEntry(text, kind = "info") {
   const div = document.createElement("div");
@@ -30,7 +33,9 @@ async function refreshStatus() {
       pairingCard.hidden = true;
       pairedCard.hidden = false;
       const expIso = resp.expires_at ? new Date(resp.expires_at).toLocaleString("fr-FR") : "?";
-      pairedInfo.innerHTML = `Scope: <code>${resp.scope || "?"}</code><br>Expire: ${expIso}`;
+      // Audit Codex P2.7 — escape scope/exp pour éviter XSS si le serveur
+      // renvoie un scope hostile (ne devrait pas mais defense in depth).
+      pairedInfo.innerHTML = `Scope: <code>${escapeHtml(resp.scope || "?")}</code><br>Expire: ${escapeHtml(expIso)}`;
       statusDot.className = resp.ws_state === 1 ? "status-dot live" : "status-dot";
     } else {
       pairingCard.hidden = false;
@@ -64,28 +69,48 @@ $("btn-unpair").addEventListener("click", () => {
   });
 });
 
-// Listener consent : background.js envoie via chrome.runtime.sendMessage
+// Listener consent : background.js envoie via chrome.runtime.sendMessage.
+// On stocke chaque demande par msg.id pour pouvoir gérer plusieurs
+// commandes boby simultanées sans écraser une demande en attente.
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.kind !== "consent.request") return false;
-  pendingConsent = { resolve: sendResponse, msg: msg.payload };
   const p = msg.payload;
+  pendingConsents.set(p.id, { resolve: sendResponse, msg: p });
+  renderNextConsent();
+  return true; // async sendResponse
+});
+
+function renderNextConsent() {
+  // Affiche la 1ère demande en queue (FIFO via Map insertion order).
+  const next = pendingConsents.entries().next();
+  if (next.done) {
+    consentCard.hidden = true;
+    return;
+  }
+  const [id, entry] = next.value;
+  const p = entry.msg;
   consentBody.innerHTML = `
     <p><strong>Site:</strong> <code>${escapeHtml(p.site)}</code></p>
     <p><strong>Action:</strong> <code>${escapeHtml(p.action)}</code></p>
     <p><strong>Raison:</strong> ${escapeHtml(p.reason || "(non précisée)")}</p>
     ${p.params ? `<details><summary>Params</summary><pre>${escapeHtml(JSON.stringify(p.params, null, 2))}</pre></details>` : ""}
+    <p style="color:#8a8e95;font-size:11px">${pendingConsents.size > 1 ? `(${pendingConsents.size - 1} autre(s) en attente)` : ""}</p>
   `;
+  consentCard.dataset.currentId = id;
   consentCard.hidden = false;
-  return true; // async sendResponse
-});
+}
 
 function answerConsent(decision) {
-  if (!pendingConsent) return;
-  pendingConsent.resolve({ decision });
-  logEntry(`Consent → ${decision} (${pendingConsent.msg.site}:${pendingConsent.msg.action})`,
+  const id = consentCard.dataset.currentId;
+  if (!id) return;
+  const entry = pendingConsents.get(id);
+  if (!entry) return;
+  entry.resolve({ decision });
+  logEntry(`Consent → ${decision} (${entry.msg.site}:${entry.msg.action})`,
     decision === "deny" ? "err" : "ok");
-  pendingConsent = null;
-  consentCard.hidden = true;
+  pendingConsents.delete(id);
+  delete consentCard.dataset.currentId;
+  renderNextConsent();
 }
 
 $("btn-allow-once").addEventListener("click", () => answerConsent("allow_once"));

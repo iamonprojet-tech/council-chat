@@ -385,6 +385,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     `http://127.0.0.1:5173`,
     `http://localhost:${PORT}`,
     `http://127.0.0.1:${PORT}`,
+    // PR-V100 — myboby.org sert le frontend ET les endpoints OAuth extension.
+    // Le form POST /authorize a Origin: https://myboby.org. Sans whitelist
+    // explicite, originAllowed() retourne false → 403.
+    "https://myboby.org",
+    "http://myboby.org",
   ]);
   if (process.env.BOBY_EXTRA_ORIGINS) {
     for (const orig of process.env.BOBY_EXTRA_ORIGINS.split(",")) {
@@ -491,6 +496,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
   await app.register(cookie);
   await app.register(websocket);
+  // PR-V100 — formbody pour parser application/x-www-form-urlencoded
+  // (POST /api/oauth/extension/authorize depuis le formulaire HTML consent).
+  const formbody = (await import("@fastify/formbody")).default;
+  await app.register(formbody);
 
   // PR-V100 — CORS minimal pour les fetch depuis l'extension Chrome
   // (origin chrome-extension://<id>). On répond aux preflight OPTIONS et

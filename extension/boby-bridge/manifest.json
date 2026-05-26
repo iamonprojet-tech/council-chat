@@ -5,10 +5,12 @@
   "description": "Pont entre ton boby et tes SaaS web (Notion, Slack, Figma...) via ton browser quotidien. Pas d'API, pas de MCP, pas de scraping.",
   "permissions": [
     "activeTab",
+    "tabs",
     "scripting",
     "storage",
     "sidePanel",
-    "offscreen"
+    "offscreen",
+    "identity"
   ],
   "host_permissions": [
     "https://myboby.org/*"

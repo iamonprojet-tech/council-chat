@@ -82,6 +82,23 @@ function nowISO(): string {
   return new Date().toISOString();
 }
 
+// Audit Gemini P1.1 / Codex P3.2 — escape HTML complet (incluant quotes).
+// Le replace partiel `[<>&]` permettait des injections via " ' = backticks.
+function escapeHtml(s: string): string {
+  return String(s).replace(/[&<>"'`=/]/g, (c) =>
+    ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+      "`": "&#96;",
+      "=": "&#61;",
+      "/": "&#47;",
+    })[c] ?? c,
+  );
+}
+
 function isoFromNow(ms: number): string {
   return new Date(Date.now() + ms).toISOString();
 }
@@ -200,10 +217,10 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
     if (!client) return reply.code(404).send({ ok: false, error: "unknown client_id" });
     if (client.revoked_at) return reply.code(403).send({ ok: false, error: "client revoked" });
 
-    // Page HTML consent simple
+    // Page HTML consent simple — escapeHtml() complet pour éviter XSS attribut.
     const scopesArr = q.scope.split(" ").filter((s) => s.length > 0);
     const scopesHtml = scopesArr
-      .map((s) => `<li><code>${s.replace(/[<>&]/g, "")}</code></li>`)
+      .map((s) => `<li><code>${escapeHtml(s)}</code></li>`)
       .join("");
     const html = `<!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><title>Autoriser boby-bridge</title>
@@ -217,14 +234,14 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
   .ok{background:#22c55e;color:#0f1115;font-weight:bold}
   .ko{background:#1a1d23;color:#e8e8ea;border:1px solid #2a2e36}
 </style></head><body>
-<h1>Autoriser <strong>${client.name.replace(/[<>&]/g, "")}</strong> ?</h1>
+<h1>Autoriser <strong>${escapeHtml(client.name)}</strong> ?</h1>
 <p>Cette extension demande l'accès aux scopes suivants :</p>
 <div class="card"><ul>${scopesHtml}</ul></div>
 <form method="POST" action="/api/oauth/extension/authorize" style="margin-top:20px">
-  <input type="hidden" name="client_id" value="${q.client_id.replace(/[<>&"']/g, "")}">
-  <input type="hidden" name="code_challenge" value="${q.code_challenge.replace(/[<>&"']/g, "")}">
-  <input type="hidden" name="scope" value="${q.scope.replace(/[<>&"']/g, "")}">
-  <input type="hidden" name="state" value="${(q.state ?? "").replace(/[<>&"']/g, "")}">
+  <input type="hidden" name="client_id" value="${escapeHtml(q.client_id)}">
+  <input type="hidden" name="code_challenge" value="${escapeHtml(q.code_challenge)}">
+  <input type="hidden" name="scope" value="${escapeHtml(q.scope)}">
+  <input type="hidden" name="state" value="${escapeHtml(q.state ?? "")}">
   <button class="ok" type="submit" name="decision" value="allow">Autoriser</button>
   <button class="ko" type="submit" name="decision" value="deny">Refuser</button>
 </form>
@@ -269,6 +286,15 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
       if (!body.code || !body.code_verifier || !body.client_id) {
         return reply.code(400).send({ ok: false, error: "missing code, code_verifier, or client_id" });
       }
+      // Audit Codex P2 / Gemini P2 — validation RFC 7636 du code_verifier :
+      // 43-128 chars, charset unreserved [A-Z][a-z][0-9]-._~
+      if (
+        body.code_verifier.length < 43 ||
+        body.code_verifier.length > 128 ||
+        !/^[A-Za-z0-9\-._~]+$/.test(body.code_verifier)
+      ) {
+        return reply.code(400).send({ ok: false, error: "code_verifier invalid (RFC 7636: 43-128 chars unreserved)" });
+      }
       const auth = db
         .prepare(
           `SELECT client_id, user_id, code_challenge, scope, expires_at, consumed_at
@@ -295,11 +321,18 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
       if (computed !== auth.code_challenge) {
         return reply.code(400).send({ ok: false, error: "invalid code_verifier (PKCE)" });
       }
-      // Consume + émettre tokens
-      db.prepare(`UPDATE oauth_extension_authorizations SET consumed_at = ? WHERE code = ?`).run(
-        nowISO(),
-        body.code,
-      );
+      // Audit Codex P2 — Consume ATOMIQUE : UPDATE ... WHERE consumed_at IS NULL,
+      // check changes === 1. Évite la race condition multi-call avec même code.
+      const consumeResult = db
+        .prepare(
+          `UPDATE oauth_extension_authorizations
+           SET consumed_at = ?
+           WHERE code = ? AND consumed_at IS NULL`,
+        )
+        .run(nowISO(), body.code);
+      if (Number(consumeResult.changes) !== 1) {
+        return reply.code(400).send({ ok: false, error: "code already used (race)" });
+      }
       const access_token = TOKEN_PREFIX_ACCESS + randomToken();
       const refresh_token = TOKEN_PREFIX_REFRESH + randomToken();
       db.prepare(
@@ -423,11 +456,16 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
       return;
     }
     log("auth", { kind: "extension.ws.open", user_id: v.user_id, client_id: v.client_id });
-    // Enregistrer le socket pour dispatch côté serveur (registre simple)
+    // Enregistrer le socket pour dispatch côté serveur (registre simple).
+    // Audit Codex P2.1 — si une ancienne socket du même client se ferme
+    // APRÈS l'enregistrement d'une nouvelle, on ne doit pas supprimer la
+    // nouvelle. Comparer la référence avant delete.
     extensionSockets.set(v.client_id!, socket);
     socket.on("close", () => {
       log("auth", { kind: "extension.ws.close", client_id: v.client_id });
-      extensionSockets.delete(v.client_id!);
+      if (extensionSockets.get(v.client_id!) === socket) {
+        extensionSockets.delete(v.client_id!);
+      }
     });
     socket.on("message", (raw) => {
       // Pour l'instant on log juste ; le dispatch boby→ext est initié côté
@@ -445,17 +483,28 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
 }
 
 // Registre simple des sockets extension actifs (single-user, in-memory)
-const extensionSockets = new Map<string, { send(data: string): void }>();
+type ExtensionSocket = { send(data: string): void; readyState?: number };
+const extensionSockets = new Map<string, ExtensionSocket>();
+const WS_OPEN = 1;
 
-/** Helper exporté pour le dispatch boby → extension dans Module 4. */
+/** Helper exporté pour le dispatch boby → extension dans Module 4.
+ *  Audit Codex P3.4 — check readyState avant send pour éviter throw sur
+ *  socket en fermeture. */
 export function sendExtensionCommand(
   clientId: string,
   payload: { id: string; action: string; site: string; params?: unknown; reason?: string },
 ): boolean {
   const sock = extensionSockets.get(clientId);
   if (!sock) return false;
-  sock.send(JSON.stringify(payload));
-  return true;
+  if (sock.readyState !== undefined && sock.readyState !== WS_OPEN) {
+    return false;
+  }
+  try {
+    sock.send(JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function listConnectedExtensions(): string[] {
