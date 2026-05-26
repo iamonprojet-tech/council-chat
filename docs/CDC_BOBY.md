@@ -1133,3 +1133,104 @@ Bibi a cliqué Approuver à 22:22 sur un workflow créé à 18:51. Le GC `expire
 - Test live post-fix : Bibi refresh page boby + recharge extension Chrome → refait "lire h1 duckduckgo"
 - Attendu : 1 seul workflow (pas 9), boutons Approuver immédiats, consent 5min, side panel auto-open
 - Si OK : merge feat/pr-v101-workflow-fixes → main, tag v0.101.0 promu master
+
+### Itérations PR-V101.1 → V101.5 (suite session 26-mai soir, tests live)
+
+**v0.101.1 (commit 6839504, tag v0.101.1)** — Auto-approve workflows `extension.*` + badge consent
+
+Constat : la double approbation (UI boby Approuver + side panel extension Autoriser) crée trop de friction et casse à plein d'endroits. Décision : pour les workflows qui n'utilisent QUE des tools `extension.*`, on skip l'UI approval boby — le consent extension par site est suffisant et plus pertinent (granular par action).
+
+Aussi : `chrome.sidePanel.open()` nécessite un user gesture (throw sans). Ajout de 2 signaux fallback :
+- `chrome.action.setBadgeText({text:"!"})` rouge sur l'icône
+- `chrome.notifications.create()` toast système haut-priorité
+Clean up automatique à la résolution (timeout/granted/denied). Permission `"notifications"` ajoutée au manifest.json.
+
+**v0.101.2 (commit e4ec37c, tag v0.101.2)** — Dédup par `payload_sha256` au lieu de `goal`
+
+Test live a montré que les 11 IAs proposent 4 variations infimes du goal pour la même action :
+- "Lire le h1 de duckduckgo.com via extension"
+- "Lire le h1 sur duckduckgo.com"
+- "Lire le contenu du h1 sur duckduckgo.com"
+- "Lire le contenu du h1 sur duckduckgo.com via extension"
+
+La dédup par goal exact (v101.0) laissait passer 4 workflows. La dédup par `payload_sha256` — calculé sur les steps canoniques (tool_id + args) — est identique pour les 11 IAs vu que les steps sont identiques. 1 seul workflow créé. Ajout `findRecentWorkflowByPayload()` dans store.ts, recherche dans fenêtre 30s tout statut confondu (avec auto-approve les workflows passent direct en running/done).
+
+**Distribution code extension** : créé `dist/web/boby-bridge.tar.gz` (20KB) téléchargeable via https://myboby.org/boby-bridge.tar.gz pour permettre à Bibi de récupérer le code à jour sur son Mac sans git pull. Instructions : curl + tar + Chrome charge extension non empaquetée + Autoriser permission notifications.
+
+**Workaround découvert** : par design, `extension.dom_read` lit le DOM d'un onglet Chrome **déjà ouvert** sur le site cible. Si pas de tab `duckduckgo.com` actif → erreur `"no tab matching duckduckgo.com"`. Bibi doit ouvrir l'URL dans un onglet AVANT de demander à boby.
+
+**Premier succès end-to-end à 23:32:16** :
+```
+workflow f5390955 → status: done → result_json:
+"Le navigateur qui protège activement vos informations personnelles."
+```
+C'est le vrai h1 de duckduckgo.com, lu via extension, retourné dans le chat. Pipeline validé.
+
+**v0.101.3 (commit 119354f, tag v0.101.3)** — Polling bandeau jusqu'à terminal
+
+Bibi : "il faut rafraîchir la page pour que ça s'affiche". Avant v101.3, le polling régulier skipait `status === "pending_approval"` ET `TERMINAL.has(status)`. Avec auto-approve extension.* (v101.1), le workflow passe planned → running → done en <1s, et le bandeau ratait la transition vers done.
+
+Simplification : poll tant que status n'est PAS terminal. Couvre tous les statuts intermédiaires (pending_approval, planned, running, paused). Stop au 1er fetch qui voit done/failed/etc.
+
+**v0.101.4 (commit 59105f1, tag v0.101.4)** — Polling en async loop autonome
+
+Bibi confirme : "non il faut toujours refresh". Bundle v101.3 chargé chez lui (`index-DIKT9T8G.js` confirmé via `document.querySelector('script[type=module]')?.src`). Donc le bug est dans la logique React.
+
+Cause racine v101.3 : le polling setInterval dépendait de `wf` en useEffect deps. Chaque `setWf` re-trigger l'effect, clear l'interval, en recrée un nouveau. Fenêtre de race React.
+
+Réécriture en async loop autonome : une fonction `tick()` qui fetch puis self-relance via `setTimeout`. Cancel par closure (`cancelled` flag). Polling rapide 1s pendant 15s initial, puis cadence 2s normale. PAS de wf en deps useEffect → pas de race.
+
+**v0.101.5 (commit b1ea4ea, tag v0.101.5)** — Logs diagnostics console
+
+Bibi : "toujours pas". Bundle v0.101.4 supposé chargé mais polling marche toujours pas visuellement. Ajout de logs `[wf-banner <id8>]` à 5 endroits :
+- MOUNT au start
+- tick#N status=X (chaque fetch réussi)
+- tick#N fetch fail (si {ok:false})
+- tick#N network error (si throw)
+- STOP au terminal
+- UNMOUNT avec count de ticks
+
+Bundle servi : `index-ChxqfxVz.js` (déployé à 23:48 environ).
+
+### État final session (Bibi se déconnecte à ~23:50)
+
+**Livré et marche en prod** :
+- ✅ Dédup workflow par payload_sha256 (1 seul workflow au lieu de 11)
+- ✅ Auto-approve workflows extension.* (pas de bandeau Approuver à cliquer)
+- ✅ GC périodique 60s expireOldProposals
+- ✅ Consent timeout extension 30s → 5min
+- ✅ Badge "!" + notification Chrome quand consent attendu
+- ✅ Logs serveur extension.call.{send,failed,timeout,response}
+- ✅ Pipeline end-to-end fonctionnel : preuve workflow f5390955 → result "Le navigateur qui protège..."
+- ✅ Extension distribuable via https://myboby.org/boby-bridge.tar.gz
+
+**Bug restant non résolu** :
+- ❌ Bandeau workflow ne refresh pas automatiquement après changement de status — Bibi doit Cmd+R pour voir le `✅ done`. v101.3 et v101.4 ont tenté de fixer ça sans succès apparent. v101.5 ajoute du logging pour identifier la cause exacte.
+
+**Prochaine session — par où reprendre** :
+
+1. **Récupérer les logs `[wf-banner ...]` de Bibi** depuis la Console Chrome (F12 → onglet Console → filtre `wf-banner`). Avec ces logs on saura :
+   - Si MOUNT se déclenche (= composant monté correctement)
+   - Si des ticks tournent (= polling actif)
+   - Quel status le serveur retourne (= correctness backend)
+   - Si UNMOUNT précoce (= remount problématique du composant)
+
+2. Hypothèses à creuser si les logs ne montrent rien :
+   - **Service Worker** Cloudflare ou autre qui cache l'index.html → vérifier `navigator.serviceWorker.getRegistrations()` dans Console
+   - **React Strict Mode** qui double-mount → composant unmount immédiatement après mount, polling cancelled
+   - **CSP ou erreur JS upstream** qui empêche le mount → vérifier autres erreurs Console
+   - **Bandeau monté avec `workflow_id` vide ou invalide** → composant return null silencieusement
+
+3. Si tout le polling tourne bien mais affichage stale, **forcer re-render** via key prop ou state version counter.
+
+**État technique** :
+- Serveur boby PID au moment de la déco : 2369653 (tourne depuis 23:20:33)
+- cwd worktree : `/home/ubuntu/council-chat-class` sur branche `feat/pr-v101-workflow-fixes`
+- Tags pushed : v0.101.0 → v0.101.5 sur origin
+- Bundle actuel servi : `index-ChxqfxVz.js`
+- Logs serveur : `/tmp/boby_restart_v100_hijack.log`
+- DB workflows : `/home/ubuntu/council-chat-class/data/council.sqlite`
+- Extension Chrome de Bibi : `ext_hNNcyc22Ie0...` (pairé 23:30:39, refresh_token valide 30j)
+
+**Workflow récent de référence** (succès end-to-end) : `f5390955-eb33-46c3-be1d-32385c4afbe1`, status `done`, result_json `"Le navigateur qui protège activement vos informations personnelles."` (h1 duckduckgo.com).
+
