@@ -475,12 +475,21 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
       }
     });
     socket.on("message", (raw) => {
-      // Pour l'instant on log juste ; le dispatch boby→ext est initié côté
-      // serveur via sendExtensionCommand() ; les messages entrants sont des
-      // réponses aux commandes.
+      // Module 4 : router les réponses extension vers les promises pending.
       try {
-        const msg = JSON.parse(raw.toString());
-        // Module 4 : router vers le caller en attente via msg.id
+        const msg = JSON.parse(raw.toString()) as { id?: string; ok?: boolean; data?: unknown; error?: string };
+        if (typeof msg.id === "string") {
+          const handler = pendingResponses.get(msg.id);
+          if (handler) {
+            pendingResponses.delete(msg.id);
+            clearTimeout(handler.timer);
+            handler.resolve({
+              ok: msg.ok === true,
+              data: msg.data,
+              error: msg.error,
+            });
+          }
+        }
         log("event", { kind: "extension.ws.message", client_id: v.client_id, msg_id: msg.id });
       } catch {
         // ignore
@@ -493,6 +502,36 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
 type ExtensionSocket = { send(data: string): void; readyState?: number };
 const extensionSockets = new Map<string, ExtensionSocket>();
 const WS_OPEN = 1;
+
+// Module 4 — correlation id → Promise resolver pour le request/response WS.
+export interface ExtensionResponse {
+  ok: boolean;
+  data?: unknown;
+  error?: string;
+}
+interface PendingResponse {
+  resolve: (msg: ExtensionResponse) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+const pendingResponses = new Map<string, PendingResponse>();
+
+/** Envoie une commande à l'extension ET attend la réponse via WS (correlation id).
+ *  Timeout 60s par défaut. Renvoie {ok, data?, error?}. */
+export async function callExtension(
+  clientId: string,
+  payload: { id: string; action: string; site: string; params?: unknown; reason?: string },
+  timeoutMs = 60_000,
+): Promise<ExtensionResponse> {
+  const sent = sendExtensionCommand(clientId, payload);
+  if (!sent) return { ok: false, error: "extension not connected" };
+  return new Promise<ExtensionResponse>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingResponses.delete(payload.id);
+      resolve({ ok: false, error: `timeout ${timeoutMs}ms` });
+    }, timeoutMs);
+    pendingResponses.set(payload.id, { resolve, timer });
+  });
+}
 
 /** Helper exporté pour le dispatch boby → extension dans Module 4.
  *  Audit Codex P3.4 — check readyState avant send pour éviter throw sur

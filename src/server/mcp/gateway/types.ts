@@ -23,7 +23,9 @@ export type McpServerId =
   // PR-PROJECTS v0.96 — Higgsfield (générateur vidéo IA, REST)
   | "higgsfield"
   // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique)
-  | "browser_agent";
+  | "browser_agent"
+  // PR-V100 — Browser Extension boby-bridge (pilote tabs SaaS via WS)
+  | "browser_extension";
 
 export interface ToolSpec {
   /** Identifiant du tool, ex: "tavily.search". */

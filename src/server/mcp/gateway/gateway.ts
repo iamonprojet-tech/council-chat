@@ -36,6 +36,7 @@ import { NpmLocalAdapter } from "./adapters/npm_local.ts";
 import { HiggsfieldAdapter } from "./adapters/higgsfield.ts";
 import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
 import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
+import { BrowserExtensionAdapter } from "./adapters/browser_extension.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
 import { listReadyMcpExternalServerIds } from "../external/registry_table.ts";
 import { getEntry } from "./tools_registry.ts";
@@ -73,6 +74,8 @@ ADAPTERS.set("higgsfield" as McpServerId, new HiggsfieldAdapter());
 ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
 // v0.97 — E2B sandbox code interpreter.
 ADAPTERS.set("e2b_sandbox", new E2BSandboxAdapter());
+// PR-V100 — Browser Extension boby-bridge (pilote tabs SaaS via WebSocket).
+ADAPTERS.set("browser_extension" as McpServerId, new BrowserExtensionAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
