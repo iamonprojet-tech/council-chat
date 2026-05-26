@@ -13,12 +13,17 @@
 
 import { parseWorkflowProposal, type WorkflowProposal } from "./proposal.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
-import { createWorkflow } from "./store.ts";
+import { createWorkflow, findRecentPendingProposal } from "./store.ts";
 import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
 import { execute } from "./executor.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { log } from "../logger.ts";
+
+// PR-V101 Bug 1 — fenêtre de dédup : si le council multi-IA propose
+// plusieurs workflows pour la même demande user, on prend le premier
+// et on ignore les suivants dans cette fenêtre.
+const DEDUP_WINDOW_MS = 30_000;
 
 export interface ProposalAttempt {
   ok: boolean;
@@ -52,6 +57,20 @@ export function tryCreateProposalFromMessage(opts: {
   }
 
   const proposal: WorkflowProposal = parsed.proposal;
+
+  // PR-V101 Bug 1 — Dédup council multi-IA : si un workflow pending_approval
+  // avec le même goal existe déjà pour ce user dans la fenêtre de dédup, on
+  // le retourne au lieu d'en créer un nouveau. Évite la cascade de 7-9
+  // workflows quand le council débat sur une seule demande.
+  const existing = findRecentPendingProposal(opts.user_id, proposal.goal, DEDUP_WINDOW_MS);
+  if (existing) {
+    log("workflow.proposal.deduped", {
+      existing_id: existing.id,
+      goal: proposal.goal.slice(0, 80),
+      message_id: opts.message_id,
+    });
+    return { ok: true, workflow: existing };
+  }
 
   // Validation : tous les tool_id doivent exister dans le registry.
   const missing: string[] = [];

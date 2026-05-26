@@ -84,6 +84,7 @@ import {
 } from "./prompts/boby_context.ts";
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
+import { expireOldProposals } from "./workflows/store.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
@@ -1913,6 +1914,21 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerExtensionOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
   registerWorkflowsRoutes(app);
+  // PR-V101 Bug 3 — GC périodique : sans ça les workflows pending_approval
+  // dont le TTL est dépassé restent visibles en UI en "pending_approval"
+  // (bandeau zombi) jusqu'à ce qu'une route appelle expireOldProposals.
+  // 60s d'intervalle = compromis entre fraîcheur et charge DB.
+  const GC_INTERVAL_MS = 60 * 1000;
+  const gcTimer = setInterval(() => {
+    try {
+      const n = expireOldProposals();
+      if (n > 0) log("workflows.gc.expired", { count: n });
+    } catch (err) {
+      log("workflows.gc.error", { error: err instanceof Error ? err.message : String(err) });
+    }
+  }, GC_INTERVAL_MS);
+  // Détacher du process exit pour ne pas bloquer le shutdown.
+  if (typeof gcTimer.unref === "function") gcTimer.unref();
   // v0.97 — Connectors Marketplace
   registerMarketplaceRoutes(app);
   // PR-B v0.96 — Project lifecycle + templates (Kimi)

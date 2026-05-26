@@ -23,7 +23,11 @@ export type LogKind =
   // PR-AGENCY v0.93.0
   | "workflow.proposed"
   | "workflow.proposal.reject"
-  | "workflow.proposal.exception";
+  | "workflow.proposal.exception"
+  // PR-V101
+  | "workflow.proposal.deduped"
+  | "workflows.gc.expired"
+  | "workflows.gc.error";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
   // Redaction systématique avant toute écriture.

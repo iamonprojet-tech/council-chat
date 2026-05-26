@@ -64,6 +64,13 @@ function shortHash(h?: string | null): string {
 }
 
 const POLL_INTERVAL_MS = 2_000;
+// PR-V101 Bug 2 — polling rapide en pending_approval pendant qq secondes
+// pour gérer la race condition entre stream chat (workflow.proposed event)
+// et persistance DB du workflow. Sans ça, le 1er fetchWf peut tomber
+// avant que le workflow soit en DB → boutons Approuver/Refuser absents
+// jusqu'à un refresh manuel.
+const INITIAL_PENDING_POLL_INTERVAL_MS = 1_000;
+const INITIAL_PENDING_POLL_WINDOW_MS = 15_000;
 
 const TERMINAL = new Set(["done", "failed", "cancelled", "expired"]);
 
@@ -107,6 +114,29 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
     const t = setInterval(fetchWf, POLL_INTERVAL_MS);
     return () => clearInterval(t);
   }, [wf, fetchWf]);
+
+  // PR-V101 Bug 2 — Polling rapide initial pour gérer la race entre
+  // l'event workflow.proposed (stream chat) et la persistance DB. Si le
+  // 1er fetchWf renvoie 404 ou un workflow non en pending_approval alors
+  // qu'on s'attend à un pending, on retry pendant 15s à 1s d'intervalle.
+  useEffect(() => {
+    if (!workflowId) return;
+    const startedAt = Date.now();
+    const t = setInterval(() => {
+      if (Date.now() - startedAt > INITIAL_PENDING_POLL_WINDOW_MS) {
+        clearInterval(t);
+        return;
+      }
+      // Stoppe dès qu'on a un wf en pending_approval ou terminal — au-delà
+      // c'est le polling régulier (POLL_INTERVAL_MS) qui prend le relais.
+      if (wf && (wf.status === "pending_approval" || TERMINAL.has(wf.status))) {
+        clearInterval(t);
+        return;
+      }
+      fetchWf();
+    }, INITIAL_PENDING_POLL_INTERVAL_MS);
+    return () => clearInterval(t);
+  }, [workflowId, wf, fetchWf]);
 
   const decide = useCallback(
     async (decision: "approved" | "denied") => {

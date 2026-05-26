@@ -434,7 +434,7 @@ async function handleBobyCommand(msg) {
     const errorMap = {
       denied: "user clicked Refuser in side panel",
       host_permission_denied: "user refused Chrome host_permission popup",
-      consent_timeout: "consent popup timeout 30s (side panel inattentif)",
+      consent_timeout: "consent popup timeout 5min (side panel inattentif)",
       no_sidepanel: "side panel not open — open it via icon click",
     };
     const reason = consent.reason || "denied";
@@ -460,10 +460,25 @@ async function requestConsent(msg) {
   if (cached && cached > Date.now()) {
     return { granted: true, source: "cached" };
   }
-  // Audit Gemini P1.3 / Codex P2.5 — timeout 30s pour éviter de pendre
+  // Audit Gemini P1.3 / Codex P2.5 — timeout pour éviter de pendre
   // indéfiniment si l'utilisateur n'ouvre pas le side panel ou ne clique
   // rien. Refus auto au timeout.
-  const CONSENT_TIMEOUT_MS = 30_000;
+  // PR-V101 Bug 4 — passé de 30s à 5min : Bibi a besoin du temps de basculer
+  // vers Chrome, ouvrir le side panel et lire la demande avant de cliquer.
+  const CONSENT_TIMEOUT_MS = 5 * 60 * 1000;
+  // PR-V101 Bug 4 — ouvre le side panel automatiquement sur la fenêtre
+  // active pour que le user voie le consent popup sans avoir à cliquer
+  // l'icône de l'extension à chaque fois.
+  try {
+    const win = await chrome.windows.getCurrent({ populate: false });
+    if (win?.id != null) {
+      await chrome.sidePanel.open({ windowId: win.id });
+    }
+  } catch (e) {
+    // sidePanel.open() requires a user gesture in some Chrome versions.
+    // Pas bloquant — le user peut toujours ouvrir manuellement.
+    console.warn("[boby] sidePanel.open auto failed:", e?.message ?? e);
+  }
   return new Promise((resolve) => {
     let resolved = false;
     const timer = setTimeout(() => {

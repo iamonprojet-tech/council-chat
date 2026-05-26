@@ -604,14 +604,50 @@ export async function callExtension(
   payload: { id: string; action: string; site: string; params?: unknown; reason?: string },
   timeoutMs = 60_000,
 ): Promise<ExtensionResponse> {
+  // PR-V101 Bug 6 — log de l'appel sortant vers l'extension pour pouvoir
+  // tracer côté serveur si un workflow plante (sans ça on a aucun log
+  // entre approve et la réponse extension).
+  log("auth", {
+    kind: "extension.call.send",
+    client_id: clientId,
+    id: payload.id,
+    action: payload.action,
+    site: payload.site,
+  });
   const sent = sendExtensionCommand(clientId, payload);
-  if (!sent) return { ok: false, error: "extension not connected" };
+  if (!sent) {
+    log("auth", {
+      kind: "extension.call.failed",
+      client_id: clientId,
+      id: payload.id,
+      reason: "not_connected",
+    });
+    return { ok: false, error: "extension not connected" };
+  }
   return new Promise<ExtensionResponse>((resolve) => {
     const timer = setTimeout(() => {
       pendingResponses.delete(payload.id);
+      log("auth", {
+        kind: "extension.call.timeout",
+        client_id: clientId,
+        id: payload.id,
+        timeout_ms: timeoutMs,
+      });
       resolve({ ok: false, error: `timeout ${timeoutMs}ms` });
     }, timeoutMs);
-    pendingResponses.set(payload.id, { resolve, timer });
+    pendingResponses.set(payload.id, {
+      resolve: (resp) => {
+        log("auth", {
+          kind: "extension.call.response",
+          client_id: clientId,
+          id: payload.id,
+          ok: resp.ok,
+          error: resp.error,
+        });
+        resolve(resp);
+      },
+      timer,
+    });
   });
 }
 

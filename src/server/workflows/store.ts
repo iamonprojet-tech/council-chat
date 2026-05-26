@@ -277,6 +277,28 @@ export function _resetForTest(): void {
   db.exec("DELETE FROM workflow_steps; DELETE FROM workflows;");
 }
 
+// PR-V101 Bug 1 — Dédup : retourne le workflow pending_approval le plus
+// récent d'un user pour un goal donné dans une fenêtre temporelle. Sert au
+// council multi-IA : si plusieurs IAs proposent la même chose, on prend
+// le premier seulement.
+export function findRecentPendingProposal(
+  user_id: string,
+  goal: string,
+  withinMs: number,
+): WorkflowRow | null {
+  const cutoff = new Date(Date.now() - withinMs).toISOString();
+  const row = db
+    .prepare(
+      `SELECT * FROM workflows
+       WHERE user_id = ? AND status = 'pending_approval'
+       AND goal = ? AND created_at >= ?
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(user_id, goal, cutoff) as DbWorkflow | undefined;
+  if (!row) return null;
+  return rowToWorkflow(row);
+}
+
 // PR-AGENCY v0.93.0 — passe à "expired" tous les workflows pending_approval
 // dont expires_at est dépassé. À appeler avant tout listing UI / approve.
 // Retourne le nb de workflows expirés.
