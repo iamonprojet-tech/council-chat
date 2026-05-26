@@ -397,6 +397,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!origin) return true; // Pas d'Origin = appel non-navigateur (curl, tests) → toléré en local.
     if (ALLOWED_ORIGINS.has(origin)) return true;
 
+    // PR-V100 — Extensions Chrome ont un origin `chrome-extension://<id>`.
+    // Autorisé pour permettre à l'extension boby-bridge d'appeler l'API.
+    // Le scope est limité par les endpoints publics (OAuth extension) et par
+    // le verifyAccessToken sur les autres routes — donc autoriser le scheme
+    // ne donne pas accès aux endpoints session-gated.
+    if (origin.startsWith("chrome-extension://")) return true;
+
     try {
       const url = new URL(origin);
       const host = url.hostname;
@@ -485,9 +492,32 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   await app.register(cookie);
   await app.register(websocket);
 
-  // Contrôle d'origine + authentification sur toutes les requêtes REST.
+  // PR-V100 — CORS minimal pour les fetch depuis l'extension Chrome
+  // (origin chrome-extension://<id>). On répond aux preflight OPTIONS et
+  // on set Access-Control-Allow-* sur tous les responses où l'origin
+  // est autorisée.
   app.addHook("onRequest", async (req, reply) => {
-    if (!originAllowed(req.headers.origin)) {
+    const origin = req.headers.origin;
+    if (origin && originAllowed(origin)) {
+      reply.header("Access-Control-Allow-Origin", origin);
+      reply.header("Access-Control-Allow-Credentials", "true");
+      reply.header("Vary", "Origin");
+    }
+    // Preflight CORS : répondre 204 immédiatement, pas d'auth check.
+    if (req.method === "OPTIONS") {
+      reply.header(
+        "Access-Control-Allow-Methods",
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+      );
+      reply.header(
+        "Access-Control-Allow-Headers",
+        "content-type, authorization, x-boby-user, idempotency-key",
+      );
+      reply.header("Access-Control-Max-Age", "600");
+      await reply.code(204).send();
+      return;
+    }
+    if (!originAllowed(origin)) {
       await reply.code(403).send({ error: "Origin non autorisée" });
       return;
     }
