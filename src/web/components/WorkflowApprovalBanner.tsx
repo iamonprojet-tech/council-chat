@@ -107,18 +107,27 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
     fetchWf();
   }, [fetchWf]);
 
-  // Polling pendant statuts non terminaux (running, paused notamment).
+  // PR-V101.3 — Polling unifié : tourne tant que le workflow n'est pas
+  // dans un statut terminal (done/failed/cancelled/expired). Couvre tous
+  // les cas :
+  //   - pending_approval : workflow vient d'être créé, attend approbation
+  //   - planned / running / paused : exécution en cours
+  //   - workflow auto-approuvé qui passe planned→running→done en qq 100ms
+  //
+  // Avant v101.3, le polling skipait pending_approval ET terminal → trou
+  // de visibilité pour les workflows extension.* auto-approuvés qui
+  // bouclent vite. Bibi devait refresh la page pour voir le done.
   useEffect(() => {
-    if (!wf) return;
-    if (wf.status === "pending_approval" || TERMINAL.has(wf.status)) return;
+    if (!workflowId) return;
+    if (wf && TERMINAL.has(wf.status)) return;
     const t = setInterval(fetchWf, POLL_INTERVAL_MS);
     return () => clearInterval(t);
-  }, [wf, fetchWf]);
+  }, [workflowId, wf, fetchWf]);
 
   // PR-V101 Bug 2 — Polling rapide initial pour gérer la race entre
   // l'event workflow.proposed (stream chat) et la persistance DB. Si le
-  // 1er fetchWf renvoie 404 ou un workflow non en pending_approval alors
-  // qu'on s'attend à un pending, on retry pendant 15s à 1s d'intervalle.
+  // 1er fetchWf renvoie 404 (workflow pas encore commit en DB), on retry
+  // toutes les 1s pendant 15s jusqu'à voir un wf défini.
   useEffect(() => {
     if (!workflowId) return;
     const startedAt = Date.now();
@@ -127,9 +136,9 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
         clearInterval(t);
         return;
       }
-      // Stoppe dès qu'on a un wf en pending_approval ou terminal — au-delà
-      // c'est le polling régulier (POLL_INTERVAL_MS) qui prend le relais.
-      if (wf && (wf.status === "pending_approval" || TERMINAL.has(wf.status))) {
+      // Stoppe dès qu'on a un wf chargé (le polling régulier prend le
+      // relais pour les transitions vers terminal).
+      if (wf) {
         clearInterval(t);
         return;
       }
