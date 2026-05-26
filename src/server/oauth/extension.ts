@@ -182,13 +182,20 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
   app.post("/api/oauth/extension/register", async (req: FastifyRequest, reply: FastifyReply) => {
     const body = (req.body ?? {}) as RegisterBody;
     const name = typeof body.name === "string" && body.name.length > 0 ? body.name : "boby-bridge";
-    const redirect_uri =
-      typeof body.redirect_uri === "string" && body.redirect_uri.startsWith("chrome-extension://")
-        ? body.redirect_uri
-        : "";
-    if (!redirect_uri) {
-      return reply.code(400).send({ ok: false, error: "redirect_uri required (chrome-extension://...)" });
+    // Chrome identity API utilise https://<extId>.chromiumapp.org/<path>
+    // pour les redirect_uri (PAS chrome-extension://). Firefox/Safari MV3
+    // utiliseraient browserExt:// ou ext+id://. On accepte les deux formats.
+    const ru = typeof body.redirect_uri === "string" ? body.redirect_uri : "";
+    const validRedirect =
+      ru.startsWith("chrome-extension://") ||
+      /^https:\/\/[a-z0-9]+\.chromiumapp\.org\//i.test(ru);
+    if (!validRedirect) {
+      return reply.code(400).send({
+        ok: false,
+        error: "redirect_uri must be chrome-extension://... or https://<id>.chromiumapp.org/...",
+      });
     }
+    const redirect_uri = ru;
     const user_id = userIdFromReq(req);
     const client_id = "ext_" + randomToken();
     db.prepare(
