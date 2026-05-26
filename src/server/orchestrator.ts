@@ -520,6 +520,9 @@ async function runDebate(
 
   // --- Round 1 : réponses indépendantes ---
   emit({ type: "round.start", round: 1, label: "Round 1 — réponses indépendantes" });
+  // PR-V100 — parseProposal=true pour qu'un workflow JSON proposé par une IA
+  // déclenche le bouton Approuver côté UI. Avant : le bloc workflow restait
+  // décoratif (pas exécutable). Cohérent avec mode direct qui parse déjà.
   const r1 = await Promise.all(
     participants.map((c) =>
       runConnector(
@@ -530,6 +533,7 @@ async function runDebate(
         emit,
         "assistant",
         projectId,
+        true, // parseProposal
       ),
     ),
   );
