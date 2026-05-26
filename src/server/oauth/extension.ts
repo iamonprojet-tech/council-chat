@@ -504,6 +504,10 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
     const clientId = v.client_id!;
     log("auth", { kind: "extension.sse.open", user_id: v.user_id, client_id: clientId });
 
+    // hijack() dit à Fastify : "je prends le contrôle du raw socket, ne
+    // m'envoie pas de réponse auto". Sans ça, Fastify peut fermer la
+    // connexion prématurément après le return du handler.
+    reply.hijack();
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
