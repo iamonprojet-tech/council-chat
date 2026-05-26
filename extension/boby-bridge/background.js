@@ -14,7 +14,12 @@
 //   - Bibi peut révoquer depuis le side panel → DELETE token + close WS
 
 const BOBY_BASE_URL = "https://myboby.org";
-const WS_URL = "wss://myboby.org/api/extension/ws";
+// PR-V100 — Pivot SSE : Cloudflare Tunnel + HTTP/2 ne route pas le WS
+// upgrade (404 en HTTP/2, 101 en HTTP/1.1 seulement). On utilise un
+// long-poll text/event-stream qui passe nativement via CF. Sens unique
+// server → extension via SSE ; replies extension via POST /response.
+const SSE_URL = "https://myboby.org/api/extension/sse";
+const RESPONSE_URL = "https://myboby.org/api/extension/response";
 const STORAGE_KEY_CLIENT = "boby_oauth_client";
 const STORAGE_KEY_TOKENS = "boby_oauth_tokens";
 const STORAGE_KEY_PENDING_AUTH = "boby_pending_auth";
@@ -223,64 +228,105 @@ async function revokeTokens() {
     console.error("[boby] revoke API failed:", e.message);
   }
   await clearTokens();
-  if (ws) {
-    ws.close();
-    ws = null;
+  if (sseAbortController) {
+    sseAbortController.abort();
+    sseAbortController = null;
   }
+  lastAccessTokenUsed = null;
 }
 
 // ============================================================
-// WebSocket vers boby
+// SSE vers boby (canal server → extension)
 // ============================================================
 
-let ws = null;
-let wsReconnectMs = 1000;
-const WS_RECONNECT_MAX_MS = 60_000;
+let sseAbortController = null;
+let sseReconnectMs = 1000;
+let lastAccessTokenUsed = null;
+const SSE_RECONNECT_MAX_MS = 60_000;
 
 async function ensureWebSocket() {
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-    return;
+  // Naming gardé pour minimiser le diff ; en réalité c'est SSE maintenant.
+  if (sseAbortController && !sseAbortController.signal.aborted) {
+    return; // déjà en cours
   }
   const tokens = await refreshTokensIfNeeded();
   if (!tokens) {
-    console.log("[boby] no tokens, WebSocket not opened");
+    console.log("[boby] no tokens, SSE not opened");
     return;
   }
-  const url = `${WS_URL}?token=${encodeURIComponent(tokens.access_token)}`;
-  ws = new WebSocket(url);
-  ws.addEventListener("open", () => {
-    console.log("[boby] WebSocket connected");
-    wsReconnectMs = 1000; // reset backoff
-  });
-  ws.addEventListener("message", async (ev) => {
-    try {
-      const msg = JSON.parse(ev.data);
-      handleBobyCommand(msg);
-    } catch (e) {
-      console.error("[boby] WS parse error:", e.message);
+  lastAccessTokenUsed = tokens.access_token;
+  sseAbortController = new AbortController();
+  const url = `${SSE_URL}?token=${encodeURIComponent(tokens.access_token)}`;
+  try {
+    const resp = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "text/event-stream" },
+      signal: sseAbortController.signal,
+    });
+    if (!resp.ok) {
+      console.error(`[boby] SSE HTTP ${resp.status}`);
+      if (resp.status === 401) {
+        await clearTokens();
+        sseAbortController = null;
+        return;
+      }
+      throw new Error(`SSE HTTP ${resp.status}`);
     }
-  });
-  ws.addEventListener("close", (ev) => {
-    // Audit Gemini P2.4 — détecter les codes auth (4401 custom) pour
-    // stopper la boucle infinie de reconnect quand refresh fail aussi.
-    if (ev.code === 4401) {
-      console.error("[boby] WS auth rejected, clearing tokens — re-pair needed");
-      clearTokens();
-      ws = null;
-      return; // pas de reconnect
+    console.log("[boby] SSE connected");
+    sseReconnectMs = 1000;
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() ?? "";
+      for (const ev of events) {
+        const lines = ev.split("\n");
+        const dataLines = lines
+          .filter((l) => l.startsWith("data: "))
+          .map((l) => l.slice(6));
+        if (dataLines.length === 0) continue; // heartbeat ou comment
+        try {
+          const msg = JSON.parse(dataLines.join("\n"));
+          handleBobyCommand(msg);
+        } catch (e) {
+          console.error("[boby] SSE parse error:", e.message);
+        }
+      }
     }
-    console.log(`[boby] WS closed (code=${ev.code}), reconnect in ${wsReconnectMs}ms`);
-    setTimeout(() => ensureWebSocket(), wsReconnectMs);
-    wsReconnectMs = Math.min(wsReconnectMs * 2, WS_RECONNECT_MAX_MS);
-  });
-  ws.addEventListener("error", (e) => {
-    console.error("[boby] WS error:", e);
-  });
+    console.log("[boby] SSE stream ended");
+  } catch (e) {
+    if (e.name === "AbortError") return;
+    console.error("[boby] SSE error:", e.message);
+  } finally {
+    sseAbortController = null;
+  }
+  // Reconnect avec backoff exp
+  setTimeout(() => ensureWebSocket(), sseReconnectMs);
+  sseReconnectMs = Math.min(sseReconnectMs * 2, SSE_RECONNECT_MAX_MS);
 }
 
-function sendWS(payload) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
+async function sendWS(payload) {
+  // Envoi via POST (le sens ext → server). Nom gardé pour minimiser diff.
+  if (!lastAccessTokenUsed) {
+    const tokens = await loadTokens();
+    if (!tokens) return;
+    lastAccessTokenUsed = tokens.access_token;
+  }
+  try {
+    await fetch(RESPONSE_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${lastAccessTokenUsed}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    console.error("[boby] response POST error:", e.message);
   }
 }
 
@@ -409,7 +455,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({
         ok: true,
         paired: !!tokens,
-        ws_state: ws ? ws.readyState : -1,
+        // ws_state legacy : 1 = connected (SSE actif), -1 = not connected.
+        ws_state: sseAbortController && !sseAbortController.signal.aborted ? 1 : -1,
         expires_at: tokens?.expires_at,
         scope: tokens?.scope,
       });

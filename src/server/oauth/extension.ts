@@ -451,6 +451,11 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
   //    Chrome — on passe ?token=<access_token>). Vérifié via verifyAccessToken.
   //    Boby push commandes {action, site, params, reason} ; extension répond
   //    {id, ok, data|error}.
+  //
+  // NOTE PR-V100 — Cloudflare Tunnel + HTTP/2 + WebSocket upgrade ne marche
+  // pas en pratique (curl HTTP/1.1 → 101 OK, HTTP/2 → 404). On garde la
+  // route WS pour usage direct (local, sans CF) mais le path prod est
+  // l'endpoint SSE ci-dessous qui passe nativement via CF.
   app.get("/api/extension/ws", { websocket: true }, (socket, req) => {
     const q = req.query as { token?: string };
     if (!q.token) {
@@ -463,10 +468,6 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
       return;
     }
     log("auth", { kind: "extension.ws.open", user_id: v.user_id, client_id: v.client_id });
-    // Enregistrer le socket pour dispatch côté serveur (registre simple).
-    // Audit Codex P2.1 — si une ancienne socket du même client se ferme
-    // APRÈS l'enregistrement d'une nouvelle, on ne doit pas supprimer la
-    // nouvelle. Comparer la référence avant delete.
     extensionSockets.set(v.client_id!, socket);
     socket.on("close", () => {
       log("auth", { kind: "extension.ws.close", client_id: v.client_id });
@@ -475,26 +476,103 @@ export function registerExtensionOAuthRoutes(app: FastifyInstance): void {
       }
     });
     socket.on("message", (raw) => {
-      // Module 4 : router les réponses extension vers les promises pending.
       try {
         const msg = JSON.parse(raw.toString()) as { id?: string; ok?: boolean; data?: unknown; error?: string };
-        if (typeof msg.id === "string") {
-          const handler = pendingResponses.get(msg.id);
-          if (handler) {
-            pendingResponses.delete(msg.id);
-            clearTimeout(handler.timer);
-            handler.resolve({
-              ok: msg.ok === true,
-              data: msg.data,
-              error: msg.error,
-            });
-          }
-        }
-        log("event", { kind: "extension.ws.message", client_id: v.client_id, msg_id: msg.id });
+        routeExtensionResponse(msg);
       } catch {
-        // ignore
+        /* ignore */
       }
     });
+  });
+
+  // 8) SSE /api/extension/sse : alternative HTTP standard au WebSocket.
+  //    Marche via Cloudflare Tunnel sans config particulière (juste un
+  //    long-poll text/event-stream). Sens unique server → extension ;
+  //    les replies extension passent par POST /api/extension/response.
+  //    Heartbeat 25s pour éviter Cloudflare timeout ~100s.
+  app.get("/api/extension/sse", (req: FastifyRequest, reply: FastifyReply) => {
+    const q = req.query as { token?: string };
+    if (!q.token) {
+      reply.code(401).send({ ok: false, error: "no token" });
+      return;
+    }
+    const v = verifyAccessToken(q.token);
+    if (!v.valid) {
+      reply.code(401).send({ ok: false, error: v.reason || "invalid token" });
+      return;
+    }
+    const clientId = v.client_id!;
+    log("auth", { kind: "extension.sse.open", user_id: v.user_id, client_id: clientId });
+
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+      "X-Accel-Buffering": "no", // disable nginx/CF buffering pour streaming
+    });
+    reply.raw.flushHeaders?.();
+    // 1er message : pairing ack pour confirmer côté extension
+    reply.raw.write(`: connected\n\n`);
+
+    const sseSocket: ExtensionSocket = {
+      send(data: string) {
+        reply.raw.write(`data: ${data}\n\n`);
+      },
+      readyState: WS_OPEN,
+    };
+    extensionSockets.set(clientId, sseSocket);
+
+    const heartbeat = setInterval(() => {
+      try {
+        reply.raw.write(`: heartbeat\n\n`);
+      } catch {
+        /* socket closed */
+      }
+    }, 25_000);
+
+    const cleanup = (): void => {
+      clearInterval(heartbeat);
+      if (extensionSockets.get(clientId) === sseSocket) {
+        extensionSockets.delete(clientId);
+      }
+      log("auth", { kind: "extension.sse.close", client_id: clientId });
+    };
+    req.raw.on("close", cleanup);
+    req.raw.on("aborted", cleanup);
+  });
+
+  // 9) POST /api/extension/response : extension renvoie le résultat d'une
+  //    commande (correlation id). Auth via Bearer token Authorization header.
+  app.post("/api/extension/response", (req: FastifyRequest, reply: FastifyReply) => {
+    const auth = req.headers.authorization;
+    if (!auth || !auth.startsWith("Bearer ")) {
+      return reply.code(401).send({ ok: false, error: "Bearer token required" });
+    }
+    const token = auth.slice(7);
+    const v = verifyAccessToken(token);
+    if (!v.valid) {
+      return reply.code(401).send({ ok: false, error: v.reason || "invalid token" });
+    }
+    const body = (req.body ?? {}) as { id?: string; ok?: boolean; data?: unknown; error?: string };
+    if (typeof body.id !== "string") {
+      return reply.code(400).send({ ok: false, error: "id required" });
+    }
+    routeExtensionResponse(body);
+    return reply.send({ ok: true });
+  });
+}
+
+/** Route une réponse extension (depuis WS ou SSE) vers la promise pending. */
+function routeExtensionResponse(msg: { id?: string; ok?: boolean; data?: unknown; error?: string }): void {
+  if (typeof msg.id !== "string") return;
+  const handler = pendingResponses.get(msg.id);
+  if (!handler) return;
+  pendingResponses.delete(msg.id);
+  clearTimeout(handler.timer);
+  handler.resolve({
+    ok: msg.ok === true,
+    data: msg.data,
+    error: msg.error,
   });
 }
 

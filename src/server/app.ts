@@ -551,7 +551,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         path === "/api/oauth/extension/revoke" ||
         path === "/api/oauth/extension/register" ||
         // WebSocket extension : auth via query token, vérifiée dans le handler
-        path === "/api/extension/ws";
+        path === "/api/extension/ws" ||
+        // SSE (fallback CF-compatible) : auth via query token dans handler
+        path === "/api/extension/sse" ||
+        // POST response extension : auth via Bearer dans handler
+        path === "/api/extension/response";
       if (
         !PUBLIC_PATHS.has(path) &&
         !isOAuthCallbackPath &&
