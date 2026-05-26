@@ -1089,3 +1089,47 @@ Voie 2 validée par Bibi : extension navigateur installable qui pilote ses tabs 
 - "Llama performant — vérifie sur le net" → Hermes-3-Llama-3.1-405B confirmé par OpenRouter rankings + recherche web
 - "OAuth qu'on crée nous-mêmes" → Authorization Code + PKCE entre boby et extension (le SaaS reste inchangé)
 
+
+---
+
+## Session 26-mai 2026 soir — PR-V101 (6 bugs workflow extension)
+
+**Contexte** : Bibi a testé "lire le h1 sur duckduckgo.com via extension boby-bridge" et le pipeline a foiré. Debug live sur prod (myboby.org, branche feat/pr-v100-extension-oauth dans worktree council-chat-class).
+
+**6 bugs identifiés et fixés** (tag v0.101.0, commit 281ee6a) :
+
+1. **Dédup workflow** (from_chat.ts + store.ts) — le council multi-IA proposait 7-9 workflows pour une seule demande. `findRecentPendingProposal()` dans fenêtre 30s retourne le 1er au lieu d'en créer un nouveau. Pool DB nettoyé.
+
+2. **Boutons Approuver absents au 1er affichage** (WorkflowApprovalBanner.tsx) — race entre stream chat (event `workflow.proposed`) et persistance DB. Polling rapide 1s pendant 15s pour récupérer le workflow tant que `wf.status` n'est pas pending_approval/terminal. Sans ça il fallait refresh manuel pour voir les boutons.
+
+3. **GC périodique** (app.ts) — sans cron, les workflows expirés restaient en `pending_approval` zombi en UI (bandeau "expire dans Xmin" qui mentait pendant 2h+). Ajout `setInterval(expireOldProposals, 60s)` au boot.
+
+4. **Consent timeout extension 30s → 5min + auto-open side panel** (background.js) — 30s trop court si Bibi est sur un autre onglet. `chrome.sidePanel.open({windowId})` sur la fenêtre active dès qu'un consent.request arrive pour qu'il voie le popup. Sans gesture user le call peut throw — catch + warn, pas bloquant.
+
+5+6. **Observabilité** (extension.ts) — logs `extension.call.send`, `extension.call.failed`, `extension.call.timeout`, `extension.call.response` pour tracer le pipeline complet approve → executor → extension → consent → response.
+
+**Données live de la prod prouvant les bugs** :
+
+```
+DB state du workflow ec8e7174 (test initial Bibi) :
+  created_at  = 18:51:02
+  expires_at  = 19:51:02   ← TTL 1h conforme
+  finished_at = 22:22:44   ← +3h31 (au-delà TTL)
+  status      = expired
+  error       = TTL pending_approval dépassé
+```
+
+Bibi a cliqué Approuver à 22:22 sur un workflow créé à 18:51. Le GC `expireOldProposals()` (appelé sur /approve) l'a tué avant lecture, route a renvoyé 400.
+
+**Cascade reproduite à 22:51 par Bibi (test live debug)** :
+- 9 workflows en 14s pour "lire h1 duckduckgo" (1 par IA du council : glm, mistral, grok, llama, qwen, claude, kimi, codex, gemini)
+- Bibi a cliqué Approuver sur `ad454b81` → workflow exécuté → extension a affiché consent popup → Bibi pas cliqué dans les 30s → `user_denied (consent_timeout)`
+
+**Décisions Bibi** :
+- "Tout" — fix les 6 bugs en une PR, pas un par un
+- Branche `feat/pr-v101-workflow-fixes` basée sur `feat/pr-v100-extension-oauth` (la branche que tournait la prod au commit 0384adf)
+
+**Étapes prochaines** :
+- Test live post-fix : Bibi refresh page boby + recharge extension Chrome → refait "lire h1 duckduckgo"
+- Attendu : 1 seul workflow (pas 9), boutons Approuver immédiats, consent 5min, side panel auto-open
+- Si OK : merge feat/pr-v101-workflow-fixes → main, tag v0.101.0 promu master
