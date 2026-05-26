@@ -114,35 +114,44 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
     if (!workflowId) return;
     let cancelled = false;
     let isTerminal = false;
-    let fastPollUntil = Date.now() + INITIAL_PENDING_POLL_WINDOW_MS;
+    let tickN = 0;
+    const fastPollUntil = Date.now() + INITIAL_PENDING_POLL_WINDOW_MS;
+    const id8 = workflowId.slice(0, 8);
+    // PR-V101.5 — diagnostics pour debug live chez Bibi (cherche [wf-banner] dans la console)
+    console.log(`[wf-banner ${id8}] MOUNT — polling will start`);
 
     const tick = async () => {
       if (cancelled || isTerminal) return;
+      tickN++;
+      const tStart = Date.now();
       try {
         const r = await fetch(`/api/workflows/${workflowId}`);
         if (cancelled) return;
         const j = (await r.json()) as FetchOk | FetchErr;
         if (cancelled) return;
         if (j.ok && j.workflow) {
+          console.log(
+            `[wf-banner ${id8}] tick#${tickN} status=${j.workflow.status} (${Date.now() - tStart}ms)`,
+          );
           setWf(j.workflow);
           setSteps(j.steps);
           setErrMsg(null);
           if (TERMINAL.has(j.workflow.status)) {
             isTerminal = true;
             setLoading(false);
+            console.log(`[wf-banner ${id8}] STOP — terminal status reached`);
             return;
           }
-        } else if (j.ok === false && j.error) {
-          // 404 ou workflow introuvable — silent retry (poll continue)
+        } else {
+          const err = j.ok === false ? j.error : "no workflow";
+          console.warn(`[wf-banner ${id8}] tick#${tickN} fetch fail: ${err}`);
         }
-      } catch {
-        // erreur réseau — silent retry
+      } catch (err) {
+        console.error(`[wf-banner ${id8}] tick#${tickN} network error:`, err);
       } finally {
         setLoading(false);
       }
       if (cancelled || isTerminal) return;
-      // Polling rapide (1s) pendant la fenêtre initiale pour catch
-      // les workflows pas encore commit DB, puis cadence normale (2s).
       const nextDelay =
         Date.now() < fastPollUntil
           ? INITIAL_PENDING_POLL_INTERVAL_MS
@@ -153,6 +162,7 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
 
     return () => {
       cancelled = true;
+      console.log(`[wf-banner ${id8}] UNMOUNT after ${tickN} ticks`);
     };
   }, [workflowId]);
 
