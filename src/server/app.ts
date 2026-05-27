@@ -2008,9 +2008,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
         } else if (path.endsWith("boby-bridge.tar.gz")) {
           // PR-V101.7 — tarball extension régénéré à chaque release.
-          // no-cache (= revalidation obligatoire) évite que CF ou les
-          // navigateurs servent un ancien tarball après update.
-          res.setHeader("Cache-Control", "no-cache, must-revalidate");
+          // no-store (et non no-cache) : Cloudflare ignore no-cache et
+          // applique son TTL par défaut (max-age=14400 = 4h). no-store
+          // est lui respecté → fichier toujours fetch en origine.
+          res.setHeader("Cache-Control", "no-store, must-revalidate");
         }
       },
     });
