@@ -52,6 +52,7 @@ jobs:
       - name: Upload Trivy filesystem SARIF
         uses: github/codeql-action/upload-sarif@4e828ff8d448a8a6e532957b1811f387a63867e8  # v3.27.5
         if: always()
+        continue-on-error: true  # Échoue tant que Code Scanning pas activé en Settings
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
@@ -68,6 +69,7 @@ jobs:
       - name: Upload Trivy config SARIF
         uses: github/codeql-action/upload-sarif@4e828ff8d448a8a6e532957b1811f387a63867e8  # v3.27.5
         if: always()
+        continue-on-error: true  # Idem — nécessite Code Scanning activé
         with:
           sarif_file: trivy-config.sarif
           category: trivy-config
