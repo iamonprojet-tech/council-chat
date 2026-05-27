@@ -258,7 +258,7 @@ PR-ASI01 routing defense-in-depth : généré via echo en sortie shell au moment
 - docs/briefs/PR-DEVICE-AUDIT.md (à dispatcher après v0.91)
 
 ### Avertissement honnête iOS spyware
-Si Bibi soupçonne mouchard iOS sophistiqué (Pegasus/Predator): 
+Si Bibi soupçonne mouchard iOS sophistiqué (Pegasus/Predator):
 1. Activer Lockdown Mode iOS (Settings > Privacy & Security)
 2. Backup iTunes iPhone sur Mac → lancer MVT (Mobile Verification Toolkit Amnesty International, open-source) sur le backup
 Aucune app App Store iOS ne peut faire ce check directement (sandbox Apple).
@@ -743,3 +743,146 @@ $ test live multi-IA             → 6/10 IAs proposent workflow valide e2b_sand
 - **Boss mode Chef replanner auto** : si workflow.failed, relance Chef avec contexte.
 - **Vague 2 Voice + Inngest** : repoussée selon audit (priorité faible vs F memory).
 
+
+---
+
+## Session 27-mai-2026 soir — Bootstrap stack cross-IA production
+
+### Contexte
+
+Bibi a demandé un bootstrap complet d'une stack cross-IA niveau production
+sur ce repo. 13 phases : pré-requis système, AGENTS.md source unique, configs
+Claude Code, pre-commit + gitleaks + semgrep + trufflehog, CI GitHub Actions
+SHA-pinned, sandbox Docker isolé, cross-model review, observability OTel,
+memory COALA, commit signing keyless gitsign, LLM local fallback, spec-driven +
+eval harness, install + validation finale.
+
+Exécuté par Claude Code sur branche `chore/bootstrap-cross-ia-prod`.
+
+### Livré
+
+Commit `0385ceb` sur `chore/bootstrap-cross-ia-prod` (depuis `feat/pr-perf-25mai`) :
+37 fichiers, ~1977 insertions.
+
+**Source de vérité cross-IA** :
+- `AGENTS.md` (272 → 264 lignes après cleanup Ollama) : conventions code,
+  interdits sécu, workflow 7 étapes avant "task complete", Conventional
+  Commits + trailers Co-authored-by par agent, périmètres par dossier,
+  Constitution Bibi.
+- `CLAUDE.md` : @AGENTS.md + spécifique Claude (Opus 4.7 plan / Sonnet 4.6
+  exec / Haiku 4.5 mécanique, plugins, Agent Teams, env OTel).
+- Symlinks vers AGENTS.md : `GEMINI.md`, `.codex/AGENTS.md`,
+  `.cursor/AGENTS.md`, `.windsurf/AGENTS.md`,
+  `.github/copilot-instructions.md`, et `~/.codex/AGENTS.md` (global).
+
+**Tooling sécu (versions vérifiées)** :
+- gitleaks 8.21.2, trufflehog 3.86.1, gitsign v0.12.0 — `/usr/local/bin/`.
+- pre-commit 4.6.0, semgrep 1.164.0, pip-audit 2.10.0 — via pipx.
+- docker compose v2.30.3 — plugin dans `~/.docker/cli-plugins/`.
+- Configs : `.pre-commit-config.yaml` (hooks v5 + gitleaks + semgrep + trufflehog),
+  `.gitleaks.toml` (extend default + rules boby + allowlist `.env*`).
+
+**CI** : `.github/workflows/security.yml` — Trivy + Gitleaks + Semgrep +
+CodeQL (matrix JS/Python). Toutes actions tierces **pinnées par SHA**
+(checkout, trivy-action, gitleaks-action, semgrep-action, codeql v3).
+
+**Sandbox** : `infra/sandbox/Dockerfile` (Ubuntu 24.04, user agent 1001,
+gitleaks/trufflehog/gitsign baked) + `docker-compose.yml` (cap_drop ALL +
+5 caps min, no-new-privileges, tmpfs noexec, bridge ICC disabled).
+
+**OTel** : `infra/observability/docker-compose.yml` —
+jaegertracing/all-in-one:1.62, OTLP gRPC 4317 + HTTP 4318, UI 16686.
+
+**Hooks git** :
+- `.githooks/prepare-commit-msg` — ajoute `Co-authored-by` selon env de
+  session (`CLAUDE_CODE_SESSION`, `CODEX_SESSION`, etc.).
+- `.githooks/{pre-commit,commit-msg}` — bridges vers framework `pre-commit`
+  (nécessaires car `core.hooksPath=.githooks` empêche `pre-commit install`
+  d'écrire dans `.git/hooks/`).
+
+**Commit signing** : config gitsign keyless (Sigstore + Fulcio + Rekor +
+GitHub OAuth connector) posée localement. `commit.gpgsign=false` par
+défaut (VPS headless → pas d'OAuth browser). Réactivation 1 commande
+quand connecté en local.
+
+**Spec-driven + ADR + runbook** :
+- `docs/spec/{README,000-template.md}` — feature spec MADR-like.
+- `docs/decisions/{README,0000-template.md}` — ADR MADR.
+- `docs/runbook/README.md` — squelette.
+
+**Eval harness** : `tests/eval/run_eval.py` + `golden/smoke.jsonl` +
+`VERSION 0.1.0`. pass@1 = 100% sur 3 cas placeholder.
+
+**Memory COALA** : `.agent/memory/{procedural,semantic,episodic}/` —
+episodic gitignored, just-in-time verify documenté.
+
+### Cleanup associé (autorisé par Bibi)
+
+- **16 worktrees git** dans `/home/ubuntu/council-chat/council-chat-*`
+  supprimés (`git worktree remove --force`). Tous étaient `ahead_main=0
+  dirty=0 no-upstream` → commits déjà mergés sur origin/main, aucune perte.
+  Les branches `feat/*` correspondantes restent intactes côté origin.
+- **Ollama + qwen2.5-coder:7b désinstallés** (binaire `/usr/local/bin/ollama`
+  + lib `/usr/local/lib/ollama` + data `~/.ollama` + ~120 processus
+  `ollama-mcp` killed). Libère ~5 GB. cross-review.sh devient Claude-only.
+- **2 stale duplicates** `.claude/{AGENTS.md,instructions.md}` supprimés
+  (md5 identique, doublon de l'ancien CLAUDE.md, rendu obsolète par
+  CLAUDE.md @AGENTS.md).
+
+### Métriques
+
+```
+$ git log -1 --format='%h'              → 0385ceb
+$ git diff --cached --stat              → 37 files / 1977 insertions / 147 deletions
+$ docker compose -f infra/sandbox/docker-compose.yml config -q     → OK
+$ docker compose -f infra/observability/docker-compose.yml config  → OK
+$ python3 tests/eval/run_eval.py        → 3/3 pass@1 = 100%
+$ gitleaks detect --no-git --config=.gitleaks.toml                 → 8 findings
+                                          (placeholders test pré-existants, non-blocking)
+```
+
+### Décisions Bibi (verrouillées)
+
+1. **gitsign keyless configuré mais OFF par défaut** sur VPS headless.
+   Pour réactiver : `git config --local commit.gpgsign true`. Bibi décide
+   au cas-par-cas selon le poste (Mac OK avec OAuth, VPS bloqué).
+2. **cross-review.sh = Claude-only désormais**. Ollama retiré. Si Bibi
+   veut un vrai cross-model, ajouter une 2e branche (OpenAI / Gemini /
+   un Codex CLI) sur le même pattern.
+3. **`core.hooksPath = .githooks`** : versionne les hooks au lieu de
+   compter sur `pre-commit install` par poste. Bridges minimaux dans
+   `.githooks/pre-commit` et `commit-msg`.
+4. **Permissions Claude Code deny** dans `.claude/settings.json` :
+   `rm -rf /*`, `rm -rf ~`, `curl|sh`, fork bombs, `chmod 777`, WebFetch
+   vers `127.0.0.1` / `localhost` / `169.254.*` (IMDS).
+
+### Limites / dette honnête
+
+- **gitleaks scan filesystem trouve 8 findings** pré-existants dans le
+  code (placeholders `0123456789abcdef…` dans `*.test.ts`). Pas bloquant
+  mais à nettoyer dans une session dédiée (allowlist par fingerprint, ou
+  remplacer les placeholders par des fixtures depuis env).
+- **`pre-commit install` refuse** quand `core.hooksPath` est set
+  ("cowardly refusing"). Workaround = bridges `.githooks/`. Trade-off :
+  si pre-commit publie des hooks nouveaux ils ne sont pas auto-pickés.
+- **CI GitHub Actions non testée live** : workflow ajouté mais aucun PR
+  encore poussé pour déclencher la run. À valider au prochain push avec
+  une PR.
+- **CDC update non auto** : ce log est appendé manuellement, pas via un
+  hook. À automatiser si Bibi veut (post-commit hook qui appelle un
+  script `scripts/cdc-append.sh`).
+
+### Reste à faire (next session)
+
+- **`make security` clean** : supprimer ou allowlister les 8 leaks
+  placeholder dans tests/.
+- **Tester le workflow `.github/workflows/security.yml`** : push de la
+  branche `chore/bootstrap-cross-ia-prod` + ouverture PR pour déclencher
+  Trivy/Gitleaks/Semgrep/CodeQL CI.
+- **2e branche cross-review** : ajouter OpenAI ou Gemini dans
+  `scripts/cross-review.sh` pour redonner du sens au "cross-model".
+- **Runner réel pour eval harness** : aujourd'hui le runner par défaut
+  est un placeholder echo. Brancher sur le council-runner réel ou un
+  LLM-runner cloud.
+- **Activer les 6 plugins Claude** dans la session interactive :
+  `/plugin marketplace add @claude-plugins-official` puis 6 `/plugin install`.
