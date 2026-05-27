@@ -30,6 +30,50 @@ function loadConstitution(): string {
   return cachedConstitution;
 }
 
+// PR-AGENTS-INJECT — règles cross-IA AGENTS.md §1+§2 injectées dans le
+// system prompt de chaque appel council. Les LLMs distants (OpenRouter,
+// Anthropic, OpenAI) sont stateless et ne voient pas le repo : sans cette
+// injection, ils ignorent les conventions code (pas de console.log,
+// crypto.timingSafeEqual, requêtes paramétrées, ...) et les interdits
+// sécu (pas de curl|sh, pas de rm -rf /, pas de clé live en clair).
+//
+// On extrait UNIQUEMENT §1 (Conventions code) + §2 (Interdits sécu) — soit
+// ~1500 tokens vs ~6500 pour le fichier complet. Le reste d'AGENTS.md
+// (workflow CI, Conventional Commits, périmètres) parle d'outils git/CI
+// qui ne s'appliquent pas au contenu d'une réponse LLM.
+let cachedAgentsRules: string | null = null;
+function loadAgentsRules(): string {
+  if (cachedAgentsRules !== null) return cachedAgentsRules;
+  const path = resolve(process.cwd(), "AGENTS.md");
+  if (!existsSync(path)) {
+    cachedAgentsRules = "";
+    return cachedAgentsRules;
+  }
+  let full: string;
+  try {
+    full = readFileSync(path, "utf8");
+  } catch {
+    cachedAgentsRules = "";
+    return cachedAgentsRules;
+  }
+  // Découpe entre "## 1." (inclus) et "## 3." (exclu). Le "## 3." est le
+  // workflow CI obligatoire avant "task complete" — pertinent pour Claude
+  // Code en local, pas pour un LLM qui produit du texte.
+  const start = full.indexOf("\n## 1.");
+  const end = full.indexOf("\n## 3.");
+  if (start === -1 || end === -1 || end <= start) {
+    cachedAgentsRules = "";
+    return cachedAgentsRules;
+  }
+  cachedAgentsRules = full.slice(start + 1, end).trim();
+  return cachedAgentsRules;
+}
+
+// Test helper : invalider le cache AGENTS (utile pour tests qui touchent au fichier)
+export function _invalidateAgentsRulesCache(): void {
+  cachedAgentsRules = null;
+}
+
 // Brief 1 v0.89.4 — filtre anti-leak des réponses mock dans l'history.
 // Symptôme : Mistral/Llama regurgitaient "Claude: [Mock]... Codex: [Mock]..."
 // dans leurs réponses parce que l'history contenait des turns mock précédents
@@ -138,6 +182,10 @@ export function flattenPrompt(req: AskRequest): string {
   const parts: string[] = [];
   const constitution = loadConstitution();
   if (constitution) parts.push(`[Constitution boby]\n${constitution}`);
+  const agentsRules = loadAgentsRules();
+  if (agentsRules) {
+    parts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
+  }
   parts.push(`[Agency]\n${buildAgencySection()}`);
   if (req.system) parts.push(`[Consigne]\n${req.system}`);
   const cleanHistory = filterHistory(req.history);
@@ -162,6 +210,10 @@ export function toRoleMessages(req: AskRequest): RoleMessage[] {
   // On merge constitution + req.system en 1 seul message system.
   const systemParts: string[] = [];
   if (constitution) systemParts.push(`[Constitution boby]\n${constitution}`);
+  const agentsRules = loadAgentsRules();
+  if (agentsRules) {
+    systemParts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
+  }
   systemParts.push(buildAgencySection());
   if (req.system) systemParts.push(req.system);
   if (systemParts.length > 0) {
