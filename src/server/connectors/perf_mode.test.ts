@@ -28,8 +28,9 @@ test("buildProviderConfig returns SOTA mai 2026 keys when on", () => {
   assert.equal(cfg!.sort, "throughput");
   assert.equal(cfg!.allow_fallbacks, true);
   assert.equal(cfg!.require_parameters, true);
-  assert.deepEqual(cfg!.quantizations, ["bf16", "fp16"]);
   assert.equal(cfg!.data_collection, "deny");
+  // quantizations retiré 2026-05-25 : OpenRouter 404 sur modèles sans bf16/fp16.
+  assert.equal(cfg!.quantizations, undefined);
 });
 
 test("buildProviderConfig returns null when off", () => {

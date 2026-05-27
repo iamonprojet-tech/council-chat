@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: TypeScript check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run check
+
+  test:
+    name: Tests (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - workflows
+          - gateway
+          - connectors
+          - web
+          - jobs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run test:${{ matrix.suite }}
+
+  build:
+    name: Web build
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - name: Bundle size guard
+        run: |
+          MAX_KB=700
+          ACTUAL_KB=$(du -sk dist/web/assets/index-*.js | head -1 | awk '{print $1}')
+          echo "Bundle: ${ACTUAL_KB} KB (max ${MAX_KB})"
+          if [ "$ACTUAL_KB" -gt "$MAX_KB" ]; then
+            echo "::error::Bundle size ${ACTUAL_KB} KB exceeds limit ${MAX_KB} KB"
+            exit 1
+          fi
