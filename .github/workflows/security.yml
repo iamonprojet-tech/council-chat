@@ -8,7 +8,13 @@ name: security
 
 on:
   push:
-    branches: [main, master]
+    # Toutes les branches — catch les findings avant l'ouverture de PR.
+    branches-ignore:
+      - 'gh-pages'
+      - 'dependabot/**'
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   pull_request:
     branches: [main, master]
   schedule:
