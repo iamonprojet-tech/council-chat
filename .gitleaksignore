@@ -1,0 +1,19 @@
+# gitleaks fingerprints à ignorer.
+# Format : <FILE>:<RULE_ID>:<LINE>
+# Doc : https://github.com/gitleaks/gitleaks#gitleaksignore
+#
+# Ces 8 fingerprints sont des placeholders explicites dans des fichiers de
+# test ou smoke (clé hex "0123456789abcdef…64x", "sk-abcdefghij…",
+# "ghp_AABBCCDDEEFFGG…"). Aucune vraie clé. Confirmés à l'œil le 2026-05-27.
+#
+# Si la ligne bouge, le fingerprint change et le scan re-flag — c'est voulu :
+# ça force une re-revue à chaque déplacement.
+
+src/server/integrations/integrations.test.ts:generic-api-key:6
+src/server/mcp/gateway/credentials.test.ts:generic-api-key:7
+src/server/mcp/gateway/human_confirm.test.ts:generic-api-key:6
+src/server/memory_v2/memory_v2.test.ts:generic-api-key:132
+src/server/smoke.ts:github-pat:112
+src/server/workflows/workflows.test.ts:generic-api-key:7
+src/server/workflows/workflows_live.test.ts:generic-api-key:14
+src/server/workflows/agency_e2e.test.ts:generic-api-key:14
