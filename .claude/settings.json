@@ -1,13 +1,13 @@
 {
   "$comment": "Project-wide Claude Code settings (shared via git). User-local overrides go in .claude/settings.local.json (gitignored).",
-  "enabledPlugins": [
-    "@claude-plugins-official/security-guidance",
-    "@claude-plugins-official/code-review",
-    "@claude-plugins-official/feature-dev",
-    "@claude-plugins-official/commit-commands",
-    "@claude-plugins-official/sonatype-guide",
-    "@claude-plugins-official/frontend-design"
-  ],
+  "enabledPlugins": {
+    "security-guidance@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true,
+    "feature-dev@claude-plugins-official": true,
+    "commit-commands@claude-plugins-official": true,
+    "sonatype-guide@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true
+  },
   "env": {
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318",
