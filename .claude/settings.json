@@ -21,7 +21,6 @@
       "Bash(rm -rf ~/*)",
       "Bash(rm -rf /)",
       "Bash(rm -rf ./*)",
-      "Bash(:(){ :|:& };:)",
       "Bash(curl * | sh)",
       "Bash(curl * | bash)",
       "Bash(curl * | sudo sh)",
@@ -35,8 +34,7 @@
       "WebFetch(domain:127.0.0.1)",
       "WebFetch(domain:localhost)",
       "WebFetch(domain:169.254.169.254)",
-      "WebFetch(url:http://169.254.*)",
-      "WebFetch(url:https://169.254.*)"
+      "WebFetch(domain:169.254.*)"
     ]
   }
 }
