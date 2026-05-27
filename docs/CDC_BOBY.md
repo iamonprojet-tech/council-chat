@@ -1234,3 +1234,86 @@ Bundle servi : `index-ChxqfxVz.js` (déployé à 23:48 environ).
 
 **Workflow récent de référence** (succès end-to-end) : `f5390955-eb33-46c3-be1d-32385c4afbe1`, status `done`, result_json `"Le navigateur qui protège activement vos informations personnelles."` (h1 duckduckgo.com).
 
+
+## SESSION 27-MAI 2026 — v0.101.6 BANDEAU LIVE (event SSE workflow.proposed wiring)
+
+### Reprise
+
+Session précédente s'arrêtait en attendant les logs `[wf-banner ...]` Console de Bibi. Bibi colle les logs au démarrage de cette session. Diagnostic immédiat.
+
+### Diagnostic via logs Console (workflow `03b17426`)
+
+```
+[wf-banner 03b17426] MOUNT — polling will start    × 10
+[wf-banner 03b17426] tick#1 status=done (90ms)
+[wf-banner 03b17426] STOP — terminal status reached
+... (10 paires tick#1/STOP entrelacées) ...
+[wf-banner 03b17426] UNMOUNT after 1 ticks         × 10
+[wf-banner 03b17426] MOUNT — polling will start    × 10
+```
+
+Lecture des logs :
+- **10 instances montées en parallèle** → 11 IAs du council répondent, chacune propose le même workflow, dédup payload_sha256 ne renvoie qu'un workflow mais chaque message garde son `meta.workflow_id` → 11 bandeaux pointent sur le même workflow.
+- **Polling marche** : tick#1 atteint le serveur, reçoit `status=done`, STOP. Aucune erreur réseau, aucune erreur fetch.
+- **Statut terminal au tick#1** : le workflow est déjà terminé quand le composant monte (la conv vient juste d'être rechargée).
+
+Question clé posée à Bibi : **« sans refresher, est-ce que tu vois quelque chose ? »**. Réponse : **« si je ne rafraîchis pas la page rien, quand je rafraîchis ça met ça »**.
+
+→ **Le polling intra-composant fonctionne. Le composant n'est juste pas monté en live.**
+
+### Cause racine
+
+L'orchestrateur (`src/server/orchestrator.ts:198-206`) émet bien un event SSE `workflow.proposed` quand il assigne `meta.workflow_id` au message. Mais :
+
+1. Le type `ServerEvent` (`src/server/protocol.ts` + `src/web/lib/types.ts`) **n'incluait pas** `workflow.proposed` → l'event partait en cast `as unknown as Parameters<Emit>[0]`.
+2. Le handler `onEvent` de `src/web/App.tsx` (lignes 349-417) **ne traitait pas** `workflow.proposed`.
+3. Le memo comparator de `MessageBubble` (`src/web/components/ChatThread.tsx:373`) **ne comparait pas `m.meta`** → même si on avait merge le workflow_id dans le state React, le conditionnel `m.meta.workflow_id === "string"` aurait été ré-évalué qu'au prochain changement de `content`/`status`/`thinking`.
+
+Conséquence end-to-end :
+- Backend : `updateMessage(msg.id, { meta })` met `workflow_id` en DB ✓
+- Backend : `emit({ type: "workflow.proposed", ... })` envoie sur WS ✓
+- Frontend : event reçu mais ignoré par `onEvent` ✗
+- Frontend : `m.meta.workflow_id` reste absent du state React ✗
+- Frontend : conditionnel banner = false → jamais monté ✗
+- Refresh : load conv depuis DB → meta complet → banner monté → poll → render OK
+
+### Fix v0.101.6 (commit 4f2cc16)
+
+6 fichiers modifiés, 48+/17- :
+
+1. **`src/server/protocol.ts`** : `workflow.proposed` ajouté à l'union `ServerEvent` avec champs typés (`messageId`, `workflowId`, `summary`, `nSteps`, `payloadSha256: string | null`, `expiresAt: string | null`).
+2. **`src/web/lib/types.ts`** : miroir client identique.
+3. **`src/server/orchestrator.ts:198`** : suppression du cast `as unknown as Parameters<Emit>[0]`, ajout du champ `expiresAt: attempt.workflow.expires_at`.
+4. **`src/web/App.tsx:onEvent`** : nouveau branche `else if (e.type === "workflow.proposed")` qui fait `setMessages(...)` en mergeant `workflow_id`/`workflow_summary`/`workflow_n_steps`/`workflow_payload_sha256`/`workflow_expires_at` dans la meta du message ciblé.
+5. **`src/web/components/ChatThread.tsx:373`** : `prev.m.meta === next.m.meta` ajouté au memo comparator. La référence change quand `onEvent` crée un nouveau `meta` object via spread → re-render → conditionnel ré-évalué → banner monté.
+6. **`src/web/components/WorkflowApprovalBanner.tsx`** : logs diagnostic `console.log [wf-banner ...]` v0.101.5 retirés. Try/catch silencieux (le prochain tick retentera).
+
+### Preuves
+
+```
+$ npm run check                         → 0 erreur tsc
+$ npm run build                         → ✓ 5.48s, bundle index-D5KHRdIR.js
+$ npm run test:workflows                → 42/42 pass, 8.2s
+$ node src/server/index.ts (restart)    → PID 2790132, port 8787, HTTP 200
+$ test live nouvelle conv (Bibi)        → bandeau apparaît sans refresh ✓
+```
+
+Bibi confirme verbatim : **« tous seul »** quand demandé si le bandeau apparaît automatiquement pendant le stream.
+
+### Limites connues / dette
+
+- **11 bandeaux pour un workflow** : chaque IA du council qui propose le même workflow génère un message avec `meta.workflow_id`. Le dédup payload_sha256 ne fait qu'un seul workflow en DB, mais visuellement 11 bandeaux empilés affichent tous le même état. UX moche mais fonctionnel. À considérer : un seul bandeau au top de la conv, ou bandeau seulement sur le premier message qui propose.
+- **`no_sidepanel: side panel not open`** : workflow `extension.dom_read` échoue parce que l'extension Chrome exige que le side panel soit ouvert (clic sur l'icône). Pas un bug du bandeau, c'est le bridge SSE qui passe par le side panel. À documenter dans l'UX extension ou rendre l'auto-open transparent.
+
+### Branche / commits / push
+
+- Branche : `feat/pr-v101-workflow-fixes`
+- Commit : `4f2cc16 fix(v101.6): bandeau workflow s'affiche en live sans refresh`
+- À tagger : `v0.101.6`
+- À push : `git push origin feat/pr-v101-workflow-fixes v0.101.6`
+
+### Reste à faire (Bibi décide)
+
+1. **PR-V102 réduire à 1 bandeau** : choix UX entre bandeau-top-conversation vs bandeau-sur-message-proposeur unique.
+2. **Auto-open side panel** : éliminer `no_sidepanel` en forçant l'ouverture du side panel quand un workflow extension.* est créé. Possible via `chrome.action.onClicked` côté extension, ou via notification + deep link.
+3. **Merge `feat/pr-v101-workflow-fixes` → `main`** + tag final PR-V101.
