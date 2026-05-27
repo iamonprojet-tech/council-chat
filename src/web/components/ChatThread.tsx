@@ -370,12 +370,16 @@ function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking:
 
 // P2.3 — Memoization avec comparator strict.
 // Seul le message en cours de streaming doit re-render.
+// PR-V101.6 — Inclure m.meta (référence) : sans ça, l'ajout différé du
+// workflow_id par l'event SSE workflow.proposed ne déclenchait pas de
+// re-render, donc le bandeau d'approbation n'apparaissait jamais en live.
 const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
   return (
     prev.m.id === next.m.id &&
     prev.m.content === next.m.content &&
     prev.m.status === next.m.status &&
     prev.m.thinking === next.m.thinking &&
+    prev.m.meta === next.m.meta &&
     prev.showThinking === next.showThinking
   );
 });

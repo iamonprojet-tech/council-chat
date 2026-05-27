@@ -413,6 +413,28 @@ export function App(): React.ReactElement {
       } else if (e.status === "error") {
         playErrorSound();
       }
+    } else if (e.type === "workflow.proposed") {
+      // PR-V101.6 — Sans ça, le bandeau d'approbation n'apparaissait que
+      // après refresh : meta.workflow_id était posé en DB par l'orchestrator
+      // (orchestrator.ts:197 updateMessage) mais le state React des messages
+      // ne le voyait pas tant que la page n'était pas rechargée.
+      setMessages((m) =>
+        m.map((x) =>
+          x.id === e.messageId
+            ? {
+                ...x,
+                meta: {
+                  ...x.meta,
+                  workflow_id: e.workflowId,
+                  workflow_summary: e.summary,
+                  workflow_n_steps: e.nSteps,
+                  workflow_payload_sha256: e.payloadSha256,
+                  workflow_expires_at: e.expiresAt,
+                },
+              }
+            : x,
+        ),
+      );
     }
   }
 

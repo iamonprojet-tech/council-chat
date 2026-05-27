@@ -141,4 +141,13 @@ export type ServerEvent =
       runId: string;
       status: "queued" | "running" | "done" | "error";
       exitCode: number | null;
+    }
+  | {
+      type: "workflow.proposed";
+      messageId: string;
+      workflowId: string;
+      summary: string;
+      nSteps: number;
+      payloadSha256: string | null;
+      expiresAt: string | null;
     };

@@ -202,7 +202,8 @@ async function runConnector(
             summary: attempt.workflow.title,
             nSteps: attempt.workflow.dag.length,
             payloadSha256: attempt.workflow.payload_sha256,
-          } as unknown as Parameters<Emit>[0]);
+            expiresAt: attempt.workflow.expires_at,
+          });
           log("workflow.proposed", { workflow_id: attempt.workflow.id, n_steps: attempt.workflow.dag.length });
         } else if (attempt.parse_error || attempt.validation_error) {
           // Log mais ne bloque pas : l'utilisateur voit la réponse normale.
