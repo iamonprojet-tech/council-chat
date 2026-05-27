@@ -1,0 +1,3 @@
+{"id": "smoke-001", "input": "ping", "expected": "ping", "tags": ["smoke"]}
+{"id": "smoke-002", "input": "hello world", "expected": "hello world", "tags": ["smoke"]}
+{"id": "smoke-003", "input": "boby", "expected": "boby", "tags": ["smoke", "identity"]}

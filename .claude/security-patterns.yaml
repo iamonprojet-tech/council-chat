@@ -1,0 +1,107 @@
+# Claude Code security-patterns — patterns refusés à la génération.
+#
+# Format : { id, severity, kind (regex|substring), pattern, message }
+# Lu par le plugin security-guidance.
+
+patterns:
+  - id: hardcoded_secret_stripe_live
+    severity: critical
+    kind: substring
+    pattern: "sk_live_"
+    message: "Clé Stripe LIVE en clair. Utiliser process.env.STRIPE_SECRET_KEY."
+
+  - id: hardcoded_secret_anthropic
+    severity: critical
+    kind: substring
+    pattern: "sk-ant-api"
+    message: "Clé Anthropic en clair. Utiliser process.env.ANTHROPIC_API_KEY."
+
+  - id: hardcoded_secret_openai
+    severity: critical
+    kind: regex
+    pattern: "sk-(proj-)?[A-Za-z0-9_-]{40,}"
+    message: "Clé OpenAI en clair. Utiliser process.env.OPENAI_API_KEY."
+
+  - id: hardcoded_secret_aws
+    severity: critical
+    kind: regex
+    pattern: "AKIA[0-9A-Z]{16}"
+    message: "Access Key AWS en clair. Utiliser un rôle IAM ou env var."
+
+  - id: hardcoded_secret_github
+    severity: critical
+    kind: regex
+    pattern: "ghp_[A-Za-z0-9]{36}"
+    message: "Token GitHub en clair. Utiliser process.env.GITHUB_TOKEN."
+
+  - id: hardcoded_secret_google_api
+    severity: critical
+    kind: regex
+    pattern: "AIza[0-9A-Za-z_-]{35}"
+    message: "Clé Google API en clair. Utiliser process.env."
+
+  - id: dangerous_flag_skip_permissions
+    severity: critical
+    kind: substring
+    pattern: "--dangerously-skip-permissions"
+    message: "Flag bypass de permissions interdit hors sandbox isolé."
+
+  - id: shell_injection_js
+    severity: high
+    kind: regex
+    pattern: "(exec|spawn|execSync|spawnSync|system)\\([^)]*\\$\\{"
+    message: "Interpolation directe dans un spawn/exec. Utiliser args en liste."
+
+  - id: shell_injection_python_shell_true
+    severity: high
+    kind: regex
+    pattern: "subprocess\\.[A-Za-z_]+\\([^)]*shell\\s*=\\s*True"
+    message: "subprocess avec shell=True interdit. Utiliser args en liste."
+
+  - id: sql_injection_fstring
+    severity: high
+    kind: regex
+    pattern: "(execute|query|prepare)\\(\\s*(f\"|f')[^\"']*(SELECT|INSERT|UPDATE|DELETE|DROP)"
+    message: "f-string ou interpolation dans une requête SQL. Utiliser des paramètres."
+
+  - id: sql_injection_template_literal
+    severity: high
+    kind: regex
+    pattern: "(query|prepare|exec)\\(\\s*`[^`]*\\$\\{[^}]*\\}[^`]*(SELECT|INSERT|UPDATE|DELETE)"
+    message: "Template literal interpolé dans une requête SQL. Utiliser des paramètres."
+
+  - id: pii_at_info_log_email
+    severity: medium
+    kind: regex
+    pattern: "(logger|log)\\.(info|warn|error)\\([^)]*\\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"
+    message: "Email loggé en niveau INFO/WARN/ERROR. Hasher ou redact."
+
+  - id: dom_injection_innerHTML
+    severity: high
+    kind: regex
+    pattern: "\\.innerHTML\\s*=|dangerouslySetInnerHTML"
+    message: "Insertion HTML brute. Sanitize via DOMPurify ou utiliser textContent."
+
+  - id: pickle_unsafe
+    severity: critical
+    kind: regex
+    pattern: "pickle\\.(load|loads)\\("
+    message: "pickle.load(s) sur input externe = RCE. Utiliser JSON ou un format signé."
+
+  - id: eval_function
+    severity: critical
+    kind: regex
+    pattern: "(^|[^a-zA-Z_])(eval|Function)\\(|new Function\\("
+    message: "eval / Function constructor sur entrée externe = RCE."
+
+  - id: yaml_unsafe_load
+    severity: high
+    kind: regex
+    pattern: "yaml\\.load\\([^)]*\\)(?![^)]*Loader=)"
+    message: "yaml.load sans Loader explicite = RCE. Utiliser yaml.safe_load."
+
+  - id: timing_unsafe_compare
+    severity: high
+    kind: regex
+    pattern: "(token|secret|hmac|signature|api[_-]?key)\\s*===\\s*"
+    message: "Comparaison directe de secret = timing attack. Utiliser timingSafeEqual."

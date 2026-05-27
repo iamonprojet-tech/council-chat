@@ -1,0 +1,49 @@
+# Observability dev — Jaeger all-in-one (collector + query + UI).
+# Spans Claude Code émis sous claude_code.tool (natif depuis mai 2026).
+# Lance via : make observability
+services:
+  jaeger:
+    image: jaegertracing/all-in-one:1.62
+    container_name: boby-jaeger
+    restart: unless-stopped
+
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      COLLECTOR_ZIPKIN_HOST_PORT: ":9411"
+      SPAN_STORAGE_TYPE: "memory"
+      # Mémoire bornée pour éviter d'exploser le VPS
+      MEMORY_MAX_TRACES: "50000"
+      LOG_LEVEL: "info"
+
+    ports:
+      - "16686:16686"   # Web UI
+      - "4317:4317"     # OTLP gRPC
+      - "4318:4318"     # OTLP HTTP
+      - "14250:14250"   # gRPC collector (legacy)
+      - "14268:14268"   # HTTP collector (legacy)
+      - "9411:9411"     # Zipkin compat
+
+    security_opt:
+      - no-new-privileges:true
+
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          memory: 512M
+
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:16686/ >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+    networks:
+      observability_net:
+
+networks:
+  observability_net:
+    driver: bridge
