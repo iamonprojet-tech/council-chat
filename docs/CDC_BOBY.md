@@ -1317,3 +1317,60 @@ Bibi confirme verbatim : **« tous seul »** quand demandé si le bandeau appara
 1. **PR-V102 réduire à 1 bandeau** : choix UX entre bandeau-top-conversation vs bandeau-sur-message-proposeur unique.
 2. **Auto-open side panel** : éliminer `no_sidepanel` en forçant l'ouverture du side panel quand un workflow extension.* est créé. Possible via `chrome.action.onClicked` côté extension, ou via notification + deep link.
 3. **Merge `feat/pr-v101-workflow-fixes` → `main`** + tag final PR-V101.
+
+## SESSION 27-MAI 2026 (suite) — v0.101.7 NO_SIDEPANEL + DÉDUP BANDEAU UI
+
+### Demande Bibi
+
+"comment regler ce soucis" → choix multi-select "Les deux" : (1) no_sidepanel bloquant pipeline extension, (2) 11 bandeaux empilés cosmétique.
+
+### Bug 1 — no_sidepanel fail-fast
+
+**Symptôme** : workflow `extension.dom_read` échoue immédiatement avec `no_sidepanel: side panel not open — open it via icon click` même si l'user ouvre le panel 2s après.
+
+**Cause racine** : dans `extension/boby-bridge/background.js requestConsent()`, le `chrome.runtime.sendMessage({ kind: "consent.request" })` retourne `chrome.runtime.lastError` immédiat quand aucun listener n'écoute (= panel fermé). Le callback résolvait illico `{ granted: false, reason: "no_sidepanel" }` → workflow failed avant que l'user ait pu cliquer.
+
+**Fix v0.101.7** :
+- Background maintient `pendingConsents = new Map()` (id → { msg, finish }).
+- `requestConsent` stocke la pending AVANT le push. Le push reste best-effort (utile si panel déjà ouvert) mais `lastError` est ignoré.
+- Deux nouveaux handlers `chrome.runtime.onMessage` :
+  - `consent.pull` : retourne la liste des pending pour que le side panel les ré-affiche à son ouverture.
+  - `consent.answer` : `{ id, decision, reason? }` → résout la pending via `entry.finish(decision, reason)`.
+- Side panel : `pullPendingConsents()` au bootstrap après `refreshStatus()`. `answerConsent()` envoie via `chrome.runtime.sendMessage({ kind: "consent.answer", ... })` au lieu d'utiliser `sendResponse` du push initial. Le live push `consent.request` reste pris en charge mais répond `{ ok: true }` immédiat (la décision suit via consent.answer).
+
+Seul `consent_timeout` (5min) peut désormais refuser un consent côté infra. `no_sidepanel` est dead code conservé pour compatibilité côté server-side error mapping.
+
+### Bug 2 — 11 bandeaux empilés
+
+**Symptôme** : council multi-IA → chaque IA propose le même workflow → dédup serveur sur `payload_sha256` renvoie le même `workflow_id` → 11 messages partagent ce workflow_id dans leur meta → 11 bandeaux identiques empilés (chacun fait son propre polling).
+
+**Fix v0.101.7** :
+- `src/web/components/ChatThread.tsx` : nouveau `useMemo` calcule `firstWorkflowMessageIds = Set<string>` (l'ID du 1er message chronologique qui porte chaque workflow_id).
+- `MessageBubble` reçoit une prop `showWorkflowBanner: boolean`.
+- Le rendu conditionnel du `WorkflowApprovalBanner` exige `showWorkflowBanner === true` en plus de meta.workflow_id présent.
+- Comparator memo inclut `prev.showWorkflowBanner === next.showWorkflowBanner` pour gérer le cas où l'ordre des messages se réorganise live (le 1er porteur peut changer).
+
+Conséquence : un seul bandeau pour un workflow, quel que soit le nombre d'IA qui le proposent.
+
+### Preuves
+
+```
+$ npm run check                            → 0 erreur tsc
+$ npm run build                            → ✓ 5.20s, bundle index-DsSk9pzs.js
+$ tar tzf dist/web/boby-bridge.tar.gz | wc → 14 files (extension repackagée)
+$ curl -sI 127.0.0.1:8787/boby-bridge.tar.gz → HTTP 200
+$ curl -sI https://myboby.org/boby-bridge.tar.gz → 404 cached CF (max-age=14400 4h)
+  → workaround user : ?v=v0.101.7 cache-bust
+```
+
+### Branche / commits / push
+
+- Branche : `feat/pr-v101-workflow-fixes`
+- Commit : `51ff53c fix(v101.7): no_sidepanel fail-fast + 1 seul bandeau par workflow`
+- Tag : `v0.101.7` (poussé sur origin)
+
+### Reste à faire
+
+- Bibi récupère la nouvelle extension via cache-bust URL, reload chrome://extensions, Cmd+R UI boby, retest end-to-end.
+- Si succès → merge PR-V101 (v0.101.0 → v0.101.7) sur `main`.
+- Cloudflare cache 404 : envisager Cache-Control no-cache spécifique sur `/boby-bridge.tar.gz` côté server pour éviter les 4h de cache négatif sur la prochaine release.
