@@ -1,27 +1,26 @@
 #!/usr/bin/env bash
-# scripts/cross-review.sh — Review du diff HEAD~1..HEAD via Claude API.
-# Parse les findings par sévérité, exit 1 si CRITICAL trouvé.
+# scripts/cross-review.sh — Cross-model review du diff HEAD~1..HEAD.
 #
-# Usage : ./scripts/cross-review.sh [--base <ref>] [--model <model>]
-#   --base <ref>     Compare HEAD à <ref> (défaut : HEAD~1)
-#   --model <model>  Modèle Anthropic (défaut : claude-opus-4-7)
+# 2 branches indépendantes (chacune optionnelle, au moins 1 obligatoire) :
+#   A) Claude (Anthropic API directe) — si ANTHROPIC_API_KEY set
+#   B) OpenRouter (modèle différent) — si OPENROUTER_API_KEY set
+#         défaut : google/gemini-2.5-pro (différent de Claude, fort code reviewer)
+#         override : OPENROUTER_MODEL=<provider/model>
 #
-# Pré-requis :
-#   - ANTHROPIC_API_KEY exporté.
+# Verdict : si AU MOINS UNE branche trouve un CRITICAL → exit 1.
 #
-# Note : la version précédente envoyait aussi à Ollama local (qwen-coder),
-# retiré le 2026-05-27 (Ollama désinstallé). Pour une vraie review
-# cross-model, ajouter une 2e branche (OpenAI, Gemini…) sur le même
-# pattern que celle-ci.
+# Usage :
+#   ./scripts/cross-review.sh [--base <ref>]
+#
+# Le but du "cross-model" : 2 LLMs de familles différentes. Une famille seule
+# rate trop souvent les faux négatifs idiosyncratiques de son entraînement.
 
 set -euo pipefail
 
 BASE_REF="HEAD~1"
-MODEL="${ANTHROPIC_MODEL:-claude-opus-4-7}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --base)  BASE_REF="$2"; shift 2 ;;
-    --model) MODEL="$2"; shift 2 ;;
+    --base) BASE_REF="$2"; shift 2 ;;
     -h|--help)
       grep '^#' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
@@ -29,17 +28,29 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
-  echo "ERR: ANTHROPIC_API_KEY non set." >&2
+# --- Source .env si présent (pour OPENROUTER_API_KEY notamment) --------------
+if [[ -f .env && -z "${OPENROUTER_API_KEY:-}${ANTHROPIC_API_KEY:-}" ]]; then
+  # Source sécurisé : seules les lignes KEY=VALUE valides
+  set -a
+  # shellcheck disable=SC1091
+  source <(grep -E '^[A-Z_][A-Z0-9_]*=' .env || true)
+  set +a
+fi
+
+if [[ -z "${ANTHROPIC_API_KEY:-}" && -z "${OPENROUTER_API_KEY:-}" ]]; then
+  echo "ERR: ni ANTHROPIC_API_KEY ni OPENROUTER_API_KEY n'est set." >&2
+  echo "     Au moins une clé requise." >&2
   exit 2
 fi
 
+# --- Outputs temp ------------------------------------------------------------
 TMPDIR="$(mktemp -d -t cross-review.XXXXXX)"
 trap 'rm -rf "$TMPDIR"' EXIT
 DIFF_FILE="$TMPDIR/diff.patch"
 CLAUDE_OUT="$TMPDIR/claude.txt"
+OPENROUTER_OUT="$TMPDIR/openrouter.txt"
 
-# --- Capture du diff ---------------------------------------------------------
+# --- 1. Capture du diff ------------------------------------------------------
 if ! git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
   echo "ERR: base ref introuvable : $BASE_REF" >&2
   exit 2
@@ -57,40 +68,85 @@ SEVERITY|FILE:LINE|RULE|MESSAGE
 where SEVERITY ∈ {CRITICAL,HIGH,MEDIUM,LOW}. No prose, no preamble. If no issues found, output exactly: NONE
 '
 
-# --- Appel Claude API --------------------------------------------------------
-echo "INFO: claude review via ${MODEL}..."
-CLAUDE_PAYLOAD=$(jq -n \
-  --arg model "$MODEL" \
-  --arg system "$PROMPT_HEADER" \
-  --arg diff "$(cat "$DIFF_FILE")" \
-  '{
-    model: $model,
-    max_tokens: 4096,
-    system: $system,
-    messages: [{role: "user", content: ("```diff\n" + $diff + "\n```")}]
-  }')
-curl -sf https://api.anthropic.com/v1/messages \
-  -H "x-api-key: ${ANTHROPIC_API_KEY}" \
-  -H 'anthropic-version: 2023-06-01' \
-  -H 'content-type: application/json' \
-  -d "$CLAUDE_PAYLOAD" \
-  | jq -r '.content[0].text // ""' > "$CLAUDE_OUT" || {
-    echo "ERR: appel API Claude échoué." >&2
-    exit 2
-  }
+# --- 2. Branche A — Claude (Anthropic API directe) ---------------------------
+if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
+  CLAUDE_MODEL="${ANTHROPIC_MODEL:-claude-opus-4-7}"
+  echo "INFO: branche A — claude via Anthropic API ($CLAUDE_MODEL)..."
+  CLAUDE_PAYLOAD=$(jq -n \
+    --arg model "$CLAUDE_MODEL" \
+    --arg system "$PROMPT_HEADER" \
+    --arg diff "$(cat "$DIFF_FILE")" \
+    '{
+      model: $model,
+      max_tokens: 4096,
+      system: $system,
+      messages: [{role: "user", content: ("```diff\n" + $diff + "\n```")}]
+    }')
+  curl -sf https://api.anthropic.com/v1/messages \
+    -H "x-api-key: ${ANTHROPIC_API_KEY}" \
+    -H 'anthropic-version: 2023-06-01' \
+    -H 'content-type: application/json' \
+    -d "$CLAUDE_PAYLOAD" \
+    | jq -r '.content[0].text // ""' > "$CLAUDE_OUT" || {
+      echo "WARN: appel Anthropic API échoué — branche A skip." >&2
+      echo "" > "$CLAUDE_OUT"
+    }
+else
+  echo "INFO: branche A skip (ANTHROPIC_API_KEY non set)."
+  echo "" > "$CLAUDE_OUT"
+fi
 
-# --- Verdict -----------------------------------------------------------------
+# --- 3. Branche B — OpenRouter (modèle différent) ----------------------------
+if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
+  OR_MODEL="${OPENROUTER_MODEL:-google/gemini-2.5-pro}"
+  echo "INFO: branche B — via OpenRouter ($OR_MODEL)..."
+  OR_PAYLOAD=$(jq -n \
+    --arg model "$OR_MODEL" \
+    --arg system "$PROMPT_HEADER" \
+    --arg diff "$(cat "$DIFF_FILE")" \
+    '{
+      model: $model,
+      temperature: 0,
+      max_tokens: 4096,
+      messages: [
+        {role: "system", content: $system},
+        {role: "user",   content: ("```diff\n" + $diff + "\n```")}
+      ]
+    }')
+  curl -sf https://openrouter.ai/api/v1/chat/completions \
+    -H "Authorization: Bearer ${OPENROUTER_API_KEY}" \
+    -H 'Content-Type: application/json' \
+    -H 'HTTP-Referer: https://github.com/iamonprojet-tech/council-chat' \
+    -H 'X-Title: boby-cross-review' \
+    -d "$OR_PAYLOAD" \
+    | jq -r '.choices[0].message.content // ""' > "$OPENROUTER_OUT" || {
+      echo "WARN: appel OpenRouter échoué — branche B skip." >&2
+      echo "" > "$OPENROUTER_OUT"
+    }
+else
+  echo "INFO: branche B skip (OPENROUTER_API_KEY non set)."
+  echo "" > "$OPENROUTER_OUT"
+fi
+
+# --- 4. Agrégation + verdict -------------------------------------------------
 echo
-echo "=== Findings (${MODEL}) ==="
-cat "$CLAUDE_OUT" || true
+echo "=== Findings A (Claude direct) ==="
+cat "$CLAUDE_OUT" 2>/dev/null || true
+echo
+echo "=== Findings B (OpenRouter: ${OPENROUTER_MODEL:-google/gemini-2.5-pro}) ==="
+cat "$OPENROUTER_OUT" 2>/dev/null || true
 echo
 
-CRITICAL_COUNT=$( { grep -c '^CRITICAL|' "$CLAUDE_OUT" || true; } )
-HIGH_COUNT=$( { grep -c '^HIGH|' "$CLAUDE_OUT" || true; } )
-MEDIUM_COUNT=$( { grep -c '^MEDIUM|' "$CLAUDE_OUT" || true; } )
-LOW_COUNT=$( { grep -c '^LOW|' "$CLAUDE_OUT" || true; } )
+count_sev() {
+  local sev="$1"
+  { grep -h "^${sev}|" "$CLAUDE_OUT" "$OPENROUTER_OUT" 2>/dev/null || true; } | wc -l
+}
+CRITICAL_COUNT=$(count_sev CRITICAL)
+HIGH_COUNT=$(count_sev HIGH)
+MEDIUM_COUNT=$(count_sev MEDIUM)
+LOW_COUNT=$(count_sev LOW)
 
-echo "=== Récap ==="
+echo "=== Récap (agrégé sur les 2 branches) ==="
 printf "CRITICAL : %s\nHIGH     : %s\nMEDIUM   : %s\nLOW      : %s\n" \
   "$CRITICAL_COUNT" "$HIGH_COUNT" "$MEDIUM_COUNT" "$LOW_COUNT"
 

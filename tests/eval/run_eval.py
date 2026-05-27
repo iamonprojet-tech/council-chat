@@ -37,6 +37,7 @@ class Case:
     id: str
     input: str
     expected: str
+    match: str  # 'exact' (défaut), 'contains', 'regex'
     tags: list[str]
     source: str  # path:line for error messages
 
@@ -46,6 +47,18 @@ class Result:
     case: Case
     actual: str
     passed: bool
+
+
+def _check_match(case: Case, actual: str) -> bool:
+    """Vérifie que `actual` matche `case.expected` selon `case.match`."""
+    if case.match == "exact":
+        return actual.strip() == case.expected.strip()
+    if case.match == "contains":
+        return case.expected.strip().lower() in actual.lower()
+    if case.match == "regex":
+        import re
+        return re.search(case.expected, actual, re.IGNORECASE | re.DOTALL) is not None
+    raise ValueError(f"match mode inconnu : {case.match}")
 
 
 def load_cases(tag_filter: str | None) -> list[Case]:
@@ -79,11 +92,20 @@ def load_cases(tag_filter: str | None) -> list[Case]:
                 tags = data.get("tags", []) or []
                 if tag_filter and tag_filter not in tags:
                     continue
+                match = str(data.get("match", "exact"))
+                if match not in ("exact", "contains", "regex"):
+                    print(
+                        f"ERR: {jsonl}:{lineno} match invalide : {match!r} "
+                        "(exact|contains|regex)",
+                        file=sys.stderr,
+                    )
+                    sys.exit(2)
                 cases.append(
                     Case(
                         id=str(data["id"]),
                         input=str(data["input"]),
                         expected=str(data["expected"]),
+                        match=match,
                         tags=list(tags),
                         source=f"{jsonl.name}:{lineno}",
                     )
@@ -126,13 +148,12 @@ def evaluate(cases: Iterable[Case], runner: Callable[[Case], str]) -> list[Resul
             actual = runner(case)
         except Exception as exc:
             actual = f"<runner exception: {exc}>"
-        results.append(
-            Result(
-                case=case,
-                actual=actual,
-                passed=(actual.strip() == case.expected.strip()),
-            )
-        )
+        try:
+            passed = _check_match(case, actual)
+        except Exception as exc:
+            actual = f"{actual} <match check error: {exc}>"
+            passed = False
+        results.append(Result(case=case, actual=actual, passed=passed))
     return results
 
 
