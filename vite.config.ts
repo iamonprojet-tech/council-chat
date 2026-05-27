@@ -19,5 +19,23 @@ export default defineConfig({
   build: {
     outDir: "../../dist/web",
     emptyOutDir: true,
+    // PR-AUDIT-PRO P0.2 — chunk splitting :
+    //  - 'react' = react + react-dom (rarement modifiés, gros cache hit cross-deploys)
+    //  - 'markdown' = react-markdown + remark-gfm (gros, lazy si pas en hot path)
+    //  - 'virtual' = @tanstack/react-virtual (utilisé surtout dans ChatThread)
+    // Avant : index 574 KB / 172 KB gzip (warning Vite >500 KB).
+    // Cible : index principal < 350 KB.
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom"],
+          markdown: ["react-markdown", "remark-gfm"],
+          virtual: ["@tanstack/react-virtual"],
+        },
+      },
+    },
+    // Garde-fou : warning par défaut à 500, on aligne sur le seuil CI (700).
+    // Si le bundle re-grossit, CI fail avant que le warning ne sature les logs.
+    chunkSizeWarningLimit: 700,
   },
 });
