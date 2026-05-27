@@ -454,22 +454,25 @@ async function handleBobyCommand(msg) {
 
 const consentMemory = new Map(); // key: site:action, value: expiry timestamp
 
+// PR-V101.7 — Pending consents indexés par msg.id pour permettre :
+//  1. Pull asynchrone par le side panel quand il s'ouvre APRÈS la demande
+//     (sinon "no_sidepanel" foirait dès que le panel n'était pas déjà ouvert).
+//  2. Live push parallèle (consent.request via sendMessage) qui reste utile
+//     si le panel est déjà ouvert au moment où boby pousse.
+//  3. Résolution via consent.answer côté side panel (unifie le code path
+//     qu'on soit en pull ou en push live).
+const pendingConsents = new Map(); // id → { msg, finish }
+
 async function requestConsent(msg) {
   const key = `${msg.site}:${msg.action}`;
   const cached = consentMemory.get(key);
   if (cached && cached > Date.now()) {
     return { granted: true, source: "cached" };
   }
-  // Audit Gemini P1.3 / Codex P2.5 — timeout pour éviter de pendre
-  // indéfiniment si l'utilisateur n'ouvre pas le side panel ou ne clique
-  // rien. Refus auto au timeout.
-  // PR-V101 Bug 4 — passé de 30s à 5min : Bibi a besoin du temps de basculer
-  // vers Chrome, ouvrir le side panel et lire la demande avant de cliquer.
   const CONSENT_TIMEOUT_MS = 5 * 60 * 1000;
-  // PR-V101 Bug 4 — Signaler à l'utilisateur qu'un consent attend, sans
-  // user gesture disponible (donc sidePanel.open() peut throw). On combine
-  // 3 signaux : badge rouge sur l'icône + notification système + tentative
-  // sidePanel.open (fallback si gesture disponible).
+  // Badge + notification + tentative sidePanel.open : signal "consent attend"
+  // sans user gesture garanti. Le side panel s'ouvrira sur clic icône
+  // (openPanelOnActionClick: true), et fera consent.pull à son chargement.
   try {
     chrome.action.setBadgeText({ text: "!" });
     chrome.action.setBadgeBackgroundColor({ color: "#ef4444" });
@@ -494,45 +497,48 @@ async function requestConsent(msg) {
       await chrome.sidePanel.open({ windowId: win.id });
     }
   } catch (e) {
-    // sidePanel.open() nécessite user gesture en MV3 — sans gesture il
-    // throw, mais le badge + notification servent de signal alternatif.
     console.warn("[boby] sidePanel.open auto failed:", e?.message ?? e);
   }
-  // Helper PR-V101 Bug 4 — clean up badge + notification quand le consent
-  // est résolu (timeout, denied, granted, no_sidepanel).
   const cleanupConsentSignals = () => {
     try { chrome.action.setBadgeText({ text: "" }); } catch {}
     try { chrome.notifications.clear("boby-consent-" + msg.id); } catch {}
   };
   return new Promise((resolve) => {
     let resolved = false;
-    const timer = setTimeout(() => {
+    const finish = (result) => {
       if (resolved) return;
       resolved = true;
+      pendingConsents.delete(msg.id);
       cleanupConsentSignals();
-      resolve({ granted: false, reason: "consent_timeout" });
-    }, CONSENT_TIMEOUT_MS);
-    chrome.runtime.sendMessage(
-      { kind: "consent.request", payload: msg },
-      (response) => {
-        if (resolved) return;
-        resolved = true;
-        clearTimeout(timer);
-        cleanupConsentSignals();
-        if (chrome.runtime.lastError || !response) {
-          resolve({ granted: false, reason: "no_sidepanel" });
-          return;
-        }
-        if (response.decision === "allow_1h") {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(
+      () => finish({ granted: false, reason: "consent_timeout" }),
+      CONSENT_TIMEOUT_MS,
+    );
+    pendingConsents.set(msg.id, {
+      msg,
+      finish: (decision, extraReason) => {
+        if (decision === "allow_1h") {
           consentMemory.set(key, Date.now() + 60 * 60 * 1000);
-          resolve({ granted: true, source: "1h" });
-        } else if (response.decision === "allow_once") {
-          resolve({ granted: true, source: "once" });
+          finish({ granted: true, source: "1h" });
+        } else if (decision === "allow_once") {
+          finish({ granted: true, source: "once" });
         } else {
-          resolve({ granted: false, reason: "denied" });
+          finish({ granted: false, reason: extraReason || "denied" });
         }
       },
-    );
+    });
+    // Push live best-effort — utile si le panel est déjà ouvert. On ignore
+    // chrome.runtime.lastError (= panel fermé) : le panel pullera à l'ouverture.
+    try {
+      chrome.runtime.sendMessage({ kind: "consent.request", payload: msg }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (e) {
+      console.warn("[boby] sendMessage consent.request failed:", e?.message ?? e);
+    }
   });
 }
 
@@ -675,6 +681,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .then(() => sendResponse({ ok: true }))
       .catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
+  }
+
+  // PR-V101.7 — pull des consents en attente quand le side panel s'ouvre.
+  if (msg.kind === "consent.pull") {
+    const pending = [];
+    for (const [id, entry] of pendingConsents) {
+      pending.push({ id, ...entry.msg });
+    }
+    sendResponse({ ok: true, pending });
+    return false;
+  }
+  // PR-V101.7 — réponse user transmise par le side panel après clic.
+  // Remplace l'ancien sendResponse-on-consent.request : unifie pull et push.
+  if (msg.kind === "consent.answer") {
+    const { id, decision, reason } = msg;
+    const entry = pendingConsents.get(id);
+    if (entry) {
+      entry.finish(decision, reason);
+      sendResponse({ ok: true });
+    } else {
+      sendResponse({ ok: false, error: "no such pending consent" });
+    }
+    return false;
   }
 
   return false;

@@ -69,16 +69,37 @@ $("btn-unpair").addEventListener("click", () => {
   });
 });
 
-// Listener consent : background.js envoie via chrome.runtime.sendMessage.
-// On stocke chaque demande par msg.id pour pouvoir gérer plusieurs
-// commandes boby simultanées sans écraser une demande en attente.
+// Listener consent live push : background envoie quand le panel est déjà
+// ouvert. Sinon (panel fermé au moment du push), background stocke la
+// demande dans son pendingConsents et le panel la récupère via consent.pull
+// à son ouverture (cf. pullPendingConsents ci-dessous).
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.kind !== "consent.request") return false;
   const p = msg.payload;
-  pendingConsents.set(p.id, { resolve: sendResponse, msg: p });
-  renderNextConsent();
-  return true; // async sendResponse
+  if (!pendingConsents.has(p.id)) {
+    pendingConsents.set(p.id, { msg: p });
+    renderNextConsent();
+  }
+  sendResponse({ ok: true }); // ACK immédiat — la décision suit via consent.answer
+  return false;
 });
+
+// PR-V101.7 — au chargement du side panel, récupérer les consents qui
+// auraient été poussés alors qu'il était fermé.
+function pullPendingConsents() {
+  chrome.runtime.sendMessage({ kind: "consent.pull" }, (resp) => {
+    if (chrome.runtime.lastError || !resp?.ok) return;
+    const list = resp.pending || [];
+    let added = false;
+    for (const p of list) {
+      if (!pendingConsents.has(p.id)) {
+        pendingConsents.set(p.id, { msg: p });
+        added = true;
+      }
+    }
+    if (added) renderNextConsent();
+  });
+}
 
 function renderNextConsent() {
   // Affiche la 1ère demande en queue (FIFO via Map insertion order).
@@ -100,16 +121,22 @@ function renderNextConsent() {
   consentCard.hidden = false;
 }
 
+function sendAnswer(id, decision, reason) {
+  chrome.runtime.sendMessage(
+    { kind: "consent.answer", id, decision, reason },
+    () => { void chrome.runtime.lastError; },
+  );
+}
+
 async function answerConsent(decision) {
   const id = consentCard.dataset.currentId;
   if (!id) return;
   const entry = pendingConsents.get(id);
   if (!entry) return;
 
-  // PR-V100 — Si allow, demander host_permission au browser pour ce site.
-  // chrome.permissions.request DOIT être appelé depuis un user gesture
-  // (ce click "Allow"). Sinon Chrome rejette avec "Extension manifest
-  // must request permission to access this host".
+  // chrome.permissions.request DOIT être appelé depuis un user gesture (ce
+  // click). Sinon Chrome rejette avec "Extension manifest must request
+  // permission to access this host".
   if (decision === "allow_once" || decision === "allow_1h") {
     const site = entry.msg.site;
     const origin = `https://${site}/*`;
@@ -118,7 +145,7 @@ async function answerConsent(decision) {
       if (!hasPermission) {
         const granted = await chrome.permissions.request({ origins: [origin] });
         if (!granted) {
-          entry.resolve({ decision: "deny", reason: "host_permission_denied" });
+          sendAnswer(id, "deny", "host_permission_denied");
           logEntry(`Host permission refusée pour ${site}`, "err");
           pendingConsents.delete(id);
           delete consentCard.dataset.currentId;
@@ -128,7 +155,7 @@ async function answerConsent(decision) {
         logEntry(`Host permission accordée pour ${site}`, "ok");
       }
     } catch (e) {
-      entry.resolve({ decision: "deny", reason: `permission error: ${e.message}` });
+      sendAnswer(id, "deny", `permission error: ${e.message}`);
       logEntry(`Erreur permission: ${e.message}`, "err");
       pendingConsents.delete(id);
       delete consentCard.dataset.currentId;
@@ -137,7 +164,7 @@ async function answerConsent(decision) {
     }
   }
 
-  entry.resolve({ decision });
+  sendAnswer(id, decision);
   logEntry(`Consent → ${decision} (${entry.msg.site}:${entry.msg.action})`,
     decision === "deny" ? "err" : "ok");
   pendingConsents.delete(id);
@@ -161,4 +188,5 @@ function escapeHtml(s) {
 
 // Bootstrap
 refreshStatus();
+pullPendingConsents();
 setInterval(refreshStatus, 5000);

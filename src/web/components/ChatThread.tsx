@@ -259,7 +259,15 @@ function ThinkingBlock({ text }: { text: string }): React.ReactElement {
   );
 }
 
-function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking: boolean }): React.ReactElement {
+function MessageBubbleComponent({
+  m,
+  showThinking,
+  showWorkflowBanner,
+}: {
+  m: Message;
+  showThinking: boolean;
+  showWorkflowBanner: boolean;
+}): React.ReactElement {
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -306,8 +314,11 @@ function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking:
             </span>
           </div>
         )}
-        {/* PR-AGENCY v0.93.0 — bandeau workflow si meta.workflow_id présent */}
-        {!isUser && m.meta && typeof (m.meta as { workflow_id?: unknown }).workflow_id === "string" && (
+        {/* PR-AGENCY v0.93.0 — bandeau workflow si meta.workflow_id présent.
+            PR-V101.7 — Filtré : un seul bandeau par workflow_id (le 1er
+            message qui le porte). Sans ça le council multi-IA générait
+            jusqu'à 11 bandeaux empilés tous pointant sur le même workflow. */}
+        {!isUser && showWorkflowBanner && m.meta && typeof (m.meta as { workflow_id?: unknown }).workflow_id === "string" && (
           <WorkflowApprovalBanner meta={m.meta} />
         )}
         {hasThinking && <ThinkingBlock text={m.thinking as string} />}
@@ -373,6 +384,8 @@ function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking:
 // PR-V101.6 — Inclure m.meta (référence) : sans ça, l'ajout différé du
 // workflow_id par l'event SSE workflow.proposed ne déclenchait pas de
 // re-render, donc le bandeau d'approbation n'apparaissait jamais en live.
+// PR-V101.7 — Inclure showWorkflowBanner : varie quand un message devient
+// le 1er à porter un workflow_id donné (cas race entre 11 IAs council).
 const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
   return (
     prev.m.id === next.m.id &&
@@ -380,7 +393,8 @@ const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
     prev.m.status === next.m.status &&
     prev.m.thinking === next.m.thinking &&
     prev.m.meta === next.m.meta &&
-    prev.showThinking === next.showThinking
+    prev.showThinking === next.showThinking &&
+    prev.showWorkflowBanner === next.showWorkflowBanner
   );
 });
 
@@ -394,6 +408,24 @@ interface ThreadItem {
 export function ChatThread({ messages }: { messages: Message[] }): React.ReactElement {
   const parentRef = useRef<HTMLDivElement>(null);
   const showThinking = useUIStore((s) => s.showThinking);
+
+  // PR-V101.7 — IDs des messages "premiers porteurs" d'un workflow_id donné.
+  // Seuls ceux-là affichent le bandeau d'approbation : sinon le council
+  // multi-IA empilerait jusqu'à 11 bandeaux identiques (tous les IA qui
+  // proposent le même workflow se font dédupliquer côté serveur sur le
+  // payload_sha256 et reçoivent donc le même workflow_id dans meta).
+  const firstWorkflowMessageIds = useMemo(() => {
+    const seen = new Set<string>();
+    const out = new Set<string>();
+    for (const m of messages) {
+      const wfId = (m.meta as { workflow_id?: unknown } | null | undefined)?.workflow_id;
+      if (typeof wfId !== "string" || wfId.length === 0) continue;
+      if (seen.has(wfId)) continue;
+      seen.add(wfId);
+      out.add(m.id);
+    }
+    return out;
+  }, [messages]);
 
   // P2.1 — Virtualisation : on aplatit messages + séparateurs + bannières
   const items = useMemo(() => {
@@ -520,7 +552,11 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
   const renderItem = (item: ThreadItem): React.ReactNode => (
     <>
       {item.type === "message" && item.message && (
-        <MessageBubble m={item.message} showThinking={showThinking} />
+        <MessageBubble
+          m={item.message}
+          showThinking={showThinking}
+          showWorkflowBanner={firstWorkflowMessageIds.has(item.message.id)}
+        />
       )}
       {item.type === "round-sep" && item.round && (
         <div className="round-sep">{ROUND_LABELS[item.round] ?? `Round ${item.round}`}</div>
