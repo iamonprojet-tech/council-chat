@@ -2006,6 +2006,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         } else if (path.includes("/assets/")) {
           // Hashed assets : cachables à vie sans risque.
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else if (path.endsWith("boby-bridge.tar.gz")) {
+          // PR-V101.7 — tarball extension régénéré à chaque release.
+          // no-cache (= revalidation obligatoire) évite que CF ou les
+          // navigateurs servent un ancien tarball après update.
+          res.setHeader("Cache-Control", "no-cache, must-revalidate");
         }
       },
     });

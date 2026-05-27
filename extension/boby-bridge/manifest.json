@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "boby bridge",
-  "version": "0.1.0",
+  "version": "0.1.7",
   "minimum_chrome_version": "120",
   "description": "Pont entre ton boby et tes SaaS web (Notion, Slack, Figma...) via ton browser quotidien. Pas d'API, pas de MCP, pas de scraping.",
   "permissions": [
