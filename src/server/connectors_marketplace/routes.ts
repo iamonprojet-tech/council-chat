@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { MARKETPLACE } from "./catalog.ts";
+import { MARKETPLACE, isApiKeyOrphan, WIRED_API_KEY_ADAPTERS } from "./catalog.ts";
 import { listAll as listAllTools } from "../mcp/gateway/tools_registry.ts";
 import { listMcpExternalServers, upsertMcpExternalServer, setMcpExternalServerStatus } from "../mcp/external/registry_table.ts";
 import { discoverTools } from "../mcp/external/discovery.ts";
@@ -19,6 +19,24 @@ const ADAPTER_ENV_VAR: Record<string, string> = {
   tavily: "TAVILY_API_KEY",
   perplexity: "PERPLEXITY_API_KEY",
 };
+
+// PR-AUDIT-PRO P0.3 — Sanity check au boot : WIRED_API_KEY_ADAPTERS (catalog)
+// et ADAPTER_ENV_VAR (routes) doivent matcher exactement. Sinon une carte
+// peut être "non orpheline" dans le catalog mais sans env var → install qui
+// crashe. Throw au boot évite la divergence silencieuse.
+{
+  const wiredSet = WIRED_API_KEY_ADAPTERS;
+  const envSet = new Set(Object.keys(ADAPTER_ENV_VAR));
+  const onlyWired = [...wiredSet].filter((id) => !envSet.has(id));
+  const onlyEnv = [...envSet].filter((id) => !wiredSet.has(id));
+  if (onlyWired.length > 0 || onlyEnv.length > 0) {
+    throw new Error(
+      `[marketplace] catalog WIRED_API_KEY_ADAPTERS et routes ADAPTER_ENV_VAR ` +
+      `désynchronisés. Dans catalog seulement: [${onlyWired.join(", ")}]. ` +
+      `Dans routes seulement: [${onlyEnv.join(", ")}].`,
+    );
+  }
+}
 
 /**
  * Active un adapter built-in après stockage de sa credential via l'UI :
@@ -86,8 +104,13 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
       // plus le check. tools_registry (alimenté par les 2 bootstraps avec vérif
       // creds réelle) est la seule source de vérité. Une carte "ready" implique
       // un tool concrètement appelable, pas juste un slot vide dans le catalog.
+      // PR-AUDIT-PRO P0.3 — Carte api_key orpheline (pas d'adapter wired) =
+      // disabled comme coming_soon explicite, pour éviter le faux positif UI
+      // où la cred est stockée mais aucun tool n'apparaît dans le council.
+      const isOrphan = isApiKeyOrphan(entry);
+
       let status: "ready" | "pending" | "not_installed" | "disabled" = "not_installed";
-      if (entry.coming_soon) {
+      if (entry.coming_soon || isOrphan) {
         status = "disabled";
       } else if (isInstalled || mcpStatus === "ready" || (entry.auth_type === "api_key" && hasCreds)) {
         status = "ready";
@@ -95,8 +118,16 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
         status = "pending";
       }
 
+      // PR-AUDIT-PRO P0.3 — Si la carte est orpheline (api_key sans adapter
+      // wired), on enrichit les notes pour expliquer pourquoi elle est
+      // disabled. Le note custom de catalog.ts a priorité s'il existe.
+      const notes = isOrphan && !entry.notes
+        ? "Adapter pas encore implémenté côté boby. La cred peut être stockée mais aucun tool ne sera exposé tant que l'adapter n'est pas wired (voir WIRED_API_KEY_ADAPTERS dans catalog.ts)."
+        : entry.notes;
+
       return {
         ...entry,
+        notes,
         status,
         installed_mcp_id: mcpServer?.id
       };
@@ -115,6 +146,20 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
         ok: false,
         error: "coming_soon",
         message: entry.notes || "Connecteur pas encore wired. Reviens plus tard.",
+      });
+    }
+
+    // PR-AUDIT-PRO P0.3 — Mêmes 409 qu'un coming_soon explicite pour les
+    // cartes api_key orphelines (defense in depth : si l'UI affiche disabled
+    // mais qu'un client API tape directement le POST, on refuse aussi).
+    if (isApiKeyOrphan(entry)) {
+      return reply.code(409).send({
+        ok: false,
+        error: "orphan_api_key_card",
+        message:
+          "Carte api_key sans adapter wired côté boby. La cred ne serait pas " +
+          "consommée. Ajoute l'id dans WIRED_API_KEY_ADAPTERS (catalog.ts) + " +
+          "ADAPTER_ENV_VAR (routes.ts) + écris l'adapter dans gateway/adapters/ avant.",
       });
     }
 

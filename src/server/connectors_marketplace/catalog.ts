@@ -499,3 +499,35 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     free_tier: true
   }
 ];
+
+// PR-AUDIT-PRO P0.3 — Source de vérité unique : quels IDs de cartes api_key
+// ont effectivement un adapter wired qui consomme la cred et expose des tools.
+// Toute carte auth_type="api_key" dont l'id n'est PAS dans ce Set est
+// considérée orpheline → exposée à l'UI comme coming_soon dynamiquement
+// (cf. isApiKeyOrphan ci-dessous et la logique de status dans routes.ts).
+//
+// Quand on ajoute un nouvel adapter wired (e.g. notion, stripe), il suffit
+// d'ajouter son id ici ET de wirer l'env var dans
+// connectors_marketplace/routes.ts ADAPTER_ENV_VAR. La carte sort
+// automatiquement de l'état orphelin sans devoir toucher au catalog.
+export const WIRED_API_KEY_ADAPTERS = new Set<string>([
+  "e2b_sandbox",
+  "higgsfield",
+  "tavily",
+  "perplexity",
+]);
+
+/**
+ * Une carte est "orpheline" si elle propose auth_type=api_key dans le
+ * marketplace mais qu'aucun adapter ne sait quoi faire de la cred. Stocker
+ * la cred sans adapter = faux positif UI ("installé" mais zero tool). Ces
+ * cartes doivent être affichées en disabled (= coming_soon dynamique).
+ *
+ * Une carte explicitement coming_soon (e.g. browser_agent, inngest) n'est
+ * PAS orpheline au sens de cette helper — elle a déjà son flag statique.
+ */
+export function isApiKeyOrphan(entry: MarketplaceEntry): boolean {
+  if (entry.auth_type !== "api_key") return false;
+  if (entry.coming_soon === true) return false;
+  return !WIRED_API_KEY_ADAPTERS.has(entry.id);
+}
