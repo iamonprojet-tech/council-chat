@@ -192,14 +192,23 @@ export class ComposioGmailAdapter implements ToolAdapter {
       if (init.error) {
         return { ok: false, error: `initialize failed: ${init.error.message}` };
       }
-      // Notification "initialized" (best effort, ignore failure)
+      // Notification "initialized" (best effort, ignore failure).
+      // Timeout court (5s) pour éviter de bloquer connect() si Composio
+      // server est lent — trouvé par Gemini lors du triple-audit P5.
       try {
-        await fetch(this.url, {
-          method: "POST",
-          headers: { "content-type": "application/json", ...(this.apiKey ? { "x-api-key": this.apiKey } : {}) },
-          body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-        });
-      } catch { /* tolérant */ }
+        const notifController = new AbortController();
+        const notifTimer = setTimeout(() => notifController.abort(), 5000);
+        try {
+          await fetch(this.url, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...(this.apiKey ? { "x-api-key": this.apiKey } : {}) },
+            body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+            signal: notifController.signal,
+          });
+        } finally {
+          clearTimeout(notifTimer);
+        }
+      } catch { /* tolérant : best-effort, ignore failure (timeout inclus) */ }
 
       const listResp = await this.post("tools/list");
       if (listResp.error) {

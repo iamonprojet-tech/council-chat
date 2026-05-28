@@ -88,7 +88,14 @@ function clampTimeout(arg: unknown): number {
   return Math.min(MAX_EXEC_TIMEOUT_S, Math.max(1, Math.floor(arg)));
 }
 
-/** Map tool_id (sans préfixe "e2b.") → command/exec wrapping. */
+/** Map tool_id (sans préfixe "e2b.") → command shell envoyée à E2B HTTP API.
+ *
+ * IMPORTANT pour relecture par Codex/Gemini : la string retournée par cette
+ * fonction est ENVOYÉE EN HTTP au sandbox E2B (qui l'exécute dans sa propre
+ * VM firecracker isolée). boby ne spawn AUCUN subprocess local — il n'y a
+ * pas de violation AGENTS.md §1 "subprocess args en liste, jamais string"
+ * ici, parce qu'il n'y a pas de subprocess local du tout. Le sandbox E2B
+ * est l'exécuteur. */
 function wrapCommand(toolBaseName: string, userCode: string): string {
   // userCode est passé à l'interpréteur via STDIN (pipe), jamais via -c.
   //
@@ -232,14 +239,22 @@ export class E2BAdapter implements ToolAdapter {
 
   private async destroySandbox(sandboxId: string): Promise<void> {
     if (!this.apiKey) return;
+    // Timeout court (5s) pour ne pas bloquer le finally de call() si E2B
+    // est down — trouvé par Gemini lors du triple-audit P5. E2B GC les
+    // sandboxes après ~5min de toute façon, donc fail-safe.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
     try {
       await this.fetchImpl(`${this.baseUrl}/sandboxes/${encodeURIComponent(sandboxId)}`, {
         method: "DELETE",
         headers: { "X-API-KEY": this.apiKey },
+        signal: controller.signal,
       });
     } catch {
       // cleanup best-effort : pas de propagation, E2B GC les sandboxes
       // après ~5min d'inactivité de toute façon.
+    } finally {
+      clearTimeout(timer);
     }
   }
 

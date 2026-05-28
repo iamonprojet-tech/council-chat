@@ -41,11 +41,36 @@ const SERVER_TAGS: Record<string, string[]> = {
   e2b: ["sandbox", "exec", "code", "python", "node", "bash", "firecracker"],
 };
 
-// Tools exec arbitraire = requires_confirm forcé. Note : pattern à étendre
-// aux autres servers high-risk dans une PR follow-up (TAVILY/etc. restent
-// false par défaut).
+// Tools high-impact = requires_confirm forcé au niveau server. Couvre :
+//   - e2b : exec code arbitraire dans sandbox
+//   - gmail : SEND/MODIFY/REPLY emails (les reads sont aussi confirm par
+//             prudence — granularité per-tool en PR follow-up)
+//   - github : create/update issues/PRs (idem reads par prudence)
+//   - playwright : automation browser avec side-effects
+//
+// Trouvé par Gemini lors du triple-audit P3 : sans cette entrée, les tools
+// gmail d'écriture (GMAIL_SEND_EMAIL...) avaient requires_confirm=false,
+// permettant à l'IA d'envoyer un email sans validation Bibi. Hard breach.
+// Granularité per-tool (gmail reads sans confirm) à raffiner en PR suivante
+// quand on aura un PER_TOOL_REQUIRES_CONFIRM map.
 const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
   e2b: true,
+  gmail: true,
+  github: true,
+  playwright: true,
+};
+
+// Capability `external_write` ajoutée au niveau server pour les tools qui
+// peuvent modifier de l'état externe (au-delà du local FS / search). Important
+// pour canAutoApprove() : un seul step avec external_write → reste pending.
+// Trouvé par Gemini : sans ça, le critère blocking de canAutoApprove ne
+// déclenchait jamais pour E2B/Gmail. Granularité per-tool TBD (gmail reads
+// ne devraient pas avoir external_write, mais on est conservateur ici).
+const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "monetary" | "irreversible">> = {
+  e2b: ["external_write"],
+  gmail: ["external_write"],
+  github: ["external_write"],
+  playwright: ["external_write"],
 };
 
 // Adapters qui nécessitent un credential externe : install_status reste
@@ -77,16 +102,18 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     const tags = SERVER_TAGS[sid] ?? [];
     const requiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
     const installStatus = installStatusFor(sid);
+    const extraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
+      const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
       upsertEntry({
         tool_id: tool.name,
         server_id: sid,
         description: tool.description,
         required_scopes: tool.requiredScopes,
         category,
-        capabilities: tool.requiredScopes.length > 0 ? ["credential_required"] : [],
+        capabilities: [...baseCaps, ...extraCaps],
         tags,
         source: "builtin",
         install_status: installStatus,
