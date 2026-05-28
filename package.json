@@ -20,7 +20,7 @@
     "test:jobs": "node --test src/server/jobs/*.test.ts",
     "test:web": "node --test src/web/lib/*.test.ts",
     "test:workflows": "node --test --test-concurrency=1 src/server/workflows/*.test.ts",
-    "test:gateway": "node --test src/server/mcp/gateway/*.test.ts",
+    "test:gateway": "node --test --test-concurrency=1 src/server/mcp/gateway/*.test.ts",
     "test:connectors": "node --test src/server/connectors/*.test.ts",
     "test:all": "node scripts/test-all.mjs"
   },

@@ -9,13 +9,16 @@
 |--------------------|------------------------------|-----------|----------------------|------|
 | `boby_local`       | `boby_local.ts` (4159o)     | built-in  | introspection boby   | med  |
 | `composio_github`  | `composio_github.ts` (11731o)| built-in  | Composio platform   | high |
+| `composio_gmail`   | `composio_gmail.ts` (P3 nuit 28-mai) | built-in | Composio Gmail | high |
 | `e2b`              | `e2b.ts` (P2 nuit 28-mai)   | built-in  | E2B Cloud HTTP API  | high |
 | `filesystem`       | `filesystem.ts` (12873o)    | built-in  | MCP filesystem spec  | med  |
 | `perplexity`       | `perplexity.ts` (5221o)     | built-in  | Perplexity API       | low  |
 | `playwright`       | `playwright.ts` (11994o)    | built-in  | Playwright lib       | med  |
 | `tavily`           | `tavily.ts` (3044o)         | built-in  | Tavily API           | low  |
 
-Total : **7 adapters réels** (e2b en `install_status=pending` tant que `E2B_API_KEY` absent).
+Total : **8 adapters réels** (`e2b` + `gmail` en `install_status=pending`
+tant que `E2B_API_KEY` / `COMPOSIO_GMAIL_MCP_URL` absent → pas listés dans
+Agency section, anti-halluc respecté).
 
 ### Tools exposés (échantillon)
 
@@ -29,18 +32,21 @@ Total : **7 adapters réels** (e2b en `install_status=pending` tant que `E2B_API
 Tous les tool_ids vrais sont sourcés au runtime via `bootstrap.ts` →
 `tools_registry` (SQLite). Le système Agency liste les 30 premiers ready.
 
-## 2. Capability gaps (manquant réel)
+## 2. Capability gaps (mis à jour fin de session)
 
-| Capability             | Statut       | Effort estimé | Brief                 |
-|------------------------|--------------|---------------|-----------------------|
-| E2B sandbox cloud      | ❌ manquant  | 1-2 jours     | P2 ce soir            |
-| Gmail (send/list/search) | ❌ manquant | 4-6h          | P3 ce soir            |
-| Notion (page/db)       | ❌ manquant  | 4-6h          | différé (post-Gmail)  |
-| Linear (issues)        | ❌ manquant  | 4-6h          | différé               |
-| Slack messaging        | ❌ manquant  | 4-6h          | différé               |
-| Stripe ops             | ❌ wired     | 1 jour        | différé               |
-| Extension Chrome bridge serveur-side | ❌ manquant | 1 jour | différé      |
-| Workflow branching (if/for_each/retry) | ❌ manquant | 2-3 jours | différé |
+| Capability             | Statut       | Effort estimé | Notes                         |
+|------------------------|--------------|---------------|-------------------------------|
+| E2B sandbox cloud      | ✅ livré (P2) | -             | Adapter + 10/10 tests + bootstrap pending |
+| Gmail (send/list/search) | ✅ livré (P3) | -            | Composio Gmail + tests + bootstrap pending |
+| Auto-approve tier read-only | ✅ livré (P4) | -        | canAutoApprove + 11/11 tests   |
+| Anti-halluc tool_id    | ✅ livré (P1) | -            | Golden eval 3/3 sur 3 modèles  |
+| Notion (page/db)       | ❌ manquant  | 4-6h          | Pattern composio_gmail à dupliquer ; refactor commune _composio_core en PR suivante |
+| Linear (issues)        | ❌ manquant  | 4-6h          | Idem Notion                    |
+| Slack messaging        | ❌ manquant  | 4-6h          | Idem Notion                    |
+| Stripe ops             | ❌ wired     | 1 jour        | Crédential AES-256-GCM en place ; juste les calls à câbler |
+| Extension Chrome bridge serveur-side | ❌ manquant | 1 jour | Bridge WebSocket extension existe ; manque adapter serveur |
+| Workflow branching (if/for_each/retry) | ❌ manquant | 2-3 jours | Hors scope nuit |
+| Refactor composio_core (Gmail+GitHub dupes) | dette tech | 2-3h | Reconnu dans P3 — à faire après 3+ services Composio |
 
 ## 3. Agency + safety état
 

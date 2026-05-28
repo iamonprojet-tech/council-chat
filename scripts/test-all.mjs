@@ -29,7 +29,11 @@ for (const s of SUITES) {
   // mais Node:test parallel fait DELETE+INSERT entrelacés qui cassent les
   // assertions. Les autres suites n'ont pas cette dette de state partagé.
   const args = ["--test"];
-  if (s.name === "workflows") args.push("--test-concurrency=1");
+  // workflows + gateway tests share tools_registry + workflows DB tables :
+  // SQLite serialize les écritures mais Node:test parallel cause des
+  // entrelacements DELETE/INSERT qui cassent les assertions. Sequential pour
+  // ces 2 suites uniquement.
+  if (s.name === "workflows" || s.name === "gateway") args.push("--test-concurrency=1");
   args.push(...expandGlob(s.pattern));
   const r = spawnSync("node", args, {
     stdio: "inherit",
