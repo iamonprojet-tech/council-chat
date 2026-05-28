@@ -51,17 +51,21 @@ où SEVERITY ∈ {CRITICAL,HIGH,MEDIUM,LOW}. Pas de prose, pas de préambule. Si
 CROSS_PID=$!
 
 # 2. codex exec (parallèle)
+# codex exec lit le prompt depuis stdin — pas de ARG_MAX possible.
 (
-  printf '%s\n\n```diff\n%s\n```\n' "$PROMPT" "$(cat "$DIFF_FILE")" \
+  { printf '%s\n\n```diff\n' "$PROMPT"; cat "$DIFF_FILE"; printf '\n```\n'; } \
     | codex exec --skip-git-repo-check 2>&1 \
     | sed -n '/^[A-Z]\+|/p' > "$CODEX_OUT" || true
 ) &
 CODEX_PID=$!
 
 # 3. gemini -p (parallèle)
+# Le prompt court est passé via -p, le diff est appendé via stdin (gemini -p
+# accepte un complément stdin via "Appended to input on stdin (if any)").
+# Évite l'erreur ARG_MAX qui surviendrait si on inlinait le diff dans -p.
 (
-  printf '%s\n\n```diff\n%s\n```\n' "$PROMPT" "$(cat "$DIFF_FILE")" \
-    | gemini -p "$(cat)" 2>&1 \
+  { printf '```diff\n'; cat "$DIFF_FILE"; printf '\n```\n'; } \
+    | gemini -p "$PROMPT" 2>&1 \
     | sed -n '/^[A-Z]\+|/p' > "$GEMINI_OUT" || true
 ) &
 GEMINI_PID=$!
