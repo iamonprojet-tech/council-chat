@@ -26,6 +26,10 @@ permissions:
   contents: read
   security-events: write
   actions: read
+  # gitleaks-action en mode ScanPullRequest liste les commits de la PR via
+  # l'API (pulls/:n/commits) — sans ce scope il échoue "Resource not
+  # accessible by integration" sur les events pull_request.
+  pull-requests: read
 
 concurrency:
   group: security-${{ github.ref }}
