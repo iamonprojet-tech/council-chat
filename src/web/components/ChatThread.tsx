@@ -210,6 +210,7 @@ function CodeBlock({
         </button>
       </div>
       <pre className="codeblock__pre">
+        {/* nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- `highlighted` provient soit de hljs.highlight() (sortie HTML échappée par highlight.js), soit de escapeHtml(code) en fallback ; jamais de HTML brut non échappé → pas de XSS. */}
         <code
           className={`hljs ${lang ? `language-${lang}` : ""}`}
           dangerouslySetInnerHTML={{ __html: highlighted }}
