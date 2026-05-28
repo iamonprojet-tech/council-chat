@@ -9,12 +9,13 @@
 |--------------------|------------------------------|-----------|----------------------|------|
 | `boby_local`       | `boby_local.ts` (4159o)     | built-in  | introspection boby   | med  |
 | `composio_github`  | `composio_github.ts` (11731o)| built-in  | Composio platform   | high |
+| `e2b`              | `e2b.ts` (P2 nuit 28-mai)   | built-in  | E2B Cloud HTTP API  | high |
 | `filesystem`       | `filesystem.ts` (12873o)    | built-in  | MCP filesystem spec  | med  |
 | `perplexity`       | `perplexity.ts` (5221o)     | built-in  | Perplexity API       | low  |
 | `playwright`       | `playwright.ts` (11994o)    | built-in  | Playwright lib       | med  |
 | `tavily`           | `tavily.ts` (3044o)         | built-in  | Tavily API           | low  |
 
-Total : **6 adapters réels**.
+Total : **7 adapters réels** (e2b en `install_status=pending` tant que `E2B_API_KEY` absent).
 
 ### Tools exposés (échantillon)
 

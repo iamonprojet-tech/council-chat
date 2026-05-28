@@ -2,10 +2,10 @@
 //
 // Au démarrage du serveur, on synchronise tools_registry avec les tools
 // déclarés par chaque adapter (tavily/playwright/filesystem/composio_github/
-// boby_local).
+// boby_local/perplexity/e2b).
 
 import { listKnownServers, getAdapter } from "./gateway.ts";
-import { upsertEntry, type ToolCategory } from "./tools_registry.ts";
+import { upsertEntry, type ToolCategory, type InstallStatus } from "./tools_registry.ts";
 import type { McpServerId } from "./types.ts";
 
 const SERVER_CATEGORY: Record<string, ToolCategory> = {
@@ -15,6 +15,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   playwright: "automation",
   boby_local: "dev",
   perplexity: "search",
+  e2b: "dev",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -24,6 +25,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   playwright: "medium",
   boby_local: "medium",
   perplexity: "low",
+  e2b: "high",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -33,7 +35,24 @@ const SERVER_TAGS: Record<string, string[]> = {
   playwright: ["browser", "playwright", "scraping"],
   boby_local: ["self", "boby", "introspection"],
   perplexity: ["search", "web", "research", "deep-research", "sourced"],
+  e2b: ["sandbox", "exec", "code", "python", "node", "bash", "firecracker"],
 };
+
+// Tools exec arbitraire = requires_confirm forcé. Note : pattern à étendre
+// aux autres servers high-risk dans une PR follow-up (TAVILY/etc. restent
+// false par défaut).
+const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
+  e2b: true,
+};
+
+// Adapters qui nécessitent un credential externe : install_status reste
+// "pending" tant que la clé n'est pas présente dans l'env. La section
+// Agency filtre sur "ready" → ces tools ne seront pas listés à l'IA si la
+// clé manque (anti-halluc : ne pas promettre ce qu'on ne peut pas tenir).
+function installStatusFor(sid: McpServerId): InstallStatus {
+  if (sid === "e2b") return process.env.E2B_API_KEY ? "ready" : "pending";
+  return "ready";
+}
 
 let bootstrapped = false;
 
@@ -52,6 +71,8 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     const category = SERVER_CATEGORY[sid] ?? "dev";
     const risk = SERVER_RISK[sid] ?? "low";
     const tags = SERVER_TAGS[sid] ?? [];
+    const requiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
+    const installStatus = installStatusFor(sid);
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
@@ -64,8 +85,9 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
         capabilities: tool.requiredScopes.length > 0 ? ["credential_required"] : [],
         tags,
         source: "builtin",
+        install_status: installStatus,
         risk_level: risk,
-        requires_confirm: false,
+        requires_confirm: requiresConfirm,
       });
       count++;
     }

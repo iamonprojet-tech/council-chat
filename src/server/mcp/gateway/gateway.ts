@@ -30,6 +30,7 @@ import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
 import { PlaywrightAdapter } from "./adapters/playwright.ts";
 import { BobyLocalAdapter } from "./adapters/boby_local.ts";
 import { PerplexityAdapter } from "./adapters/perplexity.ts";
+import { E2BAdapter } from "./adapters/e2b.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -54,6 +55,9 @@ ADAPTERS.set("playwright", new PlaywrightAdapter());
 ADAPTERS.set("boby_local", new BobyLocalAdapter());
 // Brief 1 v0.90.0 — Perplexity adapter (recherche profonde sourced).
 ADAPTERS.set("perplexity", new PerplexityAdapter());
+// Session nuit 28-mai — E2B sandbox adapter. install_status="pending" tant
+// que E2B_API_KEY manque (cf bootstrap.ts) → pas listé dans Agency section.
+ADAPTERS.set("e2b", new E2BAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
