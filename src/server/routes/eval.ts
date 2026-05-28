@@ -297,6 +297,7 @@ export function registerEvalRoutes(app: FastifyInstance): void {
       injectionHits: collected.injectionHits,
       seededMemoryIds: seededIds,
     };
+    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write -- réponse d'éval sérialisée en JSON (application/json), pas de HTML réfléchi.
     return reply.send(response);
   });
 

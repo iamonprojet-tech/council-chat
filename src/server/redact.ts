@@ -79,10 +79,12 @@ function loadUserPatterns(): Pattern[] {
     >;
     userPatterns = arr.map((entry) => {
       if (typeof entry === "string") {
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- patterns de redaction issus de la config opérateur (BOBY_REDACT_PATTERNS), pas d'input externe ; le try/catch englobant neutralise un pattern invalide.
         return { kind: "user", re: new RegExp(entry, "g") };
       }
       return {
         kind: entry.kind ?? "user",
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- idem : pattern de config opérateur, pas d'input externe.
         re: new RegExp(entry.pattern, entry.flags ?? "g"),
       };
     });

@@ -74,9 +74,11 @@ function allowlistPatternToRegex(pattern: string): RegExp {
   const p = pattern.trim().toLowerCase();
   if (p.startsWith("*.")) {
     const base = p.slice(2).replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- domaine d'allowlist (config opérateur) avec metacaractères regex échappés ci-dessus → pas de ReDoS/injection.
     return new RegExp(`^([a-z0-9-]+\\.)*${base}$`);
   }
   const escaped = p.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- idem : pattern échappé, ancré ^...$.
   return new RegExp(`^${escaped}$`);
 }
 

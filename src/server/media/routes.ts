@@ -71,6 +71,7 @@ export function registerMediaRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ ok: false, error: "prompt requis" });
     }
     try {
+      // nosemgrep: javascript.express.security.express-wkhtml-injection.express-wkhtmltoimage-injection -- `generate()` est la génération d'image/vidéo via model_id (Higgsfield), aucun wkhtmltoimage/exec shell ; le prompt est un paramètre de modèle, pas une commande.
       const row = await generate({
         user_id: userIdFromReq(req),
         model_id: b.model_id,
@@ -125,6 +126,7 @@ export function registerMediaRoutes(app: FastifyInstance): void {
             : "image/jpeg";
       reply.header("Content-Type", ct);
       reply.header("Cache-Control", "private, max-age=3600");
+      // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write -- blob binaire (image/vidéo/audio) avec Content-Type explicite non-HTML, pas de XSS réfléchi.
       return reply.send(blob);
     },
   );
