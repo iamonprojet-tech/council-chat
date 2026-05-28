@@ -7,6 +7,7 @@ import { tryCreateProposalFromMessage } from "./from_chat.ts";
 import { upsertEntry, getEntry } from "../mcp/gateway/tools_registry.ts";
 import { db } from "../db.ts";
 import { getWorkflow } from "./store.ts";
+import { execute, _setDispatchForTest } from "./executor.ts";
 import type { WorkflowStepSpec } from "./types.ts";
 
 const TEST_PREFIX = "test.autoapprove.";
@@ -251,6 +252,125 @@ test("tryCreateProposalFromMessage: enable_auto_approve=true + write chain → p
   assert.equal(wf.status, "pending_approval", "write chain should require approval");
   assert.ok(wf.expires_at, "pending_approval has TTL");
   cleanupTestTools();
+});
+
+// --- E2E flow complet : create → planned → execute → done + audit -------
+
+test("e2e auto-approve: read-only chain → planned + execute → done + audit", async () => {
+  cleanupTestTools();
+  upsertEntry({
+    tool_id: `${TEST_PREFIX}fetch`,
+    server_id: "test",
+    description: "Read-only fetch",
+    risk_level: "low",
+    capabilities: ["external_read"],
+    requires_confirm: false,
+    install_status: "ready",
+  });
+
+  // Mock dispatcher : récupère les tool_ids exécutés, retourne ok pour chacun
+  const dispatched: string[] = [];
+  _setDispatchForTest((tool_id, _server_id, _args) => {
+    dispatched.push(tool_id);
+    return Promise.resolve({ ok: true, data: { mocked: true } });
+  });
+
+  try {
+    const aiResponse = `Recherche read-only.
+
+\`\`\`workflow
+{
+  "goal": "fetch info",
+  "summary": "1 fetch read-only",
+  "steps": [
+    {"step": 1, "tool_id": "${TEST_PREFIX}fetch", "args": {"q": "x"}, "depends_on": []}
+  ]
+}
+\`\`\``;
+
+    // (1) Création avec enable_auto_approve=true → status=planned immédiat
+    const attempt = tryCreateProposalFromMessage({
+      user_id: "bibi",
+      content: aiResponse,
+      message_id: "msg-e2e-1",
+      conversation_id: "conv-e2e-1",
+      enable_auto_approve: true,
+    });
+    assert.equal(attempt.ok, true, `proposal create failed: ${JSON.stringify(attempt)}`);
+    assert.equal(attempt.auto_approved, true, "should be auto-approved");
+    const wfId = attempt.workflow!.id;
+    assert.equal(getWorkflow(wfId)!.status, "planned", "should start in planned (no pending_approval)");
+
+    // (2) Execute le workflow comme l'orchestrator fire-and-forget le ferait
+    const result = await execute(wfId);
+    assert.equal(result.ok, true, `execute failed: ${JSON.stringify(result)}`);
+
+    // (3) Vérifie state final + dispatcher invoqué
+    const wfFinal = getWorkflow(wfId)!;
+    assert.equal(wfFinal.status, "done", `expected status=done, got ${wfFinal.status}`);
+    assert.deepEqual(dispatched, [`${TEST_PREFIX}fetch`], "dispatcher should have run the read tool");
+
+    // (4) Vérifie audit log entries : workflow.proposed + workflow.auto_approved
+    const audits = db
+      .prepare(
+        "SELECT kind FROM audit_events WHERE json_extract(payload_json,'$.workflow_id')=? OR (kind LIKE 'workflow.%' AND ts > datetime('now','-10 seconds')) ORDER BY ts",
+      )
+      .all(wfId) as { kind: string }[];
+    const kinds = new Set(audits.map((a) => a.kind));
+    assert.ok(kinds.has("workflows.workflow.proposed") || kinds.has("workflow.proposed"),
+      `expected workflow.proposed in audit. Got: ${[...kinds].join(",")}`);
+    assert.ok(kinds.has("workflows.workflow.auto_approved") || kinds.has("workflow.auto_approved"),
+      `expected workflow.auto_approved in audit. Got: ${[...kinds].join(",")}`);
+  } finally {
+    _setDispatchForTest(null);
+    cleanupTestTools();
+  }
+});
+
+test("e2e auto-approve: write step → pending_approval (pas d'execute auto)", async () => {
+  cleanupTestTools();
+  upsertEntry({
+    tool_id: `${TEST_PREFIX}send`,
+    server_id: "test",
+    description: "Write tool",
+    risk_level: "low",
+    capabilities: ["external_write"],
+    requires_confirm: false,
+    install_status: "ready",
+  });
+
+  const dispatched: string[] = [];
+  _setDispatchForTest((tool_id) => {
+    dispatched.push(tool_id);
+    return Promise.resolve({ ok: true });
+  });
+
+  try {
+    const aiResponse = `\`\`\`workflow
+{"goal":"send","summary":"x","steps":[{"step":1,"tool_id":"${TEST_PREFIX}send","args":{},"depends_on":[]}]}
+\`\`\``;
+    const attempt = tryCreateProposalFromMessage({
+      user_id: "bibi",
+      content: aiResponse,
+      message_id: "msg-e2e-2",
+      conversation_id: "conv-e2e-2",
+      enable_auto_approve: true,
+    });
+    assert.equal(attempt.ok, true);
+    assert.equal(attempt.auto_approved, false, "external_write must NOT auto-approve");
+    const wf = getWorkflow(attempt.workflow!.id)!;
+    assert.equal(wf.status, "pending_approval");
+    // L'orchestrator NE LANCE PAS execute() quand auto_approved=false.
+    // Vérification : si on tente de l'appeler quand même, ça doit refuser
+    // ou ne pas progresser le DAG (puisque status=pending_approval ≠ planned).
+    const result = await execute(wf.id);
+    // execute() retourne ok=false ou needs_human pour pending_approval.
+    assert.notEqual(result.ok, true, "execute() should not progress a pending_approval workflow");
+    assert.equal(dispatched.length, 0, "dispatcher should NOT have been invoked");
+  } finally {
+    _setDispatchForTest(null);
+    cleanupTestTools();
+  }
 });
 
 test("tryCreateProposalFromMessage: enable_auto_approve=false (default) → toujours pending_approval", () => {
