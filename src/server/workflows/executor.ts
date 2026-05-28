@@ -257,6 +257,23 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
   if (!wf) return { ok: false, workflow: null as unknown as WorkflowRow, error: "workflow not found" };
   if (wf.status === "done") return { ok: true, workflow: wf };
   if (wf.status === "cancelled") return { ok: false, workflow: wf, error: "workflow cancelled" };
+  // Session nuit 28-mai R2 — gate pending_approval/expired/failed. Sans ces 3
+  // gardes, execute(wfId) sur un workflow non-approuvé exécutait quand même
+  // les steps via la boucle topologique → bypass de l'approval Bibi. Trouvé
+  // par l'e2e test "write step → pending_approval (pas d'execute auto)".
+  if (wf.status === "pending_approval") {
+    return {
+      ok: false,
+      workflow: wf,
+      error: "workflow requires explicit approval (POST /api/workflows/:id/approve)",
+    };
+  }
+  if (wf.status === "expired") {
+    return { ok: false, workflow: wf, error: "workflow expired (TTL exceeded)" };
+  }
+  if (wf.status === "failed") {
+    return { ok: false, workflow: wf, error: "workflow already failed" };
+  }
 
   if (wf.status === "planned") {
     updateWorkflow(workflow_id, {

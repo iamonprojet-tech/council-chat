@@ -91,9 +91,9 @@ export interface AuditEntry {
     | "workflow.approved"
     | "workflow.rejected"
     | "workflow.expired"
-    | "safety.blocked"
-    // P1.2 — auto-approve + retry
+    // Session nuit 28-mai — auto-approve tier read-only (convergence avec P1.2 main)
     | "workflow.auto_approved"
-    | "step.retry";
+    | "step.retry"
+    | "safety.blocked";
   payload: Record<string, unknown>;
 }

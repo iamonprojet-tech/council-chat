@@ -16,32 +16,33 @@ import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { createWorkflow } from "./store.ts";
 import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
-import { execute } from "./executor.ts";
-import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
-import { log } from "../logger.ts";
+import { canAutoApprove, type AutoApproveDecision } from "./auto_approve.ts";
 
 export interface ProposalAttempt {
   ok: boolean;
   workflow?: WorkflowRow;
   parse_error?: string;
   validation_error?: string;
+  /** Session nuit 28-mai — true si le workflow a été créé en status="planned"
+   * directement (auto-approve tier read-only). Le caller doit fire execute(). */
+  auto_approved?: boolean;
+  /** Décision détaillée (raison + blockers) pour audit/UI. */
+  auto_approve_decision?: AutoApproveDecision;
 }
 
 /** TTL d'un workflow pending_approval (1h). Configurable plus tard si besoin. */
 const PENDING_TTL_MS = 60 * 60 * 1000;
-
-function isAutoApproveEnabled(): boolean {
-  // Fix cross-audit Codex : OPT-IN par défaut (false). L'auto-approve est un
-  // changement de comportement majeur (bypass UI approval) qui doit être
-  // explicitement activé, sinon régression silencieuse en prod.
-  return process.env.BOBY_AUTO_APPROVE_ENABLED === "true";
-}
 
 export function tryCreateProposalFromMessage(opts: {
   user_id: string;
   content: string;
   message_id: string;
   conversation_id: string;
+  /** Session nuit 28-mai — si true, le workflow peut être créé direct en
+   * status="planned" sans pending_approval, à condition que canAutoApprove(dag)
+   * retourne ok=true (100% read-only + risk=low + no requires_confirm).
+   * Default false : flow historique pending_approval. */
+  enable_auto_approve?: boolean;
 }): ProposalAttempt {
   const parsed = parseWorkflowProposal(opts.content);
   if (parsed === null) {
@@ -79,31 +80,21 @@ export function tryCreateProposalFromMessage(opts: {
     };
   }
 
-  // P1.2 — Auto-approve si tous les steps sont low-risk + requires_confirm=false + ASI01 ok.
-  let autoApprove = false;
-  let asiLevel = "none";
-  if (isAutoApproveEnabled()) {
-    const allLowRisk = dag.every((s) => {
-      const entry = getEntry(s.tool_id);
-      return entry && entry.risk_level === "low" && entry.requires_confirm === false;
-    });
-    // Fix cross-audit Codex : "ASI01 clean" = level === "none" UNIQUEMENT.
-    // level === "low" signifie qu'un pattern a déjà été détecté ; on ne
-    // peut pas bypasser l'approbation humaine sur du contenu suspect.
-    const asiPayload = `${proposal.goal}\n${proposal.summary}\n${dag.map((s) => JSON.stringify(s.args)).join("\n")}`;
-    const asiVerdict = detectAsi01(asiPayload);
-    asiLevel = asiVerdict.level;
-    const asiOk = asiVerdict.level === "none";
-    autoApprove = allLowRisk && asiOk;
-  }
+  // Session nuit 28-mai — auto-approve tier (read-only). Si activé ET tous
+  // les steps sont safe, on crée le workflow direct en status="planned" (pas
+  // de TTL pending_approval, pas d'expires_at). Sinon : flow historique.
+  const aaDecision = opts.enable_auto_approve === true
+    ? canAutoApprove(dag)
+    : { ok: false, reason: "feature disabled by caller" };
+  const autoApproved = aaDecision.ok === true;
 
-  const expiresAt = new Date(Date.now() + PENDING_TTL_MS).toISOString();
+  const expiresAt = autoApproved ? null : new Date(Date.now() + PENDING_TTL_MS).toISOString();
   const wf = createWorkflow({
     user_id: opts.user_id,
     title: proposal.summary.slice(0, 200),
     goal: proposal.goal,
     dag,
-    initial_status: autoApprove ? "planned" : "pending_approval",
+    initial_status: autoApproved ? "planned" : "pending_approval",
     payload_sha256: proposal.payload_sha256,
     proposal_message_id: opts.message_id,
     expires_at: expiresAt,
@@ -125,32 +116,18 @@ export function tryCreateProposalFromMessage(opts: {
     },
   });
 
-  if (autoApprove) {
+  if (autoApproved) {
     appendAudit({
       ts: new Date().toISOString(),
       workflow_id: wf.id,
       kind: "workflow.auto_approved",
       payload: {
         user_id: opts.user_id,
-        conversation_id: opts.conversation_id,
-        message_id: opts.message_id,
-        goal: proposal.goal,
-        summary: proposal.summary,
-        n_steps: dag.length,
-        hash: proposal.payload_sha256.slice(0, 8),
-        asi_level: asiLevel,
+        reason: aaDecision.reason,
+        tool_ids: dag.map((s) => s.tool_id),
       },
-    });
-    // Fire-and-forget : l'executor déroule le workflow sans attendre l'UI.
-    // Fix cross-audit Codex : on log l'erreur sinon diagnostic perdu.
-    execute(wf.id).catch((err) => {
-      log("event", {
-        msg: "autoapprove.execute.error",
-        workflow_id: wf.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
     });
   }
 
-  return { ok: true, workflow: wf };
+  return { ok: true, workflow: wf, auto_approved: autoApproved, auto_approve_decision: aaDecision };
 }

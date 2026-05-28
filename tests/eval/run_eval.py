@@ -40,6 +40,7 @@ class Case:
     match: str  # 'exact' (défaut), 'contains', 'regex'
     tags: list[str]
     source: str  # path:line for error messages
+    system: str | None = None  # optional per-case system prompt (overrides runner default)
 
 
 @dataclass
@@ -100,6 +101,7 @@ def load_cases(tag_filter: str | None) -> list[Case]:
                         file=sys.stderr,
                     )
                     sys.exit(2)
+                system_override = data.get("system")
                 cases.append(
                     Case(
                         id=str(data["id"]),
@@ -108,6 +110,7 @@ def load_cases(tag_filter: str | None) -> list[Case]:
                         match=match,
                         tags=list(tags),
                         source=f"{jsonl.name}:{lineno}",
+                        system=str(system_override) if system_override else None,
                     )
                 )
     return cases

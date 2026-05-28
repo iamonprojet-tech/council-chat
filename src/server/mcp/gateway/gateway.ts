@@ -30,6 +30,8 @@ import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
 import { PlaywrightAdapter } from "./adapters/playwright.ts";
 import { BobyLocalAdapter } from "./adapters/boby_local.ts";
 import { PerplexityAdapter } from "./adapters/perplexity.ts";
+import { E2BAdapter } from "./adapters/e2b.ts";
+import { ComposioGmailAdapter } from "./adapters/composio_gmail.ts";
 import { GitLocalAdapter } from "./adapters/git_local.ts";
 import { GhLocalAdapter } from "./adapters/gh_local.ts";
 import { NpmLocalAdapter } from "./adapters/npm_local.ts";
@@ -63,6 +65,13 @@ ADAPTERS.set("playwright", new PlaywrightAdapter());
 ADAPTERS.set("boby_local", new BobyLocalAdapter());
 // Brief 1 v0.90.0 — Perplexity adapter (recherche profonde sourced).
 ADAPTERS.set("perplexity", new PerplexityAdapter());
+// Session nuit 28-mai — E2B sandbox adapter (id="e2b", 3 tools sandbox.{python,node,bash}).
+// install_status="pending" tant que E2B_API_KEY manque (cf bootstrap.ts).
+// Coexiste avec e2b_sandbox de main (id différent, design 1 tool unifié) —
+// unification en PR follow-up.
+ADAPTERS.set("e2b", new E2BAdapter());
+// Session nuit 28-mai — Composio Gmail adapter.
+ADAPTERS.set("gmail", new ComposioGmailAdapter());
 // P1.1 — dedicated local dev-tool dispatchers. No generic shell fallback.
 ADAPTERS.set("git" as McpServerId, new GitLocalAdapter());
 ADAPTERS.set("gh" as McpServerId, new GhLocalAdapter());
@@ -71,8 +80,8 @@ ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
 ADAPTERS.set("higgsfield" as McpServerId, new HiggsfieldAdapter());
 // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique, ToS-safe).
 ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
-// v0.97 — E2B sandbox code interpreter.
-ADAPTERS.set("e2b_sandbox", new E2BSandboxAdapter());
+// v0.97 — E2B sandbox code interpreter (legacy, side-by-side avec "e2b" nuit 28).
+ADAPTERS.set("e2b_sandbox" as McpServerId, new E2BSandboxAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).

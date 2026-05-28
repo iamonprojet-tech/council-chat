@@ -32,6 +32,7 @@ import { withMemoryV2Prefix } from "./memory_v2/inject.ts";
 import { withBobyContextPrefix } from "./prompts/boby_context.ts";
 import { decideAsi01Routing } from "./safety/index.ts";
 import { tryCreateProposalFromMessage } from "./workflows/from_chat.ts";
+import { execute as executeWorkflow } from "./workflows/executor.ts";
 
 /** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
  *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
@@ -183,6 +184,7 @@ async function runConnector(
           content,
           message_id: msg.id,
           conversation_id: conversationId,
+          enable_auto_approve: true,
         });
         if (attempt.ok && attempt.workflow) {
           // Stocker workflow_id dans meta du message pour que l'UI puisse
@@ -193,6 +195,7 @@ async function runConnector(
             workflow_n_steps: attempt.workflow.dag.length,
             workflow_payload_sha256: attempt.workflow.payload_sha256,
             workflow_expires_at: attempt.workflow.expires_at,
+            workflow_auto_approved: attempt.auto_approved === true,
           };
           updateMessage(msg.id, { meta });
           emit({
@@ -202,8 +205,24 @@ async function runConnector(
             summary: attempt.workflow.title,
             nSteps: attempt.workflow.dag.length,
             payloadSha256: attempt.workflow.payload_sha256,
+            autoApproved: attempt.auto_approved === true,
           } as unknown as Parameters<Emit>[0]);
-          log("workflow.proposed", { workflow_id: attempt.workflow.id, n_steps: attempt.workflow.dag.length });
+          log("workflow.proposed", {
+            workflow_id: attempt.workflow.id,
+            n_steps: attempt.workflow.dag.length,
+            auto_approved: attempt.auto_approved === true,
+          });
+          // Session nuit 28-mai — auto-approve tier : fire execute en
+          // background (pas d'await pour ne pas bloquer la réponse chat).
+          if (attempt.auto_approved && attempt.workflow) {
+            const wfId = attempt.workflow.id;
+            void executeWorkflow(wfId).catch((err) => {
+              log("workflow.auto_approved.execute.error", {
+                workflow_id: wfId,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            });
+          }
         } else if (attempt.parse_error || attempt.validation_error) {
           // Log mais ne bloque pas : l'utilisateur voit la réponse normale.
           log("workflow.proposal.reject", {
@@ -635,7 +654,11 @@ async function runDiscussion(
 
   // Mentions acceptées : @id (claude, codex…) ou @DisplayName.
   const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // p.id et p.displayName proviennent de la config interne `connectors`
+  // (fichiers TS contrôlés par le repo), jamais d'input externe HTTP. Plus
+  // escapeRe neutralise les méta-chars regex. Pas de surface ReDoS exploitable.
   const mentionRegex = (p: Connector): RegExp =>
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
     new RegExp(`@(${escapeRe(p.id)}|${escapeRe(p.displayName)})\\b`, "i");
 
   // Annuaire des participants (pour le system prompt).

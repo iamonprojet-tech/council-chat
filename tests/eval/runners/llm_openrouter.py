@@ -58,12 +58,16 @@ def run(case) -> str:  # case is a Case dataclass — duck-typed
             "le runner LLM."
         )
 
+    # Per-case system override takes precedence (anti-halluc eval cases pass
+    # the Agency context so the LLM has the list of "available tools" — without
+    # it, the model would have no reason to refuse Gmail/Docker/Notion).
+    system_content = getattr(case, "system", None) or SYSTEM_PROMPT
     payload = {
         "model": MODEL,
         "temperature": 0,
         "max_tokens": 512,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_content},
             {"role": "user", "content": case.input},
         ],
     }

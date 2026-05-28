@@ -15,6 +15,7 @@ export type McpServerId =
   | "tavily"
   | "filesystem"
   | "github"
+  | "gmail"
   | "playwright"
   | "e2b"
   | "e2b_sandbox"
