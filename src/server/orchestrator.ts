@@ -230,24 +230,27 @@ async function runConnector(
                 }
                 // Récupère les results de tous les steps done
                 const { listSteps } = await import("./workflows/store.ts");
+                const { summarizeToolResult } = await import("./workflows/result_summarizer.ts");
                 const steps = listSteps(wfId);
                 const stepsSummary = steps
                   .filter((s) => s.status === "done")
-                  .map((s) => ({ tool_id: s.tool_id, result: s.result }));
+                  .map((s) => ({ tool_id: s.tool_id, result: summarizeToolResult(s.tool_id, s.result) }));
                 if (stepsSummary.length === 0) return;
                 // 2nd round : ré-invoque le même LLM avec result en context.
                 // parseProposal=false → pas de boucle infinie de proposals.
+                // summarizeToolResult() extrait les fields utiles (subject/from/
+                // date pour Gmail, name/state pour GitHub) au lieu de balancer
+                // 175KB de HTML email au LLM qui le noyait.
                 const followupPrompt =
                   `Tu viens de proposer un workflow qui a été auto-approuvé et exécuté. ` +
-                  `Voici les résultats des steps (JSON brut) :\n\n` +
+                  `Voici les résultats EXTRAITS et FORMATÉS des steps :\n\n` +
                   "```json\n" +
                   JSON.stringify(stepsSummary, null, 2).slice(0, 8000) +
                   "\n```\n\n" +
                   `Question originale de Bibi : "${req.prompt}"\n\n` +
-                  `Réponds maintenant à Bibi en français concis, factuel, avec les informations utiles extraites du résultat. ` +
-                  `Pas de "voici un workflow" cette fois — donne directement la réponse comme un humain le ferait. ` +
-                  `Pour Gmail : titre/objet, expéditeur, date, extrait court. Pour GitHub : nom du repo + état pertinent. ` +
-                  `Pas de bloc workflow dans cette réponse.`;
+                  `Réponds maintenant à Bibi en français concis, factuel. ` +
+                  `Pas de "voici un workflow" — donne directement la réponse. ` +
+                  `Pas de bloc workflow.`;
                 const followupReq: AskRequest = {
                   ...req,
                   prompt: followupPrompt,
