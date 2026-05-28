@@ -66,10 +66,13 @@ import { registerTerminalRoutes } from "./routes/terminal.ts";
 import { registerMcpGatewayRoutes } from "./mcp/gateway/routes.ts";
 import { registerToolsV2Routes } from "./mcp/gateway/routes_v2.ts";
 import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
+import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
+import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
+import { registerOAuthRoutes } from "./oauth/routes.ts";
 import {
   isBobyContextEnabled,
   setBobyContextEnabled,
@@ -80,6 +83,10 @@ import {
 } from "./prompts/boby_context.ts";
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
+import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
+import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
+import { registerAutonomyRoutes } from "./autonomy/routes.ts";
+import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
@@ -493,7 +500,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // Désormais BOBY_EVAL_MODE bypass uniquement /api/eval/* (réservé harness).
       const isEvalPath =
         process.env.BOBY_EVAL_MODE === "1" && path.startsWith("/api/eval/");
-      if (!PUBLIC_PATHS.has(path) && !authed && !isEvalPath) {
+      const isOAuthCallbackPath = path.startsWith("/api/oauth/callback/");
+      if (!PUBLIC_PATHS.has(path) && !isOAuthCallbackPath && !authed && !isEvalPath) {
         await reply.code(401).send({ error: "Non authentifié" });
         return;
       }
@@ -858,15 +866,20 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-HEALTH-MONITOR v0.89.3 — état des 11 IAs vu par le monitor périodique.
   // Différent de /api/health/agents (qui re-check live à chaque appel) :
   // ici on retourne le dernier état persisté en DB par le HealthMonitor.
-  // Cache 30s pour éviter les SELECT répétés.
+  // Audit Codex P2 : cache 30s rendait breaker_state stale pendant le
+  // cooldown initial (30s). Réduit à 2s pour que l'UI voie le cooldown
+  // se décrémenter en quasi-temps réel.
   let healthConnectorsCache: { ts: number; data: unknown } | null = null;
   app.get("/api/health/connectors", async () => {
     const NOW = Date.now();
-    if (healthConnectorsCache && NOW - healthConnectorsCache.ts < 30_000) {
+    if (healthConnectorsCache && NOW - healthConnectorsCache.ts < 2_000) {
       return healthConnectorsCache.data;
     }
     const { latestConnectorHealth } = await import("./db.ts");
     const { getRepairAttemptsFor } = await import("./health/monitor.ts");
+    // PR-V099 Phase 2 — Expose circuit breaker state pour que l'UI voie le
+    // cooldown actif (au lieu de prétendre via auto_repair:true comme avant).
+    const { getBreakerState } = await import("./health/circuit_breaker.ts");
     const latest = latestConnectorHealth();
     const infos = await allConnectorInfo();
     const data = {
@@ -875,6 +888,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         .filter((c) => !c.hideFromCouncil)
         .map((info) => {
           const row = latest.get(info.id);
+          const breaker = getBreakerState(info.id);
           return {
             id: info.id,
             displayName: info.displayName,
@@ -883,11 +897,26 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
             latency_ms: row?.latency_ms ?? null,
             last_error: row?.error ?? null,
             repair_attempts: getRepairAttemptsFor(info.id),
+            // PR-V099 Phase 2 — Vraie info auto-repair : circuit breaker.
+            breaker_state: breaker.state,
+            breaker_consecutive_failures: breaker.consecutiveFailures,
+            breaker_cooldown_remaining_ms: breaker.cooldownRemainingMs,
+            breaker_last_error: breaker.lastError,
           };
         }),
     };
     healthConnectorsCache = { ts: NOW, data };
     return data;
+  });
+
+  // PR-V099 Phase 2 — Force repair (UI bouton "réinitialiser ce connecteur").
+  // Reset le circuit breaker du connecteur → prochain appel = probe live.
+  // Audit Codex P2 : ok doit refléter result.success (et non true par défaut).
+  app.post<{ Params: { id: string } }>("/api/health/connectors/:id/repair", async (req, reply) => {
+    const { repairConnector } = await import("./health/repair.ts");
+    const result = await repairConnector(req.params.id);
+    healthConnectorsCache = null; // bust cache pour rafraîchir l'UI direct
+    return reply.send({ ok: result.success, ...result });
   });
 
   app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
@@ -1807,6 +1836,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMcpGatewayRoutes(app);
   // PR-OMEGA PR-1 v0.86.0 — Tool Gateway central API /api/tools/* + bootstrap
   registerToolsV2Routes(app);
+  // v0.96 — External MCP servers (HTTP/stdio JSON-RPC) + discovery.
+  registerMcpExternalRoutes(app);
+  // v0.97 — Marketplace MCP snapshot local (30 entries curated, 1-clic install).
+  registerMcpMarketplaceRoutes(app);
   bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
@@ -1814,8 +1847,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);
   bootstrapIntegrationsTools();
+  // v0.97 — OAuth natif providers utiles (GitHub/Slack/Notion), PKCE + refresh chiffré.
+  registerOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
   registerWorkflowsRoutes(app);
+  // v0.97 — Connectors Marketplace
+  registerMarketplaceRoutes(app);
+  // PR-B v0.96 — Project lifecycle + templates (Kimi)
+  registerProjectLifecycleRoutes(app);
+  // PR-ROCKET v0.95.0 — Autonomy daemon (scan health/logs/PRs → propose workflows pending_approval)
+  // Default OPT-IN : ne démarre que si setting "autonomy.daemon.enabled" = true.
+  registerAutonomyRoutes(app);
+  startAutonomyDaemon();
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app);
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.

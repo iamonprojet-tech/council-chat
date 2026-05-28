@@ -8,6 +8,8 @@ interface Props {
 export type NavId =
   | "projects"
   | "chats"
+  | "marketplace"
+  | "connectors"
   | "workorders"
   | "classroom"
   | "memory"
@@ -16,6 +18,8 @@ export type NavId =
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
   { id: "projects", icon: "📁", label: "Projets" },
   { id: "chats", icon: "💬", label: "Chats" },
+  { id: "marketplace", icon: "🛒", label: "Marketplace" },
+  { id: "connectors", icon: "🔌", label: "Connecteurs" },
   { id: "workorders", icon: "📋", label: "Work Orders" },
   { id: "classroom", icon: "🎓", label: "Classroom" },
   { id: "memory", icon: "🧠", label: "Mémoire" },

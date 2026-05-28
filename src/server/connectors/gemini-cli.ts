@@ -51,7 +51,8 @@ export class GeminiCliConnector implements Connector {
       cwd: contextPath,
       // Brief 1 v0.89.4 — bump 30→60s : gemini-cli peut prendre 25-45s
       // avec extended thinking + JSON output sur prompts longs.
-      timeoutMs: 60_000,
+      // PR-V099 — bump 60→120s : reasoning lourd + débat multi-round dépasse 60s.
+      timeoutMs: 120_000,
       env: safeEnv(ENV_PROFILES.gemini),
     });
     if (r.code !== 0) {

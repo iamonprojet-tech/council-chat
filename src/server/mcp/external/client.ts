@@ -1,0 +1,403 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+
+export type MCPExternalTransport = "http" | "stdio";
+export type MCPExternalAuthScheme = "bearer" | "basic";
+
+export interface MCPExternalClientOptions {
+  transport: MCPExternalTransport;
+  endpoint: string;
+  authToken?: string | null;
+  authScheme?: MCPExternalAuthScheme;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+}
+
+export interface MCPToolDefinition {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: {
+    destructiveHint?: boolean;
+    readOnlyHint?: boolean;
+    openWorldHint?: boolean;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+interface JsonRpcRequest {
+  jsonrpc: "2.0";
+  id: number;
+  method: string;
+  params?: unknown;
+}
+
+interface JsonRpcResponse {
+  jsonrpc?: string;
+  id?: number | string | null;
+  result?: unknown;
+  error?: { code?: number; message?: string; data?: unknown };
+}
+
+interface PendingRpc {
+  timer: NodeJS.Timeout;
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_OUTPUT_BYTES = 256 * 1024;
+
+export class MCPExternalClient {
+  private readonly transport: MCPExternalTransport;
+  private readonly endpoint: string;
+  private readonly authToken: string | null;
+  private readonly authScheme: MCPExternalAuthScheme;
+  private readonly timeoutMs: number;
+  private readonly maxOutputBytes: number;
+  private connected = false;
+  private nextId = 1;
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private stdoutBuffer = "";
+  private readonly pending = new Map<number, PendingRpc>();
+  private lastStderr = "";
+
+  constructor(options: MCPExternalClientOptions) {
+    this.transport = options.transport;
+    this.endpoint = options.endpoint;
+    this.authToken = options.authToken ?? null;
+    this.authScheme = options.authScheme ?? "bearer";
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  }
+
+  async connect(): Promise<{ ok: boolean; error?: string }> {
+    if (this.connected) return { ok: true };
+    if (this.transport === "http") {
+      try {
+        const url = new URL(this.endpoint);
+        if (url.protocol !== "http:" && url.protocol !== "https:") {
+          return { ok: false, error: "HTTP MCP endpoint must use http:// or https://" };
+        }
+        this.connected = true;
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: `invalid HTTP MCP endpoint: ${(err as Error).message}` };
+      }
+    }
+
+    let command: string[];
+    try {
+      command = parseCommandLine(this.endpoint);
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+    if (command.length === 0) return { ok: false, error: "stdio MCP command is empty" };
+
+    const [file, ...args] = command;
+    const child = spawn(file!, args, {
+      shell: false,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    this.child = child;
+    child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
+    child.stderr.on("data", (chunk: Buffer) => {
+      this.lastStderr = (this.lastStderr + chunk.toString("utf8")).slice(-4096);
+    });
+    child.once("exit", (code, signal) => {
+      this.connected = false;
+      this.rejectAll(
+        new Error(`stdio MCP process exited code=${code ?? "null"} signal=${signal ?? "null"}`),
+      );
+    });
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      const settle = (result: { ok: boolean; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      child.once("error", (err) => {
+        this.connected = false;
+        settle({ ok: false, error: `spawn failed: ${err.message}` });
+      });
+      child.once("spawn", () => {
+        this.connected = true;
+        settle({ ok: true });
+      });
+      setTimeout(() => {
+        if (!settled) {
+          this.connected = true;
+          settle({ ok: true });
+        }
+      }, 50).unref();
+    });
+  }
+
+  isConnected(): boolean {
+    return this.connected;
+  }
+
+  async list_tools(): Promise<MCPToolDefinition[]> {
+    const result = await this.request("tools/list", {});
+    const tools = (result as { tools?: unknown })?.tools;
+    if (!Array.isArray(tools)) {
+      throw new Error("MCP tools/list response missing tools[]");
+    }
+    return tools.filter(isMcpToolDefinition);
+  }
+
+  async call_tool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    if (typeof name !== "string" || name.length === 0) {
+      throw new Error("MCP tools/call requires a non-empty tool name");
+    }
+    return await this.request("tools/call", {
+      name,
+      arguments: args,
+    });
+  }
+
+  listTools(): Promise<MCPToolDefinition[]> {
+    return this.list_tools();
+  }
+
+  callTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    return this.call_tool(name, args);
+  }
+
+  async close(): Promise<void> {
+    if (!this.child) {
+      this.connected = false;
+      return;
+    }
+    const child = this.child;
+    this.child = null;
+    this.connected = false;
+    this.rejectAll(new Error("MCP external client closed"));
+    if (child.exitCode !== null || child.killed) return;
+    await new Promise<void>((resolve) => {
+      const done = () => resolve();
+      child.once("exit", done);
+      child.kill("SIGTERM");
+      setTimeout(() => {
+        if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+        resolve();
+      }, 500).unref();
+    });
+  }
+
+  private async request(method: string, params?: unknown): Promise<unknown> {
+    if (!this.connected) {
+      const conn = await this.connect();
+      if (!conn.ok) throw new Error(conn.error ?? "MCP external connect failed");
+    }
+    const req: JsonRpcRequest = {
+      jsonrpc: "2.0",
+      id: this.nextId++,
+      method,
+      params,
+    };
+    if (this.transport === "http") return await this.requestHttp(req);
+    return await this.requestStdio(req);
+  }
+
+  private async requestHttp(req: JsonRpcRequest): Promise<unknown> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const res = await fetch(this.endpoint, {
+        method: "POST",
+        headers: this.httpHeaders(),
+        body: JSON.stringify(req),
+        signal: controller.signal,
+      });
+      const text = await readResponseTextCapped(res, this.maxOutputBytes);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}: ${text.slice(0, 500)}`);
+      }
+      return parseJsonRpcResult(text, req.id);
+    } catch (err) {
+      if ((err as Error).name === "AbortError") {
+        throw new Error(`MCP HTTP request timed out after ${this.timeoutMs}ms`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private requestStdio(req: JsonRpcRequest): Promise<unknown> {
+    if (!this.child || !this.connected) {
+      return Promise.reject(new Error("stdio MCP process is not connected"));
+    }
+    const payload = `${JSON.stringify(req)}\n`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(req.id);
+        reject(new Error(`MCP stdio request timed out after ${this.timeoutMs}ms`));
+      }, this.timeoutMs);
+      this.pending.set(req.id, { timer, resolve, reject });
+      this.child!.stdin.write(payload, "utf8", (err) => {
+        if (!err) return;
+        clearTimeout(timer);
+        this.pending.delete(req.id);
+        reject(new Error(`stdio write failed: ${err.message}`));
+      });
+    });
+  }
+
+  private onStdout(chunk: Buffer): void {
+    this.stdoutBuffer += chunk.toString("utf8");
+    if (Buffer.byteLength(this.stdoutBuffer, "utf8") > this.maxOutputBytes) {
+      this.stdoutBuffer = "";
+      this.rejectAll(new Error(`MCP stdio response exceeded ${this.maxOutputBytes} bytes`));
+      return;
+    }
+
+    for (;;) {
+      const newline = this.stdoutBuffer.indexOf("\n");
+      if (newline < 0) break;
+      const line = this.stdoutBuffer.slice(0, newline).trim();
+      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
+      if (line.length === 0) continue;
+      let parsed: JsonRpcResponse;
+      try {
+        parsed = JSON.parse(line) as JsonRpcResponse;
+      } catch {
+        continue;
+      }
+      const id = typeof parsed.id === "number" ? parsed.id : Number(parsed.id);
+      if (!Number.isFinite(id)) continue;
+      const pending = this.pending.get(id);
+      if (!pending) continue;
+      this.pending.delete(id);
+      clearTimeout(pending.timer);
+      if (parsed.error) {
+        pending.reject(new Error(jsonRpcErrorMessage(parsed.error)));
+      } else {
+        pending.resolve(parsed.result);
+      }
+    }
+  }
+
+  private httpHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      accept: "application/json",
+    };
+    if (!this.authToken) return headers;
+    if (/^(?:Bearer|Basic)\s+/i.test(this.authToken)) {
+      headers.authorization = this.authToken;
+    } else if (this.authScheme === "basic") {
+      headers.authorization = `Basic ${this.authToken}`;
+    } else {
+      headers.authorization = `Bearer ${this.authToken}`;
+    }
+    return headers;
+  }
+
+  private rejectAll(err: Error): void {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(err);
+    }
+    this.pending.clear();
+  }
+
+  getDebugState(): { lastStderr: string } {
+    return { lastStderr: this.lastStderr };
+  }
+}
+
+function parseJsonRpcResult(text: string, expectedId: number): unknown {
+  let parsed: JsonRpcResponse;
+  try {
+    parsed = JSON.parse(text) as JsonRpcResponse;
+  } catch (err) {
+    throw new Error(`invalid JSON-RPC response: ${(err as Error).message}`);
+  }
+  const id = typeof parsed.id === "number" ? parsed.id : Number(parsed.id);
+  if (Number.isFinite(id) && id !== expectedId) {
+    throw new Error(`JSON-RPC id mismatch: expected ${expectedId}, got ${parsed.id}`);
+  }
+  if (parsed.error) throw new Error(jsonRpcErrorMessage(parsed.error));
+  return parsed.result;
+}
+
+function jsonRpcErrorMessage(error: { code?: number; message?: string; data?: unknown }): string {
+  const code = typeof error.code === "number" ? `${error.code}: ` : "";
+  const message = typeof error.message === "string" ? error.message : "JSON-RPC error";
+  return `${code}${message}`;
+}
+
+async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error(`MCP HTTP response exceeded ${maxBytes} bytes`);
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error(`MCP HTTP response exceeded ${maxBytes} bytes`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function isMcpToolDefinition(value: unknown): value is MCPToolDefinition {
+  return typeof value === "object" && value !== null && typeof (value as { name?: unknown }).name === "string";
+}
+
+export function parseCommandLine(command: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  let quote: "'" | "\"" | null = null;
+  let escaping = false;
+
+  for (const ch of command) {
+    if (escaping) {
+      current += ch;
+      escaping = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaping = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === "\"") {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (current.length > 0) {
+        out.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
+  }
+
+  if (escaping) current += "\\";
+  if (quote) throw new Error("unterminated quote in stdio MCP command");
+  if (current.length > 0) out.push(current);
+  return out;
+}

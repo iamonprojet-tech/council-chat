@@ -30,6 +30,15 @@ import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
 import { PlaywrightAdapter } from "./adapters/playwright.ts";
 import { BobyLocalAdapter } from "./adapters/boby_local.ts";
 import { PerplexityAdapter } from "./adapters/perplexity.ts";
+import { GitLocalAdapter } from "./adapters/git_local.ts";
+import { GhLocalAdapter } from "./adapters/gh_local.ts";
+import { NpmLocalAdapter } from "./adapters/npm_local.ts";
+import { HiggsfieldAdapter } from "./adapters/higgsfield.ts";
+import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
+import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
+import { dispatchToMcpExternal } from "../external/dispatcher.ts";
+import { listReadyMcpExternalServerIds } from "../external/registry_table.ts";
+import { getEntry } from "./tools_registry.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -54,6 +63,16 @@ ADAPTERS.set("playwright", new PlaywrightAdapter());
 ADAPTERS.set("boby_local", new BobyLocalAdapter());
 // Brief 1 v0.90.0 — Perplexity adapter (recherche profonde sourced).
 ADAPTERS.set("perplexity", new PerplexityAdapter());
+// P1.1 — dedicated local dev-tool dispatchers. No generic shell fallback.
+ADAPTERS.set("git" as McpServerId, new GitLocalAdapter());
+ADAPTERS.set("gh" as McpServerId, new GhLocalAdapter());
+ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
+// PR-PROJECTS v0.96 — Higgsfield (générateur vidéo IA, REST).
+ADAPTERS.set("higgsfield" as McpServerId, new HiggsfieldAdapter());
+// v0.97 — Browser Agent (Stagehand + Browserbase, sémantique, ToS-safe).
+ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
+// v0.97 — E2B sandbox code interpreter.
+ADAPTERS.set("e2b_sandbox", new E2BSandboxAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
@@ -71,7 +90,10 @@ export function getAdapter(server: McpServerId): ToolAdapter | undefined {
 }
 
 export function listKnownServers(): McpServerId[] {
-  return Array.from(ADAPTERS.keys());
+  return [
+    ...Array.from(ADAPTERS.keys()),
+    ...(listReadyMcpExternalServerIds() as unknown as McpServerId[]),
+  ];
 }
 
 export async function connectServer(
@@ -103,6 +125,11 @@ export interface CallToolDecision {
 export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> {
   const t0 = Date.now();
   auditRequest(req);
+  const serverName = String(req.server);
+
+  if (serverName.startsWith("mcp:")) {
+    return await callExternalMcpTool(req, t0, serverName);
+  }
 
   // PR-ISO : pour filesystem, l'adapter dépend du convId (pool LRU).
   const adapter = resolveAdapter(req.server, req.conversationId);
@@ -166,6 +193,57 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     result = { ok: false, error: `adapter exception: ${(err as Error).message}` };
   }
 
+  const r = {
+    ...result,
+    server: req.server,
+    tool: req.tool,
+    safety: { allow: true, reason: decision.reason },
+  };
+  auditComplete(req, { ok: result.ok, error: result.error }, Date.now() - t0);
+  return { status: result.ok ? 200 : 502, body: r };
+}
+
+async function callExternalMcpTool(
+  req: ToolCallRequest,
+  t0: number,
+  serverName: string,
+): Promise<CallToolDecision> {
+  const entry = getEntry(req.tool);
+  if (!entry || entry.server_id !== serverName) {
+    const r = {
+      ok: false,
+      error: `unknown tool "${req.tool}" for server "${serverName}"`,
+      server: req.server,
+      tool: req.tool,
+    };
+    auditComplete(req, r, Date.now() - t0);
+    return { status: 404, body: r };
+  }
+
+  const state = getConvServerState(req.conversationId, req.server);
+  const decision = safetyVerdict(req, {
+    serverEnabledForConv: state.enabled,
+    grantedScopes: state.grantedScopes,
+    requiredScopes: entry.required_scopes,
+  });
+  auditDecision(req, decision);
+
+  if (!decision.allow) {
+    const r = {
+      ok: false,
+      error: `denied: ${decision.reason}`,
+      server: req.server,
+      tool: req.tool,
+      safety: { allow: false, reason: decision.reason },
+    };
+    auditComplete(req, r, Date.now() - t0);
+    return { status: 403, body: r };
+  }
+
+  const result = await dispatchToMcpExternal(req.tool, req.args, {
+    server_id: serverName,
+    conversationId: req.conversationId,
+  });
   const r = {
     ...result,
     server: req.server,

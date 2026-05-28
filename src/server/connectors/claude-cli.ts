@@ -53,8 +53,9 @@ export class ClaudeCliConnector implements Connector {
       input: prompt,
       cwd: contextPath,
       // Brief 1 v0.89.4 — bump 30→60s : Claude CLI peut prendre 30-50s
-      // sur prompts longs (history riche, fast_mode off) → timeout faux positif.
-      timeoutMs: 60_000,
+      // sur prompts longs. PR-V099 — bump 60→120s pour cohérence avec les
+      // autres CLI (Kimi/Gemini/Codex) en débat multi-round.
+      timeoutMs: 120_000,
       env: safeEnv(ENV_PROFILES.claude),
     });
     if (r.code !== 0) {
