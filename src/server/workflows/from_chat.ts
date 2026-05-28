@@ -16,12 +16,18 @@ import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { createWorkflow } from "./store.ts";
 import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
+import { canAutoApprove, type AutoApproveDecision } from "./auto_approve.ts";
 
 export interface ProposalAttempt {
   ok: boolean;
   workflow?: WorkflowRow;
   parse_error?: string;
   validation_error?: string;
+  /** Session nuit 28-mai — true si le workflow a été créé en status="planned"
+   * directement (auto-approve tier read-only). Le caller doit fire execute(). */
+  auto_approved?: boolean;
+  /** Décision détaillée (raison + blockers) pour audit/UI. */
+  auto_approve_decision?: AutoApproveDecision;
 }
 
 /** TTL d'un workflow pending_approval (1h). Configurable plus tard si besoin. */
@@ -32,6 +38,11 @@ export function tryCreateProposalFromMessage(opts: {
   content: string;
   message_id: string;
   conversation_id: string;
+  /** Session nuit 28-mai — si true, le workflow peut être créé direct en
+   * status="planned" sans pending_approval, à condition que canAutoApprove(dag)
+   * retourne ok=true (100% read-only + risk=low + no requires_confirm).
+   * Default false : flow historique pending_approval. */
+  enable_auto_approve?: boolean;
 }): ProposalAttempt {
   const parsed = parseWorkflowProposal(opts.content);
   if (parsed === null) {
@@ -69,13 +80,21 @@ export function tryCreateProposalFromMessage(opts: {
     };
   }
 
-  const expiresAt = new Date(Date.now() + PENDING_TTL_MS).toISOString();
+  // Session nuit 28-mai — auto-approve tier (read-only). Si activé ET tous
+  // les steps sont safe, on crée le workflow direct en status="planned" (pas
+  // de TTL pending_approval, pas d'expires_at). Sinon : flow historique.
+  const aaDecision = opts.enable_auto_approve === true
+    ? canAutoApprove(dag)
+    : { ok: false, reason: "feature disabled by caller" };
+  const autoApproved = aaDecision.ok === true;
+
+  const expiresAt = autoApproved ? null : new Date(Date.now() + PENDING_TTL_MS).toISOString();
   const wf = createWorkflow({
     user_id: opts.user_id,
     title: proposal.summary.slice(0, 200),
     goal: proposal.goal,
     dag,
-    initial_status: "pending_approval",
+    initial_status: autoApproved ? "planned" : "pending_approval",
     payload_sha256: proposal.payload_sha256,
     proposal_message_id: opts.message_id,
     expires_at: expiresAt,
@@ -97,5 +116,18 @@ export function tryCreateProposalFromMessage(opts: {
     },
   });
 
-  return { ok: true, workflow: wf };
+  if (autoApproved) {
+    appendAudit({
+      ts: new Date().toISOString(),
+      workflow_id: wf.id,
+      kind: "workflow.auto_approved",
+      payload: {
+        user_id: opts.user_id,
+        reason: aaDecision.reason,
+        tool_ids: dag.map((s) => s.tool_id),
+      },
+    });
+  }
+
+  return { ok: true, workflow: wf, auto_approved: autoApproved, auto_approve_decision: aaDecision };
 }

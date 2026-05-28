@@ -91,6 +91,8 @@ export interface AuditEntry {
     | "workflow.approved"
     | "workflow.rejected"
     | "workflow.expired"
+    // Session nuit 28-mai — auto-approve tier read-only
+    | "workflow.auto_approved"
     | "safety.blocked";
   payload: Record<string, unknown>;
 }

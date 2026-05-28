@@ -24,7 +24,14 @@ const failed = [];
 
 for (const s of SUITES) {
   console.log(`\n=== ${s.name} ===`);
-  const r = spawnSync("node", ["--test", ...expandGlob(s.pattern)], {
+  // Session nuit 28-mai — workflows tests must run sequentially because they
+  // share tools_registry + workflows DB tables. SQLite serialize les écritures
+  // mais Node:test parallel fait DELETE+INSERT entrelacés qui cassent les
+  // assertions. Les autres suites n'ont pas cette dette de state partagé.
+  const args = ["--test"];
+  if (s.name === "workflows") args.push("--test-concurrency=1");
+  args.push(...expandGlob(s.pattern));
+  const r = spawnSync("node", args, {
     stdio: "inherit",
     env: { ...process.env, NODE_NO_WARNINGS: "1" },
   });
@@ -48,6 +55,9 @@ function expandGlob(pattern) {
   // Glob simple: lit le dossier et garde les fichiers matchant *.test.ts
   const path = pattern.split("/").slice(0, -1).join("/");
   const file = pattern.split("/").pop();
+  // `file` provient des SUITES literals définis en haut du fichier (constantes
+  // hardcodées), jamais d'input externe. Pas de surface ReDoS exploitable.
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   const re = new RegExp("^" + file.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$");
   let entries = [];
   try {
