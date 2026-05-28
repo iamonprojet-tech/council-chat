@@ -1,0 +1,49 @@
+# Pre-commit hooks pour boby (cross-IA / production)
+# Versions pin par tag stable. Faire `pre-commit autoupdate` pour vérifier.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: check-json
+      - id: check-toml
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: detect-private-key
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
+        stages: [pre-commit, pre-push, manual]
+
+  - repo: https://github.com/semgrep/semgrep
+    rev: v1.164.0
+    hooks:
+      - id: semgrep
+        stages: [pre-commit, pre-push, manual]
+        files: \.(py|js|jsx|ts|tsx|mjs|cjs|go|java|rb|php)$
+        args:
+          - --config=p/default
+          - --config=p/security-audit
+          - --config=p/secrets
+          - --error
+          - --skip-unknown-extensions
+          - --quiet
+
+  - repo: https://github.com/trufflesecurity/trufflehog
+    rev: v3.86.1
+    hooks:
+      - id: trufflehog
+        name: trufflehog (verified secrets)
+        entry: trufflehog git file://. --only-verified --fail
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

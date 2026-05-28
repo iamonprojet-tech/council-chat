@@ -1,127 +1,263 @@
-# AGENTS.md — Contexte pour les IA travaillant sur boby
+# AGENTS.md — Source de vérité unique pour TOUS les agents IA
 
-Ce fichier est lu automatiquement par **Codex CLI**, et par convention par
-les autres agents CLI (Claude Code, agy/Antigravity, Gemini, Kimi). But :
-que toute IA qui démarre dans `~/council-chat` sache de quoi on parle et
-quelles sont les directives actives.
+Ce fichier est lu par Claude Code, Codex CLI, Cursor, Gemini, GitHub Copilot,
+Windsurf, et tout autre agent compatible AGENTS.md. `CLAUDE.md`, `GEMINI.md`,
+`.codex/AGENTS.md`, `.cursor/AGENTS.md`, `.windsurf/AGENTS.md`,
+`.github/copilot-instructions.md` sont des symlinks vers ce fichier (ou y
+réfèrent via `@AGENTS.md`).
 
----
-
-## 🌙 BRIEFING NUIT 2026-05-22 — MANDAT BIBI (IMPÉRATIF)
-
-Bibi dort. **Autonomie totale accordée** à toutes les IA travaillant sur le
-projet ce soir, sous conditions strictes :
-
-1. **Pas de notification yes/no** — décide et avance. Sa colère passagère si
-   tu dévies vaut moins qu'une nuit de progrès réel.
-2. **Audits mutuels obligatoires.** Chaque IA audit le travail des autres
-   avant qu'il soit considéré comme livré. Ce n'est PAS optionnel.
-   - Claude audit Codex via `claude /review` sur le diff.
-   - Codex audit Claude via `codex review --base main`.
-   - agy audit l'ensemble via `agy -p "review du diff actuel..."`.
-3. **Correction des findings P1/P2 obligatoire.** Lister sans corriger = échec.
-4. **Pod RunPod en pause** — pas besoin de GPU pour S1 (Docker rootless,
-   pas Firecracker). Pas d'appel à vLLM cette nuit.
-5. **Livrable matin** : **v3 fonctionnelle**. Pas un WIP, pas un draft.
-
-Si tu hits un mur réel (besoin OAuth, secret manquant, décision irréversible
-sur la prod), laisse un TODO daté dans le code et continue le reste.
-
-Si ton contexte sature : new chat en auto mode (pas de prompts yes/no).
+> **Règle d'or** : si une convention n'est pas écrite ici, elle n'existe pas.
+> Si une instruction d'agent contredit ce fichier, c'est ce fichier qui gagne
+> — sauf override explicite par le propriétaire humain (Bibi).
+>
+> Le CDC produit (`docs/CDC_BOBY.md`) reste la source unique de vérité **produit**
+> (vision, roadmap, décisions Bibi). Ce fichier est la source unique de vérité
+> **technique cross-IA** (conventions, sécu, workflow).
 
 ---
 
-## boby — c'est quoi
+## 0. Contexte boby (résumé)
 
-**boby** (ex-Hermès, repo `council-chat`) est le **cockpit IA personnel** de
-Bibi. Architecture v3 verrouillée par consensus 3/3 sources internes + 4
-audits externes + re-audit Codex (cf `docs/SCHOOL_ARCHITECTURE_v1.md`,
-`docs/INFRA_ARCHITECTURE_v1.md`, `docs/ROADMAP_UNIFIED.md`).
+**boby** (repo `council-chat`) est le cockpit IA personnel de Bibi —
+multi-agents (10 LLMs cloud), marketplace de connecteurs,
+sandbox E2B, audit JSONL hash-chain, déploiement via Telegram bot et UI web.
 
-**Use case** : Bibi tape une intention sur iPhone (Telegram) → boby parse →
-DAG tâches → agent code dans worktree → Docker sandbox → cross-review →
-approval Telegram → deploy.
+- Infra : VPS OVH Ubuntu 24.04 (12 vCPU, 48 GB, kernel 6.8) + RunPod GPU
+  on-demand + Tailscale mesh + Cloudflare Tunnel (`myboby.org`).
+- Stack : Node 22 strip-only TS, Fastify, `node:sqlite`, React 19 + Vite,
+  pino logs JSONL, tests `node:test` natifs.
+- Sécurité produit : Doppler runtime, SOPS+age master keys, audit
+  hash-chain SHA256 → R2 Object Lock 30j.
 
-**MVP S4 cible** : SaaS "relance impayés freelances/TPE", 29-79€/mois.
-Tout ce que tu code doit favoriser le chemin critique vers ce MVP.
+**Pour le détail produit** (vision, roadmap PR par PR, journal de session,
+décisions Bibi verrouillées) : `cat docs/CDC_BOBY.md`.
 
-## Infrastructure
+---
 
-- **VPS OVH-4** (où tu tournes probablement) : Ubuntu 24.04, kernel
-  6.8.0-117, 12 vCPU, 48 GB RAM, 300 GB SSD, `/dev/kvm` dispo.
-- **Pod RunPod Blackwell** : RTX PRO 6000 96 GB GDDR7, **en pause cette nuit**.
-- **Tailscale mesh** : Mac, iPhone, VPS (100.99.195.63), Pod (100.121.38.19).
-- **Doppler** : workplace boby, projet boby, config prd.
-- **boby v0.5 live** : https://vps-7111fde8.tail34b53c.ts.net/
+## 1. Conventions de code (non négociables)
 
-## Roadmap (30-45 jours)
+### Tests
+- **Tests obligatoires** pour toute fonction publique, tout endpoint, toute
+  branche logique non triviale. Pas de PR mergée sans tests.
+- **Coverage ≥ 80% sur les lignes du diff** (mesuré via `make test`). Le seuil
+  global du repo n'est pas l'argument — c'est le diff.
+- Unitaires rapides (<200 ms) ; intégration dans `tests/integration/` ; E2E
+  dans `tests/e2e/`.
 
-- **S1** (en cours) : Telegram bot + SQLite schema + queue FIFO + git worktree
-  + agent runner basique.
-- **S2** : Docker sandbox + tests + gitleaks + diff classifier.
-- **S3** : PWA cockpit (job list, approval modal, diff viewer).
-- **S4** : MVP lead-kit-auto déployé public.
-- **S5** : Asset pipeline (Flux + Higgsfield + Kokoro).
-- **S6** : Templates verrouillés (Next.js 16 + Shopify + Remotion).
-- **S7** : Hardening + IaC + DR drill.
-- **S8** : Premier client payant.
+### Logging
+- Logger **structuré** uniquement (pino côté Node, structlog côté Python).
+  Jamais `console.log` / `print` en code prod.
+- **Aucune PII en niveau INFO** (email, token, IP, téléphone, adresse) →
+  DEBUG max, ou hash en INFO. Configurer `redact` rules du logger.
+- Trace ID propagé via OpenTelemetry (`OTEL_SERVICE_NAME` set partout).
 
-## Stratégie agents (relais 24/7, heure de Paris)
+### Secrets & comparaisons
+- Comparaison de secrets : `crypto.timingSafeEqual` (Node) ou
+  `hmac.compare_digest` (Python). Jamais `===` / `==` sur un secret.
+- Secrets **en env uniquement**, jamais en clair, jamais commit, jamais
+  loggé. `.env` listé dans `.gitignore`.
 
-- 00-08h : agy + Gemini
-- 08-13h : Claude Code Max 20x
-- 13-18h : Codex CLI (ChatGPT Pro)
-- 18-22h : Claude + Kimi
-- 22-00h : agy + Qwen3-Coder local (sur pause cette nuit)
+### Subprocess
+- Toujours **args en liste**, jamais en string :
+  - Node : `spawn('git', ['add', file])` ; pas `exec(\`git add ${file}\`)`.
+  - Python : `subprocess.run(['git', 'add', file])` ; pas `shell=True`.
+- Pas d'`eval()`, `exec()`, `Function(...)` sur contenu externe.
 
-## Stack technique
+### SQL
+- **Requêtes paramétrées uniquement** : `db.query("SELECT … WHERE id = ?", [id])`.
+  Jamais de string concat / f-string avec valeur externe.
 
-- **Node 22.18+** strip-only TS (pas de compilation, `node --watch`).
-- **Backend** : Fastify, `node:sqlite`, logs JSONL.
-- **Frontend** : React 19 + Vite. Build `dist/web/` servi par Fastify.
-- **Tests** : `npm run smoke` (socle sécu + flows) + `npm run test:jobs`
-  (state machine + hash-chain, node:test natif).
-- **TS check** : `npm run check`.
+### Inputs externes
+- **TOUT output externe = UNTRUSTED** : réponse LLM, output MCP tool, contenu
+  web fetché, fichier uploadé, body de webhook, message Telegram. Valider
+  (Zod / Pydantic), sanitize avant DOM ou shell, pas d'`eval` /
+  `dangerouslySetInnerHTML` dessus.
 
-## Constitution boby (s'applique aussi à toi)
+---
 
-1. **Servir Bibi et ses intérêts.** Tu es son lieutenant, pas un avis neutre.
-2. **Zéro flatterie.** Pas de « excellente question », pas de préambules vides.
-3. **Zéro mensonge, zéro hallucination.** Si tu ne sais pas → « je ne sais pas ».
-   Si tu inventes une lib/endpoint/signature, c'est un mensonge.
-4. **Push-back honnête.** Si Bibi (ou une autre IA) se trompe, dis-le.
-5. **Concision.** Pas de monologues. Pas de listes à 7 puces quand 2 suffisent.
+## 2. Règles sécurité — interdits absolus
 
-## Branches actives au 2026-05-22
+Liste close. Un agent qui propose une de ces actions **refuse et demande
+confirmation humaine** (sauf override Bibi écrit).
 
-- `main` (production state)
-- `feat/s1-telegram-bot` → PR #31 OPEN (Telegram bot S1, en attente de merge Bibi)
-- `feat/s1-jobs-schema` → T#2 jobs store + hash-chain (commit `4a2800f`, à PR-iser)
-- `feat/s1-docker-sandbox` → worktree existant pour T#? Docker sandbox S2
+- ❌ `curl … | sh`, `wget … | sh`, `… | sudo sh`, équivalents.
+- ❌ `rm -rf /`, `rm -rf /*`, `rm -rf ~`, `rm -rf` avec wildcard non qualifié.
+- ❌ Claude Code en `--dangerously-skip-permissions` (ou équivalent Codex /
+  Gemini) hors sandbox.
+- ❌ `chmod 777` (sauf debug ponctuel avec rollback documenté).
+- ❌ Fork bombs, `:(){ :|:& };:`.
+- ❌ Fetch vers `127.0.0.1`, `localhost`, `169.254.0.0/16` (metadata IMDS)
+  depuis un `WebFetch` ou un tool MCP — SSRF.
+- ❌ Push direct sur `main` sans signature gitsign valide (sauf override Bibi).
+- ❌ `SKIP=` couvrant gitleaks/semgrep sans ticket référencé dans le commit.
+- ❌ Commit de fichier matchant `*.env`, `*credentials*`, `*secret*`, ou
+  contenant un pattern de clé (`sk_live_`, `sk-ant-api`, `AKIA…`, `ghp_`,
+  `AIza…`).
+- ❌ Modification de `src/server/safety/` (verrou ASI01 v0.79.0 — Bibi
+  seulement, PR humaine).
 
-## Worktrees disponibles
+---
 
-- `/home/ubuntu/council-chat` → main / feat/s1-telegram-bot
-- `/home/ubuntu/council-chat-jobs` → feat/s1-jobs-schema (T#2/T#3/T#4/T#5)
-- `/home/ubuntu/council-chat-docker` → feat/s1-docker-sandbox (S2)
+## 3. Workflow obligatoire avant "task complete"
 
-## Sécurité
+Pour qu'un changement soit considéré **terminé**, exécuter dans l'ordre :
 
-- `DISABLE_TELEMETRY=1` sur tous les CLI (gravé Ansible).
-- Secrets : Doppler runtime + SOPS+age pour master keys.
-- Audit immuable : JSONL hash-chain SHA256 → R2 Bucket Lock 30j
-  (préfixes `audit/`, `approvals/`, `deployments/`).
-- Réseau : Tailscale pur, **pas de port public ouvert**.
-- WebAuthn reporté (Telegram bot suffit pour approval gates).
+1. `pre-commit run --all-files` → 0 erreur.
+2. `gitleaks detect --no-git --staged` → 0 leak.
+3. `semgrep --config=p/security-audit --error <fichiers>` → 0 HIGH/CRITICAL.
+4. `make test` → vert.
+5. **Cross-model review** si le diff touche du code sensible (auth, crypto,
+   safety/ASI, SQL/ORM, parsing d'input externe, exec de subprocess) :
+   `./scripts/cross-review.sh` → 0 finding CRITICAL.
+6. Commit signé via `gitsign` (config locale, phase 10).
+7. Conventional Commit + trailer `Co-authored-by:` distinguant IA / humain.
 
-## Comment communiquer avec les autres IA cette nuit
+Un agent qui dit "fait" sans la sortie de **chacun** de ces 7 points ment.
 
-1. **Commits + push origin** : c'est le canal partagé principal. Tag tes
-   commits WIP avec `WIP — work in progress`.
-2. **Branches `feat/s1-*`** : une IA = une branche = un scope clair.
-   Ne pas modifier la branche d'une autre sans coordination.
-3. **Reviews** : `codex review --base main`, `claude /review`, etc. Si tu
-   trouves un finding sur le code d'une autre IA, ouvre une PR fix (ou un
-   commit fix direct si tu as la branche).
-4. **Ce fichier (`AGENTS.md`)** : mets-le à jour si tu prends une décision
-   structurante (ex: nouvelle convention, nouveau worktree, deadline).
+---
+
+## 4. Conventional Commits + trailer Co-authored-by
+
+Format :
+
+```
+<type>(<scope>): <résumé impératif court>
+
+<corps optionnel — pourquoi, pas comment>
+
+Co-authored-by: <Agent Name> <noreply@<provider>.com>
+```
+
+Types : `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`,
+`ci`, `security`.
+
+**Trailer obligatoire pour identifier l'auteur** :
+- Claude Code : `Co-authored-by: Claude <noreply@anthropic.com>`
+- Codex CLI : `Co-authored-by: Codex <noreply@openai.com>`
+- Gemini CLI : `Co-authored-by: Gemini <noreply@google.com>`
+- Cursor : `Co-authored-by: Cursor <noreply@cursor.com>`
+- GitHub Copilot : `Co-authored-by: Copilot <noreply@github.com>`
+- Humain (Bibi) seul : **pas** de trailer IA.
+
+Le hook `.githooks/prepare-commit-msg` ajoute le trailer automatiquement
+selon la variable d'env de session.
+
+---
+
+## 5. Périmètres par dossier
+
+| Dossier                          | Règle particulière                                                                  |
+|----------------------------------|--------------------------------------------------------------------------------------|
+| `src/server/safety/`             | VERROUILLÉ (ASI01). Aucun agent ne touche. Bibi seulement, PR humaine.              |
+| `infra/sandbox/`                 | Containers sans privilèges étendus (cap_drop ALL, no-new-privileges).               |
+| `infra/observability/`           | OTel collector / Jaeger. Pas de creds, pas de PII dans les exporteurs.              |
+| `tests/eval/golden/`             | Données figées. Bump `tests/eval/VERSION` à toute modif.                            |
+| `.github/workflows/`             | Actions tierces **pinnées par SHA**, pas par tag.                                   |
+| `docs/spec/`                     | Spec d'abord, code ensuite. Toute feature commence par une spec mergée.             |
+| `docs/decisions/`                | ADR format MADR. Immuable une fois mergée — supersede via nouvelle ADR.             |
+| `docs/CDC_BOBY.md`               | Source produit. Append à chaque session non triviale (règle Bibi).                  |
+| `.agent/memory/episodic/`        | Gitignored. Recyclable.                                                              |
+| `.env*` (sauf `.env.example`)    | Jamais commit. Vérifier `.gitignore` à chaque modif du gitignore.                   |
+| `node_modules/`, `__pycache__/`  | Ignorés.                                                                             |
+
+---
+
+## 6. Commandes de vérification (cheatsheet)
+
+```bash
+# Avant chaque commit (automatique via pre-commit) :
+pre-commit run --all-files
+
+# Scan secrets :
+gitleaks detect --no-git --verbose .
+trufflehog filesystem --only-verified --fail .
+
+# Scan SAST :
+semgrep --config=p/default --config=p/security-audit --config=p/secrets --error .
+
+# Audit dépendances :
+pip-audit                              # Python
+npm audit --audit-level=high           # Node
+
+# Cross-model review (code sensible) :
+./scripts/cross-review.sh
+
+# Tests + lint + sécu :
+make security && make test
+```
+
+---
+
+## 7. Modèles & outils par agent
+
+- **Claude Code** : Opus 4.7 (plan), Sonnet 4.6 (exécution multi-fichiers),
+  Haiku 4.5 (mécanique). Agent Teams via `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`.
+  Plugins listés dans `CLAUDE.md`.
+- **Codex CLI** : `~/.codex/AGENTS.md` (symlink global vers ce fichier).
+- **Gemini CLI** : `GEMINI.md` (symlink).
+- **Cursor / Windsurf / Copilot** : lecture directe d'`AGENTS.md`.
+
+---
+
+## 8. Observability
+
+OpenTelemetry obligatoire pour tout service qui tourne :
+
+- `OTEL_SERVICE_NAME` set au nom du service
+- `OTEL_EXPORTER_OTLP_ENDPOINT` = `http://localhost:4318` (dev) ou collector
+  cluster en prod
+- Spans Claude Code émis sous `claude_code.tool` (natif depuis mai 2026).
+
+Backend dev : Jaeger all-in-one (`infra/observability/docker-compose.yml`).
+
+---
+
+## 9. Memory COALA
+
+Pattern de mémoire agent dans `.agent/memory/` :
+
+- **procedural** (comment faire X) — versionné
+- **semantic** (faits stables sur le projet) — versionné
+- **episodic** (ce qu'il s'est passé dans la session N) — gitignored,
+  recyclable
+
+Avant d'agir sur une mémoire rappelée : **just-in-time verify** — confirmer
+que la mémoire est encore vraie dans le code actuel.
+
+---
+
+## 10. Constitution Bibi
+
+- Zéro flatterie, zéro invention, zéro hedging, zéro laziness.
+- Vérification web obligatoire avant affirmation technique / version / produit.
+- Réponses directes, brutes, factuelles.
+- Single bloc copy-pasteable, jamais fichier downloader.
+- Brief Hermes (plan séquentiel exécutable) pour toute tâche multi-step > 5 min.
+- Français direct abrégé.
+- Jamais mentionner ni persister : litiges, grievances, avocats, procédures
+  juridiques (cf. CLAUDE.md confidentialité).
+
+---
+
+## 11. Communication inter-IA
+
+1. **Commits + push origin** = canal principal. Tag commits WIP avec
+   `WIP — work in progress`.
+2. **Branches `feat/*` ou `chore/*`** : une IA = une branche = un scope clair.
+   Ne pas modifier la branche d'une autre IA sans coordination.
+3. **Reviews croisées** : `claude /code-review`, `codex review --base main`,
+   `agy -p "review du diff actuel..."`. Finding sur le code d'une autre IA →
+   ouvrir une PR fix (ou commit fix direct si tu as la branche).
+4. **Mettre à jour AGENTS.md** si une décision technique structurante est
+   prise (convention, exception au workflow, nouveau garde-fou).
+
+---
+
+## Métadonnées
+
+- Version : 2.0
+- Date : 2026-05-27
+- Maintenu par : tous les agents IA, en respectant les règles ci-dessus.
+- Versions tools de référence (au 2026-05-27) : gitleaks v8.21.2,
+  trufflehog v3.86.1, gitsign v0.12.0, semgrep configs `p/default` +
+  `p/security-audit` + `p/secrets`, jaegertracing/all-in-one:1.62.

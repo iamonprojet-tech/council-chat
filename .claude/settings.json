@@ -1,0 +1,40 @@
+{
+  "$comment": "Project-wide Claude Code settings (shared via git). User-local overrides go in .claude/settings.local.json (gitignored).",
+  "enabledPlugins": {
+    "security-guidance@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true,
+    "feature-dev@claude-plugins-official": true,
+    "commit-commands@claude-plugins-official": true,
+    "sonatype-guide@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true
+  },
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318",
+    "OTEL_SERVICE_NAME": "boby-claude-code",
+    "DISABLE_TELEMETRY": "0"
+  },
+  "permissions": {
+    "deny": [
+      "Bash(rm -rf /*)",
+      "Bash(rm -rf ~)",
+      "Bash(rm -rf ~/*)",
+      "Bash(rm -rf /)",
+      "Bash(rm -rf ./*)",
+      "Bash(curl * | sh)",
+      "Bash(curl * | bash)",
+      "Bash(curl * | sudo sh)",
+      "Bash(curl * | sudo bash)",
+      "Bash(wget * | sh)",
+      "Bash(wget * | bash)",
+      "Bash(wget -O- * | sh)",
+      "Bash(chmod 777 *)",
+      "Bash(chmod -R 777 *)",
+      "Bash(* --dangerously-skip-permissions *)",
+      "WebFetch(domain:127.0.0.1)",
+      "WebFetch(domain:localhost)",
+      "WebFetch(domain:169.254.169.254)",
+      "WebFetch(domain:169.254.*)"
+    ]
+  }
+}

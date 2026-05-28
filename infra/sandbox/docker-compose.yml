@@ -1,0 +1,77 @@
+# Sandbox dev — isolation max pour faire tourner un agent IA sur le code.
+# Lance via : docker compose -f infra/sandbox/docker-compose.yml run --rm sandbox
+services:
+  sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: boby/sandbox:dev
+    container_name: boby-sandbox
+    hostname: sandbox
+
+    # Sécurité conteneur ---------------------------------------------------
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    read_only: false
+    user: "1001:1001"
+
+    # Filesystem -----------------------------------------------------------
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=512m
+      - /run:rw,noexec,nosuid,nodev,size=64m
+    volumes:
+      - ../../:/workspace:rw
+      # Cache npm/pip persistant (gain de temps)
+      - sandbox-npm-cache:/home/agent/.npm
+      - sandbox-pip-cache:/home/agent/.cache/pip
+
+    working_dir: /workspace
+
+    # Réseau ---------------------------------------------------------------
+    networks:
+      sandbox_net:
+
+    # Env passé au container (jamais de secrets ici — utiliser env_file local)
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://host.docker.internal:4318"
+      OTEL_SERVICE_NAME: "boby-sandbox"
+      DISABLE_TELEMETRY: "0"
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
+    env_file:
+      - path: ../../.env.sandbox
+        required: false
+
+    # Limits ressources
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'
+          memory: 8G
+        reservations:
+          memory: 1G
+
+    stdin_open: true
+    tty: true
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  sandbox-npm-cache:
+  sandbox-pip-cache:
+
+networks:
+  sandbox_net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.enable_ip_masquerade: "true"
