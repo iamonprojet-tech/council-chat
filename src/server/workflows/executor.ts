@@ -28,6 +28,9 @@ import type { WorkflowRow, WorkflowStepRow, WorkflowStepSpec } from "./types.ts"
 // integrations/service.ts, autres via gateway.callTool.
 import { callTool, getAdapter, listKnownServers } from "../mcp/gateway/gateway.ts";
 import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
+import { setConvServerState } from "../mcp/gateway/state.ts";
+import { listAll as listAllRegistryEntries } from "../mcp/gateway/tools_registry.ts";
+import type { McpServerId } from "../mcp/gateway/types.ts";
 
 const MOCK_MODE = () => process.env.BOBY_WORKFLOWS_MOCK === "1";
 
@@ -281,6 +284,31 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
       started_at: new Date().toISOString(),
     });
     wf = getWorkflow(workflow_id)!;
+  }
+
+  // Hardening 28-mai — auto-enable des servers requis pour la conv workflow.
+  // Sans ça, le safety hook gateway refuse "server X not enabled for
+  // conversation" parce que la conv `workflow:<wf_id>` est neuve. Single-user
+  // boby : tous les servers ready sont accessibles aux workflows. On accorde
+  // automatiquement les scopes requis par chaque tool du DAG.
+  const convId = `workflow:${workflow_id}`;
+  const dagServers = new Set<string>();
+  const dagScopesByServer = new Map<string, Set<string>>();
+  const allEntries = listAllRegistryEntries();
+  const entriesById = new Map(allEntries.map((e) => [e.tool_id, e]));
+  for (const step of wf.dag) {
+    const entry = entriesById.get(step.tool_id);
+    if (!entry) continue;
+    dagServers.add(entry.server_id);
+    const scopes = dagScopesByServer.get(entry.server_id) ?? new Set<string>();
+    for (const s of entry.required_scopes) scopes.add(s);
+    dagScopesByServer.set(entry.server_id, scopes);
+  }
+  for (const server of dagServers) {
+    setConvServerState(convId, server as McpServerId, {
+      enabled: true,
+      grantedScopes: Array.from(dagScopesByServer.get(server) ?? []),
+    });
   }
 
   // État partagé entre les vagues
