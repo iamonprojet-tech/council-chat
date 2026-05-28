@@ -142,3 +142,29 @@ test("flattenPrompt: AGENTS.md §1+§2 injecté dans le prompt aplati", () => {
   // Pattern de clé live explicitement listé en §2 :
   assert.match(out, /sk_live_/);
 });
+
+// Session nuit 28-mai — anti-halluc tool_id explicitement présent
+// Les 10 LLMs ne doivent JAMAIS inventer un tool_id absent du registry.
+// Vérifie que la consigne anti-invention est bien dans le system prompt :
+test("buildAgencySection: contient la consigne anti-invention de tool_id", () => {
+  _invalidateAgencyCache();
+  const out = buildAgencySection();
+  // La ligne exacte (verrouillée — toute modif doit casser le test pour forcer revue) :
+  assert.match(out, /N'invente pas de tool_id/);
+  // Et la conséquence prescrite :
+  assert.match(out, /si rien dans la liste ne convient/);
+});
+
+test("buildAgencySection: format JSON workflow figé (clés en anglais)", () => {
+  _invalidateAgencyCache();
+  const out = buildAgencySection();
+  // Clés JSON immutables — verrouillées par le parser proposal.ts :
+  assert.match(out, /"goal":/);
+  assert.match(out, /"summary":/);
+  assert.match(out, /"steps":/);
+  assert.match(out, /"tool_id":/);
+  assert.match(out, /"args":/);
+  assert.match(out, /"depends_on":/);
+  // Règle critique : tool_id doit exister dans la liste fournie :
+  assert.match(out, /correspond(?:re)?\s+EXACTEMENT|tool_id exact/);
+});
