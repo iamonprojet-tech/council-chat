@@ -145,6 +145,35 @@ const PER_TOOL_READ_ONLY: ReadonlySet<string> = new Set(
   Object.keys(PER_TOOL_REQUIRES_CONFIRM).filter((k) => PER_TOOL_REQUIRES_CONFIRM[k] === false),
 );
 
+// Hardening UX 28-mai post-test live council — Bibi a tapé "quel est mon
+// dernier mail" et tous les LLMs ont proposé un workflow gmail.GMAIL_FETCH_EMAILS
+// qui restait en pending_approval (parce que server gmail = risk=high force
+// auto-approve OFF). C'est friction inutile pour de la lecture safe.
+// Override per-tool : reads safe = risk=low → éligibles auto-approve →
+// workflow.planned direct → exec fire-and-forget → résultat retourné à l'IA
+// sans clic intermédiaire.
+const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
+  // Gmail reads safe
+  "gmail.GMAIL_FETCH_EMAILS": "low",
+  "gmail.GMAIL_FETCH_MESSAGE_BY_ID": "low",
+  "gmail.GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": "low",
+  "gmail.GMAIL_FETCH_MESSAGE_BY_THREAD_ID": "low",
+  "gmail.GMAIL_LIST_THREADS": "low",
+  "gmail.GMAIL_GET_THREAD": "low",
+  "gmail.GMAIL_SEARCH_EMAILS": "low",
+  "gmail.GMAIL_GET_PROFILE": "low",
+  "gmail.GMAIL_LIST_LABELS": "low",
+  "gmail.GMAIL_GET_ATTACHMENT": "low",
+  // GitHub reads (Composio)
+  "github.GITHUB_GET_A_REPOSITORY": "low",
+  "github.GITHUB_GET_AN_ISSUE": "low",
+  "github.GITHUB_GET_A_PULL_REQUEST": "low",
+  "github.GITHUB_LIST_REPOSITORY_ISSUES": "low",
+  "github.GITHUB_LIST_PULL_REQUESTS": "low",
+  "github.GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST": "low",
+  "github.GITHUB_GET_REPOSITORY_CONTENT": "low",
+};
+
 // Adapters qui nécessitent un credential externe : install_status reste
 // "pending" tant que la clé n'est pas présente dans l'env. La section
 // Agency filtre sur "ready" → ces tools ne seront pas listés à l'IA si la
@@ -186,11 +215,14 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
       const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
       // M4 — override per-tool : reads safe (gmail/github GET) skip confirm
       // ET skip external_write capability → éligible canAutoApprove.
-      const perToolOverride = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
+      const perToolConfirm = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
         ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
         : undefined;
-      const requiresConfirm = perToolOverride !== undefined ? perToolOverride : serverRequiresConfirm;
+      const requiresConfirm = perToolConfirm !== undefined ? perToolConfirm : serverRequiresConfirm;
       const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
+      // UX 28-mai — risk override per-tool : reads gmail/github en "low" pour
+      // auto-approve sans clic Bibi.
+      const toolRisk = PER_TOOL_RISK_OVERRIDE[tool.name] ?? risk;
       upsertEntry({
         tool_id: tool.name,
         server_id: sid,
@@ -201,7 +233,7 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
         tags,
         source: "builtin",
         install_status: installStatus,
-        risk_level: risk,
+        risk_level: toolRisk,
         requires_confirm: requiresConfirm,
       });
       count++;
@@ -234,11 +266,12 @@ async function asyncRefreshAdaptersFromLive(): Promise<void> {
       const serverExtraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
       for (const tool of liveTools) {
         const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
-        const perToolOverride = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
+        const perToolConfirm = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
           ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
           : undefined;
-        const requiresConfirm = perToolOverride !== undefined ? perToolOverride : serverRequiresConfirm;
+        const requiresConfirm = perToolConfirm !== undefined ? perToolConfirm : serverRequiresConfirm;
         const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
+        const toolRisk = PER_TOOL_RISK_OVERRIDE[tool.name] ?? risk;
         upsertEntry({
           tool_id: tool.name,
           server_id: sid,
@@ -249,7 +282,7 @@ async function asyncRefreshAdaptersFromLive(): Promise<void> {
           tags,
           source: "builtin",
           install_status: "ready",
-          risk_level: risk,
+          risk_level: toolRisk,
           requires_confirm: requiresConfirm,
         });
       }
