@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { flattenPrompt, toRoleMessages, buildAgencySection, _invalidateAgencyCache } from "./prompt.ts";
+import { flattenPrompt, toRoleMessages, buildAgencySection, _invalidateAgencyCache, _invalidateAgentsRulesCache } from "./prompt.ts";
 import type { AskRequest, ChatTurn } from "./types.ts";
 import { upsertEntry } from "../mcp/gateway/tools_registry.ts";
 import { db } from "../db.ts";
@@ -112,4 +112,33 @@ test("toRoleMessages: section AGENCY présente dans le system message", () => {
   assert.ok(systemMsg, "expected a system message");
   assert.match(systemMsg!.content, /## Agency/);
   assert.match(systemMsg!.content, /```workflow/);
+});
+
+// PR-AGENTS-INJECT — règles cross-IA AGENTS.md §1+§2 dans le system prompt
+test("toRoleMessages: AGENTS.md §1+§2 injecté dans le system message", () => {
+  _invalidateAgentsRulesCache();
+  const msgs = toRoleMessages(buildReq([]));
+  const systemMsg = msgs.find((m) => m.role === "system");
+  assert.ok(systemMsg, "expected a system message");
+  const content = systemMsg!.content;
+  assert.match(content, /AGENTS\.md — règles cross-IA/);
+  assert.match(content, /## 1\. Conventions de code/);
+  assert.match(content, /## 2\. Règles sécurité/);
+  // Quelques règles précises qui doivent atteindre l'IA :
+  assert.match(content, /timingSafeEqual/);
+  assert.match(content, /Requêtes paramétrées/);
+  assert.match(content, /curl.*\|\s*sh/);
+  assert.match(content, /rm -rf/);
+  // Le §3 (workflow CI) ne doit PAS être inclus (réservé Claude Code local) :
+  assert.doesNotMatch(content, /## 3\. Workflow obligatoire/);
+});
+
+test("flattenPrompt: AGENTS.md §1+§2 injecté dans le prompt aplati", () => {
+  _invalidateAgentsRulesCache();
+  const out = flattenPrompt(buildReq([]));
+  assert.match(out, /\[AGENTS\.md — règles cross-IA non négociables\]/);
+  assert.match(out, /## 1\. Conventions de code/);
+  assert.match(out, /## 2\. Règles sécurité/);
+  // Pattern de clé live explicitement listé en §2 :
+  assert.match(out, /sk_live_/);
 });
