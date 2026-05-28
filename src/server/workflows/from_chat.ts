@@ -83,9 +83,17 @@ export function tryCreateProposalFromMessage(opts: {
   // Session nuit 28-mai — auto-approve tier (read-only). Si activé ET tous
   // les steps sont safe, on crée le workflow direct en status="planned" (pas
   // de TTL pending_approval, pas d'expires_at). Sinon : flow historique.
-  const aaDecision = opts.enable_auto_approve === true
+  //
+  // Auto-approve activé soit :
+  //   - explicite : opts.enable_auto_approve === true (orchestrator session nuit)
+  //   - global env : BOBY_AUTO_APPROVE_ENABLED === "true" (deployment toggle main)
+  // Le merge des 2 patterns rend les 2 styles supportés.
+  const autoApproveEnabled =
+    opts.enable_auto_approve === true ||
+    process.env.BOBY_AUTO_APPROVE_ENABLED === "true";
+  const aaDecision = autoApproveEnabled
     ? canAutoApprove(dag)
-    : { ok: false, reason: "feature disabled by caller" };
+    : { ok: false, reason: "feature disabled (no param, no env)" };
   const autoApproved = aaDecision.ok === true;
 
   const expiresAt = autoApproved ? null : new Date(Date.now() + PENDING_TTL_MS).toISOString();
@@ -127,6 +135,11 @@ export function tryCreateProposalFromMessage(opts: {
         tool_ids: dag.map((s) => s.tool_id),
       },
     });
+    // Fire-and-forget execute. execute() est idempotent : si orchestrator
+    // (caller-side) appelle aussi execute(wf.id), le 2e call no-op parce
+    // que status sera déjà running/done. Pas de double exec donc.
+    // Import dynamique pour éviter cycle from_chat → executor → store → from_chat.
+    void import("./executor.ts").then((m) => m.execute(wf.id)).catch(() => { /* log silent */ });
   }
 
   return { ok: true, workflow: wf, auto_approved: autoApproved, auto_approve_decision: aaDecision };

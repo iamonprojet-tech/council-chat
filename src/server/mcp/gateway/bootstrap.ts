@@ -95,18 +95,55 @@ const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
   playwright: true,
 };
 
+// Hardening 28-mai M4 — Per-tool override de requires_confirm. Permet de
+// désactiver la confirmation Bibi pour les tools read-only d'un service
+// par ailleurs sensible (gmail reads = safe vs gmail writes = confirm).
+// Si le tool_id est listé ici (false), il OVERRIDE le SERVER_REQUIRES_CONFIRM.
+// Si absent, on hérite du SERVER_REQUIRES_CONFIRM.
+//
+// Stratégie : list explicit des tools 100% read-only de chaque service
+// sensible. Tout ce qui modifie/envoie reste à requires_confirm=true (default).
+const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
+  // Gmail reads : safe, pas de side-effect.
+  "gmail.GMAIL_FETCH_EMAILS": false,
+  "gmail.GMAIL_FETCH_MESSAGE_BY_ID": false,
+  "gmail.GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": false,
+  "gmail.GMAIL_FETCH_MESSAGE_BY_THREAD_ID": false,
+  "gmail.GMAIL_LIST_THREADS": false,
+  "gmail.GMAIL_GET_THREAD": false,
+  "gmail.GMAIL_SEARCH_EMAILS": false,
+  "gmail.GMAIL_GET_PROFILE": false,
+  "gmail.GMAIL_LIST_LABELS": false,
+  "gmail.GMAIL_GET_ATTACHMENT": false,
+  // GitHub reads (Composio).
+  "github.GITHUB_GET_A_REPOSITORY": false,
+  "github.GITHUB_GET_AN_ISSUE": false,
+  "github.GITHUB_GET_A_PULL_REQUEST": false,
+  "github.GITHUB_LIST_REPOSITORY_ISSUES": false,
+  "github.GITHUB_LIST_PULL_REQUESTS": false,
+  "github.GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST": false,
+  "github.GITHUB_GET_REPOSITORY_CONTENT": false,
+};
+
 // Capability `external_write` ajoutée au niveau server pour les tools qui
 // peuvent modifier de l'état externe (au-delà du local FS / search). Important
 // pour canAutoApprove() : un seul step avec external_write → reste pending.
-// Trouvé par Gemini : sans ça, le critère blocking de canAutoApprove ne
-// déclenchait jamais pour E2B/Gmail. Granularité per-tool TBD (gmail reads
-// ne devraient pas avoir external_write, mais on est conservateur ici).
+//
+// Hardening 28-mai M4 — Per-tool override capabilities. Les reads safe de
+// gmail/github n'ont PAS external_write, donc canAutoApprove peut les
+// autoriser en bypass.
 const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "monetary" | "irreversible">> = {
   e2b: ["external_write"],
   gmail: ["external_write"],
   github: ["external_write"],
   playwright: ["external_write"],
 };
+
+// Tools read-only explicites : on retire `external_write` même si le server
+// l'a par défaut. Ces tools peuvent passer canAutoApprove.
+const PER_TOOL_READ_ONLY: ReadonlySet<string> = new Set(
+  Object.keys(PER_TOOL_REQUIRES_CONFIRM).filter((k) => PER_TOOL_REQUIRES_CONFIRM[k] === false),
+);
 
 // Adapters qui nécessitent un credential externe : install_status reste
 // "pending" tant que la clé n'est pas présente dans l'env. La section
@@ -135,13 +172,20 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     const category = SERVER_CATEGORY[sid] ?? "dev";
     const risk = SERVER_RISK[sid] ?? "low";
     const tags = SERVER_TAGS[sid] ?? [];
-    const requiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
+    const serverRequiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
     const installStatus = installStatusFor(sid);
-    const extraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
+    const serverExtraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
       const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
+      // M4 — override per-tool : reads safe (gmail/github GET) skip confirm
+      // ET skip external_write capability → éligible canAutoApprove.
+      const perToolOverride = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
+        ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
+        : undefined;
+      const requiresConfirm = perToolOverride !== undefined ? perToolOverride : serverRequiresConfirm;
+      const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
       upsertEntry({
         tool_id: tool.name,
         server_id: sid,

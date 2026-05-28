@@ -218,6 +218,18 @@ export function listSteps(workflow_id: string): WorkflowStepRow[] {
   return rows.map(rowToStep);
 }
 
+// Hardening 28-mai M5 — Allowlist explicite des champs UPDATE. TypeScript
+// protège au compile mais Object.entries(patch) accepte n'importe quel
+// payload à runtime → injection SQL via key (ex: "1; DROP TABLE"). Cette
+// allowlist garantit que seuls les champs typés sont écrits, et throw sinon.
+const ALLOWED_WORKFLOW_FIELDS: ReadonlySet<string> = new Set([
+  "status", "current_step", "confirm_id", "cost_usd", "error",
+  "started_at", "finished_at", "payload_sha256", "proposal_message_id", "expires_at",
+]);
+const ALLOWED_STEP_FIELDS: ReadonlySet<string> = new Set([
+  "status", "result", "error", "started_at", "finished_at",
+]);
+
 export function updateWorkflow(
   id: string,
   patch: Partial<{
@@ -236,6 +248,9 @@ export function updateWorkflow(
   const sets: string[] = [];
   const vals: (string | number | null)[] = [];
   for (const [k, v] of Object.entries(patch)) {
+    if (!ALLOWED_WORKFLOW_FIELDS.has(k)) {
+      throw new Error(`updateWorkflow: champ non autorisé "${k}" (allowlist H5 hardening)`);
+    }
     sets.push(`${k}=?`);
     vals.push(v as string | number | null);
   }
@@ -258,6 +273,9 @@ export function updateStep(
   const sets: string[] = [];
   const vals: (string | number | null)[] = [];
   for (const [k, v] of Object.entries(patch)) {
+    if (!ALLOWED_STEP_FIELDS.has(k)) {
+      throw new Error(`updateStep: champ non autorisé "${k}" (allowlist H5 hardening)`);
+    }
     if (k === "result") {
       sets.push("result_json=?");
       vals.push(v === undefined ? null : JSON.stringify(v));
