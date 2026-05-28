@@ -5,20 +5,19 @@
 
 ## 1. Adapters MCP gateway (`src/server/mcp/gateway/adapters/`)
 
-| Adapter            | Fichier (loc)               | Statut    | Source des tools     | Risk |
-|--------------------|------------------------------|-----------|----------------------|------|
-| `boby_local`       | `boby_local.ts` (4159o)     | built-in  | introspection boby   | med  |
-| `composio_github`  | `composio_github.ts` (11731o)| built-in  | Composio platform   | high |
-| `composio_gmail`   | `composio_gmail.ts` (P3 nuit 28-mai) | built-in | Composio Gmail | high |
-| `e2b`              | `e2b.ts` (P2 nuit 28-mai)   | built-in  | E2B Cloud HTTP API  | high |
-| `filesystem`       | `filesystem.ts` (12873o)    | built-in  | MCP filesystem spec  | med  |
-| `perplexity`       | `perplexity.ts` (5221o)     | built-in  | Perplexity API       | low  |
-| `playwright`       | `playwright.ts` (11994o)    | built-in  | Playwright lib       | med  |
-| `tavily`           | `tavily.ts` (3044o)         | built-in  | Tavily API           | low  |
+| Adapter            | Fichier                                  | Live (28-mai 10:30) | Risk |
+|--------------------|------------------------------------------|---------------------|------|
+| `boby_local`       | `boby_local.ts`                          | ✓ connect OK        | med  |
+| `composio_github`  | `composio_github.ts`                     | ✓ GET_A_REPOSITORY live 2258ms | high |
+| `composio_gmail`   | `composio_gmail.ts` (P3 + fix 28-mai)    | ✓ FETCH_EMAILS live 2055ms | high |
+| `e2b`              | `e2b.ts` (v2 SDK officiel)               | ✓ python exec live 955ms | high |
+| `filesystem`       | `filesystem.ts`                          | ✓ 14 tools          | med  |
+| `perplexity`       | `perplexity.ts`                          | ⚠ key absente shell .env (mais 38 calls prod OK → Doppler runtime) | low  |
+| `playwright`       | `playwright.ts`                          | ✓ 5 tools           | med  |
+| `tavily`           | `tavily.ts`                              | ✓ search 2 res 387ms| low  |
 
-Total : **8 adapters réels** (`e2b` + `gmail` en `install_status=pending`
-tant que `E2B_API_KEY` / `COMPOSIO_GMAIL_MCP_URL` absent → pas listés dans
-Agency section, anti-halluc respecté).
+Total : **8 adapters réels**, **7/8 live OK** (perplexity validé via prod
+audit log 38 calls réussis). Tous testables via `scripts/audit_all_tools.ts`.
 
 ### Tools exposés (échantillon)
 
@@ -36,8 +35,8 @@ Tous les tool_ids vrais sont sourcés au runtime via `bootstrap.ts` →
 
 | Capability             | Statut       | Effort estimé | Notes                         |
 |------------------------|--------------|---------------|-------------------------------|
-| E2B sandbox cloud      | ✅ livré (P2) | -             | Adapter + 10/10 tests + bootstrap pending |
-| Gmail (send/list/search) | ✅ livré (P3) | -            | Composio Gmail + tests + bootstrap pending |
+| E2B sandbox cloud      | ✅ **LIVE OK** | -          | v2 SDK officiel `e2b@2.27.0`, `print(2+2)` exec sandbox firecracker en 955ms. v1 cassé (commit 4e6f64d) fixé par c6d2845. 12/12 tests dont live. |
+| Gmail (send/list/search) | ✅ **LIVE OK** | -         | OAuth Composio user_id=bibi ✓ + MCP server `boby-gmail-v1` créé. 61 tools exposés. `GMAIL_FETCH_EMAILS` retourne 1 email live en 2055ms. |
 | Auto-approve tier read-only | ✅ livré (P4) | -        | canAutoApprove + 11/11 tests   |
 | Anti-halluc tool_id    | ✅ livré (P1) | -            | Golden eval 3/3 sur 3 modèles  |
 | Notion (page/db)       | ❌ manquant  | 4-6h          | Pattern composio_gmail à dupliquer ; refactor commune _composio_core en PR suivante |
