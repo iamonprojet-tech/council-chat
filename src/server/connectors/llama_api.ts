@@ -20,7 +20,13 @@ import {
   streamOpenAICompatible,
 } from "./openrouter_base.ts";
 
-const OR_MODEL = process.env.LLAMA_OPENROUTER_MODEL || "meta-llama/llama-4-maverick";
+// PR-V099 — Hermes 3 (fine-tune Llama 3.1 405B anti-hallucination, tool use
+// propre, source : NousResearch / OpenRouter rankings April 2026) remplace
+// llama-4-maverick qui hallucine régulièrement des tool_id inexistants.
+// Override via env LLAMA_OPENROUTER_MODEL si Bibi veut tester autre chose.
+const OR_MODEL =
+  process.env.LLAMA_OPENROUTER_MODEL ||
+  "nousresearch/hermes-3-llama-3.1-405b";
 
 interface DirectRoute {
   baseUrl: string;

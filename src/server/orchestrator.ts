@@ -12,6 +12,7 @@ import {
 } from "./db.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
+import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
 import { getConnector, getCooldown, isEnabled, setCooldown } from "./connectors/registry.ts";
 import {
   CooldownError,
@@ -112,25 +113,66 @@ async function runConnector(
     return { ...msg, content: note, status: "cooldown" };
   }
 
+  // PR-V099 Phase 2 — Circuit breaker per-connector : si Qwen a timeout 3x
+  // d'affilée, on ne le retape pas pendant 30s. Évite le retry storm sur
+  // un connecteur down et donne du feedback visible à Bibi.
+  if (!canCall(c.id)) {
+    const breakerState = getBreakerState(c.id);
+    const sec = Math.ceil(breakerState.cooldownRemainingMs / 1000);
+    const note = `⏸️ ${c.displayName} en cooldown auto (${breakerState.consecutiveFailures} échecs consécutifs, retry dans ${sec}s)`;
+    updateMessage(msg.id, {
+      content: note,
+      status: "error",
+      meta: { connector_error: true, circuit_open: true, cooldown_remaining_ms: breakerState.cooldownRemainingMs },
+    });
+    emit({ type: "message.done", messageId: msg.id, status: "error" });
+    log("cooldown", { connector: c.id, kind: "circuit_breaker", cooldown_remaining_ms: breakerState.cooldownRemainingMs });
+    return { ...msg, content: note, status: "error" };
+  }
+
   let content = "";
   let thinking = "";
+
+  // P2.4 — Batching des chunks pour réduire la pression sur le DOM client.
+  // On accumule pendant 50ms avant d'envoyer un `message.chunk.batch`.
+  let chunkBuffer = "";
+  let chunkTimer: NodeJS.Timeout | null = null;
+  const flushChunks = () => {
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    if (chunkBuffer) {
+      emit({ type: "message.chunk.batch", messageId: msg.id, delta: chunkBuffer });
+      chunkBuffer = "";
+    }
+  };
+
   try {
     const handle = await c.sendMessage(req);
     for await (const chunk of c.fetchReply(handle)) {
       if (req.signal?.aborted) break;
       if (chunk.delta) {
         content += chunk.delta;
-        emit({ type: "message.chunk", messageId: msg.id, delta: chunk.delta });
+        chunkBuffer += chunk.delta;
+        if (!chunkTimer) {
+          chunkTimer = setTimeout(flushChunks, 50);
+        }
       }
       if (chunk.thinking) {
+        // Thinking reste en live (souvent moins dense que le content)
         thinking += chunk.thinking;
         emit({ type: "message.thinking", messageId: msg.id, delta: chunk.thinking });
       }
     }
+    flushChunks();
+
     const finalThinking = thinking.length > 0 ? thinking : null;
     updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
     emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
     log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
+    // PR-V099 Phase 2 — Circuit breaker : succès, reset compteurs.
+    recordSuccess(c.id);
 
     // PR-AGENCY v0.93.0 — Si le caller (mode direct ou synthèse Boss) a
     // demandé de parser une proposal, on tente l'extraction. Pas de throw
@@ -221,6 +263,23 @@ async function runConnector(
     emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
     emit({ type: "message.done", messageId: msg.id, status: "error" });
     log("error", { connector: c.id, error: emsg });
+    // PR-V099 Phase 2 — Circuit breaker : échec, incrémente compteur.
+    // Audit Codex P2 : si l'erreur vient d'un abort utilisateur (Bibi a
+    // cliqué Stop), on ne doit PAS polluer le breaker. Sinon 3 stops
+    // user → connecteur ouvert à tort.
+    // Audit Gemini Phase 3 P1.2 : si on était en probe half_open, le
+    // verrou probeInFlight doit être libéré sinon le connecteur reste
+    // stuck à vie. releaseProbeInFlight() libère le flag sans toucher
+    // au state ni aux compteurs.
+    const isUserAbort =
+      req.signal?.aborted === true ||
+      (err instanceof Error &&
+        /aborted by user|user.?abort/i.test(err.message));
+    if (isUserAbort) {
+      releaseProbeInFlight(c.id);
+    } else {
+      recordFailure(c.id, err);
+    }
     return { ...msg, content: emsg, status: "error" };
   }
 }
@@ -529,10 +588,29 @@ async function runDebate(
 
   // --- Round 3 : synthèse du juge ---
   emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge" });
-  const judge =
-    participants.find((c) => c.id === input.judgeId) ??
-    participants.find((c) => c.id === "claude") ??
-    participants[0];
+  // Audit Codex P2 + Phase 3.1 P1 : si le juge demandé est en breaker open,
+  // on fallback sur un participant sain. Sinon le round 3 est juste un
+  // message d'erreur. IMPORTANT : on utilise getBreakerState() (read-only)
+  // au lieu de canCall() (side-effect prend le probe en half_open), sinon
+  // runConnector reçoit un probe déjà pris → deadlock half_open.
+  const judgeFallbackOrder = [
+    input.judgeId,
+    "claude",
+    "codex",
+    "gemini",
+    ...participants.map((p) => p.id),
+  ].filter((id): id is string => !!id);
+  let judge: Connector | null = null;
+  for (const id of judgeFallbackOrder) {
+    const cand = participants.find((c) => c.id === id);
+    if (cand && getBreakerState(cand.id).state !== "open") {
+      judge = cand;
+      break;
+    }
+  }
+  // Si TOUS les participants ont leur breaker ouvert, on prend quand
+  // même le premier — l'erreur sera explicit dans la bulle.
+  if (!judge) judge = participants[0];
   const digest = buildDebateDigest([...r1, ...r2]);
   // PR-UX-V2 — Juge voit aussi le thinking des deux rounds précédents
   // (sauf le sien si déjà juge — mais on l'inclut pareil : il connaît
@@ -686,6 +764,38 @@ async function runDiscussion(
     spokenMessages.push(m);
 
     if (m.status === "done") {
+      // PR-V099 — Sanitize @mentions invalides : si une IA tague un path
+      // de fichier (e.g. @src/server/connectors/claude-cli.ts), on retire
+      // le @ pour ne garder que le texte. Évite les faux tags qui polluent
+      // l'UI (audit Bibi : Gemini tag souvent des paths comme des @mention).
+      //
+      // Audit Gemini P1 : regex globale corrompait les emails
+      // (user@domain.com → userdomain.com). Fix : prefix anchor.
+      // Audit Codex P2 : @scope/pkg npm aussi cassé. Fix v2 : on ne touche
+      // au `@<X>` que si X est une mention simple (lettres+chiffres+_, max
+      // 30 chars, pas de / ni .). Les paths/scopes/URLs gardent leur `@`
+      // tel quel (juste affichés bruts si pas de mention IA valide).
+      const validIds = new Set(participants.map((p) => p.id));
+      const validNames = new Set(participants.map((p) => p.displayName.toLowerCase()));
+      // Audit Gemini Phase 3 P1.1 : `\b` matchait entre `e` et `/` →
+      // `@scope/pkg` (npm) était strippé en `scope/pkg`. Fix : lookahead
+      // explicite sur whitespace, fin de chaîne, ou ponctuation finale
+      // (exclut `/` et `.` mid-word qui signalent path/scope).
+      const cleaned = m.content.replace(
+        /(^|[\s,;:(\[<])@([a-zA-Z][a-zA-Z0-9_]{0,30})(?=$|[\s,;:!?])/g,
+        (_full, prefix: string, name: string) => {
+          const lower = name.toLowerCase();
+          if (validIds.has(name) || validIds.has(lower) || validNames.has(lower)) {
+            return `${prefix}@${name}`; // mention valide, garder le @
+          }
+          return `${prefix}${name}`; // mention invalide simple, retirer le @
+        },
+      );
+      if (cleaned !== m.content) {
+        updateMessage(m.id, { content: cleaned, status: "done" });
+        m.content = cleaned;
+      }
+
       const trimmed = m.content.trim();
       const isPass = /^PASS\b\.?$/i.test(trimmed) || trimmed === "";
       if (isPass) {
@@ -705,8 +815,19 @@ async function runDiscussion(
       }
       lastSpeakerId = nextSpeaker.id;
     } else {
-      // Erreur connecteur : on traite comme un pass pour ne pas boucler.
+      // PR-V099 — Erreur connecteur : différencier visiblement d'un PASS
+      // volontaire. Avant, l'UI affichait silencieusement "passe son tour"
+      // alors que l'IA avait timeout/crashé → Bibi croyait que ces IAs
+      // n'avaient rien à dire. Maintenant on affiche le vrai motif.
       consecutivePasses++;
+      const errorMsg = m.content && m.content.trim().length > 0
+        ? m.content.trim()
+        : "indisponible (timeout ou erreur connecteur)";
+      updateMessage(m.id, {
+        content: `⚠️ ${nextSpeaker.displayName} ${errorMsg}`,
+        status: "error",
+        meta: { ...(m.meta ?? {}), connector_error: true },
+      });
       lastSpeakerId = nextSpeaker.id;
     }
   }
@@ -744,15 +865,29 @@ async function runBoss(
   // 1. Identifier le chef via settings + fallbacks.
   const preferredChefId = getSetting("boss_mode.chef_id") ?? "claude";
   // PR-PERF v0.94.0 — boby-local retiré du pool, fallback ajusté.
+  // PR-V099 Phase 3 (audit Codex P2) : skip les chefs en breaker open,
+  // sinon le mode boss devient juste un message d'erreur.
+  // Phase 3.1 (audit Codex P1) : utiliser getBreakerState() (read-only)
+  // au lieu de canCall() qui prend le probe et provoque deadlock.
   const fallbackOrder = [preferredChefId, "claude", "codex", "gemini"];
   let chef: Connector | null = null;
   for (const id of fallbackOrder) {
     const c = participants.find((p) => p.id === id);
-    if (c) {
+    if (c && getBreakerState(c.id).state !== "open") {
       chef = c;
       break;
     }
   }
+  // Fallback élargi : n'importe quel participant sain
+  if (!chef) {
+    for (const c of participants) {
+      if (getBreakerState(c.id).state !== "open") {
+        chef = c;
+        break;
+      }
+    }
+  }
+  // Dernier recours : 1er participant même si breaker open
   if (!chef) {
     chef = participants[0]!;
   }

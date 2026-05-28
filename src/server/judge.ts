@@ -16,11 +16,16 @@ export const JUDGE_SYSTEM =
   "qui distingue ce qui fait consensus, ce qui reste en désaccord, et les " +
   "limites/risques identifiés.";
 
-/** Met en forme l'ensemble des interventions du débat pour le juge. */
+/** Met en forme l'ensemble des interventions du débat pour le juge.
+ * PR-V099 — Inclut désormais les messages en erreur (status:"error" avec
+ * connector_error meta) comme "(IA indisponible)" pour que le juge ait
+ * une vraie vue du quorum, au lieu de masquer silencieusement les échecs. */
 export function buildDebateDigest(messages: Message[]): string {
   const byRound = new Map<number, Message[]>();
   for (const m of messages) {
-    if (m.status !== "done") continue;
+    // Garder "done" ET "error" (les erreurs sont signalées explicitement
+    // au juge pour qu'il ait conscience du quorum dégradé).
+    if (m.status !== "done" && m.status !== "error") continue;
     const arr = byRound.get(m.round) ?? [];
     arr.push(m);
     byRound.set(m.round, arr);
@@ -33,7 +38,11 @@ export function buildDebateDigest(messages: Message[]): string {
   for (const round of [...byRound.keys()].sort()) {
     parts.push(`### ${labels[round] ?? `ROUND ${round}`}`);
     for (const m of byRound.get(round)!) {
-      parts.push(`**${m.author_name}** : ${m.content}`);
+      if (m.status === "error") {
+        parts.push(`**${m.author_name}** : _(indisponible — connecteur en erreur)_`);
+      } else {
+        parts.push(`**${m.author_name}** : ${m.content}`);
+      }
     }
   }
   return parts.join("\n\n");

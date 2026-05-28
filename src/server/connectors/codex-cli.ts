@@ -58,8 +58,8 @@ export class CodexCliConnector implements Connector {
         prompt,
       ],
       // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
-      // 25-45s sur prompts riches.
-      { cwd, timeoutMs: 60_000, env: safeEnv(ENV_PROFILES.codex) },
+      // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
+      { cwd, timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.codex) },
     );
     if (r.code !== 0 && !r.stdout.trim()) {
       throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);

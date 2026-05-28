@@ -7,6 +7,35 @@
 import { listKnownServers, getAdapter } from "./gateway.ts";
 import { upsertEntry, type ToolCategory, type InstallStatus } from "./tools_registry.ts";
 import type { McpServerId } from "./types.ts";
+import { db } from "../../db.ts";
+import { getCredentialValue } from "./credentials.ts";
+
+// Mapping adapter built-in → env var attendue. Permet de charger les creds
+// depuis la DB au boot et de marquer le tool ready sans nécessiter que
+// Bibi recolle sa clé après chaque restart.
+const ADAPTER_ENV_VAR: Record<string, string> = {
+  e2b_sandbox: "E2B_API_KEY",
+  higgsfield: "HIGGSFIELD_API_KEY",
+  tavily: "TAVILY_API_KEY",
+  perplexity: "PERPLEXITY_API_KEY",
+};
+
+/** Charge depuis tools_credentials la première clé pour ce service, ou
+ *  null si aucune. Toléré single-user (boby = bibi).
+ */
+function loadStoredCredential(serviceName: string, fieldName = "api_key"): string | null {
+  try {
+    const row = db
+      .prepare(
+        "SELECT user_id FROM tools_credentials WHERE service_name = ? AND field_name = ? ORDER BY updated_at DESC LIMIT 1",
+      )
+      .get(serviceName, fieldName) as { user_id: string } | undefined;
+    if (!row) return null;
+    return getCredentialValue(row.user_id, serviceName, fieldName);
+  } catch {
+    return null;
+  }
+}
 
 const SERVER_CATEGORY: Record<string, ToolCategory> = {
   tavily: "search",
@@ -17,6 +46,8 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   boby_local: "dev",
   perplexity: "search",
   e2b: "dev",
+  browser_agent: "automation",
+  e2b_sandbox: "dev",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -28,6 +59,8 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   boby_local: "medium",
   perplexity: "low",
   e2b: "high",
+  browser_agent: "high",
+  e2b_sandbox: "high",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -39,6 +72,8 @@ const SERVER_TAGS: Record<string, string[]> = {
   boby_local: ["self", "boby", "introspection"],
   perplexity: ["search", "web", "research", "deep-research", "sourced"],
   e2b: ["sandbox", "exec", "code", "python", "node", "bash", "firecracker"],
+  browser_agent: ["browser", "stagehand", "semantic", "automation", "cloud"],
+  e2b_sandbox: ["sandbox", "e2b", "execution", "python", "node", "bash"],
 };
 
 // Tools high-impact = requires_confirm forcé au niveau server. Couvre :

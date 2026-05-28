@@ -634,6 +634,231 @@ Commit unique : `d180e1e perf: PR-PERF v0.94.0 — boby devient une fusée`
 
 ---
 
+## SESSION 25-MAI 2026 — BRIEF "ROCKET" v0.95.0 (PR-ROCKET multi-IA)
+
+### Pattern testé : 4 IAs en parallèle + cross-audit + audit final
+
+**Phases :**
+1. Brief précis par chantier (Claude/moi)
+2. Coding parallèle dans 4 worktrees isolés : Codex P1.1, Kimi P1.2, Gemini P2, Claude P0
+3. Cross-audit mutuel (rotation Gemini↔Codex↔Kimi)
+4. Fix appliqués en lot (8 bloquants attrapés par cross-audit)
+5. Audit final consolidé Gemini sur diff intégré (1 vrai bloquant supplémentaire fix : anti-overlap setInterval)
+6. Intégration séquentielle + tsc + tests entre chaque merge
+
+**Wall-clock** : ~1h pour 4 chantiers parallèles (vs ~3h séquentiel estimé).
+
+### Livré
+
+- **P0 — Autonomy daemon** (`src/server/autonomy/*`) : OPT-IN setInterval 5min + 4 scanners (health/logs/prs) + Telegram rate-limited. Bibi reçoit notif "boby a détecté X" avec lien direct vers le bandeau approval.
+- **P1.1 — Dispatchers dev** : `git.commit` + `gh.create_pr` + `npm.test` via `spawn shell:false` + whitelist args + `BOBY_DEV_TOOLS_ROOT` enforced.
+- **P1.2 — Auto-approve** : OPT-IN `BOBY_AUTO_APPROVE_ENABLED=true`, low-risk + ASI01 `none` only + retry strict (ETIMEDOUT/ECONNRESET/5xx uniquement).
+- **P2 — UX runtime** : `@tanstack/react-virtual` conditionnel ≥50 messages + hook `useThrottledValue` corrigé (latestRef + setInterval indépendant) + `React.memo` MessageBubble + WS event batching server-side 50ms.
+
+### Cross-audit a attrapé 8 bloquants
+
+3 sur P0 (safety hook au create, bug timer, routes débug non gated), 3 sur P1.2 (ASI01 low accepté, default ON, retry hors spec), 2 sur P2 (chunks perdus, virtualisation YAGNI). Sans cross-audit = code buggé en prod.
+
+### Métriques
+
+```
+$ npm run check                  → 0 erreur tsc
+$ npm run test:workflows         → 42/42
+$ npm run test:connectors        → 30/31 (1 pré-existant perf_mode)
+$ npm run build                  → ✓ 5.51s, bundle 571 KB initial
+$ git diff base..rocket --stat   → 30 files, +1906 / -63
+```
+
+### Commits
+
+- 4 chantiers : `f7f7ad2` (P1.1) `85394cb` (P1.2) `119dcfc` (P2) `2c98664` (P0)
+- 3 fix cross-audit : `3095785` (P0) `775f591` (P1.2) `b1366d0` (P2)
+- 3 merge sur branche intégration : `c1c9bac` `ebc2a66` `c1952c8`
+- 1 fix audit final : `8a40c38` (anti-overlap daemon)
+
+### Décisions Bibi requises
+
+1. **Merge `feat/pr-rocket-25mai` → main + tag v0.95.0** : classifier auto bloque le merge direct. Demande accord explicite.
+2. Activer `autonomy.daemon.enabled=1` pour tester en réel.
+3. Auto-approve : `BOBY_AUTO_APPROVE_ENABLED=true` pour activer (default false, OPT-IN).
+
+### Dette / limites
+
+- **Faux positifs audit final** : Gemini a réclamé un fix WS batching côté client qui était déjà fait (il n'a pas relu son propre wiring P2). Idem pour bootTimer.
+- **scanLogs readFileSync** : OK tant que JSONL < 100 MB. Follow-up optim.
+- **gh.create_pr title commençant par `-`** : ajouter `--` séparateur en follow-up.
+- **Coût session** : 4 IAs codeuses + 4 audits cross + 1 audit final = ~50-80€ API estimé (vs 0€ d'un seul humain expérimenté en 1h15).
+
+### Méta-vision
+
+PR-ROCKET valide le pattern *multi-IA + cross-audit* sur boby. C'est reproductible : un brief Hermes peut désormais être délivré par N IAs en parallèle avec un cycle d'audit qui rattrape les hallucinations individuelles. Le coût est l'orchestration humaine (moi) — ~30% du wall-clock total.
+
+---
+
+## SESSION 25-MAI 2026 — BRIEF "PROJECTS" v0.96.0 (PR-PROJECTS multi-IA)
+
+### Demande Bibi
+
+> "boby doit pouvoir lancer des projets (site web, app mobile, logiciel, fine-tune IA, marketing, prospection, automatisation) de l'idée à la réalisation, avec tous les connecteurs possibles, et Higgsfield aussi."
+
+### Pattern testé : MCP-first + 4 IAs parallèles + cross-audit + agy final
+
+Bibi a explicitement validé l'orientation MCP-first (modèle ouvert Anthropic + écosystème mid-2026 + self-hosted possible). Au lieu de coder 25 adapters un par un (audit unanime des 4 IAs en pré-flight : "sur-ingéniéré"), v0.96 ajoute UN client MCP universel qui permet de plugger n'importe quel MCP server externe (Apify, Linear officiel, Vercel, etc.) → auto-discovery des tools dans le registry.
+
+### Livré
+
+**Inventaire avant** : 63 tools registry, 18 server_id, 46 ready + 17 pending. Beaucoup d'intégrations déjà natives (slack, telegram, pennylane) ou via Composio (github 12 tools).
+
+**4 chantiers parallèles** :
+
+- **A — MCP external client (Codex)** : HTTP+stdio, discovery JSON-RPC auto, dispatcher (mcp:* server_id), table mcp_external_servers + routes /api/mcp/servers/*. **60/60 tests gateway** (Codex a même fixé 24 pré-existants).
+- **B — Project lifecycle (Kimi)** : extend table projects (status, template_id, env_scope, secrets_scope, acceptance_criteria), nouvelle project_workflows. **7 templates pré-validés** : web-vitrine, web-blog, mobile-expo, cli-node, fine-tune, marketing-campagne, prospection-cold. State machine persistante au boot.
+- **C — UI (Gemini)** : ConnectorsAdmin (MCP servers + 17 legacy keys) + ProjectDashboard (templates + lancement + suivi).
+- **D — Cleanup + Higgsfield + gh ops + helpers (Claude/moi)** : retrait fake `boby_local.summarize` du planner, Higgsfield adapter REST (HIGGSFIELD_API_KEY), gh.issue+gh.merge_pr+gh.release_create avec whitelist stricte, helpers (resolveCredsRef + scaffoldProjectDirectory + emitProjectAuditEvent).
+
+### Cross-audits : 7 bloquants attrapés
+
+| Patch | Auditeur | Bloquants critiques fixés |
+|---|---|---|
+| Codex A | Gemini | MERGE direct (notes mineures) |
+| Kimi B | Gemini | **RCE template cli-node** (`replace` insuffisant → JSON.stringify) + user_id "anonymous" fallback → header x-boby-user |
+| Gemini C | Codex | Cast unsafe ProjectV2, `color + '20'` undefined, div/0, ConnectorsAdmin filter (pending only → all) |
+| Claude D | agy | **Path traversal** scaffoldProjectDirectory (regex stricte + path.relative check), resolveCredsRef étendu aux arrays |
+
+### Audit final agy sur diff intégré : 2 bloquants critiques en plus
+
+1. **Bypass requires_confirm** : regex CONFIRM_NAME_RE de Codex ratait `destroy/remove/drop/wipe/exec/run/eval/kill/etc.` — un MCP server externe pouvait exposer un tool destructeur sans gate confirm. Élargi à 30+ verbes + anti-faux-positif via READ_ONLY_NAME_RE + respect annotations MCP `destructiveHint`/`readOnlyHint`.
+2. **POST /api/mcp/servers stdio = RCE** : commande arbitraire spawn sans validation. 2 gates : `mcp.external.routes.enabled` (default true, kill switch) + `mcp.external.add_stdio_enabled` (default **FALSE** — stdio doit être explicitement opt-in par Bibi).
+
+### Métriques
+
+```
+$ npm run check                  → 0 erreur tsc
+$ npm run test:workflows         → 42/42
+$ npm run test:gateway           → 60/60 (vs 36 fails sur main pré-v0.96 !)
+$ npm run build                  → ✓ 5.49s
+$ git diff main..feat/pr-projects-25mai --stat → 25 files, +2900+ lignes
+```
+
+**Wall-clock** : ~3h pour 4 chantiers parallèles + 6 audits (vs ~8-10h séquentiel estimé). Gain x2.5-3x.
+
+### Use cases couverts via templates
+
+| Template | Workflow type |
+|---|---|
+| web-vitrine | filesystem write + npm scaffolding + git + gh repo + vercel.deploy (via MCP) |
+| web-blog | Astro+MDX scaffolding + gh + deploy |
+| mobile-expo | expo init + git push (deploy stores manuels) |
+| cli-node | npm init + tests + git + gh release |
+| fine-tune | filesystem dataset prep + classroom existant + monitor |
+| marketing-campagne | media.fal.flux-2 image hero + Higgsfield video + slack/telegram posts |
+| prospection-cold | tavily search + playwright scrape + email send (gmail pending clé) + Linear log |
+
+### Décisions Bibi pour la suite
+
+1. **Activation** : `mcp.external.add_stdio_enabled=1` quand Bibi veut tester un MCP server local. HTTP est OK par défaut.
+2. **Configurer les 17 legacy keys** via UI Connectors admin : Stripe, Notion, Linear, Gmail, AWS, Supabase, Shopify, etc.
+3. **Tester un projet réel** : lancer un template web-vitrine pour valider l'e2e (workflow → vercel.deploy).
+4. **MCP servers à plugger en priorité** : Apify (scraping), Linear officiel, Vercel officiel, Notion officiel, Stripe officiel quand stable.
+
+### Dette honnête
+
+- **Concurrency executor** : signalée par Gemini sur Kimi B (fire-and-forget execute() bypass `getActiveRunCount`). NON fixé — décision : la concurrency v0.95 était au niveau des steps, pas des workflows. À réévaluer si surcharge observée.
+- **reconcileProjectsAtBoot** : signalée par Gemini comme "duplication d'état". GARDÉ — utile pour récupération après crash daemon, c'est une garantie supplémentaire.
+- **MCP stdio process tracking** : signalé par agy, pas de référence centrale pour killer un process orphelin. À ajouter si on observe des fuites.
+- **scanLogs readFileSync v0.95** : déjà fixé en v0.95 (lecture pread async).
+
+### Coût session
+
+- 4 IAs codeuses + 4 cross-audits + 1 audit final agy ≈ ~80-120€ API estimé.
+- Wall-clock total ~3h (pré-audits plan + setup + coding + audits + intégration).
+
+---
+
+## SESSION 25-MAI 2026 — v0.97.0 "MCP MARKETPLACE + OAUTH + BROWSER AGENT + E2B"
+
+### Demande Bibi
+
+> "On fait tout même les innovations 2026 voice clone et inngest" + "Higgsfield via abo" + "MCP plug & play".
+
+### Pattern : 4 IAs en parallèle + cross-audits + audit final agy (3e session multi-IA)
+
+5 chantiers vague 1 livrés simultanément dans worktrees isolés :
+
+- **A — Connectors Marketplace UI** (Gemini) : catalogue 30 cards curated + modal contextuel par auth_type + routes /api/connectors/marketplace
+- **B — OAuth natif** (Codex) : GitHub/Slack/Notion + PKCE + refresh + chiffrement AES + URL publique check
+- **C — Browser Agent** (Kimi) : Stagehand+Browserbase + tool `browser.semantic_action` + ToS-safe (no cookies persistés) + allowlist domaines
+- **D — MCP Marketplace Snapshot local** (Claude) : 30 entries curated mai 2026 (10 officiels Anthropic + 20 community) + 1-clic install
+- **E — E2B Sandbox** (agy) : microVMs jetables Python/Node/Bash + rate limit 10 simultanées + cold start 2-3s
+
+### Cross-audits : 5/5 FIX FIRST attrapés
+
+| Chantier | Auditeur | Bloquant critique attrapé |
+|---|---|---|
+| A | Codex | Bypass gate stdio v0.96 + status "ready" sans discovery |
+| B | Gemini | Fallback "bibi" (mineur en mono-tenant) + PKCE GitHub |
+| C | agy | **Allowlist post-facto** = navigation libre pendant act() (exfiltration) |
+| D | Kimi | **Injection shell** `expandEndpoint` (RCE via ROOT_PATH) |
+| E | Codex | files allowlist + output cap + sandbox.kill error log |
+
+5 fixes appliqués séquentiellement, 5 commits dédiés.
+
+### Décisions tranchées par audits convergents
+
+**Plan v0.97 original avait Playwright session capture** : rejeté 4/4 par les IAs en pré-flight :
+- agy : Docker/VM/daemon échouent (display server)
+- Gemini : pansement coûteux + vol session
+- Codex : "sécuritairement toxique"
+- Kimi : "Viole les ToS de Notion/Linear/Stripe/Slack → ban account assuré"
+
+→ Pivot vers Stagehand+Browserbase (cloud browser, ToS-safe car session fresh chaque run).
+
+### Innovation 2026 retenues (audits convergents)
+
+**Top 3 unanime (3-4 IAs sur 4)** :
+1. **Browser Agent semantic** (Stagehand) — livré en v0.97 chantier C
+2. **E2B sandbox** code interpreter — livré en v0.97 chantier E
+3. Letta/Mem0 memory graph — **DIFFÉRÉ vague 2**
+
+**Variantes intéressantes** :
+- Voice clone Bibi + OpenAI Realtime (Kimi solo) — **DIFFÉRÉ vague 2**
+- Inngest durable workflows (Codex/agy) — **DIFFÉRÉ vague 2**
+
+### Métriques
+
+```
+$ npm run check                  → 0 erreur tsc
+$ npm run test:workflows         → 42/42
+$ npm run test:gateway           → 67/67 (vs 60 en v0.96 — +7 nouveaux tests browser_agent + e2b)
+$ npm run build                  → ✓ 5.62s
+$ git diff main..feat/pr-v097-25mai → 25+ files, +5000+ lignes
+```
+
+**Wall-clock** : ~3h pour 5 chantiers parallèles + 5 cross-audits + 5 fixes + intégration. Gain x3-4 vs séquentiel.
+
+### Décisions Bibi pour la suite
+
+1. **Merge `feat/pr-v097-25mai` → main + tag v0.97.0** : classifier bloque le merge direct. Demande accord explicite.
+2. **Vague 2 (différée)** : Letta/Mem0 memory graph + Voice clone + Inngest durable workflows. ~30-50h estimé en multi-IA parallèle.
+3. **Activation** :
+   - MCP marketplace : `mcp.external.add_stdio_enabled=1` pour stdio + clés API par tool
+   - OAuth : `BOBY_OAUTH_REDIRECT_BASE` publique (ngrok/Cloudflare Tunnel) + client_id/secret par provider
+   - Browser Agent : `BROWSERBASE_API_KEY` + `BROWSERBASE_PROJECT_ID` (free tier OK)
+   - E2B : `E2B_API_KEY` (free tier 100 sandbox-min/mois)
+
+### Dette / limites
+
+- **Vague 2 différée** (Letta, Voice, Inngest) : grosses dépendances + scope >30h chacun, mieux dans session dédiée.
+- **smithery.ai** dynamic discovery : décision = snapshot statique local mai 2026 (4/4 audits OK). À refresher manuellement.
+- **Higgsfield** : adapter REST v0.96 + Browser Agent fallback v0.97 si pas d'API key. Bibi peut tester selon son abo.
+
+### Coût session
+
+- 4 IAs + 5 cross-audits + 1 audit final = ~80-120€ API estimé.
+- Wall-clock ~3h.
+
+---
+
 ## SESSION 25-MAI 2026 SOIR — v0.97.1 PR-COHESION (marketplace + adapter activation + scrub creds)
 
 ### Contexte d'entrée
@@ -742,6 +967,127 @@ $ test live multi-IA             → 6/10 IAs proposent workflow valide e2b_sand
 - **Memory V2 sprint design** (Hindsight vs Mem0) : multiplicateur le plus fort selon audit. Brief existe (`PR-MEM-V2.md`).
 - **Boss mode Chef replanner auto** : si workflow.failed, relance Chef avec contexte.
 - **Vague 2 Voice + Inngest** : repoussée selon audit (priorité faible vs F memory).
+
+---
+
+## Session 26-mai matin — PR-V097.2 PR-MARKETPLACE-TRUTH
+
+**Trigger** : Bibi : "je penses qu il y a un bug beaucoup sont afficher configurer alors que je n ai meme pas de compte chez eux".
+
+### Symptôme
+
+UI marketplace affichait `ready` (configuré) pour slack, telegram, pennylane, browser_agent — alors qu'aucune cred n'était stockée et qu'aucune `*_BOT_TOKEN` n'est en `.env`. Conséquence : les IAs voyaient ces tools comme dispo, proposaient des workflows incluant `slack.post_message` etc., et l'exécution failait avec "bot_token absent" côté integrations/service.ts:invokeTool.
+
+### Diagnostic (DB prod council-chat-class/data/council.sqlite)
+
+Le mensonge venait de deux endroits :
+
+1. **`src/server/integrations/bootstrap.ts`** marquait `install_status: "ready"` dès que `spec.status === "live"` dans le catalog integrations, **sans** vérifier si les `fields` required avaient une cred stockée dans tools_credentials. Touchait : slack, telegram, pennylane.
+2. **`src/server/connectors_marketplace/routes.ts`** calculait le status UI avec un short-circuit `if (entry.status_already_native) { status = "ready" }` **avant** la vérif `hasCreds/isInstalled`. Touchait : github (OK), slack, telegram, pennylane, tavily, perplexity, higgsfield (les 3 derniers ont l'env var serveur, donc cohérent fonctionnellement mais sémantique fausse).
+
+### Fix
+
+- `src/server/integrations/bootstrap.ts` : nouveau helper `hasAllRequiredCreds(spec)` qui boucle sur `spec.fields.required` et appelle `getCredentialValue(SINGLE_USER, spec.id, field.name)`. `install_status = "ready"` ssi `spec.status === "live" && credsReady`.
+- `src/server/connectors_marketplace/routes.ts` : retrait du bypass `status_already_native`. Le calc devient : `coming_soon → disabled` ; `isInstalled || mcpStatus===ready || (api_key && hasCreds) → ready` ; `mcpStatus===pending → pending` ; sinon `not_installed`. `tools_registry` redevient source de vérité unique.
+
+### Vérification (post-restart)
+
+```
+$ kill -INT 1818148 && nohup npm start &
+$ tail boby log → "backend prêt port 8787", "telegram: TELEGRAM_BOT_TOKEN absent, module désactivé"
+$ sqlite3 data/council.sqlite "SELECT server_id, install_status FROM tools_registry ..."
+  ready    : github (composio 12 tools), higgsfield, e2b_sandbox, tavily
+  pending  : slack, telegram, pennylane, perplexity, gmail, stripe, shopify, notion, linear, aws, indy, sp_api, supabase
+  ready (faux) : browser_agent (mais coming_soon=true → UI affiche "Bientôt", pas critique)
+```
+
+Boot clean, port 8787 listen, pas de crash. `npm run check` passe.
+
+### Limites / dette laissée
+
+- **browser_agent** marqué ready dans tools_registry car `src/server/mcp/gateway/bootstrap.ts` ne mappe pas ses 2 vars (BROWSERBASE_API_KEY + BROWSERBASE_PROJECT_ID) dans ADAPTER_ENV_VAR (single-var only). UI pas impactée (coming_soon: true). Fix futur : étendre ADAPTER_ENV_VAR pour adapters multi-var (browser_agent + composio_github COMPOSIO_API_KEY/COMPOSIO_GITHUB_USER_ID).
+- **status_already_native** dans `connectors_marketplace/catalog.ts` reste sur 7 cartes (github/slack/telegram/pennylane/tavily/perplexity/higgsfield) mais est neutralisé dans routes.ts. Cleanup catalog → PR-V097.3 si besoin de propreté.
+- **Test live tool call** : skipped (auth requis sur /api/mcp/call). DB cohérence post-restart suffit comme preuve.
+
+### Décisions
+
+- Source de vérité unique = `tools_registry` (alimenté par les 2 bootstraps avec vérif réelle). Tout autre flag (`status_already_native`, etc.) est cosmétique.
+- Single-user `bibi` codé en dur dans `integrations/bootstrap.ts` (cohérent avec assumption boby mono-user déjà documentée).
+
+### Reste à faire (next session)
+
+- Test live un tool ready (tavily.search ou higgsfield.generate_video) pour confirmer end-to-end après merge.
+- Retrait du flag `status_already_native` du catalog connectors_marketplace (cleanup mort code) si Bibi le veut.
+- PR-V098 adapter Vercel toujours en file.
+
+---
+
+## Session 26-mai matin — PR-V099 Council Truth + Auto-Repair Réel
+
+**Trigger** : Bibi en plein débat multi-IA voit Qwen "timeout", Kimi "60000ms dépassé", Llama/GLM "PASS" sans contribution. Demande "auto-repair claimé mais j'en ai jamais vu la couleur". Puis : "il faut le faire marcher pour tout ce que contient boby, IA comprise".
+
+### Audit triple-IA (Claude/Gemini/Codex, mode parallèle)
+
+Brief : `/tmp/audit_council_repair.md` — 8 questions ciblées (timeouts, retry policy, fallback, PASS sources, health monitor, UI feedback, council runner, claims doc).
+
+**Convergence 3/3** : timeout 30s tue les reasoning models, `isFatal` capture l'abort interne, PASS silencieux sur erreur, repair API connectors = no-op total. Codex chopé 5 findings uniques (Mistral SDK sans AbortSignal, `perf_mode.ts:156` force `reasoning=high`, `buildDebateDigest` masque les échecs, `buildSessionSummary` approuve avec ERROR, retry ne couvre pas 408/429).
+
+### Phase 1 livrée (`011fbf7`) — bugs council multi-IA
+
+- `openrouter_base.ts` : timeout dynamique 30s normal / 90s si reasoning (nouvelle const `REASONING_TIMEOUT_MS`), retry sur 408/429 avec `Retry-After` header, retry default 3 au lieu de 2
+- `perf_mode.ts` : nouvelle signature `isFatalHttp(err, userSignal?)` qui distingue user abort (fatal) de timeout interne (retry possible)
+- `mistral_api.ts` : `AbortSignal.any([signal, timeoutSignal])` + timeout 60s (avant : SDK sans AbortSignal pouvait coincer le tour)
+- `llama_api.ts` : modèle par défaut → `nousresearch/hermes-3-llama-3.1-405b` (fine-tune anti-hallucination, source OpenRouter rankings April 2026)
+- `{kimi,gemini,claude,codex}-cli.ts` : timeout 60→120s pour débat multi-round
+- `orchestrator.ts:runDiscussion` : sanitize @mentions invalides (retire `@` pour les paths/docs) + différencie PASS volontaire vs erreur connecteur (badge `⚠️ <IA> indisponible`)
+- `judge.ts:buildDebateDigest` : inclut `status:"error"` comme "indisponible — connecteur en erreur" pour que le juge ait conscience du quorum dégradé
+
+### Phase 2 livrée (`cdb6390`) — vrai auto-repair
+
+Nouveau module `src/server/health/circuit_breaker.ts` (pattern standard) :
+- States Closed / Open / Half-Open
+- 3 échecs consécutifs → ouvert, cooldown 30s, exp 2x à chaque ré-ouverture (max 600s)
+- 2 succès consécutifs en half-open → ferme + reset cooldown
+- API : `canCall(id)`, `recordSuccess(id)`, `recordFailure(id, err)`, `getBreakerState(id)`, `resetBreaker(id)`, `listBreakers()`
+
+Hook dans `orchestrator.runConnector` :
+- Avant fetch : si `!canCall(c.id)` → message `⏸️ <IA> en cooldown auto (N échecs, retry dans Xs)` avec status "error" + meta `circuit_open: true`
+- Après succès : `recordSuccess(c.id)`
+- Après échec : `recordFailure(c.id, err)`
+
+`repair.ts:repairConnector()` : reset le breaker pour tous les CLI + API connectors (au lieu de noop). Le prochain appel sert de probe live.
+
+`/api/health/connectors` (GET) : expose maintenant pour chaque IA — `breaker_state`, `breaker_consecutive_failures`, `breaker_cooldown_remaining_ms`, `breaker_last_error`. Plus de mensonge `auto_repair: true`.
+
+`/api/health/connectors/:id/repair` (POST) : nouveau, pour le bouton "force repair" UI futur.
+
+### Audit Phase 1+2 (en cours)
+
+Codex + Gemini en parallèle sur le diff `011fbf7..cdb6390`. Brief : `/tmp/audit_pr_v099_diff.md` — 12 questions ciblées (state machine, race conditions, isFatal contract, retry blocking, AbortSignal.any, sanitize regex, digest downstream, auth /repair endpoint, in-memory state, Hermes model ID, tests manquants, doc CDC).
+
+### Phase 3 (non livrée, scope Phase suivante)
+
+- UI Settings → Health Status panel qui consomme `/api/health/connectors` (WebSocket live + bouton Repair par carte IA)
+- Émission events `agent.retry`, `agent.fallback`, `agent.timeout`, `agent.failed` côté frontend
+- Doc honnête : update `PR-HEALTH-MONITOR.md` ("repair désormais actif via circuit breaker") + `THINKING_GUIDE.md` (claim faux sur partial persistence)
+- Aligner badges UI : "CLI" / "HTTP" / "Mock" au lieu de tout "CLI" pour tier 1
+
+### Phase 4 (PR-V100) — OAuth boby pour extension Manifest V3
+
+Voie 2 validée par Bibi : extension navigateur installable qui pilote ses tabs SaaS déjà loggés (zéro session à stocker, MFA déjà passée, OAuth-like consent par action).
+
+- Endpoints `/api/oauth/authorize` + `/api/oauth/token` + `/api/oauth/refresh`
+- Authorization Code + PKCE (RFC 7636, standard 2026 pour SPA/extensions)
+- Scopes par site (`notion:write`, `slack:read`, etc.)
+- Manifest V3 + offscreen documents pour OAuth flow
+- WebSocket boby ↔ extension via `/api/extension/ws`
+- Pairing initial via token QR code
+
+### Décisions Bibi
+
+- "Auto-repair pour tout ce que contient boby, IA comprise" — pas juste virer le claim, vraiment l'implémenter
+- "Llama performant — vérifie sur le net" → Hermes-3-Llama-3.1-405B confirmé par OpenRouter rankings + recherche web
+- "OAuth qu'on crée nous-mêmes" → Authorization Code + PKCE entre boby et extension (le SaaS reste inchangé)
 
 
 ---

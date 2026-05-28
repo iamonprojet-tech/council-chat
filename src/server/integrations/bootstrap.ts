@@ -1,15 +1,31 @@
 // PR-OMEGA PR-3 v0.88.0 — Bootstrap : enregistre les tools des integrations
 // dans tools_registry (PR-1) pour discovery uniforme via /api/tools.
 //
-// Session nuit 28-mai R3 — un tool ne peut être `install_status="ready"` QUE
-// si un ToolAdapter réel existe dans la gateway pour son server_id. Sinon,
-// callTool() retournait error systématiquement (~74% des errors gateway en
-// prod). Maintenant : ready ⇔ dispatcher existe ; sinon pending → l'Agency
-// section ne propose pas ces tools aux LLMs (anti-halluc respecté).
+// 2 garde-fous combinés (union session-nuit-28mai R3 + main v0.97.2 marketplace-truth) :
+//
+//   1. ready ⇔ un ToolAdapter MCP réel existe pour spec.id (R3 — sinon callTool
+//      retourne error systématiquement, source des 74% errors gateway prod).
+//   2. ready ⇔ toutes les credentials requises sont saisies (v0.97.2 — sinon
+//      marketplace UI ment, IA voit le tool puis fail à l'exec avec "bot_token absent").
+//
+// install_status="ready" ne s'applique que si LES DEUX conditions sont vraies.
+// Sinon "pending" → pas dans Agency section (anti-halluc respecté).
 
-import { listIntegrations } from "./catalog.ts";
+import { listIntegrations, type IntegrationSpec } from "./catalog.ts";
 import { upsertEntry } from "../mcp/gateway/tools_registry.ts";
 import { listKnownServers } from "../mcp/gateway/gateway.ts";
+import { getCredentialValue } from "../mcp/gateway/credentials.ts";
+
+const SINGLE_USER = "bibi";
+
+function hasAllRequiredCreds(spec: IntegrationSpec): boolean {
+  const required = spec.fields.filter((f) => f.required);
+  if (required.length === 0) return true;
+  return required.every((f) => {
+    const v = getCredentialValue(SINGLE_USER, spec.id, f.name);
+    return typeof v === "string" && v.length > 0;
+  });
+}
 
 let bootstrapped = false;
 
@@ -25,10 +41,11 @@ export function bootstrapIntegrationsTools(): { count: number; promoted: number;
   for (const spec of listIntegrations()) {
     if (spec.status === "planned") continue; // pas exposé tant que pas wired
     const hasAdapter = (dispatchable as Set<string>).has(spec.id);
+    const credsReady = hasAllRequiredCreds(spec);
     const effectiveStatus: "ready" | "pending" =
-      spec.status === "live" && hasAdapter ? "ready" : "pending";
-    if (spec.status === "live" && hasAdapter) promoted++;
-    if (spec.status === "live" && !hasAdapter) demoted++;
+      spec.status === "live" && hasAdapter && credsReady ? "ready" : "pending";
+    if (spec.status === "live" && hasAdapter && credsReady) promoted++;
+    if (spec.status === "live" && (!hasAdapter || !credsReady)) demoted++;
     for (const t of spec.tools) {
       const fullId = t.name.includes(".") ? t.name : `${spec.id}.${t.name}`;
       upsertEntry({

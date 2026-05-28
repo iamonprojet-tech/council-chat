@@ -138,11 +138,29 @@ test("retryWithBackoff abandonne après maxAttempts", async () => {
   assert.equal(n, 3);
 });
 
-test("isFatalHttp recognizes 401/403/404/abort", () => {
+test("isFatalHttp recognizes 401/403/404 always fatal", () => {
   assert.equal(pm.isFatalHttp(new Error("HTTP 401")), true);
   assert.equal(pm.isFatalHttp(new Error("HTTP 403 forbidden")), true);
   assert.equal(pm.isFatalHttp(new Error("HTTP 404 not found")), true);
-  assert.equal(pm.isFatalHttp(new Error("aborted")), true);
   assert.equal(pm.isFatalHttp(new Error("HTTP 502")), false);
   assert.equal(pm.isFatalHttp(new Error("network error")), false);
+});
+
+test("isFatalHttp distinguishes user abort vs timeout abort", () => {
+  // PR-V099 — sans userSignal, l'abort est PAS fatal (timeout interne → retry possible)
+  assert.equal(pm.isFatalHttp(new Error("aborted")), false);
+  assert.equal(pm.isFatalHttp(new Error("AbortError: signal aborted")), false);
+
+  // Si userSignal.aborted = true, l'abort est fatal (utilisateur a annulé)
+  const ctrl = new AbortController();
+  ctrl.abort();
+  assert.equal(pm.isFatalHttp(new Error("aborted"), ctrl.signal), true);
+  assert.equal(pm.isFatalHttp(new Error("AbortError"), ctrl.signal), true);
+
+  // Si userSignal présent mais pas aborted, le timeout interne reste retry-able
+  const ctrl2 = new AbortController();
+  assert.equal(pm.isFatalHttp(new Error("aborted"), ctrl2.signal), false);
+
+  // 401 reste fatal même avec userSignal pas aborté
+  assert.equal(pm.isFatalHttp(new Error("HTTP 401"), ctrl2.signal), true);
 });
