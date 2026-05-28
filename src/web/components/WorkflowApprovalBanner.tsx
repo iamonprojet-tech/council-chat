@@ -253,6 +253,12 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
               )}
               <pre className="wf-step__args">{JSON.stringify(s.args, null, 0)}</pre>
               {s.error && <div className="wf-step__err">{s.error}</div>}
+              {s.status === "done" && s.result !== null && s.result !== undefined && (
+                <details className="wf-step__result" open>
+                  <summary>Résultat brut (JSON)</summary>
+                  <pre className="wf-step__result-body">{JSON.stringify(s.result, null, 2).slice(0, 2000)}</pre>
+                </details>
+              )}
             </div>
           ))}
         </div>
