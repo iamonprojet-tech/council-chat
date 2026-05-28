@@ -162,7 +162,12 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     return { count: 0, servers: [] };
   }
   bootstrapped = true;
-
+  // Hardening 28-mai — Async connect en background pour récupérer la VRAIE
+  // liste de tools (au lieu du defaultToolsHint qui est conservateur, ex.
+  // Composio Gmail = 11 hint vs 60+ live). Le connect peut prendre 1-3s par
+  // adapter ; on lance en parallèle et on re-upsert quand chacun finit.
+  // Sync upsert d'abord avec le hint (rétro-compat), puis async refresh.
+  void asyncRefreshAdaptersFromLive();
   let count = 0;
   const servers: McpServerId[] = [];
   for (const sid of listKnownServers()) {
@@ -207,4 +212,49 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
 
 export function _resetBootstrapForTest(): void {
   bootstrapped = false;
+}
+
+// Async refresh : pour chaque adapter qui a un install_status="ready" (creds
+// présents), connect() puis re-upsert tools_registry avec la VRAIE liste.
+// Couvre le gap defaultToolsHint vs live (ex: Composio Gmail 11 vs 60+ tools).
+// Best-effort : si un connect fail, on garde le hint.
+async function asyncRefreshAdaptersFromLive(): Promise<void> {
+  for (const sid of listKnownServers()) {
+    const adapter = getAdapter(sid);
+    if (!adapter) continue;
+    if (installStatusFor(sid) !== "ready") continue; // skip si pas de creds
+    try {
+      const c = await adapter.connect({});
+      if (!c.ok) continue;
+      const liveTools = adapter.listTools();
+      const category = SERVER_CATEGORY[sid] ?? "dev";
+      const risk = SERVER_RISK[sid] ?? "low";
+      const tags = SERVER_TAGS[sid] ?? [];
+      const serverRequiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
+      const serverExtraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
+      for (const tool of liveTools) {
+        const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
+        const perToolOverride = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
+          ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
+          : undefined;
+        const requiresConfirm = perToolOverride !== undefined ? perToolOverride : serverRequiresConfirm;
+        const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
+        upsertEntry({
+          tool_id: tool.name,
+          server_id: sid,
+          description: tool.description,
+          required_scopes: tool.requiredScopes,
+          category,
+          capabilities: [...baseCaps, ...extraCaps],
+          tags,
+          source: "builtin",
+          install_status: "ready",
+          risk_level: risk,
+          requires_confirm: requiresConfirm,
+        });
+      }
+    } catch {
+      // best-effort : skip cet adapter, garder le hint
+    }
+  }
 }

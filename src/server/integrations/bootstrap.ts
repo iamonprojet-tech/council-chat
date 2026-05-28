@@ -41,11 +41,22 @@ export function bootstrapIntegrationsTools(): { count: number; promoted: number;
   for (const spec of listIntegrations()) {
     if (spec.status === "planned") continue; // pas exposé tant que pas wired
     const hasAdapter = (dispatchable as Set<string>).has(spec.id);
+    // Hardening 28-mai (vraie fix Gmail invisible) — si un vrai ToolAdapter MCP
+    // existe pour ce server_id, on SKIP complètement le catalog placeholder.
+    // Le catalog crée des entries comme gmail.search/gmail.send avec creds
+    // séparées (tools_credentials table) qui restent "pending" et POLLUENT
+    // tools_registry → les LLMs voient "gmail pending" et concluent à tort
+    // que Gmail n'est pas connecté, alors que mon adapter MCP a déjà inséré
+    // gmail.GMAIL_FETCH_EMAILS + 10 autres en "ready".
+    if (hasAdapter) {
+      demoted++; // metric : on a "écarté" cette integration au profit du vrai adapter
+      continue;
+    }
     const credsReady = hasAllRequiredCreds(spec);
     const effectiveStatus: "ready" | "pending" =
-      spec.status === "live" && hasAdapter && credsReady ? "ready" : "pending";
-    if (spec.status === "live" && hasAdapter && credsReady) promoted++;
-    if (spec.status === "live" && (!hasAdapter || !credsReady)) demoted++;
+      spec.status === "live" && credsReady ? "ready" : "pending";
+    if (spec.status === "live" && credsReady) promoted++;
+    if (spec.status === "live" && !credsReady) demoted++;
     for (const t of spec.tools) {
       const fullId = t.name.includes(".") ? t.name : `${spec.id}.${t.name}`;
       upsertEntry({
