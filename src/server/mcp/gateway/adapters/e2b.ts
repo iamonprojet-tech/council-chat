@@ -90,21 +90,26 @@ function clampTimeout(arg: unknown): number {
 
 /** Map tool_id (sans préfixe "e2b.") → command/exec wrapping. */
 function wrapCommand(toolBaseName: string, userCode: string): string {
-  // userCode est traité comme du contenu (jamais interpolé en shell direct).
-  // On utilise stdin via heredoc-equivalent dans la cmd E2B :
-  //   - sandbox.python : python3 -c <code>  → encodé base64 pour éviter
-  //     les soucis de quoting (sans, "from..." casse le shell).
-  //   - sandbox.node   : node -e <code>     → idem
-  //   - sandbox.bash   : bash -c <code>     → idem
-  // L'encodage base64 + decode shell évite tout escaping fragile.
+  // userCode est passé à l'interpréteur via STDIN (pipe), jamais via -c.
+  //
+  // Pourquoi pas `python3 -c "$(echo b64 | base64 -d)"` : Codex CLI a flaggé
+  // un risque théorique de double-évaluation shell (HIGH/SUBPROCESS_STRING).
+  // En pratique, les double-quotes empêchent la ré-évaluation des $(...) du
+  // résultat de la substitution — vérifié manuellement. MAIS l'approche stdin
+  // pipe est strictement plus simple : aucune substitution shell, aucune
+  // ambiguïté future. Le shell reçoit `echo B64 | base64 -d | python3` qui
+  // n'a aucun token utilisateur dans la commande elle-même.
+  //
+  // Le base64 reste utilisé pour éviter tout problème de quoting du contenu
+  // (newlines, quotes, caractères non-imprimables) dans la cmd shell racine.
   const b64 = Buffer.from(userCode, "utf-8").toString("base64");
   switch (toolBaseName) {
     case "python":
-      return `python3 -c "$(echo ${b64} | base64 -d)"`;
+      return `echo ${b64} | base64 -d | python3`;
     case "node":
-      return `node -e "$(echo ${b64} | base64 -d)"`;
+      return `echo ${b64} | base64 -d | node`;
     case "bash":
-      return `bash -c "$(echo ${b64} | base64 -d)"`;
+      return `echo ${b64} | base64 -d | bash`;
     default:
       throw new Error(`unknown e2b tool variant: ${toolBaseName}`);
   }

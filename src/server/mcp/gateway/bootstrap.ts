@@ -12,6 +12,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   tavily: "search",
   filesystem: "dev",
   github: "dev",
+  gmail: "comms",
   playwright: "automation",
   boby_local: "dev",
   perplexity: "search",
@@ -22,6 +23,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   tavily: "low",
   filesystem: "medium",
   github: "high",
+  gmail: "high",
   playwright: "medium",
   boby_local: "medium",
   perplexity: "low",
@@ -32,6 +34,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   tavily: ["search", "web", "research"],
   filesystem: ["files", "fs", "io"],
   github: ["github", "code", "vcs", "issues", "pr"],
+  gmail: ["gmail", "email", "inbox", "communication", "google"],
   playwright: ["browser", "playwright", "scraping"],
   boby_local: ["self", "boby", "introspection"],
   perplexity: ["search", "web", "research", "deep-research", "sourced"],
@@ -51,6 +54,7 @@ const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
 // clé manque (anti-halluc : ne pas promettre ce qu'on ne peut pas tenir).
 function installStatusFor(sid: McpServerId): InstallStatus {
   if (sid === "e2b") return process.env.E2B_API_KEY ? "ready" : "pending";
+  if (sid === "gmail") return process.env.COMPOSIO_GMAIL_MCP_URL ? "ready" : "pending";
   return "ready";
 }
 

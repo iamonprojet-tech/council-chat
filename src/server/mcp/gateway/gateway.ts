@@ -31,6 +31,7 @@ import { PlaywrightAdapter } from "./adapters/playwright.ts";
 import { BobyLocalAdapter } from "./adapters/boby_local.ts";
 import { PerplexityAdapter } from "./adapters/perplexity.ts";
 import { E2BAdapter } from "./adapters/e2b.ts";
+import { ComposioGmailAdapter } from "./adapters/composio_gmail.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -58,6 +59,9 @@ ADAPTERS.set("perplexity", new PerplexityAdapter());
 // Session nuit 28-mai — E2B sandbox adapter. install_status="pending" tant
 // que E2B_API_KEY manque (cf bootstrap.ts) → pas listé dans Agency section.
 ADAPTERS.set("e2b", new E2BAdapter());
+// Session nuit 28-mai — Composio Gmail adapter. install_status="pending" tant
+// que COMPOSIO_GMAIL_MCP_URL manque.
+ADAPTERS.set("gmail", new ComposioGmailAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
