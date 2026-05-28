@@ -27,6 +27,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { log } from "../logger.ts";
 import { insertAuditEvent } from "../db.ts";
+import { resetBreaker } from "./circuit_breaker.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -118,31 +119,48 @@ export async function repairConnector(connectorId: string): Promise<RepairResult
     }
   }
 
-  // CLI connectors : pas de repair actif. Les processus sont spawnés à la
-  // demande dans claude-cli/codex-cli/gemini-cli/kimi-cli ; un retest
-  // suffit. On compte quand même l'attempt pour observabilité.
-  if (["claude", "codex", "gemini", "kimi"].includes(connectorId)) {
+  // PR-V099 Phase 2 — Repair vraiment actif pour CLI et API connectors :
+  // on reset le circuit breaker pour autoriser une nouvelle tentative.
+  // Le prochain appel sert de probe ; s'il succeed le breaker se ferme
+  // (2 succès consécutifs en half-open), sinon il se ré-ouvre.
+  if (
+    [
+      "claude",
+      "codex",
+      "gemini",
+      "kimi",
+      "deepseek_api",
+      "grok_api",
+      "mistral_api",
+      "qwen_api",
+      "llama_api",
+      "glm_api",
+      "perplexity_chat",
+    ].includes(connectorId)
+  ) {
     if (!recordAttempt(connectorId)) {
       return {
         attempted: false,
         strategy: "cli-noop",
         success: false,
-        reason: "rate limit",
+        reason: `rate limit (>=${MAX_ATTEMPTS_PER_HOUR}/h)`,
       };
     }
+    // Reset le breaker : prochain appel tente direct (pas de cooldown).
+    resetBreaker(connectorId);
     return {
       attempted: true,
       strategy: "cli-noop",
       success: true,
-      reason: "CLI re-spawn au prochain appel (pas d'action active)",
+      reason: "Circuit breaker reset — prochain appel = probe live",
     };
   }
 
-  // API connectors : repair géré par retry exp backoff dans openrouter_base.
+  // Connecteur inconnu
   return {
     attempted: false,
     strategy: "none",
     success: false,
-    reason: "API connector — repair déjà géré par retry interne",
+    reason: `connector "${connectorId}" inconnu`,
   };
 }

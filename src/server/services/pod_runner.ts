@@ -19,6 +19,7 @@
 // promise du for-await ne résout jamais.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { scrubbedEnv } from "./env_scrub.ts";
 
 export interface PodRunHandle {
   /** Code de sortie + signal du process SSH (résolu à la fin). */
@@ -156,8 +157,15 @@ function spawnSsh(
   const sshBin = opts.sshBin ?? "ssh";
   // ssh: alias + cmd. bash (test mode): -c cmd.
   const args = sshBin === "ssh" ? [alias, remoteCommand] : ["-c", remoteCommand];
+  // Audit Codex v0.97.2 : scrub des creds adapter (E2B_API_KEY etc.) avant
+  // de passer process.env au SSH spawn — évite la fuite via env vers le pod.
+  const scrubbedBase = scrubbedEnv(opts.env ?? {});
+  const envRecord: Record<string, string> = {};
+  for (const [k, v] of Object.entries(scrubbedBase)) {
+    if (typeof v === "string") envRecord[k] = v;
+  }
   const child = spawn(sshBin, args, {
-    env: { ...process.env, ...(opts.env ?? {}) },
+    env: envRecord,
     stdio: ["ignore", "pipe", "pipe"],
   });
   return spawnAndWrap(child);
@@ -235,7 +243,7 @@ export class PodRunner {
     const alias = resolveAlias(this.opts);
     const repoRoot = this.opts.repoRoot ?? process.cwd();
     const child = spawn("bash", [`${repoRoot}/classroom/scripts/push_classroom_to_pod.sh`, alias], {
-      env: { ...process.env, ...(this.opts.env ?? {}) },
+      env: scrubbedEnv(this.opts.env ?? {}),
       stdio: ["ignore", "pipe", "pipe"],
     });
     return spawnAndWrap(child);

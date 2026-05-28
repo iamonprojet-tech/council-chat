@@ -132,16 +132,23 @@ export async function retryWithBackoff<T>(
 }
 
 /**
- * isFatalHttp : 401/403/404 ou abort = pas de retry.
+ * isFatalHttp : 401/403/404 = pas de retry.
+ * PR-V099 — abort de timeout interne (AbortSignal.timeout) = retry possible.
+ *           abort de l'utilisateur (userSignal.aborted) = vraiment fatal.
+ * Audit 3-IA : avant, tout abort était fatal → 1 timeout = échec direct,
+ * pas de chance de retry. Maintenant on distingue.
  */
-export function isFatalHttp(err: unknown): boolean {
+export function isFatalHttp(err: unknown, userSignal?: AbortSignal): boolean {
   if (!(err instanceof Error)) return false;
   const m = err.message;
-  return (
-    /\b(401|403|404|abort)\b/i.test(m) ||
-    m.includes("aborted") ||
-    m.includes("AbortError")
-  );
+  // Auth/404 toujours fatal
+  if (/\b(401|403|404)\b/i.test(m)) return true;
+  // Abort : fatal uniquement si l'utilisateur a explicitement annulé
+  const isAbort = /\babort/i.test(m) || m.includes("aborted") || m.includes("AbortError");
+  if (isAbort) {
+    return userSignal?.aborted === true;
+  }
+  return false;
 }
 
 /**

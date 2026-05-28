@@ -61,7 +61,13 @@ function markConfirms(steps: Omit<WorkflowStepSpec, "requires_confirm">[]): Work
  */
 function heuristicPlan(goal: string): WorkflowStepSpec[] {
   const g = goal.toLowerCase();
-  // Pattern : search + summarize + slack
+  // Pattern : search + slack (PR-PROJECTS v0.96 : retrait du step "summarize"
+  // qui référençait un tool fantôme boby_local.summarize n'existant pas dans
+  // le registry — Codex audit pointait que ASI01 protégeait l'intention pas
+  // l'exécution, donc un step inexistant générait une erreur de discovery au
+  // runtime au lieu d'être détecté à la création. La planification suggère
+  // maintenant un workflow simple search→post ; la synthèse texte peut être
+  // proposée par un LLM cloud (Claude/Codex/Gemini) dans une étape suivante.
   if (/(trouve|find|search).*(article|article|news|articles).*(slack|envoie|send)/.test(g)) {
     const topic = goal.replace(/.*sur\s+/, "").replace(/\s+et\s+.*$/, "").trim();
     return markConfirms([
@@ -74,17 +80,10 @@ function heuristicPlan(goal: string): WorkflowStepSpec[] {
       },
       {
         index: 1,
-        tool_id: "boby_local.summarize",
-        args: { input_step: 0, max_words: 200 },
-        depends_on: [0],
-        description: "Résumé des 5 articles trouvés",
-      },
-      {
-        index: 2,
         tool_id: "slack.post_message",
-        args: { channel: "#general", text_from_step: 1 },
-        depends_on: [1],
-        description: "Post résumé sur Slack #general",
+        args: { channel: "#general", text_from_step: 0 },
+        depends_on: [0],
+        description: "Post résultats sur Slack #general",
       },
     ]);
   }

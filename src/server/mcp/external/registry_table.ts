@@ -1,0 +1,244 @@
+import { randomUUID } from "node:crypto";
+import { db } from "../../db.ts";
+import { decryptValue, encryptValue, type EncryptedField } from "../gateway/credentials.ts";
+import type { MCPExternalTransport } from "./client.ts";
+
+export type MCPExternalInstallStatus = "ready" | "pending" | "failed" | "disabled";
+
+export interface MCPExternalServerRow {
+  id: string;
+  name: string;
+  transport: MCPExternalTransport;
+  endpoint: string;
+  auth_token_b64: string | null;
+  install_status: MCPExternalInstallStatus;
+  last_seen: string | null;
+  tools_count: number;
+}
+
+export interface MCPExternalServerPublic {
+  id: string;
+  server_id: `mcp:${string}`;
+  name: string;
+  transport: MCPExternalTransport;
+  endpoint: string;
+  has_auth_token: boolean;
+  install_status: MCPExternalInstallStatus;
+  last_seen: string | null;
+  tools_count: number;
+}
+
+export interface UpsertMCPExternalServerInput {
+  id?: string;
+  name: string;
+  transport: MCPExternalTransport;
+  endpoint: string;
+  auth_token?: string | null;
+  install_status?: MCPExternalInstallStatus;
+}
+
+interface DbRow {
+  id: string;
+  name: string;
+  transport: string;
+  endpoint: string;
+  auth_token_b64: string | null;
+  install_status: string;
+  last_seen: string | null;
+  tools_count: number | null;
+}
+
+export function toMcpExternalServerId(id: string): `mcp:${string}` {
+  return `mcp:${id}`;
+}
+
+export function normalizeMcpExternalId(idOrServerId: string): string {
+  return idOrServerId.startsWith("mcp:") ? idOrServerId.slice(4) : idOrServerId;
+}
+
+export function listMcpExternalServers(status?: MCPExternalInstallStatus): MCPExternalServerRow[] {
+  const rows = status
+    ? (db
+        .prepare("SELECT * FROM mcp_external_servers WHERE install_status=? ORDER BY name, id")
+        .all(status) as unknown as DbRow[])
+    : (db
+        .prepare("SELECT * FROM mcp_external_servers ORDER BY name, id")
+        .all() as unknown as DbRow[]);
+  return rows.map(rowToServer);
+}
+
+export function listReadyMcpExternalServerIds(): `mcp:${string}`[] {
+  return listMcpExternalServers("ready").map((s) => toMcpExternalServerId(s.id));
+}
+
+export function getMcpExternalServer(idOrServerId: string): MCPExternalServerRow | null {
+  const id = normalizeMcpExternalId(idOrServerId);
+  const row = db
+    .prepare("SELECT * FROM mcp_external_servers WHERE id=?")
+    .get(id) as unknown as DbRow | undefined;
+  return row ? rowToServer(row) : null;
+}
+
+export function upsertMcpExternalServer(input: UpsertMCPExternalServerInput): MCPExternalServerRow {
+  const id = input.id ? normalizeMcpExternalId(input.id) : nextServerId(input.name);
+  validateServerInput({ ...input, id });
+  const existing = getMcpExternalServer(id);
+  const auth_token_b64 =
+    input.auth_token === undefined
+      ? existing?.auth_token_b64 ?? null
+      : input.auth_token
+        ? encodeAuthToken(input.auth_token)
+        : null;
+  db.prepare(
+    `INSERT INTO mcp_external_servers
+       (id, name, transport, endpoint, auth_token_b64, install_status, last_seen, tools_count)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name,
+       transport = excluded.transport,
+       endpoint = excluded.endpoint,
+       auth_token_b64 = excluded.auth_token_b64,
+       install_status = excluded.install_status`,
+  ).run(
+    id,
+    input.name.trim(),
+    input.transport,
+    input.endpoint.trim(),
+    auth_token_b64,
+    input.install_status ?? existing?.install_status ?? "pending",
+    existing?.last_seen ?? null,
+    existing?.tools_count ?? 0,
+  );
+  const saved = getMcpExternalServer(id);
+  if (!saved) throw new Error("failed to load saved MCP external server");
+  return saved;
+}
+
+export function setMcpExternalServerStatus(
+  idOrServerId: string,
+  status: MCPExternalInstallStatus,
+  options: { tools_count?: number; touchLastSeen?: boolean } = {},
+): void {
+  const id = normalizeMcpExternalId(idOrServerId);
+  const lastSeen = options.touchLastSeen === false ? null : new Date().toISOString();
+  if (lastSeen) {
+    db.prepare(
+      `UPDATE mcp_external_servers
+       SET install_status=?, tools_count=COALESCE(?, tools_count), last_seen=?
+       WHERE id=?`,
+    ).run(status, options.tools_count ?? null, lastSeen, id);
+    return;
+  }
+  db.prepare(
+    `UPDATE mcp_external_servers
+     SET install_status=?, tools_count=COALESCE(?, tools_count)
+     WHERE id=?`,
+  ).run(status, options.tools_count ?? null, id);
+}
+
+export function deleteMcpExternalServer(idOrServerId: string): boolean {
+  const id = normalizeMcpExternalId(idOrServerId);
+  const r = db.prepare("DELETE FROM mcp_external_servers WHERE id=?").run(id);
+  db.prepare("DELETE FROM tools_registry WHERE server_id=?").run(toMcpExternalServerId(id));
+  return r.changes > 0;
+}
+
+export function deleteMcpExternalServerTools(idOrServerId: string): number {
+  const id = normalizeMcpExternalId(idOrServerId);
+  const r = db.prepare("DELETE FROM tools_registry WHERE server_id=?").run(toMcpExternalServerId(id));
+  return Number(r.changes);
+}
+
+export function decryptMcpExternalAuthToken(server: MCPExternalServerRow): string | null {
+  if (!server.auth_token_b64) return null;
+  try {
+    const raw = Buffer.from(server.auth_token_b64, "base64").toString("utf8");
+    const envelope = JSON.parse(raw) as EncryptedField;
+    if (
+      typeof envelope.ciphertext_b64 !== "string" ||
+      typeof envelope.iv_b64 !== "string" ||
+      typeof envelope.auth_tag_b64 !== "string"
+    ) {
+      return null;
+    }
+    return decryptValue(envelope);
+  } catch {
+    return null;
+  }
+}
+
+export function publicMcpExternalServer(server: MCPExternalServerRow): MCPExternalServerPublic {
+  return {
+    id: server.id,
+    server_id: toMcpExternalServerId(server.id),
+    name: server.name,
+    transport: server.transport,
+    endpoint: server.endpoint,
+    has_auth_token: Boolean(server.auth_token_b64),
+    install_status: server.install_status,
+    last_seen: server.last_seen,
+    tools_count: server.tools_count,
+  };
+}
+
+export function _resetMcpExternalServersForTest(): void {
+  db.exec("DELETE FROM mcp_external_servers");
+  db.exec("DELETE FROM tools_registry WHERE server_id LIKE 'mcp:%'");
+}
+
+function encodeAuthToken(authToken: string): string {
+  const encrypted = encryptValue(authToken);
+  return Buffer.from(JSON.stringify(encrypted), "utf8").toString("base64");
+}
+
+function rowToServer(row: DbRow): MCPExternalServerRow {
+  return {
+    id: row.id,
+    name: row.name,
+    transport: row.transport === "stdio" ? "stdio" : "http",
+    endpoint: row.endpoint,
+    auth_token_b64: row.auth_token_b64 ?? null,
+    install_status: asInstallStatus(row.install_status),
+    last_seen: row.last_seen ?? null,
+    tools_count: Number(row.tools_count ?? 0),
+  };
+}
+
+function asInstallStatus(value: string): MCPExternalInstallStatus {
+  if (value === "pending" || value === "failed" || value === "disabled") return value;
+  return "ready";
+}
+
+function nextServerId(name: string): string {
+  const base = slugifyServerId(name);
+  let id = base;
+  while (getMcpExternalServer(id)) {
+    id = `${base}-${randomUUID().slice(0, 6)}`;
+  }
+  return id;
+}
+
+function slugifyServerId(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return slug || `server-${randomUUID().slice(0, 6)}`;
+}
+
+function validateServerInput(input: UpsertMCPExternalServerInput & { id: string }): void {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(input.id)) {
+    throw new Error("MCP external server id must match /^[a-z0-9][a-z0-9-]{0,63}$/");
+  }
+  if (typeof input.name !== "string" || input.name.trim().length === 0) {
+    throw new Error("MCP external server name is required");
+  }
+  if (input.transport !== "http" && input.transport !== "stdio") {
+    throw new Error("MCP external server transport must be http or stdio");
+  }
+  if (typeof input.endpoint !== "string" || input.endpoint.trim().length === 0) {
+    throw new Error("MCP external server endpoint is required");
+  }
+}

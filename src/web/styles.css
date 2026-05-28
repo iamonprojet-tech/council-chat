@@ -3163,3 +3163,41 @@ textarea, input, select { font: inherit; }
 .wf-step__deps { font-size: 11px; color: var(--muted, #8a8a96); }
 .wf-step__args { grid-column: 2 / -1; margin: 2px 0 0 0; padding: 4px 6px; background: rgba(255,255,255,0.03); border-radius: 4px; font-size: 11px; color: var(--muted, #aaa); white-space: pre-wrap; word-break: break-all; font-family: var(--cc-mono, monospace); }
 .wf-step__err { grid-column: 2 / -1; color: #fca5a5; font-size: 11.5px; margin-top: 2px; }
+
+/* --- Connectors Admin & Project Dashboard (v0.96) --- */
+.connectors-admin, .project-dashboard {
+  scrollbar-gutter: stable;
+}
+
+.connectors-admin::-webkit-scrollbar, .project-dashboard::-webkit-scrollbar {
+  width: 6px;
+}
+
+.connectors-admin .btn, .project-dashboard .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.project-dashboard .animate-pulse {
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .5; }
+}
+
+.line-clamp-1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

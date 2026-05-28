@@ -73,15 +73,37 @@ export class MistralApiConnector implements Connector {
     };
 
     // Clé directe Mistral → SDK natif (préserve l'API connue + retries).
+    // PR-V099 + audit Codex P1.3 : le timeout doit être branché AU SDK,
+    // sinon `client.chat.stream()` peut bloquer indéfiniment et le check
+    // dans le `for await` n'aide à rien (await jamais résolu).
+    // Le SDK Mistral accepte un 2e paramètre RequestOptions avec timeoutMs.
     if (DIRECT_KEY) {
+      const MISTRAL_TIMEOUT_MS = 60_000;
+      const timeoutSignal = AbortSignal.timeout(MISTRAL_TIMEOUT_MS);
+      const combined = signal
+        ? AbortSignal.any([signal, timeoutSignal])
+        : timeoutSignal;
       try {
         const client = new Mistral({ apiKey: DIRECT_KEY });
-        const stream = await client.chat.stream({
-          model: DIRECT_MODEL,
-          messages: messages.map((m) => ({ role: m.role, content: m.content })),
-        });
+        // Branche signal + timeoutMs au SDK pour vrai abort en cas de stall.
+        const stream = await client.chat.stream(
+          {
+            model: DIRECT_MODEL,
+            messages: messages.map((m) => ({ role: m.role, content: m.content })),
+          },
+          {
+            fetchOptions: { signal: combined },
+            timeoutMs: MISTRAL_TIMEOUT_MS,
+          } as unknown as Parameters<typeof client.chat.stream>[1],
+        );
         for await (const chunk of stream) {
-          if (signal?.aborted) break;
+          if (combined.aborted) {
+            throw new Error(
+              signal?.aborted
+                ? "Mistral stream aborted by user"
+                : "Mistral stream timeout (60s)",
+            );
+          }
           const rawContent = chunk.data.choices?.[0]?.delta?.content ?? "";
           const delta = typeof rawContent === "string" ? rawContent : "";
           if (delta) yield { delta };

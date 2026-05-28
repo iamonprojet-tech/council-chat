@@ -1,0 +1,47 @@
+import { MCPExternalClient } from "./client.ts";
+import { rawToolNameFromRegistryId } from "./discovery.ts";
+import {
+  decryptMcpExternalAuthToken,
+  getMcpExternalServer,
+} from "./registry_table.ts";
+import { getEntry } from "../gateway/tools_registry.ts";
+import type { ToolCallResult } from "../gateway/types.ts";
+
+export interface MCPExternalDispatchContext {
+  server_id?: string;
+  conversationId?: string;
+}
+
+export async function dispatchToMcpExternal(
+  tool_id: string,
+  args: Record<string, unknown>,
+  ctx: MCPExternalDispatchContext = {},
+): Promise<ToolCallResult> {
+  const entry = getEntry(tool_id);
+  if (!entry) return { ok: false, error: `tool not in registry: ${tool_id}` };
+  const serverId = ctx.server_id ?? entry.server_id;
+  if (!serverId.startsWith("mcp:")) {
+    return { ok: false, error: `tool "${tool_id}" is not an external MCP tool` };
+  }
+  const server = getMcpExternalServer(serverId);
+  if (!server) return { ok: false, error: `MCP external server not found: ${serverId}` };
+  if (server.install_status !== "ready") {
+    return { ok: false, error: `MCP external server ${serverId} status=${server.install_status}` };
+  }
+  const client = new MCPExternalClient({
+    transport: server.transport,
+    endpoint: server.endpoint,
+    authToken: decryptMcpExternalAuthToken(server),
+  });
+  try {
+    const conn = await client.connect();
+    if (!conn.ok) return { ok: false, error: `connect failed: ${conn.error ?? "unknown"}` };
+    const rawName = rawToolNameFromRegistryId(serverId, tool_id);
+    const result = await client.call_tool(rawName, args);
+    return { ok: true, data: result };
+  } catch (err) {
+    return { ok: false, error: `MCP external dispatch failed: ${(err as Error).message}` };
+  } finally {
+    await client.close();
+  }
+}

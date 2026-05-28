@@ -161,6 +161,7 @@ test("live: resume après /approve → 2e execute() consomme confirm, ne recrée
     description: "send",
     category: "comms",
     risk_level: "low",
+    requires_confirm: true,
   });
   const wf = store.createWorkflow({
     id: "wf-live-resume",
@@ -207,6 +208,7 @@ test("live: confirm denied → workflow.cancelled", async () => {
     description: "send",
     category: "comms",
     risk_level: "low",
+    requires_confirm: true,
   });
   const wf = store.createWorkflow({
     id: "wf-live-denied",

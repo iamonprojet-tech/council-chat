@@ -24,6 +24,7 @@ import {
   reconcileRunningRunsAtBoot,
   reconcileStaleAttempts,
 } from "./db.ts";
+import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { log } from "./logger.ts";
 import { getActiveRunCount, killAllActiveRuns } from "./executor.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
@@ -66,6 +67,8 @@ if (staleAttempts.length > 0) {
     insertAuditEvent("executor.attempt.interrupted", "system", { attemptId: a.id, runId: a.run_id });
   }
 }
+// PR-B v0.96 — Réconciliation projets building/review au boot.
+reconcileProjectsAtBoot();
 
 // 3. MCP runtime : bootstrap des serveurs (handlers déjà branchés dans buildApp).
 bootstrapMCPServers();

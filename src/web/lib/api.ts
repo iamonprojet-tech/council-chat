@@ -135,6 +135,30 @@ export const api = {
         health: { ok: boolean; detail?: string };
       }>;
     }>("/api/mcp/servers"),
+  
+  // Codex MCP servers management
+  listMcpServers: () => jget<{ servers: import("./types.ts").McpServer[] }>("/api/mcp/servers"),
+  addMcpServer: (body: { name: string; transport: "http" | "stdio"; endpoint: string; auth_token?: string }) =>
+    jpost<{ ok: boolean; server: import("./types.ts").McpServer }>("/api/mcp/servers", body),
+  testMcpServer: (id: string) => jpost<{ ok: boolean; health: { ok: boolean; detail?: string } }>(`/api/mcp/servers/${id}/test`),
+  refreshMcpTools: (id: string) => jpost<{ ok: boolean; tools_count: number }>(`/api/mcp/servers/${id}/refresh`),
+  deleteMcpServer: async (id: string) =>
+    readJson<{ ok: boolean }>(await fetch(`/api/mcp/servers/${id}`, { method: "DELETE", credentials: "same-origin" })),
+
+  // Legacy API keys — fix cross-audit Codex : on liste TOUT le registry,
+  // l'UI filtre par install_status pour montrer ready ET pending.
+  listTools: () => jget<{ tools: import("./types.ts").ToolRegistryItem[] }>("/api/tools/registry"),
+  listPendingTools: () => jget<{ tools: import("./types.ts").ToolRegistryItem[] }>("/api/tools/registry?status=pending"),
+  setToolCredential: (service_name: string, field_name: string, value: string) =>
+    jpost<{ ok: boolean }>("/api/tools/credentials", { service_name, field_name, value }),
+  testToolService: (service_name: string) => jpost<{ ok: boolean; detail?: string }>(`/api/tools/test/${service_name}`),
+
+  // Kimi Projects lifecycle
+  listProjectTemplates: () => jget<{ templates: import("./types.ts").ProjectTemplate[] }>("/api/projects/templates"),
+  launchProject: (template_id: string, inputs: Record<string, string>) =>
+    jpost<{ ok: boolean; project_id: string }>("/api/projects/launch", { template_id, inputs }),
+  resumeProject: (id: string) => jpost<{ ok: boolean }>(`/api/projects/lifecycle/${id}/resume`),
+
   mcpCall: (serverId: string, toolName: string, params: Record<string, unknown>, estimatedCostUsd?: number) =>
     jpost<{
       ok: boolean;
@@ -145,4 +169,9 @@ export const api = {
       sanitized?: boolean;
       sanitizationWarnings?: string[];
     }>("/api/mcp/call", { serverId, toolName, params, estimatedCostUsd }, newIdemKey()),
+
+  // Connectors Marketplace
+  marketplace: () => jget<{ ok: boolean; marketplace: any[] }>("/api/connectors/marketplace"),
+  installMarketplaceConnector: (id: string, body: { api_key?: string; mcp_url?: string }) =>
+    jpost<{ ok: boolean; message?: string }>("/api/connectors/marketplace/install/" + id, body),
 };

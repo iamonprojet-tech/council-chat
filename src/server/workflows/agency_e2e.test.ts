@@ -35,6 +35,7 @@ beforeEach(() => {
   reg._resetForTest();
   hc._resetForTest();
   calls = [];
+  process.env.BOBY_AUTO_APPROVE_ENABLED = "false";
   exec._setDispatchForTest((tool_id, _server_id, args) => {
     calls.push({ tool_id, args });
     return Promise.resolve({ ok: true, data: { sent: true } });
@@ -272,4 +273,145 @@ test("e2e Test 5: pending_approval expiré → expireOldProposals le bascule en 
   assert.equal(n, 1, "1 workflow expiré attendu");
   const after = store.getWorkflow(r.workflow!.id)!;
   assert.equal(after.status, "expired");
+});
+
+// --- Test 6 : Auto-approve low-risk ------------------------------------------
+
+test("e2e Test 6: workflow entièrement low-risk → auto-approve direct done", async () => {
+  process.env.BOBY_AUTO_APPROVE_ENABLED = "true";
+  reg.upsertEntry({
+    tool_id: "telegram.send_message",
+    server_id: "telegram",
+    description: "Send",
+    category: "comms",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+
+  const iaContent = "```workflow\n" + JSON.stringify({
+    goal: "Auto test", summary: "Auto summary",
+    steps: [{ step: 1, tool_id: "telegram.send_message", args: { text: "auto" }, depends_on: [] }],
+  }) + "\n```";
+
+  const r = fromChat.tryCreateProposalFromMessage({
+    user_id: "bibi", content: iaContent, message_id: "m6", conversation_id: "c6",
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.workflow!.status, "planned", "doit être auto-approuvé (planned)");
+
+  // Attendre l'exécution fire-and-forget.
+  let finalWf = store.getWorkflow(r.workflow!.id)!;
+  for (let i = 0; i < 50 && finalWf.status !== "done" && finalWf.status !== "failed"; i++) {
+    await new Promise((res) => setTimeout(res, 50));
+    finalWf = store.getWorkflow(r.workflow!.id)!;
+  }
+  assert.equal(finalWf.status, "done", "workflow doit finir en done sans intervention humaine");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.tool_id, "telegram.send_message");
+});
+
+// --- Test 7 : Mixte high-risk reste pending_approval -------------------------
+
+test("e2e Test 7: workflow mixte (1 step high-risk) → reste pending_approval", async () => {
+  process.env.BOBY_AUTO_APPROVE_ENABLED = "true";
+  reg.upsertEntry({
+    tool_id: "telegram.send_message",
+    server_id: "telegram",
+    description: "Send",
+    category: "comms",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+  reg.upsertEntry({
+    tool_id: "sql.execute",
+    server_id: "sql",
+    description: "Execute SQL",
+    category: "data",
+    risk_level: "high",
+    requires_confirm: true,
+  });
+
+  const iaContent = "```workflow\n" + JSON.stringify({
+    goal: "Mixed test", summary: "Mixed summary",
+    steps: [
+      { step: 1, tool_id: "telegram.send_message", args: { text: "ok" }, depends_on: [] },
+      { step: 2, tool_id: "sql.execute", args: { sql: "SELECT 1" }, depends_on: [1] },
+    ],
+  }) + "\n```";
+
+  const r = fromChat.tryCreateProposalFromMessage({
+    user_id: "bibi", content: iaContent, message_id: "m7", conversation_id: "c7",
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.workflow!.status, "pending_approval", "workflow mixte doit rester pending_approval");
+});
+
+// --- Test 8 : Retry exponentiel sur HTTP 500 ---------------------------------
+
+test("e2e Test 8: tool fail HTTP 500 → retry 3× puis fail", async () => {
+  reg.upsertEntry({
+    tool_id: "flaky.tool",
+    server_id: "flaky",
+    description: "Flaky",
+    category: "dev",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+
+  let callCount = 0;
+  exec._setDispatchForTest((_tool_id, _server_id, _args, _ctx) => {
+    callCount++;
+    return Promise.resolve({ ok: false, error: "HTTP 500 Internal Server Error" });
+  });
+
+  const wf = store.createWorkflow({
+    user_id: "bibi",
+    title: "retry test",
+    goal: "retry",
+    dag: [
+      { index: 1, tool_id: "flaky.tool", args: {}, depends_on: [], description: "flaky", requires_confirm: false },
+    ],
+    initial_status: "planned",
+    test_mode: false,
+  });
+
+  const ex = await exec.execute(wf.id);
+  assert.equal(ex.ok, false, "doit échouer après retries épuisés");
+  assert.equal(ex.workflow.status, "failed");
+  assert.equal(callCount, 4, "1 tentative + 3 retries = 4 appels");
+});
+
+// --- Test 9 : Pas de retry sur HTTP 404 --------------------------------------
+
+test("e2e Test 9: tool fail HTTP 404 → no retry, fail immédiat", async () => {
+  reg.upsertEntry({
+    tool_id: "missing.tool",
+    server_id: "missing",
+    description: "Missing",
+    category: "dev",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+
+  let callCount = 0;
+  exec._setDispatchForTest((_tool_id, _server_id, _args, _ctx) => {
+    callCount++;
+    return Promise.resolve({ ok: false, error: "HTTP 404 Not Found" });
+  });
+
+  const wf = store.createWorkflow({
+    user_id: "bibi",
+    title: "no retry test",
+    goal: "no retry",
+    dag: [
+      { index: 1, tool_id: "missing.tool", args: {}, depends_on: [], description: "missing", requires_confirm: false },
+    ],
+    initial_status: "planned",
+    test_mode: false,
+  });
+
+  const ex = await exec.execute(wf.id);
+  assert.equal(ex.ok, false, "doit échouer immédiatement");
+  assert.equal(ex.workflow.status, "failed");
+  assert.equal(callCount, 1, "404 fatal = 1 seul appel, pas de retry");
 });

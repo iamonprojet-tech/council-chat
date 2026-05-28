@@ -15,6 +15,7 @@ const DB_PATH = process.env.BOBY_DB_PATH
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
+db.exec("PRAGMA busy_timeout = 5000;");
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA foreign_keys = ON;");
 
@@ -185,6 +186,14 @@ try { db.exec("ALTER TABLE projects ADD COLUMN slug TEXT"); } catch { /* déjà 
 try { db.exec("ALTER TABLE projects ADD COLUMN repo_path TEXT"); } catch { /* déjà là */ }
 // Index UNIQUE partial : ignore les projets historiques sans slug (NULL).
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uniq_projects_slug ON projects(slug) WHERE slug IS NOT NULL"); } catch { /* déjà là */ }
+
+// --- PR-B v0.96 — Project lifecycle + templates (Kimi) ---------------------
+try { db.exec("ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'idle'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE projects ADD COLUMN template_id TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE projects ADD COLUMN env_scope_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE projects ADD COLUMN secrets_scope_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE projects ADD COLUMN acceptance_criteria_json TEXT NOT NULL DEFAULT '[]'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE projects ADD COLUMN last_workflow_id TEXT"); } catch { /* déjà là */ }
 
 // `patch_proposals` : un patch (diff unifié) suggéré par un agent ou humain,
 // en attente d'approval Bibi. PR2 ne fait PAS git apply — c'est PR3.
@@ -493,7 +502,28 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_tools_pending_user
     ON tools_pending_confirm(user_id, status);
+
+  CREATE TABLE IF NOT EXISTS mcp_external_servers (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,
+    transport        TEXT NOT NULL CHECK(transport IN ('http', 'stdio')),
+    endpoint         TEXT NOT NULL,
+    auth_token_b64   TEXT,
+    install_status   TEXT NOT NULL DEFAULT 'pending',
+    last_seen        TEXT,
+    tools_count      INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_mcp_external_servers_status
+    ON mcp_external_servers(install_status);
 `);
+
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN name TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN transport TEXT NOT NULL DEFAULT 'http'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN auth_token_b64 TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN install_status TEXT NOT NULL DEFAULT 'pending'"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN last_seen TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN tools_count INTEGER NOT NULL DEFAULT 0"); } catch { /* déjà là */ }
 
 // ---------------------------------------------------------------------------
 // PR-OMEGA PR-2 — Multimodal media (v0.87.0)
@@ -579,6 +609,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_workflow_steps_wf ON workflow_steps(workflow_id, step_index);
 `);
 
+// --- PR-B v0.96 — Lien N-N projects ↔ workflows + ordre -------------------
+db.exec(`
+  CREATE TABLE IF NOT EXISTS project_workflows (
+    project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    workflow_id  TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    order_index  INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    PRIMARY KEY (project_id, workflow_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_project_workflows_wf ON project_workflows(workflow_id);
+`);
+
 // PR-AGENCY v0.93.0 — workflows proposés par IA via chat.
 //   payload_sha256       : hash SHA-256 du JSON canonique des steps au moment
 //                          de la proposition. Vérifié à l'approve pour
@@ -635,6 +677,13 @@ export interface Project {
   // PR2 — slug unique stable côté URL + repo_path géré par boby (sous /var/lib/boby/projects).
   slug: string | null;
   repo_path: string | null;
+  // PR-B v0.96 — project lifecycle + templates
+  status: string;
+  template_id: string | null;
+  env_scope_json: string;
+  secrets_scope_json: string;
+  acceptance_criteria_json: string;
+  last_workflow_id: string | null;
 }
 
 export interface Message {
@@ -789,6 +838,12 @@ export function createProject(
     archived_at: null,
     slug: slug ?? null,
     repo_path: repoPath ?? null,
+    status: "idle",
+    template_id: null,
+    env_scope_json: "{}",
+    secrets_scope_json: "{}",
+    acceptance_criteria_json: "[]",
+    last_workflow_id: null,
   };
   db.prepare(
     "INSERT INTO projects (id,name,root_path,color,created_at,updated_at,slug,repo_path) VALUES (?,?,?,?,?,?,?,?)",
@@ -820,13 +875,29 @@ export function getProject(id: string): Project | null {
 
 export function updateProject(
   id: string,
-  patch: { name?: string; root_path?: string | null; color?: string },
+  patch: {
+    name?: string;
+    root_path?: string | null;
+    color?: string;
+    status?: string;
+    template_id?: string | null;
+    env_scope_json?: string;
+    secrets_scope_json?: string;
+    acceptance_criteria_json?: string;
+    last_workflow_id?: string | null;
+  },
 ): boolean {
   const sets: string[] = [];
   const args: unknown[] = [];
   if (patch.name !== undefined) { sets.push("name = ?"); args.push(patch.name); }
   if (patch.root_path !== undefined) { sets.push("root_path = ?"); args.push(patch.root_path); }
   if (patch.color !== undefined) { sets.push("color = ?"); args.push(patch.color); }
+  if (patch.status !== undefined) { sets.push("status = ?"); args.push(patch.status); }
+  if (patch.template_id !== undefined) { sets.push("template_id = ?"); args.push(patch.template_id); }
+  if (patch.env_scope_json !== undefined) { sets.push("env_scope_json = ?"); args.push(patch.env_scope_json); }
+  if (patch.secrets_scope_json !== undefined) { sets.push("secrets_scope_json = ?"); args.push(patch.secrets_scope_json); }
+  if (patch.acceptance_criteria_json !== undefined) { sets.push("acceptance_criteria_json = ?"); args.push(patch.acceptance_criteria_json); }
+  if (patch.last_workflow_id !== undefined) { sets.push("last_workflow_id = ?"); args.push(patch.last_workflow_id); }
   if (sets.length === 0) return false;
   sets.push("updated_at = ?"); args.push(now());
   args.push(id);
@@ -844,6 +915,32 @@ export function conversationsForProject(projectId: string): Conversation[] {
   return db
     .prepare("SELECT * FROM conversations WHERE project_id = ? ORDER BY updated_at DESC")
     .all(projectId) as unknown as Conversation[];
+}
+
+// --- PR-B v0.96 — project_workflows helpers --------------------------------
+export interface ProjectWorkflowLink {
+  project_id: string;
+  workflow_id: string;
+  order_index: number;
+  created_at: string;
+}
+
+export function linkProjectWorkflow(project_id: string, workflow_id: string, order_index = 0): void {
+  db.prepare(
+    "INSERT INTO project_workflows (project_id, workflow_id, order_index, created_at) VALUES (?,?,?,?)",
+  ).run(project_id, workflow_id, order_index, now());
+}
+
+export function getProjectWorkflows(project_id: string): ProjectWorkflowLink[] {
+  return db
+    .prepare("SELECT * FROM project_workflows WHERE project_id = ? ORDER BY order_index, created_at")
+    .all(project_id) as unknown as ProjectWorkflowLink[];
+}
+
+export function listActiveProjects(): Project[] {
+  return db
+    .prepare("SELECT * FROM projects WHERE status IN ('building','review') AND archived_at IS NULL")
+    .all() as unknown as Project[];
 }
 
 // --- PR2 : patch_proposals -------------------------------------------------
