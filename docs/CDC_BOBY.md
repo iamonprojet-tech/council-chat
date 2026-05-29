@@ -1687,3 +1687,43 @@ désormais par la boucle agentique (function-calling natif, exécution d'outils)
 au lieu du fan-out council. Garde-fous actifs : `requires_confirm`→pause+reprise,
 ASI01 high→bloqué, caps 8 itér/24 appels. group/debate/discussion inchangés.
 Réversible : setSetting `agentic.loop.enabled=false`.
+
+### Coupure OpenRouter Claude + ops VPS (29-mai, soir) — SUPERSEDE le flip ON ci-dessus
+
+**⚠️ `agentic.loop.enabled` re-flippé à `false`** (audit `agentic.loop.toggle`,
+actor `claude-code:cli`, requested_by bibi). **Raison** : le driver agentique
+(`driver.ts`) appelait **Opus 4.8 via OpenRouter au token** (`anthropic/claude-opus-4.8`)
+alors que l'abonnement **Claude Max ×20** couvre déjà Opus 4.8 gratuitement. Bibi
+a constaté la dépense OpenRouter injustifiée. Robinet fermé tant que le driver
+n'est pas porté sur le CLI/Max. **Ne PAS rallumer la boucle sans avoir basculé le
+driver hors OpenRouter** (cf. B2 ci-dessous).
+
+Rappel archi : le **council Claude** (`claude-cli.ts`, `--model opus`) tourne DÉJÀ
+sur le Max (CLI, gratuit). Seul le **driver agentique** était sur OpenRouter.
+
+**B2 — driver agentique sur CLI/Max (proto VALIDÉ, impl à faire).** Prototype
+jetable prouvé en live : un serveur MCP minimal expose un outil custom boby →
+`claude -p --mcp-config ... --allowedTools "mcp__boby__*" --output-format stream-json
+--permission-mode default` → Claude (modelUsage=`claude-opus-4-8`, donc Max)
+découvre et appelle l'outil, on récupère le `tool_use` structuré (name+input) et
+le `tool_result` programmatiquement. Bash non-autorisé bloqué par permission
+(gating OK). **Reste à implémenter** : MCP server exposant les tools curés
+(`curated_tool_schemas.ts`/`tool_specs.ts`), surface verrouillée `mcp__boby__*`,
+mapping noms `mcp__boby__X`→`X`, branchement gating+audit boby, arbitrage archi
+(MCP-exécute vs capture-and-stop pour préserver le resume L1 de `loop.ts`).
+Décision B1 (SDK + token OAuth Max) **rejetée** : zone grise ToS, Anthropic a déjà
+cassé ce usage. B2 = chemin Max supporté.
+
+**Gemini → CLI : viable de nouveau (testé).** Le binaire `gemini` 0.42.0 headless
+tient désormais le format long (testé live, exit 0, pas de crash) — la régression
+qui avait motivé la migration OpenRouter du 29-mai matin semble corrigée. Tradeoff
+si on revient au CLI : perte du streaming réel + thinking natif (`delta.reasoning`)
+qu'apporte OpenRouter. **Décision Bibi en attente** (gain coût faible vs Claude).
+
+**Ops VPS (Ubuntu 24.04).** `apt full-upgrade` : noyau 6.8.0-117→**124**, snapd,
+tailscale 1.98.2→1.98.4 (tailscale upgradé en détaché car session SSH over-Tailscale).
+**Ubuntu Pro attaché** (compte perso gratuit) → esm-infra + esm-apps + **Livepatch**
+activés. 4 patchs sécu ESM appliqués (`gh`, `python3-pip`, `python3-pip-whl`,
+`python3-wheel`). **Reboot en attente** pour activer le noyau 124 (Livepatch couvre
+les failles kernel critiques à chaud entre-temps → non urgent). boby = `boby.service`
+systemd `enabled` (via Doppler) → redémarre seul au reboot.
