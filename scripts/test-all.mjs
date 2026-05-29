@@ -57,6 +57,13 @@ if (dirs.length === 0) {
   process.exit(1);
 }
 
+// Isolation des LOGS : sans ça, les tests (qui montent l'app via buildApp)
+// écrivaient dans le data/logs de PROD → polluaient l'observabilité et
+// faisaient détecter de faux "error burst" au daemon autonomie. Un dir temp
+// jetable pour toute la run, repris frais à chaque invocation.
+const LOG_DIR = join(tmpdir(), "boby-test-logs");
+try { rmSync(LOG_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
+
 let totalPass = 0;
 const failed = [];
 
@@ -75,7 +82,7 @@ for (const [dir, files] of dirs) {
   console.log(`\n=== ${dir}  (${files.length} fichier(s)${serial ? ", série" : ""}) ===`);
   const r = spawnSync("node", args, {
     stdio: "inherit",
-    env: { ...process.env, NODE_NO_WARNINGS: "1", BOBY_DB_PATH: dbPath },
+    env: { ...process.env, NODE_NO_WARNINGS: "1", BOBY_DB_PATH: dbPath, BOBY_LOG_DIR: LOG_DIR },
   });
   if (r.status === 0) {
     totalPass++;

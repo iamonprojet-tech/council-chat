@@ -6,7 +6,10 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { redactDeep } from "./redact.ts";
 
-const LOG_DIR = resolve(process.cwd(), "data/logs");
+// Défaut = data/logs. Override BOBY_LOG_DIR : isole les logs des tests (sinon
+// la suite écrivait dans le data/logs PROD → polluait l'observabilité ET
+// déclenchait de faux signaux "error burst" du daemon autonomie qui lit ce dir).
+const LOG_DIR = process.env.BOBY_LOG_DIR || resolve(process.cwd(), "data/logs");
 mkdirSync(LOG_DIR, { recursive: true });
 
 export type LogKind =
