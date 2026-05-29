@@ -78,6 +78,13 @@ function notRateLimited(dedupKey: string): boolean {
 }
 
 async function createProposalFromSignal(signal: Signal): Promise<string | null> {
+  // Garde-fou : un signal SANS step exécutable ne doit pas créer un workflow
+  // vide (no-op) — ça polluait le panneau Propositions avec des cartes inactionnables.
+  if (signal.suggested_workflow.steps.length === 0) {
+    log("event", { msg: "autonomy.proposal.no_steps", dedup: signal.dedupKey });
+    return null;
+  }
+
   // Validation : tous les tool_id existent.
   const missing: string[] = [];
   for (const s of signal.suggested_workflow.steps) {

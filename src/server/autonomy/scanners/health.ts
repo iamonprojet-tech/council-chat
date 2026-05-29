@@ -37,15 +37,18 @@ export function scanHealth(): Signal[] {
       severity: count >= 5 ? "high" : "medium",
       summary: `Connector ${c.displayName} (${c.id}) DOWN depuis ${Math.round(ageMin)} min (${count} cycles consécutifs)`,
       dedupKey: `connector_down:${c.id}`,
+      // Action proposée EXÉCUTABLE : vérifier si le provider a un incident en
+      // cours (recherche web). tavily.search = low-risk, no-confirm, live.
       suggested_workflow: {
-        goal: `Alerter Bibi de la dégradation de ${c.displayName}`,
-        summary: `Notif Telegram + log d'incident pour ${c.id}`,
+        goal: `Vérifier si ${c.displayName} a un incident provider en cours`,
+        summary: `Recherche statut/incident : ${c.displayName}`,
         steps: [
           {
             step: 1,
-            tool_id: "telegram.send_message",
+            tool_id: "tavily.search",
             args: {
-              text: `🚨 boby : ${c.displayName} DOWN depuis ${Math.round(ageMin)} min. Vérifie le runbook.`,
+              query: `${c.displayName} API status incident outage`,
+              max_results: 5,
             },
             depends_on: [],
           },

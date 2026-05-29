@@ -8,7 +8,8 @@ import { existsSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Signal } from "../types.ts";
 
-const LOG_DIR = resolve(process.cwd(), "data", "logs");
+// Défaut = data/logs (là où logger.ts écrit). Override BOBY_LOG_DIR pour les tests.
+const LOG_DIR = process.env.BOBY_LOG_DIR || resolve(process.cwd(), "data", "logs");
 const PATTERN_THRESHOLD = 3;
 const WINDOW_MS = 60 * 60 * 1000;
 const TAIL_LINES = 1000;
@@ -101,15 +102,19 @@ export function scanLogs(): Signal[] {
       severity: b.count >= 10 ? "high" : "medium",
       summary: `${b.count}× erreurs récurrentes en 1h sur "${who}": ${b.sample}`,
       dedupKey: `error_burst:${who}:${b.sample.slice(0, 24)}`,
+      // Action proposée EXÉCUTABLE : recherche web de l'erreur pour aider au
+      // diagnostic (tavily.search = low-risk, no-confirm, live). Remplace
+      // l'ancien telegram.send_message (mort si Telegram off + simple alerte).
       suggested_workflow: {
-        goal: `Investiguer pattern d'erreur récurrent (${who})`,
-        summary: `Notif Telegram : pattern ${b.count}× en 1h`,
+        goal: `Diagnostiquer le pattern d'erreur récurrent sur ${who}`,
+        summary: `Recherche diagnostic : erreur ${b.count}× sur ${who}`,
         steps: [
           {
             step: 1,
-            tool_id: "telegram.send_message",
+            tool_id: "tavily.search",
             args: {
-              text: `⚠️ boby : pattern d'erreur récurrent (${b.count}× / 1h) sur ${who}. Sample: ${b.sample}`,
+              query: `${b.sample} cause et résolution`,
+              max_results: 5,
             },
             depends_on: [],
           },
