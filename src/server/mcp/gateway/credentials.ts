@@ -16,6 +16,9 @@ import { db } from "../../db.ts";
 const ALGO = "aes-256-gcm";
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
+// Longueur d'auth tag GCM explicite (semgrep gcm-no-tag-length) : rejette
+// tout tag tronqué, qui affaiblirait l'authentification du chiffré.
+const TAG_BYTES = 16;
 
 let cachedKey: Buffer | null = null;
 
@@ -79,7 +82,7 @@ export function encryptValue(plaintext: string): EncryptedField {
   }
   const key = loadOrCreateMasterKey();
   const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(ALGO, key, iv);
+  const cipher = createCipheriv(ALGO, key, iv, { authTagLength: TAG_BYTES });
   const ct = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return {
@@ -94,7 +97,7 @@ export function decryptValue(field: EncryptedField): string {
   const iv = Buffer.from(field.iv_b64, "base64");
   const tag = Buffer.from(field.auth_tag_b64, "base64");
   const ct = Buffer.from(field.ciphertext_b64, "base64");
-  const decipher = createDecipheriv(ALGO, key, iv);
+  const decipher = createDecipheriv(ALGO, key, iv, { authTagLength: TAG_BYTES });
   decipher.setAuthTag(tag);
   const pt = Buffer.concat([decipher.update(ct), decipher.final()]);
   return pt.toString("utf8");

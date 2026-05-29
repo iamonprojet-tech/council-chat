@@ -39,6 +39,7 @@ export function registerIntegrationsRoutes(app: FastifyInstance): void {
     async (req: FastifyRequest, reply: FastifyReply) => {
       const id = (req.params as { id?: string }).id ?? "";
       const r = deleteFields(userIdFromReq(req), id);
+      // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write -- objet sérialisé en JSON par Fastify (Content-Type application/json), pas de HTML réfléchi.
       return reply.send(r);
     },
   );

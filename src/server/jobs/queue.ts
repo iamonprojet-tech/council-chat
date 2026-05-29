@@ -143,6 +143,7 @@ function sleep(ms: number): Promise<void> {
 
 function defaultOnError(err: unknown, context: { jobId?: string }): void {
   console.error(
+    // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring -- template literal de log interne (jobId interne), pas de format string contrôlée par un attaquant.
     `[jobs.queue] erreur sur job ${context.jobId ?? "inconnu"}:`,
     err,
   );

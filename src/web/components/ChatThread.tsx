@@ -210,9 +210,12 @@ function CodeBlock({
         </button>
       </div>
       <pre className="codeblock__pre">
+        {/* `highlighted` = sortie de hljs.highlight() (HTML échappé par
+            highlight.js) ou fallback escapeHtml(code) ; jamais de HTML brut
+            non échappé → pas de XSS. nosemgrep sur la ligne de l'attribut. */}
         <code
           className={`hljs ${lang ? `language-${lang}` : ""}`}
-          dangerouslySetInnerHTML={{ __html: highlighted }}
+          dangerouslySetInnerHTML={{ __html: highlighted }} // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml
         />
       </pre>
     </div>
@@ -430,16 +433,36 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     enabled: useVirt,
   });
 
-  // Auto-scroll au fond quand de nouveaux messages arrivent
+  // Auto-scroll au fond quand de nouveaux messages arrivent OU quand le
+  // dernier message grandit en streaming (chunks). On suit la longueur du
+  // contenu du dernier message : c'est ce qui permet d'afficher en realtime
+  // les bulles d'un 2nd round (round 100) qui arrivent APRÈS turn.complete.
+  const lastMsg = messages[messages.length - 1];
+  const lastContentLen = lastMsg ? lastMsg.content.length : 0;
   useEffect(() => {
     if (messages.length === 0) return;
     if (useVirt) {
-      virtualizer.scrollToIndex(items.length - 1, { behavior: "smooth" });
+      // BUG FIX (refresh UI 2nd round) : `behavior: "smooth"` + estimateSize
+      // (200px) sous-évaluent la hauteur réelle des bulles → la position
+      // visée par scrollToIndex est trop haute et la nouvelle bulle reste
+      // hors viewport (il fallait rafraîchir pour la voir). On scrolle en
+      // `behavior: "auto"` (instantané, ne s'auto-annule pas si re-déclenché)
+      // puis on recale après mesure des éléments (requestAnimationFrame).
+      const toBottom = () =>
+        virtualizer.scrollToIndex(items.length - 1, { align: "end", behavior: "auto" });
+      toBottom();
+      const raf =
+        typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame(toBottom)
+          : 0;
+      return () => {
+        if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      };
     } else if (parentRef.current) {
       // Scroll DOM natif en mode rendu direct.
       parentRef.current.scrollTop = parentRef.current.scrollHeight;
     }
-  }, [messages.length, items.length, virtualizer, useVirt]);
+  }, [messages.length, items.length, lastContentLen, virtualizer, useVirt]);
 
   if (messages.length === 0) {
     return (

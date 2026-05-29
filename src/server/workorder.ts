@@ -50,6 +50,7 @@ export const WORK_ORDER_SCHEMA = {
   },
 } as const;
 
+// nosemgrep: javascript.ajv.security.audit.ajv-allerrors-true.ajv-allerrors-true -- allErrors voulu : on renvoie TOUTES les erreurs de validation du work order (cf validateFn.errors plus bas) ; payload interne borné, pas un input massif non contrôlé.
 const ajv = new Ajv({ allErrors: true });
 const validateFn = ajv.compile(WORK_ORDER_SCHEMA);
 

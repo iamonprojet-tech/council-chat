@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
 
 // BOBY_DB_PATH permet aux tests (et à un éventuel processus isolé) de
@@ -89,14 +89,24 @@ try {
 // --- v0.2.0 : socle sécurité ----------------------------------------------
 // Journal d'audit append-only. Triggers SQL qui interdisent UPDATE/DELETE
 // pour garantir l'immuabilité au niveau base, indépendamment du code.
+//
+// Hardening 28-mai H4 — Hash chain SHA-256 :
+//   - colonne event_hash : SHA256(prev_hash + id + ts + kind + actor + payload_json)
+//   - colonne prev_event_hash : pointeur vers le hash de l'event précédent (ts asc)
+// Sans hash chain, le `prev_event_id` ne protégeait QUE contre la modification
+// (triggers _no_update/_no_delete). Mais INSÉRER un event fake taggé avec un
+// id valide est possible et indétectable. Avec hash chain : tout insert hors-
+// séquence casse la chaîne, vérifiable post-hoc via scripts/verify_audit_chain.ts.
 db.exec(`
   CREATE TABLE IF NOT EXISTS audit_events (
-    id            TEXT PRIMARY KEY,
-    ts            TEXT NOT NULL,
-    kind          TEXT NOT NULL,
-    actor         TEXT NOT NULL,
-    payload_json  TEXT NOT NULL DEFAULT '{}',
-    prev_event_id TEXT
+    id              TEXT PRIMARY KEY,
+    ts              TEXT NOT NULL,
+    kind            TEXT NOT NULL,
+    actor           TEXT NOT NULL,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    prev_event_id   TEXT,
+    prev_event_hash TEXT,
+    event_hash      TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_audit_events_ts ON audit_events(ts);
   CREATE TRIGGER IF NOT EXISTS audit_events_no_update
@@ -105,6 +115,11 @@ db.exec(`
   CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
     BEFORE DELETE ON audit_events
     BEGIN SELECT RAISE(ABORT, 'audit_events est append-only'); END;
+`);
+// ALTER idempotent pour bases existantes (rétro-compat).
+try { db.exec("ALTER TABLE audit_events ADD COLUMN prev_event_hash TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE audit_events ADD COLUMN event_hash TEXT"); } catch { /* déjà là */ }
+db.exec(`
 
   CREATE TABLE IF NOT EXISTS client_commands (
     idempotency_key TEXT PRIMARY KEY,
@@ -811,7 +826,7 @@ export function updateConversation(
   if (parts.length === 0) return true;
   parts.push("updated_at = ?");
   params.push(now());
-  
+
   params.push(id);
   const info = db.prepare(
     `UPDATE conversations SET ${parts.join(", ")} WHERE id = ?`
@@ -1207,8 +1222,8 @@ export function insertAuditEvent(
   payload: Record<string, unknown>,
 ): AuditEvent {
   const prevRow = db
-    .prepare("SELECT id FROM audit_events ORDER BY rowid DESC LIMIT 1")
-    .get() as { id: string } | undefined;
+    .prepare("SELECT id, event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1")
+    .get() as { id: string; event_hash: string | null } | undefined;
   // Redaction systématique du payload avant persistance (audit Codex v0.2.0).
   const safePayload = redactDeep(payload);
   const row: AuditEvent = {
@@ -1219,9 +1234,17 @@ export function insertAuditEvent(
     payload: safePayload,
     prev_event_id: prevRow?.id ?? null,
   };
+  // Hardening 28-mai H4 — Hash chain SHA-256. Le hash inclut le hash précédent
+  // → tout insert/modify dans la chaîne casse les hashes des events postérieurs,
+  // détectable via scripts/verify_audit_chain.ts.
+  const prevHash = prevRow?.event_hash ?? "";
+  const payloadJson = JSON.stringify(row.payload);
+  const eventHash = createHash("sha256")
+    .update(prevHash + row.id + row.ts + row.kind + row.actor + payloadJson)
+    .digest("hex");
   db.prepare(
-    "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id) VALUES (?,?,?,?,?,?)",
-  ).run(row.id, row.ts, row.kind, row.actor, JSON.stringify(row.payload), row.prev_event_id);
+    "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash) VALUES (?,?,?,?,?,?,?,?)",
+  ).run(row.id, row.ts, row.kind, row.actor, payloadJson, row.prev_event_id, prevHash || null, eventHash);
   // Miroir append-only sur disque (best-effort, ne fait jamais planter).
   try {
     appendFileSync(AUDIT_JSONL, JSON.stringify(row) + "\n");

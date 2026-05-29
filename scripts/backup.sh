@@ -72,3 +72,37 @@ find "$DEST_DIR" -name "*.sqlite.enc.hmac" -mtime +7 -delete
 
 echo "[backup] OK : $OUT"
 echo "[backup] HMAC : $MAC"
+
+# Hardening 28-mai H5 — Upload off-site vers Cloudflare R2 (ou S3 compatible).
+# Sans cette étape, un wipe du VPS OVH = perte totale des backups.
+#
+# Pré-requis env (dans .env ou Doppler) :
+#   - R2_BACKUP_ENDPOINT  : https://<account>.r2.cloudflarestorage.com
+#   - R2_BACKUP_BUCKET    : ex. boby-backups (avec Object Lock retention 30j activé)
+#   - R2_BACKUP_KEY       : access key id
+#   - R2_BACKUP_SECRET    : secret access key
+#
+# Si une de ces 4 vars est absente, on skip silencieusement (backup local
+# reste utilisable). Code non bloquant : on n'interrompt pas le script.
+if [[ -n "${R2_BACKUP_ENDPOINT:-}" && -n "${R2_BACKUP_BUCKET:-}" && -n "${R2_BACKUP_KEY:-}" && -n "${R2_BACKUP_SECRET:-}" ]]; then
+  if command -v aws >/dev/null 2>&1; then
+    # Configure AWS CLI inline (jamais persisté dans ~/.aws/).
+    AWS_ACCESS_KEY_ID="$R2_BACKUP_KEY" \
+    AWS_SECRET_ACCESS_KEY="$R2_BACKUP_SECRET" \
+    AWS_DEFAULT_REGION="auto" \
+    aws s3 cp "$OUT" "s3://$R2_BACKUP_BUCKET/$STAMP.sqlite.enc" \
+      --endpoint-url "$R2_BACKUP_ENDPOINT" \
+      --no-progress 2>&1 | tail -2
+    AWS_ACCESS_KEY_ID="$R2_BACKUP_KEY" \
+    AWS_SECRET_ACCESS_KEY="$R2_BACKUP_SECRET" \
+    AWS_DEFAULT_REGION="auto" \
+    aws s3 cp "$MAC" "s3://$R2_BACKUP_BUCKET/$STAMP.sqlite.enc.hmac" \
+      --endpoint-url "$R2_BACKUP_ENDPOINT" \
+      --no-progress 2>&1 | tail -2
+    echo "[backup] R2 upload OK → s3://$R2_BACKUP_BUCKET/$STAMP.sqlite.enc"
+  else
+    echo "[backup] R2 vars set mais aws CLI absent. Skip upload off-site." >&2
+  fi
+else
+  echo "[backup] R2_BACKUP_* env vars absentes. Backup local seul (à durcir : configurer R2)." >&2
+fi

@@ -83,6 +83,59 @@ interface ToolsCallResult {
   [k: string]: unknown;
 }
 
+// Composio n'expose PAS de tool "search" dédié : la recherche par requête
+// Gmail (from:x, is:unread, …) passe par GMAIL_FETCH_EMAILS avec `query`.
+// Mais les 10 LLMs du council hallucinent spontanément GMAIL_SEARCH_EMAILS
+// (nom le plus évident) → le gateway répond "unknown tool for server gmail"
+// car le tool n'est pas dans le listing live Composio. On l'expose donc
+// comme ALIAS synthétique vers GMAIL_FETCH_EMAILS et on le traduit à l'appel.
+const TOOL_ALIASES: Record<string, string> = {
+  GMAIL_SEARCH_EMAILS: "GMAIL_FETCH_EMAILS",
+};
+
+/** Nom Composio réel pour un outil éventuellement aliasé. */
+function resolveAlias(remoteName: string): string {
+  return TOOL_ALIASES[remoteName.toUpperCase()] ?? remoteName;
+}
+
+/**
+ * Ajoute les alias synthétiques dont la cible existe dans `specs`, sans
+ * dupliquer ceux déjà présents. Permet à findTool() (gateway) de valider
+ * GMAIL_SEARCH_EMAILS même quand le listing live ne le contient pas.
+ */
+function withAliases(specs: ToolSpec[]): ToolSpec[] {
+  const present = new Set(specs.map((s) => s.name));
+  const extra: ToolSpec[] = [];
+  for (const [alias, target] of Object.entries(TOOL_ALIASES)) {
+    const aliasName = `gmail.${alias}`;
+    const targetName = `gmail.${target}`;
+    if (present.has(aliasName)) continue;
+    const tgt = specs.find((s) => s.name === targetName);
+    if (!tgt) continue;
+    extra.push({
+      name: aliasName,
+      description: `(alias → ${target}) ${tgt.description}`.slice(0, 240),
+      requiredScopes: tgt.requiredScopes,
+    });
+  }
+  return extra.length > 0 ? [...specs, ...extra] : specs;
+}
+
+/**
+ * Normalise les args lors de la traduction d'un alias vers sa cible Composio.
+ * GMAIL_SEARCH_EMAILS(q|query) → GMAIL_FETCH_EMAILS(query) : les LLMs envoient
+ * `q` ou `query` indifféremment, Composio FETCH_EMAILS attend `query`.
+ */
+function normalizeAliasArgs(srcUpper: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (srcUpper === "GMAIL_SEARCH_EMAILS") {
+    const out = { ...args };
+    if (out.query == null && typeof out.q === "string") out.query = out.q;
+    delete out.q;
+    return out;
+  }
+  return args;
+}
+
 function scopesForTool(remoteName: string): string[] {
   const upper = remoteName.toUpperCase();
   if (ADMIN_DENIED_TOOLS.has(upper)) return ["gmail:admin"];
@@ -225,8 +278,8 @@ export class ComposioGmailAdapter implements ToolAdapter {
   }
 
   listTools(): ToolSpec[] {
-    if (this.toolsCache.length > 0) return this.toolsCache;
-    return this.defaultToolsHint();
+    const base = this.toolsCache.length > 0 ? this.toolsCache : this.defaultToolsHint();
+    return withAliases(base);
   }
 
   /** Hint conservateur avant connect (gateway peut consulter listTools côté safety). */
@@ -248,15 +301,19 @@ export class ComposioGmailAdapter implements ToolAdapter {
 
   async call(tool: string, args: Record<string, unknown>): Promise<ToolCallResult> {
     if (!this.connected) return { ok: false, error: "gmail adapter not connected" };
-    const remoteName = tool.startsWith("gmail.") ? tool.slice("gmail.".length) : tool;
-    if (ADMIN_DENIED_TOOLS.has(remoteName.toUpperCase())) {
+    const rawName = tool.startsWith("gmail.") ? tool.slice("gmail.".length) : tool;
+    const rawUpper = rawName.toUpperCase();
+    if (ADMIN_DENIED_TOOLS.has(rawUpper)) {
       return {
         ok: false,
-        error: `tool ${remoteName} is in ADMIN_DENIED_TOOLS — requires explicit per-call confirmation (TBD)`,
+        error: `tool ${rawName} is in ADMIN_DENIED_TOOLS — requires explicit per-call confirmation (TBD)`,
       };
     }
+    // Traduction alias (ex: GMAIL_SEARCH_EMAILS → GMAIL_FETCH_EMAILS) + remap args.
+    const remoteName = resolveAlias(rawName);
+    const callArgs = normalizeAliasArgs(rawUpper, args ?? {});
     try {
-      const resp = await this.post("tools/call", { name: remoteName, arguments: args });
+      const resp = await this.post("tools/call", { name: remoteName, arguments: callArgs });
       if (resp.error) {
         return { ok: false, error: `mcp error: ${resp.error.message}` };
       }

@@ -151,6 +151,7 @@ export function onApprovalDecided(
       // Job a peut-être déjà été décidé par une autre voie. On logge mais
       // ne propage pas — la décision Telegram doit être idempotente.
       console.warn(
+        // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring -- template literal de log interne (jobId + états de transition internes), pas de format string contrôlée par un attaquant.
         `[telegram-bridge] transition refusée pour ${jobId} (${err.from} → ${err.to}):`,
         (err as Error).message,
       );
@@ -217,6 +218,7 @@ function handleDeployDecision(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(
+      // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring -- template literal de log interne (jobId interne), pas de format string contrôlée par un attaquant.
       `[telegram-bridge] deploy approve échoué pour ${jobId}, le job reste en AWAITING_DEPLOY_APPROVAL:`,
       err,
     );

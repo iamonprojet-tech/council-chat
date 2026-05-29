@@ -212,16 +212,65 @@ async function runConnector(
             n_steps: attempt.workflow.dag.length,
             auto_approved: attempt.auto_approved === true,
           });
-          // Session nuit 28-mai — auto-approve tier : fire execute en
-          // background (pas d'await pour ne pas bloquer la réponse chat).
+          // Hardening 28-mai — auto-approve tier + 2ND ROUND LLM.
+          // Pattern PRO : workflow done → re-trigger le même connecteur avec
+          // le result dans le system prompt → l'IA répond avec une formulation
+          // lisible (au lieu que Bibi déplie un bandeau JSON brut).
           if (attempt.auto_approved && attempt.workflow) {
             const wfId = attempt.workflow.id;
-            void executeWorkflow(wfId).catch((err) => {
-              log("workflow.auto_approved.execute.error", {
-                workflow_id: wfId,
-                error: err instanceof Error ? err.message : String(err),
+            // await execute pour pouvoir injecter le result dans le 2nd round
+            void executeWorkflow(wfId)
+              .then(async (execResult) => {
+                if (!execResult.ok || execResult.workflow.status !== "done") {
+                  log("workflow.auto_approved.execute.error", {
+                    workflow_id: wfId,
+                    error: execResult.error ?? "non-done status",
+                  });
+                  return;
+                }
+                // Récupère les results de tous les steps done
+                const { listSteps } = await import("./workflows/store.ts");
+                const { summarizeToolResult } = await import("./workflows/result_summarizer.ts");
+                const steps = listSteps(wfId);
+                const stepsSummary = steps
+                  .filter((s) => s.status === "done")
+                  .map((s) => ({ tool_id: s.tool_id, result: summarizeToolResult(s.tool_id, s.result) }));
+                if (stepsSummary.length === 0) return;
+                // 2nd round : ré-invoque le même LLM avec result en context.
+                // parseProposal=false → pas de boucle infinie de proposals.
+                // summarizeToolResult() extrait les fields utiles (subject/from/
+                // date pour Gmail, name/state pour GitHub) au lieu de balancer
+                // 175KB de HTML email au LLM qui le noyait.
+                const followupPrompt =
+                  `Tu viens de proposer un workflow qui a été auto-approuvé et exécuté. ` +
+                  `Voici les résultats EXTRAITS et FORMATÉS des steps :\n\n` +
+                  "```json\n" +
+                  JSON.stringify(stepsSummary, null, 2).slice(0, 8000) +
+                  "\n```\n\n" +
+                  `Question originale de Bibi : "${req.prompt}"\n\n` +
+                  `Réponds maintenant à Bibi en français concis, factuel. ` +
+                  `Pas de "voici un workflow" — donne directement la réponse. ` +
+                  `Pas de bloc workflow.`;
+                const followupReq: AskRequest = {
+                  ...req,
+                  prompt: followupPrompt,
+                  history: [...req.history, { role: "assistant", name: c.displayName, content }],
+                };
+                try {
+                  await runConnector(c, conversationId, followupReq, round + 100, emit, role, projectId, false);
+                } catch (err) {
+                  log("workflow.followup.error", {
+                    workflow_id: wfId,
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              })
+              .catch((err) => {
+                log("workflow.auto_approved.execute.error", {
+                  workflow_id: wfId,
+                  error: err instanceof Error ? err.message : String(err),
+                });
               });
-            });
           }
         } else if (attempt.parse_error || attempt.validation_error) {
           // Log mais ne bloque pas : l'utilisateur voit la réponse normale.

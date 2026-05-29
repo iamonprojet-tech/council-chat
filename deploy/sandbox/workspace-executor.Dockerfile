@@ -54,4 +54,12 @@ WORKDIR /workspace
 
 # Aucun ENTRYPOINT : `docker run` reçoit l'argv exacte depuis le runner
 # (cf workspace-sandbox.ts WORKSPACE_COMMAND_ARGV).
+#
+# Pas de USER non-root dans l'image : le confinement repose sur le runtime
+# `docker run` (workspace-sandbox.ts) qui impose --cap-drop=ALL +
+# --security-opt=no-new-privileges + --read-only + --network=none. Le passage
+# à un USER non-root dans l'image nécessite de refaire le git config global
+# (lié au HOME root du build) pour le nouvel UID + un test du sandbox — suivi
+# comme durcissement dédié, cf mémoire dette CI.
+# nosemgrep: dockerfile.security.missing-user.missing-user
 CMD ["git", "status", "--short"]

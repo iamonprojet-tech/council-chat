@@ -151,6 +151,7 @@ export function registerOAuthRoutes(app: FastifyInstance): void {
         error: q.error,
         error_description: q.error_description ?? null,
       });
+      // nosemgrep: javascript.express.security.audit.possible-user-input-redirect.unknown-value-in-redirect -- uiRedirect() construit TOUJOURS une URL locale (new URL("/", redirectBase())) ; q.error finit en query param encodé+tronqué, jamais en host de destination → pas d'open-redirect.
       return reply.redirect(uiRedirect(providerId, "error", q.error));
     }
     if (typeof q.code !== "string" || typeof q.state !== "string") {
@@ -219,6 +220,7 @@ export function registerOAuthRoutes(app: FastifyInstance): void {
     const valid = await getValidToken(userId, providerId);
     if (!valid) return reply.send({ connected: false, scopes: [], expires_at: null });
     const status = getOAuthStatus(userId, providerId);
+    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write -- statut OAuth sérialisé en JSON (Content-Type application/json), pas de HTML réfléchi.
     return reply.send(status);
   });
 }

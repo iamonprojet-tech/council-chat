@@ -95,17 +95,83 @@ const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
   playwright: true,
 };
 
+// Hardening 28-mai M4 — Per-tool override de requires_confirm. Permet de
+// désactiver la confirmation Bibi pour les tools read-only d'un service
+// par ailleurs sensible (gmail reads = safe vs gmail writes = confirm).
+// Si le tool_id est listé ici (false), il OVERRIDE le SERVER_REQUIRES_CONFIRM.
+// Si absent, on hérite du SERVER_REQUIRES_CONFIRM.
+//
+// Stratégie : list explicit des tools 100% read-only de chaque service
+// sensible. Tout ce qui modifie/envoie reste à requires_confirm=true (default).
+const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
+  // Gmail reads : safe, pas de side-effect.
+  "gmail.GMAIL_FETCH_EMAILS": false,
+  "gmail.GMAIL_FETCH_MESSAGE_BY_ID": false,
+  "gmail.GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": false,
+  "gmail.GMAIL_FETCH_MESSAGE_BY_THREAD_ID": false,
+  "gmail.GMAIL_LIST_THREADS": false,
+  "gmail.GMAIL_GET_THREAD": false,
+  "gmail.GMAIL_SEARCH_EMAILS": false,
+  "gmail.GMAIL_GET_PROFILE": false,
+  "gmail.GMAIL_LIST_LABELS": false,
+  "gmail.GMAIL_GET_ATTACHMENT": false,
+  // GitHub reads (Composio).
+  "github.GITHUB_GET_A_REPOSITORY": false,
+  "github.GITHUB_GET_AN_ISSUE": false,
+  "github.GITHUB_GET_A_PULL_REQUEST": false,
+  "github.GITHUB_LIST_REPOSITORY_ISSUES": false,
+  "github.GITHUB_LIST_PULL_REQUESTS": false,
+  "github.GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST": false,
+  "github.GITHUB_GET_REPOSITORY_CONTENT": false,
+};
+
 // Capability `external_write` ajoutée au niveau server pour les tools qui
 // peuvent modifier de l'état externe (au-delà du local FS / search). Important
 // pour canAutoApprove() : un seul step avec external_write → reste pending.
-// Trouvé par Gemini : sans ça, le critère blocking de canAutoApprove ne
-// déclenchait jamais pour E2B/Gmail. Granularité per-tool TBD (gmail reads
-// ne devraient pas avoir external_write, mais on est conservateur ici).
+//
+// Hardening 28-mai M4 — Per-tool override capabilities. Les reads safe de
+// gmail/github n'ont PAS external_write, donc canAutoApprove peut les
+// autoriser en bypass.
 const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "monetary" | "irreversible">> = {
   e2b: ["external_write"],
   gmail: ["external_write"],
   github: ["external_write"],
   playwright: ["external_write"],
+};
+
+// Tools read-only explicites : on retire `external_write` même si le server
+// l'a par défaut. Ces tools peuvent passer canAutoApprove.
+const PER_TOOL_READ_ONLY: ReadonlySet<string> = new Set(
+  Object.keys(PER_TOOL_REQUIRES_CONFIRM).filter((k) => PER_TOOL_REQUIRES_CONFIRM[k] === false),
+);
+
+// Hardening UX 28-mai post-test live council — Bibi a tapé "quel est mon
+// dernier mail" et tous les LLMs ont proposé un workflow gmail.GMAIL_FETCH_EMAILS
+// qui restait en pending_approval (parce que server gmail = risk=high force
+// auto-approve OFF). C'est friction inutile pour de la lecture safe.
+// Override per-tool : reads safe = risk=low → éligibles auto-approve →
+// workflow.planned direct → exec fire-and-forget → résultat retourné à l'IA
+// sans clic intermédiaire.
+const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
+  // Gmail reads safe
+  "gmail.GMAIL_FETCH_EMAILS": "low",
+  "gmail.GMAIL_FETCH_MESSAGE_BY_ID": "low",
+  "gmail.GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": "low",
+  "gmail.GMAIL_FETCH_MESSAGE_BY_THREAD_ID": "low",
+  "gmail.GMAIL_LIST_THREADS": "low",
+  "gmail.GMAIL_GET_THREAD": "low",
+  "gmail.GMAIL_SEARCH_EMAILS": "low",
+  "gmail.GMAIL_GET_PROFILE": "low",
+  "gmail.GMAIL_LIST_LABELS": "low",
+  "gmail.GMAIL_GET_ATTACHMENT": "low",
+  // GitHub reads (Composio)
+  "github.GITHUB_GET_A_REPOSITORY": "low",
+  "github.GITHUB_GET_AN_ISSUE": "low",
+  "github.GITHUB_GET_A_PULL_REQUEST": "low",
+  "github.GITHUB_LIST_REPOSITORY_ISSUES": "low",
+  "github.GITHUB_LIST_PULL_REQUESTS": "low",
+  "github.GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST": "low",
+  "github.GITHUB_GET_REPOSITORY_CONTENT": "low",
 };
 
 // Adapters qui nécessitent un credential externe : install_status reste
@@ -125,7 +191,12 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     return { count: 0, servers: [] };
   }
   bootstrapped = true;
-
+  // Hardening 28-mai — Async connect en background pour récupérer la VRAIE
+  // liste de tools (au lieu du defaultToolsHint qui est conservateur, ex.
+  // Composio Gmail = 11 hint vs 60+ live). Le connect peut prendre 1-3s par
+  // adapter ; on lance en parallèle et on re-upsert quand chacun finit.
+  // Sync upsert d'abord avec le hint (rétro-compat), puis async refresh.
+  void asyncRefreshAdaptersFromLive();
   let count = 0;
   const servers: McpServerId[] = [];
   for (const sid of listKnownServers()) {
@@ -135,13 +206,23 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     const category = SERVER_CATEGORY[sid] ?? "dev";
     const risk = SERVER_RISK[sid] ?? "low";
     const tags = SERVER_TAGS[sid] ?? [];
-    const requiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
+    const serverRequiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
     const installStatus = installStatusFor(sid);
-    const extraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
+    const serverExtraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
       const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
+      // M4 — override per-tool : reads safe (gmail/github GET) skip confirm
+      // ET skip external_write capability → éligible canAutoApprove.
+      const perToolConfirm = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
+        ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
+        : undefined;
+      const requiresConfirm = perToolConfirm !== undefined ? perToolConfirm : serverRequiresConfirm;
+      const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
+      // UX 28-mai — risk override per-tool : reads gmail/github en "low" pour
+      // auto-approve sans clic Bibi.
+      const toolRisk = PER_TOOL_RISK_OVERRIDE[tool.name] ?? risk;
       upsertEntry({
         tool_id: tool.name,
         server_id: sid,
@@ -152,7 +233,7 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
         tags,
         source: "builtin",
         install_status: installStatus,
-        risk_level: risk,
+        risk_level: toolRisk,
         requires_confirm: requiresConfirm,
       });
       count++;
@@ -163,4 +244,50 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
 
 export function _resetBootstrapForTest(): void {
   bootstrapped = false;
+}
+
+// Async refresh : pour chaque adapter qui a un install_status="ready" (creds
+// présents), connect() puis re-upsert tools_registry avec la VRAIE liste.
+// Couvre le gap defaultToolsHint vs live (ex: Composio Gmail 11 vs 60+ tools).
+// Best-effort : si un connect fail, on garde le hint.
+async function asyncRefreshAdaptersFromLive(): Promise<void> {
+  for (const sid of listKnownServers()) {
+    const adapter = getAdapter(sid);
+    if (!adapter) continue;
+    if (installStatusFor(sid) !== "ready") continue; // skip si pas de creds
+    try {
+      const c = await adapter.connect({});
+      if (!c.ok) continue;
+      const liveTools = adapter.listTools();
+      const category = SERVER_CATEGORY[sid] ?? "dev";
+      const risk = SERVER_RISK[sid] ?? "low";
+      const tags = SERVER_TAGS[sid] ?? [];
+      const serverRequiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
+      const serverExtraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
+      for (const tool of liveTools) {
+        const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
+        const perToolConfirm = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
+          ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
+          : undefined;
+        const requiresConfirm = perToolConfirm !== undefined ? perToolConfirm : serverRequiresConfirm;
+        const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
+        const toolRisk = PER_TOOL_RISK_OVERRIDE[tool.name] ?? risk;
+        upsertEntry({
+          tool_id: tool.name,
+          server_id: sid,
+          description: tool.description,
+          required_scopes: tool.requiredScopes,
+          category,
+          capabilities: [...baseCaps, ...extraCaps],
+          tags,
+          source: "builtin",
+          install_status: "ready",
+          risk_level: toolRisk,
+          requires_confirm: requiresConfirm,
+        });
+      }
+    } catch {
+      // best-effort : skip cet adapter, garder le hint
+    }
+  }
 }

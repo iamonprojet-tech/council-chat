@@ -87,3 +87,36 @@ test("gmail: id du server est 'gmail' (verrou anti-renommage)", () => {
   const a = new ComposioGmailAdapter();
   assert.equal(a.id, "gmail");
 });
+
+test("gmail: GMAIL_SEARCH_EMAILS exposé comme alias quand le listing live ne le contient pas", () => {
+  // Composio ne publie pas GMAIL_SEARCH_EMAILS via tools/list ; on simule un
+  // cache live qui ne contient QUE FETCH_EMAILS. listTools() doit ré-injecter
+  // l'alias SEARCH_EMAILS (sinon le gateway répond "unknown tool").
+  const a = new ComposioGmailAdapter();
+  (a as unknown as { toolsCache: Array<{ name: string; description: string; requiredScopes: string[] }> }).toolsCache = [
+    { name: "gmail.GMAIL_FETCH_EMAILS", description: "fetch", requiredScopes: ["gmail:read"] },
+  ];
+  const tools = a.listTools();
+  const search = tools.find((t) => t.name === "gmail.GMAIL_SEARCH_EMAILS");
+  assert.ok(search, "alias GMAIL_SEARCH_EMAILS doit être présent");
+  assert.deepEqual(search!.requiredScopes, ["gmail:read"]);
+});
+
+test("gmail: alias SEARCH non dupliqué si déjà présent dans le listing live", () => {
+  const a = new ComposioGmailAdapter();
+  (a as unknown as { toolsCache: Array<{ name: string; description: string; requiredScopes: string[] }> }).toolsCache = [
+    { name: "gmail.GMAIL_FETCH_EMAILS", description: "fetch", requiredScopes: ["gmail:read"] },
+    { name: "gmail.GMAIL_SEARCH_EMAILS", description: "search", requiredScopes: ["gmail:read"] },
+  ];
+  const count = a.listTools().filter((t) => t.name === "gmail.GMAIL_SEARCH_EMAILS").length;
+  assert.equal(count, 1, "pas de doublon d'alias");
+});
+
+test("gmail: alias non ajouté si la cible FETCH_EMAILS absente du listing", () => {
+  const a = new ComposioGmailAdapter();
+  (a as unknown as { toolsCache: Array<{ name: string; description: string; requiredScopes: string[] }> }).toolsCache = [
+    { name: "gmail.GMAIL_GET_PROFILE", description: "profile", requiredScopes: ["gmail:read"] },
+  ];
+  const search = a.listTools().find((t) => t.name === "gmail.GMAIL_SEARCH_EMAILS");
+  assert.equal(search, undefined, "pas d'alias sans cible");
+});

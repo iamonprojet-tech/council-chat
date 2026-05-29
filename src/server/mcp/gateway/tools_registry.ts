@@ -193,13 +193,19 @@ export function upsertEntry(input: UpsertEntryInput): ToolRegistryEntry {
     ...(input.capabilities ?? []),
     ...(forcedPolicy?.capabilities ?? []),
   ]));
+  // Priorité : forcedPolicy > input explicite > existing > calcul depuis capabilities.
+  // Hardening 28-mai — input.requires_confirm PRIME sur existing pour permettre
+  // PER_TOOL_REQUIRES_CONFIRM/PER_TOOL_RISK_OVERRIDE de flipper les valeurs au
+  // boot après changement de code (sinon UI override Bibi écrase le PER_TOOL).
+  // En pratique : forcedPolicy reste prioritaire, donc les overrides UI passent
+  // par ce chemin si stockés dans FORCED_DEV_TOOL_POLICY.
   const requires_confirm =
     forcedPolicy
       ? true
-      : existing !== undefined
-      ? existing.requires_confirm === 1
       : input.requires_confirm !== undefined
       ? input.requires_confirm
+      : existing !== undefined
+      ? existing.requires_confirm === 1
       : capabilities.includes("monetary") || capabilities.includes("irreversible");
   const risk_level = forcedPolicy?.risk_level ?? input.risk_level ?? "low";
 

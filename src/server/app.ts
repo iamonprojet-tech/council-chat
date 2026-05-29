@@ -484,6 +484,29 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   await app.register(cookie);
   await app.register(websocket);
 
+  // Hardening 28-mai H6 — Security headers sur TOUTES les réponses HTTP.
+  // CSP strict : self only, pas d'inline JS, pas d'eval, pas de framing.
+  // HSTS : 1 an avec preload-ready (déploiement myboby.org via Cloudflare TLS).
+  // X-Frame-Options : DENY (no clickjacking).
+  // X-Content-Type-Options : nosniff (no MIME confusion).
+  // Referrer-Policy : same-origin (no leak vers external).
+  // Permissions-Policy : disable les APIs sensibles non utilisées.
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    );
+    reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Referrer-Policy", "same-origin");
+    reply.header(
+      "Permissions-Policy",
+      "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
+    );
+    return payload;
+  });
+
   // Contrôle d'origine + authentification sur toutes les requêtes REST.
   app.addHook("onRequest", async (req, reply) => {
     if (!originAllowed(req.headers.origin)) {

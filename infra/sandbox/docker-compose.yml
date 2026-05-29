@@ -10,9 +10,14 @@ services:
     hostname: sandbox
 
     # Sécurité conteneur ---------------------------------------------------
+    # Hardening session 28-mai H3 — `seccomp=unconfined` retiré.
+    # Docker default seccomp profile bloque ~50 syscalls dangereux (ptrace,
+    # kexec_load, mount, reboot, modules, etc.). C'était une dette : AGENTS.md
+    # promet "sans privilèges étendus" et unconfined contredit ça.
+    # Si un agent IA a besoin d'un syscall bloqué (rare), créer un custom
+    # seccomp profile dans infra/sandbox/seccomp.json plutôt que tout ouvrir.
     security_opt:
       - no-new-privileges:true
-      - seccomp=unconfined
     cap_drop:
       - ALL
     cap_add:

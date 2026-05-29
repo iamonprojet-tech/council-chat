@@ -500,6 +500,7 @@ function defaultOnError(
   ctx: { state: JobState; jobId?: string },
 ): void {
   console.error(
+    // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring -- template literal de log interne (état/jobId internes), pas de format string contrôlée par un attaquant.
     `[jobs.pipeline] erreur état=${ctx.state} job=${ctx.jobId ?? "?"}:`,
     err,
   );

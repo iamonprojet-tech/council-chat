@@ -170,6 +170,7 @@ def chat_completion(
         method="POST",
     )
     try:
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- provider.chat_url provient de la config LLM interne (endpoints connus), pas d'un input utilisateur → pas de SSRF.
         with urllib.request.urlopen(req, timeout=provider.timeout_seconds) as res:
             raw = res.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as err:
@@ -182,4 +183,3 @@ def chat_completion(
         raise RuntimeError(f"unexpected chat completion response: {raw[:1000]}") from err
     usage = data.get("usage", {})
     return str(content), usage if isinstance(usage, dict) else {}
-

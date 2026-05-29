@@ -122,7 +122,12 @@ export function buildAgencySection(): string {
   } catch {
     entries = [];
   }
-  const ready = entries
+  // Hardening 28-mai — round-robin par server_id pour garantir que chaque
+  // service avec un adapter ready apparaisse dans la liste (sinon les services
+  // avec 11 tools genre gmail bouffent toute la quota, ou pire, sont absents
+  // si triés en fin par risk=high). Pattern : top 3 tools par server, jusqu'à
+  // un cap global de 60 tools — assure couverture + reste sous budget tokens.
+  const allReady = entries
     .filter((e) => e.install_status === "ready")
     .sort((a, b) => {
       const r = rankRisk(a.risk_level) - rankRisk(b.risk_level);
@@ -130,8 +135,28 @@ export function buildAgencySection(): string {
       const c = a.category.localeCompare(b.category);
       if (c !== 0) return c;
       return a.tool_id.localeCompare(b.tool_id);
-    })
-    .slice(0, 30);
+    });
+  const byServer = new Map<string, ToolRegistryEntry[]>();
+  for (const e of allReady) {
+    const arr = byServer.get(e.server_id) ?? [];
+    arr.push(e);
+    byServer.set(e.server_id, arr);
+  }
+  const ready: ToolRegistryEntry[] = [];
+  const PER_SERVER_CAP = 4; // assure couverture des services hétérogènes
+  const GLOBAL_CAP = 60;
+  // 1re passe : top N par server (round-robin équitable)
+  for (let i = 0; i < PER_SERVER_CAP && ready.length < GLOBAL_CAP; i++) {
+    for (const [, list] of byServer) {
+      if (list[i] && ready.length < GLOBAL_CAP) ready.push(list[i]!);
+    }
+  }
+  // 2e passe : reste si budget non saturé (servers avec plus de PER_SERVER_CAP tools)
+  for (const [, list] of byServer) {
+    for (let i = PER_SERVER_CAP; i < list.length && ready.length < GLOBAL_CAP; i++) {
+      ready.push(list[i]!);
+    }
+  }
 
   const toolsBlock = ready.length === 0
     ? "(aucun tool installé pour l'instant — propose un workflow vide ou réponds normalement)"
