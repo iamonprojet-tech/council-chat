@@ -1587,3 +1587,20 @@ modules `council/` morts (chargés seulement par smoke.ts).
   morts), auto-sélection mode depuis le routing.
 
 **Stack PR non mergée** : #83 → #84 (P0) → #85 (P1 + câblage direct) → #86 (P2).
+
+### DÉPLOIEMENT PROD (29-mai, suite) — stack frontier mergée + boby redémarré
+- **Merge** : #83 (hardening) mergé → main (`1171df8`). Stack #84/#85/#86 cassée
+  par GitHub (auto-close des PR dont la base est supprimée) → consolidée : #86
+  retargeté sur main (contenait toute la chaîne P0+P1+P2, merge **sans conflit**)
+  et mergé (`4e6f632`). #84 auto-close, #85 fermée (superseded). Branches nettoyées.
+- **Restart** : ancien serveur PID 3520256 (`node src/server/index.ts`, détaché
+  PPID=1, :8787) arrêté SIGTERM → relancé via `setsid` (recharge `.env` via
+  `process.loadEnvFile()`), rebuild `dist/web` (vite). Nouveau PID 3854125, PPID=1.
+- **Vérif live** : myboby.org → 200 ; routes P1 `/api/agentic/run` + P2
+  `/api/council/route` → 401 (existent = nouveau code) ; memory_v2 réindexée
+  (3615 chunks) ; health monitor + auto-repair ON.
+- **Flags prod** : `autonomy.daemon.enabled=true` (**décision Bibi : laissé ON** —
+  daemon démarré, 1er cycle a proposé 1 workflow pending_approval) ; `agentic.loop.enabled`
+  unset→OFF (P1 gated, flip = Bibi) ; `council.consensus.enabled` unset→ON (code,
+  additif) ; `council.chatham_house.enabled` unset→OFF.
+- NB : Telegram OFF (TELEGRAM_BOT_TOKEN absent du .env, état préexistant inchangé).
