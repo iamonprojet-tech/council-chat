@@ -44,15 +44,19 @@ export async function scanPrs(repoCwd?: string): Promise<Signal[]> {
         severity: "medium",
         summary: `PR #${pr.number} "${pr.title.slice(0, 60)}" : ${failing.length} check(s) en échec (${names})`,
         dedupKey: `pr_check:${pr.number}`,
+        // Action proposée EXÉCUTABLE : recherche web sur les checks CI en échec
+        // (souvent une erreur connue : tsc, lint, action tierce). tavily.search
+        // = low-risk, no-confirm, live. Le résumé porte déjà le diagnostic.
         suggested_workflow: {
-          goal: `Alerter Bibi des CI checks en échec sur la PR #${pr.number}`,
-          summary: `PR #${pr.number} : ${failing.length} check(s) en échec`,
+          goal: `Diagnostiquer les CI checks en échec de la PR #${pr.number}`,
+          summary: `Recherche diagnostic CI : PR #${pr.number} (${names})`,
           steps: [
             {
               step: 1,
-              tool_id: "telegram.send_message",
+              tool_id: "tavily.search",
               args: {
-                text: `🔴 boby : PR #${pr.number} "${pr.title.slice(0, 60)}" — ${failing.length} CI checks en échec (${names}).`,
+                query: `GitHub Actions CI failure ${names} cause et fix`,
+                max_results: 5,
               },
               depends_on: [],
             },
