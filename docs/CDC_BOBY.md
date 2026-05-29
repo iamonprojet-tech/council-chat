@@ -1676,3 +1676,14 @@ ownership déjà checké, header mono-tenant, seq-race impossible en node:sqlite
 **Gates** : 6 fichiers de test neufs/étendus ; suite **25/25** ; `tsc` 0 ; semgrep
 security-audit 0 ; gitleaks 0 (hors 3 fixtures baseline pré-existantes) ;
 cross-review OpenRouter (gemini-2.5-pro) 0 CRITICAL ; review adversariale → 1 fix.
+
+### Flip agentic.loop.enabled=ON (décision Bibi, 29-mai, post-L1)
+Après livraison + déploiement + vérif live de L1, Bibi a donné le go explicite :
+**`agentic.loop.enabled` flippé à `true` en prod** (setSetting + audit
+`agentic.loop.flag_changed`). Effectif sans restart (le flag est relu à chaque
+tour par orchestrator.ts). Vérifié : avec l'env serveur, `isAgenticLoopEnabled()=true`
+ET `resolveDriver()=anthropic/claude-opus-4.8`. Le mode `direct` du chat passe
+désormais par la boucle agentique (function-calling natif, exécution d'outils)
+au lieu du fan-out council. Garde-fous actifs : `requires_confirm`→pause+reprise,
+ASI01 high→bloqué, caps 8 itér/24 appels. group/debate/discussion inchangés.
+Réversible : setSetting `agentic.loop.enabled=false`.
