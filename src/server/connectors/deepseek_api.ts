@@ -23,9 +23,9 @@ import {
 const DIRECT_KEY = process.env.DEEPSEEK_API_KEY || "";
 const DIRECT_BASE = "https://api.deepseek.com/v1";
 const DIRECT_MODEL = "deepseek-chat";
-// Refresh 2026-05-29 (vérifié dans le catalogue OpenRouter live) : v4-flash =
-// dernière génération DeepSeek + plus rapide que v3.2 (demande Bibi : "deepseek = v4").
-const OR_MODEL = process.env.DEEPSEEK_OPENROUTER_MODEL || "deepseek/deepseek-v4-flash";
+// Refresh 2026-05-29 : v4-pro = flagship DeepSeek v4 (le plus fort, vérifié live).
+// Alternative vitesse : deepseek/deepseek-v4-flash. Override via env.
+const OR_MODEL = process.env.DEEPSEEK_OPENROUTER_MODEL || "deepseek/deepseek-v4-pro";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();

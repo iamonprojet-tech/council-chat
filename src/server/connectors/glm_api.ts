@@ -21,9 +21,10 @@ import {
 const DIRECT_KEY = process.env.GLM_API_KEY || process.env.ZAI_API_KEY || "";
 const DIRECT_BASE = "https://api.z.ai/api/paas/v4";
 const DIRECT_MODEL = "glm-4-6";
-// Refresh 2026-05-29 : `z-ai/glm-5.1` n'existait PAS dans le catalogue
-// OpenRouter (404 → échec fatal = "timeout" côté Bibi). Vrai dernier = glm-4.7.
-const OR_MODEL = process.env.GLM_OPENROUTER_MODEL || "z-ai/glm-4.7";
+// Refresh 2026-05-29 : glm-5.1 = dernière version z-ai sur OpenRouter (vérifié
+// live, reasoning-lourd). NB : mon 1er passage l'avait downgradé à tort en
+// glm-4.7 (scan catalogue tronqué). Override env.
+const OR_MODEL = process.env.GLM_OPENROUTER_MODEL || "z-ai/glm-5.1";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();

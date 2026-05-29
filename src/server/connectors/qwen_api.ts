@@ -23,9 +23,9 @@ import {
 const DIRECT_KEY = process.env.DASHSCOPE_API_KEY || "";
 const DIRECT_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 const DIRECT_MODEL = "qwen3.6-plus";
-// Refresh 2026-05-29 : `qwen/qwen3.6-plus` n'existait PAS dans le catalogue
-// OpenRouter (404 → échec fatal = "timeout" côté Bibi). Vrai flagship = qwen3-max.
-const OR_MODEL = process.env.QWEN_OPENROUTER_MODEL || "qwen/qwen3-max";
+// Refresh 2026-05-29 : qwen3.7-max = dernière version Qwen sur OpenRouter
+// (vérifié génération réelle live, > qwen3-max > qwen3.6-plus). Override env.
+const OR_MODEL = process.env.QWEN_OPENROUTER_MODEL || "qwen/qwen3.7-max";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();
