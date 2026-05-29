@@ -1445,3 +1445,56 @@ Wall-time effectif   : 1 nuit (8h target)
 - **Extension Chrome bridge serveur-side adapter** : exposer
   extension.dom_click/dom_fill/screenshot comme tools MCP. Permet pilotage
   navigateur Bibi sans creds API.
+
+---
+
+## SESSION 2026-05-29 (nuit) — Audit frontier + P0 filet de sécurité (Claude Opus 4.8)
+
+### Contexte
+Demande Bibi : "améliore structurellement et techniquement boby pour qu'il
+rivalise avec les plus gros" + "que les IA soient les meilleures, plus rapides,
+moins de timeouts". Audit multi-agents (workflow 41 agents, 10 dimensions,
+vérif adversariale) → thèse : défense déjà niveau frontier, mais 3 écarts
+agentiques (boucle ReAct figée fail-fast, tool-calling regex, modules débat
+morts) + gate qualité creux.
+
+### Livré (branche `chore/frontier-p0-safety-net`, PR #84 sur base #83)
+**P0 — filet de sécurité réel (CI GitHub verte vérifiée)**
+- `scripts/test-all.mjs` : découverte récursive 73 fichiers / 21 dossiers (vs
+  32 avant), `--test-force-exit` (fix faux-hang buildApp), `--test-timeout`,
+  BOBY_DB_PATH temp isolé (avant : tests contre la base PROD).
+- `package.json` script `test` câblé. `.github/workflows/ci.yml` : 3 jobs
+  required (tsc/test/build), SHA-pinned, SKIP_FS_INTEGRATION pour réseau.
+- `index.ts` : handlers unhandledRejection/uncaughtException (log+audit+exit1).
+
+**Bugs PROD trouvés en allumant les tests jamais lancés**
+- `telegram/history.ts` : ORDER BY id(UUID aléatoire) → désordre messages.
+  Fix tie-break `rowid`.
+- `telegram/conversational.ts` : spawnClaudeCapture sur `exit` au lieu de
+  `close` → sortie LLM tronquée. Fix.
+- 2 tests périmés réalignés (perf_mode quantizations, composio slugs+admin).
+
+**Refresh modèles council** (6 connecteurs OpenRouter, IDs vérifiés HTTP 200)
+- deepseek→v4-flash, qwen→qwen3-max, glm→glm-4.7, grok→4.3, mistral→large-2512.
+- NB : qwen3.6-plus/glm-5.1 répondaient AUSSI 200 → pas un bug 404 (diagnostic
+  initial corrigé). Upgrade de version, pas fix de modèle mort.
+
+### Décisions / constats verrouillés
+- CodeQL retiré de la CI sécu : repo privé + GHAS non acheté (HTTP 422).
+- Daemon autonomie = propose-only (pending_approval), default OFF. NON activé
+  cette nuit (décision Bibi requise — comportement autonome non surveillé).
+- Migration CLI→OpenRouter NON faite : risquée sans surveillance (4 connecteurs
+  live). Les CLI (claude/codex/gemini/kimi) ont des binaires sur le VPS, pas sur
+  le runner CI ; timeouts 120s ; pas de flag --model.
+
+### Reste à faire (roadmap frontier, ordre de priorité)
+P1 Boucle agentique self-healing (executor plan→act→observe→correct) + native
+function-calling (openrouter_base, remplace le parsing ```workflow``` regex).
+P2 Câbler les ~25KB modules débat morts (council/ : consensus/vote/Chatham-House)
++ routing par intention + tracking coût/tokens.
+P3 Mémoire : cap+compaction fenêtre contexte (bug overflow latent) + consolidation
+auto + retrieval hybride embeddings (sqlite-vec/RRF).
+P4 Découpe monolithes (db.ts 2524, app.ts 1981) + UX (régénérer/retry/optimistic)
++ trancher les 3 UIs concurrentes.
+Migration CLI→OpenRouter (claude-opus-4.8, gpt-5.2, gemini-3.1-pro, kimi-k2.6 —
+tous dispo OpenRouter) pour fiabilité + "tous les meilleurs via 1 API".
