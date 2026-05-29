@@ -44,6 +44,12 @@ jobs:
   test:
     name: Tests (node:test, 21 dossiers)
     runs-on: ubuntu-latest
+    env:
+      # Les tests [integration] filesystem spawnent un vrai serveur MCP via npx
+      # (réseau registry npm) → impossible sur le runner hosted. Skip en CI ;
+      # ils tournent sur le VPS où le serveur est dispo. La logique pure
+      # (defaultHint, safety patterns, isolation pool) reste testée.
+      SKIP_FS_INTEGRATION: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
