@@ -1626,3 +1626,13 @@ Lancement = `setsid node src/server/index.ts` depuis `~/council-chat` (recharge 
 **Suivi** : erreur interne récurrente "missing required scopes: fs:read/fs:write"
 (12×/h) détectée par l'autonomie — vrai bug interne à investiguer (qqch appelle
 les tools filesystem sans scopes accordés). Telegram OFF (pas de token .env).
+
+### Fix root-cause — pollution logs de test (#90, live)
+L'"erreur récurrente fs:read/fs:write 12×/h" remontée par l'autonomie n'était PAS
+un bug prod : le logger écrivait dans `data/logs` en dur, donc la suite de tests
+(qui monte l'app + lance des workflows projet échouant volontairement sur les
+scopes) polluait le log PROD, que le scanner autonomie lisait comme un error
+burst → fausses propositions. Fix : `BOBY_LOG_DIR` (logger + test-all.mjs isole
+en temp, comme BOBY_DB_PATH). Preuve : `npm test` (25/25) ne modifie plus
+`data/logs` prod (312→312). Serveur redémarré (PID PPID=1, :8787, myboby 200).
+Les ~39 erreurs déjà présentes vieillissent hors fenêtre 1h (pas de spam, dédup).
