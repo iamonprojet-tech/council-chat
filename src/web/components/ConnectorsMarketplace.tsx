@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
-import { 
-  Search, 
-  ExternalLink, 
-  CheckCircle2, 
-  PlusCircle, 
-  ShieldCheck, 
-  Cpu, 
+import {
+  Search,
+  ExternalLink,
+  CheckCircle2,
+  PlusCircle,
+  ShieldCheck,
+  Cpu,
   Globe,
   Lock,
   Zap,
@@ -32,15 +32,15 @@ export interface MarketplaceEntry {
 }
 
 const CATEGORIES = [
-  { id: "all", label: "All Connectors" },
-  { id: "dev", label: "Development" },
+  { id: "all", label: "Tous" },
+  { id: "dev", label: "Développement" },
   { id: "comms", label: "Communication" },
-  { id: "productivity", label: "Productivity" },
-  { id: "data", label: "Data & Storage" },
-  { id: "media", label: "Media & AI" },
-  { id: "search", label: "Search" },
+  { id: "productivity", label: "Productivité" },
+  { id: "data", label: "Données & Stockage" },
+  { id: "media", label: "Média & IA" },
+  { id: "search", label: "Recherche" },
   { id: "business", label: "Business" },
-  { id: "automation", label: "Automation" },
+  { id: "automation", label: "Automatisation" },
 ];
 
 export function ConnectorsMarketplace(): React.ReactElement {
@@ -50,6 +50,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<MarketplaceEntry | null>(null);
   const [busy, setBusy] = useState(false);
+  const [installErr, setInstallErr] = useState<string | null>(null);
   const [formData, setFormData] = useState({ api_key: "", mcp_url: "" });
 
   const fetchData = async () => {
@@ -73,6 +74,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
   const handleInstall = async () => {
     if (!selected) return;
     setBusy(true);
+    setInstallErr(null);
     try {
       const res = await api.installMarketplaceConnector(selected.id, formData);
       if (res.ok) {
@@ -80,8 +82,10 @@ export function ConnectorsMarketplace(): React.ReactElement {
         setFormData({ api_key: "", mcp_url: "" });
         fetchData();
       } else {
-        alert("Installation failed: " + (res as any).error);
+        setInstallErr((res as { error?: string }).error ?? "échec de l'installation");
       }
+    } catch (e) {
+      setInstallErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -89,29 +93,29 @@ export function ConnectorsMarketplace(): React.ReactElement {
 
   const filtered = marketplace.filter(item => {
     const matchesFilter = filter === "all" || item.category === filter;
-    const matchesSearch = item.name.toLowerCase().includes(search.toLowerCase()) || 
+    const matchesSearch = item.name.toLowerCase().includes(search.toLowerCase()) ||
                          item.description.toLowerCase().includes(search.toLowerCase());
     return matchesFilter && matchesSearch;
   });
 
-  if (loading) return <div className="p-8 text-muted">Loading marketplace...</div>;
+  if (loading) return <div className="p-8 text-muted">Chargement du marketplace…</div>;
 
   return (
     <div className="connectors-marketplace p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2 text-text">
-            <Globe className="text-accent" /> Connectors Marketplace
+            <Globe className="text-accent" /> Marketplace de connecteurs
           </h1>
-          <p className="text-muted text-sm">Discover and connect 30+ services to boost your council's capabilities.</p>
+          <p className="text-muted text-sm">Découvre et connecte des services pour étendre les capacités de ton council.</p>
         </div>
-        
+
         <div className="flex gap-2">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" size={16} />
-            <input 
+            <input
               className="bg-panel border border-border rounded-lg pl-10 pr-4 py-2 text-sm w-64 text-text"
-              placeholder="Search connectors..."
+              placeholder="Rechercher un connecteur..."
               value={search}
               onChange={e => setSearch(e.target.value)}
             />
@@ -125,8 +129,8 @@ export function ConnectorsMarketplace(): React.ReactElement {
             key={cat.id}
             onClick={() => setFilter(cat.id)}
             className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap border ${
-              filter === cat.id 
-                ? "bg-accent text-accent-foreground border-accent" 
+              filter === cat.id
+                ? "bg-accent text-accent-foreground border-accent"
                 : "bg-panel border-border text-muted hover:border-text"
             }`}
           >
@@ -137,9 +141,9 @@ export function ConnectorsMarketplace(): React.ReactElement {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map(item => (
-          <div 
+          <div
             key={item.id}
-            onClick={() => setSelected(item)}
+            onClick={() => { setSelected(item); setInstallErr(null); }}
             className="group bg-panel border border-border rounded-2xl p-5 hover:border-accent/50 hover:shadow-xl hover:shadow-accent/5 transition-all cursor-pointer flex flex-col justify-between"
           >
             <div className="space-y-4">
@@ -154,12 +158,12 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     item.status === 'pending' ? 'bg-amber/10 text-amber border border-amber/20' :
                     'bg-cc-bg-deep text-muted border border-border-soft'
                   }`}>
-                    {item.coming_soon ? 'Bientôt' : item.status === 'ready' ? 'Configured' : item.status === 'pending' ? 'Pending' : 'Not Connected'}
+                    {item.coming_soon ? 'Bientôt' : item.status === 'ready' ? 'Configuré' : item.status === 'pending' ? 'En attente' : 'Non connecté'}
                   </span>
-                  {item.free_tier && !item.coming_soon && <span className="text-[9px] font-bold text-accent uppercase tracking-tighter">Free Tier</span>}
+                  {item.free_tier && !item.coming_soon && <span className="text-[9px] font-bold text-accent uppercase tracking-tighter">Gratuit</span>}
                 </div>
               </div>
-              
+
               <div>
                 <h3 className="font-bold text-lg group-hover:text-accent transition-colors text-text">{item.name}</h3>
                 <p className="text-xs text-muted line-clamp-2 mt-1">{item.description}</p>
@@ -187,7 +191,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/90 backdrop-blur-md">
           <div className="bg-panel border border-border rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in zoom-in duration-200">
             <div className="relative p-8 space-y-6">
-              <button 
+              <button
                 onClick={() => setSelected(null)}
                 className="absolute top-6 right-6 text-muted hover:text-text"
               >
@@ -219,7 +223,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
 
               <div className="bg-cc-bg-deep rounded-2xl p-4 border border-border-soft space-y-3">
                 <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest flex items-center gap-2">
-                  <Filter size={10} /> Capability Preview
+                  <Filter size={10} /> Aperçu des capacités
                 </h4>
                 <div className="grid grid-cols-2 gap-2">
                   {selected.tools_preview.map(tool => (
@@ -237,6 +241,12 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 </div>
               )}
 
+              {installErr && (
+                <div className="bg-red/5 border border-red/20 rounded-xl px-3 py-2 text-xs text-red">
+                  ⚠ {installErr}
+                </div>
+              )}
+
               <div className="space-y-4 pt-2">
                 {selected.coming_soon ? (
                   <div className="p-6 bg-cc-bg-deep border border-border-soft rounded-2xl space-y-3 text-center">
@@ -249,21 +259,21 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 ) : selected.auth_type === 'native' ? (
                   <div className="p-4 bg-green/5 border border-green/20 rounded-2xl text-center space-y-2">
                     <CheckCircle2 className="mx-auto text-green" size={32} />
-                    <div className="font-bold text-green">Connector is ready</div>
-                    <p className="text-xs text-green/70">This service is already natively configured in Boby.</p>
+                    <div className="font-bold text-green">Connecteur prêt</div>
+                    <p className="text-xs text-green/70">Ce service est déjà configuré nativement dans boby.</p>
                   </div>
                 ) : selected.auth_type === 'api_key' ? (
                   <div className="space-y-4">
                     <div className="space-y-2">
                       <label className="text-xs font-bold text-muted uppercase flex justify-between">
-                        API Key / Token
+                        Clé API / Token
                         {selected.auth_help_url && (
                           <a href={selected.auth_help_url} target="_blank" rel="noreferrer" className="text-accent flex items-center gap-1 hover:underline">
-                            Get key <ExternalLink size={10} />
+                            Obtenir une clé <ExternalLink size={10} />
                           </a>
                         )}
                       </label>
-                      <input 
+                      <input
                         type="password"
                         autoFocus
                         className="w-full bg-cc-bg-deep border border-border rounded-xl p-3 text-sm focus:border-accent outline-none transition-colors text-text"
@@ -272,48 +282,48 @@ export function ConnectorsMarketplace(): React.ReactElement {
                         onChange={e => setFormData({...formData, api_key: e.target.value})}
                       />
                     </div>
-                    <button 
+                    <button
                       onClick={handleInstall}
                       disabled={busy || !formData.api_key}
                       className="w-full btn btn--primary py-3 rounded-xl font-bold flex items-center justify-center gap-2"
                     >
-                      {busy ? "Saving..." : "Connect " + selected.name}
+                      {busy ? "Enregistrement…" : "Connecter " + selected.name}
                     </button>
                   </div>
                 ) : selected.auth_type === 'mcp_url' ? (
                   <div className="space-y-4">
                     <div className="space-y-2">
-                      <label className="text-xs font-bold text-muted uppercase">MCP Endpoint / Command</label>
-                      <input 
+                      <label className="text-xs font-bold text-muted uppercase">Endpoint / Commande MCP</label>
+                      <input
                         className="w-full bg-cc-bg-deep border border-border rounded-xl p-3 text-sm font-mono text-text"
                         value={formData.mcp_url || selected.mcp_url}
                         onChange={e => setFormData({...formData, mcp_url: e.target.value})}
                       />
                       <p className="text-[10px] text-muted italic">Transport: {selected.mcp_transport}</p>
                     </div>
-                    <button 
+                    <button
                       onClick={handleInstall}
                       disabled={busy}
                       className="w-full btn btn--primary py-3 rounded-xl font-bold flex items-center justify-center gap-2"
                     >
-                      {busy ? "Installing..." : "Install MCP Server"}
+                      {busy ? "Installation…" : "Installer le serveur MCP"}
                     </button>
                   </div>
                 ) : selected.auth_type === 'oauth' ? (
                   <div className="p-6 bg-amber/5 border border-amber/20 rounded-2xl space-y-4">
                     <div className="flex items-center gap-3 text-amber">
                       <ShieldCheck size={24} />
-                      <div className="font-bold">OAuth 2.0 Notice</div>
+                      <div className="font-bold">Note OAuth 2.0</div>
                     </div>
                     <p className="text-xs text-amber/80 leading-relaxed">
-                      OAuth requires a public Boby URL for redirect callbacks. 
-                      For now, please use a Personal Access Token (PAT) via the standard API Key method if available.
+                      OAuth nécessite une URL publique boby pour les callbacks de redirection.
+                      En attendant, utilise un Personal Access Token (PAT) via la méthode Clé API si disponible.
                     </p>
                     {selected.auth_help_url && (
-                      <a 
-                        href={selected.auth_help_url} 
-                        target="_blank" 
-                        rel="noreferrer" 
+                      <a
+                        href={selected.auth_help_url}
+                        target="_blank"
+                        rel="noreferrer"
                         className="btn btn--sm w-full flex items-center justify-center gap-2"
                       >
                         Documentation <ExternalLink size={12} />
@@ -323,19 +333,19 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 ) : selected.auth_type === 'browser_agent' ? (
                   <div className="p-6 bg-accent/5 border border-accent/20 rounded-2xl space-y-4 text-center">
                     <Cpu className="mx-auto text-accent" size={32} />
-                    <div className="font-bold text-accent">Browser Agent Service</div>
+                    <div className="font-bold text-accent">Service Browser Agent</div>
                     <p className="text-xs text-accent/70 leading-relaxed">
-                      This service has no public API. The council will interact with it using the autonomous browser agent. 
-                      No initial configuration required.
+                      Ce service n'a pas d'API publique. Le council interagira via l'agent navigateur autonome.
+                      Aucune configuration initiale requise.
                     </p>
                   </div>
                 ) : null}
-                
-                <button 
+
+                <button
                   onClick={() => setSelected(null)}
                   className="w-full text-xs text-muted hover:text-text py-2 transition-colors"
                 >
-                  Cancel
+                  Annuler
                 </button>
               </div>
             </div>
