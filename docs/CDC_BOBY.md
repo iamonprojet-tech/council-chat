@@ -1530,3 +1530,38 @@ boby. Le serveur actuel (PID via tmux) n'a PAS ces changements.
 
 **PROCHAINE SESSION (conv neuve)** : P1 boucle agentique self-healing
 (plan→act→observe→correct + native function-calling). Commencer par un design.
+
+## SESSION 2026-05-29 (suite) — P1 boucle agentique self-healing (Claude Opus 4.8)
+
+### Contexte
+Reprise frontier, go-ahead Bibi « démarre P1 ». Design d'abord (règle AGENTS.md
+§5 spec) : `docs/spec/P1_AGENTIC_LOOP.md`.
+
+### Livré (branche `feat/frontier-p1-agentic-loop`, PR #85 sur base #84)
+Additif, **gated OFF** (`agentic.loop.enabled`), `src/server/safety/` NON touché.
+- **Function-calling natif** : `connectors/openrouter_base.ts` +
+  `chatCompletionWithTools()` (non-stream, `tools`/`tool_calls` structurés).
+  Remplace le parsing regex ` ```workflow ```.
+- **Boucle self-healing** : `agentic/loop.ts` plan→act→observe→correct. Le modèle
+  voit le résultat/erreur de chaque outil et corrige (fin du fail-fast DAG).
+  ASI01 `detect()` réutilisé (high→bloqué), pause `needs_confirm` sur
+  requires_confirm (Bibi autorisateur), caps itérations/tool_calls, AbortSignal.
+- `agentic/tool_specs.ts` (registry→specs OpenAI, sanitize tool_id + reverse map),
+  `agentic/driver.ts` (ToolDriver live OpenRouter + injectable mock),
+  `agentic/routes.ts` (`POST /api/agentic/run`, test_mode=dry-run mocké).
+- `workflows/dispatch.ts` : dispatcher partagé extrait d'executor.ts (source
+  unique LIVE_INTEGRATIONS, dédupliqué avec routes_v2.ts).
+
+### Gates (vérifiés)
+30 tests nouveaux ; suite complète **22/22 dossiers** ; tsc 0 ; semgrep
+security-audit 0 ; gitleaks 0 ; cross-review (OpenRouter gemini) 0 CRITICAL.
+
+### Décisions / dette
+- Schéma d'args générique `{args:object}` v1 (registry n'a pas de JSON Schema
+  par outil) → schémas réels = P1.1.
+- Activation live (mode direct → boucle) = flip flag, **décision Bibi** (comme
+  daemon autonomie). v1 livre la capability gated, pas l'activation.
+- Slug driver `BOBY_AGENTIC_DRIVER_MODEL` (défaut `anthropic/claude-opus-4.8`)
+  à vérifier en live (HTTP 200 + tools) avant flip ON.
+- Reste P1.x : reprise boucle post-approbation, persistance DB des runs,
+  câblage orchestrator. Puis P2 (modules débat morts) / P3 (mémoire) / P4 (monolithes).
