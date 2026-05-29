@@ -1636,3 +1636,43 @@ burst → fausses propositions. Fix : `BOBY_LOG_DIR` (logger + test-all.mjs isol
 en temp, comme BOBY_DB_PATH). Preuve : `npm test` (25/25) ne modifie plus
 `data/logs` prod (312→312). Serveur redémarré (PID PPID=1, :8787, myboby 200).
 Les ~39 erreurs déjà présentes vieillissent hors fenêtre 1h (pas de spam, dédup).
+
+### SESSION 2026-05-29 (suite) — L1 « boucle agentique RÉELLE » (PR ouverte)
+Levier 1 du brief `docs/briefs/PR-SURPUISSANT-ROADMAP.md` (Claude Opus 4.8).
+Branche `feat/frontier-p1x-agentic-real`, additif, **gated `agentic.loop.enabled`
+(OFF)**, `src/server/safety/` jamais touché (detect() consommé seulement).
+
+- **L1.1 — schémas d'args RÉELS par outil** : `agentic/curated_tool_schemas.ts`
+  (map curée JSON Schema, dérivée des sets d'args réels des adapters : tavily,
+  gh.*, npm.test, filesystem.*). `tool_specs.ts` utilise le schéma curé (args à
+  PLAT) si présent, sinon générique `{args}` ; la bundle expose `flatFns`. Fini
+  le « le modèle devine » sur les outils high-value.
+- **L1.2 — reprise après approbation** : `loop.ts` refactoré en MACHINE D'ÉTAT
+  resumable (`driveLoop(state)`, état {messages, iteration, totalToolCalls,
+  queue} sérialisable). `needs_confirm` persiste l'état (RunRecorder) ;
+  `resumeAgenticLoop()` reconstruit + CONTINUE après décision Bibi (avant : la
+  boucle s'arrêtait). Re-check ASI01 à la reprise (defense-in-depth). Invariant
+  OpenAI (chaque tool_call a son message tool avant le complete suivant) tenu
+  même avec 2 outils `requires_confirm` dans le même tour.
+- **L1.3 — persistance + trace cockpit** : tables `agentic_runs` +
+  `agentic_run_events` (db.ts), `store.ts` (allowlist UPDATE H5), `run_recorder.ts`,
+  routes `GET /api/agentic/runs(/:id)` + `POST /api/agentic/runs/:id/approve`
+  (miroir workflows/approve : decideConfirm → resume). Panneau `AgenticRunsPanel`
+  (nav 🤖, polling REST comme #87) : trace plan→act→observe + boutons
+  Approuver/Refuser sur pause.
+- **L1.4 — slug driver vérifié LIVE** (`scripts/check-agentic-driver.mjs`) :
+  `anthropic/claude-opus-4.8` présent au catalogue OpenRouter (357 modèles, match
+  exact) + HTTP 200 + tool_call réel renvoyé (get_weather {"city":"Paris"}).
+  → **Flip `agentic.loop.enabled=ON` proposé à Bibi (décision humaine, non fait).**
+
+**Fix issu de la review adversariale (10 agents, 4 dimensions + refute)** : 1
+finding réel sur 5 → **TOCTOU dans `decideConfirm`** (mcp/gateway/human_confirm.ts,
+hors safety/) : 2 approve concurrents pouvaient passer tous deux le check
+`status==='pending'`. Rendu ATOMIQUE (`UPDATE ... WHERE id=? AND status='pending'`
++ `changes===0`→erreur), protège les 3 appelants (agentic/workflows/tools) contre
+un double-dispatch. 4 autres findings réfutés (off-by-one non-atteignable,
+ownership déjà checké, header mono-tenant, seq-race impossible en node:sqlite sync).
+
+**Gates** : 6 fichiers de test neufs/étendus ; suite **25/25** ; `tsc` 0 ; semgrep
+security-audit 0 ; gitleaks 0 (hors 3 fixtures baseline pré-existantes) ;
+cross-review OpenRouter (gemini-2.5-pro) 0 CRITICAL ; review adversariale → 1 fix.

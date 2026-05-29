@@ -190,9 +190,21 @@ export function decideConfirm(
     return { ok: false, error: `already ${current.status}`, final: current.status };
   }
   const now = new Date().toISOString();
-  db.prepare(
-    "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=?",
+  // L1.2 (frontier P1.x) hardening — décision ATOMIQUE : la transition n'a lieu
+  // que si la ligne est ENCORE `pending` au moment de l'UPDATE (`WHERE
+  // status='pending'`). Ferme le TOCTOU entre le check ci-dessus et l'écriture :
+  // deux approve concurrents (double-clic / 2 onglets) ne peuvent plus passer
+  // tous les deux → un seul gagne, l'autre obtient changes=0. Protège les 3
+  // appelants (agentic/run approve, workflows/:id/approve, tools/confirm) contre
+  // un double-dispatch d'un outil confirmé (invariant Bibi-autorisateur). Même
+  // pattern que decidePatchProposal (db.ts).
+  const res = db.prepare(
+    "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=? AND status='pending'",
   ).run(decision, now, id);
+  if (res.changes === 0) {
+    const latest = getPendingConfirm(id);
+    return { ok: false, error: `already ${latest?.status ?? "decided"}`, final: latest?.status ?? "expired" };
+  }
   const auditKind =
     decision === "approved" ? "mcp.tool.confirm.allow" : "mcp.tool.confirm.deny";
   insertAuditEvent(auditKind, "mcp.gateway", {
