@@ -93,7 +93,7 @@ describe("runAgenticDirectTurn", () => {
     assert.match(chunks, /Réponse finale/);
   });
 
-  it("surfacing needs_confirm : message de pause avec confirm_id", async () => {
+  it("surfacing needs_confirm : message de pause pointant vers la reprise (L1.2)", async () => {
     _resetForTest();
     upsertEntry({
       tool_id: "danger.delete",
@@ -116,7 +116,9 @@ describe("runAgenticDirectTurn", () => {
       .map((e) => e.delta as string)
       .join("");
     assert.match(chunks, /approbation/);
-    assert.match(chunks, /confirm_id/);
+    // L1.2 — le message pointe vers la reprise (panneau + endpoint /approve).
+    assert.match(chunks, /Agentic Runs|\/approve|REPREND/);
+    assert.match(chunks, /danger\.delete/);
     const done = events.find((e) => e.type === "message.done")!;
     assert.equal(done.status, "done");
   });

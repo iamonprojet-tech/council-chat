@@ -6,8 +6,16 @@
 // réinjectée comme contenu du message `tool`, et le modèle corrige (retry args,
 // autre outil, ou abandon propre). C'est le pattern Devin/Cursor/Claude Code.
 //
+// L1.2 (frontier P1.x) — la boucle est désormais une MACHINE D'ÉTAT resumable :
+// `driveLoop(state)` opère sur un état sérialisable {messages, iteration,
+// totalToolCalls, queue}. À une pause `needs_confirm` on persiste l'état (via le
+// RunRecorder injecté) ; après approbation Bibi, `resumeAgenticLoop()` reconstruit
+// l'état et CONTINUE (plus de boucle qui s'arrête en pause). `runAgenticLoop()`
+// reste l'entrée "from scratch" et l'API publique est inchangée pour les tests.
+//
 // Garde-fous (cf. docs/spec/P1_AGENTIC_LOOP.md §4) :
-//   - ASI01 detect() AVANT exécution (high → bloqué, jamais exécuté).
+//   - ASI01 detect() AVANT exécution (high → bloqué, jamais exécuté) — y compris
+//     à la reprise (defense-in-depth : on re-détecte avant de dispatcher).
 //   - requires_confirm + !test_mode → PAUSE (Bibi reste autorisateur).
 //   - cap itérations + cap total tool_calls + AbortSignal respecté.
 //   - safety/ reste VERROUILLÉ : on ne fait que consommer detect().
@@ -18,6 +26,7 @@ import { createPendingConfirm } from "../mcp/gateway/human_confirm.ts";
 import { dispatchTool, type DispatchCtx, type DispatchResult } from "../workflows/dispatch.ts";
 import { buildToolSpecs, type ToolSpecBundle } from "./tool_specs.ts";
 import type { ToolDriver } from "./driver.ts";
+import type { PendingState, PersistedToolCall } from "./store.ts";
 import { insertAuditEvent } from "../db.ts";
 import { log } from "../logger.ts";
 
@@ -55,6 +64,34 @@ export type LoopDispatchFn = (
   ctx: DispatchCtx,
 ) => Promise<DispatchResult>;
 
+/** Messages au format OpenAI brut (system/user/assistant + role:"tool"). */
+type Messages = Array<Record<string, unknown>>;
+
+/**
+ * Persistance injectable des runs (L1.3). Sans recorder, la boucle reste 100%
+ * en mémoire (chemin des tests). Avec recorder (chemin route/glue), chaque
+ * event/pause/fin est persisté en DB pour la reprise + le panneau cockpit.
+ */
+export interface RunRecorder {
+  onEvent(e: AgenticToolEvent): void;
+  onPause(p: {
+    messages: Messages;
+    pending: PendingState;
+    confirm_id: string;
+    pending_tool_id: string;
+    iterations: number;
+    tool_calls: number;
+  }): void;
+  onTerminal(t: {
+    status: AgenticStatus;
+    final_text: string | null;
+    error?: string;
+    messages: Messages;
+    iterations: number;
+    tool_calls: number;
+  }): void;
+}
+
 export interface RunAgenticLoopOptions {
   goal: string;
   user_id: string;
@@ -70,6 +107,27 @@ export interface RunAgenticLoopOptions {
   toolSpecs?: ToolSpecBundle;
   /** Callback live : appelé à chaque event d'outil observé (progress UI). */
   onToolEvent?: (e: AgenticToolEvent) => void;
+  /** Persistance DB injectable (L1.3) — absent en test. */
+  recorder?: RunRecorder;
+}
+
+export interface ResumeOptions {
+  user_id: string;
+  conversation_id: string;
+  driver: ToolDriver;
+  /** Transcript persisté (messages OpenAI) au moment de la pause. */
+  messages: Messages;
+  /** État resumable persisté (queue de tool_calls restants + compteurs). */
+  pending: PendingState;
+  /** Décision Bibi sur l'outil en tête de queue (celui mis en pause). */
+  headDecision: "approved" | "denied";
+  maxIterations?: number;
+  maxToolCalls?: number;
+  signal?: AbortSignal;
+  dispatch?: LoopDispatchFn;
+  toolSpecs?: ToolSpecBundle;
+  onToolEvent?: (e: AgenticToolEvent) => void;
+  recorder?: RunRecorder;
 }
 
 const DEFAULT_MAX_ITERATIONS = 8;
@@ -80,7 +138,8 @@ const SYSTEM_PROMPT =
   `Tu es l'exécuteur agentique de boby. Tu accomplis l'objectif de Bibi en ` +
   `APPELANT DES OUTILS (function-calling), pas en décrivant la procédure.\n\n` +
   `Boucle : appelle un outil → observe son résultat → décide l'action suivante.\n` +
-  `- Passe TOUJOURS les arguments dans le champ \`args\` (objet clé/valeur).\n` +
+  `- Remplis les arguments de chaque outil selon SON schéma (champs à plat). ` +
+  `Pour les outils au schéma générique, passe les arguments dans le champ \`args\`.\n` +
   `- Si un outil renvoie une erreur, NE répète pas le même appel : corrige les ` +
   `arguments, essaie un autre outil, ou conclus que ce n'est pas faisable.\n` +
   `- N'invente pas d'outil hors de la liste fournie.\n` +
@@ -96,8 +155,15 @@ function previewResult(obs: DispatchResult): string {
   }
 }
 
-/** Extrait les args : tolère { args: {...} } (schéma v1) OU un objet à plat. */
-function extractArgs(rawArguments: string): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+/**
+ * Extrait les args d'un tool_call.
+ * - `isFlat` (schéma curé) : args à plat ; on tolère un wrapper `args` parasite.
+ * - sinon (schéma générique) : args dans `args` ; on tolère un objet à plat.
+ */
+function extractArgs(
+  rawArguments: string,
+  isFlat: boolean,
+): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawArguments || "{}");
@@ -109,180 +175,18 @@ function extractArgs(rawArguments: string): { ok: true; args: Record<string, unk
   }
   const obj = parsed as Record<string, unknown>;
   const inner = obj.args;
-  if (inner && typeof inner === "object" && !Array.isArray(inner)) {
-    return { ok: true, args: inner as Record<string, unknown> };
+  const innerIsObj = inner !== null && typeof inner === "object" && !Array.isArray(inner);
+  if (isFlat) {
+    // Schéma réel : args à plat. Unwrap seulement si le modèle a mis un wrapper
+    // `args` unique (tolérance), sinon on prend l'objet tel quel.
+    if (innerIsObj && Object.keys(obj).length === 1) {
+      return { ok: true, args: inner as Record<string, unknown> };
+    }
+    return { ok: true, args: obj };
   }
-  // Modèle qui a mis les args à plat (sans wrapper `args`).
+  // Schéma générique : args dans `args`. Fallback : objet à plat si pas de wrapper.
+  if (innerIsObj) return { ok: true, args: inner as Record<string, unknown> };
   return { ok: true, args: obj };
-}
-
-/**
- * Exécute la boucle agentique jusqu'à réponse finale, pause d'approbation,
- * abort, ou plafond d'itérations. Ne lève jamais sur une erreur d'outil
- * (self-healing) ; ne lève que sur erreur driver irrécupérable.
- */
-export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<AgenticResult> {
-  const maxIterations = opts.maxIterations ?? DEFAULT_MAX_ITERATIONS;
-  const maxToolCalls = opts.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
-  const dispatch = opts.dispatch ?? dispatchTool;
-  const bundle = opts.toolSpecs ?? buildToolSpecs(opts.toolCap);
-  const ctx: DispatchCtx = {
-    user_id: opts.user_id,
-    conversation_id: opts.conversation_id,
-  };
-
-  const messages: Array<Record<string, unknown>> = [
-    { role: "system", content: SYSTEM_PROMPT },
-    { role: "user", content: opts.goal },
-  ];
-  const tool_events: AgenticToolEvent[] = [];
-  const emitEvent = (e: AgenticToolEvent): void => {
-    tool_events.push(e);
-    try {
-      opts.onToolEvent?.(e);
-    } catch {
-      /* le callback UI ne doit jamais casser la boucle */
-    }
-  };
-  let totalToolCalls = 0;
-
-  insertAuditEvent("agentic.start", "agentic", {
-    user_id: opts.user_id,
-    conversation_id: opts.conversation_id,
-    goal: opts.goal.slice(0, 300),
-    model: opts.driver.model,
-    n_tools: bundle.specs.length,
-    test_mode: opts.test_mode === true,
-  });
-
-  for (let iteration = 1; iteration <= maxIterations; iteration++) {
-    if (opts.signal?.aborted) {
-      return finalize("aborted", null, iteration - 1, tool_events, { error: "aborted by user" });
-    }
-
-    let resp;
-    try {
-      resp = await opts.driver.complete(messages, bundle.specs, opts.signal);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      insertAuditEvent("agentic.error", "agentic", { iteration, error: msg.slice(0, 300) });
-      return finalize("error", null, iteration - 1, tool_events, { error: msg });
-    }
-
-    // Réponse finale : aucun appel d'outil.
-    if (resp.tool_calls.length === 0) {
-      insertAuditEvent("agentic.done", "agentic", {
-        iterations: iteration,
-        tool_calls: totalToolCalls,
-        final_chars: resp.content.length,
-      });
-      return finalize("done", resp.content, iteration, tool_events);
-    }
-
-    // Le modèle veut appeler des outils → on persiste son message assistant
-    // (avec les tool_calls bruts, pour que les messages role:"tool" suivants
-    // référencent des tool_call_id valides).
-    messages.push({
-      role: "assistant",
-      content: resp.content || "",
-      tool_calls: resp.tool_calls.map((tc) => ({
-        id: tc.id,
-        type: "function",
-        function: { name: tc.name, arguments: tc.arguments },
-      })),
-    });
-
-    for (const tc of resp.tool_calls) {
-      if (opts.signal?.aborted) {
-        return finalize("aborted", null, iteration, tool_events, { error: "aborted by user" });
-      }
-      if (totalToolCalls >= maxToolCalls) {
-        // Cap atteint : on réinjecte l'info et on laisse le modèle conclure.
-        messages.push(toolMsg(tc.id, { ok: false, error: "limite d'appels d'outils atteinte" }));
-        continue;
-      }
-      totalToolCalls++;
-
-      const tool_id = bundle.reverseMap.get(tc.name) ?? null;
-      const argRes = extractArgs(tc.arguments);
-      const args = argRes.ok ? argRes.args : {};
-
-      // 0. tool_id inconnu (modèle a halluciné un nom) → erreur réinjectée.
-      if (!tool_id) {
-        const obs: DispatchResult = { ok: false, error: `outil inconnu : ${tc.name}` };
-        messages.push(toolMsg(tc.id, obs));
-        emitEvent({ iteration, fn_name: tc.name, tool_id: null, args, ok: false, error: obs.error });
-        continue;
-      }
-
-      // 0bis. args non parsables → erreur réinjectée.
-      if (!argRes.ok) {
-        const obs: DispatchResult = { ok: false, error: argRes.error };
-        messages.push(toolMsg(tc.id, obs));
-        emitEvent({ iteration, fn_name: tc.name, tool_id, args: {}, ok: false, error: argRes.error });
-        continue;
-      }
-
-      // 1. SAFETY ASI01 — defense-in-depth (identique à executor.ts).
-      const safetyText = `${tool_id}\n${JSON.stringify(args)}`;
-      const verdict = detectAsi01(safetyText);
-      if (verdict.level === "high") {
-        const reason = `BLOCKED BY SAFETY (ASI01) — hits: ${verdict.hits.map((h) => h.id).join(",")}`;
-        const obs: DispatchResult = { ok: false, error: reason };
-        messages.push(toolMsg(tc.id, obs));
-        emitEvent({
-          iteration, fn_name: tc.name, tool_id, args, ok: false, blocked_by_safety: true, error: reason,
-        });
-        insertAuditEvent("agentic.safety_blocked", "agentic", {
-          iteration, tool_id, hits: verdict.hits.map((h) => h.id),
-        });
-        continue;
-      }
-
-      // 2. requires_confirm → PAUSE (Bibi autorisateur). test_mode bypasse.
-      const entry = getEntry(tool_id);
-      const requiresConfirm = entry?.requires_confirm === true;
-      if (requiresConfirm && opts.test_mode !== true) {
-        const pending = createPendingConfirm({
-          user_id: opts.user_id,
-          tool_id,
-          args,
-          risk_level: entry?.risk_level ?? "high",
-          reason: `boucle agentique : appel ${tool_id} requiert confirmation`,
-        });
-        insertAuditEvent("agentic.needs_confirm", "agentic", {
-          iteration, tool_id, confirm_id: pending.id,
-        });
-        emitEvent({ iteration, fn_name: tc.name, tool_id, args, ok: false, error: "needs_confirm" });
-        return finalize("needs_confirm", null, iteration, tool_events, {
-          needs_confirm: { confirm_id: pending.id, tool_id, reason: pending.reason },
-        });
-      }
-
-      // 3. Dispatch réel (ou mock injecté) — self-healing : on observe le
-      // résultat quel qu'il soit et on continue la boucle.
-      let obs: DispatchResult;
-      try {
-        obs = await dispatch(tool_id, args, ctx);
-      } catch (err) {
-        obs = { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-      messages.push(toolMsg(tc.id, obs));
-      emitEvent({
-        iteration, fn_name: tc.name, tool_id, args,
-        ok: obs.ok, error: obs.ok ? undefined : obs.error, result_preview: previewResult(obs),
-      });
-      insertAuditEvent("agentic.tool", "agentic", {
-        iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : (obs.error ?? "").slice(0, 200),
-      });
-    }
-  }
-
-  // Plafond d'itérations atteint sans réponse finale.
-  insertAuditEvent("agentic.max_iterations", "agentic", {
-    iterations: maxIterations, tool_calls: totalToolCalls,
-  });
-  return finalize("max_iterations", null, maxIterations, tool_events);
 }
 
 function toolMsg(tool_call_id: string, obs: DispatchResult): Record<string, unknown> {
@@ -295,21 +199,365 @@ function toolMsg(tool_call_id: string, obs: DispatchResult): Record<string, unkn
   return { role: "tool", tool_call_id, content: content.slice(0, TOOL_RESULT_CHAR_CAP) };
 }
 
-function finalize(
+function toPersisted(tc: { id: string; name: string; arguments: string }): PersistedToolCall {
+  return { id: tc.id, name: tc.name, arguments: tc.arguments };
+}
+
+// --- État interne de la machine (sérialisable pour la reprise) --------------
+interface LoopState {
+  messages: Messages;
+  /** Nombre de tours `driver.complete` déjà effectués. */
+  iteration: number;
+  totalToolCalls: number;
+  /** tool_calls restants à traiter pour le tour assistant courant. */
+  queue: PersistedToolCall[];
+}
+
+interface DriveDeps {
+  user_id: string;
+  conversation_id: string;
+  driver: ToolDriver;
+  bundle: ToolSpecBundle;
+  dispatch: LoopDispatchFn;
+  maxIterations: number;
+  maxToolCalls: number;
+  test_mode: boolean;
+  signal?: AbortSignal;
+  recorder?: RunRecorder;
+  onToolEvent?: (e: AgenticToolEvent) => void;
+  tool_events: AgenticToolEvent[];
+}
+
+/** Résolution + ASI01 + dispatch d'UN appel d'outil déjà décompté (reprise). */
+async function executeApprovedCall(
+  tc: PersistedToolCall,
+  state: LoopState,
+  deps: DriveDeps,
+): Promise<void> {
+  const iteration = state.iteration;
+  const ctx: DispatchCtx = { user_id: deps.user_id, conversation_id: deps.conversation_id };
+  const tool_id = deps.bundle.reverseMap.get(tc.name) ?? null;
+  const isFlat = deps.bundle.flatFns?.has(tc.name) ?? false;
+  const argRes = extractArgs(tc.arguments, isFlat);
+  const args = argRes.ok ? argRes.args : {};
+
+  if (!tool_id) {
+    const obs: DispatchResult = { ok: false, error: `outil inconnu : ${tc.name}` };
+    state.messages.push(toolMsg(tc.id, obs));
+    emit(deps, { iteration, fn_name: tc.name, tool_id: null, args, ok: false, error: obs.error });
+    return;
+  }
+  // Re-détection ASI01 (defense-in-depth, même à la reprise).
+  const verdict = detectAsi01(`${tool_id}\n${JSON.stringify(args)}`);
+  if (verdict.level === "high") {
+    const reason = `BLOCKED BY SAFETY (ASI01) — hits: ${verdict.hits.map((h) => h.id).join(",")}`;
+    state.messages.push(toolMsg(tc.id, { ok: false, error: reason }));
+    emit(deps, { iteration, fn_name: tc.name, tool_id, args, ok: false, blocked_by_safety: true, error: reason });
+    insertAuditEvent("agentic.safety_blocked", "agentic", { iteration, tool_id, hits: verdict.hits.map((h) => h.id) });
+    return;
+  }
+  let obs: DispatchResult;
+  try {
+    obs = await deps.dispatch(tool_id, args, ctx);
+  } catch (err) {
+    obs = { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  state.messages.push(toolMsg(tc.id, obs));
+  emit(deps, {
+    iteration, fn_name: tc.name, tool_id, args,
+    ok: obs.ok, error: obs.ok ? undefined : obs.error, result_preview: previewResult(obs),
+  });
+  insertAuditEvent("agentic.tool", "agentic", {
+    iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : (obs.error ?? "").slice(0, 200),
+  });
+}
+
+function emit(deps: DriveDeps, e: AgenticToolEvent): void {
+  deps.tool_events.push(e);
+  try {
+    deps.onToolEvent?.(e);
+  } catch {
+    /* le callback UI ne doit jamais casser la boucle */
+  }
+  try {
+    deps.recorder?.onEvent(e);
+  } catch {
+    /* la persistance ne doit jamais casser la boucle */
+  }
+}
+
+type HeadResult =
+  | { kind: "continue" }
+  | { kind: "pause"; confirm_id: string; tool_id: string; reason: string };
+
+/**
+ * Traite la tête de queue (un tool_call jamais encore décompté) : cap, résolution,
+ * extraction, ASI01, pause `requires_confirm`, dispatch. Décrémente la queue.
+ */
+async function processQueueHead(
+  state: LoopState,
+  deps: DriveDeps,
+): Promise<HeadResult> {
+  const tc = state.queue[0]!;
+  // Cap d'appels d'outils : on réinjecte l'info et on laisse le modèle conclure.
+  if (state.totalToolCalls >= deps.maxToolCalls) {
+    state.messages.push(toolMsg(tc.id, { ok: false, error: "limite d'appels d'outils atteinte" }));
+    state.queue.shift();
+    return { kind: "continue" };
+  }
+  state.totalToolCalls++;
+
+  const tool_id = deps.bundle.reverseMap.get(tc.name) ?? null;
+  const isFlat = deps.bundle.flatFns?.has(tc.name) ?? false;
+  const argRes = extractArgs(tc.arguments, isFlat);
+  const args = argRes.ok ? argRes.args : {};
+
+  if (!tool_id) {
+    state.messages.push(toolMsg(tc.id, { ok: false, error: `outil inconnu : ${tc.name}` }));
+    emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id: null, args, ok: false, error: `outil inconnu : ${tc.name}` });
+    state.queue.shift();
+    return { kind: "continue" };
+  }
+  if (!argRes.ok) {
+    state.messages.push(toolMsg(tc.id, { ok: false, error: argRes.error }));
+    emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id, args: {}, ok: false, error: argRes.error });
+    state.queue.shift();
+    return { kind: "continue" };
+  }
+
+  // SAFETY ASI01 — defense-in-depth (identique à executor.ts).
+  const verdict = detectAsi01(`${tool_id}\n${JSON.stringify(args)}`);
+  if (verdict.level === "high") {
+    const reason = `BLOCKED BY SAFETY (ASI01) — hits: ${verdict.hits.map((h) => h.id).join(",")}`;
+    state.messages.push(toolMsg(tc.id, { ok: false, error: reason }));
+    emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id, args, ok: false, blocked_by_safety: true, error: reason });
+    insertAuditEvent("agentic.safety_blocked", "agentic", { iteration: state.iteration, tool_id, hits: verdict.hits.map((h) => h.id) });
+    state.queue.shift();
+    return { kind: "continue" };
+  }
+
+  // requires_confirm → PAUSE (Bibi autorisateur). test_mode bypasse.
+  const entry = getEntry(tool_id);
+  if (entry?.requires_confirm === true && !deps.test_mode) {
+    const pending = createPendingConfirm({
+      user_id: deps.user_id,
+      tool_id,
+      args,
+      risk_level: entry?.risk_level ?? "high",
+      reason: `boucle agentique : appel ${tool_id} requiert confirmation`,
+    });
+    insertAuditEvent("agentic.needs_confirm", "agentic", { iteration: state.iteration, tool_id, confirm_id: pending.id });
+    emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id, args, ok: false, error: "needs_confirm" });
+    // On NE shift PAS : la tête reste l'outil à confirmer pour la reprise.
+    return { kind: "pause", confirm_id: pending.id, tool_id, reason: pending.reason };
+  }
+
+  // Dispatch réel (self-healing). La tête a été décomptée → executeApprovedCall
+  // ne re-décompte pas ; on dispatche directement ici.
+  const ctx: DispatchCtx = { user_id: deps.user_id, conversation_id: deps.conversation_id };
+  let obs: DispatchResult;
+  try {
+    obs = await deps.dispatch(tool_id, args, ctx);
+  } catch (err) {
+    obs = { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  state.messages.push(toolMsg(tc.id, obs));
+  emit(deps, {
+    iteration: state.iteration, fn_name: tc.name, tool_id, args,
+    ok: obs.ok, error: obs.ok ? undefined : obs.error, result_preview: previewResult(obs),
+  });
+  insertAuditEvent("agentic.tool", "agentic", {
+    iteration: state.iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : (obs.error ?? "").slice(0, 200),
+  });
+  state.queue.shift();
+  return { kind: "continue" };
+}
+
+/** Moteur partagé : avance l'état jusqu'à un terminal ou une pause. */
+async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResult> {
+  for (;;) {
+    if (deps.signal?.aborted) {
+      return terminal(deps, state, "aborted", null, { error: "aborted by user" });
+    }
+
+    if (state.queue.length === 0) {
+      // Besoin d'un nouveau tour modèle.
+      if (state.iteration >= deps.maxIterations) {
+        insertAuditEvent("agentic.max_iterations", "agentic", {
+          iterations: state.iteration, tool_calls: state.totalToolCalls,
+        });
+        return terminal(deps, state, "max_iterations", null);
+      }
+      state.iteration++;
+      let resp;
+      try {
+        resp = await deps.driver.complete(state.messages, deps.bundle.specs, deps.signal);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        insertAuditEvent("agentic.error", "agentic", { iteration: state.iteration, error: msg.slice(0, 300) });
+        return terminal(deps, state, "error", null, { error: msg });
+      }
+      if (resp.tool_calls.length === 0) {
+        insertAuditEvent("agentic.done", "agentic", {
+          iterations: state.iteration, tool_calls: state.totalToolCalls, final_chars: resp.content.length,
+        });
+        return terminal(deps, state, "done", resp.content);
+      }
+      // Le modèle veut appeler des outils → on persiste son message assistant
+      // (tool_calls bruts) pour que les messages role:"tool" suivants
+      // référencent des tool_call_id valides.
+      state.messages.push({
+        role: "assistant",
+        content: resp.content || "",
+        tool_calls: resp.tool_calls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: { name: tc.name, arguments: tc.arguments },
+        })),
+      });
+      state.queue = resp.tool_calls.map(toPersisted);
+    }
+
+    // Traite la tête de queue.
+    const head = await processQueueHead(state, deps);
+    if (head.kind === "pause") {
+      const pending: PendingState = {
+        queue: state.queue, // tête non shiftée = outil à confirmer
+        iteration: state.iteration,
+        total_tool_calls: state.totalToolCalls,
+      };
+      try {
+        deps.recorder?.onPause({
+          messages: state.messages,
+          pending,
+          confirm_id: head.confirm_id,
+          pending_tool_id: head.tool_id,
+          iterations: state.iteration,
+          tool_calls: state.totalToolCalls,
+        });
+      } catch {
+        /* persistance best-effort */
+      }
+      log("agentic", { status: "needs_confirm", iterations: state.iteration, tool_calls: deps.tool_events.length });
+      return {
+        ok: false,
+        status: "needs_confirm",
+        final_text: null,
+        iterations: state.iteration,
+        tool_events: deps.tool_events,
+        needs_confirm: { confirm_id: head.confirm_id, tool_id: head.tool_id, reason: head.reason },
+      };
+    }
+  }
+}
+
+function terminal(
+  deps: DriveDeps,
+  state: LoopState,
   status: AgenticStatus,
   final_text: string | null,
-  iterations: number,
-  tool_events: AgenticToolEvent[],
-  extra?: { error?: string; needs_confirm?: AgenticResult["needs_confirm"] },
+  extra?: { error?: string },
 ): AgenticResult {
-  log("agentic", { status, iterations, tool_calls: tool_events.length });
+  try {
+    deps.recorder?.onTerminal({
+      status,
+      final_text,
+      error: extra?.error,
+      messages: state.messages,
+      iterations: state.iteration,
+      tool_calls: state.totalToolCalls,
+    });
+  } catch {
+    /* persistance best-effort */
+  }
+  log("agentic", { status, iterations: state.iteration, tool_calls: deps.tool_events.length });
   return {
     ok: status === "done",
     status,
     final_text,
-    iterations,
-    tool_events,
-    needs_confirm: extra?.needs_confirm,
+    iterations: state.iteration,
+    tool_events: deps.tool_events,
     error: extra?.error,
   };
+}
+
+function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
+  return {
+    user_id: opts.user_id,
+    conversation_id: opts.conversation_id,
+    driver: opts.driver,
+    bundle: opts.toolSpecs ?? buildToolSpecs((opts as RunAgenticLoopOptions).toolCap),
+    dispatch: opts.dispatch ?? dispatchTool,
+    maxIterations: opts.maxIterations ?? DEFAULT_MAX_ITERATIONS,
+    maxToolCalls: opts.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
+    test_mode: (opts as RunAgenticLoopOptions).test_mode === true,
+    signal: opts.signal,
+    recorder: opts.recorder,
+    onToolEvent: opts.onToolEvent,
+    tool_events: [],
+  };
+}
+
+/**
+ * Exécute la boucle agentique "from scratch" jusqu'à réponse finale, pause
+ * d'approbation, abort, ou plafond d'itérations. Ne lève jamais sur une erreur
+ * d'outil (self-healing) ; ne lève que sur erreur driver irrécupérable.
+ */
+export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<AgenticResult> {
+  const deps = buildDeps(opts);
+  insertAuditEvent("agentic.start", "agentic", {
+    user_id: opts.user_id,
+    conversation_id: opts.conversation_id,
+    goal: opts.goal.slice(0, 300),
+    model: opts.driver.model,
+    n_tools: deps.bundle.specs.length,
+    test_mode: deps.test_mode,
+  });
+  const state: LoopState = {
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: opts.goal },
+    ],
+    iteration: 0,
+    totalToolCalls: 0,
+    queue: [],
+  };
+  return driveLoop(state, deps);
+}
+
+/**
+ * Reprend une boucle mise en pause sur `needs_confirm` après décision Bibi.
+ * Applique la décision à la tête de queue (l'outil à confirmer, déjà décompté),
+ * puis CONTINUE la boucle (queue restante + tours modèle suivants).
+ */
+export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticResult> {
+  const deps = buildDeps(opts);
+  const state: LoopState = {
+    messages: opts.messages.slice(),
+    iteration: opts.pending.iteration,
+    totalToolCalls: opts.pending.total_tool_calls,
+    queue: opts.pending.queue.slice(),
+  };
+  insertAuditEvent("agentic.resume", "agentic", {
+    user_id: opts.user_id,
+    conversation_id: opts.conversation_id,
+    decision: opts.headDecision,
+    iteration: state.iteration,
+  });
+
+  const head = state.queue.shift();
+  if (head) {
+    if (opts.headDecision === "approved") {
+      // Déjà décompté à la pause → dispatch direct (avec re-check ASI01).
+      await executeApprovedCall(head, state, deps);
+    } else {
+      // Refus Bibi → résultat d'outil "refusé" réinjecté, le modèle enchaîne.
+      const tool_id = deps.bundle.reverseMap.get(head.name) ?? null;
+      const obs: DispatchResult = { ok: false, error: "action refusée par l'utilisateur" };
+      state.messages.push(toolMsg(head.id, obs));
+      emit(deps, { iteration: state.iteration, fn_name: head.name, tool_id, args: {}, ok: false, error: obs.error });
+    }
+  }
+  // CONTINUE : queue restante (même tour) puis tours suivants.
+  return driveLoop(state, deps);
 }

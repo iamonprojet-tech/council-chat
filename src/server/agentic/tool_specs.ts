@@ -1,10 +1,13 @@
 // P1 v1 (frontier) — Construction des specs function-calling OpenAI depuis
 // le tools_registry.
 //
-// Contrainte : ToolRegistryEntry n'a PAS de JSON Schema d'arguments. v1 expose
-// donc chaque outil avec un schéma générique `{ args: object }` ; le modèle
-// passe ses arguments dans `args`. Le `description` est enrichi (server, risk,
-// capabilities) pour guider le modèle. Schémas par-outil réels = follow-up P1.1.
+// L1.1 (frontier P1.x) : les outils LIVE high-value ont désormais un JSON Schema
+// d'arguments RÉEL (curated_tool_schemas.ts) → le modèle remplit les bons champs
+// À PLAT. Les outils sans schéma curé retombent sur le schéma générique
+// `{ args: object }` (le modèle passe ses arguments dans `args`). Le bundle
+// expose `flatFns` = l'ensemble des fnName en mode "args à plat" pour que la
+// boucle (loop.ts) extraie correctement. Le `description` reste enrichi (server,
+// risk, capabilities) pour guider le modèle.
 //
 // Les noms de fonction OpenAI doivent matcher ^[a-zA-Z0-9_-]{1,64}$. Les
 // tool_id contiennent des points (`tavily.search`) → on sanitize (`.`→`__`) et
@@ -12,16 +15,36 @@
 
 import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
 import type { OpenAITool } from "../connectors/openrouter_base.ts";
+import { curatedSchemaFor } from "./curated_tool_schemas.ts";
 
 /** Cap par défaut du nombre d'outils exposés (budget tokens du system prompt). */
 export const DEFAULT_TOOL_CAP = 60;
 const PER_SERVER_CAP = 4;
+
+/** Schéma générique fallback : le modèle passe ses arguments dans `args`. */
+const GENERIC_PARAMETERS: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    args: {
+      type: "object",
+      description: "Arguments de l'outil sous forme de paires clé/valeur (ex: {\"query\":\"...\"}).",
+    },
+  },
+  required: ["args"],
+  additionalProperties: false,
+};
 
 export interface ToolSpecBundle {
   /** Specs à passer au champ `tools` de l'API. */
   specs: OpenAITool[];
   /** fnName (sanitizé) → tool_id réel (registry). */
   reverseMap: Map<string, string>;
+  /**
+   * fnName dont le schéma est curé → arguments À PLAT (pas de wrapper `args`).
+   * Absents ⇒ schéma générique `{ args }` (extraction "wrapped" tolérante).
+   * Optionnel : un bundle de test peut l'omettre (= tout en mode wrapped).
+   */
+  flatFns?: Set<string>;
 }
 
 function rankRisk(level: "low" | "medium" | "high"): number {
@@ -92,6 +115,7 @@ export function buildToolSpecs(cap: number = DEFAULT_TOOL_CAP): ToolSpecBundle {
   const ready = selectReadyTools(cap);
   const specs: OpenAITool[] = [];
   const reverseMap = new Map<string, string>();
+  const flatFns = new Set<string>();
   const usedNames = new Set<string>();
 
   for (const e of ready) {
@@ -104,26 +128,19 @@ export function buildToolSpecs(cap: number = DEFAULT_TOOL_CAP): ToolSpecBundle {
     }
     usedNames.add(name);
     reverseMap.set(name, e.tool_id);
+
+    // L1.1 — schéma curé (args à plat) si dispo, sinon générique `{ args }`.
+    const curated = curatedSchemaFor(e.tool_id);
+    if (curated) flatFns.add(name);
     specs.push({
       type: "function",
       function: {
         name,
         description: enrichDescription(e),
-        parameters: {
-          type: "object",
-          properties: {
-            args: {
-              type: "object",
-              description:
-                "Arguments de l'outil sous forme de paires clé/valeur (ex: {\"query\":\"...\"}).",
-            },
-          },
-          required: ["args"],
-          additionalProperties: false,
-        },
+        parameters: curated ?? GENERIC_PARAMETERS,
       },
     });
   }
 
-  return { specs, reverseMap };
+  return { specs, reverseMap, flatFns };
 }

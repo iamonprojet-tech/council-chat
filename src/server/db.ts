@@ -666,6 +666,55 @@ db.exec(`
 `);
 
 // ---------------------------------------------------------------------------
+// L1.3 (frontier P1.x) — Persistance des runs de la boucle agentique.
+//   agentic_runs        : un run = un objectif + son transcript (messages OpenAI)
+//                         + état resumable (pending_json) quand needs_confirm.
+//   agentic_run_events  : trace ordonnée des appels d'outils (panneau cockpit).
+// `messages_json` / `pending_json` portent l'état COMPLET de reprise (cf.
+// agentic/store.ts + loop.ts::resume). Colonnes JSON suffixées `_json`
+// (gotcha dag_json). Index user/created pour le listing du panneau.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS agentic_runs (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    goal            TEXT NOT NULL,
+    model           TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'running', -- running|needs_confirm|done|max_iterations|aborted|error
+    messages_json   TEXT NOT NULL DEFAULT '[]',      -- transcript OpenAI (system/user/assistant/tool)
+    pending_json    TEXT,                            -- état resumable {queue,iteration,total_tool_calls} si needs_confirm
+    confirm_id      TEXT,                            -- ref tools_pending_confirm si en pause
+    pending_tool_id TEXT,                            -- tool_id qui a déclenché la pause
+    iterations      INTEGER NOT NULL DEFAULT 0,
+    tool_calls      INTEGER NOT NULL DEFAULT 0,
+    test_mode       INTEGER NOT NULL DEFAULT 0,
+    final_text      TEXT,
+    error           TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    finished_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_agentic_runs_user_created ON agentic_runs(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_agentic_runs_status       ON agentic_runs(status);
+
+  CREATE TABLE IF NOT EXISTS agentic_run_events (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          TEXT NOT NULL REFERENCES agentic_runs(id) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,
+    iteration       INTEGER NOT NULL,
+    fn_name         TEXT NOT NULL,
+    tool_id         TEXT,
+    args_json       TEXT NOT NULL DEFAULT '{}',
+    ok              INTEGER NOT NULL DEFAULT 0,
+    blocked_by_safety INTEGER NOT NULL DEFAULT 0,
+    error           TEXT,
+    result_preview  TEXT,
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_agentic_run_events_run ON agentic_run_events(run_id, seq);
+`);
+
+// ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
 export type Mode = "direct" | "group" | "debate" | "discussion";

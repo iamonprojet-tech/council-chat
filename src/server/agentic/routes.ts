@@ -1,14 +1,23 @@
-// P1 v1 (frontier) — Route de la boucle agentique : POST /api/agentic/run.
+// P1 v1 (frontier) — Routes de la boucle agentique.
 //
-// Gated par le setting `agentic.loop.enabled` (défaut OFF). Tant qu'OFF, seul
-// `test_mode=true` est accepté (dry-run : dispatch mocké, zéro side-effect),
-// pour que Bibi puisse essayer la boucle sans la rendre live.
+//   POST /api/agentic/run              → lance un run (gated agentic.loop.enabled,
+//                                         test_mode=dry-run mocké). Persiste le run.
+//   GET  /api/agentic/runs             → liste les runs de l'utilisateur (panneau).
+//   GET  /api/agentic/runs/:id         → un run + sa trace d'events.
+//   POST /api/agentic/runs/:id/approve → L1.2 : approuve/refuse une pause
+//                                         needs_confirm et REPREND la boucle.
+//
+// Gated par le setting `agentic.loop.enabled` (défaut OFF) pour le lancement
+// live. Tant qu'OFF, seul `test_mode=true` est accepté (dry-run, zéro side-effect).
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { randomUUID } from "node:crypto";
-import { runAgenticLoop, type LoopDispatchFn } from "./loop.ts";
+import { runAgenticLoop, resumeAgenticLoop, type LoopDispatchFn } from "./loop.ts";
 import { resolveDriver } from "./driver.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
+import { createRun, getRun, listRuns, listEvents, updateRun, type AgenticRunRow } from "./store.ts";
+import { dbRecorder } from "./run_recorder.ts";
+import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -22,6 +31,27 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
   ok: true,
   data: { mock: true, tool_id, echoed_args: args, note: "test_mode dry-run (aucun appel réel)" },
 });
+
+/** Vue allégée pour le listing (sans messages/pending, potentiellement lourds). */
+function toSummary(r: AgenticRunRow): Record<string, unknown> {
+  return {
+    id: r.id,
+    conversation_id: r.conversation_id,
+    goal: r.goal,
+    model: r.model,
+    status: r.status,
+    pending_tool_id: r.pending_tool_id,
+    confirm_id: r.confirm_id,
+    iterations: r.iterations,
+    tool_calls: r.tool_calls,
+    test_mode: r.test_mode,
+    final_text: r.final_text,
+    error: r.error,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+    finished_at: r.finished_at,
+  };
+}
 
 export function registerAgenticRoutes(app: FastifyInstance): void {
   app.post("/api/agentic/run", async (req: FastifyRequest, reply: FastifyReply) => {
@@ -52,6 +82,9 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     const maxIterations =
       typeof b.max_iterations === "number" ? Math.max(1, Math.min(20, b.max_iterations)) : undefined;
 
+    // L1.3 — persiste le run (trace + reprise éventuelle).
+    const run = createRun({ user_id, conversation_id, goal: b.goal, model: driver.model, test_mode });
+
     const result = await runAgenticLoop({
       goal: b.goal,
       user_id,
@@ -60,8 +93,79 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       maxIterations,
       test_mode,
       dispatch: test_mode ? mockDispatch : undefined,
+      recorder: dbRecorder(run.id),
     });
 
-    return reply.send({ ...result, conversation_id, model: driver.model });
+    return reply.send({ ...result, run_id: run.id, conversation_id, model: driver.model });
+  });
+
+  // L1.3 — listing des runs (panneau cockpit "Agentic Runs").
+  app.get("/api/agentic/runs", async (req: FastifyRequest, reply: FastifyReply) => {
+    const q = req.query as { limit?: string };
+    const limit = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 50;
+    const runs = listRuns(userIdFromReq(req), limit).map(toSummary);
+    return reply.send({ ok: true, runs });
+  });
+
+  app.get("/api/agentic/runs/:id", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
+    if (run.user_id !== userIdFromReq(req)) {
+      return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
+    }
+    return reply.send({ ok: true, run: toSummary(run), events: listEvents(id) });
+  });
+
+  // L1.2 — approuve/refuse une pause needs_confirm et REPREND la boucle.
+  app.post("/api/agentic/runs/:id/approve", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const b = (req.body ?? {}) as { decision?: "approved" | "denied" | "approve" | "reject" };
+    const user_id = userIdFromReq(req);
+
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
+    if (run.user_id !== user_id) {
+      return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
+    }
+    if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending) {
+      return reply.code(400).send({
+        ok: false,
+        error: `run status=${run.status} sans pause à approuver`,
+      });
+    }
+
+    const decision: "approved" | "denied" =
+      b.decision === "denied" || b.decision === "reject" ? "denied" : "approved";
+
+    // Consomme le pending_confirm (state machine human-confirm) — même API que
+    // /api/tools/confirm et /api/workflows/:id/approve.
+    const dec = decideConfirm(run.confirm_id, user_id, decision);
+    if (!dec.ok) {
+      return reply.code(400).send({ ok: false, error: dec.error, final: dec.final });
+    }
+
+    const driver = resolveDriver();
+    if (!driver) {
+      return reply.code(503).send({ ok: false, error: "driver agentique indisponible (clé OpenRouter)." });
+    }
+
+    // Reprend la boucle depuis l'état persisté.
+    const result = await resumeAgenticLoop({
+      user_id,
+      conversation_id: run.conversation_id,
+      driver,
+      messages: run.messages,
+      pending: run.pending,
+      headDecision: decision,
+      recorder: dbRecorder(run.id),
+    });
+
+    // Si la reprise n'a pas re-pausé, nettoie l'état de pause résiduel.
+    if (result.status !== "needs_confirm") {
+      updateRun(run.id, { confirm_id: null, pending: null });
+    }
+
+    return reply.send({ ...result, run_id: run.id, decision });
   });
 }

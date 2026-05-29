@@ -46,6 +46,15 @@ describe("buildToolSpecs", () => {
       risk_level: "high",
       requires_confirm: true,
     });
+    // Outil READY sans schéma curé → doit retomber sur le générique { args }.
+    upsertEntry({
+      tool_id: "custom.thing",
+      server_id: "x",
+      description: "outil non curé",
+      install_status: "ready",
+      risk_level: "low",
+      requires_confirm: false,
+    });
     // Non-ready → doit être exclu.
     upsertEntry({
       tool_id: "pending.tool",
@@ -64,15 +73,26 @@ describe("buildToolSpecs", () => {
     assert.equal(reverseMap.get("tavily__search"), "tavily.search");
   });
 
-  it("produit un schéma d'args générique { args: object }", () => {
-    const { specs } = buildToolSpecs();
+  it("L1.1 — schéma curé RÉEL (args à plat) pour un outil curé", () => {
+    const { specs, flatFns } = buildToolSpecs();
     const spec = specs.find((s) => s.function.name === "tavily__search")!;
-    assert.equal(spec.type, "function");
     const params = spec.function.parameters as Record<string, unknown>;
     assert.equal(params.type, "object");
     const props = params.properties as Record<string, unknown>;
-    assert.ok(props.args, "doit avoir une propriété args");
+    assert.ok(props.query, "le schéma curé tavily expose `query`");
+    assert.ok(!props.args, "pas de wrapper générique `args` pour un outil curé");
+    assert.deepEqual(params.required, ["query"]);
+    assert.ok(flatFns?.has("tavily__search"), "tavily__search doit être marqué flat");
+  });
+
+  it("L1.1 — fallback schéma générique { args } pour un outil non curé", () => {
+    const { specs, flatFns } = buildToolSpecs();
+    const spec = specs.find((s) => s.function.name === "custom__thing")!;
+    const params = spec.function.parameters as Record<string, unknown>;
+    const props = params.properties as Record<string, unknown>;
+    assert.ok(props.args, "outil non curé → wrapper générique args");
     assert.deepEqual(params.required, ["args"]);
+    assert.ok(!flatFns?.has("custom__thing"), "outil non curé NON marqué flat");
   });
 
   it("enrichit la description avec server/risk/requires_confirm", () => {
