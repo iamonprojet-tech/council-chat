@@ -1,0 +1,348 @@
+// L1.3 (frontier P1.x) — Persistance SQLite des runs de la boucle agentique.
+//
+// Calqué sur workflows/store.ts (même idiomes node:sqlite + allowlist UPDATE
+// H5 hardening). Un `agentic_runs` row = un objectif, son transcript OpenAI
+// complet (messages_json) et, quand la boucle est en pause `needs_confirm`,
+// l'état resumable (pending_json = queue de tool_calls restants + compteurs).
+// `agentic_run_events` = trace ordonnée des appels d'outils (panneau cockpit).
+
+import { randomUUID } from "node:crypto";
+import { db } from "../db.ts";
+
+export type AgenticRunStatus =
+  | "running"
+  | "needs_confirm"
+  | "done"
+  | "max_iterations"
+  | "aborted"
+  | "error";
+
+/** Un tool_call brut (format OpenAI) restant à traiter à la reprise. */
+export interface PersistedToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+/** État resumable persisté au moment d'une pause `needs_confirm`. */
+export interface PendingState {
+  /** tool_calls restants de l'assistant turn courant (tête = celui à confirmer). */
+  queue: PersistedToolCall[];
+  iteration: number;
+  total_tool_calls: number;
+}
+
+export interface AgenticRunRow {
+  id: string;
+  user_id: string;
+  conversation_id: string;
+  goal: string;
+  model: string;
+  status: AgenticRunStatus;
+  messages: Array<Record<string, unknown>>;
+  pending: PendingState | null;
+  confirm_id: string | null;
+  pending_tool_id: string | null;
+  iterations: number;
+  tool_calls: number;
+  test_mode: boolean;
+  final_text: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
+export interface AgenticRunEventRow {
+  id: number;
+  run_id: string;
+  seq: number;
+  iteration: number;
+  fn_name: string;
+  tool_id: string | null;
+  args: Record<string, unknown>;
+  ok: boolean;
+  blocked_by_safety: boolean;
+  error: string | null;
+  result_preview: string | null;
+  created_at: string;
+}
+
+interface DbRun {
+  id: string;
+  user_id: string;
+  conversation_id: string;
+  goal: string;
+  model: string;
+  status: string;
+  messages_json: string;
+  pending_json: string | null;
+  confirm_id: string | null;
+  pending_tool_id: string | null;
+  iterations: number;
+  tool_calls: number;
+  test_mode: number;
+  final_text: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
+interface DbEvent {
+  id: number;
+  run_id: string;
+  seq: number;
+  iteration: number;
+  fn_name: string;
+  tool_id: string | null;
+  args_json: string;
+  ok: number;
+  blocked_by_safety: number;
+  error: string | null;
+  result_preview: string | null;
+  created_at: string;
+}
+
+function asStatus(s: string): AgenticRunStatus {
+  return s === "needs_confirm" ||
+    s === "done" ||
+    s === "max_iterations" ||
+    s === "aborted" ||
+    s === "error"
+    ? (s as AgenticRunStatus)
+    : "running";
+}
+
+function safeParseMessages(json: string): Array<Record<string, unknown>> {
+  try {
+    const v = JSON.parse(json);
+    if (!Array.isArray(v)) return [];
+    return v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x));
+  } catch {
+    return [];
+  }
+}
+
+function safeParsePending(json: string | null): PendingState | null {
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json) as Partial<PendingState>;
+    if (!v || typeof v !== "object" || !Array.isArray(v.queue)) return null;
+    return {
+      queue: v.queue.filter(
+        (q): q is PersistedToolCall =>
+          !!q && typeof q === "object" &&
+          typeof (q as PersistedToolCall).id === "string" &&
+          typeof (q as PersistedToolCall).name === "string" &&
+          typeof (q as PersistedToolCall).arguments === "string",
+      ),
+      iteration: typeof v.iteration === "number" ? v.iteration : 1,
+      total_tool_calls: typeof v.total_tool_calls === "number" ? v.total_tool_calls : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function safeParseObj(json: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(json);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function rowToRun(r: DbRun): AgenticRunRow {
+  return {
+    id: r.id,
+    user_id: r.user_id,
+    conversation_id: r.conversation_id,
+    goal: r.goal,
+    model: r.model,
+    status: asStatus(r.status),
+    messages: safeParseMessages(r.messages_json),
+    pending: safeParsePending(r.pending_json),
+    confirm_id: r.confirm_id,
+    pending_tool_id: r.pending_tool_id,
+    iterations: r.iterations,
+    tool_calls: r.tool_calls,
+    test_mode: r.test_mode === 1,
+    final_text: r.final_text,
+    error: r.error,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+    finished_at: r.finished_at,
+  };
+}
+
+function rowToEvent(r: DbEvent): AgenticRunEventRow {
+  return {
+    id: r.id,
+    run_id: r.run_id,
+    seq: r.seq,
+    iteration: r.iteration,
+    fn_name: r.fn_name,
+    tool_id: r.tool_id,
+    args: safeParseObj(r.args_json),
+    ok: r.ok === 1,
+    blocked_by_safety: r.blocked_by_safety === 1,
+    error: r.error,
+    result_preview: r.result_preview,
+    created_at: r.created_at,
+  };
+}
+
+export interface CreateRunInput {
+  id?: string;
+  user_id: string;
+  conversation_id: string;
+  goal: string;
+  model: string;
+  test_mode?: boolean;
+}
+
+export function createRun(input: CreateRunInput): AgenticRunRow {
+  const id = input.id ?? randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO agentic_runs
+       (id, user_id, conversation_id, goal, model, status, messages_json, pending_json,
+        confirm_id, pending_tool_id, iterations, tool_calls, test_mode, final_text, error,
+        created_at, updated_at, finished_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    id,
+    input.user_id,
+    input.conversation_id,
+    input.goal,
+    input.model,
+    "running",
+    "[]",
+    null,
+    null,
+    null,
+    0,
+    0,
+    input.test_mode ? 1 : 0,
+    null,
+    null,
+    now,
+    now,
+    null,
+  );
+  return getRun(id)!;
+}
+
+export function getRun(id: string): AgenticRunRow | null {
+  const row = db.prepare("SELECT * FROM agentic_runs WHERE id=?").get(id) as unknown as
+    | DbRun
+    | undefined;
+  return row ? rowToRun(row) : null;
+}
+
+export function listRuns(user_id: string, limit = 50): AgenticRunRow[] {
+  const rows = db
+    .prepare("SELECT * FROM agentic_runs WHERE user_id=? ORDER BY created_at DESC LIMIT ?")
+    .all(user_id, Math.max(1, Math.min(500, limit))) as unknown as DbRun[];
+  return rows.map(rowToRun);
+}
+
+// Hardening H5 — allowlist explicite des colonnes UPDATE (anti SQL-injection
+// via key d'un patch runtime). Mappe les champs logiques → colonnes DB.
+const ALLOWED_RUN_FIELDS: ReadonlySet<string> = new Set([
+  "status", "messages", "pending", "confirm_id", "pending_tool_id",
+  "iterations", "tool_calls", "final_text", "error", "finished_at",
+]);
+
+export function updateRun(
+  id: string,
+  patch: Partial<{
+    status: AgenticRunStatus;
+    messages: Array<Record<string, unknown>>;
+    pending: PendingState | null;
+    confirm_id: string | null;
+    pending_tool_id: string | null;
+    iterations: number;
+    tool_calls: number;
+    final_text: string | null;
+    error: string | null;
+    finished_at: string | null;
+  }>,
+): void {
+  const sets: string[] = [];
+  const vals: (string | number | null)[] = [];
+  for (const [k, v] of Object.entries(patch)) {
+    if (!ALLOWED_RUN_FIELDS.has(k)) {
+      throw new Error(`updateRun: champ non autorisé "${k}" (allowlist H5 hardening)`);
+    }
+    if (k === "messages") {
+      sets.push("messages_json=?");
+      vals.push(JSON.stringify(v ?? []));
+    } else if (k === "pending") {
+      sets.push("pending_json=?");
+      vals.push(v == null ? null : JSON.stringify(v));
+    } else {
+      sets.push(`${k}=?`);
+      vals.push(v as string | number | null);
+    }
+  }
+  // updated_at toujours rafraîchi.
+  sets.push("updated_at=?");
+  vals.push(new Date().toISOString());
+  vals.push(id);
+  db.prepare(`UPDATE agentic_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+}
+
+export interface AppendEventInput {
+  iteration: number;
+  fn_name: string;
+  tool_id: string | null;
+  args: Record<string, unknown>;
+  ok: boolean;
+  blocked_by_safety?: boolean;
+  error?: string;
+  result_preview?: string;
+}
+
+export function appendEvent(run_id: string, e: AppendEventInput): void {
+  const row = db
+    .prepare("SELECT COALESCE(MAX(seq),0)+1 AS next FROM agentic_run_events WHERE run_id=?")
+    .get(run_id) as { next: number } | undefined;
+  const seq = row?.next ?? 1;
+  let argsJson = "{}";
+  try {
+    argsJson = JSON.stringify(e.args ?? {});
+  } catch {
+    argsJson = "{}";
+  }
+  db.prepare(
+    `INSERT INTO agentic_run_events
+       (run_id, seq, iteration, fn_name, tool_id, args_json, ok, blocked_by_safety, error, result_preview, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    run_id,
+    seq,
+    e.iteration,
+    e.fn_name,
+    e.tool_id,
+    argsJson,
+    e.ok ? 1 : 0,
+    e.blocked_by_safety ? 1 : 0,
+    e.error ?? null,
+    e.result_preview ?? null,
+    new Date().toISOString(),
+  );
+}
+
+export function listEvents(run_id: string): AgenticRunEventRow[] {
+  const rows = db
+    .prepare("SELECT * FROM agentic_run_events WHERE run_id=? ORDER BY seq")
+    .all(run_id) as unknown as DbEvent[];
+  return rows.map(rowToEvent);
+}
+
+export function _resetForTest(): void {
+  db.exec("DELETE FROM agentic_run_events; DELETE FROM agentic_runs;");
+}

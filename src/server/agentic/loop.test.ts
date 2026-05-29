@@ -12,7 +12,7 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 // Clé gateway de test (64 hex) — requise par createPendingConfirm (signature args).
 process.env.BOBY_GATEWAY_KEY = "a".repeat(64);
 
-const { runAgenticLoop } = await import("./loop.ts");
+const { runAgenticLoop, resumeAgenticLoop } = await import("./loop.ts");
 const { upsertEntry, _resetForTest } = await import("../mcp/gateway/tools_registry.ts");
 const { _setPatternsForTest, _resetPatterns } = await import("../safety/asi01_detector.ts");
 
@@ -47,6 +47,15 @@ function toolCall(name: string, argsObj: Record<string, unknown>, id = "c1"): Re
 }
 function rawToolCall(name: string, rawArgs: string, id = "c1"): Resp {
   return { content: "", thinking: "", tool_calls: [{ id, name, arguments: rawArgs }], finish_reason: "tool_calls" };
+}
+/** tool_call dont les args sont À PLAT (schéma curé, sans wrapper `args`). */
+function flatToolCall(name: string, argsObj: Record<string, unknown>, id = "c1"): Resp {
+  return {
+    content: "",
+    thinking: "",
+    tool_calls: [{ id, name, arguments: JSON.stringify(argsObj) }],
+    finish_reason: "tool_calls",
+  };
 }
 function finalText(text: string): Resp {
   return { content: text, thinking: "", tool_calls: [], finish_reason: "stop" };
@@ -280,5 +289,180 @@ describe("runAgenticLoop — cas limites", () => {
     });
     assert.equal(res.status, "aborted");
     assert.equal((driver as unknown as MockDriver).calls, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// L1.1 — extraction des args selon le schéma (flat curé vs générique wrapped).
+// ---------------------------------------------------------------------------
+function flatBundle(map: Record<string, string>, flat: string[]): Bundle {
+  return { ...bundleFor(map), flatFns: new Set(flat) } as Bundle;
+}
+
+describe("runAgenticLoop — schéma curé (args à plat, L1.1)", () => {
+  it("extrait les args À PLAT quand le fn est marqué flat", async () => {
+    const driver = new MockDriver([
+      flatToolCall("tavily__search", { query: "kubernetes", max_results: 3 }, "c1"),
+      finalText("trouvé"),
+    ]) as unknown as Driver;
+    const seen: Array<Record<string, unknown>> = [];
+    const dispatch: Dispatch = async (_id, args) => {
+      seen.push(args);
+      return { ok: true, data: { items: [] } };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "cherche",
+      conversation_id: "agentic:flat1",
+      driver,
+      dispatch,
+      toolSpecs: flatBundle({ tavily__search: "tavily.search" }, ["tavily__search"]),
+    });
+    assert.equal(res.status, "done");
+    assert.deepEqual(seen[0], { query: "kubernetes", max_results: 3 });
+  });
+
+  it("tolère un wrapper `args` parasite sur un fn flat", async () => {
+    const driver = new MockDriver([
+      toolCall("tavily__search", { query: "x" }, "c1"), // toolCall wrappe dans {args:...}
+      finalText("ok"),
+    ]) as unknown as Driver;
+    const seen: Array<Record<string, unknown>> = [];
+    const dispatch: Dispatch = async (_id, args) => {
+      seen.push(args);
+      return { ok: true, data: {} };
+    };
+    await runAgenticLoop({
+      ...ctx,
+      goal: "x",
+      conversation_id: "agentic:flat2",
+      driver,
+      dispatch,
+      toolSpecs: flatBundle({ tavily__search: "tavily.search" }, ["tavily__search"]),
+    });
+    assert.deepEqual(seen[0], { query: "x" }, "unwrap du wrapper parasite");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// L1.2 — reprise de boucle après approbation / refus.
+// ---------------------------------------------------------------------------
+interface CapturedPause {
+  messages: Array<Record<string, unknown>>;
+  pending: { queue: Array<{ id: string; name: string; arguments: string }>; iteration: number; total_tool_calls: number };
+}
+
+function capturingRecorder(): { rec: NonNullable<Parameters<typeof runAgenticLoop>[0]["recorder"]>; events: number[]; pause: CapturedPause | null; terminal: string | null } {
+  const state: { events: number[]; pause: CapturedPause | null; terminal: string | null } = {
+    events: [],
+    pause: null,
+    terminal: null,
+  };
+  const rec = {
+    onEvent: () => state.events.push(1),
+    onPause: (p: CapturedPause) => {
+      state.pause = { messages: p.messages, pending: p.pending };
+    },
+    onTerminal: (t: { status: string }) => {
+      state.terminal = t.status;
+    },
+  } as NonNullable<Parameters<typeof runAgenticLoop>[0]["recorder"]>;
+  return { rec, get events() { return state.events; }, get pause() { return state.pause; }, get terminal() { return state.terminal; } };
+}
+
+describe("runAgenticLoop — reprise après approbation (L1.2)", () => {
+  it("pause → recorder capture l'état → resume(approved) dispatche et termine", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "danger.delete",
+      server_id: "x",
+      description: "supprime",
+      install_status: "ready",
+      risk_level: "high",
+      requires_confirm: true,
+    });
+    const bundle = bundleFor({ danger__delete: "danger.delete" });
+
+    // 1er run : pause sur le tool requires_confirm.
+    const driver1 = new MockDriver([toolCall("danger__delete", { id: 7 }, "c1")]) as unknown as Driver;
+    const cap = capturingRecorder();
+    let dispatched = false;
+    const dispatch: Dispatch = async () => {
+      dispatched = true;
+      return { ok: true, data: { deleted: true } };
+    };
+    const res1: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "supprime la ressource",
+      conversation_id: "agentic:resume1",
+      driver: driver1,
+      dispatch,
+      toolSpecs: bundle,
+      recorder: cap.rec,
+    });
+    assert.equal(res1.status, "needs_confirm");
+    assert.equal(dispatched, false, "aucun dispatch avant approbation");
+    assert.ok(cap.pause, "le recorder doit avoir capturé la pause");
+    assert.equal(cap.pause!.pending.queue[0]!.name, "danger__delete");
+
+    // Reprise : approbation → dispatch + tour final.
+    const driver2 = new MockDriver([finalText("Ressource supprimée.")]) as unknown as Driver;
+    const res2: Result = await resumeAgenticLoop({
+      ...ctx,
+      conversation_id: "agentic:resume1",
+      driver: driver2,
+      messages: cap.pause!.messages,
+      pending: cap.pause!.pending,
+      headDecision: "approved",
+      dispatch,
+      toolSpecs: bundle,
+    });
+    assert.equal(res2.status, "done");
+    assert.equal(res2.final_text, "Ressource supprimée.");
+    assert.equal(dispatched, true, "l'outil approuvé doit être dispatché à la reprise");
+  });
+
+  it("resume(denied) NE dispatche PAS et laisse le modèle conclure", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "danger.delete",
+      server_id: "x",
+      description: "supprime",
+      install_status: "ready",
+      risk_level: "high",
+      requires_confirm: true,
+    });
+    const bundle = bundleFor({ danger__delete: "danger.delete" });
+    const driver1 = new MockDriver([toolCall("danger__delete", { id: 7 }, "c1")]) as unknown as Driver;
+    const cap = capturingRecorder();
+    let dispatched = false;
+    const dispatch: Dispatch = async () => {
+      dispatched = true;
+      return { ok: true };
+    };
+    const res1: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "supprime",
+      conversation_id: "agentic:resume2",
+      driver: driver1,
+      dispatch,
+      toolSpecs: bundle,
+      recorder: cap.rec,
+    });
+    assert.equal(res1.status, "needs_confirm");
+
+    const driver2 = new MockDriver([finalText("Compris, je n'ai rien supprimé.")]) as unknown as Driver;
+    const res2: Result = await resumeAgenticLoop({
+      ...ctx,
+      conversation_id: "agentic:resume2",
+      driver: driver2,
+      messages: cap.pause!.messages,
+      pending: cap.pause!.pending,
+      headDecision: "denied",
+      dispatch,
+      toolSpecs: bundle,
+    });
+    assert.equal(res2.status, "done");
+    assert.equal(dispatched, false, "un refus ne doit jamais dispatcher l'outil");
   });
 });

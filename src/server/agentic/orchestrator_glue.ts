@@ -11,6 +11,8 @@ import type { MsgStatus } from "../db.ts";
 import { insertMessage, updateMessage } from "../db.ts";
 import { runAgenticLoop, type LoopDispatchFn } from "./loop.ts";
 import type { ToolDriver } from "./driver.ts";
+import { createRun } from "./store.ts";
+import { dbRecorder } from "./run_recorder.ts";
 import { log } from "../logger.ts";
 
 export interface AgenticDirectInput {
@@ -50,6 +52,14 @@ export async function runAgenticDirectTurn(
   });
   emit({ type: "message.created", message: msg });
 
+  // L1.3 — persiste le run (trace cockpit + reprise après approbation).
+  const run = createRun({
+    user_id,
+    conversation_id: input.conversationId,
+    goal: input.text,
+    model: deps.driver.model,
+  });
+
   let content = "";
   const pushLine = (line: string): void => {
     content += line;
@@ -64,6 +74,7 @@ export async function runAgenticDirectTurn(
     dispatch: deps.dispatch,
     maxIterations: deps.maxIterations,
     signal: input.signal,
+    recorder: dbRecorder(run.id),
     onToolEvent: (e) => {
       const label = e.tool_id ?? e.fn_name;
       const verdict = e.blocked_by_safety
@@ -81,9 +92,10 @@ export async function runAgenticDirectTurn(
     pushLine(result.final_text ?? "(aucune réponse)");
   } else if (result.status === "needs_confirm") {
     pushLine(
-      `\n\n⏸️ Action en attente d'approbation : \`${result.needs_confirm?.tool_id}\` ` +
-        `(confirm_id ${result.needs_confirm?.confirm_id}). ` +
-        `Approuve via /api/tools/confirm. (reprise automatique = à venir, cf. P1.x)`,
+      `\n\n⏸️ Action en attente d'approbation : \`${result.needs_confirm?.tool_id}\`. ` +
+        `Approuve (ou refuse) depuis le panneau **🤖 Agentic Runs** — ` +
+        `la boucle REPREND automatiquement après ta décision ` +
+        `(POST /api/agentic/runs/${run.id}/approve).`,
     );
   } else if (result.status === "aborted") {
     pushLine("\n\n⏹️ Interrompu.");
