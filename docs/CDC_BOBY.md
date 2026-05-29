@@ -1565,3 +1565,25 @@ security-audit 0 ; gitleaks 0 ; cross-review (OpenRouter gemini) 0 CRITICAL.
   à vérifier en live (HTTP 200 + tools) avant flip ON.
 - Reste P1.x : reprise boucle post-approbation, persistance DB des runs,
   câblage orchestrator. Puis P2 (modules débat morts) / P3 (mémoire) / P4 (monolithes).
+
+### Suite même session — câblage mode direct (P1) + P2 (Bibi : « fais les 2 »)
+**Câblage direct (PR #85, commit 9108bb3)** : `orchestrator.ts` mode `direct` →
+si `agentic.loop.enabled`=ON + driver OpenRouter, route vers la boucle via
+`agentic/orchestrator_glue.ts::runAgenticDirectTurn()` (1 message assistant,
+stream 1 ligne/outil `🔧 ✓/✗/🛡️`, puis texte final / pause needs_confirm).
+Flag OFF → chemin historique inchangé. `loop.ts` + `onToolEvent`. Glue testé mock.
+
+**P2 (branche `feat/frontier-p2-council`, PR #86 sur base #85)** : réveil des
+modules `council/` morts (chargés seulement par smoke.ts).
+- `council/stance.ts` (stance pour/contre/mitige/autre) + `council/debate_consensus.ts`
+  (pont messages→CouncilOpinion).
+- `orchestrator.ts` mode débat : **Consensus Star Chamber** après R1 (bulle
+  "Council" + digest juge, gated `council.consensus.enabled` défaut ON) +
+  **Chatham House** R2 anonymisé (gated `council.chatham_house.enabled` défaut OFF).
+- `council/intent_router.ts` + `POST /api/council/route` (advisory).
+- Tests : suite **23/23**. tsc/semgrep/gitleaks/cross-review 0 CRITICAL.
+- **Différé P2.x** : tracking coût/tokens (billing.AgentName=claude|codex à
+  étendre + usage OpenRouter à plomber), confidence_voting + adversarial (encore
+  morts), auto-sélection mode depuis le routing.
+
+**Stack PR non mergée** : #83 → #84 (P0) → #85 (P1 + câblage direct) → #86 (P2).
