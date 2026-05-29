@@ -49,15 +49,16 @@ test("composio: connect échoue si COMPOSIO_GITHUB_MCP_URL absent", async () => 
 test("composio: listTools() avant connect retourne defaultHint avec scope mapping correct", () => {
   const a = new ComposioGithubAdapter();
   const tools = a.listTools();
-  // read tools = gh:read seulement
-  const listIssues = tools.find((t) => t.name === "github.GITHUB_LIST_ISSUES")!;
+  // read tools = gh:read seulement (slugs Composio réels, cf. defaultToolsHint).
+  const listIssues = tools.find((t) => t.name === "github.GITHUB_LIST_REPOSITORY_ISSUES")!;
   assert.deepEqual(listIssues.requiredScopes, ["gh:read"]);
   // write tools = gh:read + gh:write
-  const createPr = tools.find((t) => t.name === "github.GITHUB_CREATE_PR")!;
+  const createPr = tools.find((t) => t.name === "github.GITHUB_CREATE_A_PULL_REQUEST")!;
   assert.ok(createPr.requiredScopes.includes("gh:write"));
-  // admin tools = gh:admin (hard-denied côté adapter ensuite)
-  const deleteBranch = tools.find((t) => t.name === "github.GITHUB_DELETE_BRANCH")!;
-  assert.deepEqual(deleteBranch.requiredScopes, ["gh:admin"]);
+  // Sécu (incident Composio 23-mai / PR76.1) : AUCUN tool admin/delete n'est exposé
+  // dans le hint pré-connect — ils sont hard-denied séparément via ADMIN_DENIED_TOOLS.
+  const adminLeak = tools.find((t) => /DELETE|ADMIN|FORCE_PUSH|MERGE/i.test(t.name));
+  assert.equal(adminLeak, undefined, `aucun tool admin ne doit fuiter dans le hint, trouvé: ${adminLeak?.name}`);
 });
 
 test("composio: isConnected() false avant connect", () => {

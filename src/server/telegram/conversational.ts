@@ -280,7 +280,11 @@ function spawnClaudeCapture(
       clearTimeout(timer);
       reject(err);
     });
-    child.on("exit", (code) => {
+    // "close" (et non "exit") : "exit" peut se déclencher avant que le pipe
+    // stdout soit entièrement drainé → stdout tronqué/vide par intermittence
+    // (race sur un process qui exit vite). "close" garantit que tous les
+    // events "data" ont été reçus avant de résoudre.
+    child.on("close", (code) => {
       if (resolved) return;
       resolved = true;
       clearTimeout(timer);

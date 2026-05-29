@@ -36,6 +36,28 @@ import { sendApprovalToTelegram, sendPatchApprovalToTelegram } from "./jobs/tele
 import { isDockerAvailable } from "./jobs/docker-sandbox.ts";
 import { buildAgentForJob } from "./jobs/agent-builder.ts";
 
+// --- Filet de dernier recours : crashs non gérés -------------------------
+// Avant ce filet, un seul rejet de promesse non géré ou une exception
+// remontée tuait tout boby (chat + jobs + Telegram + pipeline) sans trace.
+// On log de façon structurée, on trace dans l'audit (best-effort), puis on
+// sort en code 1 : systemd `Restart=on-failure` relance proprement en ~5s.
+let crashing = false;
+function handleFatal(type: "unhandledRejection" | "uncaughtException", err: unknown): void {
+  if (crashing) return; // évite la double-sortie / récursion
+  crashing = true;
+  const message = err instanceof Error ? err.message : String(err);
+  const stack = err instanceof Error ? err.stack : undefined;
+  log("error", { msg: `process.${type}`, error: message.slice(0, 500), stack: stack?.slice(0, 2000) });
+  try {
+    insertAuditEvent("process.crash", "system", { type, error: message.slice(0, 500) });
+  } catch {
+    /* l'audit peut être la source du crash — best-effort uniquement */
+  }
+  setTimeout(() => process.exit(1), 200).unref();
+}
+process.on("unhandledRejection", (reason) => handleFatal("unhandledRejection", reason));
+process.on("uncaughtException", (err) => handleFatal("uncaughtException", err));
+
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
 const { app, pruneRateBuckets } = await buildApp({ port: PORT });
