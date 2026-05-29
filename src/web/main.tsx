@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
 import "./styles/cockpit.css";
@@ -9,10 +10,15 @@ import "./styles/cockpit.css";
 // - `#theme-v2` → mockup UI Claude.ai (démo de design, données mockées)
 // - défaut    → App principale boby
 function pickRoot(): React.ReactElement {
-  if (typeof window !== "undefined" && window.location.hash === "#theme-v2") {
-    return <BobyClaudeThemeV2 />;
-  }
-  return <App />;
+  const inner =
+    typeof window !== "undefined" && window.location.hash === "#theme-v2" ? (
+      <BobyClaudeThemeV2 />
+    ) : (
+      <App />
+    );
+  // ErrorBoundary racine : un crash de rendu affiche un fallback au lieu de
+  // white-screener tout le cockpit.
+  return <ErrorBoundary label="app">{inner}</ErrorBoundary>;
 }
 
 // Pas de StrictMode : éviter le double-montage des effets (double WebSocket)

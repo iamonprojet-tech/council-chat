@@ -118,8 +118,16 @@ function searchFts(
     return searchLike(query, k, recencyDays, source);
   }
 
-  const scored: SearchResult[] = rows.map((r) => {
-    const bm25 = -Number(r.bm); // inverse : grand = mieux
+  // Normalisation min-max du BM25 sur l'ensemble des candidats (audit P3) :
+  // avant, le BM25 brut (magnitude 5-20+) écrasait recency (0-0.5) et
+  // priority_boost (0-1, CDC=1.0) → les boosts étaient sans effet réel. On
+  // ramène le BM25 dans [0,1] pour que les 3 composantes pèsent comparable.
+  const rawBms = rows.map((r) => -Number(r.bm)); // inverse : grand = mieux
+  const minBm = Math.min(...rawBms);
+  const maxBm = Math.max(...rawBms);
+  const bmRange = maxBm - minBm;
+  const scored: SearchResult[] = rows.map((r, i) => {
+    const bm25 = bmRange > 0 ? (rawBms[i]! - minBm) / bmRange : 1; // [0,1]
     const rec = recencyBoost(r.source_ts, recencyDays);
     const score = bm25 + rec + Number(r.priority_boost);
     return {

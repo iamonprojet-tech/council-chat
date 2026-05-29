@@ -237,3 +237,23 @@ test("call: handles errors gracefully during execution", async () => {
   assert.match(r.error ?? "", /Sandbox execution failed/);
   assert.equal((r.data as any).exit_code, -1);
 });
+
+test("call: exit_code != 0 → ok:false avec diagnostics (script échoué)", async () => {
+  process.env.E2B_API_KEY = "k";
+  // Sandbox qui s'exécute mais dont le script sort en code 1 (crash applicatif).
+  Sandbox.create = (async () => ({
+    sandboxId: "mock-fail-1",
+    files: { write: async () => {} },
+    commands: { run: async () => ({ stdout: "partial output", stderr: "boom", exitCode: 1 }) },
+    kill: async () => {},
+  })) as any;
+  const a = new E2BSandboxAdapter();
+  await a.connect();
+  const r = await a.call("sandbox.run_code", { code: "import sys; sys.exit(1)", language: "python" });
+  // Avant le fix : ok:true (le workflow croyait au succès). Désormais ok:false.
+  assert.equal(r.ok, false);
+  assert.match(r.error ?? "", /exited with code 1/);
+  assert.equal((r.data as any).exit_code, 1);
+  assert.match((r.data as any).stderr, /boom/);
+  assert.match((r.data as any).stdout, /partial output/);
+});
