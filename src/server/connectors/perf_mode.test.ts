@@ -28,7 +28,10 @@ test("buildProviderConfig returns SOTA mai 2026 keys when on", () => {
   assert.equal(cfg!.sort, "throughput");
   assert.equal(cfg!.allow_fallbacks, true);
   assert.equal(cfg!.require_parameters, true);
-  assert.deepEqual(cfg!.quantizations, ["bf16", "fp16"]);
+  // `quantizations` retiré de buildProviderConfig le 2026-05-25 (OpenRouter
+  // renvoyait 404 sur les modèles sans bf16/fp16 dispo, cf. perf_mode.ts).
+  // Le champ ne doit PLUS être présent — assertion alignée sur le comportement voulu.
+  assert.equal(cfg!.quantizations, undefined);
   assert.equal(cfg!.data_collection, "deny");
 });
 

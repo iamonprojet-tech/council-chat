@@ -1,0 +1,105 @@
+// P1 v1 (frontier) — Glue orchestrateur ↔ boucle agentique.
+//
+// Quand `agentic.loop.enabled` est ON, le mode `direct` route ici au lieu du
+// fan-out council + proposal regex. On crée UN message assistant, on streame
+// la progression (1 ligne par appel d'outil observé) puis le texte final.
+//
+// Injectable (driver + dispatch) → testable sans réseau.
+
+import type { Emit } from "../protocol.ts";
+import type { MsgStatus } from "../db.ts";
+import { insertMessage, updateMessage } from "../db.ts";
+import { runAgenticLoop, type LoopDispatchFn } from "./loop.ts";
+import type { ToolDriver } from "./driver.ts";
+import { log } from "../logger.ts";
+
+export interface AgenticDirectInput {
+  conversationId: string;
+  text: string;
+  user_id?: string;
+  signal?: AbortSignal;
+}
+
+export interface AgenticDirectDeps {
+  driver: ToolDriver;
+  dispatch?: LoopDispatchFn;
+  maxIterations?: number;
+}
+
+/**
+ * Exécute un tour `direct` via la boucle agentique et persiste/streame le
+ * résultat sous forme d'un message assistant unique. Ne throw jamais : toute
+ * issue (done / needs_confirm / aborted / max_iterations / error) est rendue
+ * lisible dans la bulle.
+ */
+export async function runAgenticDirectTurn(
+  input: AgenticDirectInput,
+  emit: Emit,
+  deps: AgenticDirectDeps,
+): Promise<void> {
+  const user_id = input.user_id ?? "bibi";
+  const msg = insertMessage({
+    conversation_id: input.conversationId,
+    role: "assistant",
+    author_id: "agent",
+    author_name: `Agent (${deps.driver.model})`,
+    tier: 1,
+    round: 0,
+    content: "",
+    status: "streaming",
+  });
+  emit({ type: "message.created", message: msg });
+
+  let content = "";
+  const pushLine = (line: string): void => {
+    content += line;
+    emit({ type: "message.chunk.batch", messageId: msg.id, delta: line });
+  };
+
+  const result = await runAgenticLoop({
+    goal: input.text,
+    user_id,
+    conversation_id: input.conversationId,
+    driver: deps.driver,
+    dispatch: deps.dispatch,
+    maxIterations: deps.maxIterations,
+    signal: input.signal,
+    onToolEvent: (e) => {
+      const label = e.tool_id ?? e.fn_name;
+      const verdict = e.blocked_by_safety
+        ? "🛡️ bloqué (ASI01)"
+        : e.ok
+          ? "✓"
+          : `✗ ${(e.error ?? "").slice(0, 120)}`;
+      pushLine(`\n🔧 ${label} ${verdict}`);
+    },
+  });
+
+  let status: MsgStatus = "done";
+  if (result.status === "done") {
+    if (content) pushLine("\n\n");
+    pushLine(result.final_text ?? "(aucune réponse)");
+  } else if (result.status === "needs_confirm") {
+    pushLine(
+      `\n\n⏸️ Action en attente d'approbation : \`${result.needs_confirm?.tool_id}\` ` +
+        `(confirm_id ${result.needs_confirm?.confirm_id}). ` +
+        `Approuve via /api/tools/confirm. (reprise automatique = à venir, cf. P1.x)`,
+    );
+  } else if (result.status === "aborted") {
+    pushLine("\n\n⏹️ Interrompu.");
+  } else if (result.status === "max_iterations") {
+    pushLine("\n\n⚠️ Plafond d'itérations atteint sans conclusion.");
+  } else {
+    status = "error";
+    pushLine(`\n\n⚠️ Erreur boucle agentique : ${result.error ?? "inconnue"}`);
+  }
+
+  updateMessage(msg.id, { content, status });
+  emit({ type: "message.done", messageId: msg.id, status });
+  log("agentic", {
+    scope: "direct",
+    status: result.status,
+    iterations: result.iterations,
+    tool_calls: result.tool_events.length,
+  });
+}

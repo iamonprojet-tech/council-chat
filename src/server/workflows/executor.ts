@@ -24,25 +24,17 @@ import {
 } from "./store.ts";
 import type { WorkflowRow, WorkflowStepRow, WorkflowStepSpec } from "./types.ts";
 // Brief 2 v0.91.0 — branchement live executor → tool dispatcher central.
-// Réutilise la même logique que routes_v2.ts: integrations live routées via
-// integrations/service.ts, autres via gateway.callTool.
-import { callTool, getAdapter, listKnownServers } from "../mcp/gateway/gateway.ts";
-import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
+// P1 v1 : la logique de routing (LIVE_INTEGRATIONS / gateway) vit désormais
+// dans workflows/dispatch.ts (source unique partagée avec agentic/loop.ts).
+import { dispatchToServer } from "./dispatch.ts";
 import { setConvServerState } from "../mcp/gateway/state.ts";
 import { listAll as listAllRegistryEntries } from "../mcp/gateway/tools_registry.ts";
 import type { McpServerId } from "../mcp/gateway/types.ts";
 
 const MOCK_MODE = () => process.env.BOBY_WORKFLOWS_MOCK === "1";
 
-const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set(["slack", "telegram", "pennylane"]);
-
-// Cache des server_id connus du gateway pour validation rapide.
-function isGatewayServer(server_id: string): boolean {
-  return listKnownServers().some((id) => id === server_id);
-}
-
 // Injection facultative pour tests : permet de remplacer le dispatcher live.
-// Par défaut: undefined → utilise dispatchLive ci-dessous.
+// Par défaut: undefined → utilise dispatchToServer (workflows/dispatch.ts).
 let dispatchOverride: DispatchFn | null = null;
 type DispatchFn = (
   tool_id: string,
@@ -54,38 +46,6 @@ type DispatchFn = (
 /** Test-only: substitue le dispatcher live (réinitialiser à null après usage). */
 export function _setDispatchForTest(fn: DispatchFn | null): void {
   dispatchOverride = fn;
-}
-
-async function dispatchLive(
-  tool_id: string,
-  server_id: string,
-  args: Record<string, unknown>,
-  ctx: { user_id: string; conversation_id: string },
-): Promise<{ ok: boolean; data?: unknown; error?: string }> {
-  // 1. Live integrations (slack/telegram/pennylane) → integrations service.
-  if (LIVE_INTEGRATIONS.has(server_id)) {
-    const r = await invokeIntegrationTool({
-      user_id: ctx.user_id,
-      spec_id: server_id,
-      tool_name: tool_id,
-      args,
-    });
-    return r;
-  }
-  // 2. Gateway servers (tavily/perplexity/filesystem/github/playwright/boby_local).
-  if (isGatewayServer(server_id)) {
-    const r = await callTool({
-      server: server_id as Parameters<typeof callTool>[0]["server"],
-      tool: tool_id,
-      args,
-      conversationId: ctx.conversation_id,
-    });
-    return { ok: r.body.ok, data: r.body.data, error: r.body.error };
-  }
-  return {
-    ok: false,
-    error: `server_id "${server_id}" non dispatchable (ni live integration ni gateway adapter)`,
-  };
 }
 
 export interface ExecuteResult {
@@ -136,7 +96,7 @@ async function invokeTool(
   if (!entry) {
     return { ok: false, error: `tool ${tool_id} not in registry` };
   }
-  const dispatch = dispatchOverride ?? dispatchLive;
+  const dispatch = dispatchOverride ?? dispatchToServer;
   return dispatch(tool_id, entry.server_id, args, ctx);
 }
 

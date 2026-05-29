@@ -45,11 +45,11 @@ import type { McpServerId } from "./types.ts";
 // Permet à /api/tools/invoke de router slack.*, telegram.*, pennylane.*
 // (live integrations) sans devoir créer un ToolAdapter par intégration.
 import { invokeTool as invokeIntegrationTool } from "../../integrations/service.ts";
-
-// Live integrations dispatchables via /api/tools/invoke. Format aligné
-// avec catalog.ts (status="live"). Pour passer "wired"→"live", ajouter
-// le spec_id ici + implémenter la branche dans integrations/service.ts.
-const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set(["slack", "telegram", "pennylane"]);
+// Live integrations dispatchables via /api/tools/invoke. P1 v1 : la liste
+// vit dans workflows/dispatch.ts (source unique partagée avec executor +
+// boucle agentique). Pour passer "wired"→"live", ajouter le spec_id là-bas
+// + implémenter la branche dans integrations/service.ts.
+import { LIVE_INTEGRATIONS } from "../../workflows/dispatch.ts";
 
 function isMcpServerId(s: unknown): s is McpServerId {
   return (

@@ -27,7 +27,9 @@ export type LogKind =
   // Session nuit 28-mai — auto-approve tier
   | "workflow.auto_approved.execute.error"
   // Hardening 28-mai — 2nd round LLM follow-up auto
-  | "workflow.followup.error";
+  | "workflow.followup.error"
+  // P1 v1 (frontier) — boucle agentique self-healing
+  | "agentic";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
   // Redaction systématique avant toute écriture.

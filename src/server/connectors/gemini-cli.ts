@@ -1,6 +1,15 @@
-// Tier 1 — connecteur Gemini via le CLI officiel `gemini` (@google/gemini-cli).
-// Non installé par défaut : si absent, healthCheck l'indique clairement.
-// Installation : npm install -g @google/gemini-cli  (voir docs/INSTALL.md).
+// Gemini connector — MIGRÉ du CLI local vers OpenRouter le 2026-05-29.
+//
+// Raison (demande Bibi + CDC) : le binaire `gemini` headless crashait /
+// timeoutait (crash sur formats longs, `--skip-trust`, prompts interactifs
+// bloquants → abort 120s). Via OpenRouter : plus de binaire local, streaming
+// réel, thinking natif (delta.reasoning normalisé par OpenRouter), timeout 90s
+// dynamique + retry partagés. Le nom de classe/id reste `gemini` pour ne pas
+// toucher le registry.
+//
+// Modèle par défaut : gemini-3.1-pro-preview (dernier PRO, vérifié dispo).
+// Override via GEMINI_OPENROUTER_MODEL (ex: google/gemini-2.5-pro si besoin de
+// stabilité maximale).
 import type {
   AskRequest,
   Connector,
@@ -8,108 +17,98 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
-import { flattenPrompt } from "./prompt.ts";
+import { toRoleMessages } from "./prompt.ts";
+import {
+  openRouterKey,
+  resolveRoute,
+  streamOpenAICompatible,
+} from "./openrouter_base.ts";
 
-const CLI = process.env.GEMINI_CLI || "gemini";
+const OR_MODEL = process.env.GEMINI_OPENROUTER_MODEL || "google/gemini-3.1-pro-preview";
+
+function getMockResponse(req: AskRequest, displayName: string): string {
+  const sys = (req.system ?? "").toLowerCase();
+  const q = req.prompt.trim().slice(0, 180);
+  if (sys.includes("critique") || sys.includes("réagis")) {
+    return `[${displayName} (Mock)] Gemini réagit : sur « ${q} », je vérifierais d'abord les hypothèses implicites avant de valider l'approche.`;
+  }
+  if (sys.includes("synthèse") || sys.includes("juge")) {
+    return `[${displayName} (Mock)] Synthèse Gemini : la solution doit rester simple et testable. Question : « ${q} ».`;
+  }
+  return `[${displayName} (Mock)] Réponse simulée de Gemini. Demande : « ${q} ». (aucune clé API)`;
+}
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
   readonly displayName = "Gemini";
   readonly tier = 1 as const;
-  readonly kind = "cli";
+  readonly kind = "http";
 
   requiresManualLogin(): boolean {
-    return false; // le CLI gemini gère le login Google
+    return false;
   }
   supportsGroupDebate(): boolean {
     return true;
   }
   supportsStreaming(): boolean {
-    return false;
+    return true;
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
     return {
       connectorId: this.id,
-      internal: { prompt: flattenPrompt(req), contextPath: req.contextPath },
+      internal: {
+        messages: toRoleMessages(req),
+        signal: req.signal,
+        req,
+      },
     };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const { prompt, contextPath } = handle.internal as {
-      prompt: string;
-      contextPath?: string;
+    const { messages, signal, req } = handle.internal as {
+      messages: ReturnType<typeof toRoleMessages>;
+      signal?: AbortSignal;
+      req: AskRequest;
     };
-    // --skip-trust : depuis gemini-cli 0.42, le CLI refuse de tourner dans
-    // un répertoire non « trusted » et bloque sur un prompt interactif quand
-    // on l'invoque headless → timeout à 180 s côté boby. On opte-out du check
-    // pour cette session ; le sandbox du process boby reste la barrière.
-    // PR-WIRE-5IA — `--output-format json` permet de récupérer le bloc
-    // `thoughts` (Gemini 2.5+ thinking) en plus du texte.
-    const r = await runCli(CLI, ["--skip-trust", "--output-format", "json", "-p", prompt], {
-      cwd: contextPath,
-      // Brief 1 v0.89.4 — bump 30→60s : gemini-cli peut prendre 25-45s
-      // avec extended thinking + JSON output sur prompts longs.
-      // PR-V099 — bump 60→120s : reasoning lourd + débat multi-round dépasse 60s.
-      timeoutMs: 120_000,
-      env: safeEnv(ENV_PROFILES.gemini),
+
+    const route = resolveRoute({
+      directKey: "", // pas de clé Gemini directe : OpenRouter uniquement (sinon mock)
+      directBaseUrl: "",
+      directModel: "",
+      openRouterModel: OR_MODEL,
+      providerLabel: "Gemini",
     });
-    if (r.code !== 0) {
-      throw new Error(`gemini CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
+
+    if (route.kind === "mock") {
+      const mockText = getMockResponse(req, this.displayName);
+      for (const token of mockText.split(/(\s+)/)) {
+        if (signal?.aborted) return;
+        yield { delta: token };
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return;
     }
-    const { answer, thinking } = extractGeminiAnswer(r.stdout);
-    yield { delta: answer, thinking: thinking || undefined };
+
+    yield* streamOpenAICompatible({
+      baseUrl: route.baseUrl,
+      apiKey: route.apiKey,
+      model: route.model,
+      messages,
+      signal,
+      includeReasoning: true,
+      reasoningEffort: "medium",
+      title: "boby council-chat / Gemini",
+    });
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    const ok = await cliAvailable(CLI);
-    return ok
-      ? { ok: true, detail: `CLI \`${CLI}\` disponible.` }
-      : {
-          ok: false,
-          needsLogin: false,
-          detail: `CLI \`${CLI}\` absent. Installer : npm install -g @google/gemini-cli`,
-        };
-  }
-}
-
-/**
- * PR-WIRE-5IA — parse `gemini --output-format json` ; tolérant aux schémas.
- * Le CLI émet un objet JSON avec `response` (texte) et éventuellement
- * `thoughts` ou `thinking` (Gemini 2.5+ extended thinking). Fallback : texte brut.
- */
-export function extractGeminiAnswer(stdout: string): { answer: string; thinking: string } {
-  const trimmed = stdout.trim();
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-    return { answer: trimmed, thinking: "" };
-  }
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    const answer =
-      (typeof parsed.response === "string" && parsed.response) ||
-      (typeof parsed.result === "string" && parsed.result) ||
-      (typeof parsed.text === "string" && parsed.text) ||
-      "";
-    const thoughtsRaw =
-      (typeof parsed.thoughts === "string" && parsed.thoughts) ||
-      (typeof parsed.thinking === "string" && parsed.thinking) ||
-      "";
-    const thinking = Array.isArray(parsed.thoughts)
-      ? (parsed.thoughts as unknown[])
-          .map((t) =>
-            typeof t === "string"
-              ? t
-              : (t as Record<string, unknown>)?.text ?? "",
-          )
-          .filter((t): t is string => typeof t === "string" && t.length > 0)
-          .join("\n")
-      : thoughtsRaw;
+    if (openRouterKey()) {
+      return { ok: true, detail: `Gemini via OpenRouter (${OR_MODEL}) prêt.` };
+    }
     return {
-      answer: (answer || trimmed).trim(),
-      thinking: thinking.trim(),
+      ok: false,
+      detail: "Gemini: OPENROUTER_API_KEY absente (mock).",
     };
-  } catch {
-    return { answer: trimmed, thinking: "" };
   }
 }

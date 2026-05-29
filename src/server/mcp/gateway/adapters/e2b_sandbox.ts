@@ -151,18 +151,26 @@ export class E2BSandboxAdapter implements ToolAdapter {
         return s.slice(0, OUTPUT_CAP_BYTES) + `\n…[tronqué à ${OUTPUT_CAP_BYTES} bytes]`;
       };
 
-      return {
-        ok: true,
-        data: {
-          stdout: capString(runResult.stdout ?? ""),
-          stderr: capString(runResult.stderr ?? ""),
-          exit_code: runResult.exitCode,
-          duration_ms,
-          truncated:
-            (runResult.stdout?.length ?? 0) > OUTPUT_CAP_BYTES ||
-            (runResult.stderr?.length ?? 0) > OUTPUT_CAP_BYTES,
-        },
+      const data = {
+        stdout: capString(runResult.stdout ?? ""),
+        stderr: capString(runResult.stderr ?? ""),
+        exit_code: runResult.exitCode,
+        duration_ms,
+        truncated:
+          (runResult.stdout?.length ?? 0) > OUTPUT_CAP_BYTES ||
+          (runResult.stderr?.length ?? 0) > OUTPUT_CAP_BYTES,
       };
+      // exit_code != 0 = échec du script. Avant, ok:true → le workflow croyait
+      // au succès. On renvoie ok:false avec les diagnostics (l'agent voit
+      // l'erreur et se corrige). exitCode null/undefined => traité comme 0.
+      if (typeof runResult.exitCode === "number" && runResult.exitCode !== 0) {
+        return {
+          ok: false,
+          error: `script exited with code ${runResult.exitCode}${runResult.stderr ? `: ${capString(runResult.stderr)}` : ""}`,
+          data,
+        };
+      }
+      return { ok: true, data };
     } catch (err) {
       const duration_ms = Date.now() - t0;
       const msg = err instanceof Error ? err.message : String(err);

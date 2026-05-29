@@ -171,15 +171,24 @@ export class E2BAdapter implements ToolAdapter {
       const cmd = wrapCommand(variant, a.code);
       const result = await sandbox.commands.run(cmd, { timeoutMs: timeoutSec * 1000 });
       const exitCode = result.exitCode ?? 0;
-      return {
-        ok: true,
-        data: {
-          stdout: truncate(result.stdout),
-          stderr: truncate(result.stderr),
-          exit_code: exitCode,
-          sandbox_id: sandboxId,
-        },
+      const data = {
+        stdout: truncate(result.stdout),
+        stderr: truncate(result.stderr),
+        exit_code: exitCode,
+        sandbox_id: sandboxId,
       };
+      // exit_code != 0 = le script a ÉCHOUÉ. Avant, on renvoyait ok:true →
+      // le workflow croyait à un succès et enchaînait sur des données fausses.
+      // On renvoie ok:false AVEC les diagnostics (stdout/stderr) pour que
+      // l'agent voie l'erreur et puisse se corriger.
+      if (exitCode !== 0) {
+        return {
+          ok: false,
+          error: `script exited with code ${exitCode}${result.stderr ? `: ${truncate(result.stderr)}` : ""}`,
+          data,
+        };
+      }
+      return { ok: true, data };
     } catch (err) {
       return { ok: false, error: `E2B exec exception: ${(err as Error).message}` };
     } finally {

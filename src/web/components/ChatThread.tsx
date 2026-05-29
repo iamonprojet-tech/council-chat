@@ -10,6 +10,7 @@ import { isApprovalText } from "../lib/consensus.ts";
 import { useUIStore } from "../store/uiStore.ts";
 import { useThrottledValue } from "../hooks/useThrottledValue.ts";
 import { AILogo } from "./AILogo.tsx";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 
 // Lazy-load language grammars to keep the initial JS bundle small.
@@ -539,7 +540,19 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
   const renderItem = (item: ThreadItem): React.ReactNode => (
     <>
       {item.type === "message" && item.message && (
-        <MessageBubble m={item.message} showThinking={showThinking} />
+        // Une réponse LLM UNTRUSTED qui casse le rendu (markdown/highlight) ne
+        // doit faire planter QUE sa bulle, pas tout le fil.
+        <ErrorBoundary
+          label="message"
+          fallback={(_e, reset) => (
+            <div className="bubble bubble--error" style={{ padding: 10, fontSize: 13, color: "#b00" }}>
+              ⚠️ Impossible d'afficher ce message.{" "}
+              <button type="button" onClick={reset}>Réessayer</button>
+            </div>
+          )}
+        >
+          <MessageBubble m={item.message} showThinking={showThinking} />
+        </ErrorBoundary>
       )}
       {item.type === "round-sep" && item.round && (
         <div className="round-sep">{ROUND_LABELS[item.round] ?? `Round ${item.round}`}</div>

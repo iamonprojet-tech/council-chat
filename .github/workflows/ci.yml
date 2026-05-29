@@ -1,0 +1,80 @@
+# CI bloquante — typecheck + tests + build.
+#
+# Créée le 2026-05-29 (audit frontier P0). Avant : AUCUN job ne lançait tsc
+# ni les tests sur PR → 855 cases / 73 fichiers ne tournaient jamais, et des
+# régressions réelles (ordering telegram, sortie claude tronquée, tests
+# périmés) dormaient en silence. Ces 3 jobs sont marqués required.
+#
+# Actions tierces PINNÉES PAR SHA (jamais par tag) — cf. AGENTS.md §5.
+name: ci
+
+on:
+  push:
+    branches-ignore:
+      - 'gh-pages'
+      - 'dependabot/**'
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck (tsc)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Setup Node 22
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install deps
+        run: npm ci
+      - name: tsc --noEmit
+        run: npm run check
+
+  test:
+    name: Tests (node:test, 21 dossiers)
+    runs-on: ubuntu-latest
+    env:
+      # Les tests [integration] filesystem spawnent un vrai serveur MCP via npx
+      # (réseau registry npm) → impossible sur le runner hosted. Skip en CI ;
+      # ils tournent sur le VPS où le serveur est dispo. La logique pure
+      # (defaultHint, safety patterns, isolation pool) reste testée.
+      SKIP_FS_INTEGRATION: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Setup Node 22
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install deps
+        run: npm ci
+      - name: npm test
+        run: npm test
+
+  build:
+    name: Build web (vite)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Setup Node 22
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install deps
+        run: npm ci
+      - name: vite build
+        run: npm run build

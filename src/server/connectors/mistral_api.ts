@@ -23,8 +23,10 @@ import {
 
 const DIRECT_KEY = process.env.MISTRAL_API_KEY || "";
 const DIRECT_MODEL = "codestral-latest";
-// `mistralai/codestral-2508` est l'ID OpenRouter (sans le « . ») au 2026-05-24.
-const OR_MODEL = process.env.MISTRAL_OPENROUTER_MODEL || "mistralai/codestral-2508";
+// Refresh 2026-05-29 : codestral = modèle code-complétion ; pour un membre de
+// council généraliste, mistral-large-2512 (flagship) est plus pertinent. Vérifié
+// dans le catalogue OpenRouter live.
+const OR_MODEL = process.env.MISTRAL_OPENROUTER_MODEL || "mistralai/mistral-large-2512";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();

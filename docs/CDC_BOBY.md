@@ -1445,3 +1445,145 @@ Wall-time effectif   : 1 nuit (8h target)
 - **Extension Chrome bridge serveur-side adapter** : exposer
   extension.dom_click/dom_fill/screenshot comme tools MCP. Permet pilotage
   navigateur Bibi sans creds API.
+
+---
+
+## SESSION 2026-05-29 (nuit) — Audit frontier + P0 filet de sécurité (Claude Opus 4.8)
+
+### Contexte
+Demande Bibi : "améliore structurellement et techniquement boby pour qu'il
+rivalise avec les plus gros" + "que les IA soient les meilleures, plus rapides,
+moins de timeouts". Audit multi-agents (workflow 41 agents, 10 dimensions,
+vérif adversariale) → thèse : défense déjà niveau frontier, mais 3 écarts
+agentiques (boucle ReAct figée fail-fast, tool-calling regex, modules débat
+morts) + gate qualité creux.
+
+### Livré (branche `chore/frontier-p0-safety-net`, PR #84 sur base #83)
+**P0 — filet de sécurité réel (CI GitHub verte vérifiée)**
+- `scripts/test-all.mjs` : découverte récursive 73 fichiers / 21 dossiers (vs
+  32 avant), `--test-force-exit` (fix faux-hang buildApp), `--test-timeout`,
+  BOBY_DB_PATH temp isolé (avant : tests contre la base PROD).
+- `package.json` script `test` câblé. `.github/workflows/ci.yml` : 3 jobs
+  required (tsc/test/build), SHA-pinned, SKIP_FS_INTEGRATION pour réseau.
+- `index.ts` : handlers unhandledRejection/uncaughtException (log+audit+exit1).
+
+**Bugs PROD trouvés en allumant les tests jamais lancés**
+- `telegram/history.ts` : ORDER BY id(UUID aléatoire) → désordre messages.
+  Fix tie-break `rowid`.
+- `telegram/conversational.ts` : spawnClaudeCapture sur `exit` au lieu de
+  `close` → sortie LLM tronquée. Fix.
+- 2 tests périmés réalignés (perf_mode quantizations, composio slugs+admin).
+
+**Refresh modèles council** (6 connecteurs OpenRouter, IDs vérifiés HTTP 200)
+- deepseek→v4-flash, qwen→qwen3-max, glm→glm-4.7, grok→4.3, mistral→large-2512.
+- NB : qwen3.6-plus/glm-5.1 répondaient AUSSI 200 → pas un bug 404 (diagnostic
+  initial corrigé). Upgrade de version, pas fix de modèle mort.
+
+### Décisions / constats verrouillés
+- CodeQL retiré de la CI sécu : repo privé + GHAS non acheté (HTTP 422).
+- Daemon autonomie = propose-only (pending_approval), default OFF. NON activé
+  cette nuit (décision Bibi requise — comportement autonome non surveillé).
+- Migration CLI→OpenRouter NON faite : risquée sans surveillance (4 connecteurs
+  live). Les CLI (claude/codex/gemini/kimi) ont des binaires sur le VPS, pas sur
+  le runner CI ; timeouts 120s ; pas de flag --model.
+
+### Reste à faire (roadmap frontier, ordre de priorité)
+P1 Boucle agentique self-healing (executor plan→act→observe→correct) + native
+function-calling (openrouter_base, remplace le parsing ```workflow``` regex).
+P2 Câbler les ~25KB modules débat morts (council/ : consensus/vote/Chatham-House)
++ routing par intention + tracking coût/tokens.
+P3 Mémoire : cap+compaction fenêtre contexte (bug overflow latent) + consolidation
+auto + retrieval hybride embeddings (sqlite-vec/RRF).
+P4 Découpe monolithes (db.ts 2524, app.ts 1981) + UX (régénérer/retry/optimistic)
++ trancher les 3 UIs concurrentes.
+Migration CLI→OpenRouter (claude-opus-4.8, gpt-5.2, gemini-3.1-pro, kimi-k2.6 —
+tous dispo OpenRouter) pour fiabilité + "tous les meilleurs via 1 API".
+
+### ADDENDUM (même nuit, suite) — modèles au top + quick wins + autonomie
+
+**Refresh modèles corrigé** (1er scan tronqué → corrigé après remarque Bibi).
+Config council FINALE, vérifiée en génération live (les 10 IA répondent) :
+- Claude : `--model opus` = **claude-opus-4-8** (avant : défaut CLI = Sonnet !
+  confirmé via modelUsage). Override CLAUDE_CLI_MODEL.
+- Codex : gpt-5.5 + reasoning xhigh (config.toml, déjà optimal, inchangé).
+- Gemini : migré CLI→OpenRouter `gemini-3.1-pro-preview` (le binaire crashait).
+- DeepSeek `v4-pro`, Qwen `qwen3.7-max`, GLM `glm-5.1`, Grok `4.3`,
+  Mistral `mistral-large-2512`.
+- Llama : LAISSÉ sur hermes-3-405b (choix anti-hallu documenté : llama-4-maverick
+  hallucinait des tool_id → NE PAS rebumper). Kimi : laissé CLI (consigne Bibi).
+- LEÇON : ne jamais choisir un modèle sur une sortie catalogue tronquée (head) ;
+  pull complet + gen live. cf mémoire feedback_verify_full_catalog.
+
+**Quick wins livrés** (PR #84, tsc+test:all 21/21+build verts) :
+- retrieval V2 : normalisation min-max BM25 (boosts recency/CDC enfin effectifs).
+- E2B (e2b.ts + e2b_sandbox.ts) : exit_code≠0 → ok:false + diagnostics (avant :
+  crash rapporté succès) + test.
+- ErrorBoundary web (racine + par bulle) : réponse LLM toxique ne white-screen plus.
+
+**Autonomie** : setting `autonomy.daemon.enabled=true` écrit dans la DB prod.
+ATTENTION : `startAutonomyDaemon()` check enabled AU BOOT → ne s'active qu'au
+**prochain restart** de boby (le serveur live tourne sur du vieux code, lancé via
+tmux `boby`, pas systemd, pas d'auto-restart).
+
+**Pour rendre tout ça LIVE** : merger PR #84 (base #83) → main, puis redémarrer
+boby. Le serveur actuel (PID via tmux) n'a PAS ces changements.
+
+**PROCHAINE SESSION (conv neuve)** : P1 boucle agentique self-healing
+(plan→act→observe→correct + native function-calling). Commencer par un design.
+
+## SESSION 2026-05-29 (suite) — P1 boucle agentique self-healing (Claude Opus 4.8)
+
+### Contexte
+Reprise frontier, go-ahead Bibi « démarre P1 ». Design d'abord (règle AGENTS.md
+§5 spec) : `docs/spec/P1_AGENTIC_LOOP.md`.
+
+### Livré (branche `feat/frontier-p1-agentic-loop`, PR #85 sur base #84)
+Additif, **gated OFF** (`agentic.loop.enabled`), `src/server/safety/` NON touché.
+- **Function-calling natif** : `connectors/openrouter_base.ts` +
+  `chatCompletionWithTools()` (non-stream, `tools`/`tool_calls` structurés).
+  Remplace le parsing regex ` ```workflow ```.
+- **Boucle self-healing** : `agentic/loop.ts` plan→act→observe→correct. Le modèle
+  voit le résultat/erreur de chaque outil et corrige (fin du fail-fast DAG).
+  ASI01 `detect()` réutilisé (high→bloqué), pause `needs_confirm` sur
+  requires_confirm (Bibi autorisateur), caps itérations/tool_calls, AbortSignal.
+- `agentic/tool_specs.ts` (registry→specs OpenAI, sanitize tool_id + reverse map),
+  `agentic/driver.ts` (ToolDriver live OpenRouter + injectable mock),
+  `agentic/routes.ts` (`POST /api/agentic/run`, test_mode=dry-run mocké).
+- `workflows/dispatch.ts` : dispatcher partagé extrait d'executor.ts (source
+  unique LIVE_INTEGRATIONS, dédupliqué avec routes_v2.ts).
+
+### Gates (vérifiés)
+30 tests nouveaux ; suite complète **22/22 dossiers** ; tsc 0 ; semgrep
+security-audit 0 ; gitleaks 0 ; cross-review (OpenRouter gemini) 0 CRITICAL.
+
+### Décisions / dette
+- Schéma d'args générique `{args:object}` v1 (registry n'a pas de JSON Schema
+  par outil) → schémas réels = P1.1.
+- Activation live (mode direct → boucle) = flip flag, **décision Bibi** (comme
+  daemon autonomie). v1 livre la capability gated, pas l'activation.
+- Slug driver `BOBY_AGENTIC_DRIVER_MODEL` (défaut `anthropic/claude-opus-4.8`)
+  à vérifier en live (HTTP 200 + tools) avant flip ON.
+- Reste P1.x : reprise boucle post-approbation, persistance DB des runs,
+  câblage orchestrator. Puis P2 (modules débat morts) / P3 (mémoire) / P4 (monolithes).
+
+### Suite même session — câblage mode direct (P1) + P2 (Bibi : « fais les 2 »)
+**Câblage direct (PR #85, commit 9108bb3)** : `orchestrator.ts` mode `direct` →
+si `agentic.loop.enabled`=ON + driver OpenRouter, route vers la boucle via
+`agentic/orchestrator_glue.ts::runAgenticDirectTurn()` (1 message assistant,
+stream 1 ligne/outil `🔧 ✓/✗/🛡️`, puis texte final / pause needs_confirm).
+Flag OFF → chemin historique inchangé. `loop.ts` + `onToolEvent`. Glue testé mock.
+
+**P2 (branche `feat/frontier-p2-council`, PR #86 sur base #85)** : réveil des
+modules `council/` morts (chargés seulement par smoke.ts).
+- `council/stance.ts` (stance pour/contre/mitige/autre) + `council/debate_consensus.ts`
+  (pont messages→CouncilOpinion).
+- `orchestrator.ts` mode débat : **Consensus Star Chamber** après R1 (bulle
+  "Council" + digest juge, gated `council.consensus.enabled` défaut ON) +
+  **Chatham House** R2 anonymisé (gated `council.chatham_house.enabled` défaut OFF).
+- `council/intent_router.ts` + `POST /api/council/route` (advisory).
+- Tests : suite **23/23**. tsc/semgrep/gitleaks/cross-review 0 CRITICAL.
+- **Différé P2.x** : tracking coût/tokens (billing.AgentName=claude|codex à
+  étendre + usage OpenRouter à plomber), confidence_voting + adversarial (encore
+  morts), auto-sélection mode depuis le routing.
+
+**Stack PR non mergée** : #83 → #84 (P0) → #85 (P1 + câblage direct) → #86 (P2).

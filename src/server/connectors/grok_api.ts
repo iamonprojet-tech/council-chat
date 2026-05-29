@@ -23,9 +23,9 @@ import {
 const DIRECT_KEY = process.env.XAI_API_KEY || "";
 const DIRECT_BASE = "https://api.x.ai/v1";
 const DIRECT_MODEL = "grok-4.3";
-// `x-ai/grok-4.20` est l'ID exact sur OpenRouter au 2026-05-24 (cf
-// docs/OPENROUTER_INTEGRATION.md). Override possible via env.
-const OR_MODEL = process.env.GROK_OPENROUTER_MODEL || "x-ai/grok-4.20";
+// Refresh 2026-05-29 (catalogue OpenRouter live) : grok-4.3 > grok-4.20.
+// Override possible via env.
+const OR_MODEL = process.env.GROK_OPENROUTER_MODEL || "x-ai/grok-4.3";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();

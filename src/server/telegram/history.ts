@@ -67,7 +67,7 @@ export function appendChatMessage(
      AND id NOT IN (
        SELECT id FROM telegram_chat_history
        WHERE chat_id = ?
-       ORDER BY created_at DESC, id DESC
+       ORDER BY created_at DESC, rowid DESC
        LIMIT ?
      )`,
   ).run(chatId, chatId, MAX_HISTORY_MESSAGES);
@@ -88,7 +88,7 @@ export function getRecentChatMessages(
     `SELECT id, chat_id, role, content, created_at
      FROM telegram_chat_history
      WHERE chat_id = ?
-     ORDER BY created_at DESC, id DESC
+     ORDER BY created_at DESC, rowid DESC
      LIMIT ?`,
   ).all(chatId, limit) as Array<{
     id: string;
