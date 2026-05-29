@@ -9,7 +9,10 @@ import { after, before, describe, it } from "node:test";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-agentic-route-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
-// Force le chemin "pas de driver" déterministe (sinon un essai live partirait).
+// B2 — le driver défaut est désormais le CLI/Max (jamais null). Pour tester
+// déterministe la branche "driver indisponible → 503" SANS spawn le vrai CLI,
+// on force le mode openrouter ET on retire la clé → resolveDriver() renvoie null.
+process.env.BOBY_AGENTIC_DRIVER = "openrouter";
 delete process.env.OPENROUTER_API_KEY;
 
 const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("../app.ts");

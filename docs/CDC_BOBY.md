@@ -1727,3 +1727,42 @@ activés. 4 patchs sécu ESM appliqués (`gh`, `python3-pip`, `python3-pip-whl`,
 `python3-wheel`). **Reboot en attente** pour activer le noyau 124 (Livepatch couvre
 les failles kernel critiques à chaud entre-temps → non urgent). boby = `boby.service`
 systemd `enabled` (via Doppler) → redémarre seul au reboot.
+
+### B2 IMPLÉMENTÉ — driver agentique sur CLI/Max (29-mai, nuit) — branche `feat/agentic-driver-cli-max`
+
+**Livré** (Claude Code, branche non encore mergée) :
+- `src/server/agentic/mcp_tool_server.ts` — serveur MCP stdio MINIMAL (JSON-RPC,
+  hand-rollé, **0 dep ajoutée**). Expose les outils curés en `mcp__boby__*`
+  (`tools/list` = schémas only). **INERTE par conception** : `tools/call` renvoie
+  un sentinel, n'exécute AUCUN adapter. Zéro surface d'exécution, zéro secret.
+- `src/server/agentic/cli_driver.ts` — `ClaudeCliToolDriver implements ToolDriver`.
+  Spawn `claude -p --strict-mcp-config --mcp-config … --allowedTools "mcp__boby__*"
+  --disallowedTools "Bash,Edit,Write,…" --output-format stream-json --model opus`.
+  Lit le flux, **capture le 1er `tool_use` `mcp__boby__*` puis TUE le process**
+  (capture-and-stop) → Claude n'exécute jamais ; boby exécute via `loop.ts`.
+- `driver.ts` — `resolveDriver()` : **défaut = CLI/Max** (gratuit, jamais null) ;
+  OpenRouter en opt-in `BOBY_AGENTIC_DRIVER=openrouter`. `loop.ts`/`safety/` INCHANGÉS.
+
+**Archi tranchée : capture-and-stop** (pas MCP-exécute) → préserve intégralement
+ASI01 defense-in-depth, `requires_confirm` pause/reprise (L1 resume), audit
+hash-chain, caps. Le CLI = cerveau, boby = mains + autorisateur.
+
+**Découverte CLI 2.1.157** : les schémas MCP sont DIFFÉRÉS — Claude appelle d'abord
+le tool natif `ToolSearch` pour les charger. Le driver IGNORE les outils natifs
+(non `mcp__boby__*`, exécutés dans le CLI, inoffensifs car Bash/Write en denylist)
+et ne capture que le vrai `mcp__boby__*`.
+
+**Preuve live** : `claude -p` → `system model=claude-opus-4-8` (= Max, gratuit,
+0 OpenRouter). Driver end-to-end : goal "liste /tmp" → tool_call capturé
+`{name:"filesystem__list_directory", args:{path:"/tmp"}}` en 7 s. Tests : 56 verts
+sur la suite agentic (`cli_driver` 12, `mcp_tool_server` 9, `loop` 13,
+`routes_inject` 3 — ce dernier via `--test-force-exit` car buildApp laisse des
+handles ouverts, gotcha connu, PAS un hang réel). gitleaks 0, semgrep 0,
+`tsc --noEmit` 0. `routes_inject.test.ts` adapté : force `BOBY_AGENTIC_DRIVER=
+openrouter` + retire la clé pour tester la branche 503 sans spawn le vrai CLI.
+
+**⚠️ SÉQUENCE DE FLIP — NE PAS inverser** : `agentic.loop.enabled=true` ne doit
+être flippé QU'APRÈS merge sur `main` + restart `boby.service` (code CLI déployé).
+Flipper avant = la prod (code `main` actuel) utiliserait l'ANCIEN `resolveDriver`
+→ OpenRouter Opus 4.8 payant = la fuite que Bibi a coupée. Ordre : merge → restart
+→ vérifier audit `agentic.start model=opus` via CLI → flip ON.
