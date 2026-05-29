@@ -1498,3 +1498,35 @@ P4 Découpe monolithes (db.ts 2524, app.ts 1981) + UX (régénérer/retry/optimi
 + trancher les 3 UIs concurrentes.
 Migration CLI→OpenRouter (claude-opus-4.8, gpt-5.2, gemini-3.1-pro, kimi-k2.6 —
 tous dispo OpenRouter) pour fiabilité + "tous les meilleurs via 1 API".
+
+### ADDENDUM (même nuit, suite) — modèles au top + quick wins + autonomie
+
+**Refresh modèles corrigé** (1er scan tronqué → corrigé après remarque Bibi).
+Config council FINALE, vérifiée en génération live (les 10 IA répondent) :
+- Claude : `--model opus` = **claude-opus-4-8** (avant : défaut CLI = Sonnet !
+  confirmé via modelUsage). Override CLAUDE_CLI_MODEL.
+- Codex : gpt-5.5 + reasoning xhigh (config.toml, déjà optimal, inchangé).
+- Gemini : migré CLI→OpenRouter `gemini-3.1-pro-preview` (le binaire crashait).
+- DeepSeek `v4-pro`, Qwen `qwen3.7-max`, GLM `glm-5.1`, Grok `4.3`,
+  Mistral `mistral-large-2512`.
+- Llama : LAISSÉ sur hermes-3-405b (choix anti-hallu documenté : llama-4-maverick
+  hallucinait des tool_id → NE PAS rebumper). Kimi : laissé CLI (consigne Bibi).
+- LEÇON : ne jamais choisir un modèle sur une sortie catalogue tronquée (head) ;
+  pull complet + gen live. cf mémoire feedback_verify_full_catalog.
+
+**Quick wins livrés** (PR #84, tsc+test:all 21/21+build verts) :
+- retrieval V2 : normalisation min-max BM25 (boosts recency/CDC enfin effectifs).
+- E2B (e2b.ts + e2b_sandbox.ts) : exit_code≠0 → ok:false + diagnostics (avant :
+  crash rapporté succès) + test.
+- ErrorBoundary web (racine + par bulle) : réponse LLM toxique ne white-screen plus.
+
+**Autonomie** : setting `autonomy.daemon.enabled=true` écrit dans la DB prod.
+ATTENTION : `startAutonomyDaemon()` check enabled AU BOOT → ne s'active qu'au
+**prochain restart** de boby (le serveur live tourne sur du vieux code, lancé via
+tmux `boby`, pas systemd, pas d'auto-restart).
+
+**Pour rendre tout ça LIVE** : merger PR #84 (base #83) → main, puis redémarrer
+boby. Le serveur actuel (PID via tmux) n'a PAS ces changements.
+
+**PROCHAINE SESSION (conv neuve)** : P1 boucle agentique self-healing
+(plan→act→observe→correct + native function-calling). Commencer par un design.
