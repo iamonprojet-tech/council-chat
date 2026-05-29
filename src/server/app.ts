@@ -84,6 +84,7 @@ import {
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
+import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
@@ -1878,6 +1879,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // P1 v1 (frontier) — Boucle agentique self-healing (native function-calling).
   // Gated par setting "agentic.loop.enabled" (défaut OFF) ; test_mode = dry-run.
   registerAgenticRoutes(app);
+  // P2 v1 (frontier) — Routing par intention (advisory) : POST /api/council/route.
+  registerCouncilRoutes(app);
   // v0.97 — Connectors Marketplace
   registerMarketplaceRoutes(app);
   // PR-B v0.96 — Project lifecycle + templates (Kimi)

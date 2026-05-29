@@ -37,6 +37,8 @@ import { execute as executeWorkflow } from "./workflows/executor.ts";
 import { isAgenticLoopEnabled } from "./agentic/config.ts";
 import { resolveDriver } from "./agentic/driver.ts";
 import { runAgenticDirectTurn } from "./agentic/orchestrator_glue.ts";
+// P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
+import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
 /** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
  *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
@@ -616,17 +618,65 @@ async function runDebate(
   );
   if (signal?.aborted) return;
 
+  // P2 (frontier) — Consensus Star Chamber : lecture structurelle des positions
+  // du round 1 (module consensus.ts, jusqu'ici mort). Purement ADDITIF (une
+  // bulle "Council" + contexte juge), gated default ON.
+  const consensusOn = getSetting("council.consensus.enabled") !== "false";
+  let consensusBannerText = "";
+  if (consensusOn) {
+    const report = buildConsensusReport(
+      r1.map((m) => ({ author_id: m.author_id, author_name: m.author_name, content: m.content, status: m.status })),
+    );
+    consensusBannerText = consensusBanner(report);
+    const cm = insertMessage({
+      conversation_id: conversationId,
+      role: "assistant",
+      author_id: "council",
+      author_name: "Council",
+      tier: 1,
+      round: 1,
+      content: consensusBannerText,
+      status: "done",
+    });
+    emit({ type: "message.created", message: cm });
+    emit({ type: "message.done", messageId: cm.id, status: "done" });
+    insertAuditEvent("council.consensus", "orchestrator", {
+      conversation_id: conversationId,
+      tier: report.tier,
+      total: report.total,
+      distribution: report.distribution,
+    });
+  }
+
+  // P2 — Chatham House : présenter les avis du round 1 ANONYMISÉS au round 2
+  // (anti-sycophance, module anonymous.ts). Gated default OFF (change le contexte
+  // vu par les IA). Quand ON, on coupe le partage de thinking (porte les noms).
+  const chathamOn = getSetting("council.chatham_house.enabled") === "true";
+
   // --- Round 2 : critiques croisées ---
   emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées" });
-  const share = effectiveShareThinking(input);
+  const share = effectiveShareThinking(input) && !chathamOn;
   const r2: Message[] = [];
   for (const c of participants) {
     if (signal?.aborted) break;
     const otherR1 = r1.filter((m) => m.author_id !== c.id);
-    const others = asTurns(otherR1);
-    // PR-UX-V2 — Sharing : injecter le thinking des autres IA en prefix
-    // du system prompt. Seulement si shareThinking est ON.
-    const thinkingPrefix = share ? buildThinkingPrefix(otherR1) : "";
+    let history: ChatTurn[];
+    let system: string;
+    if (chathamOn) {
+      const { text: anonBlock } = anonymizedRound(
+        otherR1.map((m) => ({ author_id: m.author_id, author_name: m.author_name, content: m.content, status: m.status })),
+        { seed: `${conversationId}:${c.id}` },
+      );
+      history = [...priorHistory, question];
+      system = anonBlock + "\n\n" + DEBATE_R2_SYSTEM;
+    } else {
+      const others = asTurns(otherR1);
+      // PR-UX-V2 — Sharing : injecter le thinking des autres IA en prefix du
+      // system prompt. Seulement si shareThinking est ON.
+      const thinkingPrefix = share ? buildThinkingPrefix(otherR1) : "";
+      history = [...priorHistory, question, ...others];
+      system = thinkingPrefix + DEBATE_R2_SYSTEM;
+    }
     const m = await runConnector(
       c,
       conversationId,
@@ -634,8 +684,8 @@ async function runDebate(
         prompt:
           "Critique les réponses du round 1 ci-dessus, puis défends, " +
           "nuance ou corrige ta propre position.",
-        history: [...priorHistory, question, ...others],
-        system: thinkingPrefix + DEBATE_R2_SYSTEM,
+        history,
+        system,
         contextPath,
         signal,
       },
@@ -673,7 +723,9 @@ async function runDebate(
   // Si TOUS les participants ont leur breaker ouvert, on prend quand
   // même le premier — l'erreur sera explicit dans la bulle.
   if (!judge) judge = participants[0];
-  const digest = buildDebateDigest([...r1, ...r2]);
+  // P2 — le juge voit la lecture de consensus en tête du digest (si calculée).
+  const digest =
+    (consensusBannerText ? `${consensusBannerText}\n\n` : "") + buildDebateDigest([...r1, ...r2]);
   // PR-UX-V2 — Juge voit aussi le thinking des deux rounds précédents
   // (sauf le sien si déjà juge — mais on l'inclut pareil : il connaît
   // déjà son propre raisonnement).
