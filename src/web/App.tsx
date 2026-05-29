@@ -13,6 +13,7 @@ import { LoginScreen } from "./components/LoginScreen.tsx";
 const SettingsPanel = lazy(() => import("./components/SettingsPanel.tsx").then((m) => ({ default: m.SettingsPanel })));
 const ClassroomPanel = lazy(() => import("./components/ClassroomPanel.tsx").then((m) => ({ default: m.ClassroomPanel })));
 const TerminalPanel = lazy(() => import("./components/TerminalPanel.tsx").then((m) => ({ default: m.TerminalPanel })));
+const AutonomyProposalsPanel = lazy(() => import("./components/AutonomyProposalsPanel.tsx").then((m) => ({ default: m.AutonomyProposalsPanel })));
 const MemoryPage = lazy(() => import("./pages/Memory.tsx").then((m) => ({ default: m.MemoryPage })));
 const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").then((m) => ({ default: m.ProjectDashboard })));
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
@@ -237,12 +238,12 @@ export function App(): React.ReactElement {
       setSelected(sel);
       setJudgeId(sel[0] ?? "");
       setSettings(await api.settings());
-      
+
       // Charger les projets
       const projRes = await api.listProjects();
       const projList = projRes.projects ?? [];
       setProjects(projList);
-      
+
       // Charger les conversations existantes
       let convList: Conversation[] = [];
       try {
@@ -505,7 +506,7 @@ export function App(): React.ReactElement {
   const switchProject = async (p: Project): Promise<void> => {
     setCurrentProject(p);
     localStorage.setItem("boby.currentProjectId", p.id);
-    
+
     // Charger et actualiser la liste des conversations
     let updatedConvs: Conversation[] = [];
     try {
@@ -548,7 +549,7 @@ export function App(): React.ReactElement {
   const clearProject = async (): Promise<void> => {
     setCurrentProject(null);
     localStorage.removeItem("boby.currentProjectId");
-    
+
     let updatedConvs: Conversation[] = [];
     try {
       const res = await api.listConversations();
@@ -840,7 +841,7 @@ export function App(): React.ReactElement {
             setActiveNav(id);
             if (id === "settings") {
               setDrawer("settings");
-            } else if (id === "workorders") {
+            } else if (id === "workorders" || id === "proposals") {
               setDrawer(null);
               setRightPanelOpen(true);
             } else if (id === "classroom" || id === "marketplace") {
@@ -1082,6 +1083,10 @@ export function App(): React.ReactElement {
               onCancel={cancelRun}
               onClose={() => setActiveNav("chats")}
             />
+          ) : activeNav === "proposals" ? (
+            <Suspense fallback={<LazyFallback />}>
+              <AutonomyProposalsPanel onClose={() => setActiveNav("chats")} />
+            </Suspense>
           ) : (
             <>
               <SystemOverview
