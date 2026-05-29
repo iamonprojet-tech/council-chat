@@ -1604,3 +1604,25 @@ modules `council/` morts (chargés seulement par smoke.ts).
   unset→OFF (P1 gated, flip = Bibi) ; `council.consensus.enabled` unset→ON (code,
   additif) ; `council.chatham_house.enabled` unset→OFF.
 - NB : Telegram OFF (TELEGRAM_BOT_TOKEN absent du .env, état préexistant inchangé).
+
+### SESSION 2026-05-29 (suite) — UX cockpit + autonomie actionnable (live)
+Après merge stack + restart (cf. ci-dessus), 3 PR livrées + déployées (chacune
+mergée main + déployée : frontend = pull+build ; backend = + restart) :
+- **#87 Panneau Propositions** (`AutonomyProposalsPanel` + nav 🛎️) : surface TOUS
+  les workflows pending_approval (daemon + chat). Le daemon proposait hors-chat
+  → invisible (bandeau = chat-only, Telegram OFF). NB : colonne DB = `dag_json`
+  (pas `dag`) — une requête manuelle erronée m'avait fait croire à tort à un no-op.
+- **#88 Marketplace + Connecteurs** : évalués (les 2 servent : marketplace 145
+  tools/126 ready install réel ; connecteurs = serveurs MCP + credentials) →
+  améliorés (i18n FR complète du marketplace qui était en anglais ; alert()→inline).
+- **#89 Autonomie actionnable** : les 3 scanners proposaient un `telegram.send_message`
+  mort (OFF → inexécutable, fail-fast). Remplacé par `tavily.search` (diagnostic
+  web, live/low-risk/no-confirm). Garde-fou daemon : plus de workflow 0-step.
+  LOG_DIR scanner configurable (BOBY_LOG_DIR). Vérifié live : nouveau workflow
+  daemon = step tavily.search.
+
+**Serveur prod** : redémarré 2× (PID final 3878252, PPID=1, :8787, myboby.org 200).
+Lancement = `setsid node src/server/index.ts` depuis `~/council-chat` (recharge .env).
+**Suivi** : erreur interne récurrente "missing required scopes: fs:read/fs:write"
+(12×/h) détectée par l'autonomie — vrai bug interne à investiguer (qqch appelle
+les tools filesystem sans scopes accordés). Telegram OFF (pas de token .env).
