@@ -33,6 +33,10 @@ import { withBobyContextPrefix } from "./prompts/boby_context.ts";
 import { decideAsi01Routing } from "./safety/index.ts";
 import { tryCreateProposalFromMessage } from "./workflows/from_chat.ts";
 import { execute as executeWorkflow } from "./workflows/executor.ts";
+// P1 (frontier) — câblage boucle agentique dans le mode direct (gated).
+import { isAgenticLoopEnabled } from "./agentic/config.ts";
+import { resolveDriver } from "./agentic/driver.ts";
+import { runAgenticDirectTurn } from "./agentic/orchestrator_glue.ts";
 
 /** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
  *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
@@ -512,22 +516,31 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     const projectId: string | null = conv.project_id ?? null;
 
     if (mode === "direct") {
-      // PR-AGENCY v0.93.0 — En mode direct, on parse les proposals workflow.
-      // L'IA seule peut donc proposer une action exécutable.
-      await Promise.all(
-        participants.map((c) =>
-          runConnector(
-            c,
-            conversationId,
-            { prompt: text, history: priorHistory, contextPath, signal },
-            0,
-            emit,
-            "assistant",
-            projectId,
-            true, // parseProposal
+      // P1 (frontier) — si la boucle agentique est ACTIVÉE (flag, décision Bibi)
+      // ET qu'un driver OpenRouter existe, le mode direct passe par la boucle
+      // self-healing (function-calling natif) au lieu du fan-out council +
+      // proposal regex. Flag OFF ou pas de clé → chemin historique inchangé.
+      const agenticDriver = isAgenticLoopEnabled() ? resolveDriver() : null;
+      if (agenticDriver) {
+        await runAgenticDirectTurn({ conversationId, text, signal }, emit, { driver: agenticDriver });
+      } else {
+        // PR-AGENCY v0.93.0 — En mode direct, on parse les proposals workflow.
+        // L'IA seule peut donc proposer une action exécutable.
+        await Promise.all(
+          participants.map((c) =>
+            runConnector(
+              c,
+              conversationId,
+              { prompt: text, history: priorHistory, contextPath, signal },
+              0,
+              emit,
+              "assistant",
+              projectId,
+              true, // parseProposal
+            ),
           ),
-        ),
-      );
+        );
+      }
     } else if (mode === "group") {
       // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
       // PR-WIRE-5IA — Si shareThinking est explicitement ON, on injecte aussi

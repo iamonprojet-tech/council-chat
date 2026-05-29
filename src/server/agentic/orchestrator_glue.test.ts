@@ -1,0 +1,123 @@
+// P1 v1 — Tests du glue orchestrateur ↔ boucle agentique (driver/dispatch mockés).
+
+import { strict as assert } from "node:assert";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+const TMP = mkdtempSync(join(tmpdir(), "boby-agentic-glue-"));
+process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
+process.env.BOBY_GATEWAY_KEY = "b".repeat(64);
+
+const { runAgenticDirectTurn } = await import("./orchestrator_glue.ts");
+const { createConversation } = await import("../db.ts");
+const { upsertEntry, _resetForTest } = await import("../mcp/gateway/tools_registry.ts");
+
+type ToolDriver = Parameters<typeof runAgenticDirectTurn>[2]["driver"];
+type Emit = Parameters<typeof runAgenticDirectTurn>[1];
+type Resp = Awaited<ReturnType<ToolDriver["complete"]>>;
+
+class MockDriver {
+  readonly model = "mock/driver";
+  private readonly queue: Resp[];
+  constructor(queue: Resp[]) {
+    this.queue = queue;
+  }
+  async complete(): Promise<Resp> {
+    const n = this.queue.shift();
+    if (!n) throw new Error("exhausted");
+    return n;
+  }
+}
+function toolCall(name: string, argsObj: Record<string, unknown>): Resp {
+  return {
+    content: "",
+    thinking: "",
+    tool_calls: [{ id: "c1", name, arguments: JSON.stringify({ args: argsObj }) }],
+    finish_reason: "tool_calls",
+  };
+}
+function finalText(t: string): Resp {
+  return { content: t, thinking: "", tool_calls: [], finish_reason: "stop" };
+}
+function newConv(): string {
+  return createConversation("test", "direct").id;
+}
+function collector() {
+  const events: Array<Record<string, unknown>> = [];
+  const emit = ((e: unknown) => events.push(e as Record<string, unknown>)) as Emit;
+  return { events, emit };
+}
+
+describe("runAgenticDirectTurn", () => {
+  it("émet message.created, une ligne par outil, puis le texte final", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "tavily.search",
+      server_id: "tavily",
+      description: "Recherche web",
+      install_status: "ready",
+      risk_level: "low",
+      requires_confirm: false,
+    });
+    const { events, emit } = collector();
+    const driver = new MockDriver([
+      toolCall("tavily__search", { query: "x" }),
+      finalText("Réponse finale au sujet."),
+    ]) as ToolDriver;
+
+    let dispatched = false;
+    await runAgenticDirectTurn(
+      { conversationId: newConv(), text: "cherche X" },
+      emit,
+      {
+        driver,
+        dispatch: async () => {
+          dispatched = true;
+          return { ok: true, data: { items: 1 } };
+        },
+      },
+    );
+
+    assert.equal(dispatched, true, "l'outil ready doit être dispatché");
+    const types = events.map((e) => e.type);
+    assert.ok(types.includes("message.created"));
+    const done = events.find((e) => e.type === "message.done")!;
+    assert.equal(done.status, "done");
+    const chunks = events
+      .filter((e) => e.type === "message.chunk.batch")
+      .map((e) => e.delta as string)
+      .join("");
+    assert.match(chunks, /🔧 tavily\.search ✓/);
+    assert.match(chunks, /Réponse finale/);
+  });
+
+  it("surfacing needs_confirm : message de pause avec confirm_id", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "danger.delete",
+      server_id: "x",
+      description: "supprime",
+      install_status: "ready",
+      risk_level: "high",
+      requires_confirm: true,
+    });
+    const { events, emit } = collector();
+    const driver = new MockDriver([toolCall("danger__delete", { id: 1 })]) as ToolDriver;
+
+    await runAgenticDirectTurn({ conversationId: newConv(), text: "supprime" }, emit, {
+      driver,
+      dispatch: async () => ({ ok: true }),
+    });
+
+    const chunks = events
+      .filter((e) => e.type === "message.chunk.batch")
+      .map((e) => e.delta as string)
+      .join("");
+    assert.match(chunks, /approbation/);
+    assert.match(chunks, /confirm_id/);
+    const done = events.find((e) => e.type === "message.done")!;
+    assert.equal(done.status, "done");
+  });
+});

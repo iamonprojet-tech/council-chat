@@ -6,19 +6,14 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { randomUUID } from "node:crypto";
-import { getSetting } from "../db.ts";
 import { runAgenticLoop, type LoopDispatchFn } from "./loop.ts";
 import { resolveDriver } from "./driver.ts";
+import { isAgenticLoopEnabled } from "./config.ts";
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
   if (typeof h === "string" && h.length > 0) return h;
   return "bibi";
-}
-
-/** Le mode `direct` ne route vers la boucle que si ce flag est ON (décision Bibi). */
-export function isAgenticLoopEnabled(): boolean {
-  return getSetting("agentic.loop.enabled") === "true";
 }
 
 // Dry-run : on n'exécute aucun outil réel, on renvoie un résultat synthétique

@@ -116,7 +116,16 @@ prudence P0 (livrer la capability, laisser l'activation à Bibi).
 ## 7. Hors périmètre v1 (dette explicite)
 
 - Schémas d'args réels par outil (P1.1).
-- Reprise de boucle après approbation humaine (resume).
+- Reprise de boucle après approbation humaine (resume) — pour l'instant le mode
+  direct affiche la pause + confirm_id, sans reprise auto.
 - Persistance DB complète des runs agentiques (v1 = transcript mémoire + audit events).
-- Câblage live du mode `direct` (livré gated OFF ; flip = Bibi).
 - Boucle multi-modèle (council qui se relaie) — P2.
+
+## 8. Câblage mode direct (livré — gated OFF)
+
+`orchestrator.ts` mode `direct` : si `agentic.loop.enabled` ON **et** un driver
+OpenRouter existe → `agentic/orchestrator_glue.ts::runAgenticDirectTurn()`
+crée un message assistant unique, streame 1 ligne par appel d'outil observé
+(`🔧 <tool> ✓/✗/🛡️`), puis le texte final. Sinon → chemin historique (fan-out
+council + proposal regex) **inchangé**. Le flag reste OFF par défaut (flip =
+décision Bibi). Glue testé avec driver+dispatch mockés (zéro réseau).

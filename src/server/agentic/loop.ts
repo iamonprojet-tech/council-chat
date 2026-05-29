@@ -68,6 +68,8 @@ export interface RunAgenticLoopOptions {
   /** Injection test : dispatch (défaut dispatchTool) + specs (défaut registry). */
   dispatch?: LoopDispatchFn;
   toolSpecs?: ToolSpecBundle;
+  /** Callback live : appelé à chaque event d'outil observé (progress UI). */
+  onToolEvent?: (e: AgenticToolEvent) => void;
 }
 
 const DEFAULT_MAX_ITERATIONS = 8;
@@ -134,6 +136,14 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
     { role: "user", content: opts.goal },
   ];
   const tool_events: AgenticToolEvent[] = [];
+  const emitEvent = (e: AgenticToolEvent): void => {
+    tool_events.push(e);
+    try {
+      opts.onToolEvent?.(e);
+    } catch {
+      /* le callback UI ne doit jamais casser la boucle */
+    }
+  };
   let totalToolCalls = 0;
 
   insertAuditEvent("agentic.start", "agentic", {
@@ -201,7 +211,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
       if (!tool_id) {
         const obs: DispatchResult = { ok: false, error: `outil inconnu : ${tc.name}` };
         messages.push(toolMsg(tc.id, obs));
-        recordEvent(tool_events, { iteration, fn_name: tc.name, tool_id: null, args, ok: false, error: obs.error });
+        emitEvent({ iteration, fn_name: tc.name, tool_id: null, args, ok: false, error: obs.error });
         continue;
       }
 
@@ -209,7 +219,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
       if (!argRes.ok) {
         const obs: DispatchResult = { ok: false, error: argRes.error };
         messages.push(toolMsg(tc.id, obs));
-        recordEvent(tool_events, { iteration, fn_name: tc.name, tool_id, args: {}, ok: false, error: argRes.error });
+        emitEvent({ iteration, fn_name: tc.name, tool_id, args: {}, ok: false, error: argRes.error });
         continue;
       }
 
@@ -220,7 +230,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
         const reason = `BLOCKED BY SAFETY (ASI01) — hits: ${verdict.hits.map((h) => h.id).join(",")}`;
         const obs: DispatchResult = { ok: false, error: reason };
         messages.push(toolMsg(tc.id, obs));
-        recordEvent(tool_events, {
+        emitEvent({
           iteration, fn_name: tc.name, tool_id, args, ok: false, blocked_by_safety: true, error: reason,
         });
         insertAuditEvent("agentic.safety_blocked", "agentic", {
@@ -243,7 +253,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
         insertAuditEvent("agentic.needs_confirm", "agentic", {
           iteration, tool_id, confirm_id: pending.id,
         });
-        recordEvent(tool_events, { iteration, fn_name: tc.name, tool_id, args, ok: false, error: "needs_confirm" });
+        emitEvent({ iteration, fn_name: tc.name, tool_id, args, ok: false, error: "needs_confirm" });
         return finalize("needs_confirm", null, iteration, tool_events, {
           needs_confirm: { confirm_id: pending.id, tool_id, reason: pending.reason },
         });
@@ -258,7 +268,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
         obs = { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
       messages.push(toolMsg(tc.id, obs));
-      recordEvent(tool_events, {
+      emitEvent({
         iteration, fn_name: tc.name, tool_id, args,
         ok: obs.ok, error: obs.ok ? undefined : obs.error, result_preview: previewResult(obs),
       });
@@ -283,10 +293,6 @@ function toolMsg(tool_call_id: string, obs: DispatchResult): Record<string, unkn
     content = JSON.stringify({ ok: obs.ok, error: obs.error ?? "résultat non sérialisable" });
   }
   return { role: "tool", tool_call_id, content: content.slice(0, TOOL_RESULT_CHAR_CAP) };
-}
-
-function recordEvent(events: AgenticToolEvent[], e: AgenticToolEvent): void {
-  events.push(e);
 }
 
 function finalize(
