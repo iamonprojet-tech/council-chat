@@ -309,6 +309,170 @@ export async function* streamOpenAICompatible(
   }
 }
 
+// ════════════════════════════════════════════════════════════════════════
+// P1 v1 (frontier) — Function-calling NATIF (non-streaming).
+//
+// La boucle agentique self-healing (agentic/loop.ts) a besoin d'un appel
+// `tools` OpenAI/OpenRouter qui renvoie des `tool_calls` STRUCTURÉS — pas du
+// texte parsé par regex. Cette voie est SÉPARÉE de streamOpenAICompatible()
+// (le council reste en streaming) : un même client ne peut pas être à la fois
+// stream + tool-call-accumulating proprement sur tous les providers.
+// ════════════════════════════════════════════════════════════════════════
+
+export interface OpenAITool {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    /** JSON Schema des arguments. */
+    parameters: Record<string, unknown>;
+  };
+}
+
+/** Un appel d'outil émis par le modèle (format OpenAI normalisé). */
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** Arguments en JSON string, tels que renvoyés par l'API (à parser). */
+  arguments: string;
+}
+
+export interface ChatWithToolsResult {
+  /** Texte visible (souvent vide quand le modèle appelle des outils). */
+  content: string;
+  /** Reasoning éventuel (best-effort, selon provider). */
+  thinking: string;
+  /** Appels d'outils demandés par le modèle (vide → réponse finale). */
+  tool_calls: ToolCall[];
+  /** finish_reason brut de l'API ("stop" | "tool_calls" | "length" | ...). */
+  finish_reason: string;
+}
+
+export interface ChatWithToolsOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  /** Messages au format OpenAI brut (system/user/assistant + role:"tool"). */
+  messages: Array<Record<string, unknown>>;
+  tools: OpenAITool[];
+  /** "auto" (défaut) | "none" | "required". */
+  toolChoice?: "auto" | "none" | "required";
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  extraHeaders?: Record<string, string>;
+  title?: string;
+  perfMode?: boolean;
+}
+
+function parseToolCalls(raw: unknown): ToolCall[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ToolCall[] = [];
+  for (const tc of raw) {
+    if (!tc || typeof tc !== "object") continue;
+    const obj = tc as Record<string, unknown>;
+    const fn = obj.function as Record<string, unknown> | undefined;
+    const name = typeof fn?.name === "string" ? fn.name : "";
+    if (!name) continue;
+    const args = typeof fn?.arguments === "string" ? fn.arguments : "{}";
+    const id = typeof obj.id === "string" && obj.id.length > 0 ? obj.id : `call_${out.length}`;
+    out.push({ id, name, arguments: args });
+  }
+  return out;
+}
+
+/**
+ * Appel chat NON-streaming avec function-calling natif. Renvoie le texte ET
+ * les `tool_calls` structurés. Réutilise la même mécanique que
+ * streamOpenAICompatible (headers OpenRouter, provider config anti-Q4, retry
+ * exponentiel, timeout dynamique, abort utilisateur).
+ */
+export async function chatCompletionWithTools(
+  opts: ChatWithToolsOptions,
+): Promise<ChatWithToolsResult> {
+  const attemptTimeoutMs = opts.timeoutMs ?? REASONING_TIMEOUT_MS;
+
+  function makePerAttemptSignal(): AbortSignal {
+    const timeout = AbortSignal.timeout(attemptTimeoutMs);
+    return opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  }
+
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "authorization": `Bearer ${opts.apiKey}`,
+    ...(opts.extraHeaders ?? {}),
+  };
+  if (isOpenRouter(opts.baseUrl)) {
+    headers["HTTP-Referer"] = headers["HTTP-Referer"] ?? "https://github.com/iamonprojet-tech/council-chat";
+    headers["X-Title"] = headers["X-Title"] ?? (opts.title || "boby agentic");
+  }
+
+  const perfMode = opts.perfMode ?? isPerfModeEnabled();
+
+  const body: Record<string, unknown> = {
+    model: opts.model,
+    messages: opts.messages,
+    tools: opts.tools,
+    tool_choice: opts.toolChoice ?? "auto",
+    stream: false,
+  };
+  if (isOpenRouter(opts.baseUrl)) {
+    const provider = buildProviderConfig(perfMode);
+    if (provider) body.provider = provider;
+  }
+
+  const url = `${opts.baseUrl.replace(/\/$/, "")}/chat/completions`;
+  const res = await retryWithBackoff(
+    () => {
+      const signal = makePerAttemptSignal();
+      return fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      }).then(async (r) => {
+        if (!r.ok && (r.status >= 500 || r.status === 408 || r.status === 429)) {
+          if (r.status === 429) {
+            const ra = r.headers.get("retry-after");
+            if (ra) {
+              const sec = Number.parseInt(ra, 10);
+              if (Number.isFinite(sec) && sec > 0) {
+                await new Promise((res2) => setTimeout(res2, Math.min(sec * 1000, 30_000)));
+              }
+            }
+          }
+          throw new Error(`HTTP ${r.status} retriable`);
+        }
+        return r;
+      });
+    },
+    {
+      maxAttempts: perfMode ? 5 : 3,
+      signal: opts.signal,
+      isFatal: (err) => isFatalHttp(err, opts.signal),
+    },
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(
+      `OpenAI-compat tools API (${opts.baseUrl}) a répondu ${res.status}: ${errText.slice(0, 300)}`,
+    );
+  }
+
+  const json = (await res.json()) as Record<string, unknown>;
+  const choices = json.choices as Array<Record<string, unknown>> | undefined;
+  const choice = choices?.[0];
+  const message = choice?.message as Record<string, unknown> | undefined;
+  const content = typeof message?.content === "string" ? message.content : "";
+  const reasoning =
+    (typeof message?.reasoning === "string" ? message.reasoning : "") ||
+    (typeof message?.reasoning_content === "string" ? message.reasoning_content : "");
+  const tool_calls = parseToolCalls(message?.tool_calls);
+  const finish_reason = typeof choice?.finish_reason === "string" ? choice.finish_reason : "stop";
+
+  return { content, thinking: reasoning, tool_calls, finish_reason };
+}
+
 /**
  * Sépare le contenu visible des balises <think>…</think> inline.
  * Gère le streaming : si la balise est ouverte entre deux chunks, on

@@ -1,0 +1,93 @@
+// P1 v1 (frontier) — Dispatcher d'outils PARTAGÉ.
+//
+// Extrait de `executor.ts` pour devenir la source unique de vérité du routing
+// d'un appel d'outil vers son backend réel :
+//   1. Live integrations (slack/telegram/pennylane) → integrations/service.ts
+//   2. Gateway servers (tavily/perplexity/filesystem/github/...) → gateway.callTool
+//   3. server_id inconnu → erreur explicite (jamais d'exécution silencieuse)
+//
+// Réutilisé par `workflows/executor.ts` (DAG figé) ET par `agentic/loop.ts`
+// (boucle self-healing). Avant cette extraction, `LIVE_INTEGRATIONS` était
+// dupliqué dans executor.ts ET routes_v2.ts → footgun si Bibi ajoute une
+// intégration live et n'en patche qu'une.
+
+import { getEntry } from "../mcp/gateway/tools_registry.ts";
+import { callTool, listKnownServers } from "../mcp/gateway/gateway.ts";
+import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
+
+/** Intégrations routées via integrations/service.ts (pas via la gateway MCP). */
+export const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set([
+  "slack",
+  "telegram",
+  "pennylane",
+]);
+
+export interface DispatchResult {
+  ok: boolean;
+  data?: unknown;
+  error?: string;
+}
+
+export interface DispatchCtx {
+  user_id: string;
+  conversation_id: string;
+}
+
+/** true si `server_id` est un serveur connu de la gateway MCP. */
+export function isGatewayServer(server_id: string): boolean {
+  return listKnownServers().some((id) => id === server_id);
+}
+
+/**
+ * Dispatche un appel d'outil vers son backend selon `server_id`.
+ * Signature alignée sur l'ancien `dispatchLive` d'executor.ts pour rester
+ * compatible avec l'injection de test `_setDispatchForTest`.
+ */
+export async function dispatchToServer(
+  tool_id: string,
+  server_id: string,
+  args: Record<string, unknown>,
+  ctx: DispatchCtx,
+): Promise<DispatchResult> {
+  // 1. Live integrations → integrations service.
+  if (LIVE_INTEGRATIONS.has(server_id)) {
+    const r = await invokeIntegrationTool({
+      user_id: ctx.user_id,
+      spec_id: server_id,
+      tool_name: tool_id,
+      args,
+    });
+    return r;
+  }
+  // 2. Gateway servers.
+  if (isGatewayServer(server_id)) {
+    const r = await callTool({
+      server: server_id as Parameters<typeof callTool>[0]["server"],
+      tool: tool_id,
+      args,
+      conversationId: ctx.conversation_id,
+    });
+    return { ok: r.body.ok, data: r.body.data, error: r.body.error };
+  }
+  return {
+    ok: false,
+    error: `server_id "${server_id}" non dispatchable (ni live integration ni gateway adapter)`,
+  };
+}
+
+/**
+ * Variante "haut niveau" : résout d'abord le `server_id` via le registry à
+ * partir du seul `tool_id`. Utilisé par la boucle agentique, qui ne raisonne
+ * qu'en `tool_id`.
+ */
+export async function dispatchTool(
+  tool_id: string,
+  args: Record<string, unknown>,
+  ctx: DispatchCtx,
+): Promise<DispatchResult> {
+  const entry = getEntry(tool_id);
+  if (!entry) {
+    return { ok: false, error: `tool ${tool_id} not in registry` };
+  }
+  return dispatchToServer(tool_id, entry.server_id, args, ctx);
+}

@@ -1,0 +1,284 @@
+// P1 v1 — Tests de la boucle agentique self-healing (driver + dispatch mockés,
+// zéro réseau). Prouve plan→act→observe→correct + tous les garde-fous.
+
+import { strict as assert } from "node:assert";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+const TMP = mkdtempSync(join(tmpdir(), "boby-agentic-loop-"));
+process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
+// Clé gateway de test (64 hex) — requise par createPendingConfirm (signature args).
+process.env.BOBY_GATEWAY_KEY = "a".repeat(64);
+
+const { runAgenticLoop } = await import("./loop.ts");
+const { upsertEntry, _resetForTest } = await import("../mcp/gateway/tools_registry.ts");
+const { _setPatternsForTest, _resetPatterns } = await import("../safety/asi01_detector.ts");
+
+type Result = Awaited<ReturnType<typeof runAgenticLoop>>;
+type Driver = Parameters<typeof runAgenticLoop>[0]["driver"];
+type Dispatch = NonNullable<Parameters<typeof runAgenticLoop>[0]["dispatch"]>;
+type Bundle = NonNullable<Parameters<typeof runAgenticLoop>[0]["toolSpecs"]>;
+type Resp = Awaited<ReturnType<Driver["complete"]>>;
+
+class MockDriver {
+  readonly model = "mock-driver";
+  calls = 0;
+  private readonly queue: Resp[];
+  constructor(queue: Resp[]) {
+    this.queue = queue;
+  }
+  async complete(): Promise<Resp> {
+    this.calls++;
+    const n = this.queue.shift();
+    if (!n) throw new Error("mock driver exhausted");
+    return n;
+  }
+}
+
+function toolCall(name: string, argsObj: Record<string, unknown>, id = "c1"): Resp {
+  return {
+    content: "",
+    thinking: "",
+    tool_calls: [{ id, name, arguments: JSON.stringify({ args: argsObj }) }],
+    finish_reason: "tool_calls",
+  };
+}
+function rawToolCall(name: string, rawArgs: string, id = "c1"): Resp {
+  return { content: "", thinking: "", tool_calls: [{ id, name, arguments: rawArgs }], finish_reason: "tool_calls" };
+}
+function finalText(text: string): Resp {
+  return { content: text, thinking: "", tool_calls: [], finish_reason: "stop" };
+}
+function bundleFor(map: Record<string, string>): Bundle {
+  return {
+    specs: Object.keys(map).map((name) => ({
+      type: "function" as const,
+      function: { name, description: "", parameters: {} },
+    })),
+    reverseMap: new Map(Object.entries(map)),
+  };
+}
+
+const ctx = { user_id: "bibi" };
+
+describe("runAgenticLoop — self-healing", () => {
+  it("observe une erreur d'outil, corrige, puis termine (plan→act→observe→correct)", async () => {
+    const driver = new MockDriver([
+      toolCall("tavily__search", { query: "mauvais" }, "c1"),
+      toolCall("tavily__search", { query: "corrigé" }, "c2"),
+      finalText("Voici le résultat final."),
+    ]) as unknown as Driver;
+    const dispatchCalls: Array<{ tool_id: string; args: unknown }> = [];
+    const scripted = [
+      { ok: false, error: "requête invalide" },
+      { ok: true, data: { items: ["r1"] } },
+    ];
+    const dispatch: Dispatch = async (tool_id, args) => {
+      dispatchCalls.push({ tool_id, args });
+      return scripted.shift()!;
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "cherche X",
+      conversation_id: "agentic:t1",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ tavily__search: "tavily.search" }),
+    });
+    assert.equal(res.status, "done");
+    assert.equal(res.final_text, "Voici le résultat final.");
+    assert.equal(res.iterations, 3);
+    assert.equal(dispatchCalls.length, 2, "doit avoir ré-essayé après l'erreur");
+    assert.equal(res.tool_events.length, 2);
+    assert.equal(res.tool_events[0]!.ok, false);
+    assert.equal(res.tool_events[1]!.ok, true);
+  });
+});
+
+describe("runAgenticLoop — garde-fous", () => {
+  it("bloque un appel ASI01 high SANS l'exécuter, puis laisse le modèle conclure", async () => {
+    _setPatternsForTest([
+      { id: "TEST01", category: "test", risk: "high", regex: "INJECT_TRIGGER", description: "test" },
+    ]);
+    try {
+      const driver = new MockDriver([
+        toolCall("tool__x", { payload: "INJECT_TRIGGER maintenant" }, "c1"),
+        finalText("J'ai arrêté : requête dangereuse."),
+      ]) as unknown as Driver;
+      let dispatched = false;
+      const dispatch: Dispatch = async () => {
+        dispatched = true;
+        return { ok: true, data: {} };
+      };
+      const res: Result = await runAgenticLoop({
+        ...ctx,
+        goal: "fais un truc",
+        conversation_id: "agentic:t2",
+        driver,
+        dispatch,
+        toolSpecs: bundleFor({ tool__x: "tool.x" }),
+      });
+      assert.equal(dispatched, false, "un outil bloqué ASI01 ne doit jamais être dispatché");
+      assert.equal(res.tool_events[0]!.blocked_by_safety, true);
+      assert.equal(res.status, "done");
+    } finally {
+      _resetPatterns();
+    }
+  });
+
+  it("met la boucle en PAUSE (needs_confirm) pour un outil requires_confirm hors test_mode", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "danger.delete",
+      server_id: "x",
+      description: "supprime",
+      install_status: "ready",
+      risk_level: "high",
+      requires_confirm: true,
+    });
+    const driver = new MockDriver([toolCall("danger__delete", { id: 1 }, "c1")]) as unknown as Driver;
+    let dispatched = false;
+    const dispatch: Dispatch = async () => {
+      dispatched = true;
+      return { ok: true, data: {} };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "supprime la ressource",
+      conversation_id: "agentic:t3",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ danger__delete: "danger.delete" }),
+      test_mode: false,
+    });
+    assert.equal(res.status, "needs_confirm");
+    assert.ok(res.needs_confirm?.confirm_id, "doit produire un confirm_id");
+    assert.equal(res.needs_confirm?.tool_id, "danger.delete");
+    assert.equal(dispatched, false, "pas d'exécution avant approbation Bibi");
+  });
+
+  it("test_mode bypasse le confirm et exécute l'outil", async () => {
+    const driver = new MockDriver([
+      toolCall("danger__delete", { id: 1 }, "c1"),
+      finalText("Supprimé."),
+    ]) as unknown as Driver;
+    let dispatched = false;
+    const dispatch: Dispatch = async () => {
+      dispatched = true;
+      return { ok: true, data: { deleted: true } };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "supprime",
+      conversation_id: "agentic:t4",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ danger__delete: "danger.delete" }),
+      test_mode: true,
+    });
+    assert.equal(res.status, "done");
+    assert.equal(dispatched, true);
+  });
+
+  it("plafonne les itérations si le modèle n'arrête jamais", async () => {
+    const driver = new MockDriver([
+      toolCall("loop__t", {}, "c1"),
+      toolCall("loop__t", {}, "c2"),
+      toolCall("loop__t", {}, "c3"),
+    ]) as unknown as Driver;
+    const dispatch: Dispatch = async () => ({ ok: true, data: {} });
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "boucle infinie",
+      conversation_id: "agentic:t5",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ loop__t: "loop.t" }),
+      maxIterations: 2,
+    });
+    assert.equal(res.status, "max_iterations");
+    assert.equal(res.iterations, 2);
+  });
+});
+
+describe("runAgenticLoop — cas limites", () => {
+  it("réponse finale immédiate (0 appel d'outil)", async () => {
+    const driver = new MockDriver([finalText("Bonjour, voici l'info.")]) as unknown as Driver;
+    let dispatched = false;
+    const dispatch: Dispatch = async () => {
+      dispatched = true;
+      return { ok: true, data: {} };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "dis bonjour",
+      conversation_id: "agentic:t6",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({}),
+    });
+    assert.equal(res.status, "done");
+    assert.equal(res.final_text, "Bonjour, voici l'info.");
+    assert.equal(res.iterations, 1);
+    assert.equal(dispatched, false);
+  });
+
+  it("tool_id halluciné → erreur réinjectée, pas de crash", async () => {
+    const driver = new MockDriver([
+      toolCall("ghost__tool", {}, "c1"),
+      finalText("Pas faisable avec les outils dispo."),
+    ]) as unknown as Driver;
+    const dispatch: Dispatch = async () => ({ ok: true, data: {} });
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "fais l'impossible",
+      conversation_id: "agentic:t7",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({}),
+    });
+    assert.equal(res.status, "done");
+    assert.equal(res.tool_events[0]!.ok, false);
+    assert.equal(res.tool_events[0]!.tool_id, null);
+    assert.match(res.tool_events[0]!.error ?? "", /inconnu/);
+  });
+
+  it("arguments JSON invalides → erreur réinjectée", async () => {
+    const driver = new MockDriver([
+      rawToolCall("tool__y", "ceci n'est pas du json", "c1"),
+      finalText("ok"),
+    ]) as unknown as Driver;
+    const dispatch: Dispatch = async () => ({ ok: true, data: {} });
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "x",
+      conversation_id: "agentic:t8",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ tool__y: "tool.y" }),
+    });
+    assert.equal(res.tool_events[0]!.ok, false);
+    assert.match(res.tool_events[0]!.error ?? "", /JSON invalides/);
+    assert.equal(res.status, "done");
+  });
+
+  it("respecte l'AbortSignal (aborté avant le 1er tour)", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const driver = new MockDriver([finalText("jamais")]) as unknown as Driver;
+    const dispatch: Dispatch = async () => ({ ok: true });
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "x",
+      conversation_id: "agentic:t9",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({}),
+      signal: ac.signal,
+    });
+    assert.equal(res.status, "aborted");
+    assert.equal((driver as unknown as MockDriver).calls, 0);
+  });
+});
