@@ -1766,3 +1766,31 @@ openrouter` + retire la clé pour tester la branche 503 sans spawn le vrai CLI.
 Flipper avant = la prod (code `main` actuel) utiliserait l'ANCIEN `resolveDriver`
 → OpenRouter Opus 4.8 payant = la fuite que Bibi a coupée. Ordre : merge → restart
 → vérifier audit `agentic.start model=opus` via CLI → flip ON.
+
+**FAIT (29-mai ~23h)** : PR #94 mergée (`4b279b7`), restart, flip ON. Vérif live
+process `agentic.start model=opus` (vs `anthropic/claude-opus-4.8` le matin).
+Boucle agentique LIVE sur le Max gratuit.
+
+### Council : fix identité IA + Llama→MiniMax (30-mai) — branche `feat/council-identity-swap-minimax`
+
+**Problème** : interrogées sur leur modèle, les 10 IA se contredisaient (Gemini se
+croyait en 3.5 Flash, Llama hallucinait son nom de modèle, etc.). Cause : `prompt.ts`
+n'injectait JAMAIS l'identité du connecteur → chaque LLM stateless devinait depuis
+ses priors ou l'historique.
+
+**Fix A — injection d'identité** : `prompt.ts` expose `ConnectorIdentity {name, model}`
++ `buildIdentityBlock()`. `flattenPrompt(req, identity?)` et `toRoleMessages(req,
+identity?)` préfixent un bloc `[Identité] tu es « X » sur le modèle Y. Ne devine pas…`.
+Les 9 connecteurs actifs passent leur identité réelle : Claude→`claude-opus-4-8`,
+Codex→`gpt-5.5 reasoning xhigh`, Gemini→`google/gemini-3.1-pro-preview`, Kimi→CLI
+Moonshot, + les OR (deepseek/grok/mistral/qwen/glm/minimax) passent leur `OR_MODEL`.
+
+**Fix B — Llama retiré, MiniMax ajouté** (décision Bibi : Llama hallucinait tool_id
++ son modèle). Nouveau `minimax_api.ts` (`minimax/minimax-m2.7`, id `minimax`,
+displayName `MiniMax`, OR-only + mock, reasoning medium). `registry.ts` swap
+`LlamaApiConnector`→`MiniMaxApiConnector` ; `repair.ts` `llama_api`→`minimax` ;
+`llama_api.ts` supprimé. Pool toujours 10 IA + mock. MiniMax M2.7 = newest lignée
+M2 ; choix de diversité (les 3 frontaliers Opus/GPT/Gemini restent les + forts).
+
+Tests : prompt 15 (3 identité), perf_mode 15, openrouter_base 9, openrouter_tools 5 ;
+tsc 0, gitleaks 0, semgrep 0. Pool vérifié 11 (minimax in, llama out).

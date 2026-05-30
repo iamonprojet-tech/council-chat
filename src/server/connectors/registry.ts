@@ -12,7 +12,7 @@ import { DeepSeekApiConnector } from "./deepseek_api.ts";
 import { GrokApiConnector } from "./grok_api.ts";
 import { MistralApiConnector } from "./mistral_api.ts";
 import { QwenApiConnector } from "./qwen_api.ts";
-import { LlamaApiConnector } from "./llama_api.ts";
+import { MiniMaxApiConnector } from "./minimax_api.ts";
 import { GlmApiConnector } from "./glm_api.ts";
 // PR-PERF v0.94.0 — boby-local (Qwen3.6 27B sur pod) et PerplexityChat
 // retirés du council pour alléger le pool et focus sur les IAs SOTA cloud.
@@ -31,7 +31,7 @@ const CONNECTORS: Connector[] = [
   new GrokApiConnector(),
   new MistralApiConnector(),
   new QwenApiConnector(),
-  new LlamaApiConnector(),
+  new MiniMaxApiConnector(),
   new GlmApiConnector(),
   // new BobyLocalConnector(),   // PR-PERF v0.94.0 — soft-removed
   // new PerplexityChatConnector(), // PR-PERF v0.94.0 — soft-removed

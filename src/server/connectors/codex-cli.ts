@@ -34,7 +34,13 @@ export class CodexCliConnector implements Connector {
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
     return {
       connectorId: this.id,
-      internal: { prompt: flattenPrompt(req), contextPath: req.contextPath },
+      internal: {
+        prompt: flattenPrompt(req, {
+          name: this.displayName,
+          model: "gpt-5.5 reasoning xhigh (Codex CLI)",
+        }),
+        contextPath: req.contextPath,
+      },
     };
   }
 

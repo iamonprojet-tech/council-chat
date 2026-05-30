@@ -155,6 +155,31 @@ test("buildAgencySection: contient la consigne anti-invention de tool_id", () =>
   assert.match(out, /si rien dans la liste ne convient/);
 });
 
+// 30-mai — injection d'identité : chaque IA doit savoir quel modèle elle est.
+test("flattenPrompt: bloc [Identité] présent avec nom + modèle quand identity fourni", () => {
+  const out = flattenPrompt(buildReq([]), { name: "MiniMax", model: "minimax/minimax-m2.7" });
+  assert.match(out, /\[Identité\]/);
+  assert.match(out, /tu es « MiniMax »/);
+  assert.match(out, /minimax\/minimax-m2\.7/);
+  assert.match(out, /Ne devine pas/);
+});
+
+test("toRoleMessages: bloc [Identité] dans le system message quand identity fourni", () => {
+  const msgs = toRoleMessages(buildReq([]), { name: "Gemini", model: "google/gemini-3.1-pro-preview" });
+  const systemMsg = msgs.find((m) => m.role === "system");
+  assert.ok(systemMsg, "expected a system message");
+  assert.match(systemMsg!.content, /\[Identité\]/);
+  assert.match(systemMsg!.content, /tu es « Gemini »/);
+  assert.match(systemMsg!.content, /google\/gemini-3\.1-pro-preview/);
+});
+
+test("flattenPrompt/toRoleMessages: PAS de bloc [Identité] si identity absent (rétrocompat)", () => {
+  assert.doesNotMatch(flattenPrompt(buildReq([])), /\[Identité\]/);
+  const msgs = toRoleMessages(buildReq([]));
+  const sys = msgs.find((m) => m.role === "system");
+  assert.ok(sys && !/\[Identité\]/.test(sys.content));
+});
+
 test("buildAgencySection: format JSON workflow figé (clés en anglais)", () => {
   _invalidateAgencyCache();
   const out = buildAgencySection();

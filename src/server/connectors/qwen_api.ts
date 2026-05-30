@@ -59,7 +59,7 @@ export class QwenApiConnector implements Connector {
     return {
       connectorId: this.id,
       internal: {
-        messages: toRoleMessages(req),
+        messages: toRoleMessages(req, { name: this.displayName, model: OR_MODEL }),
         signal: req.signal,
         req,
       },
