@@ -6,6 +6,7 @@ export const MODE_LABEL: Record<Mode, string> = {
   debate: "Débat",
   discussion: "Discussion",
   boss: "Boss",
+  agentique: "Agentique",
 };
 
 export const MODE_INFO: Record<
@@ -38,6 +39,15 @@ export const MODE_INFO: Record<
     icon: "👑",
     desc: "Un chef propose, les auditeurs critiquent, synthèse + plan",
   },
+  // 30-mai — Agentique : un agent self-healing qui appelle des outils (boucle
+  // plan→outil→observe→corrige), gated par agentic.loop.enabled.
+  agentique: {
+    label: "Agentique",
+    icon: "🤖",
+    desc: "Un agent autonome qui appelle des outils pour accomplir ta demande",
+  },
 };
 
-export const MODES: Mode[] = ["direct", "group", "debate", "discussion", "boss"];
+// Sélecteur : group + boss retirés (décision Bibi 30-mai), agentique ajouté.
+// Les modes group/boss restent dans le type pour les conversations existantes.
+export const MODES: Mode[] = ["direct", "debate", "discussion", "agentique"];

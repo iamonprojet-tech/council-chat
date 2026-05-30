@@ -174,7 +174,7 @@ const RATE_MAX_LOGIN = 8;
 const WS_RATE_MAX = 30;
 
 // Brief 2 v0.92.0 — mode "boss" (chef + auditeurs + synthèse).
-const MODES = new Set(["direct", "group", "debate", "discussion", "boss"]);
+const MODES = new Set(["direct", "group", "debate", "discussion", "boss", "agentique"]);
 const MAX_TEXT = 16_000;
 const MAX_PARTICIPANTS = 12;
 

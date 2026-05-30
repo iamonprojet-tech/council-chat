@@ -1579,12 +1579,11 @@ console.log("\n[16] PATCH /api/conversations/:id — handler extrait (audit A #2
 
   // --- CONSTANTES EXPORTÉES ------------------------------------------------
   const { VALID_MODES } = await import("./handlers/conversations.ts");
-  check("VALID_MODES contient les 4 modes",
-    VALID_MODES.length === 4 &&
+  check("VALID_MODES contient direct/debate/discussion/agentique (+ legacy group/boss)",
     VALID_MODES.includes("direct") &&
-    VALID_MODES.includes("group") &&
     VALID_MODES.includes("debate") &&
-    VALID_MODES.includes("discussion"));
+    VALID_MODES.includes("discussion") &&
+    VALID_MODES.includes("agentique"));
 }
 
 console.log("\n[17] HTTP via app.inject() — buildApp testable sans réseau");

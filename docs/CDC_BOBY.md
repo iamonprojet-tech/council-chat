@@ -1794,3 +1794,29 @@ M2 ; choix de diversité (les 3 frontaliers Opus/GPT/Gemini restent les + forts)
 
 Tests : prompt 15 (3 identité), perf_mode 15, openrouter_base 9, openrouter_tools 5 ;
 tsc 0, gitleaks 0, semgrep 0. Pool vérifié 11 (minimax in, llama out).
+
+### Onglet Agentique + découplage du mode direct (30-mai) — branche `feat/onglet-agentique`
+
+**Contexte** : après le flip `agentic.loop.enabled=true` (29-mai), le mode `direct`
+était SQUATTÉ par la boucle (1 seul agent au lieu du council 10 IA) + l'agent
+s'auto-étiquetait "Opus 4.7" (hallucination : `loop.ts` ne lui disait pas son modèle).
+Bibi : « supprime groupe et boss, met un onglet agentique ».
+
+**Livré** :
+- **Découplage** (`orchestrator.ts`) : nouveau `mode === "agentique"` → boucle
+  self-healing (gated `agentic.loop.enabled`). `mode === "direct"` → TOUJOURS le
+  fan-out council (la boucle ne squatte plus le chat normal).
+- **Modes UI** (`web/lib/modes.ts`) : sélecteur = `["direct","debate","discussion",
+  "agentique"]`. `group` + `boss` retirés du sélecteur (gardés dans le type +
+  backend pour les conversations existantes). Icône 🤖.
+- **Fix identité boucle** (`loop.ts`) : `driverIdentityLine()` injecte le vrai
+  modèle dans le system prompt → l'agent dit `claude-opus-4-8 (Claude Max)` au lieu
+  de deviner "4.7". Preuve live : « propulsé par le modèle claude-opus-4-8 ».
+- **Whitelists mode** mises à jour (ajout `agentique`, legacy group/boss gardés) :
+  `db.ts`, `protocol.ts`, `app.ts`, `handlers/conversations.ts` (VALID_MODES),
+  `smoke.ts`, `web/lib/types.ts`.
+
+**Flag** : `agentic.loop.enabled` repassé OFF le temps du dev (direct = council OK).
+À remettre ON après déploiement pour activer l'onglet Agentique (n'affecte plus
+le direct). Tests : loop 13, cli_driver 10 ; tsc serveur 0, build web vite 0,
+gitleaks/semgrep 0.

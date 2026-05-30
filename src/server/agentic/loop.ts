@@ -146,6 +146,17 @@ const SYSTEM_PROMPT =
   `- Quand l'objectif est atteint (ou impossible), réponds en TEXTE FINAL ` +
   `concis en français, SANS appeler d'outil.`;
 
+// 30-mai — fix "l'agent s'auto-étiquette Opus 4.7" : son system prompt ne lui
+// disait pas son modèle → il devinait (faux). On le lui DIT, dérivé du driver.
+function driverIdentityLine(model: string): string {
+  const real = model === "opus" ? "claude-opus-4-8 (Claude Max)" : model;
+  return (
+    `\n\n[Identité] Tu es l'agent agentique de boby, tournant sur le modèle ${real}. ` +
+    `Si on te demande quel modèle ou quelle IA tu es, réponds EXACTEMENT cela — ne devine pas, ` +
+    `n'utilise pas tes priors d'entraînement.`
+  );
+}
+
 function previewResult(obs: DispatchResult): string {
   if (!obs.ok) return `error: ${(obs.error ?? "").slice(0, 160)}`;
   try {
@@ -515,7 +526,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
   });
   const state: LoopState = {
     messages: [
-      { role: "system", content: SYSTEM_PROMPT },
+      { role: "system", content: SYSTEM_PROMPT + driverIdentityLine(opts.driver.model) },
       { role: "user", content: opts.goal },
     ],
     iteration: 0,

@@ -37,7 +37,7 @@ export type Emit = (e: ServerEvent) => void;
 export interface SendCommand {
   type: "send";
   conversationId: string;
-  mode: "direct" | "group" | "debate" | "discussion" | "boss";
+  mode: "direct" | "group" | "debate" | "discussion" | "boss" | "agentique";
   text: string;
   participantIds: string[];
   judgeId?: string;
