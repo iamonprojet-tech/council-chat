@@ -32,7 +32,9 @@ export type LogKind =
   // Hardening 28-mai — 2nd round LLM follow-up auto
   | "workflow.followup.error"
   // P1 v1 (frontier) — boucle agentique self-healing
-  | "agentic";
+  | "agentic"
+  // Boby builder — moteur multi-IA générique (mode 'projet')
+  | "engine";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
   // Redaction systématique avant toute écriture.

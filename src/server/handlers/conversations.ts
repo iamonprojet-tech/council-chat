@@ -25,6 +25,7 @@ export const VALID_MODES: ReadonlyArray<Mode> = [
   "discussion",
   "boss",
   "agentique",
+  "projet",
 ];
 
 const TITLE_MIN = 1;

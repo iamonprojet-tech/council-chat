@@ -84,6 +84,7 @@ import {
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
+import { registerEngineRoutes } from "./engine/routes.ts";
 import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
@@ -174,7 +175,7 @@ const RATE_MAX_LOGIN = 8;
 const WS_RATE_MAX = 30;
 
 // Brief 2 v0.92.0 — mode "boss" (chef + auditeurs + synthèse).
-const MODES = new Set(["direct", "group", "debate", "discussion", "boss", "agentique"]);
+const MODES = new Set(["direct", "group", "debate", "discussion", "boss", "agentique", "projet"]);
 const MAX_TEXT = 16_000;
 const MAX_PARTICIPANTS = 12;
 
@@ -1879,6 +1880,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // P1 v1 (frontier) — Boucle agentique self-healing (native function-calling).
   // Gated par setting "agentic.loop.enabled" (défaut OFF) ; test_mode = dry-run.
   registerAgenticRoutes(app);
+  // Boby builder — Moteur multi-IA générique (mode 'projet'). Gated engine.enabled.
+  registerEngineRoutes(app);
   // P2 v1 (frontier) — Routing par intention (advisory) : POST /api/council/route.
   registerCouncilRoutes(app);
   // v0.97 — Connectors Marketplace

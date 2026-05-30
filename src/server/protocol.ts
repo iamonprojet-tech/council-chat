@@ -29,6 +29,14 @@ export type ServerEvent =
       runId: string;
       status: "queued" | "running" | "done" | "error";
       exitCode: number | null;
+    }
+  | {
+      // Boby builder — progression du moteur multi-IA générique (mode 'projet').
+      type: "engine.phase";
+      runId: string;
+      phase: "plan" | "execute" | "review" | "deliver";
+      status: "started" | "done" | "error";
+      detail?: string;
     };
 
 export type Emit = (e: ServerEvent) => void;
@@ -37,7 +45,7 @@ export type Emit = (e: ServerEvent) => void;
 export interface SendCommand {
   type: "send";
   conversationId: string;
-  mode: "direct" | "group" | "debate" | "discussion" | "boss" | "agentique";
+  mode: "direct" | "group" | "debate" | "discussion" | "boss" | "agentique" | "projet";
   text: string;
   participantIds: string[];
   judgeId?: string;

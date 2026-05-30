@@ -112,7 +112,15 @@ export function selectReadyTools(cap: number = DEFAULT_TOOL_CAP): ToolRegistryEn
  * Gère les collisions de noms sanitizés (suffixe _2, _3, ...).
  */
 export function buildToolSpecs(cap: number = DEFAULT_TOOL_CAP): ToolSpecBundle {
-  const ready = selectReadyTools(cap);
+  return buildToolSpecsFromEntries(selectReadyTools(cap));
+}
+
+/**
+ * Construit un bundle à partir d'une liste d'entrées EXPLICITE (pas le
+ * round-robin/cap). Utilisé par le moteur builder pour garantir un toolset
+ * focalisé (filesystem write/read, tavily, gh…) que le cap générique évince.
+ */
+export function buildToolSpecsFromEntries(ready: ToolRegistryEntry[]): ToolSpecBundle {
   const specs: OpenAITool[] = [];
   const reverseMap = new Map<string, string>();
   const flatFns = new Set<string>();

@@ -1820,3 +1820,41 @@ Bibi : « supprime groupe et boss, met un onglet agentique ».
 À remettre ON après déploiement pour activer l'onglet Agentique (n'affecte plus
 le direct). Tests : loop 13, cli_driver 10 ; tsc serveur 0, build web vite 0,
 gitleaks/semgrep 0.
+
+### MOTEUR MULTI-IA GÉNÉRIQUE "boby builder" (30-mai, ultracode) — branche `feat/engine-builder-p0`
+
+**Contexte** : Bibi a réalisé que boby = surtout du chat + un agent mono-IA
+sous-exploité (écrivait dans /tmp, sans plan multi-IA, sans revue, sans livraison).
+Demande : « plusieurs IA bossent ensemble sur un projet et livrent un résultat ».
+Construit en mode plan validé (plan-mode → ExitPlanMode), méthode ultracode
+(workflow Understand 6-mappers + architecte, vérif des 12 APIs réutilisées).
+
+**Archi** : couche d'orchestration mince (~1000 LOC `src/server/engine/`) qui câble
+de l'existant. Pipeline `mode 'projet'` → `run_engine.ts:runEngine()` en 4 phases :
+1. **PLAN** (`planner.ts`) : council (chef propose → auditeurs critiquent → chef
+   synthétise, via sendMessage/fetchReply). Plan texte = guidage de l'exécution.
+2. **EXÉCUTION** : boucle agentique (driver CLI/Max, gratuit) sur un VRAI repo git
+   persistant (`workspace_context.ts` : auto-crée OU cible un projet `projects/`,
+   scope le filesystem au repo via `getOrCreateFilesystemAdapter(convId, allowedRoots)`).
+   Toolset focalisé `buildEngineToolSpecs` (fix : le cap 60-outils générique
+   évinçait `filesystem.write_file`).
+3. **REVUE** : `getRepoStagedDiff` (git add -A → capture les non-trackés) →
+   `createPatchProposal` → `reviewPatchWithCouncil` (claude+codex, gratuit).
+4. **LIVRAISON** : patch proposal + bandeau approve/apply (Bibi seul applique).
+
+**Fichiers neufs** : engine/{store,config,run_engine,workspace_context,planner,routes}.ts
++ tests. **Modifs** : orchestrator (branche 'projet'), protocol (mode+event
+engine.phase), whitelists mode, state.ts (allowedRoots), tool_specs.ts
+(buildToolSpecsFromEntries), driver.ts (timeoutMs), projects/workspace.ts
+(getRepoStagedDiff), web/lib/modes.ts (onglet Projet 🏗️, décision Bibi : garder
+Agentique pour le rapide + Projet pour le complet).
+
+**PREUVE LIVE end-to-end** (gratuit) : goal « crée readme.md » → plan(claude+codex)
+→ agent écrit le fichier → revue **BLOCK (claude:PASS, codex:BLOCK)** → patch livré.
+Les 4 phases tracées (plan/execute/review/deliver). 14 tests verts (store 6,
+run_engine 4, planner 4), tsc 0, build web 0, gitleaks/semgrep 0.
+
+**Commits** : `7fd7058` P0, `8fc6f69` P1, `3d1a388` P2+P3. Gated `engine.enabled=OFF`.
+**Flux continu** plan→exécution (la pause d'approbation de plan = follow-up).
+**Suite** : flip engine.enabled=ON après merge+restart. Aperçu live/déploiement,
+essaim parallèle, routing spécialiste = couches futures sur ce moteur.
