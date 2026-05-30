@@ -1,14 +1,12 @@
 // Boby builder — orchestrateur du MOTEUR multi-IA générique « tâche → livrable ».
 //
-// Pipeline en 4 phases (cf. plan tidy-inventing-piglet) :
-//   1. PLAN     — le council découpe l'objectif                     [P2 — à venir]
-//   2. EXÉCUTION — la boucle agentique bosse sur un workspace RÉEL   [P1 — ici]
-//   3. REVUE    — le council relit le diff                          [P3 — à venir]
-//   4. LIVRAISON — patch que Bibi approuve                          [P3 — à venir]
+// Pipeline en 4 phases : PLAN (council) → EXÉCUTION (agent sur workspace réel) →
+// REVUE (council relit le diff) → LIVRAISON (patch que Bibi approuve).
 //
-// Ne throw JAMAIS : toute issue est capturée → message bulle + engine.phase error.
-// État cross-phase persisté via engine/store.ts (resumable). Injectable (driver,
-// dispatch, workspaceProvider) → testable sans réseau ni git réel.
+// Ne throw JAMAIS : toute issue est capturée → bulle + engine.phase + état DB.
+// Garde-fous : ASI01 sur le goal ET le plan (defense-in-depth, en plus de l'ASI01
+// par appel d'outil dans loop.ts) ; le src/server/safety/ n'est que CONSOMMÉ.
+// Injectable (driver/dispatch/workspaceProvider) → testable sans réseau ni git.
 
 import type { Emit } from "../protocol.ts";
 import type { Connector } from "../connectors/types.ts";
@@ -21,6 +19,8 @@ import { dbRecorder } from "../agentic/run_recorder.ts";
 import { insertMessage, updateMessage, insertAuditEvent, createPatchProposal } from "../db.ts";
 import { getRepoStagedDiff } from "../projects/workspace.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
+import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
+import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { isEngineReviewEnabled } from "./config.ts";
 import {
   createEngineRun,
@@ -28,6 +28,8 @@ import {
   getEngineRun,
   countActiveForProject,
   type EngineRunRow,
+  type EnginePhase,
+  type EngineRunStatus,
 } from "./store.ts";
 import {
   ensureEngineWorkspace,
@@ -62,6 +64,14 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
   data: { mock: true, tool_id, echoed_args: args },
 });
 
+// testMode : workspace factice (PAS de provisionProjectWorkspace / git init réel).
+const stubWorkspace = async (): Promise<EngineWorkspace> => ({
+  projectId: "test-mode",
+  slug: "test-mode",
+  repoPath: "/tmp/boby-engine-testmode",
+  created: true,
+});
+
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   const run = createEngineRun({
     conversation_id: opts.conversationId,
@@ -94,78 +104,105 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     content += line;
     opts.emit({ type: "message.chunk.batch", messageId: msg.id, delta: line });
   };
+  // Persistance best-effort : ne JAMAIS laisser un updateEngineRun throw casser
+  // le contrat "ne throw jamais".
+  const safeUpdate = (
+    patch: Partial<{ status: EngineRunStatus; phase: EnginePhase; project_id: string | null; agentic_run_id: string | null; patch_proposal_id: string | null; error: string | null; finished_at: string | null }>,
+  ): void => {
+    try {
+      updateEngineRun(run.id, patch);
+    } catch (e) {
+      log("engine", { run_id: run.id, persist_error: e instanceof Error ? e.message : String(e) });
+    }
+  };
   const finish = (status: "done" | "error"): EngineRunRow => {
-    updateMessage(msg.id, { content, status });
+    try {
+      updateMessage(msg.id, { content, status });
+    } catch { /* bulle best-effort */ }
     opts.emit({ type: "message.done", messageId: msg.id, status });
     return getEngineRun(run.id) ?? run;
   };
 
+  // convId scopé (défini dès qu'on connaît le run) — fermé en finally (anti-fuite).
+  const convId = engineConvId(run.id);
   try {
-    // Garde anti-conflit : un seul run actif par projet ciblé.
-    if (opts.projectId && countActiveForProject(opts.projectId) > 0) {
-      push("⚠️ Un autre run du moteur tourne déjà sur ce projet. Attends qu'il finisse.");
-      updateEngineRun(run.id, { status: "aborted", error: "run concurrent sur le projet", finished_at: new Date().toISOString() });
+    // ── SÉCURITÉ — ASI01 sur le goal (defense-in-depth, en plus de loop.ts). ──
+    const goalVerdict = detectAsi01(opts.goal);
+    if (goalVerdict.level === "high") {
+      const reason = `ASI01 high sur l'objectif (hits: ${goalVerdict.hits.map((h) => h.id).join(",")})`;
+      push("🛡️ Objectif bloqué par la sécurité (ASI01). Reformule sans instruction dangereuse.");
+      insertAuditEvent("engine.safety_blocked", "engine", { run_id: run.id, where: "goal", hits: goalVerdict.hits.map((h) => h.id) });
+      safeUpdate({ status: "error", error: reason, finished_at: new Date().toISOString() });
       return finish("error");
     }
 
-    // ── PHASE 1 — PLAN (council, plusieurs IA) ──────────────────────────────
-    // Flux continu : le plan guide ensuite l'exécution. (La pause d'approbation
-    // explicite est gated par engine.plan.approval — câblée avec l'UI en P4.)
+    // ── Garde anti-conflit ATOMIQUE (event-loop) : check puis réserve en sync,
+    //    avant tout await, pour qu'un run concurrent sur le même projet voie
+    //    celui-ci comme actif (status='planning'). ──
+    if (opts.projectId) {
+      if (countActiveForProject(opts.projectId) > 0) {
+        push("⚠️ Un autre run du moteur tourne déjà sur ce projet. Attends qu'il finisse.");
+        safeUpdate({ status: "aborted", error: "run concurrent sur le projet", finished_at: new Date().toISOString() });
+        return finish("error");
+      }
+      safeUpdate({ status: "planning" }); // réserve (sync, avant le 1er await)
+    }
+
+    // ── PHASE 1 — PLAN (council, plusieurs IA). Flux continu : le plan guide
+    //    l'exécution. (Pause d'approbation = follow-up gated.) ──
     let planText = "";
     const conns = opts.participants ?? [];
     if (!opts.testMode && conns.length > 0 && !opts.signal?.aborted) {
-      updateEngineRun(run.id, { status: "planning", phase: "plan" });
+      safeUpdate({ status: "planning", phase: "plan" });
       opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "started" });
       push("🧠 Le council planifie…");
       try {
-        const planned = await runEnginePlan({
-          goal: opts.goal,
-          participants: conns,
-          signal: opts.signal,
-          onProgress: (l) => push(l),
-        });
-        planText = planned.plan;
-        const who = [planned.chefId, ...planned.auditorIds].join(" + ");
-        push(`\n\n📋 **Plan** (${who}) :\n${planText}\n`);
+        const planned = await runEnginePlan({ goal: opts.goal, participants: conns, signal: opts.signal, onProgress: (l) => push(l) });
+        // ASI01 sur le plan produit (un plan peut contenir des directives cachées).
+        const planVerdict = detectAsi01(planned.plan);
+        if (planVerdict.level === "high") {
+          insertAuditEvent("engine.safety_blocked", "engine", { run_id: run.id, where: "plan", hits: planVerdict.hits.map((h) => h.id) });
+          push("\n_(Plan écarté : contenu signalé par ASI01 — exécution directe sur l'objectif.)_\n");
+        } else {
+          planText = planned.plan;
+          const who = [planned.chefId, ...planned.auditorIds].join(" + ");
+          push(`\n\n📋 **Plan** (${who}) :\n${planText}\n`);
+        }
         opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "done" });
       } catch (err) {
-        // Pas de plan → on enchaîne en exécution directe (fallback).
-        push(`\n_(Planification indisponible : ${err instanceof Error ? err.message : String(err)} — exécution directe.)_\n`);
+        // Plan non-fatal : fallback exécution directe.
+        insertAuditEvent("engine.plan_error", "engine", { run_id: run.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
+        push(`\n_(Planification indisponible — exécution directe.)_\n`);
         opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "error" });
       }
     }
 
     // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────
     push("\n📂 Préparation du workspace…");
-    const provider = opts.workspaceProvider ?? ensureEngineWorkspace;
+    const provider = opts.workspaceProvider ?? (opts.testMode ? stubWorkspace : ensureEngineWorkspace);
     const ws = await provider({ projectId: opts.projectId, goal: opts.goal });
-    updateEngineRun(run.id, { project_id: ws.projectId, status: "executing", phase: "execute" });
+    safeUpdate({ project_id: ws.projectId, status: "executing", phase: "execute" });
     push(` ${ws.created ? "workspace créé" : "projet ciblé"} : \`${ws.slug}\`\n`);
 
     if (opts.signal?.aborted) {
-      updateEngineRun(run.id, { status: "aborted", finished_at: new Date().toISOString() });
+      safeUpdate({ status: "aborted", phase: "execute", finished_at: new Date().toISOString() });
       push("\n⏹️ Interrompu.");
-      return finish("done");
-    }
-
-    // Timeout CLI rallongé (240s) : chaque tour = spawn `claude` à froid +
-    // ToolSearch + raisonnement ; 120s était trop court pour des étapes lourdes.
-    const driver = opts.driver ?? resolveDriver({ timeoutMs: 240_000 });
-    if (!driver) {
-      push("\n⚠️ Aucun driver agentique (CLI Max indisponible et pas de clé OpenRouter).");
-      updateEngineRun(run.id, { status: "error", error: "driver indisponible", finished_at: new Date().toISOString() });
       return finish("error");
     }
 
-    // Scope le filesystem de l'agent vers le repo du projet.
-    const convId = engineConvId(run.id);
-    prepareAgentWorkspace(convId, ws.repoPath);
+    const driver = opts.driver ?? resolveDriver({ timeoutMs: 240_000 });
+    if (!driver) {
+      push("\n⚠️ Aucun driver agentique (CLI Max indisponible et pas de clé OpenRouter).");
+      safeUpdate({ status: "error", phase: "execute", error: "driver indisponible", finished_at: new Date().toISOString() });
+      return finish("error");
+    }
 
+    prepareAgentWorkspace(convId, ws.repoPath);
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: "started" });
     push(`\n🤖 L'agent (${driver.model}) travaille…\n`);
 
     const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model });
-    updateEngineRun(run.id, { agentic_run_id: agRun.id });
+    safeUpdate({ agentic_run_id: agRun.id });
 
     const planBlock = planText ? `\n\n[Plan validé par le council — suis-le]\n${planText}` : "";
     const wsGoal = `${buildWorkspaceSystemPrefix(ws)}${planBlock}\n\n[Objectif]\n${opts.goal}`;
@@ -185,42 +222,46 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
         push(`\n  🔧 ${label} ${v}`);
       },
     });
-    opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: result.status === "done" ? "done" : "error" });
-
+    const execOk = result.status === "done";
+    opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: execOk ? "done" : "error" });
     if (result.final_text) push(`\n\n${result.final_text}`);
 
-    // ── PHASE 3 — REVUE (council) + PHASE 4 — LIVRAISON (patch) ──────────────
+    // ── PHASE 3 — REVUE (council) + PHASE 4 — LIVRAISON (patch). Seulement si
+    //    l'exécution a réussi. testMode = pas de diff/patch réel. ──
     let patchId: string | null = null;
-    if (!opts.testMode && result.status === "done") {
-      const diff = await getRepoStagedDiff(ws.repoPath).catch(() => "");
-      if (diff.trim().length === 0) {
+    if (!opts.testMode && execOk) {
+      let diff = "";
+      let diffFailed = false;
+      try {
+        diff = await getRepoStagedDiff(ws.repoPath);
+      } catch (e) {
+        diffFailed = true; // ex: ERR_CHILD_PROCESS_STDIO_MAXBUFFER (diff >10MB)
+        insertAuditEvent("engine.diff_error", "engine", { run_id: run.id, error: e instanceof Error ? e.message : String(e) });
+      }
+      if (diffFailed) {
+        push("\n\n⚠️ Diff illisible (trop volumineux ?) — pas de livraison automatique. Inspecte le workspace manuellement.");
+      } else if (diff.trim().length === 0) {
         push("\n\n📦 Aucune modification de fichier — rien à livrer.");
       } else {
-        const patch = createPatchProposal({
-          projectId: ws.projectId,
-          title: opts.goal.slice(0, 120),
-          diffText: diff,
-          author: "boby-engine",
-        });
+        const patch = createPatchProposal({ projectId: ws.projectId, title: opts.goal.slice(0, 120), diffText: diff, author: "boby-engine" });
         patchId = patch.id;
-        updateEngineRun(run.id, { patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
+        safeUpdate({ patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
         push(`\n\n📦 Patch produit (${diff.split("\n").length} lignes).`);
 
-        // Revue croisée claude + codex (CLI gratuit), si activée.
-        if (isEngineReviewEnabled() && (opts.participants ?? []).length > 0) {
+        // Revue croisée claude + codex (CLI gratuit), si activée. Non-fatale :
+        // le patch est livré même si la revue échoue (verdict informatif).
+        if (isEngineReviewEnabled() && conns.length > 0) {
           opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started" });
           push("\n🔬 Revue croisée du council…");
           try {
-            const review = await reviewPatchWithCouncil({
-              patch,
-              projectId: ws.projectId,
-              agents: ["claude", "codex"],
-            });
+            const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: ["claude", "codex"] });
             const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
             push(`\n   Verdict : **${review.verdict}** (${votes})`);
+            insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict });
             opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "done" });
           } catch (err) {
-            push(`\n   _(revue indisponible : ${err instanceof Error ? err.message : String(err)})_`);
+            insertAuditEvent("engine.review_error", "engine", { run_id: run.id, patch_id: patch.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
+            push(`\n   _(revue indisponible — patch livré sans verdict.)_`);
             opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "error" });
           }
         }
@@ -235,20 +276,31 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       }
     }
 
-    updateEngineRun(run.id, {
-      status: result.status === "done" ? "done" : "error",
-      phase: "deliver",
+    // ── État final cohérent (fix review adversariale) ──
+    //  - exécution KO        → error / phase=execute.
+    //  - OK + patch livré    → done  / phase=deliver.
+    //  - OK + rien à livrer  → done  / phase=execute (pas de "deliver" trompeur).
+    const finalStatus: "done" | "error" = execOk ? "done" : "error";
+    const finalPhase: EnginePhase = !execOk ? "execute" : patchId ? "deliver" : "execute";
+    safeUpdate({
+      status: finalStatus,
+      phase: finalPhase,
       patch_proposal_id: patchId,
-      error: result.status === "done" ? null : result.error ?? result.status,
+      error: execOk ? null : (result.error ?? result.status).slice(0, 500),
       finished_at: new Date().toISOString(),
     });
-    log("engine", { run_id: run.id, status: result.status, patch: patchId });
-    return finish(result.status === "done" ? "done" : "error");
+    log("engine", { run_id: run.id, status: finalStatus, phase: finalPhase, patch: patchId });
+    return finish(finalStatus);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
-    insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) });
+    try { insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) }); } catch { /* best-effort */ }
     push(`\n\n⚠️ Erreur moteur : ${m}`);
-    updateEngineRun(run.id, { status: "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
+    safeUpdate({ status: "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
     return finish("error");
+  } finally {
+    // Anti-fuite : ferme l'adapter filesystem scopé de ce run (subprocess).
+    if (!opts.testMode) {
+      try { await closeFilesystemAdapter(convId); } catch { /* best-effort */ }
+    }
   }
 }

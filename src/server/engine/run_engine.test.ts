@@ -35,6 +35,23 @@ test("runEngine P1 : exécute la boucle, persiste done + project_id", async () =
   assert.ok(events.some((e) => e.type === "message.created"));
   assert.ok(events.some((e) => e.type === "engine.phase" && e.phase === "execute" && e.status === "started"));
   assert.ok(events.some((e) => e.type === "message.done" && e.status === "done"));
+  // Fix review #1/#3 : pas de patch (testMode) → phase 'execute', PAS 'deliver'.
+  assert.equal(run.phase, "execute");
+});
+
+test("runEngine testMode SANS workspaceProvider → workspace factice (pas de git réel)", async () => {
+  const conv = createConversation("t", "projet", null);
+  const events: ServerEvent[] = [];
+  const run = await runEngine({
+    goal: "crée un truc",
+    conversationId: conv.id,
+    emit: (e) => events.push(e),
+    testMode: true,
+    driver: mockDriver,
+    // PAS de workspaceProvider → doit utiliser le stub testMode (pas ensureEngineWorkspace).
+  });
+  assert.equal(run.status, "done");
+  assert.equal(run.project_id, "test-mode");
 });
 
 test("runEngine : driver indisponible → error propre (pas de throw)", async () => {
