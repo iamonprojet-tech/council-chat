@@ -517,32 +517,38 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;
 
-    if (mode === "direct") {
-      // P1 (frontier) — si la boucle agentique est ACTIVÉE (flag, décision Bibi)
-      // ET qu'un driver OpenRouter existe, le mode direct passe par la boucle
-      // self-healing (function-calling natif) au lieu du fan-out council +
-      // proposal regex. Flag OFF ou pas de clé → chemin historique inchangé.
+    if (mode === "agentique") {
+      // Onglet Agentique (30-mai) — boucle self-healing (function-calling natif),
+      // driver CLI/Max via resolveDriver(). Gated par agentic.loop.enabled.
+      // N'affecte QUE ce mode : le `direct` reste le fan-out council (la boucle
+      // ne squatte plus le chat normal, décision Bibi).
       const agenticDriver = isAgenticLoopEnabled() ? resolveDriver() : null;
       if (agenticDriver) {
         await runAgenticDirectTurn({ conversationId, text, signal }, emit, { driver: agenticDriver });
       } else {
-        // PR-AGENCY v0.93.0 — En mode direct, on parse les proposals workflow.
-        // L'IA seule peut donc proposer une action exécutable.
-        await Promise.all(
-          participants.map((c) =>
-            runConnector(
-              c,
-              conversationId,
-              { prompt: text, history: priorHistory, contextPath, signal },
-              0,
-              emit,
-              "assistant",
-              projectId,
-              true, // parseProposal
-            ),
-          ),
-        );
+        emit({
+          type: "error",
+          message: "Mode Agentique désactivé (agentic.loop.enabled=false). Active-le pour utiliser l'agent.",
+        });
       }
+    } else if (mode === "direct") {
+      // Fan-out council : chaque IA répond une fois + parse les proposals workflow
+      // (l'IA peut proposer une action exécutable). La boucle agentique ne squatte
+      // PLUS le direct — elle a son onglet dédié "Agentique".
+      await Promise.all(
+        participants.map((c) =>
+          runConnector(
+            c,
+            conversationId,
+            { prompt: text, history: priorHistory, contextPath, signal },
+            0,
+            emit,
+            "assistant",
+            projectId,
+            true, // parseProposal
+          ),
+        ),
+      );
     } else if (mode === "group") {
       // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
       // PR-WIRE-5IA — Si shareThinking est explicitement ON, on injecte aussi
