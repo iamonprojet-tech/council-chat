@@ -191,8 +191,15 @@ export class FilesystemAdapter implements ToolAdapter {
     try {
       this.allowedRoots = this.resolveAllowedRoots();
       // Assurer qu'au moins le premier root existe (création best-effort).
+      // + cache npx dans un dossier INSCRIPTIBLE : en prod, le service tourne avec
+      // ProtectHome=read-only (~/.npm read-only) → `npx -y` échouait (exit 1) car
+      // il ne pouvait pas écrire son cache. On le redirige sous data/ (writable,
+      // dans ReadWritePaths). Override : BOBY_NPX_CACHE.
+      const { mkdirSync } = await import("node:fs");
+      const { resolve } = await import("node:path");
+      const npxCache = process.env.BOBY_NPX_CACHE || resolve(process.cwd(), "data", ".npm-cache");
       try {
-        const { mkdirSync } = await import("node:fs");
+        mkdirSync(npxCache, { recursive: true });
         for (const r of this.allowedRoots) mkdirSync(r, { recursive: true });
       } catch { /* tolérant */ }
 
@@ -203,7 +210,11 @@ export class FilesystemAdapter implements ToolAdapter {
       this.child = spawn(
         "npx",
         ["-y", "@modelcontextprotocol/server-filesystem", ...this.allowedRoots],
-        { stdio: ["pipe", "pipe", "pipe"], detached: true },
+        {
+          stdio: ["pipe", "pipe", "pipe"],
+          detached: true,
+          env: { ...process.env, NPM_CONFIG_CACHE: npxCache, npm_config_cache: npxCache },
+        },
       );
 
       // Réception ligne par ligne sur stdout.
