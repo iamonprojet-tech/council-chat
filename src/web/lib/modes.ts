@@ -55,6 +55,7 @@ export const MODE_INFO: Record<
   },
 };
 
-// Sélecteur : group + boss retirés (décision Bibi 30-mai), agentique ajouté.
+// Sélecteur : group + boss retirés (décision Bibi 30-mai). agentique = agent solo
+// rapide ; projet = moteur multi-IA complet (plan→exécution→revue→livraison).
 // Les modes group/boss restent dans le type pour les conversations existantes.
-export const MODES: Mode[] = ["direct", "debate", "discussion", "agentique"];
+export const MODES: Mode[] = ["direct", "debate", "discussion", "agentique", "projet"];
