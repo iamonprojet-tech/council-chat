@@ -18,7 +18,7 @@
 //      → noop (le connector re-spawn à la prochaine demande via process.ts)
 //
 // Pour les API connectors (deepseek_api, grok_api, mistral_api, qwen_api,
-// llama_api, glm_api) : PAS de repair auto. Le retry exp backoff est déjà
+// minimax, glm_api) : PAS de repair auto. Le retry exp backoff est déjà
 // dans openrouter_base + perf_mode.
 //
 // Limite : max 3 tentatives / connector / heure.
@@ -133,7 +133,7 @@ export async function repairConnector(connectorId: string): Promise<RepairResult
       "grok_api",
       "mistral_api",
       "qwen_api",
-      "llama_api",
+      "minimax",
       "glm_api",
       "perplexity_chat",
     ].includes(connectorId)

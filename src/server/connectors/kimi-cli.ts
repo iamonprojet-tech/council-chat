@@ -36,7 +36,13 @@ export class KimiCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
-    return { connectorId: this.id, internal: flattenPrompt(req) };
+    return {
+      connectorId: this.id,
+      internal: flattenPrompt(req, {
+        name: this.displayName,
+        model: "Kimi via CLI Moonshot (modèle = défaut du CLI kimi)",
+      }),
+    };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {

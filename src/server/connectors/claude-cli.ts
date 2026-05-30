@@ -37,7 +37,13 @@ export class ClaudeCliConnector implements Connector {
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
     return {
       connectorId: this.id,
-      internal: { prompt: flattenPrompt(req), contextPath: req.contextPath },
+      internal: {
+        prompt: flattenPrompt(req, {
+          name: this.displayName,
+          model: `claude-opus-4-8 (Claude Max, CLI --model ${CLI_MODEL})`,
+        }),
+        contextPath: req.contextPath,
+      },
     };
   }
 

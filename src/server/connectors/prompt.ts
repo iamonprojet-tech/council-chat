@@ -203,8 +203,32 @@ export function _invalidateAgencyCache(): void {
   agencyCache = null;
 }
 
-export function flattenPrompt(req: AskRequest): string {
+/** Identité réelle d'un connecteur du council (nom affiché + modèle effectif). */
+export interface ConnectorIdentity {
+  /** Nom affiché dans le council (ex: "Claude", "MiniMax"). */
+  name: string;
+  /** Modèle RÉELLEMENT appelé (ex: "minimax/minimax-m2.7", "claude-opus-4-8"). */
+  model: string;
+}
+
+// 30-mai — Fix "les 10 IA ignorent quel modèle elles sont" : sans cette ligne,
+// chaque LLM distant (stateless) devine son identité depuis ses priors ou
+// l'historique → contradictions (Gemini se croit en 3.5 Flash, Llama hallucine
+// son nom de modèle, etc.). On la lui DIT explicitement, en tête de system prompt.
+function buildIdentityBlock(identity?: ConnectorIdentity): string {
+  if (!identity) return "";
+  return (
+    `[Identité] Dans le council multi-IA de boby, tu es « ${identity.name} », ` +
+    `tournant sur le modèle ${identity.model}. Si on te demande quelle IA ou quel ` +
+    `modèle tu es, réponds EXACTEMENT cela. Ne devine pas, n'utilise pas tes priors ` +
+    `d'entraînement, et ne te fie pas à ce que d'autres IA ont affirmé dans l'historique.`
+  );
+}
+
+export function flattenPrompt(req: AskRequest, identity?: ConnectorIdentity): string {
   const parts: string[] = [];
+  const identityBlock = buildIdentityBlock(identity);
+  if (identityBlock) parts.push(identityBlock);
   const constitution = loadConstitution();
   if (constitution) parts.push(`[Constitution boby]\n${constitution}`);
   const agentsRules = loadAgentsRules();
@@ -228,12 +252,14 @@ export interface RoleMessage {
   content: string;
 }
 
-export function toRoleMessages(req: AskRequest): RoleMessage[] {
+export function toRoleMessages(req: AskRequest, identity?: ConnectorIdentity): RoleMessage[] {
   const msgs: RoleMessage[] = [];
   const constitution = loadConstitution();
   // FIX bug vLLM Qwen3.6: refuse 2 system messages consécutifs.
-  // On merge constitution + req.system en 1 seul message system.
+  // On merge identité + constitution + req.system en 1 seul message system.
   const systemParts: string[] = [];
+  const identityBlock = buildIdentityBlock(identity);
+  if (identityBlock) systemParts.push(identityBlock);
   if (constitution) systemParts.push(`[Constitution boby]\n${constitution}`);
   const agentsRules = loadAgentsRules();
   if (agentsRules) {
