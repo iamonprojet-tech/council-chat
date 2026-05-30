@@ -16,6 +16,7 @@ import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { isEngineEnabled } from "./config.ts";
 import { getEngineRun, listEngineRuns } from "./store.ts";
+import { createConversation, getConversation } from "../db.ts";
 
 // Emit no-op : la route REST ne streame pas (le live passe par la WS).
 const noopEmit: Emit = () => {};
@@ -40,10 +41,15 @@ export function registerEngineRoutes(app: FastifyInstance): void {
           "Passe test_mode=true pour un dry-run, ou active le flag.",
       });
     }
-    const conversation_id =
-      typeof b.conversation_id === "string" && b.conversation_id.length > 0
+    // La conversation doit exister (insertMessage a une FK). Si l'appelant n'en
+    // fournit pas une valide, on en crée une vraie (mode 'projet').
+    const provided =
+      typeof b.conversation_id === "string" && b.conversation_id.length > 0 && getConversation(b.conversation_id)
         ? b.conversation_id
-        : `engine:${Date.now()}`;
+        : null;
+    const conversation_id =
+      provided ??
+      createConversation(b.goal.slice(0, 60), "projet", typeof b.project_id === "string" ? b.project_id : null).id;
     const run = await runEngine({
       goal: b.goal,
       conversationId: conversation_id,
