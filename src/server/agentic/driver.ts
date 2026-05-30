@@ -80,13 +80,13 @@ export function agenticDriverMode(): "cli" | "openrouter" {
  *   - mode "openrouter" : OpenRouterToolDriver, null si pas de clé (l'appelant
  *     refuse alors avec 503).
  */
-export function resolveDriver(opts?: { model?: string }): ToolDriver | null {
+export function resolveDriver(opts?: { model?: string; timeoutMs?: number }): ToolDriver | null {
   if (agenticDriverMode() === "openrouter") {
     const key = openRouterKey();
     if (!key) return null;
     return new OpenRouterToolDriver({ apiKey: key, model: opts?.model });
   }
-  return new ClaudeCliToolDriver(opts?.model ? { model: opts.model } : undefined);
+  return new ClaudeCliToolDriver({ model: opts?.model, timeoutMs: opts?.timeoutMs });
 }
 
 export function defaultDriverModel(): string {

@@ -140,7 +140,10 @@ function lruEvictIfNeeded(): void {
  *
  * Si convId absent/"global" → singleton legacy v0.75.0.
  */
-export function getOrCreateFilesystemAdapter(convId?: string): FilesystemAdapter {
+export function getOrCreateFilesystemAdapter(
+  convId?: string,
+  allowedRoots?: string[],
+): FilesystemAdapter {
   const key = convId && convId.length > 0 ? convId : "global";
   const existing = fsPool.get(key);
   if (existing) {
@@ -148,7 +151,12 @@ export function getOrCreateFilesystemAdapter(convId?: string): FilesystemAdapter
     return existing.adapter;
   }
   lruEvictIfNeeded();
-  const adapter = new FilesystemAdapter({ convId: key });
+  // Boby builder — `allowedRoots` permet de scoper l'adapter au repo d'un projet
+  // (le moteur pré-chauffe l'adapter de sa conv `engine:<runId>` avec le repoPath
+  // avant que la boucle agentique ne dispatch). Absent → workspace per-conv legacy.
+  const adapter = new FilesystemAdapter(
+    allowedRoots && allowedRoots.length > 0 ? { convId: key, allowedRoots } : { convId: key },
+  );
   fsPool.set(key, { adapter, connecting: null });
   return adapter;
 }

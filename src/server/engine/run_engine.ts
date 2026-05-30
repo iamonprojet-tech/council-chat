@@ -1,39 +1,62 @@
 // Boby builder — orchestrateur du MOTEUR multi-IA générique « tâche → livrable ».
 //
 // Pipeline en 4 phases (cf. plan tidy-inventing-piglet) :
-//   1. PLAN     — le council (plusieurs IA) découpe l'objectif      [Phase P2]
-//   2. EXÉCUTION — la boucle agentique bosse sur un workspace réel   [Phase P1]
-//   3. REVUE    — le council relit le diff                          [Phase P3]
-//   4. LIVRAISON — patch/PR que Bibi approuve                        [Phase P3]
+//   1. PLAN     — le council découpe l'objectif                     [P2 — à venir]
+//   2. EXÉCUTION — la boucle agentique bosse sur un workspace RÉEL   [P1 — ici]
+//   3. REVUE    — le council relit le diff                          [P3 — à venir]
+//   4. LIVRAISON — patch que Bibi approuve                          [P3 — à venir]
 //
-// Ne throw JAMAIS : toute issue est capturée et émise (engine.phase status:error
-// + message). État cross-phase persisté via engine/store.ts (resumable).
-//
-// ⚠️ Incrément P0 : ce module pose le squelette (création du run + events de
-// phase). Les phases réelles arrivent en P1→P3.
+// Ne throw JAMAIS : toute issue est capturée → message bulle + engine.phase error.
+// État cross-phase persisté via engine/store.ts (resumable). Injectable (driver,
+// dispatch, workspaceProvider) → testable sans réseau ni git réel.
 
 import type { Emit } from "../protocol.ts";
-import { createEngineRun, updateEngineRun, getEngineRun, type EngineRunRow } from "./store.ts";
-import { insertAuditEvent } from "../db.ts";
+import type { ToolDriver } from "../agentic/driver.ts";
+import { resolveDriver } from "../agentic/driver.ts";
+import { runAgenticLoop, type LoopDispatchFn } from "../agentic/loop.ts";
+import { createRun } from "../agentic/store.ts";
+import { dbRecorder } from "../agentic/run_recorder.ts";
+import { insertMessage, updateMessage, insertAuditEvent } from "../db.ts";
+import { getRepoDiff } from "../projects/workspace.ts";
+import {
+  createEngineRun,
+  updateEngineRun,
+  getEngineRun,
+  countActiveForProject,
+  type EngineRunRow,
+} from "./store.ts";
+import {
+  ensureEngineWorkspace,
+  prepareAgentWorkspace,
+  buildWorkspaceSystemPrefix,
+  buildEngineToolSpecs,
+  engineConvId,
+  type EngineWorkspace,
+} from "./workspace_context.ts";
 import { log } from "../logger.ts";
 
 export interface RunEngineOptions {
   goal: string;
   conversationId: string;
-  /** Projet ciblé (null → workspace auto-créé en P1). */
+  /** Projet ciblé (null → workspace auto-créé). */
   projectId?: string | null;
-  /** Connecteurs participants (pour le plan/revue council). */
   participants?: unknown[];
   emit: Emit;
   signal?: AbortSignal;
-  /** Mocke les appels LLM (tests). */
   testMode?: boolean;
+  maxAgentIterations?: number;
+  // Injection tests (défauts = impls réelles) :
+  driver?: ToolDriver;
+  dispatch?: LoopDispatchFn;
+  workspaceProvider?: (o: { projectId?: string | null; goal: string }) => Promise<EngineWorkspace>;
 }
 
-/**
- * Exécute le moteur de bout en bout. Crée le engine_run, séquence les phases.
- * (P0 : crée le run et émet un statut de squelette — l'exécution réelle suit.)
- */
+// Dry-run : aucun outil réel exécuté.
+const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
+  ok: true,
+  data: { mock: true, tool_id, echoed_args: args },
+});
+
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   const run = createEngineRun({
     conversation_id: opts.conversationId,
@@ -49,17 +72,116 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     test_mode: opts.testMode === true,
   });
 
-  // P0 — squelette : on signale que la fondation est posée. Les phases réelles
-  // (exécution P1, plan P2, revue/livraison P3) remplaceront ce bloc.
-  opts.emit({
-    type: "engine.phase",
-    runId: run.id,
-    phase: "plan",
-    status: "started",
-    detail: "Moteur builder — fondation (P0) en place. Exécution sur workspace réel en cours d'implémentation.",
+  // Bulle de chat unique qui streame la progression du moteur.
+  const msg = insertMessage({
+    conversation_id: opts.conversationId,
+    role: "assistant",
+    author_id: "engine",
+    author_name: "🏗️ Moteur boby",
+    tier: 1,
+    round: 0,
+    content: "",
+    status: "streaming",
   });
-  updateEngineRun(run.id, { status: "done", finished_at: new Date().toISOString() });
-  opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
-  log("engine", { run_id: run.id, status: "done", phase: "p0-skeleton" });
-  return getEngineRun(run.id) ?? run;
+  opts.emit({ type: "message.created", message: msg });
+  let content = "";
+  const push = (line: string): void => {
+    content += line;
+    opts.emit({ type: "message.chunk.batch", messageId: msg.id, delta: line });
+  };
+  const finish = (status: "done" | "error"): EngineRunRow => {
+    updateMessage(msg.id, { content, status });
+    opts.emit({ type: "message.done", messageId: msg.id, status });
+    return getEngineRun(run.id) ?? run;
+  };
+
+  try {
+    // Garde anti-conflit : un seul run actif par projet ciblé.
+    if (opts.projectId && countActiveForProject(opts.projectId) > 0) {
+      push("⚠️ Un autre run du moteur tourne déjà sur ce projet. Attends qu'il finisse.");
+      updateEngineRun(run.id, { status: "aborted", error: "run concurrent sur le projet", finished_at: new Date().toISOString() });
+      return finish("error");
+    }
+
+    // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────
+    push("📂 Préparation du workspace…");
+    const provider = opts.workspaceProvider ?? ensureEngineWorkspace;
+    const ws = await provider({ projectId: opts.projectId, goal: opts.goal });
+    updateEngineRun(run.id, { project_id: ws.projectId, status: "executing", phase: "execute" });
+    push(` ${ws.created ? "workspace créé" : "projet ciblé"} : \`${ws.slug}\`\n`);
+
+    if (opts.signal?.aborted) {
+      updateEngineRun(run.id, { status: "aborted", finished_at: new Date().toISOString() });
+      push("\n⏹️ Interrompu.");
+      return finish("done");
+    }
+
+    // Timeout CLI rallongé (240s) : chaque tour = spawn `claude` à froid +
+    // ToolSearch + raisonnement ; 120s était trop court pour des étapes lourdes.
+    const driver = opts.driver ?? resolveDriver({ timeoutMs: 240_000 });
+    if (!driver) {
+      push("\n⚠️ Aucun driver agentique (CLI Max indisponible et pas de clé OpenRouter).");
+      updateEngineRun(run.id, { status: "error", error: "driver indisponible", finished_at: new Date().toISOString() });
+      return finish("error");
+    }
+
+    // Scope le filesystem de l'agent vers le repo du projet.
+    const convId = engineConvId(run.id);
+    prepareAgentWorkspace(convId, ws.repoPath);
+
+    opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: "started" });
+    push(`\n🤖 L'agent (${driver.model}) travaille…\n`);
+
+    const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model });
+    updateEngineRun(run.id, { agentic_run_id: agRun.id });
+
+    const wsGoal = `${buildWorkspaceSystemPrefix(ws)}\n\n[Objectif]\n${opts.goal}`;
+    const result = await runAgenticLoop({
+      goal: wsGoal,
+      user_id: "bibi",
+      conversation_id: convId,
+      driver,
+      signal: opts.signal,
+      maxIterations: opts.maxAgentIterations,
+      toolSpecs: opts.testMode ? undefined : buildEngineToolSpecs(),
+      dispatch: opts.testMode ? mockDispatch : opts.dispatch,
+      recorder: dbRecorder(agRun.id),
+      onToolEvent: (e) => {
+        const label = e.tool_id ?? e.fn_name;
+        const v = e.blocked_by_safety ? "🛡️ bloqué" : e.ok ? "✓" : `✗ ${(e.error ?? "").slice(0, 80)}`;
+        push(`\n  🔧 ${label} ${v}`);
+      },
+    });
+    opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: result.status === "done" ? "done" : "error" });
+
+    if (result.final_text) push(`\n\n${result.final_text}`);
+
+    // ── PHASE 3/4 (P3) — pour l'instant : on montre le diff produit. ─────────
+    let diffLines = 0;
+    if (!opts.testMode) {
+      try {
+        const diff = await getRepoDiff(ws.repoPath);
+        diffLines = diff.trim().length ? diff.split("\n").length : 0;
+      } catch { /* repo peut-être vide */ }
+    }
+    push(
+      `\n\n📦 Diff workspace : ${diffLines > 0 ? `${diffLines} lignes modifiées` : "aucune modification"}.` +
+        `\n_(Revue council + livraison patch : prochaine étape P3.)_`,
+    );
+
+    updateEngineRun(run.id, {
+      status: result.status === "done" ? "done" : "error",
+      phase: "deliver",
+      error: result.status === "done" ? null : result.error ?? result.status,
+      finished_at: new Date().toISOString(),
+    });
+    log("engine", { run_id: run.id, status: result.status, diff_lines: diffLines });
+    return finish(result.status === "done" ? "done" : "error");
+  } catch (err) {
+    const m = err instanceof Error ? err.message : String(err);
+    insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) });
+    push(`\n\n⚠️ Erreur moteur : ${m}`);
+    updateEngineRun(run.id, { status: "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
+    return finish("error");
+  }
 }
