@@ -11,13 +11,17 @@
 // dispatch, workspaceProvider) → testable sans réseau ni git réel.
 
 import type { Emit } from "../protocol.ts";
+import type { Connector } from "../connectors/types.ts";
 import type { ToolDriver } from "../agentic/driver.ts";
 import { resolveDriver } from "../agentic/driver.ts";
+import { runEnginePlan } from "./planner.ts";
 import { runAgenticLoop, type LoopDispatchFn } from "../agentic/loop.ts";
 import { createRun } from "../agentic/store.ts";
 import { dbRecorder } from "../agentic/run_recorder.ts";
-import { insertMessage, updateMessage, insertAuditEvent } from "../db.ts";
-import { getRepoDiff } from "../projects/workspace.ts";
+import { insertMessage, updateMessage, insertAuditEvent, createPatchProposal } from "../db.ts";
+import { getRepoStagedDiff } from "../projects/workspace.ts";
+import { reviewPatchWithCouncil } from "../projects/review.ts";
+import { isEngineReviewEnabled } from "./config.ts";
 import {
   createEngineRun,
   updateEngineRun,
@@ -40,7 +44,8 @@ export interface RunEngineOptions {
   conversationId: string;
   /** Projet ciblé (null → workspace auto-créé). */
   projectId?: string | null;
-  participants?: unknown[];
+  /** Connecteurs council pour la phase plan (Phase 1). Vide → exécution directe. */
+  participants?: Connector[];
   emit: Emit;
   signal?: AbortSignal;
   testMode?: boolean;
@@ -103,8 +108,35 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       return finish("error");
     }
 
+    // ── PHASE 1 — PLAN (council, plusieurs IA) ──────────────────────────────
+    // Flux continu : le plan guide ensuite l'exécution. (La pause d'approbation
+    // explicite est gated par engine.plan.approval — câblée avec l'UI en P4.)
+    let planText = "";
+    const conns = opts.participants ?? [];
+    if (!opts.testMode && conns.length > 0 && !opts.signal?.aborted) {
+      updateEngineRun(run.id, { status: "planning", phase: "plan" });
+      opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "started" });
+      push("🧠 Le council planifie…");
+      try {
+        const planned = await runEnginePlan({
+          goal: opts.goal,
+          participants: conns,
+          signal: opts.signal,
+          onProgress: (l) => push(l),
+        });
+        planText = planned.plan;
+        const who = [planned.chefId, ...planned.auditorIds].join(" + ");
+        push(`\n\n📋 **Plan** (${who}) :\n${planText}\n`);
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "done" });
+      } catch (err) {
+        // Pas de plan → on enchaîne en exécution directe (fallback).
+        push(`\n_(Planification indisponible : ${err instanceof Error ? err.message : String(err)} — exécution directe.)_\n`);
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "error" });
+      }
+    }
+
     // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────
-    push("📂 Préparation du workspace…");
+    push("\n📂 Préparation du workspace…");
     const provider = opts.workspaceProvider ?? ensureEngineWorkspace;
     const ws = await provider({ projectId: opts.projectId, goal: opts.goal });
     updateEngineRun(run.id, { project_id: ws.projectId, status: "executing", phase: "execute" });
@@ -135,7 +167,8 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model });
     updateEngineRun(run.id, { agentic_run_id: agRun.id });
 
-    const wsGoal = `${buildWorkspaceSystemPrefix(ws)}\n\n[Objectif]\n${opts.goal}`;
+    const planBlock = planText ? `\n\n[Plan validé par le council — suis-le]\n${planText}` : "";
+    const wsGoal = `${buildWorkspaceSystemPrefix(ws)}${planBlock}\n\n[Objectif]\n${opts.goal}`;
     const result = await runAgenticLoop({
       goal: wsGoal,
       user_id: "bibi",
@@ -156,26 +189,60 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
 
     if (result.final_text) push(`\n\n${result.final_text}`);
 
-    // ── PHASE 3/4 (P3) — pour l'instant : on montre le diff produit. ─────────
-    let diffLines = 0;
-    if (!opts.testMode) {
-      try {
-        const diff = await getRepoDiff(ws.repoPath);
-        diffLines = diff.trim().length ? diff.split("\n").length : 0;
-      } catch { /* repo peut-être vide */ }
+    // ── PHASE 3 — REVUE (council) + PHASE 4 — LIVRAISON (patch) ──────────────
+    let patchId: string | null = null;
+    if (!opts.testMode && result.status === "done") {
+      const diff = await getRepoStagedDiff(ws.repoPath).catch(() => "");
+      if (diff.trim().length === 0) {
+        push("\n\n📦 Aucune modification de fichier — rien à livrer.");
+      } else {
+        const patch = createPatchProposal({
+          projectId: ws.projectId,
+          title: opts.goal.slice(0, 120),
+          diffText: diff,
+          author: "boby-engine",
+        });
+        patchId = patch.id;
+        updateEngineRun(run.id, { patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
+        push(`\n\n📦 Patch produit (${diff.split("\n").length} lignes).`);
+
+        // Revue croisée claude + codex (CLI gratuit), si activée.
+        if (isEngineReviewEnabled() && (opts.participants ?? []).length > 0) {
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started" });
+          push("\n🔬 Revue croisée du council…");
+          try {
+            const review = await reviewPatchWithCouncil({
+              patch,
+              projectId: ws.projectId,
+              agents: ["claude", "codex"],
+            });
+            const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
+            push(`\n   Verdict : **${review.verdict}** (${votes})`);
+            opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "done" });
+          } catch (err) {
+            push(`\n   _(revue indisponible : ${err instanceof Error ? err.message : String(err)})_`);
+            opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "error" });
+          }
+        }
+
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started" });
+        push(
+          `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
+            `Tu restes seul à décider : approuve puis applique ` +
+            `(POST /api/patches/${patch.id}/approve → /apply, ou via l'UI projets).`,
+        );
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
+      }
     }
-    push(
-      `\n\n📦 Diff workspace : ${diffLines > 0 ? `${diffLines} lignes modifiées` : "aucune modification"}.` +
-        `\n_(Revue council + livraison patch : prochaine étape P3.)_`,
-    );
 
     updateEngineRun(run.id, {
       status: result.status === "done" ? "done" : "error",
       phase: "deliver",
+      patch_proposal_id: patchId,
       error: result.status === "done" ? null : result.error ?? result.status,
       finished_at: new Date().toISOString(),
     });
-    log("engine", { run_id: run.id, status: result.status, diff_lines: diffLines });
+    log("engine", { run_id: run.id, status: result.status, patch: patchId });
     return finish(result.status === "done" ? "done" : "error");
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
