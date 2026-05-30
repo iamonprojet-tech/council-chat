@@ -25,6 +25,7 @@ import {
   reconcileStaleAttempts,
 } from "./db.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
+import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
 import { log } from "./logger.ts";
 import { getActiveRunCount, killAllActiveRuns } from "./executor.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
@@ -91,6 +92,8 @@ if (staleAttempts.length > 0) {
 }
 // PR-B v0.96 — Réconciliation projets building/review au boot.
 reconcileProjectsAtBoot();
+// Boby builder — réconcilie les engine_runs orphelins (crash inter-phase).
+reconcileEngineRunsAtBoot();
 
 // 3. MCP runtime : bootstrap des serveurs (handlers déjà branchés dans buildApp).
 bootstrapMCPServers();

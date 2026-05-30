@@ -714,10 +714,36 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_agentic_run_events_run ON agentic_run_events(run_id, seq);
 `);
 
+// engine_runs (boby builder) — un run du MOTEUR multi-IA générique : un objectif
+// orchestré en 4 phases (plan council → exécution agent → revue council →
+// livraison patch). État cross-phase resumable. Référence les artefacts produits
+// par chaque phase (workflow_plan_id, agentic_run_id, patch_proposal_id).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS engine_runs (
+    id                 TEXT PRIMARY KEY,
+    conversation_id    TEXT NOT NULL,
+    project_id         TEXT,                            -- workspace ciblé/auto-créé (null avant Phase2)
+    goal               TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'created', -- created|planning|awaiting_plan_approval|executing|reviewing|delivering|done|aborted|error|interrupted
+    phase              TEXT,                            -- plan|execute|review|deliver|null
+    workflow_plan_id   TEXT,                            -- plan structuré du council (Phase1)
+    agentic_run_id     TEXT,                            -- run boucle agentique (Phase2)
+    patch_proposal_id  TEXT,                            -- patch livré (Phase4)
+    test_mode          INTEGER NOT NULL DEFAULT 0,
+    error              TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL,
+    finished_at        TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_engine_runs_conv    ON engine_runs(conversation_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_engine_runs_project ON engine_runs(project_id);
+  CREATE INDEX IF NOT EXISTS idx_engine_runs_status  ON engine_runs(status);
+`);
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
-export type Mode = "direct" | "group" | "debate" | "discussion" | "boss" | "agentique";
+export type Mode = "direct" | "group" | "debate" | "discussion" | "boss" | "agentique" | "projet";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
 
 export interface Conversation {

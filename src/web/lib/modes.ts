@@ -7,6 +7,7 @@ export const MODE_LABEL: Record<Mode, string> = {
   discussion: "Discussion",
   boss: "Boss",
   agentique: "Agentique",
+  projet: "Projet",
 };
 
 export const MODE_INFO: Record<
@@ -45,6 +46,12 @@ export const MODE_INFO: Record<
     label: "Agentique",
     icon: "🤖",
     desc: "Un agent autonome qui appelle des outils pour accomplir ta demande",
+  },
+  // Boby builder — moteur multi-IA : plan(council) → exécution → revue → livraison.
+  projet: {
+    label: "Projet",
+    icon: "🏗️",
+    desc: "Plusieurs IA planifient, exécutent et livrent un projet de bout en bout",
   },
 };
 

@@ -37,6 +37,8 @@ import { execute as executeWorkflow } from "./workflows/executor.ts";
 import { isAgenticLoopEnabled } from "./agentic/config.ts";
 import { resolveDriver } from "./agentic/driver.ts";
 import { runAgenticDirectTurn } from "./agentic/orchestrator_glue.ts";
+import { runEngine } from "./engine/run_engine.ts";
+import { isEngineEnabled } from "./engine/config.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -529,6 +531,18 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         emit({
           type: "error",
           message: "Mode Agentique désactivé (agentic.loop.enabled=false). Active-le pour utiliser l'agent.",
+        });
+      }
+    } else if (mode === "projet") {
+      // Boby builder — moteur multi-IA générique : plan(council) → exécution(agent
+      // sur workspace persistant) → revue(council) → livraison(patch). Gated par
+      // 'engine.enabled'. Workspace auto-créé ou ciblé via conv.project_id.
+      if (isEngineEnabled()) {
+        await runEngine({ goal: text, projectId, conversationId, participants, emit, signal });
+      } else {
+        emit({
+          type: "error",
+          message: "Mode Projet (moteur builder) désactivé (engine.enabled=false).",
         });
       }
     } else if (mode === "direct") {
