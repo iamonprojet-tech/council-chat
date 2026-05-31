@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { assertPublicHttpUrl } from "./ssrf_guard.ts";
 
 export type MCPExternalTransport = "http" | "stdio";
 export type MCPExternalAuthScheme = "bearer" | "basic";
@@ -10,6 +11,8 @@ export interface MCPExternalClientOptions {
   authScheme?: MCPExternalAuthScheme;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  /** Tests d'intégration uniquement : autorise un endpoint loopback/privé. */
+  allowInternalEndpoint?: boolean;
 }
 
 export interface MCPToolDefinition {
@@ -61,6 +64,7 @@ export class MCPExternalClient {
   private stdoutBuffer = "";
   private readonly pending = new Map<number, PendingRpc>();
   private lastStderr = "";
+  private readonly allowInternalEndpoint: boolean;
 
   constructor(options: MCPExternalClientOptions) {
     this.transport = options.transport;
@@ -69,16 +73,16 @@ export class MCPExternalClient {
     this.authScheme = options.authScheme ?? "bearer";
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    this.allowInternalEndpoint = options.allowInternalEndpoint ?? false;
   }
 
   async connect(): Promise<{ ok: boolean; error?: string }> {
     if (this.connected) return { ok: true };
     if (this.transport === "http") {
       try {
-        const url = new URL(this.endpoint);
-        if (url.protocol !== "http:" && url.protocol !== "https:") {
-          return { ok: false, error: "HTTP MCP endpoint must use http:// or https://" };
-        }
+        // Garde SSRF : refuse loopback/privé/link-local/IMDS/mesh. Re-résout le
+        // DNS à chaque connect (autoritatif vs un endpoint stocké jadis public).
+        await assertPublicHttpUrl(this.endpoint, { allowInternal: this.allowInternalEndpoint });
         this.connected = true;
         return { ok: true };
       } catch (err) {
