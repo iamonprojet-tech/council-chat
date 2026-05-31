@@ -77,6 +77,29 @@ export class CouncilAlreadyInFlightError extends Error {
  * la session avec une contrainte qui empêche un 2e council d'être en
  * cours pour le même job. Si conflict → CouncilAlreadyInFlightError.
  */
+/**
+ * Audit LEAN d'un diff par UN agent — sans DB ni budget. Réutilisé par le
+ * benchmark neutre (2.5) pour mesurer la précision de détection sans polluer
+ * les sessions council de prod. Construit le prompt isolé + spawn + parse.
+ */
+export async function auditDiff(
+  agent: CouncilAgent,
+  diff: string,
+): Promise<{ agent: CouncilAgent; verdict: CouncilVerdict; findings: string[]; durationMs: number }> {
+  const start = Date.now();
+  const prompt = buildCouncilDiffPrompt("bench", diff);
+  try {
+    const raw = await spawnAgent(agent, prompt);
+    const parsed = parseVerdictJSON(raw);
+    return { agent, verdict: parsed.verdict, findings: parsed.findings, durationMs: Date.now() - start };
+  } catch {
+    // Message BORNÉ (audit Codex HIGH) : ne pas fuir err.message brut (chemins
+    // locaux / stderr / env d'un CLI) dans un rapport benchmark potentiellement
+    // partagé. Le détail reste dans les logs structurés en amont si besoin.
+    return { agent, verdict: "ERROR", findings: ["agent indisponible"], durationMs: Date.now() - start };
+  }
+}
+
 export async function runCouncilOnDiff(
   jobId: string,
   diff: string,
@@ -313,11 +336,13 @@ function spawnAgent(agent: CouncilAgent, prompt: string): Promise<string> {
     return spawnCapture(bin, ["exec", prompt], timeoutMs);
   }
   if (agent === "gemini") {
-    // gemini -p = mode non-interactif (headless), stdout = texte propre
-    // (les warnings "true color"/"ripgrep" partent sur stderr). Vérifié live :
-    // rend bien le verdict JSON. Lignée Google = décorrélée de Claude/GPT.
+    // gemini -p = mode non-interactif (headless), stdout = texte propre.
+    // --skip-trust : OBLIGATOIRE en headless sous env minimal, sinon gemini
+    // refuse (« not running in a trusted directory ») — trouvé par le benchmark
+    // 2.5 (le test manuel passait avec l'env complet, pas l'env minimal council).
+    // Sans risque ici : la revue lit le diff DU PROMPT, pas le workspace.
     const bin = process.env.BOBY_GEMINI_BIN ?? DEFAULT_GEMINI_BIN;
-    return spawnCapture(bin, ["-p", prompt], timeoutMs);
+    return spawnCapture(bin, ["-p", prompt, "--skip-trust"], timeoutMs);
   }
   if (agent === "kimi") {
     // kimi -p --print --quiet = non-interactif, sortie texte propre (sinon
