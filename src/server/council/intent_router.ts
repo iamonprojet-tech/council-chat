@@ -7,12 +7,37 @@
 
 export type CouncilMode = "direct" | "debate" | "discussion" | "boss" | "group";
 
+/**
+ * Colonne OS (mode "boby") — distingue une intention qui demande une RÉPONSE
+ * (council) d'une intention qui demande une ACTION/un livrable (moteur builder).
+ */
+export type IntentKind = "answer" | "act";
+
 export interface IntentRoute {
   mode: CouncilMode;
+  /** answer = répondre (council) ; act = exécuter/construire (moteur). */
+  kind: IntentKind;
   /** Justification courte (affichable). */
   reason: string;
   /** 0..1 — force du signal (nb de mots-clés normalisé). */
   confidence: number;
+}
+
+// Mots-clés d'ACTION/BUILD : si présents → la requête demande de FAIRE quelque
+// chose (créer/modifier/déployer un artefact), pas juste répondre. FR + EN.
+const ACTION_KEYWORDS: string[] = [
+  "crée", "créer", "cree", "ajoute", "modifie", "corrige", "répare", "repare", "fix ", "fixe",
+  "écris", "ecris", "supprime", "déploie", "deploie", "deploy", "exécute", "execute", " run ",
+  "fais ", "fais-", "génère", "genere", "commit", "push", "installe", "refacto", "refactor",
+  "ouvre une pr", "open a pr", "fais une pr", "build", "implémente", "implemente", "code ",
+  "mets à jour", "met à jour", "update ", "renomme", "déplace", "deplace", "configure",
+];
+
+function detectKind(t: string): IntentKind {
+  for (const kw of ACTION_KEYWORDS) {
+    if (t.includes(kw)) return "act";
+  }
+  return "answer";
 }
 
 interface Rule {
@@ -47,14 +72,16 @@ const RULES: Rule[] = [
 
 const DEFAULT: IntentRoute = {
   mode: "direct",
+  kind: "answer",
   reason: "pas de signal fort → réponse directe par défaut",
   confidence: 0,
 };
 
-/** Suggère un mode pour le message. Ne décide JAMAIS seul (advisory). */
+/** Suggère un mode + un kind (answer/act) pour le message. Advisory. */
 export function routeIntent(text: string): IntentRoute {
   if (typeof text !== "string" || text.trim().length === 0) return DEFAULT;
   const t = text.toLowerCase();
+  const kind = detectKind(t);
   let best: { rule: Rule; score: number } | null = null;
   for (const rule of RULES) {
     let score = 0;
@@ -65,9 +92,10 @@ export function routeIntent(text: string): IntentRoute {
       best = { rule, score };
     }
   }
-  if (!best) return DEFAULT;
+  if (!best) return { ...DEFAULT, kind };
   return {
     mode: best.rule.mode,
+    kind,
     reason: best.rule.reason,
     confidence: Math.min(1, best.score / 3),
   };

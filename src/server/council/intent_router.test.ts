@@ -26,4 +26,16 @@ describe("routeIntent", () => {
     const r = routeIntent("compare, versus, faut-il, lequel, décide");
     assert.ok(r.confidence > 0 && r.confidence <= 1);
   });
+
+  // Colonne OS — kind answer vs act
+  it("kind=act sur une requête d'action/build", () => {
+    assert.equal(routeIntent("crée un fichier README et commit").kind, "act");
+    assert.equal(routeIntent("corrige le bug dans auth.ts").kind, "act");
+    assert.equal(routeIntent("déploie l'app").kind, "act");
+  });
+  it("kind=answer sur une question/conseil", () => {
+    assert.equal(routeIntent("c'est quoi la différence entre X et Y ?").kind, "answer");
+    assert.equal(routeIntent("que penses-tu de cette archi ?").kind, "answer");
+    assert.equal(routeIntent("Bonjour").kind, "answer");
+  });
 });

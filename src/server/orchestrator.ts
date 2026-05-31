@@ -39,6 +39,7 @@ import { resolveDriver } from "./agentic/driver.ts";
 import { runAgenticDirectTurn } from "./agentic/orchestrator_glue.ts";
 import { runEngine } from "./engine/run_engine.ts";
 import { isEngineEnabled } from "./engine/config.ts";
+import { routeAndRun } from "./router/route_and_run.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -519,7 +520,33 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;
 
-    if (mode === "agentique") {
+    if (mode === "boby") {
+      // Colonne OS — entrée unifiée "boby, [n'importe quoi]" : on classe l'intention
+      // et on route. Question → council (réponse). Action/build → moteur (livrable).
+      // N'impose rien aux autres modes (qui restent explicites pour le contrôle fin).
+      await routeAndRun({
+        text,
+        emit,
+        canAct: isEngineEnabled(),
+        runAct: () =>
+          runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
+        runAnswer: () =>
+          Promise.all(
+            participants.map((c) =>
+              runConnector(
+                c,
+                conversationId,
+                { prompt: text, history: priorHistory, contextPath, signal },
+                0,
+                emit,
+                "assistant",
+                projectId,
+                true, // parseProposal
+              ),
+            ),
+          ).then(() => {}),
+      });
+    } else if (mode === "agentique") {
       // Onglet Agentique (30-mai) — boucle self-healing (function-calling natif),
       // driver CLI/Max via resolveDriver(). Gated par agentic.loop.enabled.
       // N'affecte QUE ce mode : le `direct` reste le fan-out council (la boucle

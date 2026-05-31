@@ -8,6 +8,7 @@ export const MODE_LABEL: Record<Mode, string> = {
   boss: "Boss",
   agentique: "Agentique",
   projet: "Projet",
+  boby: "boby",
 };
 
 export const MODE_INFO: Record<
@@ -53,9 +54,17 @@ export const MODE_INFO: Record<
     icon: "🏗️",
     desc: "Plusieurs IA planifient, exécutent et livrent un projet de bout en bout",
   },
+  // Colonne OS — entrée unifiée : tu tapes n'importe quoi, boby comprend et route
+  // (répondre via le council OU exécuter/construire via le moteur).
+  boby: {
+    label: "boby",
+    icon: "🤖",
+    desc: "Dis n'importe quoi : boby comprend et route — répondre ou faire/livrer",
+  },
 };
 
 // Sélecteur : group + boss retirés (décision Bibi 30-mai). agentique = agent solo
 // rapide ; projet = moteur multi-IA complet (plan→exécution→revue→livraison).
 // Les modes group/boss restent dans le type pour les conversations existantes.
-export const MODES: Mode[] = ["direct", "debate", "discussion", "agentique", "projet"];
+// "boby" en tête = l'entrée par défaut/recommandée (l'OS qui auto-route).
+export const MODES: Mode[] = ["boby", "direct", "debate", "discussion", "agentique", "projet"];
