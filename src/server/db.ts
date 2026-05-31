@@ -1371,6 +1371,88 @@ export function listAuditEvents(limit = 100): AuditEvent[] {
 }
 
 // ---------------------------------------------------------------------------
+// Vérification d'intégrité de la chaîne d'audit (6.A.5)
+// ---------------------------------------------------------------------------
+// La chaîne audit_events est SHA-256 append-only : event_hash = SHA256(prev_hash
+// + id + ts + kind + actor + payload_json). NB de franchise (à ne pas survendre) :
+//   - Détecte toute altération/insertion qui NE recalcule pas la suite de la
+//     chaîne (corruption accidentelle, édition naïve d'une ligne).
+//   - N'est PAS keyed (pas d'HMAC secret) : un attaquant ayant l'écriture DB
+//     peut recalculer toute la chaîne après tampering → indétectable depuis la
+//     SEULE DB. La vraie tamper-evidence repose donc sur un ANCRAGE EXTERNE
+//     (miroir WORM R2 Object Lock, cf. 6.A.4) ou un passage à HMAC-keyed
+//     (migration = décision Bibi, casse les hashes existants).
+// Cette fonction rend la vérif CALLABLE (boot/restore/health), plus seulement
+// via scripts/verify_audit_chain.ts manuel.
+export interface AuditChainResult {
+  ok: boolean;
+  total: number;
+  hashedOk: number;
+  /** Events legacy sans hash (pré-hardening H4) : non garantis, non comptés en rupture. */
+  unhashed: number;
+  breaks: number;
+  firstBreak: { id: string; ts: string; kind: string; reason: string } | null;
+}
+
+export function verifyAuditChain(): AuditChainResult {
+  const rows = db
+    .prepare(
+      "SELECT id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash FROM audit_events ORDER BY rowid ASC",
+    )
+    .all() as Array<{
+    id: string;
+    ts: string;
+    kind: string;
+    actor: string;
+    payload_json: string;
+    prev_event_id: string | null;
+    prev_event_hash: string | null;
+    event_hash: string | null;
+  }>;
+  let prevHash = "";
+  let prevId: string | null = null;
+  let breaks = 0;
+  let unhashed = 0;
+  let hashedOk = 0;
+  let seenHashed = false;
+  let firstBreak: AuditChainResult["firstBreak"] = null;
+  const flagBreak = (r: { id: string; ts: string; kind: string }, reason: string): void => {
+    breaks++;
+    if (!firstBreak) firstBreak = { id: r.id, ts: r.ts, kind: r.kind, reason };
+  };
+  for (const r of rows) {
+    if (r.event_hash === null) {
+      unhashed++;
+      // Legacy (pré-hardening H4) toléré UNIQUEMENT en préfixe initial. Après la
+      // 1re ligne hashée, insertAuditEvent écrit TOUJOURS un hash → un null ici
+      // = insertion non chaînée (faux négatif sinon — audit Codex HIGH #1).
+      if (seenHashed) flagBreak(r, "event_hash null après début de chaîne hashée (insertion non chaînée)");
+      continue;
+    }
+    seenHashed = true;
+    const expected = createHash("sha256")
+      .update(prevHash + r.id + r.ts + r.kind + r.actor + r.payload_json)
+      .digest("hex");
+    if (expected !== r.event_hash) {
+      flagBreak(r, "event_hash mismatch (contenu altéré ou inséré hors-séquence)");
+    } else {
+      hashedOk++;
+    }
+    // Pointeur de chaînage stocké : insertAuditEvent persiste prev_event_hash =
+    // prevHash || null. On le vérifie aussi (audit Codex HIGH #2), null↔"" normalisés.
+    if ((r.prev_event_hash ?? "") !== prevHash) {
+      flagBreak(r, "prev_event_hash mismatch (pointeur de chaînage altéré)");
+    }
+    if (prevId !== null && r.prev_event_id !== prevId) {
+      flagBreak(r, "prev_event_id mismatch (maillon réordonné)");
+    }
+    prevHash = r.event_hash;
+    prevId = r.id;
+  }
+  return { ok: breaks === 0, total: rows.length, hashedOk, unhashed, breaks, firstBreak };
+}
+
+// ---------------------------------------------------------------------------
 // Council verdict lookup (6.A.3 — enforcement serveur du BLOCK à l'apply)
 // ---------------------------------------------------------------------------
 export interface CouncilVerdictLookup {

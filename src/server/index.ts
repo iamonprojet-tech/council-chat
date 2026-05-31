@@ -23,6 +23,7 @@ import {
   pruneClientCommands,
   reconcileRunningRunsAtBoot,
   reconcileStaleAttempts,
+  verifyAuditChain,
 } from "./db.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
@@ -94,6 +95,34 @@ if (staleAttempts.length > 0) {
 reconcileProjectsAtBoot();
 // Boby builder — réconcilie les engine_runs orphelins (crash inter-phase).
 reconcileEngineRunsAtBoot();
+
+// 2bis. 6.A.5 — Vérification d'intégrité de la chaîne d'audit AU BOOT (le moat
+// "auditable" exige une vérif, pas juste un script manuel jamais lancé). Sur
+// rupture détectée : alerte LOUD (log error) + attestation on-chain. On ne
+// bloque pas le démarrage (le service doit rester dispo pour investiguer).
+try {
+  const chain = verifyAuditChain();
+  if (chain.ok) {
+    log("event", { msg: "audit chain OK", total: chain.total, hashed: chain.hashedOk, unhashed: chain.unhashed });
+  } else {
+    log("error", {
+      msg: "⚠️ AUDIT CHAIN ROMPUE — intégrité non garantie",
+      breaks: chain.breaks,
+      firstBreak: chain.firstBreak,
+      total: chain.total,
+    });
+  }
+  insertAuditEvent("audit.chain.verified", "system", {
+    ok: chain.ok,
+    total: chain.total,
+    hashedOk: chain.hashedOk,
+    unhashed: chain.unhashed,
+    breaks: chain.breaks,
+    firstBreak: chain.firstBreak,
+  });
+} catch (err) {
+  log("error", { msg: "audit chain verification failed", err: String(err) });
+}
 
 // 3. MCP runtime : bootstrap des serveurs (handlers déjà branchés dans buildApp).
 bootstrapMCPServers();
