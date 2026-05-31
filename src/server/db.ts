@@ -1371,6 +1371,55 @@ export function listAuditEvents(limit = 100): AuditEvent[] {
 }
 
 // ---------------------------------------------------------------------------
+// Council verdict lookup (6.A.3 — enforcement serveur du BLOCK à l'apply)
+// ---------------------------------------------------------------------------
+export interface CouncilVerdictLookup {
+  sessionId: string;
+  verdict: "PASS" | "WARN" | "BLOCK" | "ERROR";
+  votes: { agent: string; verdict: string }[];
+  finishedAt: string;
+}
+
+/**
+ * Retourne le verdict agrégé de la dernière session council TERMINÉE *à signal
+ * réel* pour un jobId donné (les reviews de patch utilisent patch.id comme
+ * job_id, cf. reviewPatchWithCouncil). Null si aucune.
+ *
+ * IMPORTANT (audit Codex P2) : on IGNORE les sessions entièrement ERROR
+ * (reviewer indispo / budget dépassé). Sinon un rerun raté EFFACERAIT un
+ * BLOCK antérieur — un patch bloqué redeviendrait applicable sans override ni
+ * audit. La clause EXISTS ne retient que les sessions avec ≥1 vote non-ERROR,
+ * donc un BLOCK reste « sticky » jusqu'à une VRAIE review ultérieure (PASS/WARN).
+ *
+ * Agrégation = MAX(severity) : BLOCK > WARN > PASS > ERROR. Inline ici pour
+ * éviter une dépendance circulaire db.ts ← review.ts.
+ */
+export function getLatestCouncilVerdict(jobId: string): CouncilVerdictLookup | null {
+  const session = db
+    .prepare(
+      `SELECT s.id AS id, s.finished_at AS finished_at
+         FROM council_sessions s
+        WHERE s.job_id = ? AND s.finished_at IS NOT NULL
+          AND EXISTS (SELECT 1 FROM council_votes v WHERE v.session_id = s.id AND v.verdict != 'ERROR')
+        ORDER BY s.created_at DESC, s.rowid DESC
+        LIMIT 1`,
+    )
+    .get(jobId) as { id: string; finished_at: string } | undefined;
+  if (!session) return null;
+  const voteRows = db
+    .prepare("SELECT agent, verdict FROM council_votes WHERE session_id = ?")
+    .all(session.id) as { agent: string; verdict: string }[];
+  const verdicts = voteRows.map((v) => v.verdict);
+  let verdict: CouncilVerdictLookup["verdict"];
+  if (verdicts.length === 0) verdict = "ERROR";
+  else if (verdicts.includes("BLOCK")) verdict = "BLOCK";
+  else if (verdicts.includes("WARN")) verdict = "WARN";
+  else if (verdicts.every((v) => v === "ERROR")) verdict = "ERROR";
+  else verdict = "PASS";
+  return { sessionId: session.id, verdict, votes: voteRows, finishedAt: session.finished_at };
+}
+
+// ---------------------------------------------------------------------------
 // Idempotency keys (REST critique)
 // ---------------------------------------------------------------------------
 export function getClientCommand(key: string): ClientCommand | null {

@@ -4,6 +4,7 @@
 // le câblage sans Docker installé en CI.
 
 import { strict as assert } from "node:assert";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +29,8 @@ after(() => {
 beforeEach(() => {
   db.prepare("DELETE FROM patch_proposals").run();
   db.prepare("DELETE FROM projects").run();
+  db.prepare("DELETE FROM council_votes").run();
+  db.prepare("DELETE FROM council_sessions").run();
 });
 
 let savedSandbox: string | undefined;
@@ -89,6 +92,22 @@ function fakeApplyRunner(opts: { ok?: boolean; commitSha?: string; rollbackAttem
     };
   };
   return { runner, captured };
+}
+
+// Seed un verdict council TERMINÉ pour un patch (job_id = patch.id).
+function seedCouncilVerdict(jobId: string, verdicts: Array<"PASS" | "WARN" | "BLOCK" | "ERROR">) {
+  const sessionId = randomUUID();
+  const ts = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO council_sessions (id, job_id, diff_bytes, created_at, finished_at, summary) VALUES (?,?,?,?,?,?)",
+  ).run(sessionId, jobId, 10, ts, ts, "seed");
+  for (const v of verdicts) {
+    db.prepare(
+      `INSERT INTO council_votes (id, session_id, agent, verdict, findings_json, next_action, duration_ms, raw_output, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+    ).run(randomUUID(), sessionId, "claude", v, "[]", null, 1, "", ts);
+  }
+  return sessionId;
 }
 
 describe("applyPatchProposal — refus métier", () => {
@@ -264,6 +283,92 @@ describe("applyPatchProposal — happy path via sandbox mock (DI)", () => {
       (e) => e.kind === "security.patch_diff_flagged" && e.payload.patchId === approved.id,
     );
     assert.equal(ev, undefined, "aucun flag attendu sur un diff bénin");
+  });
+
+  it("REFUSE l'apply si dernier verdict council = BLOCK (6.A.3) + audit overridden:false", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-block-verdict");
+    const patch = createPatchProposal({ projectId: project.id, title: "T", diffText: diff, baseRef });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    seedCouncilVerdict(approved.id, ["PASS", "BLOCK"]); // agrégé = BLOCK
+    const { runner, captured } = fakeApplyRunner();
+    await assert.rejects(
+      applyPatchProposal({ project, patch: approved, writeEnabledOverride: true, sandboxApplyRunner: runner }),
+      (e: unknown) => e instanceof PatchApplyError && e.reason.includes("verdict council = BLOCK"),
+    );
+    assert.equal(captured.length, 0, "le runner ne doit pas être appelé si BLOCK");
+    const ev = listAuditEvents(50).find(
+      (e) => e.kind === "security.apply_blocked_verdict" && e.payload.patchId === approved.id,
+    );
+    assert.ok(ev, "un audit security.apply_blocked_verdict doit exister");
+    assert.equal(ev!.payload.verdict, "BLOCK");
+    assert.equal(ev!.payload.overridden, false);
+  });
+
+  it("APPLIQUE malgré BLOCK avec override humain explicite (allowBlockedVerdict) + audit overridden:true", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-block-override");
+    const patch = createPatchProposal({ projectId: project.id, title: "T", diffText: diff, baseRef, author: "claude" });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    seedCouncilVerdict(approved.id, ["BLOCK"]);
+    const { runner, captured } = fakeApplyRunner({ ok: true, commitSha: "ddd111222333" });
+    const result = await applyPatchProposal({
+      project, patch: approved,
+      writeEnabledOverride: true,
+      sandboxApplyRunner: runner,
+      allowBlockedVerdict: true,
+    });
+    assert.equal(result.applied, true);
+    assert.equal(captured.length, 1, "l'override doit laisser passer au runner");
+    const ev = listAuditEvents(50).find(
+      (e) => e.kind === "security.apply_blocked_verdict" && e.payload.patchId === approved.id,
+    );
+    assert.ok(ev);
+    assert.equal(ev!.payload.overridden, true);
+  });
+
+  it("APPLIQUE normalement si dernier verdict = PASS (aucun blocage)", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-pass-verdict");
+    const patch = createPatchProposal({ projectId: project.id, title: "T", diffText: diff, baseRef });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    seedCouncilVerdict(approved.id, ["PASS", "WARN"]); // agrégé = WARN (≠ BLOCK)
+    const { runner, captured } = fakeApplyRunner({ ok: true, commitSha: "eee444555666" });
+    const result = await applyPatchProposal({ project, patch: approved, writeEnabledOverride: true, sandboxApplyRunner: runner });
+    assert.equal(result.applied, true);
+    assert.equal(captured.length, 1);
+    const ev = listAuditEvents(50).find(
+      (e) => e.kind === "security.apply_blocked_verdict" && e.payload.patchId === approved.id,
+    );
+    assert.equal(ev, undefined, "aucun blocage attendu hors BLOCK");
+  });
+
+  it("BLOCK reste sticky : un rerun council all-ERROR n'efface PAS le BLOCK (régression Codex P2)", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-block-sticky");
+    const patch = createPatchProposal({ projectId: project.id, title: "T", diffText: diff, baseRef });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    seedCouncilVerdict(approved.id, ["BLOCK"]);          // 1ère session : vrai BLOCK
+    seedCouncilVerdict(approved.id, ["ERROR", "ERROR"]); // rerun raté : all-ERROR (rowid + récent)
+    const { runner, captured } = fakeApplyRunner();
+    await assert.rejects(
+      applyPatchProposal({ project, patch: approved, writeEnabledOverride: true, sandboxApplyRunner: runner }),
+      (e: unknown) => e instanceof PatchApplyError && e.reason.includes("verdict council = BLOCK"),
+    );
+    assert.equal(captured.length, 0, "le rerun all-ERROR ne doit pas débloquer l'apply");
+  });
+
+  it("un VRAI rerun PASS ultérieur supersède le BLOCK (apply autorisé)", async () => {
+    const { project, baseRef, diff } = await setupRepoWithFile("apply-block-superseded");
+    const patch = createPatchProposal({ projectId: project.id, title: "T", diffText: diff, baseRef });
+    decidePatchProposal(patch.id, "approved", null);
+    const approved = fetchPatch(patch.id);
+    seedCouncilVerdict(approved.id, ["BLOCK"]);  // ancienne review
+    seedCouncilVerdict(approved.id, ["PASS"]);   // re-review propre après fix
+    const { runner, captured } = fakeApplyRunner({ ok: true, commitSha: "fee777888999" });
+    const result = await applyPatchProposal({ project, patch: approved, writeEnabledOverride: true, sandboxApplyRunner: runner });
+    assert.equal(result.applied, true);
+    assert.equal(captured.length, 1);
   });
 
   it("propage l'échec du runner (git apply --check fail dans container)", async () => {

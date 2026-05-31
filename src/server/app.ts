@@ -1311,9 +1311,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!patch) return reply.code(404).send({ error: "Patch introuvable" });
     const project = getProject(patch.project_id);
     if (!project) return reply.code(404).send({ error: "Projet introuvable" });
-    const { commitMessage, allowFlaggedDiff } = (req.body ?? {}) as {
+    const { commitMessage, allowFlaggedDiff, allowBlockedVerdict } = (req.body ?? {}) as {
       commitMessage?: string;
       allowFlaggedDiff?: boolean;
+      allowBlockedVerdict?: boolean;
     };
     try {
       const result = await applyPatchProposal({
@@ -1323,8 +1324,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         commitMessage: typeof commitMessage === "string" && commitMessage.length > 0
           ? commitMessage
           : undefined,
-        // Override explicite (second acte humain) pour forcer un diff flaggé.
+        // Overrides explicites (second acte humain) : forcer un diff flaggé
+        // injection, et/ou forcer malgré un verdict council BLOCK. Audités.
         allowFlaggedDiff: allowFlaggedDiff === true,
+        allowBlockedVerdict: allowBlockedVerdict === true,
       });
       return { ok: true, ...result };
     } catch (err) {

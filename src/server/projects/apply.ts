@@ -21,6 +21,7 @@ import { promisify } from "node:util";
 import {
   type PatchProposal,
   insertAuditEvent,
+  getLatestCouncilVerdict,
 } from "../db.ts";
 import { assertWriteAllowed } from "./guards.ts";
 import { getRepoHead } from "./workspace.ts";
@@ -75,6 +76,12 @@ export interface ApplyInput {
    * Toujours audité avec `overridden:true`.
    */
   allowFlaggedDiff?: boolean;
+  /**
+   * Override HUMAIN explicite : applique malgré un dernier verdict council
+   * BLOCK (6.A.3). La "double action humaine" devient un vrai gate serveur,
+   * plus seulement un badge UI. Toujours audité avec `overridden:true`.
+   */
+  allowBlockedVerdict?: boolean;
 }
 
 export interface ApplyResult {
@@ -136,6 +143,36 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
         hint:
           "Revue humaine requise. Si le diff est légitime (ex. édition d'un fichier " +
           "de patterns de sécurité), ré-appliquer avec allowFlaggedDiff=true.",
+      });
+    }
+  }
+
+  // 1ter. Enforcement serveur du verdict council BLOCK (6.A.3). Jusqu'ici la
+  //        "double action humaine" ne reposait QUE sur l'UI (badge) : un patch
+  //        dont le council a rendu BLOCK pouvait quand même être appliqué via un
+  //        POST direct. On lit le dernier verdict TERMINÉ pour ce patch et on
+  //        refuse l'apply si BLOCK, sauf override humain explicite (audité).
+  //        Pas de verdict (review jamais lancée) → on n'impose rien ici.
+  const lastVerdict = getLatestCouncilVerdict(input.patch.id);
+  if (lastVerdict?.verdict === "BLOCK") {
+    const overridden = input.allowBlockedVerdict === true;
+    insertAuditEvent("security.apply_blocked_verdict", input.actor ?? "user", {
+      patchId: input.patch.id,
+      projectId: input.project.id,
+      slug: input.project.slug,
+      sessionId: lastVerdict.sessionId,
+      verdict: lastVerdict.verdict,
+      votes: lastVerdict.votes,
+      overridden,
+    });
+    if (!overridden) {
+      throw new PatchApplyError("apply refusé: dernier verdict council = BLOCK", {
+        patchId: input.patch.id,
+        sessionId: lastVerdict.sessionId,
+        votes: lastVerdict.votes,
+        hint:
+          "Le council a bloqué ce diff. Relancer une review propre, ou forcer " +
+          "via allowBlockedVerdict=true (override humain explicite + audité).",
       });
     }
   }
