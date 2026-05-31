@@ -21,6 +21,8 @@ import { getRepoStagedDiff } from "../projects/workspace.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
+import { withMemoryPrefix } from "../memory/inject.ts";
+import { withBobyContextPrefix } from "../prompts/boby_context.ts";
 import { isEngineReviewEnabled } from "./config.ts";
 import {
   createEngineRun,
@@ -204,8 +206,22 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model });
     safeUpdate({ agentic_run_id: agRun.id });
 
+    // P4 — Contexte de Bibi : préférences/constitution (global) + mémoire du
+    // projet ciblé. L'agent agit "à la boby" (connaît tes patterns), pas en agent
+    // générique. testMode skip (pas de DB de contexte). touch:false (lecture seule).
+    let ctxBlock = "";
+    if (!opts.testMode) {
+      const parts: string[] = [];
+      const bc = withBobyContextPrefix("").trim();
+      if (bc) parts.push(bc);
+      if (ws.projectId) {
+        const mc = withMemoryPrefix("", ws.projectId, { touch: false }).trim();
+        if (mc) parts.push(mc);
+      }
+      if (parts.length > 0) ctxBlock = `\n\n[Contexte boby — préférences & mémoire]\n${parts.join("\n\n")}`;
+    }
     const planBlock = planText ? `\n\n[Plan validé par le council — suis-le]\n${planText}` : "";
-    const wsGoal = `${buildWorkspaceSystemPrefix(ws)}${planBlock}\n\n[Objectif]\n${opts.goal}`;
+    const wsGoal = `${buildWorkspaceSystemPrefix(ws)}${ctxBlock}${planBlock}\n\n[Objectif]\n${opts.goal}`;
     const result = await runAgenticLoop({
       goal: wsGoal,
       user_id: "bibi",
