@@ -17,6 +17,8 @@
 
 import { spawn } from "node:child_process";
 import { createJob } from "../jobs/store.ts";
+import { isEngineTelegramEnabled } from "../engine/config.ts";
+import { runEngineFromTelegram } from "./engine_bridge.ts";
 import type { TelegramClient } from "./client.ts";
 import {
   appendChatMessage,
@@ -149,6 +151,23 @@ export async function handleConversationalMessage(
   appendChatMessage(chatId, "user", text);
 
   if (result.kind === "task") {
+    const preview = result.text.length > 100
+      ? result.text.slice(0, 97) + "..."
+      : result.text;
+    // P2 OS — Telegram = canal OS : si activé, le moteur multi-IA traite la tâche
+    // (au lieu du pipeline de jobs legacy). Lancé en arrière-plan (ne bloque pas le
+    // poller), rapport de synthèse à la fin.
+    if (isEngineTelegramEnabled()) {
+      await client.sendMessage({
+        chat_id: chatId,
+        text: `🏗️ Je m'en occupe (moteur multi-IA) : «${preview}». Je te rapporte à la fin.`,
+      });
+      void runEngineFromTelegram(result.text, chatId, client).catch((e) =>
+        console.error("[telegram.engine_bridge]", e),
+      );
+      appendChatMessage(chatId, "assistant", `[Moteur lancé pour : ${preview}]`);
+      return;
+    }
     try {
       const { job } = createJob({
         intent: result.text,
@@ -156,9 +175,6 @@ export async function handleConversationalMessage(
         chat_id: chatId,
         original_message: text,
       });
-      const preview = result.text.length > 100
-        ? result.text.slice(0, 97) + "..."
-        : result.text;
       const replyText =
         `📥 Job ${job.id.slice(0, 8)} créé pour :\n«${preview}»\n\n` +
         `Le pipeline t'enverra une approval quand le plan sera prêt.`;
