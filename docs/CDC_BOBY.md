@@ -1886,3 +1886,62 @@ le DB prod → **27 entrées mortes** accumulées (purgées via nouveau
 
 **Prochaine étape** : brancher intégrations — **Gmail d'abord**
 (`COMPOSIO_GMAIL_MCP_URL` + OAuth) dès que Bibi fournit la clé.
+
+### ROADMAP VENDABLE — Phase 0 (trous LIVE) fermée (31-mai nuit) — branche `security/tool-output-injection-guard`
+
+**Contexte** : exécution de l'ordre d'attaque révisé du brief
+`docs/briefs/PR-BOBY-VENDABLE-ROADMAP.md` (synthèse 4-IA vérifiée code). Mandat
+Bibi : tout faire en autonomie, **chaque étape auditée par Codex** (CLI gpt-5.5,
+`codex review`/`codex exec` sur le diff). 6 items livrés, **chacun a fait
+remonter ≥1 VRAI bug par Codex, corrigé + testé** avant commit.
+
+**Livré (6 commits, branche `security/tool-output-injection-guard`)** :
+- **#1 / 2.1+6.A.2 `545e41f`** — injection INDIRECTE sur les SORTIES d'outils.
+  Nouveau module `src/server/security/tool_output_guard.ts` (importe ASI01
+  verrouillé) : `scanToolOutput` (ASI01+prompt-injection) + `neutralizeToolOutput`
+  (redaction itérative) + garde structurelle. Câblé aux **3** points de
+  réinjection : `orchestrator.ts` (followup workflow), `agentic/loop.ts`
+  (observations, sites 276/375 + SYSTEM_PROMPT), `projects/apply.ts` (scan du
+  diff avant apply, blocage `dangerous` + override `allowFlaggedDiff` audité).
+  *Bug Codex P1* : regex non-globales → phrase répétée non redactée → fix
+  redaction itérative + backstop.
+- **6.A.3 `31dc768`** — verdict council BLOCK = blocage serveur de l'apply
+  (`getLatestCouncilVerdict` + override `allowBlockedVerdict` audité). *Bug Codex
+  P2* : un rerun council all-ERROR effaçait un BLOCK → fix « BLOCK sticky »
+  (ignore les sessions entièrement ERROR).
+- **2.2 `79b058c`** — isolation de l'exécution VERIFY en conteneur Docker
+  rootless (3 modes `engine.verify.isolation` auto/sandbox/host ; repli hôte
+  **jamais silencieux**). *Bug Codex P2* : le chemin sandbox ignorait
+  l'AbortSignal → fix : `signal` threadé jusqu'à `runDocker` (kill conteneur).
+- **6.A.1 `2e18c5c`** — plafond $/run + **kill-switch** coût pour la boucle agentique
+  (`agentic/cost.ts`, statut `cost_exceeded`, ledger `agentic.cost`). *Bugs
+  Codex HIGH+LOW* : NaN désactivait le kill-switch / pending forgé donnait du
+  budget → fix garde `Number.isFinite>=0` + clamp.
+- **6.A.5 `82bd076`** — vérification de la chaîne d'audit AU BOOT
+  (`verifyAuditChain` + index.ts). *Bugs Codex HIGH×2* : `event_hash=null` après
+  préfixe legacy (faux négatif) + `prev_event_hash` jamais comparé → fix.
+- **6.A.4 `b4b8c0d`** — backup off-site : fin du **skip silencieux**, fail-loud +
+  flag `BACKUP_REQUIRE_OFFSITE` (dual-track).
+
+**Décisions** : (1) blocage apply seulement sur `dangerous` (pas `suspicious`),
+override humain audité car le repo contient des fichiers de patterns sécu (self-
+edit légitime). (2) Isolation/verify : repli hôte autorisé en perso mais
+TOUJOURS signalé ; mode `sandbox` refuse l'exec hôte (produit/régulé). (3) Cost
+cap = kill-switch (overshoot 1 tour assumé), pas plafond au centime.
+(4) **Franchise audit** : la chaîne est SHA-256 + trigger append-only, PAS HMAC →
+tamper-evidence réelle dépend d'un ancrage externe (R2/6.A.4). À NE PAS survendre.
+
+**Qualité** : 101/101 tests sur les 8 fichiers touchés, tsc 0, gitleaks +
+semgrep + pre-commit clean sur chaque commit.
+
+**Limites / bloqué credentials (câblé prêt, à activer au réveil)** :
+- **6.A.4 restant** : créer bucket R2 Object-Lock + `R2_BACKUP_*` Doppler +
+  `BACKUP_REQUIRE_OFFSITE=1` + tester le restore (HMAC) + moniteur >24h.
+- **2.4** sortir GitHub/Gmail de Composio managé (OAuth propre / self-host).
+- **2.5** benchmark externe neutre (SWE-bench) — le chiffre qui rend tout crédible.
+- **2.3** revue décorrélée et **4.1** boucle auto-fix : codables, non bloqués,
+  mais 2.3 « propre » = introduire un reviewer d'une AUTRE famille (council-runner
+  ne connaît que claude|codex) → plus gros qu'un patch.
+
+**Prochaine étape** : merge de la branche après revue, puis 2.3 (reviewer disjoint)
++ 4.1 (auto-fix verify→fix→re-test), puis débloquer 2.4/2.5/6.A.4 avec les creds.
