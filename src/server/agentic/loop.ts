@@ -30,13 +30,16 @@ import type { PendingState, PersistedToolCall } from "./store.ts";
 import { insertAuditEvent } from "../db.ts";
 import { log } from "../logger.ts";
 import { scanToolOutput, neutralizeToolOutput } from "../security/tool_output_guard.ts";
+import { estimateCallCostUsd, getRunCostCapUsd } from "./cost.ts";
 
 export type AgenticStatus =
   | "done"
   | "max_iterations"
   | "needs_confirm"
   | "aborted"
-  | "error";
+  | "error"
+  // 6.A.1 — kill-switch : plafond $ du run atteint.
+  | "cost_exceeded";
 
 export interface AgenticToolEvent {
   iteration: number;
@@ -227,6 +230,8 @@ interface LoopState {
   totalToolCalls: number;
   /** tool_calls restants à traiter pour le tour assistant courant. */
   queue: PersistedToolCall[];
+  /** Coût $ cumulé estimé du run (6.A.1) — persisté pour la reprise. */
+  costUsd: number;
 }
 
 interface DriveDeps {
@@ -237,6 +242,10 @@ interface DriveDeps {
   dispatch: LoopDispatchFn;
   maxIterations: number;
   maxToolCalls: number;
+  /** Plafond $ du run (6.A.1). 0 = désactivé. */
+  maxCostUsd: number;
+  /** Modèle du driver, pour le pricing de l'estimation coût. */
+  driverModel: string;
   test_mode: boolean;
   signal?: AbortSignal;
   recorder?: RunRecorder;
@@ -436,6 +445,24 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
 
     if (state.queue.length === 0) {
       // Besoin d'un nouveau tour modèle.
+      // KILL-SWITCH COÛT (6.A.1) : stoppe AVANT d'engager un nouveau tour si le
+      // budget $ du run est atteint. maxIterations borne le NOMBRE de tours ;
+      // ici on borne la DÉPENSE (le trou : un loop pouvait brûler sans stop $).
+      // Sémantique = kill-switch, pas plafond au centime près : l'overshoot est
+      // borné à UN tour (le tour en cours peut dépasser, le suivant est coupé) —
+      // tradeoff assumé (audit Codex MEDIUM) car l'output d'un tour n'est connu
+      // qu'après l'appel.
+      if (deps.maxCostUsd > 0 && state.costUsd >= deps.maxCostUsd) {
+        insertAuditEvent("agentic.cost_exceeded", "agentic", {
+          cost_usd: Number(state.costUsd.toFixed(4)),
+          cap_usd: deps.maxCostUsd,
+          iterations: state.iteration,
+          tool_calls: state.totalToolCalls,
+        });
+        return terminal(deps, state, "cost_exceeded", null, {
+          error: `budget agentique $${deps.maxCostUsd} atteint ($${state.costUsd.toFixed(3)} estimés dépensés) — boucle stoppée`,
+        });
+      }
       if (state.iteration >= deps.maxIterations) {
         insertAuditEvent("agentic.max_iterations", "agentic", {
           iterations: state.iteration, tool_calls: state.totalToolCalls,
@@ -451,6 +478,29 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
         insertAuditEvent("agentic.error", "agentic", { iteration: state.iteration, error: msg.slice(0, 300) });
         return terminal(deps, state, "error", null, { error: msg });
       }
+      // Comptabilité coût (6.A.1) : input = messages envoyés (l'assistant n'est
+      // pas encore pushé), output = resp. Best-effort, ne casse jamais la boucle.
+      // GARDE (audit Codex HIGH) : on n'accumule QUE des coûts finis ≥ 0. Sinon
+      // un NaN/Infini rendrait `costUsd >= cap` toujours faux → kill-switch
+      // désactivé pour tout le run. Un coût invalide → audit cost_error + ignoré.
+      try {
+        const callUsd = estimateCallCostUsd(deps.driverModel, state.messages, resp);
+        if (Number.isFinite(callUsd) && callUsd >= 0) {
+          state.costUsd += callUsd;
+          insertAuditEvent("agentic.cost", "agentic", {
+            iteration: state.iteration,
+            call_usd: Number(callUsd.toFixed(5)),
+            cumulative_usd: Number(state.costUsd.toFixed(5)),
+            model: deps.driverModel,
+          });
+        } else {
+          insertAuditEvent("agentic.cost_error", "agentic", {
+            iteration: state.iteration,
+            raw: String(callUsd),
+            model: deps.driverModel,
+          });
+        }
+      } catch { /* accounting best-effort */ }
       if (resp.tool_calls.length === 0) {
         insertAuditEvent("agentic.done", "agentic", {
           iterations: state.iteration, tool_calls: state.totalToolCalls, final_chars: resp.content.length,
@@ -479,6 +529,7 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
         queue: state.queue, // tête non shiftée = outil à confirmer
         iteration: state.iteration,
         total_tool_calls: state.totalToolCalls,
+        cost_usd: state.costUsd,
       };
       try {
         deps.recorder?.onPause({
@@ -544,6 +595,8 @@ function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
     dispatch: opts.dispatch ?? dispatchTool,
     maxIterations: opts.maxIterations ?? DEFAULT_MAX_ITERATIONS,
     maxToolCalls: opts.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,
+    maxCostUsd: getRunCostCapUsd(),
+    driverModel: opts.driver.model,
     test_mode: (opts as RunAgenticLoopOptions).test_mode === true,
     signal: opts.signal,
     recorder: opts.recorder,
@@ -575,6 +628,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
     iteration: 0,
     totalToolCalls: 0,
     queue: [],
+    costUsd: 0,
   };
   return driveLoop(state, deps);
 }
@@ -591,6 +645,12 @@ export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticRes
     iteration: opts.pending.iteration,
     totalToolCalls: opts.pending.total_tool_calls,
     queue: opts.pending.queue.slice(),
+    // Clamp défensif (audit Codex LOW) : un pending corrompu/forgé (cost_usd
+    // négatif ou non fini) ne doit pas offrir de budget artificiel à la reprise.
+    costUsd:
+      Number.isFinite(opts.pending.cost_usd) && (opts.pending.cost_usd ?? 0) >= 0
+        ? (opts.pending.cost_usd as number)
+        : 0,
   };
   insertAuditEvent("agentic.resume", "agentic", {
     user_id: opts.user_id,

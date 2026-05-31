@@ -15,7 +15,9 @@ export type AgenticRunStatus =
   | "done"
   | "max_iterations"
   | "aborted"
-  | "error";
+  | "error"
+  // 6.A.1 — kill-switch coût : plafond $ du run atteint.
+  | "cost_exceeded";
 
 /** Un tool_call brut (format OpenAI) restant à traiter à la reprise. */
 export interface PersistedToolCall {
@@ -30,6 +32,9 @@ export interface PendingState {
   queue: PersistedToolCall[];
   iteration: number;
   total_tool_calls: number;
+  /** Coût $ cumulé estimé à la pause (6.A.1) — pour ne pas réinitialiser le
+   *  plafond à la reprise. Optionnel (runs persistés avant 6.A.1). */
+  cost_usd?: number;
 }
 
 export interface AgenticRunRow {
@@ -109,7 +114,8 @@ function asStatus(s: string): AgenticRunStatus {
     s === "done" ||
     s === "max_iterations" ||
     s === "aborted" ||
-    s === "error"
+    s === "error" ||
+    s === "cost_exceeded"
     ? (s as AgenticRunStatus)
     : "running";
 }
@@ -139,6 +145,8 @@ function safeParsePending(json: string | null): PendingState | null {
       ),
       iteration: typeof v.iteration === "number" ? v.iteration : 1,
       total_tool_calls: typeof v.total_tool_calls === "number" ? v.total_tool_calls : 0,
+      // Clamp (audit Codex LOW) : rejette NaN/Infini/négatif sérialisés.
+      cost_usd: Number.isFinite(v.cost_usd) && (v.cost_usd as number) >= 0 ? (v.cost_usd as number) : 0,
     };
   } catch {
     return null;

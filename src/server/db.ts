@@ -680,7 +680,7 @@ db.exec(`
     conversation_id TEXT NOT NULL,
     goal            TEXT NOT NULL,
     model           TEXT NOT NULL DEFAULT '',
-    status          TEXT NOT NULL DEFAULT 'running', -- running|needs_confirm|done|max_iterations|aborted|error
+    status          TEXT NOT NULL DEFAULT 'running', -- running|needs_confirm|done|max_iterations|aborted|error|cost_exceeded
     messages_json   TEXT NOT NULL DEFAULT '[]',      -- transcript OpenAI (system/user/assistant/tool)
     pending_json    TEXT,                            -- état resumable {queue,iteration,total_tool_calls} si needs_confirm
     confirm_id      TEXT,                            -- ref tools_pending_confirm si en pause
