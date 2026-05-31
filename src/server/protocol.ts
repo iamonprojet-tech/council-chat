@@ -34,7 +34,7 @@ export type ServerEvent =
       // Boby builder — progression du moteur multi-IA générique (mode 'projet').
       type: "engine.phase";
       runId: string;
-      phase: "plan" | "execute" | "review" | "deliver";
+      phase: "plan" | "execute" | "verify" | "review" | "deliver";
       status: "started" | "done" | "error";
       detail?: string;
     };

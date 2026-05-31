@@ -21,7 +21,7 @@ export type EngineRunStatus =
   | "error"
   | "interrupted";
 
-export type EnginePhase = "plan" | "execute" | "review" | "deliver" | null;
+export type EnginePhase = "plan" | "execute" | "verify" | "review" | "deliver" | null;
 
 export interface EngineRunRow {
   id: string;
@@ -67,7 +67,7 @@ function asStatus(s: string): EngineRunStatus {
 }
 
 function asPhase(p: string | null): EnginePhase {
-  return p === "plan" || p === "execute" || p === "review" || p === "deliver" ? p : null;
+  return p === "plan" || p === "execute" || p === "verify" || p === "review" || p === "deliver" ? p : null;
 }
 
 function rowToRun(r: DbEngineRun): EngineRunRow {
