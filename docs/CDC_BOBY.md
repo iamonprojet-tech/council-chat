@@ -1858,3 +1858,31 @@ run_engine 4, planner 4), tsc 0, build web 0, gitleaks/semgrep 0.
 **Flux continu** plan→exécution (la pause d'approbation de plan = follow-up).
 **Suite** : flip engine.enabled=ON après merge+restart. Aperçu live/déploiement,
 essaim parallèle, routing spécialiste = couches futures sur ce moteur.
+
+### VÉRIF LIVE OS + fix fuite allowlist (31-mai aprem) — branche `chore/smoke-allowlist-leak`
+
+**Contexte** : Bibi demande une vérif live franche du chantier OS (mode `boby`,
+moteur, agentique, flags) avant de brancher les intégrations (Gmail en 1er).
+
+**Vérifié EN LIVE (preuves réelles, pas rapporté)** :
+- Service `boby.service` actif 11h, **0 restart**, 0 erreur (journalctl) ;
+  `myboby.org` 200 + `/api/health` 200 ; écoute `127.0.0.1:8787` ; disque 6%.
+- **Mode `boby` question→council** : round-trip WebSocket authentifié réel →
+  fan-out 2 membres (claude+codex), `turn.complete` 12.8s.
+- **Mode `boby` action→moteur** : même canal → moteur E2E, 4 phases
+  `plan/execute/review/deliver`, run `4b6deee8` **done** → patch `23597fdb`
+  **pending** (log journal confirme). Classifieur 7/7 sur le code courant.
+- **Flags conformes** : `engine.enabled=true`, `agentic.loop.enabled=true`,
+  `autonomy.daemon.enabled=true`, `killswitch=0`, et **`engine.telegram.enabled`
+  absent → OFF** (comme demandé). Le daemon autonomie cycle/5min (0 signal).
+
+**Défaut trouvé + corrigé** : `smoke.ts` (bloc [15]) ajoutait une racine `/tmp`
+éphémère dans `executor_allowed_roots` sans jamais la retirer, et tourne contre
+le DB prod → **27 entrées mortes** accumulées (purgées via nouveau
+`pruneMissingAllowedRoots`). Fix : `removeAllowedRoot` + `pruneMissingAllowedRoots`
+(ENOENT-only, garde EACCES) + tokenizer partagé `parseRoots` + cleanup smoke
+`finally` + 7 tests. Cross-review 3-lentilles, 2 durcissements intégrés.
+**PR #104** (gates verts : 7/7+13/13+10/10 tests, tsc/gitleaks/semgrep 0).
+
+**Prochaine étape** : brancher intégrations — **Gmail d'abord**
+(`COMPOSIO_GMAIL_MCP_URL` + OAuth) dès que Bibi fournit la clé.
