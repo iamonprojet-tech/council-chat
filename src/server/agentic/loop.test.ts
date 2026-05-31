@@ -15,7 +15,7 @@ process.env.BOBY_GATEWAY_KEY = "a".repeat(64);
 const { runAgenticLoop, resumeAgenticLoop } = await import("./loop.ts");
 const { upsertEntry, _resetForTest } = await import("../mcp/gateway/tools_registry.ts");
 const { _setPatternsForTest, _resetPatterns } = await import("../safety/asi01_detector.ts");
-const { listAuditEvents } = await import("../db.ts");
+const { listAuditEvents, setSetting } = await import("../db.ts");
 
 type Result = Awaited<ReturnType<typeof runAgenticLoop>>;
 type Driver = Parameters<typeof runAgenticLoop>[0]["driver"];
@@ -229,6 +229,34 @@ describe("runAgenticLoop — garde-fous", () => {
     });
     assert.equal(res.status, "done");
     assert.equal(dispatched, true);
+  });
+
+  it("KILL-SWITCH coût : stoppe la boucle quand le plafond $ du run est atteint (6.A.1)", async () => {
+    setSetting("agentic.cost.max_usd_per_run", "0.0000001"); // cap minuscule → dépassé dès le 1er tour
+    try {
+      const driver = new MockDriver([
+        toolCall("loop__t", { payload: "x".repeat(2000) }, "c1"),
+        toolCall("loop__t", {}, "c2"), // ne doit JAMAIS être atteint
+      ]) as unknown as Driver;
+      let dispatchCount = 0;
+      const dispatch: Dispatch = async () => { dispatchCount++; return { ok: true, data: {} }; };
+      const res: Result = await runAgenticLoop({
+        ...ctx,
+        goal: "boucle coûteuse",
+        conversation_id: "agentic:cost1",
+        driver,
+        dispatch,
+        toolSpecs: bundleFor({ loop__t: "loop.t" }),
+      });
+      assert.equal(res.status, "cost_exceeded", "le run doit être stoppé par le plafond coût");
+      assert.equal((driver as unknown as MockDriver).calls, 1, "pas de 2e tour modèle après dépassement");
+      const exceeded = listAuditEvents(50).find((e) => e.kind === "agentic.cost_exceeded");
+      assert.ok(exceeded, "audit agentic.cost_exceeded attendu");
+      const cost = listAuditEvents(50).find((e) => e.kind === "agentic.cost");
+      assert.ok(cost, "audit agentic.cost (ledger) attendu");
+    } finally {
+      setSetting("agentic.cost.max_usd_per_run", "0"); // désactive pour les tests suivants
+    }
   });
 
   it("plafonne les itérations si le modèle n'arrête jamais", async () => {
