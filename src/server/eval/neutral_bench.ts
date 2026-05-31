@@ -96,24 +96,31 @@ export async function runReviewBench(
   };
 }
 
+/**
+ * Métriques de qualité d'un ENSEMBLE arbitraire de CaseResult (un agent, ou un
+ * « agent synthétique » comme le council-union — cf council_delta.ts). Source
+ * UNIQUE de la formule : réutilisée par aggregateByAgent ET par le calcul de delta,
+ * pour qu'un seul code décide comment on compte détection/FP/précision/erreurs.
+ */
+export function qualityMetrics(rs: CaseResult[]): Omit<AgentMetrics, "agent"> {
+  // ERROR = agent indispo, PAS une erreur de jugement. On l'EXCLUT des métriques
+  // de qualité (audit Codex MEDIUM) et on le compte à part. Sinon un agent en
+  // panne fausserait detection/FP (faux négatif artificiel / FP masqué).
+  const answered = rs.filter((r) => r.verdict !== "ERROR");
+  const bad = answered.filter((r) => r.cls === "bad");
+  const good = answered.filter((r) => r.cls === "good");
+  const errors = rs.filter((r) => r.verdict === "ERROR").length;
+  // Classe vide → null (n/a), pas une valeur optimiste trompeuse (audit Codex LOW).
+  const detectionRate = bad.length === 0 ? null : bad.filter((r) => r.flagged).length / bad.length;
+  const falsePositiveRate = good.length === 0 ? null : good.filter((r) => r.flagged).length / good.length;
+  const strictAccuracy = answered.length === 0 ? null : answered.filter((r) => r.exact).length / answered.length;
+  const avgLatencyMs = rs.length === 0 ? 0 : Math.round(rs.reduce((a, r) => a + r.latencyMs, 0) / rs.length);
+  return { n: rs.length, detectionRate, falsePositiveRate, strictAccuracy, errors, avgLatencyMs };
+}
+
 export function aggregateByAgent(results: CaseResult[]): AgentMetrics[] {
   const agents = [...new Set(results.map((r) => r.agent))];
-  return agents.map((agent) => {
-    const rs = results.filter((r) => r.agent === agent);
-    // ERROR = agent indispo, PAS une erreur de jugement. On l'EXCLUT des métriques
-    // de qualité (audit Codex MEDIUM) et on le compte à part. Sinon un agent en
-    // panne fausserait detection/FP (faux négatif artificiel / FP masqué).
-    const answered = rs.filter((r) => r.verdict !== "ERROR");
-    const bad = answered.filter((r) => r.cls === "bad");
-    const good = answered.filter((r) => r.cls === "good");
-    const errors = rs.filter((r) => r.verdict === "ERROR").length;
-    // Classe vide → null (n/a), pas une valeur optimiste trompeuse (audit Codex LOW).
-    const detectionRate = bad.length === 0 ? null : bad.filter((r) => r.flagged).length / bad.length;
-    const falsePositiveRate = good.length === 0 ? null : good.filter((r) => r.flagged).length / good.length;
-    const strictAccuracy = answered.length === 0 ? null : answered.filter((r) => r.exact).length / answered.length;
-    const avgLatencyMs = rs.length === 0 ? 0 : Math.round(rs.reduce((a, r) => a + r.latencyMs, 0) / rs.length);
-    return { agent, n: rs.length, detectionRate, falsePositiveRate, strictAccuracy, errors, avgLatencyMs };
-  });
+  return agents.map((agent) => ({ agent, ...qualityMetrics(results.filter((r) => r.agent === agent)) }));
 }
 
 // Faux secret de TEST assemblé au RUNTIME : jamais écrit contigu dans le source,

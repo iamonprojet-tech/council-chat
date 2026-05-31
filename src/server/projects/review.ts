@@ -22,6 +22,7 @@ import {
   type PatchProposal,
   insertAuditEvent,
 } from "../db.ts";
+import { aggregateVerdict } from "./aggregate_verdict.ts";
 
 export interface ReviewInput {
   patch: PatchProposal;
@@ -77,13 +78,5 @@ export async function reviewPatchWithCouncil(input: ReviewInput): Promise<Review
   return { verdict, session };
 }
 
-function aggregateVerdict(verdicts: ReadonlyArray<"PASS" | "WARN" | "BLOCK" | "ERROR">): "PASS" | "WARN" | "BLOCK" | "ERROR" {
-  if (verdicts.length === 0) return "ERROR";
-  if (verdicts.includes("BLOCK")) return "BLOCK";
-  if (verdicts.includes("WARN")) return "WARN";
-  if (verdicts.every((v) => v === "ERROR")) return "ERROR";
-  return "PASS";
-}
-
-/** Pour les tests. */
+/** Pour les tests. Réexporte la règle partagée (source unique aggregate_verdict.ts). */
 export const _internals = { aggregateVerdict };

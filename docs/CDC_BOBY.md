@@ -1983,3 +1983,46 @@ semgrep clean partout.
 **RESTE (bloqué credentials)** : 6.A.4 (bucket R2 + restore test), 2.4 (hors-Composio :
 GitHub App / Google OAuth). **Décision verifier** : gemini (perso, dispo) + kimi
 self-host (produit souverain) comme paire décorrélée ; agy = Google (redondant).
+
+### BENCHMARK DELTA council-vs-solo — LE CHIFFRE (31-mai, suite 2.5+, même branche/PR #109)
+
+**Contexte** : Bibi recadre à froid (zéro storytelling clients). Objectif UNIQUE : prouver
+OU réfuter, avec un CHIFFRE RÉEL, que l'orchestration multi-IA GOUVERNÉE bat un agent SEUL.
+Élargir le bench neutre pour mesurer le delta « council 3 lignées (claude+gemini+kimi) +
+revue décorrélée » VS « claude seul ». Audit Codex à chaque étape.
+
+**Livré** :
+- `eval/neutral_cases_ext.ts` : set neutre ÉLARGI (46 cas, vs 6 en 2.5), gradué (10 easy /
+  22 medium / 14 hard), 6 langages, ~20 classes de défaut. Secrets assemblés au runtime
+  (anti-scanner), code vulnérable en string-literal (semgrep ne matche pas).
+- `eval/council_delta.ts` (+ test) : module PUR qui réutilise la VRAIE `aggregateVerdict`
+  de prod (sortie en module partagé `projects/aggregate_verdict.ts`) → solo vs council
+  (union BLOCK>WARN>PASS) + delta (gains, nouveaux FP, ratés-par-tous, latence=max //, coût).
+- `eval/neutral_bench.ts` : extraction `qualityMetrics` (source unique de la formule).
+- `scripts/neutral_bench_delta.mjs` (runner réel, membres en // par cas), `bench_delta_recompute.mjs`
+  (recompute pur depuis JSONL), `bench_delta_analyze.mjs` (ventilation).
+- Intégrité instrument : 47 reviewers indépendants valident les labels (47/47
+  labelDefensible) + audit DÉCORRÉLÉ Codex → exclut `g-fix-timingsafe` (ambigu :
+  `Buffer.from(undefined)` throw). Le reviewer OpenAI a cassé l'angle mort de 47 reviewers
+  Anthropic = vraie valeur de la décorrélation (sur l'INTÉGRITÉ, pas la détection).
+
+**LE CHIFFRE (141 appels CLI réels, 46 cas, doc `docs/briefs/BENCH-DELTA-2.5.md`)** :
+| | détection | faux positifs | coût | latence |
+|---|---|---|---|---|
+| claude SEUL | 34/34 = 100 % | 2/12 = 17 % | 46 appels | 15,5 s |
+| council 3 lignées | 34/34 = 100 % | 4/12 = 33 % | 138 (×3) | 27,2 s (// max) |
+
+→ **+0 bug attrapé, +2 faux positifs (×2 le taux), ×3 coût, ×1,8 latence.**
+
+**VERDICT** : sur la REVUE de diffs, la thèse « council supérieur » est RÉFUTÉE. Sur des
+diffs courts à défaut visible, un modèle frontier seul est déjà à 100 % → l'union ne peut
+qu'ajouter du bruit (FP, dont gemini qui bloque un pin-SHA et une correction de typo). Le
+council est strictement PIRE que claude seul ici. Le « +30 pts » jamais mesuré → mesuré → faux.
+
+**Décision (règle Bibi : delta non net → outil perso, stop vendable sur cette base)** : la
+supériorité gouvernée ne se prouve PAS sur la revue. SEULE porte restante = RÉSOLUTION
+(SWE-bench via moteur + auto-fix 4.1), là où le recall d'un agent seul tombe sous 100 %.
+C'est le benchmark à budgéter avant tout pitch. Audit Codex systématique : 1 vrai bug HIGH
+attrapé (gains/FP comptés même quand le solo a ERROR → mesure la dispo pas la qualité ; fixé
++ test de régression) + 1 MEDIUM (cas ambigu exclu) + 2 LOW (guards solo∈members). tsc 0,
+14/14 tests delta, gitleaks/semgrep clean.
