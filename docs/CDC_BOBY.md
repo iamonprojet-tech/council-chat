@@ -1945,3 +1945,41 @@ semgrep + pre-commit clean sur chaque commit.
 
 **Prochaine étape** : merge de la branche après revue, puis 2.3 (reviewer disjoint)
 + 4.1 (auto-fix verify→fix→re-test), puis débloquer 2.4/2.5/6.A.4 avec les creds.
+
+### ROADMAP VENDABLE — séquence 4.1 + 2.3 + 2.5 (31-mai nuit, suite, même branche/PR #109)
+
+Bibi a validé « go 123 » (4.1 auto-fix → 2.3 décorrélé → 2.5 benchmark). Même
+méthode : **chaque item audité Codex → ≥1 vrai bug attrapé/corrigé/testé**.
+
+- **4.1 `b13d207`** — boucle auto-fix moteur : verify rouge → re-exécute l'agent
+  avec la sortie d'échec → re-verify, borné (`engine.autofix.max_attempts`, défaut
+  2, hard cap 5). `engine/autofix.ts` (module pur). *Bugs Codex* : HIGH la sortie
+  de test (non fiable) partait brute dans le goal → `neutralizeToolOutput` (item #1)
+  + garde ; MEDIUM pas de hard cap → DoS ; MEDIUM abort pas vérifié après await.
+- **2.3 `a5c4719`** — revue DÉCORRÉLÉE : `CouncilAgent` += gemini (Google) + kimi
+  (Moonshot), tous en CLI (vérifié live, verdict JSON BLOCK correct sur diff piégé).
+  `council_review.ts` : `resolveReviewers` garantit ≥1 lignée ∉ planner (sinon
+  `correlated:true` → escalade humaine). Le moteur (PHASE 3) remplace le hardcode
+  [claude,codex] par un set décorrélé du planner (participants). *Bugs Codex* :
+  HIGH alias modèles (sonnet/opus → lignée brute = fausse décorrélation) ; MEDIUM
+  dispo CLI supposée → `availableReviewers` (existsSync) ; confirme ZÉRO command
+  injection (spawn args-list). Défaut prod inchangé (claude+codex), décorrélation
+  active via réglage `council.review.agents` + le moteur.
+- **2.5 `bbc1f5a`** — benchmark NEUTRE de revue (remplace le « +30 pts » jamais
+  mesuré). `eval/neutral_bench.ts` + `scripts/neutral_bench.mjs`. **Premier chiffre
+  RÉEL** (doc `docs/briefs/BENCH-NEUTRAL-2.5.md`, claude+gemini+kimi sur 6 cas
+  neutres) : **détection 100% (6/6), faux positifs 0%, 0 erreur, latence 12-19s**.
+  Le run a attrapé un VRAI bug de 2.3 : `gemini -p` échoue headless sous env minimal
+  council (« not trusted directory ») → fix `--skip-trust`. *Bugs Codex* : HIGH
+  fuite err.message dans le rapport → borné ; MEDIUM ERROR polluait les métriques
+  → exclu (qualité parmi répondus). **Franchise** : N=6, premier datapoint pas un
+  benchmark ; mesure la REVUE pas la résolution ; SWE-bench = suite budgétée.
+
+**Total session vendable** : 9 items livrés (6 Phase-0 + 4.1 + 2.3 + 2.5), 11
+commits sur `security/tool-output-injection-guard`, PR #109. Audit Codex
+systématique a attrapé ~15 vrais bugs (tous corrigés+testés). tsc 0, gitleaks +
+semgrep clean partout.
+
+**RESTE (bloqué credentials)** : 6.A.4 (bucket R2 + restore test), 2.4 (hors-Composio :
+GitHub App / Google OAuth). **Décision verifier** : gemini (perso, dispo) + kimi
+self-host (produit souverain) comme paire décorrélée ; agy = Google (redondant).
