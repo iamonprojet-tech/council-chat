@@ -20,7 +20,10 @@
 
 import { db } from "../db.ts";
 
-export type AgentName = "claude" | "codex";
+// 2.3 — reviewers de lignées disjointes (gemini=Google, kimi=Moonshot) en plus
+// de claude (Anthropic) + codex (OpenAI). Tous en CLI ; les estimations restent
+// conservatrices (le coût réel via CLI/Max est nul, mais on borne le budget).
+export type AgentName = "claude" | "codex" | "gemini" | "kimi";
 export type CallKind = "pipeline" | "council" | "chat";
 
 const DEFAULT_BUDGET_USD = 5;
@@ -29,6 +32,8 @@ const DEFAULT_BUDGET_USD = 5;
 const ESTIMATES_USD: Record<AgentName, Record<CallKind, number>> = {
   claude: { pipeline: 0.05, council: 0.03, chat: 0.01 },
   codex:  { pipeline: 0.10, council: 0.05, chat: 0.05 },
+  gemini: { pipeline: 0.04, council: 0.02, chat: 0.01 },
+  kimi:   { pipeline: 0.04, council: 0.02, chat: 0.01 },
 };
 
 export class BudgetExceededError extends Error {

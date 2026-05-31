@@ -22,11 +22,16 @@ import {
   recordAgentCall,
 } from "../billing/budget.ts";
 
-export type CouncilAgent = "claude" | "codex";
+// 2.3 — pool de reviewers élargi à des lignées DISJOINTES (casse la revue
+// corrélée). Tous disponibles en CLI sur l'hôte (vérifié live) :
+//   claude=Anthropic, codex=OpenAI, gemini=Google, kimi=Moonshot.
+export type CouncilAgent = "claude" | "codex" | "gemini" | "kimi";
 export type CouncilVerdict = "PASS" | "WARN" | "BLOCK" | "ERROR";
 
 const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
 const DEFAULT_CODEX_BIN = "/usr/bin/codex";
+const DEFAULT_GEMINI_BIN = "/usr/bin/gemini";
+const DEFAULT_KIMI_BIN = "/home/ubuntu/.local/bin/kimi";
 const DEFAULT_TIMEOUT_MS = 180_000; // 3 min/agent ; en parallèle donc ~3 min mur
 const MAX_DIFF_FOR_AGENT_BYTES = 24 * 1024; // 24 KB max au prompt — claude/codex coupent au-delà
 
@@ -307,7 +312,28 @@ function spawnAgent(agent: CouncilAgent, prompt: string): Promise<string> {
     const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
     return spawnCapture(bin, ["exec", prompt], timeoutMs);
   }
+  if (agent === "gemini") {
+    // gemini -p = mode non-interactif (headless), stdout = texte propre
+    // (les warnings "true color"/"ripgrep" partent sur stderr). Vérifié live :
+    // rend bien le verdict JSON. Lignée Google = décorrélée de Claude/GPT.
+    const bin = process.env.BOBY_GEMINI_BIN ?? DEFAULT_GEMINI_BIN;
+    return spawnCapture(bin, ["-p", prompt], timeoutMs);
+  }
+  if (agent === "kimi") {
+    // kimi -p --print --quiet = non-interactif, sortie texte propre (sinon
+    // --print seul renvoie un transcript d'agent). Lignée Moonshot = la plus
+    // décorrélée. On retire la ligne de fin "To resume this session: kimi -r …".
+    const bin = process.env.BOBY_KIMI_BIN ?? DEFAULT_KIMI_BIN;
+    return spawnCapture(bin, ["-p", prompt, "--print", "--quiet"], timeoutMs).then(stripKimiTrailer);
+  }
   return Promise.reject(new Error(`agent council inconnu: ${agent}`));
+}
+
+/** Retire la/les ligne(s) "To resume this session: kimi -r <id>" de la sortie kimi.
+ *  Tolérant (audit Codex LOW) : retire la ligne où qu'elle soit, pas seulement en
+ *  fin exacte. parseVerdictJSON reste de toute façon robuste au bruit résiduel. */
+export function stripKimiTrailer(out: string): string {
+  return out.replace(/^.*To resume this session:.*$/gim, "").trimEnd();
 }
 
 const STDOUT_CAP_BYTES = 64 * 1024; // 64 KB stdout max retourné

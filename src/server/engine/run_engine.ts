@@ -19,6 +19,7 @@ import { dbRecorder } from "../agentic/run_recorder.ts";
 import { insertMessage, updateMessage, insertAuditEvent, createPatchProposal } from "../db.ts";
 import { getRepoStagedDiff } from "../projects/workspace.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
+import { resolveReviewers, getConfiguredReviewers, connectorLineage, availableReviewers } from "../jobs/council_review.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { withMemoryPrefix } from "../memory/inject.ts";
@@ -337,10 +338,25 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
           opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started" });
           push("\n🔬 Revue croisée du council…");
           try {
-            const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: ["claude", "codex"] });
+            // 2.3 — revue DÉCORRÉLÉE : on garantit ≥1 reviewer d'une lignée
+            // absente du planner (conns = participants du plan). Casse la revue
+            // corrélée (le hardcode claude+codex était souvent = au pool du plan).
+            const plannerLineages = conns.map((c) => connectorLineage(c.id));
+            const { reviewers, correlated, lineages } = resolveReviewers({
+              plannerLineages,
+              configured: getConfiguredReviewers(),
+              available: availableReviewers(),
+            });
+            if (correlated) {
+              insertAuditEvent("engine.review.correlated", "engine", {
+                run_id: run.id, patch_id: patch.id, planner_lineages: [...new Set(plannerLineages)], reviewers,
+              });
+              push(`\n   ⚠️ Revue non décorrélée (aucune lignée disjointe dispo) — verdict à prendre avec recul.`);
+            }
+            const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers });
             const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
-            push(`\n   Verdict : **${review.verdict}** (${votes})`);
-            insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict });
+            push(`\n   Verdict : **${review.verdict}** (${votes}) · lignées : ${lineages.join("+")}`);
+            insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict, reviewers, lineages });
             opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "done" });
           } catch (err) {
             insertAuditEvent("engine.review_error", "engine", { run_id: run.id, patch_id: patch.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
