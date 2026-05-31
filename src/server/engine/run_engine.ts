@@ -256,8 +256,9 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
           opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "done" });
         } else {
           const tail = verify.summary.slice(-500).trim();
-          push(`\n   \`${verify.command}\` → ${verify.ok ? "✅ PASS" : "❌ ÉCHEC"}${tail ? `\n   \`\`\`\n${tail}\n   \`\`\`` : ""}`);
-          insertAuditEvent("engine.verify", "engine", { run_id: run.id, command: verify.command, ok: verify.ok });
+          const iso = verify.isolated ? "🔒 isolé" : "⚠️ hôte";
+          push(`\n   \`${verify.command}\` (${iso}) → ${verify.ok ? "✅ PASS" : "❌ ÉCHEC"}${tail ? `\n   \`\`\`\n${tail}\n   \`\`\`` : ""}`);
+          insertAuditEvent("engine.verify", "engine", { run_id: run.id, command: verify.command, ok: verify.ok, isolated: verify.isolated });
           opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: verify.ok ? "done" : "error" });
         }
       } catch (err) {

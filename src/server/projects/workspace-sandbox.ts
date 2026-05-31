@@ -111,6 +111,8 @@ export interface RunInSandboxInput {
   repoPathCanonical: string;
   commandKey: string;
   timeoutMs?: number;
+  /** Annulation propagée : tue le container (SIGTERM→SIGKILL) sur abort. */
+  signal?: AbortSignal;
 }
 
 export async function runWorkspaceCommandInSandbox(
@@ -125,7 +127,7 @@ export async function runWorkspaceCommandInSandbox(
   }
   const baseArgs = buildBaseRunArgs(input.repoPathCanonical);
   const fullArgs = [...baseArgs, WORKSPACE_IMAGE_NAME, ...argv];
-  return await runDocker(fullArgs, input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  return await runDocker(fullArgs, input.timeoutMs ?? DEFAULT_TIMEOUT_MS, undefined, input.signal);
 }
 
 /**
@@ -305,7 +307,7 @@ function extractEmail(author: string): string {
  *
  * Capture stdout/stderr cap 256KB/stream, retourne SandboxRunResult.
  */
-function runDocker(args: string[], timeoutMs: number, stdinData?: string): Promise<SandboxRunResult> {
+function runDocker(args: string[], timeoutMs: number, stdinData?: string, signal?: AbortSignal): Promise<SandboxRunResult> {
   // 1. Allouer le cidfile DANS un tmp dir 0700, fichier qui n'existe pas
   //    encore (docker --cidfile refuse un fichier existant — c'est lui qui
   //    le crée). Le dir est 0700, le fichier sera créé par docker.
@@ -357,6 +359,7 @@ function runDocker(args: string[], timeoutMs: number, stdinData?: string): Promi
     function finish(result: SandboxRunResult): void {
       if (resolved) return;
       resolved = true;
+      try { signal?.removeEventListener("abort", onAbort); } catch { /* */ }
       // Cleanup garanti du cidfile + dir tmp.
       try { rmSync(cidDir, { recursive: true, force: true }); } catch { /* */ }
       resolve(result);
@@ -392,6 +395,24 @@ function runDocker(args: string[], timeoutMs: number, stdinData?: string): Promi
         try { child.kill("SIGKILL"); } catch { /* */ }
       }, 2_000);
     }, timeoutMs);
+
+    // Annulation externe (engine run stoppé) : même séquence que le timeout —
+    // on tue le CONTAINER côté daemon, pas juste le client (sinon il survit).
+    // Corrige la régression d'annulation du verify isolé (audit Codex P2).
+    const onAbort = (): void => {
+      dockerKillContainer("SIGTERM");
+      try { child.kill("SIGTERM"); } catch { /* */ }
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          dockerKillContainer("SIGKILL");
+          try { child.kill("SIGKILL"); } catch { /* */ }
+        }, 2_000);
+      }
+    };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
 
     child.stdout?.on("data", (chunk: Buffer) => {
       if (stdoutBuf.length >= MAX_OUTPUT_BYTES) {
