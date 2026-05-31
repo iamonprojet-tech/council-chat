@@ -14,3 +14,12 @@ export function isEngineReviewEnabled(): boolean {
   const v = getSetting("engine.review.enabled");
   return v === null ? true : v === "true";
 }
+
+/**
+ * Telegram = canal OS : un TASK classifié route vers le moteur (au lieu du
+ * pipeline de jobs legacy) si ce flag est ON. Défaut OFF (legacy préservé) tant
+ * que le flux Telegram→moteur n'est pas vérifié E2E depuis le tél de Bibi.
+ */
+export function isEngineTelegramEnabled(): boolean {
+  return getSetting("engine.telegram.enabled") === "true";
+}
