@@ -61,7 +61,7 @@ test("discoverTools: upsert tools_registry avec server_id mcp:<short>", async ()
     install_status: "pending",
   });
 
-  const result = await discovery.discoverTools("linear");
+  const result = await discovery.discoverTools("linear", { allowInternalEndpoint: true });
   assert.equal(result.server_id, "mcp:linear");
   assert.equal(result.tools_count, 2);
 

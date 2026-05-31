@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MCPExternalClient } from "./client.ts";
 import { discoverTools } from "./discovery.ts";
+import { assertPublicHttpUrl } from "./ssrf_guard.ts";
 import { getSetting } from "../../db.ts";
 import {
   decryptMcpExternalAuthToken,
@@ -84,6 +85,15 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
     // Fix audit final agy : kill switch + stdio opt-in.
     const gate = isAddAllowed(b.transport);
     if (!gate.ok) return reply.code(403).send({ ok: false, error: gate.error });
+    // Garde SSRF (audit 31-mai) : refuse de stocker un endpoint HTTP interne
+    // (loopback/privé/link-local/IMDS/mesh). Re-vérifié au connect (autoritatif).
+    if (b.transport === "http") {
+      try {
+        await assertPublicHttpUrl(b.endpoint);
+      } catch (err) {
+        return reply.code(400).send({ ok: false, error: (err as Error).message });
+      }
+    }
     const authToken = typeof b.auth_token === "string" && b.auth_token.length > 0
       ? b.auth_token
       : null;

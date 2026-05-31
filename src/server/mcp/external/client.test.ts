@@ -53,6 +53,7 @@ test("MCPExternalClient HTTP: connect + tools/list + tools/call", async () => {
     transport: "http",
     endpoint,
     authToken: "test-token",
+    allowInternalEndpoint: true, // serveur de test sur 127.0.0.1
   });
   const conn = await client.connect();
   assert.equal(conn.ok, true);

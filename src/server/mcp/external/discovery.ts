@@ -27,7 +27,10 @@ export interface DiscoverToolsResult {
   tool_ids: string[];
 }
 
-export async function discoverTools(server_id: string): Promise<DiscoverToolsResult> {
+export async function discoverTools(
+  server_id: string,
+  opts: { allowInternalEndpoint?: boolean } = {},
+): Promise<DiscoverToolsResult> {
   const shortId = normalizeMcpExternalId(server_id);
   const server = getMcpExternalServer(shortId);
   if (!server) throw new Error(`MCP external server not found: ${server_id}`);
@@ -39,6 +42,7 @@ export async function discoverTools(server_id: string): Promise<DiscoverToolsRes
     transport: server.transport,
     endpoint: server.endpoint,
     authToken: decryptMcpExternalAuthToken(server),
+    allowInternalEndpoint: opts.allowInternalEndpoint,
   });
 
   try {
