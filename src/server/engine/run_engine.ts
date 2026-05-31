@@ -24,6 +24,7 @@ import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { withMemoryPrefix } from "../memory/inject.ts";
 import { withBobyContextPrefix } from "../prompts/boby_context.ts";
 import { isEngineReviewEnabled } from "./config.ts";
+import { runWorkspaceVerify, isVerifyEnabled } from "./verify_step.ts";
 import {
   createEngineRun,
   updateEngineRun,
@@ -241,6 +242,30 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     const execOk = result.status === "done";
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: execOk ? "done" : "error" });
     if (result.final_text) push(`\n\n${result.final_text}`);
+
+    // ── PHASE 2.5 — VERIFY : lance les tests/build du workspace (« voir si erreur
+    //    avant le réel »). Informatif : n'empêche pas la livraison (le patch reste
+    //    gaté par Bibi), mais le résultat est affiché + tracé + passé à la revue. ──
+    if (!opts.testMode && execOk && isVerifyEnabled()) {
+      opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "started" });
+      push("\n\n🧪 Vérification (tests/build)…");
+      try {
+        const verify = await runWorkspaceVerify(ws.repoPath, opts.signal);
+        if (!verify.ran) {
+          push(` ${verify.summary}.`);
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "done" });
+        } else {
+          const tail = verify.summary.slice(-500).trim();
+          push(`\n   \`${verify.command}\` → ${verify.ok ? "✅ PASS" : "❌ ÉCHEC"}${tail ? `\n   \`\`\`\n${tail}\n   \`\`\`` : ""}`);
+          insertAuditEvent("engine.verify", "engine", { run_id: run.id, command: verify.command, ok: verify.ok });
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: verify.ok ? "done" : "error" });
+        }
+      } catch (err) {
+        insertAuditEvent("engine.verify_error", "engine", { run_id: run.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
+        push("\n   _(vérification indisponible)_");
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "error" });
+      }
+    }
 
     // ── PHASE 3 — REVUE (council) + PHASE 4 — LIVRAISON (patch). Seulement si
     //    l'exécution a réussi. testMode = pas de diff/patch réel. ──
