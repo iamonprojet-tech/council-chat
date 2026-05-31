@@ -18,6 +18,11 @@
 // pas une défense contre Bibi lui-même. Si tu rends boby multi-user un
 // jour, refais le design des creds.
 
+// Liste explicite (documentaire) des creds connues. NB : ne plus s'y fier
+// seule — l'audit sécu 31-mai a montré qu'elle périme à chaque nouvelle clé
+// (COMPOSIO_API_KEY, OPENROUTER_API_KEY, FAL/BRAVE, OAuth secrets, bot token…
+// fuyaient toutes dans le terminal pty interactif). On combine donc cette
+// liste avec un scrub PAR MOTIF (isSecretEnvKey) auto-maintenu.
 const ADAPTER_SECRET_ENV_VARS = [
   "E2B_API_KEY",
   "HIGGSFIELD_API_KEY",
@@ -25,26 +30,49 @@ const ADAPTER_SECRET_ENV_VARS = [
   "PERPLEXITY_API_KEY",
   "BROWSERBASE_API_KEY",
   "BROWSERBASE_PROJECT_ID",
+  "OPENROUTER_API_KEY",
+  "COMPOSIO_API_KEY",
+  "COMPOSIO_GMAIL_MCP_URL",
+  "COMPOSIO_GITHUB_MCP_URL",
+  "FAL_API_KEY",
+  "FAL_KEY",
+  "BRAVE_SEARCH_API_KEY",
+  "TELEGRAM_BOT_TOKEN",
 ];
 
+// Motifs de clés secrètes : tout subprocess (terminal pty, pod runner,
+// classroom job) hérite d'un env SANS aucune cred applicative. Les agents CLI
+// (claude/codex/gemini) qui ONT besoin de leur clé passent par safeEnv()
+// (process.ts, allowlist), PAS par scrubbedEnv — donc on peut être agressif ici.
+const SECRET_KEY_PATTERN =
+  /(_API_KEY|_APIKEY|_TOKEN|_SECRET|SECRET_KEY|_ACCESS_KEY|_CLIENT_SECRET|_BOT_TOKEN|_PRIVATE_KEY|_PASSWORD|_MCP_URL|_CONNECTED_ACCOUNT_ID)$/i;
+const SECRET_KEY_SUBSTR = /(^|_)(SECRET|TOKEN|PASSWORD|APIKEY)(_|$)/i;
+
+/** True si le nom de variable d'env ressemble à un secret applicatif. */
+export function isSecretEnvKey(key: string): boolean {
+  if (ADAPTER_SECRET_ENV_VARS.includes(key)) return true;
+  return SECRET_KEY_PATTERN.test(key) || SECRET_KEY_SUBSTR.test(key);
+}
+
 /**
- * Retourne une copie de process.env sans les env vars qui contiennent des
- * creds adapter chargées dynamiquement depuis la DB. À utiliser à la
- * place de `{...process.env}` dans tout spawn de sous-processus.
+ * Retourne une copie de process.env sans les env vars qui ressemblent à des
+ * creds (liste explicite ∪ motif). À utiliser à la place de `{...process.env}`
+ * dans TOUT spawn de sous-processus (terminal, pod, classroom).
  *
- * Les credentials de boot (.env du repo) restent dans cette copie : on ne
- * filtre que les vars listées ici. Si tu ajoutes un adapter à
- * ADAPTER_ENV_VAR dans routes.ts/bootstrap.ts, pense à ajouter sa var ici.
+ * `extra` est appliqué APRÈS le scrub : un appelant qui a légitimement besoin
+ * d'injecter une clé (ex: classroom → LLM CLI) la passe explicitement et elle
+ * survit (override volontaire et tracé).
  */
 export function scrubbedEnv(extra: NodeJS.ProcessEnv | Record<string, string> = {}): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of ADAPTER_SECRET_ENV_VARS) {
-    delete out[k];
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (isSecretEnvKey(k)) continue;
+    out[k] = v;
   }
   return { ...out, ...extra };
 }
 
-/** Pour tests. */
+/** Pour tests (liste explicite seulement ; le scrub réel inclut aussi le motif). */
 export function listScrubbed(): readonly string[] {
   return ADAPTER_SECRET_ENV_VARS;
 }
