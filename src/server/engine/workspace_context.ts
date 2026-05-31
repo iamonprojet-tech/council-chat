@@ -39,6 +39,17 @@ const ENGINE_TOOL_IDS: readonly string[] = [
   "github.GITHUB_LIST_REPOSITORY_ISSUES",
   "github.GITHUB_GET_A_PULL_REQUEST",
   "github.GITHUB_LIST_PULL_REQUESTS",
+  // Colonne OS — Gmail LECTURE (requires_confirm=false dans PER_TOOL_REQUIRES_CONFIRM,
+  // sans external_write) : "boby, récupère mes mails non lus et écris un résumé".
+  // Les écritures Gmail (SEND/DRAFT/REPLY/MODIFY) héritent requires_confirm=true au
+  // niveau server → auto-exclues ici (gate humain via mode Agentique). Même pattern
+  // que github : lectures dans le moteur, écritures gatées.
+  "gmail.GMAIL_FETCH_EMAILS",
+  "gmail.GMAIL_SEARCH_EMAILS",
+  "gmail.GMAIL_FETCH_MESSAGE_BY_ID",
+  "gmail.GMAIL_GET_THREAD",
+  "gmail.GMAIL_LIST_LABELS",
+  "gmail.GMAIL_GET_PROFILE",
   "tavily.search",
   "gh.create_pr",
   "gh.issue",
