@@ -1354,7 +1354,7 @@ console.log("\n[15] Pre-execution sandbox — worktree isolé (Phase 2.1)");
     createSandboxWorktree, autoCommitWorktree, captureDiff, captureDiffStats,
     listChangedFiles, cleanupSandboxWorktree, currentBranch, currentSha,
   } = await import("./sandbox/git_sandbox.ts");
-  const { addAllowedRoot } = await import("./executor.ts");
+  const { addAllowedRoot, removeAllowedRoot } = await import("./executor.ts");
 
   const tmp = mkdtempSync(join(tmpdir(), "boby-sandbox-test-"));
   try {
@@ -1432,6 +1432,10 @@ console.log("\n[15] Pre-execution sandbox — worktree isolé (Phase 2.1)");
     }
     check("verifyProjectPath rejette hors allowlist", threwForBadPath);
   } finally {
+    // Le smoke peut tourner contre le DB prod (pas d'isolation BOBY_DB_PATH ici) :
+    // retirer la racine éphémère ajoutée plus haut, sinon elle fuit à jamais dans
+    // `executor_allowed_roots` (entrée morte → pollution + confused-deputy latent).
+    try { removeAllowedRoot(tmp); } catch { /* ok */ }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* ok */ }
   }
 }

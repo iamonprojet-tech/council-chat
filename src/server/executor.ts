@@ -43,15 +43,23 @@ const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
 const now = (): string => new Date().toISOString();
 
 // --- Allowlist des dossiers projets ----------------------------------------
-export function allowedRoots(): string[] {
-  const fromEnv = (process.env.EXECUTOR_ALLOWED_ROOTS || "")
-    .split(":")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const fromSettings = (getSetting("executor_allowed_roots") || "")
+
+/**
+ * Tokenise une liste de racines stockée. Séparateurs acceptés : `:` (convention
+ * env) ou newline (convention setting). UNE seule source de tokenisation pour
+ * read (allowedRoots) ET write (add/remove/prune) : sinon une entrée vue par la
+ * validation peut être impossible à retirer (mismatch de séparateur).
+ */
+function parseRoots(raw: string | null | undefined): string[] {
+  return (raw || "")
     .split(/[:\n]/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+export function allowedRoots(): string[] {
+  const fromEnv = parseRoots(process.env.EXECUTOR_ALLOWED_ROOTS);
+  const fromSettings = parseRoots(getSetting("executor_allowed_roots"));
   return [...new Set([...fromEnv, ...fromSettings])];
 }
 
@@ -65,12 +73,63 @@ export function setAutoVerify(on: boolean): void {
 }
 
 export function addAllowedRoot(path: string): void {
-  const current = (getSetting("executor_allowed_roots") || "")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const current = parseRoots(getSetting("executor_allowed_roots"));
   const next = [...new Set([...current, resolve(path)])];
   setSetting("executor_allowed_roots", next.join("\n"));
+}
+
+/**
+ * Retire un chemin de l'allowlist (symétrique d'addAllowedRoot). Match sur le
+ * chemin résolu, donc passer la même valeur qu'à l'ajout. No-op si absent.
+ * Indispensable au nettoyage : un appelant qui ajoute une racine éphémère
+ * (smoke/test, sandbox jetable) DOIT la retirer après usage, sinon l'entrée
+ * morte fuit dans le setting persistant `executor_allowed_roots`.
+ */
+export function removeAllowedRoot(path: string): void {
+  const target = resolve(path);
+  const current = parseRoots(getSetting("executor_allowed_roots"));
+  const next = current.filter((r) => r !== target);
+  if (next.length !== current.length) {
+    setSetting("executor_allowed_roots", next.join("\n"));
+  }
+}
+
+/**
+ * True si le chemin est DÉFINITIVEMENT absent (ENOENT/ENOTDIR). Une erreur
+ * d'accès transitoire (EACCES, EIO, mount lent/démonté) renvoie false : on ne
+ * purge JAMAIS une racine qui pourrait revenir — sinon un incident FS passager
+ * effacerait une racine légitime de l'allowlist.
+ */
+function pathDefinitelyGone(p: string): boolean {
+  try {
+    realpathSync.native(p);
+    return false;
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
+/**
+ * Élague les racines DÉFINITIVEMENT disparues (ENOENT/ENOTDIR) : elles ne
+ * peuvent plus jamais valider (isPathAllowed les rejette déjà) mais polluent
+ * l'allowlist persistante. Conserve les racines temporairement inaccessibles
+ * (perms, mount) — voir pathDefinitelyGone. Renvoie la liste retirée.
+ * Maintenance manuelle (non câblée au boot) ; sûr car strictement réducteur et
+ * ne retire que ce qui n'apportait déjà aucune capacité.
+ */
+export function pruneMissingAllowedRoots(): string[] {
+  const current = parseRoots(getSetting("executor_allowed_roots"));
+  const kept: string[] = [];
+  const removed: string[] = [];
+  for (const r of current) {
+    if (pathDefinitelyGone(r)) removed.push(r);
+    else kept.push(r);
+  }
+  if (removed.length > 0) {
+    setSetting("executor_allowed_roots", kept.join("\n"));
+  }
+  return removed;
 }
 
 /** realpath (résout les symlinks) ; null si le chemin n'existe pas. */
