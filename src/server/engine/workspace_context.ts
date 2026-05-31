@@ -48,7 +48,16 @@ const ENGINE_TOOL_IDS: readonly string[] = [
 /** Bundle d'outils curé pour la boucle agentique du moteur (injecté via toolSpecs). */
 export function buildEngineToolSpecs(): ToolSpecBundle {
   const want = new Set(ENGINE_TOOL_IDS);
-  const ready = listAll().filter((e) => want.has(e.tool_id) && e.install_status === "ready");
+  const ready = listAll().filter(
+    (e) =>
+      want.has(e.tool_id) &&
+      e.install_status === "ready" &&
+      // Robustesse : le moteur est AUTONOME sur les outils safe ; la pause humaine
+      // = l'approbation du PATCH livré (Phase 4), pas des appels d'outils. On EXCLUT
+      // donc les outils requires_confirm (sinon la boucle pause et le moteur, qui ne
+      // gère pas la reprise, erre). Ils restent dispo en mode Agentique (pause→Bibi).
+      !e.requires_confirm,
+  );
   // Tri selon l'ordre de priorité ENGINE_TOOL_IDS (write_file en tête).
   ready.sort((a, b) => ENGINE_TOOL_IDS.indexOf(a.tool_id) - ENGINE_TOOL_IDS.indexOf(b.tool_id));
   return buildToolSpecsFromEntries(ready);
@@ -139,10 +148,11 @@ export function buildWorkspaceSystemPrefix(ws: EngineWorkspace): string {
     `Pour créer ou modifier des fichiers, utilise les outils filesystem.* (write_file, ` +
     `create_directory, read_text_file, list_directory) avec des chemins ABSOLUS situés ` +
     `SOUS ${ws.repoPath}. Ne tente jamais d'écrire hors de ce dossier (c'est bloqué). ` +
-    `Tu peux aussi chercher sur le web (tavily.search), LIRE des issues/repos GitHub ` +
-    `(github.GITHUB_GET_AN_ISSUE, github.GITHUB_GET_REPOSITORY_CONTENT…) pour comprendre ` +
-    `la tâche, et lancer les tests (npm.test) pour VÉRIFIER ton travail avant de conclure. ` +
-    `Si un test échoue, corrige (tu es en boucle self-healing). Quand l'objectif est atteint ` +
-    `et vérifié, conclus en texte : un humain relira ton diff avant livraison.`
+    `Tu peux aussi chercher sur le web (tavily.search) et LIRE des issues/repos GitHub ` +
+    `(github.GITHUB_GET_AN_ISSUE, github.GITHUB_GET_REPOSITORY_CONTENT…) pour comprendre la ` +
+    `tâche. Tu travailles de façon AUTONOME (aucun outil ne demande de confirmation ici). ` +
+    `Relis tes fichiers (read_text_file) pour vérifier ta cohérence avant de conclure. Quand ` +
+    `l'objectif est atteint, conclus en texte : le council relira ton diff et un humain ` +
+    `l'approuvera avant livraison.`
   );
 }
