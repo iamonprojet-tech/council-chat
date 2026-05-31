@@ -38,4 +38,16 @@ describe("routeIntent", () => {
     assert.equal(routeIntent("que penses-tu de cette archi ?").kind, "answer");
     assert.equal(routeIntent("Bonjour").kind, "answer");
   });
+  // Fix review : questions contenant un verbe d'action → answer (pas act).
+  it("kind=answer sur une question MÊME avec un verbe d'action", () => {
+    assert.equal(routeIntent("Explique comment créer un test unitaire en Python").kind, "answer");
+    assert.equal(routeIntent("Pourquoi devrait-on refactoriser ce code ?").kind, "answer");
+    assert.equal(routeIntent("Comment implémenter un cache LRU ?").kind, "answer");
+    assert.equal(routeIntent("faut-il déployer maintenant ?").kind, "answer");
+    assert.equal(routeIntent("Je veux refactoriser ce code, quels risques ?").kind, "answer");
+  });
+  it("kind=act sur un impératif clair sans marqueur de question", () => {
+    assert.equal(routeIntent("crée le fichier config.json").kind, "act");
+    assert.equal(routeIntent("corrige le bug et ouvre une pr").kind, "act");
+  });
 });

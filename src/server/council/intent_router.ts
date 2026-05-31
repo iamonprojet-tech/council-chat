@@ -33,7 +33,17 @@ const ACTION_KEYWORDS: string[] = [
   "mets à jour", "met à jour", "update ", "renomme", "déplace", "deplace", "configure",
 ];
 
+// Une QUESTION / demande d'explication reste "answer" MÊME si elle contient un
+// verbe d'action (ex: "explique comment CRÉER un test" → answer, pas act). On
+// garde-fou en tête de detectKind pour éviter les faux positifs (review OS spine).
+const QUESTION_START =
+  /^\s*(comment|pourquoi|quel|quelle|quels|quelles|qu['e’ ]|est[- ]ce|c'?est quoi|explique|dis[- ]moi|décris|decris|montre[- ]moi|que penses|que pense|peux[- ]tu|à quoi|a quoi|faut[- ]il|when|why|how|what|which|explain|describe|tell me|should i)\b/i;
+
 function detectKind(t: string): IntentKind {
+  const trimmed = t.trim();
+  // 1. Marqueur interrogatif explicite OU début interrogatif/explicatif → answer.
+  if (trimmed.includes("?") || QUESTION_START.test(trimmed)) return "answer";
+  // 2. Sinon, un mot-clé d'action/intention de faire → act.
   for (const kw of ACTION_KEYWORDS) {
     if (t.includes(kw)) return "act";
   }
