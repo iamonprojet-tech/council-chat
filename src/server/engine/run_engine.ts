@@ -24,7 +24,8 @@ import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { withMemoryPrefix } from "../memory/inject.ts";
 import { withBobyContextPrefix } from "../prompts/boby_context.ts";
 import { isEngineReviewEnabled } from "./config.ts";
-import { runWorkspaceVerify, isVerifyEnabled } from "./verify_step.ts";
+import { runWorkspaceVerify, isVerifyEnabled, type VerifyResult } from "./verify_step.ts";
+import { runVerifyFixLoop, getAutofixMaxAttempts, buildFixGoal } from "./autofix.ts";
 import {
   createEngineRun,
   updateEngineRun,
@@ -59,6 +60,8 @@ export interface RunEngineOptions {
   driver?: ToolDriver;
   dispatch?: LoopDispatchFn;
   workspaceProvider?: (o: { projectId?: string | null; goal: string }) => Promise<EngineWorkspace>;
+  /** Injection tests (4.1) : runner de vérification. Défaut runWorkspaceVerify. */
+  verifyRunner?: (repoPath: string, signal?: AbortSignal) => Promise<VerifyResult>;
 }
 
 // Dry-run : aucun outil réel exécuté.
@@ -243,24 +246,62 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: execOk ? "done" : "error" });
     if (result.final_text) push(`\n\n${result.final_text}`);
 
-    // ── PHASE 2.5 — VERIFY : lance les tests/build du workspace (« voir si erreur
-    //    avant le réel »). Informatif : n'empêche pas la livraison (le patch reste
-    //    gaté par Bibi), mais le résultat est affiché + tracé + passé à la revue. ──
+    // ── PHASE 2.5 — VERIFY + AUTO-FIX (4.1) : lance les tests/build, et si rouge,
+    //    re-exécute l'agent avec la sortie d'échec → re-verify, borné
+    //    (engine.autofix.max_attempts, défaut 2). « Itère jusqu'au vert ». La
+    //    livraison reste gatée par Bibi ; chaque tour de fix est borné par le
+    //    kill-switch coût (6.A.1). ──
     if (!opts.testMode && execOk && isVerifyEnabled()) {
       opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "started" });
       push("\n\n🧪 Vérification (tests/build)…");
       try {
-        const verify = await runWorkspaceVerify(ws.repoPath, opts.signal);
-        if (!verify.ran) {
-          push(` ${verify.summary}.`);
-          opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "done" });
-        } else {
-          const tail = verify.summary.slice(-500).trim();
-          const iso = verify.isolated ? "🔒 isolé" : "⚠️ hôte";
-          push(`\n   \`${verify.command}\` (${iso}) → ${verify.ok ? "✅ PASS" : "❌ ÉCHEC"}${tail ? `\n   \`\`\`\n${tail}\n   \`\`\`` : ""}`);
-          insertAuditEvent("engine.verify", "engine", { run_id: run.id, command: verify.command, ok: verify.ok, isolated: verify.isolated });
-          opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: verify.ok ? "done" : "error" });
+        const verifyRunner = opts.verifyRunner ?? runWorkspaceVerify;
+        const fix = await runVerifyFixLoop({
+          maxAttempts: getAutofixMaxAttempts(),
+          signal: opts.signal,
+          verify: (sig) => verifyRunner(ws.repoPath, sig),
+          buildFixGoal: (v, n) => buildFixGoal(buildWorkspaceSystemPrefix(ws), v, n),
+          reExecuteAgent: async (fixGoal, n) => {
+            push(`\n\n🔧 Auto-fix (tentative ${n})…\n`);
+            const fixRun = createRun({ user_id: "bibi", conversation_id: convId, goal: fixGoal, model: driver.model });
+            const r = await runAgenticLoop({
+              goal: fixGoal,
+              user_id: "bibi",
+              conversation_id: convId,
+              driver,
+              signal: opts.signal,
+              maxIterations: opts.maxAgentIterations,
+              toolSpecs: buildEngineToolSpecs(),
+              dispatch: opts.dispatch,
+              recorder: dbRecorder(fixRun.id),
+              onToolEvent: (e) => {
+                const label = e.tool_id ?? e.fn_name;
+                const v = e.blocked_by_safety ? "🛡️ bloqué" : e.ok ? "✓" : `✗ ${(e.error ?? "").slice(0, 80)}`;
+                push(`\n  🔧 ${label} ${v}`);
+              },
+            });
+            insertAuditEvent("engine.autofix", "engine", { run_id: run.id, attempt: n, fix_status: r.status, agentic_run_id: fixRun.id });
+            return { status: r.status };
+          },
+          onEvent: (e) => {
+            if (e.kind !== "verify" || !e.verify) return;
+            const v = e.verify;
+            if (!v.ran) {
+              push(` ${v.summary}.`);
+              return;
+            }
+            const tail = v.summary.slice(-500).trim();
+            const iso = v.isolated ? "🔒 isolé" : "⚠️ hôte";
+            const att = e.attempt > 0 ? ` (après fix ${e.attempt})` : "";
+            push(`\n   \`${v.command}\`${att} (${iso}) → ${v.ok ? "✅ PASS" : "❌ ÉCHEC"}${tail ? `\n   \`\`\`\n${tail}\n   \`\`\`` : ""}`);
+            insertAuditEvent("engine.verify", "engine", { run_id: run.id, command: v.command, ok: v.ok, isolated: v.isolated, attempt: e.attempt });
+          },
+        });
+        if (fix.attempts > 0) {
+          push(`\n   ↳ auto-fix : ${fix.attempts} tentative(s) → ${fix.outcome === "pass" ? "✅ vert" : "toujours rouge, livraison gatée (revue humaine)"}.`);
         }
+        const finalOk = fix.verify?.ok ?? true;
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: finalOk ? "done" : "error" });
       } catch (err) {
         insertAuditEvent("engine.verify_error", "engine", { run_id: run.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
         push("\n   _(vérification indisponible)_");
