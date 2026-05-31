@@ -26,4 +26,28 @@ describe("routeIntent", () => {
     const r = routeIntent("compare, versus, faut-il, lequel, décide");
     assert.ok(r.confidence > 0 && r.confidence <= 1);
   });
+
+  // Colonne OS — kind answer vs act
+  it("kind=act sur une requête d'action/build", () => {
+    assert.equal(routeIntent("crée un fichier README et commit").kind, "act");
+    assert.equal(routeIntent("corrige le bug dans auth.ts").kind, "act");
+    assert.equal(routeIntent("déploie l'app").kind, "act");
+  });
+  it("kind=answer sur une question/conseil", () => {
+    assert.equal(routeIntent("c'est quoi la différence entre X et Y ?").kind, "answer");
+    assert.equal(routeIntent("que penses-tu de cette archi ?").kind, "answer");
+    assert.equal(routeIntent("Bonjour").kind, "answer");
+  });
+  // Fix review : questions contenant un verbe d'action → answer (pas act).
+  it("kind=answer sur une question MÊME avec un verbe d'action", () => {
+    assert.equal(routeIntent("Explique comment créer un test unitaire en Python").kind, "answer");
+    assert.equal(routeIntent("Pourquoi devrait-on refactoriser ce code ?").kind, "answer");
+    assert.equal(routeIntent("Comment implémenter un cache LRU ?").kind, "answer");
+    assert.equal(routeIntent("faut-il déployer maintenant ?").kind, "answer");
+    assert.equal(routeIntent("Je veux refactoriser ce code, quels risques ?").kind, "answer");
+  });
+  it("kind=act sur un impératif clair sans marqueur de question", () => {
+    assert.equal(routeIntent("crée le fichier config.json").kind, "act");
+    assert.equal(routeIntent("corrige le bug et ouvre une pr").kind, "act");
+  });
 });

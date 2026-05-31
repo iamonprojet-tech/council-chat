@@ -31,6 +31,14 @@ const ENGINE_TOOL_IDS: readonly string[] = [
   "filesystem.read_text_file",
   "filesystem.list_directory",
   "filesystem.search_files",
+  // Portée dev (colonne OS) : LIRE issues/repos/PRs pour "lis l'issue → corrige → PR"
+  // (lectures no-confirm). Les écritures restent requires_confirm (pause → Bibi).
+  "github.GITHUB_GET_AN_ISSUE",
+  "github.GITHUB_GET_A_REPOSITORY",
+  "github.GITHUB_GET_REPOSITORY_CONTENT",
+  "github.GITHUB_LIST_REPOSITORY_ISSUES",
+  "github.GITHUB_GET_A_PULL_REQUEST",
+  "github.GITHUB_LIST_PULL_REQUESTS",
   "tavily.search",
   "gh.create_pr",
   "gh.issue",
@@ -131,7 +139,10 @@ export function buildWorkspaceSystemPrefix(ws: EngineWorkspace): string {
     `Pour créer ou modifier des fichiers, utilise les outils filesystem.* (write_file, ` +
     `create_directory, read_text_file, list_directory) avec des chemins ABSOLUS situés ` +
     `SOUS ${ws.repoPath}. Ne tente jamais d'écrire hors de ce dossier (c'est bloqué). ` +
-    `Tu peux aussi chercher sur le web (tavily.search) si besoin. Quand l'objectif est ` +
-    `atteint, conclus en texte : un humain relira ton diff avant livraison.`
+    `Tu peux aussi chercher sur le web (tavily.search), LIRE des issues/repos GitHub ` +
+    `(github.GITHUB_GET_AN_ISSUE, github.GITHUB_GET_REPOSITORY_CONTENT…) pour comprendre ` +
+    `la tâche, et lancer les tests (npm.test) pour VÉRIFIER ton travail avant de conclure. ` +
+    `Si un test échoue, corrige (tu es en boucle self-healing). Quand l'objectif est atteint ` +
+    `et vérifié, conclus en texte : un humain relira ton diff avant livraison.`
   );
 }

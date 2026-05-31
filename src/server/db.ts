@@ -743,7 +743,7 @@ db.exec(`
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
-export type Mode = "direct" | "group" | "debate" | "discussion" | "boss" | "agentique" | "projet";
+export type Mode = "direct" | "group" | "debate" | "discussion" | "boss" | "agentique" | "projet" | "boby";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
 
 export interface Conversation {

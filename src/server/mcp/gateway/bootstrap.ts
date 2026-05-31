@@ -181,6 +181,10 @@ const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
 function installStatusFor(sid: McpServerId): InstallStatus {
   if (sid === "e2b") return process.env.E2B_API_KEY ? "ready" : "pending";
   if (sid === "gmail") return process.env.COMPOSIO_GMAIL_MCP_URL ? "ready" : "pending";
+  // github (Composio) : "ready" seulement si l'URL MCP est fournie, sinon l'IA
+  // recevrait des outils github non-connectés qui échouent à l'appel (502) et
+  // gaspillent des itérations. cf review OS spine.
+  if (sid === "github") return process.env.COMPOSIO_GITHUB_MCP_URL ? "ready" : "pending";
   return "ready";
 }
 
