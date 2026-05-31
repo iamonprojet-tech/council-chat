@@ -82,8 +82,21 @@ echo "[backup] HMAC : $MAC"
 #   - R2_BACKUP_KEY       : access key id
 #   - R2_BACKUP_SECRET    : secret access key
 #
-# Si une de ces 4 vars est absente, on skip silencieusement (backup local
-# reste utilisable). Code non bloquant : on n'interrompt pas le script.
+# 6.A.4 — Plus de skip SILENCIEUX (perte totale possible si wipe VPS). Politique
+# dual-track via BACKUP_REQUIRE_OFFSITE (défaut 0) :
+#   - 0 (perso)          : si pas d'off-site → backup local SEUL mais WARNING LOUD
+#                          (jamais un faux "succès"), marqueur explicite OFF-SITE: NON.
+#   - 1 (produit/régulé) : off-site OBLIGATOIRE → exit≠0 si R2 absent / aws manquant.
+# NB : l'upload est déjà fail-loud (set -o pipefail + set -e : un `aws s3 cp` qui
+# échoue interrompt le script même à travers `| tail`).
+REQUIRE_OFFSITE="${BACKUP_REQUIRE_OFFSITE:-0}"
+offsite_missing() {
+  if [[ "$REQUIRE_OFFSITE" == "1" ]]; then
+    echo "[backup] ÉCHEC: BACKUP_REQUIRE_OFFSITE=1 mais off-site indisponible ($1). Backup local conservé, script en erreur." >&2
+    exit 1
+  fi
+  echo "[backup] ⚠️ OFF-SITE: NON ($1) — backup LOCAL SEUL. Perte TOTALE possible si le VPS est wipé. Configure R2 (+ BACKUP_REQUIRE_OFFSITE=1)." >&2
+}
 if [[ -n "${R2_BACKUP_ENDPOINT:-}" && -n "${R2_BACKUP_BUCKET:-}" && -n "${R2_BACKUP_KEY:-}" && -n "${R2_BACKUP_SECRET:-}" ]]; then
   if command -v aws >/dev/null 2>&1; then
     # Configure AWS CLI inline (jamais persisté dans ~/.aws/).
@@ -99,10 +112,10 @@ if [[ -n "${R2_BACKUP_ENDPOINT:-}" && -n "${R2_BACKUP_BUCKET:-}" && -n "${R2_BAC
     aws s3 cp "$MAC" "s3://$R2_BACKUP_BUCKET/$STAMP.sqlite.enc.hmac" \
       --endpoint-url "$R2_BACKUP_ENDPOINT" \
       --no-progress 2>&1 | tail -2
-    echo "[backup] R2 upload OK → s3://$R2_BACKUP_BUCKET/$STAMP.sqlite.enc"
+    echo "[backup] OFF-SITE: OUI → s3://$R2_BACKUP_BUCKET/$STAMP.sqlite.enc"
   else
-    echo "[backup] R2 vars set mais aws CLI absent. Skip upload off-site." >&2
+    offsite_missing "R2 configuré mais aws CLI absent"
   fi
 else
-  echo "[backup] R2_BACKUP_* env vars absentes. Backup local seul (à durcir : configurer R2)." >&2
+  offsite_missing "R2_BACKUP_* env vars absentes"
 fi
