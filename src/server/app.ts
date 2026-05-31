@@ -1311,7 +1311,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!patch) return reply.code(404).send({ error: "Patch introuvable" });
     const project = getProject(patch.project_id);
     if (!project) return reply.code(404).send({ error: "Projet introuvable" });
-    const { commitMessage } = (req.body ?? {}) as { commitMessage?: string };
+    const { commitMessage, allowFlaggedDiff } = (req.body ?? {}) as {
+      commitMessage?: string;
+      allowFlaggedDiff?: boolean;
+    };
     try {
       const result = await applyPatchProposal({
         project,
@@ -1320,6 +1323,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         commitMessage: typeof commitMessage === "string" && commitMessage.length > 0
           ? commitMessage
           : undefined,
+        // Override explicite (second acte humain) pour forcer un diff flaggé.
+        allowFlaggedDiff: allowFlaggedDiff === true,
       });
       return { ok: true, ...result };
     } catch (err) {

@@ -24,6 +24,7 @@ import {
 } from "../db.ts";
 import { assertWriteAllowed } from "./guards.ts";
 import { getRepoHead } from "./workspace.ts";
+import { scanToolOutput } from "../security/tool_output_guard.ts";
 import {
   applyPatchInSandbox,
   type ApplyInSandboxResult,
@@ -67,6 +68,13 @@ export interface ApplyInput {
   }) => Promise<ApplyInSandboxResult>;
   /** Commit message ; defaut "patch: <title>". */
   commitMessage?: string;
+  /**
+   * Override HUMAIN explicite : applique malgré un diff flaggé "dangerous" par
+   * le garde anti-injection indirecte (6.A.2). Réservé aux cas légitimes (ex.
+   * self-edit d'un fichier de patterns de sécurité, qui matche par nature).
+   * Toujours audité avec `overridden:true`.
+   */
+  allowFlaggedDiff?: boolean;
 }
 
 export interface ApplyResult {
@@ -95,6 +103,41 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
       patchProject: input.patch.project_id,
       project: input.project.id,
     });
+  }
+
+  // 1bis. Scan anti-injection INDIRECTE du diff (6.A.2). Chaîne d'attaque
+  //       fermée ici : email/issue piégé → l'agent écrit un diff malveillant
+  //       → Bibi approuve un diff illisible à 500 lignes → appliqué. `git apply
+  //       --check` ne valide QUE le format, jamais le contenu. On scanne le
+  //       diff AVANT toute interaction sandbox. Sur "dangerous" → blocage, sauf
+  //       override humain explicite (audité). Toujours audité si flaggé.
+  const diffScan = scanToolOutput(input.patch.diff_text);
+  if (diffScan.flagged) {
+    const overridden = diffScan.dangerous && input.allowFlaggedDiff === true;
+    insertAuditEvent("security.patch_diff_flagged", input.actor ?? "user", {
+      patchId: input.patch.id,
+      projectId: input.project.id,
+      slug: input.project.slug,
+      verdict: diffScan.verdict,
+      asi01Level: diffScan.asi01Level,
+      asi01Hits: diffScan.asi01Hits,
+      injectionScore: diffScan.injectionScore,
+      injectionCategories: [...new Set(diffScan.injectionHits.map((h) => h.category))],
+      reasons: diffScan.reasons,
+      overridden,
+    });
+    if (diffScan.dangerous && input.allowFlaggedDiff !== true) {
+      throw new PatchApplyError("diff bloqué: motif d'injection indirecte détecté", {
+        patchId: input.patch.id,
+        verdict: diffScan.verdict,
+        asi01Hits: diffScan.asi01Hits,
+        injectionCategories: [...new Set(diffScan.injectionHits.map((h) => h.category))],
+        reasons: diffScan.reasons,
+        hint:
+          "Revue humaine requise. Si le diff est légitime (ex. édition d'un fichier " +
+          "de patterns de sécurité), ré-appliquer avec allowFlaggedDiff=true.",
+      });
+    }
   }
 
   // 2. Gate write — toutes les conditions PR3+PR5 (sandbox ready inclus).

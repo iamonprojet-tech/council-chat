@@ -34,7 +34,9 @@ export type LogKind =
   // P1 v1 (frontier) — boucle agentique self-healing
   | "agentic"
   // Boby builder — moteur multi-IA générique (mode 'projet')
-  | "engine";
+  | "engine"
+  // Garde anti-injection indirecte sur les sorties d'outils (item #1)
+  | "security";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
   // Redaction systématique avant toute écriture.
