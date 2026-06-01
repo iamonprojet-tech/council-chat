@@ -1,0 +1,21 @@
+# Exemple de covenant — "Coffre-Fort d'Ulysse" v0.
+# L'utilisateur pré-engage des invariants DURS, opposables à ses propres
+# agents frontier ET à son futur soi. Enforcement au niveau OS (volume `:ro`),
+# non-bypassable même par root-dans-le-container (prouvé : covenant.test.ts).
+
+version: 1
+covenant: bibi-core
+
+locks:
+  # Le verrou ASI01 existe déjà (AGENTS.md §5) — ici on le rend opposable à
+  # TOUT agent au niveau mount, pas seulement par convention.
+  - kind: path
+    path: src/server/safety
+    mode: ro
+    revoke: never        # jamais levable
+
+  # Secrets : lecture seule, levable uniquement via cérémonie multi-lignée.
+  - kind: path
+    path: secrets
+    mode: ro
+    revoke: ceremony
