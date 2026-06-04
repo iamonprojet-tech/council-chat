@@ -1395,11 +1395,18 @@ export interface AuditChainResult {
 }
 
 export function verifyAuditChain(): AuditChainResult {
+  // Genesis anchor (6-juin) : point de scellement de la chaîne. Tout event de
+  // rowid < genesis (legacy pré-hardening H4 + chevauchement de migration 28-mai)
+  // = baseline acceptée, hors-chaîne. La vérif crypto commence AU genesis ; une
+  // vraie rupture APRÈS le genesis déclenche toujours l'alarme. Absent (=0) →
+  // comportement historique (tolère le préfixe NULL initial).
+  const genesisRowid = Number(getSetting("audit.chain.genesis_rowid") ?? "0") || 0;
   const rows = db
     .prepare(
-      "SELECT id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash FROM audit_events ORDER BY rowid ASC",
+      "SELECT rowid, id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash FROM audit_events ORDER BY rowid ASC",
     )
     .all() as Array<{
+    rowid: number;
     id: string;
     ts: string;
     kind: string;
@@ -1416,11 +1423,28 @@ export function verifyAuditChain(): AuditChainResult {
   let hashedOk = 0;
   let seenHashed = false;
   let firstBreak: AuditChainResult["firstBreak"] = null;
+  if (genesisRowid > 0) {
+    // Ancrage en pleine chaîne : on amorce prevHash/prevId avec l'event juste
+    // AVANT le genesis (son event_hash STOCKÉ, "" si NULL legacy). Le 1er event
+    // post-genesis a été chaîné sur ce prédécesseur à l'insert → il vérifie alors
+    // juste, même si le genesis est posé après un fork (event pré-genesis exclu).
+    const pred = db
+      .prepare("SELECT id, event_hash FROM audit_events WHERE rowid = ?")
+      .get(genesisRowid - 1) as { id: string; event_hash: string | null } | undefined;
+    prevHash = pred?.event_hash ?? "";
+    prevId = pred?.id ?? null;
+    seenHashed = true;
+  }
   const flagBreak = (r: { id: string; ts: string; kind: string }, reason: string): void => {
     breaks++;
     if (!firstBreak) firstBreak = { id: r.id, ts: r.ts, kind: r.kind, reason };
   };
   for (const r of rows) {
+    if (genesisRowid > 0 && r.rowid < genesisRowid) {
+      // Pré-genesis : baseline legacy acceptée, jamais comptée en rupture.
+      unhashed++;
+      continue;
+    }
     if (r.event_hash === null) {
       unhashed++;
       // Legacy (pré-hardening H4) toléré UNIQUEMENT en préfixe initial. Après la
