@@ -40,7 +40,7 @@ export class KimiCliConnector implements Connector {
       connectorId: this.id,
       internal: flattenPrompt(req, {
         name: this.displayName,
-        model: "Kimi via CLI Moonshot (modèle = défaut du CLI kimi)",
+        model: "Kimi K2.6 (CLI Kimi Code — kimi-for-coding = K2.6)",
       }),
     };
   }

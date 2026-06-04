@@ -1,9 +1,9 @@
 // MiniMax connector — route OpenRouter (remplace Llama/Hermes le 30-mai, décision
 // Bibi : Llama hallucinait des tool_id + son propre modèle).
 //
-// Modèle : minimax/minimax-m2.7 — dernière itération de la lignée M2 de MiniMax
-// (m2 → 2.1 → 2.5 → 2.7), forte en agentic/code, ctx 204K. Reasoning natif via
-// reasoning.effort (capté par streamOpenAICompatible). Override env.
+// Modèle : minimax/minimax-m3 — la plus récente de la lignée MiniMax au 4-juin
+// (m2 → 2.1 → 2.5 → 2.7 → m3, vérifié dernier sur le catalogue OpenRouter), forte
+// en agentic/code. Reasoning natif via reasoning.effort. Override via env.
 
 import type {
   AskRequest,
@@ -24,7 +24,7 @@ import {
 const DIRECT_KEY = process.env.MINIMAX_API_KEY || "";
 const DIRECT_BASE = "https://api.minimax.io/v1";
 const DIRECT_MODEL = "MiniMax-M2.7";
-const OR_MODEL = process.env.MINIMAX_OPENROUTER_MODEL || "minimax/minimax-m2.7";
+const OR_MODEL = process.env.MINIMAX_OPENROUTER_MODEL || "minimax/minimax-m3";
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();

@@ -12,8 +12,10 @@
 //     membre du council ne doit exécuter aucun outil),
 //   - timeout 120s + erreur propre (le circuit breaker du council prend le relais).
 //
-// Modèle par défaut : gemini-2.5-flash (rapide, thinking auto-modulé par le
-// modèle). Override via GEMINI_CLI_MODEL (ex: gemini-2.5-pro pour la profondeur).
+// Modèle : par défaut on laisse la CLI choisir SON défaut (= gemini-3, le meilleur
+// dispo sur l'abo au 4-juin ; vérifié actif). ⚠️ gemini-3 a un quota plus serré que
+// 2.5 — s'il sature sous la charge du council, pin GEMINI_CLI_MODEL=gemini-2.5-flash
+// (stable, rapide) pour repli immédiat sans redéploiement.
 import { tmpdir } from "node:os";
 import type {
   AskRequest,
@@ -26,7 +28,7 @@ import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts"
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
-const CLI_MODEL = process.env.GEMINI_CLI_MODEL || "gemini-2.5-flash";
+const CLI_MODEL = process.env.GEMINI_CLI_MODEL || ""; // vide = défaut CLI (gemini-3)
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
@@ -50,7 +52,7 @@ export class GeminiCliConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${CLI_MODEL} (Gemini CLI, abonnement)`,
+          model: `${CLI_MODEL || "gemini-3 (défaut CLI)"} (Gemini CLI, abonnement)`,
         }),
       },
     };
@@ -63,9 +65,14 @@ export class GeminiCliConnector implements Connector {
     // éphémère NON « trusted » → sans ça la CLI force approval=default et échoue
     // (code 55, vérifié en prod). --skip-trust + --approval-mode plan = read-only,
     // non-bloquant. runCliStream ne yield QUE stdout (warnings sur stderr).
+    // CLI_MODEL vide → on n'ajoute pas -m → la CLI prend son modèle par défaut
+    // (gemini-3, le meilleur dispo sur l'abo). Pinné seulement si GEMINI_CLI_MODEL set.
+    const args = CLI_MODEL
+      ? ["-m", CLI_MODEL, "--skip-trust", "--approval-mode", "plan", "-p", prompt]
+      : ["--skip-trust", "--approval-mode", "plan", "-p", prompt];
     for await (const chunk of runCliStream(
       CLI,
-      ["-m", CLI_MODEL, "--skip-trust", "--approval-mode", "plan", "-p", prompt],
+      args,
       { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.gemini) },
     )) {
       if (chunk) yield { delta: chunk };

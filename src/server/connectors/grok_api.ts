@@ -47,7 +47,7 @@ export class GrokApiConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `grok (CLI xAI, reasoning ${REASONING})`,
+          model: `grok-build (Grok CLI xAI, reasoning ${REASONING})`,
         }),
       },
     };
