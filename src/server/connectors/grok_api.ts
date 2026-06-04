@@ -21,9 +21,10 @@ import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts"
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GROK_CLI || "grok";
-// Effort de raisonnement (flag CLI : --reasoning-effort, PAS --effort).
-// "high" = la valeur de Grok pour le council ; override via GROK_REASONING_EFFORT.
-const REASONING = process.env.GROK_REASONING_EFFORT || "high";
+// Effort de raisonnement (flag CLI : --reasoning-effort). "low" par défaut pour
+// ÉCONOMISER le crédit de l'abo xAI (grok-build à "high" = cher par appel). Bump
+// via GROK_REASONING_EFFORT="high" seulement si une mission le justifie.
+const REASONING = process.env.GROK_REASONING_EFFORT || "low";
 
 export class GrokApiConnector implements Connector {
   readonly id = "grok_api";
