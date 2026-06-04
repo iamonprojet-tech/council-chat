@@ -14,6 +14,12 @@ import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
+// La config globale ~/.codex/config.toml est en reasoning "xhigh" (lent : ~10s
+// de réflexion avant de répondre). Pour le council on override l'effort PAR
+// APPEL — "high" = bon équilibre vitesse/qualité — sans toucher la config
+// globale (qui sert aussi à l'usage direct de codex par Bibi).
+// Override via CODEX_REASONING_EFFORT (low|medium|high|xhigh).
+const REASONING = process.env.CODEX_REASONING_EFFORT || "high";
 
 export class CodexCliConnector implements Connector {
   readonly id = "codex";
@@ -37,7 +43,7 @@ export class CodexCliConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: "gpt-5.5 reasoning xhigh (Codex CLI)",
+          model: `gpt-5.5 reasoning ${REASONING} (Codex CLI)`,
         }),
         contextPath: req.contextPath,
       },
@@ -56,6 +62,7 @@ export class CodexCliConnector implements Connector {
       CLI,
       [
         "exec",
+        "-c", `model_reasoning_effort=${REASONING}`,
         "--sandbox", "read-only",
         "--skip-git-repo-check",
         "-C", cwd,
