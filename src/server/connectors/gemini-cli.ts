@@ -12,10 +12,9 @@
 //     membre du council ne doit exécuter aucun outil),
 //   - timeout 120s + erreur propre (le circuit breaker du council prend le relais).
 //
-// Modèle : par défaut on laisse la CLI choisir SON défaut (= gemini-3, le meilleur
-// dispo sur l'abo au 4-juin ; vérifié actif). ⚠️ gemini-3 a un quota plus serré que
-// 2.5 — s'il sature sous la charge du council, pin GEMINI_CLI_MODEL=gemini-2.5-flash
-// (stable, rapide) pour repli immédiat sans redéploiement.
+// Modèle par défaut : gemini-2.5-flash (choix Bibi 4-juin : stable + quota OK sous
+// la charge du council ; 2.5-pro a son quota mort). gemini-3 est meilleur mais son
+// quota sature trop vite en usage council → dispo en option via GEMINI_CLI_MODEL.
 import { tmpdir } from "node:os";
 import type {
   AskRequest,
@@ -28,7 +27,7 @@ import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts"
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
-const CLI_MODEL = process.env.GEMINI_CLI_MODEL || ""; // vide = défaut CLI (gemini-3)
+const CLI_MODEL = process.env.GEMINI_CLI_MODEL || "gemini-2.5-flash"; // stable/quota OK (Bibi). gemini-3 via env si voulu.
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
