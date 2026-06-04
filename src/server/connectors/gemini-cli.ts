@@ -1,15 +1,20 @@
-// Gemini connector — MIGRÉ du CLI local vers OpenRouter le 2026-05-29.
+// Tier 1 — connecteur Gemini via le CLI officiel `gemini` (mode -p / headless).
+// Utilise l'authentification de l'abonnement Gemini déjà configurée sur la
+// machine. Pas de clé API en clair, pas d'OpenRouter.
 //
-// Raison (demande Bibi + CDC) : le binaire `gemini` headless crashait /
-// timeoutait (crash sur formats longs, `--skip-trust`, prompts interactifs
-// bloquants → abort 120s). Via OpenRouter : plus de binaire local, streaming
-// réel, thinking natif (delta.reasoning normalisé par OpenRouter), timeout 90s
-// dynamique + retry partagés. Le nom de classe/id reste `gemini` pour ne pas
-// toucher le registry.
+// 2026-06-04 (Bibi) : RE-MIGRÉ d'OpenRouter → CLI pour exploiter l'abonnement
+// payé (règle : seuls DeepSeek + MiniMax passent par OpenRouter). Le passage
+// OpenRouter du 29-mai était dû aux crashes headless de l'ancienne CLI ; la
+// version actuelle répond en headless (smoke OK). Robustesse anti-crash :
+//   - cwd = tmpdir → pas de prompt « trust folder » sur un dépôt,
+//   - --approval-mode plan → read-only NON-BLOQUANT (jamais d'attente
+//     d'approbation d'outil = cause du timeout/crash de mai) + sécurité (un
+//     membre du council ne doit exécuter aucun outil),
+//   - timeout 120s + erreur propre (le circuit breaker du council prend le relais).
 //
-// Modèle par défaut : gemini-3.1-pro-preview (dernier PRO, vérifié dispo).
-// Override via GEMINI_OPENROUTER_MODEL (ex: google/gemini-2.5-pro si besoin de
-// stabilité maximale).
+// Modèle par défaut : gemini-2.5-flash (rapide, thinking auto-modulé par le
+// modèle). Override via GEMINI_CLI_MODEL (ex: gemini-2.5-pro pour la profondeur).
+import { tmpdir } from "node:os";
 import type {
   AskRequest,
   Connector,
@@ -17,98 +22,69 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { toRoleMessages } from "./prompt.ts";
-import {
-  openRouterKey,
-  resolveRoute,
-  streamOpenAICompatible,
-} from "./openrouter_base.ts";
+import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
+import { flattenPrompt } from "./prompt.ts";
 
-const OR_MODEL = process.env.GEMINI_OPENROUTER_MODEL || "google/gemini-3.1-pro-preview";
+const CLI = process.env.GEMINI_CLI || "gemini";
+const CLI_MODEL = process.env.GEMINI_CLI_MODEL || "gemini-2.5-flash";
 
-function getMockResponse(req: AskRequest, displayName: string): string {
-  const sys = (req.system ?? "").toLowerCase();
-  const q = req.prompt.trim().slice(0, 180);
-  if (sys.includes("critique") || sys.includes("réagis")) {
-    return `[${displayName} (Mock)] Gemini réagit : sur « ${q} », je vérifierais d'abord les hypothèses implicites avant de valider l'approche.`;
-  }
-  if (sys.includes("synthèse") || sys.includes("juge")) {
-    return `[${displayName} (Mock)] Synthèse Gemini : la solution doit rester simple et testable. Question : « ${q} ».`;
-  }
-  return `[${displayName} (Mock)] Réponse simulée de Gemini. Demande : « ${q} ». (aucune clé API)`;
-}
+/** Lignes de « chrome » que la CLI gemini peut écrire sur stdout (à filtrer). */
+const NOISE = /^(Warning:|Ripgrep is not available|Loaded cached credentials|Data collection)/i;
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
   readonly displayName = "Gemini";
   readonly tier = 1 as const;
-  readonly kind = "http";
+  readonly kind = "cli";
 
   requiresManualLogin(): boolean {
-    return false;
+    return false; // auth gérée par la CLI gemini (abonnement)
   }
   supportsGroupDebate(): boolean {
     return true;
   }
   supportsStreaming(): boolean {
-    return true;
+    return false; // mode -p : réponse en un bloc
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
     return {
       connectorId: this.id,
       internal: {
-        messages: toRoleMessages(req, { name: this.displayName, model: OR_MODEL }),
-        signal: req.signal,
-        req,
+        prompt: flattenPrompt(req, {
+          name: this.displayName,
+          model: `${CLI_MODEL} (Gemini CLI, abonnement)`,
+        }),
       },
     };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const { messages, signal, req } = handle.internal as {
-      messages: ReturnType<typeof toRoleMessages>;
-      signal?: AbortSignal;
-      req: AskRequest;
-    };
-
-    const route = resolveRoute({
-      directKey: "", // pas de clé Gemini directe : OpenRouter uniquement (sinon mock)
-      directBaseUrl: "",
-      directModel: "",
-      openRouterModel: OR_MODEL,
-      providerLabel: "Gemini",
-    });
-
-    if (route.kind === "mock") {
-      const mockText = getMockResponse(req, this.displayName);
-      for (const token of mockText.split(/(\s+)/)) {
-        if (signal?.aborted) return;
-        yield { delta: token };
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      return;
+    const { prompt } = handle.internal as { prompt: string };
+    // cwd = tmpdir : participant de chat pur — n'agit sur aucun projet et évite
+    // le prompt interactif « trust this folder » de la CLI gemini.
+    const r = await runCli(
+      CLI,
+      ["-m", CLI_MODEL, "--approval-mode", "plan", "-p", prompt],
+      { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.gemini) },
+    );
+    if (r.code !== 0 && !r.stdout.trim()) {
+      throw new Error(`gemini CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
     }
-
-    yield* streamOpenAICompatible({
-      baseUrl: route.baseUrl,
-      apiKey: route.apiKey,
-      model: route.model,
-      messages,
-      signal,
-      includeReasoning: true,
-      reasoningEffort: "medium",
-      title: "boby council-chat / Gemini",
-    });
+    // stdout = réponse ; les warnings de la CLI partent sur stderr, mais on
+    // nettoie les éventuelles lignes de chrome qui fuiraient sur stdout.
+    const answer = r.stdout
+      .split("\n")
+      .filter((l) => !NOISE.test(l.trim()))
+      .join("\n")
+      .trim();
+    yield { delta: answer };
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (openRouterKey()) {
-      return { ok: true, detail: `Gemini via OpenRouter (${OR_MODEL}) prêt.` };
-    }
-    return {
-      ok: false,
-      detail: "Gemini: OPENROUTER_API_KEY absente (mock).",
-    };
+    const ok = await cliAvailable(CLI);
+    return ok
+      ? { ok: true, detail: `CLI \`${CLI}\` disponible (modèle ${CLI_MODEL}, abonnement).` }
+      : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
   }
 }
