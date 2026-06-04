@@ -58,13 +58,14 @@ export class GeminiCliConnector implements Connector {
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
     const { prompt } = handle.internal as { prompt: string };
-    // cwd = tmpdir : participant de chat pur — n'agit sur aucun projet et évite
-    // le prompt interactif « trust this folder » de la CLI gemini. runCliStream
-    // ne yield QUE stdout (les warnings de la CLI partent sur stderr) → on
-    // streame les morceaux bruts au fil de l'eau, c'est déjà propre.
+    // cwd = tmpdir : participant de chat pur — n'agit sur aucun projet.
+    // --skip-trust : sous le sandbox systemd (PrivateTmp), le cwd est un dossier
+    // éphémère NON « trusted » → sans ça la CLI force approval=default et échoue
+    // (code 55, vérifié en prod). --skip-trust + --approval-mode plan = read-only,
+    // non-bloquant. runCliStream ne yield QUE stdout (warnings sur stderr).
     for await (const chunk of runCliStream(
       CLI,
-      ["-m", CLI_MODEL, "--approval-mode", "plan", "-p", prompt],
+      ["-m", CLI_MODEL, "--skip-trust", "--approval-mode", "plan", "-p", prompt],
       { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.gemini) },
     )) {
       if (chunk) yield { delta: chunk };
