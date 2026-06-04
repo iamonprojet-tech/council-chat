@@ -137,6 +137,64 @@ export function runCli(
   });
 }
 
+/**
+ * Variante STREAMING de runCli : lance la commande et *yield* les morceaux de
+ * stdout au fil de l'eau (au lieu de tout bufferiser à la fin). Le connecteur
+ * parse ces morceaux en incrémental et yield ses propres deltas → l'orchestrateur
+ * les pousse en `message.chunk.batch` vers l'UI (streaming live à l'écran).
+ * stderr est collecté ; timeout via killTree de l'arbre de process.
+ * Lève CliNotFoundError (ENOENT), CliTimeoutError (timeout), ou Error si le
+ * process sort en code != 0 SANS avoir rien produit.
+ */
+export async function* runCliStream(
+  cmd: string,
+  args: string[],
+  opts: RunOptions = {},
+): AsyncGenerator<string, void, unknown> {
+  const child = spawn(cmd, args, {
+    cwd: opts.cwd,
+    signal: opts.signal,
+    env: opts.env ?? safeEnv(),
+    detached: true,
+  });
+  let stderr = "";
+  let timedOut = false;
+  let produced = false;
+  let spawnErr: Error | null = null;
+  const timer = opts.timeoutMs
+    ? setTimeout(() => {
+        timedOut = true;
+        killTree(child.pid);
+      }, opts.timeoutMs)
+    : null;
+  child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  child.on("error", (err: NodeJS.ErrnoException) => {
+    spawnErr = err.code === "ENOENT" ? new CliNotFoundError(cmd) : err;
+  });
+  if (opts.input !== undefined) child.stdin.end(opts.input);
+  else child.stdin.end();
+  try {
+    for await (const buf of child.stdout as AsyncIterable<Buffer>) {
+      produced = true;
+      yield buf.toString();
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  // stdout fermé : on attend le code de sortie (ou une erreur de spawn).
+  const code: number | null =
+    child.exitCode ??
+    (await new Promise<number | null>((res) => {
+      child.once("close", (c) => res(c));
+      child.once("error", () => res(null)); // spawnErr déjà capturé
+    }));
+  if (spawnErr) throw spawnErr;
+  if (timedOut) throw new CliTimeoutError(cmd, opts.timeoutMs ?? 0);
+  if (code !== 0 && !produced) {
+    throw new Error(`${cmd} a échoué (code ${code}) : ${stderr.slice(0, 300)}`);
+  }
+}
+
 /** Teste la présence d'un CLI via `<cmd> --version`. */
 export async function cliAvailable(cmd: string): Promise<boolean> {
   try {

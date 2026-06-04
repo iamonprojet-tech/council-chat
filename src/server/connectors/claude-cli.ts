@@ -8,7 +8,7 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
+import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
@@ -31,7 +31,7 @@ export class ClaudeCliConnector implements Connector {
     return true;
   }
   supportsStreaming(): boolean {
-    return false; // mode --output-format json : réponse en un bloc
+    return true; // --output-format stream-json --include-partial-messages
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
@@ -52,7 +52,16 @@ export class ClaudeCliConnector implements Connector {
       prompt: string;
       contextPath?: string;
     };
-    const args = ["-p", "--output-format", "json", "--model", CLI_MODEL];
+    // stream-json + include-partial-messages → events SSE Anthropic en JSONL :
+    // les `content_block_delta` portent le texte token par token (et le
+    // thinking). --verbose est requis par le CLI pour ce format de sortie.
+    const args = [
+      "-p",
+      "--output-format", "stream-json",
+      "--include-partial-messages",
+      "--verbose",
+      "--model", CLI_MODEL,
+    ];
     if (contextPath) {
       // Profil d'outils READ-ONLY pour le mode contexte projet. Allowlist
       // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
@@ -60,45 +69,51 @@ export class ClaudeCliConnector implements Connector {
       args.push("--allowedTools", "Read,Glob,Grep");
       args.push("--disallowedTools", "Bash,Edit,Write,WebSearch,WebFetch");
     }
-    const r = await runCli(CLI, args, {
+    let buf = "";
+    let streamedText = false;
+    let resultFallback = "";
+    // Parse une ligne JSONL et yield le(s) delta(s) correspondant(s).
+    const handleLine = function* (line: string): Generator<ReplyChunk> {
+      const t = line.trim();
+      if (!t.startsWith("{")) return;
+      let ev: Record<string, any>;
+      try {
+        ev = JSON.parse(t);
+      } catch {
+        return; // ligne JSON partielle/non terminée : ignorée
+      }
+      if (ev.type === "stream_event" && ev.event?.type === "content_block_delta") {
+        const d = ev.event.delta;
+        if (d?.type === "text_delta" && typeof d.text === "string") {
+          streamedText = true;
+          yield { delta: d.text };
+        } else if (d?.type === "thinking_delta" && typeof d.thinking === "string") {
+          yield { thinking: d.thinking };
+        }
+      } else if (ev.type === "result") {
+        if (ev.is_error) throw new Error("claude a renvoyé une erreur applicative");
+        if (typeof ev.result === "string") resultFallback = ev.result;
+      }
+    };
+    // Brief 1 v0.89.4 → PR-V099 : timeout 120s (prompts longs, débats multi-round).
+    for await (const chunk of runCliStream(CLI, args, {
       input: prompt,
       cwd: contextPath,
-      // Brief 1 v0.89.4 — bump 30→60s : Claude CLI peut prendre 30-50s
-      // sur prompts longs. PR-V099 — bump 60→120s pour cohérence avec les
-      // autres CLI (Kimi/Gemini/Codex) en débat multi-round.
       timeoutMs: 120_000,
       env: safeEnv(ENV_PROFILES.claude),
-    });
-    if (r.code !== 0) {
-      throw new Error(`claude CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
-    }
-    let result = "";
-    let thinking = "";
-    try {
-      const parsed = JSON.parse(r.stdout) as {
-        result?: string;
-        is_error?: boolean;
-        // PR-UX-V2 — divers schémas possibles selon version CLI / extended-thinking.
-        thinking?: string;
-        reasoning?: string;
-        thinking_blocks?: Array<{ thinking?: string; text?: string }>;
-      };
-      if (parsed.is_error) throw new Error("claude a renvoyé une erreur applicative");
-      result = parsed.result ?? "";
-      if (typeof parsed.thinking === "string" && parsed.thinking.trim().length > 0) {
-        thinking = parsed.thinking;
-      } else if (typeof parsed.reasoning === "string" && parsed.reasoning.trim().length > 0) {
-        thinking = parsed.reasoning;
-      } else if (Array.isArray(parsed.thinking_blocks)) {
-        thinking = parsed.thinking_blocks
-          .map((b) => b.thinking ?? b.text ?? "")
-          .filter((x) => x.length > 0)
-          .join("\n");
+    })) {
+      buf += chunk;
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        yield* handleLine(line);
       }
-    } catch {
-      result = r.stdout.trim(); // sortie inattendue : on renvoie le brut
     }
-    yield { delta: result, thinking: thinking || undefined };
+    if (buf.trim()) yield* handleLine(buf);
+    // Fallback : si aucun text_delta n'a streamé (vieille CLI sans partial
+    // messages), on renvoie le `result` complet capté à la fin.
+    if (!streamedText && resultFallback) yield { delta: resultFallback };
   }
 
   async healthCheck(): Promise<HealthStatus> {
