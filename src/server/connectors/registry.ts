@@ -10,10 +10,13 @@ import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
 import { DeepSeekApiConnector } from "./deepseek_api.ts";
 import { GrokApiConnector } from "./grok_api.ts";
-import { MistralApiConnector } from "./mistral_api.ts";
-import { QwenApiConnector } from "./qwen_api.ts";
 import { MiniMaxApiConnector } from "./minimax_api.ts";
-import { GlmApiConnector } from "./glm_api.ts";
+// 2026-06-04 — Consolidation roster (Bibi) : Mistral/Qwen/GLM retirés du
+// council (« uniquement les meilleurs »). Imports conservés commentés pour
+// réintégration éventuelle.
+// import { MistralApiConnector } from "./mistral_api.ts";
+// import { QwenApiConnector } from "./qwen_api.ts";
+// import { GlmApiConnector } from "./glm_api.ts";
 // PR-PERF v0.94.0 — boby-local (Qwen3.6 27B sur pod) et PerplexityChat
 // retirés du council pour alléger le pool et focus sur les IAs SOTA cloud.
 // Fichiers conservés pour réintégration ultérieure (cf. BobyLocalConnector,
@@ -21,7 +24,10 @@ import { GlmApiConnector } from "./glm_api.ts";
 // import { BobyLocalConnector } from "./boby-local.ts";
 // import { PerplexityChatConnector } from "./perplexity-chat.ts";
 
-// Conseil 100% 10 IAs + utility/local/mock connectors
+// Conseil 7 IAs cloud SOTA + utility/local/mock connectors.
+// 2026-06-04 — Roster consolidé (Bibi) : Claude · GPT · Gemini · Grok · Kimi ·
+// DeepSeek · MiniMax. Mistral/Qwen/GLM retirés (« uniquement les meilleurs »).
+// boby-local (cerveau souverain) + connecteur cyber à réintégrer en 1B.
 const CONNECTORS: Connector[] = [
   new ClaudeCliConnector(),
   new CodexCliConnector(),
@@ -29,11 +35,12 @@ const CONNECTORS: Connector[] = [
   new KimiCliConnector(),
   new DeepSeekApiConnector(),
   new GrokApiConnector(),
-  new MistralApiConnector(),
-  new QwenApiConnector(),
   new MiniMaxApiConnector(),
-  new GlmApiConnector(),
-  // new BobyLocalConnector(),   // PR-PERF v0.94.0 — soft-removed
+  // 2026-06-04 — soft-removed (consolidation roster) :
+  // new MistralApiConnector(),
+  // new QwenApiConnector(),
+  // new GlmApiConnector(),
+  // new BobyLocalConnector(),   // PR-PERF v0.94.0 — soft-removed (réintégration 1B)
   // new PerplexityChatConnector(), // PR-PERF v0.94.0 — soft-removed
   new MockConnector(),
 ];
