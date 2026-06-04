@@ -1,11 +1,15 @@
-// Grok connector — route auto :
-//   1. XAI_API_KEY (clé directe xAI)        → api.x.ai
-//   2. OPENROUTER_API_KEY                    → x-ai/grok-4.20
-//   3. aucune                                → mock
+// Tier 1 — connecteur Grok via le CLI officiel `grok` (xAI), mode -p (headless).
+// Utilise l'authentification de l'abonnement xAI déjà configurée sur la machine.
 //
-// Thinking : Grok-4 expose un champ `reasoning` natif côté OpenRouter ; capté
-// par le client partagé.
-
+// 2026-06-04 (Bibi) : MIGRÉ d'OpenRouter → CLI pour exploiter l'abonnement payé
+// (règle : seuls DeepSeek + MiniMax passent par OpenRouter). `grok -p` (single-
+// turn) streame son stdout au fil de l'eau (vérifié) et sort du texte propre ;
+// runCliStream ne yield que stdout (les warnings/erreurs de watch fichiers de la
+// CLI partent sur stderr, collectés à part).
+//
+// L'id reste "grok_api" pour ne pas casser la DB (killswitch:grok_api),
+// l'historique des conversations (author_id) ni les sélections de participants.
+import { tmpdir } from "node:os";
 import type {
   AskRequest,
   Connector,
@@ -13,106 +17,59 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { toRoleMessages } from "./prompt.ts";
-import {
-  openRouterKey,
-  resolveRoute,
-  streamOpenAICompatible,
-} from "./openrouter_base.ts";
+import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
+import { flattenPrompt } from "./prompt.ts";
 
-const DIRECT_KEY = process.env.XAI_API_KEY || "";
-const DIRECT_BASE = "https://api.x.ai/v1";
-const DIRECT_MODEL = "grok-4.3";
-// Refresh 2026-05-29 (catalogue OpenRouter live) : grok-4.3 > grok-4.20.
-// Override possible via env.
-const OR_MODEL = process.env.GROK_OPENROUTER_MODEL || "x-ai/grok-4.3";
-
-function getMockResponse(req: AskRequest, displayName: string): string {
-  const sys = (req.system ?? "").toLowerCase();
-  const q = req.prompt.trim().slice(0, 180);
-  if (sys.includes("critique") || sys.includes("réagis")) {
-    return `[${displayName} (Mock)] Grok critique : L'analyse manque d'audace. Sur « ${q} », il faut explorer les solutions non conventionnelles mais robustes.`;
-  }
-  if (sys.includes("synthèse") || sys.includes("juge")) {
-    return `[${displayName} (Mock)] Synthèse Grok : La solution optimale réside dans un équilibre entre performance et lisibilité du code. Question : « ${q} ».`;
-  }
-  return `[${displayName} (Mock)] Réponse simulée de Grok. Demande : « ${q} ». (aucune clé API)`;
-}
+const CLI = process.env.GROK_CLI || "grok";
+// Effort de raisonnement (flag CLI : --reasoning-effort, PAS --effort).
+// "high" = la valeur de Grok pour le council ; override via GROK_REASONING_EFFORT.
+const REASONING = process.env.GROK_REASONING_EFFORT || "high";
 
 export class GrokApiConnector implements Connector {
   readonly id = "grok_api";
   readonly displayName = "Grok";
   readonly tier = 1 as const;
-  readonly kind = "http";
+  readonly kind = "cli";
 
   requiresManualLogin(): boolean {
-    return false;
+    return false; // auth gérée par la CLI grok (abonnement xAI)
   }
   supportsGroupDebate(): boolean {
     return true;
   }
   supportsStreaming(): boolean {
-    return true;
+    return true; // grok -p streame son stdout
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
     return {
       connectorId: this.id,
       internal: {
-        messages: toRoleMessages(req, { name: this.displayName, model: OR_MODEL }),
-        signal: req.signal,
-        req,
+        prompt: flattenPrompt(req, {
+          name: this.displayName,
+          model: `grok (CLI xAI, reasoning ${REASONING})`,
+        }),
       },
     };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const { messages, signal, req } = handle.internal as {
-      messages: ReturnType<typeof toRoleMessages>;
-      signal?: AbortSignal;
-      req: AskRequest;
-    };
-
-    const route = resolveRoute({
-      directKey: DIRECT_KEY,
-      directBaseUrl: DIRECT_BASE,
-      directModel: DIRECT_MODEL,
-      openRouterModel: OR_MODEL,
-      providerLabel: "Grok",
-    });
-
-    if (route.kind === "mock") {
-      const mockText = getMockResponse(req, this.displayName);
-      for (const token of mockText.split(/(\s+)/)) {
-        if (signal?.aborted) return;
-        yield { delta: token };
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      return;
+    const { prompt } = handle.internal as { prompt: string };
+    // cwd = tmpdir : participant de chat pur (pas d'accès projet). --no-alt-screen
+    // évite la TUI plein écran en mode headless.
+    for await (const chunk of runCliStream(
+      CLI,
+      ["-p", prompt, "--reasoning-effort", REASONING, "--no-alt-screen"],
+      { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.grok) },
+    )) {
+      if (chunk) yield { delta: chunk };
     }
-
-    yield* streamOpenAICompatible({
-      baseUrl: route.baseUrl,
-      apiKey: route.apiKey,
-      model: route.model,
-      messages,
-      signal,
-      includeReasoning: true,
-      reasoningEffort: "high",
-      title: "boby council-chat / Grok",
-    });
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (DIRECT_KEY) {
-      return { ok: true, detail: "Grok API (clé directe xAI) prête." };
-    }
-    if (openRouterKey()) {
-      return { ok: true, detail: `Grok via OpenRouter (${OR_MODEL}) prêt.` };
-    }
-    return {
-      ok: false,
-      detail: "Grok: ni XAI_API_KEY ni OPENROUTER_API_KEY (mock).",
-    };
+    const ok = await cliAvailable(CLI);
+    return ok
+      ? { ok: true, detail: `CLI \`${CLI}\` disponible (abonnement xAI, reasoning ${REASONING}).` }
+      : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
   }
 }

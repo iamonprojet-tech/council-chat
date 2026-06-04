@@ -78,6 +78,7 @@ export const ENV_PROFILES = {
   claude: { prefixes: ["ANTHROPIC_", "CLAUDE_"] as const },
   codex: { prefixes: ["OPENAI_", "CODEX_"] as const },
   gemini: { prefixes: ["GEMINI_", "GOOGLE_"] as const },
+  grok: { prefixes: ["GROK_", "XAI_"] as const },
   kimi: { prefixes: ["KIMI_", "MOONSHOT_"] as const },
   ollama: { prefixes: ["OLLAMA_"] as const },
 };
