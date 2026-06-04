@@ -22,14 +22,11 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
+import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GEMINI_CLI || "gemini";
 const CLI_MODEL = process.env.GEMINI_CLI_MODEL || "gemini-2.5-flash";
-
-/** Lignes de « chrome » que la CLI gemini peut écrire sur stdout (à filtrer). */
-const NOISE = /^(Warning:|Ripgrep is not available|Loaded cached credentials|Data collection)/i;
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
@@ -44,7 +41,7 @@ export class GeminiCliConnector implements Connector {
     return true;
   }
   supportsStreaming(): boolean {
-    return false; // mode -p : réponse en un bloc
+    return true; // stdout streamé au fil de l'eau via runCliStream
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
@@ -62,23 +59,16 @@ export class GeminiCliConnector implements Connector {
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
     const { prompt } = handle.internal as { prompt: string };
     // cwd = tmpdir : participant de chat pur — n'agit sur aucun projet et évite
-    // le prompt interactif « trust this folder » de la CLI gemini.
-    const r = await runCli(
+    // le prompt interactif « trust this folder » de la CLI gemini. runCliStream
+    // ne yield QUE stdout (les warnings de la CLI partent sur stderr) → on
+    // streame les morceaux bruts au fil de l'eau, c'est déjà propre.
+    for await (const chunk of runCliStream(
       CLI,
       ["-m", CLI_MODEL, "--approval-mode", "plan", "-p", prompt],
       { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.gemini) },
-    );
-    if (r.code !== 0 && !r.stdout.trim()) {
-      throw new Error(`gemini CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
+    )) {
+      if (chunk) yield { delta: chunk };
     }
-    // stdout = réponse ; les warnings de la CLI partent sur stderr, mais on
-    // nettoie les éventuelles lignes de chrome qui fuiraient sur stdout.
-    const answer = r.stdout
-      .split("\n")
-      .filter((l) => !NOISE.test(l.trim()))
-      .join("\n")
-      .trim();
-    yield { delta: answer };
   }
 
   async healthCheck(): Promise<HealthStatus> {
