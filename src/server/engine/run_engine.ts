@@ -231,16 +231,18 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       }
     }
 
-    // ── PHASE 1.5 — PAUSE D'APPROBATION DU PLAN (PR#3, gated OFF) ────────────
-    //    Si un plan a été produit ET que l'approbation est activée, on s'ARRÊTE
-    //    ici : le run passe en 'awaiting_plan_approval' avec un pending_confirm
-    //    HMAC du plan. L'exécution réelle (chemin executor host-spawn, audit
-    //    egress NO-GO) n'a lieu qu'après POST /approve-plan → resume. Skippé sur
-    //    resume/testMode/plan vide. Flag OFF (défaut) ⇒ branche morte (0 régression).
+    // ── PHASE 1.5 — PAUSE D'APPROBATION (PR#3, gated OFF) ───────────────────
+    //    Si l'approbation est activée, on s'ARRÊTE ici : le run passe en
+    //    'awaiting_plan_approval' avec un pending_confirm HMAC. L'exécution réelle
+    //    (chemin executor host-spawn, audit egress NO-GO) n'a lieu qu'après POST
+    //    /approve-plan → resume. FAIL-CLOSED (revue Codex HIGH-1) : on pause MÊME
+    //    sans plan formel (ex. run REST sans participants) — sinon plan_approval
+    //    ON laisserait fuir l'exécution non-approuvée. planText peut être "" (on
+    //    approuve alors l'exécution de l'objectif). Skippé sur resume/testMode.
+    //    Flag OFF (défaut) ⇒ branche morte (0 régression).
     if (
       !opts.resumeRunId &&
       !opts.testMode &&
-      planText &&
       isEnginePlanApprovalEnabled() &&
       !opts.signal?.aborted
     ) {

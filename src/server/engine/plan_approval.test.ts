@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setSetting, db } from "../db.ts";
-import { createEngineRun, getEngineRun } from "./store.ts";
+import { createEngineRun, getEngineRun, updateEngineRun } from "./store.ts";
 import { createPlanConfirm, decidePlan, PLAN_CONFIRM_TOOL_ID } from "./plan_approval.ts";
 import { getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
 
@@ -79,4 +79,15 @@ test("decidePlan : plan altéré en DB → signature HMAC invalide → refus (an
   assert.match(res.error!, /signature|tampering/i);
   // Le confirm n'a PAS été consommé (refus avant decideConfirm).
   assert.equal(getEngineRun(run.id)!.status, "awaiting_plan_approval");
+});
+
+test("decidePlan : confirm d'un AUTRE run (retargeté) → refus (binding HIGH-3)", () => {
+  const runA = mkRun();
+  const cidA = createPlanConfirm(runA, "PLAN A", "fais A", "bibi");
+  const runB = mkRun();
+  // Attaquant pointe runB vers le confirm SIGNÉ (valide) de runA.
+  updateEngineRun(runB.id, { status: "awaiting_plan_approval", confirm_id: cidA });
+  const res = decidePlan(getEngineRun(runB.id)!, "bibi", "approved");
+  assert.equal(res.ok, false);
+  assert.match(res.error!, /ne correspond pas|run/i);
 });

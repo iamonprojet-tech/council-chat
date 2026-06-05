@@ -104,6 +104,17 @@ export function registerEngineRoutes(app: FastifyInstance): void {
       const decision: "approved" | "denied" =
         b.decision === "approved" || b.decision === "approve" ? "approved" : "denied";
 
+      // Gate AVANT de consommer l'approbation (revue Codex MEDIUM-1) : si le moteur
+      // est OFF, on refuse SANS consommer le confirm — sinon le run resterait
+      // coincé en 'awaiting' avec un confirm déjà 'approved' (irrécupérable).
+      // Le refus (denied) reste toujours possible, lui.
+      if (decision === "approved" && !isEngineEnabled()) {
+        return reply.code(403).send({
+          ok: false,
+          error: "moteur désactivé (engine.enabled=false) — approbation refusée.",
+        });
+      }
+
       const res = decidePlan(run, user_id, decision);
       if (!res.ok) return reply.code(400).send({ ok: false, error: res.error });
 
@@ -111,13 +122,6 @@ export function registerEngineRoutes(app: FastifyInstance): void {
         return reply.send({ ok: true, decision, run: getEngineRun(id) });
       }
 
-      // Approuvé → l'exécution réelle reste gatée par engine.enabled.
-      if (!isEngineEnabled()) {
-        return reply.code(403).send({
-          ok: false,
-          error: "plan approuvé mais moteur désactivé (engine.enabled=false).",
-        });
-      }
       try {
         const finalRun = await runEngine({
           goal: run.goal,

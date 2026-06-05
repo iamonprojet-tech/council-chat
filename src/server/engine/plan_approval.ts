@@ -77,7 +77,22 @@ export function decidePlan(
   if (!pending) {
     return { ok: false, error: "confirmation introuvable ou expirée" };
   }
-  // ANTI-TAMPERING (revue sécu CRITICAL-1) : vérifie la signature HMAC du plan
+  // Confirm non-pending (expiré/déjà décidé, revue Codex MEDIUM-2) : transitionne
+  // le run hors de l'attente pour ne pas le laisser coincé.
+  if (pending.status !== "pending") {
+    updateEngineRun(run.id, {
+      status: "error",
+      error: `plan ${pending.status} (approbation impossible)`,
+      finished_at: new Date().toISOString(),
+    });
+    return { ok: false, error: `confirmation ${pending.status}` };
+  }
+  // BINDING (revue Codex HIGH-3) : le pending DOIT être un plan moteur ET lié à CE
+  // run — sinon un confirm_id retargeté pourrait faire exécuter un autre plan signé.
+  if (pending.tool_id !== PLAN_CONFIRM_TOOL_ID) {
+    return { ok: false, error: "la confirmation n'est pas un plan moteur" };
+  }
+  // ANTI-TAMPERING (revue Claude CRITICAL-1) : vérifie la signature HMAC du plan
   // stocké AVANT de l'utiliser. Empêche qu'un plan réécrit en DB entre la pause
   // et l'approbation soit exécuté. Même contrôle que la gateway MCP (routes_v2).
   let rawArgs: Record<string, unknown> = {};
@@ -92,6 +107,10 @@ export function decidePlan(
       confirm_id: run.confirm_id,
     });
     return { ok: false, error: "signature HMAC invalide sur le plan (tampering détecté)" };
+  }
+  // Le plan signé doit appartenir à CE run (cf. binding HIGH-3).
+  if (rawArgs.run_id !== run.id) {
+    return { ok: false, error: "la confirmation ne correspond pas à ce run" };
   }
 
   const dec = decideConfirm(run.confirm_id, user_id, decision);
