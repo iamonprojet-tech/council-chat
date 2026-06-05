@@ -31,6 +31,7 @@ const TEST_TIMEOUT_MS = "60000";
 // pour éviter les entrelacements DELETE/INSERT non déterministes.
 const SERIAL_SUBSTRINGS = [
   "src/server/workflows",
+  "src/server/connectors", // prompt.test.ts DELETE/INSERT tools_registry (fallback + tools-dans-chat) → série sinon flake concurrent
   "src/server/mcp",
   "src/server/memory", // *_inject.test.ts montent l'app
   "src/server/projects", // pr3_inject / projects_inject

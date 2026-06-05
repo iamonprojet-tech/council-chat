@@ -19,6 +19,14 @@ export interface AskRequest {
   /** Consigne système optionnelle (rôle dans le débat, etc.). */
   system?: string;
   /**
+   * Tool_ids suggérés par le cerveau (routeur LLM). PUREMENT ADVISORY : ils
+   * PRIORISENT les tools correspondants dans la section Agency du prompt
+   * (jamais une whitelist d'exécution — la gateway reste maîtresse). Un tool_id
+   * absent du registry est ignoré (output LLM = untrusted, AGENTS.md §1).
+   * `undefined`/vide ⇒ comportement inchangé (0 régression, cf. flag OFF).
+   */
+  toolHints?: string[];
+  /**
    * Dossier de contexte (v0.2.1) — si défini, les connecteurs capables
    * doivent l'utiliser comme `cwd` en lecture seule, avec un toolset
    * scoppé (Read/Glob/Grep ; PAS de WebSearch/WebFetch pour éviter

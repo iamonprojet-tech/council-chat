@@ -580,6 +580,10 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
                   // PR#2 — lentilles d'experts choisies par le cerveau (undefined
                   // si flag OFF / aucun expert ⇒ council inchangé).
                   system: buildExpertLens(decision),
+                  // tools-dans-chat — outils suggérés par le cerveau, priorisés
+                  // (advisory) dans la section Agency du prompt. decision=null
+                  // (flag OFF) ⇒ undefined ⇒ buildAgencySection inchangé.
+                  toolHints: decision?.tools,
                 },
                 0,
                 emit,

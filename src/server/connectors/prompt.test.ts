@@ -180,6 +180,95 @@ test("flattenPrompt/toRoleMessages: PAS de bloc [Identité] si identity absent (
   assert.ok(sys && !/\[Identité\]/.test(sys.content));
 });
 
+// tools-dans-chat — decision.tools (cerveau) priorisés (advisory) dans Agency.
+// Registry ISOLÉ (snapshot/clear/restore) pour des tests DÉTERMINISTES,
+// indépendants du cap round-robin (60) et du contenu réel du registry.
+function withIsolatedRegistry(fn: () => void): void {
+  const saved = db.prepare("SELECT * FROM tools_registry").all() as Record<string, unknown>[];
+  db.prepare("DELETE FROM tools_registry").run();
+  try {
+    upsertEntry({
+      tool_id: "test.hint.alpha",
+      server_id: "testhint",
+      description: "Alpha hint tool",
+      category: "comms",
+      risk_level: "low",
+      install_status: "ready",
+    });
+    upsertEntry({
+      tool_id: "test.hint.beta",
+      server_id: "testhint",
+      description: "Beta hint tool",
+      category: "comms",
+      risk_level: "low",
+      install_status: "ready",
+    });
+    _invalidateAgencyCache();
+    fn();
+  } finally {
+    db.prepare("DELETE FROM tools_registry").run();
+    for (const row of saved) {
+      const cols = Object.keys(row).join(", ");
+      const placeholders = Object.keys(row).map(() => "?").join(", ");
+      db.prepare(`INSERT INTO tools_registry (${cols}) VALUES (${placeholders})`).run(
+        ...(Object.values(row) as (string | number | null)[]),
+      );
+    }
+    _invalidateAgencyCache();
+  }
+}
+
+test("buildAgencySection(hints): le tool hinté passe EN TÊTE sans retirer les autres", () => {
+  withIsolatedRegistry(() => {
+    const noHint = buildAgencySection();
+    // Ordre naturel (tri tool_id) : alpha avant beta.
+    assert.ok(noHint.indexOf("test.hint.alpha") < noHint.indexOf("test.hint.beta"));
+
+    _invalidateAgencyCache();
+    const withHint = buildAgencySection(["test.hint.beta"]);
+    // beta hinté → remonte AVANT alpha…
+    assert.ok(withHint.indexOf("test.hint.beta") < withHint.indexOf("test.hint.alpha"));
+    // …et alpha reste présent (additif, jamais réducteur).
+    assert.match(withHint, /test\.hint\.alpha/);
+  });
+});
+
+test("buildAgencySection(hints): tool_id inconnu du registry IGNORÉ (inerte, pas de crash)", () => {
+  withIsolatedRegistry(() => {
+    const baseline = buildAgencySection();
+    _invalidateAgencyCache();
+    const withUnknown = buildAgencySection(["does.not.exist.tool"]);
+    // Aucun hint valide ⇒ liste identique au chemin sans hints (anti-hallucination).
+    assert.equal(withUnknown, baseline);
+  });
+});
+
+test("buildAgencySection([]) == buildAgencySection() (hints vide = chemin caché inchangé, 0 régression)", () => {
+  _invalidateAgencyCache();
+  const noArg = buildAgencySection();
+  const emptyArr = buildAgencySection([]); // doit lire le MÊME cache, pas recompute
+  assert.equal(emptyArr, noArg);
+});
+
+test("flattenPrompt/toRoleMessages: req.toolHints propagé → tool priorisé dans Agency", () => {
+  withIsolatedRegistry(() => {
+    const req = { ...buildReq([]), toolHints: ["test.hint.beta"] } as AskRequest;
+    const flat = flattenPrompt(req);
+    assert.ok(flat.indexOf("test.hint.beta") < flat.indexOf("test.hint.alpha"));
+    _invalidateAgencyCache();
+    const msgs = toRoleMessages(req);
+    const sys = msgs.find((m) => m.role === "system")!.content;
+    assert.ok(sys.indexOf("test.hint.beta") < sys.indexOf("test.hint.alpha"));
+  });
+});
+
+test("flattenPrompt: SANS toolHints inchangé (régression) — alpha avant beta", () => {
+  withIsolatedRegistry(() => {
+    const flat = flattenPrompt(buildReq([])); // pas de toolHints
+    assert.ok(flat.indexOf("test.hint.alpha") < flat.indexOf("test.hint.beta"));
+  });
+});
+
 test("buildAgencySection: format JSON workflow figé (clés en anglais)", () => {
   _invalidateAgencyCache();
   const out = buildAgencySection();

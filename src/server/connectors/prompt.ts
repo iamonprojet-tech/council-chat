@@ -112,9 +112,19 @@ function formatToolLine(e: ToolRegistryEntry): string {
   return `- ${e.tool_id} [${flags.join(", ")}] : ${desc}`;
 }
 
-export function buildAgencySection(): string {
+export function buildAgencySection(hints?: string[]): string {
   const now = Date.now();
-  if (agencyCache && agencyCache.expiresAt > now) return agencyCache.text;
+  // `hints` = tool_ids suggérés par le cerveau (advisory). Filtrés aux strings
+  // non vides ; set vide ⇒ traité comme absent (chemin caché inchangé).
+  const hintSet =
+    hints && hints.length > 0
+      ? new Set(hints.filter((h): h is string => typeof h === "string" && h.length > 0))
+      : null;
+  const useHints = hintSet !== null && hintSet.size > 0;
+  // Chemin SANS hints : strictement inchangé (lit le cache global comme avant,
+  // 0 régression). Le chemin AVEC hints recompute SANS toucher au cache (sinon
+  // il empoisonnerait les appels sans hints).
+  if (!useHints && agencyCache && agencyCache.expiresAt > now) return agencyCache.text;
 
   let entries: ToolRegistryEntry[] = [];
   try {
@@ -158,15 +168,34 @@ export function buildAgencySection(): string {
     }
   }
 
-  const toolsBlock = ready.length === 0
+  // Priorisation par le cerveau (advisory, ADDITIVE) : si des tool_ids sont
+  // suggérés, on GARANTIT leur présence + on les met EN TÊTE — y compris ceux
+  // que le cap round-robin aurait évincés (on les repêche depuis allReady).
+  // On ne RETIRE jamais les autres tools (le cap global reste 60). Un tool_id
+  // hinté absent du registry/non-ready est simplement ignoré (anti-hallucination).
+  let shown = ready;
+  if (useHints) {
+    const hinted = allReady.filter((e) => hintSet!.has(e.tool_id));
+    const rest = ready.filter((e) => !hintSet!.has(e.tool_id));
+    const seen = new Set<string>();
+    shown = [];
+    for (const e of [...hinted, ...rest]) {
+      if (seen.has(e.tool_id)) continue;
+      seen.add(e.tool_id);
+      shown.push(e);
+      if (shown.length >= GLOBAL_CAP) break;
+    }
+  }
+
+  const toolsBlock = shown.length === 0
     ? "(aucun tool installé pour l'instant — propose un workflow vide ou réponds normalement)"
-    : ready.map(formatToolLine).join("\n");
+    : shown.map(formatToolLine).join("\n");
 
   const text = `## Agency — tu peux AGIR via workflows
 
 Tu as accès à des tools réels via le workflow engine de boby. Si la demande de Bibi requiert UNE ACTION (créer, supprimer, envoyer, déployer, lire un fichier, exécuter une commande, etc.), tu DOIS proposer un workflow exécutable au lieu d'expliquer la procédure à Bibi.
 
-Tools disponibles (extrait, ${ready.length}/${entries.length} listés) :
+Tools disponibles (extrait, ${shown.length}/${entries.length} listés) :
 ${toolsBlock}
 
 ### Format de réponse quand une action est requise
@@ -194,7 +223,9 @@ Règles strictes :
 
 Si la demande est purement informative (question, conseil, explication), réponds normalement SANS bloc workflow.`;
 
-  agencyCache = { text, expiresAt: now + AGENCY_CACHE_TTL_MS };
+  // Ne mémoïse QUE la variante sans hints (le cache global est partagé par tous
+  // les appels ; une variante hintée le corromprait pour les appels sans hints).
+  if (!useHints) agencyCache = { text, expiresAt: now + AGENCY_CACHE_TTL_MS };
   return text;
 }
 
@@ -235,7 +266,7 @@ export function flattenPrompt(req: AskRequest, identity?: ConnectorIdentity): st
   if (agentsRules) {
     parts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
-  parts.push(`[Agency]\n${buildAgencySection()}`);
+  parts.push(`[Agency]\n${buildAgencySection(req.toolHints)}`);
   if (req.system) parts.push(`[Consigne]\n${req.system}`);
   const cleanHistory = filterHistory(req.history);
   if (cleanHistory.length > 0) {
@@ -265,7 +296,7 @@ export function toRoleMessages(req: AskRequest, identity?: ConnectorIdentity): R
   if (agentsRules) {
     systemParts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
-  systemParts.push(buildAgencySection());
+  systemParts.push(buildAgencySection(req.toolHints));
   if (req.system) systemParts.push(req.system);
   if (systemParts.length > 0) {
     msgs.push({ role: "system", content: systemParts.join("\n\n") });
