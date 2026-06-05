@@ -2302,3 +2302,28 @@ Co-authored-by: Claude <noreply@anthropic.com>
 **Prochaine étape**: réveil `expert_profiles` (PR#2) OU fix 501 approve-plan + cycle approve→resume `human_confirm` (PR#3) ; puis 1 flow Mission UI legacy e2e (étape 3). Bibi valide avant activation flag/merge.
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-05 (nuit) — Boby v1.0 : cerveau PR#2 (experts) + PR#3 (approve-plan)
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`. Mandat Bibi « tu fais tout ».
+
+**Livré** (suite de la PR#1 routeur, même session) :
+
+**PR#2 — réveil des experts** (commit `35aa545`). `council/brain_router.ts:buildExpertLens(decision)` concatène les systemPrompts STATIQUES des experts choisis par le cerveau ; injecté dans `AskRequest.system` de chaque participant du fan-out council (`orchestrator.ts` mode boby, via `runAnswer(decision)` — signature rétro-compatible). Flag OFF ⇒ `decision=null` ⇒ council inchangé (byte-identique, testé). Revue adversariale 1-IA : 0 CRITICAL ; invariant statique ASI01 verrouillé par commentaire (lens dynamique futur ⇒ détour ASI01).
+
+**PR#3 — approbation de plan moteur** (commits `7170e38` + `3c9e399`). Fix du 501 `POST /api/engine/runs/:id/approve-plan`. Flag `engine.plan_approval.enabled` (OFF défaut) : `runEngine` PAUSE après Phase 1 (`awaiting_plan_approval` + pending_confirm HMAC du plan via `human_confirm`), et n'exécute le chemin réel (executor host-spawn, audit egress NO-GO) qu'après approbation → resume (réutilise le run, skip plan, re-scan ASI01). Route fail-closed (deny par défaut), gated `engine.enabled`, bloquante comme `/run`. Nouveau module `engine/plan_approval.ts`, colonne `engine_runs.confirm_id` (migration). `scripts/test-all.mjs` : engine en série (collision `_resetForTest`).
+
+**Sécurité (le cœur de cette session)** — DOUBLE revue Claude + cross-review **Codex CLI** (OpenRouter banni pour verif/audit, décision Bibi de cette session) :
+- Claude (2 reviewers) → 3 CRITICAL fixés : `decidePlan` ne vérifiait pas la signature HMAC (anti-tampering) ; plan approuvé pas re-scanné ASI01 au resume ; décision défaut `approved` sur body vide (→ fail-closed deny). + H1 status tôt, H2 pas de run fantôme, M1 testMode.
+- Codex (famille différente) → 3 HIGH + 2 MEDIUM fixés : plan_approval ON ne couvrait pas les runs sans plan (REST `/run`) → fail-closed ; pending pas bindé au run (`tool_id`+`run_id`) → binding ; approbation consommée avant le gate `engine.enabled` → run coincé → gate déplacé ; confirm expiré → transition error.
+- Hors scope (suivi) : Codex HIGH-2 `getMasterKey` lit settings avant env → durcir (env-d'abord, refus fallback DB en prod) dans `human_confirm` (infra partagée pré-existante).
+
+**Vérifs**: `npm run check` 0 ; `npm test` **30/30** (déterministe, confirmé ×5 hors contention) ; engine 54/54 ; 8 tests plan_approval ; semgrep/gitleaks 0 sur le diff ; pre-commit vert. **Aucune modif prod** (flags OFF, branche). État cerveau (étape 2) = routeur + experts + filet + approve-plan **livrés**.
+
+**Décisions**: OpenRouter BANNI pour tâches/verif/audit → CLI locaux uniquement (Codex CLI pour la cross-review, pas `cross-review.sh` branche B). Le cerveau ne touche pas la prod tant que Bibi n'active pas les flags.
+
+**Prochaine étape**: étape 3 = **1 flow Mission UI legacy e2e** (Composer/AgenticRunsPanel : plan→approve→run→events→artefacts→cancel→audit) — l'API approve-plan est prête côté backend. Puis tools-dans-chat, evals réelles (gate dur). Bibi valide avant activation flag/merge.
+
+Co-authored-by: Claude <noreply@anthropic.com>
