@@ -9,7 +9,7 @@
 // — le bouton reste en "…" jusqu'à la fin de l'exécution ; le polling reflète
 // aussi l'état si on navigue ailleurs.
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 interface EngineRun {
   id: string;
@@ -54,6 +54,13 @@ export function EngineRunsPanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // Garde anti-réponse-stale (revue Codex HIGH) : si conversationId change pendant
+  // un GET en vol, on ignore la réponse périmée pour ne pas peindre les runs d'une
+  // autre conversation. reqSeq monotone partagé entre toutes les invocations.
+  const reqSeq = useRef(0);
+  // Verrou synchrone d'approbation (revue Codex MEDIUM) : `busy` (state) n'est pas
+  // synchrone → un double-clic émettrait des POST concurrents. Le Set ref bloque.
+  const inFlight = useRef<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     if (!conversationId) {
@@ -61,11 +68,13 @@ export function EngineRunsPanel({
       setLoading(false);
       return;
     }
+    const seq = ++reqSeq.current;
     try {
       const r = await fetch(
         `/api/engine/runs?conversation_id=${encodeURIComponent(conversationId)}&limit=100`,
       );
       const j = (await r.json()) as { ok?: boolean; runs?: EngineRun[]; error?: string };
+      if (seq !== reqSeq.current) return; // réponse périmée (conv changée) → ignore
       if (!j.ok) {
         setErr(j.error ?? "chargement échoué");
         return;
@@ -73,9 +82,10 @@ export function EngineRunsPanel({
       setRuns(j.runs ?? []);
       setErr(null);
     } catch (e) {
+      if (seq !== reqSeq.current) return;
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (seq === reqSeq.current) setLoading(false);
     }
   }, [conversationId]);
 
@@ -87,6 +97,15 @@ export function EngineRunsPanel({
 
   const decide = useCallback(
     async (run: EngineRun, decision: "approved" | "denied") => {
+      // Fail-closed (revue Codex HIGH) : ne JAMAIS décider sur un run qui n'est pas
+      // de la conversation actuellement affichée (réponse stale → mauvais run).
+      if (run.conversation_id !== conversationId) {
+        setErr("ce run appartient à une autre conversation — rafraîchis.");
+        return;
+      }
+      // Verrou synchrone (revue Codex MEDIUM) : un seul POST en vol par run.
+      if (inFlight.current.has(run.id)) return;
+      inFlight.current.add(run.id);
       setBusy(run.id);
       try {
         const r = await fetch(`/api/engine/runs/${run.id}/approve-plan`, {
@@ -99,11 +118,12 @@ export function EngineRunsPanel({
       } catch (e) {
         setErr(e instanceof Error ? e.message : String(e));
       } finally {
+        inFlight.current.delete(run.id);
         setBusy(null);
         await load();
       }
     },
-    [load],
+    [load, conversationId],
   );
 
   return (
