@@ -2378,3 +2378,33 @@ Co-authored-by: Claude <noreply@anthropic.com>
 **État branche** : 13 commits cerveau (audit egress + PR#1-3 + step3 + durcissements Codex), audit Codex global GREEN, déployée en prod mais NON mergée. **Prochaine session** : (1) trancher les 2 décisions audit/executor_roots ; (2) démo Mission e2e sur myboby.org (mode Projet → pause → approve onglet Moteur) ; (3) suite roadmap (tools-dans-chat, evals réelles, durcir getMasterKey Codex HIGH-2, sandbox egress étape 7).
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-05 (suite) — Boby v1.0 : 2 décisions audit + démo câblée + fix HIGH-2 getMasterKey
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`, commit `d4ea876`.
+
+### 1. Deux décisions en attente (incident DB) — investiguées (vérif DB read-only `mode=ro`, jamais d'écriture prod ; vérif chaîne sur copie `/tmp` avec `BOBY_DB_PATH` forcé)
+
+**(a) Chaîne audit — 21 breaks.** Vérifié : `genesis_rowid` actuel = **4594** (30-mai, posé lors d'un incident antérieur), NE couvre PAS la fenêtre de test. `verifyAuditChain()` (qui tourne au boot) = **21 breaks**, tous rowid **6145→6177** (fenêtre 15:46→15:57). Mécanisme = 7 events interleavés × 3 checks (event_hash + prev_event_hash + prev_event_id) — inserts concurrents (process de test + service prod sur le même WAL), **PAS du tampering**. `audit_events` est append-only (la remédiation a eu raison de NE PAS supprimer). **Prouvé sur copie** : `genesis=6178` (dernier break +1) → `verifyAuditChain()` = `ok:true, breaks:0, hashedOk:77` (les 77 events post-incident chaînent propre, writer unique). `verifyAuditChain` n'a pas de mécanisme de fenêtre d'exception → seul moyen GREEN = avancer le genesis (= mécanisme prévu par le code). **RECO Claude = re-ancrer à 6178** (le plus propre : mécanisme conçu pour ça, pas de code neuf dans une fonction sécu-critique ; restaure un signal GREEN/RED utile vs alarme rouge permanente = alarm fatigue ; fenêtre exclue bénigne + déjà ancrée R2 WORM). **Write prod refusé par le classifier** (à raison : seul un conseil était demandé). **EN ATTENTE go Bibi** : `sqlite3 data/council.sqlite "PRAGMA busy_timeout=8000; UPDATE settings SET value='6178' WHERE key='audit.chain.genesis_rowid';"` (réversible→4594, re-lu live, pas de restart).
+
+**(b) `executor_allowed_roots` VIDE — RÉSOLU : état fail-closed ATTENDU.** Ce setting (env `EXECUTOR_ALLOWED_ROOTS` aussi vide) gate **uniquement** l'ancien path host-spawn `executor.ts` (`isPathAllowed`, câblé `app.ts:1778 startExecution`), peuplé explicitement par projet via `POST /api/allowed-roots` (UI `App.tsx:468`). Vide = aucun projet enregistré pour CE path = sûr. Le moteur (mode Projet, `run_engine.ts`→`runAgenticLoop`) n'en dépend PAS : il scope ses écritures via l'adapter MCP filesystem `getOrCreateFilesystemAdapter(convId,[repoPath])` (param `allowedRoots` de l'adapter, ≠ setting global) → **vide ne bloque pas la démo**. Pré-existant, pas causé par les tests (déjà noté Codex). **Aucune action.**
+
+### 2. Démo Mission e2e — câblage CONFIRMÉ (visuel = écran Bibi)
+
+Mode **Projet 🏗️** exposé dans le sélecteur UI (`modes.ts:70` MODES inclut `"projet"`), câblé serveur (`orchestrator.ts:607` mode==="projet" → `runEngine`). Avec `engine.plan_approval.enabled=true` (DB prod), la mission PLANIFIE (Phase 1) puis **PAUSE** `awaiting_plan_approval`. Visible via `GET /api/engine/runs?conversation_id=` (EngineRunsPanel = onglet 🏗️ Moteur) avec boutons Approuver/Refuser → `POST /api/engine/runs/:id/approve-plan`. Probes read-only live : service 200, routes moteur montées (401 = auth requise), Moteur tab présent dans `dist/web`. **Recipe** : (1) sélectionner mode Projet, (2) goal bénin (ex. « crée un fichier NOTES.md décrivant le repo ») → workspace éphémère auto-créé, (3) la mission pause, (4) onglet 🏗️ Moteur → Approuver. **CAVEAT** : post-approve = exécution `runAgenticLoop` avec driver Claude CLI **sur l'hôte egress-plein** (le path NO-GO de l'étape 7) — bénin sur un goal trivial + workspace éphémère, mais c'est une autonomie write réelle ; à faire en présence de Bibi.
+
+### 3. Fix HIGH-2 `getMasterKey` (env-avant-settings) — LIVRÉ commit `d4ea876`
+
+`human_confirm.signArgs()` utilisait un résolveur **divergent** lisant `settings("gateway.master_key")` AVANT l'env (le HIGH-2 Codex) : une clé DB (ex. la pollution `a×64` de l'incident) primait sur l'env, et le verrou prod (refus fallback DB) n'était jamais appliqué. Fix = `credentials.ts` exporte le résolveur **canonique** `getGatewayMasterKey()` (env-first → prod refuse DB → dev/test DB, cache module) ; `human_confirm` y délègue (source UNIQUE : chiffrement credentials + signature HMAC = MÊME clé). + `plan_approval.test.ts` durci : force `BOBY_DB_PATH` + clé via env (plus de `setSetting` en DB = c'était le vecteur de pollution de l'incident), imports dynamiques. **Aucun changement de comportement en prod actuel** (vérifié : NODE_ENV absent + pas d'env key → fallback DB inchangé, même clé). Vérifs : tsc 0, npm test **30/30**, gitleaks 0, semgrep 0, pre-commit OK, **cross-review Codex CLI GREEN** (clé chiffrement=signature cohérente, env-first confirmé en exécution, pas de régression prod, cache stable).
+
+### NOUVELLE DÉCOUVERTE INFRA (à traiter par Bibi — Doppler/systemd)
+
+Le process prod tourne avec **`NODE_ENV` non défini** + **`BOBY_GATEWAY_KEY` absent** de l'environ (alors qu'`E2B_API_KEY` y est → Doppler injecte, mais pas cette clé). Conséquence : credentials.ts ne déclenche jamais son FATAL prod (garde sur `NODE_ENV==="production"`) → la master key est **dérivée/stockée en DB (fallback dev)** — valide et non-test (vérifié `VALID_HEX64_nontest`), mais le commentaire credentials.ts dit explicitement que l'env est OBLIGATOIRE en prod (stocker la clé dans la même DB que les ciphertexts annule la protection en cas de vol DB). Le fix env-first + le verrou prod ne PROTÈGENT pleinement qu'une fois `BOBY_GATEWAY_KEY` (Doppler) + `NODE_ENV=production` (unit) posés. **Caveat migration** : basculer sur une clé env DIFFÉRENTE de la clé DB actuelle rendrait les credentials déjà chiffrés illisibles (re-saisie nécessaire) — action délibérée Bibi.
+
+### Prochaine étape
+
+(1) Go Bibi sur re-ancrage genesis (a) ; (2) démo écran Bibi (item 2) ; (3) action infra Bibi (NODE_ENV+BOBY_GATEWAY_KEY) ; (4) suite roadmap : tools-dans-chat (`decision.tools`→`buildAgencySection`), evals réelles (gate dur), sandbox egress (étape 7). **Tout flag/merge/activation reste sous validation Bibi.**
+
+Co-authored-by: Claude <noreply@anthropic.com>
