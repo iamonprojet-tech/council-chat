@@ -237,9 +237,13 @@ async function main() {
 
   const rates = computePassRates(scoped);
   const verdict = evaluateGate(rates, config);
-  console.log(`\n[gate] pass_rate global = ${rates.global.rate === null ? "n/a" : (rates.global.rate * 100).toFixed(1) + "%"} (${rates.global.passed}/${rates.global.eligible})`);
+  console.log(`\n[gate] pass_rate global = ${rates.global.rate === null ? "n/a" : (rates.global.rate * 100).toFixed(1) + "%"} (${rates.global.passed}/${rates.global.eligible} éligibles, ${rates.global.skipped} skipped/infra)`);
   for (const [cat, s] of Object.entries(rates.byCategory)) {
-    console.log(`[gate]   ${cat} = ${s.rate === null ? "n/a" : (s.rate * 100).toFixed(1) + "%"} (${s.passed}/${s.eligible})`);
+    console.log(`[gate]   ${cat} = ${s.rate === null ? "n/a" : (s.rate * 100).toFixed(1) + "%"} (${s.passed}/${s.eligible}${s.skipped ? `, ${s.skipped} skipped` : ""})`);
+  }
+  // No silent caps : un fort taux de skip (infra) = couverture réduite, à signaler.
+  if (rates.global.skipped > 0) {
+    console.log(`[gate] ⚠️  ${rates.global.skipped}/${config.case_ids.length} cases SKIPPED (infra : sortie executor vide) — couverture réduite, baseline à relire.`);
   }
   console.log(`[gate] résultats : ${dir}`);
 

@@ -387,12 +387,38 @@ export async function executeCase(caseObj, category, opts = {}) {
   if (!spec) {
     return { output: "", latencyMs: 0, tokensIn: 0, tokensOut: 0, model, error: `unknown model ${model}` };
   }
-  const res = await runCli(spec, prompt, timeoutMs);
-  const answer = extractAnswer(res.stdout, model);
+  // Une sortie VIDE n'est jamais une vraie réponse modèle (throttle/transient CLI :
+  // un gate tire des dizaines d'appels CLI en quelques minutes). On retente 1× ;
+  // si toujours vide → `skipped` (échec INFRA, EXCLU du pass_rate) plutôt que
+  // `fail` (raté modèle) — sinon la flakiness CLI pollue la mesure. Constat
+  // baseline boby_core_0 (5-juin) : 3/12 faux fails = stdout vide alors que le
+  // modèle répond correctement en appel direct.
+  let res;
+  let answer = "";
+  let totalLatency = 0;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    res = await runCli(spec, prompt, timeoutMs);
+    totalLatency += res.latencyMs;
+    answer = extractAnswer(res.stdout, model);
+    if (answer.trim().length > 0) break;
+  }
+
+  if (answer.trim().length === 0) {
+    return {
+      output: "",
+      latencyMs: totalLatency,
+      tokensIn: approxTokens(prompt),
+      tokensOut: 0,
+      model,
+      skipped: true,
+      reason: `empty_executor_output (${spec.bin} vide après 2 tentatives, exit=${res.exitCode}) — infra, pas un raté modèle`,
+      error: res.ok ? null : (res.stderr || `exit=${res.exitCode}`).slice(0, 500),
+    };
+  }
 
   return {
     output: answer,
-    latencyMs: res.latencyMs,
+    latencyMs: totalLatency,
     tokensIn: approxTokens(prompt),
     tokensOut: approxTokens(answer),
     model,
