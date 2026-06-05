@@ -2327,3 +2327,25 @@ Co-authored-by: Claude <noreply@anthropic.com>
 **Prochaine étape**: étape 3 = **1 flow Mission UI legacy e2e** (Composer/AgenticRunsPanel : plan→approve→run→events→artefacts→cancel→audit) — l'API approve-plan est prête côté backend. Puis tools-dans-chat, evals réelles (gate dur). Bibi valide avant activation flag/merge.
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-05 (nuit, suite) — Audit Codex global + étape 3 Mission UI
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`. Bibi : « go mais audit tout ce que tu as fait par codex ».
+
+**Audit Codex CLI de TOUTE la session** (16 fichiers, +1122 lignes = PR#1+2+3 ; OpenRouter banni → Codex CLI). **VERDICT : 0 CRITICAL / 0 HIGH. Session safe (flags OFF) et safe pour construire dessus.** Zones confirmées correctes : pas de bypass LLM (kind non-string→answer, JSON malformé→fallback, pas de prototype pollution, fallback keyword gate bien les act) ; flag-OFF sans régression ; injection experts statique OK ; PR#3 route (HMAC/binding/gate engine.enabled/double-décision) tient. **3 MEDIUM code fixés** (commit `3aaa976`) :
+- M-1 : `route_and_run` gate fail-closed LOCAL — sous le cerveau AUCUN act ne s'auto-exécute, sans dépendre du flag `requires_approval` (enforceur indépendant). Test inversé.
+- M-2 : `runEngine` impose l'invariant resume (`status===awaiting_plan_approval` + `confirm_id`) — défense en profondeur en plus du gate route.
+- M-3 : audit routing = `text_sha256`+longueur, plus de prompt brut (chaîne hash-chain → R2 Object Lock, pas de PII durable).
+- Noté pré-existant (pas mon code) : `run_engine.test.ts:57` `driver:undefined` spawne le vrai claude (timeout selon env).
+
+**Étape 3 — surface Mission UI** (commit `54da1b8`). Onglet 🏗️ **Moteur** (NavDock) + `EngineRunsPanel` (auto-contenu, polling REST 8s, pattern `AgenticRunsPanel`) : liste les missions du moteur d'une conversation (status/phase/patch) et, pour un run `awaiting_plan_approval`, boutons **Approuver/Refuser** → `POST /api/engine/runs/:id/approve-plan` (backend PR#3). L'approbation de plan est désormais **pilotable depuis l'UI** = cœur de l'autonomie contrôlée. Fichiers : `EngineRunsPanel.tsx` (new), `NavDock.tsx`, `App.tsx` (lazy + render case).
+
+**Vérifs**: `tsc --noEmit` 0 (couvre src/web) ; `vite build` OK (chunk EngineRunsPanel émis) ; `test:web` 6/6 ; `npm test` **30/30** ; semgrep/gitleaks 0 ; pre-commit vert. **NON vérifié runtime/visuel** (pas de tests composant React dans ce harnais) → validation écran par Bibi. Aucune modif prod (flags OFF, branche).
+
+**Décisions**: OpenRouter BANNI pour tâches/verif/audit (CLI only). L'audit Codex est le gate avant de construire l'étape 3 — passé GREEN. Le cerveau (étape 2) + la surface Mission (étape 3 core) sont livrés, tous flags OFF.
+
+**Prochaine étape**: validation écran Bibi (lancer une mission mode 'projet' avec `engine.plan_approval.enabled=true` → voir le run en attente → approuver depuis l'onglet Moteur) ; puis create+launch depuis Composer, events live dans le panneau, evals réelles (gate dur), tools-dans-chat. **Bibi valide avant activation flag/merge.**
+
+Co-authored-by: Claude <noreply@anthropic.com>
