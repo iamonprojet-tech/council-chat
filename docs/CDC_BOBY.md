@@ -2247,3 +2247,31 @@ Co-authored-by: Grok <noreply@x.ai>
 **Raw. Zéro invention. Vérif shell concrète avant assert. Aligne AGENTS/CLAUDE (CDC source, sandbox hygiene, no new dangerous sans gate, surgical, tests, CDC update auto).**
 
 Co-authored-by: Grok <noreply@x.ai>
+
+---
+
+## Session 2026-06-05 (aprem) — Boby v1.0 : Phase 0 close, audit sandbox/egress
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`.
+
+**Livré**: `docs/AUDIT_SANDBOX_EGRESS_2026-06-05.md` (audit read-only, dernier point Phase 0). Méthode = workflow 8 agents (7 lecteurs sous-systèmes parallèles + 1 probe host live vraies commandes shell + 1 verdict adversarial, ~1,18M tokens). Pièce maîtresse `executor.ts` re-vérifiée à la main. `mythos/war_machine` exclu (bench).
+
+**Verdict ⛔ NO-GO sur l'egress** (tout `file:line` + sortie shell réelle, RÈGLE#4):
+- 2 sandboxes `--network=none` durcis réels : `jobs/docker-sandbox.ts:199` (job-runner agent, câblé via `runner.ts:147-149` mais **OFF** — `BOBY_ENABLE_SANDBOX` absent du unit → stub fail-closed) ; `projects/workspace-sandbox.ts:85` (write/patch/verify, **actif** — `BOBY_SANDBOX_ACTIVE=true`, image v1 présente, rootless, `guards.ts:43` WIRED).
+- **TROU CRIT** : le path d'exécution agent autonome `executor.ts:348-356` lance `spawn(/usr/bin/caffeinate, [claude -p --permission-mode acceptEdits / codex exec --sandbox workspace-write / gemini --approval-mode auto_edit --skip-trust])` **directement sur l'hôte**, réseau plein, seul garde = `isPathAllowed` (l.248). Câblé via `app.ts:1778 startExecution`. Aucun `docker`/`--network`/check sandbox.
+- **Egress host-level absent** (probe live) : UFW `Default: allow (outgoing)`, `ufw-user-output {}` vide, iptables `OUTPUT ACCEPT` ; systemd `IPAddressDeny=`/`IPAddressAllow=` vides, `PrivateNetwork=no` (durcissement FS oui, réseau non) ; `NoNewPrivileges` ré-écrit à **false** en fin de unit (drop-in `grok-rw.conf:59`) ; `ip netns` vide ; `bwrap`/`unshare` présents mais inutilisés ; `firejail` absent.
+- **E2B** non opérationnel (`E2B_API_KEY set: false` au runtime) + egress ouvert par design (microVM tierce) → aggraverait, ne secourt pas.
+- Verify défaut `"auto"` → fallback `runOnHost()` réseau ouvert (`verify_step.ts:214`). Terminal PTY = bash host, gate OFF, « sandbox » = regex contournable. `sandbox/runner.ts`+`git_sandbox.ts` = code mort (~708 LOC, 0 caller live).
+- 10 trous classés (CRIT→BAS) avec fichier+action dans le doc.
+
+**Décisions / cadrage**:
+- Phase 0 = **TERMINÉE**. Le prérequis « egress durci avant autonomie write » est **non rempli** → **hard-bloque l'étape 9 (Autonomy Console)**, confirme la critique GPT #2.
+- Nuance archi : le path d'autonomie a besoin d'egress **vers l'endpoint LLM** → solution = **egress-PINNED (allowlist/proxy)**, PAS `--network=none`. Donc Sandbox Hardening reste une **phase à part** (étape 7), non triviale.
+- **Ne bloque PAS l'étape 2 (LE CERVEAU)** : routeur LLM + réutilisation gateway/policy = routage, n'élargit pas l'autonomie write.
+- **Risque LIVE signalé à Bibi** : `engine.enabled=true` + `executor.ts` host-spawn ⇒ agents CLI peuvent tourner sur l'hôte egress-plein aujourd'hui. Arbitrage Bibi : containment egress intérimaire maintenant, ou enchaîner le cerveau (reco) et traiter en étape 7.
+
+**Limites / dette**: aucun code modifié (audit pur). Containment intérimaire host-egress nécessite une modif prod du unit (mains Bibi).
+
+**Prochaine étape**: arbitrage Bibi (A=cerveau / B=egress d'abord). Si A : attaquer LE CERVEAU (routeur LLM Claude-Max + réutiliser `policy.ts` + fix `engine/routes.ts:80` 501), petites PR vérifiées.
+
+Co-authored-by: Claude <noreply@anthropic.com>

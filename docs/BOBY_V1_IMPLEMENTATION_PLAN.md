@@ -42,7 +42,7 @@ actif/cyber offensif/install système/activation modèle prod/jobs GPU coûteux.
 - 3 chemins outils coexistent (`/api/mcp/*`, `/api/mcp/gateway/*`, `/api/tools/*`), garde-fous inégaux.
 - UI V3 (`?v3=1`, `CockpitShell`) = **maquette morte** (bouton send sans handler, données mock). L'UI legacy `App.tsx` (send() ligne 422 + WS) **fonctionne**.
 - Evals par défaut = **placebo** (`ping→ping`) ; `make test` ne prend que `*.test.ts` (ignore `tests/`).
-- **Sandbox : du code existe** (E2B `mcp/gateway/adapters/e2b*`, `docker-sandbox` jobs/runner avec network=none/cap-drop, `workspace-sandbox` pour projects/apply, `git_sandbox`, Dockerfiles) + le fail-closed récent « agent dangereux hors sandbox ». **MAIS contrôle d'egress NON installé/vérifié.** À AUDITER (reste de Phase 0).
+- **Sandbox : AUDITÉ (2026-06-05, `docs/AUDIT_SANDBOX_EGRESS_2026-06-05.md`).** Verdict **⛔ NO-GO** sur l'egress : 2 sandboxes `--network=none` réels et durcis existent (`docker-sandbox.ts` job-runner câblé mais **OFF** ; `workspace-sandbox.ts` write/patch/verify **actif**), MAIS **le chemin d'exécution agent autonome (`executor.ts:348-356`) tourne sur l'HÔTE, réseau plein** (`spawn(caffeinate, [claude acceptEdits / codex workspace-write / gemini auto_edit])`, seul garde = `isPathAllowed`). **Egress host-level totalement absent** (UFW outgoing=allow, `ufw-user-output` vide, `IPAddressDeny=` vide systemd, `NoNewPrivileges` ré-écrit à false). E2B non configuré + egress ouvert par design. `sandbox/runner.ts`+`git_sandbox.ts` = code mort (~708 LOC).
 
 ---
 
@@ -84,7 +84,7 @@ actif/cyber offensif/install système/activation modèle prod/jobs GPU coûteux.
 
 > Principe : **ungate + unifier (le cerveau) > nouvelles surfaces. Un flow fini > trois studios à 60%.**
 
-1. **Phase 0 — Baseline + AUDIT SANDBOX/EGRESS** (read-only). [EN COURS]
+1. **Phase 0 — Baseline + AUDIT SANDBOX/EGRESS** (read-only). [✅ TERMINÉE 2026-06-05 — verdict NO-GO egress, cf `docs/AUDIT_SANDBOX_EGRESS_2026-06-05.md`. Confirme : le hardening (étape 7) reste **non trivial** (egress-PINNED allowlist, PAS network=none, car l'agent a besoin de l'API LLM) et **hard-bloque l'étape 9**, mais **ne bloque PAS l'étape 2 (cerveau)**.]
 2. **LE CERVEAU** — routeur LLM (experts, pas modes) + réutiliser la gateway/policy existante + **fix approve-plan 501**. (= Phases 2+4 du plan GPT, fusionnées, sur l'existant.)
 3. **UNE surface « Mission » minimale dans l'UI LEGACY** (Composer / AgenticRunsPanel create+launch) **end-to-end** : plan → approve → run → events live → artefacts → cancel → audit. **Pas un nouvel onglet studio.**
 4. **+ Outils dans le chat** (`runConnector` reçoit les tool-specs).
@@ -126,14 +126,15 @@ Workflow 7 points avant « done » (pre-commit/gitleaks/semgrep/make test/cross-
 - ✅ Branche `feature/boby-v1-controlled-autonomy` créée.
 - ✅ `npm run check` → **EXIT 0**. `npm test` → **30/30 dossiers**.
 - ✅ `make test` filtre : ne lance que `*.test.ts` (scripts/test-all.mjs:45) — les `tests/` ne sont pas pris (à traiter en Phase Evals).
-- ⏳ **RESTE Phase 0 : audit réel du sandbox/egress** (que fait `runInSandbox`, network=none ? cap-drop ? egress installé ou non ? E2B opérationnel ?). À faire AVANT le cerveau étape 2.
+- ✅ **Audit sandbox/egress TERMINÉ** → `docs/AUDIT_SANDBOX_EGRESS_2026-06-05.md`. Verdict NO-GO (détail §2 ci-dessus). Phase 0 close.
 
 ---
 
 ## 10. Prochain pas (nouvelle conv)
 
-1. Finir Phase 0 : **auditer l'état réel du sandbox/egress** (read-only).
-2. Attaquer **LE CERVEAU** (étape 2) : routeur LLM Claude-Max + réutiliser policy.ts + fix 501. Petites PR, vérifiées, Bibi valide.
+1. ~~Finir Phase 0 : auditer l'état réel du sandbox/egress~~ **✅ FAIT** (`docs/AUDIT_SANDBOX_EGRESS_2026-06-05.md`, verdict NO-GO egress).
+2. **Arbitrage Bibi** (nouvelle info de l'audit) : le path d'autonomie est LIVE sur l'hôte egress-plein. Option A = enchaîner **LE CERVEAU** (n'élargit pas l'autonomie write, fait passer plus de tool-calls par le gateway gouvernant ; hardening = étape 7). Option B = insérer une containment egress intérimaire d'abord. **Reco : A** (cerveau), en gardant l'étape 9 hard-bloquée jusqu'au hardening egress-pinné.
+3. **LE CERVEAU** (étape 2) : routeur LLM Claude-Max + réutiliser policy.ts + fix 501. Petites PR, vérifiées, Bibi valide.
 
 ---
 
