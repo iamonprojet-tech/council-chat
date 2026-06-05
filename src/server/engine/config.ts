@@ -16,6 +16,16 @@ export function isEngineReviewEnabled(): boolean {
 }
 
 /**
+ * PR#3 (cerveau) — quand ON, le moteur PAUSE après le plan (Phase 1) et attend
+ * une approbation humaine du plan avant d'exécuter (filet de gouvernance aligné
+ * sur l'audit egress NO-GO). Défaut OFF : le moteur enchaîne comme aujourd'hui
+ * (0 régression). L'exécution réelle reste de toute façon gatée par engine.enabled.
+ */
+export function isEnginePlanApprovalEnabled(): boolean {
+  return getSetting("engine.plan_approval.enabled") === "true";
+}
+
+/**
  * Telegram = canal OS : un TASK classifié route vers le moteur (au lieu du
  * pipeline de jobs legacy) si ce flag est ON. Défaut OFF (legacy préservé) tant
  * que le flux Telegram→moteur n'est pas vérifié E2E depuis le tél de Bibi.

@@ -739,6 +739,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_engine_runs_project ON engine_runs(project_id);
   CREATE INDEX IF NOT EXISTS idx_engine_runs_status  ON engine_runs(status);
 `);
+// PR#3 (cerveau) — confirm_id : ref vers tools_pending_confirm quand un run est
+// en pause d'approbation de plan (status='awaiting_plan_approval'). Migration
+// idempotente (colonne ajoutée a posteriori, pattern workflows.payload_sha256).
+try { db.exec("ALTER TABLE engine_runs ADD COLUMN confirm_id TEXT"); } catch { /* déjà là */ }
 
 // ---------------------------------------------------------------------------
 // Types du modèle

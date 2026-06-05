@@ -33,6 +33,8 @@ export interface EngineRunRow {
   workflow_plan_id: string | null;
   agentic_run_id: string | null;
   patch_proposal_id: string | null;
+  /** PR#3 — ref tools_pending_confirm quand status='awaiting_plan_approval'. */
+  confirm_id: string | null;
   test_mode: boolean;
   error: string | null;
   created_at: string;
@@ -50,6 +52,7 @@ interface DbEngineRun {
   workflow_plan_id: string | null;
   agentic_run_id: string | null;
   patch_proposal_id: string | null;
+  confirm_id: string | null;
   test_mode: number;
   error: string | null;
   created_at: string;
@@ -81,6 +84,7 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     workflow_plan_id: r.workflow_plan_id,
     agentic_run_id: r.agentic_run_id,
     patch_proposal_id: r.patch_proposal_id,
+    confirm_id: r.confirm_id ?? null,
     test_mode: r.test_mode === 1,
     error: r.error,
     created_at: r.created_at,
@@ -152,7 +156,7 @@ export function countActiveForProject(project_id: string): number {
 // Hardening H5 — allowlist explicite des colonnes UPDATE.
 const ALLOWED_FIELDS: ReadonlySet<string> = new Set([
   "project_id", "status", "phase", "workflow_plan_id", "agentic_run_id",
-  "patch_proposal_id", "error", "finished_at",
+  "patch_proposal_id", "confirm_id", "error", "finished_at",
 ]);
 
 export function updateEngineRun(
@@ -164,6 +168,7 @@ export function updateEngineRun(
     workflow_plan_id: string | null;
     agentic_run_id: string | null;
     patch_proposal_id: string | null;
+    confirm_id: string | null;
     error: string | null;
     finished_at: string | null;
   }>,

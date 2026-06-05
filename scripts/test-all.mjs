@@ -36,6 +36,7 @@ const SERIAL_SUBSTRINGS = [
   "src/server/projects", // pr3_inject / projects_inject
   "src/server/safety", // auth_inject
   "src/server/telegram", // spawn de fake binaries
+  "src/server/engine", // run_engine _resetForTest DELETE engine_runs vs plan_approval (PR#3)
 ];
 
 function discoverTestDirs() {

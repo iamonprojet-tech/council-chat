@@ -1,0 +1,82 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setSetting, db } from "../db.ts";
+import { createEngineRun, getEngineRun } from "./store.ts";
+import { createPlanConfirm, decidePlan, PLAN_CONFIRM_TOOL_ID } from "./plan_approval.ts";
+import { getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+
+// Master key requise par la signature HMAC du pending_confirm.
+setSetting("gateway.master_key", "a".repeat(64));
+
+let n = 0;
+function mkRun() {
+  n++;
+  return createEngineRun({ conversation_id: `conv-plan-${n}`, goal: "fais X" });
+}
+
+test("createPlanConfirm : met le run en awaiting_plan_approval + pending HMAC", () => {
+  const run = mkRun();
+  const cid = createPlanConfirm(run, "PLAN: étape 1, étape 2", "fais X", "bibi");
+  const updated = getEngineRun(run.id)!;
+  assert.equal(updated.status, "awaiting_plan_approval");
+  assert.equal(updated.confirm_id, cid);
+  const pc = getPendingConfirm(cid);
+  assert.ok(pc);
+  assert.equal(pc.tool_id, PLAN_CONFIRM_TOOL_ID);
+  assert.equal(pc.status, "pending");
+});
+
+test("decidePlan approved : extrait le plan signé (à réinjecter en resume)", () => {
+  const run = mkRun();
+  createPlanConfirm(run, "PLAN APPROUVÉ", "fais X", "bibi");
+  const res = decidePlan(getEngineRun(run.id)!, "bibi", "approved");
+  assert.equal(res.ok, true);
+  assert.equal(res.approvedPlan, "PLAN APPROUVÉ");
+});
+
+test("decidePlan denied : marque le run en erreur, pas de plan", () => {
+  const run = mkRun();
+  createPlanConfirm(run, "PLAN", "fais X", "bibi");
+  const res = decidePlan(getEngineRun(run.id)!, "bibi", "denied");
+  assert.equal(res.ok, true);
+  assert.equal(res.approvedPlan, undefined);
+  assert.equal(getEngineRun(run.id)!.status, "error");
+});
+
+test("decidePlan : run NON en attente → refus", () => {
+  const run = mkRun(); // status 'created'
+  const res = decidePlan(run, "bibi", "approved");
+  assert.equal(res.ok, false);
+  assert.match(res.error!, /en attente/);
+});
+
+test("decidePlan : double décision → la 2e échoue (TOCTOU decideConfirm)", () => {
+  const run = mkRun();
+  createPlanConfirm(run, "PLAN", "fais X", "bibi");
+  const snap = getEngineRun(run.id)!;
+  assert.equal(decidePlan(snap, "bibi", "approved").ok, true);
+  // 2e décision sur le même confirm (snapshot encore 'awaiting') → bloquée.
+  assert.equal(decidePlan(snap, "bibi", "approved").ok, false);
+});
+
+test("decidePlan : user mismatch → refus (le confirm appartient à bibi)", () => {
+  const run = mkRun();
+  createPlanConfirm(run, "PLAN", "fais X", "bibi");
+  const res = decidePlan(getEngineRun(run.id)!, "intrus", "approved");
+  assert.equal(res.ok, false);
+});
+
+test("decidePlan : plan altéré en DB → signature HMAC invalide → refus (anti-tampering)", () => {
+  const run = mkRun();
+  const cid = createPlanConfirm(run, "PLAN ORIGINAL", "fais X", "bibi");
+  // Simule un attaquant qui réécrit le plan stocké SANS re-signer.
+  const row = db.prepare("SELECT args_json FROM tools_pending_confirm WHERE id=?").get(cid) as { args_json: string };
+  const env = JSON.parse(row.args_json) as { args: { plan: string }; sig: string };
+  env.args.plan = "PLAN MALVEILLANT — rm -rf /";
+  db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run(JSON.stringify(env), cid);
+  const res = decidePlan(getEngineRun(run.id)!, "bibi", "approved");
+  assert.equal(res.ok, false);
+  assert.match(res.error!, /signature|tampering/i);
+  // Le confirm n'a PAS été consommé (refus avant decideConfirm).
+  assert.equal(getEngineRun(run.id)!.status, "awaiting_plan_approval");
+});

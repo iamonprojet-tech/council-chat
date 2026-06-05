@@ -24,7 +24,8 @@ import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { withMemoryPrefix } from "../memory/inject.ts";
 import { withBobyContextPrefix } from "../prompts/boby_context.ts";
-import { isEngineReviewEnabled } from "./config.ts";
+import { isEngineReviewEnabled, isEnginePlanApprovalEnabled } from "./config.ts";
+import { createPlanConfirm } from "./plan_approval.ts";
 import { runWorkspaceVerify, isVerifyEnabled, type VerifyResult } from "./verify_step.ts";
 import { runVerifyFixLoop, getAutofixMaxAttempts, buildFixGoal } from "./autofix.ts";
 import {
@@ -57,6 +58,16 @@ export interface RunEngineOptions {
   signal?: AbortSignal;
   testMode?: boolean;
   maxAgentIterations?: number;
+  /** PR#3 — utilisateur (pour la confirmation HMAC du plan). Défaut "bibi". */
+  userId?: string;
+  /**
+   * PR#3 — reprise après approbation du plan : réutilise un run EXISTANT, saute
+   * la Phase 1 (planification) ET la pause d'approbation, et exécute directement
+   * avec `approvedPlan`. Signal canonique d'un resume.
+   */
+  resumeRunId?: string;
+  /** PR#3 — plan déjà approuvé à réinjecter (resume). Vide ⇒ exécution directe. */
+  approvedPlan?: string;
   // Injection tests (défauts = impls réelles) :
   driver?: ToolDriver;
   dispatch?: LoopDispatchFn;
@@ -80,13 +91,22 @@ const stubWorkspace = async (): Promise<EngineWorkspace> => ({
 });
 
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
-  const run = createEngineRun({
-    conversation_id: opts.conversationId,
-    goal: opts.goal,
-    project_id: opts.projectId ?? null,
-    test_mode: opts.testMode === true,
-  });
-  insertAuditEvent("engine.start", "engine", {
+  // PR#3 — resume : réutilise le run en pause (sinon en crée un neuf).
+  const existing = opts.resumeRunId ? getEngineRun(opts.resumeRunId) : null;
+  // Anti run-fantôme (revue H2) : un resume sur un run disparu NE doit PAS créer
+  // un nouveau run silencieusement. On rejette en amont (le caller gère le 409).
+  if (opts.resumeRunId && !existing) {
+    throw new Error(`resume impossible : engine run ${opts.resumeRunId} introuvable`);
+  }
+  const run =
+    existing ??
+    createEngineRun({
+      conversation_id: opts.conversationId,
+      goal: opts.goal,
+      project_id: opts.projectId ?? null,
+      test_mode: opts.testMode === true,
+    });
+  insertAuditEvent(existing ? "engine.resume" : "engine.start", "engine", {
     run_id: run.id,
     conversation_id: opts.conversationId,
     goal: opts.goal.slice(0, 300),
@@ -114,7 +134,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   // Persistance best-effort : ne JAMAIS laisser un updateEngineRun throw casser
   // le contrat "ne throw jamais".
   const safeUpdate = (
-    patch: Partial<{ status: EngineRunStatus; phase: EnginePhase; project_id: string | null; agentic_run_id: string | null; patch_proposal_id: string | null; error: string | null; finished_at: string | null }>,
+    patch: Partial<{ status: EngineRunStatus; phase: EnginePhase; project_id: string | null; agentic_run_id: string | null; patch_proposal_id: string | null; confirm_id: string | null; error: string | null; finished_at: string | null }>,
   ): void => {
     try {
       updateEngineRun(run.id, patch);
@@ -127,6 +147,15 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       updateMessage(msg.id, { content, status });
     } catch { /* bulle best-effort */ }
     opts.emit({ type: "message.done", messageId: msg.id, status });
+    return getEngineRun(run.id) ?? run;
+  };
+  // PR#3 — fin sur pause d'approbation : la bulle reste lisible ("done"), mais le
+  // run garde son status 'awaiting_plan_approval' (posé par createPlanConfirm).
+  const finishPaused = (): EngineRunRow => {
+    try {
+      updateMessage(msg.id, { content, status: "done" });
+    } catch { /* bulle best-effort */ }
+    opts.emit({ type: "message.done", messageId: msg.id, status: "done" });
     return getEngineRun(run.id) ?? run;
   };
 
@@ -143,10 +172,28 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       return finish("error");
     }
 
+    // ── RESUME (PR#3) — sortir d'awaiting_plan_approval TÔT (sync, revue H1) +
+    //    re-scanner ASI01 le plan APPROUVÉ (defense-in-depth, revue CRITICAL-2 :
+    //    le plan a transité par la DB depuis le 1er scan). ──
+    if (opts.resumeRunId) {
+      safeUpdate({ status: "planning", confirm_id: null });
+      if (opts.approvedPlan) {
+        const v = detectAsi01(opts.approvedPlan);
+        if (v.level === "high") {
+          insertAuditEvent("engine.safety_blocked", "engine", { run_id: run.id, where: "approved_plan_resume", hits: v.hits.map((h) => h.id) });
+          push("🛡️ Plan approuvé bloqué par la sécurité (ASI01) au resume. Exécution annulée.");
+          safeUpdate({ status: "error", error: "ASI01 high sur le plan approuvé (resume)", finished_at: new Date().toISOString() });
+          return finish("error");
+        }
+      }
+    }
+
     // ── Garde anti-conflit ATOMIQUE (event-loop) : check puis réserve en sync,
     //    avant tout await, pour qu'un run concurrent sur le même projet voie
     //    celui-ci comme actif (status='planning'). ──
-    if (opts.projectId) {
+    //    (Sur resume, ce run est déjà réservé/awaiting → on SAUTE la garde, sinon
+    //    countActiveForProject se compterait lui-même et avorterait.)
+    if (opts.projectId && !opts.resumeRunId) {
       if (countActiveForProject(opts.projectId) > 0) {
         push("⚠️ Un autre run du moteur tourne déjà sur ce projet. Attends qu'il finisse.");
         safeUpdate({ status: "aborted", error: "run concurrent sur le projet", finished_at: new Date().toISOString() });
@@ -155,11 +202,11 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       safeUpdate({ status: "planning" }); // réserve (sync, avant le 1er await)
     }
 
-    // ── PHASE 1 — PLAN (council, plusieurs IA). Flux continu : le plan guide
-    //    l'exécution. (Pause d'approbation = follow-up gated.) ──
-    let planText = "";
+    // ── PHASE 1 — PLAN (council, plusieurs IA). Skippée sur resume (le plan est
+    //    déjà approuvé et fourni via opts.approvedPlan). ──
+    let planText = opts.approvedPlan ?? "";
     const conns = opts.participants ?? [];
-    if (!opts.testMode && conns.length > 0 && !opts.signal?.aborted) {
+    if (!opts.resumeRunId && !opts.testMode && conns.length > 0 && !opts.signal?.aborted) {
       safeUpdate({ status: "planning", phase: "plan" });
       opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "started" });
       push("🧠 Le council planifie…");
@@ -182,6 +229,27 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
         push(`\n_(Planification indisponible — exécution directe.)_\n`);
         opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "error" });
       }
+    }
+
+    // ── PHASE 1.5 — PAUSE D'APPROBATION DU PLAN (PR#3, gated OFF) ────────────
+    //    Si un plan a été produit ET que l'approbation est activée, on s'ARRÊTE
+    //    ici : le run passe en 'awaiting_plan_approval' avec un pending_confirm
+    //    HMAC du plan. L'exécution réelle (chemin executor host-spawn, audit
+    //    egress NO-GO) n'a lieu qu'après POST /approve-plan → resume. Skippé sur
+    //    resume/testMode/plan vide. Flag OFF (défaut) ⇒ branche morte (0 régression).
+    if (
+      !opts.resumeRunId &&
+      !opts.testMode &&
+      planText &&
+      isEnginePlanApprovalEnabled() &&
+      !opts.signal?.aborted
+    ) {
+      createPlanConfirm(run, planText, opts.goal, opts.userId ?? "bibi");
+      push(
+        `\n\n⏸️ **Plan en attente d'approbation.** Approuve pour lancer l'exécution ` +
+          `(POST /api/engine/runs/${run.id}/approve-plan).`,
+      );
+      return finishPaused();
     }
 
     // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────

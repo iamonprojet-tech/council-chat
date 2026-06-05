@@ -16,10 +16,19 @@ import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { isEngineEnabled } from "./config.ts";
 import { getEngineRun, listEngineRuns } from "./store.ts";
+import { decidePlan } from "./plan_approval.ts";
 import { createConversation, getConversation } from "../db.ts";
 
 // Emit no-op : la route REST ne streame pas (le live passe par la WS).
 const noopEmit: Emit = () => {};
+
+// Identité de l'appelant (single-user boby : "bibi" par défaut). Même idiome que
+// agentic/routes.ts — utilisé pour le user_id de la confirmation HMAC du plan.
+function userIdFromReq(req: FastifyRequest): string {
+  const h = req.headers["x-boby-user"];
+  if (typeof h === "string" && h.length > 0) return h;
+  return "bibi";
+}
 
 export function registerEngineRoutes(app: FastifyInstance): void {
   app.post("/api/engine/run", async (req: FastifyRequest, reply: FastifyReply) => {
@@ -76,17 +85,55 @@ export function registerEngineRoutes(app: FastifyInstance): void {
     return reply.send({ ok: true, run });
   });
 
+  // PR#3 — approuve/refuse le plan council (Phase 1) d'un run en pause, puis (si
+  // approuvé) relance l'exécution avec le plan approuvé. Réutilise la state-
+  // machine human_confirm (decideConfirm atomique). Gated engine.enabled pour
+  // l'exécution. Bloquant comme POST /api/engine/run (le live passe par la WS).
   app.post(
     "/api/engine/runs/:id/approve-plan",
     async (req: FastifyRequest, reply: FastifyReply) => {
       const id = (req.params as { id?: string }).id ?? "";
+      const b = (req.body ?? {}) as { decision?: "approved" | "denied" | "approve" | "reject" };
+      const user_id = userIdFromReq(req);
       const run = getEngineRun(id);
       if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
-      // P2 — déclenchera la Phase 2 (exécution) après approbation du plan council.
-      return reply.code(501).send({
-        ok: false,
-        error: "approbation de plan : disponible en P2 (Phase plan council).",
-      });
+
+      // FAIL-SAFE (revue MEDIUM-1) : un gate de gouvernance refuse par défaut.
+      // L'exécution n'a lieu QUE si le body dit explicitement "approved"/"approve".
+      // Body vide / malformé / inconnu ⇒ "denied" (jamais d'approbation accidentelle).
+      const decision: "approved" | "denied" =
+        b.decision === "approved" || b.decision === "approve" ? "approved" : "denied";
+
+      const res = decidePlan(run, user_id, decision);
+      if (!res.ok) return reply.code(400).send({ ok: false, error: res.error });
+
+      if (decision === "denied") {
+        return reply.send({ ok: true, decision, run: getEngineRun(id) });
+      }
+
+      // Approuvé → l'exécution réelle reste gatée par engine.enabled.
+      if (!isEngineEnabled()) {
+        return reply.code(403).send({
+          ok: false,
+          error: "plan approuvé mais moteur désactivé (engine.enabled=false).",
+        });
+      }
+      try {
+        const finalRun = await runEngine({
+          goal: run.goal,
+          conversationId: run.conversation_id,
+          projectId: run.project_id,
+          emit: noopEmit,
+          resumeRunId: run.id,
+          approvedPlan: res.approvedPlan ?? "",
+          testMode: run.test_mode,
+          userId: user_id,
+        });
+        return reply.send({ ok: true, decision, run: finalRun });
+      } catch (e) {
+        // resume impossible (run disparu entre-temps) — pas de run fantôme.
+        return reply.code(409).send({ ok: false, error: e instanceof Error ? e.message : "resume impossible" });
+      }
     },
   );
 }
