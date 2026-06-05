@@ -97,18 +97,22 @@ test("routeAndRun : flag OFF → runAnswer reçoit null (pas de cerveau)", async
   assert.equal(received, null);
 });
 
-// Mécanisme du gate : route_and_run exécute un act SSI la décision ne requiert
-// pas d'approbation. (Le forçage "tout act gated" vit dans parseBrainDecision —
-// testé dans brain_router.test.ts ; ici on isole la logique de branchement.)
-test("routeAndRun : cerveau ON, décision act sans approval → runAct (mécanisme du gate)", async () => {
+// Fail-closed LOCAL (Codex M-1) : sous le cerveau, TOUT act est gated, MÊME si la
+// décision dit requires_approval:false (route_and_run n'a pas confiance dans le
+// flag — il est l'enforceur indépendant). Une décision act+requires_approval:false
+// ne peut pas exister via parseBrainDecision (qui force true), mais on garantit le
+// fail-closed même contre une décision injectée/mis-routée.
+test("routeAndRun : cerveau ON, act AVEC requires_approval:false → quand même gated (fail-closed)", async () => {
   const s = spies();
+  const events: { type: string }[] = [];
   const r = await routeAndRun(
-    { text: "x", emit: noEmit, canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
+    { text: "x", emit: (e) => events.push(e), canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
     { ...ON, routeBrain: decision({ kind: "act", risk: "low", requires_approval: false }) },
   );
-  assert.equal(r.kind, "act");
-  assert.equal(s.act, 1);
-  assert.equal(s.answer, 0);
+  assert.equal(r.kind, "answer"); // gated : pas d'exécution
+  assert.equal(s.act, 0);
+  assert.equal(s.answer, 1);
+  assert.ok(events.some((e) => e.type === "routing.requires_approval"));
 });
 
 test("routeAndRun : cerveau ON, act + requires_approval → NON exécuté (filet sécu)", async () => {

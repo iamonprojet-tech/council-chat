@@ -98,6 +98,14 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   if (opts.resumeRunId && !existing) {
     throw new Error(`resume impossible : engine run ${opts.resumeRunId} introuvable`);
   }
+  // Invariant resume (revue Codex M-2) : runEngine n'a pas confiance dans l'appelant
+  // — un resume n'est légitime QUE sur un run réellement en attente d'approbation.
+  // Défense en profondeur en plus du gate decidePlan de la route.
+  if (existing && (existing.status !== "awaiting_plan_approval" || !existing.confirm_id)) {
+    throw new Error(
+      `resume refusé : run ${existing.id} n'est pas en attente d'approbation (status=${existing.status})`,
+    );
+  }
   const run =
     existing ??
     createEngineRun({

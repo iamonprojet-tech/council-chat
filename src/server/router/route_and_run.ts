@@ -16,6 +16,12 @@ import {
   type RouterDecision,
 } from "../council/brain_router.ts";
 import { insertAuditEvent } from "../db.ts";
+import { createHash } from "node:crypto";
+
+/** Empreinte du texte user pour l'audit (jamais le prompt brut dans la chaîne). */
+function sha256(s: string): string {
+  return createHash("sha256").update(s).digest("hex");
+}
 
 export interface RouteAndRunOptions {
   text: string;
@@ -81,8 +87,12 @@ export async function routeAndRun(
 
   const wantsAct = route.kind === "act" && opts.canAct;
 
-  // Filet sécu : action risquée sous le cerveau ⇒ ne PAS exécuter, surface.
-  if (decision && wantsAct && decision.requires_approval) {
+  // Filet sécu FAIL-CLOSED LOCAL (revue Codex M-1) : sous le cerveau, AUCUNE
+  // action (kind:"act") ne s'auto-exécute — on surface pour approbation, SANS
+  // dépendre du flag requires_approval de la décision. route_and_run est ainsi
+  // l'enforceur indépendant (pas seulement parseBrainDecision) ; un mis-routing
+  // ou une décision injectée ne peut pas faire fuir une exécution non-approuvée.
+  if (decision && wantsAct) {
     opts.emit({
       type: "routing.requires_approval",
       intent: decision.intent,
@@ -90,11 +100,14 @@ export async function routeAndRun(
       reason: decision.reason,
     });
     try {
+      // Audit : empreinte + longueur, JAMAIS le prompt brut (revue Codex M-3) —
+      // la chaîne hash-chain part en R2 Object Lock 30j, pas de PII durable.
       insertAuditEvent("routing.requires_approval", "brain-router", {
         intent: decision.intent,
         risk: decision.risk,
         reason: decision.reason,
-        text: opts.text.slice(0, 500), // borne la taille (redactDeep applique la PII)
+        text_sha256: sha256(opts.text),
+        text_len: opts.text.length,
       });
     } catch {
       /* l'audit ne doit jamais casser le routing */
