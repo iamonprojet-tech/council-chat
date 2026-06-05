@@ -214,6 +214,33 @@ export function intentRouteToDecision(r: IntentRoute): RouterDecision {
   };
 }
 
+/**
+ * Construit le bloc système "lentilles d'experts" à injecter dans le fan-out
+ * council quand le cerveau a choisi des experts (PR#2). Retourne undefined si
+ * aucun expert ⇒ AUCUNE injection (council inchangé). Les systemPrompts sont
+ * STATIQUES (expert_profiles.ts), donc sûrs — pas de contenu LLM injecté, pas
+ * de risque ASI01 sur ce bloc.
+ *
+ * ⚠️ INVARIANT SÉCU (revue PR#2) : la source DOIT rester `EXPERT_PROFILES`
+ * (constante hardcodée). Le lens est injecté dans le system prompt des
+ * participants APRÈS le pré-scan ASI01 (qui ne porte que sur le `text` user).
+ * Si un jour un profil devient DYNAMIQUE (DB / fichier / sortie LLM), son
+ * contenu DEVRA passer par `detectAsi01()` AVANT d'arriver ici.
+ */
+export function buildExpertLens(decision: RouterDecision | null): string | undefined {
+  if (!decision || decision.experts.length === 0) return undefined;
+  const blocks: string[] = [];
+  for (const id of decision.experts) {
+    const p = getExpertProfile(id);
+    if (p) blocks.push(`## ${p.displayName}\n${p.systemPrompt}`);
+  }
+  if (blocks.length === 0) return undefined;
+  return (
+    "[Experts mobilisés par le routeur — adopte simultanément ces angles " +
+    "d'analyse dans ta réponse]\n\n" + blocks.join("\n\n")
+  );
+}
+
 export interface RouteBrainOptions {
   /** Driver injectable (tests). Défaut = resolveDriver (CLI Max). */
   driver?: ToolDriver | null;

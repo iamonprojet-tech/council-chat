@@ -74,6 +74,29 @@ test("routeAndRun : cerveau ON, décision answer → runAnswer + event classifie
   assert.ok(events.some((e) => e.type === "routing.classified"));
 });
 
+test("routeAndRun : cerveau ON → la décision (experts) est passée à runAnswer (PR#2)", async () => {
+  let received: unknown = "untouched";
+  const r = await routeAndRun(
+    {
+      text: "x", emit: noEmit, canAct: true, runAct: async () => {},
+      runAnswer: async (d) => { received = d; },
+    },
+    { ...ON, routeBrain: decision({ kind: "answer", experts: ["architect"] }) },
+  );
+  assert.equal(r.kind, "answer");
+  assert.ok(received && typeof received === "object");
+  assert.deepEqual((received as { experts: string[] }).experts, ["architect"]);
+});
+
+test("routeAndRun : flag OFF → runAnswer reçoit null (pas de cerveau)", async () => {
+  let received: unknown = "untouched";
+  await routeAndRun({
+    text: "c'est quoi X ?", emit: noEmit, canAct: true, runAct: async () => {},
+    runAnswer: async (d) => { received = d; },
+  });
+  assert.equal(received, null);
+});
+
 // Mécanisme du gate : route_and_run exécute un act SSI la décision ne requiert
 // pas d'approbation. (Le forçage "tout act gated" vit dans parseBrainDecision —
 // testé dans brain_router.test.ts ; ici on isole la logique de branchement.)

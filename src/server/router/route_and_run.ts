@@ -22,8 +22,12 @@ export interface RouteAndRunOptions {
   emit: Emit;
   /** Le moteur est-il activable (engine.enabled) ? Sinon "act" retombe sur "answer". */
   canAct: boolean;
-  /** Exécuteur "répondre" : fan-out council (fourni par l'appelant). */
-  runAnswer: () => Promise<void>;
+  /**
+   * Exécuteur "répondre" : fan-out council (fourni par l'appelant). Reçoit la
+   * décision du cerveau (ou null si flag OFF / fallback) pour injecter les
+   * experts choisis (PR#2). Une closure 0-arg reste compatible.
+   */
+  runAnswer: (decision: RouterDecision | null) => Promise<void>;
   /** Exécuteur "agir" : moteur builder (fourni par l'appelant). */
   runAct: () => Promise<void>;
 }
@@ -96,7 +100,7 @@ export async function routeAndRun(
       /* l'audit ne doit jamais casser le routing */
     }
     const gated: IntentRoute = { ...route, kind: "answer" };
-    await opts.runAnswer();
+    await opts.runAnswer(decision);
     return gated;
   }
 
@@ -114,7 +118,7 @@ export async function routeAndRun(
   if (wantsAct) {
     await opts.runAct();
   } else {
-    await opts.runAnswer();
+    await opts.runAnswer(decision);
   }
   return effective;
 }

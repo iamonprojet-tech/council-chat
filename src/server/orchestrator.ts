@@ -40,6 +40,7 @@ import { runAgenticDirectTurn } from "./agentic/orchestrator_glue.ts";
 import { runEngine } from "./engine/run_engine.ts";
 import { isEngineEnabled } from "./engine/config.ts";
 import { routeAndRun } from "./router/route_and_run.ts";
+import { buildExpertLens } from "./council/brain_router.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -565,13 +566,21 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         canAct: isEngineEnabled(),
         runAct: () =>
           runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
-        runAnswer: () =>
+        runAnswer: (decision) =>
           Promise.all(
             participants.map((c) =>
               runConnector(
                 c,
                 conversationId,
-                { prompt: text, history: priorHistory, contextPath, signal },
+                {
+                  prompt: text,
+                  history: priorHistory,
+                  contextPath,
+                  signal,
+                  // PR#2 — lentilles d'experts choisies par le cerveau (undefined
+                  // si flag OFF / aucun expert ⇒ council inchangé).
+                  system: buildExpertLens(decision),
+                },
                 0,
                 emit,
                 "assistant",

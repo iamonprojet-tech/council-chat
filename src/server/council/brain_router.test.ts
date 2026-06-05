@@ -5,8 +5,18 @@ import {
   extractFirstJsonObject,
   intentRouteToDecision,
   routeBrain,
+  buildExpertLens,
+  type RouterDecision,
 } from "./brain_router.ts";
 import type { ToolDriver } from "../agentic/driver.ts";
+
+function mkDecision(over: Partial<RouterDecision> = {}): RouterDecision {
+  return {
+    mode: "debate", kind: "answer", intent: "i", risk: "low",
+    experts: [], personas: [], tools: [], requires_approval: false,
+    reason: "r", confidence: 0.9, ...over,
+  };
+}
 
 function mockDriver(content: string): ToolDriver {
   return {
@@ -118,6 +128,21 @@ test("routeBrain : driver null → fallback keyword, aucune erreur", async () =>
 });
 test("routeBrain : driver throw → propage (route_and_run le capture)", async () => {
   await assert.rejects(() => routeBrain("x", { driver: throwingDriver() }));
+});
+
+// ---------- buildExpertLens (PR#2) ----------
+test("buildExpertLens : null → undefined (aucune injection)", () => {
+  assert.equal(buildExpertLens(null), undefined);
+});
+test("buildExpertLens : aucun expert → undefined", () => {
+  assert.equal(buildExpertLens(mkDecision({ experts: [] })), undefined);
+});
+test("buildExpertLens : experts valides → bloc avec displayName + systemPrompt", () => {
+  const lens = buildExpertLens(mkDecision({ experts: ["architect", "security-auditor"] }));
+  assert.ok(lens);
+  assert.match(lens, /Experts mobilisés par le routeur/);
+  assert.match(lens, /## Architecte/);
+  assert.match(lens, /## Auditeur Sécurité/);
 });
 
 // ---------- intentRouteToDecision ----------
