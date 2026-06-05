@@ -3,7 +3,7 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help build test lint security cross-review observability eval sandbox clean
+.PHONY: help build test lint security cross-review observability eval eval-gate eval-gate-test sandbox clean
 
 PRECOMMIT := $(HOME)/.local/bin/pre-commit
 SEMGREP   := $(HOME)/.local/bin/semgrep
@@ -43,6 +43,12 @@ observability: ## Démarre la stack OTel (Jaeger all-in-one)
 
 eval: ## Eval harness (golden tests)
 	python3 tests/eval/run_eval.py
+
+eval-gate: ## Gate dur boby_core_0 (executor=real, judge=llm — CLI LOCAL, HORS-PROD). EXIT≠0 si pass_rate < seuil. Seuils À CALIBRER (Bibi) avant de câbler bloquant.
+	node evals/harness/gate.mjs
+
+eval-gate-test: ## Tests de la LOGIQUE du gate (fixtures, sans CLI ni instance — rapide)
+	node --test evals/harness/gate.test.mjs
 
 sandbox: ## Build l'image sandbox + lance un shell interactif dedans
 	docker compose -f infra/sandbox/docker-compose.yml build
