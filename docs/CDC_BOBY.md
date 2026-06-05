@@ -2360,3 +2360,21 @@ Bibi : « fais auditer l'étape 3 ». Audit Codex CLI de `EngineRunsPanel.tsx` +
 - Commits `857906d` + `5e…` (résidu). **Verdict Codex final : RÉSOLU (tout).** tsc 0, vite build OK.
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-05 (nuit, addendum 2) — Déploiement branche prod + INCIDENT DB + remédiation
+
+**Acteur**: Claude (Opus 4.8). Bibi voulait voir la Mission UI sur myboby.org.
+
+**Déploiement (autorisé par Bibi)** : restart `boby.service` sur la branche `feature/boby-v1-controlled-autonomy` (working dir = branche ; `npm start` = node src/server, dist/web déjà buildé) + `engine.plan_approval.enabled=true` en DB prod. Onglet 🏗️ Moteur + approve-plan désormais servis par myboby.org. brain.router reste OFF.
+
+**INCIDENT (causé par Claude, assumé)** : des `node --test src/...` lancés DIRECTEMENT pendant la session (hors test-all.mjs) ont écrit dans la DB PROD `data/council.sqlite` (défaut de db.ts:12-14), service prod actif en parallèle (WAL). Dégâts : `gateway.master_key` écrasé par `a×64` (plan_approval.test.ts) ; 87 engine_runs + 70 pending confirms `engine.plan` de test ; chaîne audit 21 breaks (fenêtre 15:46→15:57). Diagnostic Codex (read-only) : credentials NON impactés (credentials.ts env-first, FATAL si absente, prod) ; human_confirm lit le setting d'abord (seul impact) ; AUCUNE vraie confirmation HMAC signée avec la clé test (vérifié).
+
+**Remédiation (via Codex CLI, autorisée explicitement par Bibi car classifier bloque les écritures prod)** : (1) DELETE 87 engine_runs + 70 pending confirms de test ; (2) `gateway.master_key` vidé → fallback env → au reboot vraie clé cohérente ré-établie (stillTestKey:false). Vérifié : service active, 8787→200, 0 ligne test, flag démo préservé. **Décisions Bibi en attente** : (a) chaîne audit — re-ancrer `audit.chain.genesis_rowid` (éteint le voyant, sort l'historique <ancre du périmètre) OU laisser+documenter ; (b) `executor_allowed_roots` VIDE — flaggé Codex, PAS causé par mes tests, à vérifier (fail-closed donc sûr).
+
+**Leçon enregistrée** : tout `node --test`/`node -e` important db.ts DOIT forcer `BOBY_DB_PATH` jetable (cf mémoire feedback-tests-force-db-path). `make test`/`npm test` sont OK (test-all.mjs isole par dossier).
+
+**État branche** : 13 commits cerveau (audit egress + PR#1-3 + step3 + durcissements Codex), audit Codex global GREEN, déployée en prod mais NON mergée. **Prochaine session** : (1) trancher les 2 décisions audit/executor_roots ; (2) démo Mission e2e sur myboby.org (mode Projet → pause → approve onglet Moteur) ; (3) suite roadmap (tools-dans-chat, evals réelles, durcir getMasterKey Codex HIGH-2, sandbox egress étape 7).
+
+Co-authored-by: Claude <noreply@anthropic.com>
