@@ -10,6 +10,7 @@ export type NavId =
   | "chats"
   | "proposals"
   | "agentic-runs"
+  | "engine-runs"
   | "marketplace"
   | "connectors"
   | "workorders"
@@ -22,6 +23,7 @@ const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
   { id: "chats", icon: "💬", label: "Chats" },
   { id: "proposals", icon: "🛎️", label: "Propositions" },
   { id: "agentic-runs", icon: "🤖", label: "Agentic Runs" },
+  { id: "engine-runs", icon: "🏗️", label: "Moteur" },
   { id: "marketplace", icon: "🛒", label: "Marketplace" },
   { id: "connectors", icon: "🔌", label: "Connecteurs" },
   { id: "workorders", icon: "📋", label: "Work Orders" },
