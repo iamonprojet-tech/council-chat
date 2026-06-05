@@ -2275,3 +2275,30 @@ Co-authored-by: Grok <noreply@x.ai>
 **Prochaine étape**: arbitrage Bibi (A=cerveau / B=egress d'abord). Si A : attaquer LE CERVEAU (routeur LLM Claude-Max + réutiliser `policy.ts` + fix `engine/routes.ts:80` 501), petites PR vérifiées.
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-05 (soir) — Boby v1.0 : LE CERVEAU PR#1 (routeur LLM gated + filet sécu)
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`, commit `e13ea1d`.
+
+**Contexte**: après l'audit egress NO-GO (commit `ec0e3f3`), Bibi délègue le choix technique → décision = **A (cerveau d'abord)**. Raison : le risque LIVE (executor.ts host-spawn egress-plein) est pré-existant et personnel-scopé ; le vrai fix egress est non-trivial (étape 7, egress-PINNED car l'agent a besoin de l'API LLM) ; le cerveau n'élargit PAS l'autonomie write, au contraire il met une **porte de gouvernance** devant le path actuellement non-gardé.
+
+**Livré (PR#1, étape 2 du plan)**:
+- `src/server/council/brain_router.ts` : type `RouterDecision` (sur-ensemble d'`IntentRoute`), `BRAIN_SYSTEM_PROMPT`, `extractFirstJsonObject` (parseur JSON équilibré tolérant strings/escapes), `parseBrainDecision` (PUR, tolérant output LLM **untrusted** : enums whitelistés, experts filtrés via `getExpertProfile`, confidence clampée, **rider sécu en code**), `routeBrain` (réutilise `resolveDriver`→ClaudeCliToolDriver Max, **driver injectable** pour tester sans spawn ; double filet parse-fail + driver-throw → fallback keyword).
+- `src/server/council/brain_config.ts` : `isBrainRouterEnabled()` (flag `brain.router.enabled`, **OFF défaut**), `getBrainModel()` ("opus"), `getBrainTimeoutMs()` (60s).
+- `src/server/router/route_and_run.ts` : branche le cerveau derrière le flag (flag OFF ⇒ keyword **inchangé**, 0 régression) + **GATE SÉCU intérimaire** : sous le cerveau, **TOUT `act` exige approbation et n'est PAS auto-exécuté** (event + audit hash-chain + retombe sur `runAnswer`). Mitige le trou egress (`executor.ts:348`) en attendant l'étape 7. Deps injectables (test sans CLI).
+- `src/server/protocol.ts` : events additifs `routing.classified` / `routing.requires_approval`.
+
+**Sécurité (revue adversariale 2 reviewers IA, correctness + sécu/bypass)**:
+- **1 CRITICAL trouvé par les DEUX indépendamment** : le `catch` (routeBrain throw) laissait `decision=null` ⇒ gate sauté ⇒ un `act` keyword s'auto-exécutait **sans approbation**. **Fixé** : le catch matérialise la décision fallback (`intentRouteToDecision`, qui force `requires_approval` pour un act) ⇒ le filet ne fuit plus par le repli. Test de non-régression ajouté (#28).
+- Autres : risk **fail-closed** (medium par défaut sur invalide/absent) ; audit `text` tronqué 500 car (redactDeep applique la PII) ; prototype-pollution écartée (JSON.parse V8 sûr + accès own-prop) ; `kind` non-string ⇒ "answer" (jamais act). Prompt renforcé (no-tool). Flag-OFF sans gate = **par design** (= comportement prod actuel, 0 régression).
+- Limite connue (M-3, follow-up) : le flatten agentique du CLI ajoute un suffixe `[Instruction]` non idéal pour la classification → parser tolérant + golden-live différé ; PR future = appel CLI dédié non-agentique.
+
+**Vérifs**: `npm run check` EXIT 0 ; `npm test` **30/30 dossiers** ; 29 tests cerveau ; gitleaks/semgrep 0 finding sur le diff ; pre-commit vert. Aucune modif prod (flag OFF, branche).
+
+**Décisions**: cerveau = finition de l'idée "mode boby" avec vrai routeur LLM. Filet sécu = mitigation intérimaire actée du NO-GO egress (gate humain devant le host-spawn). Étape 9 (Autonomy Console) reste hard-bloquée jusqu'à l'étape 7.
+
+**Prochaine étape**: réveil `expert_profiles` (PR#2) OU fix 501 approve-plan + cycle approve→resume `human_confirm` (PR#3) ; puis 1 flow Mission UI legacy e2e (étape 3). Bibi valide avant activation flag/merge.
+
+Co-authored-by: Claude <noreply@anthropic.com>
