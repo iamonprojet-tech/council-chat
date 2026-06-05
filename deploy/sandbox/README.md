@@ -54,7 +54,11 @@ Sur le VPS, install rootless docker (cf
 <https://docs.docker.com/engine/security/rootless/>) :
 
 ```bash
-curl -fsSL https://get.docker.com/rootless | sh
+# Sécu (audit P1) : télécharger PUIS inspecter le script avant de l'exécuter.
+# Ne jamais piper un script distant directement dans sh (curl ... | sh).
+curl -fsSL https://get.docker.com/rootless -o rootless-install.sh
+less rootless-install.sh          # revue rapide du contenu
+sh rootless-install.sh
 systemctl --user enable --now docker
 ```
 

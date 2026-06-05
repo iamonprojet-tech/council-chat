@@ -14,20 +14,20 @@ help: ## Affiche cette aide
 		/^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 build: ## Build (Node) + check TS
-	@if [ -f package.json ]; then npm run build 2>&1 || true; else echo "(no package.json — skip build)"; fi
+	@if [ -f package.json ] && jq -e '.scripts.build' package.json > /dev/null 2>&1; then npm run build; else echo "(no build script — skip)"; fi
 	@if [ -f package.json ] && jq -e '.scripts.check' package.json > /dev/null 2>&1; then npm run check; fi
 
 test: ## Tests (Node + Python)
 	@if [ -f package.json ] && jq -e '.scripts.test' package.json > /dev/null 2>&1; then npm test; fi
-	@if [ -d tests ] && find tests -name "test_*.py" -o -name "*_test.py" | grep -q .; then python3 -m pytest tests/ -q || true; fi
+	@if [ -d tests ] && find tests -name "test_*.py" -o -name "*_test.py" | grep -q .; then python3 -m pytest tests/ -q; fi
 
 lint: ## Lint (pre-commit run all)
 	$(PRECOMMIT) run --all-files
 
 security: ## Scan sécu complet (gitleaks + trufflehog + semgrep + audit deps)
 	@echo "=== gitleaks ===" && gitleaks detect --no-git --verbose .
-	@echo "=== trufflehog ===" && trufflehog filesystem --only-verified --fail . || true
-	@echo "=== semgrep ===" && $(SEMGREP) --config=p/default --config=p/security-audit --config=p/secrets --error --skip-unknown-extensions . || true
+	@echo "=== trufflehog ===" && if command -v trufflehog >/dev/null 2>&1; then trufflehog filesystem --only-verified --fail .; else echo "(trufflehog absent — skip)"; fi
+	@echo "=== semgrep ===" && $(SEMGREP) --config=p/default --config=p/security-audit --config=p/secrets --error --skip-unknown-extensions .
 	@echo "=== pip-audit ===" && if [ -f requirements.txt ] || [ -f pyproject.toml ]; then $(PIPAUDIT) || true; fi
 	@echo "=== npm audit ===" && if [ -f package.json ]; then npm audit --audit-level=high || true; fi
 

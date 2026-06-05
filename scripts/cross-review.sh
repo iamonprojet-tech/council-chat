@@ -30,11 +30,13 @@ done
 
 # --- Source .env si présent (pour OPENROUTER_API_KEY notamment) --------------
 if [[ -f .env && -z "${OPENROUTER_API_KEY:-}${ANTHROPIC_API_KEY:-}" ]]; then
-  # Source sécurisé : seules les lignes KEY=VALUE valides
-  set -a
-  # shellcheck disable=SC1091
-  source <(grep -E '^[A-Z_][A-Z0-9_]*=' .env || true)
-  set +a
+  # Parse SÛR (audit P1) : on n'évalue PAS le .env comme shell. `source`
+  # exécuterait une valeur du type FOO=$(cmd) ou `cmd` (injection). Ici on
+  # lit KEY=VALUE en littéral et on exporte sans interprétation.
+  while IFS='=' read -r _k _v; do
+    [[ $_k =~ ^[A-Z_][A-Z0-9_]*$ ]] || continue
+    export "$_k=$_v"
+  done < <(grep -E '^[A-Z_][A-Z0-9_]*=' .env || true)
 fi
 
 if [[ -z "${ANTHROPIC_API_KEY:-}" && -z "${OPENROUTER_API_KEY:-}" ]]; then

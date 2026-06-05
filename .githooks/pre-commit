@@ -6,6 +6,10 @@ set -euo pipefail
 if command -v pre-commit >/dev/null 2>&1; then
   exec pre-commit run --hook-stage pre-commit "$@"
 else
-  echo "WARN: pre-commit non installé. Installer via : pipx install pre-commit" >&2
-  exit 0
+  # Fail-closed (audit P1) : sans pre-commit, on REFUSE le commit plutôt que
+  # de laisser passer du code non scanné (gitleaks/semgrep/etc.).
+  echo "ERR: pre-commit non installé — commit refusé (fail-closed)." >&2
+  echo "     Installer via : pipx install pre-commit" >&2
+  echo "     Bypass explicite et assumé : git commit --no-verify" >&2
+  exit 1
 fi

@@ -61,7 +61,17 @@ openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
   -in "$TMP" -out "$OUT" -pass env:PASS
 
 # Sidecar HMAC-SHA256 pour détecter toute altération du fichier chiffré.
-openssl dgst -sha256 -hmac "$PASS" -binary "$OUT" | openssl base64 > "$MAC"
+# SÉCU (audit P1) : la clé est lue depuis l'env (PASS), JAMAIS en argv (où
+# `openssl dgst -hmac "$PASS"` l'expose via `ps`). Sortie base64 identique à
+# `openssl ... | openssl base64` (44 chars + \n) pour rester compat restore.
+PASS="$PASS" python3 - "$OUT" "$MAC" <<'PY'
+import base64, hashlib, hmac, os, sys
+key = os.environ["PASS"].encode()
+with open(sys.argv[1], "rb") as fh:
+    digest = hmac.new(key, fh.read(), hashlib.sha256).digest()
+with open(sys.argv[2], "w") as fh:
+    fh.write(base64.b64encode(digest).decode() + "\n")
+PY
 
 unset PASS
 chmod 600 "$OUT" "$MAC"

@@ -244,6 +244,31 @@ if (sandboxRequested) {
   }
 }
 
+// SÉCU (audit P0-2) : AGENTS.md §2 interdit --dangerously-skip-permissions /
+// --dangerously-bypass HORS sandbox. Le fail-closed ci-dessus ne couvre que le
+// cas `BOBY_ENABLE_SANDBOX=1 + Docker indispo`. Si la sandbox n'est PAS demandée
+// (défaut) mais que `BOBY_AGENT=claude|codex`, l'agent dangereux tournerait sur
+// l'hôte sans aucun confinement. On force `stub` sauf override EXPLICITE de Bibi.
+if (!sandboxActive) {
+  const resolvedAgent = (process.env.BOBY_AGENT ?? "").toLowerCase();
+  const isDangerousAgent = resolvedAgent === "claude" || resolvedAgent === "codex";
+  const explicitOverride = process.env.BOBY_ALLOW_UNSANDBOXED_AGENT === "1";
+  if (isDangerousAgent && !explicitOverride) {
+    process.env.BOBY_AGENT = "stub";
+    log("event", {
+      msg: "⚠️ SECURITY : agent dangereux (--dangerously-*) hors sandbox refusé — BOBY_AGENT forcé à 'stub' (fail closed). Override assumé : BOBY_ALLOW_UNSANDBOXED_AGENT=1",
+      requested_agent: resolvedAgent,
+    });
+    insertAuditEvent("security.unsandboxed_agent_blocked", "system", { requested_agent: resolvedAgent });
+  } else if (isDangerousAgent && explicitOverride) {
+    log("event", {
+      msg: "⚠️ SECURITY : agent dangereux hors sandbox AUTORISÉ via override explicite BOBY_ALLOW_UNSANDBOXED_AGENT=1",
+      requested_agent: resolvedAgent,
+    });
+    insertAuditEvent("security.unsandboxed_agent_allowed", "system", { requested_agent: resolvedAgent });
+  }
+}
+
 let pipeline: PipelineHandle | null = null;
 try {
   pipeline = createPipeline({

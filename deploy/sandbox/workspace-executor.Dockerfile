@@ -22,9 +22,13 @@ RUN export DEBIAN_FRONTEND=noninteractive \
       git ca-certificates curl gnupg xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
-# Node 22 LTS via NodeSource (compat boby/council-chat qui exige Node 22+).
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
- && export DEBIAN_FRONTEND=noninteractive \
+# Node 22 LTS via dépôt APT SIGNÉ NodeSource. Audit P1 : plus de
+# `curl ... | bash` (qui exécuterait un script distant arbitraire). La clé est
+# dearmorée puis vérifiée par apt à chaque `apt-get update`.
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /usr/share/keyrings/nodesource.gpg \
+ && echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
+ && apt-get update \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/* \
  && node --version && npm --version && git --version
