@@ -11,9 +11,15 @@ dist/
 *.sqlite-wal
 *.sqlite-shm
 
-# Secrets : jamais committés. Les vrais secrets vivent dans le Keychain macOS.
+# Secrets : jamais committés. Les vrais secrets vivent dans le Keychain (macOS)
+# ou ~/.config/council-chat/secrets.json (Linux, 0600).
 .env
 .env.local
+# Tokens / clés / artefacts sensibles (audit P0) — globs larges.
+*.jwt
+*.tok
+*.token
+.khmer_env
 
 # Divers
 __pycache__/
@@ -40,3 +46,9 @@ evals/results/
 
 # Cross-IA sandbox env override
 .env.sandbox
+
+# Artefacts de runs Mythos / war_machine (tokens, baselines, logs volatils).
+mythos/**/runs/
+mythos/**/*.tok
+mythos/**/*.jwt
+mythos/b2_runs/

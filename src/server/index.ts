@@ -68,10 +68,13 @@ const { app, pruneRateBuckets } = await buildApp({ port: PORT });
 // 1. Token d'auth (créé une fois et stocké dans le Keychain ensuite).
 const authBoot = ensureAuthToken();
 if (authBoot.created) {
-  console.log("\n  ⚠️  Token d'authentification créé pour cette installation :");
-  console.log(`      ${authBoot.token}`);
-  console.log("  Copie-le dans l'écran de login. Il est aussi dans le Keychain");
-  console.log("  (service: council-chat, account: auth-token) pour récupération.\n");
+  // SÉCU (audit P0) : ne JAMAIS imprimer le token en clair. Sous systemd,
+  // stdout → journald, donc le token resterait lisible via `journalctl`.
+  // On indique seulement OÙ le récupérer de façon sûre (backend 0600).
+  console.log("\n  ⚠️  Token d'authentification créé pour cette installation.");
+  console.log("  Récupère-le (service council-chat / account auth-token) :");
+  console.log("    • Linux : ~/.config/council-chat/secrets.json — clé \"council-chat:auth-token\" (0600)");
+  console.log("    • macOS : security find-generic-password -a auth-token -s council-chat -w\n");
   insertAuditEvent("auth.bootstrap", "system", { created: true });
 }
 

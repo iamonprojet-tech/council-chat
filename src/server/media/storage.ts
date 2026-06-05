@@ -6,10 +6,14 @@
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { assertPublicHttpUrl } from "../mcp/external/ssrf_guard.ts";
 
 const MEDIA_DIR = process.env.BOBY_MEDIA_DIR
   ? resolve(process.env.BOBY_MEDIA_DIR)
   : resolve(process.cwd(), "data/media");
+
+/** Borne dure anti-OOM sur un download média (256 MiB). */
+const MAX_MEDIA_BYTES = 256 * 1024 * 1024;
 
 mkdirSync(MEDIA_DIR, { recursive: true });
 
@@ -35,6 +39,10 @@ export async function downloadAndStore(
   type: "image" | "video" | "audio",
   url: string,
 ): Promise<{ path: string; size: number }> {
+  // SÉCU (audit P0) : l'URL vient d'une réponse provider (externe = untrusted).
+  // Garde SSRF avant tout fetch : refuse loopback / privé / link-local / IMDS.
+  await assertPublicHttpUrl(url);
+
   const path = pathForMedia(id, type);
   const res = await fetch(url, {
     headers: { "User-Agent": "boby-media/1.0" },
@@ -43,9 +51,41 @@ export async function downloadAndStore(
   if (!res.ok) {
     throw new Error(`download failed ${res.status} for ${url}`);
   }
-  const buf = Buffer.from(await res.arrayBuffer());
+  // Borne taille : Content-Length d'abord (peut mentir/manquer), puis lecture
+  // streamée capée → on n'alloue jamais plus de MAX_MEDIA_BYTES en mémoire.
+  const declared = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > MAX_MEDIA_BYTES) {
+    throw new Error(`media too large: ${declared} bytes > ${MAX_MEDIA_BYTES}`);
+  }
+  const buf = await readBodyCapped(res, MAX_MEDIA_BYTES);
   writeFileSync(path, buf);
   return { path, size: buf.length };
+}
+
+/** Lit le corps d'une réponse en abandonnant dès que `maxBytes` est dépassé. */
+async function readBodyCapped(res: Response, maxBytes: number): Promise<Buffer> {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    // Pas de stream (edge/mock) : fallback arrayBuffer borné après coup.
+    const ab = Buffer.from(await res.arrayBuffer());
+    if (ab.length > maxBytes) throw new Error(`media too large: ${ab.length} bytes > ${maxBytes}`);
+    return ab;
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`media too large: > ${maxBytes} bytes`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  }
+  return Buffer.concat(chunks);
 }
 
 export function readMediaBlob(id: string, type: "image" | "video" | "audio"): Buffer | null {

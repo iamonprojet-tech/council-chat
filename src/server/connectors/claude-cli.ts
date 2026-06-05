@@ -88,7 +88,7 @@ export class ClaudeCliConnector implements Connector {
           streamedText = true;
           yield { delta: d.text };
         } else if (d?.type === "thinking_delta" && typeof d.thinking === "string") {
-          yield { thinking: d.thinking };
+          yield { delta: "", thinking: d.thinking };
         }
       } else if (ev.type === "result") {
         if (ev.is_error) throw new Error("claude a renvoyé une erreur applicative");
