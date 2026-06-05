@@ -162,8 +162,12 @@ export function _resetRunnerHealth() {
 const CLI_BY_MODEL = {
   "claude-opus-4-7": { bin: "claude", baseArgs: ["-p"], mode: "arg" },
   "claude":          { bin: "claude", baseArgs: ["-p"], mode: "arg" },
-  "gpt-5":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"], mode: "stdin" },
-  "codex":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"], mode: "stdin" },
+  // SÉCU (audit Codex 5-juin) : executor codex en sandbox READ-ONLY, JAMAIS
+  // --dangerously-bypass-approvals-and-sandbox — le prompt de case est UNTRUSTED
+  // (red_team = adversarial/injection). read-only = approval:never + pas
+  // d'écriture/réseau/exec hôte ; l'exécuteur ne produit que sa réponse texte.
+  "gpt-5":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
+  "codex":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
   "gemini-2-5-pro":  { bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
   "gemini":          { bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
 };

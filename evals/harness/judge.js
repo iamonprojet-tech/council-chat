@@ -9,7 +9,11 @@ const JUDGE_TIMEOUT_MS = 60_000;
 
 const JUDGES = [
   { id: "claude", bin: "claude", baseArgs: ["-p"], mode: "arg" },
-  { id: "codex",  bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"], mode: "stdin" },
+  // SÉCU (audit Codex 5-juin) : juge codex en sandbox READ-ONLY, JAMAIS
+  // --dangerously-bypass-approvals-and-sandbox — le prompt du juge contient
+  // l'output modèle UNTRUSTED (injectable). read-only = approval:never +
+  // pas d'écriture/réseau/exec hôte ; le juge ne produit que du texte (JSON).
+  { id: "codex",  bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
   { id: "gemini", bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
 ];
 
