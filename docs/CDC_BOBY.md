@@ -2434,3 +2434,5 @@ Codex CLI sur le diff complet (3 chantiers). **A (getMasterKey) GREEN, B (tools-
 ### État branche : 5 commits session (d4ea876, be9e31d, 0f9b936, d249a5e, 9a54c74), rien mergé/poussé, brain.router OFF, engine.plan_approval ON (prod). En attente Bibi : (1) genesis write ; (2) démo écran ; (3) infra NODE_ENV+BOBY_GATEWAY_KEY ; (4) calibration seuil eval-gate. **Aucune activation flag/merge sans go Bibi.**
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+**AUDIT CODEX FINAL (re-run complet, état post-fix) = GREEN GLOBAL.** A getMasterKey GREEN, B tools-dans-chat GREEN, C eval gate **GREEN (HIGH clos** : judge.js+executor.js en `--sandbox read-only`, 0 `--dangerously-bypass` actif). Codex a re-confirmé : `src/server/safety/` non touché (ASI01 verrouillé), tests ciblés (prompt/plan_approval/gate) re-lancés verts. Session entière auditée GREEN, prête à construire dessus (rien mergé, brain.router OFF).
