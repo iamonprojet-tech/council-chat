@@ -1,12 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setSetting, db } from "../db.ts";
-import { createEngineRun, getEngineRun, updateEngineRun } from "./store.ts";
-import { createPlanConfirm, decidePlan, PLAN_CONFIRM_TOOL_ID } from "./plan_approval.ts";
-import { getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
 
-// Master key requise par la signature HMAC du pending_confirm.
-setSetting("gateway.master_key", "a".repeat(64));
+// Isolation DB OBLIGATOIRE (incident 5-juin) : un `node --test` direct SANS
+// BOBY_DB_PATH écrirait dans la DB PROD (data/council.sqlite). Forcé AVANT tout
+// import de db.ts → c'est pourquoi les imports ci-dessous sont dynamiques.
+process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-plan-approval-test.sqlite";
+// Master key HMAC via env (résolveur canonique env-first) — JAMAIS setSetting,
+// qui écrirait la clé de test en DB et, sans isolation, écraserait la clé prod.
+process.env.BOBY_GATEWAY_KEY =
+  process.env.BOBY_GATEWAY_KEY ?? "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+const { db } = await import("../db.ts");
+const { createEngineRun, getEngineRun, updateEngineRun } = await import("./store.ts");
+const { createPlanConfirm, decidePlan, PLAN_CONFIRM_TOOL_ID } = await import("./plan_approval.ts");
+const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
 
 let n = 0;
 function mkRun() {

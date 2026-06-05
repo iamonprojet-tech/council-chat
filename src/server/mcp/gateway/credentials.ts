@@ -70,6 +70,21 @@ function loadOrCreateMasterKey(): Buffer {
   return cachedKey;
 }
 
+/**
+ * Résolveur CANONIQUE de la master key gateway (env-first → prod refuse le
+ * fallback DB → dev/test seulement DB). SOURCE UNIQUE partagée par le
+ * chiffrement des credentials ET la signature HMAC des human_confirm
+ * (`human_confirm.ts`) : les deux DOIVENT dériver la MÊME clé, sinon un
+ * ciphertext et une signature seraient incohérents. Avant ce partage,
+ * `human_confirm` lisait `settings("gateway.master_key")` AVANT l'env (audit
+ * Codex HIGH-2) — une clé écrite en DB (ex. pollution de test) primait sur
+ * l'env, et en prod le fallback DB n'était jamais refusé. Déléguer ici corrige
+ * l'ordre et applique le verrou prod en un seul endroit.
+ */
+export function getGatewayMasterKey(): Buffer {
+  return loadOrCreateMasterKey();
+}
+
 export interface EncryptedField {
   ciphertext_b64: string;
   iv_b64: string;

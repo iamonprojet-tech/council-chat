@@ -6,6 +6,7 @@
 
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { db, insertAuditEvent } from "../../db.ts";
+import { getGatewayMasterKey } from "./credentials.ts";
 
 const TTL_MS = 15 * 60 * 1000;
 
@@ -31,21 +32,12 @@ interface ArgsEnvelope {
   sig: string;
 }
 
-function getMasterKey(): Buffer {
-  const row = db.prepare("SELECT value FROM settings WHERE key=?").get(
-    "gateway.master_key",
-  ) as { value?: string } | undefined;
-  if (row?.value && /^[0-9a-fA-F]{64}$/.test(row.value)) {
-    return Buffer.from(row.value, "hex");
-  }
-  const env = process.env.BOBY_GATEWAY_KEY ?? "";
-  if (/^[0-9a-fA-F]{64}$/.test(env)) return Buffer.from(env, "hex");
-  throw new Error("gateway.master_key not initialized");
-}
-
 function signArgs(args: Record<string, unknown>): string {
   const payload = JSON.stringify(args);
-  const h = createHmac("sha256", getMasterKey());
+  // Clé via le résolveur canonique (env-first, prod refuse le fallback DB) —
+  // partagé avec le chiffrement des credentials (audit Codex HIGH-2). Plus de
+  // lecture settings-d'abord locale qui laissait une clé DB primer sur l'env.
+  const h = createHmac("sha256", getGatewayMasterKey());
   h.update(payload);
   return h.digest("hex");
 }
