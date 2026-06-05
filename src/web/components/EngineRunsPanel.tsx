@@ -63,12 +63,15 @@ export function EngineRunsPanel({
   const inFlight = useRef<Set<string>>(new Set());
 
   const load = useCallback(async () => {
+    // Bump EN PREMIER (revue Codex re-vérif) : même le chemin "pas de conversation"
+    // doit invalider une requête en vol d'une conv précédente, sinon sa réponse
+    // tardive repeindrait des runs après le setRuns([]).
+    const seq = ++reqSeq.current;
     if (!conversationId) {
       setRuns([]);
       setLoading(false);
       return;
     }
-    const seq = ++reqSeq.current;
     try {
       const r = await fetch(
         `/api/engine/runs?conversation_id=${encodeURIComponent(conversationId)}&limit=100`,
