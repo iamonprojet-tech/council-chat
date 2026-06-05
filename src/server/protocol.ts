@@ -37,6 +37,23 @@ export type ServerEvent =
       phase: "plan" | "execute" | "verify" | "review" | "deliver";
       status: "started" | "done" | "error";
       detail?: string;
+    }
+  | {
+      // LE CERVEAU (v1) — décision du routeur LLM (émis seulement quand le
+      // cerveau est actif : observabilité du routing).
+      type: "routing.classified";
+      mode: "direct" | "debate" | "discussion" | "boss" | "group";
+      kind: "answer" | "act";
+      risk: "low" | "medium" | "high";
+      reason: string;
+    }
+  | {
+      // LE CERVEAU (v1) — une action risquée a été routée mais N'EST PAS exécutée :
+      // filet humain intérimaire (sandbox egress absent, audit 2026-06-05).
+      type: "routing.requires_approval";
+      intent: string;
+      risk: "low" | "medium" | "high";
+      reason: string;
     };
 
 export type Emit = (e: ServerEvent) => void;

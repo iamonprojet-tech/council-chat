@@ -48,3 +48,80 @@ test("routeAndRun : ACTION mais moteur indisponible → fallback runAnswer", asy
   assert.equal(s.answer, 1);
   assert.equal(s.act, 0);
 });
+
+// ---------- LE CERVEAU (flag ON, via deps injectés — pas de spawn CLI) ----------
+
+const ON = { brainEnabled: () => true };
+
+function decision(over: Record<string, unknown> = {}) {
+  return async () => ({
+    mode: "direct" as const, kind: "answer" as const, intent: "i", risk: "low" as const,
+    experts: [], personas: [], tools: [], requires_approval: false,
+    reason: "r", confidence: 0.9, ...over,
+  });
+}
+
+test("routeAndRun : cerveau ON, décision answer → runAnswer + event classified", async () => {
+  const s = spies();
+  const events: { type: string }[] = [];
+  const r = await routeAndRun(
+    { text: "x", emit: (e) => events.push(e), canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
+    { ...ON, routeBrain: decision({ mode: "debate", kind: "answer" }) },
+  );
+  assert.equal(r.kind, "answer");
+  assert.equal(s.answer, 1);
+  assert.equal(s.act, 0);
+  assert.ok(events.some((e) => e.type === "routing.classified"));
+});
+
+// Mécanisme du gate : route_and_run exécute un act SSI la décision ne requiert
+// pas d'approbation. (Le forçage "tout act gated" vit dans parseBrainDecision —
+// testé dans brain_router.test.ts ; ici on isole la logique de branchement.)
+test("routeAndRun : cerveau ON, décision act sans approval → runAct (mécanisme du gate)", async () => {
+  const s = spies();
+  const r = await routeAndRun(
+    { text: "x", emit: noEmit, canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
+    { ...ON, routeBrain: decision({ kind: "act", risk: "low", requires_approval: false }) },
+  );
+  assert.equal(r.kind, "act");
+  assert.equal(s.act, 1);
+  assert.equal(s.answer, 0);
+});
+
+test("routeAndRun : cerveau ON, act + requires_approval → NON exécuté (filet sécu)", async () => {
+  const s = spies();
+  const events: { type: string }[] = [];
+  const r = await routeAndRun(
+    { text: "déploie en prod", emit: (e) => events.push(e), canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
+    { ...ON, routeBrain: decision({ kind: "act", risk: "high", requires_approval: true, intent: "déployer" }) },
+  );
+  assert.equal(r.kind, "answer"); // dégradé : pas d'exécution
+  assert.equal(s.act, 0); // l'action N'est PAS lancée
+  assert.equal(s.answer, 1); // le council répond à la place
+  assert.ok(events.some((e) => e.type === "routing.requires_approval"));
+});
+
+test("routeAndRun : cerveau ON, routeBrain throw → fallback keyword AVEC filet (act gated, C-1)", async () => {
+  const s = spies();
+  const events: { type: string }[] = [];
+  const r = await routeAndRun(
+    { text: "crée un fichier et commit", emit: (e) => events.push(e), canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
+    { ...ON, routeBrain: async () => { throw new Error("LLM KO"); } },
+  );
+  // Le keyword détecte l'action MAIS le filet s'applique au fallback : pas d'exécution.
+  assert.equal(r.kind, "answer");
+  assert.equal(s.act, 0); // l'act NE fuit PAS par le chemin de repli
+  assert.equal(s.answer, 1);
+  assert.ok(events.some((e) => e.type === "routing.requires_approval"));
+});
+
+test("routeAndRun : cerveau ON, routeBrain throw sur une QUESTION → runAnswer normal", async () => {
+  const s = spies();
+  const r = await routeAndRun(
+    { text: "c'est quoi un sandbox ?", emit: noEmit, canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
+    { ...ON, routeBrain: async () => { throw new Error("LLM KO"); } },
+  );
+  assert.equal(r.kind, "answer");
+  assert.equal(s.answer, 1);
+  assert.equal(s.act, 0);
+});

@@ -9,6 +9,13 @@
 
 import type { Emit } from "../protocol.ts";
 import { routeIntent, type IntentRoute } from "../council/intent_router.ts";
+import { isBrainRouterEnabled } from "../council/brain_config.ts";
+import {
+  routeBrain,
+  intentRouteToDecision,
+  type RouterDecision,
+} from "../council/brain_router.ts";
+import { insertAuditEvent } from "../db.ts";
 
 export interface RouteAndRunOptions {
   text: string;
@@ -22,14 +29,89 @@ export interface RouteAndRunOptions {
 }
 
 /**
+ * Dépendances injectables (tests) — défauts = comportement prod réel. Permet de
+ * tester le branchement du cerveau SANS spawner le CLI `claude`.
+ */
+export interface RouteAndRunDeps {
+  brainEnabled?: () => boolean;
+  routeBrain?: (text: string) => Promise<RouterDecision>;
+}
+
+/**
  * Route la requête puis lance l'exécuteur correspondant. Renvoie la route
  * EFFECTIVE (kind ajusté si "act" demandé mais moteur indisponible).
+ *
+ * Cerveau (flag `brain.router.enabled`) : si ON, la SOURCE de la route devient un
+ * appel LLM (`routeBrain`) au lieu du keyword-matcher ; sur erreur LLM, fallback
+ * keyword (0 régression). Si OFF (défaut), chemin keyword strictement inchangé.
+ *
+ * Filet sécu intérimaire (audit egress 2026-06-05) : sous le cerveau, une action
+ * (`kind:"act"`) classée `requires_approval` n'est PAS exécutée — on surface
+ * (event + audit) et on retombe sur une réponse council, en attendant le sandbox
+ * egress (étape 7) et le cycle approve→resume (PR fix-501).
  */
-export async function routeAndRun(opts: RouteAndRunOptions): Promise<IntentRoute> {
-  const route = routeIntent(opts.text);
-  const doAct = route.kind === "act" && opts.canAct;
-  const effective: IntentRoute = { ...route, kind: doAct ? "act" : "answer" };
-  if (doAct) {
+export async function routeAndRun(
+  opts: RouteAndRunOptions,
+  deps: RouteAndRunDeps = {},
+): Promise<IntentRoute> {
+  const brainEnabled = deps.brainEnabled ?? isBrainRouterEnabled;
+  const brain = deps.routeBrain ?? routeBrain;
+
+  let route: IntentRoute;
+  let decision: RouterDecision | null = null;
+  if (brainEnabled()) {
+    try {
+      decision = await brain(opts.text);
+      route = decision;
+    } catch {
+      // LLM KO sous le cerveau ⇒ keyword. On MATÉRIALISE la route de repli en
+      // décision (intentRouteToDecision force requires_approval pour un act) afin
+      // que le gate ci-dessous s'applique AUSSI au fallback — sinon le filet sécu
+      // fuirait par le chemin de repli (revue adversariale C-1, 2026-06-05).
+      decision = intentRouteToDecision(routeIntent(opts.text));
+      route = decision;
+    }
+  } else {
+    route = routeIntent(opts.text); // FLAG OFF (défaut) ⇒ chemin keyword inchangé
+  }
+
+  const wantsAct = route.kind === "act" && opts.canAct;
+
+  // Filet sécu : action risquée sous le cerveau ⇒ ne PAS exécuter, surface.
+  if (decision && wantsAct && decision.requires_approval) {
+    opts.emit({
+      type: "routing.requires_approval",
+      intent: decision.intent,
+      risk: decision.risk,
+      reason: decision.reason,
+    });
+    try {
+      insertAuditEvent("routing.requires_approval", "brain-router", {
+        intent: decision.intent,
+        risk: decision.risk,
+        reason: decision.reason,
+        text: opts.text.slice(0, 500), // borne la taille (redactDeep applique la PII)
+      });
+    } catch {
+      /* l'audit ne doit jamais casser le routing */
+    }
+    const gated: IntentRoute = { ...route, kind: "answer" };
+    await opts.runAnswer();
+    return gated;
+  }
+
+  if (decision) {
+    opts.emit({
+      type: "routing.classified",
+      mode: decision.mode,
+      kind: wantsAct ? "act" : "answer",
+      risk: decision.risk,
+      reason: decision.reason,
+    });
+  }
+
+  const effective: IntentRoute = { ...route, kind: wantsAct ? "act" : "answer" };
+  if (wantsAct) {
     await opts.runAct();
   } else {
     await opts.runAnswer();
