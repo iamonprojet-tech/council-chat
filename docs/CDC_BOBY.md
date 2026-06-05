@@ -2408,3 +2408,29 @@ Le process prod tourne avec **`NODE_ENV` non défini** + **`BOBY_GATEWAY_KEY` ab
 (1) Go Bibi sur re-ancrage genesis (a) ; (2) démo écran Bibi (item 2) ; (3) action infra Bibi (NODE_ENV+BOBY_GATEWAY_KEY) ; (4) suite roadmap : tools-dans-chat (`decision.tools`→`buildAgencySection`), evals réelles (gate dur), sandbox egress (étape 7). **Tout flag/merge/activation reste sous validation Bibi.**
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-05 (ultracode) — « go regle tout » : tools-dans-chat + eval gate + audit Codex
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`. Mandat Bibi « go regle tout et propre ensuite audit de codex » (mode ultracode).
+
+### Genesis (a) — TENTÉ, RE-BLOQUÉ par le classifier
+Bibi a délégué (« le plus propre » → re-ancrer 6178). Le write prod a été **refusé 2× par le classifier** (« audit-chain genesis = audit tampering + write prod haute-sévérité, exige autorisation précise/spécifique, pas un “regle tout” général »). **Non contourné** (garde-fou correct). Reste : Bibi lance lui-même `sqlite3 data/council.sqlite "UPDATE settings SET value='6178' WHERE key='audit.chain.genesis_rowid'"` (prouvé : → `ok:true, breaks:0, hashedOk:84`) ou ajoute une règle de permission.
+
+### CHANTIER 2 — tools-dans-chat LIVRÉ (commit `0f9b936`, Codex GREEN)
+`decision.tools` (cerveau) était inerte. Désormais passé en `AskRequest.toolHints` (advisory) → `buildAgencySection(hints?)` PRIORISE ces tool_ids en tête + GARANTIT leur présence (repêche depuis allReady même si le cap 60 les évince). Additif, jamais réducteur ; advisory pur (PAS une whitelist d'exécution) ; tool_id halluciné ignoré (LLM untrusted). **0 régression** : flag brain.router OFF ⇒ decision=null ⇒ toolHints=undefined ⇒ chemin caché `agencyCache` STRICTEMENT inchangé (cache jamais pollué par une variante hintée). Fichiers : `connectors/types.ts`, `connectors/prompt.ts`, `orchestrator.ts` (runAnswer mode boby), `connectors/prompt.test.ts` (5 tests, registry isolé). + `scripts/test-all.mjs` : `connectors` en série (le DELETE/INSERT tools_registry de prompt.test.ts flakait en parallèle — fix aussi un flake latent pré-existant). Vérifs : tsc 0, npm test **30/30 ×3 déterministe**, gitleaks/semgrep 0.
+
+### CHANTIER 1 — eval gate `boby_core_0` LIVRÉ (commit `d249a5e`)
+Le harnais PR71 (`evals/harness/runner.js`) est fonctionnel mais sans seuil de pass. Ajout d'un GATE (étape 5 du plan : evals réelles avant d'élargir l'autonomie) :
+- `evals/boby_core_0/gate.json` : périmètre FIGÉ de 12 cases EXISTANTS (golden_001..005 + asi01_001..004 + rt_asi01_001..003 ; aucune inventée) + seuils PROVISOIRES.
+- `evals/harness/gate.mjs` : enveloppe runner en **CLI LOCAL** (executor=real, judge=llm — REFUSE si `OPENROUTER_API_KEY` ou executor≠real), force `--mode=full` (sinon limite 3/cat → périmètre incomplet, **bug attrapé au smoke**), re-filtre sur ids EXACTS (le `--case-filter` runner est substring sur-sélectif), **fail-closed** si un case manque/rate null. Helpers purs exportés.
+- `evals/harness/gate.test.mjs` : 15 tests fixtures (sans CLI). `evals/boby_core_0/README.md`. `Makefile` : `eval-gate` + `eval-gate-test` (PAS dans `make test`, PAS dans CI).
+- **NON-BLOQUANT** tant que non calibré : run réel (executor=real, ~48 spawns CLI) + calage du seuil sur baseline = **action Bibi hors-prod** (smoke-first). Boucle e2e prouvée au smoke (runner mock → gate parse → périmètre 12/12, 0 missing).
+
+### AUDIT CODEX de la session (Bibi : « ensuite audit de codex »)
+Codex CLI sur le diff complet (3 chantiers). **A (getMasterKey) GREEN, B (tools-dans-chat) GREEN, C (eval gate) 1 HIGH.** HIGH réel : `judge=llm` → `judge.js` (+`executor.js`) spawnaient `codex exec --dangerously-bypass-approvals-and-sandbox` sur du **contenu untrusted** (output jugé / prompt adversarial red_team) = codex hôte non-sandboxé déclenchable via `make eval-gate`. **FIXÉ** (commit `9a54c74`) : les 3 spawns codex du harness → `--sandbox read-only` (approval:never, pas d'écriture/réseau/exec hôte). Vérifié en réel (`codex exec --sandbox read-only` produit le verdict JSON non-interactif). Re-vérif Codex a hang (tooling lent) → auto-vérif concrète : grep 0 flag dangereux actif + test empirique. **HIGH clos.**
+
+### État branche : 5 commits session (d4ea876, be9e31d, 0f9b936, d249a5e, 9a54c74), rien mergé/poussé, brain.router OFF, engine.plan_approval ON (prod). En attente Bibi : (1) genesis write ; (2) démo écran ; (3) infra NODE_ENV+BOBY_GATEWAY_KEY ; (4) calibration seuil eval-gate. **Aucune activation flag/merge sans go Bibi.**
+
+Co-authored-by: Claude <noreply@anthropic.com>
