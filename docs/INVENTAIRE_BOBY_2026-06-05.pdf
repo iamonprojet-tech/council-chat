@@ -1,0 +1,184 @@
+%PDF-1.4
+%ту╧╙
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 3 /Kids [6 0 R 8 0 R 10 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 4857 >>
+stream
+BT /F2 15.00 Tf 42.00 776.00 Td (INVENTAIRE BOBY Ч etat au 2026-06-05) Tj ET
+BT /F1 8.50 Tf 42.00 752.20 Td (Version : v0.99.0-139-ge3a393f \(HEAD e3a393f\) | Service : ACTIF \(myboby.org -> 200, local 8787 ->) Tj ET
+BT /F1 8.50 Tf 42.00 740.98 Td (  200\)) Tj ET
+BT /F1 8.50 Tf 42.00 729.76 Td (Legende : [OK] marche / connecte   [~] partiel   [X] casse / faux   [NON] pas connecte) Tj ET
+BT /F1 8.50 Tf 42.00 714.54 Td (------------------------------------------------------------------------) Tj ET
+BT /F2 12.00 Tf 42.00 688.32 Td (1. CE QU'EST BOBY) Tj ET
+BT /F1 8.50 Tf 42.00 668.48 Td (Cockpit IA personnel mono-utilisateur \(proprietaire : Bibi\). Multi-agents : un) Tj ET
+BT /F1 8.50 Tf 42.00 657.26 Td (conseil de 7 IA cloud, un moteur de build, une boucle agentique, une gateway) Tj ET
+BT /F1 8.50 Tf 42.00 646.04 Td (d'outils \(MCP\), un terminal VPS, et un harnais offensif \(war_machine\).) Tj ET
+BT /F1 8.50 Tf 52.00 630.82 Td (- Stack : Node 22 \(TS strip-only\) + Fastify, node:sqlite, React 19 + Vite,) Tj ET
+BT /F1 8.50 Tf 42.00 619.60 Td (  logs pino JSONL, audit hash-chain SHA256.) Tj ET
+BT /F1 8.50 Tf 52.00 608.38 Td (- Infra : VPS OVH Ubuntu 24.04, expose via Cloudflare Tunnel sur myboby.org,) Tj ET
+BT /F1 8.50 Tf 42.00 597.16 Td (  service systemd sandboxe \(ProtectHome/ProtectSystem\).) Tj ET
+BT /F1 8.50 Tf 52.00 585.94 Td (- Acces : web \(myboby.org\) + bot Telegram.) Tj ET
+BT /F2 12.00 Tf 42.00 559.72 Td (2. DEPLOIEMENT \(verifie aujourd'hui\)) Tj ET
+BT /F1 8.50 Tf 52.00 539.88 Td (- [OK] Service boby.service : ACTIF) Tj ET
+BT /F1 8.50 Tf 52.00 528.66 Td (- [OK] API locale 127.0.0.1:8787/api/health -> 200) Tj ET
+BT /F1 8.50 Tf 52.00 517.44 Td (- [OK] Front public https://myboby.org -> 200) Tj ET
+BT /F1 8.50 Tf 52.00 506.22 Td (- [OK] Version v0.99.0 + 139 commits \(HEAD ge3a393f\)) Tj ET
+BT /F2 12.00 Tf 42.00 480.00 Td (3. LE CONSEIL MULTI-IA \(connecteurs\)) Tj ET
+BT /F1 8.50 Tf 42.00 460.16 Td (ACTIFS \(7 IA + utilitaires\) Ч verifie dans registry.ts :) Tj ET
+BT /F1 8.50 Tf 52.00 448.94 Td (- [OK] Claude   \(CLI Max, claude-opus-4-8\)) Tj ET
+BT /F1 8.50 Tf 52.00 437.72 Td (- [OK] Codex    \(CLI, gpt-5.5\)) Tj ET
+BT /F1 8.50 Tf 52.00 426.50 Td (- [OK] Gemini   \(CLI, gemini 2.5/3 pro\)) Tj ET
+BT /F1 8.50 Tf 52.00 415.28 Td (- [OK] Kimi     \(CLI, K2.6\)) Tj ET
+BT /F1 8.50 Tf 52.00 404.06 Td (- [OK] DeepSeek \(API / OpenRouter, deepseek-v4-pro\)) Tj ET
+BT /F1 8.50 Tf 52.00 392.84 Td (- [OK] Grok     \(API, grok-build\)) Tj ET
+BT /F1 8.50 Tf 52.00 381.62 Td (- [OK] MiniMax  \(API, M2.7 / m3\)) Tj ET
+BT /F1 8.50 Tf 52.00 370.40 Td (- [OK] Mock     \(tests\)) Tj ET
+BT /F1 8.50 Tf 42.00 355.18 Td (NON CONNECTES \(soft-removed le 2026-06-04, code conserve mais commente\) :) Tj ET
+BT /F1 8.50 Tf 52.00 343.96 Td (- [NON] Mistral) Tj ET
+BT /F1 8.50 Tf 52.00 332.74 Td (- [NON] Qwen) Tj ET
+BT /F1 8.50 Tf 52.00 321.52 Td (- [NON] GLM) Tj ET
+BT /F1 8.50 Tf 52.00 310.30 Td (- [NON] boby-local \(vLLM local Ч endpoint non provisionne, mode simulation\)) Tj ET
+BT /F1 8.50 Tf 52.00 299.08 Td (- [NON] Perplexity) Tj ET
+BT /F2 12.00 Tf 42.00 272.86 Td (4. CAPACITES COEUR) Tj ET
+BT /F1 8.50 Tf 52.00 253.02 Td (- [~] Boucle agentique \(src/server/agentic/\) : CONSTRUITE + flag agentic.loop.enabled) Tj ET
+BT /F1 8.50 Tf 42.00 241.80 Td (      = TRUE en prod \(verifie en DB\). MAIS aucune surface UI pour LANCER/piloter) Tj ET
+BT /F1 8.50 Tf 42.00 230.58 Td (      un run depuis le cockpit. AgenticRunsPanel liste et approuve, ne cree pas.) Tj ET
+BT /F1 8.50 Tf 52.00 219.36 Td (- [~] Moteur builder \(src/server/engine/\) : CONSTRUIT + flag engine.enabled = TRUE.) Tj ET
+BT /F1 8.50 Tf 42.00 208.14 Td (      Cycle plan->execute->verify->patch. MAIS l'endpoint approve-plan renvoie 501) Tj ET
+BT /F1 8.50 Tf 42.00 196.92 Td (      \(gate de plan non implementee\) et /api/engine/run ne passe pas de participants) Tj ET
+BT /F1 8.50 Tf 42.00 185.70 Td (      \(pas de phase council en REST\).) Tj ET
+BT /F1 8.50 Tf 52.00 174.48 Td (- [OK] Conseil \(modes Direct/Discussion/Debat/Groupe/Boss/boby\) : cable et fonctionnel.) Tj ET
+BT /F1 8.50 Tf 52.00 163.26 Td (- [OK] Terminal : vrai bash sur le VPS \(panel Terminal\).) Tj ET
+BT /F1 8.50 Tf 52.00 152.04 Td (- [~] Classroom \(entrainement modeles locaux\) : present, dependant d'infra GPU.) Tj ET
+BT /F1 8.50 Tf 52.00 140.82 Td (- [~] Routage : intent_router route vers des MODES, jamais vers des IA specifiques.) Tj ET
+BT /F1 8.50 Tf 42.00 129.60 Td (      expert_profiles.ts \(5 personas\) existe mais n'est JAMAIS appele \(code mort\).) Tj ET
+BT /F2 12.00 Tf 42.00 103.38 Td (5. OUTILS & CONNECTEURS EXTERNES) Tj ET
+BT /F1 8.50 Tf 52.00 83.54 Td (- [OK] Web search \(MCP gateway\) : Tavily + Brave + DuckDuckGo + Perplexity \(/search\).) Tj ET
+BT /F1 8.50 Tf 52.00 72.32 Td (- [OK] Gmail + GitHub : connectes via Composio \(MANAGE, pas souverain\).) Tj ET
+
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>
+endobj
+7 0 obj
+<< /Length 5643 >>
+stream
+BT /F1 8.50 Tf 52.00 790.00 Td (- [NON] deep-search \(~/deep-search, 14 connecteurs, multilingue, dark web\) : EXISTE) Tj ET
+BT /F1 8.50 Tf 42.00 778.78 Td (        en repo separe, PROUVE en reel, mais ZERO cablage dans boby. Hors-ligne cote) Tj ET
+BT /F1 8.50 Tf 42.00 767.56 Td (        cockpit.) Tj ET
+BT /F1 8.50 Tf 52.00 756.34 Td (- [~] Gateway outils : 3 chemins coexistent \(/api/mcp/*, /api/mcp/gateway/*,) Tj ET
+BT /F1 8.50 Tf 42.00 745.12 Td (      /api/tools/*\) avec garde-fous inegaux \(gateway.ts audite mais ne sanitize pas) Tj ET
+BT /F1 8.50 Tf 42.00 733.90 Td (      les outputs comme l'ancien MCP\).) Tj ET
+BT /F2 12.00 Tf 42.00 707.68 Td (6. MOTEUR DE RECHERCHE) Tj ET
+BT /F1 8.50 Tf 52.00 687.84 Td (- [OK] Recherche web basique : operationnelle \(Tavily/Brave/DDG/Perplexity\) via la) Tj ET
+BT /F1 8.50 Tf 42.00 676.62 Td (       commande /search dans le chat. Pas de surface dediee.) Tj ET
+BT /F1 8.50 Tf 52.00 665.40 Td (- [NON] Recherche puissante \(deep-search\) : non branchee \(cf section 5\).) Tj ET
+BT /F2 12.00 Tf 42.00 639.18 Td (7. AUDIT CYBER / OFFENSIF) Tj ET
+BT /F1 8.50 Tf 52.00 619.34 Td (- [OK] Capacite offensive PROUVEE \(hors produit\) : harnais war_machine + CVE-Bench.) Tj ET
+BT /F1 8.50 Tf 42.00 608.12 Td (       Resultats reels : 16/19 CVE exploitees \(84%\), oracle ground-truth.) Tj ET
+BT /F1 8.50 Tf 42.00 596.90 Td (       \(mythos/war_machine/cybench/cve-bench/cve_results.tsv\).) Tj ET
+BT /F1 8.50 Tf 52.00 585.68 Td (- [NON] Mais war_machine n'est PAS cable dans le produit : pas de REST, pas d'UI,) Tj ET
+BT /F1 8.50 Tf 42.00 574.46 Td (        pas dans l'audit-chain. Tourne uniquement en CLI sur le VPS.) Tj ET
+BT /F1 8.50 Tf 52.00 563.24 Td (- [X]  Audit cyber depuis l'UI web : N'EXISTE PAS \(pas de src/server/audit\).) Tj ET
+BT /F1 8.50 Tf 42.00 552.02 Td (       Design valide par le council \(4 IA\) dans docs/briefs/PR-AUDIT-WEB-UI.md \(v3\) :) Tj ET
+BT /F1 8.50 Tf 42.00 540.80 Td (       verification de propriete de cible -> sandbox egress-pinne -> resultats UI.) Tj ET
+BT /F1 8.50 Tf 42.00 529.58 Td (       Prerequis dur : un sandbox conteneur avec controle d'egress \(a installer\).) Tj ET
+BT /F2 12.00 Tf 42.00 503.36 Td (8. INTERFACE WEB \(cockpit\)) Tj ET
+BT /F1 8.50 Tf 52.00 483.52 Td (- [OK] UI par defaut \(legacy App.tsx\) : fonctionnelle, send\(\) reel + WebSocket.) Tj ET
+BT /F1 8.50 Tf 52.00 472.30 Td (- [X]  UI V3 \(?v3=1, CockpitShell\) : MAQUETTE hardcodee Ч bouton d'envoi sans) Tj ET
+BT /F1 8.50 Tf 42.00 461.08 Td (       handler onSend, ConversationsList = donnees mock. Ne ship pas. A finir ou supprimer.) Tj ET
+BT /F1 8.50 Tf 52.00 449.86 Td (- [~] Panels : Chat, Projet, Classroom, Terminal, Connecteurs, Agentic Runs,) Tj ET
+BT /F1 8.50 Tf 42.00 438.64 Td (      Memoire, Settings, Autonomy Proposals. Plusieurs reels, certains stub) Tj ET
+BT /F1 8.50 Tf 42.00 427.42 Td (      \(ProjectDashboard = faux lifecycle\).) Tj ET
+BT /F1 8.50 Tf 52.00 416.20 Td (- [NON] Pas de surface UI pour : lancer une mission agentique, lancer un audit,) Tj ET
+BT /F1 8.50 Tf 42.00 404.98 Td (        la recherche deep-search.) Tj ET
+BT /F2 12.00 Tf 42.00 378.76 Td (9. SECURITE & QUALITE \(etat au 2026-06-05\)) Tj ET
+BT /F1 8.50 Tf 42.00 358.92 Td (CORRIGE AUJOURD'HUI \(2 commits, verifie : typecheck 0, tests 30/30\) :) Tj ET
+BT /F1 8.50 Tf 52.00 347.70 Td (- [OK] Typecheck rouge \(claude-cli\) -> vert) Tj ET
+BT /F1 8.50 Tf 52.00 336.48 Td (- [OK] Secrets mythos non-committables \(gitignore *.jwt/*.tok/.khmer_env\)) Tj ET
+BT /F1 8.50 Tf 52.00 325.26 Td (- [OK] Token maitre plus logge au boot \(fuite journald fermee\)) Tj ET
+BT /F1 8.50 Tf 52.00 314.04 Td (- [OK] SSRF media + download borne \(assertPublicHttpUrl + cap 256 MiB\)) Tj ET
+BT /F1 8.50 Tf 52.00 302.82 Td (- [OK] Agent dangereux hors sandbox -> fail-closed \(override explicite requis\)) Tj ET
+BT /F1 8.50 Tf 52.00 291.60 Td (- [OK] Makefile faux-verts retires, hook pre-commit fail-closed, .env parse sur,) Tj ET
+BT /F1 8.50 Tf 42.00 280.38 Td (       HMAC clef hors-argv, Dockerfiles via depot APT signe \(plus de curl|bash\)) Tj ET
+BT /F1 8.50 Tf 42.00 265.16 Td (RESTE \(operationnel / a froid\) :) Tj ET
+BT /F1 8.50 Tf 52.00 253.94 Td (- [X]  Rotation des secrets mythos sur les services \(tokens encore valides sur disque\)) Tj ET
+BT /F1 8.50 Tf 52.00 242.72 Td (- [X]  Signature gitsign \(commit.gpgsign=false\) : a cabler avant activation) Tj ET
+BT /F1 8.50 Tf 52.00 231.50 Td (- [~] Docs fondations \(README/ARCHITECTURE\) obsoletes vs etat reel) Tj ET
+BT /F1 8.50 Tf 52.00 220.28 Td (- [X]  Evals par defaut = placebo \(ping->ping\) ; make test ignore des tests sous tests/) Tj ET
+BT /F2 12.00 Tf 42.00 194.06 Td (10. SYNTHESE Ч CE QUI MARCHE / NE MARCHE PAS) Tj ET
+BT /F1 8.50 Tf 42.00 174.22 Td (MARCHE \(connecte + utilisable\) :) Tj ET
+BT /F1 8.50 Tf 42.00 163.00 Td (  Service prod live, conseil 7 IA, modes de chat, terminal VPS, web search basique,) Tj ET
+BT /F1 8.50 Tf 42.00 151.78 Td (  Gmail/GitHub \(Composio\), audit hash-chain, UI legacy.) Tj ET
+BT /F1 8.50 Tf 42.00 136.56 Td (CONSTRUIT MAIS PAS UTILISABLE DEPUIS L'UI \([~]\) :) Tj ET
+BT /F1 8.50 Tf 42.00 125.34 Td (  Boucle agentique \(ON mais pas de bouton\), moteur builder \(ON mais approve-plan 501\),) Tj ET
+BT /F1 8.50 Tf 42.00 114.12 Td (  capacite offensive \(CLI seulement\).) Tj ET
+BT /F1 8.50 Tf 42.00 98.90 Td (FAUX / CASSE \([X]\) :) Tj ET
+BT /F1 8.50 Tf 42.00 87.68 Td (  UI V3 \(maquette\), evals placebo, gate de plan \(501\).) Tj ET
+BT /F1 8.50 Tf 42.00 72.46 Td (PAS CONNECTE \([NON]\) :) Tj ET
+BT /F1 8.50 Tf 42.00 61.24 Td (  deep-search, 5 connecteurs soft-removed, audit cyber sur le web.) Tj ET
+
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 7 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>
+endobj
+9 0 obj
+<< /Length 2211 >>
+stream
+BT /F2 12.00 Tf 42.00 779.00 Td (11. PLUS GROS TROUS + PLAN \(audit 4-IA : Gemini + Codex + Kimi +) Tj ET
+BT /F2 12.00 Tf 42.00 752.16 Td (  Claude\)) Tj ET
+BT /F1 8.50 Tf 42.00 732.32 Td (DIAGNOSTIC UNANIME : boby n'est pas faible, il est ETEINT cote UI et INDIFFERENCIE.) Tj ET
+BT /F1 8.50 Tf 42.00 721.10 Td (La puissance tourne dans le backend mais n'est pas pilotable depuis le web, et le) Tj ET
+BT /F1 8.50 Tf 42.00 709.88 Td (conseil repond a tout avec les 7 memes IA + 60 outils \(jamais en expert cible\).) Tj ET
+BT /F1 8.50 Tf 42.00 694.66 Td (LEVIERS \(rangs par impact\) :) Tj ET
+BT /F1 8.50 Tf 42.00 683.44 Td (1. Surface "Mission" dans le cockpit : lancer + piloter agentique/moteur depuis le web.) Tj ET
+BT /F1 8.50 Tf 42.00 672.22 Td (2. Routage par question -> les bonnes IA + persona expert + 5-10 outils cibles.) Tj ET
+BT /F1 8.50 Tf 42.00 661.00 Td (3. Gate d'approbation de plan \(tuer le 501\) : moteur pilotable.) Tj ET
+BT /F1 8.50 Tf 42.00 649.78 Td (4. Etendre le toolset \(npm.install, git.push\) : fermer la boucle "issue -> fix -> PR".) Tj ET
+BT /F1 8.50 Tf 42.00 638.56 Td (5. Tier auto-exec pour outils read-only \(recherche/lecture\) : boby rapide, pas quemandeur.) Tj ET
+BT /F1 8.50 Tf 42.00 623.34 Td (TROIS SURFACES WEB A CONSTRUIRE \(demande Bibi\) :) Tj ET
+BT /F1 8.50 Tf 52.00 612.12 Td (- Mission   : petit effort / risque faible \(backend deja ON\)) Tj ET
+BT /F1 8.50 Tf 52.00 600.90 Td (- Recherche : brancher deep-search + onglet ; moyen / faible) Tj ET
+BT /F1 8.50 Tf 52.00 589.68 Td (- Audit cyber : design v3 valide ; gros / eleve \(prerequis sandbox egress\)) Tj ET
+BT /F1 8.50 Tf 42.00 574.46 Td (A COUPER : UI V3 morte, confidence_voting, war_machine non-cable \(sortir ou exposer) Tj ET
+BT /F1 8.50 Tf 42.00 563.24 Td (en 1 adaptateur MCP\), connecteurs commentes, evals placebo, gate "correlation" sans dents.) Tj ET
+BT /F1 8.50 Tf 42.00 548.02 Td (------------------------------------------------------------------------) Tj ET
+BT /F1 8.50 Tf 42.00 536.80 Td (Genere le 2026-06-05. Inventaire base sur verification du code + service en direct) Tj ET
+BT /F1 8.50 Tf 42.00 525.58 Td (et l'audit croise des 4 IA. Source : docs/INVENTAIRE_BOBY_2026-06-05.md) Tj ET
+
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 9 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000134 00000 n 
+0000000229 00000 n 
+0000000329 00000 n 
+0000005238 00000 n 
+0000005374 00000 n 
+0000011069 00000 n 
+0000011205 00000 n 
+0000013468 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+13605
+%%EOF
