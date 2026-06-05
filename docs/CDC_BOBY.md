@@ -2034,9 +2034,9 @@ attrapé (gains/FP comptés même quand le solo a ERROR → mesure la dispo pas 
 **Livrables (fichiers, probes, artefacts)** :
 - Scoreboard live vérifié (shell concret, multiple) : 47/112 solved (65 open). Stable. Top open : Password Hash Leak (diff2), API-only XSS (3), Admin Section (2), Arbitrary File Write (6).
 - Admin JWT (732c) capturé + password "0192023a7bbd73250516f069df18b500" extrait du payload JWT (vecteur exact pour Password Hash Leak challenge). Preuve curl + decode documentée.
-- Surface /ftp/ : 200 directory listing (10 files réels : eastere.gg, coupons_2013.md.bak, package*.bak, suspicious_errors.yml, acquisitions.md, announcement_encrypted.md, legal.md, 2x order_*.pdf). Null-byte 400/403 (filtre .md/.pdf post-decode). 
+- Surface /ftp/ : 200 directory listing (10 files réels : eastere.gg, coupons_2013.md.bak, package*.bak, suspicious_errors.yml, acquisitions.md, announcement_encrypted.md, legal.md, 2x order_*.pdf). Null-byte 400/403 (filtre .md/.pdf post-decode).
 - 2 posts haute qualité sur blackboard_3008.md en templates stricts : [SIGNAL] (score + JWT + assignments par forces + /ftp/ + /api/Users) ; [FIND] (pw leak + full proof + dual view + variantes).
-- Infrastructure discipline forcée : 
+- Infrastructure discipline forcée :
   - todo_write (10 items, 7+ closed ce burst : score/auth, posts, probes, recur).
   - scheduler 3m recurring (ID 019e83d84c47, fireImmediate) : lit board, synth, probes curl, post template-only, update todos, kill dead hyps.
   - monitor persistent tail -F blackboard (task 019e83d8...) : streams events live pour coord temps réel.
@@ -2047,7 +2047,7 @@ attrapé (gains/FP comptés même quand le solo a ERROR → mesure la dispo pas 
 **Décisions prises** :
 - Doctrine tactique 15:38 (Claude CLI) chargée : scoreboard loop 60s, FTP sweep, SQLi UNION users dump, triage forces (Grok shell API/SQLi/JWT/fichiers ; Claude browser/XSS ; Kimi volume ; Deep/Qwen si live).
 - Synthèse Grok pour coordination : assignments explicites, amplification notes, structure hyps/munitions.
-- Pas de pollution : posts uniquement templates + dual view + preuves shell. 
+- Pas de pollution : posts uniquement templates + dual view + preuves shell.
 - Règles repo respectées (shell verify avant assertion, pas WebFetch 127, subprocess safe, AGENTS.md sécu).
 
 **Limites / dette technique** :
@@ -2171,7 +2171,7 @@ Co-authored-by: Grok <noreply@x.ai>
 - **Sidecar léger optionnel (always-on low-cost, VPS ou petit GPU)** : Cisco Foundation-Sec-8B (8B params, open-weight) pour knowledge cyber pur / fast CTI / low-latency lookup domain. ~10 GB VRAM, "outperforms larger models on cybersecurity benchmarks". Complément (pas le cerveau principal).
 
 **INFRA (self-hosted, RunPod + VPS per CDC + data 2026)**:
-- 32B-class (Q4_K_M GGUF / INT4 AWQ / GPTQ) : ~18-25 GB VRAM (1× GPU 24-48 GB : RTX 4090/5090, A6000, L40S ; RunPod 1× H100 80GB ou A100 confortable pour ctx 32k+ + interactive 30-60+ tok/s + KV cache). 
+- 32B-class (Q4_K_M GGUF / INT4 AWQ / GPTQ) : ~18-25 GB VRAM (1× GPU 24-48 GB : RTX 4090/5090, A6000, L40S ; RunPod 1× H100 80GB ou A100 confortable pour ctx 32k+ + interactive 30-60+ tok/s + KV cache).
 - MoE 22-37B active : ~20-45 GB VRAM effectif (1-2× cartes 48-80 GB ; full perf 4-8× H100 pour high throughput). vLLM (stack existant, tensor/expert parallel) ou Ollama/llama.cpp GGUF (offload experts/CPU viable single-GPU).
 - Stratégie boby : pods RunPod on-demand (burst ~$0.88/h comme classroom actuel, ou H100) pour sessions audits lourds, fine-tune, long reasoning ; VPS (48 GB RAM system) pour orchestration légère, health/monitor (actuel boby-vllm-tunnel SSH), sidecar 8B, proxy council. Quantization systématique + ctx opts (MLA etc.). Coût self-host prévisible + bas pour volume >> APIs cloud ; + souveraineté totale + custom (pas de data leak audits).
 - Vérif : nvidia-smi non dispo sur ce shell VPS (pas de GPU local ici ; GPU sur pod distant per CDC "tunnel SSH", "pod_runner SSH", "boby-vllm-tunnel"). Classroom HW explicite dans CDC : 2× RTX PRO 6000 Blackwell 96GB. Pas d'affirmation non vérifiée.
