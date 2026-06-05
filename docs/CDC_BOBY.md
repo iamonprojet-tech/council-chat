@@ -2349,3 +2349,14 @@ Co-authored-by: Claude <noreply@anthropic.com>
 **Prochaine étape**: validation écran Bibi (lancer une mission mode 'projet' avec `engine.plan_approval.enabled=true` → voir le run en attente → approuver depuis l'onglet Moteur) ; puis create+launch depuis Composer, events live dans le panneau, evals réelles (gate dur), tools-dans-chat. **Bibi valide avant activation flag/merge.**
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-05 (nuit, addendum) — Audit Codex de l'étape 3 (Mission UI)
+
+Bibi : « fais auditer l'étape 3 ». Audit Codex CLI de `EngineRunsPanel.tsx` + câblage (`NavDock`, `App.tsx`) + contrat API. **0 CRITICAL.** Zones OK : XSS (rendu JSX texte, pas de dangerouslySetInnerHTML), contrat API aligné, cleanup polling, conversationId=null géré, lazy/NavId/render case. **1 HIGH + 1 MEDIUM fixés** (boucle audit→fix→re-vérif×2 jusqu'au GREEN) :
+- HIGH : `load()` sans garde anti-réponse-stale + `decide()` sans check conversation → en changeant de conv pendant un GET en vol, le panneau pouvait peindre les runs d'une autre conv et approuver le mauvais run. Fix : garde de séquence `reqSeq` (bumpée EN PREMIER, y compris chemin sans-conv, après re-vérif Codex) + fail-closed `run.conversation_id !== conversationId` dans `decide`.
+- MEDIUM : `busy` (state) pas un verrou synchrone → double-clic = POST concurrents. Fix : verrou `useRef` Set `inFlight`.
+- Commits `857906d` + `5e…` (résidu). **Verdict Codex final : RÉSOLU (tout).** tsc 0, vite build OK.
+
+Co-authored-by: Claude <noreply@anthropic.com>
