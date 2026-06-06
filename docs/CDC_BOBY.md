@@ -2616,3 +2616,17 @@ A (systemd IPAddressDeny/Allow) · B (proxy host) · C (netns per-spawn) · D (C
 Câblage code `src/server/sandbox/egress.ts` (`isEgressEnabled()`+`assertEgressInfraUp()` fail-closed) + accroche `cli_driver.ts:316` = **après résolution du trou MCP-en-conteneur + go Bibi** (touche le path d'exécution le plus critique). Activation prod couche A = runbook sudo, présence Bibi. executor.ts(caffeinate) + e2b = hors scope, à fermer avant de DÉCLARER l'autonomie write contenue.
 
 ### Prochaine étape (ordre Bibi) : ③ merge `main` (récap diff complet avant push, validation Bibi).
+
+---
+
+## Session 2026-06-06 (suite 7) — ③ MERGE cerveau v1 sur MAIN (consolidation)
+
+**Acteur**: Claude (Opus 4.8 1M). Étape ③ de l'ordre Bibi. Bibi a délégué (« fais selon ce que tu penses et ce qui est le mieux pour boby ») après explication du seul point de friction.
+
+**Point de friction tranché** : `docs/move2/` (kit business/vente : ROE, checklist légal-assurance, **28 cibles de prospection nominatives**, offre commerciale ; ajouté `3b1df0a` le 04-06, pas du code). Décision = **retiré du repo** (`7d919ee`, `git rm -r docs/move2`) — la stratégie business n'a pas sa place sur main (risque si visibilité repo change ; esprit RÈGLE #5). Reste dans l'historique de la branche (éradication complète = op séparée non faite, non-unilatérale).
+
+**Merge** : branche 74 commits + rm move2, **fast-forward propre** vers main (`git branch -f main` pour ne PAS thrash le working-dir prod, puis `git push origin main` = `8a18298..7d919ee`, accepté sans force/branch-protection). Tip certifié AVANT push : `tsc 0`, `npm test 30/30`, gitleaks no-leaks + semgrep 0 sur le diff net (60 fichiers code). Chaque brique du diff (routeur/experts/approve-plan PR#1-3, chaîne HMAC, eval-gate, golden, streaming, sandbox-design) **auditée Codex incrémentalement (GREEN)** au fil des sessions.
+
+**Re-track prod sur main** (réponse Bibi « le plus simple et le mieux pour boby ») : `git checkout main` dans le working-dir prod (même SHA que feature → 0 changement fichier, mods locaux préservés) → **main = vérité déployée**, fini le « prod sur une branche feature ». **0 restart nécessaire** (code byte-identique). Vérif : `boby.service active`, `myboby.org 200`. Le prochain restart chargera main proprement.
+
+**État** : `main` (origin + local + working-dir prod) = `7d919ee` = cerveau v1 consolidé. Branche `feature/boby-v1-controlled-autonomy` conservée (peut être supprimée). **Prochaine étape (ordre Bibi) : ④ evals gate dur** — NB décision antérieure (6-juin) = « gate advisory, ZÉRO seuil câblé car calibrer sur du bruit (juge instable, ground-truth contestable, cas chroniques-lents) = non » → ④ honnête = fiabiliser le harnais AVANT de câbler un seuil bloquant.
