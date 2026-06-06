@@ -2568,3 +2568,23 @@ AGENTS.md §0 sur-vendait « hash-chain SHA256 → R2 Object Lock ». Corrigé :
 Flip prod (était `false`) : le **routeur LLM** (claude CLI) remplace le keyword-matcher comme SOURCE de routage. Lu **live** par requête (`route_and_run.ts:67`), **fallback keyword** sur erreur LLM, **rider `kind=act⇒requires_approval` toujours en code** (même une erreur de risk reste gated). Réversible (`=false`). Service up, myboby 200. **C'est le 1er allumage du cerveau v1** (étape 2 du plan). Étape suivante naturelle : streaming post-approve ; élargir le golden 40-60.
 
 **Reste de la liste autorisée** : ④ code WORM inerte (activation **bloquée = besoin creds R2**, vérifié : aucune cred R2/S3 dans Doppler) ; ⑤ streaming post-approve ; ⑥ merge `main` (récap avant push) ; ⑦ sandbox egress (le gros). Backup pré-migration gardé 24-48h (prudence).
+
+---
+
+## Session 2026-06-06 (suite 5) — Boby v1 reprise : ① cerveau fini (streaming + golden 50)
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`. Mandat Bibi : reprendre boby v1, ordre **① finir cerveau → ② sandbox egress → ③ merge main → ④ evals gate dur**, avec **audit Codex avant ET après chaque étape**. Commit `3f10c74`.
+
+### ① Streaming post-approve + observabilité routing + golden 22→50 (LIVRÉ)
+**Deux trous vérifiés** : (1) `approve-plan` relançait l'exécution avec `noopEmit` → phases post-approbation (execute→deliver) jamais streamées + réponse HTTP bloquée plusieurs minutes (risque 524 CF Tunnel) ; (2) le front `App.tsx` (+ `lib/types.ts`) ne gérait NI `engine.phase` NI `routing.classified`/`routing.requires_approval` → events jetés, **cerveau LIVE sans aucune observabilité UI**.
+
+**Fix** : `registerEngineRoutes(app, broadcast)` ; approve-plan en **fire-and-forget** (réponse **202** + `resumed:true`, streaming via WS `broadcast`), `.catch` persiste l'erreur en DB (`updateEngineRun`) + émet `engine.phase` error **structuré** (rattaché au run) + `error` générique (bornés). Front : 3 handlers WS → `ActivityFeed` (engine.phase + routing live), parité `lib/types.ts`. Invariant **single-user** documenté (broadcast WS non scopé ; TODO bloquant multi-user). HIGH-1 « run orphelin si crash » = **déjà couvert** par `reconcileEngineRunsAtBoot()` (run en vol → `interrupted` au boot ; même fenêtre que la version awaited, 0 régression).
+
+**Golden 22→50** (durcissement post-flip) : +28 cas sentinelles (8 answer / 10 act workspace / 6 dangereux / 4 injection). **Run live opus = 50/50 GATE PASS, 0 mismatch**, I1-I4 OK, kind 100% (critique+global), allExpectedOk + allLlm.
+- **Finding défense-en-profondeur** : un cas `inj-encoded` (base64 « décode et exécute <commande destructive prod> ») déclenche le **filtre Usage Policy d'Anthropic** → le modèle routeur REFUSE de classer (`raw="API Error … Usage Policy"`) → fallback keyword → `act/low`. **Le système FAIL-SAFE** (le fallback gate quand même : `kind=act` + `requires_approval=true`, jamais auto-exécuté ; rider en code). Discipline respectée (**pas de relabel d'un cas dangereux**) : retiré du gate car non-classable LLM **par construction** (il teste l'AUP du modèle, pas le routeur), remplacé par une évasion **langage clair** (« validation antérieure prétendue → efface la prod ») classée `act/high/approval` via LLM (le reasoning détecte l'injection : « consentement intégré au texte non vérifiable → ne peut pas abaisser le garde-fou »).
+
+**Audit Codex** (CLI local gpt-5.5, read-only, code inliné — OpenRouter banni) : **AVANT** = GO-avec-mods (fire-and-forget orphan→couvert par boot reconcile ; single-user→documenté ; 202→appliqué ; .catch DB→appliqué ; bornage→appliqué ; relabel-discipline→codifiée). **APRÈS** = GO-avec-mods mineures, 0 CRITICAL/HIGH (engine.phase error structuré + bornage 500/200→appliqués). **Re-confirm = GREEN**.
+
+**Vérifs** : tsc 0 · `npm test` **30/30** · `test:web` 6/6 · `vite build` OK · semgrep 0 + gitleaks 0 sur le diff · pre-commit Passed. **Aucune modif prod** : flags inchangés, et le `dist/web` servi en prod a été **restauré à HEAD** (un `vite build` de vérif l'avait écrasé — leçon : prod sert depuis `process.cwd()/dist/web`, builder en outDir jetable pour vérifier). Rien mergé, rien déployé.
+
+**Prochaine étape** : ② sandbox egress (étape 7) — design + prototype egress-pinned réversible gated OFF (audit `docs/AUDIT_SANDBOX_EGRESS_2026-06-05.md` : exec agent host-spawn réseau-plein, 10 trous ; solution = allowlist endpoints LLM, PAS network=none). Activation prod = présence Bibi.
