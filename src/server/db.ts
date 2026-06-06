@@ -1523,6 +1523,16 @@ export function verifyAuditChain(): AuditChainResult {
   return { ok: breaks === 0, total: rows.length, hashedOk, unhashed, breaks, firstBreak };
 }
 
+// Tête de la chaîne d'audit (dernier event inséré). Lecture O(1) (rowid DESC LIMIT 1).
+// Utilisé par l'ancrage WORM pour ancrer le hash de tête sans scanner toute la chaîne
+// (dédup avant full-verify). eventHash NULL = event legacy non-haché (pré-hardening H4).
+export function getAuditChainTip(): { rowid: number; eventHash: string | null } | null {
+  const row = db
+    .prepare("SELECT rowid AS rowid, event_hash AS eventHash FROM audit_events ORDER BY rowid DESC LIMIT 1")
+    .get() as { rowid: number; eventHash: string | null } | undefined;
+  return row ? { rowid: row.rowid, eventHash: row.eventHash } : null;
+}
+
 export interface HmacActivationResult {
   ok: boolean;
   hmacFromRowid: number;

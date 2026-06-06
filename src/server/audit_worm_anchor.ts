@@ -1,4 +1,5 @@
-// Ancrage WORM/R2 (Object-Lock) de la TÊTE de la chaîne d'audit — la vraie
+// Ancrage WORM/R2 (immutabilité par BUCKET LOCK RULE, pas Object-Lock S3 par objet —
+// R2 ne le supporte pas) de la TÊTE de la chaîne d'audit — la vraie
 // tamper-evidence externe (dette n°1 CDC/AGENTS.md : HMAC seul protège tant que
 // la clé reste hors d'une DB volée ; l'ancrage WORM rend une réécriture complète
 // de la DB DÉTECTABLE par un tiers immuable).
@@ -14,10 +15,15 @@
 //   - est un OBSERVATEUR de la chaîne : il ne lit que la tête + un résumé, n'écrit
 //     RIEN dans `audit_events`, ne participe pas à la chaîne (ne peut pas la casser).
 //
-// Activation (jour où Bibi câble) : créer un bucket R2 en mode Object-Lock, déposer
-// R2_* dans Doppler, implémenter `putObjectWorm` (PutObject S3v4, ObjectLockMode=
-// COMPLIANCE, RetainUntilDate=+objectLockDays), brancher `startWormAnchorScheduler`
-// dans index.ts. Voir docs/CDC_BOBY.md.
+// Activation (jour où Bibi câble) — NB (vérifié Codex/doc Cloudflare) : R2 N'A PAS
+// d'Object-Lock S3 par objet. L'immutabilité vient d'une R2 BUCKET LOCK RULE posée
+// par Bibi sur le prefix `audit-checkpoints/` (30j). Donc :
+//   1. créer le bucket R2 + poser la bucket-lock rule (prefix audit-checkpoints/, 30j) ;
+//   2. déposer R2_* dans Doppler + WORM_R2_ENABLED=true ;
+//   3. le client `putObjectR2Anchor` (audit_worm_r2.ts) + le wiring `maybeStartWormAnchor`
+//      (audit_worm_wire.ts, déjà branché dans index.ts, gated OFF) prennent le relais.
+// `objectLockDays` ici = retention VOULUE (métadonnée informative) ; la règle bucket
+// fait foi. Voir docs/CDC_BOBY.md + docs/RUNBOOK_WORM_R2.md.
 //
 // Aucune PII : le checkpoint ne contient AUCUN payload d'event (que des métadonnées
 // re-vérifiables). Secrets jamais loggés ; comparaison éventuelle = timingSafeEqual.
@@ -58,7 +64,7 @@ export interface WormAnchorResult {
   error?: string;
 }
 
-export const DEFAULT_OBJECT_LOCK_DAYS = 30; // aligné CDC/AGENTS.md "R2 Object Lock 30j"
+export const DEFAULT_OBJECT_LOCK_DAYS = 30; // rétention voulue (appliquée par la R2 bucket-lock rule)
 export const DEFAULT_KEY_PREFIX = "audit-checkpoints/";
 export const DEFAULT_INTERVAL_MS = 3_600_000; // 1h, aligné cron memory_v2
 
@@ -131,8 +137,9 @@ export function buildCheckpoint(tip: ChainTip | null, meta: ChainMeta, ts: strin
 }
 
 export interface AnchorDeps {
-  // Implémentation réelle injectée au câblage (PutObject S3v4 Object-Lock). Par
-  // défaut = stub qui throw (mais inatteignable tant que les creds sont absents).
+  // Implémentation réelle injectée au câblage (PutObject S3v4 SANS Object-Lock —
+  // immutabilité = bucket-lock rule, cf. audit_worm_r2.ts). Par défaut = stub qui
+  // throw (mais inatteignable tant que les creds sont absents).
   putObjectWorm?: (objectKey: string, body: string, objectLockDays: number, cfg: WormAnchorConfig) => Promise<void>;
   // Hash de la dernière tête ancrée (depuis settings) → dédup.
   lastAnchoredHash?: string | null;

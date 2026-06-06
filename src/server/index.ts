@@ -382,6 +382,16 @@ try {
   log("event", { msg: "health.monitor.bootstrap.failed", err: String(err).slice(0, 200) });
 }
 
+// Ancrage WORM de la tête de chaîne d'audit (suite 11) — GATED OFF par défaut :
+// ne démarre RIEN tant que WORM_R2_ENABLED + les creds R2_* (Doppler) sont absents
+// ET qu'une R2 bucket-lock rule n'est pas posée. Aucun effet/réseau aujourd'hui.
+try {
+  const { maybeStartWormAnchor } = await import("./audit_worm_wire.ts");
+  maybeStartWormAnchor((msg) => log("event", { msg: `audit.worm.${msg}` }));
+} catch (err) {
+  log("event", { msg: "audit.worm.bootstrap.failed", err: String(err).slice(0, 200) });
+}
+
 const distWeb = resolve(process.cwd(), "dist/web");
 console.log(`\n  boby — backend : http://127.0.0.1:${PORT}`);
 console.log(
