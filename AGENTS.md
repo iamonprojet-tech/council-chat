@@ -26,8 +26,12 @@ sandbox E2B, audit JSONL hash-chain, déploiement via Telegram bot et UI web.
   on-demand + Tailscale mesh + Cloudflare Tunnel (`myboby.org`).
 - Stack : Node 22 strip-only TS, Fastify, `node:sqlite`, React 19 + Vite,
   pino logs JSONL, tests `node:test` natifs.
-- Sécurité produit : Doppler runtime, SOPS+age master keys, audit
-  hash-chain SHA256 → R2 Object Lock 30j.
+- Sécurité produit : Doppler runtime, SOPS+age master keys, audit hash-chain
+  **HMAC-SHA256 keyed** (sous-clé HKDF de la master key, active en prod depuis
+  6-juin, `audit.chain.hmac_active=1`). ⚠️ **Ancrage externe R2 Object Lock 30j
+  = PRÉVU, PAS ENCORE CÂBLÉ** (la vraie tamper-evidence contre réécriture DB
+  complète ; HMAC seul protège tant que la clé reste hors DB volée). À ne pas
+  présenter comme livré tant que le bucket WORM n'est pas branché.
 
 **Pour le détail produit** (vision, roadmap PR par PR, journal de session,
 décisions Bibi verrouillées) : `cat docs/CDC_BOBY.md`.
