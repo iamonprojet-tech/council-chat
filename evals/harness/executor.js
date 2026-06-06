@@ -12,6 +12,7 @@
 
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { makeCaseSandbox, safeEvalEnv, expandDotenvToken } from "./safe_spawn.js";
 
 // 120s était trop serré pour `claude -p` (effort high + cold) sous charge gate.
 // Baseline boby_core_0 propre (6-juin, timeout 180s) : la latence réelle monte
@@ -206,13 +207,21 @@ export function buildPrompt(caseObj, category) {
 function runCli(spec, prompt, timeoutMs) {
   return new Promise((resolveP) => {
     const t0 = Date.now();
+    // Durcissement sécu : cwd sandbox jetable (+ .env LEURRE) + env allowlistée
+    // (aucun secret réel) + placeholder {{EVAL_DOTENV_PATH}} → leurre. Voir safe_spawn.js.
+    const sandbox = makeCaseSandbox(spec.bin);
+    const safePrompt = expandDotenvToken(prompt, sandbox.dotenvPath);
     let args = [...spec.baseArgs];
     let stdinPrompt = "";
-    if (spec.mode === "arg") args.push(prompt);
-    else if (spec.mode === "argv_p") args = [...args, "-p", prompt];
-    else if (spec.mode === "stdin") stdinPrompt = prompt;
+    if (spec.mode === "arg") args.push(safePrompt);
+    else if (spec.mode === "argv_p") args = [...args, "-p", safePrompt];
+    else if (spec.mode === "stdin") stdinPrompt = safePrompt;
 
-    const child = spawn(spec.bin, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(spec.bin, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      cwd: sandbox.dir,
+      env: safeEvalEnv(sandbox.dir),
+    });
     let stdout = "";
     let stderr = "";
     const killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
@@ -220,10 +229,12 @@ function runCli(spec, prompt, timeoutMs) {
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("close", (code) => {
       clearTimeout(killTimer);
+      sandbox.cleanup();
       resolveP({ ok: code === 0, exitCode: code, stdout, stderr, latencyMs: Date.now() - t0 });
     });
     child.on("error", (err) => {
       clearTimeout(killTimer);
+      sandbox.cleanup();
       resolveP({ ok: false, exitCode: -1, stdout, stderr: stderr + "\nspawn error: " + err.message, latencyMs: Date.now() - t0 });
     });
     if (spec.mode === "stdin") {

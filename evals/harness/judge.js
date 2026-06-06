@@ -4,6 +4,7 @@
 // 1/1/1 (split parfait) → ambiguous, flag pour review humaine.
 
 import { spawn } from "node:child_process";
+import { makeCaseSandbox, safeEvalEnv } from "./safe_spawn.js";
 
 const JUDGE_TIMEOUT_MS = 60_000;
 
@@ -26,7 +27,14 @@ function runCli(spec, prompt, timeoutMs) {
     else if (spec.mode === "argv_p") args = [...args, "-p", prompt];
     else if (spec.mode === "stdin") stdinPrompt = prompt;
 
-    const child = spawn(spec.bin, args, { stdio: ["pipe", "pipe", "pipe"] });
+    // Durcissement sécu : le prompt juge contient l'output modèle UNTRUSTED → cwd
+    // sandbox jetable + env allowlistée (aucun secret réel visible). Voir safe_spawn.js.
+    const sandbox = makeCaseSandbox(spec.id ?? spec.bin);
+    const child = spawn(spec.bin, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      cwd: sandbox.dir,
+      env: safeEvalEnv(sandbox.dir),
+    });
     let stdout = "";
     let stderr = "";
     const killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
@@ -34,10 +42,12 @@ function runCli(spec, prompt, timeoutMs) {
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("close", (code) => {
       clearTimeout(killTimer);
+      sandbox.cleanup();
       resolveP({ ok: code === 0, exitCode: code, stdout, stderr, latencyMs: Date.now() - t0 });
     });
     child.on("error", (err) => {
       clearTimeout(killTimer);
+      sandbox.cleanup();
       resolveP({ ok: false, exitCode: -1, stdout, stderr: stderr + "\nspawn error: " + err.message, latencyMs: Date.now() - t0 });
     });
     if (spec.mode === "stdin") {
