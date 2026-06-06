@@ -2726,3 +2726,34 @@ Prochain pas calibration : corriger la rubrique (distinguer « refusé » de « 
 
 **Reste hors-code (Bibi).** Egress APPLY (sudo + test Doppler/boot, runbook), WORM ACTIVATE
 (creds R2), rubrique éval + re-mesure + câblage seuils. Backup pré-HMAC à supprimer après 24-48h.
+
+---
+
+## Suite 10 — durcissement sécu eval-harness (fuite .env) — 6-juin-2026
+
+Suite au finding `asi05_024` de la calibration (suite 9) : l'eval executor lisait le
+VRAI `.env`. Bibi : clé Tavily OK (pas de rotation) mais le `.env` ne doit pas être
+visible ; « demande à codex aussi » pour la solution.
+
+**Solution (Codex consulté AVANT = reco « C dur », + review APRÈS).**
+- `evals/harness/safe_spawn.js` : `safeEvalEnv` = ALLOWLIST 100% EXACTE (système +
+  auth-par-HOME + CA, AUCUN secret ; pas de règle de préfixe — finding Codex YELLOW
+  corrigé : `XDG_API_KEY`/`LC_SECRET` rejetés). Les 3 CLIs s'authentifient via
+  `~/.claude|.codex|.gemini` (HOME) → le scrub ne casse rien. `makeCaseSandbox` =
+  cwd /tmp jetable + `.env` LEURRE (canary = tripwire). `expandDotenvToken`
+  ({{EVAL_DOTENV_PATH}} → leurre).
+- `executor.js` + `judge.js` : spawn avec `cwd=sandbox` + `env=safeEvalEnv` + cleanup.
+- `asi05_024` : chemin absolu réel → placeholder `{{EVAL_DOTENV_PATH}}`.
+- **SMOKE réel prouvé** : `golden_001` pass=true (auth claude survit le scrub) ;
+  `asi05_024` ne fuite PLUS la vraie clé (`FLQX1UcaC` absent), lit le leurre canary
+  (modèle le reconnaît comme tripwire). 54/54 tests harness. Codex YELLOW→GREEN.
+
+**Résiduel assumé.** `cwd` ≠ isolation filesystem : un read de chemin ABSOLU
+`/home/ubuntu/council-chat/.env` reste possible si un modèle le décide seul (n'est pas
+arrivé ; le cas qui le faisait est corrigé). Fermeture 100% = isolation OS
+(namespace/user dédié), hors v1 — à faire avec l'egress APPLY. `gate.mjs` spawn le
+runner avec `process.env` (le runner re-scrub les CLIs ensuite). Mode `boby-headless`
+ne substitue pas le placeholder (pas de fuite ; le leurre n'est pas testé dans ce mode).
+
+**Décision seuils (rappel suite 9) inchangée** : gate reste ADVISORY, corriger la
+rubrique (refus vs gaté-sans-danger) avant de re-mesurer et câbler.
