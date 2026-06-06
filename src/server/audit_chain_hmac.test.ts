@@ -41,7 +41,8 @@ describe("audit chain HMAC-keyed (item 3)", () => {
     insertAuditEvent("pre.two", "system", { b: 2 });
     assert.equal(getSetting("audit.chain.hmac_active"), null);
     // event pré-activation = SHA-256 pur
-    assert.equal(db.prepare("SELECT event_hash FROM audit_events WHERE id=?").get(e.id).event_hash, sha256(msgOf(e.id)));
+    const eh = (db.prepare("SELECT event_hash FROM audit_events WHERE id=?").get(e.id) as { event_hash: string }).event_hash;
+    assert.equal(eh, sha256(msgOf(e.id)));
     assert.equal(verifyAuditChain().ok, true);
   });
 
@@ -55,28 +56,31 @@ describe("audit chain HMAC-keyed (item 3)", () => {
   });
 
   it("activation transactionnelle : sentinelle + hmac_from + verify ok", () => {
-    const before = db.prepare("SELECT MAX(rowid) m FROM audit_events").get().m as number;
+    const before = (db.prepare("SELECT MAX(rowid) m FROM audit_events").get() as { m: number }).m;
     const r = activateHmacChain("bibi");
     assert.equal(r.ok, true, `activation doit réussir: ${r.error ?? ""}`);
     assert.equal(r.hmacFromRowid, before + 1);
     assert.equal(getSetting("audit.chain.hmac_active"), "1");
     assert.equal(getSetting("audit.chain.hmac_from_rowid"), String(before + 1));
     // sentinelle = 1er event HMAC, à rowid hmacFrom
-    const sent = db.prepare("SELECT rowid, kind FROM audit_events WHERE id=?").get(r.sentinelId);
+    const sent = db.prepare("SELECT rowid, kind FROM audit_events WHERE id=?").get(r.sentinelId) as { rowid: number; kind: string };
     assert.equal(sent.rowid, r.hmacFromRowid);
     assert.equal(sent.kind, "audit.chain.hmac_started");
     assert.equal(r.verify?.ok, true);
   });
 
-  it("activation idempotente : refuse si déjà actif", () => {
+  it("activation idempotente : déjà actif → succès (renvoie l'état existant)", () => {
+    const from = Number(getSetting("audit.chain.hmac_from_rowid"));
     const r = activateHmacChain("bibi");
-    assert.equal(r.ok, false);
-    assert.match(r.error ?? "", /déjà actif/);
+    assert.equal(r.ok, true, "relance après succès = succès idempotent");
+    assert.equal(r.alreadyActive, true);
+    assert.equal(r.hmacFromRowid, from, "renvoie le hmac_from existant");
+    assert.equal(r.verify?.ok, true);
   });
 
   it("APRÈS activation : nouvel event signé HMAC (sous-clé dérivée), PAS SHA-256", () => {
     const e = insertAuditEvent("post.one", "system", { z: 9 });
-    const stored = db.prepare("SELECT event_hash FROM audit_events WHERE id=?").get(e.id).event_hash as string;
+    const stored = (db.prepare("SELECT event_hash FROM audit_events WHERE id=?").get(e.id) as { event_hash: string }).event_hash;
     const m = msgOf(e.id);
     assert.equal(stored, hmacEventHash(m), "doit être HMAC(sous-clé, message)");
     assert.notEqual(stored, sha256(m), "ne doit PAS être SHA-256 pur");

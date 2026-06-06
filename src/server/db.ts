@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
 import { getAuditKey, hmacEventHash } from "./audit_key.ts";
 
@@ -1425,7 +1425,10 @@ export function verifyAuditChain(): AuditChainResult {
   // qu'il soit SHA-256 ou HMAC). NB : déplacer genesis AU-DELÀ de hmacFrom sauterait
   // des events HMAC → procédure explicite requise (ne pas faire sans ré-audit).
   const hmacFrom = Number(getSetting("audit.chain.hmac_from_rowid") ?? "0") || 0;
-  const auditKey = hmacFrom > 0 ? getAuditKey() : null;
+  const hmacActive = isHmacActive();
+  // On charge la sous-clé dès qu'un segment HMAC existe OU que le mode est actif
+  // (pour pouvoir fail-closer sur l'invariant même si hmac_from est corrompu).
+  const auditKey = hmacFrom > 0 || hmacActive ? getAuditKey() : null;
   const rows = db
     .prepare(
       "SELECT rowid, id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash FROM audit_events ORDER BY rowid ASC",
@@ -1464,6 +1467,15 @@ export function verifyAuditChain(): AuditChainResult {
     breaks++;
     if (!firstBreak) firstBreak = { id: r.id, ts: r.ts, kind: r.kind, reason };
   };
+  // Invariant FAIL-CLOSED (audit Codex MEDIUM) : si le mode HMAC est actif, il
+  // EXIGE hmac_from_rowid>0 ET la sous-clé. Sinon (settings corrompu, clé absente)
+  // on ne retombe PAS en SHA-256 pur (qui rouvrirait la forge) — on signale rupture.
+  if (hmacActive && hmacFrom <= 0) {
+    flagBreak({ id: "-", ts: now(), kind: "audit.chain.invariant" }, "hmac_active=1 mais hmac_from_rowid invalide (intégrité HMAC non garantie)");
+  }
+  if (hmacActive && !auditKey) {
+    flagBreak({ id: "-", ts: now(), kind: "audit.chain.invariant" }, "hmac_active=1 mais clé audit indisponible (vérif fail-closed)");
+  }
   for (const r of rows) {
     if (genesisRowid > 0 && r.rowid < genesisRowid) {
       // Pré-genesis : baseline legacy acceptée, jamais comptée en rupture.
@@ -1490,7 +1502,7 @@ export function verifyAuditChain(): AuditChainResult {
       continue;
     }
     const expected = useHmac
-      ? hmacEventHash(message) // auditKey garanti non-null ici (guard ci-dessus)
+      ? createHmac("sha256", auditKey!).update(message).digest("hex") // non-null (guard ci-dessus)
       : createHash("sha256").update(message).digest("hex");
     if (expected !== r.event_hash) {
       flagBreak(r, "event_hash mismatch (contenu altéré ou inséré hors-séquence)");
@@ -1516,6 +1528,8 @@ export interface HmacActivationResult {
   hmacFromRowid: number;
   sentinelId: string | null;
   verify: AuditChainResult | null;
+  /** true si la chaîne était DÉJÀ en mode HMAC (relance idempotente = succès). */
+  alreadyActive?: boolean;
   error?: string;
 }
 
@@ -1537,15 +1551,15 @@ export function activateHmacChain(actor: string): HmacActivationResult {
   if (!getAuditKey()) {
     return { ok: false, hmacFromRowid: 0, sentinelId: null, verify: null, error: "clé audit indisponible — activation refusée (fail-closed)" };
   }
+  // Idempotent (audit Codex HIGH) : déjà actif = SUCCÈS, renvoie l'état existant.
   if (getSetting("audit.chain.hmac_active") === "1") {
-    return { ok: false, hmacFromRowid: 0, sentinelId: null, verify: null, error: "HMAC déjà actif" };
+    const existingFrom = Number(getSetting("audit.chain.hmac_from_rowid") ?? "0") || 0;
+    return { ok: true, alreadyActive: true, hmacFromRowid: existingFrom, sentinelId: null, verify: verifyAuditChain() };
   }
-  let sentinelId: string | null = null;
-  let hmacFrom = 0;
   db.exec("BEGIN IMMEDIATE");
   try {
     const maxRow = db.prepare("SELECT MAX(rowid) AS m FROM audit_events").get() as { m: number | null };
-    hmacFrom = (maxRow.m ?? 0) + 1;
+    const hmacFrom = (maxRow.m ?? 0) + 1;
     // Settings AVANT l'insert → insertAuditEvent voit hmac_active=1 (même connexion,
     // même transaction) et signe la sentinelle en HMAC.
     setSetting("audit.chain.hmac_from_rowid", String(hmacFrom));
@@ -1555,14 +1569,20 @@ export function activateHmacChain(actor: string): HmacActivationResult {
       algo: "hmac-sha256",
       subkey_derivation: "hkdf-sha256:boby.audit-chain.v1",
     });
-    sentinelId = sentinel.id;
+    // ATOMICITÉ (audit Codex HIGH) : on vérifie la chaîne DANS la transaction
+    // (la sentinelle non-commitée est visible sur la même connexion). Si la vérif
+    // échoue, on ROLLBACK → aucune activation partielle commitée.
+    const verify = verifyAuditChain();
+    if (!verify.ok) {
+      db.exec("ROLLBACK");
+      return { ok: false, hmacFromRowid: 0, sentinelId: null, verify, error: "vérif KO après activation → rollback (aucune bascule commitée)" };
+    }
     db.exec("COMMIT");
+    return { ok: true, hmacFromRowid: hmacFrom, sentinelId: sentinel.id, verify };
   } catch (e) {
     db.exec("ROLLBACK");
     return { ok: false, hmacFromRowid: 0, sentinelId: null, verify: null, error: e instanceof Error ? e.message : String(e) };
   }
-  const verify = verifyAuditChain();
-  return { ok: verify.ok, hmacFromRowid: hmacFrom, sentinelId, verify };
 }
 
 // ---------------------------------------------------------------------------
