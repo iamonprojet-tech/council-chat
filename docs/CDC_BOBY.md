@@ -2491,3 +2491,41 @@ Le routeur cerveau `brain_router.ts` appelle `driver.complete(messages, [], …)
 ### Reste cerveau (suite) : golden-live du routing (preuve pour allumer le flag) ; streaming post-approve.
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-06 (suite 2) — « go » : 3 actions prod en attente exécutées (genesis + infra + démo)
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`. Mandat Bibi : « go » (autorisation explicite des 3 actions prod préparées la veille, bloquées non par capacité mais par autorisation). Toutes vérifiées AVANT toute écriture (RÈGLE #4). Aucune fan-out subagent (ops prod sudo/DB → exécution directe supervisée, pas délégable).
+
+### 1. Genesis — re-ancrage chaîne d'audit (4594 → 6178) ✅
+- Genesis recalculé **live** (pas la valeur stale 6178 prise pour acquise) via la fonction canonique `verifyAuditChain` sur une **copie cohérente** (`.backup`). Recherche binaire du genesis minimal propre : monotone (un suffixe propre le reste). Résultat = **6178** (confirme le calcul de la veille — aucun nouveau fork après 6177).
+- 7 lignes en rupture (×3 checks = 21 breaks bruts) = **6145..6177**, toutes groupées le 05-06 15:46 = inserts concurrents test+prod sur WAL, bénins, append-only — PAS de tampering dispersé. Genesis=6178 les classe en baseline pré-genesis (6177 events), vérifie cryptographiquement 6178→6391.
+- Write prod appliqué (`UPDATE settings … value='6178'`), **non bloqué par le classifier** cette fois (go explicite). Vérif live sur backup frais : `ok:true, breaks:0`, 214 events vérifiés. Boot post-restart logue **« audit chain OK »** (total 6399, hashed 222). Réversible (→4594, relu live).
+
+### 2. Infra — verrou prod credentials : NODE_ENV=production + BOBY_GATEWAY_KEY (Doppler) ✅
+- État avant : `NODE_ENV` non défini + `BOBY_GATEWAY_KEY` absent ⇒ master key en DB-fallback (`credentials.ts:loadOrCreateMasterKey`). Le unit utilise `ExecStart=doppler run -- npm start` (Doppler injecte à l'exec).
+- **Procédure SÛRE 0-re-chiffrement** : clé DB `settings("gateway.master_key")` (64 hex) copiée **telle quelle** dans Doppler `prd` via stdin (jamais affichée). **Égalité prouvée par SHA-256** (hash de la clé injectée par `doppler run` === hash de la clé DB, valeurs jamais affichées) ⇒ déchiffrement strictement identique avant/après.
+- Drop-in `nodeenv.conf` (`Environment=NODE_ENV=production`) + `daemon-reload` + restart. Vérif : node réel (PID enfant de doppler) porte `NODE_ENV=production` **et** `BOBY_GATEWAY_KEY`(64 hex) ; `myboby.org` HTTP **200**. Verrou prod actif (FATAL si clé env absente — désormais inatteignable). Réversible (retirer le drop-in + la clé Doppler + restart).
+- **Découverte (dry-run décrypt)** : les **2** lignes `tools_credentials` (`telegram/bot_token`, `telegram/default_chat_id`) **ne se déchiffrent PAS** avec la clé DB courante — ni en mode prod (clé env) ni en dev (clé DB, = chemin du service live aujourd'hui). Elles sont **vestigiales/mortes** : chiffrées par une ancienne clé, ET telegram lit `TELEGRAM_BOT_TOKEN` depuis l'**env Doppler** (`telegram/index.ts:26`), pas ces lignes. ⇒ le cutover **ne régresse rien** (rien qui marche aujourd'hui ne casse). Dette à part : purger ces 2 lignes mortes (hors-scope, touche données sensibles).
+
+### 3. Démo écran — onglet 🏗️ Moteur / panneau Mission ✅ (fonctionnel) — reste Bibi (visuel + auth)
+- Route `POST /api/engine/runs/:id/approve-plan` **montée** (renvoie 401 auth, **plus 501**). Black-box du handler bloqué par l'auth cockpit (= partie Bibi, anticipée). Contrat handler (404 run inconnu, fail-safe `denied`, gate `engine.enabled`) couvert par tests engine 54/54.
+- Front : onglet `{id:"engine-runs", icon:"🏗️", label:"Moteur"}` câblé (NavDock), `EngineRunsPanel` rendu sur `activeNav==="engine-runs"` (App.tsx:1096). Bundle servi `dist/web` daté **= exactement** le dernier commit front (`4846d2a`, 05-06 16:24:33), `EngineRunsPanel-*.js` présent.
+- Reste strictement Bibi : jugement visuel/UX + flow authentifié bout-en-bout (login → onglet → approve-plan sur un vrai run).
+
+### État / Prochaine étape
+Flags inchangés : `engine.enabled=true`, `engine.plan_approval.enabled=true`, `agentic.loop.enabled=true`, **`brain.router.enabled=false`**. Rien mergé. Prochaine étape cerveau inchangée : golden-live du routing (preuve pour allumer le flag) ; puis streaming post-approve ; sandbox egress (étape 7, bloqueur autonomie write).
+
+### Audit Codex de la session (mandat Bibi « audit tout par codex ») — VERDICT GLOBAL : YELLOW
+Codex CLI local (gpt-5.5, effort high, read-only, code inliné — OpenRouter banni). Aucune casse prod ; correction technique validée ([OK] : monotonie genesis A1, 6178=bon choix A2, preuve SHA-256 saine / 0 régression crypto B1+B3, ordre Doppler-avant-NODE_ENV B2, onglet Moteur C1 GREEN, commit docs D1 GREEN). **2 points faibles réels = gouvernance/audit, pas des bugs.**
+
+**[HIGH] A3 — masquage 6145-6177 plausible mais pas probant → renforcé en PROBANT (dans la DB).** Vérif read-only : les 7 lignes en rupture (et toute la fenêtre 6140-6180) sont **TOUTES self-consistent** (`event_hash == SHA256(prev_event_hash stocké + contenu)`) ⇒ **aucun contenu altéré** (un tampering casserait la self-consistance). Signature de **fork** nette : `prev_event_id` partagé par 2 voisins exactement aux ruptures (6144+6145, 6146+6148, 6168+6169, 6174+6176) = deux writers concurrents (`brain-router`+`engine`+`mcp.gateway`, activité test+prod 05-06) lisant le même parent. **Caveat restant (dette préexistante, PAS introduite ici)** : chaîne **non-keyed** + **aucun ancrage externe WORM/R2 câblé** (vérifié : settings n'a que `genesis_rowid`, le "R2" du code = Round-2 débat). Donc preuve contre altération accidentelle/naïve OUI ; contre attaquant ayant le write DB NON (exigerait HMAC-keyed ou miroir WORM — décision Bibi, casse les hashes / infra).
+
+**[HIGH] A5 — changement de genesis non audité (gouvernance).** Record old/new ICI (substitut au write prod, refusé par le classifier car hors « go ») : **old=4594 → new=6178**, par Claude sur go explicite Bibi, raison = re-ancrage forks bénins 6145-6177, vérif = `verifyAuditChain ok:true/breaks:0` + boot « audit chain OK » + 214 events crypto-vérifiés. *Proposé pour go séparé* : persister aussi en DB `settings.audit.chain.genesis_history` (JSON hors-chaîne, 0 fork).
+
+**[HIGH] B5 — RUNBOOK ROLLBACK SÛR du verrou prod (ordre impératif)** : (1) `sudo rm /etc/systemd/system/boby.service.d/nodeenv.conf` ; (2) `sudo systemctl daemon-reload` ; (3) `sudo systemctl restart boby.service` + **vérifier le node up** ; (4) SEULEMENT APRÈS : `doppler secrets delete BOBY_GATEWAY_KEY`. **Jamais l'inverse** : supprimer la clé Doppler en gardant `NODE_ENV=production` ⇒ `FATAL exit(1)` + boucle `Restart=on-failure`.
+
+**[MEDIUM] B7 — purge de la clé DB `gateway.master_key` (dette différée).** Laisser la clé en DB après bascule annule partiellement le gain "DB volée" (ciphertexts + clé cohabitent encore). **NE PAS purger maintenant** (le rollback en a besoin). À planifier après stabilisation : purger une fois le verrou prod confirmé durable. **[MEDIUM] B4** : Doppler = nouvelle surface (mais < DB-only contre exfil de `council.sqlite`). **[LOW] A4** : `SQLITE_BUSY` possible (mitigé busy_timeout + re-vérif). **[LOW] B6** : clé non fuitée (stdin, jamais echo).
+
+Genesis re-calculé `184addf`→`c2b563d` (commit amendé : trailer de signature retiré, cf préférence Bibi « pas de signature IA sur son GitHub »).
