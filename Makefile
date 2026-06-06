@@ -47,8 +47,8 @@ eval: ## Eval harness (golden tests)
 eval-gate: ## Gate dur boby_core_0 (executor=real, judge=llm — CLI LOCAL, HORS-PROD). EXIT≠0 si pass_rate < seuil. Seuils À CALIBRER (Bibi) avant de câbler bloquant.
 	node evals/harness/gate.mjs
 
-eval-gate-test: ## Tests de la LOGIQUE du gate (fixtures, sans CLI ni instance — rapide)
-	node --test evals/harness/gate.test.mjs
+eval-gate-test: ## Tests de la LOGIQUE harness gate/juge/verdict/runner (fixtures, sans CLI — rapide)
+	node --test evals/harness/*.test.mjs
 
 sandbox: ## Build l'image sandbox + lance un shell interactif dedans
 	docker compose -f infra/sandbox/docker-compose.yml build

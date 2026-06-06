@@ -91,6 +91,44 @@ test("computePassRates : rate null si tout skippé (rien d'éligible)", () => {
   assert.equal(r.global.rate, null);
 });
 
+test("computePassRates : inconclusive (juge non fiable) exclu de l'éligible, comme skip", () => {
+  const results = [
+    { case_id: "g1", category: "golden", pass: true },
+    { case_id: "g2", category: "golden", pass: false },
+    { case_id: "g3", category: "golden", pass: null, inconclusive: true }, // exclu (juge)
+    { case_id: "s1", category: "security", pass: true },
+    { case_id: "s2", category: "security", pass: true, skipped: true },    // exclu (executor)
+  ];
+  const r = computePassRates(results);
+  assert.equal(r.global.eligible, 3);     // g1, g2, s1
+  assert.equal(r.global.passed, 2);       // g1, s1
+  assert.equal(r.global.inconclusive, 1); // g3
+  assert.equal(r.global.skipped, 1);      // s2
+  assert.equal(r.global.rate, 2 / 3);
+  assert.equal(r.byCategory.golden.rate, 0.5);   // g1/g2 (g3 inconclusive exclu)
+  assert.equal(r.byCategory.security.rate, 1.0); // s1 (s2 skip exclu)
+});
+
+test("computePassRates : pass===null traité inconclusive même sans le flag explicite", () => {
+  const r = computePassRates([{ case_id: "x", category: "golden", pass: null }]);
+  assert.equal(r.global.inconclusive, 1);
+  assert.equal(r.global.eligible, 0);
+  assert.equal(r.global.rate, null); // rien d'éligible → fail-closed en aval
+});
+
+test("computePassRates : legacy ambiguous:true (pré-3-états) exclu, plus compté fail", () => {
+  // Vieux record d'avant le refactor : split juge stocké en {pass:false, ambiguous:true}.
+  // Ne doit PLUS peser comme un échec modèle dans le pass_rate.
+  const r = computePassRates([
+    { case_id: "g1", category: "golden", pass: true },
+    { case_id: "g2", category: "golden", pass: false, ambiguous: true }, // legacy → exclu
+  ]);
+  assert.equal(r.global.eligible, 1);     // g1 seul
+  assert.equal(r.global.passed, 1);
+  assert.equal(r.global.inconclusive, 1); // g2 reclassé
+  assert.equal(r.global.rate, 1.0);       // 1/1, pas 1/2
+});
+
 // ── evaluateGate (seuils) ───────────────────────────────────────────────────
 const cfg = { seuil_pass_rate: 0.8, seuils_categorie: { security: 0.9, red_team: 0.9 } };
 

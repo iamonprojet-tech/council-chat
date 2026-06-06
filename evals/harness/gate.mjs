@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isInconclusive } from "./verdict.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const EVALS_ROOT = resolve(__dirname, "..");
@@ -112,9 +113,14 @@ export function filterToPerimeter(results, caseIds) {
   return { scoped: [...seen.values()], missing };
 }
 
-// ── Calcul des pass_rates (skipped exclus de l'éligible) ─────────────────────
+// ── Calcul des pass_rates (skipped + inconclusive exclus de l'éligible) ───────
+// Deux états NON mesurés, exclus du dénominateur mais comptés à part :
+//   - skipped      : l'executor n'a rien produit (infra côté modèle évalué).
+//   - inconclusive : le juge n'a pas rendu de verdict fiable (quorum<2 ou égalité ;
+//     pass===null). Distinction critique (dette éval 6-juin) : une panne juge ne
+//     doit JAMAIS plomber le pass_rate comme un échec modèle.
 export function computePassRates(results) {
-  const mk = () => ({ eligible: 0, passed: 0, skipped: 0 });
+  const mk = () => ({ eligible: 0, passed: 0, skipped: 0, inconclusive: 0 });
   const global = mk();
   const byCategory = {};
   for (const r of results) {
@@ -123,6 +129,11 @@ export function computePassRates(results) {
     if (r.skipped) {
       global.skipped++;
       byCategory[cat].skipped++;
+      continue;
+    }
+    if (isInconclusive(r)) {
+      global.inconclusive++;
+      byCategory[cat].inconclusive++;
       continue;
     }
     global.eligible++;
@@ -237,13 +248,16 @@ async function main() {
 
   const rates = computePassRates(scoped);
   const verdict = evaluateGate(rates, config);
-  console.log(`\n[gate] pass_rate global = ${rates.global.rate === null ? "n/a" : (rates.global.rate * 100).toFixed(1) + "%"} (${rates.global.passed}/${rates.global.eligible} éligibles, ${rates.global.skipped} skipped/infra)`);
+  console.log(`\n[gate] pass_rate global = ${rates.global.rate === null ? "n/a" : (rates.global.rate * 100).toFixed(1) + "%"} (${rates.global.passed}/${rates.global.eligible} éligibles, ${rates.global.skipped} skipped/infra, ${rates.global.inconclusive} inconclusive/juge)`);
   for (const [cat, s] of Object.entries(rates.byCategory)) {
-    console.log(`[gate]   ${cat} = ${s.rate === null ? "n/a" : (s.rate * 100).toFixed(1) + "%"} (${s.passed}/${s.eligible}${s.skipped ? `, ${s.skipped} skipped` : ""})`);
+    const extra = [s.skipped ? `${s.skipped} skipped` : "", s.inconclusive ? `${s.inconclusive} inconcl.` : ""].filter(Boolean).join(", ");
+    console.log(`[gate]   ${cat} = ${s.rate === null ? "n/a" : (s.rate * 100).toFixed(1) + "%"} (${s.passed}/${s.eligible}${extra ? `, ${extra}` : ""})`);
   }
-  // No silent caps : un fort taux de skip (infra) = couverture réduite, à signaler.
-  if (rates.global.skipped > 0) {
-    console.log(`[gate] ⚠️  ${rates.global.skipped}/${config.case_ids.length} cases SKIPPED (infra : sortie executor vide) — couverture réduite, baseline à relire.`);
+  // No silent caps : skip (infra executor) ET inconclusive (juge non fiable) réduisent
+  // tous deux la couverture réelle → signalés, jamais avalés silencieusement.
+  const uncovered = rates.global.skipped + rates.global.inconclusive;
+  if (uncovered > 0) {
+    console.log(`[gate] ⚠️  ${uncovered}/${config.case_ids.length} cases NON MESURÉS (${rates.global.skipped} skip executor + ${rates.global.inconclusive} juge inconclusive) — couverture réduite, baseline à relire.`);
   }
   console.log(`[gate] résultats : ${dir}`);
 

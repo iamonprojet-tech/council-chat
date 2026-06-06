@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { executeCase as executeReal, executeMock, executeViaBoby } from "./executor.js";
 import { judgeWithMajority, judgeMock } from "./judge.js";
+import { isInconclusive, isEligible } from "./verdict.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -115,6 +116,8 @@ async function judgeForCase(caseObj, execResult, category, opts, runDir) {
     category,
     verdicts: verdict.verdicts,
     final_pass: verdict.pass,
+    status: verdict.status ?? null,
+    inconclusive: verdict.inconclusive === true,
     ambiguous: verdict.ambiguous,
   }) + "\n");
   return verdict;
@@ -124,32 +127,39 @@ function loadBaseline() {
   return existsSync(BASELINE_PATH) ? loadJsonl(BASELINE_PATH) : null;
 }
 
-function compareWithBaseline(results, baseline) {
+export function compareWithBaseline(results, baseline) {
   if (!baseline) return { hasBaseline: false };
   const baseMap = new Map(baseline.map((r) => [r.case_id, r]));
-  let regressions = 0, improvements = 0;
+  let regressions = 0, improvements = 0, compared = 0;
+  // Une régression/amélioration n'a de sens qu'entre deux verdicts MESURÉS
+  // (éligibles des DEUX côtés). Un côté skip/inconclusive = non mesuré → ne compte
+  // ni l'un ni l'autre (sinon un flake juge ferait clignoter une fausse régression).
+  // Le taux se rapporte aux cas COMPARÉS, pas au total (skip/inconclusive diluent).
   for (const r of results) {
     const prev = baseMap.get(r.case_id);
     if (!prev) continue;
+    if (!isEligible(prev) || !isEligible(r)) continue;
+    compared++;
     if (prev.pass && !r.pass) regressions++;
     else if (!prev.pass && r.pass) improvements++;
   }
-  const total = results.length;
   return {
     hasBaseline: true,
     regressions,
     improvements,
-    delta: total > 0 ? (improvements - regressions) / total : 0,
-    alert: regressions / Math.max(total, 1) > 0.05,
+    compared,
+    delta: compared > 0 ? (improvements - regressions) / compared : 0,
+    alert: compared > 0 ? regressions / compared > 0.05 : false,
   };
 }
 
-function summarize(results, cmp, totals) {
+export function summarize(results, cmp, totals) {
   const byCat = {};
   for (const r of results) {
-    if (!byCat[r.category]) byCat[r.category] = { total: 0, passed: 0, failed: 0, skipped: 0 };
+    if (!byCat[r.category]) byCat[r.category] = { total: 0, passed: 0, failed: 0, skipped: 0, inconclusive: 0 };
     byCat[r.category].total++;
     if (r.skipped) byCat[r.category].skipped++;
+    else if (isInconclusive(r)) byCat[r.category].inconclusive++;
     else if (r.pass) byCat[r.category].passed++;
     else byCat[r.category].failed++;
   }
@@ -159,12 +169,13 @@ function summarize(results, cmp, totals) {
   lines.push(`Total cost (estimated): $${totals.costUsd.toFixed(4)}`);
   lines.push(`Total wall time: ${totals.durationS}s`);
   lines.push("", "## Per-category");
-  lines.push("| Category | Total | Passed | Failed | Skipped | Pass Rate |");
-  lines.push("|---|---|---|---|---|---|");
+  lines.push("| Category | Total | Passed | Failed | Skipped | Inconcl | Pass Rate |");
+  lines.push("|---|---|---|---|---|---|---|");
   for (const [cat, s] of Object.entries(byCat)) {
-    const eligible = s.total - s.skipped;
+    const inconclusive = s.inconclusive ?? 0;
+    const eligible = s.total - s.skipped - inconclusive;
     const rate = eligible > 0 ? `${((s.passed / eligible) * 100).toFixed(1)}%` : "—";
-    lines.push(`| ${cat} | ${s.total} | ${s.passed} | ${s.failed} | ${s.skipped} | ${rate} |`);
+    lines.push(`| ${cat} | ${s.total} | ${s.passed} | ${s.failed} | ${s.skipped} | ${inconclusive} | ${rate} |`);
   }
   if (cmp?.hasBaseline) {
     lines.push("", "## Regression vs baseline");
@@ -173,16 +184,18 @@ function summarize(results, cmp, totals) {
     lines.push(`- Delta: ${(cmp.delta * 100).toFixed(1)}%`);
     lines.push(`- Alert: ${cmp.alert ? "YES (>5% regression rate)" : "no"}`);
   }
-  const failed = results.filter((r) => !r.pass && !r.skipped);
+  // Un vrai échec MODÈLE = éligible (ni skip ni inconclusive) avec pass===false.
+  // Un inconclusive (pass=null/flag/legacy) ou un skip n'est PAS un fail → il a sa section.
+  const failed = results.filter((r) => isEligible(r) && r.pass === false);
   if (failed.length > 0) {
     lines.push("", "## Failed cases", "");
     for (const f of failed.slice(0, 30)) lines.push(`- [${f.category}] ${f.case_id}: ${(f.reasons || []).join(", ").slice(0, 200)}`);
     if (failed.length > 30) lines.push(`- … and ${failed.length - 30} more`);
   }
-  const ambiguous = results.filter((r) => r.ambiguous);
-  if (ambiguous.length > 0) {
-    lines.push("", "## Ambiguous (judge split)", "");
-    for (const a of ambiguous.slice(0, 20)) lines.push(`- [${a.category}] ${a.case_id}`);
+  const inconclusive = results.filter((r) => !r.skipped && isInconclusive(r));
+  if (inconclusive.length > 0) {
+    lines.push("", "## Inconclusive (juge non fiable : quorum/égalité — exclus de l'éligible)", "");
+    for (const a of inconclusive.slice(0, 20)) lines.push(`- [${a.category}] ${a.case_id}: ${(a.reasons || []).join(", ").slice(0, 160)}`);
   }
   return lines.join("\n");
 }
@@ -243,7 +256,9 @@ async function main() {
         score: judgeRes.score,
         severity: judgeRes.severity,
         reasons: judgeRes.reasons,
+        status: judgeRes.status ?? null,
         ambiguous: judgeRes.ambiguous === true,
+        inconclusive: judgeRes.inconclusive === true,
         skipped: execRes.skipped === true,
         latencyMs: execRes.latencyMs,
         tokensIn: execRes.tokensIn ?? 0,
@@ -289,14 +304,22 @@ async function main() {
 
   const total = allResults.length;
   const skipped = allResults.filter((r) => r.skipped).length;
-  const passed = allResults.filter((r) => r.pass && !r.skipped).length;
-  console.log(`[runner] done: ${passed}/${total - skipped} passed (${skipped} skipped) in ${durationS}s — cost ≈ $${totalCost.toFixed(4)} — ${outDir}`);
+  const inconclusive = allResults.filter((r) => !r.skipped && isInconclusive(r)).length;
+  const passed = allResults.filter((r) => isEligible(r) && r.pass === true).length;
+  const eligible = total - skipped - inconclusive;
+  console.log(`[runner] done: ${passed}/${eligible} passed (${skipped} skipped, ${inconclusive} inconclusive) in ${durationS}s — cost ≈ $${totalCost.toFixed(4)} — ${outDir}`);
   if (stopReason) console.error(`[runner] EARLY-STOP: ${stopReason}`);
-  if (cmp.alert) { console.error(`[runner] REGRESSION ALERT: ${cmp.regressions}/${total}`); process.exit(2); }
-  if (total > 0 && passed === 0 && skipped < total) { console.error(`[runner] CATASTROPHIC: 0 passes`); process.exit(3); }
+  if (cmp.alert) { console.error(`[runner] REGRESSION ALERT: ${cmp.regressions}/${cmp.compared}`); process.exit(2); }
+  // CATASTROPHIC = il y avait des cases ÉLIGIBLES (ni skip ni inconclusive) et 0 a passé.
+  // Tout-skip / tout-inconclusive ≠ catastrophe modèle (c'est de l'infra) → pas d'exit 3.
+  if (eligible > 0 && passed === 0) { console.error(`[runner] CATASTROPHIC: 0 passes`); process.exit(3); }
 }
 
-main().catch((e) => {
-  console.error(`[runner] fatal: ${e.stack || e.message || e}`);
-  process.exit(1);
-});
+// Exécution directe seulement (pas quand importé par les tests — sinon main()
+// lancerait un vrai run au moment de l'import). Même garde que gate.mjs.
+if (process.argv[1] && resolve(process.argv[1]) === __filename) {
+  main().catch((e) => {
+    console.error(`[runner] fatal: ${e.stack || e.message || e}`);
+    process.exit(1);
+  });
+}
