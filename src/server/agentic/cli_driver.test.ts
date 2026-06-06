@@ -191,7 +191,7 @@ test("ClaudeCliToolDriver : tools=[] ⇒ appel non-agentique (pas de MCP, garde 
   const fake = join(dir, "fake-na.sh");
   writeFileSync(
     fake,
-    `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsFile}\ncat > ${stdinFile}\n` +
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsFile}"\ncat > "${stdinFile}"\n` +
       `printf '%s\\n' '{"type":"result","result":"{\\"mode\\":\\"direct\\"}"}'\n`,
   );
   chmodSync(fake, 0o755);
@@ -206,9 +206,10 @@ test("ClaudeCliToolDriver : tools=[] ⇒ appel non-agentique (pas de MCP, garde 
   assert.doesNotMatch(args, /--mcp-config/);
   assert.doesNotMatch(args, /--strict-mcp-config/);
   assert.doesNotMatch(args, /--allowedTools/);
-  // garde-fous natifs CONSERVÉS (audit Codex MEDIUM 6-juin)
+  // garde-fous natifs CONSERVÉS (audit Codex MEDIUM 6-juin) — args = 1/ligne,
+  // on vérifie le COUPLE option/valeur (pas juste la présence : audit APRÈS LOW).
   assert.match(args, /--disallowedTools/);
-  assert.match(args, /--permission-mode/);
+  assert.match(args, /--permission-mode\ndefault/);
   // suffixe agentique omis dans le prompt envoyé
   assert.doesNotMatch(stdin, /Instruction/);
   assert.equal(res.content, '{"mode":"direct"}');
