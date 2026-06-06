@@ -141,4 +141,27 @@ export type ServerEvent =
       runId: string;
       status: "queued" | "running" | "done" | "error";
       exitCode: number | null;
+    }
+  | {
+      // Boby builder — progression du moteur multi-IA (mode 'projet'/'boby').
+      type: "engine.phase";
+      runId: string;
+      phase: "plan" | "execute" | "verify" | "review" | "deliver";
+      status: "started" | "done" | "error";
+      detail?: string;
+    }
+  | {
+      // LE CERVEAU (v1) — décision du routeur LLM (observabilité du routing live).
+      type: "routing.classified";
+      mode: "direct" | "debate" | "discussion" | "boss" | "group";
+      kind: "answer" | "act";
+      risk: "low" | "medium" | "high";
+      reason: string;
+    }
+  | {
+      // LE CERVEAU (v1) — action risquée routée mais NON exécutée (filet humain).
+      type: "routing.requires_approval";
+      intent: string;
+      risk: "low" | "medium" | "high";
+      reason: string;
     };

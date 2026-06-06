@@ -416,6 +416,19 @@ export function App(): React.ReactElement {
       } else if (e.status === "error") {
         playErrorSound();
       }
+    } else if (e.type === "engine.phase") {
+      // Streaming live du moteur (mode 'projet'/'boby'), y compris l'exécution
+      // post-approbation (routes.ts approve-plan → broadcast). detail borné (anti-spam).
+      const icon = e.status === "error" ? "❌" : e.status === "done" ? "✅" : "🤖";
+      const detail = e.detail ? ` — ${e.detail.slice(0, 200)}` : "";
+      pushActivity({ kind: "wo", text: `${icon} moteur · ${e.phase} ${e.status}${detail}` });
+      if (e.status === "error") playErrorSound();
+    } else if (e.type === "routing.classified") {
+      // Observabilité du cerveau LIVE : décision du routeur LLM.
+      pushActivity({ kind: "system", text: `🧠 routing · ${e.kind}/${e.risk} (${e.mode})` });
+    } else if (e.type === "routing.requires_approval") {
+      // Filet humain : action risquée routée mais non exécutée.
+      pushActivity({ kind: "system", text: `⏸️ action ${e.risk} en attente d'approbation — ${e.reason.slice(0, 120)}` });
     }
   }
 

@@ -1889,7 +1889,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Gated par setting "agentic.loop.enabled" (défaut OFF) ; test_mode = dry-run.
   registerAgenticRoutes(app);
   // Boby builder — Moteur multi-IA générique (mode 'projet'). Gated engine.enabled.
-  registerEngineRoutes(app);
+  // broadcast = emit WS : approve-plan streame l'exécution post-approbation en live.
+  registerEngineRoutes(app, broadcast);
   // P2 v1 (frontier) — Routing par intention (advisory) : POST /api/council/route.
   registerCouncilRoutes(app);
   // v0.97 — Connectors Marketplace

@@ -15,11 +15,12 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { isEngineEnabled } from "./config.ts";
-import { getEngineRun, listEngineRuns } from "./store.ts";
+import { getEngineRun, listEngineRuns, updateEngineRun } from "./store.ts";
 import { decidePlan } from "./plan_approval.ts";
 import { createConversation, getConversation } from "../db.ts";
 
-// Emit no-op : la route REST ne streame pas (le live passe par la WS).
+// Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
+// approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
 const noopEmit: Emit = () => {};
 
 // Identité de l'appelant (single-user boby : "bibi" par défaut). Même idiome que
@@ -30,7 +31,12 @@ function userIdFromReq(req: FastifyRequest): string {
   return "bibi";
 }
 
-export function registerEngineRoutes(app: FastifyInstance): void {
+// `broadcast` = l'emit WebSocket (app.ts) : approve-plan streame les phases du moteur
+// post-approbation à tous les clients. INVARIANT single-user (boby = Bibi) : la WS n'est
+// pas scopée par conversation/user — acceptable en mono-utilisateur, mais à scoper
+// (userId/conversationId) AVANT tout multi-user/invité (TODO bloquant). engine.phase ne
+// porte qu'un runId+phase ; routing.* porte un `reason` (déjà diffusé en mode boby via runTurn).
+export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): void {
   app.post("/api/engine/run", async (req: FastifyRequest, reply: FastifyReply) => {
     const b = (req.body ?? {}) as {
       goal?: string;
@@ -122,22 +128,46 @@ export function registerEngineRoutes(app: FastifyInstance): void {
         return reply.send({ ok: true, decision, run: getEngineRun(id) });
       }
 
-      try {
-        const finalRun = await runEngine({
-          goal: run.goal,
-          conversationId: run.conversation_id,
-          projectId: run.project_id,
-          emit: noopEmit,
-          resumeRunId: run.id,
-          approvedPlan: res.approvedPlan ?? "",
-          testMode: run.test_mode,
-          userId: user_id,
-        });
-        return reply.send({ ok: true, decision, run: finalRun });
-      } catch (e) {
-        // resume impossible (run disparu entre-temps) — pas de run fantôme.
-        return reply.code(409).send({ ok: false, error: e instanceof Error ? e.message : "resume impossible" });
-      }
+      // Approbation consommée atomiquement ci-dessus (decidePlan → decideConfirm HMAC) :
+      // double-approbation impossible (confirm consommé), gate engine.enabled franchi. On
+      // relance l'exécution EN ARRIÈRE-PLAN et on streame les phases via la WS (broadcast)
+      // au lieu de bloquer la réponse HTTP toute la durée de l'exécution (robustesse
+      // Cloudflare Tunnel + bouton UI non figé). runEngine NE THROW JAMAIS (run_engine.ts:6 :
+      // toute issue interne → engine.phase + état DB) ; le seul rejet possible (resume
+      // impossible / run disparu) est capturé → état DB 'error' + event WS, pas de run
+      // fantôme. NB : un crash process pendant l'exécution est rattrapé par
+      // reconcileEngineRunsAtBoot() au redémarrage (run → 'interrupted') — même fenêtre que
+      // la version awaited précédente, pas une régression.
+      void runEngine({
+        goal: run.goal,
+        conversationId: run.conversation_id,
+        projectId: run.project_id,
+        emit: broadcast,
+        resumeRunId: run.id,
+        approvedPlan: res.approvedPlan ?? "",
+        testMode: run.test_mode,
+        userId: user_id,
+      }).catch((e) => {
+        const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+        try {
+          updateEngineRun(run.id, {
+            status: "error",
+            error: `resume impossible: ${msg}`,
+            finished_at: new Date().toISOString(),
+          });
+        } catch {
+          /* best-effort : les events WS restent la trace si la DB est inaccessible */
+        }
+        // Event STRUCTURÉ rattaché au run (le panneau peut relier l'échec sans attendre
+        // le polling DB — audit Codex après MED) + event error générique (handler global
+        // front). Les deux messages bornés (audit Codex après LOW).
+        broadcast({ type: "engine.phase", runId: run.id, phase: "execute", status: "error", detail: msg.slice(0, 200) });
+        broadcast({ type: "error", message: `resume moteur impossible (run ${run.id}): ${msg.slice(0, 200)}` });
+      });
+      // 202 Accepted : l'exécution est LANCÉE, pas terminée. Le run renvoyé est un
+      // instantané (peut être transitoire) ; le live arrive par la WS, l'état final par
+      // le polling du panneau. `resumed:true` distingue ce cas du `denied` synchrone.
+      return reply.code(202).send({ ok: true, decision, run: getEngineRun(id), resumed: true });
     },
   );
 }
