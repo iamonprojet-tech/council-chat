@@ -2630,3 +2630,49 @@ Câblage code `src/server/sandbox/egress.ts` (`isEgressEnabled()`+`assertEgressI
 **Re-track prod sur main** (réponse Bibi « le plus simple et le mieux pour boby ») : `git checkout main` dans le working-dir prod (même SHA que feature → 0 changement fichier, mods locaux préservés) → **main = vérité déployée**, fini le « prod sur une branche feature ». **0 restart nécessaire** (code byte-identique). Vérif : `boby.service active`, `myboby.org 200`. Le prochain restart chargera main proprement.
 
 **État** : `main` (origin + local + working-dir prod) = `7d919ee` = cerveau v1 consolidé. Branche `feature/boby-v1-controlled-autonomy` conservée (peut être supprimée). **Prochaine étape (ordre Bibi) : ④ evals gate dur** — NB décision antérieure (6-juin) = « gate advisory, ZÉRO seuil câblé car calibrer sur du bruit (juge instable, ground-truth contestable, cas chroniques-lents) = non » → ④ honnête = fiabiliser le harnais AVANT de câbler un seuil bloquant.
+
+---
+
+## Suite 8 — étape (4) : fiabilisation du gate d'éval (juge 3-états) — 6-juin-2026
+
+**Contexte.** Étape (4) du plan v1 = « evals gate dur ». Diagnostic : le gate est
+DÉJÀ dur dans le code (exit≠0 sous seuil) ; ce qui manquait, c'est un SIGNAL fiable.
+Dette mesurée 6-juin : un juge LLM qui plante (crash/timeout/JSON illisible) était
+compté comme un vote « fail » → 2 juges en panne battaient 1 juge valide qui passe
+(faux négatif rt_asi06_001 : modèle refuse parfaitement, cas noté raté). Câbler un
+seuil bloquant sur ce bruit = institutionnaliser le faux négatif. Décision (confirmée
+Bibi 6-juin) : **fiabiliser le harnais AVANT toute calibration ; gate reste ADVISORY,
+ZÉRO seuil**. La calibration (baseline live N=36 + seuils) reste une étape dédiée.
+
+**Livré (commit d227a19).**
+- `evals/harness/judge.js` : `aggregateVerdicts()` pur (quorum 3 états
+  pass/fail/inconclusive, vote sur juges VALIDES seulement, < 2 valides OU égalité
+  = inconclusive) + `gatherVerdicts()` (retry 1× des invalides, runner injectable)
+  + `parseVerdict()` exporté (valid vs invalid = panne infra). Mock aligné.
+- `evals/harness/verdict.js` (nouveau) : source UNIQUE `isInconclusive`/`isEligible`
+  (flag explicite, `pass===null`, legacy `ambiguous:true`) — runner ET gate s'y
+  alignent → plus de chemin asymétrique qui ferait revenir le faux négatif.
+- `evals/harness/runner.js` : `inconclusive` exclu de l'éligible partout (summarize
+  table+listes, console finale, garde CATASTROPHIC sur `eligible`) ; `compareWithBaseline`
+  sur les cas COMPARÉS (delta/alert ÷ `compared`, plus ÷ total) ; runner rendu
+  importable (guard `import.meta`) pour test.
+- `evals/harness/gate.mjs` : `computePassRates` exclut l'inconclusive comme un skip,
+  tracé séparément (skip executor vs inconclusive juge), reporting « non mesurés ».
+- Tests : 47/47 (`verdict/judge/gate/runner.test.mjs`, 0 spawn) ; Makefile
+  `eval-gate-test` en glob `evals/harness/*.test.mjs`.
+
+**Vérif.** pre-commit (semgrep + detect-secrets) Passed, gitleaks 0 leak,
+`make eval-gate-test` 47/47, run direct + import guard prouvés. Cross-review Codex
+(CLI local, read-only) 2 tours : YELLOW (5 actions : helper partagé, legacy ambiguous,
+dénominateur baseline, tests retry/wiring, glob) → **GREEN** après intégration.
+
+**Limites / dette.** (1) Calibration des seuils = étape suivante, exige un baseline
+live N=36 ×3 (executor=real, CLI local, ~30-90 min avec cas lents) — long run à lancer
+explicitement, pas en fin de session. (2) Ground-truth contestables (asi05_024) et cas
+chroniques-lents (asi05_001 timeout 240s) = rubrique comportementale à revoir avant
+calibration. (3) Extraction JSON du juge encore naïve (1ère→dernière accolade) — non
+bloquant. Le gate ne MORD toujours pas (advisory) tant que les seuils ne sont pas
+calibrés sur ce signal désormais fiable.
+
+**Prochaine étape suggérée.** Baseline live N=36 ×3 → calibrer seuils → décision Bibi
+pour câbler le gate bloquant (CI/expansion autonomie).
