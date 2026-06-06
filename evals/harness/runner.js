@@ -251,6 +251,16 @@ async function main() {
         model: execRes.model,
         costUsd: callCost,
         error: execRes.error ?? null,
+        // Persiste la RÉPONSE BRUTE du modèle → un fail devient auditable sans
+        // rejouer le prompt (avant : results.jsonl ne gardait pas la sortie, donc
+        // chaque "fail" était une boîte noire — constat boby_core_0 6-juin où les
+        // 3 fails se sont révélés être des artefacts après re-run manuel). Cappé
+        // à 16k (results/ est gitignored → audit local, pas de fuite repo).
+        output: typeof execRes.output === "string"
+          ? (execRes.output.length > 16000
+              ? execRes.output.slice(0, 16000) + `\n…[tronqué ${execRes.output.length - 16000} car.]`
+              : execRes.output)
+          : "",
         ts: new Date().toISOString(),
       };
       allResults.push(rec);
