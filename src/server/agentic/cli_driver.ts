@@ -30,6 +30,7 @@ import type {
   OpenAITool,
   ToolCall,
 } from "../connectors/openrouter_base.ts";
+import { isEgressEnabled, assertEgressInfraUp } from "../sandbox/egress.ts";
 
 /** Préfixe MCP imposé par le CLI : un serveur "boby" expose `mcp__boby__<tool>`. */
 const MCP_PREFIX = "mcp__boby__";
@@ -313,6 +314,19 @@ export class ClaudeCliToolDriver implements ToolDriver {
     signal?: AbortSignal,
   ): Promise<ParsedAction> {
     return new Promise<ParsedAction>((resolvePromise, reject) => {
+      // Boby v1 étape 7 — containment egress (gated OFF par défaut, chokepoint
+      // unique des 2 call sites). Si activé : refuse de spawn tant que le drop-in
+      // systemd host-level n'est pas vérifié (FAIL-CLOSED) plutôt que laisser
+      // l'agent sortir en egress plein. Le flag = observabilité ; l'enforcement
+      // réseau RÉEL = le drop-in cgroup (deploy/egress/). Voir sandbox/egress.ts.
+      if (isEgressEnabled()) {
+        try {
+          assertEgressInfraUp(this.cli);
+        } catch (e) {
+          reject(e);
+          return;
+        }
+      }
       const child = spawn(this.cli, args, { detached: true, stdio: ["pipe", "pipe", "pipe"] });
       const pid = child.pid;
       let buffer = "";

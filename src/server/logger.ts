@@ -36,7 +36,9 @@ export type LogKind =
   // Boby builder — moteur multi-IA générique (mode 'projet')
   | "engine"
   // Garde anti-injection indirecte sur les sorties d'outils (item #1)
-  | "security";
+  | "security"
+  // Boby v1 étape 7 — containment egress (observabilité ; enforcement = drop-in systemd)
+  | "sandbox.egress";
 
 export function log(kind: LogKind, data: Record<string, unknown>): void {
   // Redaction systématique avant toute écriture.
