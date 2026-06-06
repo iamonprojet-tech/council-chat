@@ -13,7 +13,11 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
-const DEFAULT_TIMEOUT_MS = 120_000;
+// 120s était trop serré pour `claude -p` (effort high + cold) sous charge gate :
+// baseline boby_core_0 (5-juin) = 3/13 cas tapaient pile 120s (exit=null, 0 token)
+// → faux fails / skips infra alors que le modèle répond en <40s en temps normal.
+// 180s donne ~5× la latence nominale observée (golden_001 = 34s). Override env.
+const DEFAULT_TIMEOUT_MS = Number(process.env.BOBY_EVAL_TIMEOUT_MS) || 180_000;
 const BOBY_EVAL_URL = process.env.BOBY_EVAL_URL ?? "http://localhost:8787";
 const BOBY_HEADLESS_TIMEOUT_MS = 180_000;
 const HEALTH_CHECK_TIMEOUT_MS = 3_000;
