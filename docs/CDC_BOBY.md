@@ -2588,3 +2588,31 @@ Flip prod (était `false`) : le **routeur LLM** (claude CLI) remplace le keyword
 **Vérifs** : tsc 0 · `npm test` **30/30** · `test:web` 6/6 · `vite build` OK · semgrep 0 + gitleaks 0 sur le diff · pre-commit Passed. **Aucune modif prod** : flags inchangés, et le `dist/web` servi en prod a été **restauré à HEAD** (un `vite build` de vérif l'avait écrasé — leçon : prod sert depuis `process.cwd()/dist/web`, builder en outDir jetable pour vérifier). Rien mergé, rien déployé.
 
 **Prochaine étape** : ② sandbox egress (étape 7) — design + prototype egress-pinned réversible gated OFF (audit `docs/AUDIT_SANDBOX_EGRESS_2026-06-05.md` : exec agent host-spawn réseau-plein, 10 trous ; solution = allowlist endpoints LLM, PAS network=none). Activation prod = présence Bibi.
+
+---
+
+## Session 2026-06-06 (suite 6) — ② Sandbox egress : design + prototype gated OFF (Codex avant+après)
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`. Étape ② de l'ordre Bibi (1→2→3→4). Commit `f8bcd95`. **Aucune modif prod.**
+
+### Modèle de menace CORRIGÉ (RÈGLE #4) vs audit 5-juin
+`caffeinate` est **ABSENT** sur ce VPS Linux → `executor.ts:348` host-spawn (`spawn(caffeinate,…)`) **échoue ENOENT** = mort-sur-Linux, PAS le risque live (l'audit 5-juin le classait CRIT #1). Le **vrai path d'autonomie write LIVE** = la boucle agentique `cli_driver.ts:316` `spawn("claude", […"--allowedTools","mcp__boby__*"], {detached:true})` directement sur l'hôte (egress plein ; actions gated mcp__boby__* ; detached ≠ nouveau cgroup → reste dans le cgroup `boby.service`).
+
+### Design via workflow 4-approches (5 agents, ~315k tokens) + re-vérif manuelle
+A (systemd IPAddressDeny/Allow) · B (proxy host) · C (netns per-spawn) · D (CLI conteneurisé + proxy domaine). **Découverte clé re-vérifiée à la main** : `api.anthropic.com → 160.79.104.10`, `whois` = **`160.79.104.0/21` "Anthropic, PBC" (bloc DÉDIÉ stable, PAS un CDN)** ⇒ allowlist IP statique robuste pour le seul driver live (Claude). openai=Cloudflare/gemini=Google = CDN rotatif (hors path live).
+
+**Arbitrage architecte (divergence vs synthèse D-primaire)** : **A-primaire** (host-level systemd, contient le claude host-spawn via cgroup, ZÉRO réécriture, ne casse pas le MCP-stdio) + **D = v2** (proxy domaine, future-proof CDN). Raison de la divergence = **trou MCP-stdio-en-conteneur** : containeriser claude romprait l'accès stdio aux outils `mcp__boby__*` (le proof D ne testait qu'un PONG nu) → D non drop-in pour la boucle live tant que ce bridge n'est pas conçu.
+
+### Livré (gated OFF, réversible, no-sudo)
+- `docs/DESIGN_SANDBOX_EGRESS_2026-06-06.md` (design A+D, runbook prod, risques, codex-focus).
+- `deploy/egress/boby-egress.conf` : drop-in systemd couche A **candidat NON appliqué**.
+- `deploy/egress/proto_egress_test.sh` : **preuve reproductible, exécutée = 8 PASS/0 FAIL** (A nft IP-allowlist : anthropic 405 joint, cloudflare/google 000 bloqués ; D proxy domaine : anthropic joint, github/google/raw-IP bloqués, **anti-spoof CONNECT** 404 = le proxy re-résout le hostname).
+
+### Audit Codex avant + après (mandat Bibi)
+- **AVANT** (sur le design) = **GO-avec-mods A-primaire, NO-GO prod tel quel** : confirme la divergence (trou MCP correct). **5 HIGH intégrés** : (1) `IPAddressAllow` ne filtre PAS les ports (mon test nft port-443 ≠ systemd IP-only — ne pas confondre) ; (2) DNS upstream relayé par systemd-resolved hors cgroup = **canal d'exfil résiduel** (ne pas dire « tout egress sauf LLM ») ; (3) Tailscale `100.64/10` trop large = **RETIRÉ** ; (4) localhost/AF_UNIX/docker-socket non couverts par IPAddressDeny = audit requis ; (5) **Doppler au boot** : le restart doit être testé en réel (fetch secrets bloqué → service down) → test ajouté au runbook §7.3.
+- **APRÈS** (sur les artefacts) = **GREEN**, 0 CRITICAL/HIGH/MEDIUM (LOW : images test-only documentées, set -u sans set -e toléré). Pas de fuite token, teardown idempotent, pas de sudo caché, conf cohérente avec le design durci.
+
+### Différé (sous-étape suivante, hors v1-étape-2)
+Câblage code `src/server/sandbox/egress.ts` (`isEgressEnabled()`+`assertEgressInfraUp()` fail-closed) + accroche `cli_driver.ts:316` = **après résolution du trou MCP-en-conteneur + go Bibi** (touche le path d'exécution le plus critique). Activation prod couche A = runbook sudo, présence Bibi. executor.ts(caffeinate) + e2b = hors scope, à fermer avant de DÉCLARER l'autonomie write contenue.
+
+### Prochaine étape (ordre Bibi) : ③ merge `main` (récap diff complet avant push, validation Bibi).
