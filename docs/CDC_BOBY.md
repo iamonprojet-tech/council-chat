@@ -2529,3 +2529,25 @@ Codex CLI local (gpt-5.5, effort high, read-only, code inliné — OpenRouter ba
 **[MEDIUM] B7 — purge de la clé DB `gateway.master_key` (dette différée).** Laisser la clé en DB après bascule annule partiellement le gain "DB volée" (ciphertexts + clé cohabitent encore). **NE PAS purger maintenant** (le rollback en a besoin). À planifier après stabilisation : purger une fois le verrou prod confirmé durable. **[MEDIUM] B4** : Doppler = nouvelle surface (mais < DB-only contre exfil de `council.sqlite`). **[LOW] A4** : `SQLITE_BUSY` possible (mitigé busy_timeout + re-vérif). **[LOW] B6** : clé non fuitée (stdin, jamais echo).
 
 Genesis re-calculé `184addf`→`c2b563d` (commit amendé : trailer de signature retiré, cf préférence Bibi « pas de signature IA sur son GitHub »).
+
+---
+
+## Session 2026-06-06 (suite 3) — « d'abord audit par codex et après fait tout » : remédiations 4 items
+
+**Acteur**: Claude (Opus 4.8 1M). Mandat : auditer **par Codex** les remédiations des findings, puis tout exécuter. Codex CLI local (gpt-5.5, effort high, read-only, code inliné — OpenRouter banni). Audit AVANT (design) + APRÈS (diff) + re-pass sur fixes.
+
+### Item 1 — Push branche ✅
+`feature/boby-v1-controlled-autonomy` poussée sur origin. CI `ci.yml` = `push: branches-ignore` → se déclenche sur feature MAIS test-only (`permissions: contents:read`, aucun job deploy) → conforme « GO si CI test-only » (Codex).
+
+### Item 4 — Retrait de TOUTE signature IA ✅ (`b200331`)
+AGENTS.md §4 réécrit + §3.7 (cohérence, finding Codex) : aucun trailer `Co-authored-by` (toutes IA + humain). Hook `.githooks/prepare-commit-msg` neutralisé (no-op documenté). Override propriétaire explicite. Tous les commits de cette session = sans signature (vérifié `git ... %(trailers)` = 0).
+
+### Item 2 — Record gouvernance genesis ✅ (durci Codex)
+`settings.audit.chain.genesis_history` (JSON chaîné `prev_history_hash`, transaction `BEGIN IMMEDIATE`, append monotone) : old=4594→new=6178 + by/reason/verified/ts. **NON tamper-evident** (settings mutable) = métadonnée de gouvernance.
+
+### Item 3 — Tamper-evidence : chaîne d'audit HMAC-keyed (CODE LIVRÉ, ACTIVATION GATED)
+**Code** (`0fb6b02`+`839c4b5`+`cffcdf6`, +~300 LOC, INERTE tant que non activé) : `audit_key.ts` (injection resolver = pas de cycle db↔credentials ; **sous-clé HKDF-SHA256** label `boby.audit-chain.v1` = pas la master brute). `insertAuditEvent` HMAC si `hmac_active=1` sinon SHA-256, **fail-closed**. `verifyAuditChain` **dual-algo** (frontière `hmac_from_rowid`, fail-closed sur invariant). `activateHmacChain()` **atomique** (BEGIN IMMEDIATE + sentinelle + **verify DANS la transaction** + rollback si KO), idempotent. Boot invariant `index.ts` : hmac_active sans clé ⟹ refus de démarrer.
+**Audit Codex 3 tours** : design = GO-avec-mods (sous-clé HKDF, fail-closed, transactionnel, **purge clé DB d'abord sinon théâtre de sécurité**) ; diff = GO-avec-fix (2 HIGH atomicité+idempotence + 2 MEDIUM) → **tous fixés** ; re-pass = a trouvé 1 régression que j'avais introduite (branche idempotente forçait ok:true même chaîne cassée) → **fixée** → **CLOS + GO**. Tests : HMAC 8/8 + régression SHA-256 6/6 + suite complète verte + typecheck 0 + semgrep 0 + gitleaks 0. **Séquence prod (purge clé DB → activation → vérif → event HMAC → détection altération) PROUVÉE sur copie des données réelles** (env prod exact, hmac_from=6410).
+**⛔ ACTIVATION PROD NON FAITE — gated.** Le pré-requis = **purger `settings.gateway.master_key` de la prod** (sinon HMAC = théâtre, verdict Codex). Le **classifier a refusé la purge** (« destructif/haute-sévérité, hors `fait tout` ») — barrière correcte : c'est une décision propriétaire (commit quasi-permanent à env-only ; réversible via la valeur Doppler mais retire le filet de rollback du cutover). **En attente go EXPLICITE de Bibi** pour : purge clé DB → restart (charge le code, HMAC off) → `activateHmacChain` → vérif live → restart de confirmation (invariant boot). **WORM/R2** (la vraie défense, Codex) = hors-scope (infra R2 non câblée).
+
+**État** : prod INTACTE (master key présente, hmac off, service up, myboby 200). Code HMAC committé non-poussé encore (sera poussé avec ce CDC). Flags inchangés.
