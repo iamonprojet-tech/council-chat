@@ -2468,3 +2468,26 @@ Cause racine de l'aveuglement : `results.jsonl` ne gardait PAS la réponse du mo
 ### État : ZÉRO seuil câblé (calibrer sur ces chiffres = calibrer sur du bruit). Gate reste advisory. Commits `8efef22`, `b577b05`, `b19e684` sur la branche, rien mergé. **Prochaine étape (go Bibi) : le CERVEAU/routeur (cœur v1)** — le gate est un contrôle sécu pour plus tard, pas la priorité.
 
 Co-authored-by: Claude <noreply@anthropic.com>
+
+---
+
+## Session 2026-06-06 (suite) — CERVEAU item (1) : appel routeur non-agentique (audit Codex avant+après)
+
+**Acteur**: Claude (Opus 4.8 1M), branche `feature/boby-v1-controlled-autonomy`. Mandat Bibi : « go et fais tout auditer par codex avant et après, tu reviens qu'une fois tout terminé. »
+
+### Problème (item (1) du reste-cerveau, plan §6.2)
+Le routeur cerveau `brain_router.ts` appelle `driver.complete(messages, [], …)` avec tools VIDE. Mais `ClaudeCliToolDriver` (`cli_driver.ts`) via `flattenMessagesForCli` collait **toujours** le suffixe agentique `[Instruction] Décide la prochaine action : appelle UN outil (mcp__boby__*)…` + montait la plomberie MCP. Pour une classification pure (sortir `{intent,risk,experts,…}`), ce suffixe **POLLUE** : il tire le modèle vers un tool-call au lieu du JSON. Vérifié : 2 seuls appelants de `.complete()` — `loop.ts:475` (toujours outils réels) et `brain_router.ts:273` (tools=[]).
+
+### Fix (commits `e252461` + `a632f91`)
+`flattenMessagesForCli(msgs, {agentic})` : suffixe omis si `agentic=false`. `complete()` : `agentic = tools.length>0` → si vide, `claude -p` texte pur SANS `--mcp-config/--allowedTools/--strict-mcp-config` (ni specs/mcp-config temp) **mais GARDE `--disallowedTools` + `--permission-mode default`** (audit Codex AVANT, MEDIUM : sinon le `claude -p` nu toucherait les outils natifs Bash/Read). Chemin agentique (`tools>0`, seul appelant `loop.ts`) **strictement inchangé** (mkdtemp/cleanup derrière le garde). 2 tests neufs (flatten agentic-flag + complete non-agentique : args sans MCP, garde `--disallowedTools`, stdin sans `[Instruction]`) ; fallback no-JSON déjà couvert.
+
+### Audit Codex AVANT + APRÈS (mandat Bibi)
+- **AVANT** (sur le plan, code inliné — read-only, xhigh) = « changement globalement sain » + 1 MEDIUM (garder garde-fous natifs en non-agentique — **intégré**) + 2 LOW.
+- **APRÈS** (sur le diff committé) = **0 CRITICAL/HIGH/MEDIUM**. « Le diff respecte le plan. » 2 LOW test-only (valeur `--permission-mode default` assertée, quoting paths du fake shell) → **fixés** (`a632f91`).
+- *Note ops* : `codex exec --sandbox read-only` hang si on le laisse explorer le repo (>360s, xhigh) → **inliner le code dans le prompt** = pré-requis pour que Codex réponde.
+
+### Vérifs : typecheck 0 · suite **30/30** · cli_driver **12/12** · **e2e réel** `routeBrain` (vrai `claude -p` non-agentique) → JSON propre `{mode:boss, kind:act, risk:high, requires_approval:true, confidence:0.94}` en **12,9s** (vrai LLM, plus de fallback keyword). Flag `brain.router.enabled` reste **OFF**. Rien mergé.
+
+### Reste cerveau (suite) : golden-live du routing (preuve pour allumer le flag) ; streaming post-approve.
+
+Co-authored-by: Claude <noreply@anthropic.com>
