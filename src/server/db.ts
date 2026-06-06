@@ -1551,10 +1551,20 @@ export function activateHmacChain(actor: string): HmacActivationResult {
   if (!getAuditKey()) {
     return { ok: false, hmacFromRowid: 0, sentinelId: null, verify: null, error: "clé audit indisponible — activation refusée (fail-closed)" };
   }
-  // Idempotent (audit Codex HIGH) : déjà actif = SUCCÈS, renvoie l'état existant.
+  // Idempotent (audit Codex HIGH) : déjà actif → renvoie l'état existant. MAIS
+  // `ok` reflète la VÉRIF réelle (audit Codex re-pass) — ne JAMAIS forcer ok:true,
+  // sinon une chaîne déjà active mais CASSÉE serait masquée.
   if (getSetting("audit.chain.hmac_active") === "1") {
     const existingFrom = Number(getSetting("audit.chain.hmac_from_rowid") ?? "0") || 0;
-    return { ok: true, alreadyActive: true, hmacFromRowid: existingFrom, sentinelId: null, verify: verifyAuditChain() };
+    const verify = verifyAuditChain();
+    return {
+      ok: verify.ok,
+      alreadyActive: true,
+      hmacFromRowid: existingFrom,
+      sentinelId: null,
+      verify,
+      error: verify.ok ? undefined : "chaîne déjà en mode HMAC mais vérif KO (intégrité non garantie)",
+    };
   }
   db.exec("BEGIN IMMEDIATE");
   try {
