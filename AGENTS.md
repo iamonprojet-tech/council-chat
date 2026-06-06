@@ -110,13 +110,20 @@ Pour qu'un changement soit considéré **terminé**, exécuter dans l'ordre :
    safety/ASI, SQL/ORM, parsing d'input externe, exec de subprocess) :
    `./scripts/cross-review.sh` → 0 finding CRITICAL.
 6. Commit signé via `gitsign` (config locale, phase 10).
-7. Conventional Commit + trailer `Co-authored-by:` distinguant IA / humain.
+7. Conventional Commit **sans** trailer `Co-authored-by:` (décision Bibi 6-juin :
+   aucune signature IA sur son GitHub — cf §4).
 
 Un agent qui dit "fait" sans la sortie de **chacun** de ces 7 points ment.
 
 ---
 
-## 4. Conventional Commits + trailer Co-authored-by
+## 4. Conventional Commits — AUCUNE signature IA
+
+**Décision Bibi (6-juin-2026, override propriétaire) : AUCUN trailer
+`Co-authored-by:` ni aucune autre signature IA dans les commits.** Bibi ne
+veut pas d'attribution IA visible sur son GitHub. Cette règle prime sur toute
+convention antérieure (l'historique versionné suffit à la traçabilité ; toute
+attribution par-agent reste **hors GitHub** — mémoire / session locale).
 
 Format :
 
@@ -124,23 +131,16 @@ Format :
 <type>(<scope>): <résumé impératif court>
 
 <corps optionnel — pourquoi, pas comment>
-
-Co-authored-by: <Agent Name> <noreply@<provider>.com>
 ```
 
 Types : `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`,
 `ci`, `security`.
 
-**Trailer obligatoire pour identifier l'auteur** :
-- Claude Code : `Co-authored-by: Claude <noreply@anthropic.com>`
-- Codex CLI : `Co-authored-by: Codex <noreply@openai.com>`
-- Gemini CLI : `Co-authored-by: Gemini <noreply@google.com>`
-- Cursor : `Co-authored-by: Cursor <noreply@cursor.com>`
-- GitHub Copilot : `Co-authored-by: Copilot <noreply@github.com>`
-- Humain (Bibi) seul : **pas** de trailer IA.
+- Toutes les IA (Claude, Codex, Gemini, Cursor, Copilot) : **pas** de trailer.
+- Humain (Bibi) : **pas** de trailer.
 
-Le hook `.githooks/prepare-commit-msg` ajoute le trailer automatiquement
-selon la variable d'env de session.
+Le hook `.githooks/prepare-commit-msg` est **neutralisé** (n'ajoute plus de
+trailer) en application de cette décision.
 
 ---
 

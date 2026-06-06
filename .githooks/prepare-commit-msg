@@ -1,55 +1,15 @@
 #!/usr/bin/env bash
-# .githooks/prepare-commit-msg — ajoute automatiquement le trailer
-# Co-authored-by selon la variable d'env de session de l'agent.
+# .githooks/prepare-commit-msg — NEUTRALISÉ.
 #
-# Détection (par ordre de priorité, premier non vide gagne) :
-#   - CLAUDE_CODE_SESSION  → Co-authored-by: Claude   <noreply@anthropic.com>
-#   - CODEX_SESSION        → Co-authored-by: Codex    <noreply@openai.com>
-#   - GEMINI_SESSION       → Co-authored-by: Gemini   <noreply@google.com>
-#   - CURSOR_SESSION       → Co-authored-by: Cursor   <noreply@cursor.com>
-#   - GH_COPILOT_SESSION   → Co-authored-by: Copilot  <noreply@github.com>
+# Décision Bibi (6-juin-2026, override propriétaire — cf AGENTS.md §4) :
+# AUCUNE signature IA dans les commits (pas de trailer Co-authored-by, quelle
+# que soit la variable de session). Bibi ne veut pas d'attribution IA sur son
+# GitHub. Ce hook n'ajoute donc plus rien — il est conservé comme no-op explicite
+# pour documenter la décision (et éviter qu'une version antérieure soit réactivée
+# par inadvertance).
 #
-# Aucune env set → pas de trailer ajouté (commit humain pur).
-#
-# Le hook s'auto-protège contre les doublons : il ne ré-ajoute pas un trailer
-# déjà présent dans le message.
+# Historique : avant cette date, le hook ajoutait un trailer Co-authored-by
+# selon CLAUDE_CODE_SESSION / CODEX_SESSION / GEMINI_SESSION / CURSOR_SESSION /
+# GH_COPILOT_SESSION. Supprimé volontairement.
 
-set -euo pipefail
-
-COMMIT_MSG_FILE="${1:-}"
-COMMIT_SOURCE="${2:-}"
-
-# Skip merge / squash / amend templates auto
-case "$COMMIT_SOURCE" in
-  merge|squash|commit) exit 0 ;;
-esac
-
-[[ -z "$COMMIT_MSG_FILE" || ! -f "$COMMIT_MSG_FILE" ]] && exit 0
-
-trailer=""
-if [[ -n "${CLAUDE_CODE_SESSION:-}" ]]; then
-  trailer="Co-authored-by: Claude <noreply@anthropic.com>"
-elif [[ -n "${CODEX_SESSION:-}" ]]; then
-  trailer="Co-authored-by: Codex <noreply@openai.com>"
-elif [[ -n "${GEMINI_SESSION:-}" ]]; then
-  trailer="Co-authored-by: Gemini <noreply@google.com>"
-elif [[ -n "${CURSOR_SESSION:-}" ]]; then
-  trailer="Co-authored-by: Cursor <noreply@cursor.com>"
-elif [[ -n "${GH_COPILOT_SESSION:-}" ]]; then
-  trailer="Co-authored-by: Copilot <noreply@github.com>"
-fi
-
-[[ -z "$trailer" ]] && exit 0
-
-# Pas de doublon
-if grep -Fq "$trailer" "$COMMIT_MSG_FILE"; then
-  exit 0
-fi
-
-# Append via git interpret-trailers pour respecter le format Conventional
-{
-  cat "$COMMIT_MSG_FILE"
-  echo
-  echo "$trailer"
-} | git interpret-trailers --if-exists addIfDifferent --trailer "$trailer" > "$COMMIT_MSG_FILE.tmp"
-mv "$COMMIT_MSG_FILE.tmp" "$COMMIT_MSG_FILE"
+exit 0
