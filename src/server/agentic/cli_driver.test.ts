@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -113,6 +113,19 @@ test("flattenMessagesForCli sépare system et aplatit la conv + tool results", (
   assert.match(userPrompt, /Instruction/);
 });
 
+test("flattenMessagesForCli : {agentic:false} omet le suffixe [Instruction], conv préservée", () => {
+  const msgs = [
+    { role: "system", content: "sys" },
+    { role: "user", content: "salut" },
+  ];
+  const agentic = flattenMessagesForCli(msgs); // défaut = true
+  assert.match(agentic.userPrompt, /Instruction/);
+  const non = flattenMessagesForCli(msgs, { agentic: false });
+  assert.doesNotMatch(non.userPrompt, /Instruction/); // pas de pollution agentique
+  assert.match(non.userPrompt, /\[Bibi\]\nsalut/); // la conv reste intacte
+  assert.equal(non.systemPrompt, "sys");
+});
+
 // --- Intégration : faux binaire `claude` émettant du stream-json canné --------
 
 function writeFakeClaude(dir: string, body: string): string {
@@ -168,6 +181,37 @@ test("ClaudeCliToolDriver : réponse finale en texte → tool_calls vide", async
   assert.equal(res.tool_calls.length, 0);
   assert.equal(res.content, "Objectif atteint.");
   assert.equal(res.finish_reason, "stop");
+});
+
+test("ClaudeCliToolDriver : tools=[] ⇒ appel non-agentique (pas de MCP, garde --disallowedTools, stdin sans [Instruction])", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "boby-fake-claude-na-"));
+  const argsFile = join(dir, "args.txt");
+  const stdinFile = join(dir, "stdin.txt");
+  // fake claude : dump args ($@) + stdin, puis émet un result final JSON.
+  const fake = join(dir, "fake-na.sh");
+  writeFileSync(
+    fake,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsFile}\ncat > ${stdinFile}\n` +
+      `printf '%s\\n' '{"type":"result","result":"{\\"mode\\":\\"direct\\"}"}'\n`,
+  );
+  chmodSync(fake, 0o755);
+  const driver = new ClaudeCliToolDriver({ cli: fake, timeoutMs: 5000 });
+  const res = await driver.complete(
+    [{ role: "system", content: "BRAIN" }, { role: "user", content: '{"user_text":"salut"}' }],
+    [], // NON-agentique (le routeur cerveau)
+  );
+  const args = readFileSync(argsFile, "utf8");
+  const stdin = readFileSync(stdinFile, "utf8");
+  // plomberie MCP retirée
+  assert.doesNotMatch(args, /--mcp-config/);
+  assert.doesNotMatch(args, /--strict-mcp-config/);
+  assert.doesNotMatch(args, /--allowedTools/);
+  // garde-fous natifs CONSERVÉS (audit Codex MEDIUM 6-juin)
+  assert.match(args, /--disallowedTools/);
+  assert.match(args, /--permission-mode/);
+  // suffixe agentique omis dans le prompt envoyé
+  assert.doesNotMatch(stdin, /Instruction/);
+  assert.equal(res.content, '{"mode":"direct"}');
 });
 
 test("ClaudeCliToolDriver : model par défaut = opus (Max)", () => {

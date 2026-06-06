@@ -134,11 +134,22 @@ export function reduceStreamEvents(events: Array<Record<string, unknown>>): Pars
   return { content, thinking, tool_calls: [], shouldStop: false };
 }
 
-/** Aplatit les messages OpenAI en un prompt texte unique pour `claude -p`. */
-export function flattenMessagesForCli(messages: Array<Record<string, unknown>>): {
+/**
+ * Aplatit les messages OpenAI en un prompt texte unique pour `claude -p`.
+ * `agentic` (défaut true) ajoute le suffixe [Instruction] qui pousse le modèle à
+ * appeler un outil MCP ou répondre. En NON-agentique (tools=[], ex: routeur
+ * cerveau) on l'OMET : il polluerait une tâche de classification pure qui doit
+ * sortir un JSON (audit Codex 6-juin — sinon le routeur est tiré vers un
+ * tool-call au lieu du JSON attendu par BRAIN_SYSTEM_PROMPT).
+ */
+export function flattenMessagesForCli(
+  messages: Array<Record<string, unknown>>,
+  opts: { agentic?: boolean } = {},
+): {
   systemPrompt: string;
   userPrompt: string;
 } {
+  const agentic = opts.agentic ?? true;
   const systemParts: string[] = [];
   const convParts: string[] = [];
   for (const m of messages) {
@@ -165,11 +176,13 @@ export function flattenMessagesForCli(messages: Array<Record<string, unknown>>):
       convParts.push(`[Résultat de l'outil ${id}]\n${content}`);
     }
   }
-  const userPrompt =
-    convParts.join("\n\n") +
-    `\n\n[Instruction] Décide la prochaine action : soit appelle UN outil ` +
-    `(mcp__boby__*) pour avancer, soit — si l'objectif est atteint ou impossible — ` +
-    `réponds en texte final concis SANS appeler d'outil.`;
+  const conv = convParts.join("\n\n");
+  const userPrompt = agentic
+    ? conv +
+      `\n\n[Instruction] Décide la prochaine action : soit appelle UN outil ` +
+      `(mcp__boby__*) pour avancer, soit — si l'objectif est atteint ou impossible — ` +
+      `réponds en texte final concis SANS appeler d'outil.`
+    : conv;
   return { systemPrompt: systemParts.join("\n\n"), userPrompt };
 }
 
@@ -198,6 +211,42 @@ export class ClaudeCliToolDriver implements ToolDriver {
     tools: OpenAITool[],
     signal?: AbortSignal,
   ): Promise<ChatWithToolsResult> {
+    const agentic = tools.length > 0;
+
+    // NON-AGENTIQUE (tools=[], seul appelant = le routeur cerveau via
+    // brain_router.ts) : appel `claude -p` texte pur, AUCUNE plomberie MCP (pas
+    // de specs/mcp-config, pas de --strict-mcp-config/--mcp-config/--allowedTools).
+    // On GARDE --disallowedTools + --permission-mode default (audit Codex MEDIUM
+    // 6-juin : sans ça, le claude -p nu pourrait toucher les outils natifs
+    // Bash/Read). Le suffixe [Instruction] est omis (flatten {agentic:false}).
+    // Invariant (audit LOW) : la boucle agentique (loop.ts) passe TOUJOURS des
+    // outils réels → agentic=true là-bas, chemin ci-dessous strictement inchangé ;
+    // et un appel agentique sans outil n'aurait de toute façon rien à appeler →
+    // non-agentique est le comportement correct, pas un bug silencieux.
+    if (!agentic) {
+      const { systemPrompt, userPrompt } = flattenMessagesForCli(messages, { agentic: false });
+      const args = [
+        "-p",
+        "--model",
+        this.model,
+        "--disallowedTools",
+        DISALLOWED_NATIVE,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "default",
+      ];
+      if (systemPrompt) args.push("--append-system-prompt", systemPrompt);
+      const action = await this.spawnAndCapture(args, userPrompt, signal);
+      return {
+        content: action.content,
+        thinking: action.thinking,
+        tool_calls: action.tool_calls,
+        finish_reason: action.tool_calls.length > 0 ? "tool_calls" : "stop",
+      };
+    }
+
     const dir = mkdtempSync(join(tmpdir(), "boby-agentic-cli-"));
     const specsPath = join(dir, "specs.json");
     const mcpConfigPath = join(dir, "mcp-config.json");
