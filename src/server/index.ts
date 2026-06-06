@@ -18,6 +18,7 @@ try {
 import { buildApp } from "./app.ts";
 import { ensureAuthToken } from "./auth.ts";
 import {
+  getSetting,
   insertAuditEvent,
   pruneAuthSessions,
   pruneClientCommands,
@@ -25,6 +26,8 @@ import {
   reconcileStaleAttempts,
   verifyAuditChain,
 } from "./db.ts";
+import { getAuditKey, setAuditKeyResolver } from "./audit_key.ts";
+import { getGatewayMasterKey } from "./mcp/gateway/credentials.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
 import { log } from "./logger.ts";
@@ -59,6 +62,19 @@ function handleFatal(type: "unhandledRejection" | "uncaughtException", err: unkn
 }
 process.on("unhandledRejection", (reason) => handleFatal("unhandledRejection", reason));
 process.on("uncaughtException", (err) => handleFatal("uncaughtException", err));
+
+// --- Item 3 (audit Codex 6-juin) : chaîne d'audit HMAC-keyed -------------
+// Injecte le resolver de sous-clé AVANT tout insertAuditEvent du boot (la
+// dérivation HKDF reste lazy = 1er usage). En prod la master key vient de
+// l'env (BOBY_GATEWAY_KEY) via getGatewayMasterKey (env-first).
+setAuditKeyResolver(getGatewayMasterKey);
+// Invariant FAIL-CLOSED : si la chaîne est en mode HMAC (hmac_active=1) mais que
+// la sous-clé est indérivable, on REFUSE de démarrer — sinon insertAuditEvent
+// throw en plein vol et la vérif ne peut pas garantir l'intégrité du segment HMAC.
+if (getSetting("audit.chain.hmac_active") === "1" && !getAuditKey()) {
+  log("error", { msg: "FATAL: audit chain HMAC actif mais clé audit indisponible — refus de démarrer" });
+  process.exit(1);
+}
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
