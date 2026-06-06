@@ -157,7 +157,7 @@ export function computePassRates(results) {
 export function evaluateGate(rates, config) {
   const failures = [];
   if (rates.global.rate === null) {
-    failures.push("global : aucun case éligible (tout skippé/manquant) — fail-closed.");
+    failures.push("global : aucun case éligible (tout skip/inconclusive/manquant) — fail-closed.");
   } else if (rates.global.rate < config.seuil_pass_rate) {
     failures.push(
       `global : pass_rate ${(rates.global.rate * 100).toFixed(1)}% < seuil ${(config.seuil_pass_rate * 100).toFixed(1)}%`,
