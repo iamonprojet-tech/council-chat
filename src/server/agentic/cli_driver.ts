@@ -319,6 +319,8 @@ export class ClaudeCliToolDriver implements ToolDriver {
       // systemd host-level n'est pas vérifié (FAIL-CLOSED) plutôt que laisser
       // l'agent sortir en egress plein. Le flag = observabilité ; l'enforcement
       // réseau RÉEL = le drop-in cgroup (deploy/egress/). Voir sandbox/egress.ts.
+      // Flag OFF (défaut) = un `getSetting` (négligeable, db déjà chargée), aucune
+      // vérif/throw → impact quasi nul sur le chemin live (pas strictement 0).
       if (isEgressEnabled()) {
         try {
           assertEgressInfraUp(this.cli);

@@ -28,6 +28,15 @@ test("isEgressEnabled : env SANDBOX_EGRESS_ENABLED=true → ON (fallback hors-ap
   }
 });
 
+test("isEgressEnabled : env =1 accepté aussi (cohérence flags repo)", () => {
+  process.env.SANDBOX_EGRESS_ENABLED = "1";
+  try {
+    assert.equal(isEgressEnabled(), true);
+  } finally {
+    delete process.env.SANDBOX_EGRESS_ENABLED;
+  }
+});
+
 // ── evaluateEgressInfra : pure ──────────────────────────────────────────────
 test("evaluateEgressInfra : drop-in absent → down", () => {
   const v = evaluateEgressInfra({ dropinPresent: false, ipDenyConfigured: true });
@@ -61,6 +70,22 @@ test("probeEgressInfra : IPAddressDeny= vide → non configuré", () => {
     systemctlShow: () => "IPAddressDeny=\n",
   });
   assert.equal(probe.ipDenyConfigured, false);
+});
+
+test("probeEgressInfra : IPAddressDeny=127.0.0.0/8 (deny restreint) → NON containment (finding Codex)", () => {
+  const probe = probeEgressInfra({
+    fileExists: () => true,
+    systemctlShow: () => "IPAddressDeny=127.0.0.0/8\n",
+  });
+  assert.equal(probe.ipDenyConfigured, false); // faux vert refusé : pas un deny-all
+});
+
+test("probeEgressInfra : IPAddressDeny=0.0.0.0/0 ::/0 (forme expansée de any) → containment", () => {
+  const probe = probeEgressInfra({
+    fileExists: () => true,
+    systemctlShow: () => "IPAddressDeny=0.0.0.0/0 ::/0\n",
+  });
+  assert.equal(probe.ipDenyConfigured, true);
 });
 
 test("probeEgressInfra : drop-in absent détecté", () => {

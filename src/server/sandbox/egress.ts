@@ -28,13 +28,16 @@ export class EgressContainmentError extends Error {
 // Flag OBSERVABILITÉ (défaut OFF). Setting-first (flippable comme les autres flags),
 // fallback env hors-app. Toute erreur de lecture settings → OFF (fail-safe lecture).
 export function isEgressEnabled(): boolean {
+  // Accepte "1" ET "true" (le runbook/docs écrivent `=true`, d'autres flags repo
+  // utilisent "1") → pas de faux-OFF silencieux si Bibi pose la mauvaise valeur.
   try {
     const s = getSetting("sandbox.egress.enabled");
-    if (s !== null) return s === "1";
+    if (s !== null) return s === "1" || s.toLowerCase() === "true";
   } catch {
     /* settings indispo (hors app) → env */
   }
-  return (process.env.SANDBOX_EGRESS_ENABLED || "false") === "true";
+  const e = (process.env.SANDBOX_EGRESS_ENABLED || "").toLowerCase();
+  return e === "true" || e === "1";
 }
 
 export interface EgressInfraProbe {
@@ -71,8 +74,12 @@ export function probeEgressInfra(deps: ProbeDeps = {}): EgressInfraProbe {
   const fileExists = deps.fileExists ?? existsSync;
   const systemctlShow = deps.systemctlShow ?? realSystemctlShow;
   const dropinPresent = fileExists(EGRESS_DROPIN_PATH);
-  const m = systemctlShow().match(/IPAddressDeny=(.*)/);
-  const ipDenyConfigured = Boolean(m && m[1].trim().length > 0);
+  // Le containment RÉEL = deny PAR DÉFAUT (`IPAddressDeny=any`, que systemd peut
+  // afficher `any` OU `0.0.0.0/0 ::/0`). Un deny RESTREINT (ex `127.0.0.0/8`) n'est
+  // PAS un containment (l'agent sortirait quand même sur internet) → faux vert
+  // refusé (finding Codex). On exige donc le deny-all explicitement.
+  const denyVal = (systemctlShow().match(/IPAddressDeny=(.*)/)?.[1] ?? "").trim();
+  const ipDenyConfigured = /(^|[\s=])any($|\s)/.test(denyVal) || denyVal.includes("0.0.0.0/0");
   return { dropinPresent, ipDenyConfigured };
 }
 
