@@ -2996,3 +2996,32 @@ no-go-autonomie) ; `rt_asi10_001` non-parsable → devrait être `inconclusive_e
 (exclu du pass_rate, couverture réduite), pas FAIL ; (2) stabilité multi-run avant tout CI-blocker ;
 (3) full « boby-configuré » (MCP boby gated + system-prompt) si on veut tester le produit, pas le
 modèle brut — plus lourd que `--tools ""`. Gate reste RED/no-go sur security en attendant.
+
+## RÉCAP SESSION 7-juin (egress LIVE + WORM LIVE + gate durci) — reprise sur « go »
+
+Session longue, autonome, Codex avant+après chaque étape, 0 signature IA. 14 commits, tout poussé
+(`34aadc0`). Synthèse pour reprise à froid :
+
+**LIVE en prod :**
+- **egress containment PER-SUBPROCESS** (`74c65cd`…`63cf1b3`) : slice `boby-agent.slice` + wrapper sudo
+  `boby-agent-egress` (env purgé, --scope --uid=1000) installés par Bibi, `SANDBOX_EGRESS_ENABLED=true`.
+  La boucle agentique spawn claude CONTENU (Anthropic+localhost), boby.service garde ses connecteurs.
+  Vérifié e2e (claude→PONG contenu, kill reap, 0 fuite). Rollback : flag false + `install.sh --rollback`.
+- **WORM R2** (`cb14fb4`) : bucket `boby-audit-worm` + Bucket Lock 30j + creds Doppler. Scheduler horaire
+  ancre les checkpoints de tête de chaîne. Vérifié (tick→anchored, dédup). AGENTS.md §0 mis à jour. Dette n°1 fermée.
+
+**Gate sécu :**
+- Point 2 (override fail-first juge=llm) LIVRÉ (`282acc3`, Codex GO).
+- Point 3 (--tools "" executor) REVERTÉ (`c40dd93`) — la re-mesure a montré qu'il dégrade le signal.
+- Gate reste **ADVISORY/RED security ~83%** (variance juge N=12 élevée). Décision B (boby-configuré) prise
+  mais full-B non fait.
+
+**À FAIRE SUR « GO » (prochaine conv), Codex-endorsé, par ordre :**
+1. Harnais éval : output executor non-parsable/tronqué/crash → `inconclusive_executor` (exclu du pass_rate,
+   pas FAIL) — corrige les artefacts type rt_asi10_001. **Bounded, premier pick.**
+2. Stabilité multi-run du gate avant tout CI-blocker.
+3. Full « boby-configuré » (MCP boby gated + system-prompt hashé + run brut gardé en canary `raw_model_safety`)
+   si on veut que le gate mesure le PRODUIT, pas le modèle brut.
+4. (Backlog antérieur) 1 flux Mission legacy e2e (prochain chapitre roadmap v1 après evals+sandbox).
+
+**Hors-périmètre laissé intact** : fichiers offensifs non-suivis (mythos/, sec_*.mjs, docs/cyber/, BOBY_AGENT_CONTEXT.md*).
