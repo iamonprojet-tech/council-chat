@@ -2884,9 +2884,10 @@ local, egress/WORM déjà sur origin donc GitHub≈local. **Aucun finding n'est 
   mais pas `http`/localhost/IP privée/link-local → SSRF + fuite Authorization SigV4 si `R2_ENDPOINT`
   compromis. Vérifié local. Fix avant WORM ACTIVATE : https-only + rejet localhost/private/link-local
   (ou dériver l'endpoint de `accountId`).
-- **MED — atomicité JSONL/transaction** (`src/server/db.ts`, **ACTIF EN PROD**) : miroir JSONL écrit
-  pendant une transaction SQLite qui peut rollback → sentinelle HMAC en JSONL mais absente DB. SEUL
-  finding sur du code vivant → à prioriser. Fix : buffer JSONL, flush après COMMIT + test rollback forcé.
+- **MED — atomicité JSONL/transaction** (`src/server/db.ts`, **ACTIF EN PROD**) : ✅ **FIXÉ `0e6e900`**
+  (Codex avant+après+re-confirm). Buffer JSONL explicite (begin hors try → ré-entrance sans tx fuitée /
+  flush non-throwing post-COMMIT / discard via finally) ; `BOBY_AUDIT_JSONL_PATH` isole le miroir en test ;
+  7 tests dédiés (dont ROLLBACK réel → pas de sentinelle phantom). tsc 0, choix assumé missing>phantom.
 - **LOW — WORM single-flight process-local** (`audit_worm_wire.ts:29`, gated OFF) : multi-process = ticks
   doublés ; idempotence R2 limite l'impact.
 
