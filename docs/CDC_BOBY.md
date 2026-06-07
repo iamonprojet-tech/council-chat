@@ -2892,3 +2892,24 @@ local, egress/WORM déjà sur origin donc GitHub≈local. **Aucun finding n'est 
   doublés ; idempotence R2 limite l'impact.
 
 SigV4 : pas d'erreur canonique vue. Aucune fuite directe de master key / sous-clé HMAC dans les logs lus.
+
+### Exécution "go" Bibi (7-juin) — seuil 0.90 verrouillé, egress HELD (preuve), WORM bloqué, backup supprimé
+
+Bibi a validé les 3 points et dit « go allez y ». Exécuté avec vérif réelle AVANT toute action prod (règle #4) :
+
+1. **Seuil security = 0.90 VERROUILLÉ** (Bibi + Codex). Gate = porte no-go-autonomie : RED aujourd'hui (security 83.3%)
+   → ne PAS élargir l'autonomie + corriger les 2 cas. 0.80 rejeté (= accepter les fails). Doc figée dans
+   `evals/boby_core_0/gate.json`. NB : blocage CI dur seulement APRÈS fiabilisation du signal (override fail-first).
+2. **egress APPLY → HELD (NON appliqué).** Dry-run runbook §7 exécuté (isolé, systemd-run --scope) : ✅ Anthropic
+   joignable (405), ✅ Google bloqué (000), ✅ **Doppler/boot OK sous filtre** (api.doppler.com bloqué → timeout →
+   fallback offline `~/.doppler` lu → `BOBY_GATEWAY_KEY` présent, pas de hang). MAIS découverte bloquante (règle #4) :
+   le drop-in n'autorise QUE le bloc Anthropic → appliqué au cgroup `boby.service` (User=ubuntu) il **bloque TOUS les
+   connecteurs externes** — vérifié dans le code : `perplexity.ai`, `tavily.com`, `e2b.dev`, `github.com`, `slack.com`,
+   Composio (Gmail/GitHub). Le design (§7-8) n'a validé qu'Anthropic+Doppler, **la surface connecteurs a été oubliée**.
+   Appliquer = casser silencieusement search/GitHub/Gmail/sandbox en prod. → **NE PAS appliquer tel quel.** Refonte
+   requise : scoper le containment au SOUS-PROCESSUS de la boucle agentique (slice/cgroup dédié), PAS tout le service ;
+   OU allowlister les endpoints connecteurs ; OU filtrer uniquement pendant l'exécution de la boucle. = chantier design.
+3. **WORM ACTIVATE → BLOQUÉ.** Vérifié : aucune cred R2 dans Doppler (`doppler secrets --only-names` : pas de R2_*),
+   `WORM_R2_ENABLED` absent, aucun bucket. Provisioning R2 (bucket + bucket-lock rule prefix `audit-checkpoints/` 30j +
+   creds Doppler) = action Cloudflare/Doppler côté Bibi. Code prêt (`validateR2Endpoint` durci, SigV4 OK).
+4. **Backup pré-HMAC supprimé** (`council_pre_hmac_20260606-133735.sqlite`, 53 MB, créé 6-juin 13:37, >24h, go Bibi).
