@@ -28,10 +28,11 @@ sandbox E2B, audit JSONL hash-chain, déploiement via Telegram bot et UI web.
   pino logs JSONL, tests `node:test` natifs.
 - Sécurité produit : Doppler runtime, SOPS+age master keys, audit hash-chain
   **HMAC-SHA256 keyed** (sous-clé HKDF de la master key, active en prod depuis
-  6-juin, `audit.chain.hmac_active=1`). ⚠️ **Ancrage externe R2 Object Lock 30j
-  = PRÉVU, PAS ENCORE CÂBLÉ** (la vraie tamper-evidence contre réécriture DB
-  complète ; HMAC seul protège tant que la clé reste hors DB volée). À ne pas
-  présenter comme livré tant que le bucket WORM n'est pas branché.
+  6-juin, `audit.chain.hmac_active=1`). ✅ **Ancrage externe WORM R2 CÂBLÉ & LIVE
+  depuis 7-juin** (bucket `boby-audit-worm` + Bucket Lock rule prefix
+  `audit-checkpoints/` 30j, creds Doppler, scheduler horaire `WORM_R2_ENABLED=true`) :
+  c'est la vraie tamper-evidence contre une réécriture DB complète (un tiers immuable
+  détient les checkpoints de tête de chaîne). Vérifié : 1er tick anchored, dédup OK.
 
 **Pour le détail produit** (vision, roadmap PR par PR, journal de session,
 décisions Bibi verrouillées) : `cat docs/CDC_BOBY.md`.

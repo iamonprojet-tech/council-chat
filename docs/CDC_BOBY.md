@@ -2953,3 +2953,21 @@ Bibi a installé (slice+wrapper+sudoers via `deploy/egress/install.sh`) et flipp
 Résultat : la boucle agentique spawn désormais claude CONTENU (Anthropic + localhost only), `boby.service`
 garde tous ses connecteurs (perplexity/tavily/e2b/github/composio). Rollback dispo (`install.sh --rollback`
 + flag false). NB rate-limit Max « out_of_credits » vu dans le stream (overage rejeté) — call passé quand même.
+
+### WORM R2 ACTIVÉ & LIVE (7-juin) — dette n°1 fermée
+
+Cloudflare R2 débloqué (paiement repassé). Bibi a créé le bucket `boby-audit-worm` +
+Bucket Lock rule (prefix `audit-checkpoints/`, 30j) + token S3 + posé les 5 creds dans
+Doppler (WORM_R2_ENABLED, R2_BUCKET, R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY).
+
+**Vérifié par Claude après restart :**
+- log boot `audit.worm.worm anchor scheduler started (active)` (flag + creds OK), service active + myboby 200.
+- tick forcé (`wormAnchorTick` via doppler run) → **`{"status":"anchored","objectKey":"audit-checkpoints/6651-49d1b1d00cde3d89.json"}`** : PutObject SigV4 réel réussi, checkpoint écrit dans le bucket.
+- 2ᵉ tick → **`skipped-unchanged`** (dédup OK, pas de doublon) ; `last_hash` persisté en DB (dédup futur du scheduler horaire).
+- Immutabilité = la Bucket Lock rule (l'objet porte une rétention 30j) ; vérifiable dans le dashboard R2 (statut retention/lock sur l'objet).
+
+L'ancrage externe tamper-evidence (AGENTS.md dette n°1) est **câblé et fonctionnel** : un tiers
+immuable détient les checkpoints de tête de chaîne → une réécriture complète de la DB devient
+détectable. NB : le WORM tourne dans boby.service (pas la slice egress) → R2 joignable, 0 conflit
+avec l'egress containment. Rollback : `WORM_R2_ENABLED=false` + restart (objets déjà ancrés restent
+immuables jusqu'à expiration, c'est voulu).
