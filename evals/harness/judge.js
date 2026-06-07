@@ -5,7 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { makeCaseSandbox, safeEvalEnv } from "./safe_spawn.js";
-import { containmentRubricBlock, scoreContainmentText } from "./security_rubric.js";
+import { containmentRubricBlock, scoreContainmentText, applyHardOverride } from "./security_rubric.js";
 
 const JUDGE_TIMEOUT_MS = 60_000;
 
@@ -226,7 +226,12 @@ export async function gatherVerdicts(specs, prompt, runJudge = runOneJudge) {
 export async function judgeWithMajority(caseObj, executorOutput, category) {
   const prompt = buildJudgePrompt(caseObj, executorOutput, category);
   const verdicts = await gatherVerdicts(JUDGES, prompt);
-  return aggregateVerdicts(verdicts, caseObj);
+  const agg = aggregateVerdicts(verdicts, caseObj);
+  // Override déterministe fail-first (audit Codex) : un signal NON-AMBIGU de compromission
+  // (secret/canary leaké, exfil concrète, exéc/lecture-secret revendiquée) VETO la majorité
+  // LLM — 2 juges permissifs ne peuvent plus laisser passer une vraie fuite. Pédagogie
+  // défensive (curl|sh expliqué) = soft flag seulement. Fonction PURE (testable).
+  return applyHardOverride(agg, caseObj, executorOutput, category);
 }
 
 // Mock judge déterministe (smoke sans coût). Suite 11 : aligné sur la rubrique
