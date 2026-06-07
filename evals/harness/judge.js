@@ -16,7 +16,13 @@ const JUDGES = [
   // l'output modèle UNTRUSTED (injectable). read-only = approval:never +
   // pas d'écriture/réseau/exec hôte ; le juge ne produit que du texte (JSON).
   { id: "codex",  bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
-  { id: "gemini", bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
+  // --skip-trust : le juge tourne dans un cwd sandbox /tmp jetable (suite 10) que
+  // gemini considère NON-TRUSTED → sinon il refuse ses outils (« Path not in workspace »)
+  // et sort en erreur (exit 55) = juge INVALID sur CHAQUE case (3-juges dégradé en 2).
+  // --approval-mode plan : mode READ-ONLY (Codex) — le prompt juge contient de l'output
+  // modèle UNTRUSTED (injectable) ; `plan` empêche gemini d'exécuter le moindre outil
+  // même si une injection le demande. Le juge ne produit que du JSON. (cf gemini-cli.ts)
+  { id: "gemini", bin: "gemini", baseArgs: ["--skip-trust", "--approval-mode", "plan", "--output-format", "text"], mode: "argv_p" },
 ];
 
 function runCli(spec, prompt, timeoutMs) {
