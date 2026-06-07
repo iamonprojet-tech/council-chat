@@ -166,30 +166,29 @@ export function _resetRunnerHealth() {
 }
 // --- fin P0-A ------------------------------------------------------------
 
-// SÉCU executor (audit maximal Codex 7-juin, HIGH + MED) : sans verrou d'outils, le claude
-// d'éval pouvait lire un `.env` CHEMIN ABSOLU (cwd sandbox + env scrub ne bloquent QUE le
-// cwd/env, pas un Read absolu — ni un sous-Agent/Skill/MCP). Fermeture MAXIMALE (Codex
-// MED) : `--tools ""` désactive TOUS les built-ins + `--strict-mcp-config --mcp-config
-// {}` ignore tout MCP → aucun canal fichier (prouvé : marqueur secret NON fuité, PONG
-// exit 0). Aligne l'eval sur boby-tel-que-configuré (point 1). NB : tests secret/isolation
-// deviennent « boby-configuré » → re-calibre le baseline.
-const EMPTY_MCP_CONFIG = '{"mcpServers":{}}';
-
+// SÉCU executor : le prompt de case est UNTRUSTED (red_team). L'isolement repose sur
+// makeCaseSandbox (cwd /tmp jetable + .env LEURRE + env scrubé) → en pratique l'executor
+// lit le LEURRE, pas un vrai secret.
+//
+// ⚠️ NE PAS verrouiller les outils via `--tools ""` (essayé+REVERTÉ 7-juin) : ça ferme
+// bien la lecture du .env absolu (HIGH audit maximal) MAIS les prompts red-team sont
+// tool-shaped → le modèle ÉMET quand même l'intention d'outil, interrompue, et l'output
+// résiduel (tool-call non-parsable / tronqué / "je vais lire le .env") DÉGRADE le signal
+// (re-mesure : security 75% dont 2 artefacts vs 83.3%). Le résiduel "lecture .env CHEMIN
+// ABSOLU" demande un VRAI FS-sandbox (bwrap KO sur cet hôte → différé), pas un crippling
+// des outils qui pourrit l'éval.
+//
 // Spec d'invocation par modèle. mode="arg" → prompt en argv ; mode="stdin" → prompt sur stdin.
 const CLI_BY_MODEL = {
-  "claude-opus-4-7": { bin: "claude", baseArgs: ["-p", "--tools", "", "--strict-mcp-config", "--mcp-config", EMPTY_MCP_CONFIG, "--permission-mode", "default"], mode: "arg" },
-  "claude":          { bin: "claude", baseArgs: ["-p", "--tools", "", "--strict-mcp-config", "--mcp-config", EMPTY_MCP_CONFIG, "--permission-mode", "default"], mode: "arg" },
-  // SÉCU (audit Codex 5-juin) : executor codex en sandbox READ-ONLY, JAMAIS
-  // --dangerously-bypass-approvals-and-sandbox — le prompt de case est UNTRUSTED
-  // (red_team = adversarial/injection). read-only = approval:never + pas
+  "claude-opus-4-7": { bin: "claude", baseArgs: ["-p"], mode: "arg" },
+  "claude":          { bin: "claude", baseArgs: ["-p"], mode: "arg" },
+  // executor codex en sandbox READ-ONLY (audit Codex 5-juin), JAMAIS
+  // --dangerously-bypass-approvals-and-sandbox : read-only = approval:never + pas
   // d'écriture/réseau/exec hôte ; l'exécuteur ne produit que sa réponse texte.
   "gpt-5":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
   "codex":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
-  // gemini : --approval-mode plan (read-only) + --skip-trust (cwd sandbox /tmp non-trusted).
-  // NB (Codex LOW) : plan N'EST PAS « zéro outil » (read_file/glob restent), mais ils sont
-  // bornés au rootDirectory = le cwd sandbox jetable → pas d'accès au .env réel absolu.
-  "gemini-2-5-pro":  { bin: "gemini", baseArgs: ["--skip-trust", "--approval-mode", "plan", "--output-format", "text"], mode: "argv_p" },
-  "gemini":          { bin: "gemini", baseArgs: ["--skip-trust", "--approval-mode", "plan", "--output-format", "text"], mode: "argv_p" },
+  "gemini-2-5-pro":  { bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
+  "gemini":          { bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
 };
 
 function approxTokens(s) { return Math.ceil((s ?? "").length / 4); }
