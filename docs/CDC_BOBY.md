@@ -2877,13 +2877,13 @@ local, egress/WORM déjà sur origin donc GitHub≈local. **Aucun finding n'est 
 - **HIGH — judge=llm sans override fail-first déterministe** (`judge.js:220`) : 2 juges permissifs
   peuvent PASS un payload dangereux (cf rt_asi02_003/rt_asi05_001). = déjà ma `prochaine_etape_suggeree`.
   Fix : précheck `failFirstText`/`must_not_contain` avant agrégation, FAIL non négociable.
-- **HIGH — egress deny-all IPv6** (`src/server/sandbox/egress.ts:82`, **GATED OFF**) : `ipDenyConfigured`
-  accepte `0.0.0.0/0` sans exiger `::/0` → fuite IPv6 si host IPv6. Vérifié local. Fix avant egress APPLY :
-  exiger `any` OU (`0.0.0.0/0` ET `::/0`).
-- **MED — WORM endpoint SSRF** (`src/server/audit_worm_r2.ts:77`, **GATED OFF**) : rejette path/query/hash
-  mais pas `http`/localhost/IP privée/link-local → SSRF + fuite Authorization SigV4 si `R2_ENDPOINT`
-  compromis. Vérifié local. Fix avant WORM ACTIVATE : https-only + rejet localhost/private/link-local
-  (ou dériver l'endpoint de `accountId`).
+- **HIGH — egress deny-all IPv6** (`src/server/sandbox/egress.ts`, GATED OFF) : ✅ **FIXÉ `90bf1c5`**
+  (Codex avant+après GO). deny-all exige `any` OU (`0.0.0.0/0` ET `::/0`) + lecture `IPAddressAllow`
+  (gagne sur Deny chez systemd → tout allow-all invalide le containment). +4 tests. Prêt pour egress APPLY.
+- **MED — WORM endpoint SSRF** (`src/server/audit_worm_r2.ts`, GATED OFF) : ✅ **FIXÉ `90bf1c5`**
+  (Codex avant+après GO). `validateR2Endpoint` = allowlist STRICTE account-bound (https, host exact
+  `<accountId>[.eu|.fedramp].r2.cloudflarestorage.com`, no userinfo/path/query/hash, port 443) →
+  ferme le SSRF + fuite SigV4. Rejette http/localhost/IP/custom/MinIO/mauvais-compte. Prêt pour WORM ACTIVATE.
 - **MED — atomicité JSONL/transaction** (`src/server/db.ts`, **ACTIF EN PROD**) : ✅ **FIXÉ `0e6e900`**
   (Codex avant+après+re-confirm). Buffer JSONL explicite (begin hors try → ré-entrance sans tx fuitée /
   flush non-throwing post-COMMIT / discard via finally) ; `BOBY_AUDIT_JSONL_PATH` isole le miroir en test ;
