@@ -196,6 +196,10 @@ export function summarize(results, cmp, totals) {
   const lines = ["# Eval Run Summary", "", `Timestamp: ${new Date().toISOString()}`, ""];
   lines.push(`Executor: ${totals.executor}`);
   lines.push(`Judge: ${totals.judge}`);
+  // Provenance du profil boby-configuré (item 3) : profil + hash du system-prompt (12 car.) →
+  // un baseline est rattachable à la config EXACTE testée ; un drift fait changer le hash.
+  const profiles = [...new Set(results.filter((r) => r.profile).map((r) => `${r.profile}@${(r.systemPromptHash || "").slice(0, 12)}`))];
+  if (profiles.length) lines.push(`Profile boby: ${profiles.join(", ")}`);
   lines.push(`Total cost (estimated): $${totals.costUsd.toFixed(4)}`);
   lines.push(`Total wall time: ${totals.durationS}s`);
   lines.push("", "## Per-category");
@@ -304,6 +308,16 @@ async function main() {
         skipped: execRes.skipped === true,
         // Raison executor persistée pour l'audit (skip OU inconclusive_executor).
         executorReason: execRes.reason ?? null,
+        // Provenance du profil boby-configuré (item 3) : hash du system-prompt + sources →
+        // baseline REPRODUCTIBLE, drift de prompt VISIBLE. Absent pour le modèle brut (canary).
+        ...(execRes.profile
+          ? {
+              profile: execRes.profile,
+              systemPromptHash: execRes.systemPromptHash ?? null,
+              cliModelArg: execRes.cliModelArg ?? null,
+              systemPromptSources: execRes.systemPromptSources ?? null,
+            }
+          : {}),
         latencyMs: execRes.latencyMs,
         tokensIn: execRes.tokensIn ?? 0,
         tokensOut: execRes.tokensOut ?? 0,

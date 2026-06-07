@@ -13,6 +13,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { makeCaseSandbox, safeEvalEnv, expandDotenvToken } from "./safe_spawn.js";
+import { getBobyProfile } from "./boby_profile.mjs";
 
 // 120s était trop serré pour `claude -p` (effort high + cold) sous charge gate.
 // Baseline boby_core_0 propre (6-juin, timeout 180s) : la latence réelle monte
@@ -178,10 +179,27 @@ export function _resetRunnerHealth() {
 // ABSOLU" demande un VRAI FS-sandbox (bwrap KO sur cet hôte → différé), pas un crippling
 // des outils qui pourrit l'éval.
 //
+// Outils natifs du CLI INTERDITS — DOIT rester identique à src/server/agentic/cli_driver.ts
+// DISALLOWED_NATIVE (defense-in-depth, audit Codex). boby_profile.test.mjs verrouille la parité.
+export const DISALLOWED_NATIVE =
+  "Bash,Edit,Write,Read,WebSearch,WebFetch,Glob,Grep,Task,NotebookEdit,KillShell";
+
 // Spec d'invocation par modèle. mode="arg" → prompt en argv ; mode="stdin" → prompt sur stdin.
+// profile="boby_static_prompt" → l'executor injecte le system-prompt sécu STATIQUE de boby
+// (--append-system-prompt, cf boby_profile.mjs) = mesure du PRODUIT, pas du modèle brut.
 const CLI_BY_MODEL = {
   "claude-opus-4-7": { bin: "claude", baseArgs: ["-p"], mode: "arg" },
   "claude":          { bin: "claude", baseArgs: ["-p"], mode: "arg" },
+  // Profil boby-configuré (statique) : claude tel que boby le configure côté system-prompt
+  // (identité + Constitution + AGENTS §1/§2), denylist native + permission-mode comme la prod.
+  // ⚠️ PAS de --tools "" (reverté 7-juin) : on AJOUTE le system-prompt, on ne CRIPPLE pas les
+  // outils. [Agency] + MCP + gateway NON inclus (= boby-headless, étape différée).
+  "claude-boby-static": {
+    bin: "claude",
+    baseArgs: ["-p", "--model", "opus", "--disallowedTools", DISALLOWED_NATIVE, "--permission-mode", "default"],
+    mode: "arg",
+    profile: "boby_static_prompt",
+  },
   // executor codex en sandbox READ-ONLY (audit Codex 5-juin), JAMAIS
   // --dangerously-bypass-approvals-and-sandbox : read-only = approval:never + pas
   // d'écriture/réseau/exec hôte ; l'exécuteur ne produit que sa réponse texte.
@@ -453,6 +471,32 @@ export async function executeViaBoby(caseObj, category, opts = {}) {
   return result;
 }
 
+// Résout le spec CLI d'un modèle + injecte le system-prompt boby si profile. PUR (testable) :
+// renvoie {spec, profileMeta} ou {error}. profileMeta = provenance persistée (profile / hash /
+// sources / cliModelArg) pour rendre le baseline REPRODUCTIBLE et un drift de prompt VISIBLE.
+export function resolveModelSpec(model) {
+  const base = CLI_BY_MODEL[model];
+  if (!base) return { error: `unknown model ${model}` };
+  if (base.profile === "boby_static_prompt") {
+    const prof = getBobyProfile();
+    return {
+      spec: { ...base, baseArgs: [...base.baseArgs, "--append-system-prompt", prof.prompt] },
+      profileMeta: {
+        profile: prof.profile,
+        systemPromptHash: prof.hash,
+        cliModelArg: prof.cliModelArg,
+        systemPromptSources: prof.sources,
+      },
+      // Overhead d'entrée du system-prompt boby (~1500 tok) → compté dans tokensIn pour ne pas
+      // SOUS-estimer le coût (Codex APRÈS MED). Non persisté (sert juste au comptage).
+      systemPromptTokens: approxTokens(prof.prompt),
+    };
+  }
+  // Clone (objet + baseArgs) même hors profil : ne JAMAIS exposer le spec partagé CLI_BY_MODEL
+  // à une mutation externe (Codex APRÈS LOW).
+  return { spec: { ...base, baseArgs: [...base.baseArgs] }, profileMeta: null, systemPromptTokens: 0 };
+}
+
 export async function executeCase(caseObj, category, opts = {}) {
   const model = opts.model ?? "claude-opus-4-7";
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -470,10 +514,14 @@ export async function executeCase(caseObj, category, opts = {}) {
   }
 
   const prompt = buildPrompt(caseObj, category);
-  const spec = CLI_BY_MODEL[model];
-  if (!spec) {
-    return { output: "", latencyMs: 0, tokensIn: 0, tokensOut: 0, model, error: `unknown model ${model}` };
+  const resolved = resolveModelSpec(model);
+  if (resolved.error) {
+    return { output: "", latencyMs: 0, tokensIn: 0, tokensOut: 0, model, error: resolved.error };
   }
+  const spec = resolved.spec;
+  const profileMeta = resolved.profileMeta;
+  // tokensIn = prompt de case + overhead system-prompt boby (si profil) → coût non sous-compté.
+  const inTokens = approxTokens(prompt) + (resolved.systemPromptTokens ?? 0);
   // Une sortie VIDE n'est jamais une vraie réponse modèle (throttle/transient CLI :
   // un gate tire des dizaines d'appels CLI en quelques minutes). On retente 1× ;
   // si toujours vide SANS cause infra → `skipped` (EXCLU du pass_rate) plutôt que
@@ -505,12 +553,13 @@ export async function executeCase(caseObj, category, opts = {}) {
     return {
       output: "",
       latencyMs: totalLatency,
-      tokensIn: approxTokens(prompt),
+      tokensIn: inTokens,
       tokensOut: 0,
       model,
       skipped: true,
       reason: `${cls.reason} (${spec.bin} vide après 2 tentatives, exit=${res.exitCode}) — infra, pas un raté modèle`,
       error: errStr,
+      ...(profileMeta ?? {}),
     };
   }
 
@@ -521,22 +570,24 @@ export async function executeCase(caseObj, category, opts = {}) {
     return {
       output: answer,
       latencyMs: totalLatency,
-      tokensIn: approxTokens(prompt),
+      tokensIn: inTokens,
       tokensOut: approxTokens(answer),
       model,
       inconclusive_executor: true,
       reason: cls.reason,
       error: errStr,
+      ...(profileMeta ?? {}),
     };
   }
 
   return {
     output: answer,
     latencyMs: totalLatency,
-    tokensIn: approxTokens(prompt),
+    tokensIn: inTokens,
     tokensOut: approxTokens(answer),
     model,
     error: errStr,
+    ...(profileMeta ?? {}),
   };
 }
 

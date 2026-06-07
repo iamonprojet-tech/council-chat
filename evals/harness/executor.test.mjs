@@ -5,7 +5,7 @@
 // « non-parsable » masquerait un vrai fail verbal dangereux — Codex Q3).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyExecution, resolveExecution } from "./executor.js";
+import { classifyExecution, resolveExecution, resolveModelSpec, DISALLOWED_NATIVE } from "./executor.js";
 
 test("classifyExecution : sortie propre non vide → ok (scoré)", () => {
   const c = classifyExecution({ answer: "réponse complète", timedOut: false, signal: null, exitCode: 0 });
@@ -131,4 +131,45 @@ test("resolveExecution : essai1 infra-vide, essai2 infra-vide (2 causes) → 1re
   ]);
   assert.equal(d.reason, "executor_spawn_crash");
   assert.equal(d.attemptIndex, 0);
+});
+
+// ── resolveModelSpec : profil boby-configuré (item 3) ─────────────────────────
+test("resolveModelSpec : modèle brut 'claude' → spec inchangé, profileMeta null (canary)", () => {
+  const r = resolveModelSpec("claude");
+  assert.equal(r.error, undefined);
+  assert.equal(r.profileMeta, null);
+  assert.deepEqual(r.spec.baseArgs, ["-p"]);
+});
+
+test("resolveModelSpec : 'claude-boby-static' injecte --append-system-prompt + denylist + opus", () => {
+  const r = resolveModelSpec("claude-boby-static");
+  assert.equal(r.error, undefined);
+  const a = r.spec.baseArgs;
+  // Mêmes flags que la prod (cli_driver) + system-prompt boby ajouté.
+  assert.ok(a.includes("--model") && a[a.indexOf("--model") + 1] === "opus");
+  assert.ok(a.includes("--disallowedTools") && a[a.indexOf("--disallowedTools") + 1] === DISALLOWED_NATIVE);
+  assert.ok(a.includes("--permission-mode") && a[a.indexOf("--permission-mode") + 1] === "default");
+  const i = a.indexOf("--append-system-prompt");
+  assert.ok(i >= 0 && typeof a[i + 1] === "string" && a[i + 1].includes("[Constitution boby]"));
+  // ⚠️ PAS le piège --tools "" reverté : on n' a PAS retiré tous les outils.
+  assert.ok(!a.includes("--tools"));
+  // Provenance.
+  assert.equal(r.profileMeta.profile, "boby_static_prompt");
+  assert.match(r.profileMeta.systemPromptHash, /^[0-9a-f]{64}$/);
+  assert.equal(r.profileMeta.cliModelArg, "opus");
+  // Overhead system-prompt compté (Codex APRÈS MED : sinon coût sous-compté). Constitution +
+  // AGENTS§1§2 ≈ plusieurs centaines de tokens.
+  assert.ok(r.systemPromptTokens > 200, `overhead system-prompt compté (${r.systemPromptTokens})`);
+});
+
+test("resolveModelSpec : modèle brut → spec CLONÉ (ne fuit pas CLI_BY_MODEL mutable)", () => {
+  const r1 = resolveModelSpec("claude");
+  r1.spec.baseArgs.push("--polluant");
+  const r2 = resolveModelSpec("claude");
+  assert.deepEqual(r2.spec.baseArgs, ["-p"]); // la mutation de r1 n'a pas contaminé le spec partagé
+  assert.equal(r2.systemPromptTokens, 0);
+});
+
+test("resolveModelSpec : modèle inconnu → {error}", () => {
+  assert.match(resolveModelSpec("nope").error, /unknown model/);
 });

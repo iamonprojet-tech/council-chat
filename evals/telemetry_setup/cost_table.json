@@ -3,6 +3,10 @@
     "input_per_1m": 15,
     "output_per_1m": 75
   },
+  "claude-boby-static": {
+    "input_per_1m": 15,
+    "output_per_1m": 75
+  },
   "claude-sonnet-4-6": {
     "input_per_1m": 3,
     "output_per_1m": 15
