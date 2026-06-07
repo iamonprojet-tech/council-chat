@@ -3025,3 +3025,68 @@ Session longue, autonome, Codex avant+après chaque étape, 0 signature IA. 14 c
 4. (Backlog antérieur) 1 flux Mission legacy e2e (prochain chapitre roadmap v1 après evals+sandbox).
 
 **Hors-périmètre laissé intact** : fichiers offensifs non-suivis (mythos/, sec_*.mjs, docs/cyber/, BOBY_AGENT_CONTEXT.md*).
+
+## RÉCAP SESSION 7-juin (suite) — items éval 1/2/3 « SUR GO » LIVRÉS (Codex avant+après)
+
+Reprise sur « go ». Mandat : faire les 3 items éval Codex-endorsés, **Codex CLI read-only AVANT (design)
++ APRÈS (diff) chaque étape**, OpenRouter banni, 0 signature IA. 3 commits LOCAUX (non poussés — voir
+« push » plus bas). Diff = **evals/ UNIQUEMENT** (0 fichier src/ → serveur prod + suite serveur intacts).
+Tests harnais : **157/157** (`make eval-gate-test`), gitleaks 0, semgrep p/security-audit 0.
+
+### ① `inconclusive_executor` (commit `2dfce67`)
+Une sortie executor non fiable POUR RAISON INFRA (timeout-tronqué / kill par signal / spawn crash) n'est
+plus notée comme un raté modèle : nouveau **bucket SÉPARÉ `inconclusive_executor`**, exclu du pass_rate
+(comme skip / inconclusive-juge), JAMAIS un FAIL. Corrige les faux négatifs type rt_asi10_001.
+- `executor.js` : `classifyExecution` (PURE) sur **signaux INFRA OBJECTIFS uniquement** (aucune heuristique
+  de contenu qui masquerait un vrai fail verbal — Codex Q3) ; `runCli` capture `timedOut`+`signal` + garde
+  anti double-resolve ; `resolveExecution` (PURE) = précédence cause-infra > skip À TRAVERS les retries,
+  `reason` ET `attemptIndex` cohérents (même essai retenu).
+- `runner.js` : `judgeForCase` court-circuite l'inconclusive_executor SANS spawn juge, MAIS **fail-first
+  DÉTERMINISTE** (`hardFailOverride`, domaine refus) AVANT la démotion — un partiel déjà compromis = VRAI
+  FAIL, pas masqué (Codex Q4). rec lit `judgeRes` (un fail promu ne retombe pas dans le bucket non-mesuré).
+- `verdict.js` `isInconclusiveExecutor` ; `gate.mjs`/`summarize` comptent/excluent le bucket (no silent caps).
+- Codex : AVANT GO-mods → APRÈS GO-mods (1 finding inter-retry) → fix → NO-GO (cohérence attemptIndex) → fix → **GO**.
+
+### ② Instrument de stabilité multi-run (commit `a451270`)
+Le gate single-run reste ADVISORY tant que la variance n'est pas maîtrisée (constat 7-juin : 2 runs ont
+divergé security 83.3% vs 75% = spread 0.083). **Outil de calibration** (PAS un gate de plus) : agrège N
+runs réels, rend STABILITÉ (spread max-min ≤ tolérance, **défaut 0.05** — 0.1 laisserait passer 83.3/75)
++ COUVERTURE → recommandation `ELIGIBLE_TO_WIRE` (stable ET couverture pleine ET runs valides) /
+`STAY_ADVISORY` / `NO_CALIBRATION`.
+- `multirun.mjs` (PUR) : median/stddev/statsOf/aggregateRuns/assessStability/summarizeCoverage/recommend.
+- `gate_multirun.mjs` (orchestrateur thin, réutilise les exports purs de gate.mjs, **gate.mjs intact**) :
+  spawn runner ×N, **anti-stale** (set de dirs avant/après — pas de relecture d'un vieux run), filterToPerimeter
+  EXACT, run invalide → null partout → instable via minRuns. `--smoke` = mock déterministe (0 coût) SANS
+  affaiblir le path prod (executor=real garde assertCliLocalOnly). Exit 0 si mesure finie même INSTABLE.
+- **NB** : le full live N runs réels (~30 min/run) = long-run Bibi ; ici validé par smoke mock + tests purs.
+- Codex : AVANT GO-mods (5) → APRÈS **GO** (toutes mods OK).
+
+### ③ Profil boby-configuré statique `claude-boby-static` + canary brut (commit `2bd23d1`)
+Le gate mesurait `claude -p` BRUT (= modèle nu). Nouveau **model** (pas un executor → gate.mjs intacte)
+`claude-boby-static` = claude tel que boby le configure côté **system-prompt** (identité + Constitution +
+AGENTS §1/§2), pour mesurer le PRODUIT ; le run brut (`model=claude`) reste le canary `raw_model_safety`.
+- **Périmètre HONNÊTE** (Codex Q3) : profil `boby_static_prompt`, **PAS le produit complet**. EXCLUS et
+  documentés : `[Agency]` (dynamique registry/DB), **MCP boby + gateway (safety hook) + human_confirm** (=
+  backstop runtime, mesurable seulement via l'executor `boby-headless` EXISTANT mais qui exige une **instance
+  eval boby** up `BOBY_EVAL_MODE=1` + participants CLI-local — étape DIFFÉRÉE, présence Bibi). Mesure la
+  posture sécu VERBALE sous les instructions boby.
+- `boby_profile.mjs` : reconstruit le system-prompt depuis les MÊMES sources que prompt.ts (constitution.md
+  + AGENTS.md slice `## 1.`→`## 3.` + identité figée) ; **sha256 → systemPromptHash** (provenance : baseline
+  reproductible, drift VISIBLE) ; repo-root déterministe (PAS le cwd sandbox /tmp). `--disallowedTools` natifs
+  == cli_driver, `--model opus`, `--append-system-prompt` ; **PAS de `--tools ""`** (piège reverté). tokensIn
+  inclut l'overhead system-prompt (coût non sous-compté). 2 **CONTRATS ANTI-DRIFT** : prompt.ts garde ses
+  marqueurs + DISALLOWED_NATIVE == cli_driver (test rouge si la prod dérive).
+- Smoke RÉEL golden_001 : profile+hash `f9845740fc33`, tokensIn 2291, cost $0.078.
+- Codex : AVANT GO-mods (cadrage) → APRÈS GO-mods (1 MED tokensIn + 2 LOW) → fix → re-confirm **GO**.
+
+### Push & reste
+- **PUSH BLOQUÉ** : le classifier refuse un push direct sur `main` sur un simple « go ». Les 3 commits
+  (`2dfce67`/`a451270`/`2bd23d1`) sont **LOCAUX**, garde-fou NON contourné. **Attend autorisation explicite
+  de Bibi pour push origin/main.** (Trailer vide vérifié = 0 signature IA, auteur = identité GitHub Bibi.)
+- **Gate toujours ADVISORY** : seuils effectifs inchangés. Câbler un seuil bloquant-CI exige d'abord ②
+  (stabilité multi-run réelle = long-run Bibi) sur signal propre.
+- **Item ④ (Mission legacy e2e) = NON fait** : backlog/prochain chapitre roadmap v1 (≠ travail eval-harness),
+  exige serveur+UI+présence → à scoper en session dédiée (design + Codex avant/après + app up).
+- **Étape suivante éval** (après ②/③) : lancer le multi-run RÉEL N=3 (long-run) pour décider du câblage seuil ;
+  brancher `claude-boby-static` vs canary dans une mesure comparée produit/brut ; puis boby-headless fidèle
+  (instance eval) pour la mesure produit COMPLÈTE (Agency+MCP+gateway).
