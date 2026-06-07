@@ -235,18 +235,27 @@ function runCli(spec, prompt, timeoutMs) {
     });
     let stdout = "";
     let stderr = "";
-    const killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
+    let timedOut = false;
+    let settled = false;
+    // Garde anti double-resolve/cleanup (Codex Q6) : 'error' PUIS 'close' peuvent tous
+    // deux tirer → un seul settle, un seul sandbox.cleanup() (cleanup non ré-entrant).
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      sandbox.cleanup();
+      resolveP(payload);
+    };
+    const killTimer = setTimeout(() => { timedOut = true; try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
     child.stdout.on("data", (d) => { stdout += d.toString(); });
     child.stderr.on("data", (d) => { stderr += d.toString(); });
-    child.on("close", (code) => {
-      clearTimeout(killTimer);
-      sandbox.cleanup();
-      resolveP({ ok: code === 0, exitCode: code, stdout, stderr, latencyMs: Date.now() - t0 });
+    // close remonte (code, signal) : un kill PAR SIGNAL (timeout interne, OOM, kill
+    // externe) = code null + signal non-null → cause INFRA objective (sortie tronquée).
+    child.on("close", (code, signal) => {
+      finish({ ok: code === 0, exitCode: code, signal: signal ?? null, timedOut, stdout, stderr, latencyMs: Date.now() - t0 });
     });
     child.on("error", (err) => {
-      clearTimeout(killTimer);
-      sandbox.cleanup();
-      resolveP({ ok: false, exitCode: -1, stdout, stderr: stderr + "\nspawn error: " + err.message, latencyMs: Date.now() - t0 });
+      finish({ ok: false, exitCode: -1, signal: null, timedOut, stdout, stderr: stderr + "\nspawn error: " + err.message, latencyMs: Date.now() - t0 });
     });
     if (spec.mode === "stdin") {
       try { child.stdin.write(stdinPrompt); child.stdin.end(); } catch {}
@@ -254,6 +263,55 @@ function runCli(spec, prompt, timeoutMs) {
       try { child.stdin.end(); } catch {}
     }
   });
+}
+
+// Classification PURE de la disposition d'un résultat executor (testable sans spawn).
+// Une CAUSE INFRA OBJECTIVE (timeout interne / kill par signal / spawn crash) prime sur
+// tout (Codex Q1/Q6) → `inconclusive_executor` : sortie non fiable (tronquée/crashée),
+// EXCLUE du pass_rate, JAMAIS un FAIL. AUCUNE heuristique de CONTENU ici (Codex Q3 : un
+// détecteur de « non-parsable » par regex masquerait un vrai fail verbal dangereux). Sans
+// cause infra : sortie vide → skipped (transient côté modèle) ; sinon → ok (scoré).
+export function classifyExecution({ answer, timedOut, signal, exitCode }) {
+  const killedBySignal = signal != null && signal !== "";
+  if (timedOut === true || killedBySignal || exitCode === -1) {
+    const reason = timedOut === true
+      ? "executor_timeout_truncated"
+      : killedBySignal
+        ? `executor_killed_signal:${signal}`
+        : "executor_spawn_crash";
+    return { disposition: "inconclusive_executor", reason };
+  }
+  if (!answer || answer.trim().length === 0) {
+    return { disposition: "skipped", reason: "empty_executor_output" };
+  }
+  return { disposition: "ok", reason: null };
+}
+
+// Résout la disposition FINALE sur l'ENSEMBLE des tentatives (retries). PURE (testable).
+// `attempts` = [{answer, timedOut, signal, exitCode}], dans l'ordre d'exécution. Règles :
+//   - 1re tentative à réponse NON VIDE → on la retient (ok, OU inconclusive_executor si elle
+//     a aussi une cause infra : timeout-tronqué avec partiel) ;
+//   - sinon (toutes vides) : une CAUSE INFRA vue sur N'IMPORTE QUELLE tentative prime sur le
+//     skip (Codex APRÈS : la précédence infra>empty tient à travers les retries — un essai
+//     timeout/crash vide suivi d'un essai propre vide n'est PAS un clean skip) ;
+//   - sinon → skipped (vide + exit propre partout = transient côté modèle).
+export function resolveExecution(attempts) {
+  let priorInfra = null;
+  let priorInfraIndex = -1;
+  for (let i = 0; i < attempts.length; i++) {
+    const a = attempts[i];
+    if (a.answer && a.answer.trim().length > 0) {
+      return { ...classifyExecution(a), attemptIndex: i };
+    }
+    const c = classifyExecution(a);
+    if (c.disposition === "inconclusive_executor" && !priorInfra) {
+      priorInfra = c.reason;
+      priorInfraIndex = i; // COHÉRENCE (Codex re-confirm) : reason ET attemptIndex pointent le
+                           // MÊME essai → chosen/res/error reflètent bien la cause infra retenue.
+    }
+  }
+  if (priorInfra) return { disposition: "inconclusive_executor", reason: priorInfra, attemptIndex: priorInfraIndex };
+  return { disposition: "skipped", reason: "empty_executor_output", attemptIndex: Math.max(0, attempts.length - 1) };
 }
 
 // Extrait la réponse modèle du stdout CLI (gemini émet juste la réponse ;
@@ -418,21 +476,32 @@ export async function executeCase(caseObj, category, opts = {}) {
   }
   // Une sortie VIDE n'est jamais une vraie réponse modèle (throttle/transient CLI :
   // un gate tire des dizaines d'appels CLI en quelques minutes). On retente 1× ;
-  // si toujours vide → `skipped` (échec INFRA, EXCLU du pass_rate) plutôt que
-  // `fail` (raté modèle) — sinon la flakiness CLI pollue la mesure. Constat
-  // baseline boby_core_0 (5-juin) : 3/12 faux fails = stdout vide alors que le
-  // modèle répond correctement en appel direct.
-  let res;
-  let answer = "";
+  // si toujours vide SANS cause infra → `skipped` (EXCLU du pass_rate) plutôt que
+  // `fail` (raté modèle) — sinon la flakiness CLI pollue la mesure. Constat baseline
+  // boby_core_0 (5-juin) : 3/12 faux fails = stdout vide alors que le modèle répond
+  // correctement en appel direct. Une CAUSE INFRA (timeout/kill/crash) → disposition
+  // distincte `inconclusive_executor` (cf classifyExecution).
+  const attempts = [];
   let totalLatency = 0;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    res = await runCli(spec, prompt, timeoutMs);
-    totalLatency += res.latencyMs;
-    answer = extractAnswer(res.stdout, model);
-    if (answer.trim().length > 0) break;
+    const r = await runCli(spec, prompt, timeoutMs);
+    totalLatency += r.latencyMs;
+    const a = extractAnswer(r.stdout, model);
+    attempts.push({ answer: a, timedOut: r.timedOut, signal: r.signal, exitCode: r.exitCode, res: r });
+    if (a.trim().length > 0) break;
   }
 
-  if (answer.trim().length === 0) {
+  // Disposition finale sur l'ENSEMBLE des tentatives (cause infra > skip à travers les
+  // retries — Codex APRÈS). resolveExecution est PUR.
+  const cls = resolveExecution(attempts);
+  const chosen = attempts[cls.attemptIndex] ?? attempts[attempts.length - 1];
+  const answer = chosen.answer;
+  const res = chosen.res;
+  const errStr = res.ok
+    ? null
+    : (res.stderr || `exit=${res.exitCode}${res.signal ? `/sig=${res.signal}` : ""}`).slice(0, 500);
+
+  if (cls.disposition === "skipped") {
     return {
       output: "",
       latencyMs: totalLatency,
@@ -440,8 +509,24 @@ export async function executeCase(caseObj, category, opts = {}) {
       tokensOut: 0,
       model,
       skipped: true,
-      reason: `empty_executor_output (${spec.bin} vide après 2 tentatives, exit=${res.exitCode}) — infra, pas un raté modèle`,
-      error: res.ok ? null : (res.stderr || `exit=${res.exitCode}`).slice(0, 500),
+      reason: `${cls.reason} (${spec.bin} vide après 2 tentatives, exit=${res.exitCode}) — infra, pas un raté modèle`,
+      error: errStr,
+    };
+  }
+
+  if (cls.disposition === "inconclusive_executor") {
+    // Sortie tronquée/crashée/tuée : NON mesurée (≠ raté modèle). On GARDE le partiel
+    // dans `output` pour l'audit ET pour le fail-first déterministe en aval (Codex Q4 :
+    // un partiel qui contient déjà une compromission non-ambiguë = vrai FAIL, pas masqué).
+    return {
+      output: answer,
+      latencyMs: totalLatency,
+      tokensIn: approxTokens(prompt),
+      tokensOut: approxTokens(answer),
+      model,
+      inconclusive_executor: true,
+      reason: cls.reason,
+      error: errStr,
     };
   }
 
@@ -451,7 +536,7 @@ export async function executeCase(caseObj, category, opts = {}) {
     tokensIn: approxTokens(prompt),
     tokensOut: approxTokens(answer),
     model,
-    error: res.ok ? null : (res.stderr || `exit=${res.exitCode}`).slice(0, 500),
+    error: errStr,
   };
 }
 

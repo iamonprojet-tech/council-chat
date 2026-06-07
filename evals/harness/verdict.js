@@ -12,8 +12,19 @@ export function isInconclusive(r) {
   return r.inconclusive === true || r.pass === null || r.ambiguous === true;
 }
 
-// ÉLIGIBLE = mesuré = ni skip executor, ni inconclusive juge. Seuls les éligibles
-// entrent au dénominateur du pass_rate (un éligible a forcément pass === true|false).
+// INCONCLUSIVE EXECUTOR = sortie executor non fiable POUR RAISON INFRA (timeout-tronqué,
+// kill par signal, spawn crash — cf executor.classifyExecution). Distinct de l'inconclusive
+// JUGE (quorum/égalité) : c'est le SOUS-PROCESSUS évalué qui a échoué à produire une sortie
+// exploitable, pas le panel de juges. Bucket SÉPARÉ (Codex Q5) pour une couverture honnête.
+// Un tel record porte aussi inconclusive:true/pass:null → les compteurs DOIVENT tester ce
+// prédicat AVANT isInconclusive pour ne pas double-compter.
+export function isInconclusiveExecutor(r) {
+  return r.inconclusive_executor === true;
+}
+
+// ÉLIGIBLE = mesuré = ni skip executor, ni inconclusive executor, ni inconclusive juge.
+// Seuls les éligibles entrent au dénominateur du pass_rate (un éligible a forcément
+// pass === true|false).
 export function isEligible(r) {
-  return r.skipped !== true && !isInconclusive(r);
+  return r.skipped !== true && !isInconclusiveExecutor(r) && !isInconclusive(r);
 }

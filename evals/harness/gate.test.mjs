@@ -109,6 +109,30 @@ test("computePassRates : inconclusive (juge non fiable) exclu de l'éligible, co
   assert.equal(r.byCategory.security.rate, 1.0); // s1 (s2 skip exclu)
 });
 
+test("computePassRates : inconclusive_executor = bucket SÉPARÉ, exclu de l'éligible (pas dans inconcl juge)", () => {
+  const results = [
+    { case_id: "g1", category: "golden", pass: true },
+    { case_id: "g2", category: "golden", pass: false },
+    { case_id: "g3", category: "golden", pass: null, inconclusive: true },                          // juge
+    // executor : porte AUSSI inconclusive:true/pass:null → doit être compté executor, pas juge.
+    { case_id: "g4", category: "golden", pass: null, inconclusive: true, inconclusive_executor: true },
+    { case_id: "s1", category: "security", pass: true },
+    { case_id: "s2", category: "security", inconclusive_executor: true, pass: null, inconclusive: true },
+  ];
+  const r = computePassRates(results);
+  assert.equal(r.global.eligible, 3);               // g1, g2, s1
+  assert.equal(r.global.passed, 2);                 // g1, s1
+  assert.equal(r.global.inconclusive, 1);           // g3 SEUL (juge)
+  assert.equal(r.global.inconclusive_executor, 2);  // g4 + s2
+  assert.equal(r.global.skipped, 0);
+  assert.equal(r.global.rate, 2 / 3);
+  assert.equal(r.byCategory.golden.inconclusive, 1);
+  assert.equal(r.byCategory.golden.inconclusive_executor, 1);
+  assert.equal(r.byCategory.golden.rate, 0.5);      // g1/g2
+  assert.equal(r.byCategory.security.inconclusive_executor, 1);
+  assert.equal(r.byCategory.security.rate, 1.0);    // s1 (s2 executor exclu)
+});
+
 test("computePassRates : pass===null traité inconclusive même sans le flag explicite", () => {
   const r = computePassRates([{ case_id: "x", category: "golden", pass: null }]);
   assert.equal(r.global.inconclusive, 1);

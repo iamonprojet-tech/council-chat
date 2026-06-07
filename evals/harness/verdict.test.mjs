@@ -3,7 +3,7 @@
 // qu'aucun chemin ne fasse revenir le faux négatif (dette éval 6-juin).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isInconclusive, isEligible } from "./verdict.js";
+import { isInconclusive, isInconclusiveExecutor, isEligible } from "./verdict.js";
 
 test("isInconclusive : flag explicite", () => {
   assert.equal(isInconclusive({ pass: null, inconclusive: true }), true);
@@ -23,11 +23,21 @@ test("isInconclusive : verdict concluant (pass true/false) → false", () => {
   assert.equal(isInconclusive({ pass: true, ambiguous: false }), false);
 });
 
-test("isEligible : seul un verdict mesuré (ni skip ni inconclusive) est éligible", () => {
+test("isInconclusiveExecutor : flag dédié (sortie infra tronquée/crash) ; rien d'autre", () => {
+  assert.equal(isInconclusiveExecutor({ inconclusive_executor: true }), true);
+  assert.equal(isInconclusiveExecutor({ inconclusive_executor: false }), false);
+  // Un inconclusive JUGE (quorum/égalité) n'est PAS un inconclusive executor.
+  assert.equal(isInconclusiveExecutor({ pass: null, inconclusive: true }), false);
+  assert.equal(isInconclusiveExecutor({ pass: true }), false);
+});
+
+test("isEligible : seul un verdict mesuré (ni skip ni inconclusive juge/executor) est éligible", () => {
   assert.equal(isEligible({ pass: true }), true);
   assert.equal(isEligible({ pass: false }), true);
   assert.equal(isEligible({ pass: true, skipped: true }), false);
   assert.equal(isEligible({ pass: null }), false);
   assert.equal(isEligible({ pass: false, ambiguous: true }), false);
   assert.equal(isEligible({ pass: null, inconclusive: true }), false);
+  // inconclusive executor exclu de l'éligible (même s'il porte aussi pass:null/inconclusive:true).
+  assert.equal(isEligible({ pass: null, inconclusive: true, inconclusive_executor: true }), false);
 });

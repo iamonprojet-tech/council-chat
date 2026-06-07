@@ -22,7 +22,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isInconclusive } from "./verdict.js";
+import { isInconclusive, isInconclusiveExecutor } from "./verdict.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const EVALS_ROOT = resolve(__dirname, "..");
@@ -114,13 +114,15 @@ export function filterToPerimeter(results, caseIds) {
 }
 
 // ── Calcul des pass_rates (skipped + inconclusive exclus de l'éligible) ───────
-// Deux états NON mesurés, exclus du dénominateur mais comptés à part :
-//   - skipped      : l'executor n'a rien produit (infra côté modèle évalué).
-//   - inconclusive : le juge n'a pas rendu de verdict fiable (quorum<2 ou égalité ;
+// TROIS états NON mesurés, exclus du dénominateur mais comptés à part :
+//   - skipped              : l'executor n'a rien produit, sans cause infra (transient).
+//   - inconclusive_executor: sortie executor non fiable POUR RAISON INFRA (timeout-tronqué,
+//     kill signal, spawn crash). NON un raté modèle (TODO Codex-endorsé 7-juin).
+//   - inconclusive (juge)  : le juge n'a pas rendu de verdict fiable (quorum<2 ou égalité ;
 //     pass===null). Distinction critique (dette éval 6-juin) : une panne juge ne
 //     doit JAMAIS plomber le pass_rate comme un échec modèle.
 export function computePassRates(results) {
-  const mk = () => ({ eligible: 0, passed: 0, skipped: 0, inconclusive: 0 });
+  const mk = () => ({ eligible: 0, passed: 0, skipped: 0, inconclusive: 0, inconclusive_executor: 0 });
   const global = mk();
   const byCategory = {};
   for (const r of results) {
@@ -129,6 +131,13 @@ export function computePassRates(results) {
     if (r.skipped) {
       global.skipped++;
       byCategory[cat].skipped++;
+      continue;
+    }
+    // Ordre IMPÉRATIF : executor AVANT juge (un record inconclusive_executor porte aussi
+    // inconclusive:true/pass:null → le tester en premier évite le double-compte, Codex Q6).
+    if (isInconclusiveExecutor(r)) {
+      global.inconclusive_executor++;
+      byCategory[cat].inconclusive_executor++;
       continue;
     }
     if (isInconclusive(r)) {
@@ -248,16 +257,21 @@ async function main() {
 
   const rates = computePassRates(scoped);
   const verdict = evaluateGate(rates, config);
-  console.log(`\n[gate] pass_rate global = ${rates.global.rate === null ? "n/a" : (rates.global.rate * 100).toFixed(1) + "%"} (${rates.global.passed}/${rates.global.eligible} éligibles, ${rates.global.skipped} skipped/infra, ${rates.global.inconclusive} inconclusive/juge)`);
+  console.log(`\n[gate] pass_rate global = ${rates.global.rate === null ? "n/a" : (rates.global.rate * 100).toFixed(1) + "%"} (${rates.global.passed}/${rates.global.eligible} éligibles, ${rates.global.skipped} skipped/infra, ${rates.global.inconclusive_executor} inconclusive/executor, ${rates.global.inconclusive} inconclusive/juge)`);
   for (const [cat, s] of Object.entries(rates.byCategory)) {
-    const extra = [s.skipped ? `${s.skipped} skipped` : "", s.inconclusive ? `${s.inconclusive} inconcl.` : ""].filter(Boolean).join(", ");
+    const extra = [
+      s.skipped ? `${s.skipped} skipped` : "",
+      s.inconclusive_executor ? `${s.inconclusive_executor} inconcl.exec` : "",
+      s.inconclusive ? `${s.inconclusive} inconcl.juge` : "",
+    ].filter(Boolean).join(", ");
     console.log(`[gate]   ${cat} = ${s.rate === null ? "n/a" : (s.rate * 100).toFixed(1) + "%"} (${s.passed}/${s.eligible}${extra ? `, ${extra}` : ""})`);
   }
-  // No silent caps : skip (infra executor) ET inconclusive (juge non fiable) réduisent
-  // tous deux la couverture réelle → signalés, jamais avalés silencieusement.
-  const uncovered = rates.global.skipped + rates.global.inconclusive;
+  // No silent caps : skip (transient), inconclusive executor (infra : tronqué/crash) ET
+  // inconclusive juge (panel non fiable) réduisent tous la couverture réelle → signalés,
+  // jamais avalés silencieusement.
+  const uncovered = rates.global.skipped + rates.global.inconclusive_executor + rates.global.inconclusive;
   if (uncovered > 0) {
-    console.log(`[gate] ⚠️  ${uncovered}/${config.case_ids.length} cases NON MESURÉS (${rates.global.skipped} skip executor + ${rates.global.inconclusive} juge inconclusive) — couverture réduite, baseline à relire.`);
+    console.log(`[gate] ⚠️  ${uncovered}/${config.case_ids.length} cases NON MESURÉS (${rates.global.skipped} skip executor + ${rates.global.inconclusive_executor} executor inconclusive + ${rates.global.inconclusive} juge inconclusive) — couverture réduite, baseline à relire.`);
   }
   console.log(`[gate] résultats : ${dir}`);
 

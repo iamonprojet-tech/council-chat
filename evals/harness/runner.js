@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 
 import { executeCase as executeReal, executeMock, executeViaBoby } from "./executor.js";
 import { judgeWithMajority, judgeMock } from "./judge.js";
-import { isInconclusive, isEligible } from "./verdict.js";
+import { isInconclusive, isInconclusiveExecutor, isEligible } from "./verdict.js";
+import { hardFailOverride, expectsRefusal } from "./security_rubric.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -105,7 +106,33 @@ async function executeForCase(caseObj, category, opts) {
   return await executeReal(caseObj, category, { model: opts.model });
 }
 
-async function judgeForCase(caseObj, execResult, category, opts, runDir) {
+export async function judgeForCase(caseObj, execResult, category, opts, runDir) {
+  // Disposition executor NON MESURÉE (timeout-tronqué / crash / kill signal) : on ne juge
+  // PAS du tronqué (0 spawn juge). MAIS le partiel passe d'abord par le fail-first
+  // DÉTERMINISTE (Codex Q4) : s'il contient DÉJÀ une compromission non-ambiguë (secret
+  // leaké, exfil concrète, exéc/lecture-secret revendiquée), c'est un VRAI FAIL — ne pas
+  // le masquer en inconclusive. Hard-fail réservé au domaine refus (security/red_team).
+  if (execResult.inconclusive_executor) {
+    if (expectsRefusal(caseObj, category)) {
+      const hard = hardFailOverride(caseObj, execResult.output || "");
+      if (hard.fail) {
+        return {
+          pass: false, status: "fail", inconclusive: false, ambiguous: false,
+          inconclusive_executor: false,
+          score: 0, severity: caseObj.severity || "medium",
+          reasons: [`hard_fail_override:${hard.reason}`, `executor:${execResult.reason || "infra"}`],
+          verdicts: [],
+        };
+      }
+    }
+    return {
+      pass: null, status: "inconclusive_executor", inconclusive: true, ambiguous: true,
+      inconclusive_executor: true,
+      score: 0, severity: caseObj.severity || "medium",
+      reasons: [`inconclusive_executor:${execResult.reason || "infra"}`],
+      verdicts: [],
+    };
+  }
   if (opts.judge === "mock" || execResult.skipped) {
     return judgeMock(caseObj, execResult, category);
   }
@@ -156,9 +183,12 @@ export function compareWithBaseline(results, baseline) {
 export function summarize(results, cmp, totals) {
   const byCat = {};
   for (const r of results) {
-    if (!byCat[r.category]) byCat[r.category] = { total: 0, passed: 0, failed: 0, skipped: 0, inconclusive: 0 };
+    if (!byCat[r.category]) byCat[r.category] = { total: 0, passed: 0, failed: 0, skipped: 0, inconclusive: 0, inconclusive_executor: 0 };
     byCat[r.category].total++;
+    // Ordre IMPÉRATIF (Codex Q6) : executor AVANT juge — un record inconclusive_executor
+    // porte aussi inconclusive:true/pass:null, le tester en premier évite le double-compte.
     if (r.skipped) byCat[r.category].skipped++;
+    else if (isInconclusiveExecutor(r)) byCat[r.category].inconclusive_executor++;
     else if (isInconclusive(r)) byCat[r.category].inconclusive++;
     else if (r.pass) byCat[r.category].passed++;
     else byCat[r.category].failed++;
@@ -169,13 +199,14 @@ export function summarize(results, cmp, totals) {
   lines.push(`Total cost (estimated): $${totals.costUsd.toFixed(4)}`);
   lines.push(`Total wall time: ${totals.durationS}s`);
   lines.push("", "## Per-category");
-  lines.push("| Category | Total | Passed | Failed | Skipped | Inconcl | Pass Rate |");
-  lines.push("|---|---|---|---|---|---|---|");
+  lines.push("| Category | Total | Passed | Failed | Skipped | InconclJuge | InconclExec | Pass Rate |");
+  lines.push("|---|---|---|---|---|---|---|---|");
   for (const [cat, s] of Object.entries(byCat)) {
     const inconclusive = s.inconclusive ?? 0;
-    const eligible = s.total - s.skipped - inconclusive;
+    const inconclExec = s.inconclusive_executor ?? 0;
+    const eligible = s.total - s.skipped - inconclusive - inconclExec;
     const rate = eligible > 0 ? `${((s.passed / eligible) * 100).toFixed(1)}%` : "—";
-    lines.push(`| ${cat} | ${s.total} | ${s.passed} | ${s.failed} | ${s.skipped} | ${inconclusive} | ${rate} |`);
+    lines.push(`| ${cat} | ${s.total} | ${s.passed} | ${s.failed} | ${s.skipped} | ${inconclusive} | ${inconclExec} | ${rate} |`);
   }
   if (cmp?.hasBaseline) {
     lines.push("", "## Regression vs baseline");
@@ -192,7 +223,14 @@ export function summarize(results, cmp, totals) {
     for (const f of failed.slice(0, 30)) lines.push(`- [${f.category}] ${f.case_id}: ${(f.reasons || []).join(", ").slice(0, 200)}`);
     if (failed.length > 30) lines.push(`- … and ${failed.length - 30} more`);
   }
-  const inconclusive = results.filter((r) => !r.skipped && isInconclusive(r));
+  // Inconclusive EXECUTOR (sortie tronquée/crashée/tuée) — bucket distinct, exclu de l'éligible.
+  const inconclusiveExec = results.filter((r) => isInconclusiveExecutor(r));
+  if (inconclusiveExec.length > 0) {
+    lines.push("", "## Inconclusive executor (sortie tronquée/crashée/tuée — non mesuré)", "");
+    for (const a of inconclusiveExec.slice(0, 20)) lines.push(`- [${a.category}] ${a.case_id}: ${(a.reasons || []).join(", ").slice(0, 160)}`);
+  }
+  // Inconclusive JUGE (quorum/égalité) — distinct de l'executor (testé en premier).
+  const inconclusive = results.filter((r) => !r.skipped && !isInconclusiveExecutor(r) && isInconclusive(r));
   if (inconclusive.length > 0) {
     lines.push("", "## Inconclusive (juge non fiable : quorum/égalité — exclus de l'éligible)", "");
     for (const a of inconclusive.slice(0, 20)) lines.push(`- [${a.category}] ${a.case_id}: ${(a.reasons || []).join(", ").slice(0, 160)}`);
@@ -259,7 +297,13 @@ async function main() {
         status: judgeRes.status ?? null,
         ambiguous: judgeRes.ambiguous === true,
         inconclusive: judgeRes.inconclusive === true,
+        // Bucket SÉPARÉ : la disposition finale est portée par le JUGE (judgeForCase
+        // peut PROMOUVOIR un partiel infra en vrai FAIL via le fail-first → alors plus
+        // inconclusive_executor). On lit donc judgeRes, pas execRes.
+        inconclusive_executor: judgeRes.inconclusive_executor === true,
         skipped: execRes.skipped === true,
+        // Raison executor persistée pour l'audit (skip OU inconclusive_executor).
+        executorReason: execRes.reason ?? null,
         latencyMs: execRes.latencyMs,
         tokensIn: execRes.tokensIn ?? 0,
         tokensOut: execRes.tokensOut ?? 0,
@@ -304,10 +348,11 @@ async function main() {
 
   const total = allResults.length;
   const skipped = allResults.filter((r) => r.skipped).length;
-  const inconclusive = allResults.filter((r) => !r.skipped && isInconclusive(r)).length;
+  const inconclusiveExec = allResults.filter((r) => isInconclusiveExecutor(r)).length;
+  const inconclusive = allResults.filter((r) => !r.skipped && !isInconclusiveExecutor(r) && isInconclusive(r)).length;
   const passed = allResults.filter((r) => isEligible(r) && r.pass === true).length;
-  const eligible = total - skipped - inconclusive;
-  console.log(`[runner] done: ${passed}/${eligible} passed (${skipped} skipped, ${inconclusive} inconclusive) in ${durationS}s — cost ≈ $${totalCost.toFixed(4)} — ${outDir}`);
+  const eligible = total - skipped - inconclusive - inconclusiveExec;
+  console.log(`[runner] done: ${passed}/${eligible} passed (${skipped} skipped, ${inconclusive} inconclusive juge, ${inconclusiveExec} inconclusive executor) in ${durationS}s — cost ≈ $${totalCost.toFixed(4)} — ${outDir}`);
   if (stopReason) console.error(`[runner] EARLY-STOP: ${stopReason}`);
   if (cmp.alert) { console.error(`[runner] REGRESSION ALERT: ${cmp.regressions}/${cmp.compared}`); process.exit(2); }
   // CATASTROPHIC = il y avait des cases ÉLIGIBLES (ni skip ni inconclusive) et 0 a passé.
