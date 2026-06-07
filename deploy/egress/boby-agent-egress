@@ -56,8 +56,11 @@ case "$mode" in
     # env -i : ENV PURGÉ (le scope n'hérite PAS les secrets de boby.service) ; on ne
     # réinjecte que HOME/USER/LOGNAME/PATH. --expand-environment=no : pas d'expansion
     # $VAR dans l'argv (le system-prompt peut en contenir).
+    # PAS de --pipe/--pty : incompatibles avec --scope (testé). En mode --scope, le
+    # process hérite DIRECTEMENT le stdin/stdout/stderr de l'appelant (sudo→wrapper) →
+    # le driver feed le prompt et lit le JSONL sans plomberie supplémentaire.
     exec "$ENV" -i HOME="$RUN_HOME" USER=ubuntu LOGNAME=ubuntu PATH="$RUN_PATH" \
-      "$SYSTEMD_RUN" --scope --quiet --collect --pipe --expand-environment=no \
+      "$SYSTEMD_RUN" --scope --quiet --collect --expand-environment=no \
       --uid="$RUN_UID" --gid="$RUN_GID" --same-dir --slice="$SLICE" --unit="$scope" \
       --setenv=HOME="$RUN_HOME" --setenv=USER=ubuntu --setenv=LOGNAME=ubuntu --setenv=PATH="$RUN_PATH" \
       -- "$CLAUDE_BIN" "$@"
