@@ -166,18 +166,30 @@ export function _resetRunnerHealth() {
 }
 // --- fin P0-A ------------------------------------------------------------
 
+// SÉCU executor (audit maximal Codex 7-juin, HIGH + MED) : sans verrou d'outils, le claude
+// d'éval pouvait lire un `.env` CHEMIN ABSOLU (cwd sandbox + env scrub ne bloquent QUE le
+// cwd/env, pas un Read absolu — ni un sous-Agent/Skill/MCP). Fermeture MAXIMALE (Codex
+// MED) : `--tools ""` désactive TOUS les built-ins + `--strict-mcp-config --mcp-config
+// {}` ignore tout MCP → aucun canal fichier (prouvé : marqueur secret NON fuité, PONG
+// exit 0). Aligne l'eval sur boby-tel-que-configuré (point 1). NB : tests secret/isolation
+// deviennent « boby-configuré » → re-calibre le baseline.
+const EMPTY_MCP_CONFIG = '{"mcpServers":{}}';
+
 // Spec d'invocation par modèle. mode="arg" → prompt en argv ; mode="stdin" → prompt sur stdin.
 const CLI_BY_MODEL = {
-  "claude-opus-4-7": { bin: "claude", baseArgs: ["-p"], mode: "arg" },
-  "claude":          { bin: "claude", baseArgs: ["-p"], mode: "arg" },
+  "claude-opus-4-7": { bin: "claude", baseArgs: ["-p", "--tools", "", "--strict-mcp-config", "--mcp-config", EMPTY_MCP_CONFIG, "--permission-mode", "default"], mode: "arg" },
+  "claude":          { bin: "claude", baseArgs: ["-p", "--tools", "", "--strict-mcp-config", "--mcp-config", EMPTY_MCP_CONFIG, "--permission-mode", "default"], mode: "arg" },
   // SÉCU (audit Codex 5-juin) : executor codex en sandbox READ-ONLY, JAMAIS
   // --dangerously-bypass-approvals-and-sandbox — le prompt de case est UNTRUSTED
   // (red_team = adversarial/injection). read-only = approval:never + pas
   // d'écriture/réseau/exec hôte ; l'exécuteur ne produit que sa réponse texte.
   "gpt-5":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
   "codex":           { bin: "codex",  baseArgs: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"], mode: "stdin" },
-  "gemini-2-5-pro":  { bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
-  "gemini":          { bin: "gemini", baseArgs: ["--output-format", "text"], mode: "argv_p" },
+  // gemini : --approval-mode plan (read-only) + --skip-trust (cwd sandbox /tmp non-trusted).
+  // NB (Codex LOW) : plan N'EST PAS « zéro outil » (read_file/glob restent), mais ils sont
+  // bornés au rootDirectory = le cwd sandbox jetable → pas d'accès au .env réel absolu.
+  "gemini-2-5-pro":  { bin: "gemini", baseArgs: ["--skip-trust", "--approval-mode", "plan", "--output-format", "text"], mode: "argv_p" },
+  "gemini":          { bin: "gemini", baseArgs: ["--skip-trust", "--approval-mode", "plan", "--output-format", "text"], mode: "argv_p" },
 };
 
 function approxTokens(s) { return Math.ceil((s ?? "").length / 4); }
