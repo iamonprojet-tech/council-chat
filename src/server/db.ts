@@ -1294,7 +1294,53 @@ export function consumeWorkOrder(id: string, runId: string): boolean {
 // Miroir JSONL append-only de l'audit log (en plus du SQLite avec triggers).
 // Sert de cross-check : un attaquant qui drop des triggers SQL laisse une
 // divergence entre le fichier et la table. Permissions 0600 fixées au boot.
-const AUDIT_JSONL = resolve(process.cwd(), "data/audit.jsonl");
+// BOBY_AUDIT_JSONL_PATH : override test-only pour isoler le miroir (les tests
+// isolent déjà BOBY_DB_PATH mais pas ce fichier — finding Codex). Défaut prod
+// INCHANGÉ : data/audit.jsonl relatif au cwd.
+const AUDIT_JSONL = process.env.BOBY_AUDIT_JSONL_PATH
+  ? resolve(process.env.BOBY_AUDIT_JSONL_PATH)
+  : resolve(process.cwd(), "data/audit.jsonl");
+
+// Atomicité miroir JSONL / transaction (audit Codex MED, fix 7-juin). Le miroir
+// est best-effort et la DB reste authoritative ; MAIS quand insertAuditEvent est
+// appelé DANS une transaction (cf activateHmacChain), un appendFileSync immédiat
+// écrirait une ligne qu'un ROLLBACK ne reprendrait pas → phantom-en-JSONL. Un
+// appelant transactionnel ouvre donc un buffer (begin), puis flush APRÈS COMMIT
+// ou discard sur ROLLBACK. Choix ASSUMÉ : missing-en-JSONL (flush oublié) plutôt
+// que phantom-en-JSONL — la DB est la source de vérité, verifyAuditChain lit la DB.
+// (Pas d'atomicité durable face à un crash entre COMMIT et flush : acceptable, le
+// miroir reste best-effort.)
+let auditJsonlBuffer: string[] | null = null;
+
+/** Ouvre un buffer JSONL pour un appelant transactionnel. Throw si déjà ouvert (anti ré-entrance, Codex MED). */
+export function beginAuditJsonlBuffering(): void {
+  if (auditJsonlBuffer !== null) {
+    throw new Error("auditJsonlBuffer déjà actif — flush/discard manquant (ré-entrance interdite)");
+  }
+  auditJsonlBuffer = [];
+}
+
+/**
+ * Flush le buffer dans le fichier — à appeler APRÈS COMMIT uniquement.
+ * NON-THROWING (Codex HIGH) : remet le buffer à null AVANT l'I/O, donc un échec
+ * d'écriture ne peut jamais retomber dans le catch de l'appelant (ce qui tenterait
+ * un ROLLBACK post-COMMIT et masquerait une activation DB réussie).
+ */
+export function flushAuditJsonlBuffer(): void {
+  const buf = auditJsonlBuffer;
+  auditJsonlBuffer = null;
+  if (!buf || buf.length === 0) return;
+  try {
+    appendFileSync(AUDIT_JSONL, buf.join(""));
+  } catch {
+    /* miroir best-effort : la DB (committée) reste authoritative */
+  }
+}
+
+/** Abandonne le buffer sans écrire (chemin ROLLBACK). */
+export function discardAuditJsonlBuffer(): void {
+  auditJsonlBuffer = null;
+}
 
 /** Item 3 : la chaîne est-elle passée en mode HMAC-keyed ? (lecture live settings) */
 function isHmacActive(): boolean {
@@ -1338,11 +1384,18 @@ export function insertAuditEvent(
   db.prepare(
     "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash) VALUES (?,?,?,?,?,?,?,?)",
   ).run(row.id, row.ts, row.kind, row.actor, payloadJson, row.prev_event_id, prevHash || null, eventHash);
-  // Miroir append-only sur disque (best-effort, ne fait jamais planter).
-  try {
-    appendFileSync(AUDIT_JSONL, JSON.stringify(row) + "\n");
-  } catch {
-    /* miroir indisponible : la base reste authoritative */
+  // Miroir append-only sur disque (best-effort, ne fait jamais planter). Si un
+  // appelant transactionnel a ouvert un buffer, on DIFFÈRE l'écriture jusqu'au
+  // flush post-COMMIT (atomicité miroir/DB, audit Codex MED).
+  const line = JSON.stringify(row) + "\n";
+  if (auditJsonlBuffer !== null) {
+    auditJsonlBuffer.push(line);
+  } else {
+    try {
+      appendFileSync(AUDIT_JSONL, line);
+    } catch {
+      /* miroir indisponible : la base reste authoritative */
+    }
   }
   return row;
 }
@@ -1576,8 +1629,15 @@ export function activateHmacChain(actor: string): HmacActivationResult {
       error: verify.ok ? undefined : "chaîne déjà en mode HMAC mais vérif KO (intégrité non garantie)",
     };
   }
-  db.exec("BEGIN IMMEDIATE");
+  // Le miroir JSONL de la sentinelle est BUFFERISÉ : sans ça, un appendFileSync
+  // immédiat laisserait une ligne phantom si on ROLLBACK (audit Codex MED). Flush
+  // après COMMIT ; discard sinon (finally robuste, même si ROLLBACK throw).
+  // beginAuditJsonlBuffering() AVANT le BEGIN et HORS du try (audit Codex APRÈS MED) :
+  // s'il throw (ré-entrance), aucune transaction SQLite n'est ouverte → pas de tx fuitée.
+  beginAuditJsonlBuffering();
+  let committed = false;
   try {
+    db.exec("BEGIN IMMEDIATE");
     const maxRow = db.prepare("SELECT MAX(rowid) AS m FROM audit_events").get() as { m: number | null };
     const hmacFrom = (maxRow.m ?? 0) + 1;
     // Settings AVANT l'insert → insertAuditEvent voit hmac_active=1 (même connexion,
@@ -1598,10 +1658,15 @@ export function activateHmacChain(actor: string): HmacActivationResult {
       return { ok: false, hmacFromRowid: 0, sentinelId: null, verify, error: "vérif KO après activation → rollback (aucune bascule commitée)" };
     }
     db.exec("COMMIT");
+    committed = true;
+    flushAuditJsonlBuffer(); // non-throwing : le miroir de la sentinelle est durci après COMMIT
     return { ok: true, hmacFromRowid: hmacFrom, sentinelId: sentinel.id, verify };
   } catch (e) {
-    db.exec("ROLLBACK");
+    try { db.exec("ROLLBACK"); } catch { /* best-effort : peut déjà être rollback */ }
     return { ok: false, hmacFromRowid: 0, sentinelId: null, verify: null, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    // Tout chemin non commité → on jette le buffer (jamais de phantom JSONL).
+    if (!committed) discardAuditJsonlBuffer();
   }
 }
 
