@@ -64,19 +64,41 @@ test("buildSignedPutRequest : body différent → signature différente", () => 
   assert.notEqual(a.headers.authorization, b.headers.authorization);
 });
 
-test("buildSignedPutRequest : endpoint custom respecté", () => {
-  const r = buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://custom.example.com" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 });
-  assert.ok(r.url.startsWith("https://custom.example.com/boby-audit/"));
+test("buildSignedPutRequest : endpoint juridictionnel R2 (eu) account-bound → accepté", () => {
+  const r = buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://acc123.eu.r2.cloudflarestorage.com" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 });
+  assert.ok(r.url.startsWith("https://acc123.eu.r2.cloudflarestorage.com/boby-audit/"));
 });
 
-test("buildSignedPutRequest : endpoint avec trailing slash → normalisé (pas de //)", () => {
-  const r = buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://custom.example.com/" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 });
-  assert.equal(r.url, "https://custom.example.com/boby-audit/audit-checkpoints/6428-abcdef0123456789.json");
+test("buildSignedPutRequest : endpoint R2 account-bound + trailing slash → normalisé (pas de //)", () => {
+  const r = buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://acc123.r2.cloudflarestorage.com/" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 });
+  assert.equal(r.url, "https://acc123.r2.cloudflarestorage.com/boby-audit/audit-checkpoints/6428-abcdef0123456789.json");
 });
 
 test("buildSignedPutRequest : endpoint avec path/query → REJET (signature mismatch évité)", () => {
-  assert.throws(() => buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://x/foo" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 }), /R2_ENDPOINT invalide/);
-  assert.throws(() => buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://x?a=1" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 }), /R2_ENDPOINT invalide/);
+  assert.throws(() => buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://acc123.r2.cloudflarestorage.com/foo" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 }), /R2_ENDPOINT invalide/);
+  assert.throws(() => buildSignedPutRequest({ cfg: { ...CFG, endpoint: "https://acc123.r2.cloudflarestorage.com?a=1" }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 }), /R2_ENDPOINT invalide/);
+});
+
+test("validateR2Endpoint : allowlist account-bound stricte — SSRF fermé (audit Codex max)", () => {
+  const ok = (ep: string | null) => buildSignedPutRequest({ cfg: { ...CFG, endpoint: ep }, objectKey: KEY, body: BODY, date: DATE, retainDays: 30 });
+  // défaut (null) = account host → OK
+  assert.ok(ok(null).url.startsWith("https://acc123.r2.cloudflarestorage.com/"));
+  // REJETS : http, localhost, IP littérale, custom/MinIO, userinfo, port ≠ 443, autre compte
+  for (const bad of [
+    "http://acc123.r2.cloudflarestorage.com",        // pas https
+    "https://localhost",                              // localhost
+    "https://127.0.0.1",                              // IP loopback
+    "https://169.254.169.254",                        // link-local (IMDS)
+    "https://10.0.0.5",                               // IP privée
+    "https://custom.example.com",                     // domaine arbitraire
+    "https://minio.local",                            // MinIO
+    "https://user:pass@acc123.r2.cloudflarestorage.com", // userinfo
+    "https://acc123.r2.cloudflarestorage.com:8443",   // port ≠ 443
+    "https://evil.r2.cloudflarestorage.com",          // mauvais compte (préfixe attaquant)
+    "https://acc123.r2.cloudflarestorage.com.evil.com", // suffixe trompeur
+  ]) {
+    assert.throws(() => ok(bad), /R2_ENDPOINT invalide/, `doit rejeter: ${bad}`);
+  }
 });
 
 test("buildSignedPutRequest : cfg incomplète → throw", () => {

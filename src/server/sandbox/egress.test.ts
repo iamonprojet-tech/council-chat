@@ -88,6 +88,38 @@ test("probeEgressInfra : IPAddressDeny=0.0.0.0/0 ::/0 (forme expansée de any) �
   assert.equal(probe.ipDenyConfigured, true);
 });
 
+test("probeEgressInfra : IPAddressDeny=0.0.0.0/0 SEUL (IPv6 ouvert) → NON containment (Codex audit max)", () => {
+  const probe = probeEgressInfra({
+    fileExists: () => true,
+    systemctlShow: () => "IPAddressDeny=0.0.0.0/0\n",
+  });
+  assert.equal(probe.ipDenyConfigured, false); // 0.0.0.0/0 sans ::/0 = fuite IPv6
+});
+
+test("probeEgressInfra : deny=any MAIS IPAddressAllow=::/0 → NON containment (Allow gagne)", () => {
+  const probe = probeEgressInfra({
+    fileExists: () => true,
+    systemctlShow: () => "IPAddressDeny=any\nIPAddressAllow=::/0\n",
+  });
+  assert.equal(probe.ipDenyConfigured, false); // allow-all v6 ré-ouvre la sortie
+});
+
+test("probeEgressInfra : deny=any MAIS IPAddressAllow=0.0.0.0/0 → NON containment", () => {
+  const probe = probeEgressInfra({
+    fileExists: () => true,
+    systemctlShow: () => "IPAddressDeny=any\nIPAddressAllow=0.0.0.0/0\n",
+  });
+  assert.equal(probe.ipDenyConfigured, false);
+});
+
+test("probeEgressInfra : deny-all + IPAddressAllow restreint (10.0.0.0/8) → containment OK", () => {
+  const probe = probeEgressInfra({
+    fileExists: () => true,
+    systemctlShow: () => "IPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=10.0.0.0/8\n",
+  });
+  assert.equal(probe.ipDenyConfigured, true); // un allow restreint ne ré-ouvre pas tout
+});
+
 test("probeEgressInfra : drop-in absent détecté", () => {
   const probe = probeEgressInfra({
     fileExists: () => false,

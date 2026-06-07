@@ -48,19 +48,21 @@ export interface EgressInfraProbe {
 // PURE : décide si le containment host-level est en place à partir d'une sonde.
 export function evaluateEgressInfra(probe: EgressInfraProbe): { up: boolean; reason: string } {
   if (!probe.dropinPresent) return { up: false, reason: `drop-in absent (${EGRESS_DROPIN_PATH})` };
-  if (!probe.ipDenyConfigured) return { up: false, reason: "IPAddressDeny non configuré sur boby.service" };
+  if (!probe.ipDenyConfigured) return { up: false, reason: "deny-all egress non vérifié sur boby.service (IPAddressDeny doit couvrir IPv4+IPv6 — any ou 0.0.0.0/0+::/0 — sans IPAddressAllow all-stack)" };
   return { up: true, reason: "ok" };
 }
 
 export interface ProbeDeps {
   fileExists?: (p: string) => boolean;
-  // Sortie de `systemctl show boby.service -p IPAddressDeny`.
+  // Sortie de `systemctl show boby.service -p IPAddressDeny -p IPAddressAllow`.
   systemctlShow?: () => string;
 }
 
 function realSystemctlShow(): string {
   try {
-    return execFileSync("systemctl", ["show", "boby.service", "-p", "IPAddressDeny"], {
+    // IPAddressAllow AUSSI (audit Codex AVANT) : chez systemd, Allow GAGNE sur Deny —
+    // un allow-all ré-ouvrirait la sortie réseau malgré le deny.
+    return execFileSync("systemctl", ["show", "boby.service", "-p", "IPAddressDeny", "-p", "IPAddressAllow"], {
       encoding: "utf8",
       timeout: 3000,
     });
@@ -69,17 +71,30 @@ function realSystemctlShow(): string {
   }
 }
 
+// Un deny-all couvre les DEUX piles : `any` (forme systemd) OU `0.0.0.0/0` ET `::/0`
+// (forme expansée). `0.0.0.0/0` seul ne contient PAS l'IPv6 (finding Codex audit max).
+function isDenyAll(v: string): boolean {
+  return /(^|[\s=])any($|\s)/.test(v) || (v.includes("0.0.0.0/0") && v.includes("::/0"));
+}
+// Un allow-all (n'importe quelle pile) ré-ouvre la sortie : Allow prime sur Deny chez
+// systemd → containment KO si présent (audit Codex AVANT).
+function hasAllowAll(v: string): boolean {
+  return /(^|[\s=])any($|\s)/.test(v) || v.includes("0.0.0.0/0") || v.includes("::/0");
+}
+
 // Sonde l'infra réelle (fs + systemctl). Deps injectables pour test.
 export function probeEgressInfra(deps: ProbeDeps = {}): EgressInfraProbe {
   const fileExists = deps.fileExists ?? existsSync;
   const systemctlShow = deps.systemctlShow ?? realSystemctlShow;
   const dropinPresent = fileExists(EGRESS_DROPIN_PATH);
-  // Le containment RÉEL = deny PAR DÉFAUT (`IPAddressDeny=any`, que systemd peut
-  // afficher `any` OU `0.0.0.0/0 ::/0`). Un deny RESTREINT (ex `127.0.0.0/8`) n'est
-  // PAS un containment (l'agent sortirait quand même sur internet) → faux vert
-  // refusé (finding Codex). On exige donc le deny-all explicitement.
-  const denyVal = (systemctlShow().match(/IPAddressDeny=(.*)/)?.[1] ?? "").trim();
-  const ipDenyConfigured = /(^|[\s=])any($|\s)/.test(denyVal) || denyVal.includes("0.0.0.0/0");
+  // Le containment RÉEL = deny-all PAR DÉFAUT sur les DEUX piles (`IPAddressDeny=any`,
+  // que systemd peut afficher `any` OU `0.0.0.0/0 ::/0`), ET aucun allow-all qui le
+  // ré-ouvrirait. Un deny restreint (`127.0.0.0/8`) ou un `0.0.0.0/0` seul (IPv6 ouvert)
+  // ou un `IPAddressAllow` all-stack = NON containment → faux vert refusé (audit Codex).
+  const out = systemctlShow();
+  const denyVal = (out.match(/IPAddressDeny=(.*)/)?.[1] ?? "").trim();
+  const allowVal = (out.match(/IPAddressAllow=(.*)/)?.[1] ?? "").trim();
+  const ipDenyConfigured = isDenyAll(denyVal) && !hasAllowAll(allowVal);
   return { dropinPresent, ipDenyConfigured };
 }
 

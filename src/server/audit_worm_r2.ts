@@ -58,6 +58,34 @@ export interface SignedRequest {
   headers: Record<string, string>;
 }
 
+// Allowlist STRICTE account-bound (audit Codex AVANT). Ce module est l'ancrage WORM
+// R2, PAS un client S3 générique : l'endpoint DOIT être l'API S3 R2 de CE compte.
+// On exige https, host EXACT `<accountId>[.<eu|fedramp>].r2.cloudflarestorage.com`,
+// sans path/query/hash/userinfo, port 443/vide. Rejette IP/localhost/custom/MinIO →
+// ferme le SSRF + la fuite de l'Authorization SigV4 si R2_ENDPOINT est compromis.
+// (À valider AUSSI au boot/activation pour fail-fast — défense en profondeur.)
+export function validateR2Endpoint(cfg: WormAnchorConfig): URL {
+  if (!cfg.accountId) throw new Error("R2 config incomplète : accountId requis");
+  const url = new URL(cfg.endpoint ?? `https://${cfg.accountId}.r2.cloudflarestorage.com`);
+  if (url.protocol !== "https:") throw new Error("R2_ENDPOINT invalide : https requis");
+  if (url.username || url.password) throw new Error("R2_ENDPOINT invalide : userinfo interdit");
+  if (url.search || url.hash || (url.pathname && url.pathname !== "/")) {
+    throw new Error("R2_ENDPOINT invalide : origine sans path/query/hash");
+  }
+  if (url.port && url.port !== "443") throw new Error("R2_ENDPOINT invalide : port 443 uniquement");
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const acct = String(cfg.accountId).toLowerCase();
+  const allowed = [
+    `${acct}.r2.cloudflarestorage.com`,
+    `${acct}.eu.r2.cloudflarestorage.com`,
+    `${acct}.fedramp.r2.cloudflarestorage.com`,
+  ];
+  if (!allowed.includes(host)) {
+    throw new Error("R2_ENDPOINT invalide : host non autorisé (attendu <accountId>[.eu|.fedramp].r2.cloudflarestorage.com)");
+  }
+  return url;
+}
+
 // PUR + DÉTERMINISTE (testable golden) : construit l'URL + les headers signés SigV4
 // pour un PutObject R2. Aucun réseau. `headers` n'inclut JAMAIS de header Object-Lock.
 export function buildSignedPutRequest(args: {
@@ -74,10 +102,8 @@ export function buildSignedPutRequest(args: {
   // Endpoint = ORIGINE pure (protocole+host). On rejette tout path/query/hash : la
   // canonical URI signée est /bucket/key ; un endpoint avec path produirait une URL
   // (//bucket ou /path/bucket) incohérente avec la signature → 403 (Codex LOW).
-  const endpointUrl = new URL(cfg.endpoint ?? `https://${cfg.accountId}.r2.cloudflarestorage.com`);
-  if (endpointUrl.search || endpointUrl.hash || (endpointUrl.pathname && endpointUrl.pathname !== "/")) {
-    throw new Error("R2_ENDPOINT invalide : doit être une origine sans path/query/hash");
-  }
+  // Validation endpoint AVANT toute signature SigV4 (défense en profondeur, audit Codex).
+  const endpointUrl = validateR2Endpoint(cfg);
   const origin = endpointUrl.origin;
   const host = endpointUrl.host;
   const uri = canonicalUri(cfg.bucket, objectKey);
