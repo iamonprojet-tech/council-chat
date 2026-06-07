@@ -2936,3 +2936,20 @@ allowlist Anthropic non vérifiée) → tous corrigés → **re-confirm GO sécu
 
 **Reste = Bibi (sudo).** Installer slice+wrapper+sudoers ; dry-run §7 (Anthropic OK / hors bloqué /
 connecteurs boby.service intacts) ; flip `sandbox.egress.enabled=true`. Le code est prêt et audité.
+
+### egress APPLIQUÉ & LIVE (7-juin) — vérifié bout-en-bout
+
+Bibi a installé (slice+wrapper+sudoers via `deploy/egress/install.sh`) et flippé
+`SANDBOX_EGRESS_ENABLED=true` + restart. **Vérifié par Claude :**
+- flag actif dans le process node ; `boby.service` active ; `myboby.org` 200 ; `autonomy.cycle.done` propre.
+- self-test wrapper exit 0 ; dry-run anthropic=405 / google=000 (containment réel, eBPF cgroup).
+- **claude RÉEL via le wrapper** (format driver : `-p --output-format stream-json --verbose --disallowedTools …`,
+  prompt sur stdin) → `result: PONG`, `is_error:false`, exit 0, **contenu dans boby-agent.slice**.
+- **bug attrapé AVANT impact** : `--pipe` incompatible avec `systemd-run --scope` (fix `08bc708`, retiré ;
+  sous --scope le stdio est hérité). Le self-test/dry-run ne l'avaient pas vu.
+- **kill path** : `--stop` → `systemctl kill+stop` reap le scope ; cgroup slice vide après (0 process, 0 scope).
+  `TasksCurrent` de la slice = compteur systemd périmé (le cgroup réel est vide).
+
+Résultat : la boucle agentique spawn désormais claude CONTENU (Anthropic + localhost only), `boby.service`
+garde tous ses connecteurs (perplexity/tavily/e2b/github/composio). Rollback dispo (`install.sh --rollback`
++ flag false). NB rate-limit Max « out_of_credits » vu dans le stream (overage rejeté) — call passé quand même.
