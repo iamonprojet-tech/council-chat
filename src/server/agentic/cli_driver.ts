@@ -19,7 +19,8 @@
 // MCP utilisateur), denylist explicite des outils natifs (Bash/Write/…), aucune
 // exécution dans le serveur MCP. Capture-and-stop = boby reste autorisateur.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,7 +31,13 @@ import type {
   OpenAITool,
   ToolCall,
 } from "../connectors/openrouter_base.ts";
-import { isEgressEnabled, assertEgressInfraUp } from "../sandbox/egress.ts";
+import {
+  isEgressEnabled,
+  assertEgressInfraUp,
+  agentScopeName,
+  buildContainedSpawn,
+  buildStopCommand,
+} from "../sandbox/egress.ts";
 
 /** Préfixe MCP imposé par le CLI : un serveur "boby" expose `mcp__boby__<tool>`. */
 const MCP_PREFIX = "mcp__boby__";
@@ -321,6 +328,15 @@ export class ClaudeCliToolDriver implements ToolDriver {
       // réseau RÉEL = le drop-in cgroup (deploy/egress/). Voir sandbox/egress.ts.
       // Flag OFF (défaut) = un `getSetting` (négligeable, db déjà chargée), aucune
       // vérif/throw → impact quasi nul sur le chemin live (pas strictement 0).
+      // Containment egress (refonte 7-juin, audit Codex). Défaut OFF → spawn direct
+      // detached (comportement live inchangé). Activé → FAIL-CLOSED si l'infra
+      // (slice+wrapper+self-test) n'est pas vérifiée, puis spawn le claude DANS
+      // boby-agent.slice via le wrapper sudo (scope nommé, PAS detached : le scope
+      // systemd gère le cycle de vie). boby.service garde ses connecteurs.
+      let spawnCmd = this.cli;
+      let spawnArgs = args;
+      let detached = true;
+      let stopScope: string | null = null;
       if (isEgressEnabled()) {
         try {
           assertEgressInfraUp(this.cli);
@@ -328,8 +344,13 @@ export class ClaudeCliToolDriver implements ToolDriver {
           reject(e);
           return;
         }
+        stopScope = agentScopeName(randomUUID());
+        const contained = buildContainedSpawn(this.cli, args, stopScope);
+        spawnCmd = contained.cmd;
+        spawnArgs = contained.argv;
+        detached = false;
       }
-      const child = spawn(this.cli, args, { detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(spawnCmd, spawnArgs, { detached, stdio: ["pipe", "pipe", "pipe"] });
       const pid = child.pid;
       let buffer = "";
       const events: Array<Record<string, unknown>> = [];
@@ -337,9 +358,16 @@ export class ClaudeCliToolDriver implements ToolDriver {
       let stderr = "";
 
       const killTree = () => {
+        // Egress contenu : le claude est dans un scope systemd (hors notre groupe de
+        // process) → tuer le SCOPE via le wrapper root (systemctl kill+stop), puis le
+        // sudo local. OFF : groupe detached classique (-pid).
+        if (stopScope) {
+          const stop = buildStopCommand(stopScope);
+          try { spawnSync(stop.cmd, stop.argv, { timeout: 5000, stdio: "ignore" }); } catch { /* best-effort */ }
+        }
         if (pid === undefined) return;
         try {
-          process.kill(-pid, "SIGKILL");
+          process.kill(detached ? -pid : pid, "SIGKILL");
         } catch {
           try {
             child.kill("SIGKILL");

@@ -1,0 +1,28 @@
+# Boby v1 — egress containment SCOPÉ au sous-processus de la boucle agentique.
+# Refonte 7-juin (audit Codex) : REMPLACE l'ancien drop-in service-level
+# (deploy/egress/boby-egress.conf, SUPERSEDED) qui cassait TOUS les connecteurs
+# de boby.service (perplexity/tavily/e2b/github/composio). Ici, seul le claude
+# host-spawn de la boucle tourne DANS cette slice (via le wrapper boby-agent-egress
+# + `systemd-run --scope --slice=boby-agent.slice`) ; boby.service reste libre.
+#
+# Installation (présence Bibi, sudo, APRÈS dry-run du runbook) :
+#   sudo cp deploy/egress/boby-agent.slice /etc/systemd/system/boby-agent.slice
+#   sudo systemctl daemon-reload
+# Vérif : systemctl show boby-agent.slice -p IPAddressDeny -p IPAddressAllow
+# Rollback : sudo rm /etc/systemd/system/boby-agent.slice && sudo systemctl daemon-reload
+#
+# PORTÉE HONNÊTE (inchangée, audit Codex) : filtre l'IP DESTINATION (AF_INET/AF_INET6)
+# du cgroup de la slice. NE filtre PAS : ports, DNS via resolver local (127.0.0.53,
+# couvert par localhost), sockets AF_UNIX/localhost. = « egress IP direct limité au
+# bloc Anthropic », pas « tout egress sauf LLM ».
+
+[Unit]
+Description=Boby agentic-loop egress containment slice
+
+[Slice]
+IPAddressDeny=any
+IPAddressAllow=localhost
+# Anthropic — bloc IP DÉDIÉ (whois 160.79.104.0/21 "Anthropic, PBC", PAS un CDN rotatif).
+IPAddressAllow=160.79.104.0/21
+IPAddressAllow=2607:6bc0::/32
+IPAccounting=yes

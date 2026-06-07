@@ -1,0 +1,68 @@
+#!/usr/bin/bash
+# boby-agent-egress — wrapper sudo VERROUILLÉ (refonte egress 7-juin, audit Codex avant+après).
+#
+# Rôle : exécuter le SOUS-PROCESSUS de la boucle agentique (claude) dans un scope
+# systemd transitoire rattaché à boby-agent.slice (egress filtré au bloc Anthropic),
+# en uid=1000 (ubuntu, PAS root), avec un ENV PURGÉ. boby.service reste sans restriction.
+#
+# Installation (présence Bibi, sudo) :
+#   sudo install -o root -g root -m 0755 deploy/egress/boby-agent-egress /usr/local/bin/boby-agent-egress
+#   sudo install -o root -g root -m 0440 deploy/egress/sudoers.boby-agent-egress /etc/sudoers.d/boby-agent-egress
+#   (+ boby-agent.slice installée, cf. ce dossier)
+#
+# DURCISSEMENT (audit Codex) : shebang ABSOLU + PATH root figé (HIGH-1) ; ENV PURGÉ via
+# `env -i` — sinon le scope hérite l'env de boby.service = secrets connecteurs (HIGH-2) ;
+# n'exécute QUE le binaire claude hardcodé, refuse tout autre argv0 (`${4##*/}`, pas de
+# basename) ; valide --unit par regex stricte ; AUCUNE propriété systemd / allowlist / env
+# depuis argv ; --expand-environment=no. Sudoers : ce wrapper seul, NOPASSWD, PAS SETENV.
+set -euo pipefail
+export PATH=/usr/bin:/bin
+
+readonly ENV=/usr/bin/env
+readonly SYSTEMD_RUN=/usr/bin/systemd-run
+readonly SYSTEMCTL=/usr/bin/systemctl
+readonly CLAUDE_BIN=/home/ubuntu/.local/bin/claude   # binaire agent AUTORISÉ (hardcodé)
+readonly SLICE=boby-agent.slice
+readonly RUN_UID=1000
+readonly RUN_GID=1000
+# ENV minimal du sous-processus (purgé). HOME pour ~/.claude (session Max). PAS de secret connecteur.
+readonly RUN_HOME=/home/ubuntu
+readonly RUN_PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+die() { echo "boby-agent-egress: $1" >&2; exit 64; }
+valid_unit() { [[ "${1:-}" =~ ^boby-agent-[A-Za-z0-9_-]{1,40}\.scope$ ]] || die "unit invalide"; }
+
+mode="${1:-}"
+case "$mode" in
+  --self-test)
+    "$SYSTEMCTL" show "$SLICE" -p IPAddressDeny >/dev/null 2>&1 || die "boby-agent.slice absente"
+    # Lance /bin/true sous le filtre → vérifie que l'enforcement IPAddress (eBPF cgroup)
+    # n'est pas un no-op. Env purgé ici aussi.
+    exec "$ENV" -i PATH="$RUN_PATH" "$SYSTEMD_RUN" --scope --quiet --collect \
+      --uid="$RUN_UID" --gid="$RUN_GID" --slice="$SLICE" -- /bin/true
+    ;;
+  --stop)
+    valid_unit "${2:-}"
+    "$SYSTEMCTL" kill --kill-whom=all --signal=SIGKILL "$2" 2>/dev/null || true
+    "$SYSTEMCTL" stop "$2" 2>/dev/null || true
+    exit 0
+    ;;
+  --unit)
+    valid_unit "${2:-}"
+    [[ "${3:-}" == "--" ]] || die "séparateur -- manquant"
+    [[ "${4##*/}" == "claude" ]] || die "binaire non autorisé (claude uniquement)"
+    scope="$2"
+    shift 4   # retire: --unit <scope> -- <bin>
+    # env -i : ENV PURGÉ (le scope n'hérite PAS les secrets de boby.service) ; on ne
+    # réinjecte que HOME/USER/LOGNAME/PATH. --expand-environment=no : pas d'expansion
+    # $VAR dans l'argv (le system-prompt peut en contenir).
+    exec "$ENV" -i HOME="$RUN_HOME" USER=ubuntu LOGNAME=ubuntu PATH="$RUN_PATH" \
+      "$SYSTEMD_RUN" --scope --quiet --collect --pipe --expand-environment=no \
+      --uid="$RUN_UID" --gid="$RUN_GID" --same-dir --slice="$SLICE" --unit="$scope" \
+      --setenv=HOME="$RUN_HOME" --setenv=USER=ubuntu --setenv=LOGNAME=ubuntu --setenv=PATH="$RUN_PATH" \
+      -- "$CLAUDE_BIN" "$@"
+    ;;
+  *)
+    die "mode inconnu (attendu: --unit <scope> -- claude <args> | --stop <scope> | --self-test)"
+    ;;
+esac

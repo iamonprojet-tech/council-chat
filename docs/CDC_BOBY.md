@@ -2913,3 +2913,26 @@ Bibi a validé les 3 points et dit « go allez y ». Exécuté avec vérif réel
    `WORM_R2_ENABLED` absent, aucun bucket. Provisioning R2 (bucket + bucket-lock rule prefix `audit-checkpoints/` 30j +
    creds Doppler) = action Cloudflare/Doppler côté Bibi. Code prêt (`validateR2Endpoint` durci, SigV4 OK).
 4. **Backup pré-HMAC supprimé** (`council_pre_hmac_20260606-133735.sqlite`, 53 MB, créé 6-juin 13:37, >24h, go Bibi).
+
+### Refonte egress PER-SUBPROCESS (7-juin, « fais le et audit codex ») — gated OFF
+
+Suite à la découverte que le drop-in service-level cassait tous les connecteurs (cf. entrée "go"
+ci-dessus), refonte demandée par Bibi, Codex avant+après+re-confirm. **0 modif prod (gated OFF).**
+
+**Livré.** `deploy/egress/boby-agent.slice` (slice dédiée egress, deny-all + Anthropic) ;
+`deploy/egress/boby-agent-egress` (wrapper sudo verrouillé : `env -i` purge l'env → le sous-processus
+n'hérite PAS les secrets connecteurs, `systemd-run --scope --slice --uid=1000 --expand-environment=no`,
+shebang absolu, claude hardcodé, `--unit` regex) ; `deploy/egress/sudoers.boby-agent-egress` (wrapper
+seul, NOPASSWD) ; `src/server/sandbox/egress.ts` refondu (builders scope/spawn/stop contenus + probe
+`wrapperSecure`(lstat root-owned/non-symlink/non-writable)+`sliceDenyConfigured`(IPv4+IPv6)+`anthropicAllowed`
++self-test, FAIL-CLOSED) ; `cli_driver.ts` câblé gated OFF (spawn contenu non-detached, kill via
+`systemctl kill+stop` du scope) ; ancien `boby-egress.conf` marqué SUPERSEDED. 19 tests egress + 12
+cli_driver, tsc 0, wrapper `bash -n` + rejets (injection unit/binaire) OK.
+
+**Cross-review Codex.** AVANT (GO-mods : slice dédiée, kill via systemd, `--pipe`/`--quiet`/`sudo -n`,
+`--expand-environment=no`, wrapper durci, probe sur slice pas service) → APRÈS **NO-GO** (4 findings :
+shebang/basename non-absolus, env non purgé=fuite secrets, probe wrapper non sécurisé=escalade root,
+allowlist Anthropic non vérifiée) → tous corrigés → **re-confirm GO sécurité**.
+
+**Reste = Bibi (sudo).** Installer slice+wrapper+sudoers ; dry-run §7 (Anthropic OK / hors bloqué /
+connecteurs boby.service intacts) ; flip `sandbox.egress.enabled=true`. Le code est prêt et audité.

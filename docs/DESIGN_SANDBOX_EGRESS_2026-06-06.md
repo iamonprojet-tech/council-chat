@@ -189,6 +189,26 @@ bloqué).
 
 ---
 
+## 6bis. REFONTE 7-juin — containment PER-SUBPROCESS (audit Codex avant+après)
+
+Le drop-in `IPAddressDeny` sur `boby.service` ENTIER (couche A ci-dessus) **casse TOUS les
+connecteurs** (perplexity/tavily/e2b/github/composio — vérifié en prod le 7-juin), pas seulement
+la boucle. **SUPERSEDED.** Nouveau mécanisme, scopé au sous-processus de la boucle :
+
+- **`boby-agent.slice`** (deploy/egress/) : slice systemd dédiée avec `IPAddressDeny=any` +
+  allow `localhost` + bloc Anthropic. SEUL le claude host-spawn y tourne ; boby.service reste libre.
+- **`boby-agent-egress`** (wrapper sudo verrouillé, root:root 0755) : lance claude via
+  `env -i … systemd-run --scope --slice=boby-agent.slice --uid=1000 --expand-environment=no`.
+  ENV PURGÉ (`env -i`) → le sous-processus n'hérite PAS les secrets connecteurs de boby.service.
+  Durci : shebang absolu, PATH figé, binaire claude hardcodé, `--unit` regex stricte, refus de
+  tout autre argv. Sudoers : ce wrapper seul, NOPASSWD, pas SETENV.
+- **cli_driver.ts** (gated OFF) : si `sandbox.egress.enabled`, spawn `sudo -n boby-agent-egress
+  --unit <scope> -- claude …` (pas detached), kill via `systemctl kill+stop <scope>`. FAIL-CLOSED
+  via `assertEgressInfraUp` qui vérifie wrapper sécurisé (root-owned/non-symlink/non-writable) +
+  slice deny-all IPv4+IPv6 + allowlist Anthropic + self-test.
+- **Activation** = présence Bibi : installer slice+wrapper+sudoers (cf. en-têtes des fichiers), puis
+  dry-run §7 (Anthropic joignable / hors-Anthropic bloqué / boby.service connecteurs intacts) avant flip.
+
 ## 7. Runbook activation PROD (présence Bibi, sudo) — couche A
 
 1. `git pull` ; vérifier `deploy/egress/boby-egress.conf` ; flag OFF ; `myboby.org` 200.

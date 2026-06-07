@@ -1,7 +1,6 @@
-// Tests du containment egress — logique PURE + sondes INJECTÉES (0 systemctl réel,
-// 0 spawn). Verrouille : flag défaut OFF, évaluation infra, FAIL-CLOSED quand le
-// containment n'est pas vérifié. Le flag reste de l'observabilité (l'enforcement
-// réel = le drop-in systemd, non testé ici).
+// Tests du containment egress per-subprocess (refonte 7-juin) — logique PURE + sondes
+// INJECTÉES (0 systemctl/sudo réel, 0 spawn). Verrouille : flag défaut OFF, builders de
+// spawn/stop/scope contenus, évaluation infra (slice+wrapper+self-test), FAIL-CLOSED.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -10,137 +9,150 @@ import {
   probeEgressInfra,
   assertEgressInfraUp,
   EgressContainmentError,
-  EGRESS_DROPIN_PATH,
+  agentScopeName,
+  buildContainedSpawn,
+  buildStopCommand,
+  AGENT_EGRESS_WRAPPER,
+  AGENT_EGRESS_SLICE,
 } from "./egress.ts";
 
-// ── isEgressEnabled : défaut OFF (env-fallback, settings temp = null) ────────
+// ── isEgressEnabled : défaut OFF ────────────────────────────────────────────
 test("isEgressEnabled : défaut OFF quand ni setting ni env", () => {
   delete process.env.SANDBOX_EGRESS_ENABLED;
   assert.equal(isEgressEnabled(), false);
 });
 
-test("isEgressEnabled : env SANDBOX_EGRESS_ENABLED=true → ON (fallback hors-app)", () => {
-  process.env.SANDBOX_EGRESS_ENABLED = "true";
-  try {
-    assert.equal(isEgressEnabled(), true);
-  } finally {
-    delete process.env.SANDBOX_EGRESS_ENABLED;
+test("isEgressEnabled : env true/1 → ON (fallback hors-app)", () => {
+  for (const v of ["true", "1"]) {
+    process.env.SANDBOX_EGRESS_ENABLED = v;
+    try { assert.equal(isEgressEnabled(), true); } finally { delete process.env.SANDBOX_EGRESS_ENABLED; }
   }
 });
 
-test("isEgressEnabled : env =1 accepté aussi (cohérence flags repo)", () => {
-  process.env.SANDBOX_EGRESS_ENABLED = "1";
-  try {
-    assert.equal(isEgressEnabled(), true);
-  } finally {
-    delete process.env.SANDBOX_EGRESS_ENABLED;
-  }
+// ── builders PURS : scope / spawn contenu / stop ────────────────────────────
+test("agentScopeName : format strict matché par la regex du wrapper", () => {
+  const s = agentScopeName("abc-123_DEF");
+  assert.equal(s, "boby-agent-abc-123_DEF.scope");
+  assert.match(s, /^boby-agent-[A-Za-z0-9_-]{1,40}\.scope$/);
 });
 
-// ── evaluateEgressInfra : pure ──────────────────────────────────────────────
-test("evaluateEgressInfra : drop-in absent → down", () => {
-  const v = evaluateEgressInfra({ dropinPresent: false, ipDenyConfigured: true });
+test("agentScopeName : sanitize les caractères interdits (anti-injection unit)", () => {
+  const s = agentScopeName("../evil; rm -rf /\n");
+  assert.match(s, /^boby-agent-[A-Za-z0-9_-]{1,40}\.scope$/); // pas de ./;/espace/newline
+  assert.ok(!/[^A-Za-z0-9_.-]/.test(s));
+});
+
+test("agentScopeName : token vide → fallback 'run'", () => {
+  assert.equal(agentScopeName(""), "boby-agent-run.scope");
+});
+
+test("buildContainedSpawn : sudo -n wrapper --unit <scope> -- claude <args>", () => {
+  const { cmd, argv } = buildContainedSpawn("claude", ["-p", "--foo"], "boby-agent-x.scope");
+  assert.equal(cmd, "sudo");
+  assert.deepEqual(argv, ["-n", AGENT_EGRESS_WRAPPER, "--unit", "boby-agent-x.scope", "--", "claude", "-p", "--foo"]);
+});
+
+test("buildStopCommand : sudo -n wrapper --stop <scope>", () => {
+  const { cmd, argv } = buildStopCommand("boby-agent-x.scope");
+  assert.equal(cmd, "sudo");
+  assert.deepEqual(argv, ["-n", AGENT_EGRESS_WRAPPER, "--stop", "boby-agent-x.scope"]);
+});
+
+// ── evaluateEgressInfra : PURE (wrapper sécurisé + slice + allowlist + self-test) ─
+const FULL = { wrapperSecure: true, sliceDenyConfigured: true, anthropicAllowed: true, selfTestOk: true };
+
+test("evaluateEgressInfra : wrapper non sécurisé → down", () => {
+  const v = evaluateEgressInfra({ ...FULL, wrapperSecure: false });
   assert.equal(v.up, false);
-  assert.match(v.reason, /drop-in absent/);
+  assert.match(v.reason, /wrapper egress absent ou non sécurisé/);
 });
 
-test("evaluateEgressInfra : IPAddressDeny non configuré → down", () => {
-  const v = evaluateEgressInfra({ dropinPresent: true, ipDenyConfigured: false });
+test("evaluateEgressInfra : slice deny non configuré → down", () => {
+  const v = evaluateEgressInfra({ ...FULL, sliceDenyConfigured: false });
   assert.equal(v.up, false);
-  assert.match(v.reason, /IPAddressDeny/);
+  assert.match(v.reason, new RegExp(AGENT_EGRESS_SLICE));
 });
 
-test("evaluateEgressInfra : drop-in + IPAddressDeny → up", () => {
-  const v = evaluateEgressInfra({ dropinPresent: true, ipDenyConfigured: true });
-  assert.equal(v.up, true);
+test("evaluateEgressInfra : allowlist Anthropic absente → down (claude cassé)", () => {
+  const v = evaluateEgressInfra({ ...FULL, anthropicAllowed: false });
+  assert.equal(v.up, false);
+  assert.match(v.reason, /Anthropic/);
 });
 
-// ── probeEgressInfra : sondes injectées (parse systemctl) ───────────────────
-test("probeEgressInfra : parse IPAddressDeny=any → configuré", () => {
+test("evaluateEgressInfra : self-test KO → down (eBPF/sudo)", () => {
+  const v = evaluateEgressInfra({ ...FULL, selfTestOk: false });
+  assert.equal(v.up, false);
+  assert.match(v.reason, /self-test/);
+});
+
+test("evaluateEgressInfra : tout vert → up", () => {
+  assert.equal(evaluateEgressInfra(FULL).up, true);
+});
+
+// ── probeEgressInfra : sondes injectées (parse systemctl slice + self-test) ──
+const sliceOK = "IPAddressDeny=any\nIPAddressAllow=localhost 160.79.104.0/21 2607:6bc0::/32\n";
+
+test("probeEgressInfra : wrapper sécurisé + slice deny+Anthropic + self-test → up", () => {
   const probe = probeEgressInfra({
-    fileExists: (p) => p === EGRESS_DROPIN_PATH,
-    systemctlShow: () => "IPAddressDeny=any\n",
+    wrapperSecure: () => true,
+    systemctlShow: () => sliceOK,
+    selfTest: () => true,
   });
-  assert.deepEqual(probe, { dropinPresent: true, ipDenyConfigured: true });
+  assert.deepEqual(probe, { wrapperSecure: true, sliceDenyConfigured: true, anthropicAllowed: true, selfTestOk: true });
 });
 
-test("probeEgressInfra : IPAddressDeny= vide → non configuré", () => {
+test("probeEgressInfra : slice 0.0.0.0/0 SEUL (IPv6 ouvert) → non configuré", () => {
   const probe = probeEgressInfra({
-    fileExists: () => true,
-    systemctlShow: () => "IPAddressDeny=\n",
+    wrapperSecure: () => true,
+    systemctlShow: () => "IPAddressDeny=0.0.0.0/0\nIPAddressAllow=160.79.104.0/21 2607:6bc0::/32\n",
+    selfTest: () => true,
   });
-  assert.equal(probe.ipDenyConfigured, false);
+  assert.equal(probe.sliceDenyConfigured, false);
 });
 
-test("probeEgressInfra : IPAddressDeny=127.0.0.0/8 (deny restreint) → NON containment (finding Codex)", () => {
+test("probeEgressInfra : deny=any MAIS IPAddressAllow contient ::/0 → non configuré (allow gagne)", () => {
   const probe = probeEgressInfra({
-    fileExists: () => true,
-    systemctlShow: () => "IPAddressDeny=127.0.0.0/8\n",
+    wrapperSecure: () => true,
+    systemctlShow: () => "IPAddressDeny=any\nIPAddressAllow=::/0 160.79.104.0/21\n",
+    selfTest: () => true,
   });
-  assert.equal(probe.ipDenyConfigured, false); // faux vert refusé : pas un deny-all
+  assert.equal(probe.sliceDenyConfigured, false);
 });
 
-test("probeEgressInfra : IPAddressDeny=0.0.0.0/0 ::/0 (forme expansée de any) → containment", () => {
+test("probeEgressInfra : Anthropic CIDR manquant → anthropicAllowed false", () => {
   const probe = probeEgressInfra({
-    fileExists: () => true,
-    systemctlShow: () => "IPAddressDeny=0.0.0.0/0 ::/0\n",
+    wrapperSecure: () => true,
+    systemctlShow: () => "IPAddressDeny=any\nIPAddressAllow=localhost\n", // pas d'Anthropic
+    selfTest: () => true,
   });
-  assert.equal(probe.ipDenyConfigured, true);
+  assert.equal(probe.anthropicAllowed, false);
 });
 
-test("probeEgressInfra : IPAddressDeny=0.0.0.0/0 SEUL (IPv6 ouvert) → NON containment (Codex audit max)", () => {
+test("probeEgressInfra : self-test NON lancé si infra de base KO (pas de sudo inutile)", () => {
+  let called = false;
   const probe = probeEgressInfra({
-    fileExists: () => true,
-    systemctlShow: () => "IPAddressDeny=0.0.0.0/0\n",
+    wrapperSecure: () => false, // wrapper KO
+    systemctlShow: () => sliceOK,
+    selfTest: () => { called = true; return true; },
   });
-  assert.equal(probe.ipDenyConfigured, false); // 0.0.0.0/0 sans ::/0 = fuite IPv6
-});
-
-test("probeEgressInfra : deny=any MAIS IPAddressAllow=::/0 → NON containment (Allow gagne)", () => {
-  const probe = probeEgressInfra({
-    fileExists: () => true,
-    systemctlShow: () => "IPAddressDeny=any\nIPAddressAllow=::/0\n",
-  });
-  assert.equal(probe.ipDenyConfigured, false); // allow-all v6 ré-ouvre la sortie
-});
-
-test("probeEgressInfra : deny=any MAIS IPAddressAllow=0.0.0.0/0 → NON containment", () => {
-  const probe = probeEgressInfra({
-    fileExists: () => true,
-    systemctlShow: () => "IPAddressDeny=any\nIPAddressAllow=0.0.0.0/0\n",
-  });
-  assert.equal(probe.ipDenyConfigured, false);
-});
-
-test("probeEgressInfra : deny-all + IPAddressAllow restreint (10.0.0.0/8) → containment OK", () => {
-  const probe = probeEgressInfra({
-    fileExists: () => true,
-    systemctlShow: () => "IPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=10.0.0.0/8\n",
-  });
-  assert.equal(probe.ipDenyConfigured, true); // un allow restreint ne ré-ouvre pas tout
-});
-
-test("probeEgressInfra : drop-in absent détecté", () => {
-  const probe = probeEgressInfra({
-    fileExists: () => false,
-    systemctlShow: () => "IPAddressDeny=any\n",
-  });
-  assert.equal(probe.dropinPresent, false);
+  assert.equal(probe.selfTestOk, false);
+  assert.equal(called, false, "self-test (sudo) ne doit pas tourner si l'infra de base manque");
 });
 
 // ── assertEgressInfraUp : FAIL-CLOSED ───────────────────────────────────────
-test("assertEgressInfraUp : containment absent → throw EgressContainmentError", () => {
+test("assertEgressInfraUp : infra absente → throw EgressContainmentError", () => {
   assert.throws(
-    () => assertEgressInfraUp("claude", { fileExists: () => false, systemctlShow: () => "" }),
+    () => assertEgressInfraUp("claude", { wrapperSecure: () => false, systemctlShow: () => "", selfTest: () => false }),
     (e) => e instanceof EgressContainmentError,
   );
 });
 
-test("assertEgressInfraUp : containment vérifié → ne throw pas", () => {
+test("assertEgressInfraUp : infra complète → ne throw pas", () => {
   assert.doesNotThrow(() =>
     assertEgressInfraUp("claude", {
-      fileExists: () => true,
-      systemctlShow: () => "IPAddressDeny=any\n",
+      wrapperSecure: () => true,
+      systemctlShow: () => sliceOK,
+      selfTest: () => true,
     }),
   );
 });

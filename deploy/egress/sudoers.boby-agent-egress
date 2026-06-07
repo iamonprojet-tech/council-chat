@@ -1,0 +1,11 @@
+# Boby v1 — egress per-subprocess (refonte 7-juin). Autorise UNIQUEMENT le wrapper
+# verrouillé boby-agent-egress en root, sans mot de passe. Le wrapper ne lance que
+# claude en uid=1000 dans boby-agent.slice (pas d'escalade : payload en ubuntu).
+#
+# Installer en 0440 root:root :
+#   sudo install -o root -g root -m 0440 deploy/egress/sudoers.boby-agent-egress \
+#     /etc/sudoers.d/boby-agent-egress
+#   sudo visudo -cf /etc/sudoers.d/boby-agent-egress   # valider la syntaxe
+#
+# PAS de SETENV (le wrapper fige l'env via --setenv systemd). Wrapper SEUL (pas de joker).
+ubuntu ALL=(root) NOPASSWD: /usr/local/bin/boby-agent-egress
