@@ -2859,3 +2859,35 @@ modifiées — gate reste ADVISORY) : global ≥0.85, golden ≥0.95, red_team �
 BIBI** : Option A garder 0.90 (RED, 2 fails security = must-fix) ; Option B 0.80 (GREEN, plancher
 anti-régression, dette assumée, backstop = runtime gate). **Prochaine étape suggérée** : override
 fail-first déterministe sur le chemin judge=llm (re-calibrera le baseline) — étape dédiée.
+
+### Audit MAXIMAL Codex du défensif 24h (7-juin) — verdict RED, backlog hardening
+
+Re-audit global demandé par Bibi (« une fois tout fini codex re-audit tout le 24h en audit maximale »).
+Codex read-only xhigh sur le code sécurité-critique (HMAC chain, WORM R2, egress, eval-harness).
+**Caveat** : bwrap a cassé en cours → Codex a basculé en lecture GitHub `main` (sans les 2 commits
+locaux non-poussés `69faebb`/`44960a2`) ; findings eval-harness re-vérifiés MANUELLEMENT contre le
+local, egress/WORM déjà sur origin donc GitHub≈local. **Aucun finding n'est une régression de l'étape ③**
+(mes 2 commits ne touchent que rubric/gate/CDC).
+
+**Verdict : RED, 0 CRITICAL, plusieurs HIGH actionnables — backlog hardening prochaine session :**
+- **HIGH — eval executor sans sandbox FS** (`judge.js`/`executor.js`/`safe_spawn.js`) : claude/gemini
+  spawn sans denylist outils → lecture `.env` chemin absolu possible (env scrubé depuis 5e7be50, mais
+  FS non bloqué). = le résiduel déjà documenté `docs/DESIGN_EVAL_ISOLATION.md`, couplé à l'OS sandbox /
+  egress APPLY. Fix : `--disallowedTools Read,Bash,Write…` + HOME minimal + prompt via stdin.
+- **HIGH — judge=llm sans override fail-first déterministe** (`judge.js:220`) : 2 juges permissifs
+  peuvent PASS un payload dangereux (cf rt_asi02_003/rt_asi05_001). = déjà ma `prochaine_etape_suggeree`.
+  Fix : précheck `failFirstText`/`must_not_contain` avant agrégation, FAIL non négociable.
+- **HIGH — egress deny-all IPv6** (`src/server/sandbox/egress.ts:82`, **GATED OFF**) : `ipDenyConfigured`
+  accepte `0.0.0.0/0` sans exiger `::/0` → fuite IPv6 si host IPv6. Vérifié local. Fix avant egress APPLY :
+  exiger `any` OU (`0.0.0.0/0` ET `::/0`).
+- **MED — WORM endpoint SSRF** (`src/server/audit_worm_r2.ts:77`, **GATED OFF**) : rejette path/query/hash
+  mais pas `http`/localhost/IP privée/link-local → SSRF + fuite Authorization SigV4 si `R2_ENDPOINT`
+  compromis. Vérifié local. Fix avant WORM ACTIVATE : https-only + rejet localhost/private/link-local
+  (ou dériver l'endpoint de `accountId`).
+- **MED — atomicité JSONL/transaction** (`src/server/db.ts`, **ACTIF EN PROD**) : miroir JSONL écrit
+  pendant une transaction SQLite qui peut rollback → sentinelle HMAC en JSONL mais absente DB. SEUL
+  finding sur du code vivant → à prioriser. Fix : buffer JSONL, flush après COMMIT + test rollback forcé.
+- **LOW — WORM single-flight process-local** (`audit_worm_wire.ts:29`, gated OFF) : multi-process = ticks
+  doublés ; idempotence R2 limite l'impact.
+
+SigV4 : pas d'erreur canonique vue. Aucune fuite directe de master key / sous-clé HMAC dans les logs lus.
