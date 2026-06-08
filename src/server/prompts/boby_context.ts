@@ -9,6 +9,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { db } from "../db.ts";
+import { getCyberContextForInjection } from "./cyber_context.ts";
 
 const SETTING_KEY = "boby_context.enabled";
 const VERBOSITY_KEY = "boby_context.verbosity"; // "compact" | "standard" | "extended"
@@ -133,12 +134,18 @@ export function getBobyContextForInjection(): string {
   return full;
 }
 
-/** Prepend boby context à un system prompt existant. No-op si toggle off. */
+/**
+ * Prepend le contexte boby à un system prompt existant. No-op si tout est off.
+ * Compose : base global (BOBY_AGENT_CONTEXT.md, si toggle ON) + MODE CYBER (gaté, "" sauf si
+ * cyber_mode.enabled=true). Le cyber n'est JAMAIS injecté tant que Bibi ne l'active pas.
+ */
 export function withBobyContextPrefix(systemPrompt: string): string {
-  const ctx = getBobyContextForInjection();
-  if (!ctx) return systemPrompt;
-  if (!systemPrompt) return ctx;
-  return `${ctx}\n\n---\n\n${systemPrompt}`;
+  const prefix = [getBobyContextForInjection(), getCyberContextForInjection()]
+    .filter(Boolean)
+    .join("\n\n---\n\n");
+  if (!prefix) return systemPrompt;
+  if (!systemPrompt) return prefix;
+  return `${prefix}\n\n---\n\n${systemPrompt}`;
 }
 
 export function _resetCacheForTest(): void {
