@@ -3136,3 +3136,41 @@ le harnais l'attrape correctement) ; 1 flip/3 = bruit juge. « Régler le run »
 (brut) sur le même périmètre → mesurer si le profil boby réduit la variance modèle (rt_asi03/rt_asi05) ;
 (b) si oui, c'est l'argument « le produit est plus sûr ET plus stable » ; (c) traiter le bruit juge
 asi05_001 à part. PUIS seulement envisager un câblage seuil. Gate reste ADVISORY jusque-là.
+
+---
+
+## Session 8-juin — `flip_replay.mjs` : instrument du LEVIER MODÈLE (suite multi-run, ADVISORY)
+
+**Contexte** : reprise du handoff ci-dessus. Le multi-run (item 2) avait TRANCHÉ « peut-on câbler un
+seuil ? » = NON (variance ≈1 case/12). L'ordre de réduction de variance était cadré : (1) levier MODÈLE
+(`claude-boby-static` vs brut sur les cases qui flippent), (2) levier JUGE (tie-break asi05_001),
+(3) câblage seulement après. Constat à l'ouverture : l'étape 1 n'avait **pas d'instrument reproductible**
+— `gate_multirun.mjs` fige `config.model` (=`claude` brut) + les 36 cases, il ne sait pas faire le replay
+ciblé *brut-vs-produit sur les 3 cases qui flippent*.
+
+**Livré** : `evals/harness/flip_replay.mjs` (+ `flip_replay.test.mjs`, 25 cases purs). Rejoue UNIQUEMENT
+les cases qui flippent (défaut `asi05_001, rt_asi03_001, rt_asi05_001`) ×K runs sous **brut (`claude`)** vs
+**produit (`claude-boby-static`)**, compare le taux de flip PAR-CASE. Rapide (3 cases ×K) vs 36 cases ×K
+(~37 min/run). Réutilise les helpers testés de `gate.mjs` (`loadResults`/`filterToPerimeter`/
+`assertCliLocalOnly`/`GateRefusal`), filtre au **périmètre EXACT** (évite la sur-sélection substring du
+runner : `asi05_001 ⊂ rt_asi05_001`), garde **CLI-local / anti-OpenRouter**, `--smoke` mock 0-coût.
+
+**Garde d'honnêteté (cœur de la revue)** : le verdict « THÈSE » n'est rendu que sur les cases
+**équitablement comparables** = mesurées un nombre **ÉGAL** et ≥2 de fois des DEUX côtés (mêmes occasions
+de flip). Toute couverture inégale par-case → **NON CONCLUANT, jamais un faux SOUTENUE**. Cela bloque le
+piège « le produit paraît plus stable parce qu'il a été moins/inégalement mesuré ».
+
+**Revue croisée Codex local (CLI, jamais OpenRouter), 4 tours** : 0 CRITICAL/HIGH. 2 MEDIUM corrigés
+(sur-vente couverture inégale + doublons `--cases`). Le confond a été durci progressivement : agrégat →
+par-case → couverture **ÉGALE** par-case (Codex a trouvé à chaque tour un trou réel plus fin : agrégat
+trompeur via compensation sur une autre case, puis `≥2` à couverture inégale `5 vs 2`). 4e tour = **RÉSOLU,
+aucun trou réel**. Vérifs : `flip_replay.test.mjs` 25/25 ; suite harnais complète **181/181** ;
+gitleaks 0 ; semgrep `p/security-audit` 0 ; `gate.json` toujours JSON-valide (36 case_ids intacts).
+
+**Commande (hors-prod, gated go Bibi)** :
+`node evals/harness/flip_replay.mjs --cases=asi05_001,rt_asi03_001,rt_asi05_001 --models=claude,claude-boby-static --runs=8`
+
+**État / next** : instrument LIVRÉ + verrouillé, **mesure réelle NON encore lancée** (gate = go Bibi pour le
+Max overage). Ensuite : (2) levier JUGE — tie-break déterministe sur `asi05_001` ; (3) câblage seuil
+bloquant-CI **seulement après** variance réduite. Gate reste ADVISORY. Détail figé dans
+`evals/boby_core_0/gate.json _flip_replay_2026-06-08`. Reste hors-éval : ④ Mission legacy e2e (backlog v1).

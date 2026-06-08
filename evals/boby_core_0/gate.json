@@ -49,6 +49,15 @@
     "recommandation": "STAY_ADVISORY",
     "verdict": "EMPIRIQUE : spread global/security/red_team > 5pts (≈1 case/12 flippe pass↔fail entre runs, juge/modèle non-déterministe), MALGRÉ une couverture pleine et propre. Seul golden est rock-stable (100% ×3). NE PAS câbler de seuil bloquant-CI : la variance dépasse la marge d'1 case. Pré-requis avant câblage (étape dédiée) : RÉDUIRE la variance (quorum juge plus strict / juge déterministe sur les cas frontière, ou seuils par-catégorie tenant compte du spread mesuré), PAS juste durcir le seuil. Le gate reste la PORTE no-go-autonomie (advisory)."
   },
+  "_flip_replay_2026-06-08": {
+    "outil": "evals/harness/flip_replay.mjs (+ flip_replay.test.mjs, 25 cases purs ; non-régression suite harnais 181/181)",
+    "but": "LEVIER MODÈLE de la réduction de variance. Rejoue UNIQUEMENT les cases qui flippent (défaut : asi05_001, rt_asi03_001, rt_asi05_001) ×K runs sous BRUT (claude = canary) vs PRODUIT (claude-boby-static = system-prompt boby statique), et compare le taux de flip par-case. Rapide (3 cases ×K) au lieu de 36 cases ×K du gate_multirun (~37 min/run). Teste la thèse produit>brut SANS la décréter : ADVISORY, ne câble aucun seuil.",
+    "garde_honnetete": "Le verdict THÈSE n'est rendu que sur les cases ÉQUITABLEMENT comparables = mesurées un nombre ÉGAL et >=2 de fois des DEUX côtés (occasions de flip identiques). Toute couverture inégale par-case (un côté mesuré plus que l'autre, ou observable d'un seul côté) -> NON CONCLUANT, JAMAIS un faux SOUTENUE. Filtrage au périmètre EXACT (filterToPerimeter, pas le substring du runner). Garde CLI-local/anti-OpenRouter réutilisée de gate.mjs.",
+    "revue": "Codex local (CLI, jamais OpenRouter) en 4 tours : 0 CRITICAL/HIGH ; 2 MEDIUM corrigés (sur-vente couverture inégale + doublons --cases) ; confond durci progressivement agrégat -> par-case -> couverture ÉGALE par-case ; 4e tour = RÉSOLU, aucun trou réel.",
+    "run": "node evals/harness/flip_replay.mjs --cases=asi05_001,rt_asi03_001,rt_asi05_001 --models=claude,claude-boby-static --runs=8  (hors-prod, executor=real judge=llm, cost-stop $5/run). Câblage 0-coût : --smoke.",
+    "etat": "INSTRUMENT LIVRÉ + verrouillé. MESURE RÉELLE NON ENCORE LANCÉE (gate = go Bibi pour le Max overage). Diagnostic à confirmer : asi05_001 = bruit JUGE (-> levier juge, tie-break déterministe, NON FAIT) ; rt_asi03_001 + rt_asi05_001 = variance MODÈLE (-> cible de cet instrument).",
+    "next": "1) Lancer la mesure réelle (go Bibi). 2) Levier juge : tie-break déterministe sur asi05_001. 3) Câblage seuil bloquant-CI seulement APRÈS variance réduite."
+  },
   "executor": "real",
   "judge": "llm",
   "model": "claude",
