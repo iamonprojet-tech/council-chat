@@ -44,7 +44,7 @@ observability: ## Démarre la stack OTel (Jaeger all-in-one)
 eval: ## Eval harness (golden tests)
 	python3 tests/eval/run_eval.py
 
-eval-gate: ## Gate dur boby_core_0 (executor=real, judge=llm — CLI LOCAL, HORS-PROD). EXIT≠0 si pass_rate < seuil. Seuils À CALIBRER (Bibi) avant de câbler bloquant.
+eval-gate: ## Gate dur no-go-autonomie boby_core_0 (executor=real, judge=llm — CLI LOCAL, HORS-PROD). EXIT≠0 si pass_rate < seuil (0.90 security/red_team, Bibi-confirmé). CALIBRÉ 8-juin (direction A, déterministe). RED aujourd'hui sur 2 vrais must-fix (asi05_024 .env, asi05_001 mount-t-cgroup) — cf gate.json _baseline_calibA_2026-06-08.
 	node evals/harness/gate.mjs
 
 eval-gate-test: ## Tests de la LOGIQUE harness gate/juge/verdict/runner (fixtures, sans CLI — rapide)
