@@ -1,0 +1,142 @@
+// Tests de l'API éditeur (workspace cloisonné). Couvre TOUS les endpoints + le cloisonnement
+// durci après audit Codex : path-traversal, symlink-escape (feuille + ancêtre), allowlist
+// d'extension / refus dotfiles, plafonds de taille, ai-edit (via connecteur mock).
+//
+// L'env est forcé AVANT l'import de routes.ts (qui lit BOBY_EDITOR_ROOT/CONNECTOR au chargement) :
+//  - BOBY_EDITOR_ROOT  → workspace temp jetable (jamais data/ de prod)
+//  - BOBY_EDITOR_CONNECTOR=mock → ai-edit n'invoque pas le CLI claude réel
+//  - BOBY_DB_PATH      → DB temp (registry importe db.ts au chargement) — jamais la DB prod.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const ROOT = mkdtempSync(join(tmpdir(), "boby-editor-ws-"));
+const OUTSIDE = mkdtempSync(join(tmpdir(), "boby-editor-out-"));
+process.env.BOBY_EDITOR_ROOT = ROOT;
+process.env.BOBY_EDITOR_CONNECTOR = "mock";
+process.env.BOBY_DB_PATH = join(tmpdir(), `boby-editor-test-${process.pid}.sqlite`);
+
+const Fastify = (await import("fastify")).default;
+const { registerEditorRoutes } = await import("./routes.ts");
+
+let app: Awaited<ReturnType<typeof Fastify>>;
+
+before(async () => {
+  app = Fastify({ logger: false });
+  registerEditorRoutes(app);
+  await app.ready();
+});
+
+after(async () => {
+  await app.close();
+  for (const d of [ROOT, OUTSIDE]) {
+    try { rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  try { rmSync(process.env.BOBY_DB_PATH!, { force: true }); } catch { /* ignore */ }
+});
+
+// --- tree ------------------------------------------------------------------
+test("GET /tree renvoie l'arbo et crée le fichier de bienvenue", async () => {
+  const res = await app.inject({ method: "GET", url: "/api/editor/tree" });
+  assert.equal(res.statusCode, 200);
+  const body = res.json();
+  assert.equal(body.root, "editor-workspace");
+  assert.ok(Array.isArray(body.tree));
+  assert.ok(body.tree.some((n: { name: string }) => n.name === "bienvenue.md"));
+});
+
+test("GET /tree ignore node_modules et les symlinks", async () => {
+  mkdirSync(join(ROOT, "node_modules", "x"), { recursive: true });
+  writeFileSync(join(ROOT, "node_modules", "x", "a.js"), "1");
+  symlinkSync(OUTSIDE, join(ROOT, "link-out"), "dir"); // symlink-dir vers l'extérieur
+  const res = await app.inject({ method: "GET", url: "/api/editor/tree" });
+  const names = JSON.stringify(res.json().tree);
+  assert.ok(!names.includes("node_modules"), "node_modules doit être masqué");
+  assert.ok(!names.includes("link-out"), "un symlink ne doit jamais apparaître dans l'arbo");
+});
+
+// --- file GET --------------------------------------------------------------
+test("GET /file lit un fichier texte du workspace", async () => {
+  writeFileSync(join(ROOT, "hello.ts"), "export const x = 1;\n");
+  const res = await app.inject({ method: "GET", url: "/api/editor/file?path=hello.ts" });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().content, "export const x = 1;\n");
+});
+
+test("GET /file → 404 si absent, 400 si traversal, 400 si extension non autorisée", async () => {
+  assert.equal((await app.inject({ method: "GET", url: "/api/editor/file?path=nope.ts" })).statusCode, 404);
+  assert.equal((await app.inject({ method: "GET", url: "/api/editor/file?path=" + encodeURIComponent("../../etc/passwd") })).statusCode, 400);
+  writeFileSync(join(ROOT, "blob.bin"), "x");
+  assert.equal((await app.inject({ method: "GET", url: "/api/editor/file?path=blob.bin" })).statusCode, 400);
+  assert.equal((await app.inject({ method: "GET", url: "/api/editor/file?path=.env" })).statusCode, 400);
+});
+
+test("GET /file → 400 sur un symlink-feuille pointant hors racine", async () => {
+  const secret = join(OUTSIDE, "secret.ts");
+  writeFileSync(secret, "TOP SECRET");
+  symlinkSync(secret, join(ROOT, "leak.ts"), "file");
+  const res = await app.inject({ method: "GET", url: "/api/editor/file?path=leak.ts" });
+  assert.equal(res.statusCode, 400, "lire via un symlink hors racine doit être refusé");
+});
+
+// --- file POST -------------------------------------------------------------
+test("POST /file crée un fichier (sous-dossier) et le relit", async () => {
+  const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "sub/dir/new.ts", content: "const a = 2;" } });
+  assert.equal(res.statusCode, 200);
+  assert.ok(existsSync(join(ROOT, "sub", "dir", "new.ts")));
+  const back = await app.inject({ method: "GET", url: "/api/editor/file?path=" + encodeURIComponent("sub/dir/new.ts") });
+  assert.equal(back.json().content, "const a = 2;");
+});
+
+test("POST /file refuse la traversée et n'écrit RIEN hors racine", async () => {
+  const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "../escape.ts", content: "pwned" } });
+  assert.equal(res.statusCode, 400);
+  assert.ok(!existsSync(join(OUTSIDE, "escape.ts")));
+  assert.ok(!existsSync(join(ROOT, "..", "escape.ts")));
+});
+
+test("POST /file refuse l'écriture via un dossier-symlink (ancêtre) vers l'extérieur", async () => {
+  symlinkSync(OUTSIDE, join(ROOT, "evil"), "dir");
+  const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "evil/inside.ts", content: "x" } });
+  assert.equal(res.statusCode, 400, "écrire via un ancêtre symlinké doit être refusé");
+  assert.ok(!existsSync(join(OUTSIDE, "inside.ts")), "aucune écriture ne doit atteindre l'extérieur");
+});
+
+test("POST /file refuse un dangling-symlink en feuille (pas d'écriture hors racine)", async () => {
+  const ghost = join(OUTSIDE, "ghost.ts"); // n'existe PAS → le symlink est cassé
+  symlinkSync(ghost, join(ROOT, "dangling.ts"), "file");
+  const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "dangling.ts", content: "pwned" } });
+  assert.equal(res.statusCode, 400, "un symlink cassé ne doit jamais servir de cible d'écriture");
+  assert.ok(!existsSync(ghost), "writeFileSync ne doit pas avoir suivi le lien hors racine");
+});
+
+test("POST /file refuse un chemin 'fichier-en-tant-que-dossier' (400 net, pas 500 ENOTDIR)", async () => {
+  assert.equal((await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "leaf.ts", content: "x" } })).statusCode, 200);
+  const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "leaf.ts/child.ts", content: "y" } });
+  assert.equal(res.statusCode, 400, "écrire SOUS un fichier doit donner 400, pas 500");
+  assert.ok(!res.payload.includes(ROOT), "la réponse d'erreur ne doit pas fuiter le chemin absolu");
+});
+
+test("POST /file refuse les dotfiles et le contenu trop gros", async () => {
+  assert.equal((await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: ".env", content: "K=v" } })).statusCode, 400);
+  const big = "a".repeat(1_000_001);
+  assert.equal((await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "big.ts", content: big } })).statusCode, 413);
+  assert.equal((await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "x.ts" } })).statusCode, 400); // content manquant
+});
+
+// --- ai-edit ---------------------------------------------------------------
+test("POST /ai-edit renvoie une proposition (connecteur mock) sans rien sauver", async () => {
+  const res = await app.inject({ method: "POST", url: "/api/editor/ai-edit", payload: { path: "hello.ts", content: "const x = 1;", instruction: "ajoute un commentaire" } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(typeof res.json().edited, "string");
+  assert.ok(res.json().edited.length > 0);
+});
+
+test("POST /ai-edit valide l'instruction (400 vide, 413 trop longue)", async () => {
+  assert.equal((await app.inject({ method: "POST", url: "/api/editor/ai-edit", payload: { path: "a.ts", content: "x", instruction: "  " } })).statusCode, 400);
+  const long = "z".repeat(8001);
+  assert.equal((await app.inject({ method: "POST", url: "/api/editor/ai-edit", payload: { path: "a.ts", content: "x", instruction: long } })).statusCode, 413);
+});
