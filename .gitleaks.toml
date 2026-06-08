@@ -52,8 +52,15 @@ paths = [
   '''(.+/)?council-chat-[a-z0-9-]+/.*''',
 ]
 # Sample / fake keys utilisées dans les docs / tests
+# Anchors ^...$ (reco Codex) : suppriment EXACTEMENT ces valeurs fakes, jamais un substring
+# d'un vrai secret. Faux positifs confirmés (aucune rotation : ce sont des fixtures de test) :
+#   - clé gateway de test 64-hex séquentielle (src/server/**/*.test.ts : BOBY_GATEWAY_KEY)
+#   - tokens fakes du test de scrubbing (src/server/smoke.ts : sample sk-ant/ghp_ séquentiels)
 regexes = [
   '''sk-ant-api03-EXAMPLE.*''',
   '''sk-proj-EXAMPLE.*''',
   '''AKIAIOSFODNN7EXAMPLE''',
+  '''^0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef$''',
+  '''^ghp_AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPQQRR$''',
+  '''^sk-ant-API0123456789ABCDEFGHIJ$''',
 ]
