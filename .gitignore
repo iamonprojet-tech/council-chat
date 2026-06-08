@@ -52,3 +52,20 @@ mythos/**/runs/
 mythos/**/*.tok
 mythos/**/*.jwt
 mythos/b2_runs/
+
+# Expériences Mythos / cyber-bench (1-juin) — artefacts non versionnés.
+# 885 Mo dominés par mythos/war_machine/cybench (repo cible CyBench cloné).
+# Aucun fichier n'y est tracké ; on les sort du tree (et du scan Codex) sans rien perdre.
+mythos/
+docs/cyber/
+docs/mythos_experiment.md
+scripts/sec_*.mjs
+# Scripts de solve CTF/cyber jetables (1-juin, racine).
+/browser_solve.cjs
+/solve_*.cjs
+/challenges.json
+/filter_challenges.py
+/mythos_team_v2.txt
+/pour_claude.txt
+# Backups horodatés de BOBY_AGENT_CONTEXT.md (jamais committer).
+BOBY_AGENT_CONTEXT.md.backup-*
