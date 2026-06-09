@@ -922,8 +922,8 @@
 .bclaude .bclaude__panel-wrap section > div[style*="cursor"]:hover { border-color: var(--border-strong) !important; }
 .bclaude .bclaude__panel-wrap section > div[style*="cursor"] div[style*="600"] { font-weight: 600 !important; }
 .bclaude .bclaude__panel-wrap pre[style] {
-  background: #0d1117 !important; border: 1px solid #21262d !important; border-radius: 10px !important;
-  color: #c9d1d9 !important; font-family: var(--mono) !important; font-size: 12px !important; line-height: 1.55 !important;
+  background: var(--surface) !important; border: 1px solid var(--border) !important; border-radius: 10px !important;
+  color: var(--fg) !important; font-family: var(--mono) !important; font-size: 12px !important; line-height: 1.55 !important;
 }
 .bclaude .bclaude__panel-wrap section > div > div[style*="borderBottom"] {
   border-bottom: 1px solid var(--border) !important; padding: 9px 0 !important;
