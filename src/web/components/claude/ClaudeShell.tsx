@@ -288,7 +288,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
           </>
         ) : (
-          <div className="bclaude__panel-wrap">{props.legacyPanel}</div>
+          <div className={`bclaude__panel-wrap${props.activeNav === "editor" ? " bclaude__panel-wrap--full" : ""}`}>{props.legacyPanel}</div>
         )}
       </div>
 

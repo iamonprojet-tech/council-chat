@@ -1063,3 +1063,41 @@
 /* réserver l'espace de la barre repliée (32px) pour ne rien masquer */
 .bclaude__scroll, .bclaude__panel-wrap, .bclaude__sys { padding-bottom: 36px; }
 .bclaude__dock { padding-bottom: 44px; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   UNIFICATION claude.ai : MÊME police + MÊME colonne centrée partout.
+   Cause des "typos différentes" = panneaux legacy en Inter/JetBrains.
+   Cause du "décalé/pas centré" = chaque panneau a sa largeur/padding.
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude {
+  --font-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', monospace;
+  --cc-mono: 'Geist Mono', ui-monospace, monospace;
+}
+.bclaude, .bclaude .font-sans, .bclaude input, .bclaude textarea, .bclaude select, .bclaude button { font-family: var(--font-sans); }
+.bclaude .font-mono, .bclaude .mono, .bclaude code, .bclaude pre, .bclaude kbd { font-family: var(--font-mono); }
+.bclaude .serif, .bclaude__hero-h, .bclaude__hero-sub, .bclaude__brand-name, .bclaude__logo,
+.bclaude__card-t, .bclaude__crumbs b, .bclaude__ring-num { font-family: var(--serif); }
+
+/* Colonne unique CENTRÉE pour TOUS les onglets non-chat (fin du décalage). */
+.bclaude__panel-wrap { display: block; }
+.bclaude__panel-wrap > * {
+  max-width: 880px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  padding: 30px 34px 96px !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+}
+
+/* Onglets « outil » plein-écran (éditeur de code) : pas de colonne centrée 880 */
+.bclaude__panel-wrap--full > * {
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  height: 100% !important;
+}
+/* Marketplace : icône recherche ne chevauche pas le placeholder */
+.bclaude .connectors-marketplace header input { padding-left: 38px !important; }
+/* Projets : titres longs sur 2 lignes max */
+.bclaude .project-dashboard h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
