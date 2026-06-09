@@ -566,7 +566,7 @@ export default function BobyClaudeThemeV2() {
                 boby<span style={{ color: 'var(--fg-subtle)' }} className="italic font-normal">.</span>
               </h1>
               <p className="serif italic text-lg md:text-2xl mt-2 md:mt-3" style={{ color: 'var(--fg-muted)' }}>
-                command center
+                centre de commande
               </p>
               <p className="mt-5 md:mt-7 text-[15px] md:text-[17px] leading-[1.55] max-w-xl" style={{ color: 'var(--fg-muted)' }}>
                 Pilote tes agents depuis un seul cockpit. Active des participants, choisis un mode, lance le débat.
