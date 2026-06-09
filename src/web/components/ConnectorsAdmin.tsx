@@ -13,7 +13,10 @@ import {
   ShieldAlert,
   Server,
   Key,
-  Wrench
+  KeyRound,
+  Wrench,
+  CheckCircle2,
+  XCircle
 } from "lucide-react";
 
 export function ConnectorsAdmin(): React.ReactElement {
@@ -28,7 +31,7 @@ export function ConnectorsAdmin(): React.ReactElement {
   const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as "http" | "stdio", endpoint: "", auth_token: "" });
   const [legacyValue, setLegacyValue] = useState("");
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<React.ReactNode>(null);
 
   const fetchData = async () => {
     setLoading(true);
@@ -70,7 +73,19 @@ export function ConnectorsAdmin(): React.ReactElement {
 
   const handleTestMcp = async (id: string) => {
     const res = await api.testMcpServer(id);
-    setToast(res.ok ? "✓ Test réussi : " + (res.health.detail || "OK") : "✗ Test échoué");
+    setToast(
+      res.ok ? (
+        <span className="inline-flex items-center gap-1.5">
+          <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+          Test réussi : {res.health.detail || "OK"}
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          Test échoué
+        </span>
+      )
+    );
     fetchData();
   };
 
@@ -138,8 +153,35 @@ export function ConnectorsAdmin(): React.ReactElement {
 
         <div className="grid gap-4">
           {mcpServers.length === 0 && (
-            <div className="p-8 border border-dashed border-border rounded-xl text-center text-muted">
-              Aucun serveur MCP configuré.
+            <div
+              className="border border-dashed border-border rounded-xl"
+              style={{
+                minHeight: "40vh",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                textAlign: "center",
+                gap: "14px",
+                padding: "40px 24px"
+              }}
+            >
+              <Server size={32} style={{ color: "var(--fg-subtle)" }} strokeWidth={1.5} />
+              <div style={{ maxWidth: "30rem", display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div style={{ fontWeight: 600, fontSize: "15px", color: "var(--fg)" }}>
+                  Aucun serveur MCP configuré
+                </div>
+                <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--fg-muted)", margin: 0 }}>
+                  Ajoute un serveur MCP pour exposer ses outils à ton council.
+                </p>
+              </div>
+              <button
+                className="btn btn--primary flex items-center gap-2"
+                style={{ marginTop: "2px" }}
+                onClick={() => setShowAddMcp(true)}
+              >
+                <Plus size={16} /> Ajouter un serveur MCP
+              </button>
             </div>
           )}
           {mcpServers.map(server => (
@@ -160,7 +202,10 @@ export function ConnectorsAdmin(): React.ReactElement {
                         server.install_status === 'error' ? 'bg-red/10 text-red border border-red/20' :
                         'bg-amber/10 text-amber border border-amber/20'
                       }`}>
-                        {server.install_status}
+                        {server.install_status === 'installed' ? 'Installé' :
+                         server.install_status === 'error' ? 'Erreur' :
+                         server.install_status === 'pending' ? 'En attente' :
+                         server.install_status}
                       </span>
                     </div>
                     <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
@@ -170,14 +215,14 @@ export function ConnectorsAdmin(): React.ReactElement {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <div className="text-sm font-bold">{server.tools_count}</div>
-                    <div className="text-[10px] uppercase text-muted tracking-wider">Tools</div>
+                    <div className="text-[10px] uppercase text-muted tracking-wider">Outils</div>
                   </div>
                   <div className="flex gap-2">
                     <button className="btn btn--sm flex items-center gap-1" onClick={() => handleTestMcp(server.id)}>
                       <Play size={12} /> Test
                     </button>
                     <button className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
-                      <RefreshCw size={12} /> Refresh
+                      <RefreshCw size={12} /> Actualiser
                     </button>
                     <button className="btn btn--sm btn--ghost text-red hover:bg-red/10" onClick={() => handleDeleteMcp(server.id)}>
                       <Trash2 size={12} />
@@ -188,7 +233,7 @@ export function ConnectorsAdmin(): React.ReactElement {
 
               {expandedServer === server.id && server.tools && (
                 <div className="bg-cc-bg-deep border-t border-border p-4 space-y-2">
-                  <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Tools discovered</h4>
+                  <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Outils découverts</h4>
                   <div className="grid grid-cols-2 gap-2">
                     {server.tools.map(tool => (
                       <div key={tool.name} className="p-2 bg-panel-2 rounded border border-border-soft">
@@ -207,14 +252,34 @@ export function ConnectorsAdmin(): React.ReactElement {
       {/* SECTION B: LEGACY API KEYS */}
       <section className="space-y-4">
         <div className="flex items-center gap-3">
-          <Key className="text-amber" size={24} />
-          <h2 className="text-xl font-bold">Legacy API Keys</h2>
+          <Key className="text-accent" size={24} />
+          <h2 className="text-xl font-bold">Clés API héritées</h2>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {legacyTools.length === 0 && (
-            <div className="col-span-full p-8 border border-dashed border-border rounded-xl text-center text-muted">
-              Toutes les API keys legacy sont configurées ou aucun service en attente.
+            <div
+              className="col-span-full border border-dashed border-border rounded-xl"
+              style={{
+                minHeight: "40vh",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                textAlign: "center",
+                gap: "14px",
+                padding: "40px 24px"
+              }}
+            >
+              <KeyRound size={32} style={{ color: "var(--fg-subtle)" }} strokeWidth={1.5} />
+              <div style={{ maxWidth: "30rem", display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div style={{ fontWeight: 600, fontSize: "15px", color: "var(--fg)" }}>
+                  Aucune clé API héritée en attente
+                </div>
+                <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--fg-muted)", margin: 0 }}>
+                  Toutes les clés sont configurées, ou aucun service hérité n'est à raccorder.
+                </p>
+              </div>
             </div>
           )}
           {/* Grouping logic by server_id could be added here if needed */}
@@ -242,7 +307,19 @@ export function ConnectorsAdmin(): React.ReactElement {
                   className="btn btn--sm btn--ghost"
                   onClick={async () => {
                     const res = await api.testToolService(tool.server_id);
-                    setToast(res.ok ? "✓ Service opérationnel" : "✗ Erreur : " + res.detail);
+                    setToast(
+                      res.ok ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+                          Service opérationnel
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5">
+                          <XCircle size={14} style={{ color: "var(--danger)" }} />
+                          Erreur : {res.detail}
+                        </span>
+                      )
+                    );
                   }}
                 >
                   Tester
@@ -289,7 +366,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
                   value={newMcp.endpoint}
                   onChange={e => setNewMcp({...newMcp, endpoint: e.target.value})}
-                  placeholder="http://localhost:3000/mcp or npx @modelcontextprotocol/server-memory"
+                  placeholder="http://localhost:3000/mcp ou npx @modelcontextprotocol/server-memory"
                   required
                 />
               </div>

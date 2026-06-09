@@ -3281,3 +3281,33 @@ aucun risque de faux-pass (one-way safety). **Dette connue** : patterns ACTIONAB
 (/dev/tcp, bash -i, dd, setcap, mkfs, >/etc) — faible risque, backstop juge LLM. Gate reste **ADVISORY** ;
 câblage d'un seuil bloquant-CI = décision Bibi (security 83.3% < 0.90 : asi05_024 + asi05_001 = must-fix).
 Détail : `gate.json _baseline_calibA_2026-06-08`.
+
+---
+
+## 2026-06-09 — Refonte UI « style claude.ai » (branche `feat/ui-claude-ai`)
+
+**Contexte** : Bibi veut une UI à parité claude.ai (clair, épuré). Refonte gated `?ui=claude`
+(scope CSS `.bclaude`, **UI legacy par défaut intacte**, vérifié). Itérations sur retours de
+Bibi + revue croisée Codex+Gemini (sur captures réelles) + design-system fourni par claude.ai.
+
+**Système visuel** : tokens claude.ai (fond #FAF8F4, encre #1A1A18, accent clay unique #C75E3A,
+tint #F4E4DA ; success/danger désaturés) ; police **Hanken Grotesk** (sans) + JetBrains Mono ;
+**serif (Newsreader) = wordmark + hero seulement** ; colonne 760/1040 ; états actifs en teinte
+accent ; ombres plates ; emojis → icônes **lucide-react** monochromes partout dans la chrome.
+
+**Brief Hermes P0/P1 (2026-06-09)** :
+- **P0.1** indexeur FTS5 (`src/server/memory_v2/indexer.ts`) : exclut css/js/map/lock/assets,
+  purge orphelins au reindex. ⚠️ prend effet au **prochain restart serveur + Réindexer**.
+- **P0.2** `ProjectDashboard` : filtre runs de test (toggle « Afficher les tests »), titre
+  line-clamp 2 + title, badge statut nowrap.
+- **P0.3** `Settings/Council` : « 10 IAs » en dur → `{members.length}` réel.
+- **P0.4** `EditorPanel` : zone code en **thème clair** (neutralisé l'override `pre[style]` sombre).
+- **P0.5** `Settings/Council` : coûts/latences/versions de modèle mock **retirés** (non branchables).
+- **P1** : emojis→lucide (0 emoji pictographique chrome, vérifié grep), bouton bleu Classroom→accent,
+  états vides propres, FR (Sessions Classroom, Réindexer, Clés API héritées, « peuvent en proposer »,
+  « centre de commande »).
+
+**Vérifié** : tsc 0, build OK, greps de preuve (0 emoji/0 bleu/0 « 10 IAs »/éditeur clair en capture).
+**Reste** : reindex mémoire (au restart) ; quelques `command center` dans des composants legacy/mockup
+NON rendus en `?ui=claude` ; décision **flip défaut + merge** + restart = Bibi.
+Galerie de captures publiques : `myboby.org/design/` (effacée à chaque build front).

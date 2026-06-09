@@ -1,0 +1,1331 @@
+/* ============================================================================
+   claude.css — refonte UI « style claude.ai » (clair, chaud, épuré).
+   Tout est scopé sous `.bclaude` pour ne JAMAIS toucher le thème sombre legacy
+   (styles.css). Activée via ?ui=claude, puis basculée par défaut une fois validée.
+   Palette : ivoire chaud + encre + accent corail (clay), serif Newsreader,
+   sans Geist. Clair par défaut, `.bclaude.dark` pour le mode sombre chaud.
+   ============================================================================ */
+
+.bclaude {
+  /* — light (défaut) — */
+  --bg:         oklch(0.974 0.018 80);
+  --surface:    oklch(0.992 0.008 80);
+  --surface-2:  oklch(0.955 0.018 80);
+  --surface-3:  oklch(0.930 0.020 75);
+  --fg:         oklch(0.255 0.020 60);
+  --fg-muted:   oklch(0.480 0.020 60);
+  --fg-subtle:  oklch(0.620 0.014 60);
+  --border:     oklch(0.895 0.014 70);
+  --border-strong: oklch(0.800 0.018 65);
+  --primary:    oklch(0.620 0.110 40);
+  --primary-hover: oklch(0.575 0.115 40);
+  --primary-fg: oklch(0.990 0.010 80);
+  --primary-tint: color-mix(in oklch, var(--primary) 12%, transparent);
+  --success:    oklch(0.520 0.110 150);
+  --danger:     oklch(0.550 0.180 25);
+  --idle:       oklch(0.640 0.020 60);
+
+  --serif: 'Newsreader', 'Iowan Old Style', Palatino, serif;
+  --sans:  'Geist', 'Inter', -apple-system, system-ui, sans-serif;
+  --mono:  'Geist Mono', ui-monospace, 'SF Mono', monospace;
+  --ease:  cubic-bezier(0.32, 0.72, 0, 1);
+
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-feature-settings: "ss01", "cv11";
+  font-size: 14px;
+  overflow: hidden;
+}
+.bclaude.bclaude--sys { grid-template-columns: 280px 1fr 332px; }
+.bclaude.bclaude--nosidebar { grid-template-columns: 0 1fr; }
+
+.bclaude.dark {
+  --bg:         oklch(0.205 0.006 70);
+  --surface:    oklch(0.235 0.007 70);
+  --surface-2:  oklch(0.270 0.008 70);
+  --surface-3:  oklch(0.305 0.009 70);
+  --fg:         oklch(0.945 0.014 80);
+  --fg-muted:   oklch(0.700 0.012 75);
+  --fg-subtle:  oklch(0.540 0.010 75);
+  --border:     oklch(0.320 0.010 72);
+  --border-strong: oklch(0.410 0.012 72);
+  --primary:    oklch(0.720 0.140 45);
+  --primary-hover: oklch(0.770 0.150 45);
+  --primary-fg: oklch(0.180 0.020 60);
+}
+
+/* ── Remap des variables LEGACY (styles.css) dans le scope ──────────────
+   Les panneaux réutilisés (Projet, Réglages, Connecteurs, Marketplace, Moteur…)
+   sont stylés avec les variables du thème sombre legacy (--panel, --text,
+   --accent…). On les redirige vers la palette claude.ai : comme elles pointent
+   vers mes variables sémantiques (--surface/--fg/--primary), elles s'adaptent
+   automatiquement au mode clair ET sombre. Fin des "fonds noirs / lignes
+   invisibles" dans les onglets non-chat. */
+.bclaude {
+  --panel: var(--surface);
+  --panel-2: var(--surface-2);
+  --panel-3: var(--surface-3);
+  --border-soft: var(--border);
+  --text: var(--fg);
+  --text-2: var(--fg-muted);
+  --muted: var(--fg-muted);
+  --muted-dim: var(--fg-subtle);
+  --accent: var(--primary);
+  --accent-2: var(--primary);
+  --accent-grad: linear-gradient(135deg, var(--primary), var(--primary-hover));
+  --accent-dim: var(--primary-tint);
+  --green: var(--success);
+  --red: var(--danger);
+  --amber: oklch(0.72 0.14 75);
+  --bg-grad: none;
+  --user: var(--surface-2);
+  --cc-bg-deep: var(--bg);
+  --cc-bg-card: var(--surface);
+  --cc-bg-card-2: var(--surface-2);
+  --cc-border-glow: var(--border);
+  --cc-border-cyan: var(--border);
+  --cc-glow-violet: none;
+  --cc-glow-cyan: none;
+}
+
+.bclaude *,
+.bclaude *::before,
+.bclaude *::after { box-sizing: border-box; }
+.bclaude .serif { font-family: var(--serif); letter-spacing: -0.012em; }
+.bclaude .mono  { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.bclaude button { font-family: inherit; cursor: pointer; }
+.bclaude ::-webkit-scrollbar { width: 8px; height: 8px; }
+.bclaude ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 8px; }
+.bclaude ::-webkit-scrollbar-track { background: transparent; }
+.bclaude :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+
+/* ── Sidebar ──────────────────────────────────────────────────────────── */
+.bclaude__side {
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-2);
+  border-right: 1px solid var(--border);
+}
+.bclaude--nosidebar .bclaude__side { display: none; }
+
+.bclaude__brand {
+  display: flex; align-items: center; gap: 10px;
+  height: 56px; padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+.bclaude__logo {
+  width: 28px; height: 28px; border-radius: 8px; flex: none;
+  display: grid; place-items: center;
+  background: var(--primary); color: var(--primary-fg);
+  font-family: var(--serif); font-weight: 600; font-size: 17px; line-height: 1;
+}
+.bclaude__brand-name { font-family: var(--serif); font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.bclaude__icon-btn {
+  display: grid; place-items: center; width: 32px; height: 32px;
+  border: 0; background: transparent; color: var(--fg-muted); border-radius: 8px;
+  transition: background 160ms var(--ease), color 160ms var(--ease);
+}
+.bclaude__icon-btn:hover { background: var(--surface-3); color: var(--fg); }
+
+.bclaude__newchat {
+  display: flex; align-items: center; gap: 8px;
+  margin: 12px; padding: 0 12px; height: 38px; flex: none;
+  border: 1px solid var(--border-strong); border-radius: 10px;
+  background: var(--surface); color: var(--fg);
+  font-size: 13.5px; font-weight: 500;
+  transition: border-color 160ms var(--ease), background 160ms var(--ease), transform 120ms var(--ease);
+}
+.bclaude__newchat:hover { border-color: var(--primary); background: var(--primary-tint); }
+.bclaude__newchat:active { transform: translateY(1px); }
+
+.bclaude__nav { padding: 2px 8px 8px; display: flex; flex-direction: column; gap: 1px; }
+.bclaude__nav-item {
+  display: flex; align-items: center; gap: 10px;
+  height: 34px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--fg-muted); text-align: left;
+  font-size: 13px; width: 100%;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.bclaude__nav-item:hover { background: var(--surface-3); color: var(--fg); }
+.bclaude__nav-item--active { background: var(--surface); color: var(--fg); font-weight: 500; box-shadow: inset 0 0 0 1px var(--border); }
+.bclaude__nav-item svg { width: 16px; height: 16px; flex: none; opacity: 0.85; }
+.bclaude__nav-item--active svg { color: var(--primary); opacity: 1; }
+.bclaude__nav-badge {
+  margin-left: auto; font-size: 10px; font-weight: 600;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  display: grid; place-items: center; background: var(--primary); color: var(--primary-fg);
+}
+
+.bclaude__recents { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 14px; }
+.bclaude__group-label {
+  padding: 14px 10px 4px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.14em; color: var(--fg-subtle);
+}
+.bclaude__conv {
+  display: block; width: 100%; text-align: left;
+  padding: 7px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--fg); transition: background 140ms var(--ease);
+}
+.bclaude__conv:hover { background: var(--surface-3); }
+.bclaude__conv--active { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.bclaude__conv-title { font-size: 13px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bclaude__conv-meta { display: flex; gap: 6px; margin-top: 2px; font-size: 10.5px; color: var(--fg-subtle); }
+.bclaude__conv-meta .mono { text-transform: uppercase; letter-spacing: 0.06em; }
+.bclaude__empty-list { padding: 10px; font-size: 12.5px; font-style: italic; color: var(--fg-subtle); }
+
+.bclaude__side-foot {
+  flex: none; border-top: 1px solid var(--border); padding: 8px;
+  display: flex; align-items: center; gap: 8px; position: relative;
+}
+.bclaude__proj-menu {
+  position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 -10px 34px rgba(0,0,0,0.14); padding: 4px; max-height: 300px; overflow-y: auto; z-index: 20;
+}
+.bclaude__proj-mi {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  height: 34px; padding: 0 10px; border: 0; background: transparent; color: var(--fg);
+  border-radius: 8px; font-size: 13px; transition: background 140ms var(--ease);
+}
+.bclaude__proj-mi:hover { background: var(--surface-3); }
+.bclaude__proj-mi--active { box-shadow: inset 0 0 0 1px var(--primary); }
+.bclaude__proj {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 10px; border-radius: 8px; border: 0; background: transparent; color: var(--fg);
+  transition: background 140ms var(--ease);
+}
+.bclaude__proj:hover { background: var(--surface-3); }
+.bclaude__proj-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.bclaude__proj-name { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── Main column ─────────────────────────────────────────────────────── */
+.bclaude__main { grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+
+.bclaude__top {
+  display: flex; align-items: center; gap: 12px;
+  height: 56px; padding: 0 18px; flex: none;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklch, var(--bg) 80%, transparent);
+  backdrop-filter: blur(8px);
+}
+.bclaude__crumbs { display: flex; align-items: baseline; gap: 7px; min-width: 0; font-size: 13px; color: var(--fg-muted); }
+.bclaude__crumbs b { color: var(--fg); font-family: var(--serif); font-weight: 600; }
+.bclaude__crumb-mode { font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--primary); }
+.bclaude__search {
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px;
+  flex: 1; max-width: 420px; margin: 0 auto;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--surface);
+  color: var(--fg-subtle); font-size: 13px;
+  transition: border-color 160ms var(--ease);
+}
+.bclaude__search:hover { border-color: var(--border-strong); }
+.bclaude__search kbd { margin-left: auto; font-family: var(--mono); font-size: 10px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; }
+.bclaude__top-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.bclaude__stat { text-align: right; padding: 0 8px; }
+.bclaude__stat-k { font-size: 9px; text-transform: uppercase; letter-spacing: 0.13em; color: var(--fg-subtle); }
+.bclaude__stat-v { font-family: var(--mono); font-size: 13px; line-height: 1.2; }
+
+/* center scroll region */
+.bclaude__scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.bclaude__col { max-width: 768px; margin: 0 auto; padding: 28px 28px 220px; }
+.bclaude__panel-wrap { height: 100%; overflow: auto; background: var(--bg); color: var(--fg); }
+
+/* ── Hero (empty state) ──────────────────────────────────────────────── */
+.bclaude__hero-h { font-family: var(--serif); font-weight: 500; font-size: 56px; line-height: 1.02; letter-spacing: -0.02em; }
+.bclaude__hero-h .dot { color: var(--fg-subtle); font-style: italic; font-weight: 400; }
+.bclaude__hero-sub { font-family: var(--serif); font-style: italic; font-size: 21px; color: var(--fg-muted); margin-top: 6px; }
+.bclaude__hero-p { margin-top: 22px; font-size: 16px; line-height: 1.55; color: var(--fg-muted); max-width: 36rem; }
+.bclaude__section { margin-top: 40px; }
+.bclaude__section-h {
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.16em;
+  color: var(--fg-muted); margin-bottom: 14px; display: flex; align-items: center; gap: 10px;
+}
+.bclaude__cards { display: grid; gap: 12px; }
+.bclaude__cards--modes { grid-template-columns: repeat(2, 1fr); }
+.bclaude__cards--agents { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 720px) { .bclaude__cards--modes, .bclaude__cards--agents { grid-template-columns: 1fr; } }
+
+.bclaude__card {
+  text-align: left; padding: 16px; border-radius: 12px;
+  border: 1px solid var(--border); background: transparent; color: var(--fg);
+  transition: transform 200ms var(--ease), border-color 200ms var(--ease), background 200ms var(--ease);
+}
+.bclaude__card:hover { transform: translateY(-1px); border-color: var(--border-strong); background: var(--surface); }
+.bclaude__card--active { border-color: var(--primary); background: var(--surface); box-shadow: inset 0 0 0 1px var(--primary); }
+.bclaude__card-ic { width: 18px; height: 18px; margin-bottom: 12px; color: var(--fg-muted); }
+.bclaude__card--active .bclaude__card-ic { color: var(--primary); }
+.bclaude__card-t { font-family: var(--serif); font-size: 17px; font-weight: 500; line-height: 1.2; }
+.bclaude__card-d { margin-top: 6px; font-size: 12px; line-height: 1.45; color: var(--fg-muted); }
+.bclaude__card-row { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.bclaude__chip-emoji { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--surface-2); font-size: 14px; flex: none; }
+
+/* status dot */
+.bclaude__dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; }
+.bclaude__dot--live { background: var(--success); animation: bclaude-pulse 2s ease-in-out infinite; }
+.bclaude__dot--err  { background: var(--danger); }
+.bclaude__dot--idle { background: var(--idle); }
+@keyframes bclaude-pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.5; transform: scale(0.82); } }
+
+/* ── System panel (right, toggle) ────────────────────────────────────── */
+.bclaude__sys { grid-row: 1; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface-2); overflow-y: auto; }
+.bclaude--sys .bclaude__sys { display: flex; }
+.bclaude__sys-sec { padding: 18px; border-bottom: 1px solid var(--border); }
+.bclaude__sys-h { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.16em; color: var(--fg-muted); margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; }
+.bclaude__kv { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; }
+.bclaude__kv dt { color: var(--fg-muted); }
+.bclaude__kv dd { font-family: var(--mono); }
+.bclaude__ring-wrap { display: flex; align-items: center; gap: 16px; }
+.bclaude__ring-num { font-family: var(--serif); font-size: 30px; font-weight: 500; line-height: 1; }
+.bclaude__act { font-size: 12.5px; line-height: 1.5; padding: 3px 0; color: var(--fg-muted); display: flex; gap: 7px; }
+.bclaude__act--empty { font-style: italic; color: var(--fg-subtle); }
+.bclaude__bars { display: flex; align-items: flex-end; gap: 6px; height: 56px; }
+.bclaude__bar { flex: 1; border-radius: 3px 3px 0 0; background: var(--surface-3); transition: height 500ms var(--ease); min-height: 2px; }
+.bclaude__bar--today { background: var(--primary); }
+
+/* ── Composer dock (claude.ai card, centré, sticky bottom) ───────────── */
+.bclaude__dock {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+  padding-bottom: 14px;
+  background: linear-gradient(to top, var(--bg) 0%, var(--bg) 66%, transparent 100%);
+  pointer-events: none;
+}
+.bclaude__dock-inner { max-width: 768px; margin: 0 auto; padding: 0 24px; pointer-events: auto; }
+
+/* ── Réutilisation des composants legacy (ChatThread / Composer) ──────── */
+/* On re-style les classes existantes UNIQUEMENT dans le scope .bclaude pour
+   que les vraies briques (markdown, streaming, modes) prennent le look clair. */
+.bclaude .thread { background: transparent; padding: 0; }
+.bclaude .empty { display: none; } /* on a notre propre hero */
+
+.bclaude .msg { display: flex; gap: 14px; padding: 14px 0; align-items: flex-start; border: 0; }
+.bclaude .msg__avatar { width: 30px; height: 30px; border-radius: 8px; background: var(--surface-2); display: grid; place-items: center; overflow: hidden; }
+.bclaude .msg__avatar-letters { font-size: 10.5px; font-weight: 600; color: var(--fg-muted); }
+.bclaude .msg__bubble { background: transparent; border: 0; padding: 0; max-width: none; box-shadow: none; flex: 1; min-width: 0; }
+.bclaude .msg--user .msg__bubble { background: var(--surface-2); border-radius: 14px; padding: 12px 16px; }
+.bclaude .msg__head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.bclaude .msg__author { font-family: var(--serif); font-size: 14px; font-weight: 600; color: var(--fg); }
+.bclaude .msg__badge { font-family: var(--mono); font-size: 9px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--fg-subtle); background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+.bclaude .msg__body { font-size: 15px; line-height: 1.62; color: var(--fg); }
+.bclaude .msg__body p { margin: 0 0 12px; }
+.bclaude .msg__body pre, .bclaude .codeblock { margin: 12px 0; }
+.bclaude .codeblock { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-2); }
+.bclaude .codeblock__head { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: var(--surface-3); font-size: 11px; color: var(--fg-muted); border-bottom: 1px solid var(--border); }
+.bclaude .codeblock__copy { border: 0; background: transparent; color: var(--fg-muted); font-size: 11px; }
+.bclaude .codeblock__pre { margin: 0; padding: 12px 14px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; }
+.bclaude .md-code-inline { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+.bclaude .msg__cursor { color: var(--primary); }
+.bclaude .round-sep { text-align: center; font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--fg-subtle); margin: 20px 0 8px; }
+.bclaude .msg__thinking { margin-bottom: 8px; }
+.bclaude .msg__thinking-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 3px 9px; }
+.bclaude .msg__thinking-body { margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: var(--fg-muted); white-space: pre-wrap; border-left: 2px solid var(--border-strong); padding-left: 10px; }
+
+/* Composer → carte claude.ai */
+.bclaude .composer { background: transparent; border: 0; padding: 0; }
+.bclaude .participants { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.bclaude .chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 11px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--fg-muted);
+  font-size: 12px; transition: border-color 160ms var(--ease), color 160ms var(--ease), background 160ms var(--ease);
+}
+.bclaude .chip:hover { border-color: var(--border-strong); color: var(--fg); }
+.bclaude .chip--on { border-color: var(--primary); color: var(--fg); background: var(--primary-tint); }
+.bclaude .chip--ko { opacity: 0.55; }
+.bclaude .chip__dot { font-size: 8px; }
+.bclaude .composer__row {
+  display: flex; align-items: flex-end; gap: 8px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 18px;
+  padding: 8px 8px 8px 16px; transition: border-color 180ms var(--ease), box-shadow 180ms var(--ease);
+}
+.bclaude .composer__row:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-tint); }
+.bclaude .composer__input {
+  flex: 1; border: 0; background: transparent; resize: none; outline: none;
+  font-family: var(--sans); font-size: 15px; line-height: 1.55; color: var(--fg);
+  max-height: 200px; padding: 6px 0;
+}
+.bclaude .composer__input::placeholder { color: var(--fg-subtle); }
+.bclaude .composer__hint { margin-top: 7px; padding: 0 2px; font-size: 11px; color: var(--fg-subtle); }
+.bclaude .btn { border: 1px solid var(--border); background: var(--surface); color: var(--fg); padding: 0 14px; height: 36px; border-radius: 10px; font-size: 13px; font-weight: 500; transition: background 160ms var(--ease), border-color 160ms var(--ease); }
+.bclaude .btn:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.bclaude .btn--primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); border-radius: 999px; padding: 0 20px; height: 38px; font-weight: 600; white-space: nowrap; }
+.bclaude .btn--primary:hover { background: var(--primary-hover); }
+.bclaude .btn--primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.bclaude .btn--danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.bclaude .field label { font-size: 11.5px; color: var(--fg-muted); }
+.bclaude .field select, .bclaude .field input[type="text"] { font-family: var(--sans); }
+.bclaude .cc-share-thinking { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-muted); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
+.bclaude .cc-share-thinking--on { border-color: var(--primary); color: var(--fg); }
+.bclaude .composer__suggestions { position: absolute; bottom: 100%; left: 24px; right: 24px; max-width: 720px; margin: 0 auto 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.12); overflow: hidden; }
+.bclaude .composer__suggestion-item { display: flex; gap: 10px; padding: 9px 12px; }
+.bclaude .composer__suggestion-item--active { background: var(--primary-tint); }
+.bclaude .composer__suggestion-name { font-size: 13px; font-weight: 500; }
+.bclaude .composer__suggestion-desc { font-size: 11.5px; color: var(--fg-subtle); }
+
+/* entrée staggerée au mount */
+.bclaude .stagger { opacity: 0; transform: translateY(8px); animation: bclaude-in 460ms var(--ease) forwards; }
+.bclaude .stagger.d1 { animation-delay: 40ms; }
+.bclaude .stagger.d2 { animation-delay: 110ms; }
+.bclaude .stagger.d3 { animation-delay: 180ms; }
+.bclaude .stagger.d4 { animation-delay: 250ms; }
+@keyframes bclaude-in { to { opacity: 1; transform: translateY(0); } }
+
+/* ════════════════════════════════════════════════════════════════════════
+   Panneaux legacy → thème clair claude.ai.
+   Le remap de variables couvre les fonds en var(--panel/--text…) ; ici on
+   neutralise les fonds SOMBRES codés en dur (rgba/hex) des conteneurs, dans
+   le scope .bclaude uniquement (zéro impact sur l'UI legacy par défaut).
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude .drawer {
+  position: static; inset: auto; width: 100%; max-width: none; height: auto;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important;
+}
+.bclaude .drawer__head { background: transparent !important; border-color: var(--border) !important; }
+.bclaude .drawer__body { background: transparent !important; }
+.bclaude .connector-row,
+.bclaude .glass-panel,
+.bclaude .logbox, .bclaude .logbox-wrapper, .bclaude .logbox-search,
+.bclaude .wo-json, .bclaude .wo-card,
+.bclaude .diff-lines, .bclaude .diff-line__num,
+.bclaude .contextbar__path,
+.bclaude .command-palette, .bclaude .command-palette__footer,
+.bclaude .cc-welcome__agent-detail {
+  background: var(--surface) !important;
+  border-color: var(--border) !important;
+  color: var(--fg);
+  backdrop-filter: none !important;
+}
+.bclaude .command-palette-overlay,
+.bclaude .composer__drag-overlay { background: color-mix(in oklch, var(--bg) 65%, transparent) !important; }
+.bclaude .note { background: var(--surface-2) !important; border-color: var(--border) !important; color: var(--fg-muted) !important; }
+.bclaude .section-title { color: var(--fg-muted) !important; }
+.bclaude .logbox, .bclaude .wo-json { font-family: var(--mono); }
+
+/* Chat : composer mentions sur une seule ligne défilante + espace pour le dock */
+.bclaude .participants { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; scrollbar-width: thin; }
+.bclaude .participants .chip { flex: 0 0 auto; }
+.bclaude__col { padding-bottom: 252px; }
+.bclaude__dock { background: linear-gradient(to top, var(--bg) 0%, var(--bg) 82%, transparent 100%); }
+
+/* Composer EN FLUX (plus de chevauchement avec le contenu qui scrolle au-dessus) */
+.bclaude__dock { position: static; flex: none; background: var(--bg); padding: 10px 0 14px; }
+.bclaude__col { padding-bottom: 48px; }
+/* Blocs de code = surface sombre (highlight.js github-dark reste lisible) même en clair */
+.bclaude .codeblock { background: #0d1117 !important; border-color: #21262d !important; }
+.bclaude .codeblock__head { background: #161b22 !important; color: #8b949e !important; border-color: #21262d !important; }
+.bclaude .codeblock__pre { background: transparent !important; }
+.bclaude .md-code-inline { background: var(--surface-2); color: var(--fg); }
+
+
+/* ════════════════════════════════════════════════════════════════════════
+   claude.css — PASSE « RETENUE » CONSOLIDÉE (réf claude.ai).
+   Bloc unique à APPENDRE après le claude.css existant. Tout scopé .bclaude.
+   Corrige : typo trop grosse (hero + utilitaires Tailwind legacy) + onglets
+   « pas propres » (Projets, Marketplace, Connecteurs, Réglages, Mémoire).
+
+   ÉCHELLE TYPO (source unique, ne pas dupliquer ailleurs) :
+     body 14 / small 12.5 / micro 11 / label 10.5 (UPPERCASE, ls .12em, fg-subtle)
+     titre carte 14.5 (600) / titre section 16 (600) / titre page 20 (600)
+     hero h1 30 (serif 500) / hero sous-titre 15 (serif italic)
+   POIDS : MAX 600. line-height 1.5 body, 1.25 titres. Accent corail parcimonieux.
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* ════════════════════════════════════════════════════════════════════════
+   1. UTILITAIRES TAILWIND GROS → échelle retenue (panneaux legacy)
+   Les panneaux (Projets, Marketplace, Connecteurs, Moteur…) utilisent
+   text-3xl/2xl/xl/lg + font-bold/extrabold/semibold. On les ramène ici, UNE
+   seule fois. !important nécessaire pour battre l'utilitaire Tailwind.
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude .text-3xl  { font-size: 20px !important;   line-height: 1.25 !important; letter-spacing: -0.01em; }
+.bclaude .text-2xl  { font-size: 18px !important;   line-height: 1.28 !important; letter-spacing: -0.01em; }
+.bclaude .text-xl   { font-size: 16px !important;   line-height: 1.3  !important; letter-spacing: -0.005em; }
+.bclaude .text-lg   { font-size: 15px !important;   line-height: 1.4  !important; }
+.bclaude .text-base { font-size: 14px !important;   line-height: 1.5  !important; }
+.bclaude .text-sm   { font-size: 12.5px !important; line-height: 1.5  !important; }
+.bclaude .text-xs   { font-size: 11px !important;   line-height: 1.45 !important; }
+
+/* Poids : plafond strict à 600. */
+.bclaude .font-extrabold,
+.bclaude .font-black,
+.bclaude .font-bold     { font-weight: 600 !important; }
+.bclaude .font-semibold { font-weight: 600 !important; }
+.bclaude .font-medium   { font-weight: 500 !important; }
+.bclaude b, .bclaude strong { font-weight: 600; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   2. SHELL — hero / cartes / sections / crumbs / nav / panneau système
+   Sur-définit les valeurs grosses du claude.css de base (hero 56, card-t 17…).
+   ════════════════════════════════════════════════════════════════════════ */
+/* Hero (empty state) RETENU : h1 56→30, sous-titre 21→15, paragraphe 16→14.5.
+   La serif est déjà posée par le claude.css de base ; on ne touche pas la famille. */
+.bclaude .bclaude__hero-h   { font-size: 30px; font-weight: 500; line-height: 1.15; letter-spacing: -0.018em; }
+.bclaude .bclaude__hero-sub { font-size: 15px; line-height: 1.4; margin-top: 4px; }
+.bclaude .bclaude__hero-p   { font-size: 14.5px; line-height: 1.55; margin-top: 16px; color: var(--fg-muted); }
+
+/* Titre de carte 17→14.5 / 600. Description 12.5. */
+.bclaude .bclaude__card-t { font-size: 14.5px; font-weight: 600; line-height: 1.25; }
+.bclaude .bclaude__card-d { font-size: 12.5px; line-height: 1.5; }
+
+/* Labels de section / système : micro-label uppercase cohérent, jamais grossi. */
+.bclaude .bclaude__section-h,
+.bclaude .bclaude__sys-h,
+.bclaude .bclaude__group-label {
+  font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.12em; color: var(--fg-subtle);
+}
+
+/* Crumbs : segment serif plafonné à 600. */
+.bclaude .bclaude__crumbs     { font-size: 13px; }
+.bclaude .bclaude__crumbs b   { font-weight: 600; }
+.bclaude .bclaude__crumb-mode { font-size: 10.5px; letter-spacing: 0.12em; }
+
+/* Nav latérale / marque. */
+.bclaude .bclaude__nav-item          { font-size: 13px; }
+.bclaude .bclaude__nav-item--active  { font-weight: 500; }
+.bclaude .bclaude__brand-name        { font-size: 16px; font-weight: 600; }
+.bclaude .bclaude__logo              { font-size: 15px; font-weight: 600; }
+
+/* Panneau système : chiffre-clé démesuré (30px) → sobre. */
+.bclaude .bclaude__ring-num { font-size: 24px; font-weight: 500; }
+
+/* Titres legacy génériques (h1/h2/h3, drawer, panel) ramenés à l'échelle page/section. */
+.bclaude .drawer__body h1, .bclaude .drawer__body h2,
+.bclaude .panel h1, .bclaude .panel h2,
+.bclaude .bclaude__panel-wrap h1 {
+  font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em;
+}
+.bclaude .drawer__body h3, .bclaude .panel h3,
+.bclaude .bclaude__panel-wrap h2 {
+  font-size: 16px; font-weight: 600; line-height: 1.3;
+}
+.bclaude .drawer__title, .bclaude .drawer__head h2 {
+  font-size: 16px; font-weight: 600; letter-spacing: -0.005em;
+}
+.bclaude .section-title {
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.12em; color: var(--fg-subtle) !important;
+}
+.bclaude .connector-row h3, .bclaude .connector-row .title,
+.bclaude .glass-panel h3, .bclaude .wo-card h3 {
+  font-size: 14.5px; font-weight: 600; line-height: 1.25;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   3. ONGLET « MARKETPLACE DE CONNECTEURS » (ConnectorsMarketplace.tsx)
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude .connectors-marketplace { padding: 28px 32px 64px; max-width: 1100px; }
+.bclaude .connectors-marketplace.space-y-8 > * + * { margin-top: 28px !important; }
+
+/* En-tête de page */
+.bclaude .connectors-marketplace > header h1 {
+  font-size: 20px !important; font-weight: 600 !important;
+  line-height: 1.25; letter-spacing: -0.01em; gap: 10px;
+}
+.bclaude .connectors-marketplace > header h1 svg {
+  width: 18px; height: 18px; color: var(--primary); opacity: 0.9;
+}
+.bclaude .connectors-marketplace > header p {
+  font-size: 13px !important; line-height: 1.5;
+  color: var(--fg-muted) !important; margin-top: 4px;
+}
+.bclaude .connectors-marketplace > header input {
+  height: 38px; border-radius: 10px !important;
+  border-color: var(--border) !important; background: var(--surface) !important;
+  font-size: 13px !important;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.bclaude .connectors-marketplace > header input::placeholder { color: var(--fg-subtle); }
+.bclaude .connectors-marketplace > header input:focus {
+  outline: none; border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.bclaude .connectors-marketplace > header .relative svg { color: var(--fg-subtle); }
+
+/* Nav catégories : pills retenues */
+.bclaude .connectors-marketplace > nav { gap: 8px; padding-bottom: 4px; }
+.bclaude .connectors-marketplace > nav button {
+  height: 30px; padding: 0 14px !important;
+  font-size: 12.5px !important; font-weight: 500 !important;
+  text-transform: none; letter-spacing: 0; border-radius: 999px !important;
+  border-color: var(--border) !important; background: var(--surface) !important;
+  color: var(--fg-muted) !important;
+  transition: border-color 150ms var(--ease), color 150ms var(--ease), background 150ms var(--ease);
+}
+.bclaude .connectors-marketplace > nav button:hover {
+  border-color: var(--border-strong) !important; color: var(--fg) !important;
+}
+.bclaude .connectors-marketplace > nav button.bg-accent {
+  background: var(--primary) !important; border-color: var(--primary) !important;
+  color: var(--primary-fg) !important; font-weight: 500 !important;
+}
+
+/* Grille de cartes : moins dense, plus d'air */
+.bclaude .connectors-marketplace .grid { gap: 16px !important; }
+.bclaude .connectors-marketplace .grid > div {
+  padding: 18px !important; border-radius: 12px !important;
+  border-color: var(--border) !important; background: var(--surface) !important;
+  box-shadow: none !important;
+  transition: border-color 180ms var(--ease), background 180ms var(--ease), transform 180ms var(--ease);
+}
+.bclaude .connectors-marketplace .grid > div:hover {
+  border-color: var(--border-strong) !important;
+  box-shadow: none !important; transform: translateY(-1px);
+}
+.bclaude .connectors-marketplace .grid > div .space-y-4 > * + * { margin-top: 14px !important; }
+.bclaude .connectors-marketplace .grid > div .w-12.h-12 {
+  border-radius: 10px !important; background: var(--surface-2) !important;
+  border-color: var(--border) !important; font-size: 18px !important; box-shadow: none !important;
+}
+.bclaude .connectors-marketplace .grid > div span[class*="text-[10px]"] {
+  font-size: 10px !important; font-weight: 600 !important;
+  letter-spacing: 0.08em !important; border-radius: 6px !important; padding: 2px 7px !important;
+}
+.bclaude .connectors-marketplace .grid > div span[class*="text-[9px]"] {
+  font-size: 10px !important; font-weight: 600 !important;
+  letter-spacing: 0.06em !important; color: var(--primary) !important;
+}
+.bclaude .connectors-marketplace .grid > div h3 {
+  font-size: 14.5px !important; font-weight: 600 !important;
+  line-height: 1.25 !important; letter-spacing: -0.005em;
+}
+.bclaude .connectors-marketplace .grid > div:hover h3 { color: var(--fg) !important; }
+.bclaude .connectors-marketplace .grid > div h3 + p {
+  font-size: 12.5px !important; line-height: 1.5 !important;
+  color: var(--fg-muted) !important; margin-top: 5px !important;
+}
+.bclaude .connectors-marketplace .grid > div .flex-wrap { gap: 5px !important; }
+.bclaude .connectors-marketplace .grid > div code {
+  font-family: var(--mono); font-size: 10.5px !important; font-weight: 400;
+  background: var(--surface-2) !important; color: var(--fg-muted) !important;
+  border: 1px solid var(--border); padding: 2px 6px !important; border-radius: 6px !important;
+}
+.bclaude .connectors-marketplace .grid > div code + span,
+.bclaude .connectors-marketplace .grid > div .flex-wrap > span {
+  font-size: 10.5px !important; color: var(--fg-subtle) !important;
+}
+.bclaude .connectors-marketplace .grid > div .mt-6 { margin-top: 16px !important; }
+.bclaude .connectors-marketplace .grid > div .mt-6 > span {
+  font-size: 10px !important; font-weight: 600 !important;
+  letter-spacing: 0.1em !important; color: var(--fg-subtle) !important;
+}
+.bclaude .connectors-marketplace .grid > div .mt-6 svg { color: var(--primary); opacity: 0.85; }
+
+/* Modale de détail Marketplace */
+.bclaude .connectors-marketplace + .fixed .bg-panel,
+.bclaude .connectors-marketplace ~ .fixed .bg-panel {
+  border-radius: 16px !important; border-color: var(--border) !important;
+  box-shadow: 0 24px 64px -16px color-mix(in oklch, var(--fg) 28%, transparent) !important;
+}
+.bclaude .fixed.bg-cc-bg-deep\/90 { background: color-mix(in oklch, var(--bg) 62%, transparent) !important; }
+.bclaude .fixed .bg-panel h2 {
+  font-size: 18px !important; font-weight: 600 !important;
+  line-height: 1.25 !important; letter-spacing: -0.01em;
+}
+.bclaude .fixed .bg-panel h2 ~ div span[class*="uppercase"],
+.bclaude .fixed .bg-panel h2 + div span {
+  font-size: 10.5px !important; font-weight: 600 !important; letter-spacing: 0.08em !important;
+}
+.bclaude .fixed .bg-panel p { font-size: 13px !important; line-height: 1.55 !important; }
+.bclaude .fixed .bg-panel .w-16.h-16 {
+  border-radius: 14px !important; background: var(--surface-2) !important;
+  border-color: var(--border) !important; font-size: 28px !important;
+}
+.bclaude .fixed .bg-panel h4 {
+  font-size: 10.5px !important; font-weight: 600 !important;
+  letter-spacing: 0.1em !important; color: var(--fg-muted) !important;
+}
+.bclaude .fixed .bg-panel .bg-cc-bg-deep {
+  background: var(--surface-2) !important; border-color: var(--border) !important; border-radius: 12px !important;
+}
+.bclaude .fixed .bg-panel .font-mono { font-size: 12px !important; color: var(--fg-muted) !important; }
+.bclaude .fixed .bg-panel .bg-accent.rounded-full { background: var(--primary) !important; }
+.bclaude .fixed .bg-panel label {
+  font-size: 10.5px !important; font-weight: 600 !important;
+  letter-spacing: 0.08em !important; color: var(--fg-muted) !important;
+}
+.bclaude .fixed .bg-panel label a { color: var(--primary) !important; font-weight: 500 !important; }
+.bclaude .fixed .bg-panel input {
+  border-radius: 10px !important; border-color: var(--border) !important;
+  background: var(--surface) !important; font-size: 13px !important; padding: 11px 12px !important;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.bclaude .fixed .bg-panel input:focus {
+  outline: none; border-color: var(--primary) !important; box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.bclaude .fixed .bg-panel button.btn--primary {
+  border-radius: 999px !important; font-weight: 600 !important; padding: 12px 20px !important;
+}
+.bclaude .fixed .bg-panel .font-bold { font-weight: 600 !important; }
+.bclaude .fixed .bg-panel .rounded-2xl,
+.bclaude .fixed .bg-panel .rounded-xl { border-radius: 12px !important; }
+.bclaude .fixed .bg-panel [class*="text-[10px]"] {
+  font-size: 10px !important; letter-spacing: 0.06em !important;
+}
+.bclaude .connectors-marketplace ~ .p-8.text-muted,
+.bclaude > .p-8.text-muted { font-size: 13px; color: var(--fg-muted); padding: 40px; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   4. ONGLET « PROJETS » (ProjectDashboard.tsx)
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude .project-dashboard { padding: 28px 32px 64px; max-width: 1120px; }
+.bclaude .project-dashboard.space-y-8 > * + * { margin-top: 28px !important; }
+
+.bclaude .project-dashboard h1 {
+  font-size: 20px !important; font-weight: 600 !important;
+  line-height: 1.25 !important; letter-spacing: -0.01em; gap: 10px !important; color: var(--fg);
+}
+.bclaude .project-dashboard h1 svg {
+  width: 19px !important; height: 19px !important; color: var(--fg-muted); opacity: 0.9;
+}
+.bclaude .project-dashboard > .flex > div > p {
+  font-size: 12.5px !important; line-height: 1.5 !important; color: var(--fg-muted); margin-top: 3px;
+}
+
+.bclaude .project-dashboard .grid { gap: 16px !important; }
+.bclaude .project-dashboard .grid > div {
+  border-radius: 12px !important; border-color: var(--border) !important; background: var(--surface) !important;
+  transition: border-color 200ms var(--ease), box-shadow 200ms var(--ease), transform 200ms var(--ease) !important;
+}
+.bclaude .project-dashboard .grid > div:hover {
+  border-color: var(--border-strong) !important;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.05);
+  transform: translateY(-1px);
+}
+.bclaude .project-dashboard .grid > div > .p-5 { padding: 18px !important; }
+.bclaude .project-dashboard .grid > div > .p-5.space-y-4 > * + * { margin-top: 14px !important; }
+
+.bclaude .project-dashboard .grid > div .w-10.h-10 {
+  width: 36px !important; height: 36px !important; border-radius: 10px !important;
+  font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0;
+}
+.bclaude .project-dashboard .grid > div h3 {
+  font-size: 14.5px !important; font-weight: 600 !important;
+  line-height: 1.25 !important; letter-spacing: -0.005em; color: var(--fg);
+}
+.bclaude .project-dashboard .grid > div .text-\[10px\] {
+  font-size: 10.5px !important; font-weight: 600 !important;
+  letter-spacing: 0.12em !important; color: var(--fg-subtle) !important; line-height: 1.4 !important;
+}
+.bclaude .project-dashboard .grid > div .tracking-wider { letter-spacing: 0.12em !important; }
+
+/* Pastille de statut */
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep {
+  border-radius: 7px !important; background: var(--surface-2) !important;
+  border-color: var(--border) !important; padding: 3px 8px !important;
+}
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep span {
+  font-size: 10px !important; font-weight: 600 !important;
+  letter-spacing: 0.08em !important; color: var(--fg-muted) !important;
+}
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep svg { width: 13px !important; height: 13px !important; }
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep .text-muted,
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep .text-accent,
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep .text-accent-2,
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep .text-amber { color: var(--fg-muted) !important; }
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep .text-green { color: var(--success) !important; }
+.bclaude .project-dashboard .rounded-full.bg-cc-bg-deep .text-red   { color: var(--danger) !important; }
+
+/* Barre de progrès */
+.bclaude .project-dashboard .grid > div .space-y-1\.5 .text-\[10px\] { color: var(--fg-subtle) !important; }
+.bclaude .project-dashboard .h-1\.5.bg-cc-bg-deep {
+  height: 5px !important; border-radius: 999px !important;
+  background: var(--surface-3) !important; border-color: transparent !important;
+}
+.bclaude .project-dashboard .h-1\.5 .bg-accent { background: var(--primary) !important; border-radius: 999px !important; }
+
+.bclaude .project-dashboard .grid > div .text-muted-dim { font-size: 11.5px !important; color: var(--fg-subtle) !important; }
+
+/* Pied de carte (actions) */
+.bclaude .project-dashboard .grid > div .p-4.bg-panel-2 {
+  padding: 12px 14px !important; background: var(--surface-2) !important;
+  border-top-color: var(--border) !important; gap: 8px !important;
+}
+.bclaude .project-dashboard .btn--sm {
+  height: 32px !important; padding: 0 12px !important;
+  font-size: 12.5px !important; font-weight: 500 !important; border-radius: 8px !important;
+}
+.bclaude .project-dashboard .btn--sm svg { width: 13px !important; height: 13px !important; }
+.bclaude .project-dashboard .btn--ghost {
+  background: transparent !important; border-color: transparent !important; color: var(--fg-muted) !important;
+}
+.bclaude .project-dashboard .btn--ghost:hover { background: var(--surface-3) !important; color: var(--fg) !important; }
+
+/* État vide */
+.bclaude .project-dashboard .border-dashed {
+  border-color: var(--border) !important; border-radius: 12px !important;
+  padding: 40px 24px !important; background: transparent !important;
+}
+.bclaude .project-dashboard .border-dashed .text-muted { font-size: 13.5px !important; color: var(--fg-muted) !important; }
+
+/* Modal « Lancer un projet » */
+.bclaude .project-dashboard .fixed .bg-panel {
+  border-radius: 12px !important; border-color: var(--border) !important;
+  background: var(--surface) !important; box-shadow: 0 10px 40px rgba(0,0,0,0.14) !important;
+}
+.bclaude .project-dashboard .fixed h3 {
+  font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.005em;
+}
+.bclaude .project-dashboard .fixed .rounded-xl {
+  border-radius: 12px !important; border-color: var(--border) !important;
+  background: var(--surface-2) !important; padding: 16px !important;
+  transition: border-color 180ms var(--ease), background 180ms var(--ease) !important;
+}
+.bclaude .project-dashboard .fixed .rounded-xl:hover {
+  border-color: var(--border-strong) !important; background: var(--surface) !important;
+}
+.bclaude .project-dashboard .fixed h4 {
+  font-size: 14.5px !important; font-weight: 600 !important;
+  line-height: 1.25 !important; margin-bottom: 4px !important;
+}
+.bclaude .project-dashboard .fixed h4.group-hover\:text-accent:hover,
+.bclaude .project-dashboard .fixed .group:hover h4 { color: var(--fg) !important; }
+.bclaude .project-dashboard .fixed .rounded-xl p {
+  font-size: 12.5px !important; line-height: 1.5 !important; color: var(--fg-muted) !important;
+}
+.bclaude .project-dashboard .fixed .text-\[10px\] {
+  font-size: 10px !important; font-weight: 600 !important; letter-spacing: 0.1em !important;
+}
+.bclaude .project-dashboard .fixed [class*="bg-accent/"] {
+  background: var(--primary-tint) !important; color: var(--primary) !important;
+  border-color: color-mix(in oklch, var(--primary) 22%, transparent) !important; border-radius: 6px !important;
+}
+.bclaude .project-dashboard .fixed .font-bold { font-weight: 600 !important; }
+.bclaude .project-dashboard .fixed label {
+  font-size: 10.5px !important; font-weight: 600 !important;
+  letter-spacing: 0.1em !important; color: var(--fg-subtle) !important;
+}
+.bclaude .project-dashboard .fixed label .text-red { color: var(--danger) !important; }
+.bclaude .project-dashboard .fixed input,
+.bclaude .project-dashboard .fixed textarea,
+.bclaude .project-dashboard .fixed select {
+  background: var(--surface) !important; border-color: var(--border) !important;
+  border-radius: 8px !important; font-size: 13px !important; color: var(--fg) !important;
+}
+.bclaude .project-dashboard .fixed input:focus,
+.bclaude .project-dashboard .fixed textarea:focus,
+.bclaude .project-dashboard .fixed select:focus {
+  border-color: var(--primary) !important; box-shadow: 0 0 0 3px var(--primary-tint) !important; outline: none !important;
+}
+.bclaude .project-dashboard .fixed.bg-cc-bg-deep\/80 { background: color-mix(in oklch, var(--bg) 60%, transparent) !important; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   5. ONGLETS « RÉGLAGES / MÉMOIRE / CONNECTEURS (admin) »
+   Conteneurs de page : on respire (largeur de lecture, padding haut).
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude .drawer__body { padding: 24px 28px 56px !important; max-width: 760px; margin: 0 auto; }
+.bclaude .drawer__head {
+  padding: 18px 28px !important; font-family: var(--serif);
+  font-size: 16px; font-weight: 600; letter-spacing: -0.005em;
+}
+.bclaude .connectors-admin { padding: 28px 32px 56px !important; max-width: 920px; }
+
+/* ── 5a. RÉGLAGES (SettingsPanel) ───────────────────────────────────────── */
+.bclaude .drawer__body .section-title {
+  font-size: 10.5px !important; font-weight: 600 !important; text-transform: uppercase;
+  letter-spacing: 0.12em; color: var(--fg-subtle) !important; margin: 30px 0 12px !important;
+}
+.bclaude .drawer__body > .section-title:first-of-type { margin-top: 8px !important; }
+.bclaude .drawer__body .note {
+  font-size: 12.5px !important; line-height: 1.55 !important; color: var(--fg-muted) !important;
+  background: var(--surface-2) !important; border: 1px solid var(--border) !important;
+  border-radius: 10px !important; padding: 11px 14px !important; margin-bottom: 14px !important;
+}
+.bclaude .connector-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  padding: 16px 18px !important; border: 1px solid var(--border) !important; border-radius: 12px !important;
+  background: var(--surface) !important; margin-bottom: 12px !important;
+}
+.bclaude .connector-row__main { min-width: 0; }
+.bclaude .connector-row__name { font-size: 14px !important; font-weight: 500 !important; line-height: 1.35; color: var(--fg); }
+.bclaude .connector-row__detail { font-size: 12.5px !important; line-height: 1.55 !important; color: var(--fg-muted) !important; margin-top: 4px; }
+.bclaude .drawer__body > .connector-row__detail {
+  background: var(--surface-2) !important; border: 1px solid var(--border) !important;
+  border-radius: 9px; padding: 9px 12px; margin-bottom: 6px;
+  font-family: var(--mono); font-size: 12px !important;
+}
+.bclaude .switch {
+  flex: none; width: 40px; height: 23px; border-radius: 999px;
+  border: 1px solid var(--border-strong); background: var(--surface-3); position: relative;
+  transition: background 180ms var(--ease), border-color 180ms var(--ease);
+}
+.bclaude .switch::after {
+  content: ""; position: absolute; top: 50%; left: 3px; width: 17px; height: 17px;
+  border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  transform: translateY(-50%); transition: transform 180ms var(--ease);
+}
+.bclaude .switch--on { background: var(--primary); border-color: var(--primary); }
+.bclaude .switch--on::after { transform: translate(17px, -50%); }
+.bclaude .drawer__body .field input[type="text"],
+.bclaude .drawer__body .field input:not([type]) {
+  width: 100%; font-size: 13.5px; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--fg);
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.bclaude .drawer__body .field input:focus {
+  outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.bclaude .drawer__body .btn--sm {
+  height: 34px; padding: 0 14px; font-size: 13px; font-weight: 500; border-radius: 10px; margin-top: 10px;
+}
+
+/* ── 5b. MÉMOIRE (Memory.tsx — beaucoup d'inline, ciblage par structure) ─── */
+.bclaude .bclaude__panel-wrap > div[style] { padding: 24px 32px 56px !important; }
+.bclaude .bclaude__panel-wrap header > h1 {
+  font-size: 20px !important; font-weight: 600 !important;
+  letter-spacing: -0.01em; line-height: 1.25; font-family: var(--serif);
+}
+.bclaude .bclaude__panel-wrap header > p { font-size: 12.5px !important; line-height: 1.55 !important; color: var(--fg-muted) !important; }
+.bclaude .bclaude__panel-wrap header { margin-bottom: 28px !important; }
+.bclaude .bclaude__panel-wrap section > h2 {
+  font-size: 16px !important; font-weight: 600 !important;
+  line-height: 1.3; letter-spacing: -0.005em; margin-bottom: 12px !important;
+}
+.bclaude .bclaude__panel-wrap section[style*="auto-fit"] > div[style] {
+  border: 1px solid var(--border) !important; border-radius: 12px !important;
+  background: var(--surface) !important; padding: 14px 16px !important;
+  transition: border-color 160ms var(--ease), background 160ms var(--ease);
+}
+.bclaude .bclaude__panel-wrap section[style*="auto-fit"] > div[style]:hover { border-color: var(--border-strong) !important; }
+.bclaude .bclaude__panel-wrap section[style*="auto-fit"] > div[style] > div:first-child {
+  font-size: 10.5px !important; font-weight: 600 !important;
+  letter-spacing: 0.12em !important; color: var(--fg-subtle) !important;
+}
+.bclaude .bclaude__panel-wrap section[style*="auto-fit"] > div[style] > div:last-child {
+  font-size: 18px !important; font-weight: 500 !important;
+}
+.bclaude .bclaude__panel-wrap input[type="text"],
+.bclaude .bclaude__panel-wrap select {
+  border: 1px solid var(--border) !important; border-radius: 10px !important;
+  background: var(--surface) !important; color: var(--fg) !important;
+  font-size: 13.5px !important; padding: 9px 12px !important;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.bclaude .bclaude__panel-wrap input[type="text"]:focus,
+.bclaude .bclaude__panel-wrap select:focus {
+  outline: none; border-color: var(--primary) !important; box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.bclaude .bclaude__panel-wrap input[type="text"]::placeholder { color: var(--fg-subtle); }
+.bclaude .bclaude__panel-wrap button[style] {
+  border-radius: 10px !important; font-weight: 500 !important; font-size: 13.5px !important; padding: 9px 14px !important;
+}
+.bclaude .bclaude__panel-wrap section > div[style*="cursor"] {
+  border: 1px solid var(--border) !important; border-radius: 12px !important;
+  background: var(--surface) !important; padding: 14px 16px !important; margin-bottom: 10px !important;
+  transition: border-color 160ms var(--ease);
+}
+.bclaude .bclaude__panel-wrap section > div[style*="cursor"]:hover { border-color: var(--border-strong) !important; }
+.bclaude .bclaude__panel-wrap section > div[style*="cursor"] div[style*="600"] { font-weight: 600 !important; }
+.bclaude .bclaude__panel-wrap pre[style] {
+  background: var(--surface) !important; border: 1px solid var(--border) !important; border-radius: 10px !important;
+  color: var(--fg) !important; font-family: var(--mono) !important; font-size: 12px !important; line-height: 1.55 !important;
+}
+.bclaude .bclaude__panel-wrap section > div > div[style*="borderBottom"] {
+  border-bottom: 1px solid var(--border) !important; padding: 9px 0 !important;
+}
+.bclaude .bclaude__panel-wrap section { margin-bottom: 26px !important; }
+
+/* ── 5c. CONNECTEURS (ConnectorsAdmin) — espacement / bordures / accent ──── */
+.bclaude .connectors-admin > header { margin-bottom: 8px; }
+.bclaude .connectors-admin > header h1 {
+  font-family: var(--serif); font-size: 20px !important; font-weight: 600 !important;
+  letter-spacing: -0.01em; gap: 10px;
+}
+.bclaude .connectors-admin > header h1 svg { width: 18px; height: 18px; }
+.bclaude .connectors-admin > header p { font-size: 12.5px !important; color: var(--fg-muted) !important; margin-top: 4px; }
+.bclaude .connectors-admin section > div > svg,
+.bclaude .connectors-admin section h2 + svg,
+.bclaude .connectors-admin section .text-accent,
+.bclaude .connectors-admin section .text-amber svg,
+.bclaude .connectors-admin section svg[width="24"] { width: 18px !important; height: 18px !important; }
+.bclaude .connectors-admin section h2 {
+  font-family: var(--serif); font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.005em;
+}
+.bclaude .connectors-admin.space-y-8 > * + * { margin-top: 26px !important; }
+.bclaude .connectors-admin section.space-y-4 > * + * { margin-top: 14px !important; }
+.bclaude .connectors-admin .rounded-xl,
+.bclaude .connectors-admin .rounded-2xl { border-radius: 12px !important; }
+.bclaude .connectors-admin .bg-panel {
+  background: var(--surface) !important; border-color: var(--border) !important; transition: border-color 160ms var(--ease);
+}
+.bclaude .connectors-admin .bg-panel:hover { border-color: var(--border-strong) !important; }
+.bclaude .connectors-admin .border-border,
+.bclaude .connectors-admin .border-border-soft,
+.bclaude .connectors-admin .border-dashed { border-color: var(--border) !important; }
+.bclaude .connectors-admin .border-dashed {
+  background: var(--surface-2) !important; color: var(--fg-muted) !important;
+  font-size: 13px !important; padding: 28px !important;
+}
+.bclaude .connectors-admin .font-bold,
+.bclaude .connectors-admin span.font-bold { font-weight: 600 !important; }
+.bclaude .connectors-admin .p-4 > .flex span.font-bold { font-size: 14.5px !important; }
+.bclaude .connectors-admin .font-mono { font-family: var(--mono) !important; font-size: 11.5px !important; color: var(--fg-subtle) !important; }
+.bclaude .connectors-admin .text-\[10px\],
+.bclaude .connectors-admin span[class*="text-[10px]"] {
+  font-size: 10px !important; font-weight: 600 !important; letter-spacing: 0.06em;
+}
+.bclaude .connectors-admin .uppercase { letter-spacing: 0.1em; }
+.bclaude .connectors-admin .tracking-wider,
+.bclaude .connectors-admin .tracking-widest { letter-spacing: 0.12em !important; }
+.bclaude .connectors-admin .bg-green\/10 {
+  background: color-mix(in oklch, var(--success) 12%, transparent) !important; color: var(--success) !important;
+}
+.bclaude .connectors-admin .bg-red\/10 {
+  background: color-mix(in oklch, var(--danger) 12%, transparent) !important; color: var(--danger) !important;
+}
+.bclaude .connectors-admin .bg-amber\/10 {
+  background: color-mix(in oklch, var(--amber) 14%, transparent) !important; color: oklch(0.52 0.13 75) !important;
+}
+.bclaude .connectors-admin .border-green\/20 { border-color: color-mix(in oklch, var(--success) 28%, transparent) !important; }
+.bclaude .connectors-admin .border-red\/20 { border-color: color-mix(in oklch, var(--danger) 28%, transparent) !important; }
+.bclaude .connectors-admin .border-amber\/20 { border-color: color-mix(in oklch, var(--amber) 30%, transparent) !important; }
+.bclaude .connectors-admin .text-accent { color: var(--primary) !important; }
+.bclaude .connectors-admin .text-green { color: var(--success) !important; }
+.bclaude .connectors-admin .text-amber { color: oklch(0.55 0.13 75) !important; }
+.bclaude .connectors-admin .text-red { color: var(--danger) !important; }
+.bclaude .connectors-admin .text-muted { color: var(--fg-muted) !important; }
+.bclaude .connectors-admin .text-muted-dim { color: var(--fg-subtle) !important; }
+.bclaude .connectors-admin .text-right > .text-sm.font-bold { font-size: 14px !important; font-weight: 600 !important; }
+.bclaude .connectors-admin .text-right > .text-\[10px\] { color: var(--fg-subtle) !important; }
+.bclaude .connectors-admin .bg-cc-bg-deep,
+.bclaude .connectors-admin .bg-panel-2 { background: var(--surface-2) !important; border-color: var(--border) !important; }
+.bclaude .connectors-admin h4.text-\[10px\] {
+  font-size: 10.5px !important; font-weight: 600 !important; letter-spacing: 0.12em; color: var(--fg-subtle) !important;
+}
+.bclaude .connectors-admin .bg-panel-2 .font-bold { font-size: 12px !important; }
+.bclaude .connectors-admin .btn {
+  border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+  border-radius: 9px; font-weight: 500; font-size: 12.5px; height: 32px; padding: 0 12px;
+}
+.bclaude .connectors-admin .btn:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.bclaude .connectors-admin .btn--sm { height: 30px; padding: 0 10px; font-size: 12px; }
+.bclaude .connectors-admin .btn--ghost { background: transparent; border-color: var(--border); }
+.bclaude .connectors-admin .btn--primary {
+  background: var(--primary); border-color: var(--primary); color: var(--primary-fg);
+  border-radius: 999px; font-weight: 600;
+}
+.bclaude .connectors-admin .btn--primary:hover { background: var(--primary-hover); }
+.bclaude .connectors-admin .btn svg { width: 13px; height: 13px; }
+.bclaude .connectors-admin .bg-accent\/10 {
+  background: var(--primary-tint) !important;
+  border-color: color-mix(in oklch, var(--primary) 26%, transparent) !important;
+  border-radius: 12px !important; font-size: 13px !important;
+}
+.bclaude .connectors-admin label.text-xs {
+  font-size: 10.5px !important; font-weight: 600 !important; letter-spacing: 0.1em; color: var(--fg-subtle) !important;
+}
+/* Modales (Ajouter MCP / Configurer) */
+.bclaude .connectors-admin .bg-cc-bg-deep\/80 {
+  background: color-mix(in oklch, var(--bg) 60%, transparent) !important; backdrop-filter: blur(6px);
+}
+.bclaude .connectors-admin .bg-panel.rounded-2xl {
+  background: var(--surface) !important; border: 1px solid var(--border) !important; border-radius: 16px !important;
+}
+.bclaude .connectors-admin .shadow-2xl { box-shadow: 0 18px 56px rgba(0, 0, 0, 0.16) !important; }
+.bclaude .connectors-admin form h3,
+.bclaude .connectors-admin .bg-panel.rounded-2xl h3 {
+  font-family: var(--serif); font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.005em;
+}
+.bclaude .connectors-admin .bg-panel.rounded-2xl p.text-sm {
+  font-size: 12.5px !important; color: var(--fg-muted) !important; line-height: 1.55;
+}
+.bclaude .connectors-admin input.rounded-lg,
+.bclaude .connectors-admin select.rounded-lg {
+  background: var(--surface-2) !important; border: 1px solid var(--border) !important;
+  border-radius: 10px !important; color: var(--fg) !important; font-size: 13.5px !important; padding: 9px 11px !important;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.bclaude .connectors-admin input.rounded-lg:focus,
+.bclaude .connectors-admin select.rounded-lg:focus {
+  outline: none; border-color: var(--primary) !important; box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.bclaude .connectors-admin input.rounded-lg::placeholder { color: var(--fg-subtle); }
+
+/* Composer : séparation nette du contenu au-dessus, pills non clippées */
+.bclaude__dock { padding-top: 16px; }
+.bclaude .participants { overflow-y: visible; padding-top: 3px; margin-bottom: 10px; }
+.bclaude__col { padding-bottom: 56px; }
+
+/* ── Terminal intégré au shell claude (barre repliable, zone principale) ── */
+.bclaude .cc-terminal { left: 280px; right: 0; bottom: 0; z-index: 40; box-shadow: 0 -8px 24px rgba(0,0,0,0.10); }
+.bclaude.bclaude--nosidebar .cc-terminal { left: 0; }
+.bclaude .cc-terminal--collapsed { background: var(--surface-2); border-top: 1px solid var(--border); }
+.bclaude .cc-terminal--collapsed .cc-terminal__toggle { color: var(--fg-muted); }
+.bclaude .cc-terminal--open { background: #0d0d14; border-top: 1px solid #2a2a36; }
+.bclaude .cc-terminal--open .cc-terminal__toggle { color: #8a8a96; }
+.bclaude .cc-terminal__body, .bclaude .cc-terminal__xterm { background: #0d0d14; }
+.bclaude .cc-terminal__placeholder { color: #8a8a96; }
+/* réserver l'espace de la barre repliée (32px) pour ne rien masquer */
+.bclaude__scroll, .bclaude__panel-wrap, .bclaude__sys { padding-bottom: 36px; }
+.bclaude__dock { padding-bottom: 44px; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   UNIFICATION claude.ai : MÊME police + MÊME colonne centrée partout.
+   Cause des "typos différentes" = panneaux legacy en Inter/JetBrains.
+   Cause du "décalé/pas centré" = chaque panneau a sa largeur/padding.
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude {
+  --font-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', monospace;
+  --cc-mono: 'Geist Mono', ui-monospace, monospace;
+}
+.bclaude, .bclaude .font-sans, .bclaude input, .bclaude textarea, .bclaude select, .bclaude button { font-family: var(--font-sans); }
+.bclaude .font-mono, .bclaude .mono, .bclaude code, .bclaude pre, .bclaude kbd { font-family: var(--font-mono); }
+.bclaude .serif, .bclaude__hero-h, .bclaude__hero-sub, .bclaude__brand-name, .bclaude__logo,
+.bclaude__card-t, .bclaude__crumbs b, .bclaude__ring-num { font-family: var(--serif); }
+
+/* Colonne unique CENTRÉE pour TOUS les onglets non-chat (fin du décalage). */
+.bclaude__panel-wrap { display: block; }
+.bclaude__panel-wrap > * {
+  max-width: 880px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  padding: 30px 34px 96px !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+}
+
+/* Onglets « outil » plein-écran (éditeur de code) : pas de colonne centrée 880 */
+.bclaude__panel-wrap--full > * {
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  height: 100% !important;
+}
+/* Marketplace : icône recherche ne chevauche pas le placeholder */
+.bclaude .connectors-marketplace header input { padding-left: 38px !important; }
+/* Projets : titres longs sur 2 lignes max */
+.bclaude .project-dashboard h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   PASSE « REVUE CROISÉE » (réf claude.ai — Codex + Gemini convergents).
+   100 % présentationnel, scopé .bclaude, appendé en dernier pour gagner la
+   cascade. Aucun changement de logique/JSX/props : on retravaille uniquement
+   palette, contraste (WCAG ~4.5:1), densité, et FR sur les labels EN restants.
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* ── A. ACCENT + ÉTATS ACTIFS PLUS SUBTILS ──────────────────────────────
+   Le corail est déjà adouci (--primary). Ici on calme les anneaux/bordures
+   d'état actif (trop épais/saturés) et on retire les ombres décoratives
+   colorées des boutons primaires. Jamais de noir pur. */
+.bclaude__card--active,
+.bclaude .bclaude__card--active {
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 55%, transparent);
+  border-color: color-mix(in oklch, var(--primary) 60%, var(--border));
+}
+.bclaude__nav-item--active { box-shadow: inset 0 0 0 1px var(--border); }
+.bclaude__conv--active     { box-shadow: inset 0 0 0 1px var(--border); }
+/* Anneaux de focus / focus-within : plus fins, moins opaques. */
+.bclaude :focus-visible { outline-width: 1.5px; outline-color: color-mix(in oklch, var(--primary) 70%, transparent); }
+.bclaude .composer__row:focus-within {
+  border-color: color-mix(in oklch, var(--primary) 65%, var(--border-strong));
+  box-shadow: 0 0 0 2.5px color-mix(in oklch, var(--primary) 14%, transparent);
+}
+/* Boutons primaires : on tue les ombres violettes/lourdes et les drop-shadows colorées. */
+.bclaude .btn--primary,
+.bclaude .connectors-admin .btn--primary,
+.bclaude .project-dashboard .btn--primary,
+.bclaude .fixed .bg-panel button.btn--primary { box-shadow: none !important; }
+.bclaude .hover\:shadow-xl:hover,
+.bclaude .hover\:shadow-2xl:hover,
+.bclaude [class*="shadow-accent"],
+.bclaude [class*="hover:shadow-accent"]:hover { box-shadow: none !important; }
+.bclaude .hover\:shadow-md:hover {
+  box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 6px 18px rgba(0,0,0,0.05) !important;
+}
+
+/* ── B. CONTRASTE : placeholders / dates / sous-titres / labels inactifs ──
+   On NE touche PAS --fg-muted (global, reste lisible). On assombrit
+   localement les éléments les plus pâles (placeholders, métas, dates inline). */
+.bclaude ::placeholder { color: var(--fg-muted) !important; opacity: 1; }
+.bclaude__conv-meta,
+.bclaude .bclaude__conv-meta { color: var(--fg-muted); }
+.bclaude__stat-k,
+.bclaude .bclaude__stat-k { color: var(--fg-muted); }
+/* Dates / horodatages posés en gris clair codé en dur (#6b7280) → fg-muted lisible. */
+.bclaude [style*="6b7280"],
+.bclaude [style*="#6b7280"] { color: var(--fg-muted) !important; }
+/* Filtres / pills inactifs trop pâles → texte plus lisible. */
+.bclaude .connectors-marketplace > nav button:not(.bg-accent),
+.bclaude .connectors-marketplace > nav button:not(.bg-cc-accent) { color: var(--fg-muted) !important; }
+
+/* ── C. STATUT « CLI … disponible » (cartes agents BobyClaudeThemeV2) ─────
+   Le vert « live » agressif → on garde l'icône/point en vert sombre mais le
+   TEXTE passe en gris. La ligne CLI est déjà en fg-subtle (trop pâle) → muted.
+   Le span de statut (live/err/idle) reçoit un vert assombri pour « live ». */
+.bclaude .mono.text-\[10px\] { color: var(--fg-muted) !important; }
+.bclaude span[class*="text-[9px]"][class*="uppercase"][style*="--success"] {
+  color: var(--fg-muted) !important;
+}
+/* Vert de succès global légèrement assombri (WCAG) partout dans le scope. */
+.bclaude { --success: oklch(0.470 0.105 150); }
+
+/* ── D. MARKETPLACE : badges « Gratuit » discrets, tags code, recherche ──── */
+/* « Gratuit » : accent corail/orange criard → gris discret. */
+.bclaude .connectors-marketplace .grid > div span[class*="text-[9px]"][class*="text-accent"],
+.bclaude .connectors-marketplace .grid > div .text-accent.uppercase {
+  color: var(--fg-subtle) !important; font-weight: 600 !important; letter-spacing: 0.04em !important;
+}
+/* Tags type code (gh.list_repos…) : padding lisible 2px 8px, axe propre. */
+.bclaude .connectors-marketplace .grid > div code {
+  padding: 2px 8px !important; line-height: 1.5 !important;
+}
+/* Input de recherche : icône à gauche déjà gérée (pl-10) → on assure l'axe
+   commun avec les filtres (même hauteur, alignement vertical). */
+.bclaude .connectors-marketplace header .relative,
+.bclaude .connectors-marketplace header input { display: flex; align-items: center; }
+.bclaude .connectors-marketplace header input {
+  height: 38px !important; padding-left: 38px !important; width: 260px !important;
+}
+.bclaude .connectors-marketplace header .relative svg { left: 13px; }
+/* Filtres horizontaux : wrap propre quand ça déborde (au lieu de scroll caché). */
+.bclaude .connectors-marketplace > nav { flex-wrap: wrap; overflow-x: visible; }
+
+/* ── E. RÉGLAGES (Council) : bouton aligné, colonnes, toggles, statut ───── */
+/* En-tête : le bouton « Tester tous les connecteurs » ne doit pas flotter
+   par-dessus les cartes → header en colonne sous ~720px, aligné à gauche. */
+.bclaude .drawer__body > div > .flex.items-center.justify-between {
+  align-items: flex-start; gap: 12px; flex-wrap: wrap;
+}
+.bclaude .drawer__body button.lift {
+  border-radius: 9px !important; box-shadow: none !important;
+  border-color: var(--border) !important; background: var(--surface) !important;
+}
+.bclaude .drawer__body button.lift:hover { border-color: var(--border-strong) !important; background: var(--surface-2) !important; }
+/* Grille de cartes Council : colonnes Coût/Latence alignées (grille fixe). */
+.bclaude .drawer__body .grid.grid-cols-2 { gap: 12px !important; align-items: start; }
+.bclaude .drawer__body .grid.grid-cols-2 > div { min-width: 0; }
+/* Cartes : ombre au survol calmée. */
+.bclaude .drawer__body .rounded-xl.border.hover\:shadow-md { transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease); }
+/* Toggles (switch) : moins saturés (corail déjà adouci) + plus d'air autour. */
+.bclaude .drawer__body .switch { margin-left: 8px; }
+.bclaude .switch--on { background: color-mix(in oklch, var(--primary) 88%, var(--surface)) !important; border-color: color-mix(in oklch, var(--primary) 88%, var(--surface)) !important; }
+/* Statut vert/rouge des cartes (emerald/rose Tailwind) → vert/rouge sombres,
+   texte plus calme : seule la coche garde la couleur, le libellé passe en gris. */
+.bclaude .drawer__body .text-emerald-500 { color: var(--success) !important; }
+.bclaude .drawer__body .text-rose-500 { color: var(--danger) !important; }
+.bclaude .drawer__body span.truncate.text-emerald-500 { color: var(--fg-muted) !important; font-weight: 500 !important; }
+.bclaude .drawer__body span.truncate.text-rose-500 { color: var(--fg-muted) !important; font-weight: 500 !important; }
+/* Badge « Fixe » amber criard → ton calme. */
+.bclaude .drawer__body .bg-amber-500\/10.text-amber-500 {
+  background: color-mix(in oklch, var(--amber) 12%, transparent) !important;
+  color: oklch(0.50 0.12 75) !important;
+}
+/* Icône Cpu sur fond accent : tint doux au lieu de plein. */
+.bclaude .drawer__body .bg-primary\/10.text-primary {
+  background: var(--primary-tint) !important; color: var(--primary) !important;
+}
+
+/* ── F. MÉMOIRE : stats réduites, rangée recherche alignée, badge neutre ── */
+/* Chiffres de stats (StatCard value, 18px inline) → 16px, poids 600. */
+.bclaude .bclaude__panel-wrap section[style*="auto-fit"] > div[style] > div:last-child {
+  font-size: 16px !important; font-weight: 600 !important; line-height: 1.2 !important;
+}
+/* Rangée recherche (input / select / boutons) : hauteur unique 36px alignée. */
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > input,
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > select,
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > button {
+  height: 38px !important; padding-top: 0 !important; padding-bottom: 0 !important;
+  display: inline-flex; align-items: center; box-sizing: border-box;
+  font-size: 13.5px !important;
+}
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > button {
+  border-radius: 10px !important; font-weight: 500 !important; box-shadow: none !important;
+}
+/* Badge source « CODE » (bleu inline #3b82f6) + autres tags inline → neutre :
+   fond gris clair, texte foncé, padding cohérent. */
+.bclaude .bclaude__panel-wrap span[style*="3b82f6"],
+.bclaude .bclaude__panel-wrap span[style*="10b981"],
+.bclaude .bclaude__panel-wrap span[style*="fbbf24"],
+.bclaude .bclaude__panel-wrap span[style*="a78bfa"],
+.bclaude .bclaude__panel-wrap span[style*="ec4899"],
+.bclaude .bclaude__panel-wrap span[style*="f97316"] {
+  background: var(--surface-2) !important; color: var(--fg-muted) !important;
+  border: 1px solid var(--border) !important;
+  padding: 2px 8px !important; border-radius: 6px !important;
+  font-weight: 600 !important; letter-spacing: 0.04em !important; text-transform: uppercase;
+}
+
+/* ── G. DENSITÉ GÉNÉRALE : bordures plus douces, alignements stricts ─────── */
+.bclaude .border, .bclaude .border-t, .bclaude .border-b,
+.bclaude .border-y, .bclaude .border-x { border-color: var(--border); }
+/* Lignes alignées sur l'axe central partout (icône + texte). */
+.bclaude .connector-row,
+.bclaude .drawer__body .flex.items-center { align-items: center; }
+/* Cartes hover : ne jamais virer au noir, surface chaude. */
+.bclaude .bclaude__card:hover { background: var(--surface); }
+
+/* NB. LANGUE : les libellés EN visibles dépendant d'un mapping FR (statuts
+   Projets « Planification/Construction/… », « Réindexer », etc.) sont DÉJÀ
+   traduits dans les composants (ProjectDashboard / Memory). Les rares jetons
+   restants (« live / err / idle » des micro-badges 9px) sont des nœuds texte
+   nus sans attribut ciblable : leur traduction exige une édition JSX, hors du
+   périmètre CSS-only de ce fichier. Aucune règle ::after spéculative ajoutée
+   (elle ne matcherait aucun élément et serait du CSS mort). */
+
+/* Projets : badge statut sur une seule ligne */
+.bclaude .project-dashboard .rounded-full { white-space: nowrap; flex-shrink: 0; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   DESIGN SYSTEM « claude.ai » (fourni par Bibi via claude.ai) — appliqué au
+   scope .bclaude. Tokens exacts + règles : 1 seul accent, serif=hero+wordmark
+   seulement, colonne lisible 760/1040, badges nowrap, ombres plates.
+   Bloc FINAL → prime sur les passes précédentes.
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude {
+  --bg:#FAF8F4; --surface:#FFFFFF; --surface-2:#F2EFE8; --surface-3:#EAE6DD;
+  --fg:#1A1A18; --fg-muted:#6E6B64; --fg-subtle:#9C988E;
+  --border:#E8E4DC; --border-strong:#D9D3C8;
+  --primary:#C75E3A; --primary-hover:#B5512F; --primary-fg:#FFFFFF; --primary-tint:#F4E4DA;
+  --success:#5E8F6E; --danger:#B04A3F; --idle:#9C988E;
+  --sans:"Hanken Grotesk",-apple-system,ui-sans-serif,system-ui,sans-serif;
+  --font-sans:"Hanken Grotesk",-apple-system,ui-sans-serif,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --serif:"Newsreader",ui-serif,Georgia,serif;
+  font-feature-settings: normal;
+}
+
+/* SERIF = uniquement wordmark + hero. Tout le reste en sans (Hanken Grotesk). */
+.bclaude .serif,
+.bclaude .bclaude__card-t,
+.bclaude .bclaude__crumbs b,
+.bclaude .bclaude__ring-num { font-family: var(--font-sans); letter-spacing: normal; }
+.bclaude .bclaude__hero-h,
+.bclaude .bclaude__hero-sub,
+.bclaude .bclaude__brand-name,
+.bclaude .bclaude__logo { font-family: var(--serif); }
+
+/* Colonne lisible centrée : 760 par défaut, 1040 pour les grilles (Projets/Marketplace). */
+.bclaude__col { max-width: 720px; }
+.bclaude__panel-wrap > * { max-width: 760px !important; }
+.bclaude__panel-wrap--wide > * { max-width: 1040px !important; }
+
+/* Badges : largeur intrinsèque, jamais clippés / coupés en 2 lignes. */
+.bclaude .badge,
+.bclaude .rounded-full,
+.bclaude .project-dashboard [class*="rounded-full"],
+.bclaude__crumb-mode,
+.bclaude__conv-meta .mono { white-space: nowrap; }
+
+/* Cartes : bordure douce, ombre quasi plate (claude n'empile pas d'ombres). */
+.bclaude__card,
+.bclaude .card,
+.bclaude .project-dashboard .bg-panel,
+.bclaude .connectors-marketplace .grid > div,
+.bclaude .connector-row { box-shadow: 0 1px 2px rgba(20,18,16,.04) !important; }
+
+/* État actif (sidebar + carte mode) = teinte accent douce, pas de bordure lourde. */
+.bclaude .bclaude__nav-item--active { background: var(--primary-tint); color: var(--fg); box-shadow: none; }
+.bclaude .bclaude__nav-item--active svg { color: var(--primary); }
+.bclaude .bclaude__card--active { background: var(--primary-tint); border-color: var(--primary); box-shadow: none; }
+.bclaude .bclaude__conv--active { background: var(--primary-tint); box-shadow: none; }
+
+/* Boutons : primaire = accent plein (pilule) ; secondaire = surface + bordure. Aucun bleu. */
+.bclaude .btn--primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.bclaude .btn--primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }

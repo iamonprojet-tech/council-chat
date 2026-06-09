@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import { Save, Sparkles, Check, X, File, Folder } from "lucide-react";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 
@@ -86,6 +87,50 @@ const SHARED: CSSProperties = {
   fontSize: 13, lineHeight: "1.5", tabSize: 2, whiteSpace: "pre", overflowWrap: "normal", letterSpacing: "normal",
 };
 
+// Thème CLAIR pour l'éditeur. `github-dark.css` est importé globalement (tokens clairs sur
+// fond sombre) → sur le fond ivoire de l'app ce serait illisible. On surcharge donc les classes
+// `.hljs-*` UNIQUEMENT dans le scope de l'éditeur (`.boby-editor-light`) avec des couleurs
+// sombres lisibles sur clair. Couleurs alignées sur le brief (commentaires #6E6B64,
+// mots-clés var(--primary), strings #5E8F6E).
+const EDITOR_LIGHT_CSS = `
+.boby-editor-light .hljs { color: var(--fg); background: transparent; }
+.boby-editor-light .hljs-comment,
+.boby-editor-light .hljs-quote { color: #6E6B64; font-style: italic; }
+.boby-editor-light .hljs-keyword,
+.boby-editor-light .hljs-selector-tag,
+.boby-editor-light .hljs-literal,
+.boby-editor-light .hljs-section,
+.boby-editor-light .hljs-link,
+.boby-editor-light .hljs-meta,
+.boby-editor-light .hljs-meta-keyword { color: var(--primary); }
+.boby-editor-light .hljs-string,
+.boby-editor-light .hljs-regexp,
+.boby-editor-light .hljs-meta .hljs-string { color: #5E8F6E; }
+.boby-editor-light .hljs-number,
+.boby-editor-light .hljs-symbol,
+.boby-editor-light .hljs-bullet { color: #9A5B2E; }
+.boby-editor-light .hljs-title,
+.boby-editor-light .hljs-title.function_,
+.boby-editor-light .hljs-built_in,
+.boby-editor-light .hljs-name { color: #4A6FA5; }
+.boby-editor-light .hljs-attr,
+.boby-editor-light .hljs-attribute,
+.boby-editor-light .hljs-variable,
+.boby-editor-light .hljs-template-variable,
+.boby-editor-light .hljs-params,
+.boby-editor-light .hljs-property { color: #7A4FA0; }
+.boby-editor-light .hljs-type,
+.boby-editor-light .hljs-class .hljs-title,
+.boby-editor-light .hljs-selector-id,
+.boby-editor-light .hljs-selector-class,
+.boby-editor-light .hljs-doctag,
+.boby-editor-light .hljs-tag { color: var(--fg); }
+.boby-editor-light .hljs-deletion { color: var(--danger); }
+.boby-editor-light .hljs-addition { color: var(--success); }
+.boby-editor-light .hljs-emphasis { font-style: italic; }
+.boby-editor-light .hljs-strong { font-weight: 600; }
+`;
+
 function CodeEditor({ value, language, onChange }: { value: string; language: string; onChange: (v: string) => void }) {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
@@ -126,11 +171,13 @@ function CodeEditor({ value, language, onChange }: { value: string; language: st
   }, [value, onChange]);
 
   return (
-    <div style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", background: "#0d1117" }}>
+    <div className="boby-editor-light" style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", background: "var(--surface)" }}>
+      {/* Tokens de coloration adaptés au fond clair, scopés `.boby-editor-light` (cf. EDITOR_LIGHT_CSS). */}
+      <style>{EDITOR_LIGHT_CSS}</style>
       <pre
         ref={preRef}
         aria-hidden
-        style={{ ...SHARED, position: "absolute", inset: 0, overflow: "auto", pointerEvents: "none", color: "#c9d1d9" }}
+        style={{ ...SHARED, position: "absolute", inset: 0, overflow: "auto", pointerEvents: "none", color: "var(--fg)" }}
       >
         {/* hljs.highlight ÉCHAPPE son entrée → le HTML injecté ne contient que des <span> hljs (pas de XSS). */}
         <code
@@ -149,7 +196,7 @@ function CodeEditor({ value, language, onChange }: { value: string; language: st
         wrap="off"
         style={{
           ...SHARED, position: "absolute", inset: 0, overflow: "auto", resize: "none", outline: "none",
-          background: "transparent", color: "transparent", caretColor: "#e6edf3",
+          background: "transparent", color: "transparent", caretColor: "var(--fg)",
         }}
       />
     </div>
@@ -165,17 +212,20 @@ function FileTree({ nodes, openPath, onOpen, depth = 0 }: {
         <li key={n.path}>
           {n.type === "dir" ? (
             <>
-              <div style={{ padding: "2px 6px", opacity: 0.8 }}>📁 {n.name}</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 6px", color: "var(--fg-muted, #9aa1ad)" }}>
+                <Folder size={16} style={{ flexShrink: 0 }} /> {n.name}
+              </div>
               {n.children && <FileTree nodes={n.children} openPath={openPath} onOpen={onOpen} depth={depth + 1} />}
             </>
           ) : (
             <div
               onClick={() => onOpen(n.path)}
               style={{
-                padding: "2px 6px", cursor: "pointer", borderRadius: 4,
-                background: openPath === n.path ? "rgba(120,160,255,0.25)" : "transparent",
+                display: "flex", alignItems: "center", gap: 6, padding: "2px 6px", cursor: "pointer", borderRadius: 4,
+                color: "var(--text)",
+                background: openPath === n.path ? "var(--accent-dim)" : "transparent",
               }}
-            >📄 {n.name}</div>
+            ><File size={16} style={{ flexShrink: 0, color: "var(--fg-muted, #9aa1ad)" }} /> {n.name}</div>
           )}
         </li>
       ))}
@@ -244,41 +294,43 @@ export function EditorPanel() {
   }, [aiProposal]);
 
   return (
-    <div style={{ display: "flex", height: "100%", color: "#ddd", fontSize: 13 }}>
+    <div style={{ display: "flex", height: "100%", color: "var(--text)", fontSize: 13 }}>
       {/* Arborescence */}
-      <div style={{ width: 220, borderRight: "1px solid #333", padding: 8, overflow: "auto" }}>
-        <div style={{ fontWeight: 600, marginBottom: 8 }}>🖱️ Éditeur boby</div>
+      <div style={{ width: 220, borderRight: "1px solid var(--border)", padding: 8, overflow: "auto" }}>
+        <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 14 }}>Éditeur boby</div>
         <FileTree nodes={tree} openPath={openPath} onOpen={openFile} />
       </div>
 
       {/* Éditeur */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid #333" }}>
-          <span style={{ opacity: 0.85 }}>{openPath ?? "—"}{dirty ? " •" : ""}</span>
-          <button onClick={save} disabled={!openPath || !dirty} style={btn}>💾 Sauver</button>
-          <span style={{ marginLeft: "auto", opacity: 0.6, fontSize: 12 }}>{status}</span>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
+          <span style={{ color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{openPath ?? "—"}{dirty ? " •" : ""}</span>
+          <button onClick={save} disabled={!openPath || !dirty} style={btn}>
+            <Save size={16} /> Sauver
+          </button>
+          <span style={{ marginLeft: "auto", color: "var(--fg-muted, #9aa1ad)", fontSize: 12, whiteSpace: "nowrap" }}>{status}</span>
         </div>
         <CodeEditor value={code} language={language} onChange={onChangeCode} />
       </div>
 
       {/* Panneau IA */}
-      <div style={{ width: 320, borderLeft: "1px solid #333", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-        <div style={{ fontWeight: 600 }}>🤖 IA boby — édite ce fichier</div>
+      <div style={{ width: 320, borderLeft: "1px solid var(--border)", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontWeight: 600, fontSize: 14 }}>IA boby — édite ce fichier</div>
         <textarea
           value={aiInstruction} onChange={(e) => setAiInstruction(e.target.value)}
           placeholder="Ex : ajoute une fonction qui additionne deux nombres + un test"
-          style={{ height: 90, resize: "vertical", background: "#1a1a1a", color: "#ddd", border: "1px solid #333", borderRadius: 6, padding: 8 }}
+          style={{ height: 90, resize: "vertical", background: "var(--panel-2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6, padding: 8 }}
         />
-        <button onClick={askAI} disabled={aiBusy || !aiInstruction.trim()} style={{ ...btn, background: "#3a5bdc" }}>
-          {aiBusy ? "…" : "✨ Demander à l'IA"}
+        <button onClick={askAI} disabled={aiBusy || !aiInstruction.trim()} style={btnPrimary}>
+          <Sparkles size={16} /> {aiBusy ? "En cours…" : "Demander à l'IA"}
         </button>
         {aiProposal != null && (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, gap: 6 }}>
-            <div style={{ opacity: 0.8 }}>Proposition (relis avant d'appliquer) :</div>
-            <pre style={{ flex: 1, overflow: "auto", background: "#111", border: "1px solid #333", borderRadius: 6, padding: 8, margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{aiProposal}</pre>
+            <div style={{ color: "var(--fg-muted, #9aa1ad)" }}>Proposition (relis avant d'appliquer) :</div>
+            <pre style={{ flex: 1, overflow: "auto", background: "var(--panel-2)", border: "1px solid var(--border)", borderRadius: 6, padding: 8, margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{aiProposal}</pre>
             <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={applyAI} style={{ ...btn, background: "#2e8b57" }}>✓ Appliquer</button>
-              <button onClick={() => setAiProposal(null)} style={btn}>✗ Ignorer</button>
+              <button onClick={applyAI} style={{ ...btn, color: "var(--success, var(--green))" }}><Check size={16} /> Appliquer</button>
+              <button onClick={() => setAiProposal(null)} style={btn}><X size={16} /> Ignorer</button>
             </div>
           </div>
         )}
@@ -288,6 +340,17 @@ export function EditorPanel() {
 }
 
 const btn: CSSProperties = {
-  background: "#2a2a2a", color: "#ddd", border: "1px solid #444", borderRadius: 6,
-  padding: "4px 10px", cursor: "pointer", fontSize: 13,
+  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
+  background: "var(--panel-2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6,
+  padding: "4px 10px", cursor: "pointer", fontSize: 13, fontWeight: 500,
+};
+
+// Bouton primaire : fond accent (en scope .bclaude, `--accent` pointe sur le corail claude.ai
+// moins saturé ; en thème legacy il reste l'accent indigo). Padding contenu pour ne pas le
+// rendre massif, poids ≤600. Inline pour rester correct dans les DEUX thèmes (la classe
+// `.btn--primary` est scopée `.bclaude` uniquement et ne couvrirait pas le thème legacy).
+const btnPrimary: CSSProperties = {
+  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
+  background: "var(--accent)", color: "#fff", border: "1px solid var(--accent)", borderRadius: 6,
+  padding: "5px 12px", cursor: "pointer", fontSize: 13, fontWeight: 500,
 };

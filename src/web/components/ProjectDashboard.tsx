@@ -1,18 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
-import { 
-  Rocket, 
-  Plus, 
-  Play, 
-  Info, 
-  CheckCircle2, 
-  Clock, 
-  AlertCircle, 
-  Construction, 
+import {
+  Rocket,
+  Plus,
+  Play,
+  Info,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  Construction,
   Search,
   ExternalLink,
-  ChevronRight
+  ChevronRight,
+  Eye,
+  EyeOff
 } from "lucide-react";
 
 export function ProjectDashboard(): React.ReactElement {
@@ -23,6 +25,14 @@ export function ProjectDashboard(): React.ReactElement {
   const [selectedTemplate, setSelectedTemplate] = useState<ProjectTemplate | null>(null);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [showTests, setShowTests] = useState(false);
+
+  // Heuristique : runs éphémères / eval / test à masquer par défaut (données réelles non pérennes).
+  const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|Crée (à|un) la racine|VERIF_LIVE|DEMO\.md/i;
+  const isTestProject = (project: ProjectV2): boolean => TEST_PROJECT_RE.test(project.name ?? "");
+
+  const visibleProjects = showTests ? projects : projects.filter((p) => !isTestProject(p));
+  const hiddenTestCount = projects.length - projects.filter((p) => !isTestProject(p)).length;
 
   const fetchData = async () => {
     setLoading(true);
@@ -79,48 +89,82 @@ export function ProjectDashboard(): React.ReactElement {
     }
   };
 
+  const STATUS_LABELS: Record<string, string> = {
+    idle: "En attente",
+    planning: "Planification",
+    building: "Construction",
+    review: "Revue",
+    deployed: "Déployé",
+    failed: "Échec",
+  };
+  const getStatusLabel = (status: ProjectV2["status"]) => STATUS_LABELS[status] ?? status;
+
   if (loading) return <div className="p-8 text-muted">Chargement du dashboard...</div>;
 
   return (
     <div className="project-dashboard p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-3">
+          <h1 className="text-2xl font-semibold flex items-center gap-3">
             <Rocket className="text-accent" size={28} /> Projets
           </h1>
           <p className="text-muted text-sm">Gérez le cycle de vie de vos prototypes et déploiements.</p>
         </div>
-        <button 
-          className="btn btn--primary flex items-center gap-2"
-          onClick={() => setShowLaunchModal(true)}
-        >
-          <Plus size={18} /> Lancer un projet
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            className="btn flex items-center gap-2"
+            onClick={() => setShowTests((v) => !v)}
+            title={showTests ? "Masquer les runs de test et d'évaluation" : "Afficher les runs de test et d'évaluation"}
+            aria-pressed={showTests}
+          >
+            {showTests ? <EyeOff size={16} /> : <Eye size={16} />}
+            {showTests ? "Masquer les tests" : "Afficher les tests"}
+            {!showTests && hiddenTestCount > 0 && (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-cc-bg-deep border border-border-soft">
+                {hiddenTestCount}
+              </span>
+            )}
+          </button>
+          <button
+            className="btn btn--primary flex items-center gap-2"
+            onClick={() => setShowLaunchModal(true)}
+          >
+            <Plus size={18} /> Lancer un projet
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {projects.length === 0 && (
+        {visibleProjects.length === 0 && (
           <div className="col-span-full p-12 border border-dashed border-border rounded-2xl text-center space-y-4">
-            <div className="text-muted">Aucun projet actif. Commencez par utiliser un template.</div>
-            <button className="btn btn--sm" onClick={() => setShowLaunchModal(true)}>Découvrir les templates</button>
+            <div className="text-muted">
+              {projects.length === 0
+                ? "Aucun projet actif. Commencez par utiliser un template."
+                : "Aucun projet actif. Les runs de test sont masqués."}
+            </div>
+            {projects.length === 0 ? (
+              <button className="btn btn--sm" onClick={() => setShowLaunchModal(true)}>Découvrir les templates</button>
+            ) : (
+              <button className="btn btn--sm" onClick={() => setShowTests(true)}>Afficher les tests</button>
+            )}
           </div>
         )}
-        {projects.map(project => (
+        {visibleProjects.map(project => (
           <div key={project.id} className="bg-panel rounded-2xl border border-border overflow-hidden flex flex-col group hover:border-accent/30 transition-all">
             <div className="p-5 space-y-4 flex-1">
               <div className="flex justify-between items-start">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-xl" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
+                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
                     {project.name.charAt(0)}
                   </div>
-                  <div>
-                    <h3 className="font-bold text-lg">{project.name}</h3>
-                    <div className="text-[10px] text-muted uppercase tracking-wider font-bold">{project.template_id || "Custom"}</div>
+                  <div className="min-w-0">
+                    <h3 className="card-title font-semibold text-sm line-clamp-2" title={project.name}>{project.name}</h3>
+                    <div className="text-[10px] text-muted uppercase tracking-wider font-medium">{project.template_id || "Personnalisé"}</div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft">
+                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft shrink-0" style={{ whiteSpace: "nowrap" }}>
                   {getStatusIcon(project.status)}
-                  <span className="text-[10px] font-bold uppercase">{project.status}</span>
+                  <span className="text-[10px] font-semibold uppercase" style={{ whiteSpace: "nowrap" }}>{getStatusLabel(project.status)}</span>
                 </div>
               </div>
 
@@ -140,7 +184,7 @@ export function ProjectDashboard(): React.ReactElement {
               )}
 
               <div className="text-xs text-muted-dim line-clamp-2">
-                Créé le {new Date(project.created_at).toLocaleDateString()}
+                Créé le {new Date(project.created_at).toLocaleDateString('fr-FR')}
               </div>
             </div>
 
@@ -166,9 +210,9 @@ export function ProjectDashboard(): React.ReactElement {
       {/* MODAL: LAUNCH PROJECT */}
       {showLaunchModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
-          <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="p-6 border-bottom border-border flex justify-between items-center">
-              <h3 className="text-xl font-bold">Lancer un nouveau projet</h3>
+              <h3 className="text-xl font-semibold">Lancer un nouveau projet</h3>
               <button className="text-muted hover:text-text" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
             </div>
 
@@ -176,8 +220,8 @@ export function ProjectDashboard(): React.ReactElement {
               {!selectedTemplate ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {templates.map(temp => (
-                    <div 
-                      key={temp.id} 
+                    <div
+                      key={temp.id}
                       className="p-4 rounded-xl border border-border hover:border-accent cursor-pointer bg-panel-2 transition-all group"
                       onClick={() => {
                         setSelectedTemplate(temp);
@@ -189,7 +233,7 @@ export function ProjectDashboard(): React.ReactElement {
                       <div className="flex justify-between items-start mb-2">
                         <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">{temp.category}</span>
                       </div>
-                      <h4 className="font-bold mb-1 group-hover:text-accent transition-colors">{temp.name}</h4>
+                      <h4 className="font-semibold mb-1 group-hover:text-accent transition-colors">{temp.name}</h4>
                       <p className="text-xs text-muted line-clamp-2">{temp.description}</p>
                     </div>
                   ))}
@@ -209,7 +253,7 @@ export function ProjectDashboard(): React.ReactElement {
                           {field.label} {field.required && <span className="text-red">*</span>}
                         </label>
                         {field.type === 'select' ? (
-                          <select 
+                          <select
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -219,7 +263,7 @@ export function ProjectDashboard(): React.ReactElement {
                             {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
                           </select>
                         ) : field.type === 'text' ? (
-                          <textarea 
+                          <textarea
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm min-h-[100px]"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -227,7 +271,7 @@ export function ProjectDashboard(): React.ReactElement {
                             placeholder="..."
                           />
                         ) : (
-                          <input 
+                          <input
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}

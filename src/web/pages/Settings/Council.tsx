@@ -9,78 +9,28 @@ interface Props {
   onRefresh: () => void;
 }
 
-interface ConnectorMetadata {
-  provider: string;
-  version: string;
-  cost: string;
-  latency: string;
-}
-
-const METADATA: Record<string, ConnectorMetadata> = {
-  claude: {
-    provider: "Anthropic",
-    version: "Claude 3.5 Sonnet",
-    cost: "$3.00 / $15.00",
-    latency: "~1.5s",
-  },
-  codex: {
-    provider: "OpenAI",
-    version: "GPT-4o",
-    cost: "$2.50 / $10.00",
-    latency: "~2.0s",
-  },
-  gemini: {
-    provider: "Google",
-    version: "Gemini 1.5 Pro",
-    cost: "$1.25 / $5.00",
-    latency: "~1.8s",
-  },
-  kimi: {
-    provider: "Moonshot AI",
-    version: "Moonshot-v1",
-    cost: "$15.00 / $15.00",
-    latency: "~3.0s",
-  },
-  deepseek_api: {
-    provider: "DeepSeek",
-    version: "DeepSeek-V4-Pro",
-    cost: "$0.435 / $0.87",
-    latency: "~2.5s",
-  },
-  grok_api: {
-    provider: "xAI",
-    version: "Grok 4.3",
-    cost: "$1.25 / $2.50",
-    latency: "~1.6s",
-  },
-  mistral_api: {
-    provider: "Mistral AI",
-    version: "Codestral 25.x",
-    cost: "$1.00 / $3.00",
-    latency: "~1.2s",
-  },
-  qwen_api: {
-    provider: "Alibaba Cloud",
-    version: "Qwen3.6-Plus",
-    cost: "$0.50 / $1.50",
-    latency: "~1.5s",
-  },
-  llama_api: {
-    provider: "Meta (Together/Groq)",
-    version: "Llama 4 Scout",
-    cost: "$0.20 / $0.20",
-    latency: "~0.9s",
-  },
-  "boby-local": {
-    provider: "Local (vLLM)",
-    version: "Qwen3.6-27B+LoRA",
-    cost: "Gratuit (Local)",
-    latency: "~0.5s",
-  },
+// Fournisseur (provider) par connecteur — métadonnée stable, non mesurée.
+// Coût, latence et version de modèle ne sont PAS affichés : aucune source réelle
+// n'est branchée côté props (ConnectorInfo n'expose ni tarif ni latence ni model),
+// on ne montre donc pas de valeur fabriquée/périmée.
+const PROVIDER: Record<string, string> = {
+  claude: "Anthropic",
+  codex: "OpenAI",
+  gemini: "Google",
+  kimi: "Moonshot AI",
+  deepseek_api: "DeepSeek",
+  grok_api: "xAI",
+  mistral_api: "Mistral AI",
+  qwen_api: "Alibaba Cloud",
+  llama_api: "Meta",
+  "boby-local": "Local (vLLM)",
 };
 
 export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
+
+  // Connecteurs réellement rendus (filtrés sur les providers connus).
+  const members = props.connectors.filter((c) => PROVIDER[c.id] !== undefined);
 
   const handleTestAll = async () => {
     setTestingAll(true);
@@ -95,7 +45,9 @@ export function Council(props: Props): React.ReactElement {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight text-[var(--fg)]">Membres du Conseil (10 IAs)</h2>
+          <h2 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
+            Membres du Conseil ({members.length} IAs)
+          </h2>
           <p className="text-sm text-[var(--fg-muted)]">
             Configurez et testez en temps réel l'ensemble du pool de modèles disponibles.
           </p>
@@ -116,15 +68,8 @@ export function Council(props: Props): React.ReactElement {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {props.connectors
-          .filter((c) => METADATA[c.id] !== undefined)
-          .map((c) => {
-          const meta = METADATA[c.id] || {
-            provider: "Inconnu",
-            version: "N/A",
-            cost: "N/A",
-            latency: "N/A",
-          };
+        {members.map((c) => {
+          const provider = PROVIDER[c.id] ?? "Inconnu";
           const isHealthy = c.health?.ok ?? false;
           const statusText = c.health ? c.health.detail : "Non testé";
           const isFixed = ["claude", "codex", "gemini"].includes(c.id);
@@ -157,7 +102,7 @@ export function Council(props: Props): React.ReactElement {
                         )}
                       </h3>
                       <p className="text-[11px] text-[var(--fg-muted)] font-medium">
-                        {meta.provider} · {meta.version}
+                        {provider}
                       </p>
                     </div>
                   </div>
@@ -167,17 +112,6 @@ export function Council(props: Props): React.ReactElement {
                     className={`switch ${c.enabled ? "switch--on" : ""}`}
                     title={c.enabled ? "Désactiver ce membre" : "Activer ce membre"}
                   />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-[11px] py-1 border-y border-[var(--border)] style-muted">
-                  <div>
-                    <span className="text-[var(--fg-muted)]">Coût (In/Out) :</span>
-                    <p className="font-medium text-[var(--fg)] mt-0.5">{meta.cost}</p>
-                  </div>
-                  <div>
-                    <span className="text-[var(--fg-muted)]">Latence moy. :</span>
-                    <p className="font-medium text-[var(--fg)] mt-0.5">{meta.latency}</p>
-                  </div>
                 </div>
               </div>
 

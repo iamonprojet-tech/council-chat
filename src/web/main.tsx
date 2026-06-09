@@ -4,6 +4,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
 import "./styles/cockpit.css";
+import "./styles/claude.css";
 
 // Route minimaliste via hash : pas de react-router, on regarde juste
 // `location.hash` au boot. Ajouter d'autres routes ici si besoin.

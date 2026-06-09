@@ -7,6 +7,7 @@
 //   - Toggle "Mémoire projet V2" (POST /api/memory/v2/toggle)
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Brain, Star } from "lucide-react";
 import { api } from "../lib/api.ts";
 
 type ChunkPreview = {
@@ -182,27 +183,31 @@ export function MemoryPage(): React.ReactElement {
     <div style={{
       padding: "20px 28px",
       fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
-      color: "#e5e7eb",
-      background: "#0a0a0a",
+      color: "var(--text)",
+      background: "var(--bg)",
       minHeight: "100vh",
       overflowY: "auto",
     }}>
       <header style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>
-          🧠 Mémoire projet V2
+        <h1 style={{
+          fontSize: 24, fontWeight: 600, margin: 0,
+          display: "flex", alignItems: "center", gap: 10,
+        }}>
+          <Brain size={20} strokeWidth={1.75} style={{ color: "var(--muted)" }} aria-hidden="true" />
+          Mémoire projet V2
         </h1>
-        <p style={{ color: "#9ca3af", fontSize: 13, margin: "6px 0 0 0" }}>
+        <p style={{ color: "var(--muted)", fontSize: 13, margin: "6px 0 0 0" }}>
           Index FTS5 BM25 + recency + CDC boost · auto-injection top-K=10 dans chaque appel IA
         </p>
       </header>
 
       {err && (
         <div style={{
-          background: "#451a1a", border: "1px solid #7f1d1d",
+          background: "var(--panel-2)", border: "1px solid var(--red)",
           padding: "8px 12px", borderRadius: 6, color: "#fecaca",
           marginBottom: 16, fontSize: 12,
         }}>
-          ⚠️ {err}
+          {err}
         </div>
       )}
 
@@ -211,9 +216,9 @@ export function MemoryPage(): React.ReactElement {
         gap: 12, marginBottom: 20,
       }}>
         <StatCard label="Chunks indexés" value={stats?.total_chunks ?? "—"} />
-        <StatCard label="Status" value={stats?.indexing ? "🔄 indexing…" : "✓ idle"} />
-        <StatCard label="FTS5" value={stats?.fts_available ? "✓ active" : "✗ fallback LIKE"} />
-        <StatCard label="V2 toggle" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
+        <StatCard label="Statut" value={stats?.indexing ? "Indexation…" : "En attente"} />
+        <StatCard label="FTS5" value={stats?.fts_available ? "active" : "fallback LIKE"} />
+        <StatCard label="Mémoire V2" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
         <StatCard
           label="Dernier index"
           value={stats?.last_indexed_at
@@ -233,16 +238,16 @@ export function MemoryPage(): React.ReactElement {
           placeholder="Recherche dans la mémoire (ex: PRs mergées cette semaine)"
           style={{
             flex: "1 1 280px",
-            background: "#171717", border: "1px solid #2a2a2a",
-            color: "#e5e7eb", padding: "8px 12px", borderRadius: 6, fontSize: 14,
+            background: "var(--panel)", border: "1px solid var(--border)",
+            color: "var(--text)", padding: "8px 12px", borderRadius: 6, fontSize: 14,
           }}
         />
         <select
           value={source}
           onChange={(e) => setSource(e.target.value)}
           style={{
-            background: "#171717", border: "1px solid #2a2a2a",
-            color: "#e5e7eb", padding: "8px 12px", borderRadius: 6, fontSize: 14,
+            background: "var(--panel)", border: "1px solid var(--border)",
+            color: "var(--text)", padding: "8px 12px", borderRadius: 6, fontSize: 14,
           }}
         >
           {SOURCES.map((s) => (
@@ -253,33 +258,43 @@ export function MemoryPage(): React.ReactElement {
           {busy ? "…" : "Chercher"}
         </button>
         <button onClick={reindex} disabled={reindexing || stats?.indexing} style={btnSecondary}>
-          {reindexing || stats?.indexing ? "Reindex en cours…" : "Reindex"}
+          {reindexing || stats?.indexing ? "Réindexation en cours…" : "Réindexer"}
         </button>
       </section>
 
       <section style={{ marginBottom: 28 }}>
         {results.length === 0 && !busy && (
-          <p style={{ color: "#6b7280", fontSize: 13 }}>
-            (Tape une requête ou clique Chercher pour explorer la mémoire.)
+          <p style={{ color: "var(--muted)", fontSize: 13 }}>
+            Saisissez une requête puis lancez la recherche pour explorer la mémoire.
           </p>
         )}
         {results.map((c) => (
           <div key={c.id} style={chunkRow} onClick={() => openChunk(c.id)}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12, color: "#6b7280" }}>
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>
                   <span style={sourceTag(c.source)}>{c.source}</span>
                   <span style={{ marginLeft: 8 }}>{c.source_path}</span>
                   {c.priority_boost > 0 && (
-                    <span style={{ marginLeft: 8, color: "#fbbf24" }}>★ boost {c.priority_boost.toFixed(1)}</span>
+                    <span style={{
+                      marginLeft: 8, color: "var(--muted)",
+                      display: "inline-flex", alignItems: "center", gap: 4,
+                      verticalAlign: "middle",
+                    }}>
+                      <Star size={11} strokeWidth={1.75} aria-hidden="true" />
+                      boost {c.priority_boost.toFixed(1)}
+                    </span>
                   )}
                 </div>
-                <div style={{ fontWeight: 600, fontSize: 14, marginTop: 4 }}>{c.title || "(sans titre)"}</div>
-                <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 4, whiteSpace: "pre-wrap" }}>
+                <div style={{
+                  fontWeight: 600, fontSize: 14, marginTop: 4,
+                  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                }}>{c.title || "Sans titre"}</div>
+                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, whiteSpace: "pre-wrap" }}>
                   {c.content_preview}
                 </div>
               </div>
-              <div style={{ textAlign: "right", flexShrink: 0, fontSize: 11, color: "#6b7280" }}>
+              <div style={{ textAlign: "right", flexShrink: 0, fontSize: 11, color: "var(--muted)" }}>
                 <div>score {c.score.toFixed(2)}</div>
                 <div>bm25 {c.bm25.toFixed(2)}</div>
                 <div>rec {c.recency.toFixed(2)}</div>
@@ -287,8 +302,8 @@ export function MemoryPage(): React.ReactElement {
             </div>
             {expandedId === c.id && expandedContent && (
               <pre style={{
-                marginTop: 12, padding: 12, background: "#0a0a0a",
-                border: "1px solid #1f1f1f", borderRadius: 4,
+                marginTop: 12, padding: 12, background: "var(--bg)",
+                border: "1px solid var(--border-soft)", borderRadius: 4,
                 color: "#cbd5e1", fontSize: 11, overflow: "auto",
                 whiteSpace: "pre-wrap",
               }}>{expandedContent}</pre>
@@ -298,19 +313,19 @@ export function MemoryPage(): React.ReactElement {
       </section>
 
       <section>
-        <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Timeline (40 derniers)</h2>
-        <div style={{ fontSize: 12, color: "#9ca3af" }}>
-          {timeline.length === 0 ? "(empty)" : null}
+        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Activité récente (40 derniers)</h2>
+        <div style={{ fontSize: 12, color: "var(--muted)" }}>
+          {timeline.length === 0 ? "Aucune entrée pour le moment." : null}
           {timeline.map((t) => (
             <div key={t.id} style={{
-              padding: "6px 0", borderBottom: "1px solid #1f1f1f",
+              padding: "6px 0", borderBottom: "1px solid var(--border-soft)",
               display: "flex", gap: 12, alignItems: "center",
             }}>
               <span style={sourceTag(t.source)}>{t.source}</span>
               <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {t.title || t.source_path}
               </span>
-              <span style={{ fontSize: 11, color: "#6b7280" }}>
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>
                 {t.source_ts ? new Date(t.source_ts).toLocaleDateString("fr-FR") : "—"}
               </span>
             </div>
@@ -330,29 +345,29 @@ function StatCard({ label, value, onClick }: {
     <div
       onClick={onClick}
       style={{
-        background: "#171717",
-        border: "1px solid #2a2a2a",
+        background: "var(--panel)",
+        border: "1px solid var(--border)",
         padding: "12px 14px",
         borderRadius: 6,
         cursor: onClick ? "pointer" : "default",
       }}
     >
-      <div style={{ fontSize: 11, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</div>
+      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</div>
       <div style={{ fontSize: 18, fontWeight: 600, marginTop: 4 }}>{value}</div>
     </div>
   );
 }
 
 const btnPrimary: React.CSSProperties = {
-  background: "#1d4ed8", color: "#fff", border: "none", padding: "8px 14px",
+  background: "var(--accent)", color: "#fff", border: "none", padding: "8px 14px",
   borderRadius: 6, fontSize: 14, cursor: "pointer", fontWeight: 600,
 };
 const btnSecondary: React.CSSProperties = {
-  background: "transparent", color: "#e5e7eb", border: "1px solid #2a2a2a",
+  background: "transparent", color: "var(--text)", border: "1px solid var(--border)",
   padding: "8px 14px", borderRadius: 6, fontSize: 14, cursor: "pointer",
 };
 const chunkRow: React.CSSProperties = {
-  background: "#171717", border: "1px solid #1f1f1f",
+  background: "var(--panel)", border: "1px solid var(--border-soft)",
   padding: 12, borderRadius: 6, marginBottom: 8, cursor: "pointer",
 };
 function sourceTag(src: string): React.CSSProperties {
@@ -362,7 +377,7 @@ function sourceTag(src: string): React.CSSProperties {
   };
   return {
     background: (colors[src] || "#6b7280") + "33",
-    color: colors[src] || "#9ca3af",
+    color: colors[src] || "var(--muted)",
     padding: "2px 6px",
     borderRadius: 3,
     fontSize: 10,

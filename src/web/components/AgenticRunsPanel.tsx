@@ -7,6 +7,22 @@
 // à l'union WebSocket). Détail d'un run chargé à la demande.
 
 import React, { useCallback, useEffect, useState } from "react";
+import {
+  Bot,
+  CheckCircle2,
+  PauseCircle,
+  XCircle,
+  Clock,
+  AlertTriangle,
+  StopCircle,
+  Shield,
+  Wrench,
+  RefreshCw,
+  X,
+  Inbox,
+  Circle,
+  type LucideIcon,
+} from "lucide-react";
 
 interface RunSummary {
   id: string;
@@ -36,23 +52,29 @@ interface RunEvent {
   result_preview: string | null;
 }
 
-const STATUS_LABEL: Record<string, { icon: string; label: string }> = {
-  running: { icon: "⏳", label: "en cours" },
-  needs_confirm: { icon: "⏸️", label: "attente approbation" },
-  done: { icon: "✅", label: "terminé" },
-  max_iterations: { icon: "⚠️", label: "plafond itérations" },
-  aborted: { icon: "⏹️", label: "interrompu" },
-  error: { icon: "❌", label: "erreur" },
+interface StatusMeta {
+  Icon: LucideIcon;
+  label: string;
+  color: string;
+}
+
+const STATUS_LABEL: Record<string, StatusMeta> = {
+  running: { Icon: Clock, label: "en cours", color: "var(--fg-muted)" },
+  needs_confirm: { Icon: PauseCircle, label: "attente approbation", color: "var(--fg-muted)" },
+  done: { Icon: CheckCircle2, label: "terminé", color: "var(--success)" },
+  max_iterations: { Icon: AlertTriangle, label: "plafond itérations", color: "var(--fg-muted)" },
+  aborted: { Icon: StopCircle, label: "interrompu", color: "var(--fg-muted)" },
+  error: { Icon: XCircle, label: "erreur", color: "var(--danger)" },
 };
 
-function statusOf(s: string): { icon: string; label: string } {
-  return STATUS_LABEL[s] ?? { icon: "•", label: s };
+function statusOf(s: string): StatusMeta {
+  return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
 }
 
 function eventVerdict(e: RunEvent): string {
-  if (e.blocked_by_safety) return "🛡️ bloqué (ASI01)";
-  if (e.ok) return `✓ ${e.result_preview ?? ""}`.trim();
-  return `✗ ${e.error ?? ""}`.trim();
+  if (e.blocked_by_safety) return `bloqué (ASI01)`;
+  if (e.ok) return (e.result_preview ?? "").trim();
+  return (e.error ?? "").trim();
 }
 
 export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.ReactElement {
@@ -127,13 +149,15 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <strong style={{ color: "var(--fg)" }}>🤖 Agentic Runs ({runs.length})</strong>
+        <strong style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <Bot size={16} aria-hidden="true" /> Runs agentiques ({runs.length})
+        </strong>
         <div style={{ display: "flex", gap: 6 }}>
           <button className="ring-primary" onClick={() => void load()} title="Rafraîchir" aria-label="Rafraîchir">
-            ↻
+            <RefreshCw size={16} aria-hidden="true" />
           </button>
           <button className="ring-primary" onClick={onClose} title="Fermer" aria-label="Fermer">
-            ✕
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -143,10 +167,24 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
       {loading && runs.length === 0 ? (
         <p style={{ color: "var(--fg-muted)" }}>Chargement…</p>
       ) : runs.length === 0 ? (
-        <p style={{ color: "var(--fg-muted)", lineHeight: 1.5 }}>
-          Aucun run agentique. Lance un objectif en mode direct (boucle activée) ou via
-          POST /api/agentic/run, et la trace plan→act→observe apparaîtra ici.
-        </p>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            textAlign: "center",
+            gap: 8,
+            padding: "40px 16px",
+            color: "var(--fg-muted)",
+          }}
+        >
+          <Inbox size={28} aria-hidden="true" style={{ opacity: 0.6 }} />
+          <strong style={{ color: "var(--fg)", fontWeight: 600 }}>Aucun run agentique</strong>
+          <span style={{ lineHeight: 1.5, maxWidth: 360 }}>
+            Lance un objectif en mode direct, boucle activée, et la trace plan → action →
+            observation apparaîtra ici.
+          </span>
+        </div>
       ) : (
         runs.map((run) => {
           const st = statusOf(run.status);
@@ -163,9 +201,15 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                 style={{ cursor: "pointer" }}
                 onClick={() => setExpanded(isOpen ? null : run.id)}
               >
-                <span className="wf-banner__title">
-                  {st.icon} {run.goal.slice(0, 80)}
-                  {run.goal.length > 80 ? "…" : ""}
+                <span
+                  className="wf-banner__title"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <st.Icon size={14} aria-hidden="true" style={{ color: st.color, flexShrink: 0 }} />
+                  <span>
+                    {run.goal.slice(0, 80)}
+                    {run.goal.length > 80 ? "…" : ""}
+                  </span>
                 </span>
               </div>
               <div className="wf-banner__meta">
@@ -187,23 +231,37 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
 
               {isPaused && (
                 <>
-                  <div className="wf-banner__summary" style={{ marginTop: 4 }}>
-                    ⏸️ Outil en attente : <code>{run.pending_tool_id}</code>
+                  <div
+                    className="wf-banner__summary"
+                    style={{ marginTop: 4, display: "inline-flex", alignItems: "center", gap: 6 }}
+                  >
+                    <PauseCircle size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
+                    <span>
+                      Outil en attente : <code>{run.pending_tool_id}</code>
+                    </span>
                   </div>
                   <div className="wf-banner__actions">
                     <button
                       className="wf-banner__btn-approve"
                       disabled={busy === run.id}
                       onClick={() => void decide(run, "approved")}
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                     >
-                      {busy === run.id ? "…" : "✅ Approuver & reprendre"}
+                      {busy === run.id ? (
+                        "…"
+                      ) : (
+                        <>
+                          <CheckCircle2 size={14} aria-hidden="true" /> Approuver et reprendre
+                        </>
+                      )}
                     </button>
                     <button
                       className="wf-banner__btn-reject"
                       disabled={busy === run.id}
                       onClick={() => void decide(run, "denied")}
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                     >
-                      🚫 Refuser
+                      <XCircle size={14} aria-hidden="true" /> Refuser
                     </button>
                   </div>
                 </>
@@ -214,13 +272,38 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                   {events.length === 0 ? (
                     <span style={{ color: "var(--fg-muted)" }}>Aucun appel d'outil pour l'instant.</span>
                   ) : (
-                    events.map((e) => (
-                      <div key={e.seq} style={{ padding: "2px 0", borderTop: "1px solid var(--border, #2222)" }}>
-                        <span style={{ opacity: 0.6 }}>#{e.iteration}</span>{" "}
-                        🔧 {e.tool_id ?? e.fn_name}{" "}
-                        <span style={{ opacity: 0.85 }}>{eventVerdict(e).slice(0, 160)}</span>
-                      </div>
-                    ))
+                    events.map((e) => {
+                      const VerdictIcon = e.blocked_by_safety ? Shield : e.ok ? CheckCircle2 : XCircle;
+                      const verdictColor = e.blocked_by_safety
+                        ? "var(--danger)"
+                        : e.ok
+                          ? "var(--success)"
+                          : "var(--danger)";
+                      return (
+                        <div
+                          key={e.seq}
+                          style={{
+                            padding: "3px 0",
+                            borderTop: "1px solid var(--border)",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          <span style={{ opacity: 0.6, flexShrink: 0 }}>#{e.iteration}</span>
+                          <Wrench size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
+                          <span style={{ flexShrink: 0 }}>{e.tool_id ?? e.fn_name}</span>
+                          <VerdictIcon
+                            size={14}
+                            aria-hidden="true"
+                            style={{ color: verdictColor, flexShrink: 0 }}
+                          />
+                          <span style={{ opacity: 0.85, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {eventVerdict(e).slice(0, 160)}
+                          </span>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}
