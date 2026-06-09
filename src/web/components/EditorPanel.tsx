@@ -87,6 +87,50 @@ const SHARED: CSSProperties = {
   fontSize: 13, lineHeight: "1.5", tabSize: 2, whiteSpace: "pre", overflowWrap: "normal", letterSpacing: "normal",
 };
 
+// Thème CLAIR pour l'éditeur. `github-dark.css` est importé globalement (tokens clairs sur
+// fond sombre) → sur le fond ivoire de l'app ce serait illisible. On surcharge donc les classes
+// `.hljs-*` UNIQUEMENT dans le scope de l'éditeur (`.boby-editor-light`) avec des couleurs
+// sombres lisibles sur clair. Couleurs alignées sur le brief (commentaires #6E6B64,
+// mots-clés var(--primary), strings #5E8F6E).
+const EDITOR_LIGHT_CSS = `
+.boby-editor-light .hljs { color: var(--fg); background: transparent; }
+.boby-editor-light .hljs-comment,
+.boby-editor-light .hljs-quote { color: #6E6B64; font-style: italic; }
+.boby-editor-light .hljs-keyword,
+.boby-editor-light .hljs-selector-tag,
+.boby-editor-light .hljs-literal,
+.boby-editor-light .hljs-section,
+.boby-editor-light .hljs-link,
+.boby-editor-light .hljs-meta,
+.boby-editor-light .hljs-meta-keyword { color: var(--primary); }
+.boby-editor-light .hljs-string,
+.boby-editor-light .hljs-regexp,
+.boby-editor-light .hljs-meta .hljs-string { color: #5E8F6E; }
+.boby-editor-light .hljs-number,
+.boby-editor-light .hljs-symbol,
+.boby-editor-light .hljs-bullet { color: #9A5B2E; }
+.boby-editor-light .hljs-title,
+.boby-editor-light .hljs-title.function_,
+.boby-editor-light .hljs-built_in,
+.boby-editor-light .hljs-name { color: #4A6FA5; }
+.boby-editor-light .hljs-attr,
+.boby-editor-light .hljs-attribute,
+.boby-editor-light .hljs-variable,
+.boby-editor-light .hljs-template-variable,
+.boby-editor-light .hljs-params,
+.boby-editor-light .hljs-property { color: #7A4FA0; }
+.boby-editor-light .hljs-type,
+.boby-editor-light .hljs-class .hljs-title,
+.boby-editor-light .hljs-selector-id,
+.boby-editor-light .hljs-selector-class,
+.boby-editor-light .hljs-doctag,
+.boby-editor-light .hljs-tag { color: var(--fg); }
+.boby-editor-light .hljs-deletion { color: var(--danger); }
+.boby-editor-light .hljs-addition { color: var(--success); }
+.boby-editor-light .hljs-emphasis { font-style: italic; }
+.boby-editor-light .hljs-strong { font-weight: 600; }
+`;
+
 function CodeEditor({ value, language, onChange }: { value: string; language: string; onChange: (v: string) => void }) {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
@@ -127,11 +171,13 @@ function CodeEditor({ value, language, onChange }: { value: string; language: st
   }, [value, onChange]);
 
   return (
-    <div style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", background: "#18181b" }}>
+    <div className="boby-editor-light" style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", background: "var(--surface)" }}>
+      {/* Tokens de coloration adaptés au fond clair, scopés `.boby-editor-light` (cf. EDITOR_LIGHT_CSS). */}
+      <style>{EDITOR_LIGHT_CSS}</style>
       <pre
         ref={preRef}
         aria-hidden
-        style={{ ...SHARED, position: "absolute", inset: 0, overflow: "auto", pointerEvents: "none", color: "#c9d1d9" }}
+        style={{ ...SHARED, position: "absolute", inset: 0, overflow: "auto", pointerEvents: "none", color: "var(--fg)" }}
       >
         {/* hljs.highlight ÉCHAPPE son entrée → le HTML injecté ne contient que des <span> hljs (pas de XSS). */}
         <code
@@ -150,7 +196,7 @@ function CodeEditor({ value, language, onChange }: { value: string; language: st
         wrap="off"
         style={{
           ...SHARED, position: "absolute", inset: 0, overflow: "auto", resize: "none", outline: "none",
-          background: "transparent", color: "transparent", caretColor: "#e6edf3",
+          background: "transparent", color: "transparent", caretColor: "var(--fg)",
         }}
       />
     </div>

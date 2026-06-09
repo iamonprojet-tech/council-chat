@@ -12,7 +12,9 @@ import {
   Construction,
   Search,
   ExternalLink,
-  ChevronRight
+  ChevronRight,
+  Eye,
+  EyeOff
 } from "lucide-react";
 
 export function ProjectDashboard(): React.ReactElement {
@@ -23,6 +25,14 @@ export function ProjectDashboard(): React.ReactElement {
   const [selectedTemplate, setSelectedTemplate] = useState<ProjectTemplate | null>(null);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [showTests, setShowTests] = useState(false);
+
+  // Heuristique : runs éphémères / eval / test à masquer par défaut (données réelles non pérennes).
+  const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|Crée (à|un) la racine|VERIF_LIVE|DEMO\.md/i;
+  const isTestProject = (project: ProjectV2): boolean => TEST_PROJECT_RE.test(project.name ?? "");
+
+  const visibleProjects = showTests ? projects : projects.filter((p) => !isTestProject(p));
+  const hiddenTestCount = projects.length - projects.filter((p) => !isTestProject(p)).length;
 
   const fetchData = async () => {
     setLoading(true);
@@ -100,22 +110,46 @@ export function ProjectDashboard(): React.ReactElement {
           </h1>
           <p className="text-muted text-sm">Gérez le cycle de vie de vos prototypes et déploiements.</p>
         </div>
-        <button
-          className="btn btn--primary flex items-center gap-2"
-          onClick={() => setShowLaunchModal(true)}
-        >
-          <Plus size={18} /> Lancer un projet
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            className="btn flex items-center gap-2"
+            onClick={() => setShowTests((v) => !v)}
+            title={showTests ? "Masquer les runs de test et d'évaluation" : "Afficher les runs de test et d'évaluation"}
+            aria-pressed={showTests}
+          >
+            {showTests ? <EyeOff size={16} /> : <Eye size={16} />}
+            {showTests ? "Masquer les tests" : "Afficher les tests"}
+            {!showTests && hiddenTestCount > 0 && (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-cc-bg-deep border border-border-soft">
+                {hiddenTestCount}
+              </span>
+            )}
+          </button>
+          <button
+            className="btn btn--primary flex items-center gap-2"
+            onClick={() => setShowLaunchModal(true)}
+          >
+            <Plus size={18} /> Lancer un projet
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {projects.length === 0 && (
+        {visibleProjects.length === 0 && (
           <div className="col-span-full p-12 border border-dashed border-border rounded-2xl text-center space-y-4">
-            <div className="text-muted">Aucun projet actif. Commencez par utiliser un template.</div>
-            <button className="btn btn--sm" onClick={() => setShowLaunchModal(true)}>Découvrir les templates</button>
+            <div className="text-muted">
+              {projects.length === 0
+                ? "Aucun projet actif. Commencez par utiliser un template."
+                : "Aucun projet actif. Les runs de test sont masqués."}
+            </div>
+            {projects.length === 0 ? (
+              <button className="btn btn--sm" onClick={() => setShowLaunchModal(true)}>Découvrir les templates</button>
+            ) : (
+              <button className="btn btn--sm" onClick={() => setShowTests(true)}>Afficher les tests</button>
+            )}
           </div>
         )}
-        {projects.map(project => (
+        {visibleProjects.map(project => (
           <div key={project.id} className="bg-panel rounded-2xl border border-border overflow-hidden flex flex-col group hover:border-accent/30 transition-all">
             <div className="p-5 space-y-4 flex-1">
               <div className="flex justify-between items-start">
@@ -123,14 +157,14 @@ export function ProjectDashboard(): React.ReactElement {
                   <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
                     {project.name.charAt(0)}
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-sm">{project.name}</h3>
+                  <div className="min-w-0">
+                    <h3 className="card-title font-semibold text-sm line-clamp-2" title={project.name}>{project.name}</h3>
                     <div className="text-[10px] text-muted uppercase tracking-wider font-medium">{project.template_id || "Personnalisé"}</div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft">
+                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft shrink-0" style={{ whiteSpace: "nowrap" }}>
                   {getStatusIcon(project.status)}
-                  <span className="text-[10px] font-semibold uppercase">{getStatusLabel(project.status)}</span>
+                  <span className="text-[10px] font-semibold uppercase" style={{ whiteSpace: "nowrap" }}>{getStatusLabel(project.status)}</span>
                 </div>
               </div>
 

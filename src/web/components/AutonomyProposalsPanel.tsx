@@ -7,6 +7,16 @@
 // Ici on les rend toutes visibles via GET /api/workflows + /:id/approve.
 
 import React, { useCallback, useEffect, useState } from "react";
+import {
+  Bell,
+  CheckCircle2,
+  XCircle,
+  Zap,
+  AlertTriangle,
+  RefreshCw,
+  X,
+  Inbox,
+} from "lucide-react";
 
 interface WfStep {
   tool_id: string;
@@ -90,13 +100,15 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <strong style={{ color: "var(--fg)" }}>🛎️ Propositions ({wfs.length})</strong>
+        <strong style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <Bell size={16} aria-hidden="true" /> Propositions ({wfs.length})
+        </strong>
         <div style={{ display: "flex", gap: 6 }}>
           <button className="ring-primary" onClick={() => void load()} title="Rafraîchir" aria-label="Rafraîchir">
-            ↻
+            <RefreshCw size={16} aria-hidden="true" />
           </button>
           <button className="ring-primary" onClick={onClose} title="Fermer" aria-label="Fermer">
-            ✕
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -106,10 +118,24 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
       {loading && wfs.length === 0 ? (
         <p style={{ color: "var(--fg-muted)" }}>Chargement…</p>
       ) : wfs.length === 0 ? (
-        <p style={{ color: "var(--fg-muted)", lineHeight: 1.5 }}>
-          Aucune proposition en attente. Le daemon autonomie en créera quand il détecte
-          quelque chose d'actionnable (santé, logs, PRs), et les IA en peuvent proposer en chat.
-        </p>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            textAlign: "center",
+            gap: 8,
+            padding: "40px 16px",
+            color: "var(--fg-muted)",
+          }}
+        >
+          <Inbox size={28} aria-hidden="true" style={{ opacity: 0.6 }} />
+          <strong style={{ color: "var(--fg)", fontWeight: 600 }}>Aucune proposition en attente</strong>
+          <span style={{ lineHeight: 1.5, maxWidth: 380 }}>
+            Le daemon autonomie en créera quand il détecte quelque chose d'actionnable
+            (santé, logs, PRs), et les IA peuvent en proposer en chat.
+          </span>
+        </div>
       ) : (
         wfs.map((w) => {
           const n = w.dag?.length ?? 0;
@@ -117,7 +143,13 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
           return (
             <div key={w.id} className="wf-banner wf-banner--pending" style={{ marginBottom: 12 }}>
               <div className="wf-banner__head">
-                <span className="wf-banner__title">⚡ {w.title}</span>
+                <span
+                  className="wf-banner__title"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <Zap size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
+                  <span>{w.title}</span>
+                </span>
               </div>
               <div className="wf-banner__meta">
                 <span className="wf-banner__summary">{w.goal}</span>
@@ -127,8 +159,12 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
                 <span className="wf-banner__ttl">expire dans {fmtExpiresIn(w.expires_at)}</span>
               </div>
               {n === 0 && (
-                <div className="wf-banner__err" style={{ opacity: 0.85 }}>
-                  ⚠ proposition sans étape exécutable (no-op)
+                <div
+                  className="wf-banner__err"
+                  style={{ opacity: 0.85, display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <AlertTriangle size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+                  <span>proposition sans étape exécutable (no-op)</span>
                 </div>
               )}
               <div className="wf-banner__actions">
@@ -136,15 +172,23 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
                   className="wf-banner__btn-approve"
                   disabled={busy === w.id}
                   onClick={() => void decide(w, "approved")}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
-                  {busy === w.id ? "…" : "✅ Approuver"}
+                  {busy === w.id ? (
+                    "…"
+                  ) : (
+                    <>
+                      <CheckCircle2 size={14} aria-hidden="true" /> Approuver
+                    </>
+                  )}
                 </button>
                 <button
                   className="wf-banner__btn-reject"
                   disabled={busy === w.id}
                   onClick={() => void decide(w, "denied")}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
-                  🚫 Refuser
+                  <XCircle size={14} aria-hidden="true" /> Refuser
                 </button>
               </div>
             </div>

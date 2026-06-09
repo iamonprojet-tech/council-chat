@@ -382,7 +382,7 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
     <div>
       <div className="stagger d1" style={{ marginBottom: 8 }}>
         <h1 className="bclaude__hero-h">boby<span className="dot">.</span></h1>
-        <p className="bclaude__hero-sub">command center</p>
+        <p className="bclaude__hero-sub">centre de commande</p>
         <p className="bclaude__hero-p">
           Pilote tes agents depuis un seul cockpit. Choisis des participants, un mode, et lance le conseil.
         </p>

@@ -13,7 +13,8 @@ import {
   ShieldAlert,
   Server,
   Key,
-  Wrench
+  Wrench,
+  Plug
 } from "lucide-react";
 
 export function ConnectorsAdmin(): React.ReactElement {
@@ -138,8 +139,12 @@ export function ConnectorsAdmin(): React.ReactElement {
 
         <div className="grid gap-4">
           {mcpServers.length === 0 && (
-            <div className="p-8 border border-dashed border-border rounded-xl text-center text-muted">
-              Aucun serveur MCP configuré.
+            <div className="p-8 border border-dashed border-border rounded-xl text-center text-muted space-y-2">
+              <Server className="mx-auto text-muted" size={32} />
+              <div className="font-bold text-muted">Aucun serveur MCP configuré</div>
+              <p className="text-xs text-muted-dim leading-relaxed">
+                Ajoute un serveur MCP pour exposer ses outils à ton council.
+              </p>
             </div>
           )}
           {mcpServers.map(server => (
@@ -160,7 +165,10 @@ export function ConnectorsAdmin(): React.ReactElement {
                         server.install_status === 'error' ? 'bg-red/10 text-red border border-red/20' :
                         'bg-amber/10 text-amber border border-amber/20'
                       }`}>
-                        {server.install_status}
+                        {server.install_status === 'installed' ? 'Installé' :
+                         server.install_status === 'error' ? 'Erreur' :
+                         server.install_status === 'pending' ? 'En attente' :
+                         server.install_status}
                       </span>
                     </div>
                     <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
@@ -170,14 +178,14 @@ export function ConnectorsAdmin(): React.ReactElement {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <div className="text-sm font-bold">{server.tools_count}</div>
-                    <div className="text-[10px] uppercase text-muted tracking-wider">Tools</div>
+                    <div className="text-[10px] uppercase text-muted tracking-wider">Outils</div>
                   </div>
                   <div className="flex gap-2">
                     <button className="btn btn--sm flex items-center gap-1" onClick={() => handleTestMcp(server.id)}>
                       <Play size={12} /> Test
                     </button>
                     <button className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
-                      <RefreshCw size={12} /> Refresh
+                      <RefreshCw size={12} /> Actualiser
                     </button>
                     <button className="btn btn--sm btn--ghost text-red hover:bg-red/10" onClick={() => handleDeleteMcp(server.id)}>
                       <Trash2 size={12} />
@@ -188,7 +196,7 @@ export function ConnectorsAdmin(): React.ReactElement {
 
               {expandedServer === server.id && server.tools && (
                 <div className="bg-cc-bg-deep border-t border-border p-4 space-y-2">
-                  <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Tools discovered</h4>
+                  <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Outils découverts</h4>
                   <div className="grid grid-cols-2 gap-2">
                     {server.tools.map(tool => (
                       <div key={tool.name} className="p-2 bg-panel-2 rounded border border-border-soft">
@@ -207,14 +215,18 @@ export function ConnectorsAdmin(): React.ReactElement {
       {/* SECTION B: LEGACY API KEYS */}
       <section className="space-y-4">
         <div className="flex items-center gap-3">
-          <Key className="text-amber" size={24} />
-          <h2 className="text-xl font-bold">Legacy API Keys</h2>
+          <Key className="text-accent" size={24} />
+          <h2 className="text-xl font-bold">Clés API héritées</h2>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {legacyTools.length === 0 && (
-            <div className="col-span-full p-8 border border-dashed border-border rounded-xl text-center text-muted">
-              Toutes les API keys legacy sont configurées ou aucun service en attente.
+            <div className="col-span-full p-8 border border-dashed border-border rounded-xl text-center text-muted space-y-2">
+              <Plug className="mx-auto text-muted" size={32} />
+              <div className="font-bold text-muted">Aucune clé API héritée en attente</div>
+              <p className="text-xs text-muted-dim leading-relaxed">
+                Toutes les clés sont configurées, ou aucun service hérité n'est à raccorder.
+              </p>
             </div>
           )}
           {/* Grouping logic by server_id could be added here if needed */}
@@ -289,7 +301,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
                   value={newMcp.endpoint}
                   onChange={e => setNewMcp({...newMcp, endpoint: e.target.value})}
-                  placeholder="http://localhost:3000/mcp or npx @modelcontextprotocol/server-memory"
+                  placeholder="http://localhost:3000/mcp ou npx @modelcontextprotocol/server-memory"
                   required
                 />
               </div>
