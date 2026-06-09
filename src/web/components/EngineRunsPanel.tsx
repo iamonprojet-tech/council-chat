@@ -3,11 +3,11 @@
 // boutons Approuver / Refuser le PLAN qui REPRENNENT l'exécution
 // (POST /api/engine/runs/:id/approve-plan). Backend câblé : engine/routes.ts.
 //
-// Même pattern que AgenticRunsPanel : polling REST (pas de couplage à l'union
-// WebSocket ; la progression engine.phase passe aussi par la bulle de chat live).
-// NB : l'approbation est bloquante côté REST (le moteur exécute avant de répondre)
-// — le bouton reste en "…" jusqu'à la fin de l'exécution ; le polling reflète
-// aussi l'état si on navigue ailleurs.
+// Rafraîchissement : polling REST 8s (filet) + `refreshTick` bumpé par App.tsx à
+// chaque event WS `engine.phase` → le panneau reflète les transitions en LIVE
+// (création, plan prêt, exécution post-approve) sans attendre le polling.
+// NB : l'approbation N'est PAS bloquante — routes.ts répond 202 et l'exécution
+// continue en arrière-plan (events via la WS, état final via le polling).
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -63,9 +63,12 @@ function statusOf(s: string): { Icon: IconComponent; label: string; color: strin
 export function EngineRunsPanel({
   onClose,
   conversationId,
+  refreshTick = 0,
 }: {
   onClose: () => void;
   conversationId: string | null;
+  /** Bumpé par App.tsx sur chaque event WS `engine.phase` → reload immédiat. */
+  refreshTick?: number;
 }): React.ReactElement {
   const [runs, setRuns] = useState<EngineRun[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,6 +117,19 @@ export function EngineRunsPanel({
     const t = setInterval(() => void load(), 8_000);
     return () => clearInterval(t);
   }, [load]);
+
+  // Live : reload sur chaque event engine.phase reçu par App (WS). On ne réagit
+  // QU'À une vraie incrémentation de refreshTick (pas au mount ni au changement
+  // de conversationId qui recrée `load`) — sinon double GET redondant avec le
+  // polling (finding Codex LOW). La garde anti-stale de load() (reqSeq) reste
+  // le filet contre les courses.
+  const lastTick = useRef(refreshTick);
+  useEffect(() => {
+    if (refreshTick !== lastTick.current) {
+      lastTick.current = refreshTick;
+      void load();
+    }
+  }, [refreshTick, load]);
 
   const decide = useCallback(
     async (run: EngineRun, decision: "approved" | "denied") => {

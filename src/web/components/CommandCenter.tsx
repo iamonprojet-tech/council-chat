@@ -44,7 +44,7 @@ export function CommandCenter({
           <span className="cc-welcome__hero-logo">🐶</span>
           <h1 className="cc-welcome__hero-title">
             <span className="cc-welcome__hero-gradient">boby</span>
-            <span className="cc-welcome__hero-sub">command center</span>
+            <span className="cc-welcome__hero-sub">centre de commande</span>
           </h1>
         </div>
         <p className="cc-welcome__hero-tagline">

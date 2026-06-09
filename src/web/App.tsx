@@ -116,6 +116,9 @@ export function App(): React.ReactElement {
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
+  // Mission e2e — compteur bumpé à chaque event WS `engine.phase` : le panneau
+  // Moteur recharge immédiatement (au lieu d'attendre le polling 8s).
+  const [engineTick, setEngineTick] = useState(0);
   const focusMode = useUIStore((s) => s.focusMode);
   const setFocusMode = useUIStore((s) => s.setFocusMode);
 
@@ -432,6 +435,7 @@ export function App(): React.ReactElement {
       const icon = e.status === "error" ? "❌" : e.status === "done" ? "✅" : "🤖";
       const detail = e.detail ? ` — ${e.detail.slice(0, 200)}` : "";
       pushActivity({ kind: "wo", text: `${icon} moteur · ${e.phase} ${e.status}${detail}` });
+      setEngineTick((t) => t + 1);
       if (e.status === "error") playErrorSound();
     } else if (e.type === "routing.classified") {
       // Observabilité du cerveau LIVE : décision du routeur LLM.
@@ -860,7 +864,7 @@ export function App(): React.ReactElement {
       : activeNav === "editor" ? <Suspense fallback={<LazyFallback />}><EditorPanel /></Suspense>
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
-      : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} /></Suspense>
+      : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} /></Suspense>
       : activeNav === "workorders" ? (
           <WorkOrderPanel
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
@@ -1211,7 +1215,7 @@ export function App(): React.ReactElement {
             </Suspense>
           ) : activeNav === "engine-runs" ? (
             <Suspense fallback={<LazyFallback />}>
-              <EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} />
+              <EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} />
             </Suspense>
           ) : activeNav === "editor" ? (
             <Suspense fallback={<LazyFallback />}>
