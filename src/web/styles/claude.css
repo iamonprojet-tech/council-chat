@@ -1267,3 +1267,6 @@
    nus sans attribut ciblable : leur traduction exige une édition JSX, hors du
    périmètre CSS-only de ce fichier. Aucune règle ::after spéculative ajoutée
    (elle ne matcherait aucun élément et serait du CSS mort). */
+
+/* Projets : badge statut sur une seule ligne */
+.bclaude .project-dashboard .rounded-full { white-space: nowrap; flex-shrink: 0; }
