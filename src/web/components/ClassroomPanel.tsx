@@ -8,7 +8,7 @@
 // les fetch retournent 404 → on affiche un message clair.
 
 import React, { useEffect, useRef, useState } from "react";
-import { RefreshCw, Plus, GraduationCap } from "lucide-react";
+import { RefreshCw, Plus, GraduationCap, Check, X } from "lucide-react";
 
 interface ClassroomRunRow {
   id: string;
@@ -343,7 +343,7 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
                 <tr key={e.id}>
                   <td style={{ padding: 6 }}><code>{e.setup}</code></td>
                   <td style={{ padding: 6, textAlign: "right" }}>{e.rating?.toFixed(2) ?? "—"}</td>
-                  <td style={{ padding: 6, textAlign: "right" }}>{e.beatsBaseline === null ? "—" : e.beatsBaseline ? "✓" : "✗"}</td>
+                  <td style={{ padding: 6, textAlign: "right" }}>{e.beatsBaseline === null ? "—" : e.beatsBaseline ? <Check size={14} style={{ color: "var(--success)", verticalAlign: "middle" }} aria-label="oui" /> : <X size={14} style={{ color: "var(--danger)", verticalAlign: "middle" }} aria-label="non" />}</td>
                 </tr>
               ))}
             </tbody>

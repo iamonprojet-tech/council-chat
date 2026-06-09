@@ -10,6 +10,23 @@
 // aussi l'état si on navigue ailleurs.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Ban,
+  Bot,
+  Brain,
+  CheckCircle2,
+  Circle,
+  FlaskConical,
+  Hammer,
+  Package,
+  PauseCircle,
+  RefreshCw,
+  X,
+  XCircle,
+} from "lucide-react";
+
+type IconComponent = typeof Circle;
 
 interface EngineRun {
   id: string;
@@ -26,21 +43,21 @@ interface EngineRun {
   finished_at: string | null;
 }
 
-const STATUS_LABEL: Record<string, { icon: string; label: string }> = {
-  created: { icon: "•", label: "créé" },
-  planning: { icon: "🧠", label: "planification" },
-  awaiting_plan_approval: { icon: "⏸️", label: "attente approbation du plan" },
-  executing: { icon: "🤖", label: "exécution" },
-  reviewing: { icon: "🔬", label: "revue" },
-  delivering: { icon: "📦", label: "livraison" },
-  done: { icon: "✅", label: "terminé" },
-  aborted: { icon: "⏹️", label: "interrompu" },
-  error: { icon: "❌", label: "erreur" },
-  interrupted: { icon: "⚠️", label: "interrompu (redémarrage)" },
+const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: string }> = {
+  created: { Icon: Circle, label: "créé", color: "var(--fg-muted)" },
+  planning: { Icon: Brain, label: "planification", color: "var(--primary)" },
+  awaiting_plan_approval: { Icon: PauseCircle, label: "attente approbation du plan", color: "var(--fg-muted)" },
+  executing: { Icon: Bot, label: "exécution", color: "var(--primary)" },
+  reviewing: { Icon: FlaskConical, label: "revue", color: "var(--fg-muted)" },
+  delivering: { Icon: Package, label: "livraison", color: "var(--fg-muted)" },
+  done: { Icon: CheckCircle2, label: "terminé", color: "var(--success)" },
+  aborted: { Icon: Ban, label: "interrompu", color: "var(--fg-muted)" },
+  error: { Icon: XCircle, label: "erreur", color: "var(--danger)" },
+  interrupted: { Icon: AlertTriangle, label: "interrompu (redémarrage)", color: "var(--fg-muted)" },
 };
 
-function statusOf(s: string): { icon: string; label: string } {
-  return STATUS_LABEL[s] ?? { icon: "•", label: s };
+function statusOf(s: string): { Icon: IconComponent; label: string; color: string } {
+  return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
 }
 
 export function EngineRunsPanel({
@@ -135,13 +152,15 @@ export function EngineRunsPanel({
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <strong style={{ color: "var(--fg)" }}>🏗️ Moteur — Missions ({runs.length})</strong>
+        <strong style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
+        </strong>
         <div style={{ display: "flex", gap: 6 }}>
           <button className="ring-primary" onClick={() => void load()} title="Rafraîchir" aria-label="Rafraîchir">
-            ↻
+            <RefreshCw size={16} aria-hidden="true" />
           </button>
           <button className="ring-primary" onClick={onClose} title="Fermer" aria-label="Fermer">
-            ✕
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -170,8 +189,9 @@ export function EngineRunsPanel({
               style={{ marginBottom: 12 }}
             >
               <div className="wf-banner__head">
-                <span className="wf-banner__title">
-                  {st.icon} {run.goal.slice(0, 80)}
+                <span className="wf-banner__title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <st.Icon size={14} aria-hidden="true" style={{ color: st.color, flexShrink: 0 }} />
+                  {run.goal.slice(0, 80)}
                   {run.goal.length > 80 ? "…" : ""}
                 </span>
               </div>
@@ -192,8 +212,12 @@ export function EngineRunsPanel({
 
               {isPaused && (
                 <>
-                  <div className="wf-banner__summary" style={{ marginTop: 4 }}>
-                    ⏸️ Plan du council prêt — approuve pour lancer l'exécution.
+                  <div
+                    className="wf-banner__summary"
+                    style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}
+                  >
+                    <PauseCircle size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
+                    Plan du council prêt — approuve pour lancer l'exécution.
                   </div>
                   <div className="wf-banner__actions">
                     <button
@@ -201,14 +225,20 @@ export function EngineRunsPanel({
                       disabled={busy === run.id}
                       onClick={() => void decide(run, "approved")}
                     >
-                      {busy === run.id ? "…" : "✅ Approuver le plan"}
+                      {busy === run.id ? (
+                        "…"
+                      ) : (
+                        <>
+                          <CheckCircle2 size={14} aria-hidden="true" /> Approuver le plan
+                        </>
+                      )}
                     </button>
                     <button
                       className="wf-banner__btn-reject"
                       disabled={busy === run.id}
                       onClick={() => void decide(run, "denied")}
                     >
-                      🚫 Refuser
+                      <Ban size={14} aria-hidden="true" /> Refuser
                     </button>
                   </div>
                 </>

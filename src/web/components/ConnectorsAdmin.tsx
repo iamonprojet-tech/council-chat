@@ -14,7 +14,9 @@ import {
   Server,
   Key,
   Wrench,
-  Plug
+  Plug,
+  CheckCircle2,
+  XCircle
 } from "lucide-react";
 
 export function ConnectorsAdmin(): React.ReactElement {
@@ -29,7 +31,7 @@ export function ConnectorsAdmin(): React.ReactElement {
   const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as "http" | "stdio", endpoint: "", auth_token: "" });
   const [legacyValue, setLegacyValue] = useState("");
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<React.ReactNode>(null);
 
   const fetchData = async () => {
     setLoading(true);
@@ -71,7 +73,19 @@ export function ConnectorsAdmin(): React.ReactElement {
 
   const handleTestMcp = async (id: string) => {
     const res = await api.testMcpServer(id);
-    setToast(res.ok ? "✓ Test réussi : " + (res.health.detail || "OK") : "✗ Test échoué");
+    setToast(
+      res.ok ? (
+        <span className="inline-flex items-center gap-1.5">
+          <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+          Test réussi : {res.health.detail || "OK"}
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          Test échoué
+        </span>
+      )
+    );
     fetchData();
   };
 
@@ -254,7 +268,19 @@ export function ConnectorsAdmin(): React.ReactElement {
                   className="btn btn--sm btn--ghost"
                   onClick={async () => {
                     const res = await api.testToolService(tool.server_id);
-                    setToast(res.ok ? "✓ Service opérationnel" : "✗ Erreur : " + res.detail);
+                    setToast(
+                      res.ok ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+                          Service opérationnel
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5">
+                          <XCircle size={14} style={{ color: "var(--danger)" }} />
+                          Erreur : {res.detail}
+                        </span>
+                      )
+                    );
                   }}
                 >
                   Tester

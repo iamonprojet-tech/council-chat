@@ -1,4 +1,14 @@
 import { useState, useRef, useEffect } from "react";
+import {
+  X,
+  Check,
+  Folder,
+  FolderOpen,
+  ClipboardList,
+  Pencil,
+  Rocket,
+  FileText,
+} from "lucide-react";
 import type { GenerateResult } from "../lib/api.ts";
 import type { WorkOrder } from "../lib/types.ts";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
@@ -83,7 +93,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
       tabIndex={-1}
     >
       <div className="drawer__head">
-        <span>🐶 Cockpit Work Order</span>
+        <span>Cockpit Work Order</span>
         <span className="appbar__spacer" />
         <button
           className="drawer__close"
@@ -91,7 +101,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
           title="Fermer le panneau"
           aria-label="Fermer le cockpit Work Order"
         >
-          ×
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
 
@@ -109,7 +119,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             }`}
           >
             <div className="wo-stepper__circle">
-              {idx < currentStep ? "✓" : idx + 1}
+              {idx < currentStep ? <Check size={14} aria-hidden="true" /> : idx + 1}
             </div>
             <span className="wo-stepper__label">{step}</span>
             {idx < steps.length - 1 && <div className="wo-stepper__line" />}
@@ -187,7 +197,9 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                 {/* Structured Premium WorkOrder Card */}
                 <div className="wo-card">
                   <div className="wo-card__header">
-                    <span className="wo-card__project">📁 {wo.project_name || "Projet"}</span>
+                    <span className="wo-card__project">
+                      <Folder size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} /> {wo.project_name || "Projet"}
+                    </span>
                     <span className={`wo-card__risk wo-card__risk--${wo.risk_level || "low"}`}>
                       Risque : {wo.risk_level || "low"}
                     </span>
@@ -198,11 +210,15 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
 
                   {wo.tasks && wo.tasks.length > 0 && (
                     <div className="wo-card__section">
-                      <div className="wo-card__section-title">📋 Liste des tâches</div>
+                      <div className="wo-card__section-title">
+                        <ClipboardList size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} /> Liste des tâches
+                      </div>
                       <ul className="wo-card__list">
                         {wo.tasks.map((task, idx) => (
                           <li key={idx} className="wo-card__list-item">
-                            <span className="wo-card__check">✓</span>
+                            <span className="wo-card__check">
+                              <Check size={14} aria-hidden="true" style={{ color: "var(--success)" }} />
+                            </span>
                             <span>{task}</span>
                           </li>
                         ))}
@@ -211,7 +227,9 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                   )}
 
                   <div className="wo-card__section">
-                    <div className="wo-card__section-title">📂 Fichiers impactés (cliquez pour voir le Diff)</div>
+                    <div className="wo-card__section-title">
+                      <FolderOpen size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} /> Fichiers impactés (cliquez pour voir le Diff)
+                    </div>
                     <div className="wo-files-grid">
                       {wo.files_to_create && wo.files_to_create.map((f, idx) => (
                         <button
@@ -230,7 +248,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                           onClick={() => setActiveDiffFile(f)}
                           title="Fichier à modifier - Cliquez pour voir le Diff"
                         >
-                          <span className="wo-file-badge__icon">✎</span> {f.split("/").pop()}
+                          <span className="wo-file-badge__icon"><Pencil size={14} aria-hidden="true" /></span> {f.split("/").pop()}
                         </button>
                       ))}
                     </div>
@@ -270,7 +288,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                     onClick={() => props.onDecide("approved")}
                     style={{ flex: 1, justifyContent: "center" }}
                   >
-                    ✓ Approuver
+                    <Check size={16} aria-hidden="true" /> Approuver
                   </button>
                   <button
                     className="btn btn--danger"
@@ -278,7 +296,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                     onClick={() => props.onDecide("rejected")}
                     style={{ flex: 1, justifyContent: "center" }}
                   >
-                    ✗ Rejeter
+                    <X size={16} aria-hidden="true" /> Rejeter
                   </button>
                 </div>
 
@@ -296,7 +314,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                         onClick={props.onRun}
                         style={{ width: "100%", justifyContent: "center", fontSize: 13.5 }}
                       >
-                        🚀 Lancer {wo.executor === "codex"
+                        <Rocket size={16} aria-hidden="true" /> Lancer {wo.executor === "codex"
                           ? "Codex (GPT-5.5)"
                           : wo.executor === "gemini"
                           ? "Gemini CLI"
@@ -342,7 +360,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                 onClick={() => setAutoScroll(!autoScroll)}
                 title="Activer/Désactiver le défilement automatique"
               >
-                {autoScroll ? "Défilement ✓" : "Défilement ✗"}
+                Défilement {autoScroll ? <Check size={14} aria-hidden="true" /> : <X size={14} aria-hidden="true" />}
               </button>
               {(exec.status === "running" || exec.status === "queued") && (
                 <button
@@ -485,10 +503,12 @@ function UnifiedDiff({ filename, goal, isCreation, onClose }: DiffProps) {
   return (
     <div className="diff-panel">
       <div className="diff-panel__head">
-        <span>📄 Diff : {filename.split("/").pop()}</span>
+        <span>
+          <FileText size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} /> Diff : {filename.split("/").pop()}
+        </span>
         <span className="appbar__spacer" />
         <button className="diff-panel__close" onClick={onClose} title="Retour au plan">
-          Retour ×
+          Retour <X size={14} aria-hidden="true" />
         </button>
       </div>
       <div className="diff-panel__body">
