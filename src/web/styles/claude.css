@@ -354,7 +354,7 @@
 .bclaude .composer__hint { margin-top: 7px; padding: 0 2px; font-size: 11px; color: var(--fg-subtle); }
 .bclaude .btn { border: 1px solid var(--border); background: var(--surface); color: var(--fg); padding: 0 14px; height: 36px; border-radius: 10px; font-size: 13px; font-weight: 500; transition: background 160ms var(--ease), border-color 160ms var(--ease); }
 .bclaude .btn:hover { border-color: var(--border-strong); background: var(--surface-2); }
-.bclaude .btn--primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); border-radius: 999px; width: 38px; height: 38px; padding: 0; display: grid; place-items: center; flex: none; }
+.bclaude .btn--primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); border-radius: 999px; padding: 0 20px; height: 38px; font-weight: 600; white-space: nowrap; }
 .bclaude .btn--primary:hover { background: var(--primary-hover); }
 .bclaude .btn--primary:disabled { opacity: 0.4; cursor: not-allowed; }
 .bclaude .btn--danger { background: var(--danger); border-color: var(--danger); color: #fff; }
@@ -412,3 +412,12 @@
 .bclaude .participants .chip { flex: 0 0 auto; }
 .bclaude__col { padding-bottom: 252px; }
 .bclaude__dock { background: linear-gradient(to top, var(--bg) 0%, var(--bg) 82%, transparent 100%); }
+
+/* Composer EN FLUX (plus de chevauchement avec le contenu qui scrolle au-dessus) */
+.bclaude__dock { position: static; flex: none; background: var(--bg); padding: 10px 0 14px; }
+.bclaude__col { padding-bottom: 48px; }
+/* Blocs de code = surface sombre (highlight.js github-dark reste lisible) même en clair */
+.bclaude .codeblock { background: #0d1117 !important; border-color: #21262d !important; }
+.bclaude .codeblock__head { background: #161b22 !important; color: #8b949e !important; border-color: #21262d !important; }
+.bclaude .codeblock__pre { background: transparent !important; }
+.bclaude .md-code-inline { background: var(--surface-2); color: var(--fg); }

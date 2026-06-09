@@ -191,14 +191,14 @@ export function MemoryPage(): React.ReactElement {
         <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>
           🧠 Mémoire projet V2
         </h1>
-        <p style={{ color: "#9ca3af", fontSize: 13, margin: "6px 0 0 0" }}>
+        <p style={{ color: "var(--muted)", fontSize: 13, margin: "6px 0 0 0" }}>
           Index FTS5 BM25 + recency + CDC boost · auto-injection top-K=10 dans chaque appel IA
         </p>
       </header>
 
       {err && (
         <div style={{
-          background: "var(--panel-2)", border: "1px solid #7f1d1d",
+          background: "var(--panel-2)", border: "1px solid var(--red)",
           padding: "8px 12px", borderRadius: 6, color: "#fecaca",
           marginBottom: 16, fontSize: 12,
         }}>
@@ -275,7 +275,7 @@ export function MemoryPage(): React.ReactElement {
                   )}
                 </div>
                 <div style={{ fontWeight: 600, fontSize: 14, marginTop: 4 }}>{c.title || "(sans titre)"}</div>
-                <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 4, whiteSpace: "pre-wrap" }}>
+                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, whiteSpace: "pre-wrap" }}>
                   {c.content_preview}
                 </div>
               </div>
@@ -299,7 +299,7 @@ export function MemoryPage(): React.ReactElement {
 
       <section>
         <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Timeline (40 derniers)</h2>
-        <div style={{ fontSize: 12, color: "#9ca3af" }}>
+        <div style={{ fontSize: 12, color: "var(--muted)" }}>
           {timeline.length === 0 ? "(empty)" : null}
           {timeline.map((t) => (
             <div key={t.id} style={{
@@ -337,7 +337,7 @@ function StatCard({ label, value, onClick }: {
         cursor: onClick ? "pointer" : "default",
       }}
     >
-      <div style={{ fontSize: 11, color: "#9ca3af", textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</div>
+      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</div>
       <div style={{ fontSize: 18, fontWeight: 600, marginTop: 4 }}>{value}</div>
     </div>
   );
@@ -362,7 +362,7 @@ function sourceTag(src: string): React.CSSProperties {
   };
   return {
     background: (colors[src] || "#6b7280") + "33",
-    color: colors[src] || "#9ca3af",
+    color: colors[src] || "var(--muted)",
     padding: "2px 6px",
     borderRadius: 3,
     fontSize: 10,
