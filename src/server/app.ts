@@ -81,6 +81,7 @@ import {
   getBobyContextMeta,
   reloadBobyContext,
 } from "./prompts/boby_context.ts";
+import { isCyberModeEnabled, setCyberModeEnabled } from "./prompts/cyber_context.ts";
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
@@ -1828,6 +1829,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     bobyContextEnabled: isBobyContextEnabled(),
     bobyContextVerbosity: getVerbosity(),
     bobyContextMeta: getBobyContextMeta(),
+    cyberMode: isCyberModeEnabled(), // mode cyber gaté (défaut OFF) — pour bandeau UI « cyber actif »
     perfMode: isPerfModeEnabled(),
     // Brief 2 v0.92.0 — boss_mode settings
     bossMode: {
@@ -1938,6 +1940,19 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/admin/reload-context", async () => {
     const meta = reloadBobyContext();
     return { ok: true, meta };
+  });
+
+  // MODE CYBER gaté (8-juin) — injection cyber conditionnelle, DÉFAUT OFF. Endpoint derrière l'auth
+  // session globale (cockpit mono-utilisateur = Bibi ; un agent/connecteur n'a pas de session).
+  // Toggle AUDITÉ (change la posture safety du council) : { enabled, previous_enabled }.
+  app.post("/api/settings/cyber-mode", async (req) => {
+    const { enabled } = (req.body ?? {}) as { enabled?: boolean };
+    const previous = isCyberModeEnabled();
+    if (typeof enabled === "boolean") {
+      setCyberModeEnabled(enabled);
+      insertAuditEvent("cyber_mode.toggle", "user", { enabled, previous_enabled: previous });
+    }
+    return { ok: true, cyberMode: isCyberModeEnabled() };
   });
 
   // PR-C v0.89.1 — Toggle Performance Mode (default ON pour user Bibi)
