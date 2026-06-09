@@ -35,6 +35,8 @@ import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
 import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
+import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
+import type { ReactNode } from "react";
 
 const LazyFallback = (): React.ReactElement => (
   <div style={{ padding: 20, color: "var(--muted, #888)", fontSize: 13 }}>Chargement…</div>
@@ -61,6 +63,12 @@ export function App(): React.ReactElement {
     return "";
   }, []);
   const isV3 = v3Flag === "1";
+
+  // Refonte UI « style claude.ai » — flag ?ui=claude (puis défaut une fois validée).
+  const uiClaude = useMemo<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("ui") === "claude";
+  }, []);
 
   // PR-UX-V2 — Classroom standalone (?classroom=1) conservé en backward
   // compat. La voie principale est désormais l'onglet "Classroom" du NavDock
@@ -836,6 +844,99 @@ export function App(): React.ReactElement {
   }
   if (authState === "anon") {
     return <LoginScreen onLogin={handleLogin} />;
+  }
+
+  // Refonte claude.ai (?ui=claude) : shell clair branché aux vraies données.
+  // Les onglets non-chat sont rendus dans la colonne centrale via leurs vrais panels.
+  if (uiClaude) {
+    const legacyPanel: ReactNode | null =
+      activeNav === "chats" ? null
+      : activeNav === "projects" ? <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>
+      : activeNav === "memory" ? <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
+      : activeNav === "marketplace" ? <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
+      : activeNav === "connectors" ? <Suspense fallback={<LazyFallback />}><ConnectorsAdmin /></Suspense>
+      : activeNav === "classroom" ? <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>
+      : activeNav === "editor" ? <Suspense fallback={<LazyFallback />}><EditorPanel /></Suspense>
+      : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} /></Suspense>
+      : activeNav === "workorders" ? (
+          <WorkOrderPanel
+            generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
+            onGenerate={generateWO} onDecide={decideWO} onRun={runExecutor} onCancel={cancelRun}
+            onClose={() => setActiveNav("chats")}
+          />
+        )
+      : activeNav === "settings" ? (
+          <Suspense fallback={<LazyFallback />}>
+            <SettingsPanel
+              connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh}
+              onAddRoot={addRoot} onToggleVerify={toggleVerify} onLogout={handleLogout}
+              onClose={() => setActiveNav("chats")}
+            />
+          </Suspense>
+        )
+      : null;
+
+    return (
+      <>
+        <ClaudeShell
+          activeNav={activeNav}
+          onSelectNav={(id) => setActiveNav(id)}
+          alertCount={alerts.length}
+          conversations={conversations}
+          conversationId={conversationId}
+          onSelectConversation={handleSelectConversation}
+          onCreateConversation={handleCreateConversation}
+          projects={projects}
+          currentProject={currentProject}
+          onSwitchProject={switchProject}
+          onClearProject={clearProject}
+          mode={mode}
+          onSwitchMode={setMode}
+          messages={messages}
+          connectors={connectors}
+          selected={selected}
+          judgeId={judgeId}
+          busy={busy}
+          maxRounds={maxRounds}
+          onToggle={toggle}
+          onSelectAll={selectAll}
+          onJudge={setJudgeId}
+          onSend={send}
+          onMaxRounds={setMaxRounds}
+          onStop={stopDiscussion}
+          onSetContext={setContext}
+          onCommand={handleCommand}
+          tokenCount={tokenCount}
+          sessionCost={sessionCost}
+          wsConnected={connected}
+          activityEvents={activityEvents}
+          historicalCosts={historicalCosts}
+          dailyBudget={dailyBudget}
+          onOpenSearch={() => setCommandPaletteOpen(true)}
+          legacyPanel={legacyPanel}
+        />
+        <Suspense fallback={null}><TerminalPanel /></Suspense>
+        <CommandPalette
+          isOpen={isCommandPaletteOpen}
+          onClose={() => setCommandPaletteOpen(false)}
+          projects={projects}
+          conversations={conversations}
+          currentProject={currentProject}
+          mode={mode}
+          onSwitchProject={switchProject}
+          onSelectConversation={handleSelectConversation}
+          onSwitchMode={(m: Mode) => setMode(m)}
+          onExecuteCommand={handleCommand}
+          onToggleRightPanel={toggleRightPanel}
+          onToggleSettings={() => setActiveNav("settings")}
+        />
+        <div className="alerts">
+          {alerts.map((a) => (<div className="alert" key={a.id}>{a.text}</div>))}
+        </div>
+      </>
+    );
   }
 
   return (
