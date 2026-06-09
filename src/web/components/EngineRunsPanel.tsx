@@ -118,10 +118,17 @@ export function EngineRunsPanel({
     return () => clearInterval(t);
   }, [load]);
 
-  // Live : reload sur chaque event engine.phase reçu par App (WS). La garde
-  // anti-stale de load() (reqSeq) absorbe les rafales d'events sans course.
+  // Live : reload sur chaque event engine.phase reçu par App (WS). On ne réagit
+  // QU'À une vraie incrémentation de refreshTick (pas au mount ni au changement
+  // de conversationId qui recrée `load`) — sinon double GET redondant avec le
+  // polling (finding Codex LOW). La garde anti-stale de load() (reqSeq) reste
+  // le filet contre les courses.
+  const lastTick = useRef(refreshTick);
   useEffect(() => {
-    if (refreshTick > 0) void load();
+    if (refreshTick !== lastTick.current) {
+      lastTick.current = refreshTick;
+      void load();
+    }
   }, [refreshTick, load]);
 
   const decide = useCallback(
