@@ -174,10 +174,25 @@ export function EngineRunsPanel({
       ) : loading && runs.length === 0 ? (
         <p style={{ color: "var(--fg-muted)" }}>Chargement…</p>
       ) : runs.length === 0 ? (
-        <p style={{ color: "var(--fg-muted)", lineHeight: 1.5 }}>
-          Aucune mission. Lance un objectif en mode <strong>Projet</strong> (moteur activé), et le
-          déroulé plan → exécution → revue → livraison apparaîtra ici.
-        </p>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            textAlign: "center",
+            minHeight: "40vh",
+            gap: 12,
+            padding: "0 24px",
+          }}
+        >
+          <Hammer size={32} aria-hidden="true" style={{ color: "var(--fg-subtle)" }} />
+          <strong style={{ color: "var(--fg)", fontSize: "1.05rem" }}>Aucune mission</strong>
+          <p style={{ color: "var(--fg-muted)", lineHeight: 1.5, margin: 0, maxWidth: 340 }}>
+            Lance un objectif en mode <strong>Projet</strong> (moteur activé), et le déroulé
+            plan → exécution → revue → livraison apparaîtra ici.
+          </p>
+        </div>
       ) : (
         runs.map((run) => {
           const st = statusOf(run.status);

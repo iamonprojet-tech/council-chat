@@ -64,10 +64,11 @@ export function App(): React.ReactElement {
   }, []);
   const isV3 = v3Flag === "1";
 
-  // Refonte UI « style claude.ai » — flag ?ui=claude (puis défaut une fois validée).
+  // Refonte UI « style claude.ai » — DÉFAUT depuis 9-juin (validée). Échappatoire
+  // vers l'ancienne UI via ?ui=legacy. Les flags ?v3 / ?classroom restent prioritaires.
   const uiClaude = useMemo<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return new URLSearchParams(window.location.search).get("ui") === "claude";
+    if (typeof window === "undefined") return true;
+    return new URLSearchParams(window.location.search).get("ui") !== "legacy";
   }, []);
 
   // PR-UX-V2 — Classroom standalone (?classroom=1) conservé en backward

@@ -13,8 +13,8 @@ import {
   ShieldAlert,
   Server,
   Key,
+  KeyRound,
   Wrench,
-  Plug,
   CheckCircle2,
   XCircle
 } from "lucide-react";
@@ -153,12 +153,35 @@ export function ConnectorsAdmin(): React.ReactElement {
 
         <div className="grid gap-4">
           {mcpServers.length === 0 && (
-            <div className="p-8 border border-dashed border-border rounded-xl text-center text-muted space-y-2">
-              <Server className="mx-auto text-muted" size={32} />
-              <div className="font-bold text-muted">Aucun serveur MCP configuré</div>
-              <p className="text-xs text-muted-dim leading-relaxed">
-                Ajoute un serveur MCP pour exposer ses outils à ton council.
-              </p>
+            <div
+              className="border border-dashed border-border rounded-xl"
+              style={{
+                minHeight: "40vh",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                textAlign: "center",
+                gap: "14px",
+                padding: "40px 24px"
+              }}
+            >
+              <Server size={32} style={{ color: "var(--fg-subtle)" }} strokeWidth={1.5} />
+              <div style={{ maxWidth: "30rem", display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div style={{ fontWeight: 600, fontSize: "15px", color: "var(--fg)" }}>
+                  Aucun serveur MCP configuré
+                </div>
+                <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--fg-muted)", margin: 0 }}>
+                  Ajoute un serveur MCP pour exposer ses outils à ton council.
+                </p>
+              </div>
+              <button
+                className="btn btn--primary flex items-center gap-2"
+                style={{ marginTop: "2px" }}
+                onClick={() => setShowAddMcp(true)}
+              >
+                <Plus size={16} /> Ajouter un serveur MCP
+              </button>
             </div>
           )}
           {mcpServers.map(server => (
@@ -235,12 +258,28 @@ export function ConnectorsAdmin(): React.ReactElement {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {legacyTools.length === 0 && (
-            <div className="col-span-full p-8 border border-dashed border-border rounded-xl text-center text-muted space-y-2">
-              <Plug className="mx-auto text-muted" size={32} />
-              <div className="font-bold text-muted">Aucune clé API héritée en attente</div>
-              <p className="text-xs text-muted-dim leading-relaxed">
-                Toutes les clés sont configurées, ou aucun service hérité n'est à raccorder.
-              </p>
+            <div
+              className="col-span-full border border-dashed border-border rounded-xl"
+              style={{
+                minHeight: "40vh",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                textAlign: "center",
+                gap: "14px",
+                padding: "40px 24px"
+              }}
+            >
+              <KeyRound size={32} style={{ color: "var(--fg-subtle)" }} strokeWidth={1.5} />
+              <div style={{ maxWidth: "30rem", display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div style={{ fontWeight: 600, fontSize: "15px", color: "var(--fg)" }}>
+                  Aucune clé API héritée en attente
+                </div>
+                <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--fg-muted)", margin: 0 }}>
+                  Toutes les clés sont configurées, ou aucun service hérité n'est à raccorder.
+                </p>
+              </div>
             </div>
           )}
           {/* Grouping logic by server_id could be added here if needed */}
