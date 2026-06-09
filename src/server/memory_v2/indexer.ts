@@ -59,7 +59,10 @@ const BLOCKLIST_PATTERNS = [
   /(^|\/)data\//,                // SQLite db
   /(^|\/)var\//,
   /(^|\/)tmp\//,
+  /(^|\/)assets\//,                // bundles front générés
   /\.sqlite(-wal|-shm)?$/i,
+  /\.(css|map|lock)$/i,            // P0.1 : feuilles de style / sourcemaps / lockfiles polluent l'index
+  /\.min\.[a-z0-9]+$/i,            // artefacts minifiés
   /\.(png|jpg|jpeg|gif|webp|ico|woff2?|ttf|otf|eot|mp[34]|webm|zip|tar|gz|bz2|xz)$/i,
 ];
 
@@ -87,9 +90,12 @@ export function containsSecretHeuristic(text: string): boolean {
   return false;
 }
 
+// P0.1 : on n'indexe que le code SÉMANTIQUE (chunkable proprement). On retire
+// css/js/mjs/cjs/html/jsx : feuilles de style + bundles produisent des chunks
+// illisibles (fragments de règles, code minifié) qui polluaient « Activité récente ».
 const ALLOWED_CODE_EXT = new Set([
-  ".ts", ".tsx", ".js", ".jsx", ".py", ".sh", ".yaml", ".yml",
-  ".json", ".rs", ".go", ".sql", ".css", ".html", ".mjs", ".cjs",
+  ".ts", ".tsx", ".py", ".sh", ".yaml", ".yml",
+  ".json", ".rs", ".go", ".sql",
 ]);
 const ALLOWED_DOC_EXT = new Set([".md", ".mdx", ".txt"]);
 
@@ -209,6 +215,10 @@ async function indexFile(
 async function indexCodeRoot(stats: IndexStats): Promise<void> {
   const src = join(REPO_ROOT, "src");
   if (!existsSync(src)) return;
+  // P0.1 : full-rebuild de la source `code` → supprime les chunks orphelins
+  // (anciens fichiers désormais ignorés, ex *.css, ne sont plus re-visités donc
+  // `removeChunksForPath` ne les nettoierait pas). Reconstruit proprement ensuite.
+  db.exec(`DELETE FROM memory_v2_chunks WHERE source = 'code'`);
   for await (const p of walk(src)) {
     const ext = extname(p).toLowerCase();
     if (!ALLOWED_CODE_EXT.has(ext)) continue;
