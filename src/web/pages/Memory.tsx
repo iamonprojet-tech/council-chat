@@ -182,8 +182,8 @@ export function MemoryPage(): React.ReactElement {
     <div style={{
       padding: "20px 28px",
       fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
-      color: "#e5e7eb",
-      background: "#0a0a0a",
+      color: "var(--text)",
+      background: "var(--bg)",
       minHeight: "100vh",
       overflowY: "auto",
     }}>
@@ -198,7 +198,7 @@ export function MemoryPage(): React.ReactElement {
 
       {err && (
         <div style={{
-          background: "#451a1a", border: "1px solid #7f1d1d",
+          background: "var(--panel-2)", border: "1px solid #7f1d1d",
           padding: "8px 12px", borderRadius: 6, color: "#fecaca",
           marginBottom: 16, fontSize: 12,
         }}>
@@ -233,16 +233,16 @@ export function MemoryPage(): React.ReactElement {
           placeholder="Recherche dans la mémoire (ex: PRs mergées cette semaine)"
           style={{
             flex: "1 1 280px",
-            background: "#171717", border: "1px solid #2a2a2a",
-            color: "#e5e7eb", padding: "8px 12px", borderRadius: 6, fontSize: 14,
+            background: "var(--panel)", border: "1px solid var(--border)",
+            color: "var(--text)", padding: "8px 12px", borderRadius: 6, fontSize: 14,
           }}
         />
         <select
           value={source}
           onChange={(e) => setSource(e.target.value)}
           style={{
-            background: "#171717", border: "1px solid #2a2a2a",
-            color: "#e5e7eb", padding: "8px 12px", borderRadius: 6, fontSize: 14,
+            background: "var(--panel)", border: "1px solid var(--border)",
+            color: "var(--text)", padding: "8px 12px", borderRadius: 6, fontSize: 14,
           }}
         >
           {SOURCES.map((s) => (
@@ -287,8 +287,8 @@ export function MemoryPage(): React.ReactElement {
             </div>
             {expandedId === c.id && expandedContent && (
               <pre style={{
-                marginTop: 12, padding: 12, background: "#0a0a0a",
-                border: "1px solid #1f1f1f", borderRadius: 4,
+                marginTop: 12, padding: 12, background: "var(--bg)",
+                border: "1px solid var(--border-soft)", borderRadius: 4,
                 color: "#cbd5e1", fontSize: 11, overflow: "auto",
                 whiteSpace: "pre-wrap",
               }}>{expandedContent}</pre>
@@ -303,7 +303,7 @@ export function MemoryPage(): React.ReactElement {
           {timeline.length === 0 ? "(empty)" : null}
           {timeline.map((t) => (
             <div key={t.id} style={{
-              padding: "6px 0", borderBottom: "1px solid #1f1f1f",
+              padding: "6px 0", borderBottom: "1px solid var(--border-soft)",
               display: "flex", gap: 12, alignItems: "center",
             }}>
               <span style={sourceTag(t.source)}>{t.source}</span>
@@ -330,8 +330,8 @@ function StatCard({ label, value, onClick }: {
     <div
       onClick={onClick}
       style={{
-        background: "#171717",
-        border: "1px solid #2a2a2a",
+        background: "var(--panel)",
+        border: "1px solid var(--border)",
         padding: "12px 14px",
         borderRadius: 6,
         cursor: onClick ? "pointer" : "default",
@@ -344,15 +344,15 @@ function StatCard({ label, value, onClick }: {
 }
 
 const btnPrimary: React.CSSProperties = {
-  background: "#1d4ed8", color: "#fff", border: "none", padding: "8px 14px",
+  background: "var(--accent)", color: "#fff", border: "none", padding: "8px 14px",
   borderRadius: 6, fontSize: 14, cursor: "pointer", fontWeight: 600,
 };
 const btnSecondary: React.CSSProperties = {
-  background: "transparent", color: "#e5e7eb", border: "1px solid #2a2a2a",
+  background: "transparent", color: "var(--text)", border: "1px solid var(--border)",
   padding: "8px 14px", borderRadius: 6, fontSize: 14, cursor: "pointer",
 };
 const chunkRow: React.CSSProperties = {
-  background: "#171717", border: "1px solid #1f1f1f",
+  background: "var(--panel)", border: "1px solid var(--border-soft)",
   padding: 12, borderRadius: 6, marginBottom: 8, cursor: "pointer",
 };
 function sourceTag(src: string): React.CSSProperties {

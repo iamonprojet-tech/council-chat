@@ -375,3 +375,40 @@
 .bclaude .stagger.d3 { animation-delay: 180ms; }
 .bclaude .stagger.d4 { animation-delay: 250ms; }
 @keyframes bclaude-in { to { opacity: 1; transform: translateY(0); } }
+
+/* ════════════════════════════════════════════════════════════════════════
+   Panneaux legacy → thème clair claude.ai.
+   Le remap de variables couvre les fonds en var(--panel/--text…) ; ici on
+   neutralise les fonds SOMBRES codés en dur (rgba/hex) des conteneurs, dans
+   le scope .bclaude uniquement (zéro impact sur l'UI legacy par défaut).
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude .drawer {
+  position: static; inset: auto; width: 100%; max-width: none; height: auto;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important;
+}
+.bclaude .drawer__head { background: transparent !important; border-color: var(--border) !important; }
+.bclaude .drawer__body { background: transparent !important; }
+.bclaude .connector-row,
+.bclaude .glass-panel,
+.bclaude .logbox, .bclaude .logbox-wrapper, .bclaude .logbox-search,
+.bclaude .wo-json, .bclaude .wo-card,
+.bclaude .diff-lines, .bclaude .diff-line__num,
+.bclaude .contextbar__path,
+.bclaude .command-palette, .bclaude .command-palette__footer,
+.bclaude .cc-welcome__agent-detail {
+  background: var(--surface) !important;
+  border-color: var(--border) !important;
+  color: var(--fg);
+  backdrop-filter: none !important;
+}
+.bclaude .command-palette-overlay,
+.bclaude .composer__drag-overlay { background: color-mix(in oklch, var(--bg) 65%, transparent) !important; }
+.bclaude .note { background: var(--surface-2) !important; border-color: var(--border) !important; color: var(--fg-muted) !important; }
+.bclaude .section-title { color: var(--fg-muted) !important; }
+.bclaude .logbox, .bclaude .wo-json { font-family: var(--mono); }
+
+/* Chat : composer mentions sur une seule ligne défilante + espace pour le dock */
+.bclaude .participants { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; scrollbar-width: thin; }
+.bclaude .participants .chip { flex: 0 0 auto; }
+.bclaude__col { padding-bottom: 252px; }
+.bclaude__dock { background: linear-gradient(to top, var(--bg) 0%, var(--bg) 82%, transparent 100%); }

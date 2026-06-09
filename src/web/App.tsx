@@ -917,7 +917,6 @@ export function App(): React.ReactElement {
           onOpenSearch={() => setCommandPaletteOpen(true)}
           legacyPanel={legacyPanel}
         />
-        <Suspense fallback={null}><TerminalPanel /></Suspense>
         <CommandPalette
           isOpen={isCommandPaletteOpen}
           onClose={() => setCommandPaletteOpen(false)}

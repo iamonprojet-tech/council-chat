@@ -173,7 +173,7 @@ function FileTree({ nodes, openPath, onOpen, depth = 0 }: {
               onClick={() => onOpen(n.path)}
               style={{
                 padding: "2px 6px", cursor: "pointer", borderRadius: 4,
-                background: openPath === n.path ? "rgba(120,160,255,0.25)" : "transparent",
+                background: openPath === n.path ? "var(--accent-dim)" : "transparent",
               }}
             >📄 {n.name}</div>
           )}
@@ -244,16 +244,16 @@ export function EditorPanel() {
   }, [aiProposal]);
 
   return (
-    <div style={{ display: "flex", height: "100%", color: "#ddd", fontSize: 13 }}>
+    <div style={{ display: "flex", height: "100%", color: "var(--text)", fontSize: 13 }}>
       {/* Arborescence */}
-      <div style={{ width: 220, borderRight: "1px solid #333", padding: 8, overflow: "auto" }}>
+      <div style={{ width: 220, borderRight: "1px solid var(--border)", padding: 8, overflow: "auto" }}>
         <div style={{ fontWeight: 600, marginBottom: 8 }}>🖱️ Éditeur boby</div>
         <FileTree nodes={tree} openPath={openPath} onOpen={openFile} />
       </div>
 
       {/* Éditeur */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid #333" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
           <span style={{ opacity: 0.85 }}>{openPath ?? "—"}{dirty ? " •" : ""}</span>
           <button onClick={save} disabled={!openPath || !dirty} style={btn}>💾 Sauver</button>
           <span style={{ marginLeft: "auto", opacity: 0.6, fontSize: 12 }}>{status}</span>
@@ -262,22 +262,22 @@ export function EditorPanel() {
       </div>
 
       {/* Panneau IA */}
-      <div style={{ width: 320, borderLeft: "1px solid #333", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ width: 320, borderLeft: "1px solid var(--border)", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
         <div style={{ fontWeight: 600 }}>🤖 IA boby — édite ce fichier</div>
         <textarea
           value={aiInstruction} onChange={(e) => setAiInstruction(e.target.value)}
           placeholder="Ex : ajoute une fonction qui additionne deux nombres + un test"
-          style={{ height: 90, resize: "vertical", background: "#1a1a1a", color: "#ddd", border: "1px solid #333", borderRadius: 6, padding: 8 }}
+          style={{ height: 90, resize: "vertical", background: "var(--panel-2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6, padding: 8 }}
         />
-        <button onClick={askAI} disabled={aiBusy || !aiInstruction.trim()} style={{ ...btn, background: "#3a5bdc" }}>
+        <button onClick={askAI} disabled={aiBusy || !aiInstruction.trim()} style={{ ...btn, background: "var(--accent)" }}>
           {aiBusy ? "…" : "✨ Demander à l'IA"}
         </button>
         {aiProposal != null && (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, gap: 6 }}>
             <div style={{ opacity: 0.8 }}>Proposition (relis avant d'appliquer) :</div>
-            <pre style={{ flex: 1, overflow: "auto", background: "#111", border: "1px solid #333", borderRadius: 6, padding: 8, margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{aiProposal}</pre>
+            <pre style={{ flex: 1, overflow: "auto", background: "var(--panel-2)", border: "1px solid var(--border)", borderRadius: 6, padding: 8, margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{aiProposal}</pre>
             <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={applyAI} style={{ ...btn, background: "#2e8b57" }}>✓ Appliquer</button>
+              <button onClick={applyAI} style={{ ...btn, background: "var(--green)" }}>✓ Appliquer</button>
               <button onClick={() => setAiProposal(null)} style={btn}>✗ Ignorer</button>
             </div>
           </div>
@@ -288,6 +288,6 @@ export function EditorPanel() {
 }
 
 const btn: CSSProperties = {
-  background: "#2a2a2a", color: "#ddd", border: "1px solid #444", borderRadius: 6,
+  background: "var(--border)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6,
   padding: "4px 10px", cursor: "pointer", fontSize: 13,
 };
