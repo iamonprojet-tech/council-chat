@@ -1050,3 +1050,16 @@
 .bclaude__dock { padding-top: 16px; }
 .bclaude .participants { overflow-y: visible; padding-top: 3px; margin-bottom: 10px; }
 .bclaude__col { padding-bottom: 56px; }
+
+/* ── Terminal intégré au shell claude (barre repliable, zone principale) ── */
+.bclaude .cc-terminal { left: 280px; right: 0; bottom: 0; z-index: 40; box-shadow: 0 -8px 24px rgba(0,0,0,0.10); }
+.bclaude.bclaude--nosidebar .cc-terminal { left: 0; }
+.bclaude .cc-terminal--collapsed { background: var(--surface-2); border-top: 1px solid var(--border); }
+.bclaude .cc-terminal--collapsed .cc-terminal__toggle { color: var(--fg-muted); }
+.bclaude .cc-terminal--open { background: #0d0d14; border-top: 1px solid #2a2a36; }
+.bclaude .cc-terminal--open .cc-terminal__toggle { color: #8a8a96; }
+.bclaude .cc-terminal__body, .bclaude .cc-terminal__xterm { background: #0d0d14; }
+.bclaude .cc-terminal__placeholder { color: #8a8a96; }
+/* réserver l'espace de la barre repliée (32px) pour ne rien masquer */
+.bclaude__scroll, .bclaude__panel-wrap, .bclaude__sys { padding-bottom: 36px; }
+.bclaude__dock { padding-bottom: 44px; }

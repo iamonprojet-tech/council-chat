@@ -65,6 +65,7 @@ export interface ClaudeShellProps {
   dailyBudget: number;
   onOpenSearch: () => void;
   legacyPanel: ReactNode | null;
+  terminalSlot?: ReactNode;
 }
 
 interface ConvGroup { label: string; items: Conversation[]; }
@@ -334,6 +335,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </div>
         </aside>
       )}
+
+      {props.terminalSlot}
     </div>
   );
 }

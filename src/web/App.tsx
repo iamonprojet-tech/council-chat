@@ -916,6 +916,7 @@ export function App(): React.ReactElement {
           dailyBudget={dailyBudget}
           onOpenSearch={() => setCommandPaletteOpen(true)}
           legacyPanel={legacyPanel}
+          terminalSlot={<Suspense fallback={null}><TerminalPanel /></Suspense>}
         />
         <CommandPalette
           isOpen={isCommandPaletteOpen}
