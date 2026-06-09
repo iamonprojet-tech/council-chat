@@ -1,0 +1,293 @@
+// Éditeur de code "Cursor-in-boby" — première tranche.
+// Arborescence (gauche) + éditeur de code (centre) + panneau IA (droite) branché sur le relais
+// LLM de boby (/api/editor/ai-edit). Workspace cloisonné côté serveur.
+//
+// Coloration : textarea transparent superposé à un <pre> coloré par highlight.js (déjà dans le
+// bundle via ChatThread). AUCUNE dépendance CDN (audit Codex 8-juin : Monaco-CDN = supply-chain
+// HIGH sur une app authentifiée → remplacé par highlight.js local, langues chargées à la demande).
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import hljs from "highlight.js/lib/core";
+import "highlight.js/styles/github-dark.css";
+
+type TreeNode = { name: string; path: string; type: "file" | "dir"; children?: TreeNode[] };
+
+// --- highlight.js : langues chargées à la demande (un chunk async par grammaire, dédupé par Vite) ---
+const LANG_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  javascript: () => import("highlight.js/lib/languages/javascript"),
+  typescript: () => import("highlight.js/lib/languages/typescript"),
+  python: () => import("highlight.js/lib/languages/python"),
+  bash: () => import("highlight.js/lib/languages/bash"),
+  json: () => import("highlight.js/lib/languages/json"),
+  yaml: () => import("highlight.js/lib/languages/yaml"),
+  markdown: () => import("highlight.js/lib/languages/markdown"),
+  xml: () => import("highlight.js/lib/languages/xml"),
+  css: () => import("highlight.js/lib/languages/css"),
+  scss: () => import("highlight.js/lib/languages/scss"),
+  sql: () => import("highlight.js/lib/languages/sql"),
+  rust: () => import("highlight.js/lib/languages/rust"),
+  go: () => import("highlight.js/lib/languages/go"),
+  java: () => import("highlight.js/lib/languages/java"),
+  cpp: () => import("highlight.js/lib/languages/cpp"),
+  c: () => import("highlight.js/lib/languages/c"),
+  php: () => import("highlight.js/lib/languages/php"),
+  ruby: () => import("highlight.js/lib/languages/ruby"),
+  dockerfile: () => import("highlight.js/lib/languages/dockerfile"),
+  ini: () => import("highlight.js/lib/languages/ini"),
+};
+
+const langPromises = new Map<string, Promise<boolean>>();
+
+function ensureLanguage(lang: string): Promise<boolean> {
+  if (!lang) return Promise.resolve(false);
+  if (hljs.getLanguage(lang)) return Promise.resolve(true);
+  const loader = LANG_LOADERS[lang];
+  if (!loader) return Promise.resolve(false);
+  let p = langPromises.get(lang);
+  if (!p) {
+    p = loader()
+      .then((mod) => {
+        hljs.registerLanguage(lang, mod.default as Parameters<typeof hljs.registerLanguage>[1]);
+        return true;
+      })
+      .catch(() => false);
+    langPromises.set(lang, p);
+  }
+  return p;
+}
+
+const HTML_ESCAPE: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "/": "&#x2F;" };
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"'/]/g, (c) => HTML_ESCAPE[c] ?? c);
+}
+
+function langFromPath(p: string): string {
+  const ext = p.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
+    json: "json", md: "markdown", css: "css", scss: "scss", html: "xml", htm: "xml", xml: "xml", svg: "xml", vue: "xml",
+    py: "python", sh: "bash", yml: "yaml", yaml: "yaml", sql: "sql", go: "go", rs: "rust", java: "java",
+    c: "c", h: "c", cpp: "cpp", php: "php", rb: "ruby", toml: "ini", ini: "ini", conf: "ini", dockerfile: "dockerfile",
+  };
+  return map[ext] ?? "";
+}
+
+async function api(path: string, init?: RequestInit): Promise<any> {
+  const res = await fetch(path, { credentials: "include", ...init });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+  return res.json();
+}
+
+// Métriques partagées entre le <textarea> (saisie) et le <pre> (coloration) : elles DOIVENT
+// être identiques sinon le texte coloré se décale sous le curseur.
+const SHARED: CSSProperties = {
+  margin: 0, border: "none", padding: 10, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  fontSize: 13, lineHeight: "1.5", tabSize: 2, whiteSpace: "pre", overflowWrap: "normal", letterSpacing: "normal",
+};
+
+function CodeEditor({ value, language, onChange }: { value: string; language: string; onChange: (v: string) => void }) {
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const preRef = useRef<HTMLPreElement | null>(null);
+  const [html, setHtml] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    const render = () => {
+      let out: string;
+      try {
+        out = language && hljs.getLanguage(language) ? hljs.highlight(value, { language }).value : escapeHtml(value);
+      } catch {
+        out = escapeHtml(value);
+      }
+      if (alive) setHtml(out);
+    };
+    render();
+    if (language && !hljs.getLanguage(language)) ensureLanguage(language).then((ok) => { if (ok) render(); });
+    return () => { alive = false; };
+  }, [value, language]);
+
+  const syncScroll = useCallback(() => {
+    if (preRef.current && taRef.current) {
+      preRef.current.scrollTop = taRef.current.scrollTop;
+      preRef.current.scrollLeft = taRef.current.scrollLeft;
+    }
+  }, []);
+
+  const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      const { selectionStart: s, selectionEnd: en } = ta;
+      const next = value.slice(0, s) + "  " + value.slice(en);
+      onChange(next);
+      requestAnimationFrame(() => { ta.selectionStart = ta.selectionEnd = s + 2; });
+    }
+  }, [value, onChange]);
+
+  return (
+    <div style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden", background: "#0d1117" }}>
+      <pre
+        ref={preRef}
+        aria-hidden
+        style={{ ...SHARED, position: "absolute", inset: 0, overflow: "auto", pointerEvents: "none", color: "#c9d1d9" }}
+      >
+        {/* hljs.highlight ÉCHAPPE son entrée → le HTML injecté ne contient que des <span> hljs (pas de XSS). */}
+        <code
+          className="hljs"
+          style={{ background: "transparent", padding: 0 }}
+          dangerouslySetInnerHTML={{ __html: html + "\n" }} // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml
+        />
+      </pre>
+      <textarea
+        ref={taRef}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onScroll={syncScroll}
+        onKeyDown={onKeyDown}
+        spellCheck={false}
+        wrap="off"
+        style={{
+          ...SHARED, position: "absolute", inset: 0, overflow: "auto", resize: "none", outline: "none",
+          background: "transparent", color: "transparent", caretColor: "#e6edf3",
+        }}
+      />
+    </div>
+  );
+}
+
+function FileTree({ nodes, openPath, onOpen, depth = 0 }: {
+  nodes: TreeNode[]; openPath: string | null; onOpen: (p: string) => void; depth?: number;
+}): ReactNode {
+  return (
+    <ul style={{ listStyle: "none", margin: 0, paddingLeft: depth === 0 ? 0 : 12 }}>
+      {nodes.map((n) => (
+        <li key={n.path}>
+          {n.type === "dir" ? (
+            <>
+              <div style={{ padding: "2px 6px", opacity: 0.8 }}>📁 {n.name}</div>
+              {n.children && <FileTree nodes={n.children} openPath={openPath} onOpen={onOpen} depth={depth + 1} />}
+            </>
+          ) : (
+            <div
+              onClick={() => onOpen(n.path)}
+              style={{
+                padding: "2px 6px", cursor: "pointer", borderRadius: 4,
+                background: openPath === n.path ? "rgba(120,160,255,0.25)" : "transparent",
+              }}
+            >📄 {n.name}</div>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function EditorPanel() {
+  const [tree, setTree] = useState<TreeNode[]>([]);
+  const [openPath, setOpenPath] = useState<string | null>(null);
+  const [code, setCode] = useState<string>("// Ouvre un fichier à gauche, ou demande une modif à l'IA à droite.");
+  const [language, setLanguage] = useState<string>("javascript");
+  const [status, setStatus] = useState<string>("Prêt");
+  const [dirty, setDirty] = useState(false);
+  const [aiInstruction, setAiInstruction] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiProposal, setAiProposal] = useState<string | null>(null);
+
+  const refreshTree = useCallback(async () => {
+    try {
+      const r = await api("/api/editor/tree");
+      setTree(r.tree ?? []);
+    } catch (e) { setStatus(`Arborescence KO : ${(e as Error).message}`); }
+  }, []);
+
+  useEffect(() => { refreshTree(); }, [refreshTree]);
+
+  const openFile = useCallback(async (path: string) => {
+    try {
+      const r = await api(`/api/editor/file?path=${encodeURIComponent(path)}`);
+      setCode(r.content ?? "");
+      setLanguage(langFromPath(path));
+      setOpenPath(path); setDirty(false); setAiProposal(null); setStatus(`Ouvert : ${path}`);
+    } catch (e) { setStatus(`Ouverture KO : ${(e as Error).message}`); }
+  }, []);
+
+  const onChangeCode = useCallback((v: string) => { setCode(v); setDirty(true); }, []);
+
+  const save = useCallback(async () => {
+    if (!openPath) return;
+    try {
+      await api("/api/editor/file", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: openPath, content: code }),
+      });
+      setDirty(false); setStatus(`Sauvé : ${openPath}`); refreshTree();
+    } catch (e) { setStatus(`Sauvegarde KO : ${(e as Error).message}`); }
+  }, [openPath, code, refreshTree]);
+
+  const askAI = useCallback(async () => {
+    if (!aiInstruction.trim()) return;
+    setAiBusy(true); setAiProposal(null); setStatus("IA boby au travail…");
+    try {
+      const r = await api("/api/editor/ai-edit", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: openPath ?? "sans-titre", content: code, instruction: aiInstruction }),
+      });
+      setAiProposal(r.edited ?? ""); setStatus("Proposition IA prête — relis puis Applique.");
+    } catch (e) { setStatus(`IA KO : ${(e as Error).message}`); }
+    finally { setAiBusy(false); }
+  }, [aiInstruction, openPath, code]);
+
+  const applyAI = useCallback(() => {
+    if (aiProposal == null) return;
+    setCode(aiProposal); setAiProposal(null); setDirty(true); setStatus("Proposition IA appliquée (non sauvée).");
+  }, [aiProposal]);
+
+  return (
+    <div style={{ display: "flex", height: "100%", color: "#ddd", fontSize: 13 }}>
+      {/* Arborescence */}
+      <div style={{ width: 220, borderRight: "1px solid #333", padding: 8, overflow: "auto" }}>
+        <div style={{ fontWeight: 600, marginBottom: 8 }}>🖱️ Éditeur boby</div>
+        <FileTree nodes={tree} openPath={openPath} onOpen={openFile} />
+      </div>
+
+      {/* Éditeur */}
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid #333" }}>
+          <span style={{ opacity: 0.85 }}>{openPath ?? "—"}{dirty ? " •" : ""}</span>
+          <button onClick={save} disabled={!openPath || !dirty} style={btn}>💾 Sauver</button>
+          <span style={{ marginLeft: "auto", opacity: 0.6, fontSize: 12 }}>{status}</span>
+        </div>
+        <CodeEditor value={code} language={language} onChange={onChangeCode} />
+      </div>
+
+      {/* Panneau IA */}
+      <div style={{ width: 320, borderLeft: "1px solid #333", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontWeight: 600 }}>🤖 IA boby — édite ce fichier</div>
+        <textarea
+          value={aiInstruction} onChange={(e) => setAiInstruction(e.target.value)}
+          placeholder="Ex : ajoute une fonction qui additionne deux nombres + un test"
+          style={{ height: 90, resize: "vertical", background: "#1a1a1a", color: "#ddd", border: "1px solid #333", borderRadius: 6, padding: 8 }}
+        />
+        <button onClick={askAI} disabled={aiBusy || !aiInstruction.trim()} style={{ ...btn, background: "#3a5bdc" }}>
+          {aiBusy ? "…" : "✨ Demander à l'IA"}
+        </button>
+        {aiProposal != null && (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, gap: 6 }}>
+            <div style={{ opacity: 0.8 }}>Proposition (relis avant d'appliquer) :</div>
+            <pre style={{ flex: 1, overflow: "auto", background: "#111", border: "1px solid #333", borderRadius: 6, padding: 8, margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{aiProposal}</pre>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={applyAI} style={{ ...btn, background: "#2e8b57" }}>✓ Appliquer</button>
+              <button onClick={() => setAiProposal(null)} style={btn}>✗ Ignorer</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const btn: CSSProperties = {
+  background: "#2a2a2a", color: "#ddd", border: "1px solid #444", borderRadius: 6,
+  padding: "4px 10px", cursor: "pointer", fontSize: 13,
+};

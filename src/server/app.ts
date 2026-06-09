@@ -85,6 +85,7 @@ import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
+import { registerEditorRoutes } from "./editor/routes.ts";
 import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
@@ -1891,6 +1892,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Boby builder — Moteur multi-IA générique (mode 'projet'). Gated engine.enabled.
   // broadcast = emit WS : approve-plan streame l'exécution post-approbation en live.
   registerEngineRoutes(app, broadcast);
+  // Éditeur de code "Cursor-in-boby" : API fichiers (workspace cloisonné) + édition IA.
+  registerEditorRoutes(app);
   // P2 v1 (frontier) — Routing par intention (advisory) : POST /api/council/route.
   registerCouncilRoutes(app);
   // v0.97 — Connectors Marketplace

@@ -11,6 +11,7 @@ export type NavId =
   | "proposals"
   | "agentic-runs"
   | "engine-runs"
+  | "editor"
   | "marketplace"
   | "connectors"
   | "workorders"
@@ -24,6 +25,7 @@ const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
   { id: "proposals", icon: "🛎️", label: "Propositions" },
   { id: "agentic-runs", icon: "🤖", label: "Agentic Runs" },
   { id: "engine-runs", icon: "🏗️", label: "Moteur" },
+  { id: "editor", icon: "🖱️", label: "Éditeur" },
   { id: "marketplace", icon: "🛒", label: "Marketplace" },
   { id: "connectors", icon: "🔌", label: "Connecteurs" },
   { id: "workorders", icon: "📋", label: "Work Orders" },
