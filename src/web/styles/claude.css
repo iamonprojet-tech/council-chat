@@ -1270,3 +1270,62 @@
 
 /* Projets : badge statut sur une seule ligne */
 .bclaude .project-dashboard .rounded-full { white-space: nowrap; flex-shrink: 0; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   DESIGN SYSTEM « claude.ai » (fourni par Bibi via claude.ai) — appliqué au
+   scope .bclaude. Tokens exacts + règles : 1 seul accent, serif=hero+wordmark
+   seulement, colonne lisible 760/1040, badges nowrap, ombres plates.
+   Bloc FINAL → prime sur les passes précédentes.
+   ════════════════════════════════════════════════════════════════════════ */
+.bclaude {
+  --bg:#FAF8F4; --surface:#FFFFFF; --surface-2:#F2EFE8; --surface-3:#EAE6DD;
+  --fg:#1A1A18; --fg-muted:#6E6B64; --fg-subtle:#9C988E;
+  --border:#E8E4DC; --border-strong:#D9D3C8;
+  --primary:#C75E3A; --primary-hover:#B5512F; --primary-fg:#FFFFFF; --primary-tint:#F4E4DA;
+  --success:#5E8F6E; --danger:#B04A3F; --idle:#9C988E;
+  --sans:"Hanken Grotesk",-apple-system,ui-sans-serif,system-ui,sans-serif;
+  --font-sans:"Hanken Grotesk",-apple-system,ui-sans-serif,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --serif:"Newsreader",ui-serif,Georgia,serif;
+  font-feature-settings: normal;
+}
+
+/* SERIF = uniquement wordmark + hero. Tout le reste en sans (Hanken Grotesk). */
+.bclaude .serif,
+.bclaude .bclaude__card-t,
+.bclaude .bclaude__crumbs b,
+.bclaude .bclaude__ring-num { font-family: var(--font-sans); letter-spacing: normal; }
+.bclaude .bclaude__hero-h,
+.bclaude .bclaude__hero-sub,
+.bclaude .bclaude__brand-name,
+.bclaude .bclaude__logo { font-family: var(--serif); }
+
+/* Colonne lisible centrée : 760 par défaut, 1040 pour les grilles (Projets/Marketplace). */
+.bclaude__col { max-width: 720px; }
+.bclaude__panel-wrap > * { max-width: 760px !important; }
+.bclaude__panel-wrap--wide > * { max-width: 1040px !important; }
+
+/* Badges : largeur intrinsèque, jamais clippés / coupés en 2 lignes. */
+.bclaude .badge,
+.bclaude .rounded-full,
+.bclaude .project-dashboard [class*="rounded-full"],
+.bclaude__crumb-mode,
+.bclaude__conv-meta .mono { white-space: nowrap; }
+
+/* Cartes : bordure douce, ombre quasi plate (claude n'empile pas d'ombres). */
+.bclaude__card,
+.bclaude .card,
+.bclaude .project-dashboard .bg-panel,
+.bclaude .connectors-marketplace .grid > div,
+.bclaude .connector-row { box-shadow: 0 1px 2px rgba(20,18,16,.04) !important; }
+
+/* État actif (sidebar + carte mode) = teinte accent douce, pas de bordure lourde. */
+.bclaude .bclaude__nav-item--active { background: var(--primary-tint); color: var(--fg); box-shadow: none; }
+.bclaude .bclaude__nav-item--active svg { color: var(--primary); }
+.bclaude .bclaude__card--active { background: var(--primary-tint); border-color: var(--primary); box-shadow: none; }
+.bclaude .bclaude__conv--active { background: var(--primary-tint); box-shadow: none; }
+
+/* Boutons : primaire = accent plein (pilule) ; secondaire = surface + bordure. Aucun bleu. */
+.bclaude .btn--primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.bclaude .btn--primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
