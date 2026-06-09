@@ -3311,3 +3311,60 @@ accent ; ombres plates ; emojis → icônes **lucide-react** monochromes partout
 **Reste** : reindex mémoire (au restart) ; quelques `command center` dans des composants legacy/mockup
 NON rendus en `?ui=claude` ; décision **flip défaut + merge** + restart = Bibi.
 Galerie de captures publiques : `myboby.org/design/` (effacée à chaque build front).
+
+---
+
+## Session 2026-06-09 (suite) — « fais tout, audit Codex avant + après » : P0 sécu prod + Mission e2e LIVE
+
+**Mandat Bibi** : reprise boby, « fais tout et audit avant par codex et après avoir fini ».
+Branche `feat/mission-e2e-live` → mergée sur `main` (`e379731`), front déployé, service prod sain.
+
+### Audit Codex AVANT → verdict RED (1 cause unique)
+- **P0 SÉCU (RED)** : `BOBY_EVAL_MODE=1` actif en **prod** (drop-in systemd `eval-mode.conf`)
+  → bypass d'auth sur `/api/eval/*` (`app.ts:529`), exposé via `myboby.org`. Prouvé : `GET
+  /api/eval/ping` répondait **404** (= requête passée l'auth) au lieu de 401.
+  **FIX** : `rm /etc/systemd/system/boby.service.d/eval-mode.conf` + `daemon-reload` + restart.
+  **Vérifié APRÈS** : `/api/eval/ping` = **401**, `/api/health` = 200, var absente du process node.
+- Reste de l'audit = YELLOW sans ce point. Gate éval, semgrep, creds telegram, command center : voir ci-dessous.
+
+### Livré cette session
+1. **Mission e2e LIVE prouvée bout-en-bout** (item ④ du plan v1, ex-backlog) — run `330ab2ac`
+   contre la PROD : `create` → `awaiting_plan_approval` (plan council) → `approve-plan`
+   (**HTTP 202**, exécution arrière-plan) → `done` en **~16 s** post-approve. Livrable RÉEL
+   vérifié sur disque (`/var/lib/boby/projects/engine-cree-un-fichier-preuve-e-4e9ce5/repo/PREUVE_E2E.md`,
+   contenu exact) + `patch_proposal` `ed6e9ecc` (status pending, diff valide). Projet de test
+   **archivé** (réversible, garde la trace). Session opérateur 1 h mintée via code canonique
+   (`createAuthSession`), supprimée après.
+2. **UI panneau Moteur réactif** : `App.tsx` bumpe `engineTick` à chaque event WS `engine.phase`,
+   `EngineRunsPanel` recharge en LIVE (au lieu du seul polling 8 s). Garde anti-doublon sur
+   transition réelle du compteur (ref `lastTick`). Commentaire d'en-tête périmé corrigé
+   (approbation = 202 non-bloquant, pas REST bloquant).
+3. **Legacy FR** : 4 derniers `command center` → `centre de commande` (CommandCenter, CockpitShell,
+   ThemeV2, ThemeV3Monolith). 0 occurrence restante.
+4. **Creds telegram vestigiales purgées** : 2 lignes mortes `tools_credentials` (telegram/bot_token,
+   default_chat_id, chiffrées par une ancienne clé, jamais lues — telegram lit l'env Doppler).
+   Backup `~/backups/tools_credentials_telegram_2026-06-09.sql` avant `DELETE`. Table = 0 ligne. Health 200.
+
+### Évalué → NON fait (décisions documentées)
+- **Gate éval ADVISORY → enforce : NO-GO** (aligné Codex + `evals/boby_core_0/gate.json`). Variance
+  juge multi-run > marge d'1 case ; security 83.3 % < seuil 0.90 (2 vrais fails asi05) ; décision
+  jointe Codex 8-juin = différer la calibration à Bibi. **Le gate RESTE ADVISORY.**
+- **Dette semgrep : RÉSOLUE en amont** — scan full `make security` (p/default + p/security-audit +
+  p/secrets, 527 règles, 603 fichiers) = **0 finding**. Les « ~20 findings » historiques sont
+  couverts par `nosemgrep` justifiés + `.semgrepignore`. Rien à corriger.
+- **Mémoire FTS5** : fix indexeur P0.1 actif depuis le restart du 9-juin ; index sain (4404 chunks,
+  0 orphelin css/js/assets — sources = cdc/code/doc/conversation/git/classroom). Pas de réindex manuel
+  nécessaire.
+
+### Dette restante (notée, hors-scope session)
+- **gitleaks `--no-git` plein arbre = 201 leaks**, TOUS dans `mythos/war_machine/*.log` (sorties
+  d'exploits CTF token-like, faux positifs). Fichiers trackés AVANT l'ajout de `mythos/` au
+  `.gitignore` (ligne 59) → toujours suivis. CI/pre-commit scanne en `--staged` (propre, vérifié).
+  À traiter à froid : `git rm --cached mythos/war_machine/**/*.log` ou `.gitleaksignore`.
+- ⚠️ **Reboot VPS en attente** (apparmor post-`apt upgrade` du 9-juin). À faire en dernier (coupure
+  ~1-2 min myboby.org). Décision Bibi.
+
+### Vérifs (Règle #4)
+tsc 0 · `vite build` OK (déployé, asset `index-Bow3ZI8l.js` servi 200) · test:web 6/6 · `make test`
+**32/32 dossiers** · pre-commit + semgrep + gitleaks-staged 0 · Codex APRÈS = **GREEN** (0 CRIT/HIGH/MED,
+1 LOW corrigée : double `load()` au mount → ref `lastTick`).
