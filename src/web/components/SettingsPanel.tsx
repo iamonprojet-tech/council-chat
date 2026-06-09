@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { X, Folder, Brain } from "lucide-react";
 import type { Settings } from "../lib/api.ts";
 import type { ConnectorInfo } from "../lib/types.ts";
 import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
@@ -45,7 +46,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
           onClick={props.onClose}
           aria-label="Fermer les paramètres"
         >
-          ×
+          <X size={18} aria-hidden="true" />
         </button>
       </div>
       <div className="drawer__body">
@@ -64,13 +65,18 @@ export function SettingsPanel(props: Props): React.ReactElement {
           <div className="connector-row__detail">Aucun dossier autorisé pour l'instant.</div>
         )}
         {roots.map((r) => (
-          <div key={r} className="connector-row__detail">
-            📁 {r}
+          <div
+            key={r}
+            className="connector-row__detail"
+            style={{ display: "flex", alignItems: "center", gap: 6 }}
+          >
+            <Folder size={16} aria-hidden="true" />
+            <span>{r}</span>
           </div>
         ))}
         <div className="field" style={{ marginTop: 8 }}>
           <input
-            placeholder="/Users/sami/council-chat/examples/test-project"
+            placeholder="/home/ubuntu/council-chat/examples/test-project"
             value={root}
             onChange={(e) => setRoot(e.target.value)}
           />
@@ -107,12 +113,18 @@ export function SettingsPanel(props: Props): React.ReactElement {
           />
         </div>
 
-        <div className="section-title">Affichage des pensées (🧠)</div>
+        <div
+          className="section-title"
+          style={{ display: "flex", alignItems: "center", gap: 6 }}
+        >
+          <Brain size={16} aria-hidden="true" />
+          <span>Affichage des pensées</span>
+        </div>
         <div className="connector-row">
           <div className="connector-row__main">
             <div className="connector-row__name">Afficher les thinking tokens</div>
             <div className="connector-row__detail">
-              Chaque bulle d'IA affiche un toggle 🧠 pour dérouler le
+              Chaque bulle d'IA affiche un bouton dédié pour dérouler le
               raisonnement interne du modèle (Claude extended-thinking,
               OpenAI o-series, etc.) quand il est disponible.
             </div>

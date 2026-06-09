@@ -17,8 +17,8 @@
   --fg-subtle:  oklch(0.620 0.014 60);
   --border:     oklch(0.895 0.014 70);
   --border-strong: oklch(0.800 0.018 65);
-  --primary:    oklch(0.580 0.150 40);
-  --primary-hover: oklch(0.530 0.160 40);
+  --primary:    oklch(0.620 0.110 40);
+  --primary-hover: oklch(0.575 0.115 40);
   --primary-fg: oklch(0.990 0.010 80);
   --primary-tint: color-mix(in oklch, var(--primary) 12%, transparent);
   --success:    oklch(0.520 0.110 150);
@@ -1101,3 +1101,169 @@
 .bclaude .connectors-marketplace header input { padding-left: 38px !important; }
 /* Projets : titres longs sur 2 lignes max */
 .bclaude .project-dashboard h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   PASSE « REVUE CROISÉE » (réf claude.ai — Codex + Gemini convergents).
+   100 % présentationnel, scopé .bclaude, appendé en dernier pour gagner la
+   cascade. Aucun changement de logique/JSX/props : on retravaille uniquement
+   palette, contraste (WCAG ~4.5:1), densité, et FR sur les labels EN restants.
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* ── A. ACCENT + ÉTATS ACTIFS PLUS SUBTILS ──────────────────────────────
+   Le corail est déjà adouci (--primary). Ici on calme les anneaux/bordures
+   d'état actif (trop épais/saturés) et on retire les ombres décoratives
+   colorées des boutons primaires. Jamais de noir pur. */
+.bclaude__card--active,
+.bclaude .bclaude__card--active {
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 55%, transparent);
+  border-color: color-mix(in oklch, var(--primary) 60%, var(--border));
+}
+.bclaude__nav-item--active { box-shadow: inset 0 0 0 1px var(--border); }
+.bclaude__conv--active     { box-shadow: inset 0 0 0 1px var(--border); }
+/* Anneaux de focus / focus-within : plus fins, moins opaques. */
+.bclaude :focus-visible { outline-width: 1.5px; outline-color: color-mix(in oklch, var(--primary) 70%, transparent); }
+.bclaude .composer__row:focus-within {
+  border-color: color-mix(in oklch, var(--primary) 65%, var(--border-strong));
+  box-shadow: 0 0 0 2.5px color-mix(in oklch, var(--primary) 14%, transparent);
+}
+/* Boutons primaires : on tue les ombres violettes/lourdes et les drop-shadows colorées. */
+.bclaude .btn--primary,
+.bclaude .connectors-admin .btn--primary,
+.bclaude .project-dashboard .btn--primary,
+.bclaude .fixed .bg-panel button.btn--primary { box-shadow: none !important; }
+.bclaude .hover\:shadow-xl:hover,
+.bclaude .hover\:shadow-2xl:hover,
+.bclaude [class*="shadow-accent"],
+.bclaude [class*="hover:shadow-accent"]:hover { box-shadow: none !important; }
+.bclaude .hover\:shadow-md:hover {
+  box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 6px 18px rgba(0,0,0,0.05) !important;
+}
+
+/* ── B. CONTRASTE : placeholders / dates / sous-titres / labels inactifs ──
+   On NE touche PAS --fg-muted (global, reste lisible). On assombrit
+   localement les éléments les plus pâles (placeholders, métas, dates inline). */
+.bclaude ::placeholder { color: var(--fg-muted) !important; opacity: 1; }
+.bclaude__conv-meta,
+.bclaude .bclaude__conv-meta { color: var(--fg-muted); }
+.bclaude__stat-k,
+.bclaude .bclaude__stat-k { color: var(--fg-muted); }
+/* Dates / horodatages posés en gris clair codé en dur (#6b7280) → fg-muted lisible. */
+.bclaude [style*="6b7280"],
+.bclaude [style*="#6b7280"] { color: var(--fg-muted) !important; }
+/* Filtres / pills inactifs trop pâles → texte plus lisible. */
+.bclaude .connectors-marketplace > nav button:not(.bg-accent),
+.bclaude .connectors-marketplace > nav button:not(.bg-cc-accent) { color: var(--fg-muted) !important; }
+
+/* ── C. STATUT « CLI … disponible » (cartes agents BobyClaudeThemeV2) ─────
+   Le vert « live » agressif → on garde l'icône/point en vert sombre mais le
+   TEXTE passe en gris. La ligne CLI est déjà en fg-subtle (trop pâle) → muted.
+   Le span de statut (live/err/idle) reçoit un vert assombri pour « live ». */
+.bclaude .mono.text-\[10px\] { color: var(--fg-muted) !important; }
+.bclaude span[class*="text-[9px]"][class*="uppercase"][style*="--success"] {
+  color: var(--fg-muted) !important;
+}
+/* Vert de succès global légèrement assombri (WCAG) partout dans le scope. */
+.bclaude { --success: oklch(0.470 0.105 150); }
+
+/* ── D. MARKETPLACE : badges « Gratuit » discrets, tags code, recherche ──── */
+/* « Gratuit » : accent corail/orange criard → gris discret. */
+.bclaude .connectors-marketplace .grid > div span[class*="text-[9px]"][class*="text-accent"],
+.bclaude .connectors-marketplace .grid > div .text-accent.uppercase {
+  color: var(--fg-subtle) !important; font-weight: 600 !important; letter-spacing: 0.04em !important;
+}
+/* Tags type code (gh.list_repos…) : padding lisible 2px 8px, axe propre. */
+.bclaude .connectors-marketplace .grid > div code {
+  padding: 2px 8px !important; line-height: 1.5 !important;
+}
+/* Input de recherche : icône à gauche déjà gérée (pl-10) → on assure l'axe
+   commun avec les filtres (même hauteur, alignement vertical). */
+.bclaude .connectors-marketplace header .relative,
+.bclaude .connectors-marketplace header input { display: flex; align-items: center; }
+.bclaude .connectors-marketplace header input {
+  height: 38px !important; padding-left: 38px !important; width: 260px !important;
+}
+.bclaude .connectors-marketplace header .relative svg { left: 13px; }
+/* Filtres horizontaux : wrap propre quand ça déborde (au lieu de scroll caché). */
+.bclaude .connectors-marketplace > nav { flex-wrap: wrap; overflow-x: visible; }
+
+/* ── E. RÉGLAGES (Council) : bouton aligné, colonnes, toggles, statut ───── */
+/* En-tête : le bouton « Tester tous les connecteurs » ne doit pas flotter
+   par-dessus les cartes → header en colonne sous ~720px, aligné à gauche. */
+.bclaude .drawer__body > div > .flex.items-center.justify-between {
+  align-items: flex-start; gap: 12px; flex-wrap: wrap;
+}
+.bclaude .drawer__body button.lift {
+  border-radius: 9px !important; box-shadow: none !important;
+  border-color: var(--border) !important; background: var(--surface) !important;
+}
+.bclaude .drawer__body button.lift:hover { border-color: var(--border-strong) !important; background: var(--surface-2) !important; }
+/* Grille de cartes Council : colonnes Coût/Latence alignées (grille fixe). */
+.bclaude .drawer__body .grid.grid-cols-2 { gap: 12px !important; align-items: start; }
+.bclaude .drawer__body .grid.grid-cols-2 > div { min-width: 0; }
+/* Cartes : ombre au survol calmée. */
+.bclaude .drawer__body .rounded-xl.border.hover\:shadow-md { transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease); }
+/* Toggles (switch) : moins saturés (corail déjà adouci) + plus d'air autour. */
+.bclaude .drawer__body .switch { margin-left: 8px; }
+.bclaude .switch--on { background: color-mix(in oklch, var(--primary) 88%, var(--surface)) !important; border-color: color-mix(in oklch, var(--primary) 88%, var(--surface)) !important; }
+/* Statut vert/rouge des cartes (emerald/rose Tailwind) → vert/rouge sombres,
+   texte plus calme : seule la coche garde la couleur, le libellé passe en gris. */
+.bclaude .drawer__body .text-emerald-500 { color: var(--success) !important; }
+.bclaude .drawer__body .text-rose-500 { color: var(--danger) !important; }
+.bclaude .drawer__body span.truncate.text-emerald-500 { color: var(--fg-muted) !important; font-weight: 500 !important; }
+.bclaude .drawer__body span.truncate.text-rose-500 { color: var(--fg-muted) !important; font-weight: 500 !important; }
+/* Badge « Fixe » amber criard → ton calme. */
+.bclaude .drawer__body .bg-amber-500\/10.text-amber-500 {
+  background: color-mix(in oklch, var(--amber) 12%, transparent) !important;
+  color: oklch(0.50 0.12 75) !important;
+}
+/* Icône Cpu sur fond accent : tint doux au lieu de plein. */
+.bclaude .drawer__body .bg-primary\/10.text-primary {
+  background: var(--primary-tint) !important; color: var(--primary) !important;
+}
+
+/* ── F. MÉMOIRE : stats réduites, rangée recherche alignée, badge neutre ── */
+/* Chiffres de stats (StatCard value, 18px inline) → 16px, poids 600. */
+.bclaude .bclaude__panel-wrap section[style*="auto-fit"] > div[style] > div:last-child {
+  font-size: 16px !important; font-weight: 600 !important; line-height: 1.2 !important;
+}
+/* Rangée recherche (input / select / boutons) : hauteur unique 36px alignée. */
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > input,
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > select,
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > button {
+  height: 38px !important; padding-top: 0 !important; padding-bottom: 0 !important;
+  display: inline-flex; align-items: center; box-sizing: border-box;
+  font-size: 13.5px !important;
+}
+.bclaude .bclaude__panel-wrap section[style*="flex"][style*="wrap"] > button {
+  border-radius: 10px !important; font-weight: 500 !important; box-shadow: none !important;
+}
+/* Badge source « CODE » (bleu inline #3b82f6) + autres tags inline → neutre :
+   fond gris clair, texte foncé, padding cohérent. */
+.bclaude .bclaude__panel-wrap span[style*="3b82f6"],
+.bclaude .bclaude__panel-wrap span[style*="10b981"],
+.bclaude .bclaude__panel-wrap span[style*="fbbf24"],
+.bclaude .bclaude__panel-wrap span[style*="a78bfa"],
+.bclaude .bclaude__panel-wrap span[style*="ec4899"],
+.bclaude .bclaude__panel-wrap span[style*="f97316"] {
+  background: var(--surface-2) !important; color: var(--fg-muted) !important;
+  border: 1px solid var(--border) !important;
+  padding: 2px 8px !important; border-radius: 6px !important;
+  font-weight: 600 !important; letter-spacing: 0.04em !important; text-transform: uppercase;
+}
+
+/* ── G. DENSITÉ GÉNÉRALE : bordures plus douces, alignements stricts ─────── */
+.bclaude .border, .bclaude .border-t, .bclaude .border-b,
+.bclaude .border-y, .bclaude .border-x { border-color: var(--border); }
+/* Lignes alignées sur l'axe central partout (icône + texte). */
+.bclaude .connector-row,
+.bclaude .drawer__body .flex.items-center { align-items: center; }
+/* Cartes hover : ne jamais virer au noir, surface chaude. */
+.bclaude .bclaude__card:hover { background: var(--surface); }
+
+/* NB. LANGUE : les libellés EN visibles dépendant d'un mapping FR (statuts
+   Projets « Planification/Construction/… », « Réindexer », etc.) sont DÉJÀ
+   traduits dans les composants (ProjectDashboard / Memory). Les rares jetons
+   restants (« live / err / idle » des micro-badges 9px) sont des nœuds texte
+   nus sans attribut ciblable : leur traduction exige une édition JSX, hors du
+   périmètre CSS-only de ce fichier. Aucune règle ::after spéculative ajoutée
+   (elle ne matcherait aucun élément et serait du CSS mort). */

@@ -2,8 +2,14 @@
 // Clair par défaut + toggle sombre. Réutilise les vraies briques (ChatThread,
 // Composer) re-stylées dans le scope .bclaude (cf styles/claude.css).
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Sun, Moon, Search, Plus, BarChart3 } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode, type ComponentType } from "react";
+import {
+  Sun, Moon, Search, Plus, BarChart3,
+  MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
+  ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
+  Scale, RefreshCcw,
+  type LucideProps,
+} from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
 import { MODES, MODE_INFO, MODE_LABEL } from "../../lib/modes.ts";
 import type { NavId } from "../NavDock.tsx";
@@ -11,20 +17,35 @@ import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { ChatThread } from "../ChatThread.tsx";
 import { Composer } from "../Composer.tsx";
 
-const NAV_ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
-  { id: "chats", icon: "💬", label: "Chats" },
-  { id: "projects", icon: "📁", label: "Projets" },
-  { id: "engine-runs", icon: "🏗️", label: "Moteur" },
-  { id: "editor", icon: "🖱️", label: "Éditeur" },
-  { id: "agentic-runs", icon: "🤖", label: "Agentic Runs" },
-  { id: "proposals", icon: "🛎️", label: "Propositions" },
-  { id: "marketplace", icon: "🛒", label: "Marketplace" },
-  { id: "connectors", icon: "🔌", label: "Connecteurs" },
-  { id: "workorders", icon: "📋", label: "Work Orders" },
-  { id: "classroom", icon: "🎓", label: "Classroom" },
-  { id: "memory", icon: "🧠", label: "Mémoire" },
-  { id: "settings", icon: "⚙️", label: "Paramètres" },
+type LucideIcon = ComponentType<LucideProps>;
+
+const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
+  { id: "chats", icon: MessageSquare, label: "Chats" },
+  { id: "projects", icon: FolderKanban, label: "Projets" },
+  { id: "engine-runs", icon: Hammer, label: "Moteur" },
+  { id: "editor", icon: FileCode, label: "Éditeur" },
+  { id: "agentic-runs", icon: Bot, label: "Agentic Runs" },
+  { id: "proposals", icon: Bell, label: "Propositions" },
+  { id: "marketplace", icon: ShoppingBag, label: "Marketplace" },
+  { id: "connectors", icon: Plug, label: "Connecteurs" },
+  { id: "workorders", icon: ClipboardList, label: "Work Orders" },
+  { id: "classroom", icon: GraduationCap, label: "Classroom" },
+  { id: "memory", icon: Brain, label: "Mémoire" },
+  { id: "settings", icon: Settings, label: "Paramètres" },
 ];
+
+// Mapping mode → icône Lucide (local au shell ; lib/modes.ts conserve ses emojis
+// pour les écrans legacy). Couvre tous les Mode du type pour rester exhaustif.
+const MODE_ICON: Record<Mode, LucideIcon> = {
+  boby: Bot,
+  direct: MessageSquare,
+  debate: Scale,
+  discussion: RefreshCcw,
+  agentique: Bot,
+  projet: Hammer,
+  group: MessageSquare,
+  boss: Scale,
+};
 
 // Navs rendus dans la colonne centrale comme chat. Les autres → legacyPanel.
 const CHAT_NAVS = new Set<NavId>(["chats"]);
@@ -140,20 +161,23 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </button>
 
         <nav className="bclaude__nav">
-          {NAV_ITEMS.map((it) => (
+          {NAV_ITEMS.map((it) => {
+            const Icon = it.icon;
+            return (
             <button
               key={it.id}
               className={`bclaude__nav-item ${props.activeNav === it.id ? "bclaude__nav-item--active" : ""}`}
               onClick={() => props.onSelectNav(it.id)}
               title={it.label}
             >
-              <span style={{ fontSize: 14, width: 16, textAlign: "center" }}>{it.icon}</span>
+              <Icon size={16} />
               <span>{it.label}</span>
               {it.id === "settings" && props.alertCount > 0 && (
                 <span className="bclaude__nav-badge">{props.alertCount > 9 ? "9+" : props.alertCount}</span>
               )}
             </button>
-          ))}
+            );
+          })}
         </nav>
 
         {props.activeNav === "chats" && (
@@ -369,10 +393,11 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
         <div className="bclaude__cards bclaude__cards--modes">
           {MODES.map((m) => {
             const info = MODE_INFO[m];
+            const Icon = MODE_ICON[m];
             const active = props.mode === m;
             return (
               <button key={m} className={`bclaude__card ${active ? "bclaude__card--active" : ""}`} onClick={() => props.onSwitchMode(m)}>
-                <div className="bclaude__card-ic" style={{ fontSize: 16 }}>{info.icon}</div>
+                <div className="bclaude__card-ic"><Icon size={18} /></div>
                 <div className="bclaude__card-t">{info.label}</div>
                 <div className="bclaude__card-d">{info.desc}</div>
               </button>

@@ -11,7 +11,9 @@ import {
   Lock,
   Zap,
   Filter,
-  Clock
+  Clock,
+  X,
+  AlertTriangle
 } from "lucide-react";
 
 export interface MarketplaceEntry {
@@ -194,8 +196,9 @@ export function ConnectorsMarketplace(): React.ReactElement {
               <button
                 onClick={() => setSelected(null)}
                 className="absolute top-6 right-6 text-muted hover:text-text"
+                aria-label="Fermer"
               >
-                ✕
+                <X size={18} />
               </button>
 
               <div className="flex items-center gap-4">
@@ -208,10 +211,10 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     <span className="text-xs text-muted font-bold uppercase tracking-wider">{selected.category}</span>
                     <span className="text-muted">•</span>
                     <span className="text-xs text-muted flex items-center gap-1">
-                      {selected.auth_type === 'api_key' && <><Lock size={12} /> API Key</>}
+                      {selected.auth_type === 'api_key' && <><Lock size={12} /> Clé API</>}
                       {selected.auth_type === 'oauth' && <><ShieldCheck size={12} /> OAuth 2.0</>}
-                      {selected.auth_type === 'mcp_url' && <><Cpu size={12} /> MCP Server</>}
-                      {selected.auth_type === 'native' && <><Zap size={12} /> Built-in</>}
+                      {selected.auth_type === 'mcp_url' && <><Cpu size={12} /> Serveur MCP</>}
+                      {selected.auth_type === 'native' && <><Zap size={12} /> Natif</>}
                     </span>
                   </div>
                 </div>
@@ -242,8 +245,8 @@ export function ConnectorsMarketplace(): React.ReactElement {
               )}
 
               {installErr && (
-                <div className="bg-red/5 border border-red/20 rounded-xl px-3 py-2 text-xs text-red">
-                  ⚠ {installErr}
+                <div className="bg-red/5 border border-red/20 rounded-xl px-3 py-2 text-xs text-red flex items-center gap-2">
+                  <AlertTriangle size={14} /> {installErr}
                 </div>
               )}
 
@@ -253,7 +256,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     <Clock className="mx-auto text-muted" size={32} />
                     <div className="font-bold text-muted">Bientôt disponible</div>
                     <p className="text-xs text-muted-dim leading-relaxed">
-                      Le backend de ce connecteur n'est pas encore wired. Reviens à la prochaine version de boby.
+                      Le backend de ce connecteur n'est pas encore raccordé. Reviens à la prochaine version de boby.
                     </p>
                   </div>
                 ) : selected.auth_type === 'native' ? (

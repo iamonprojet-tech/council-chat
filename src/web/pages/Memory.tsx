@@ -7,6 +7,7 @@
 //   - Toggle "Mémoire projet V2" (POST /api/memory/v2/toggle)
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Brain, Star } from "lucide-react";
 import { api } from "../lib/api.ts";
 
 type ChunkPreview = {
@@ -188,8 +189,12 @@ export function MemoryPage(): React.ReactElement {
       overflowY: "auto",
     }}>
       <header style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>
-          🧠 Mémoire projet V2
+        <h1 style={{
+          fontSize: 24, fontWeight: 600, margin: 0,
+          display: "flex", alignItems: "center", gap: 10,
+        }}>
+          <Brain size={20} strokeWidth={1.75} style={{ color: "var(--muted)" }} aria-hidden="true" />
+          Mémoire projet V2
         </h1>
         <p style={{ color: "var(--muted)", fontSize: 13, margin: "6px 0 0 0" }}>
           Index FTS5 BM25 + recency + CDC boost · auto-injection top-K=10 dans chaque appel IA
@@ -202,7 +207,7 @@ export function MemoryPage(): React.ReactElement {
           padding: "8px 12px", borderRadius: 6, color: "#fecaca",
           marginBottom: 16, fontSize: 12,
         }}>
-          ⚠️ {err}
+          {err}
         </div>
       )}
 
@@ -211,9 +216,9 @@ export function MemoryPage(): React.ReactElement {
         gap: 12, marginBottom: 20,
       }}>
         <StatCard label="Chunks indexés" value={stats?.total_chunks ?? "—"} />
-        <StatCard label="Status" value={stats?.indexing ? "🔄 indexing…" : "✓ idle"} />
-        <StatCard label="FTS5" value={stats?.fts_available ? "✓ active" : "✗ fallback LIKE"} />
-        <StatCard label="V2 toggle" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
+        <StatCard label="Statut" value={stats?.indexing ? "Indexation…" : "En attente"} />
+        <StatCard label="FTS5" value={stats?.fts_available ? "active" : "fallback LIKE"} />
+        <StatCard label="Mémoire V2" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
         <StatCard
           label="Dernier index"
           value={stats?.last_indexed_at
@@ -253,33 +258,43 @@ export function MemoryPage(): React.ReactElement {
           {busy ? "…" : "Chercher"}
         </button>
         <button onClick={reindex} disabled={reindexing || stats?.indexing} style={btnSecondary}>
-          {reindexing || stats?.indexing ? "Reindex en cours…" : "Reindex"}
+          {reindexing || stats?.indexing ? "Réindexation en cours…" : "Réindexer"}
         </button>
       </section>
 
       <section style={{ marginBottom: 28 }}>
         {results.length === 0 && !busy && (
-          <p style={{ color: "#6b7280", fontSize: 13 }}>
-            (Tape une requête ou clique Chercher pour explorer la mémoire.)
+          <p style={{ color: "var(--muted)", fontSize: 13 }}>
+            Saisissez une requête puis lancez la recherche pour explorer la mémoire.
           </p>
         )}
         {results.map((c) => (
           <div key={c.id} style={chunkRow} onClick={() => openChunk(c.id)}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12, color: "#6b7280" }}>
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>
                   <span style={sourceTag(c.source)}>{c.source}</span>
                   <span style={{ marginLeft: 8 }}>{c.source_path}</span>
                   {c.priority_boost > 0 && (
-                    <span style={{ marginLeft: 8, color: "#fbbf24" }}>★ boost {c.priority_boost.toFixed(1)}</span>
+                    <span style={{
+                      marginLeft: 8, color: "var(--muted)",
+                      display: "inline-flex", alignItems: "center", gap: 4,
+                      verticalAlign: "middle",
+                    }}>
+                      <Star size={11} strokeWidth={1.75} aria-hidden="true" />
+                      boost {c.priority_boost.toFixed(1)}
+                    </span>
                   )}
                 </div>
-                <div style={{ fontWeight: 600, fontSize: 14, marginTop: 4 }}>{c.title || "(sans titre)"}</div>
+                <div style={{
+                  fontWeight: 600, fontSize: 14, marginTop: 4,
+                  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                }}>{c.title || "Sans titre"}</div>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, whiteSpace: "pre-wrap" }}>
                   {c.content_preview}
                 </div>
               </div>
-              <div style={{ textAlign: "right", flexShrink: 0, fontSize: 11, color: "#6b7280" }}>
+              <div style={{ textAlign: "right", flexShrink: 0, fontSize: 11, color: "var(--muted)" }}>
                 <div>score {c.score.toFixed(2)}</div>
                 <div>bm25 {c.bm25.toFixed(2)}</div>
                 <div>rec {c.recency.toFixed(2)}</div>
@@ -298,9 +313,9 @@ export function MemoryPage(): React.ReactElement {
       </section>
 
       <section>
-        <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Timeline (40 derniers)</h2>
+        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Activité récente (40 derniers)</h2>
         <div style={{ fontSize: 12, color: "var(--muted)" }}>
-          {timeline.length === 0 ? "(empty)" : null}
+          {timeline.length === 0 ? "Aucune entrée pour le moment." : null}
           {timeline.map((t) => (
             <div key={t.id} style={{
               padding: "6px 0", borderBottom: "1px solid var(--border-soft)",
@@ -310,7 +325,7 @@ export function MemoryPage(): React.ReactElement {
               <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {t.title || t.source_path}
               </span>
-              <span style={{ fontSize: 11, color: "#6b7280" }}>
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>
                 {t.source_ts ? new Date(t.source_ts).toLocaleDateString("fr-FR") : "—"}
               </span>
             </div>

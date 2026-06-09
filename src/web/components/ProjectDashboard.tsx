@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
-import { 
-  Rocket, 
-  Plus, 
-  Play, 
-  Info, 
-  CheckCircle2, 
-  Clock, 
-  AlertCircle, 
-  Construction, 
+import {
+  Rocket,
+  Plus,
+  Play,
+  Info,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  Construction,
   Search,
   ExternalLink,
   ChevronRight
@@ -79,18 +79,28 @@ export function ProjectDashboard(): React.ReactElement {
     }
   };
 
+  const STATUS_LABELS: Record<string, string> = {
+    idle: "En attente",
+    planning: "Planification",
+    building: "Construction",
+    review: "Revue",
+    deployed: "Déployé",
+    failed: "Échec",
+  };
+  const getStatusLabel = (status: ProjectV2["status"]) => STATUS_LABELS[status] ?? status;
+
   if (loading) return <div className="p-8 text-muted">Chargement du dashboard...</div>;
 
   return (
     <div className="project-dashboard p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-3">
+          <h1 className="text-2xl font-semibold flex items-center gap-3">
             <Rocket className="text-accent" size={28} /> Projets
           </h1>
           <p className="text-muted text-sm">Gérez le cycle de vie de vos prototypes et déploiements.</p>
         </div>
-        <button 
+        <button
           className="btn btn--primary flex items-center gap-2"
           onClick={() => setShowLaunchModal(true)}
         >
@@ -110,17 +120,17 @@ export function ProjectDashboard(): React.ReactElement {
             <div className="p-5 space-y-4 flex-1">
               <div className="flex justify-between items-start">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-xl" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
+                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
                     {project.name.charAt(0)}
                   </div>
                   <div>
-                    <h3 className="font-bold text-lg">{project.name}</h3>
-                    <div className="text-[10px] text-muted uppercase tracking-wider font-bold">{project.template_id || "Custom"}</div>
+                    <h3 className="font-semibold text-sm">{project.name}</h3>
+                    <div className="text-[10px] text-muted uppercase tracking-wider font-medium">{project.template_id || "Personnalisé"}</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft">
                   {getStatusIcon(project.status)}
-                  <span className="text-[10px] font-bold uppercase">{project.status}</span>
+                  <span className="text-[10px] font-semibold uppercase">{getStatusLabel(project.status)}</span>
                 </div>
               </div>
 
@@ -140,7 +150,7 @@ export function ProjectDashboard(): React.ReactElement {
               )}
 
               <div className="text-xs text-muted-dim line-clamp-2">
-                Créé le {new Date(project.created_at).toLocaleDateString()}
+                Créé le {new Date(project.created_at).toLocaleDateString('fr-FR')}
               </div>
             </div>
 
@@ -166,9 +176,9 @@ export function ProjectDashboard(): React.ReactElement {
       {/* MODAL: LAUNCH PROJECT */}
       {showLaunchModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
-          <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="p-6 border-bottom border-border flex justify-between items-center">
-              <h3 className="text-xl font-bold">Lancer un nouveau projet</h3>
+              <h3 className="text-xl font-semibold">Lancer un nouveau projet</h3>
               <button className="text-muted hover:text-text" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
             </div>
 
@@ -176,8 +186,8 @@ export function ProjectDashboard(): React.ReactElement {
               {!selectedTemplate ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {templates.map(temp => (
-                    <div 
-                      key={temp.id} 
+                    <div
+                      key={temp.id}
                       className="p-4 rounded-xl border border-border hover:border-accent cursor-pointer bg-panel-2 transition-all group"
                       onClick={() => {
                         setSelectedTemplate(temp);
@@ -189,7 +199,7 @@ export function ProjectDashboard(): React.ReactElement {
                       <div className="flex justify-between items-start mb-2">
                         <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">{temp.category}</span>
                       </div>
-                      <h4 className="font-bold mb-1 group-hover:text-accent transition-colors">{temp.name}</h4>
+                      <h4 className="font-semibold mb-1 group-hover:text-accent transition-colors">{temp.name}</h4>
                       <p className="text-xs text-muted line-clamp-2">{temp.description}</p>
                     </div>
                   ))}
@@ -209,7 +219,7 @@ export function ProjectDashboard(): React.ReactElement {
                           {field.label} {field.required && <span className="text-red">*</span>}
                         </label>
                         {field.type === 'select' ? (
-                          <select 
+                          <select
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -219,7 +229,7 @@ export function ProjectDashboard(): React.ReactElement {
                             {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
                           </select>
                         ) : field.type === 'text' ? (
-                          <textarea 
+                          <textarea
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm min-h-[100px]"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -227,7 +237,7 @@ export function ProjectDashboard(): React.ReactElement {
                             placeholder="..."
                           />
                         ) : (
-                          <input 
+                          <input
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
