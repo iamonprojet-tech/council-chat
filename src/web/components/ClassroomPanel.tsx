@@ -84,7 +84,7 @@ function PhaseTimeline({ currentPhase, status }: { currentPhase: string; status:
         const myIdx = PHASES.indexOf(p);
         const done = myIdx < idx || status === "completed";
         const active = myIdx === idx && status === "running";
-        const bg = done ? "#10b981" : active ? "#3b82f6" : "#1f2937";
+        const bg = done ? "#10b981" : active ? "#3b82f6" : "var(--panel)";
         return (
           <div key={p} style={{
             flex: 1, padding: "4px 6px", backgroundColor: bg, color: "white", fontSize: 10,
@@ -120,24 +120,24 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
         </div>
       </div>
       {err && (
-        <div style={{ padding: 12, background: "#7f1d1d", color: "white", borderRadius: 4, marginBottom: 16 }}>
+        <div style={{ padding: 12, background: "var(--red)", color: "white", borderRadius: 4, marginBottom: 16 }}>
           Erreur : {err}<br />
           (Vérifie que <code>BOBY_CLASSROOM_ENABLED=1</code> est positionné côté serveur.)
         </div>
       )}
       {loading && <div>Chargement…</div>}
       {!loading && runs.length === 0 && !err && (
-        <div style={{ padding: 16, color: "#9ca3af" }}>Aucun run pour l'instant.</div>
+        <div style={{ padding: 16, color: "var(--muted)" }}>Aucun run pour l'instant.</div>
       )}
       <ul style={{ listStyle: "none", padding: 0 }}>
         {runs.map((r) => (
           <li key={r.id} onClick={() => onOpen(r.id)}
-              style={{ padding: 12, border: "1px solid #374151", borderRadius: 6, marginBottom: 8, cursor: "pointer" }}>
+              style={{ padding: 12, border: "1px solid var(--border)", borderRadius: 6, marginBottom: 8, cursor: "pointer" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong>{r.name}</strong>
               <StatusBadge status={r.status} />
             </div>
-            <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
               phase: <code>{r.phase}</code> · coût: <strong>${r.costUsd.toFixed(4)}</strong> · {new Date(r.createdAt).toLocaleString("fr-FR")}
             </div>
             <PhaseTimeline currentPhase={r.phase} status={r.status} />
@@ -187,7 +187,7 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
   return (
     <div style={{ maxWidth: 600 }}>
       <h2 style={{ marginTop: 0 }}>Nouveau run classroom</h2>
-      {err && <div style={{ padding: 12, background: "#7f1d1d", color: "white", borderRadius: 4, marginBottom: 12 }}>{err}</div>}
+      {err && <div style={{ padding: 12, background: "var(--red)", color: "white", borderRadius: 4, marginBottom: 12 }}>{err}</div>}
       <label style={{ display: "block", marginBottom: 12 }}>
         Nom<br />
         <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: "100%", padding: 6 }} />
@@ -280,7 +280,7 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
     try { await api("POST", `/api/classroom/runs/${runId}/cancel`); refresh(); } catch { /* */ }
   };
 
-  if (err) return <div style={{ padding: 16, background: "#7f1d1d", color: "white" }}>Erreur : {err}</div>;
+  if (err) return <div style={{ padding: 16, background: "var(--red)", color: "white" }}>Erreur : {err}</div>;
   if (!detail) return <div>Chargement…</div>;
   const { run, counts } = detail;
   return (
@@ -290,19 +290,19 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
         <h2 style={{ margin: 0 }}>{run.name}</h2>
         <StatusBadge status={run.status} />
       </div>
-      <div style={{ marginTop: 8, fontSize: 13, color: "#9ca3af" }}>
+      <div style={{ marginTop: 8, fontSize: 13, color: "var(--muted)" }}>
         id: <code>{run.id}</code> · coût: <strong>${run.costUsd.toFixed(4)}</strong> · phase: <code>{run.phase}</code>
       </div>
       {run.error && (
-        <div style={{ padding: 12, background: "#7f1d1d", color: "white", borderRadius: 4, marginTop: 8 }}>
+        <div style={{ padding: 12, background: "var(--red)", color: "white", borderRadius: 4, marginTop: 8 }}>
           Erreur : {run.error}
         </div>
       )}
       <PhaseTimeline currentPhase={run.phase} status={run.status} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 16 }}>
         {Object.entries(counts).map(([k, v]) => (
-          <div key={k} style={{ padding: 8, border: "1px solid #374151", borderRadius: 4 }}>
-            <div style={{ fontSize: 11, color: "#9ca3af", textTransform: "uppercase" }}>{k}</div>
+          <div key={k} style={{ padding: 8, border: "1px solid var(--border)", borderRadius: 4 }}>
+            <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase" }}>{k}</div>
             <div style={{ fontSize: 18, fontWeight: 600 }}>{v}</div>
           </div>
         ))}
@@ -313,9 +313,9 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr>
-                <th style={{ textAlign: "left", padding: 6, borderBottom: "1px solid #374151" }}>Setup</th>
-                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid #374151" }}>Rating</th>
-                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid #374151" }}>Beats baseline</th>
+                <th style={{ textAlign: "left", padding: 6, borderBottom: "1px solid var(--border)" }}>Setup</th>
+                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid var(--border)" }}>Rating</th>
+                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid var(--border)" }}>Beats baseline</th>
               </tr>
             </thead>
             <tbody>
@@ -333,7 +333,7 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
       <div style={{ marginTop: 16 }}>
         <h3>Logs live (WS)</h3>
         <pre style={{
-          height: 240, overflow: "auto", padding: 8, background: "#0f172a", color: "#cbd5e1",
+          height: 240, overflow: "auto", padding: 8, background: "var(--panel)", color: "var(--text-2)",
           fontSize: 11, fontFamily: "monospace", borderRadius: 4,
         }}>{logs.join("\n")}</pre>
       </div>
@@ -351,8 +351,8 @@ export function ClassroomPanel(): React.ReactElement {
   const [view, setView] = useState<{ kind: "list" } | { kind: "new" } | { kind: "detail"; id: string }>({ kind: "list" });
   return (
     <div style={{
-      maxWidth: 980, margin: "0 auto", padding: 20, color: "#e5e7eb",
-      background: "#111827", minHeight: "100vh",
+      maxWidth: 980, margin: "0 auto", padding: 20, color: "var(--text)",
+      background: "var(--bg)", minHeight: "100vh",
     }}>
       <h1 style={{ marginTop: 0 }}>boby classroom</h1>
       {view.kind === "list" && (
