@@ -59,6 +59,40 @@
   --primary-fg: oklch(0.180 0.020 60);
 }
 
+/* ── Remap des variables LEGACY (styles.css) dans le scope ──────────────
+   Les panneaux réutilisés (Projet, Réglages, Connecteurs, Marketplace, Moteur…)
+   sont stylés avec les variables du thème sombre legacy (--panel, --text,
+   --accent…). On les redirige vers la palette claude.ai : comme elles pointent
+   vers mes variables sémantiques (--surface/--fg/--primary), elles s'adaptent
+   automatiquement au mode clair ET sombre. Fin des "fonds noirs / lignes
+   invisibles" dans les onglets non-chat. */
+.bclaude {
+  --panel: var(--surface);
+  --panel-2: var(--surface-2);
+  --panel-3: var(--surface-3);
+  --border-soft: var(--border);
+  --text: var(--fg);
+  --text-2: var(--fg-muted);
+  --muted: var(--fg-muted);
+  --muted-dim: var(--fg-subtle);
+  --accent: var(--primary);
+  --accent-2: var(--primary);
+  --accent-grad: linear-gradient(135deg, var(--primary), var(--primary-hover));
+  --accent-dim: var(--primary-tint);
+  --green: var(--success);
+  --red: var(--danger);
+  --amber: oklch(0.72 0.14 75);
+  --bg-grad: none;
+  --user: var(--surface-2);
+  --cc-bg-deep: var(--bg);
+  --cc-bg-card: var(--surface);
+  --cc-bg-card-2: var(--surface-2);
+  --cc-border-glow: var(--border);
+  --cc-border-cyan: var(--border);
+  --cc-glow-violet: none;
+  --cc-glow-cyan: none;
+}
+
 .bclaude *,
 .bclaude *::before,
 .bclaude *::after { box-sizing: border-box; }
@@ -201,7 +235,7 @@
 /* center scroll region */
 .bclaude__scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .bclaude__col { max-width: 768px; margin: 0 auto; padding: 28px 28px 220px; }
-.bclaude__panel-wrap { height: 100%; overflow: auto; }
+.bclaude__panel-wrap { height: 100%; overflow: auto; background: var(--bg); color: var(--fg); }
 
 /* ── Hero (empty state) ──────────────────────────────────────────────── */
 .bclaude__hero-h { font-family: var(--serif); font-weight: 500; font-size: 56px; line-height: 1.02; letter-spacing: -0.02em; }
