@@ -121,7 +121,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>Classroom</h2>
+        <h2 style={{ margin: 0 }}>Atelier</h2>
         <div style={{ display: "flex", gap: 8 }}>
           <button onClick={refresh} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}>
             <RefreshCw size={14} /> Rafraîchir

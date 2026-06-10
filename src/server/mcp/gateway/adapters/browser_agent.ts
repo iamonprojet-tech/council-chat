@@ -196,10 +196,10 @@ export class BrowserAgentAdapter implements ToolAdapter {
       {
         name: "browser.semantic_action",
         description:
-          "Semantic browser automation via Stagehand + Browserbase. " +
-          "Provide a natural-language goal and a target URL; Stagehand translates " +
-          "the goal into clicks, typing, and waits using LLM vision. " +
-          "Each call uses a fresh cloud browser session (no persistent cookies).",
+          "Automatisation sémantique du navigateur via Stagehand + Browserbase. " +
+          "Fournis un objectif en langage naturel et une URL cible ; Stagehand traduit " +
+          "l'objectif en clics, saisies et attentes grâce à la vision LLM. " +
+          "Chaque appel ouvre une session navigateur cloud neuve (aucun cookie persistant).",
         requiredScopes: ["browser:interact"],
       },
     ];

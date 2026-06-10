@@ -125,17 +125,17 @@ export class E2BAdapter implements ToolAdapter {
     return [
       {
         name: "sandbox.python",
-        description: "Execute Python code in an isolated E2B cloud sandbox (firecracker VM)",
+        description: "Exécute du code Python dans un sandbox cloud E2B isolé (VM firecracker)",
         requiredScopes: ["sandbox:exec"],
       },
       {
         name: "sandbox.node",
-        description: "Execute Node.js code in an isolated E2B cloud sandbox",
+        description: "Exécute du code Node.js dans un sandbox cloud E2B isolé",
         requiredScopes: ["sandbox:exec"],
       },
       {
         name: "sandbox.bash",
-        description: "Execute a bash command in an isolated E2B cloud sandbox",
+        description: "Exécute une commande bash dans un sandbox cloud E2B isolé",
         requiredScopes: ["sandbox:exec"],
       },
     ];

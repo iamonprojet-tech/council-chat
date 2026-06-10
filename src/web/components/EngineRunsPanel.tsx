@@ -248,7 +248,7 @@ export function EngineRunsPanel({
                     style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}
                   >
                     <PauseCircle size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
-                    Plan du council prêt — approuve pour lancer l'exécution.
+                    Plan du conseil prêt — approuve pour lancer l'exécution.
                   </div>
                   <div className="wf-banner__actions">
                     <button

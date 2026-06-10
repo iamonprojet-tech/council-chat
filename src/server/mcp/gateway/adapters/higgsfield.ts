@@ -58,7 +58,7 @@ export class HiggsfieldAdapter implements ToolAdapter {
     return [
       {
         name: "higgsfield.generate_video",
-        description: "Text-to-video or image-to-video generation via Higgsfield",
+        description: "Génération de vidéo (texte→vidéo ou image→vidéo) via Higgsfield",
         requiredScopes: ["media:create"],
       },
     ];

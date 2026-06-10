@@ -75,7 +75,7 @@ export class BobyLocalAdapter implements ToolAdapter {
     return [
       {
         name: "boby_local.chat",
-        description: "Chat completion via local boby-code LoRA served by vLLM",
+        description: "Complétion de chat via le LoRA local boby-code servi par vLLM",
         requiredScopes: ["llm:local"],
       },
     ];
@@ -122,4 +122,3 @@ export class BobyLocalAdapter implements ToolAdapter {
     }
   }
 }
-

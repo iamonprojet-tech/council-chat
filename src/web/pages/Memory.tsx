@@ -52,7 +52,7 @@ const SOURCE_LABEL: Record<string, string> = {
   doc: "Docs",
   cdc: "CDC",
   git: "Git",
-  classroom: "Classroom",
+  classroom: "Atelier",
   conversation: "Conversations",
 };
 

@@ -19,7 +19,11 @@ export function AILogo({ id, size = 18 }: Props): React.ReactElement {
     strokeLinejoin: "round" as const,
   };
 
-  switch (id) {
+  // Normalise les variantes de connecteur (ex. "deepseek_api", "grok_api")
+  // vers la clé de base pour mapper le bon logo.
+  const key = id.replace(/_api$/, "");
+
+  switch (key) {
     case "claude":
       // Sparkle 4 branches — vibe Anthropic
       return (
@@ -65,6 +69,23 @@ export function AILogo({ id, size = 18 }: Props): React.ReactElement {
           <path d="M2 7 C 5 4, 9 4, 12 7 S 19 10, 22 7" />
           <path d="M2 13 C 5 10, 9 10, 12 13 S 19 16, 22 13" />
           <path d="M2 19 C 5 16, 9 16, 12 19 S 19 22, 22 19" />
+        </svg>
+      );
+    case "grok":
+      // X — clin d'œil xAI / Grok
+      return (
+        <svg {...common}>
+          <line x1="5" y1="5" x2="19" y2="19" />
+          <line x1="19" y1="5" x2="5" y2="19" />
+        </svg>
+      );
+    case "minimax":
+      // Chevrons opposés — « min/max »
+      return (
+        <svg {...common}>
+          <polyline points="7 8 3 12 7 16" />
+          <polyline points="17 8 21 12 17 16" />
+          <line x1="11" y1="6" x2="13" y2="18" />
         </svg>
       );
     case "mock":

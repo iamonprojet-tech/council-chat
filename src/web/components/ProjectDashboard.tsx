@@ -152,8 +152,8 @@ export function ProjectDashboard(): React.ReactElement {
         {visibleProjects.map(project => (
           <div key={project.id} className="bg-panel rounded-2xl border border-border overflow-hidden flex flex-col group hover:border-accent/30 transition-all">
             <div className="p-5 space-y-4 flex-1">
-              <div className="flex justify-between items-start">
-                <div className="flex items-center gap-3">
+              <div className="flex justify-between items-start gap-2">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
                     {project.name.charAt(0)}
                   </div>

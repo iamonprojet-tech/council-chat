@@ -28,7 +28,7 @@ export class NpmLocalAdapter implements ToolAdapter {
     return [
       {
         name: "npm.test",
-        description: "Run a whitelisted npm validation script in an allowed local worktree",
+        description: "Lance un script npm de validation autorisé dans un worktree local permis",
         requiredScopes: ["dev:test"],
       },
     ];

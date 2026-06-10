@@ -29,7 +29,7 @@ const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
   { id: "marketplace", icon: ShoppingBag, label: "Catalogue" },
   { id: "connectors", icon: Plug, label: "Connecteurs" },
   { id: "workorders", icon: ClipboardList, label: "Ordres de travail" },
-  { id: "classroom", icon: GraduationCap, label: "Classroom" },
+  { id: "classroom", icon: GraduationCap, label: "Atelier" },
   { id: "memory", icon: Brain, label: "Mémoire" },
   { id: "settings", icon: Settings, label: "Réglages" },
 ];
@@ -408,7 +408,9 @@ function Ring({ pct }: { pct: number }): React.ReactElement {
 }
 
 function HeroHome(props: ClaudeShellProps): React.ReactElement {
-  const agents = props.connectors.slice(0, 6);
+  // C4 : afficher TOUS les agents du conseil (le cap à 6 cachait le 7e et
+  // rendait incohérent le compteur « N/total » et les Réglages).
+  const agents = props.connectors;
   return (
     <div>
       <div className="stagger d1" style={{ marginBottom: 8 }}>

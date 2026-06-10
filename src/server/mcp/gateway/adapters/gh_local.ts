@@ -38,22 +38,22 @@ export class GhLocalAdapter implements ToolAdapter {
     return [
       {
         name: "gh.create_pr",
-        description: "Open a GitHub pull request from an allowed local worktree via gh CLI",
+        description: "Ouvre une pull request GitHub depuis un worktree local autorisé (CLI gh)",
         requiredScopes: ["gh:read", "gh:write"],
       },
       {
         name: "gh.issue",
-        description: "Create a GitHub issue from an allowed local worktree",
+        description: "Crée une issue GitHub depuis un worktree local autorisé",
         requiredScopes: ["gh:write"],
       },
       {
         name: "gh.merge_pr",
-        description: "Merge an open pull request via gh CLI (whitelist merge|squash|rebase)",
+        description: "Fusionne une pull request ouverte (CLI gh — merge|squash|rebase autorisés)",
         requiredScopes: ["gh:write"],
       },
       {
         name: "gh.release_create",
-        description: "Create a GitHub release (tag + notes)",
+        description: "Crée une release GitHub (tag + notes)",
         requiredScopes: ["gh:write"],
       },
     ];

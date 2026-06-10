@@ -157,27 +157,27 @@ export class PlaywrightAdapter implements ToolAdapter {
     return [
       {
         name: "browser:navigate",
-        description: "Navigate the headless browser to a URL on the allowlist",
+        description: "Ouvre une URL (de l'allowlist) dans le navigateur headless",
         requiredScopes: ["browser:read"],
       },
       {
         name: "browser:click",
-        description: "Click a CSS selector on the current page",
+        description: "Clique sur un sélecteur CSS de la page courante",
         requiredScopes: ["browser:read", "browser:interact"],
       },
       {
         name: "browser:type",
-        description: "Type text into a CSS selector (text input)",
+        description: "Saisit du texte dans un champ (sélecteur CSS)",
         requiredScopes: ["browser:read", "browser:interact"],
       },
       {
         name: "browser:screenshot",
-        description: "Take a PNG screenshot of the current page",
+        description: "Capture un PNG de la page courante",
         requiredScopes: ["browser:read"],
       },
       {
         name: "browser:get_text",
-        description: "Read innerText from a CSS selector (default body)",
+        description: "Lit le texte (innerText) d'un sélecteur CSS (body par défaut)",
         requiredScopes: ["browser:read"],
       },
     ];

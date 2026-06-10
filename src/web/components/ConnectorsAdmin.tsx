@@ -19,6 +19,74 @@ import {
   XCircle
 } from "lucide-react";
 
+// B5 — libellés de service propres (sans snake_case). Fallback = prettify.
+const SERVICE_LABELS: Record<string, string> = {
+  browser_agent: "Navigateur autonome",
+  sp_api: "Amazon SP-API",
+  e2b: "E2B",
+  e2b_sandbox: "Sandbox E2B",
+  boby_local: "Boby (local)",
+  gh: "GitHub CLI",
+  github: "GitHub",
+  gmail: "Gmail",
+  npm: "npm",
+  aws: "AWS",
+  media: "Média",
+  filesystem: "Système de fichiers",
+  git: "Git",
+  tavily: "Tavily",
+  perplexity: "Perplexity",
+  higgsfield: "Higgsfield",
+  playwright: "Playwright",
+  linear: "Linear",
+  notion: "Notion",
+  pennylane: "Pennylane",
+  shopify: "Shopify",
+  slack: "Slack",
+  stripe: "Stripe",
+  supabase: "Supabase",
+  indy: "Indy",
+  telegram: "Telegram",
+};
+
+function prettifyService(id: string): string {
+  return id
+    .split(/[_\-.]/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+function serviceLabel(id: string): string {
+  return SERVICE_LABELS[id] ?? prettifyService(id);
+}
+
+interface ServiceGroup {
+  id: string;
+  label: string;
+  tools: ToolRegistryItem[];
+  allReady: boolean;
+}
+
+// B6 — regroupe les outils du registry par SERVICE (server_id) : une carte
+// par service listant ses outils, au lieu d'une carte répétée par outil.
+function groupByService(tools: ToolRegistryItem[]): ServiceGroup[] {
+  const map = new Map<string, ToolRegistryItem[]>();
+  for (const t of tools) {
+    const arr = map.get(t.server_id) ?? [];
+    arr.push(t);
+    map.set(t.server_id, arr);
+  }
+  return [...map.entries()]
+    .map(([id, list]) => ({
+      id,
+      label: serviceLabel(id),
+      tools: list,
+      allReady: list.every((t) => t.status === "ready"),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, "fr"));
+}
+
 export function ConnectorsAdmin(): React.ReactElement {
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [legacyTools, setLegacyTools] = useState<ToolRegistryItem[]>([]);
@@ -136,7 +204,7 @@ export function ConnectorsAdmin(): React.ReactElement {
           <h1 className="text-2xl font-bold flex items-center gap-2 text-text">
             <Wrench className="text-accent" /> Administration des connecteurs
           </h1>
-          <p className="text-muted text-sm">Gère les serveurs MCP et les clés API connectés à ton council.</p>
+          <p className="text-muted text-sm">Gère les serveurs MCP et les clés API connectés à ton conseil.</p>
         </div>
       </header>
 
@@ -176,7 +244,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   Aucun serveur MCP configuré
                 </div>
                 <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--fg-muted)", margin: 0 }}>
-                  Ajoute un serveur MCP pour exposer ses outils à ton council.
+                  Ajoute un serveur MCP pour exposer ses outils à ton conseil.
                 </p>
               </div>
               <button
@@ -286,31 +354,44 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
             </div>
           )}
-          {/* Grouping logic by server_id could be added here if needed */}
-          {legacyTools.map(tool => (
-            <div key={tool.id} className="bg-panel p-4 rounded-xl border border-border flex flex-col justify-between space-y-4">
-              <div className="flex justify-between items-start">
-                <div>
-                  <div className="font-bold capitalize">{tool.server_id}</div>
-                  <div className="text-xs text-muted line-clamp-2">{tool.description}</div>
+          {/* B6 : une carte par SERVICE (groupé par server_id), pas une par outil. */}
+          {groupByService(legacyTools).map(svc => (
+            <div key={svc.id} className="bg-panel p-4 rounded-xl border border-border flex flex-col justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex justify-between items-start gap-2">
+                  {/* B5 : libellé propre, jamais le server_id snake_case brut. */}
+                  <div className="font-bold min-w-0 truncate" title={svc.label}>{svc.label}</div>
+                  {svc.allReady ?
+                    <ShieldCheck className="text-green shrink-0" size={20} /> :
+                    <ShieldAlert className="text-amber shrink-0" size={20} />
+                  }
                 </div>
-                {tool.status === 'ready' ?
-                  <ShieldCheck className="text-green" size={20} /> :
-                  <ShieldAlert className="text-amber" size={20} />
-                }
+                <div className="text-[11px] text-muted-dim uppercase tracking-wider font-medium mt-0.5">
+                  {svc.tools.length} outil{svc.tools.length > 1 ? "s" : ""}
+                </div>
+                <ul className="mt-2 space-y-1">
+                  {svc.tools.slice(0, 5).map(t => (
+                    <li key={t.id} className="text-xs text-muted line-clamp-1" title={t.description}>
+                      {t.description || t.id}
+                    </li>
+                  ))}
+                  {svc.tools.length > 5 && (
+                    <li className="text-xs text-muted-dim">+{svc.tools.length - 5} autres outils…</li>
+                  )}
+                </ul>
               </div>
 
               <div className="flex gap-2">
                 <button
                   className="btn btn--sm flex-1 flex items-center justify-center gap-2"
-                  onClick={() => setShowConfigLegacy(tool.server_id)}
+                  onClick={() => setShowConfigLegacy(svc.id)}
                 >
                   <Settings size={14} /> Configurer
                 </button>
                 <button
                   className="btn btn--sm btn--ghost"
                   onClick={async () => {
-                    const res = await api.testToolService(tool.server_id);
+                    const res = await api.testToolService(svc.id);
                     setToast(
                       res.ok ? (
                         <span className="inline-flex items-center gap-1.5">

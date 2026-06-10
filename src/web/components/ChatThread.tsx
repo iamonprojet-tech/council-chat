@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { Brain, Check, Scale, Zap, Dog, AlertTriangle } from "lucide-react";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 import type { Message } from "../lib/types.ts";
@@ -252,7 +253,7 @@ function ThinkingBlock({ text }: { text: string }): React.ReactElement {
         aria-expanded={open}
         title="Pensée du modèle (reasoning tokens). Cliquer pour dérouler."
       >
-        <span className="msg__thinking-icon">🧠</span>
+        <span className="msg__thinking-icon"><Brain size={13} aria-hidden="true" /></span>
         <span>Réflexion (~{tokens} tokens)</span>
         <span className="msg__thinking-caret">{open ? "▾" : "▸"}</span>
       </button>
@@ -469,7 +470,7 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     return (
       <div className="thread">
         <div className="empty">
-          <b>🐶 boby</b>
+          <b style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><Dog size={20} aria-hidden="true" /> boby</b>
           <br />
           Ton conseil d'IA personnel. Choisis tes participants, un mode, et lance la discussion.
           <br />
@@ -523,11 +524,11 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
   const renderConsensusBanner = (roundNum: number) => {
     const cons = getRoundConsensus(roundNum);
     if (!cons) return null;
-    const icon = cons.tier === "unanimous" ? "✓" : cons.tier === "majority" ? "⚖" : "⚡";
+    const ConsIcon = cons.tier === "unanimous" ? Check : cons.tier === "majority" ? Scale : Zap;
     return (
       <div className={`consensus-card consensus-card--${cons.tier}`}>
         <div className="consensus-card__head">
-          <span className="consensus-card__icon">{icon}</span>
+          <span className="consensus-card__icon"><ConsIcon size={14} aria-hidden="true" /></span>
           <span className="consensus-card__title">
             Consensus Round {roundNum} : <strong>{cons.verdictText}</strong>
           </span>
@@ -545,8 +546,8 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
         <ErrorBoundary
           label="message"
           fallback={(_e, reset) => (
-            <div className="bubble bubble--error" style={{ padding: 10, fontSize: 13, color: "#b00" }}>
-              ⚠️ Impossible d'afficher ce message.{" "}
+            <div className="bubble bubble--error" style={{ padding: 10, fontSize: 13, color: "#b00", display: "flex", alignItems: "center", gap: 6 }}>
+              <AlertTriangle size={14} aria-hidden="true" /> Impossible d'afficher ce message.{" "}
               <button type="button" onClick={reset}>Réessayer</button>
             </div>
           )}

@@ -1,6 +1,10 @@
 import { useState, useRef, useEffect } from "react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 import { useUIStore } from "../store/uiStore.ts";
+import {
+  Settings2, Search, Eraser, FlaskConical, Coins, Bell,
+  Users, Bot, Crown, Brain, FolderOpen, type LucideIcon,
+} from "lucide-react";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -21,13 +25,13 @@ interface Props {
   onCommand?: (cmd: string, args?: string) => void;
 }
 
-const COMMANDS = [
-  { id: "wo", name: "/wo", desc: "Générer un Work Order (ex: /wo corriger le bug)", icon: "⚙️" },
-  { id: "search", name: "/search", desc: "Recherche web Perplexity (ex: /search prix BTC)", icon: "🔍" },
-  { id: "clear", name: "/clear", desc: "Démarrer une conversation propre", icon: "🧹" },
-  { id: "verify", name: "/verify", desc: "Activer/désactiver l'auto-vérification", icon: "🧪" },
-  { id: "cost", name: "/cost", desc: "Estimer le coût cumulé de la conversation", icon: "💰" },
-  { id: "test-push", name: "/test-push", desc: "Tester les notifications push système", icon: "🔔" },
+const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
+  { id: "wo", name: "/wo", desc: "Générer un Work Order (ex: /wo corriger le bug)", icon: Settings2 },
+  { id: "search", name: "/search", desc: "Recherche web Perplexity (ex: /search prix BTC)", icon: Search },
+  { id: "clear", name: "/clear", desc: "Démarrer une conversation propre", icon: Eraser },
+  { id: "verify", name: "/verify", desc: "Activer/désactiver l'auto-vérification", icon: FlaskConical },
+  { id: "cost", name: "/cost", desc: "Estimer le coût cumulé de la conversation", icon: Coins },
+  { id: "test-push", name: "/test-push", desc: "Tester les notifications push système", icon: Bell },
 ];
 
 export function Composer(props: Props): React.ReactElement {
@@ -42,12 +46,12 @@ export function Composer(props: Props): React.ReactElement {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const mentions = [
-    { id: "tous", name: "@Tous", desc: "Sélectionner tous les participants", icon: "👥", connectorId: null },
+    { id: "tous", name: "@Tous", desc: "Sélectionner tous les participants", icon: Users, connectorId: null },
     ...connectors.map((c) => ({
       id: c.id,
       name: `@${c.displayName}`,
       desc: c.health?.detail || "connecteur IA",
-      icon: "🤖",
+      icon: Bot,
       connectorId: c.id,
     })),
   ];
@@ -59,8 +63,8 @@ export function Composer(props: Props): React.ReactElement {
     : [];
 
   type Suggestion =
-    | { id: string; name: string; desc: string; icon: string; connectorId?: never }
-    | { id: string; name: string; desc: string; icon: string; connectorId: string | null };
+    | { id: string; name: string; desc: string; icon: LucideIcon; connectorId?: never }
+    | { id: string; name: string; desc: string; icon: LucideIcon; connectorId: string | null };
 
   const selectSuggestion = (item: Suggestion) => {
     const cursor = textareaRef.current?.selectionStart ?? 0;
@@ -211,8 +215,8 @@ export function Composer(props: Props): React.ReactElement {
     >
       {dragActive && (
         <div className="composer__drag-overlay">
-          <div className="composer__drag-message">
-            📂 Déposez un dossier ou un fichier ici pour le définir comme contexte
+          <div className="composer__drag-message" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <FolderOpen size={16} aria-hidden="true" /> Déposez un dossier ou un fichier ici pour le définir comme contexte
           </div>
         </div>
       )}
@@ -227,7 +231,7 @@ export function Composer(props: Props): React.ReactElement {
               onClick={() => selectSuggestion(item)}
               onMouseEnter={() => setMenuIndex(idx)}
             >
-              <span className="composer__suggestion-icon">{item.icon}</span>
+              <span className="composer__suggestion-icon"><item.icon size={15} aria-hidden="true" /></span>
               <div className="composer__suggestion-details">
                 <span className="composer__suggestion-name">{item.name}</span>
                 {item.desc && <span className="composer__suggestion-desc">{item.desc}</span>}
@@ -300,7 +304,9 @@ export function Composer(props: Props): React.ReactElement {
             lineHeight: 1.45,
           }}
         >
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>👑 Mode Boss</div>
+          <div style={{ fontWeight: 600, marginBottom: 4, display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Crown size={14} aria-hidden="true" /> Mode Boss
+          </div>
           <div style={{ opacity: 0.85 }}>
             Le 1er participant sélectionné est <b>chef</b> (ou le chef configuré dans Settings).
             Les autres deviennent <b>auditeurs</b> (max 8). Le chef propose, les auditeurs critiquent,
@@ -322,7 +328,7 @@ export function Composer(props: Props): React.ReactElement {
             }
             disabled={busy}
           >
-            <span>🧠</span>
+            <Brain size={14} aria-hidden="true" />
             <span>Partager les pensées entre IAs</span>
             <span style={{ opacity: 0.7, fontSize: 10.5 }}>
               {shareThinking ? "ON" : "OFF"}

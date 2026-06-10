@@ -107,9 +107,9 @@ export function ConnectorsMarketplace(): React.ReactElement {
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2 text-text">
-            <Globe className="text-accent" /> Marketplace de connecteurs
+            <Globe className="text-accent" /> Catalogue de connecteurs
           </h1>
-          <p className="text-muted text-sm">Découvre et connecte des services pour étendre les capacités de ton council.</p>
+          <p className="text-muted text-sm">Découvre et connecte des services pour étendre les capacités de ton conseil.</p>
         </div>
 
         <div className="flex gap-2">
@@ -338,7 +338,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     <Cpu className="mx-auto text-accent" size={32} />
                     <div className="font-bold text-accent">Service Browser Agent</div>
                     <p className="text-xs text-accent/70 leading-relaxed">
-                      Ce service n'a pas d'API publique. Le council interagira via l'agent navigateur autonome.
+                      Ce service n'a pas d'API publique. Le conseil interagira via l'agent navigateur autonome.
                       Aucune configuration initiale requise.
                     </p>
                   </div>

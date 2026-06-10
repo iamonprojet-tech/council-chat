@@ -199,7 +199,7 @@ export class GitLocalAdapter implements ToolAdapter {
     return [
       {
         name: "git.commit",
-        description: "Commit selected files in an allowed local worktree",
+        description: "Commit les fichiers sélectionnés dans un worktree local autorisé",
         requiredScopes: ["dev:write"],
       },
     ];

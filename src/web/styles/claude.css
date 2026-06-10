@@ -958,7 +958,8 @@
 .bclaude .connectors-admin section .text-amber svg,
 .bclaude .connectors-admin section svg[width="24"] { width: 18px !important; height: 18px !important; }
 .bclaude .connectors-admin section h2 {
-  font-family: var(--serif); font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.005em;
+  /* C6 : H2 de SECTION en sans (seuls wordmark + H1 de page restent serif). */
+  font-family: var(--sans) !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.005em;
 }
 .bclaude .connectors-admin.space-y-8 > * + * { margin-top: 26px !important; }
 .bclaude .connectors-admin section.space-y-4 > * + * { margin-top: 14px !important; }
@@ -1043,7 +1044,8 @@
 .bclaude .connectors-admin .shadow-2xl { box-shadow: 0 18px 56px rgba(0, 0, 0, 0.16) !important; }
 .bclaude .connectors-admin form h3,
 .bclaude .connectors-admin .bg-panel.rounded-2xl h3 {
-  font-family: var(--serif); font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.005em;
+  /* C6 : H3 de section/form en sans. */
+  font-family: var(--sans) !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.005em;
 }
 .bclaude .connectors-admin .bg-panel.rounded-2xl p.text-sm {
   font-size: 12.5px !important; color: var(--fg-muted) !important; line-height: 1.55;
@@ -1315,6 +1317,9 @@
 .bclaude .bclaude__hero-sub,
 .bclaude .bclaude__brand-name,
 .bclaude .bclaude__logo { font-family: var(--serif); }
+/* C6 baseline : tout H2/H3/H4 de SECTION en sans. Les H1 de page + le hero
+   gardent leur serif via leurs règles dédiées (spécificité supérieure). */
+.bclaude h2, .bclaude h3, .bclaude h4 { font-family: var(--sans); }
 
 /* Colonne lisible centrée : 760 par défaut, 1040 pour les grilles (Projets/Marketplace).
    :not(--full) : l'éditeur plein-écran ne doit JAMAIS être re-clampé (P0 audit 9-juin —
@@ -1370,6 +1375,22 @@
    rendait invisibles). */
 .bclaude .msg__avatar { box-shadow: none !important; border: 0 !important; color: var(--fg-muted); }
 .bclaude .msg:hover .msg__avatar { transform: none; box-shadow: none !important; }
+
+/* B7 — avatars d'agents UNIFIÉS chat + Réglages : même composant (AILogo),
+   même conteneur, même couleur par agent (source unique ci-dessous). */
+.bclaude .bcl-agent-ic {
+  width: 30px; height: 30px; border-radius: 8px; background: var(--surface-2);
+  display: grid; place-items: center; flex: none; color: var(--fg-muted);
+}
+.bclaude .msg[data-author="claude"]   .msg__avatar, .bclaude .bcl-agent-ic[data-author="claude"]   { color: #d97757; }
+.bclaude .msg[data-author="codex"]    .msg__avatar, .bclaude .bcl-agent-ic[data-author="codex"]    { color: #10a37f; }
+.bclaude .msg[data-author="gemini"]   .msg__avatar, .bclaude .bcl-agent-ic[data-author="gemini"]   { color: #4285f4; }
+.bclaude .msg[data-author="kimi"]     .msg__avatar, .bclaude .bcl-agent-ic[data-author="kimi"]     { color: #ec4899; }
+/* deepseek/grok : le connecteur réel porte un suffixe (_api) → starts-with. */
+.bclaude .msg[data-author^="deepseek"] .msg__avatar, .bclaude .bcl-agent-ic[data-author^="deepseek"] { color: #06b6d4; }
+.bclaude .msg[data-author^="grok"]     .msg__avatar, .bclaude .bcl-agent-ic[data-author^="grok"]     { color: #4b5563; }
+.bclaude .msg[data-author="minimax"]  .msg__avatar, .bclaude .bcl-agent-ic[data-author="minimax"]  { color: #9333ea; }
+.bclaude .msg[data-author="ollama"]   .msg__avatar, .bclaude .bcl-agent-ic[data-author="ollama"]   { color: #84cc16; }
 
 /* Trait coloré par agent (border-left legacy, spécificité 0,3,0) neutralisé. */
 .bclaude .msg[data-author] .msg__bubble { border-left: 0; }

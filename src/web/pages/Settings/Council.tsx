@@ -1,7 +1,8 @@
 import type React from "react";
 import { useState } from "react";
 import type { ConnectorInfo } from "../../lib/types.ts";
-import { Cpu, CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
+import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
+import { AILogo } from "../../components/AILogo.tsx";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -20,6 +21,7 @@ const PROVIDER: Record<string, string> = {
   kimi: "Moonshot AI",
   deepseek_api: "DeepSeek",
   grok_api: "xAI",
+  minimax: "MiniMax",
   mistral_api: "Mistral AI",
   qwen_api: "Alibaba Cloud",
   llama_api: "Meta",
@@ -85,12 +87,13 @@ export function Council(props: Props): React.ReactElement {
               <div className="space-y-3">
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-2.5">
+                    {/* B7 : avatar agent UNIFIÉ avec le chat (même AILogo, même
+                        couleur par agent via .bcl-agent-ic[data-author] dans claude.css). */}
                     <div
-                      className={`p-2 rounded-lg ${
-                        c.enabled ? "bg-primary/10 text-primary" : "bg-neutral-800 text-neutral-400"
-                      }`}
+                      data-author={c.id}
+                      className={`bcl-agent-ic ${c.enabled ? "" : "opacity-50"}`}
                     >
-                      <Cpu className="w-4 h-4" />
+                      <AILogo id={c.id} size={16} />
                     </div>
                     <div>
                       <h3 className="font-semibold text-sm text-[var(--fg)] flex items-center gap-1.5">
