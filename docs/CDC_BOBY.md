@@ -3512,3 +3512,35 @@ remplacées par des FR concises au point d'upsert : `tool_descriptions_fr.ts` (m
 live : GMAIL_SEND_EMAIL « Envoie un email… », GITHUB_CREATE_A_PULL_REQUEST « Crée une pull
 request… »). **B4 = FAIT** (n'est plus PARTIEL). tsc 0 · test:all 32/32 · gateway 60/60 ·
 semgrep 0. Commit `a053d67`. **Poussé origin/main** (avec c2289e9+8bedf91 itération 2).
+
+### Suite 10-juin — Higgsfield via MCP (pas API), LIVE prod
+**Constat vérifié** : Higgsfield n'a PAS de clé API officielle — auth **OAuth uniquement**.
+L'ancien diagnostic « HIGGSFIELD_API_KEY absente » était un faux problème (rien à ajouter).
+`https://mcp.higgsfield.ai/mcp` = MCP **Streamable-HTTP + SSE**, OAuth **client public PKCE**
+(`token_endpoint_auth_method=none`), scope `offline_access` → refresh_token. 35 outils.
+
+**Livré** (PR #113, branche `feat/mcp-higgsfield-sse`, mergée `main` 722ccaf) :
+- `feat(mcp)` : support **SSE/Streamable-HTTP** dans le client MCP externe (`mcp/external/client.ts`) —
+  Accept `text/event-stream` (sinon 406), parsing events `data:`, cap réponse 256K→1M. Générique.
+- `feat(oauth)` : Higgsfield = **provider OAuth natif** (`oauth/providers.ts`, client public PKCE,
+  sans secret) + `mcp/external/oauth_link.ts::resolveMcpExternalToken` → token du store OAuth avec
+  **refresh auto** (`getValidToken`), fallback statique sinon, désambiguïsé par `auth_token_b64===null`.
+  Fix `oauth/store.ts::normalizeProvider` (dérive : ignorait higgsfield → callback cassé).
+- Cross-review code-reviewer : 1 blocker + 2 important trouvés et corrigés, 0 résiduel.
+
+**Activation prod (faite)** : Doppler `HIGGSFIELD_OAUTH_CLIENT_ID` (client public enregistré
+dynamiquement RFC 7591) + `BOBY_OAUTH_REDIRECT_BASE=https://myboby.org` ; restart ; Bibi a fait
+le clic OAuth (`/api/oauth/start/higgsfield`) ; serveur `mcp:higgsfield` enregistré SANS token
+statique + discovery = **35 outils `ready`** en DB (vérifié, `getEntry` lit live → service les
+voit sans restart). Prouvé pré-merge : 35 outils + `generate_image` get_cost = 1 crédit, 0 dépensé.
+
+**Cleanup** (PR `chore/higgsfield-remove-dead-rest-adapter`) : retrait de l'adapter REST built-in
+mort (`adapters/higgsfield.ts` + test, registration `gateway.ts`, `ADAPTER_ENV_VAR` bootstrap,
+union `types.ts`) qui causait le faux positif « ready » via le chemin clé-API. L'install
+marketplace `mcp_url` est indépendant (upsert externe + discovery) → non impacté.
+
+**Vérifs** : oauth 9/9 · external 16/16 · gateway 60/60 · gitleaks/semgrep 0 · pre-commit OK.
+**Décisions** : (1) Higgsfield = OAuth, jamais clé API ; (2) le support SSE rend tout MCP
+Streamable-HTTP branchable ; (3) convention oauth_link : serveur MCP externe dont l'id == un
+provider OAuth ET sans token statique → token du store (refresh auto). Reste : enable
+per-conversation (UX connecteur normale) ; vraie génération à 1 crédit = geste Bibi (gate financier).
