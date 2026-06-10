@@ -78,6 +78,24 @@ décisions Bibi verrouillées) : `cat docs/CDC_BOBY.md`.
   (Zod / Pydantic), sanitize avant DOM ou shell, pas d'`eval` /
   `dangerouslySetInnerHTML` dessus.
 
+### Parcimonie
+- Code minimal qui résout le problème. Rien de spéculatif.
+- Aucune feature, abstraction, « flexibilité » ou config non demandée.
+- Aucune gestion d'erreur pour des cas impossibles.
+- Test : un senior dirait-il que c'est surcompliqué ? Si oui, réécris.
+
+### Chirurgie
+- Ne toucher QUE ce qui est strictement nécessaire à la demande.
+- Ne pas « améliorer » le code, commentaires ou formatage adjacents.
+- Ne pas refactorer ce qui n'est pas cassé. Matcher le style existant.
+- Dead code repéré : le signaler, pas le supprimer (sauf demande explicite).
+- Supprimer uniquement les imports/variables rendus orphelins PAR le changement.
+- Test : chaque ligne modifiée trace directement à la demande.
+
+### Vérification (TDD)
+- « Corrige le bug » → écris d'abord un test qui le reproduit, puis fais-le passer.
+- « Ajoute X » → définis le critère vérifiable avant d'implémenter, boucle jusqu'à vert.
+
 ---
 
 ## 2. Règles sécurité — interdits absolus
