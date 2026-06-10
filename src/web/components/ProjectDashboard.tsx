@@ -99,7 +99,7 @@ export function ProjectDashboard(): React.ReactElement {
   };
   const getStatusLabel = (status: ProjectV2["status"]) => STATUS_LABELS[status] ?? status;
 
-  if (loading) return <div className="p-8 text-muted">Chargement du dashboard...</div>;
+  if (loading) return <div className="p-8 text-muted">Chargement du tableau de bord...</div>;
 
   return (
     <div className="project-dashboard p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
@@ -139,11 +139,11 @@ export function ProjectDashboard(): React.ReactElement {
           <div className="col-span-full p-12 border border-dashed border-border rounded-2xl text-center space-y-4">
             <div className="text-muted">
               {projects.length === 0
-                ? "Aucun projet actif. Commencez par utiliser un template."
+                ? "Aucun projet actif. Commencez par utiliser un modèle."
                 : "Aucun projet actif. Les runs de test sont masqués."}
             </div>
             {projects.length === 0 ? (
-              <button className="btn btn--sm" onClick={() => setShowLaunchModal(true)}>Découvrir les templates</button>
+              <button className="btn btn--sm" onClick={() => setShowLaunchModal(true)}>Découvrir les modèles</button>
             ) : (
               <button className="btn btn--sm" onClick={() => setShowTests(true)}>Afficher les tests</button>
             )}
@@ -241,7 +241,7 @@ export function ProjectDashboard(): React.ReactElement {
               ) : (
                 <form onSubmit={handleLaunch} className="space-y-6">
                   <div className="flex items-center gap-2 text-sm text-accent">
-                    <button type="button" onClick={() => setSelectedTemplate(null)} className="hover:underline">Templates</button>
+                    <button type="button" onClick={() => setSelectedTemplate(null)} className="hover:underline">Modèles</button>
                     <ChevronRight size={14} />
                     <span className="text-text font-bold">{selectedTemplate.name}</span>
                   </div>

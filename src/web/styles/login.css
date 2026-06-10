@@ -1,0 +1,103 @@
+/* ============================================================================
+   login.css — écran de connexion, thème clair « style claude.ai ».
+   Classes `login-cl*` volontairement distinctes des `.login*` legacy
+   (styles.css, thème sombre) pour ne dépendre d'aucun token externe.
+   Palette : ivoire #FAF8F4, carte blanche, accent terracotta #C75E3A,
+   sans Hanken Grotesk (self-hostée via /fonts/fonts.css), serif Newsreader
+   réservée au wordmark.
+   ============================================================================ */
+
+/* Plein écran : recouvre le fond sombre du body legacy. */
+.login-cl {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #FAF8F4;
+  color: #1A1A18;
+  font-family: "Hanken Grotesk", -apple-system, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Carte : blanche, bord chaud, ombre plate et douce. Utilisable dès 390px. */
+.login-cl__card {
+  width: 100%;
+  max-width: min(420px, calc(100vw - 32px));
+  background: #FFFFFF;
+  border: 1px solid #E8E4DC;
+  border-radius: 14px;
+  padding: 32px 28px 28px;
+  box-shadow: 0 1px 2px rgba(26, 26, 24, 0.04), 0 12px 32px -12px rgba(26, 26, 24, 0.10);
+}
+
+/* Wordmark : seul élément en serif (règle design system claude.ai). */
+.login-cl__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Newsreader", ui-serif, Georgia, serif;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  color: #C75E3A;
+}
+
+.login-cl__hint {
+  margin: 14px 0 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #6E6B64;
+}
+
+.login-cl__input {
+  width: 100%;
+  background: #FFFFFF;
+  color: #1A1A18;
+  border: 1px solid #E8E4DC;
+  border-radius: 10px;
+  padding: 11px 13px;
+  font-size: 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.login-cl__input::placeholder { color: #9C988E; }
+.login-cl__input:focus {
+  outline: none;
+  border-color: #C75E3A;
+  box-shadow: 0 0 0 3px rgba(199, 94, 58, 0.16); /* anneau terracotta doux */
+}
+
+/* Erreur : encadré chaud assorti, pas de rouge criard. */
+.login-cl__err {
+  margin-top: 10px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: #B04A3F;
+  background: #F7E9E5;
+  border: 1px solid #EAC8BE;
+  border-radius: 8px;
+}
+
+.login-cl__btn {
+  width: 100%;
+  margin-top: 16px;
+  padding: 11px 14px;
+  background: #C75E3A;
+  color: #FFFFFF;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background 0.15s ease;
+}
+.login-cl__btn:hover:not(:disabled) { background: #B5512F; }
+.login-cl__btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(199, 94, 58, 0.28);
+}
+.login-cl__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -62,12 +62,12 @@ const COMMAND_DEFS: ReadonlyArray<{
   hint: string;
   action: PaletteAction;
 }> = [
-  { label: "Work Order",            hint: "Générer un brief d'exécution", action: { kind: "exec", cmd: "wo" } },
-  { label: "Nouvelle conversation", hint: "Vider le thread actuel",       action: { kind: "exec", cmd: "clear" } },
-  { label: "Auto-vérification",     hint: "Lance la self-check IA",       action: { kind: "exec", cmd: "verify" } },
-  { label: "Estimer coût",          hint: "Coût tokens du thread",        action: { kind: "exec", cmd: "cost" } },
-  { label: "Test notification",     hint: "Push de test",                 action: { kind: "exec", cmd: "test-push" } },
-  { label: "Ouvrir Paramètres",     hint: "Drawer Settings",              action: { kind: "settings" } },
+  { label: "Ordre de travail",      hint: "Générer un brief d'exécution",   action: { kind: "exec", cmd: "wo" } },
+  { label: "Nouvelle conversation", hint: "Vider le fil actuel",            action: { kind: "exec", cmd: "clear" } },
+  { label: "Auto-vérification",     hint: "Lance l'auto-vérification IA",   action: { kind: "exec", cmd: "verify" } },
+  { label: "Estimer coût",          hint: "Coût en tokens du fil",          action: { kind: "exec", cmd: "cost" } },
+  { label: "Test notification",     hint: "Push de test",                   action: { kind: "exec", cmd: "test-push" } },
+  { label: "Ouvrir les réglages",   hint: "Panneau Réglages",               action: { kind: "settings" } },
 ];
 
 function matches(query: string, label: string): boolean {

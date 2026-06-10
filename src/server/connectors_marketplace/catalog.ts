@@ -21,7 +21,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "github",
     name: "GitHub",
-    description: "Manage repositories, issues, and pull requests.",
+    description: "Gestion des dépôts, issues et pull requests.",
     category: "dev",
     icon_url: "🐙",
     auth_type: "native",
@@ -32,7 +32,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "gitlab",
     name: "GitLab",
-    description: "DevOps platform for git-based version control.",
+    description: "Plateforme DevOps de gestion de versions basée sur git.",
     category: "dev",
     icon_url: "🦊",
     auth_type: "mcp_url",
@@ -44,7 +44,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "bitbucket",
     name: "Bitbucket",
-    description: "Git repository management solution from Atlassian.",
+    description: "Gestion de dépôts git par Atlassian.",
     category: "dev",
     icon_url: "💙",
     auth_type: "mcp_url",
@@ -56,7 +56,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "vercel",
     name: "Vercel",
-    description: "Deployment and hosting for frontend frameworks.",
+    description: "Déploiement et hébergement pour frameworks front-end.",
     category: "dev",
     icon_url: "▲",
     auth_type: "mcp_url",
@@ -68,7 +68,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "netlify",
     name: "Netlify",
-    description: "Platform for modern web development and deployment.",
+    description: "Plateforme de développement et de déploiement web moderne.",
     category: "dev",
     icon_url: "◈",
     auth_type: "mcp_url",
@@ -80,7 +80,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "fly_io",
     name: "Fly.io",
-    description: "Deploy app servers close to your users.",
+    description: "Déploiement de serveurs applicatifs au plus près de tes utilisateurs.",
     category: "dev",
     icon_url: "🎈",
     auth_type: "api_key",
@@ -91,7 +91,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "railway",
     name: "Railway",
-    description: "Infrastructure platform to deploy your apps.",
+    description: "Plateforme d'infrastructure pour déployer tes applications.",
     category: "dev",
     icon_url: "🚂",
     auth_type: "api_key",
@@ -102,7 +102,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "supabase",
     name: "Supabase",
-    description: "The open source Firebase alternative.",
+    description: "L'alternative open source à Firebase.",
     category: "dev",
     icon_url: "⚡",
     auth_type: "native",
@@ -115,7 +115,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "slack",
     name: "Slack",
-    description: "Team communication and collaboration platform.",
+    description: "Plateforme de communication et de collaboration d'équipe.",
     category: "comms",
     icon_url: "💬",
     auth_type: "native",
@@ -126,7 +126,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "telegram",
     name: "Telegram",
-    description: "Cloud-based mobile and desktop messaging app.",
+    description: "Messagerie cloud pour mobile et ordinateur.",
     category: "comms",
     icon_url: "✈️",
     auth_type: "native",
@@ -137,7 +137,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "discord",
     name: "Discord",
-    description: "Voice, video, and text communication service.",
+    description: "Service de communication vocale, vidéo et texte.",
     category: "comms",
     icon_url: "👾",
     auth_type: "api_key",
@@ -148,7 +148,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "gmail",
     name: "Gmail",
-    description: "Free email service developed by Google.",
+    description: "Service d'e-mail gratuit de Google.",
     category: "comms",
     icon_url: "📧",
     auth_type: "oauth",
@@ -161,7 +161,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "sendgrid",
     name: "SendGrid",
-    description: "Customer communication platform for transactional and marketing email.",
+    description: "Plateforme d'envoi d'e-mails transactionnels et marketing.",
     category: "comms",
     icon_url: "✉️",
     auth_type: "api_key",
@@ -174,7 +174,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "notion",
     name: "Notion",
-    description: "Connected workspace for wiki, docs & projects.",
+    description: "Espace de travail connecté pour wiki, docs et projets.",
     category: "productivity",
     icon_url: "📓",
     auth_type: "api_key",
@@ -185,7 +185,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "linear",
     name: "Linear",
-    description: "The issue tracking tool you'll actually enjoy using.",
+    description: "Suivi d'issues simple et agréable à utiliser.",
     category: "productivity",
     icon_url: "📈",
     auth_type: "api_key",
@@ -196,7 +196,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "jira",
     name: "Jira",
-    description: "Issue tracking and agile project management.",
+    description: "Suivi d'issues et gestion de projet agile.",
     category: "productivity",
     icon_url: "🟦",
     auth_type: "oauth",
@@ -209,7 +209,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "trello",
     name: "Trello",
-    description: "Visual tool for empowering teams to manage projects.",
+    description: "Outil visuel de gestion de projets en équipe.",
     category: "productivity",
     icon_url: "📋",
     auth_type: "api_key",
@@ -220,7 +220,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "calendar",
     name: "Google Calendar",
-    description: "Time-management and scheduling calendar service.",
+    description: "Calendrier de planification et de gestion du temps.",
     category: "productivity",
     icon_url: "📅",
     auth_type: "oauth",
@@ -235,7 +235,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "postgres",
     name: "PostgreSQL",
-    description: "Open source relational database.",
+    description: "Base de données relationnelle open source.",
     category: "data",
     icon_url: "🐘",
     auth_type: "mcp_url",
@@ -247,7 +247,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "sqlite",
     name: "SQLite",
-    description: "Small, fast, self-contained, high-reliability SQL database engine.",
+    description: "Moteur de base de données SQL léger, rapide, autonome et fiable.",
     category: "data",
     icon_url: "🗄️",
     auth_type: "mcp_url",
@@ -259,7 +259,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "turso",
     name: "Turso",
-    description: "Edge database based on libSQL.",
+    description: "Base de données edge basée sur libSQL.",
     category: "data",
     icon_url: "🐦",
     auth_type: "api_key",
@@ -270,7 +270,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "airtable",
     name: "Airtable",
-    description: "Low-code platform for building collaborative apps.",
+    description: "Plateforme low-code pour créer des applications collaboratives.",
     category: "data",
     icon_url: "🧱",
     auth_type: "api_key",
@@ -283,7 +283,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "higgsfield",
     name: "Higgsfield",
-    description: "AI video + cinematic images via MCP officiel Higgsfield.",
+    description: "Vidéo IA et images cinématiques via le MCP officiel Higgsfield.",
     category: "media",
     icon_url: "🎬",
     auth_type: "mcp_url",
@@ -292,12 +292,12 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     mcp_transport: "http",
     tools_preview: ["higgsfield.generate_video", "higgsfield.generate_image"],
     free_tier: false,
-    notes: "MCP server officiel Higgsfield. Sign in avec ton compte Higgsfield au moment de l'install (abo perso requis)."
+    notes: "Serveur MCP officiel Higgsfield. Connecte-toi avec ton compte Higgsfield au moment de l'installation (abonnement personnel requis)."
   },
   {
     id: "runway",
     name: "Runway",
-    description: "Gen-3 Alpha — text-to-video et image-to-video haut de gamme via MCP (abo).",
+    description: "Gen-3 Alpha — génération vidéo haut de gamme (texte ou image vers vidéo) via MCP (abonnement).",
     category: "media",
     icon_url: "🎥",
     auth_type: "mcp_url",
@@ -305,12 +305,12 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     mcp_transport: "http",
     tools_preview: ["runway.generate_video", "runway.image_to_video"],
     free_tier: false,
-    notes: "Récupère l'endpoint MCP depuis ton account RunwayML (abo requis)."
+    notes: "Récupère l'endpoint MCP depuis ton compte RunwayML (abonnement requis)."
   },
   {
     id: "fal",
     name: "fal.ai",
-    description: "Generative media platform for developers.",
+    description: "Plateforme de médias génératifs pour développeurs.",
     category: "media",
     icon_url: "🎨",
     auth_type: "api_key",
@@ -321,7 +321,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "midjourney",
     name: "Midjourney",
-    description: "Generative artificial intelligence program and service.",
+    description: "Service de génération d'images par IA.",
     category: "media",
     icon_url: "⛵",
     auth_type: "api_key",
@@ -331,7 +331,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "elevenlabs",
     name: "ElevenLabs",
-    description: "AI audio platform with life-like speech synthesis.",
+    description: "Plateforme audio IA avec synthèse vocale ultra-réaliste.",
     category: "media",
     icon_url: "🔊",
     auth_type: "api_key",
@@ -344,7 +344,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "tavily",
     name: "Tavily",
-    description: "AI search engine optimized for LLMs.",
+    description: "Moteur de recherche web IA optimisé pour les LLM.",
     category: "search",
     icon_url: "🔍",
     auth_type: "native",
@@ -355,7 +355,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "brave_search",
     name: "Brave Search",
-    description: "Private, independent search engine.",
+    description: "Moteur de recherche web privé et indépendant.",
     category: "search",
     icon_url: "🦁",
     auth_type: "api_key",
@@ -366,7 +366,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "perplexity",
     name: "Perplexity",
-    description: "AI-powered search and answer engine.",
+    description: "Moteur de recherche web et de réponses propulsé par l'IA.",
     category: "search",
     icon_url: "🌀",
     auth_type: "native",
@@ -377,7 +377,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "exa",
     name: "Exa (Metaphor)",
-    description: "Neural search engine for the web.",
+    description: "Moteur de recherche web neuronal.",
     category: "search",
     icon_url: "🌟",
     auth_type: "api_key",
@@ -390,7 +390,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "stripe",
     name: "Stripe",
-    description: "Financial infrastructure for the internet.",
+    description: "Infrastructure financière pour internet.",
     category: "business",
     icon_url: "💳",
     auth_type: "api_key",
@@ -412,7 +412,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "shopify",
     name: "Shopify",
-    description: "E-commerce platform for online stores and retail point-of-sale systems.",
+    description: "Plateforme e-commerce pour boutiques en ligne et points de vente.",
     category: "business",
     icon_url: "🛍️",
     auth_type: "api_key",
@@ -423,7 +423,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "hubspot",
     name: "HubSpot",
-    description: "CRM platform for inbound marketing, sales, and service.",
+    description: "Plateforme CRM pour marketing entrant, ventes et service client.",
     category: "business",
     icon_url: "🧡",
     auth_type: "oauth",
@@ -445,7 +445,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
     auth_help_url: "https://e2b.dev/dashboard?tab=keys",
     tools_preview: ["e2b.run_code", "e2b.upload_file", "e2b.list_files"],
     free_tier: true,
-    notes: "Crée un compte E2B (free tier 1h CPU/mois) puis colle ta clé ci-dessous."
+    notes: "Crée un compte E2B (offre gratuite : 1 h CPU/mois) puis colle ta clé ci-dessous."
   },
   {
     id: "browser_agent",
@@ -478,7 +478,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "zapier",
     name: "Zapier",
-    description: "Automation tool that connects your apps and services.",
+    description: "Outil d'automatisation qui connecte tes applications et services.",
     category: "automation",
     icon_url: "⚡",
     auth_type: "api_key",
@@ -489,7 +489,7 @@ export const MARKETPLACE: MarketplaceEntry[] = [
   {
     id: "n8n",
     name: "n8n",
-    description: "Workflow automation tool with fair-code license.",
+    description: "Outil d'automatisation de workflows sous licence fair-code.",
     category: "automation",
     icon_url: "🐙",
     auth_type: "mcp_url",

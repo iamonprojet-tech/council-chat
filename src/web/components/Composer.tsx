@@ -11,6 +11,8 @@ interface Props {
   maxRounds: number;
   onToggle: (id: string) => void;
   onSelectAll: () => void;
+  /** Sélection STRICTE (jamais désélection) pour la mention « @Tous » du menu @. */
+  onSelectAllStrict: () => void;
   onJudge: (id: string) => void;
   onSend: (text: string) => void;
   onMaxRounds: (n: number) => void;
@@ -64,7 +66,7 @@ export function Composer(props: Props): React.ReactElement {
     const cursor = textareaRef.current?.selectionStart ?? 0;
     const textBeforeCursor = text.slice(0, cursor);
     const textAfterCursor = text.slice(cursor);
-    
+
     if (menuType === "command") {
       if (item.id === "clear" || item.id === "verify" || item.id === "cost" || item.id === "test-push") {
         if (props.onCommand) {
@@ -79,13 +81,15 @@ export function Composer(props: Props): React.ReactElement {
       const beforeMention = text.slice(0, lastWordIndex);
       const newText = beforeMention + item.name + " " + textAfterCursor;
       setText(newText);
-      
+
       if (item.connectorId) {
         if (!selected.includes(item.connectorId)) {
           props.onToggle(item.connectorId);
         }
       } else if (item.id === "tous") {
-        props.onSelectAll();
+        // Mention explicite « @Tous » = intention « sélectionner tous », jamais
+        // un toggle (sinon, tout étant déjà coché, l'envoi devenait impossible).
+        props.onSelectAllStrict();
       }
     }
     setMenuType(null);
@@ -95,10 +99,10 @@ export function Composer(props: Props): React.ReactElement {
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     setText(val);
-    
+
     const cursor = e.target.selectionStart ?? 0;
     const textBeforeCursor = val.slice(0, cursor);
-    
+
     if (textBeforeCursor.startsWith("/") && !textBeforeCursor.includes("\n") && !textBeforeCursor.slice(1).includes(" ")) {
       setMenuType("command");
       setMenuSearch(textBeforeCursor.slice(1));
@@ -118,7 +122,7 @@ export function Composer(props: Props): React.ReactElement {
   const send = (): void => {
     const t = text.trim();
     if (!t || busy) return;
-    
+
     if (t.startsWith("/")) {
       const parts = t.split(" ");
       const cmd = parts[0].slice(1);
@@ -179,7 +183,7 @@ export function Composer(props: Props): React.ReactElement {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    
+
     const textData = e.dataTransfer.getData("text/plain")?.trim();
     if (textData && (textData.startsWith("/") || textData.includes("\\") || textData.includes("/"))) {
       if (props.onSetContext) {
@@ -187,7 +191,7 @@ export function Composer(props: Props): React.ReactElement {
       }
       return;
     }
-    
+
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
       alert(`Fichier détecté : ${file.name}. Veuillez copier-coller son chemin absolu pour le configurer en contexte.`);
@@ -198,7 +202,7 @@ export function Composer(props: Props): React.ReactElement {
   const selectedConnectors = connectors.filter((c) => selected.includes(c.id));
 
   return (
-    <div 
+    <div
       className={`composer ${dragActive ? "composer--drag-active" : ""}`}
       onDragEnter={handleDrag}
       onDragOver={handleDrag}

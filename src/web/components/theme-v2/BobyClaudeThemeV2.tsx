@@ -30,16 +30,10 @@ export default function BobyClaudeThemeV2() {
   const [mounted, setMounted] = useState(false);
   const textareaRef = useRef(null);
 
+  // Fonts self-hostées via /fonts/fonts.css (chargé par index.html) —
+  // plus aucune injection runtime Google Fonts. On garde seulement le
+  // déclenchement de l'animation d'entrée.
   useEffect(() => {
-    const id = 'boby-fonts-v2';
-    if (!document.getElementById(id)) {
-      const link = document.createElement('link');
-      link.id = id;
-      link.rel = 'stylesheet';
-      link.href = 'https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400;1,6..72,500&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap';
-      document.head.appendChild(link);
-    }
-    // Trigger stagger entrance
     requestAnimationFrame(() => setMounted(true));
   }, []);
 

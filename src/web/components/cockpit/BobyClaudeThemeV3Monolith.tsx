@@ -3,8 +3,9 @@
 // Copie monolithique de docs/boby_claude_theme_v3.jsx, adaptée au strict
 // minimum pour passer tsc + verbatimModuleSyntax. Le contenu inline css est
 // CONSERVÉ tel quel (potentiellement en conflit avec cockpit.css / styles.css),
-// le useEffect d'injection Google Fonts est CONSERVÉ, aucun useState n'est
-// remplacé par Zustand. Objectif : comparer pixel à pixel ?v3=monolith vs
+// aucun useState n'est remplacé par Zustand. Les fonts sont self-hostées via
+// /fonts/fonts.css (chargé par index.html) — l'injection runtime Google Fonts
+// a été supprimée. Objectif : comparer pixel à pixel ?v3=monolith vs
 // ?v3=1 (CockpitShell découpé) pour localiser les sources de dégradation.
 
 import { useState, useEffect, useRef } from "react";
@@ -37,15 +38,10 @@ export default function BobyClaudeThemeV3Monolith(): React.ReactElement {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
 
+  // Fonts self-hostées via /fonts/fonts.css (chargé par index.html) —
+  // plus aucune injection runtime Google Fonts. On garde seulement le
+  // déclenchement de l'animation d'entrée.
   useEffect(() => {
-    const id = "boby-fonts-v3";
-    if (!document.getElementById(id)) {
-      const link = document.createElement("link");
-      link.id = id;
-      link.rel = "stylesheet";
-      link.href = "https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap";
-      document.head.appendChild(link);
-    }
     requestAnimationFrame(() => setMounted(true));
   }, []);
 

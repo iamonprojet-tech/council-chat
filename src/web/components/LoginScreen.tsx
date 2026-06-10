@@ -1,4 +1,5 @@
 import { useState } from "react";
+import "../styles/login.css";
 
 interface Props {
   onLogin: (token: string) => Promise<{ ok: boolean; error?: string }>;
@@ -20,18 +21,17 @@ export function LoginScreen(props: Props): React.ReactElement {
   };
 
   return (
-    <div className="login">
-      <div className="login__card">
-        <div className="login__brand">
+    <div className="login-cl">
+      <div className="login-cl__card">
+        <div className="login-cl__brand">
           🐶 boby
         </div>
-        <p className="login__hint">
-          Colle ton token d'accès. Au premier démarrage du backend il est
-          affiché une fois dans le terminal ; il est aussi stocké dans le
-          Keychain macOS sous le service <code>council-chat</code>, account
-          <code>auth-token</code>.
+        <p className="login-cl__hint">
+          Colle ton token d'accès (affiché par le backend à son premier
+          démarrage).
         </p>
         <input
+          className="login-cl__input"
           type="password"
           placeholder="Token d'accès"
           value={token}
@@ -41,9 +41,9 @@ export function LoginScreen(props: Props): React.ReactElement {
           }}
           autoFocus
         />
-        {err && <div className="login__err">{err}</div>}
+        {err && <div className="login-cl__err">{err}</div>}
         <button
-          className="btn btn--primary"
+          className="login-cl__btn"
           disabled={busy || !token.trim()}
           onClick={submit}
         >

@@ -222,9 +222,12 @@ export function App(): React.ReactElement {
   };
 
   const handleCreateConversation = async (): Promise<void> => {
+    // Heure EN TÊTE : le titre est ellipsé dans la sidebar, un suffixe (HH:MM)
+    // rendait toutes les nouvelles conversations visuellement identiques.
+    const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const title = currentProject
-      ? `Conseil — ${currentProject.name} (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
-      : `Conseil (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
+      ? `Conseil ${hhmm} — ${currentProject.name}`
+      : `Conseil ${hhmm}`;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       setConversationId(conv.id);
@@ -482,6 +485,12 @@ export function App(): React.ReactElement {
     const all = connectors.filter((c) => c.enabled).map((c) => c.id);
     const allSelected = all.length > 0 && all.every((id) => selected.includes(id));
     setSelected(allSelected ? [] : all);
+  };
+  // Variante NON-toggle pour la mention @Tous du composer : mentionner « tous »
+  // doit toujours sélectionner, jamais désélectionner (l'envoi devenait
+  // silencieusement impossible quand tout était déjà sélectionné).
+  const selectAllStrict = (): void => {
+    setSelected(connectors.filter((c) => c.enabled).map((c) => c.id));
   };
 
   const killSwitch = async (id: string, killed: boolean): Promise<void> => {
@@ -907,6 +916,7 @@ export function App(): React.ReactElement {
           maxRounds={maxRounds}
           onToggle={toggle}
           onSelectAll={selectAll}
+          onSelectAllStrict={selectAllStrict}
           onJudge={setJudgeId}
           onSend={send}
           onMaxRounds={setMaxRounds}
@@ -922,24 +932,28 @@ export function App(): React.ReactElement {
           onOpenSearch={() => setCommandPaletteOpen(true)}
           legacyPanel={legacyPanel}
           terminalSlot={<Suspense fallback={null}><TerminalPanel /></Suspense>}
+          overlaySlot={
+            <CommandPalette
+              isOpen={isCommandPaletteOpen}
+              onClose={() => setCommandPaletteOpen(false)}
+              projects={projects}
+              conversations={conversations}
+              currentProject={currentProject}
+              mode={mode}
+              onSwitchProject={switchProject}
+              onSelectConversation={handleSelectConversation}
+              onSwitchMode={(m: Mode) => setMode(m)}
+              onExecuteCommand={handleCommand}
+              onToggleRightPanel={toggleRightPanel}
+              onToggleSettings={() => setActiveNav("settings")}
+            />
+          }
+          alertsSlot={
+            <div className="alerts">
+              {alerts.map((a) => (<div className="alert" key={a.id}>{a.text}</div>))}
+            </div>
+          }
         />
-        <CommandPalette
-          isOpen={isCommandPaletteOpen}
-          onClose={() => setCommandPaletteOpen(false)}
-          projects={projects}
-          conversations={conversations}
-          currentProject={currentProject}
-          mode={mode}
-          onSwitchProject={switchProject}
-          onSelectConversation={handleSelectConversation}
-          onSwitchMode={(m: Mode) => setMode(m)}
-          onExecuteCommand={handleCommand}
-          onToggleRightPanel={toggleRightPanel}
-          onToggleSettings={() => setActiveNav("settings")}
-        />
-        <div className="alerts">
-          {alerts.map((a) => (<div className="alert" key={a.id}>{a.text}</div>))}
-        </div>
       </>
     );
   }
@@ -1157,6 +1171,7 @@ export function App(): React.ReactElement {
             maxRounds={maxRounds}
             onToggle={toggle}
             onSelectAll={selectAll}
+            onSelectAllStrict={selectAllStrict}
             onJudge={setJudgeId}
             onSend={send}
             onMaxRounds={setMaxRounds}

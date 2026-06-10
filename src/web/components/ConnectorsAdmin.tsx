@@ -39,12 +39,16 @@ export function ConnectorsAdmin(): React.ReactElement {
       // Fix cross-audit Codex : on récupère TOUS les tools du registry,
       // pas seulement pending — sinon les ready (configurés) disparaissent
       // de la liste. L'UI filtre côté client si besoin.
-      const [mcpRes, allRes] = await Promise.all([
+      // allSettled : un fetch en échec ne doit pas vider l'autre liste
+      // (un 404 sur le registry masquait les serveurs MCP pourtant chargés).
+      const [mcpRes, allRes] = await Promise.allSettled([
         api.listMcpServers(),
         api.listTools()
       ]);
-      setMcpServers(mcpRes.servers || []);
-      setLegacyTools(allRes.tools || []);
+      if (mcpRes.status === "fulfilled") setMcpServers(mcpRes.value.servers || []);
+      else console.error("Échec fetch serveurs MCP:", mcpRes.reason);
+      if (allRes.status === "fulfilled") setLegacyTools(allRes.value.tools || []);
+      else console.error("Échec fetch tools registry:", allRes.reason);
     } catch (e) {
       console.error("Failed to fetch connectors:", e);
     } finally {

@@ -29,6 +29,9 @@
   --sans:  'Geist', 'Inter', -apple-system, system-ui, sans-serif;
   --mono:  'Geist Mono', ui-monospace, 'SF Mono', monospace;
   --ease:  cubic-bezier(0.32, 0.72, 0, 1);
+  --amber-text: oklch(0.52 0.13 75);
+  color-scheme: light;
+  scrollbar-color: var(--border-strong) transparent;
 
   position: fixed;
   inset: 0;
@@ -57,6 +60,15 @@
   --primary:    oklch(0.720 0.140 45);
   --primary-hover: oklch(0.770 0.150 45);
   --primary-fg: oklch(0.180 0.020 60);
+  /* Pendants sombres des tokens du bloc design-system final (audit 9-juin :
+     sans eux, les états actifs restaient pêche clair → texte illisible).
+     RÈGLE : tout token ajouté au bloc final .bclaude DOIT avoir son pendant ici. */
+  --primary-tint: color-mix(in oklch, var(--primary) 20%, transparent);
+  --success: #7FB08F;
+  --danger:  #D4766A;
+  --idle:    #8A867C;
+  --amber-text: oklch(0.74 0.13 75);
+  color-scheme: dark;
 }
 
 /* ── Remap des variables LEGACY (styles.css) dans le scope ──────────────
@@ -407,8 +419,10 @@
 .bclaude .section-title { color: var(--fg-muted) !important; }
 .bclaude .logbox, .bclaude .wo-json { font-family: var(--mono); }
 
-/* Chat : composer mentions sur une seule ligne défilante + espace pour le dock */
-.bclaude .participants { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; scrollbar-width: thin; }
+/* Chat : chips mentions en WRAP (la ligne défilante clippait la dernière pill
+   en plein glyphe sans aucune affordance — audit 9-juin). Le dock est en flux,
+   le wrap n'écrase rien. */
+.bclaude .participants { padding-bottom: 2px; }
 .bclaude .participants .chip { flex: 0 0 auto; }
 .bclaude__col { padding-bottom: 252px; }
 .bclaude__dock { background: linear-gradient(to top, var(--bg) 0%, var(--bg) 82%, transparent 100%); }
@@ -979,14 +993,14 @@
   background: color-mix(in oklch, var(--danger) 12%, transparent) !important; color: var(--danger) !important;
 }
 .bclaude .connectors-admin .bg-amber\/10 {
-  background: color-mix(in oklch, var(--amber) 14%, transparent) !important; color: oklch(0.52 0.13 75) !important;
+  background: color-mix(in oklch, var(--amber) 14%, transparent) !important; color: var(--amber-text) !important;
 }
 .bclaude .connectors-admin .border-green\/20 { border-color: color-mix(in oklch, var(--success) 28%, transparent) !important; }
 .bclaude .connectors-admin .border-red\/20 { border-color: color-mix(in oklch, var(--danger) 28%, transparent) !important; }
 .bclaude .connectors-admin .border-amber\/20 { border-color: color-mix(in oklch, var(--amber) 30%, transparent) !important; }
 .bclaude .connectors-admin .text-accent { color: var(--primary) !important; }
 .bclaude .connectors-admin .text-green { color: var(--success) !important; }
-.bclaude .connectors-admin .text-amber { color: oklch(0.55 0.13 75) !important; }
+.bclaude .connectors-admin .text-amber { color: var(--amber-text) !important; }
 .bclaude .connectors-admin .text-red { color: var(--danger) !important; }
 .bclaude .connectors-admin .text-muted { color: var(--fg-muted) !important; }
 .bclaude .connectors-admin .text-muted-dim { color: var(--fg-subtle) !important; }
@@ -1150,9 +1164,10 @@
 /* Dates / horodatages posés en gris clair codé en dur (#6b7280) → fg-muted lisible. */
 .bclaude [style*="6b7280"],
 .bclaude [style*="#6b7280"] { color: var(--fg-muted) !important; }
-/* Filtres / pills inactifs trop pâles → texte plus lisible. */
-.bclaude .connectors-marketplace > nav button:not(.bg-accent),
-.bclaude .connectors-marketplace > nav button:not(.bg-cc-accent) { color: var(--fg-muted) !important; }
+/* Filtres / pills inactifs trop pâles → texte plus lisible.
+   :not() CHAÎNÉS (ET logique) : la liste en virgule (OU) re-grisait aussi la
+   pill ACTIVE → texte gris sur fond corail illisible (audit 9-juin). */
+.bclaude .connectors-marketplace > nav button:not(.bg-accent):not(.bg-cc-accent) { color: var(--fg-muted) !important; }
 
 /* ── C. STATUT « CLI … disponible » (cartes agents BobyClaudeThemeV2) ─────
    Le vert « live » agressif → on garde l'icône/point en vert sombre mais le
@@ -1211,10 +1226,10 @@
 .bclaude .drawer__body .text-rose-500 { color: var(--danger) !important; }
 .bclaude .drawer__body span.truncate.text-emerald-500 { color: var(--fg-muted) !important; font-weight: 500 !important; }
 .bclaude .drawer__body span.truncate.text-rose-500 { color: var(--fg-muted) !important; font-weight: 500 !important; }
-/* Badge « Fixe » amber criard → ton calme. */
+/* Badge « Fixe » amber criard → ton calme (token par thème, lisible en sombre). */
 .bclaude .drawer__body .bg-amber-500\/10.text-amber-500 {
   background: color-mix(in oklch, var(--amber) 12%, transparent) !important;
-  color: oklch(0.50 0.12 75) !important;
+  color: var(--amber-text) !important;
 }
 /* Icône Cpu sur fond accent : tint doux au lieu de plein. */
 .bclaude .drawer__body .bg-primary\/10.text-primary {
@@ -1301,9 +1316,11 @@
 .bclaude .bclaude__brand-name,
 .bclaude .bclaude__logo { font-family: var(--serif); }
 
-/* Colonne lisible centrée : 760 par défaut, 1040 pour les grilles (Projets/Marketplace). */
+/* Colonne lisible centrée : 760 par défaut, 1040 pour les grilles (Projets/Marketplace).
+   :not(--full) : l'éditeur plein-écran ne doit JAMAIS être re-clampé (P0 audit 9-juin —
+   cette règle battait `--full > *` à spécificité égale par ordre de source). */
 .bclaude__col { max-width: 720px; }
-.bclaude__panel-wrap > * { max-width: 760px !important; }
+.bclaude__panel-wrap:not(.bclaude__panel-wrap--full) > * { max-width: 760px !important; }
 .bclaude__panel-wrap--wide > * { max-width: 1040px !important; }
 
 /* Badges : largeur intrinsèque, jamais clippés / coupés en 2 lignes. */
@@ -1329,3 +1346,131 @@
 /* Boutons : primaire = accent plein (pilule) ; secondaire = surface + bordure. Aucun bleu. */
 .bclaude .btn--primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .bclaude .btn--primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+/* ════════════════════════════════════════════════════════════════════════
+   CORRECTIFS AUDIT DESIGN 9-JUIN (83 findings vérifiés adversarialement).
+   Appendé en FIN de fichier pour gagner la cascade. Tout est scopé .bclaude.
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* P0 Éditeur — filet de sécurité en plus du :not() de la règle 760px :
+   spécificité (0,2,0) + dernier en source. Le padding legacy de
+   `.bclaude .bclaude__panel-wrap > div[style]` (0,3,1) exige son compagnon. */
+.bclaude .bclaude__panel-wrap--full > * { max-width: none !important; margin: 0 !important; height: 100% !important; }
+.bclaude .bclaude__panel-wrap--full > div[style] { padding: 0 !important; }
+
+/* Composer : fin des fuites legacy — ring indigo au focus + ombre inset noire. */
+.bclaude .composer__input,
+.bclaude .composer__input:focus { box-shadow: none; }
+
+/* Bulle utilisateur : hug du contenu (plus de pavé 470px pour 3 mots). */
+.bclaude .msg--user .msg__bubble { flex: 0 1 auto; width: fit-content; max-width: 100%; }
+
+/* Avatars : ombre « sticker » du thème sombre retirée ; les icônes d'agents
+   non mappés restent VISIBLES sur tuile claire (le color:#fff legacy les
+   rendait invisibles). */
+.bclaude .msg__avatar { box-shadow: none !important; border: 0 !important; color: var(--fg-muted); }
+.bclaude .msg:hover .msg__avatar { transform: none; box-shadow: none !important; }
+
+/* Trait coloré par agent (border-left legacy, spécificité 0,3,0) neutralisé. */
+.bclaude .msg[data-author] .msg__bubble { border-left: 0; }
+
+/* Bouton primaire désactivé : lisible (le blanc 40% sur pêche faisait 1.7:1). */
+.bclaude .btn--primary:disabled {
+  opacity: 1; background: var(--surface-3); border-color: var(--border);
+  color: var(--fg-subtle); cursor: not-allowed;
+}
+
+/* Approuver/Refuser (runs agentiques) : tokens du thème au lieu des hex
+   emerald/gray du thème sombre legacy. */
+.bclaude .wf-banner__btn-approve { background: var(--success) !important; color: #fff !important; }
+.bclaude .wf-banner__btn-approve:hover:not(:disabled) { background: color-mix(in oklch, var(--success), black 12%) !important; }
+.bclaude .wf-banner__btn-reject { background: var(--surface-3) !important; color: var(--fg) !important; border: 1px solid var(--border) !important; }
+.bclaude .wf-banner__btn-reject:hover:not(:disabled) { background: var(--surface-2) !important; }
+
+/* Palette ⌘K — rendue DANS le scope .bclaude (slot du shell) : thème clair.
+   Les vraies classes sont cc-palette* (les anciennes règles .command-palette
+   ne matchaient rien). Les vars dark de styles.css sont écrasées ici. */
+.bclaude .cc-palette {
+  background: var(--surface) !important; border: 1px solid var(--border) !important;
+  color: var(--fg) !important; box-shadow: 0 16px 48px rgba(20,18,16,.16) !important;
+}
+.bclaude .cc-palette-backdrop { background: color-mix(in oklch, var(--bg) 60%, transparent) !important; backdrop-filter: none !important; }
+.bclaude .cc-palette-input-wrap { background: var(--surface) !important; border-color: var(--border) !important; }
+.bclaude .cc-palette-input { background: transparent !important; color: var(--fg) !important; }
+.bclaude .cc-palette-input::placeholder { color: var(--fg-subtle) !important; }
+.bclaude .cc-palette-input-icon { color: var(--fg-subtle) !important; }
+.bclaude .cc-palette-section-title { color: var(--fg-subtle) !important; }
+.bclaude .cc-palette-item { color: var(--fg-muted) !important; }
+.bclaude .cc-palette-item--active { background: var(--primary-tint) !important; color: var(--fg) !important; box-shadow: none !important; }
+.bclaude .cc-palette-item-label { color: inherit !important; }
+.bclaude .cc-palette-empty { color: var(--fg-subtle) !important; }
+.bclaude .cc-palette-footer { background: var(--surface-2) !important; color: var(--fg-subtle) !important; border-color: var(--border) !important; }
+.bclaude .cc-palette-hl { background: var(--primary-tint) !important; color: var(--primary) !important; }
+
+/* Toasts d'alerte — rendus DANS le scope (slot) : carte claire, plus de
+   glassmorphism rouge sombre. */
+.bclaude .alert {
+  background: var(--surface) !important; border: 1px solid var(--danger) !important;
+  color: var(--fg) !important; box-shadow: 0 8px 24px rgba(20,18,16,.14) !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+
+/* Vues de NAV (Moteur, Runs, Propositions, Réglages, Ordres de travail) :
+   le « × » hérité du mode drawer n'a pas de sens sur une destination de nav. */
+.bclaude .cc-panel__head button[aria-label^="Fermer"],
+.bclaude .drawer__head button[aria-label^="Fermer"] { display: none; }
+
+/* Breadcrumb : nom de projet long → ellipsis (ne pousse plus la recherche). */
+.bclaude__crumb-proj {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 320px; min-width: 0; flex: 0 1 auto;
+}
+
+/* Mode sombre : ombres d'élévation recalibrées (les rgba .04 pensées pour
+   l'ivoire sont invisibles sur fond sombre) + menu projet sur surface claire. */
+.bclaude.dark .bclaude__card,
+.bclaude.dark .card,
+.bclaude.dark .project-dashboard .bg-panel,
+.bclaude.dark .connectors-marketplace .grid > div,
+.bclaude.dark .connector-row { box-shadow: 0 1px 3px rgba(0,0,0,.5) !important; }
+.bclaude.dark .bclaude__proj-menu { background: var(--surface-3); }
+.bclaude.dark .codeblock { border-color: #2a2f3a !important; }
+
+/* ── MOBILE ≤ 900px : sidebar off-canvas, colonne unique, topbar compacte ──
+   (P0 audit : la grille 280px fixe laissait ~110px de contenu à 390px). */
+.bclaude__menu-btn { display: none; }
+.bclaude__side-backdrop { display: none; }
+@media (max-width: 900px) {
+  .bclaude, .bclaude.bclaude--sys { grid-template-columns: 1fr; }
+  /* Panneau système : pas la place — masqué en mobile. */
+  .bclaude__sys { display: none; }
+  /* Sidebar en tiroir off-canvas. */
+  .bclaude__side {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 70;
+    width: min(300px, 85vw);
+    transform: translateX(-100%);
+    transition: transform 240ms var(--ease);
+    box-shadow: none;
+  }
+  .bclaude--sideopen .bclaude__side { transform: none; box-shadow: 0 12px 40px rgba(20,18,16,.3); }
+  .bclaude__side-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 65;
+    background: color-mix(in oklch, var(--fg) 28%, transparent);
+    border: 0; padding: 0;
+  }
+  .bclaude--sideopen .bclaude__side-backdrop { display: block; }
+  /* Bouton hamburger visible. */
+  .bclaude__menu-btn { display: inline-flex; }
+  /* Terminal : pleine largeur (était calé sur la sidebar desktop). */
+  .bclaude .cc-terminal { left: 0; }
+  /* Topbar compacte : stats masquées, crumb projet raccourci, recherche flexible. */
+  .bclaude__stat { display: none; }
+  .bclaude__crumb-proj { max-width: 90px; }
+  .bclaude__search { flex: 1; min-width: 0; }
+  .bclaude__search span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bclaude__top { gap: 8px; padding: 0 10px; }
+  /* Colonne chat + panneaux : padding réduit. */
+  .bclaude__col { padding-left: 16px; padding-right: 16px; }
+  .bclaude__panel-wrap:not(.bclaude__panel-wrap--full) > * { padding: 20px 16px 72px !important; }
+  .bclaude__dock-inner { padding: 0 12px; }
+}

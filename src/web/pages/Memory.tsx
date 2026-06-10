@@ -56,6 +56,16 @@ const SOURCE_LABEL: Record<string, string> = {
   conversation: "Conversations",
 };
 
+// Titre lisible : les chunks code ont souvent des titres type "</div>" ou "};" —
+// dans ce cas on affiche le chemin du fichier (source_path) comme texte principal.
+function displayTitle(item: { source: string; source_path: string; title: string }): string {
+  const t = item.title || "";
+  if (item.source === "code" || !/[a-zA-Z]{3}/.test(t)) {
+    return item.source_path || t || "Sans titre";
+  }
+  return t || "Sans titre";
+}
+
 async function apiGet<T>(path: string): Promise<T> {
   const r = await fetch(path, { credentials: "include" });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -99,7 +109,8 @@ export function MemoryPage(): React.ReactElement {
       const t = await apiGet<{ items: TimelineItem[] }>("/api/memory/v2/timeline?limit=40");
       setTimeline(t.items);
     } catch (e) {
-      // silencieux
+      // Erreur affichée dans le bandeau (plus de catch silencieux)
+      setErr(String(e));
     }
   }, []);
 
@@ -182,7 +193,7 @@ export function MemoryPage(): React.ReactElement {
   return (
     <div style={{
       padding: "20px 28px",
-      fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+      fontFamily: "var(--sans)", // le thème (clair claude.ai ou legacy sombre) décide de la police
       color: "var(--text)",
       background: "var(--bg)",
       minHeight: "100vh",
@@ -204,7 +215,7 @@ export function MemoryPage(): React.ReactElement {
       {err && (
         <div style={{
           background: "var(--panel-2)", border: "1px solid var(--red)",
-          padding: "8px 12px", borderRadius: 6, color: "#fecaca",
+          padding: "8px 12px", borderRadius: 6, color: "var(--red)",
           marginBottom: 16, fontSize: 12,
         }}>
           {err}
@@ -289,7 +300,7 @@ export function MemoryPage(): React.ReactElement {
                 <div style={{
                   fontWeight: 600, fontSize: 14, marginTop: 4,
                   overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                }}>{c.title || "Sans titre"}</div>
+                }}>{displayTitle(c)}</div>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, whiteSpace: "pre-wrap" }}>
                   {c.content_preview}
                 </div>
@@ -304,7 +315,7 @@ export function MemoryPage(): React.ReactElement {
               <pre style={{
                 marginTop: 12, padding: 12, background: "var(--bg)",
                 border: "1px solid var(--border-soft)", borderRadius: 4,
-                color: "#cbd5e1", fontSize: 11, overflow: "auto",
+                color: "var(--text)", fontSize: 11, overflow: "auto",
                 whiteSpace: "pre-wrap",
               }}>{expandedContent}</pre>
             )}
@@ -323,7 +334,7 @@ export function MemoryPage(): React.ReactElement {
             }}>
               <span style={sourceTag(t.source)}>{t.source}</span>
               <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {t.title || t.source_path}
+                {displayTitle(t)}
               </span>
               <span style={{ fontSize: 11, color: "var(--muted)" }}>
                 {t.source_ts ? new Date(t.source_ts).toLocaleDateString("fr-FR") : "—"}
@@ -371,13 +382,15 @@ const chunkRow: React.CSSProperties = {
   padding: 12, borderRadius: 6, marginBottom: 8, cursor: "pointer",
 };
 function sourceTag(src: string): React.CSSProperties {
+  // Tokens du thème (clair/sombre) plutôt que hex hardcodés
   const colors: Record<string, string> = {
-    code: "#3b82f6", doc: "#10b981", cdc: "#fbbf24",
-    git: "#a78bfa", classroom: "#ec4899", conversation: "#f97316",
+    code: "var(--accent)", doc: "var(--green)", cdc: "var(--amber)",
   };
+  const token = colors[src] || "var(--muted)";
   return {
-    background: (colors[src] || "#6b7280") + "33",
-    color: colors[src] || "var(--muted)",
+    // Fond translucide via color-mix (le suffixe alpha "33" ne marche qu'avec des hex)
+    background: `color-mix(in oklch, ${token} 18%, transparent)`,
+    color: token,
     padding: "2px 6px",
     borderRadius: 3,
     fontSize: 10,

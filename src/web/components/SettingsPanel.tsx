@@ -35,16 +35,16 @@ export function SettingsPanel(props: Props): React.ReactElement {
       ref={drawerRef}
       role="dialog"
       aria-modal="true"
-      aria-label="Paramètres"
+      aria-label="Réglages"
       tabIndex={-1}
     >
       <div className="drawer__head">
-        Paramètres
+        Réglages
         <span className="appbar__spacer" />
         <button
           className="drawer__close"
           onClick={props.onClose}
-          aria-label="Fermer les paramètres"
+          aria-label="Fermer les réglages"
         >
           <X size={18} aria-hidden="true" />
         </button>
@@ -56,9 +56,9 @@ export function SettingsPanel(props: Props): React.ReactElement {
           onRefresh={props.onRefresh}
         />
 
-        <div className="section-title">Executor — dossiers autorisés</div>
+        <div className="section-title">Exécutant — dossiers autorisés</div>
         <div className="note">
-          L'executor (Claude Code / Codex) ne peut travailler QUE dans ces
+          L'exécutant (Claude Code / Codex) ne peut travailler QUE dans ces
           dossiers. Allowlist de sécurité.
         </div>
         {roots.length === 0 && (
@@ -122,7 +122,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
         </div>
         <div className="connector-row">
           <div className="connector-row__main">
-            <div className="connector-row__name">Afficher les thinking tokens</div>
+            <div className="connector-row__name">Afficher les tokens de réflexion</div>
             <div className="connector-row__detail">
               Chaque bulle d'IA affiche un bouton dédié pour dérouler le
               raisonnement interne du modèle (Claude extended-thinking,

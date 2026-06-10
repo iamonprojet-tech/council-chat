@@ -121,7 +121,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>Sessions Classroom</h2>
+        <h2 style={{ margin: 0 }}>Classroom</h2>
         <div style={{ display: "flex", gap: 8 }}>
           <button onClick={refresh} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}>
             <RefreshCw size={14} /> Rafraîchir
@@ -169,7 +169,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
 }
 
 function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void; onCancel: () => void }): React.ReactElement {
-  const [name, setName] = useState(`Run ${new Date().toISOString().slice(0, 16)}`);
+  const [name, setName] = useState(`Session ${new Date().toISOString().slice(0, 16)}`);
   const [teachers, setTeachers] = useState("claude,codex,gemini");
   const [judges, setJudges] = useState("claude,gemini,kimi");
   const [nProblems, setNProblems] = useState(5);
@@ -213,16 +213,16 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
         <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: "100%", padding: 6 }} />
       </label>
       <label style={{ display: "block", marginBottom: 12 }}>
-        Profs (connector ids, csv)<br />
+        Profs (ids de connecteurs, séparés par des virgules)<br />
         <input value={teachers} onChange={(e) => setTeachers(e.target.value)} style={{ width: "100%", padding: 6 }} />
       </label>
       <label style={{ display: "block", marginBottom: 12 }}>
-        Juges (connector ids, csv)<br />
+        Juges (ids de connecteurs, séparés par des virgules)<br />
         <input value={judges} onChange={(e) => setJudges(e.target.value)} style={{ width: "100%", padding: 6 }} />
       </label>
       <div style={{ display: "flex", gap: 12, marginBottom: 12 }}>
         <label style={{ flex: 1 }}>
-          # problèmes<br />
+          Nb de problèmes<br />
           <input type="number" min={3} value={nProblems} onChange={(e) => setNProblems(parseInt(e.target.value, 10) || 3)}
                  style={{ width: "100%", padding: 6 }} />
         </label>
@@ -236,15 +236,15 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
       <div style={{ marginBottom: 12 }}>
         <label style={{ display: "block", marginBottom: 6 }}>
           <input type="checkbox" checked={testMode} onChange={(e) => setTestMode(e.target.checked)} />
-          Mode test (skip training + eval, plafonne nProblems/budget)
+          Mode test (passe l'entraînement + l'évaluation, plafonne nProblems/budget)
         </label>
         <label style={{ display: "block", marginBottom: 6 }}>
           <input type="checkbox" checked={skipTraining} onChange={(e) => setSkipTraining(e.target.checked)} disabled={testMode} />
-          Skip training (SFT + DPO)
+          Passer l'entraînement (SFT + DPO)
         </label>
         <label style={{ display: "block" }}>
           <input type="checkbox" checked={skipEval} onChange={(e) => setSkipEval(e.target.checked)} disabled={testMode} />
-          Skip eval
+          Passer l'évaluation
         </label>
       </div>
       <div style={{ display: "flex", gap: 8 }}>
@@ -329,12 +329,12 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
       </div>
       {evals && evals.evals.length > 0 && (
         <div style={{ marginTop: 16 }}>
-          <h3>Eval comparatif</h3>
+          <h3>Évaluation comparative</h3>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr>
-                <th style={{ textAlign: "left", padding: 6, borderBottom: "1px solid var(--border)" }}>Setup</th>
-                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid var(--border)" }}>Rating</th>
+                <th style={{ textAlign: "left", padding: 6, borderBottom: "1px solid var(--border)" }}>Configuration</th>
+                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid var(--border)" }}>Note</th>
                 <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid var(--border)" }}>Bat la baseline</th>
               </tr>
             </thead>
@@ -374,7 +374,6 @@ export function ClassroomPanel(): React.ReactElement {
       maxWidth: 980, margin: "0 auto", padding: 20, color: "var(--fg)",
       background: "var(--bg)", minHeight: "100vh",
     }}>
-      <h1 style={{ marginTop: 0 }}>boby classroom</h1>
       {view.kind === "list" && (
         <RunsList
           onOpen={(id) => setView({ kind: "detail", id })}

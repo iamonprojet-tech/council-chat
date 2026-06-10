@@ -121,6 +121,30 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     return reply.send({ ok: true, tools: listAll() });
   });
 
+  /**
+   * Catalogue tools_registry mappé à la shape `ToolRegistryItem` attendue par
+   * l'admin Connecteurs (section « Clés API héritées »). `?status=` filtre sur
+   * install_status. Route STATIQUE → prime sur le catch-all `/api/tools/:tool_id`
+   * (qui renvoyait 404 « tool not found » sur `registry`). Endpoint fantôme
+   * référencé par l'UI depuis v0.96 mais jamais câblé côté serveur jusqu'ici.
+   */
+  app.get(
+    "/api/tools/registry",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const status = (req.query as { status?: string }).status;
+      const tools = listAll()
+        .filter((e) => !status || e.install_status === status)
+        .map((e) => ({
+          id: e.tool_id,
+          server_id: e.server_id,
+          name: e.tool_id,
+          description: e.description,
+          status: e.install_status === "ready" ? "ready" : "pending",
+        }));
+      return reply.send({ ok: true, tools });
+    },
+  );
+
   app.get("/api/tools/pending", async (req: FastifyRequest, reply: FastifyReply) => {
     const uid = userIdFromReq(req);
     return reply.send({ ok: true, pending: listPendingForUser(uid) });

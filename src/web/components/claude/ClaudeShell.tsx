@@ -4,7 +4,7 @@
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
 import { useEffect, useMemo, useState, type ReactNode, type ComponentType } from "react";
 import {
-  Sun, Moon, Search, Plus, BarChart3,
+  Sun, Moon, Search, Plus, BarChart3, Menu,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
   Scale, RefreshCcw,
@@ -20,18 +20,18 @@ import { Composer } from "../Composer.tsx";
 type LucideIcon = ComponentType<LucideProps>;
 
 const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
-  { id: "chats", icon: MessageSquare, label: "Chats" },
+  { id: "chats", icon: MessageSquare, label: "Discussions" },
   { id: "projects", icon: FolderKanban, label: "Projets" },
   { id: "engine-runs", icon: Hammer, label: "Moteur" },
   { id: "editor", icon: FileCode, label: "Éditeur" },
-  { id: "agentic-runs", icon: Bot, label: "Agentic Runs" },
+  { id: "agentic-runs", icon: Bot, label: "Runs agentiques" },
   { id: "proposals", icon: Bell, label: "Propositions" },
-  { id: "marketplace", icon: ShoppingBag, label: "Marketplace" },
+  { id: "marketplace", icon: ShoppingBag, label: "Catalogue" },
   { id: "connectors", icon: Plug, label: "Connecteurs" },
-  { id: "workorders", icon: ClipboardList, label: "Work Orders" },
+  { id: "workorders", icon: ClipboardList, label: "Ordres de travail" },
   { id: "classroom", icon: GraduationCap, label: "Classroom" },
   { id: "memory", icon: Brain, label: "Mémoire" },
-  { id: "settings", icon: Settings, label: "Paramètres" },
+  { id: "settings", icon: Settings, label: "Réglages" },
 ];
 
 // Mapping mode → icône Lucide (local au shell ; lib/modes.ts conserve ses emojis
@@ -72,6 +72,7 @@ export interface ClaudeShellProps {
   maxRounds: number;
   onToggle: (id: string) => void;
   onSelectAll: () => void;
+  onSelectAllStrict: () => void;
   onJudge: (id: string) => void;
   onSend: (text: string) => void;
   onMaxRounds: (n: number) => void;
@@ -87,6 +88,10 @@ export interface ClaudeShellProps {
   onOpenSearch: () => void;
   legacyPanel: ReactNode | null;
   terminalSlot?: ReactNode;
+  /** Palette ⌘K — rendue DANS le root .bclaude pour hériter du thème (clair/sombre). */
+  overlaySlot?: ReactNode;
+  /** Toasts d'alerte — même raison (sinon ils gardent le style sombre legacy). */
+  alertsSlot?: ReactNode;
 }
 
 interface ConvGroup { label: string; items: Conversation[]; }
@@ -123,6 +128,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     try { return localStorage.getItem("boby.claudeSys") === "1"; } catch { return false; }
   });
   const [projOpen, setProjOpen] = useState(false);
+  // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
+  const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {
     try { localStorage.setItem("boby.claudeTheme", dark ? "dark" : "light"); } catch { /* quota */ }
   }, [dark]);
@@ -145,10 +152,17 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const maxCost = Math.max(0.01, ...props.historicalCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
 
-  const rootClass = `bclaude${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}`;
+  const rootClass = `bclaude${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
 
   return (
     <div className={rootClass}>
+      {/* Backdrop mobile : ferme le tiroir au tap (display:none en desktop). */}
+      <button
+        className="bclaude__side-backdrop"
+        aria-label="Fermer le menu"
+        tabIndex={sideOpen ? 0 : -1}
+        onClick={() => setSideOpen(false)}
+      />
       {/* ── Sidebar ─────────────────────────────────────────────── */}
       <aside className="bclaude__side">
         <div className="bclaude__brand">
@@ -167,7 +181,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             <button
               key={it.id}
               className={`bclaude__nav-item ${props.activeNav === it.id ? "bclaude__nav-item--active" : ""}`}
-              onClick={() => props.onSelectNav(it.id)}
+              onClick={() => { props.onSelectNav(it.id); setSideOpen(false); }}
               title={it.label}
             >
               <Icon size={16} />
@@ -190,12 +204,15 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   <button
                     key={c.id}
                     className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
-                    onClick={() => props.onSelectConversation(c.id)}
+                    onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
                     title={c.title}
                   >
                     <div className="bclaude__conv-title">{c.title}</div>
                     <div className="bclaude__conv-meta">
                       <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
+                      <span className="mono" style={{ color: "var(--fg-subtle)" }}>
+                        {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                      </span>
                     </div>
                   </button>
                 ))}
@@ -247,10 +264,21 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       {/* ── Main ────────────────────────────────────────────────── */}
       <div className="bclaude__main">
         <header className="bclaude__top">
+          <button
+            className="bclaude__icon-btn bclaude__menu-btn"
+            onClick={() => setSideOpen((v) => !v)}
+            title="Menu"
+            aria-label="Ouvrir le menu"
+            aria-expanded={sideOpen}
+          >
+            <Menu size={18} />
+          </button>
           <div className="bclaude__crumbs">
             <b>boby</b>
             <span>/</span>
-            <span>{props.currentProject?.name ?? "sans projet"}</span>
+            <span className="bclaude__crumb-proj" title={props.currentProject?.name ?? undefined}>
+              {props.currentProject?.name ?? "sans projet"}
+            </span>
             <span>/</span>
             <span className="bclaude__crumb-mode">{MODE_LABEL[props.mode] ?? props.mode}</span>
           </div>
@@ -301,6 +329,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   maxRounds={props.maxRounds}
                   onToggle={props.onToggle}
                   onSelectAll={props.onSelectAll}
+                  onSelectAllStrict={props.onSelectAllStrict}
                   onJudge={props.onJudge}
                   onSend={props.onSend}
                   onMaxRounds={props.onMaxRounds}
@@ -361,6 +390,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       )}
 
       {props.terminalSlot}
+      {props.overlaySlot}
+      {props.alertsSlot}
     </div>
   );
 }

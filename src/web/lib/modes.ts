@@ -18,7 +18,7 @@ export const MODE_INFO: Record<
   direct: {
     label: "Direct",
     icon: "💬",
-    desc: "Dialogue 1-to-1 avec l'IA de ton choix",
+    desc: "Dialogue en tête-à-tête avec l'IA de ton choix",
   },
   group: {
     label: "Groupe",
@@ -28,7 +28,7 @@ export const MODE_INFO: Record<
   debate: {
     label: "Débat",
     icon: "⚖️",
-    desc: "3 rounds contradictoires + synthèse d'un juge",
+    desc: "3 tours contradictoires + synthèse d'un juge",
   },
   discussion: {
     label: "Discussion",

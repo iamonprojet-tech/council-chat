@@ -46,7 +46,7 @@ export function Council(props: Props): React.ReactElement {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
-            Membres du Conseil ({members.length} IAs)
+            Membres du Conseil ({members.length} IA)
           </h2>
           <p className="text-sm text-[var(--fg-muted)]">
             Configurez et testez en temps réel l'ensemble du pool de modèles disponibles.

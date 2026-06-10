@@ -89,17 +89,17 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
       ref={drawerRef}
       role="dialog"
       aria-modal="true"
-      aria-label="Cockpit Work Order"
+      aria-label="Ordres de travail"
       tabIndex={-1}
     >
       <div className="drawer__head">
-        <span>Cockpit Work Order</span>
+        <span>Ordres de travail</span>
         <span className="appbar__spacer" />
         <button
           className="drawer__close"
           onClick={props.onClose}
           title="Fermer le panneau"
-          aria-label="Fermer le cockpit Work Order"
+          aria-label="Fermer les ordres de travail"
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -142,7 +142,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             <div className="field">
               <label>Dossier projet cible (project_path)</label>
               <input
-                placeholder="/Users/sami/council-chat/examples/test-project"
+                placeholder="/home/ubuntu/council-chat"
                 value={projectPath}
                 onChange={(e) => setProjectPath(e.target.value)}
               />
@@ -166,7 +166,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                   <span className="spinner-mini" /> Génération du plan…
                 </>
               ) : (
-                "Générer le work order"
+                "Générer l'ordre de travail"
               )}
             </button>
 
@@ -188,7 +188,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             {wo && (
               <div className="wo-display" style={{ marginTop: 20 }}>
                 <div className="section-title">
-                  2 · Work Order &amp; Revue
+                  2 · Ordre de travail &amp; revue
                   <span className={`wo-status wo-status--${woStatus || "draft"}`}>
                     {woStatus || "draft"}
                   </span>
