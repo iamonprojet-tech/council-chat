@@ -21,8 +21,6 @@ export type McpServerId =
   | "e2b_sandbox"
   | "perplexity"
   | "boby_local"
-  // PR-PROJECTS v0.96 — Higgsfield (générateur vidéo IA, REST)
-  | "higgsfield"
   // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique)
   | "browser_agent";
 

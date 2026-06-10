@@ -16,7 +16,6 @@ import { getCredentialValue } from "./credentials.ts";
 // Bibi recolle sa clé après chaque restart.
 const ADAPTER_ENV_VAR: Record<string, string> = {
   e2b_sandbox: "E2B_API_KEY",
-  higgsfield: "HIGGSFIELD_API_KEY",
   tavily: "TAVILY_API_KEY",
   perplexity: "PERPLEXITY_API_KEY",
 };
