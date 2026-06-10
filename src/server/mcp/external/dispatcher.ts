@@ -1,9 +1,7 @@
 import { MCPExternalClient } from "./client.ts";
 import { rawToolNameFromRegistryId } from "./discovery.ts";
-import {
-  decryptMcpExternalAuthToken,
-  getMcpExternalServer,
-} from "./registry_table.ts";
+import { resolveMcpExternalToken } from "./oauth_link.ts";
+import { getMcpExternalServer } from "./registry_table.ts";
 import { getEntry } from "../gateway/tools_registry.ts";
 import type { ToolCallResult } from "../gateway/types.ts";
 
@@ -31,7 +29,7 @@ export async function dispatchToMcpExternal(
   const client = new MCPExternalClient({
     transport: server.transport,
     endpoint: server.endpoint,
-    authToken: decryptMcpExternalAuthToken(server),
+    authToken: await resolveMcpExternalToken(server),
   });
   try {
     const conn = await client.connect();

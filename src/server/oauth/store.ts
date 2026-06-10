@@ -67,7 +67,10 @@ function safeParseScopes(value: string | null | undefined): string[] {
 }
 
 function normalizeProvider(provider: string): OAuthProviderId | null {
-  return provider === "github" || provider === "slack" || provider === "notion" ? provider : null;
+  // Source autoritative = la map des providers (évite la dérive quand on en
+  // ajoute un, ex. higgsfield). consumeOAuthState consomme le state AVANT ce
+  // check : un provider manquant ici casse silencieusement tout le callback.
+  return provider in oauthProviders ? (provider as OAuthProviderId) : null;
 }
 
 function tokenExpiresAt(tokens: OAuthTokenSet): string | null {

@@ -94,3 +94,17 @@ test("revokeToken marks token disconnected", async () => {
   assert.equal(store.revokeToken("bibi", "notion"), true);
   assert.equal(await store.getValidToken("bibi", "notion"), null);
 });
+
+test("consumeOAuthState round-trips for higgsfield (regression: store.normalizeProvider drift)", () => {
+  const state = store.createOAuthState({
+    user_id: "bibi",
+    provider: "higgsfield",
+    redirect_uri: "https://myboby.org/api/oauth/callback/higgsfield",
+    scopes: ["openid", "email", "offline_access"],
+  });
+  // Avant le fix, store.normalizeProvider ignorait "higgsfield" → consume
+  // renvoyait null APRÈS avoir consommé le state (callback cassé, non-retryable).
+  const consumed = store.consumeOAuthState(state.state, "higgsfield");
+  assert.equal(consumed?.provider, "higgsfield");
+  assert.equal(consumed?.state, state.state);
+});

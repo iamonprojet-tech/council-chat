@@ -257,14 +257,66 @@ const notion: OAuthProvider = {
   },
 };
 
+// Higgsfield (image/vidéo). Serveur MCP Streamable-HTTP (mcp.higgsfield.ai),
+// OAuth client PUBLIC (token_endpoint_auth_method=none) → PKCE obligatoire,
+// aucun client_secret. Le client_id provient d'un enregistrement dynamique
+// (RFC 7591) stocké dans HIGGSFIELD_OAUTH_CLIENT_ID. scope offline_access →
+// refresh_token (refresh auto via getValidToken).
+const higgsfield: OAuthProvider = {
+  id: "higgsfield",
+  authorization_url: "https://mcp.higgsfield.ai/oauth2/authorize",
+  token_url: "https://mcp.higgsfield.ai/oauth2/token",
+  defaultScopes: ["openid", "email", "offline_access"],
+  supportsPkce: true,
+  publicClient: true,
+  buildAuthUrl(state, redirectUri, scopes = higgsfield.defaultScopes) {
+    const url = withCommonAuthParams(
+      higgsfield.authorization_url,
+      requiredEnv("HIGGSFIELD_OAUTH_CLIENT_ID"),
+      state,
+      redirectUri,
+    );
+    url.searchParams.set("scope", scopes.join(" "));
+    url.searchParams.set("code_challenge", state.code_challenge);
+    url.searchParams.set("code_challenge_method", "S256");
+    return url.toString();
+  },
+  async exchangeCode(code, redirectUri, codeVerifier) {
+    // Client public : pas de client_secret → le PKCE verifier est l'UNIQUE
+    // preuve d'autorisation. On refuse d'échanger sans lui (pas de downgrade).
+    if (!codeVerifier) {
+      throw new Error("higgsfield est un client public PKCE : code_verifier requis");
+    }
+    const body = new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: requiredEnv("HIGGSFIELD_OAUTH_CLIENT_ID"),
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: codeVerifier,
+    });
+    const json = await postForm(higgsfield.token_url, body, {});
+    return tokenFromJson(json, higgsfield.defaultScopes);
+  },
+  async refreshToken(refresh_token) {
+    const body = new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: requiredEnv("HIGGSFIELD_OAUTH_CLIENT_ID"),
+      refresh_token,
+    });
+    const json = await postForm(higgsfield.token_url, body, {});
+    return tokenFromJson(json, higgsfield.defaultScopes);
+  },
+};
+
 export const oauthProviders: Record<OAuthProviderId, OAuthProvider> = {
   github,
   slack,
   notion,
+  higgsfield,
 };
 
 export function getOAuthProvider(provider: string): OAuthProvider | null {
-  return provider === "github" || provider === "slack" || provider === "notion"
+  return provider === "github" || provider === "slack" || provider === "notion" || provider === "higgsfield"
     ? oauthProviders[provider]
     : null;
 }

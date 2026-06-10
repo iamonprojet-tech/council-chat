@@ -28,7 +28,9 @@ function userIdFromReq(req: FastifyRequest): string {
 }
 
 function normalizeProvider(provider: string | undefined): OAuthProviderId | null {
-  return provider === "github" || provider === "slack" || provider === "notion" ? provider : null;
+  return provider === "github" || provider === "slack" || provider === "notion" || provider === "higgsfield"
+    ? provider
+    : null;
 }
 
 function redirectBase(): string {
@@ -98,9 +100,12 @@ function parseScopes(raw: unknown, fallback: string[]): string[] {
 function providerConfigMissing(provider: OAuthProviderId): string | null {
   const upper = provider.toUpperCase();
   const idKey = `${upper}_OAUTH_CLIENT_ID`;
-  const secretKey = `${upper}_OAUTH_CLIENT_SECRET`;
   if (!process.env[idKey]) return `${idKey} missing`;
-  if (!process.env[secretKey]) return `${secretKey} missing`;
+  // Client public (PKCE, ex. higgsfield) : pas de client_secret requis.
+  if (!getOAuthProvider(provider)?.publicClient) {
+    const secretKey = `${upper}_OAUTH_CLIENT_SECRET`;
+    if (!process.env[secretKey]) return `${secretKey} missing`;
+  }
   return null;
 }
 
