@@ -3432,3 +3432,74 @@ Bibi — le design est déjà live via le déploiement dist/web + restart).
   champ `description`, pas l'UI) — gap FR niveau data, non bloquant.
 - 4 findings audit rejetés en vérif adversariale (non corrigés à dessein).
 - gitleaks plein-arbre 201 leaks = dette `mythos/war_machine/*.log` préexistante (inchangée).
+
+---
+
+## Session 2026-06-10 — Refonte UI itération 2 (Brief Hermes B1→B7 + C1→C6)
+
+Brief Hermes structuré (1 accent clay, serif = wordmark+H1 page, FR partout).
+Tout déployé sur myboby.org + vérifié live (Playwright authentifié, token keychain).
+
+### B — corrigés
+- **B1** Badge « EN ATTENTE » (Projets) : le bloc titre n'avait pas `min-w-0` → la
+  carte `overflow-hidden` clippait le badge (« EN ATT »). Fix : bloc titre `min-w-0 flex-1`,
+  badge `shrink-0`. Vérifié live : badge entier.
+- **B2** Anglicismes : `council`→`conseil` (ConnectorsAdmin/Marketplace/EngineRunsPanel),
+  `Classroom`→`Atelier` (ClaudeShell nav + ClassroomPanel + filtre Mémoire). 0 rendu restant.
+- **B3** `Marketplace de connecteurs`→`Catalogue de connecteurs` (aligné sidebar « Catalogue »).
+- **B4** Descriptions outils FR. **17 tools HARDCODÉS traduits** (playwright 5, browser_agent 1,
+  e2b 3, npm 1, git 1, boby_local 1, higgsfield 1, gh 4) → re-seed au boot (upsert
+  `ON CONFLICT DO UPDATE SET description`), vérifié FR en DB après restart. **PARTIEL** :
+  ~85 descriptions restent EN car **auto-fetchées depuis des serveurs externes** (gmail 59 +
+  github 11 via Composio, filesystem 14 via MCP distant). Les rendre FR = couche de traduction
+  → chantier séparé (>2h, hors source). « 100% FR » non atteint, documenté.
+- **B5** Libellés service propres : `SERVICE_LABELS` (browser_agent→« Navigateur autonome »,
+  sp_api→« Amazon SP-API », boby_local→« Boby (local) »…) + `prettifyService` fallback.
+  Vérifié live : 0 underscore dans les titres de carte.
+- **B6** « Clés API héritées » regroupées par SERVICE (`groupByService` sur server_id) : 1 carte
+  par service listant ses outils (GitHub 12 outils → 1 carte au lieu de 12). Vérifié live.
+- **B7** Avatars agents UNIFIÉS chat + Réglages : Council.tsx passe de l'icône `Cpu` orange
+  générique à `AILogo` (forme distincte) coloré par agent. Source de couleur unique dans
+  claude.css (`[data-author]`, sélecteur `^=` pour le suffixe `_api` de deepseek_api/grok_api)
+  + cas AILogo grok/minimax + normalisation `_api`. Vérifié live (computed color) :
+  claude #d97757, codex #10a37f, gemini #4285f4, kimi #ec4899, deepseek #06b6d4, grok #4b5563.
+
+### C — vérifiés / corrigés
+- **C1** Composer : 1 seul `<textarea>` (grep), cadre unique ancré (déjà OK itération 1).
+- **C2** Éditeur clair : `.boby-editor-light` + `background: var(--surface)`, pre `transparent`,
+  pas de classe `.codeblock` → 0 `#0d1117` dans le scope éditeur. Vérifié par lecture source.
+- **C3** Mémoire « Activité récente » : `displayTitle` renvoie `source_path` pour `source==="code"`
+  → 0 fragment CSS/JS brut rendu (le champ `title` contient des bouts de code mais n'est jamais
+  affiché tel quel). 4406 chunks, 6 sources. Vérifié DB + lecture render.
+- **C4** Compteur agents : **réalité = 7 IA, pas 6**. Bug double : (a) home `slice(0,6)` cachait
+  le 7e ; (b) la map `PROVIDER` (Council.tsx) omettait `minimax` → Réglages montrait 6. Fix :
+  retrait du cap + ajout `minimax: "MiniMax"`. Vérifié live : home **7/7** [Claude…MiniMax] =
+  Réglages **« Membres du Conseil (7 IA) »**. (Le « 6 » du brief = état bugué.)
+- **C5** Emojis chrome → Lucide : Composer (commandes ⚙🔍🧹🧪💰🔔, mentions 👥🤖, juge 👑,
+  thinking 🧠, drag 📂) + ChatThread (thinking 🧠, consensus ✓⚖⚡, empty 🐶, erreur ⚠️).
+  Titres Propositions/Moteur/Runs **déjà** Lucide (Bell/Hammer/Bot). Vérifié : 0 emoji
+  pictographique dans Composer+ChatThread. (NavDock legacy non touché — hors UI claude.)
+- **C6** H2/H3 de SECTION repassés en sans (claude.css : `.connectors-admin section h2` et
+  `form h3` étaient en `var(--serif)`) + baseline `.bclaude h2/h3/h4 { font-family: var(--sans) }`.
+  Serif réservé wordmark + hero + H1 de page.
+
+### Déploiement
+3 cycles rsync `dist/web` + 2 restarts (re-seed B4 des 8 adapters). Bundles successifs,
+final servi. Health 200.
+
+### Vérifs (Règle #4)
+tsc 0 · `test:all` **32/32** · adapters **106/106** (2 skip) · semgrep 0 · 0 secret diff ·
+vérif live Playwright : LOGIN 200, 0 erreur console, B7 couleurs computed OK, C4 7/7=7 IA,
+B5 0 underscore, B1 badge entier, B4 e2b/git/gh/boby_local/higgsfield FR en DB.
+Commit `c2289e9` (20 fichiers, +210/-76, 0 trailer IA). **Local, NON poussé.**
+
+### Écarts notés (honnêteté Règle #4)
+- **B4 PARTIEL** : « 100% FR » non atteint — ~85 descriptions (gmail/github Composio,
+  filesystem MCP distant) sont anglaises à la source externe. Couche de traduction = chantier.
+- **C5** : émojis sémantiques résiduels NON pictographiques laissés (→ ✓ ▾ ● dingbats/flèches,
+  hors « emoji »). NavDock legacy (hors UI claude) conserve ses émojis.
+
+### Écrans à RE-CAPTURER par Bibi (mes captures ≠ preuve)
+Discussions (hero 7 agents + chips), Projets (badge entier), Connecteurs (cartes groupées +
+E2B FR), Catalogue (titre), Réglages (7 IA + avatars colorés), Mémoire, Éditeur (clair),
++ un chat réel (composer ancré, dernier message visible, avatars colorés).
