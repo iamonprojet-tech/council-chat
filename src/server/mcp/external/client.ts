@@ -54,6 +54,16 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 // restant borné. Override possible par serveur via options.maxOutputBytes.
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 
+// Handshake MCP (stdio) : un serveur conforme (FastMCP, etc.) refuse toute
+// requête `tools/list`/`tools/call` AVANT la séquence d'initialisation
+// `initialize` → `notifications/initialized` (réponse -32602 "Received request
+// before initialization was complete"). On annonce la dernière version de
+// protocole connue ; le serveur négocie et renvoie la sienne (on ne l'impose
+// pas). Le transport HTTP/streamable reste sans handshake explicite (les
+// serveurs SSE rencontrés sont stateless-tolérants) → on ne touche pas ce chemin.
+const MCP_PROTOCOL_VERSION = "2025-06-18";
+const MCP_CLIENT_INFO = { name: "boby", version: "1.0.0" } as const;
+
 export class MCPExternalClient {
   private readonly transport: MCPExternalTransport;
   private readonly endpoint: string;
@@ -62,6 +72,8 @@ export class MCPExternalClient {
   private readonly timeoutMs: number;
   private readonly maxOutputBytes: number;
   private connected = false;
+  /** stdio uniquement : handshake `initialize`/`initialized` effectué. */
+  private initialized = false;
   private nextId = 1;
   private child: ChildProcessWithoutNullStreams | null = null;
   private stdoutBuffer = "";
@@ -102,6 +114,10 @@ export class MCPExternalClient {
     if (command.length === 0) return { ok: false, error: "stdio MCP command is empty" };
 
     const [file, ...args] = command;
+    // Nouveau process = nouvelle session MCP : on re-handshake (évite qu'un
+    // `initialized` périmé d'une session précédente fasse sauter l'initialize
+    // sur le nouveau child).
+    this.initialized = false;
     const child = spawn(file!, args, {
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
@@ -112,6 +128,17 @@ export class MCPExternalClient {
     child.stderr.on("data", (chunk: Buffer) => {
       this.lastStderr = (this.lastStderr + chunk.toString("utf8")).slice(-4096);
     });
+    // Listener 'error' OBLIGATOIRE sur stdin : une écriture sur un pipe dont le
+    // serveur a fermé l'extrémité de lecture (EPIPE — ex. process qui meurt
+    // juste après sa réponse `initialize`) émet un 'error' sur le Writable ;
+    // sans listener, Node le transforme en exception non gérée qui crashe tout
+    // le process hôte (DoS). Couvre les deux sites d'écriture (handshake +
+    // requestStdio). On déconnecte proprement et on rejette les requêtes en vol.
+    child.stdin.on("error", (err: Error) => {
+      this.connected = false;
+      this.lastStderr = (this.lastStderr + `\n[stdin error] ${err.message}`).slice(-4096);
+      this.rejectAll(err);
+    });
     child.once("exit", (code, signal) => {
       this.connected = false;
       this.rejectAll(
@@ -119,7 +146,7 @@ export class MCPExternalClient {
       );
     });
 
-    return await new Promise((resolve) => {
+    const spawned = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
       let settled = false;
       const settle = (result: { ok: boolean; error?: string }) => {
         if (settled) return;
@@ -141,6 +168,44 @@ export class MCPExternalClient {
         }
       }, 50).unref();
     });
+    if (!spawned.ok) return spawned;
+
+    // Handshake MCP obligatoire pour stdio (FastMCP refuse sinon tools/list).
+    try {
+      await this.handshakeStdio();
+    } catch (err) {
+      this.connected = false;
+      return { ok: false, error: `MCP initialize failed: ${(err as Error).message}` };
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Séquence d'initialisation MCP sur le canal stdio :
+   *   1. requête `initialize` (négociation de version + capabilities)
+   *   2. notification `notifications/initialized` (sans id, sans réponse)
+   * Idempotent : ne re-handshake pas si déjà initialisé.
+   */
+  private async handshakeStdio(): Promise<void> {
+    if (this.initialized) return;
+    await this.requestStdio({
+      jsonrpc: "2.0",
+      id: this.nextId++,
+      method: "initialize",
+      params: {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: MCP_CLIENT_INFO,
+      },
+    });
+    this.notifyStdio({ jsonrpc: "2.0", method: "notifications/initialized" });
+    this.initialized = true;
+  }
+
+  /** Écrit une notification JSON-RPC (sans id) sur stdin — aucune réponse attendue. */
+  private notifyStdio(notification: { jsonrpc: "2.0"; method: string; params?: unknown }): void {
+    if (!this.child) return;
+    this.child.stdin.write(`${JSON.stringify(notification)}\n`, "utf8");
   }
 
   isConnected(): boolean {
@@ -177,11 +242,13 @@ export class MCPExternalClient {
   async close(): Promise<void> {
     if (!this.child) {
       this.connected = false;
+      this.initialized = false;
       return;
     }
     const child = this.child;
     this.child = null;
     this.connected = false;
+    this.initialized = false;
     this.rejectAll(new Error("MCP external client closed"));
     if (child.exitCode !== null || child.killed) return;
     await new Promise<void>((resolve) => {
