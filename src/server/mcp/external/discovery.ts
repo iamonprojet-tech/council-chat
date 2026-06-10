@@ -1,6 +1,6 @@
 import { MCPExternalClient, type MCPToolDefinition } from "./client.ts";
+import { resolveMcpExternalToken } from "./oauth_link.ts";
 import {
-  decryptMcpExternalAuthToken,
   deleteMcpExternalServerTools,
   getMcpExternalServer,
   normalizeMcpExternalId,
@@ -41,7 +41,7 @@ export async function discoverTools(
   const client = new MCPExternalClient({
     transport: server.transport,
     endpoint: server.endpoint,
-    authToken: decryptMcpExternalAuthToken(server),
+    authToken: await resolveMcpExternalToken(server),
     allowInternalEndpoint: opts.allowInternalEndpoint,
   });
 

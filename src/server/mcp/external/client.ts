@@ -49,7 +49,10 @@ interface PendingRpc {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const DEFAULT_MAX_OUTPUT_BYTES = 256 * 1024;
+// Garde anti-DoS sur une réponse JSON-RPC unique. 1 Mo : un catalogue tools/list
+// réel peut être volumineux (ex. Higgsfield = 35 outils ≈ 274 Ko en SSE) tout en
+// restant borné. Override possible par serveur via options.maxOutputBytes.
+const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 
 export class MCPExternalClient {
   private readonly transport: MCPExternalTransport;
@@ -221,6 +224,12 @@ export class MCPExternalClient {
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${text.slice(0, 500)}`);
       }
+      // Streamable-HTTP : la réponse peut être encadrée en SSE (text/event-stream)
+      // au lieu d'un JSON brut. On parse alors les events "data: <json>".
+      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (contentType.includes("text/event-stream")) {
+        return parseSseJsonRpcResult(text, req.id);
+      }
       return parseJsonRpcResult(text, req.id);
     } catch (err) {
       if ((err as Error).name === "AbortError") {
@@ -289,7 +298,9 @@ export class MCPExternalClient {
   private httpHeaders(): Record<string, string> {
     const headers: Record<string, string> = {
       "content-type": "application/json",
-      accept: "application/json",
+      // Streamable-HTTP MCP : certains serveurs (ex. Higgsfield) répondent en
+      // text/event-stream et renvoient 406 si l'Accept ne le propose pas.
+      accept: "application/json, text/event-stream",
     };
     if (!this.authToken) return headers;
     if (/^(?:Bearer|Basic)\s+/i.test(this.authToken)) {
@@ -328,6 +339,50 @@ function parseJsonRpcResult(text: string, expectedId: number): unknown {
   }
   if (parsed.error) throw new Error(jsonRpcErrorMessage(parsed.error));
   return parsed.result;
+}
+
+/**
+ * Parse une réponse JSON-RPC encadrée en SSE (transport Streamable-HTTP).
+ *
+ * Format : events séparés par une ligne vide ; au sein d'un event, les lignes
+ * `data:` sont concaténées avec `\n` (spec SSE). On parse chaque event en
+ * JSON-RPC et on retient la réponse dont l'`id` correspond à la requête ;
+ * à défaut, la dernière réponse porteuse d'un `result`/`error`. Les lignes
+ * `event:`/`id:`/`retry:`/commentaires `:` sont ignorées.
+ */
+function parseSseJsonRpcResult(text: string, expectedId: number): unknown {
+  const events = text.split(/\r?\n\r?\n/);
+  let fallback: JsonRpcResponse | null = null;
+  let lastError: Error | null = null;
+  let sawData = false;
+  for (const ev of events) {
+    const dataLines: string[] = [];
+    for (const line of ev.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      dataLines.push(line.slice(5).replace(/^ /, ""));
+    }
+    if (dataLines.length === 0) continue;
+    sawData = true;
+    let parsed: JsonRpcResponse;
+    try {
+      parsed = JSON.parse(dataLines.join("\n")) as JsonRpcResponse;
+    } catch (err) {
+      lastError = new Error(`invalid JSON in SSE data: ${(err as Error).message}`);
+      continue;
+    }
+    const id = typeof parsed.id === "number" ? parsed.id : Number(parsed.id);
+    if (Number.isFinite(id) && id === expectedId) {
+      if (parsed.error) throw new Error(jsonRpcErrorMessage(parsed.error));
+      return parsed.result;
+    }
+    if (parsed.result !== undefined || parsed.error) fallback = parsed;
+  }
+  if (fallback) {
+    if (fallback.error) throw new Error(jsonRpcErrorMessage(fallback.error));
+    return fallback.result;
+  }
+  if (!sawData) throw new Error("SSE MCP response contained no data: payload");
+  throw lastError ?? new Error(`SSE MCP response missing JSON-RPC id ${expectedId}`);
 }
 
 function jsonRpcErrorMessage(error: { code?: number; message?: string; data?: unknown }): string {

@@ -5,7 +5,7 @@ import type { OAuthState } from "./types.ts";
 
 const originalFetch = globalThis.fetch;
 
-function testState(provider: "github" | "slack" | "notion"): OAuthState {
+function testState(provider: "github" | "slack" | "notion" | "higgsfield"): OAuthState {
   return {
     state: "state-test",
     user_id: "bibi",
@@ -26,6 +26,7 @@ beforeEach(() => {
   process.env.SLACK_OAUTH_CLIENT_SECRET = "slack-secret";
   process.env.NOTION_OAUTH_CLIENT_ID = "notion-client";
   process.env.NOTION_OAUTH_CLIENT_SECRET = "notion-secret";
+  process.env.HIGGSFIELD_OAUTH_CLIENT_ID = "hf-client";
 });
 
 afterEach(() => {
@@ -145,4 +146,54 @@ test("notion provider exchanges and refreshes with JSON body and Basic auth", as
   const refreshed = await oauthProviders.notion.refreshToken("nrt_refresh");
   assert.equal(refreshed.access_token, "secret_access_2");
   assert.equal(refreshed.refresh_token, "nrt_refresh_2");
+});
+
+test("higgsfield provider: public PKCE client, no client_secret in exchange/refresh", async () => {
+  assert.equal(oauthProviders.higgsfield.publicClient, true);
+  const authUrl = new URL(oauthProviders.higgsfield.buildAuthUrl(
+    testState("higgsfield"),
+    "https://myboby.org/api/oauth/callback/higgsfield",
+  ));
+  assert.equal(authUrl.origin + authUrl.pathname, "https://mcp.higgsfield.ai/oauth2/authorize");
+  assert.equal(authUrl.searchParams.get("client_id"), "hf-client");
+  assert.equal(authUrl.searchParams.get("scope"), "openid email offline_access");
+  assert.equal(authUrl.searchParams.get("code_challenge"), "challenge-test");
+  assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
+
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    assert.equal(String(url), "https://mcp.higgsfield.ai/oauth2/token");
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    assert.equal(headers.authorization, undefined); // client public : pas de Basic auth
+    const body = init?.body as URLSearchParams;
+    assert.equal(body.get("client_id"), "hf-client");
+    assert.equal(body.get("client_secret"), null); // jamais de secret
+    if (calls === 1) {
+      assert.equal(body.get("grant_type"), "authorization_code");
+      assert.equal(body.get("code"), "code-hf");
+      assert.equal(body.get("code_verifier"), "verifier-test");
+      return new Response(JSON.stringify({
+        access_token: "hf_access", token_type: "bearer", refresh_token: "hf_refresh",
+        expires_in: 86399, scope: "openid email offline_access",
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    assert.equal(body.get("grant_type"), "refresh_token");
+    assert.equal(body.get("refresh_token"), "hf_refresh");
+    return new Response(JSON.stringify({
+      access_token: "hf_access_2", token_type: "bearer", refresh_token: "hf_refresh_2",
+      expires_in: 86399,
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  const exchanged = await oauthProviders.higgsfield.exchangeCode(
+    "code-hf", "https://myboby.org/api/oauth/callback/higgsfield", "verifier-test",
+  );
+  assert.equal(exchanged.access_token, "hf_access");
+  assert.equal(exchanged.refresh_token, "hf_refresh");
+  assert.ok(exchanged.expires_at);
+
+  const refreshed = await oauthProviders.higgsfield.refreshToken("hf_refresh");
+  assert.equal(refreshed.access_token, "hf_access_2");
+  assert.equal(refreshed.refresh_token, "hf_refresh_2");
 });
