@@ -44,7 +44,7 @@ export class TavilyAdapter implements ToolAdapter {
     return [
       {
         name: "tavily.search",
-        description: "Web search via Tavily, returns ranked sources + snippets",
+        description: "Recherche web via Tavily : sources classées + extraits",
         requiredScopes: ["web:read"],
       },
     ];

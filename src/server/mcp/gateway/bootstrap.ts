@@ -6,6 +6,7 @@
 
 import { listKnownServers, getAdapter } from "./gateway.ts";
 import { upsertEntry, type ToolCategory, type InstallStatus } from "./tools_registry.ts";
+import { frToolDescription } from "./tool_descriptions_fr.ts";
 import type { McpServerId } from "./types.ts";
 import { db } from "../../db.ts";
 import { getCredentialValue } from "./credentials.ts";
@@ -230,7 +231,8 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
       upsertEntry({
         tool_id: tool.name,
         server_id: sid,
-        description: tool.description,
+        // Override FR pour les descriptions venant de serveurs externes EN.
+        description: frToolDescription(tool.name, tool.description),
         required_scopes: tool.requiredScopes,
         category,
         capabilities: [...baseCaps, ...extraCaps],
@@ -279,7 +281,8 @@ async function asyncRefreshAdaptersFromLive(): Promise<void> {
         upsertEntry({
           tool_id: tool.name,
           server_id: sid,
-          description: tool.description,
+          // Override FR (chemin async live : c'est ici qu'arrivent les 60+ gmail).
+          description: frToolDescription(tool.name, tool.description),
           required_scopes: tool.requiredScopes,
           category,
           capabilities: [...baseCaps, ...extraCaps],
