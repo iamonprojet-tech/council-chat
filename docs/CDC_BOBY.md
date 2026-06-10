@@ -3544,3 +3544,50 @@ marketplace `mcp_url` est indépendant (upsert externe + discovery) → non impa
 Streamable-HTTP branchable ; (3) convention oauth_link : serveur MCP externe dont l'id == un
 provider OAuth ET sans token statique → token du store (refresh auto). Reste : enable
 per-conversation (UX connecteur normale) ; vraie génération à 1 crédit = geste Bibi (gate financier).
+
+## Session 10-juin (soir) — deep-search câblé dans boby via MCP stdio (LIVE, Tor + web) — sur « les deux » Bibi
+
+Bibi : « câble deep-search … les deux » (Tor ET web classique). Câblé end-to-end, vérifié live (RÈGLE#4).
+
+**Bloqueur trouvé & corrigé (code)** : le client MCP externe stdio (`mcp/external/client.ts`) envoyait
+`tools/list` SANS la séquence d'init MCP → un serveur conforme (FastMCP : deep-search) rejette `-32602`
+("Received request before initialization was complete"). Le transport HTTP/SSE (Higgsfield) tolère, pas
+stdio. Fix : handshake `initialize` → `notifications/initialized` avant toute requête (stdio uniquement,
+HTTP inchangé). + durcissement (revue adversariale 3-lentilles) : listener `'error'` sur `child.stdin`
+(un serveur qui meurt juste après `initialize` provoquait un EPIPE non géré = crash du process hôte ;
+couvre aussi le `requestStdio` préexistant) ; reset `initialized` avant tout nouveau spawn. Branche
+`fix/mcp-stdio-handshake` (commit `c412bab`), 8/8 tests (handshake stdio + die-after-init), tsc/gitleaks/
+semgrep/pre-commit OK.
+
+**3 gates réglés** :
+1. Gate stdio RCE : `mcp.external.add_stdio_enabled=1` en DB prod (réversible `=0`).
+2. Sandbox systemd : drop-in `/etc/systemd/system/boby.service.d/deep-search.conf` →
+   `ReadWritePaths=/home/ubuntu/deep-search/logs` (+ `PYTHONDONTWRITEBYTECODE=1`). Sans ça, sous
+   `ProtectHome=read-only`, deep_search crashe à l'import (`open(logs/…jsonl,"a")` → EROFS).
+   daemon-reload + restart boby (health 200 en 3s).
+3. Tor/SearXNG : `~/deep-search` docker `searxng`+`tor` UP (healthy), `.env ENABLE_ONION=true` → « les deux » armés.
+
+**Enregistrement** : `POST /api/mcp/servers` (stdio, `…/.venv/bin/python -m deep_search.server`, cookie
+session) → serveur `deep-search` **ready, 3 outils** (`deep_search`, `connectors_status`, `tor_control_check`)
+dans `mcp_external_servers` + `tools_registry` (`mcp:deep-search.*`).
+
+**Vérif live** :
+- in-sandbox (process boby) : `/api/mcp/servers/deep-search/test` → ok, 3 outils ; `deep_search.jsonl`
+  écrit par le python spawné sous sandbox (RW prouvé).
+- capacité réelle : `connectors_status` → **21 connecteurs actifs** (tavily, searxng, perplexity,
+  onion_ahmia, hibp, maigret, arxiv, crtsh, urlscan, bluesky, hackernews…), 10 gated-off (clés absentes :
+  exa, dehashed, shodan, censys, virustotal…) ; `tor_control_check` → `is_tor:true`, exit IP réel
+  `192.42.116.59` (**Tor OK**) ; `deep_search(mode=auto)` → réponse FR sourcée 21KB citations [1]…[21] (**web OK**).
+
+**Limites / dette** :
+- Routes HTTP `/api/mcp/gateway/call` + `/api/tools/*` rejettent `mcp:*` (`isMcpServerId` = built-ins
+  seulement) → outils MCP externes (deep-search ET higgsfield) appelables uniquement via dispatch
+  in-process agent/council (`callTool` → `callExternalMcpTool`), pas par route UI directe. Gap connu, séparé.
+- deep_search spawné par boby hérite l'env Doppler ; `load_dotenv(override=False)` → clés partagées
+  (OPENROUTER…) viennent de boby, clés deep-search-spécifiques de son `.env`. Cohérent ici (mêmes clés/valides).
+- `protocolVersion` serveur non vérifiée (best-effort, OK pour stdio gated self-hosted).
+- Push origin/main EN ATTENTE : gitsign keyless impossible headless (§2 interdit push main non signé) →
+  PR `fix/mcp-stdio-handshake` ouverte, à merger par Bibi.
+
+**Prochaine étape** : merger la PR ; (optionnel) câbler `mcp:*` dans les routes HTTP UI ; (optionnel)
+onglet/commande recherche qui route vers `deep_search`.
