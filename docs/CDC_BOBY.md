@@ -3368,3 +3368,67 @@ Branche `feat/mission-e2e-live` → mergée sur `main` (`e379731`), front déplo
 tsc 0 · `vite build` OK (déployé, asset `index-Bow3ZI8l.js` servi 200) · test:web 6/6 · `make test`
 **32/32 dossiers** · pre-commit + semgrep + gitleaks-staged 0 · Codex APRÈS = **GREEN** (0 CRIT/HIGH/MED,
 1 LOW corrigée : double `load()` au mount → ref `lastTick`).
+
+---
+
+## Session 2026-06-09→10 — « vérifie le design, remets tout en place » : audit UI live + 2 causes racines fermées
+
+Demande Bibi : « verfie le design de boby sur le site il y a des erreurs verfie tout
+et remets tout en place ». Session interrompue par limite (reprise au matin du 10-juin).
+
+### Audit
+Audit visuel exhaustif de myboby.org via orchestration (97 agents, 10 finders parallèles
+desktop/mobile/sombre/interactions/données/FR/fonts/code + vérification adversariale par
+finding) → **83 findings confirmés, 4 rejetés**. 26 captures authentifiées (12 vues ×
+desktop+mobile).
+
+### 2 causes racines (le gros de la dégradation)
+1. **CSP `style-src 'self'` bloquait TOUTES les Google Fonts** → toute la typo « claude.ai »
+   retombait en police système (cause #1 du « design cassé » visible). Fix souverain sans
+   toucher la CSP : **24 woff2 self-hostés** (Hanken Grotesk, Newsreader, Geist, Inter,
+   JetBrains Mono ; subsets latin+latin-ext, versions figées gwfh) sous `src/web/public/fonts/`
+   + `fonts.css`, `<link>` Google retirés d'`index.html`. `public/` copié verbatim par Vite
+   (pas de hash), servi à `/fonts/`, couvert par `font-src 'self'`. **Zéro requête tierce.**
+2. **`/api/tools/registry` = endpoint fantôme depuis v0.96** : référencé par l'UI
+   (`api.listTools`/`listPendingTools`) mais JAMAIS câblé côté serveur → tombait sur le
+   catch-all `/api/tools/:tool_id` = 404 « tool not found ». La section « Clés API héritées »
+   n'a donc jamais affiché de données. Fix : **route statique** dans `routes_v2.ts` (mappe
+   `listAll()` → `ToolRegistryItem`, filtre `?status=`). Prouvé via `app.inject` :
+   200 + shape OK + `?status=pending` filtré + `NOT_CATCHALL=true` (statique prime sur
+   paramétrique). Live authentifié : **200, 145 tools, 20 pending**.
+
+### Autres correctifs (sous-agents + main)
+- **Login restylé** thème clair (`login.css`) — fin de l'écran sombre legacy.
+- **@Tous (mention menu @)** : `onSelectAllStrict` (sélection stricte, jamais toggle) — l'envoi
+  devenait silencieusement impossible quand tout était déjà coché. Chip toggle `@Tous` conservé.
+- **Éditeur plein-écran** : fin du clamp 760px (`:not(--full)`).
+- **Tokens sombres manquants** (`primary-tint`/`success`/`danger`/`idle`/`amber-text`) →
+  états actifs lisibles en mode sombre.
+- **Pilule filtre active « Tous »** : `:not()` chaînés → texte lisible sur corail (était gris).
+- **Chips mentions en wrap** (la ligne défilante clippait la dernière pill).
+- **Sidebar mobile off-canvas** (hamburger + backdrop), palette ⌘K + toasts dans le scope
+  `.bclaude` (héritent du thème), heure en tête des titres de conv.
+- **Cohérence FR** : nav (Discussions/Runs agentiques/Catalogue/Ordres de travail/Réglages…),
+  catalogue connecteurs (`catalog.ts`), panneaux secondaires, page mémoire.
+
+### Déploiement
+Build validé dans dossier jetable → **rsync atomique** `/tmp/boby-build-validate/ → dist/web/`
+(`--delete`, réutilise l'artefact exact testé, fenêtre vide minimale) → `systemctl restart
+boby.service` (MainPID 160685) pour la route serveur. Front : `index-Bj2qdr_t.js`, 24 woff2.
+
+### Vérifs (Règle #4)
+`tsc --noEmit` 0 · `vite build` OK · **test:all 32/32 dossiers** · gateway 60/60 + web 6/6 ·
+semgrep `routes_v2.ts` 0 finding · `git diff` 0 secret · **vérif live Playwright authentifiée** :
+LOGIN 200, REGISTRY authed 200 (145 tools, shape OK, pending 20), **fonts chargées** (Hanken
+Grotesk/Newsreader/Inter/JetBrains Mono), **0 erreur console, 0 requête 4xx** (plus de 404
+fonts ni API), 7 vues OK. Captures relues une par une (login/chats/connecteurs/catalogue/
+mémoire/réglages) : design cohérent, lisible, FR.
+
+Commit `0dc75ed` (45 fichiers, +674/-173, 0 trailer IA). **Local, NON poussé** (attend « push »
+Bibi — le design est déjà live via le déploiement dist/web + restart).
+
+### Dette / limites notées
+- Descriptions des tools du registry (cartes « Clés API héritées ») restent en EN (données du
+  champ `description`, pas l'UI) — gap FR niveau data, non bloquant.
+- 4 findings audit rejetés en vérif adversariale (non corrigés à dessein).
+- gitleaks plein-arbre 201 leaks = dette `mythos/war_machine/*.log` préexistante (inchangée).
