@@ -3503,3 +3503,12 @@ Commit `c2289e9` (20 fichiers, +210/-76, 0 trailer IA). **Local, NON poussé.**
 Discussions (hero 7 agents + chips), Projets (badge entier), Connecteurs (cartes groupées +
 E2B FR), Catalogue (titre), Réglages (7 IA + avatars colorés), Mémoire, Éditeur (clair),
 + un chat réel (composer ancré, dernier message visible, avatars colorés).
+
+### Suite 10-juin — B4 « 100% FR » FINALISÉ (sur « oui » Bibi)
+Les ~85 descriptions externes (gmail 64/github 12/filesystem 14 via Composio/MCP) sont
+remplacées par des FR concises au point d'upsert : `tool_descriptions_fr.ts` (map tool_id→FR
++ `frToolDescription`) câblée dans les 2 upserts de `gateway/bootstrap.ts` (sync + async live).
++ tavily traduit à la source. **145/145 descriptions FR** (vérifié DB + `/api/tools/registry`
+live : GMAIL_SEND_EMAIL « Envoie un email… », GITHUB_CREATE_A_PULL_REQUEST « Crée une pull
+request… »). **B4 = FAIT** (n'est plus PARTIEL). tsc 0 · test:all 32/32 · gateway 60/60 ·
+semgrep 0. Commit `a053d67`. **Poussé origin/main** (avec c2289e9+8bedf91 itération 2).
