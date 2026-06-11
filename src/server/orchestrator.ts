@@ -101,7 +101,7 @@ async function computeGroundingSystem(
     conversationId,
     sourceCount: g.sourceCount,
     flagged: g.flagged,
-  } as unknown as Parameters<Emit>[0]);
+  });
   return g.block;
 }
 

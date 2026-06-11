@@ -164,6 +164,18 @@ test("buildSearchGroundingBlock — injection au-delà de l'ancien cap (300c) es
   assert.ok(g!.block.includes(UNTRUSTED_TOOL_OUTPUT_GUARD));
 });
 
+test("buildSearchGroundingBlock — synthèse géante n'évince pas les sources/URLs (audit Codex)", async () => {
+  // Régression du 2e audit Codex : un slice global jetait les sources si answer_fr
+  // était long. Avec le cap PAR CHAMP, l'URL de la source survit toujours.
+  const dispatch = async () =>
+    okResult({ answer_fr: "X".repeat(20000), sources: [{ title: "SRC", url: "https://important.example", snippet: "s" }] });
+  const g = await buildSearchGroundingBlock("cherche", {}, { dispatch: dispatch as never });
+  assert.ok(g);
+  assert.equal(g!.sourceCount, 1);
+  assert.ok(g!.block.includes("https://important.example"));
+  assert.ok(g!.block.includes("[1]"));
+});
+
 test("buildSearchGroundingBlock — réponse sans sources : sourceCount 0, pas de section Sources", async () => {
   const dispatch = async () => okResult({ answer_fr: "Synthèse seule.", sources: [] });
   const g = await buildSearchGroundingBlock("cherche", {}, { dispatch: dispatch as never });

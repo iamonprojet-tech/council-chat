@@ -32,10 +32,13 @@ import type { RouterDecision } from "./brain_router.ts";
 const DEEP_SEARCH_TOOL_ID = "mcp:deep-search.deep_search";
 const DEFAULT_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_SOURCES = 8;
-// Budget tokens du bloc injecté : on borne la taille TOTALE *après* scan +
-// neutralisation (jamais une troncature par champ AVANT le scan — cf.
-// buildSearchGroundingBlock, revue adversariale).
-const TOTAL_BLOCK_CAP = 6000;
+// Caps PAR CHAMP (synthèse / titre / extrait). Chaque champ UNTRUSTED est scanné
+// à PLEINE LONGUEUR puis tronqué (jamais l'inverse → une injection ne se cache pas
+// au-delà du cap) ; un cap par champ (pas un slice global) garantit qu'une synthèse
+// longue n'évince jamais les sources/URLs (audit Codex).
+const ANSWER_CAP = 1500;
+const SNIPPET_CAP = 280;
+const TITLE_CAP = 200;
 
 /** N'injecte que des URLs http(s) : écarte javascript:/data:/file:/vbscript:… */
 function isSafeHttpUrl(u: string): boolean {
@@ -262,10 +265,22 @@ export async function buildSearchGroundingBlock(
   const identity = parsed.identity.slice(0, max);
   const totalCount = clearnet.length + onion.length + leak.length + identity.length;
 
+  // SÉCU : chaque champ UNTRUSTED (synthèse, titre, extrait) est scanné À PLEINE
+  // LONGUEUR puis tronqué — la troncature porte sur du texte DÉJÀ neutralisé,
+  // jamais l'inverse (une injection ne se cache pas au-delà du cap). Cap PAR CHAMP
+  // (pas de slice global) ⇒ une synthèse longue n'évince jamais les sources/URLs
+  // (audit Codex). Le préambule de garde couvre le résiduel "suspicious". Les URLs
+  // sont déjà validées (http(s)/.onion, schémas piégés écartés) à l'extraction.
+  let flagged = false;
+  const safeCap = (s: string, cap: number): string => {
+    const scan = scanToolOutput(s);
+    flagged = flagged || scan.flagged;
+    return neutralizeToolOutput(s, scan).slice(0, cap);
+  };
+
   const lines: string[] = [];
-  // Contenu COMPLET, non tronqué (la troncature vient APRÈS le scan, plus bas).
   if (parsed.answer_fr) {
-    lines.push(`Synthèse de la recherche :\n${parsed.answer_fr}`);
+    lines.push(`Synthèse de la recherche :\n${safeCap(parsed.answer_fr, ANSWER_CAP)}`);
   }
   // Index de citation CONTINU à travers les sections (clearnet → onion → leak → identité).
   let n = 0;
@@ -274,8 +289,9 @@ export async function buildSearchGroundingBlock(
     lines.push(label);
     for (const s of items) {
       n += 1;
-      const snippet = s.snippet.replace(/\s+/g, " ");
-      lines.push(`[${n}] ${s.title || s.url}${s.url ? ` — ${s.url}` : ""}${snippet ? `\n${snippet}` : ""}`);
+      const title = safeCap(s.title || s.url, TITLE_CAP);
+      const snippet = safeCap(s.snippet.replace(/\s+/g, " "), SNIPPET_CAP);
+      lines.push(`[${n}] ${title}${s.url ? ` — ${s.url}` : ""}${snippet ? `\n${snippet}` : ""}`);
     }
   };
   renderSection("Sources (clearnet) :", clearnet);
@@ -286,22 +302,13 @@ export async function buildSearchGroundingBlock(
   );
   renderSection("Findings fuites/leaks :", leak);
   renderSection("Findings identité/OSINT :", identity);
-  const raw = lines.join("\n\n");
 
-  // SÉCU (revue adversariale) : on scanne le contenu COMPLET *avant* toute
-  // troncature — sinon une injection placée au-delà d'un cap échapperait au
-  // détecteur. On neutralise les spans "dangerous", PUIS on borne la taille
-  // totale (la troncature porte sur du texte déjà neutralisé, jamais l'inverse).
-  // Le préambule de garde couvre le résiduel "suspicious" (politique standard
-  // boby, cf. tool_output_guard.ts).
-  const scan = scanToolOutput(raw);
-  const safe = neutralizeToolOutput(raw, scan).slice(0, TOTAL_BLOCK_CAP);
   const block =
     `${UNTRUSTED_TOOL_OUTPUT_GUARD}\n\n` +
     `[Recherche web LIVE (deep_search) — ${totalCount} source(s)/finding(s). ` +
     `Appuie ta réponse sur ces sources et CITE-les en [n] avec leur URL. ` +
     `Si l'information demandée n'y figure pas, dis-le explicitement plutôt que d'inventer.]\n\n` +
-    safe;
+    lines.join("\n\n");
 
   try {
     insertAuditEvent("answer.search_grounding", "deep-search", {
@@ -309,8 +316,7 @@ export async function buildSearchGroundingBlock(
       onion_count: onion.length,
       leak_count: leak.length,
       identity_count: identity.length,
-      flagged: scan.flagged,
-      verdict: scan.verdict,
+      flagged,
       query_sha256: sha256(text),
       query_len: text.length,
     });
@@ -318,5 +324,5 @@ export async function buildSearchGroundingBlock(
     /* l'audit ne doit jamais casser le grounding */
   }
 
-  return { block, sourceCount: totalCount, flagged: scan.flagged };
+  return { block, sourceCount: totalCount, flagged };
 }
