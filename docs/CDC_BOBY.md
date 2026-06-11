@@ -3629,3 +3629,17 @@ réversible), `needsSearchGrounding` (déclencheurs actualité/prix/OSINT/CJK + 
 
 **État** : code prêt, gated OFF. **Activation = `setSetting answer.search_grounding.enabled true` + restart boby**
 (le process tourne depuis 10-juin, n'a pas le nouveau code). En attente du « go » Bibi pour activer.
+
+---
+
+## Session 11-juin (soir, suite) — council ancré sur deep_search + trigger durci (audit Codex itératif)
+
+**Sur « le council est nul à chier » (Qwen) → grounding du chemin réponse + élargissement du déclencheur, validés Codex.**
+
+- **Constat** : sur « trouvez moi le meilleur qwen 3.6 27b … vérifier le web » le council a halluciné (4/8 IA timeout 120s ; MiniMax a nié l'existence d'un modèle post-cutoff RÉEL — Qwen3.6-27B, dense, avril 2026, Apache 2.0, 256K). deep_search en standalone a ramené la vérité (HF/qwen.ai/CSDN/Reddit). Le grounding n'avait pas fired : `needsSearchGrounding` ratait « trouvez » (`\btrouve\b`) + pas de signal reco/modèle.
+- **Fix trigger** (`answer_grounding.ts`) : verbes toutes conjugaisons (cherch/trouve/vérifi/fouille\w*), superlatif de puissance en stems accent-safe, huggingface/leaderboard/SOTA, et tokens AMBIGUS (meilleur/lequel/comparer/classement) **uniquement couplés à une entité externe** (RECO ∧ ENTITY) pour ne pas sur-déclencher sur le raisonnement/code. **Codex CLI : NO-GO ×2 (over-triggers réels : best effort, top-level await, comparaison de chaînes, meilleure façon de gérer les erreurs…) → GO au round 3.** Commit `a1bec9c`.
+- **Bug prod corrigé** : la garde `BOBY_DB_PATH` inline des tests était hoistée trop tard (ESM) → `node --test` sans env écrivait dans `data/council.sqlite` (les runs de revue Codex ont flippé le flag). Extraite en 1er import `src/server/test_helpers/force_test_db.ts`. Prouvé : run sans env ne mute plus la prod. Commit `a947e21`.
+- **Activation** : `answer.search_grounding.enabled=true` (restauré après le flip), boby restart (PID courant), health 200. Grounding LIVE dans les modes `direct`/`boby`.
+- **Qwen3.6-27B documenté** (deep_search) : Q4_K_M ~16.8 GB (RTX 4090 OK), BF16 55.6 GB, MTP ~160 tok/s ; sur 2× RTX PRO 6000 96GB → FP8 pleine qualité + 256K contexte large. Fine-tune = QLoRA Unsloth + corpus cyber/code + 5-10% data générale (anti-forgetting). = décision « cerveau local 27-32B + spécialiste cyber ».
+
+**Reste** : (1) preuve e2e UI = Bibi pose une question (auth) → je confirme le firing serveur ; (2) branche `feat/answer-search-grounding` (10 commits) NON poussée main (gitsign headless) ; (3) front non re-buildé (badge « 🔎 » s'activera au prochain build) ; (4) pipeline fine-tune Qwen = en attente go.
