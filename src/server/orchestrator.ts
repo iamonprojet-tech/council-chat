@@ -41,6 +41,11 @@ import { runEngine } from "./engine/run_engine.ts";
 import { isEngineEnabled } from "./engine/config.ts";
 import { routeAndRun } from "./router/route_and_run.ts";
 import { buildExpertLens } from "./council/brain_router.ts";
+import {
+  isAnswerGroundingEnabled,
+  needsSearchGrounding,
+  buildSearchGroundingBlock,
+} from "./council/answer_grounding.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -566,8 +571,31 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         canAct: isEngineEnabled(),
         runAct: () =>
           runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
-        runAnswer: (decision) =>
-          Promise.all(
+        runAnswer: async (decision) => {
+          // GROUNDING deep_search (gated `answer.search_grounding.enabled`) — sur une
+          // question de recherche (actualité/web/Asie/OSINT) on lance deep_search AVANT
+          // le council et on injecte les sources (neutralisées + gardées anti-injection)
+          // en tête du system prompt → réponses SOURCÉES au lieu de la mémoire LLM.
+          // Best-effort : OFF / non-pertinent / échec ⇒ groundBlock undefined, council
+          // strictement inchangé (0 régression).
+          let groundBlock: string | undefined;
+          if (isAnswerGroundingEnabled() && needsSearchGrounding(text, decision)) {
+            const g = await buildSearchGroundingBlock(text, { conversationId, signal });
+            if (g) {
+              groundBlock = g.block;
+              emit({
+                type: "search.grounding",
+                conversationId,
+                sourceCount: g.sourceCount,
+                flagged: g.flagged,
+              } as unknown as Parameters<Emit>[0]);
+            }
+          }
+          // system = [grounding] + [lentilles experts du cerveau (PR#2)]. undefined si
+          // ni l'un ni l'autre ⇒ buildExpertLens(null)=undefined ⇒ council inchangé.
+          const lens = buildExpertLens(decision);
+          const system = [groundBlock, lens].filter(Boolean).join("\n\n") || undefined;
+          await Promise.all(
             participants.map((c) =>
               runConnector(
                 c,
@@ -577,9 +605,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
                   history: priorHistory,
                   contextPath,
                   signal,
-                  // PR#2 — lentilles d'experts choisies par le cerveau (undefined
-                  // si flag OFF / aucun expert ⇒ council inchangé).
-                  system: buildExpertLens(decision),
+                  system,
                   // tools-dans-chat — outils suggérés par le cerveau, priorisés
                   // (advisory) dans la section Agency du prompt. decision=null
                   // (flag OFF) ⇒ undefined ⇒ buildAgencySection inchangé.
@@ -592,7 +618,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
                 true, // parseProposal
               ),
             ),
-          ).then(() => {}),
+          );
+        },
       });
     } else if (mode === "agentique") {
       // Onglet Agentique (30-mai) — boucle self-healing (function-calling natif),

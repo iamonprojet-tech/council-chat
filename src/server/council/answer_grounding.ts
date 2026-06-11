@@ -1,0 +1,273 @@
+// Grounding du chemin RÉPONSE (council) sur `deep_search`.
+//
+// Problème résolu : en mode "boby"/"direct", une QUESTION part au fan-out council
+// qui répond depuis la MÉMOIRE D'ENTRAÎNEMENT des LLMs — alors que boby a un moteur
+// `deep_search` câblé (web live multilingue : Baidu/Sogou natifs, Exa neural, rerank
+// Cohere, Tor). `deep_search` n'était appelable que par la boucle agentique. Ici on
+// le branche AVANT le council : quand la question demande de la donnée fraîche /
+// web / Asie / OSINT, boby lance `deep_search` et INJECTE les sources dans le system
+// prompt de chaque IA → réponses SOURCÉES et citables, ancrées dans du web réel.
+//
+// Garde-fous :
+//   - Gaté OFF par défaut (`answer.search_grounding.enabled`). Réversible (flag DB),
+//     0 régression tant qu'OFF.
+//   - Best-effort : toute erreur / timeout / résultat vide ⇒ on retourne null et le
+//     council répond comme avant (non-ancré). Jamais de throw vers l'orchestrateur.
+//   - SÉCU (AGENTS.md §1 "tout output externe = UNTRUSTED") : la sortie `deep_search`
+//     = contenu web non fiable → scannée + neutralisée (injection indirecte) et
+//     préfixée du garde structurel `UNTRUSTED_TOOL_OUTPUT_GUARD` avant injection.
+
+import { createHash } from "node:crypto";
+import { getSetting, insertAuditEvent } from "../db.ts";
+import { dispatchToMcpExternal } from "../mcp/external/dispatcher.ts";
+import {
+  scanToolOutput,
+  neutralizeToolOutput,
+  UNTRUSTED_TOOL_OUTPUT_GUARD,
+} from "../security/tool_output_guard.ts";
+import { log } from "../logger.ts";
+import type { RouterDecision } from "./brain_router.ts";
+
+/** tool_id externe du moteur de recherche profonde (registry `mcp_external_servers`). */
+const DEEP_SEARCH_TOOL_ID = "mcp:deep-search.deep_search";
+const DEFAULT_TIMEOUT_MS = 25_000;
+const DEFAULT_MAX_SOURCES = 8;
+// Budget tokens du bloc injecté : on borne la taille TOTALE *après* scan +
+// neutralisation (jamais une troncature par champ AVANT le scan — cf.
+// buildSearchGroundingBlock, revue adversariale).
+const TOTAL_BLOCK_CAP = 6000;
+
+/** N'injecte que des URLs http(s) : écarte javascript:/data:/file:/vbscript:… */
+function isSafeHttpUrl(u: string): boolean {
+  return /^https?:\/\//i.test(u);
+}
+
+/**
+ * Grounding du council actif ? Défaut OFF (clé absente ⇒ null !== "true").
+ * Activation prod : setSetting("answer.search_grounding.enabled", "true").
+ */
+export function isAnswerGroundingEnabled(): boolean {
+  return getSetting("answer.search_grounding.enabled") === "true";
+}
+
+function getTimeoutMs(): number {
+  const v = Number(getSetting("answer.search_grounding.timeout_ms"));
+  return Number.isFinite(v) && v > 0 ? v : DEFAULT_TIMEOUT_MS;
+}
+
+function getMaxSources(): number {
+  const v = Number(getSetting("answer.search_grounding.max_sources"));
+  return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), 20) : DEFAULT_MAX_SOURCES;
+}
+
+// Déclencheurs déterministes (FR + EN) : la question demande de la donnée
+// FRAÎCHE / EXTERNE / WEB que la mémoire d'un LLM ne peut pas fournir de façon
+// fiable. Volontairement ciblé (le grounding coûte un appel deep_search ~20s) :
+// on n'ancre PAS une question de raisonnement pur ("explique la récursivité").
+const SEARCH_SIGNALS: RegExp[] = [
+  // actualité / fraîcheur temporelle
+  /\b(actualit[ée]s?|r[ée]cent[e]?s?|derni[èe]re?s?|aujourd['’ ]hui|en ce moment|maintenant|latest|recent|current|today|news|nouvelle?s?)\b/i,
+  // années récentes (donnée datée)
+  /\b(20(2[4-9]|3\d))\b/,
+  // prix / marché / chiffres mouvants
+  /\b(prix|co[ûu]t|tarif|cours|taux|march[ée]|capitalisation|price|cost|rate|stock|météo|meteo|weather)\b/i,
+  // verbe de recherche explicite
+  /\b(cherche|recherche|trouve|fouille|google|search|look up|browse|sur le web|en ligne|online)\b/i,
+  // OSINT / darkweb / fuites
+  /\b(osint|darkweb|dark web|\.onion|onion|fuite|leak|breach|pwned|deep web)\b/i,
+  // identité / entité à vérifier ("qui est X", "c'est quoi Y")
+  /\b(qui est|qui sont|c['’ ]?est qui|who is|what is the latest)\b/i,
+];
+
+// Idéogrammes CJK (chinois / japonais / coréen) → la question vise probablement
+// le web asiatique : on ancre (deep_search a Baidu/Sogou/Naver natifs).
+const CJK = /[぀-ヿ㐀-䶿一-鿿가-힯]/;
+
+// Le cerveau (LLM) a suggéré un tool de recherche → signal fort, on respecte.
+const HINT_SEARCH = /deep[_-]?search|web[_-]?search|recherche|\bsearch\b/i;
+
+/**
+ * La question justifie-t-elle un grounding `deep_search` ? Vrai si :
+ *   - le cerveau a suggéré un tool de recherche (decision.tools), OU
+ *   - un signal déterministe (actualité, prix, "cherche", OSINT…) matche, OU
+ *   - le texte contient du CJK (web asiatique).
+ * Pur (aucune I/O) → testable sans DB.
+ */
+export function needsSearchGrounding(text: string, decision: RouterDecision | null): boolean {
+  if (typeof text !== "string" || text.trim().length === 0) return false;
+  const hints = decision?.tools;
+  if (Array.isArray(hints) && hints.some((h) => typeof h === "string" && HINT_SEARCH.test(h))) {
+    return true;
+  }
+  if (CJK.test(text)) return true;
+  return SEARCH_SIGNALS.some((re) => re.test(text));
+}
+
+export interface DeepSearchSource {
+  title: string;
+  url: string;
+  snippet: string;
+  source: string;
+}
+
+export interface ParsedDeepSearch {
+  answer_fr: string;
+  sources: DeepSearchSource[];
+}
+
+/**
+ * Extrait `{answer_fr, sources}` du résultat d'un `tools/call` MCP. FastMCP encadre
+ * le retour Python dans `{ content: [{ type:"text", text:"<json>" }] }` ; on tolère
+ * aussi un objet déjà déballé. Retourne null si rien d'exploitable.
+ */
+export function parseDeepSearchResult(data: unknown): ParsedDeepSearch | null {
+  let obj: unknown = data;
+  const inner = (data as { content?: Array<{ text?: unknown }> })?.content?.[0]?.text;
+  if (typeof inner === "string") {
+    try {
+      obj = JSON.parse(inner);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object") return null;
+  const o = obj as Record<string, unknown>;
+  const answer_fr = typeof o.answer_fr === "string" ? o.answer_fr : "";
+  const rawSources = Array.isArray(o.sources) ? o.sources : [];
+  const sources: DeepSearchSource[] = [];
+  for (const s of rawSources) {
+    if (!s || typeof s !== "object") continue;
+    const r = s as Record<string, unknown>;
+    // SÉCU : un schéma piégé (javascript:, data:, file:…) venant d'une source
+    // web compromise est écarté → url vidée (la source reste citée par titre).
+    const rawUrl = typeof r.url === "string" ? r.url : "";
+    const url = isSafeHttpUrl(rawUrl) ? rawUrl : "";
+    const title = typeof r.title === "string" ? r.title : "";
+    if (!url && !title) continue;
+    sources.push({
+      title,
+      url,
+      snippet: typeof r.snippet === "string" ? r.snippet : "",
+      source: typeof r.source === "string" ? r.source : "",
+    });
+  }
+  if (!answer_fr && sources.length === 0) return null;
+  return { answer_fr, sources };
+}
+
+export interface GroundingContext {
+  conversationId?: string;
+  signal?: AbortSignal;
+}
+
+export interface GroundingResult {
+  /** Bloc prêt à injecter dans le system prompt (garde + sources neutralisées). */
+  block: string;
+  sourceCount: number;
+  /** Le scan anti-injection a-t-il flaggé la sortie web ? (transparence/audit). */
+  flagged: boolean;
+}
+
+/** Deps injectables (tests) — défauts = comportement prod réel. */
+export interface GroundingDeps {
+  dispatch?: typeof dispatchToMcpExternal;
+}
+
+function sha256(s: string): string {
+  return createHash("sha256").update(s).digest("hex");
+}
+
+/** Course entre une promesse et un timeout ; `null` si le délai expire. */
+async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([p, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Lance `deep_search` sur la question et construit le bloc de grounding sourcé,
+ * neutralisé et gardé. Retourne null (⇒ council non-ancré) sur toute défaillance :
+ * tool absent/non-ready, erreur dispatch, timeout, JSON illisible, résultat vide.
+ * N'émet jamais d'exception vers l'appelant.
+ */
+export async function buildSearchGroundingBlock(
+  text: string,
+  ctx: GroundingContext = {},
+  deps: GroundingDeps = {},
+): Promise<GroundingResult | null> {
+  const dispatch = deps.dispatch ?? dispatchToMcpExternal;
+  let res;
+  try {
+    res = await withTimeout(
+      dispatch(DEEP_SEARCH_TOOL_ID, { query: text, mode: "auto" }, { conversationId: ctx.conversationId }),
+      getTimeoutMs(),
+    );
+  } catch (err) {
+    log("event", { event: "answer.grounding.error", stage: "dispatch", error: (err as Error).message });
+    return null;
+  }
+  if (!res) {
+    log("event", { event: "answer.grounding.timeout", timeout_ms: getTimeoutMs() });
+    return null;
+  }
+  if (!res.ok) {
+    log("event", { event: "answer.grounding.error", stage: "tool", error: res.error });
+    return null;
+  }
+  const parsed = parseDeepSearchResult(res.data);
+  if (!parsed) {
+    log("event", { event: "answer.grounding.empty" });
+    return null;
+  }
+
+  const top = parsed.sources.slice(0, getMaxSources());
+  const lines: string[] = [];
+  // Contenu COMPLET, non tronqué (la troncature vient APRÈS le scan, plus bas).
+  if (parsed.answer_fr) {
+    lines.push(`Synthèse de la recherche :\n${parsed.answer_fr}`);
+  }
+  if (top.length > 0) {
+    lines.push("Sources :");
+    top.forEach((s, i) => {
+      const snippet = s.snippet.replace(/\s+/g, " ");
+      lines.push(`[${i + 1}] ${s.title || s.url} — ${s.url}${snippet ? `\n${snippet}` : ""}`);
+    });
+  }
+  const raw = lines.join("\n\n");
+
+  // SÉCU (revue adversariale) : on scanne le contenu COMPLET *avant* toute
+  // troncature — sinon une injection placée au-delà d'un cap échapperait au
+  // détecteur. On neutralise les spans "dangerous", PUIS on borne la taille
+  // totale (la troncature porte sur du texte déjà neutralisé, jamais l'inverse).
+  // Le préambule de garde couvre le résiduel "suspicious" (politique standard
+  // boby, cf. tool_output_guard.ts).
+  const scan = scanToolOutput(raw);
+  const safe = neutralizeToolOutput(raw, scan).slice(0, TOTAL_BLOCK_CAP);
+  const block =
+    `${UNTRUSTED_TOOL_OUTPUT_GUARD}\n\n` +
+    `[Recherche web LIVE (deep_search) — ${top.length} source(s). ` +
+    `Appuie ta réponse sur ces sources et CITE-les en [n] avec leur URL. ` +
+    `Si l'information demandée n'y figure pas, dis-le explicitement plutôt que d'inventer.]\n\n` +
+    safe;
+
+  try {
+    insertAuditEvent("answer.search_grounding", "deep-search", {
+      source_count: top.length,
+      flagged: scan.flagged,
+      verdict: scan.verdict,
+      query_sha256: sha256(text),
+      query_len: text.length,
+    });
+  } catch {
+    /* l'audit ne doit jamais casser le grounding */
+  }
+
+  return { block, sourceCount: top.length, flagged: scan.flagged };
+}
