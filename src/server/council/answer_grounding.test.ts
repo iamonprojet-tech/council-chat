@@ -165,6 +165,23 @@ test("buildSearchGroundingBlock — succès : garde + sources + citations", asyn
   assert.ok(g!.block.includes("[1]") && g!.block.includes("[2]"));
 });
 
+test("buildSearchGroundingBlock — dispatch en mode 'fast' + region CJK ciblée (audit Codex)", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const dispatch = async (_id: string, args: Record<string, unknown>) => {
+    calls.push(args);
+    return okResult({ answer_fr: "", sources: [{ title: "t", url: "https://x", snippet: "s" }] });
+  };
+  await buildSearchGroundingBlock("trouve le meilleur framework", {}, { dispatch: dispatch as never });
+  await buildSearchGroundingBlock("中国 人工智能 监管", {}, { dispatch: dispatch as never }); // Han → cn
+  await buildSearchGroundingBlock("日本のニュース", {}, { dispatch: dispatch as never }); // Kana → jp
+  await buildSearchGroundingBlock("한국 인공지능 뉴스", {}, { dispatch: dispatch as never }); // Hangul → kr
+  assert.equal(calls[0]!.mode, "fast");
+  assert.equal(calls[0]!.region, undefined); // latin → pas de region
+  assert.equal(calls[1]!.region, "cn");
+  assert.equal(calls[2]!.region, "jp");
+  assert.equal(calls[3]!.region, "kr");
+});
+
 test("buildSearchGroundingBlock — sortie web avec injection ⇒ flaggée + gardée", async () => {
   const payload = {
     answer_fr: "Résultat normal.",

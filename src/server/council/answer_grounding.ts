@@ -116,6 +116,16 @@ const ENTITY_CONTEXT =
 // le web asiatique : on ancre (deep_search a Baidu/Sogou/Naver natifs).
 const CJK = /[぀-ヿ㐀-䶿一-鿿가-힯]/;
 
+// Locale ciblée pour une requête CJK : Hangul→Corée (Naver), Kana→Japon (Naver),
+// Han→Chine (Baidu/Sogou). Audit Codex : ne PAS envoyer du JP/KR en locale 'cn'.
+// Kana/Hangul tranchent d'abord (distinctifs) ; Han pur défaut 'cn' (kanji-seul rare).
+function cjkRegion(text: string): "cn" | "jp" | "kr" | undefined {
+  if (/[가-힯]/.test(text)) return "kr"; // Hangul
+  if (/[぀-ヿ]/.test(text)) return "jp"; // Hiragana / Katakana
+  if (/[一-鿿㐀-䶿]/.test(text)) return "cn"; // Han
+  return undefined;
+}
+
 // Le cerveau (LLM) a suggéré un tool de recherche → signal fort, on respecte.
 const HINT_SEARCH = /deep[_-]?search|web[_-]?search|recherche|\bsearch\b/i;
 
@@ -272,12 +282,16 @@ export async function buildSearchGroundingBlock(
 ): Promise<GroundingResult | null> {
   if (ctx.signal?.aborted) return null;
   const dispatch = deps.dispatch ?? dispatchToMcpExternal;
+  // mode "fast" = ancrage borné (~6-14s : 1 locale, web only, sans routeur LLM ni
+  // synthèse) → tient sous le timeout même sur une requête lourde (le mode "auto"
+  // multilingue exhaustif dépassait 25s). region ciblée si CJK (Baidu/Naver natifs).
+  const region = cjkRegion(text);
   let res;
   try {
     res = await withTimeout(
       dispatch(
         DEEP_SEARCH_TOOL_ID,
-        { query: text, mode: "auto" },
+        { query: text, mode: "fast", region },
         { conversationId: ctx.conversationId, signal: ctx.signal },
       ),
       getTimeoutMs(),
