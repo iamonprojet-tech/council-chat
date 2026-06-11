@@ -47,6 +47,7 @@ import {
   needsSearchGrounding,
   buildSearchGroundingBlock,
 } from "./council/answer_grounding.ts";
+import { applyFastPool } from "./council/fast_pool.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -502,6 +503,10 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       emit({ type: "turn.complete", conversationId });
       return;
     }
+    // Council rapide (gated `council.fast_pool.enabled`) : sous-pool de modèles
+    // vifs par défaut → latence réduite. Council 8-IA complet "sur demande"
+    // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
+    participants = applyFastPool(participants, text).participants;
 
     // Contexte antérieur (avant le message courant).
     const priorHistory = historyTurns(conversationId);
