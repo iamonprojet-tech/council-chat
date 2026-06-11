@@ -253,7 +253,11 @@ export async function buildSearchGroundingBlock(
   let res;
   try {
     res = await withTimeout(
-      dispatch(DEEP_SEARCH_TOOL_ID, { query: text, mode: "auto" }, { conversationId: ctx.conversationId }),
+      dispatch(
+        DEEP_SEARCH_TOOL_ID,
+        { query: text, mode: "auto" },
+        { conversationId: ctx.conversationId, signal: ctx.signal },
+      ),
       getTimeoutMs(),
       ctx.signal,
     );

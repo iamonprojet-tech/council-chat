@@ -605,6 +605,9 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
           // injecte les sources (neutralisées + gardées) → réponses SOURCÉES.
           // Helper partagé avec le mode "direct". OFF/non-pertinent/échec ⇒ undefined.
           const groundBlock = await computeGroundingSystem(text, decision, conversationId, signal, emit);
+          // Stop pendant le grounding ⇒ on n'ouvre pas le fan-out (pas de messages
+          // fantômes). runTurn poursuit vers turn.complete (audit Codex).
+          if (signal?.aborted) return;
           // system = [grounding] + [lentilles experts du cerveau (PR#2)]. undefined si
           // ni l'un ni l'autre ⇒ buildExpertLens(null)=undefined ⇒ council inchangé.
           const lens = buildExpertLens(decision);
@@ -669,20 +672,24 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       // (audit Codex P2) : on ground ici aussi. decision=null (pas de routeur en
       // direct) ⇒ déclencheurs déterministes + CJK. OFF/non-pertinent ⇒ undefined.
       const groundBlock = await computeGroundingSystem(text, null, conversationId, signal, emit);
-      await Promise.all(
-        participants.map((c) =>
-          runConnector(
-            c,
-            conversationId,
-            { prompt: text, history: priorHistory, contextPath, signal, system: groundBlock },
-            0,
-            emit,
-            "assistant",
-            projectId,
-            true, // parseProposal
+      // Stop pendant le grounding ⇒ on saute le fan-out (pas de messages fantômes),
+      // sans court-circuiter le turn.complete de fin de runTurn (audit Codex).
+      if (!signal?.aborted) {
+        await Promise.all(
+          participants.map((c) =>
+            runConnector(
+              c,
+              conversationId,
+              { prompt: text, history: priorHistory, contextPath, signal, system: groundBlock },
+              0,
+              emit,
+              "assistant",
+              projectId,
+              true, // parseProposal
+            ),
           ),
-        ),
-      );
+        );
+      }
     } else if (mode === "group") {
       // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
       // PR-WIRE-5IA — Si shareThinking est explicitement ON, on injecte aussi
