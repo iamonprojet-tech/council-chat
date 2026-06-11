@@ -3591,3 +3591,41 @@ dans `mcp_external_servers` + `tools_registry` (`mcp:deep-search.*`).
 
 **Prochaine étape** : merger la PR ; (optionnel) câbler `mcp:*` dans les routes HTTP UI ; (optionnel)
 onglet/commande recherche qui route vers `deep_search`.
+
+---
+
+## Session 11-juin — clés deep-search + grounding du council (gated, audité Codex 3×)
+
+**Sur « câble Exa/SearchApi/Cohere » puis « grounde le chemin réponse » puis « fais auditer par Codex ».**
+
+### Clés deep-search posées (LIVE, vérifié auth 200)
+- `~/deep-search/.env` (gitignored) : **Exa** (`EXA_API_KEY`), **SearchApi.io** (`SEARCHAPI_API_KEY` →
+  Baidu/Sogou/Naver/Yandex NATIFS), **Cohere** (`COHERE_API_KEY`, `RERANK_PROVIDER=cohere`, rerank-v3.5
+  multilingue). Auth des 3 = http 200. Preuve live (requête chinoise `exhaustif`) : 30 sources dont
+  **searchapi:baidu ×8 + exa ×8 (gouv. cac.gov.cn)**, **30/30 rerankées Cohere** (scores 0.94/0.91).
+  Aucun restart boby (dispatcher spawne deep-search per-call → `.env` relu). **DataForSEO laissé OFF**
+  (Google-SERP-only redondant, inutile vu SearchApi). Piège : 1ʳᵉ clé « search » = clé Cohere collée 2× (401).
+
+### Grounding du council sur deep_search (branche `feat/answer-search-grounding`)
+Constat (vérifié code) : `deep_search` n'était appelable QUE par la boucle agentique ; le chat council
+(modes `boby`/`direct`) répondait depuis la mémoire LLM. Le moteur builder cherche en `tavily`, pas deep_search.
+→ Nouveau module `src/server/council/answer_grounding.ts` : flag `answer.search_grounding.enabled` (OFF défaut,
+réversible), `needsSearchGrounding` (déclencheurs actualité/prix/OSINT/CJK + hint cerveau), `buildSearchGroundingBlock`
+(appelle deep_search, **neutralise le contenu web UNTRUSTED** par champ, garde anti-injection, injecte les sources
++ findings darkweb/leak/identité). Câblé dans `orchestrator.ts` modes **`boby` ET `direct`** (helper partagé
+`computeGroundingSystem`). Best-effort : OFF/non-pertinent/échec/abort ⇒ council inchangé (0 régression).
+
+### Audit Codex CLI (gpt-5.5, xhigh) — 3 passes, tous findings corrigés
+- Revue adversariale interne (21 agents) AVANT Codex → fix : scan AVANT troncature (injection cachée au-delà du cap).
+- **Codex pass 1** : 0 P1. 2 P2 fonctionnels → (a) grounding ne tournait QUE en `boby`, or le défaut UI = `direct`
+  (aurait été inerte au test) → propagé à `direct` ; (b) parser jetait onion/leak/identity findings → captés.
+- **Codex pass 2** : 1 P2 (régression de mon fix : slice global jetait les sources si synthèse longue) → cap PAR
+  CHAMP ; 1 P3 (event non typé) → `search.grounding` enregistré dans `ServerEvent`, cast retiré.
+- **Codex pass 3** : 2 P2 ((a) URL injectée brute → validateur durci no-whitespace + URL neutralisée ; (b) abort
+  non honoré pendant deep_search → `AbortSignal` câblé, Stop réactif) ; 1 P3 (event non consommé web) → handler
+  `App.tsx` + types web (activité « 🔎 N sources injectées »). NB : web non re-buildé (éviter déploiement front silencieux).
+- Verts à chaque étape : tsc 0, **29/29 unit**, **84/84 council+router** (0 régression), semgrep/gitleaks/pre-commit 0.
+- 4 commits : `59913c8` (feat) + `b64de72` + `f292090` + `aad6493` (fixes audit). PAS poussé main (gitsign headless).
+
+**État** : code prêt, gated OFF. **Activation = `setSetting answer.search_grounding.enabled true` + restart boby**
+(le process tourne depuis 10-juin, n'a pas le nouveau code). En attente du « go » Bibi pour activer.
