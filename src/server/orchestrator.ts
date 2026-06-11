@@ -41,6 +41,7 @@ import { runEngine } from "./engine/run_engine.ts";
 import { isEngineEnabled } from "./engine/config.ts";
 import { routeAndRun } from "./router/route_and_run.ts";
 import { buildExpertLens } from "./council/brain_router.ts";
+import type { RouterDecision } from "./council/brain_router.ts";
 import {
   isAnswerGroundingEnabled,
   needsSearchGrounding,
@@ -77,6 +78,33 @@ function historyTurns(conversationId: string): ChatTurn[] {
 }
 
 /** Exécute un connecteur pour un tour : crée le message, streame, persiste. */
+/**
+ * Grounding deep_search (gated `answer.search_grounding.enabled`) du chemin
+ * réponse : calcule le bloc de sources web (neutralisé + gardé anti-injection) à
+ * préfixer au system prompt, et émet l'event UI. Retourne undefined si OFF /
+ * question non-recherche / échec / timeout ⇒ council strictement inchangé
+ * (0 régression). Partagé par les modes "boby" (router) et "direct" (audit Codex
+ * P2 : le mode UI par défaut est "direct", pas "boby").
+ */
+async function computeGroundingSystem(
+  text: string,
+  decision: RouterDecision | null,
+  conversationId: string,
+  signal: AbortSignal | undefined,
+  emit: Emit,
+): Promise<string | undefined> {
+  if (!isAnswerGroundingEnabled() || !needsSearchGrounding(text, decision)) return undefined;
+  const g = await buildSearchGroundingBlock(text, { conversationId, signal });
+  if (!g) return undefined;
+  emit({
+    type: "search.grounding",
+    conversationId,
+    sourceCount: g.sourceCount,
+    flagged: g.flagged,
+  } as unknown as Parameters<Emit>[0]);
+  return g.block;
+}
+
 async function runConnector(
   c: Connector,
   conversationId: string,
@@ -572,25 +600,11 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         runAct: () =>
           runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
         runAnswer: async (decision) => {
-          // GROUNDING deep_search (gated `answer.search_grounding.enabled`) — sur une
-          // question de recherche (actualité/web/Asie/OSINT) on lance deep_search AVANT
-          // le council et on injecte les sources (neutralisées + gardées anti-injection)
-          // en tête du system prompt → réponses SOURCÉES au lieu de la mémoire LLM.
-          // Best-effort : OFF / non-pertinent / échec ⇒ groundBlock undefined, council
-          // strictement inchangé (0 régression).
-          let groundBlock: string | undefined;
-          if (isAnswerGroundingEnabled() && needsSearchGrounding(text, decision)) {
-            const g = await buildSearchGroundingBlock(text, { conversationId, signal });
-            if (g) {
-              groundBlock = g.block;
-              emit({
-                type: "search.grounding",
-                conversationId,
-                sourceCount: g.sourceCount,
-                flagged: g.flagged,
-              } as unknown as Parameters<Emit>[0]);
-            }
-          }
+          // GROUNDING deep_search (gated) — sur une question de recherche
+          // (actualité/web/Asie/OSINT) on lance deep_search AVANT le council et on
+          // injecte les sources (neutralisées + gardées) → réponses SOURCÉES.
+          // Helper partagé avec le mode "direct". OFF/non-pertinent/échec ⇒ undefined.
+          const groundBlock = await computeGroundingSystem(text, decision, conversationId, signal, emit);
           // system = [grounding] + [lentilles experts du cerveau (PR#2)]. undefined si
           // ni l'un ni l'autre ⇒ buildExpertLens(null)=undefined ⇒ council inchangé.
           const lens = buildExpertLens(decision);
@@ -651,12 +665,16 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       // Fan-out council : chaque IA répond une fois + parse les proposals workflow
       // (l'IA peut proposer une action exécutable). La boucle agentique ne squatte
       // PLUS le direct — elle a son onglet dédié "Agentique".
+      // GROUNDING deep_search (gated) — le mode "direct" est le DÉFAUT du chat UI
+      // (audit Codex P2) : on ground ici aussi. decision=null (pas de routeur en
+      // direct) ⇒ déclencheurs déterministes + CJK. OFF/non-pertinent ⇒ undefined.
+      const groundBlock = await computeGroundingSystem(text, null, conversationId, signal, emit);
       await Promise.all(
         participants.map((c) =>
           runConnector(
             c,
             conversationId,
-            { prompt: text, history: priorHistory, contextPath, signal },
+            { prompt: text, history: priorHistory, contextPath, signal, system: groundBlock },
             0,
             emit,
             "assistant",

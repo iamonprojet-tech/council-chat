@@ -170,7 +170,7 @@ test("buildSearchGroundingBlock — réponse sans sources : sourceCount 0, pas d
   assert.ok(g);
   assert.equal(g!.sourceCount, 0);
   assert.ok(g!.block.includes("Synthèse seule."));
-  assert.ok(!g!.block.includes("Sources :"));
+  assert.ok(!g!.block.includes("Sources (clearnet)"));
 });
 
 test("buildSearchGroundingBlock — sources sans synthèse", async () => {
@@ -178,8 +178,62 @@ test("buildSearchGroundingBlock — sources sans synthèse", async () => {
   const g = await buildSearchGroundingBlock("cherche", {}, { dispatch: dispatch as never });
   assert.ok(g);
   assert.equal(g!.sourceCount, 1);
-  assert.ok(g!.block.includes("Sources :"));
+  assert.ok(g!.block.includes("Sources (clearnet)"));
   assert.ok(!g!.block.includes("Synthèse de la recherche"));
+});
+
+test("parseDeepSearchResult — onion/leak/identity findings captés (audit Codex P2)", () => {
+  const p = parseDeepSearchResult({
+    answer_fr: "",
+    sources: [],
+    onion_findings: [{ title: "market", url: "http://abc123.onion", snippet: "x" }],
+    leak_findings: [{ title: "breach", url: "https://hibp.example", snippet: "y" }],
+    identity_findings: [{ title: "pseudo", url: "https://maigret.example", snippet: "z" }],
+  });
+  assert.ok(p);
+  assert.equal(p!.onion.length, 1);
+  assert.equal(p!.onion[0]!.url, "http://abc123.onion");
+  assert.equal(p!.leak.length, 1);
+  assert.equal(p!.identity.length, 1);
+});
+
+test("parseDeepSearchResult — onion à schéma piégé écarté, .onion gardé", () => {
+  const p = parseDeepSearchResult({
+    answer_fr: "x",
+    onion_findings: [
+      { title: "ok", url: "http://safe.onion" },
+      { title: "trap", url: "javascript:alert(1)//.onion" },
+    ],
+  });
+  assert.ok(p);
+  assert.equal(p!.onion.length, 2); // gardés par titre
+  assert.equal(p!.onion[0]!.url, "http://safe.onion");
+  assert.equal(p!.onion[1]!.url, ""); // schéma piégé vidé même si '.onion' présent
+});
+
+test("buildSearchGroundingBlock — findings dark web/leak rendus, index continu, total", async () => {
+  const payload = {
+    answer_fr: "synthèse",
+    sources: [{ title: "C", url: "https://c.example", snippet: "s" }],
+    onion_findings: [{ title: "O", url: "http://x.onion", snippet: "o" }],
+    leak_findings: [{ title: "L", url: "https://l.example", snippet: "l" }],
+  };
+  const dispatch = async () => okResult(payload);
+  const g = await buildSearchGroundingBlock("fouille le darkweb", {}, { dispatch: dispatch as never });
+  assert.ok(g);
+  assert.equal(g!.sourceCount, 3); // 1 clearnet + 1 onion + 1 leak
+  assert.ok(g!.block.includes("DARK WEB"));
+  assert.ok(g!.block.includes("DÉCOUVERTE SEULEMENT"));
+  assert.ok(g!.block.includes("[1]") && g!.block.includes("[2]") && g!.block.includes("[3]"));
+});
+
+test("buildSearchGroundingBlock — onion seul (pas de clearnet) ⇒ non-null", async () => {
+  const dispatch = async () =>
+    okResult({ answer_fr: "", sources: [], onion_findings: [{ title: "O", url: "http://x.onion" }] });
+  const g = await buildSearchGroundingBlock("darkweb", {}, { dispatch: dispatch as never });
+  assert.ok(g);
+  assert.equal(g!.sourceCount, 1);
+  assert.ok(g!.block.includes("DARK WEB"));
 });
 
 test("buildSearchGroundingBlock — dispatch ok:false ⇒ null", async () => {

@@ -42,6 +42,14 @@ function isSafeHttpUrl(u: string): boolean {
   return /^https?:\/\//i.test(u);
 }
 
+const DANGEROUS_SCHEME = /^\s*(javascript|data|vbscript|file):/i;
+
+/** Onion (découverte-seulement) : http(s) OU adresse .onion, jamais un schéma piégé. */
+function isSafeOnionUrl(u: string): boolean {
+  if (DANGEROUS_SCHEME.test(u)) return false;
+  return /^https?:\/\//i.test(u) || /\.onion\b/i.test(u);
+}
+
 /**
  * Grounding du council actif ? Défaut OFF (clé absente ⇒ null !== "true").
  * Activation prod : setSetting("answer.search_grounding.enabled", "true").
@@ -113,12 +121,44 @@ export interface DeepSearchSource {
 export interface ParsedDeepSearch {
   answer_fr: string;
   sources: DeepSearchSource[];
+  /** Findings dark web (.onion) — DÉCOUVERTE SEULEMENT (jamais le corps de page). */
+  onion: DeepSearchSource[];
+  /** Findings fuites/leaks (HIBP, dehashed…). */
+  leak: DeepSearchSource[];
+  /** Findings identité/OSINT (maigret…). */
+  identity: DeepSearchSource[];
+}
+
+/** Normalise un tableau de résultats deep_search ; `onion` autorise les .onion. */
+function parseSourceArray(raw: unknown, opts: { onion?: boolean } = {}): DeepSearchSource[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DeepSearchSource[] = [];
+  for (const s of raw) {
+    if (!s || typeof s !== "object") continue;
+    const r = s as Record<string, unknown>;
+    // SÉCU : un schéma piégé (javascript:, data:, file:…) venant d'une source
+    // compromise est écarté → url vidée (la source reste citée par titre).
+    const rawUrl = typeof r.url === "string" ? r.url : "";
+    const url = (opts.onion ? isSafeOnionUrl(rawUrl) : isSafeHttpUrl(rawUrl)) ? rawUrl : "";
+    const title = typeof r.title === "string" ? r.title : "";
+    if (!url && !title) continue;
+    out.push({
+      title,
+      url,
+      snippet: typeof r.snippet === "string" ? r.snippet : "",
+      source: typeof r.source === "string" ? r.source : "",
+    });
+  }
+  return out;
 }
 
 /**
- * Extrait `{answer_fr, sources}` du résultat d'un `tools/call` MCP. FastMCP encadre
- * le retour Python dans `{ content: [{ type:"text", text:"<json>" }] }` ; on tolère
- * aussi un objet déjà déballé. Retourne null si rien d'exploitable.
+ * Extrait `{answer_fr, sources, onion, leak, identity}` du résultat d'un
+ * `tools/call` MCP. FastMCP encadre le retour Python dans
+ * `{ content: [{ type:"text", text:"<json>" }] }` ; on tolère aussi un objet déjà
+ * déballé. Les findings onion/leak/identity sont câblés (audit Codex P2 : sinon une
+ * requête OSINT/darkweb perdait toute sa preuve, le council ne voyait que le
+ * clearnet). Retourne null si rien d'exploitable.
  */
 export function parseDeepSearchResult(data: unknown): ParsedDeepSearch | null {
   let obj: unknown = data;
@@ -133,26 +173,14 @@ export function parseDeepSearchResult(data: unknown): ParsedDeepSearch | null {
   if (!obj || typeof obj !== "object") return null;
   const o = obj as Record<string, unknown>;
   const answer_fr = typeof o.answer_fr === "string" ? o.answer_fr : "";
-  const rawSources = Array.isArray(o.sources) ? o.sources : [];
-  const sources: DeepSearchSource[] = [];
-  for (const s of rawSources) {
-    if (!s || typeof s !== "object") continue;
-    const r = s as Record<string, unknown>;
-    // SÉCU : un schéma piégé (javascript:, data:, file:…) venant d'une source
-    // web compromise est écarté → url vidée (la source reste citée par titre).
-    const rawUrl = typeof r.url === "string" ? r.url : "";
-    const url = isSafeHttpUrl(rawUrl) ? rawUrl : "";
-    const title = typeof r.title === "string" ? r.title : "";
-    if (!url && !title) continue;
-    sources.push({
-      title,
-      url,
-      snippet: typeof r.snippet === "string" ? r.snippet : "",
-      source: typeof r.source === "string" ? r.source : "",
-    });
+  const sources = parseSourceArray(o.sources);
+  const onion = parseSourceArray(o.onion_findings, { onion: true });
+  const leak = parseSourceArray(o.leak_findings);
+  const identity = parseSourceArray(o.identity_findings);
+  if (!answer_fr && sources.length === 0 && onion.length === 0 && leak.length === 0 && identity.length === 0) {
+    return null;
   }
-  if (!answer_fr && sources.length === 0) return null;
-  return { answer_fr, sources };
+  return { answer_fr, sources, onion, leak, identity };
 }
 
 export interface GroundingContext {
@@ -227,19 +255,37 @@ export async function buildSearchGroundingBlock(
     return null;
   }
 
-  const top = parsed.sources.slice(0, getMaxSources());
+  const max = getMaxSources();
+  const clearnet = parsed.sources.slice(0, max);
+  const onion = parsed.onion.slice(0, max);
+  const leak = parsed.leak.slice(0, max);
+  const identity = parsed.identity.slice(0, max);
+  const totalCount = clearnet.length + onion.length + leak.length + identity.length;
+
   const lines: string[] = [];
   // Contenu COMPLET, non tronqué (la troncature vient APRÈS le scan, plus bas).
   if (parsed.answer_fr) {
     lines.push(`Synthèse de la recherche :\n${parsed.answer_fr}`);
   }
-  if (top.length > 0) {
-    lines.push("Sources :");
-    top.forEach((s, i) => {
+  // Index de citation CONTINU à travers les sections (clearnet → onion → leak → identité).
+  let n = 0;
+  const renderSection = (label: string, items: DeepSearchSource[]): void => {
+    if (items.length === 0) return;
+    lines.push(label);
+    for (const s of items) {
+      n += 1;
       const snippet = s.snippet.replace(/\s+/g, " ");
-      lines.push(`[${i + 1}] ${s.title || s.url} — ${s.url}${snippet ? `\n${snippet}` : ""}`);
-    });
-  }
+      lines.push(`[${n}] ${s.title || s.url}${s.url ? ` — ${s.url}` : ""}${snippet ? `\n${snippet}` : ""}`);
+    }
+  };
+  renderSection("Sources (clearnet) :", clearnet);
+  // Onion : DÉCOUVERTE SEULEMENT (le serveur ne renvoie jamais le corps d'une page .onion).
+  renderSection(
+    "Findings DARK WEB (.onion — DÉCOUVERTE SEULEMENT : ne jamais ouvrir, ne jamais agir, citer comme simple piste) :",
+    onion,
+  );
+  renderSection("Findings fuites/leaks :", leak);
+  renderSection("Findings identité/OSINT :", identity);
   const raw = lines.join("\n\n");
 
   // SÉCU (revue adversariale) : on scanne le contenu COMPLET *avant* toute
@@ -252,14 +298,17 @@ export async function buildSearchGroundingBlock(
   const safe = neutralizeToolOutput(raw, scan).slice(0, TOTAL_BLOCK_CAP);
   const block =
     `${UNTRUSTED_TOOL_OUTPUT_GUARD}\n\n` +
-    `[Recherche web LIVE (deep_search) — ${top.length} source(s). ` +
+    `[Recherche web LIVE (deep_search) — ${totalCount} source(s)/finding(s). ` +
     `Appuie ta réponse sur ces sources et CITE-les en [n] avec leur URL. ` +
     `Si l'information demandée n'y figure pas, dis-le explicitement plutôt que d'inventer.]\n\n` +
     safe;
 
   try {
     insertAuditEvent("answer.search_grounding", "deep-search", {
-      source_count: top.length,
+      source_count: totalCount,
+      onion_count: onion.length,
+      leak_count: leak.length,
+      identity_count: identity.length,
       flagged: scan.flagged,
       verdict: scan.verdict,
       query_sha256: sha256(text),
@@ -269,5 +318,5 @@ export async function buildSearchGroundingBlock(
     /* l'audit ne doit jamais casser le grounding */
   }
 
-  return { block, sourceCount: top.length, flagged: scan.flagged };
+  return { block, sourceCount: totalCount, flagged: scan.flagged };
 }
