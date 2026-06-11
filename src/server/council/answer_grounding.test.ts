@@ -1,11 +1,6 @@
-// Garde défensive : jamais la DB PROD si lancé en `node --test` direct (incident
-// 5-juin). `npm test` (test-all.mjs) fournit déjà un BOBY_DB_PATH isolé.
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-if (!process.env.BOBY_DB_PATH) {
-  process.env.BOBY_DB_PATH = join(mkdtempSync(join(tmpdir(), "boby-grounding-")), "t.sqlite");
-}
+// PREMIER import — force un BOBY_DB_PATH jetable AVANT que db.ts ne s'ouvre
+// (l'ancienne garde inline était hoistée trop tard → écrivait dans la DB prod).
+import "../test_helpers/force_test_db.ts";
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
