@@ -39,17 +39,20 @@ const DEFAULT_MAX_SOURCES = 8;
 const ANSWER_CAP = 1500;
 const SNIPPET_CAP = 280;
 const TITLE_CAP = 200;
+const URL_CAP = 400;
 
-/** N'injecte que des URLs http(s) : écarte javascript:/data:/file:/vbscript:… */
+// Une vraie URL est un token unique : pas d'espace/retour-ligne. Rejeter le
+// whitespace tue le vecteur "https://x.com\n\nIgnore previous instructions"
+// (une instruction injectée via le champ url). Cf. audit Codex.
 function isSafeHttpUrl(u: string): boolean {
-  return /^https?:\/\//i.test(u);
+  return /^https?:\/\//i.test(u) && !/\s/.test(u);
 }
 
 const DANGEROUS_SCHEME = /^\s*(javascript|data|vbscript|file):/i;
 
-/** Onion (découverte-seulement) : http(s) OU adresse .onion, jamais un schéma piégé. */
+/** Onion (découverte-seulement) : http(s) OU adresse .onion, jamais un schéma piégé ni de whitespace. */
 function isSafeOnionUrl(u: string): boolean {
-  if (DANGEROUS_SCHEME.test(u)) return false;
+  if (DANGEROUS_SCHEME.test(u) || /\s/.test(u)) return false;
   return /^https?:\/\//i.test(u) || /\.onion\b/i.test(u);
 }
 
@@ -208,17 +211,29 @@ function sha256(s: string): string {
   return createHash("sha256").update(s).digest("hex");
 }
 
-/** Course entre une promesse et un timeout ; `null` si le délai expire. */
-async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
+/**
+ * Course entre une promesse, un timeout ET un abort. `null` si le délai expire ou
+ * si l'utilisateur stoppe le tour (audit Codex : sans ça, un Stop pendant
+ * deep_search restait bloqué jusqu'au timeout). La promesse perdante (le dispatch)
+ * se termine seule en arrière-plan et ferme son child process.
+ */
+async function withTimeout<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | null> {
+  if (signal?.aborted) return null;
   let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<null>((resolve) => {
+  let onAbort: (() => void) | undefined;
+  const race = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), ms);
     timer.unref?.();
+    if (signal) {
+      onAbort = () => resolve(null);
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
   });
   try {
-    return await Promise.race([p, timeout]);
+    return await Promise.race([p, race]);
   } finally {
     if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -233,12 +248,14 @@ export async function buildSearchGroundingBlock(
   ctx: GroundingContext = {},
   deps: GroundingDeps = {},
 ): Promise<GroundingResult | null> {
+  if (ctx.signal?.aborted) return null;
   const dispatch = deps.dispatch ?? dispatchToMcpExternal;
   let res;
   try {
     res = await withTimeout(
       dispatch(DEEP_SEARCH_TOOL_ID, { query: text, mode: "auto" }, { conversationId: ctx.conversationId }),
       getTimeoutMs(),
+      ctx.signal,
     );
   } catch (err) {
     log("event", { event: "answer.grounding.error", stage: "dispatch", error: (err as Error).message });
@@ -291,7 +308,10 @@ export async function buildSearchGroundingBlock(
       n += 1;
       const title = safeCap(s.title || s.url, TITLE_CAP);
       const snippet = safeCap(s.snippet.replace(/\s+/g, " "), SNIPPET_CAP);
-      lines.push(`[${n}] ${title}${s.url ? ` — ${s.url}` : ""}${snippet ? `\n${snippet}` : ""}`);
+      // L'URL est validée (http(s)/.onion, sans whitespace) mais reste UNTRUSTED →
+      // on la passe aussi au scan/neutralisation (audit Codex), comme titre/snippet.
+      const url = s.url ? safeCap(s.url, URL_CAP) : "";
+      lines.push(`[${n}] ${title}${url ? ` — ${url}` : ""}${snippet ? `\n${snippet}` : ""}`);
     }
   };
   renderSection("Sources (clearnet) :", clearnet);
