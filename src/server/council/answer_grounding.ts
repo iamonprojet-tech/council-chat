@@ -85,13 +85,32 @@ const SEARCH_SIGNALS: RegExp[] = [
   /\b(20(2[4-9]|3\d))\b/,
   // prix / marché / chiffres mouvants
   /\b(prix|co[ûu]t|tarif|cours|taux|march[ée]|capitalisation|price|cost|rate|stock|météo|meteo|weather)\b/i,
-  // verbe de recherche explicite
-  /\b(cherche|recherche|trouve|fouille|google|search|look up|browse|sur le web|en ligne|online)\b/i,
+  // verbes de recherche / vérification EXPLICITES (principales conjugaisons) — fix :
+  // "trouvez", "vérifier"… étaient ratés par les formes figées précédentes.
+  // ('compar' déplacé en RECO : une comparaison seule peut être du raisonnement pur.)
+  /\b(cherch\w*|recherch\w*|trouve\w*|trouver|fouille\w*|fouiller|v[ée]rifi\w*|google|search|look\s?up|browse)\b/i,
+  // recherche explicitement "sur le web / en ligne / internet"
+  /\b(sur\s+(le\s+web|internet|la\s+toile)|en\s+ligne|online|sur\s+le\s+net)\b/i,
+  // superlatif de PUISSANCE — stems SANS \b final : \w/\b sont ASCII en JS et
+  // ratent les accents ("le plus avancé" sinon manqué). 'grand/gros/fort/rapide'
+  // retirés (trop génériques : "le plus grand diviseur commun"). Audit Codex.
+  /\b(le|la|les)\s+plus\s+(puissant|performant|avanc|capable|sophistiqu|intelligent|[ée]volu)/i,
+  // registres de modèles + SOTA (n'apparaissent pas en raisonnement pur).
+  /\b(hugging\s?face|huggingface|leaderboard|state[- ]of[- ]the[- ]art|sota)\b/i,
   // OSINT / darkweb / fuites
   /\b(osint|darkweb|dark web|\.onion|onion|fuite|leak|breach|pwned|deep web)\b/i,
   // identité / entité à vérifier ("qui est X", "c'est quoi Y")
   /\b(qui est|qui sont|c['’ ]?est qui|who is|what is the latest)\b/i,
 ];
+
+// Recommandation / classement / comparaison : tokens AMBIGUS (collision raisonnement
+// & code). Ils ne déclenchent le grounding que COUPLÉS à un contexte d'entité externe
+// (RECO ∧ ENTITY) — ex. "meilleur MODÈLE", "comparer ces OUTILS". Seuls, ils ne
+// déclenchent pas ("meilleure façon de gérer les erreurs", "comparaison de chaînes",
+// "classement alphabétique en SQL"). Audit Codex.
+const RECO_SIGNAL = /\b(meilleur\w*|pire\w*|lequel|laquelle|lesquel\w*|classement|compar\w*|versus|vs)\b/i;
+const ENTITY_CONTEXT =
+  /\b(outils?|mod[èe]les?|model|llm|\bia\b|framework|librairies?|library|logiciel|app|application|gpu|carte\s+graphique|produit|marque|alternative|solution|plateforme|platform|open\s?source|hardware|t[ée]l[ée]phone|smartphone|laptop|serveur)\b/i;
 
 // Idéogrammes CJK (chinois / japonais / coréen) → la question vise probablement
 // le web asiatique : on ancre (deep_search a Baidu/Sogou/Naver natifs).
@@ -114,7 +133,10 @@ export function needsSearchGrounding(text: string, decision: RouterDecision | nu
     return true;
   }
   if (CJK.test(text)) return true;
-  return SEARCH_SIGNALS.some((re) => re.test(text));
+  if (SEARCH_SIGNALS.some((re) => re.test(text))) return true;
+  // Recommandation/comparaison → uniquement couplée à une entité externe
+  // (produit/modèle/outil…), sinon faux positif sur du raisonnement/code. Audit Codex.
+  return RECO_SIGNAL.test(text) && ENTITY_CONTEXT.test(text);
 }
 
 export interface DeepSearchSource {

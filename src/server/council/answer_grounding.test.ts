@@ -59,6 +59,36 @@ test("needsSearchGrounding — raisonnement pur / trivial ⇒ false", () => {
   assert.equal(needsSearchGrounding("raconte une blague", decisionWithTools(["gmail.send"])), false);
 });
 
+test("needsSearchGrounding — découverte/recommandation web (fix Bibi 11-juin)", () => {
+  // Le cas EXACT qui a raté : "trouvez" + "meilleur" → grounding doit fire.
+  assert.equal(needsSearchGrounding("trouvez moi le meilleur qwen 3,6 27b", null), true);
+  assert.equal(needsSearchGrounding("vérifier chaque parcelle du web mondial", null), true);
+  assert.equal(needsSearchGrounding("quel est le LLM le plus puissant au monde ?", null), true);
+  assert.equal(needsSearchGrounding("trouve-moi un modèle sur huggingface", null), true);
+  assert.equal(needsSearchGrounding("compare les benchmarks de ces modèles", null), true);
+  assert.equal(needsSearchGrounding("meilleur outil open source pour ça", null), true);
+  // Accent-safe (bug \w/\b ASCII corrigé, audit Codex) :
+  assert.equal(needsSearchGrounding("modèle IA le plus avancé", null), true);
+});
+
+test("needsSearchGrounding — anti over-trigger : raisonnement/code NE déclenchent PAS (audit Codex)", () => {
+  // Tokens EN nus retirés : ces formulations ne doivent PAS lancer deep_search.
+  assert.equal(needsSearchGrounding("explique le best effort en API design", null), false);
+  assert.equal(needsSearchGrounding("top-level await en Node", null), false);
+  assert.equal(needsSearchGrounding("définis LLM", null), false);
+  assert.equal(needsSearchGrounding("explique ce benchmark", null), false);
+  assert.equal(needsSearchGrounding("le plus grand diviseur commun", null), false);
+  assert.equal(needsSearchGrounding("le plus souvent je code en python", null), false);
+  assert.equal(needsSearchGrounding("explique-moi le plus simplement possible", null), false);
+  assert.equal(needsSearchGrounding("résume ce texte", null), false);
+  // Round 2 Codex : RECO seul (sans entité externe) ne déclenche PAS.
+  assert.equal(needsSearchGrounding("explique la comparaison de chaînes en JS", null), false);
+  assert.equal(needsSearchGrounding("un comparateur en TypeScript", null), false);
+  assert.equal(needsSearchGrounding("meilleure façon de gérer les erreurs en node", null), false);
+  assert.equal(needsSearchGrounding("lequel de ces deux snippets est le plus lisible", null), false);
+  assert.equal(needsSearchGrounding("classement par ordre alphabétique en SQL", null), false);
+});
+
 // --- parseDeepSearchResult -------------------------------------------------
 
 test("parseDeepSearchResult — enveloppe MCP {content:[{text}]}", () => {
