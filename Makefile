@@ -3,7 +3,7 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help build test lint security cross-review observability eval eval-gate eval-gate-test sandbox clean
+.PHONY: help build test lint security cross-review observability eval eval-gate eval-gate-test sandbox sandbox-image clean
 
 PRECOMMIT := $(HOME)/.local/bin/pre-commit
 SEMGREP   := $(HOME)/.local/bin/semgrep
@@ -50,9 +50,13 @@ eval-gate: ## Gate dur no-go-autonomie boby_core_0 (executor=real, judge=llm —
 eval-gate-test: ## Tests de la LOGIQUE harness gate/juge/verdict/runner (fixtures, sans CLI — rapide)
 	node --test evals/harness/*.test.mjs
 
-sandbox: ## Build l'image sandbox + lance un shell interactif dedans
+sandbox: ## Build l'image sandbox dev + lance un shell interactif dedans
 	docker compose -f infra/sandbox/docker-compose.yml build
 	docker compose -f infra/sandbox/docker-compose.yml run --rm sandbox
+
+sandbox-image: ## Build l'image CAGE du runner `boby/sandbox-saas-test:latest` (réseau coupé, read-only, non-root)
+	docker build -f deploy/sandbox/Dockerfile.saas-test -t boby/sandbox-saas-test:latest deploy/sandbox/
+	@echo "✅ Image boby/sandbox-saas-test:latest prête. Activation runner : BOBY_ENABLE_SANDBOX=1 (+ BOBY_SANDBOX_USER=rootless en Docker rootless)."
 
 clean: ## Nettoie les artefacts de build
 	rm -rf dist build coverage .pytest_cache .ruff_cache .mypy_cache

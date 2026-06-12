@@ -310,6 +310,11 @@ try {
           // (noSudo:false). Le check au démarrage a déjà capturé useSudo
           // mais on re-détecte au moment du run au cas où la config bouge.
           noSudo: false,
+          // --user du container. Défaut undefined → "auto" (owner worktree,
+          // correct en Docker rootful). En Docker ROOTLESS (cas du VPS actuel),
+          // mettre BOBY_SANDBOX_USER=rootless (→ "0:0") sinon /workspace est
+          // non-écrivable (mapping userns). Prouvé live le 12-juin.
+          user: process.env.BOBY_SANDBOX_USER,
         },
       };
     },
