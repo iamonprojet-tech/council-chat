@@ -3544,3 +3544,102 @@ marketplace `mcp_url` est indépendant (upsert externe + discovery) → non impa
 Streamable-HTTP branchable ; (3) convention oauth_link : serveur MCP externe dont l'id == un
 provider OAuth ET sans token statique → token du store (refresh auto). Reste : enable
 per-conversation (UX connecteur normale) ; vraie génération à 1 crédit = geste Bibi (gate financier).
+
+## Session 10-juin (soir) — deep-search câblé dans boby via MCP stdio (LIVE, Tor + web) — sur « les deux » Bibi
+
+Bibi : « câble deep-search … les deux » (Tor ET web classique). Câblé end-to-end, vérifié live (RÈGLE#4).
+
+**Bloqueur trouvé & corrigé (code)** : le client MCP externe stdio (`mcp/external/client.ts`) envoyait
+`tools/list` SANS la séquence d'init MCP → un serveur conforme (FastMCP : deep-search) rejette `-32602`
+("Received request before initialization was complete"). Le transport HTTP/SSE (Higgsfield) tolère, pas
+stdio. Fix : handshake `initialize` → `notifications/initialized` avant toute requête (stdio uniquement,
+HTTP inchangé). + durcissement (revue adversariale 3-lentilles) : listener `'error'` sur `child.stdin`
+(un serveur qui meurt juste après `initialize` provoquait un EPIPE non géré = crash du process hôte ;
+couvre aussi le `requestStdio` préexistant) ; reset `initialized` avant tout nouveau spawn. Branche
+`fix/mcp-stdio-handshake` (commit `c412bab`), 8/8 tests (handshake stdio + die-after-init), tsc/gitleaks/
+semgrep/pre-commit OK.
+
+**3 gates réglés** :
+1. Gate stdio RCE : `mcp.external.add_stdio_enabled=1` en DB prod (réversible `=0`).
+2. Sandbox systemd : drop-in `/etc/systemd/system/boby.service.d/deep-search.conf` →
+   `ReadWritePaths=/home/ubuntu/deep-search/logs` (+ `PYTHONDONTWRITEBYTECODE=1`). Sans ça, sous
+   `ProtectHome=read-only`, deep_search crashe à l'import (`open(logs/…jsonl,"a")` → EROFS).
+   daemon-reload + restart boby (health 200 en 3s).
+3. Tor/SearXNG : `~/deep-search` docker `searxng`+`tor` UP (healthy), `.env ENABLE_ONION=true` → « les deux » armés.
+
+**Enregistrement** : `POST /api/mcp/servers` (stdio, `…/.venv/bin/python -m deep_search.server`, cookie
+session) → serveur `deep-search` **ready, 3 outils** (`deep_search`, `connectors_status`, `tor_control_check`)
+dans `mcp_external_servers` + `tools_registry` (`mcp:deep-search.*`).
+
+**Vérif live** :
+- in-sandbox (process boby) : `/api/mcp/servers/deep-search/test` → ok, 3 outils ; `deep_search.jsonl`
+  écrit par le python spawné sous sandbox (RW prouvé).
+- capacité réelle : `connectors_status` → **21 connecteurs actifs** (tavily, searxng, perplexity,
+  onion_ahmia, hibp, maigret, arxiv, crtsh, urlscan, bluesky, hackernews…), 10 gated-off (clés absentes :
+  exa, dehashed, shodan, censys, virustotal…) ; `tor_control_check` → `is_tor:true`, exit IP réel
+  `192.42.116.59` (**Tor OK**) ; `deep_search(mode=auto)` → réponse FR sourcée 21KB citations [1]…[21] (**web OK**).
+
+**Limites / dette** :
+- Routes HTTP `/api/mcp/gateway/call` + `/api/tools/*` rejettent `mcp:*` (`isMcpServerId` = built-ins
+  seulement) → outils MCP externes (deep-search ET higgsfield) appelables uniquement via dispatch
+  in-process agent/council (`callTool` → `callExternalMcpTool`), pas par route UI directe. Gap connu, séparé.
+- deep_search spawné par boby hérite l'env Doppler ; `load_dotenv(override=False)` → clés partagées
+  (OPENROUTER…) viennent de boby, clés deep-search-spécifiques de son `.env`. Cohérent ici (mêmes clés/valides).
+- `protocolVersion` serveur non vérifiée (best-effort, OK pour stdio gated self-hosted).
+- Push origin/main EN ATTENTE : gitsign keyless impossible headless (§2 interdit push main non signé) →
+  PR `fix/mcp-stdio-handshake` ouverte, à merger par Bibi.
+
+**Prochaine étape** : merger la PR ; (optionnel) câbler `mcp:*` dans les routes HTTP UI ; (optionnel)
+onglet/commande recherche qui route vers `deep_search`.
+
+---
+
+## Session 11-juin — clés deep-search + grounding du council (gated, audité Codex 3×)
+
+**Sur « câble Exa/SearchApi/Cohere » puis « grounde le chemin réponse » puis « fais auditer par Codex ».**
+
+### Clés deep-search posées (LIVE, vérifié auth 200)
+- `~/deep-search/.env` (gitignored) : **Exa** (`EXA_API_KEY`), **SearchApi.io** (`SEARCHAPI_API_KEY` →
+  Baidu/Sogou/Naver/Yandex NATIFS), **Cohere** (`COHERE_API_KEY`, `RERANK_PROVIDER=cohere`, rerank-v3.5
+  multilingue). Auth des 3 = http 200. Preuve live (requête chinoise `exhaustif`) : 30 sources dont
+  **searchapi:baidu ×8 + exa ×8 (gouv. cac.gov.cn)**, **30/30 rerankées Cohere** (scores 0.94/0.91).
+  Aucun restart boby (dispatcher spawne deep-search per-call → `.env` relu). **DataForSEO laissé OFF**
+  (Google-SERP-only redondant, inutile vu SearchApi). Piège : 1ʳᵉ clé « search » = clé Cohere collée 2× (401).
+
+### Grounding du council sur deep_search (branche `feat/answer-search-grounding`)
+Constat (vérifié code) : `deep_search` n'était appelable QUE par la boucle agentique ; le chat council
+(modes `boby`/`direct`) répondait depuis la mémoire LLM. Le moteur builder cherche en `tavily`, pas deep_search.
+→ Nouveau module `src/server/council/answer_grounding.ts` : flag `answer.search_grounding.enabled` (OFF défaut,
+réversible), `needsSearchGrounding` (déclencheurs actualité/prix/OSINT/CJK + hint cerveau), `buildSearchGroundingBlock`
+(appelle deep_search, **neutralise le contenu web UNTRUSTED** par champ, garde anti-injection, injecte les sources
++ findings darkweb/leak/identité). Câblé dans `orchestrator.ts` modes **`boby` ET `direct`** (helper partagé
+`computeGroundingSystem`). Best-effort : OFF/non-pertinent/échec/abort ⇒ council inchangé (0 régression).
+
+### Audit Codex CLI (gpt-5.5, xhigh) — 3 passes, tous findings corrigés
+- Revue adversariale interne (21 agents) AVANT Codex → fix : scan AVANT troncature (injection cachée au-delà du cap).
+- **Codex pass 1** : 0 P1. 2 P2 fonctionnels → (a) grounding ne tournait QUE en `boby`, or le défaut UI = `direct`
+  (aurait été inerte au test) → propagé à `direct` ; (b) parser jetait onion/leak/identity findings → captés.
+- **Codex pass 2** : 1 P2 (régression de mon fix : slice global jetait les sources si synthèse longue) → cap PAR
+  CHAMP ; 1 P3 (event non typé) → `search.grounding` enregistré dans `ServerEvent`, cast retiré.
+- **Codex pass 3** : 2 P2 ((a) URL injectée brute → validateur durci no-whitespace + URL neutralisée ; (b) abort
+  non honoré pendant deep_search → `AbortSignal` câblé, Stop réactif) ; 1 P3 (event non consommé web) → handler
+  `App.tsx` + types web (activité « 🔎 N sources injectées »). NB : web non re-buildé (éviter déploiement front silencieux).
+- Verts à chaque étape : tsc 0, **29/29 unit**, **84/84 council+router** (0 régression), semgrep/gitleaks/pre-commit 0.
+- 4 commits : `59913c8` (feat) + `b64de72` + `f292090` + `aad6493` (fixes audit). PAS poussé main (gitsign headless).
+
+**État** : code prêt, gated OFF. **Activation = `setSetting answer.search_grounding.enabled true` + restart boby**
+(le process tourne depuis 10-juin, n'a pas le nouveau code). En attente du « go » Bibi pour activer.
+
+---
+
+## Session 11-juin (soir, suite) — council ancré sur deep_search + trigger durci (audit Codex itératif)
+
+**Sur « le council est nul à chier » (Qwen) → grounding du chemin réponse + élargissement du déclencheur, validés Codex.**
+
+- **Constat** : sur « trouvez moi le meilleur qwen 3.6 27b … vérifier le web » le council a halluciné (4/8 IA timeout 120s ; MiniMax a nié l'existence d'un modèle post-cutoff RÉEL — Qwen3.6-27B, dense, avril 2026, Apache 2.0, 256K). deep_search en standalone a ramené la vérité (HF/qwen.ai/CSDN/Reddit). Le grounding n'avait pas fired : `needsSearchGrounding` ratait « trouvez » (`\btrouve\b`) + pas de signal reco/modèle.
+- **Fix trigger** (`answer_grounding.ts`) : verbes toutes conjugaisons (cherch/trouve/vérifi/fouille\w*), superlatif de puissance en stems accent-safe, huggingface/leaderboard/SOTA, et tokens AMBIGUS (meilleur/lequel/comparer/classement) **uniquement couplés à une entité externe** (RECO ∧ ENTITY) pour ne pas sur-déclencher sur le raisonnement/code. **Codex CLI : NO-GO ×2 (over-triggers réels : best effort, top-level await, comparaison de chaînes, meilleure façon de gérer les erreurs…) → GO au round 3.** Commit `a1bec9c`.
+- **Bug prod corrigé** : la garde `BOBY_DB_PATH` inline des tests était hoistée trop tard (ESM) → `node --test` sans env écrivait dans `data/council.sqlite` (les runs de revue Codex ont flippé le flag). Extraite en 1er import `src/server/test_helpers/force_test_db.ts`. Prouvé : run sans env ne mute plus la prod. Commit `a947e21`.
+- **Activation** : `answer.search_grounding.enabled=true` (restauré après le flip), boby restart (PID courant), health 200. Grounding LIVE dans les modes `direct`/`boby`.
+- **Qwen3.6-27B documenté** (deep_search) : Q4_K_M ~16.8 GB (RTX 4090 OK), BF16 55.6 GB, MTP ~160 tok/s ; sur 2× RTX PRO 6000 96GB → FP8 pleine qualité + 256K contexte large. Fine-tune = QLoRA Unsloth + corpus cyber/code + 5-10% data générale (anti-forgetting). = décision « cerveau local 27-32B + spécialiste cyber ».
+
+**Reste** : (1) preuve e2e UI = Bibi pose une question (auth) → je confirme le firing serveur ; (2) branche `feat/answer-search-grounding` (10 commits) NON poussée main (gitsign headless) ; (3) front non re-buildé (badge « 🔎 » s'activera au prochain build) ; (4) pipeline fine-tune Qwen = en attente go.

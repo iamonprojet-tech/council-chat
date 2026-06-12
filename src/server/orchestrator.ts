@@ -41,6 +41,13 @@ import { runEngine } from "./engine/run_engine.ts";
 import { isEngineEnabled } from "./engine/config.ts";
 import { routeAndRun } from "./router/route_and_run.ts";
 import { buildExpertLens } from "./council/brain_router.ts";
+import type { RouterDecision } from "./council/brain_router.ts";
+import {
+  isAnswerGroundingEnabled,
+  needsSearchGrounding,
+  buildSearchGroundingBlock,
+} from "./council/answer_grounding.ts";
+import { applyFastPool } from "./council/fast_pool.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -72,6 +79,33 @@ function historyTurns(conversationId: string): ChatTurn[] {
 }
 
 /** Exécute un connecteur pour un tour : crée le message, streame, persiste. */
+/**
+ * Grounding deep_search (gated `answer.search_grounding.enabled`) du chemin
+ * réponse : calcule le bloc de sources web (neutralisé + gardé anti-injection) à
+ * préfixer au system prompt, et émet l'event UI. Retourne undefined si OFF /
+ * question non-recherche / échec / timeout ⇒ council strictement inchangé
+ * (0 régression). Partagé par les modes "boby" (router) et "direct" (audit Codex
+ * P2 : le mode UI par défaut est "direct", pas "boby").
+ */
+async function computeGroundingSystem(
+  text: string,
+  decision: RouterDecision | null,
+  conversationId: string,
+  signal: AbortSignal | undefined,
+  emit: Emit,
+): Promise<string | undefined> {
+  if (!isAnswerGroundingEnabled() || !needsSearchGrounding(text, decision)) return undefined;
+  const g = await buildSearchGroundingBlock(text, { conversationId, signal });
+  if (!g) return undefined;
+  emit({
+    type: "search.grounding",
+    conversationId,
+    sourceCount: g.sourceCount,
+    flagged: g.flagged,
+  });
+  return g.block;
+}
+
 async function runConnector(
   c: Connector,
   conversationId: string,
@@ -469,6 +503,10 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       emit({ type: "turn.complete", conversationId });
       return;
     }
+    // Council rapide (gated `council.fast_pool.enabled`) : sous-pool de modèles
+    // vifs par défaut → latence réduite. Council 8-IA complet "sur demande"
+    // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
+    participants = applyFastPool(participants, text).participants;
 
     // Contexte antérieur (avant le message courant).
     const priorHistory = historyTurns(conversationId);
@@ -566,8 +604,20 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
         canAct: isEngineEnabled(),
         runAct: () =>
           runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
-        runAnswer: (decision) =>
-          Promise.all(
+        runAnswer: async (decision) => {
+          // GROUNDING deep_search (gated) — sur une question de recherche
+          // (actualité/web/Asie/OSINT) on lance deep_search AVANT le council et on
+          // injecte les sources (neutralisées + gardées) → réponses SOURCÉES.
+          // Helper partagé avec le mode "direct". OFF/non-pertinent/échec ⇒ undefined.
+          const groundBlock = await computeGroundingSystem(text, decision, conversationId, signal, emit);
+          // Stop pendant le grounding ⇒ on n'ouvre pas le fan-out (pas de messages
+          // fantômes). runTurn poursuit vers turn.complete (audit Codex).
+          if (signal?.aborted) return;
+          // system = [grounding] + [lentilles experts du cerveau (PR#2)]. undefined si
+          // ni l'un ni l'autre ⇒ buildExpertLens(null)=undefined ⇒ council inchangé.
+          const lens = buildExpertLens(decision);
+          const system = [groundBlock, lens].filter(Boolean).join("\n\n") || undefined;
+          await Promise.all(
             participants.map((c) =>
               runConnector(
                 c,
@@ -577,9 +627,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
                   history: priorHistory,
                   contextPath,
                   signal,
-                  // PR#2 — lentilles d'experts choisies par le cerveau (undefined
-                  // si flag OFF / aucun expert ⇒ council inchangé).
-                  system: buildExpertLens(decision),
+                  system,
                   // tools-dans-chat — outils suggérés par le cerveau, priorisés
                   // (advisory) dans la section Agency du prompt. decision=null
                   // (flag OFF) ⇒ undefined ⇒ buildAgencySection inchangé.
@@ -592,7 +640,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
                 true, // parseProposal
               ),
             ),
-          ).then(() => {}),
+          );
+        },
       });
     } else if (mode === "agentique") {
       // Onglet Agentique (30-mai) — boucle self-healing (function-calling natif),
@@ -624,20 +673,28 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       // Fan-out council : chaque IA répond une fois + parse les proposals workflow
       // (l'IA peut proposer une action exécutable). La boucle agentique ne squatte
       // PLUS le direct — elle a son onglet dédié "Agentique".
-      await Promise.all(
-        participants.map((c) =>
-          runConnector(
-            c,
-            conversationId,
-            { prompt: text, history: priorHistory, contextPath, signal },
-            0,
-            emit,
-            "assistant",
-            projectId,
-            true, // parseProposal
+      // GROUNDING deep_search (gated) — le mode "direct" est le DÉFAUT du chat UI
+      // (audit Codex P2) : on ground ici aussi. decision=null (pas de routeur en
+      // direct) ⇒ déclencheurs déterministes + CJK. OFF/non-pertinent ⇒ undefined.
+      const groundBlock = await computeGroundingSystem(text, null, conversationId, signal, emit);
+      // Stop pendant le grounding ⇒ on saute le fan-out (pas de messages fantômes),
+      // sans court-circuiter le turn.complete de fin de runTurn (audit Codex).
+      if (!signal?.aborted) {
+        await Promise.all(
+          participants.map((c) =>
+            runConnector(
+              c,
+              conversationId,
+              { prompt: text, history: priorHistory, contextPath, signal, system: groundBlock },
+              0,
+              emit,
+              "assistant",
+              projectId,
+              true, // parseProposal
+            ),
           ),
-        ),
-      );
+        );
+      }
     } else if (mode === "group") {
       // Séquentiel : chaque IA voit les réponses précédentes de ce tour.
       // PR-WIRE-5IA — Si shareThinking est explicitement ON, on injecte aussi

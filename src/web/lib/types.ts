@@ -164,4 +164,11 @@ export type ServerEvent =
       intent: string;
       risk: "low" | "medium" | "high";
       reason: string;
+    }
+  | {
+      // GROUNDING deep_search — des sources web ont été injectées avant le council.
+      type: "search.grounding";
+      conversationId: string;
+      sourceCount: number;
+      flagged: boolean;
     };

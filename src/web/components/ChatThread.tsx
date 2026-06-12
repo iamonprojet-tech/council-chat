@@ -241,20 +241,24 @@ function approxTokenCount(text: string): number {
   return Math.max(1, Math.round(text.length / 4));
 }
 
-function ThinkingBlock({ text }: { text: string }): React.ReactElement {
-  const [open, setOpen] = useState(false);
+function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean }): React.ReactElement {
+  const [userOpen, setUserOpen] = useState(false);
+  // Auto-déroulé pendant le streaming : on VOIT la réflexion de chaque IA vivre en
+  // direct (+ son compteur de tokens qui monte) — ça fait passer l'attente du
+  // council. Une fois la réponse finie, ça se replie (l'utilisateur garde le toggle).
+  const open = userOpen || !!streaming;
   const tokens = approxTokenCount(text);
   return (
-    <div className="msg__thinking">
+    <div className={`msg__thinking ${streaming ? "msg__thinking--live" : ""}`}>
       <button
         type="button"
         className="msg__thinking-toggle"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setUserOpen((v) => !v)}
         aria-expanded={open}
-        title="Pensée du modèle (reasoning tokens). Cliquer pour dérouler."
+        title="Pensée du modèle (reasoning tokens). Cliquer pour dérouler/replier."
       >
         <span className="msg__thinking-icon"><Brain size={13} aria-hidden="true" /></span>
-        <span>Réflexion (~{tokens} tokens)</span>
+        <span>{streaming ? "Réflexion en cours" : "Réflexion"} (~{tokens} tokens)</span>
         <span className="msg__thinking-caret">{open ? "▾" : "▸"}</span>
       </button>
       {open && (
@@ -315,7 +319,7 @@ function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking:
         {!isUser && m.meta && typeof (m.meta as { workflow_id?: unknown }).workflow_id === "string" && (
           <WorkflowApprovalBanner meta={m.meta} />
         )}
-        {hasThinking && <ThinkingBlock text={m.thinking as string} />}
+        {hasThinking && <ThinkingBlock text={m.thinking as string} streaming={m.status === "streaming"} />}
         <div className={`msg__body ${m.status === "error" ? "msg__body--err" : ""}`}>
           {isUser ? (
             <div className="msg__plain">{m.content}</div>

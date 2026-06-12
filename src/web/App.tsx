@@ -446,6 +446,12 @@ export function App(): React.ReactElement {
     } else if (e.type === "routing.requires_approval") {
       // Filet humain : action risquée routée mais non exécutée.
       pushActivity({ kind: "system", text: `⏸️ action ${e.risk} en attente d'approbation — ${e.reason.slice(0, 120)}` });
+    } else if (e.type === "search.grounding") {
+      // GROUNDING deep_search : des sources web ont été injectées avant le council.
+      pushActivity({
+        kind: "system",
+        text: `🔎 recherche web · ${e.sourceCount} source(s) injectée(s)${e.flagged ? " ⚠️ (scan a flaggé du contenu)" : ""}`,
+      });
     }
   }
 

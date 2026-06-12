@@ -8,6 +8,8 @@ import type { ToolCallResult } from "../gateway/types.ts";
 export interface MCPExternalDispatchContext {
   server_id?: string;
   conversationId?: string;
+  /** Si fourni, un abort ferme le client (tue le child stdio) → appel annulé. */
+  signal?: AbortSignal;
 }
 
 export async function dispatchToMcpExternal(
@@ -31,6 +33,14 @@ export async function dispatchToMcpExternal(
     endpoint: server.endpoint,
     authToken: await resolveMcpExternalToken(server),
   });
+  // Annulation : un abort ferme le client (kill du child stdio + reject des
+  // requêtes en vol) → l'appel ne traîne plus en arrière-plan jusqu'à son propre
+  // timeout sur un tour stoppé (audit Codex).
+  if (ctx.signal?.aborted) return { ok: false, error: "aborted" };
+  const onAbort = (): void => {
+    void client.close();
+  };
+  ctx.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const conn = await client.connect();
     if (!conn.ok) return { ok: false, error: `connect failed: ${conn.error ?? "unknown"}` };
@@ -40,6 +50,7 @@ export async function dispatchToMcpExternal(
   } catch (err) {
     return { ok: false, error: `MCP external dispatch failed: ${(err as Error).message}` };
   } finally {
+    ctx.signal?.removeEventListener("abort", onAbort);
     await client.close();
   }
 }

@@ -54,6 +54,15 @@ export type ServerEvent =
       intent: string;
       risk: "low" | "medium" | "high";
       reason: string;
+    }
+  | {
+      // GROUNDING deep_search — des sources web ont été injectées avant le council
+      // (mode direct/boby). Observabilité : nb de sources/findings + verdict du scan
+      // anti-injection. Émis seulement quand le grounding est actif et a produit un bloc.
+      type: "search.grounding";
+      conversationId: string;
+      sourceCount: number;
+      flagged: boolean;
     };
 
 export type Emit = (e: ServerEvent) => void;
