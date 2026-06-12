@@ -41,11 +41,13 @@ FROM node:22-alpine
 # ca-certificates : utile même offline pour valider des bundles existants.
 RUN apk add --no-cache tini git bash ca-certificates
 
-# Utilisateur non-root. UID 1000 = celui de "ubuntu" sur le VPS host,
-# donc le bind-mount du worktree est read-write sans bricolage de perms.
-# Si l'utilisateur host a un autre UID, surcharge via --user au runtime.
-RUN addgroup -g 1000 boby \
- && adduser  -D -u 1000 -G boby -s /bin/sh boby
+# Utilisateur non-root. node:22-alpine fournit DÉJÀ un user "node" en 1000:1000
+# → on le réutilise (un `addgroup -g 1000` échoue : gid déjà pris par node).
+# UID 1000 = celui de "ubuntu" sur le VPS host, donc le bind-mount du worktree
+# est read-write sans bricolage de perms. Le runtime passe de toute façon
+# --user 1000:1000 (docker-sandbox.ts, aligné sur l'owner du worktree host) ;
+# si l'host a un autre UID, --user le surcharge.
+USER node
 
 WORKDIR /workspace
 

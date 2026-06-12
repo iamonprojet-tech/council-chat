@@ -61,6 +61,14 @@ export interface RunAgentOptions {
     dockerBin?: string;
     /** Bind-mount RO additionnel pour le gitdir (composant trusted only). */
     gitdirMount?: string | null;
+    /**
+     * Spec `--user` du container. "auto" (défaut docker-sandbox) = owner du
+     * worktree host (correct en Docker rootful). "rootless" = "0:0", REQUIS en
+     * Docker rootless : le mapping userns fait container-root == host-user, donc
+     * sans ça `/workspace` (bind host) est NON-écrivable. Piloté en prod via
+     * BOBY_SANDBOX_USER (cf index.ts).
+     */
+    user?: string | null;
   };
 }
 
@@ -220,6 +228,7 @@ async function runViaSandbox(
     imageTag: sb.imageTag,
     dockerBin: sb.dockerBin,
     gitdirMount: sb.gitdirMount,
+    user: sb.user,
   });
   return {
     exitCode: res.exitCode,
