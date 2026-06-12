@@ -15,6 +15,7 @@ import { handleMissingTool } from "./discovery.ts";
 import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
 import { appendAudit } from "./audit_log.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
+import { isAutonomyHalted } from "../autonomy/halt.ts";
 import {
   getWorkflow,
   listSteps,
@@ -163,6 +164,11 @@ async function invokeStepWithSafety(opts: {
   let lastError: string | undefined;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    // Kill-switch global : ne tente PAS (ni ne re-tente) un step si halt posé.
+    if (isAutonomyHalted()) {
+      lastError = 'autonomie suspendue (autonomy.halt actif)';
+      break;
+    }
     const result = await invokeTool(s.tool_id, args, {
       user_id,
       conversation_id: `workflow:${workflow_id}`,
@@ -237,6 +243,11 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
   if (wf.status === "failed") {
     return { ok: false, workflow: wf, error: "workflow already failed" };
   }
+  // KILL-SWITCH GLOBAL (autonomy.halt) — audit Codex CRITICAL : un workflow
+  // approuvé exécute des tools de façon autonome ; refuse de (re)lancer si halt.
+  if (isAutonomyHalted()) {
+    return { ok: false, workflow: wf, error: 'autonomie suspendue (autonomy.halt actif) — workflow non lancé' };
+  }
 
   if (wf.status === "planned") {
     updateWorkflow(workflow_id, {
@@ -285,6 +296,15 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
   // Gain : workflow N→[A,B,C]→Z où A,B,C sont indépendants finit en
   // T(N) + max(T(A),T(B),T(C)) + T(Z) au lieu de la somme.
   while (true) {
+    // Kill-switch global : fige le workflow ENTRE les vagues si halt posé en
+    // cours d'exécution (audit Codex HIGH — pas seulement à l'entrée).
+    if (isAutonomyHalted()) {
+      return {
+        ok: false,
+        workflow: getWorkflow(workflow_id)!,
+        error: 'autonomie suspendue (autonomy.halt actif) — workflow figé entre vagues',
+      };
+    }
     const stepsNow = listSteps(workflow_id);
 
     // Si un step a déjà failed (run antérieur), on signale immédiatement.

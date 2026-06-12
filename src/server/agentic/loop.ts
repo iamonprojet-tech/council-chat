@@ -31,6 +31,7 @@ import { insertAuditEvent } from "../db.ts";
 import { log } from "../logger.ts";
 import { scanToolOutput, neutralizeToolOutput } from "../security/tool_output_guard.ts";
 import { estimateCallCostUsd, getRunCostCapUsd } from "./cost.ts";
+import { isAutonomyHalted } from "../autonomy/halt.ts";
 
 export type AgenticStatus =
   | "done"
@@ -439,6 +440,19 @@ async function processQueueHead(
 /** Moteur partagé : avance l'état jusqu'à un terminal ou une pause. */
 async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResult> {
   for (;;) {
+    // KILL-SWITCH GLOBAL (autonomy.halt) : fige la boucle à la frontière
+    // d'itération si le flag est posé en cours de run. Distinct de l'abort
+    // par signal — audité séparément (agentic.halted) pour la traçabilité.
+    if (isAutonomyHalted()) {
+      insertAuditEvent("agentic.halted", "agentic", {
+        iteration: state.iteration,
+        tool_calls: state.totalToolCalls,
+        phase: "drive_loop",
+      });
+      return terminal(deps, state, "aborted", null, {
+        error: 'autonomie suspendue (kill-switch global "autonomy.halt" actif) — boucle agentique stoppée',
+      });
+    }
     if (deps.signal?.aborted) {
       return terminal(deps, state, "aborted", null, { error: "aborted by user" });
     }
@@ -520,6 +534,18 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
         })),
       });
       state.queue = resp.tool_calls.map(toPersisted);
+    }
+
+    // TOCTOU (audit Codex CRITICAL) : halt a pu être posé PENDANT
+    // driver.complete() ci-dessus. Re-check AVANT de dispatcher la tête de
+    // queue → aucun outil ne part après le kill-switch.
+    if (isAutonomyHalted()) {
+      insertAuditEvent("agentic.halted", "agentic", {
+        iteration: state.iteration, tool_calls: state.totalToolCalls, phase: "pre_dispatch",
+      });
+      return terminal(deps, state, "aborted", null, {
+        error: 'autonomie suspendue (kill-switch global "autonomy.halt" actif) — dispatch annulé',
+      });
     }
 
     // Traite la tête de queue.
@@ -630,6 +656,13 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
     queue: [],
     costUsd: 0,
   };
+  // Kill-switch global : refuse de démarrer un run si halt posé.
+  if (isAutonomyHalted()) {
+    insertAuditEvent("agentic.halted", "agentic", { phase: "start", goal: opts.goal.slice(0, 120) });
+    return terminal(deps, state, "aborted", null, {
+      error: 'autonomie suspendue (kill-switch global "autonomy.halt" actif) — démarrage refusé',
+    });
+  }
   return driveLoop(state, deps);
 }
 
@@ -658,6 +691,14 @@ export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticRes
     decision: opts.headDecision,
     iteration: state.iteration,
   });
+
+  // Kill-switch global : ne reprend pas un run en pause si halt posé.
+  if (isAutonomyHalted()) {
+    insertAuditEvent("agentic.halted", "agentic", { phase: "resume", iteration: state.iteration });
+    return terminal(deps, state, "aborted", null, {
+      error: 'autonomie suspendue (kill-switch global "autonomy.halt" actif) — reprise refusée',
+    });
+  }
 
   const head = state.queue.shift();
   if (head) {

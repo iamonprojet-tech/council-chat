@@ -46,6 +46,7 @@ import {
   type EngineWorkspace,
 } from "./workspace_context.ts";
 import { log } from "../logger.ts";
+import { isAutonomyHalted } from "../autonomy/halt.ts";
 
 export interface RunEngineOptions {
   goal: string;
@@ -180,6 +181,17 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       return finish("error");
     }
 
+    // ── KILL-SWITCH GLOBAL (autonomy.halt) — audit Codex HIGH. ──
+    // Les sous-appels runAgenticLoop sont déjà gardés, mais les phases plan /
+    // workspace / verify / review du moteur ne le seraient pas → on fige le
+    // moteur ENTIER (start ET resume) dès l'entrée si le kill-switch est posé.
+    if (isAutonomyHalted()) {
+      push("\n⛔ Autonomie suspendue (kill-switch global « autonomy.halt »). Moteur arrêté.");
+      insertAuditEvent("engine.halted", "engine", { run_id: run.id });
+      safeUpdate({ status: "error", error: "autonomy.halt actif", finished_at: new Date().toISOString() });
+      return finish("error");
+    }
+
     // ── RESUME (PR#3) — sortir d'awaiting_plan_approval TÔT (sync, revue H1) +
     //    re-scanner ASI01 le plan APPROUVÉ (defense-in-depth, revue CRITICAL-2 :
     //    le plan a transité par la DB depuis le 1er scan). ──
@@ -269,6 +281,15 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     safeUpdate({ project_id: ws.projectId, status: "executing", phase: "execute" });
     push(` ${ws.created ? "workspace créé" : "projet ciblé"} : \`${ws.slug}\`\n`);
 
+    // Re-check halt entre la phase PLAN et la phase EXÉCUTION (audit Codex) :
+    // un halt posé pendant la planification ne doit pas laisser démarrer
+    // l'exécution agentique sur le workspace réel.
+    if (isAutonomyHalted()) {
+      insertAuditEvent("engine.halted", "engine", { run_id: run.id, phase: "pre_execute" });
+      push("\n⛔ Autonomie suspendue (kill-switch global « autonomy.halt »). Moteur arrêté avant l'exécution.");
+      safeUpdate({ status: "error", phase: "execute", error: "autonomy.halt actif", finished_at: new Date().toISOString() });
+      return finish("error");
+    }
     if (opts.signal?.aborted) {
       safeUpdate({ status: "aborted", phase: "execute", finished_at: new Date().toISOString() });
       push("\n⏹️ Interrompu.");
