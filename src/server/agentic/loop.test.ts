@@ -534,3 +534,24 @@ describe("runAgenticLoop — reprise après approbation (L1.2)", () => {
     assert.equal(dispatched, false, "un refus ne doit jamais dispatcher l'outil");
   });
 });
+
+describe("runAgenticLoop — kill-switch global (autonomy.halt)", () => {
+  it("halt actif → aborted SANS appeler le driver", async () => {
+    setSetting("autonomy.halt", "1");
+    try {
+      const mock = new MockDriver([finalText("ne doit jamais être atteint")]);
+      const res: Result = await runAgenticLoop({
+        ...ctx,
+        goal: "fais quelque chose",
+        conversation_id: "agentic:halt",
+        driver: mock as unknown as Driver,
+        toolSpecs: bundleFor({}),
+      });
+      assert.equal(res.status, "aborted");
+      assert.equal(mock.calls, 0, "le driver ne doit pas être appelé quand halt est posé");
+      assert.match(res.error ?? "", /autonomy\.halt|suspendue/);
+    } finally {
+      setSetting("autonomy.halt", "0");
+    }
+  });
+});

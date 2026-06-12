@@ -8,6 +8,7 @@
 // Bibi active manuellement quand il est prêt.
 
 import { getSetting } from "../db.ts";
+import { isAutonomyHalted } from "./halt.ts";
 import { log } from "../logger.ts";
 import { createWorkflow } from "../workflows/store.ts";
 import { hashSteps } from "../workflows/proposal.ts";
@@ -171,6 +172,18 @@ async function maybeNotifyTelegram(signal: Signal, workflowId: string): Promise<
 export async function runCycle(): Promise<CycleReport> {
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
+  // KILL-SWITCH GLOBAL : si l'autonomie est suspendue, aucun cycle ne tourne
+  // (ni scan, ni proposition). Couvre le timer ET le chemin debug runCycleNow.
+  if (isAutonomyHalted()) {
+    log("event", { msg: "autonomy.cycle.halted" });
+    return {
+      startedAt,
+      durationMs: Date.now() - t0,
+      signals: [],
+      proposedWorkflowIds: [],
+      errors: [{ scanner: "halt", error: 'autonomy.halt actif — cycle non exécuté' }],
+    };
+  }
   const signals: Signal[] = [];
   const errors: CycleReport["errors"] = [];
   const proposedWorkflowIds: string[] = [];
@@ -239,14 +252,39 @@ export async function runCycle(): Promise<CycleReport> {
     }
   }
 
+  // Re-check halt APRÈS le scan (audit Codex HIGH) : si le kill-switch a été
+  // posé PENDANT le cycle en vol, ne crée AUCUNE proposition ni notif —
+  // fail-closed en continuation, pas seulement à l'entrée.
+  if (isAutonomyHalted()) {
+    errors.push({ scanner: "halt", error: 'halt posé pendant le cycle — propositions annulées' });
+    log("event", { msg: "autonomy.cycle.halted_midcycle", signals: signals.length });
+    state.totalCycles += 1;
+    state.totalSignals += signals.length;
+    return { startedAt, durationMs: Date.now() - t0, signals, proposedWorkflowIds: [], errors };
+  }
+
   // Proposition de workflows pour chaque signal.
   for (const s of signals) {
+    // Re-check halt ENTRE chaque signal (audit Codex HIGH) : un halt posé
+    // pendant createProposalFromSignal(s) ne doit pas laisser les signaux
+    // suivants créer des propositions/notifs.
+    if (isAutonomyHalted()) {
+      errors.push({ scanner: "halt", error: 'halt posé pendant les propositions — restantes annulées' });
+      log("event", { msg: "autonomy.cycle.halted_midpropose", remaining: signals.length - proposedWorkflowIds.length });
+      break;
+    }
     const wfId = await createProposalFromSignal(s).catch((e) => {
       errors.push({ scanner: "proposal", error: (e as Error).message });
       return null;
     });
     if (wfId) {
       proposedWorkflowIds.push(wfId);
+      // Re-check avant l'effet de bord notif (audit Codex) : halt posé pendant
+      // la création ne déclenche pas de Telegram + stoppe les signaux suivants.
+      if (isAutonomyHalted()) {
+        log("event", { msg: "autonomy.cycle.halted_pre_notify" });
+        break;
+      }
       await maybeNotifyTelegram(s, wfId);
     }
   }
@@ -295,6 +333,12 @@ export function startAutonomyDaemon(): void {
   // (scanner lent, ex: gh CLI bloqué), on ne lance pas un cycle parallèle.
   // Le cycle suivant skip et log "overlap_skipped" pour observabilité.
   const safeRunCycle = (): void => {
+    // Kill-switch global : le timer continue de tourner (clear halt = reprise
+    // sans restart) mais chaque tick est sauté tant que halt est posé.
+    if (isAutonomyHalted()) {
+      log("event", { msg: "autonomy.cycle.halted_skip" });
+      return;
+    }
     if (state.cycleRunning) {
       log("event", { msg: "autonomy.cycle.overlap_skipped" });
       return;
