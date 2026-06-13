@@ -65,6 +65,17 @@ describe("buildBaseRunArgs — sécurité Docker run", () => {
     assert.ok(args.includes("--network=none"));
   });
 
+  it("Brique 2 : sans egressNetwork → --network=none (défaut inchangé)", () => {
+    // Régression : tous les appelants actuels ne passent pas le 3e arg → none strict.
+    assert.ok(_internals.buildBaseRunArgs(REPO, []).includes("--network=none"));
+  });
+
+  it("Brique 2 : avec egressNetwork → --network=<net> (override gated)", () => {
+    const args = _internals.buildBaseRunArgs(REPO, [], "boby-egr-abc-int");
+    assert.ok(args.includes("--network=boby-egr-abc-int"));
+    assert.ok(!args.includes("--network=none"), "ne doit plus contenir none quand egress fourni");
+  });
+
   it("inclut --cap-drop=ALL + no-new-privileges + read-only", () => {
     const args = _internals.buildBaseRunArgs(REPO);
     assert.ok(args.includes("--cap-drop=ALL"));

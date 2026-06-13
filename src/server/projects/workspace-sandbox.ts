@@ -79,10 +79,13 @@ export function isWorkspaceSandboxReady(): boolean {
 }
 
 /** Construit les arguments `docker run` communs à toutes les invocations. */
-function buildBaseRunArgs(repoPathCanonical: string, extraEnv: string[] = []): string[] {
+// egressNetwork (Brique 2) : si fourni, la cage tourne sur CE réseau docker (--internal +
+// sidecar proxy, cf egress_net.ts) au lieu de --network=none. DÉFAUT undefined → "none"
+// strictement inchangé (zéro régression sur tous les appelants actuels). Gated en amont.
+function buildBaseRunArgs(repoPathCanonical: string, extraEnv: string[] = [], egressNetwork?: string): string[] {
   return [
     "run", "--rm",
-    "--network=none",
+    `--network=${egressNetwork ?? "none"}`,
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
     "--read-only",
