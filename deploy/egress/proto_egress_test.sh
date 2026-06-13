@@ -49,6 +49,13 @@ if ! docker image inspect "$PROXY_IMAGE" >/dev/null 2>&1; then
   docker build -q -t "$PROXY_IMAGE" -f "$HERE/Dockerfile.egress-proxy" "$HERE" >/dev/null || {
     note "ERREUR : build de l'image proxy maison échoué"; exit 2; }
 fi
+# Assertion de fraîcheur (cross-review codex P2) : refuse une image stale embarquant un
+# tinyproxy < 1.11.2 (lignée CVE-2023-49606). Empêche les preuves de passer "vert" sur du vulnérable.
+TPV=$(docker run --rm --entrypoint tinyproxy "$PROXY_IMAGE" -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+if [ -z "$TPV" ] || [ "$(printf '%s\n1.11.2\n' "$TPV" | sort -V | head -1)" != "1.11.2" ]; then
+  note "ERREUR : image proxy non patchée (tinyproxy '${TPV:-inconnu}' < 1.11.2). Rebuild : docker build --pull -t $PROXY_IMAGE -f $HERE/Dockerfile.egress-proxy $HERE"; exit 2
+fi
+note "image proxy OK : tinyproxy $TPV (>= 1.11.2 patché)"
 
 # ───────────────────────────── A) prédicat IP-allowlist (nft) ─────────────────────────────
 note ""

@@ -288,7 +288,11 @@ export function setupEgressNet(target: EgressTarget, runId: string, deps: Egress
     // 3. Sidecar proxy sur le réseau externe (durci : cap-drop ALL + no-new-privileges).
     mustRun(run, [
       "run", "-d", "--name", proxy, "--network", netExternal, "--label", label,
-      "--cap-drop=ALL", "--security-opt=no-new-privileges",
+      // Durcissement du sidecar (cross-review codex P3) : le proxy est le composant multi-homed
+      // de confiance → mêmes garde-fous que la cage (rootfs immuable + caps 0 + anti-DoS).
+      "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
+      "--tmpfs", "/tmp:rw,nosuid,nodev,size=8m",
+      "--pids-limit=256", "--memory=128m", "--cpus=0.5",
       "-v", `${files.confPath}:/etc/tinyproxy/tinyproxy.conf:ro`,
       "-v", `${files.allowPath}:/etc/tinyproxy/allowlist:ro`,
       EGRESS_PROXY_IMAGE,
