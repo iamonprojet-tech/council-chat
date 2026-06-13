@@ -500,9 +500,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // isolation du contexte de navigation + empêche le chargement cross-origin des ressources ;
   // COEP volontairement ABSENT car require-corp casserait les sous-ressources cross-origin).
   app.addHook("onSend", async (_req, reply, payload) => {
+    // Durcissement CSP (audit myboby.org 13-juin) :
+    // - script-src : 'unsafe-inline' REMPLACÉ par le hash du SEUL <script> inline (kill-switch SW
+    //   de dist/web/index.html). Le bundle applicatif est externe (src=/assets/*.js → couvert par
+    //   'self'), donc retirer 'unsafe-inline' ne casse PAS l'app ; au pire un hash périmé bloque
+    //   juste le kill-switch (l'app se charge quand même). Si index.html est rebuildé et que ce
+    //   script change, recalculer : sha256(contenu entre <script>…</script>) base64.
+    // - connect-src : 'https:' large RETIRÉ (le front ne fait que du fetch self + WebSocket
+    //   same-origin) → réduit le canal d'exfil en cas de XSS.
+    // - style-src 'unsafe-inline' CONSERVÉ volontairement (le retirer casserait les styles inline).
     reply.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      "default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
     reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
     reply.header("X-Frame-Options", "DENY");
