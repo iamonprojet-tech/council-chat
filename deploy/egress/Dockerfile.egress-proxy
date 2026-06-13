@@ -1,0 +1,20 @@
+# Image proxy egress MAISON (approche D, Brique 2 — sandbox egress vers la cible d'audit).
+#
+# POURQUOI maison et pas l'image tierce : vimagick/tinyproxy (utilisée dans le proto en
+# TEST ONLY) date de 2021 et embarque tinyproxy 1.11.0 / Alpine 3.14.0, soit SOUS le
+# correctif Alpine 1.11.2-r0 (lignée de la RCE critique CVE-2023-49606, CVSS 9.8,
+# use-after-free dans le parsing des HTTP Connection Headers ; corrigée en 1.11.2).
+# Figer cette image (pin SHA) gèlerait une faille dans la couche censée DURCIR la cage.
+#
+# Ce build sort la version corrigée d'Alpine (paquet `main`, mainteneur Alpine, GPL-2.0).
+# Rebuild périodique = récupère automatiquement le dernier patch tinyproxy.
+#
+# Build :  docker build -t boby/egress-proxy:latest -f deploy/egress/Dockerfile.egress-proxy deploy/egress
+#
+# La config (Port/Listen/ConnectPort/Filter/FilterDefaultDeny) ET l'allowlist (générée
+# par mission) sont montées en lecture seule au `docker run`, jamais bakées dans l'image.
+FROM alpine:3
+RUN apk add --no-cache tinyproxy
+USER nobody
+# -d = foreground (pas de daemonisation) : requis pour PID 1 d'un conteneur.
+ENTRYPOINT ["tinyproxy", "-d"]

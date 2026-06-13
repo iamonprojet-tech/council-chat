@@ -40,6 +40,16 @@ if ! docker version >/dev/null 2>&1; then
   note "ERREUR : docker (rootless) indisponible via $DOCKER_HOST"; exit 2
 fi
 
+# Image proxy = artefact PROD maison (tinyproxy patché, cf deploy/egress/Dockerfile.egress-proxy).
+# Construite à la volée si absente, pour que ce proto teste exactement l'image de prod.
+PROXY_IMAGE="boby/egress-proxy:latest"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if ! docker image inspect "$PROXY_IMAGE" >/dev/null 2>&1; then
+  note "Image $PROXY_IMAGE absente → build depuis $HERE/Dockerfile.egress-proxy"
+  docker build -q -t "$PROXY_IMAGE" -f "$HERE/Dockerfile.egress-proxy" "$HERE" >/dev/null || {
+    note "ERREUR : build de l'image proxy maison échoué"; exit 2; }
+fi
+
 # ───────────────────────────── A) prédicat IP-allowlist (nft) ─────────────────────────────
 note ""
 note "=== A) Prédicat couche A : nft allow Anthropic $ANTHROPIC_CIDR4, drop le reste ==="
@@ -86,11 +96,16 @@ FilterCaseSensitive Off
 FilterURLs Off
 EOF
 printf '^api\\.anthropic\\.com$\n' > "$AL"
-# Image proxy : TEST ONLY. Pour la PROD (couche D), pinner par SHA256 + scan sonatype, ou
-# builder une image tinyproxy minimale maison (cf design §5/§8).
+# 644 OBLIGATOIRE : mktemp crée en 600 (proprio ubuntu seul). L'image proxy maison tourne en
+# `nobody` (durcissement) → en rootless, ce uid ne mappe PAS sur le proprio → ne peut pas lire
+# un 600 → tinyproxy sort « Could not open config file » et le sidecar meurt (tout passe à 000).
+# (L'ancienne image tierce lançait tinyproxy en root, d'où le masquage de ce piège.)
+# PROD : le générateur d'allowlist par mission DOIT écrire config+allowlist world-readable.
+chmod 644 "$TP" "$AL"
+# Image proxy MAISON (tinyproxy patché, cf Dockerfile.egress-proxy) — pas d'image tierce vétuste.
 docker run -d --name "$PROXY" --network "$NET_EXT" --cap-drop=ALL --security-opt=no-new-privileges \
   -v "$TP":/etc/tinyproxy/tinyproxy.conf:ro -v "$AL":/etc/tinyproxy/allowlist:ro \
-  vimagick/tinyproxy >/dev/null 2>&1
+  "$PROXY_IMAGE" >/dev/null 2>&1
 docker network connect "$NET_INT" "$PROXY" >/dev/null 2>&1
 sleep 2
 rm -f "$TP" "$AL"
