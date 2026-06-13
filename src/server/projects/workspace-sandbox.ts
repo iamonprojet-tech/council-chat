@@ -162,15 +162,21 @@ export async function runWorkspaceCommandInSandbox(
   try {
     let network: string | undefined;
     let extraEnv: string[] = [];
+    let labelArgs: string[] = [];
     if (egress) {
-      handle = setupEgressNet(egress, input.runId ?? randomUUID(), {
+      // runId TOUJOURS rendu unique par invocation (+UUID) : 2 runs avec un id de mission
+      // partagé ne doivent PAS collisionner (sinon le teardown de l'un GC l'autre — codex P2).
+      handle = setupEgressNet(egress, `${input.runId ?? "run"}-${randomUUID()}`, {
         writeConfig: makeWriteConfig(EGRESS_CONFIG_DIR), // PrivateTmp-safe (visible du daemon)
       });
       network = handle.internalNetwork;
       extraEnv = handle.proxyEnv;
+      // Tag la cage du label egress → teardown la GC même si runDocker rate son cleanup
+      // cidfile (race timeout/abort), sinon cage orpheline + réseau non-rm-able (codex P3).
+      labelArgs = ["--label", handle.label];
     }
     const baseArgs = buildBaseRunArgs(input.repoPathCanonical, extraEnv, network);
-    const fullArgs = [...baseArgs, WORKSPACE_IMAGE_NAME, ...argv];
+    const fullArgs = [...baseArgs, ...labelArgs, WORKSPACE_IMAGE_NAME, ...argv];
     return await runDocker(fullArgs, input.timeoutMs ?? DEFAULT_TIMEOUT_MS, undefined, input.signal);
   } finally {
     handle?.teardown(); // détruit réseaux+sidecar+config même sur erreur/timeout

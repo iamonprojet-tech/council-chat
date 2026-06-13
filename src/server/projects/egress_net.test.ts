@@ -106,6 +106,7 @@ describe("setupEgressNet — séquence docker correcte + handle", () => {
     const n = egressResourceNames("run1");
     const h = setupEgressNet({ host: "api.example.com", port: 443 }, "run1", { run, writeConfig: fakeWrite, sleep: noSleep });
     assert.equal(h.internalNetwork, n.netInternal);
+    assert.equal(h.label, n.label, "handle expose le label pour taguer la cage (GC P3)");
     assert.deepEqual(h.proxyEnv, [`https_proxy=http://${n.proxy}:8888`, `http_proxy=http://${n.proxy}:8888`]);
     const flat = calls.map((a) => a.join(" "));
     assert.ok(flat.some((c) => c.includes(`network create ${n.netInternal} --internal --label ${n.label}`)), "réseau interne --internal labellisé");

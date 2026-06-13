@@ -180,6 +180,12 @@ export interface EgressHandle {
   internalNetwork: string;
   /** Env proxy à passer à la cage (`--env https_proxy=… --env http_proxy=…`). */
   proxyEnv: string[];
+  /**
+   * Label docker du run (`boby-egress-run=<id>`). À apposer AUSSI sur le conteneur cage
+   * (`docker run --label <label>`) pour que `teardown()` le GC même si runDocker rate son
+   * cleanup cidfile (race timeout/abort) — sinon la cage fuite et le réseau ne peut pas être rm.
+   */
+  label: string;
   /** Détruit TOUTES les ressources du run (idempotent, best-effort). */
   teardown: () => void;
 }
@@ -300,7 +306,7 @@ export function setupEgressNet(target: EgressTarget, runId: string, deps: Egress
       const logs = run("docker", ["logs", "--tail", "5", proxy], 5000);
       throw new EgressSetupError(`proxy non démarré (config illisible ?) : ${logs.stderr || logs.stdout}`.trim());
     }
-    return { internalNetwork: netInternal, proxyEnv: proxyEnvFor(proxy), teardown };
+    return { internalNetwork: netInternal, proxyEnv: proxyEnvFor(proxy), label, teardown };
   } catch (e) {
     teardown();
     throw e instanceof EgressSetupError ? e : new EgressSetupError((e as Error).message);
