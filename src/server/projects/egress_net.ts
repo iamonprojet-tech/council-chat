@@ -24,7 +24,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -198,23 +198,34 @@ function realRunner(bin: string, args: string[], timeoutMs = 15_000): CmdResult 
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
+/**
+ * Fabrique un writeConfig écrivant dans `baseDir`. À utiliser sous boby.service (PrivateTmp=yes)
+ * avec un baseDir VISIBLE du daemon docker rootless (ex. <repo>/data/egress-tmp, qui est un
+ * ReadWritePath du service ET sur le vrai fs) — PAS /tmp (privatisé → mount « source path does
+ * not exist »). 644 OBLIGATOIRE : le proxy tourne en `nobody` → en rootless ne lit pas un 600.
+ */
+export function makeWriteConfig(baseDir: string): (conf: string, allowlist: string) => ConfigFiles {
+  return (conf, allowlist) => {
+    mkdirSync(baseDir, { recursive: true });
+    const dir = mkdtempSync(join(baseDir, "boby-egr-"));
+    const cleanup = () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* */ } };
+    try {
+      const confPath = join(dir, "tinyproxy.conf");
+      const allowPath = join(dir, "allowlist");
+      writeFileSync(confPath, conf, { mode: 0o644 });
+      writeFileSync(allowPath, allowlist, { mode: 0o644 });
+      chmodSync(confPath, 0o644);
+      chmodSync(allowPath, 0o644);
+      return { confPath, allowPath, cleanup };
+    } catch (e) {
+      cleanup(); // pas de fuite tmp si l'écriture échoue à mi-chemin (finding codex)
+      throw e;
+    }
+  };
+}
+
 function realWriteConfig(conf: string, allowlist: string): ConfigFiles {
-  // 644 OBLIGATOIRE : le proxy maison tourne en `nobody` → en rootless ce uid ne mappe pas sur
-  // le propriétaire → ne peut PAS lire un mktemp 600 → tinyproxy meurt (piège prouvé live).
-  const dir = mkdtempSync(join(tmpdir(), "boby-egr-"));
-  const cleanup = () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* */ } };
-  try {
-    const confPath = join(dir, "tinyproxy.conf");
-    const allowPath = join(dir, "allowlist");
-    writeFileSync(confPath, conf, { mode: 0o644 });
-    writeFileSync(allowPath, allowlist, { mode: 0o644 });
-    chmodSync(confPath, 0o644);
-    chmodSync(allowPath, 0o644);
-    return { confPath, allowPath, cleanup };
-  } catch (e) {
-    cleanup(); // pas de fuite tmp si l'écriture échoue à mi-chemin (finding codex)
-    throw e;
-  }
+  return makeWriteConfig(tmpdir())(conf, allowlist);
 }
 
 function busyWait(ms: number): void {

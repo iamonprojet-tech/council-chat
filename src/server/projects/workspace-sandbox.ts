@@ -19,13 +19,32 @@
 // WORKSPACE_COMMAND_ARGV — impossible d'injecter des flags.
 
 import { execFile, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { getSetting } from "../db.ts";
 import { WORKSPACE_IMAGE_NAME, getSandboxStatus } from "./guards.ts";
+import { makeWriteConfig, setupEgressNet, type EgressHandle, type EgressTarget } from "./egress_net.ts";
 
 const execFileP = promisify(execFile);
+
+// Brique 2 — egress de la cage vers la cible d'audit. Dir des configs proxy : DOIT être visible
+// du daemon docker rootless. Sous boby.service (PrivateTmp=yes) /tmp est privatisé → on écrit
+// dans data/egress-tmp (ReadWritePath du service ET vrai fs). Override via env si besoin.
+const EGRESS_CONFIG_DIR =
+  process.env.BOBY_EGRESS_CONFIG_DIR ?? join(process.cwd(), "data", "egress-tmp");
+
+/** Gate Brique 2 (défaut OFF) : l'egress cage→cible n'est actif que si ce setting est vrai. */
+function isCageEgressEnabled(): boolean {
+  try {
+    const s = getSetting("sandbox.cage_egress.enabled");
+    return s === "1" || (s ?? "").toLowerCase() === "true";
+  } catch {
+    return false;
+  }
+}
 
 /** Argv réelle exécutée dans le container, indexée par commandKey. */
 export const WORKSPACE_COMMAND_ARGV: Record<string, readonly string[]> = {
@@ -116,6 +135,14 @@ export interface RunInSandboxInput {
   timeoutMs?: number;
   /** Annulation propagée : tue le container (SIGTERM→SIGKILL) sur abort. */
   signal?: AbortSignal;
+  /**
+   * Brique 2 (gated `sandbox.cage_egress.enabled`) : si fourni ET le gate est ON, la cage tourne
+   * sur un réseau egress ne joignant QUE cette cible (sidecar proxy, cf egress_net.ts) au lieu de
+   * --network=none. Sinon ignoré → comportement actuel (réseau coupé) inchangé.
+   */
+  egress?: EgressTarget;
+  /** Token pour nommer les ressources egress (défaut : UUID). Idéalement l'id de mission/run. */
+  runId?: string;
 }
 
 export async function runWorkspaceCommandInSandbox(
@@ -128,9 +155,26 @@ export async function runWorkspaceCommandInSandbox(
   if (!argv) {
     throw new Error(`commandKey hors WORKSPACE_COMMAND_ARGV: ${input.commandKey}`);
   }
-  const baseArgs = buildBaseRunArgs(input.repoPathCanonical);
-  const fullArgs = [...baseArgs, WORKSPACE_IMAGE_NAME, ...argv];
-  return await runDocker(fullArgs, input.timeoutMs ?? DEFAULT_TIMEOUT_MS, undefined, input.signal);
+
+  // Egress vers la cible : seulement si fourni ET gate ON (défaut OFF → réseau coupé inchangé).
+  const egress = input.egress && isCageEgressEnabled() ? input.egress : undefined;
+  let handle: EgressHandle | undefined;
+  try {
+    let network: string | undefined;
+    let extraEnv: string[] = [];
+    if (egress) {
+      handle = setupEgressNet(egress, input.runId ?? randomUUID(), {
+        writeConfig: makeWriteConfig(EGRESS_CONFIG_DIR), // PrivateTmp-safe (visible du daemon)
+      });
+      network = handle.internalNetwork;
+      extraEnv = handle.proxyEnv;
+    }
+    const baseArgs = buildBaseRunArgs(input.repoPathCanonical, extraEnv, network);
+    const fullArgs = [...baseArgs, WORKSPACE_IMAGE_NAME, ...argv];
+    return await runDocker(fullArgs, input.timeoutMs ?? DEFAULT_TIMEOUT_MS, undefined, input.signal);
+  } finally {
+    handle?.teardown(); // détruit réseaux+sidecar+config même sur erreur/timeout
+  }
 }
 
 /**
@@ -482,6 +526,6 @@ function buildRunArgsWithCidfile(args: string[], cidPath: string): string[] {
 }
 
 // Exports pour tests.
-export const _internals = { runDocker, buildBaseRunArgs, extractEmail, buildRunArgsWithCidfile };
+export const _internals = { runDocker, buildBaseRunArgs, extractEmail, buildRunArgsWithCidfile, isCageEgressEnabled };
 // Re-export du spawn standard pour mocker en tests (DI module-level si besoin).
 export { execFileP as _execFileP };
