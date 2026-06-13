@@ -15,7 +15,7 @@ process.env.BOBY_PROJECTS_ROOT = join(TMP, "projects");
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 mkdirSync(process.env.BOBY_PROJECTS_ROOT, { recursive: true });
 
-const { db } = await import("../db.ts");
+const { db, getSetting, setSetting } = await import("../db.ts");
 const {
   WORKSPACE_COMMAND_ARGV,
   isWorkspaceSandboxReady,
@@ -32,6 +32,22 @@ beforeEach(() => { savedSandbox = process.env.BOBY_SANDBOX_ACTIVE; });
 afterEach(() => {
   if (savedSandbox === undefined) delete process.env.BOBY_SANDBOX_ACTIVE;
   else process.env.BOBY_SANDBOX_ACTIVE = savedSandbox;
+});
+
+describe("isCageEgressEnabled — gate Brique 2 (défaut OFF)", () => {
+  afterEach(() => { try { setSetting("sandbox.cage_egress.enabled", ""); } catch { /* */ } });
+  it("défaut OFF quand le setting est absent/vide", () => {
+    assert.equal(getSetting("sandbox.cage_egress.enabled") ?? "", "");
+    assert.equal(_internals.isCageEgressEnabled(), false);
+  });
+  it("ON seulement sur '1' ou 'true'", () => {
+    setSetting("sandbox.cage_egress.enabled", "1");
+    assert.equal(_internals.isCageEgressEnabled(), true);
+    setSetting("sandbox.cage_egress.enabled", "true");
+    assert.equal(_internals.isCageEgressEnabled(), true);
+    setSetting("sandbox.cage_egress.enabled", "0");
+    assert.equal(_internals.isCageEgressEnabled(), false);
+  });
 });
 
 describe("WORKSPACE_COMMAND_ARGV — argv figée, anti-injection", () => {
@@ -63,6 +79,17 @@ describe("buildBaseRunArgs — sécurité Docker run", () => {
   it("inclut --network=none", () => {
     const args = _internals.buildBaseRunArgs(REPO);
     assert.ok(args.includes("--network=none"));
+  });
+
+  it("Brique 2 : sans egressNetwork → --network=none (défaut inchangé)", () => {
+    // Régression : tous les appelants actuels ne passent pas le 3e arg → none strict.
+    assert.ok(_internals.buildBaseRunArgs(REPO, []).includes("--network=none"));
+  });
+
+  it("Brique 2 : avec egressNetwork → --network=<net> (override gated)", () => {
+    const args = _internals.buildBaseRunArgs(REPO, [], "boby-egr-abc-int");
+    assert.ok(args.includes("--network=boby-egr-abc-int"));
+    assert.ok(!args.includes("--network=none"), "ne doit plus contenir none quand egress fourni");
   });
 
   it("inclut --cap-drop=ALL + no-new-privileges + read-only", () => {
