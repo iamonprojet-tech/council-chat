@@ -496,6 +496,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // X-Content-Type-Options : nosniff (no MIME confusion).
   // Referrer-Policy : same-origin (no leak vers external).
   // Permissions-Policy : disable les APIs sensibles non utilisées.
+  // Cross-Origin-Opener-Policy / Resource-Policy : same-origin (audit myboby.org 13-juin —
+  // isolation du contexte de navigation + empêche le chargement cross-origin des ressources ;
+  // COEP volontairement ABSENT car require-corp casserait les sous-ressources cross-origin).
   app.addHook("onSend", async (_req, reply, payload) => {
     reply.header(
       "Content-Security-Policy",
@@ -509,6 +512,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       "Permissions-Policy",
       "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
     );
+    reply.header("Cross-Origin-Opener-Policy", "same-origin");
+    reply.header("Cross-Origin-Resource-Policy", "same-origin");
     return payload;
   });
 
