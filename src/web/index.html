@@ -41,6 +41,14 @@
     <!-- Polices self-hostées : la CSP prod (style-src 'self') bloque Google
          Fonts, et on ne veut aucune requête tierce de toute façon. -->
     <link rel="stylesheet" href="/fonts/fonts.css" />
+    <!-- PWA : manifest + icônes (le SW est enregistré par main.tsx). -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#c96442" />
+    <meta name="apple-mobile-web-app-title" content="boby" />
   </head>
   <body>
     <div id="root"></div>
