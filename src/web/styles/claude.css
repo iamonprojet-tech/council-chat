@@ -47,6 +47,20 @@
 .bclaude.bclaude--sys { grid-template-columns: 280px 1fr 332px; }
 .bclaude.bclaude--nosidebar { grid-template-columns: 0 1fr; }
 
+/* ── iOS PWA standalone : encoche + barre d'accueil (safe-area) ──────────
+   viewport-fit=cover + apple-mobile-web-app-status-bar-style:black-translucent
+   (index.html) → en app installée le webview s'étend SOUS la status bar et le
+   home indicator. On insère le shell dans la safe-area. env(safe-area-inset-*)
+   vaut 0 sur desktop / écran non-encoché : aucun effet là-bas. */
+.bclaude {
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+/* Le terminal est position:fixed (hors du flux paddé du shell) → safe-area à part. */
+.bclaude .cc-terminal { padding-bottom: env(safe-area-inset-bottom); }
+
 .bclaude.dark {
   --bg:         oklch(0.205 0.006 70);
   --surface:    oklch(0.235 0.007 70);
@@ -1472,6 +1486,9 @@
     transform: translateX(-100%);
     transition: transform 240ms var(--ease);
     box-shadow: none;
+    /* Tiroir fixe (hors flux paddé du shell) → safe-area iOS à part. */
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
   }
   .bclaude--sideopen .bclaude__side { transform: none; box-shadow: 0 12px 40px rgba(20,18,16,.3); }
   .bclaude__side-backdrop {
@@ -1494,4 +1511,21 @@
   .bclaude__col { padding-left: 16px; padding-right: 16px; }
   .bclaude__panel-wrap:not(.bclaude__panel-wrap--full) > * { padding: 20px 16px 72px !important; }
   .bclaude__dock-inner { padding: 0 12px; }
+}
+
+/* ── EditorPanel : 3 colonnes desktop → empilées en mobile ──────────────────
+   Les largeurs étaient inline (220/320px) → l'éditeur central tombait à 0 et
+   les colonnes se chevauchaient <600px. Classes + stacking ≤900px. */
+.editor-panel { display: flex; height: 100%; color: var(--text); font-size: 13px; }
+.editor-panel__tree { width: 220px; border-right: 1px solid var(--border); padding: 8px; overflow: auto; }
+.editor-panel__main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.editor-panel__ai { width: 320px; border-left: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 900px) {
+  .editor-panel { flex-direction: column; height: auto; min-height: 100%; }
+  /* Bat le `height:100% !important` de .bclaude__panel-wrap--full > * (sinon le
+     stacking est clampé à 100% au lieu de grandir avec le contenu). Mobile only. */
+  .bclaude .bclaude__panel-wrap--full > .editor-panel { height: auto !important; }
+  .editor-panel__tree { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); max-height: 28vh; }
+  .editor-panel__main { width: 100%; min-height: 55vh; }
+  .editor-panel__ai { width: 100%; border-left: 0; border-top: 1px solid var(--border); }
 }

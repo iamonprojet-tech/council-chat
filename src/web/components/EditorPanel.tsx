@@ -294,15 +294,15 @@ export function EditorPanel() {
   }, [aiProposal]);
 
   return (
-    <div style={{ display: "flex", height: "100%", color: "var(--text)", fontSize: 13 }}>
+    <div className="editor-panel">
       {/* Arborescence */}
-      <div style={{ width: 220, borderRight: "1px solid var(--border)", padding: 8, overflow: "auto" }}>
+      <div className="editor-panel__tree">
         <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 14 }}>Éditeur boby</div>
         <FileTree nodes={tree} openPath={openPath} onOpen={openFile} />
       </div>
 
       {/* Éditeur */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+      <div className="editor-panel__main">
         <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
           <span style={{ color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{openPath ?? "—"}{dirty ? " •" : ""}</span>
           <button onClick={save} disabled={!openPath || !dirty} style={btn}>
@@ -314,7 +314,7 @@ export function EditorPanel() {
       </div>
 
       {/* Panneau IA */}
-      <div style={{ width: 320, borderLeft: "1px solid var(--border)", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+      <div className="editor-panel__ai">
         <div style={{ fontWeight: 600, fontSize: 14 }}>IA boby — édite ce fichier</div>
         <textarea
           value={aiInstruction} onChange={(e) => setAiInstruction(e.target.value)}
