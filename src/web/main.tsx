@@ -5,6 +5,7 @@ import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
 import "./styles/cockpit.css";
 import "./styles/claude.css";
+import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
 
 // Route minimaliste via hash : pas de react-router, on regarde juste
 // `location.hash` au boot. Ajouter d'autres routes ici si besoin.
@@ -45,6 +46,8 @@ if ("serviceWorker" in navigator && location.protocol !== "http:") {
     .then((reg) => {
       // Met à jour le SW au boot si une nouvelle version est dispo.
       void reg.update();
+      // Toast quand une nouvelle version prend le contrôle (maj après deploy).
+      setupSwUpdateToast(reg);
     })
     .catch((err) => {
       console.warn("Service Worker registration failed:", err);
@@ -55,3 +58,7 @@ if ("serviceWorker" in navigator && location.protocol !== "http:") {
     .register("/sw.js", { scope: "/" })
     .catch(() => { /* silencieux en dev */ });
 }
+
+// Hint d'installation iOS Safari (pas de prompt natif). No-op hors iOS Safari,
+// si déjà installé (standalone), ou si déjà rejeté.
+setupIosInstallHint();
