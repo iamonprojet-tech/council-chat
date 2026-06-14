@@ -1,0 +1,68 @@
+# Rapport QA fonctionnel — feature "mobile global" (PWA #128 + cockpit responsive #129)
+
+**Cible** : http://127.0.0.1:8799 (instance de TEST isolée, dist/web déployé) — **prod jamais touchée** (0 requête vers 8787 / myboby.org sur l'ensemble des runs : `prodLeak=[]` dans chaque script).
+**Login** : token de test injecté via l'UI (`input[type=password]` → "Se connecter" → `.bclaude`), jamais imprimé.
+**En-tête CSP reçu (constant sur tous les runs)** : `default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
+**Smoke-test (préalable)** : login mobile 390px OK, `.bclaude` rendu, hamburger visible — `/tmp/boby-qa/smoke/qa_smoke_390_2026-06-14-175246.png`.
+
+| # | Critère | Cas | Attendu | Observé | Verdict | Preuve |
+|---|---|---|---|---|---|---|
+| C1 | Manifest lié | D/vide | `<link rel=manifest>` → `/manifest.webmanifest`, fetch 200 | href=`http://127.0.0.1:8799/manifest.webmanifest` ; HTTP **200** ; CT `application/manifest+json` | **PASS** | qa_pwa.cjs `C1_*` ; `/tmp/boby-qa/desktop/qa_pwa_1280_2026-06-14-175335.png` |
+| C2 | Manifest display | D/vide | `display:"standalone"` | `display="standalone"` | **PASS** | qa_pwa.cjs `C2_display` |
+| C3 | Manifest couleurs | D/vide | theme `#c96442`, bg `#f3ead9` | `theme_color="#c96442"`, `background_color="#f3ead9"` | **PASS** | qa_pwa.cjs `C3_theme/C3_bg` |
+| C4 | Manifest start/scope | D/vide | `start_url:"/"`, `scope:"/"` | `start_url="/"`, `scope="/"` | **PASS** | qa_pwa.cjs `C4_*` |
+| C5 | Manifest 3 icônes | D/vide | 192 any + 512 any + 512 maskable | `icons.length=3` ; 192any=✓, 512any=✓, 512maskable=✓ | **PASS** | qa_pwa.cjs `C5_*` |
+| C6 | Icône PNG 192 | D/vide | 200, image/png, 192×192 | 200, `image/png`, **192×192** | **PASS** | qa_pwa.cjs `C6` (createImageBitmap dims) |
+| C7 | Icônes PNG 512 (any+maskable) | D/vide | les 2 → 200, image/png, 512×512 | icon-512: 200/png/**512×512** ; icon-512-maskable: 200/png/**512×512** | **PASS** | qa_pwa.cjs `C7_512`, `C7_512mask` |
+| C8 | apple-touch-icon | D/vide | 200, image/png, 180×180 | 200, `image/png`, **180×180** | **PASS** | qa_pwa.cjs `C8` |
+| C9 | Favicons svg/32/16 | D/vide | 200 chacun, bon type | favicon.svg 200 `image/svg+xml` ; favicon-32 200 png **32×32** ; favicon-16 200 png **16×16** | **PASS** | qa_pwa.cjs `C9_*` |
+| C10 | Meta iOS/PWA | D/vide | viewport `viewport-fit=cover`, capable=yes, status-bar black-translucent, theme-color #c96442, title boby | viewport=`width=device-width, initial-scale=1, viewport-fit=cover` ; capable=`yes` ; status-bar=`black-translucent` ; theme-color=`#c96442` ; `apple-mobile-web-app-title`=**`boby`** (les 5 `<meta>` exacts). NB : l'élément `<title>` du doc = "boby — cockpit IA local" (≠ meta apple-title=boby) — le critère porte sur les `<meta>`, OK | **PASS** | qa_pwa.cjs `C10` |
+| C11 | SW enregistré scope `/` | M+D/vide | registration non-null | `getRegistration('/')` non-null ; scope=`http://127.0.0.1:8799/` | **PASS** | qa_pwa.cjs `C11` (contexte neuf = localStorage vide au départ) |
+| C12 | SW actif & controlling | M+D/vide | `active.state=activated` + controller≠null après reload | `activeState="activated"`, `controller=true` | **PASS** | qa_pwa.cjs `C12` |
+| C13 | SW cache version | D/vide | precache `boby-shell-v7` | `caches.keys()=["boby-shell-v7"]` | **PASS** | qa_pwa.cjs `C13_cacheKeys` ; qa_c14.cjs `keys` |
+| C14 | SW network-first + bypass API | D/vide | `/api/*` jamais du cache ; shell `/` joignable | `/api/health` 200 ; **0** entrée `/api/` dans le cache (`apiInCache=[]`) après 2 hits ; SW controlling=true ; shell `/`=200 | **PASS** | qa_c14.cjs (`cachedUrls`, `apiInCache`) |
+| C15 | Kill-switch SW inoffensif | D/vide | flag=`done`, `#root` rendu, SW enregistré | `localStorage['boby-sw-kill-v7']="done"` ; `#root` rendu (childElementCount>0) ; SW présent (C11) | **PASS** | qa_pwa.cjs `C15`, `C15_swPresent` |
+| C16 | Installabilité Chrome/Edge | D/vide | manifest valide + SW + origine sûre | Checklist déclarative OK : name✓, display standalone✓, start_url=/, icône 192✓ + 512✓, sw.js 200, 127.0.0.1=secure context. `beforeinstallprompt` NON capté en headless (limite émulation, normal). | **PASS** *(déclaratif / émulé — install réelle ≠ prouvée headless)* | qa_pwa.cjs `C16_bip=false` + checklist manifest |
+| C17 | Chemin install Android | M/vide | procédure "Installer l'application" | Non exécutable : pas de device Android. Tous les pré-requis d'installabilité satisfaits (C16). | **BLOQUÉ — device requis (1)** | — (raison §6/§8 PRD) |
+| C18 | Chemin install iOS Safari | M/vide | Partager → écran d'accueil, icône=apple-touch-icon, nom "boby" | Non exécutable : pas d'iPhone. Méta `apple-mobile-web-app-title=boby` + apple-touch-icon 180×180 servi (C8/C10) → pré-requis OK. | **BLOQUÉ — device requis (2)** | — |
+| C19 | Mode standalone | M/vide | `matchMedia('(display-mode: standalone)')=true` | Manifest `display:standalone` déclaré (C2 PASS). Mais en émulation : `matchMedia` reste `browser:true` ; CDP `Emulation.setEmulatedMedia` `display-mode:standalone` accepté **sans erreur mais sans effet** sur `matchMedia` (limite Chromium headless). Match standalone non obtenable en émulation. | **BLOQUÉ — device requis (3)** *(émulation ne force pas display-mode)* | qa_c19.cjs (`before/after.standalone=false`, `browser=true`) |
+| C20 | Safe-area shell topbar | M/peuplé · **insets injectés (SIMULATION)** | `.bclaude` `padding-top=inset-top` ; topbar non recouverte | env() réel=`paddingTop:0px` (émulation) ; après injection `--inset 44px` : `paddingTop=44px` ; topbar top=44 (≥ inset) → le sélecteur RÉAGIT et la règle cible bien `.bclaude` | **PASS** *(SIMULATION — pas de preuve device réel)* | qa_mobile.cjs `C20_*` ; CSS servi `.bclaude{padding-top:env(safe-area-inset-top)...}` confirmé |
+| C21 | Safe-area terminal | M/peuplé · **insets injectés (SIMULATION)** | `.bclaude .cc-terminal` `padding-bottom=inset-bottom` | `.cc-terminal` existe ; env() réel=`0px` ; après injection 34px : `paddingBottom=34px` → sélecteur réagit | **PASS** *(SIMULATION)* | qa_mobile.cjs `C21_*` ; `/tmp/boby-qa/mobile/qa_C21_390_2026-06-14-175622.png` |
+| C22 | Safe-area sidebar off-canvas | M/vide · **insets injectés (SIMULATION)** | `.bclaude__side` (≤900px) padding-top/bottom safe-area | tiroir ouvert ; env() réel=`pt:0px/pb:0px` ; après injection : `pt=44px, pb=34px` → règle media ≤900px cible bien `.bclaude__side` | **PASS** *(SIMULATION)* | qa_mobile.cjs `C22_*` ; CSS servi (media 900px → `.bclaude__side{...padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}`) |
+| C23 | EditorPanel empilé ≤900px | M/vide (390px) | `flex-direction:column`, 3 enfants à 100% largeur, empilés | `flexDirection="column"` ; conteneur=390 ; tree/main/ai tous **width=390** ; top croissant 56→151→516 (empilés) | **PASS** | qa_editor.cjs `C23` ; `/tmp/boby-qa/mobile/qa_editor_390_2026-06-14-175804.png` |
+| C24 | EditorPanel éditeur non-écrasé ≤900px | M/peuplé (fichier ouvert, 390px) | `.editor-panel__main` width>0, min-height 55vh, textarea éditable | main **width=390** (>300, pas 0) ; `min-height=365.2px` (=55vh de 664) ; fichier ouvert (5 ch) → frappe "QA_EDIT" → valeur=13 ch (`typed=true`) | **PASS** | qa_editor.cjs `C24` + qa_c24_open.cjs ; `/tmp/boby-qa/mobile/qa_C24_open_390_2026-06-14-180009.png` |
+| C25 | EditorPanel 3 colonnes desktop | D (1280px)/vide | `flex-direction:row`, tree≈220, ai≈320, main>220, même top | `flexDirection="row"` ; tree width=**220** ; ai width=**320** ; main width=460 (>220) ; tous top=56 (même ligne) | **PASS** | qa_editor.cjs `C25` ; `/tmp/boby-qa/desktop/qa_editor_1280_2026-06-14-175806.png` |
+| C26 | Sidebar off-canvas + hamburger ≤900px | M/vide (390px) | hamburger visible, side `translateX(-100%)`, clic→`--sideopen`+backdrop | menu-btn `display=flex` **visible** (32×32, visibility:visible ; NB: classe combinée `.bclaude__icon-btn .bclaude__menu-btn` → computed `flex`, pas `inline-flex` ; aucune incidence fonctionnelle) ; fermé `transform=matrix(1,0,0,1,-300,0)` (=translateX(-100%)) ; clic → classe `bclaude--sideopen`, side left=0/right=300 (visible), backdrop `display=block` | **PASS** | qa_mobile.cjs `C26_*` + qa_menubtn.cjs ; `/tmp/boby-qa/mobile/qa_C26_390_2026-06-14-175521.png` |
+| C27 | Non-régression desktop — env()=0 | D (1280px)/vide | `.bclaude` padding=0, `.cc-terminal` padding-bottom=0 | `.bclaude` pt/pl/pr/pb = **`0px`** chacun ; `.bclaude .cc-terminal` (terminal ouvert) padding-bottom=**`0px`** | **PASS** | qa_editor.cjs `C27` + qa_c27_term.cjs (`paddingBottom:0px`) |
+| C28 | Non-régression desktop — grille shell | D (1280px)/vide | grille `280px 1fr`, pas de hamburger | `grid-template-columns="280px 1000px"` (=280px 1fr résolu) ; menu-btn `display=none` ; sidebar visible | **PASS** | qa_editor.cjs `C28` ; `/tmp/boby-qa/desktop/qa_editor_1280_2026-06-14-175806.png` |
+| C29 | CSP n'empêche pas manifest/SW/icônes | D/vide | aucune violation CSP pour manifest/sw/icônes ; img-src couvre data/blob/https | header reçu = `img-src 'self' data: blob: https:` (couvre icônes) ; **0** violation (console, page, `securitypolicyviolation`) ; manifest/sw/icônes tous 200 (C1/C6-C9) | **PASS** | qa_csp.cjs (`cspViolations=[]`, `inPageCsp=[]`, `pageErrors=[]`) ; `/tmp/boby-qa/desktop/qa_csp_1280_2026-06-14-175900.png` |
+| C30 | CSP hash du script inline | D/vide | aucune violation "refused inline script" ; kill-switch s'exécute | **0** violation CSP au chargement ; kill-switch exécuté (flag=`done`, C15) ; **hash sha256 recalculé du script inline servi = `sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A=` = EXACTEMENT le hash du `script-src`** | **PASS** | qa_csp.cjs + recompute hash (python) : match exact |
+| C31 | États peuplés — pas de débordement horizontal | M (390px)/peuplé | contenu wrap/scroll interne, pas de scroll horizontal du shell | États atteignables : vide → `scrollWidth=clientWidth=390` (over=false) ; éditeur fichier ouvert → over=false ; composer chargé d'une chaîne ininterrompue 200 ch → over=false. **MAIS** le cas canonique à risque (message assistant avec bloc de code ~120 colonnes / grand tableau rendu dans le fil) n'a PAS pu être produit : DB vide, 0 participant IA, aucun moteur de seed disponible sans écriture backend. | **BLOQUÉ — seed/données requis (4)** *(PASS sur les états atteints ; cas canonique peuplé non exercé)* | qa_editor.cjs `C31` + qa_c31.cjs ; `/tmp/boby-qa/mobile/qa_C31_390_2026-06-14-180044.png` |
+
+---
+
+## Repro numérotées (cas non-PASS)
+
+1. **C17 (BLOQUÉ)** — Chrome Android requis. Headless ne déclenche pas `beforeinstallprompt` (`C16_bip=false`) ; le menu "Installer l'application" n'existe que sur device. Tous les pré-requis déclaratifs sont verts (C16).
+2. **C18 (BLOQUÉ)** — iPhone réel requis pour le flux Safari "Partager → Sur l'écran d'accueil". Non simulable en Chromium.
+3. **C19 (BLOQUÉ)** — repro : `qa_c19.cjs` → `client.send('Emulation.setEmulatedMedia',{features:[{name:'display-mode',value:'standalone'}]})` accepté sans erreur, mais `matchMedia('(display-mode: standalone)').matches` reste `false` et `browser` reste `true`, avant ET après navigation. Limite Chromium headless : display-mode non forçable. Le manifest déclare bien `display:standalone` (C2 PASS) → preuve déclarative, pas runtime.
+4. **C31 (BLOQUÉ, cas canonique)** — repro : `qa_c31.cjs`/`qa_editor.cjs` → aucun overflow sur les états disponibles, mais impossible de générer un message assistant contenant un bloc de code ~120 colonnes ou un grand tableau (DB vide, `0 participant`, pas d'IA câblée sur l'instance de test, pas de seed). Le cas « débordement horizontal sur contenu large rendu dans le fil » reste non couvert.
+
+## Notes de limites (transparence)
+- **C20/C21/C22** = **SIMULATION par injection d'insets** (`page.addStyleTag`), PAS device réel. Chromium ne rend pas l'encoche/home-indicator iOS (`env(safe-area-inset-*)=0` confirmé). Ces PASS prouvent que **les sélecteurs réagissent** aux insets et que les règles ciblent les bons éléments — ils ne prouvent PAS le rendu sur encoche physique.
+- **C16** = installabilité **déclarative/émulée** ; l'install effective Android/iOS n'est pas prouvée headless.
+- **C26** : `display` calculé du hamburger = `flex` (pas `inline-flex` littéral) du fait de la classe combinée `.bclaude__icon-btn` ; bouton bien visible et fonctionnel — non bloquant, signalé pour exactitude.
+
+---
+
+## Bilan chiffré (sur 31 cas)
+
+- **PASS : 27** — C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, C20, C21, C22, C23, C24, C25, C26, C27, C28, C29, C30.
+- **FAIL : 0.**
+- **BLOQUÉ : 4** — C17, C18, C19, C31.
+
+**% de critères PASS = 27/31 = 87,1 %.** Sur les seuls cas réalisables en émulation (C1–C16, C19–C31, hors C17/C18 device-only) : 27/29 = 93,1 % PASS, les 2 BLOQUÉ restants (C19, C31) étant device/seed-only.
+
+**FAIL triés par criticité : AUCUN (0 FAIL).**
+
+**Critères de sortie PRD §7** : (2) zéro FAIL ✓ ; (3) cas device-only (C17/C18/C19) BLOQUÉ justifiés, et leurs équivalents émulés safe-area (C20/C21/C22 insets) sont PASS ✓ ; (4) non-régression desktop C27 (env()=0) + C28 (grille 280px 1fr, pas de hamburger) PASS ✓ ; (5) **aucune preuve ne pointe la prod** — `prodLeak=[]` sur tous les runs, URL de base = `http://127.0.0.1:8799` ✓. Le seul réserve au PASS global §7-(1) est C19 (standalone non forçable en émulation) et C31-canonique (seed requis), tous deux device/données-dépendants, non bloquants pour la conformité du code observable.
