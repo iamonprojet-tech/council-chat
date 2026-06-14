@@ -1535,3 +1535,28 @@
   .editor-panel__main { width: 100%; min-height: 55vh; }
   .editor-panel__ai { width: 100%; border-left: 0; border-top: 1px solid var(--border); }
 }
+
+/* ── UI PWA légères : toast de maj SW + hint d'install iOS (montées sur <body>
+   par lib/pwaUi.ts, donc couleurs explicites hors scope .bclaude). ───────── */
+.pwa-bar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 200; display: flex; align-items: center; gap: 12px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 11px 12px 11px 16px; border-radius: 12px;
+  background: #fbf4ea; color: #2d2a26; border: 1px solid #e7ddd0;
+  box-shadow: 0 10px 34px rgba(20, 18, 16, 0.22);
+  font-family: var(--sans, -apple-system, system-ui, sans-serif);
+  font-size: 14px; line-height: 1.35;
+}
+.pwa-bar__action {
+  flex: none; border: 0; border-radius: 8px; cursor: pointer;
+  background: #c96442; color: #fff; font-weight: 600; font-size: 13.5px;
+  padding: 8px 14px; min-height: 36px;
+}
+.pwa-bar__close {
+  flex: none; border: 0; background: transparent; cursor: pointer;
+  color: #8a8178; font-size: 14px; line-height: 1;
+  min-width: 32px; min-height: 32px; border-radius: 8px;
+}
+.pwa-bar__close:hover { background: rgba(0, 0, 0, 0.06); color: #2d2a26; }
