@@ -365,6 +365,11 @@ function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking:
                   }
                   return <code className="md-code-inline">{children}</code>;
                 },
+                table: ({ children }) => (
+                  <div className="md-table-wrap">
+                    <table>{children}</table>
+                  </div>
+                ),
               }}
             >
               {displayContent || ""}
