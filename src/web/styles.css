@@ -851,9 +851,12 @@ textarea, input, select { font: inherit; }
   border: 0; border-top: 1px solid var(--border-soft);
   margin: 14px 0;
 }
+/* Wrapper scrollable : une table markdown large scrolle au lieu d'écraser ses
+   colonnes (audit UX mobile C23 / BUG-02). */
+.md-table-wrap { overflow-x: auto; max-width: 100%; margin: 10px 0; }
 .msg__body table {
-  border-collapse: collapse; margin: 10px 0; font-size: 12.5px;
-  width: 100%;
+  border-collapse: collapse; margin: 0; font-size: 12.5px;
+  width: max-content; min-width: 100%; max-width: none;
 }
 .msg__body th, .msg__body td {
   border: 1px solid var(--border-soft); padding: 5px 9px; text-align: left;

@@ -1511,6 +1511,12 @@
   .bclaude__col { padding-left: 16px; padding-right: 16px; }
   .bclaude__panel-wrap:not(.bclaude__panel-wrap--full) > * { padding: 20px 16px 72px !important; }
   .bclaude__dock-inner { padding: 0 12px; }
+  /* Cibles tactiles ≥44px (audit UX mobile : hamburger 32→44, nav-item 34→44,
+     pills agents 28→44, bouton copier). */
+  .bclaude__icon-btn { width: 44px; height: 44px; }
+  .bclaude__nav-item { height: auto; min-height: 44px; }
+  .bclaude .chip { min-height: 44px; display: inline-flex; align-items: center; }
+  .bclaude .codeblock__copy { min-height: 36px; padding: 6px 10px; }
 }
 
 /* ── EditorPanel : 3 colonnes desktop → empilées en mobile ──────────────────
