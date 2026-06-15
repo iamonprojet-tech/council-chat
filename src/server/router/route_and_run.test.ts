@@ -16,15 +16,33 @@ function spies() {
   };
 }
 
-test("routeAndRun : requête d'ACTION → runAct (si canAct)", async () => {
+test("routeAndRun : mode keyword, ACTION → GATED (filet sécu F3, pas d'auto-exec)", async () => {
+  // Audit 2026-06-15 (F3) : en mode keyword (brain OFF, défaut), une action ne
+  // doit PLUS partir direct en runEngine — elle est surfacée pour approbation et
+  // le council répond à la place. Le moteur reste joignable via le mode "projet".
   const s = spies();
+  const events: { type: string }[] = [];
   const r = await routeAndRun({
     text: "crée un fichier config.json et commit",
-    emit: noEmit, canAct: true, runAnswer: s.runAnswer, runAct: s.runAct,
+    emit: (e) => events.push(e), canAct: true, runAnswer: s.runAnswer, runAct: s.runAct,
   });
-  assert.equal(r.kind, "act");
-  assert.equal(s.act, 1);
-  assert.equal(s.answer, 0);
+  assert.equal(r.kind, "answer"); // gated : pas d'exécution
+  assert.equal(s.act, 0);         // l'action N'est PAS lancée
+  assert.equal(s.answer, 1);      // le council répond à la place
+  assert.ok(events.some((e) => e.type === "routing.requires_approval"));
+});
+
+test("routeAndRun : mode keyword, ACTION → runAnswer reçoit la décision matérialisée", async () => {
+  // Le gate passe une décision (kind act, requires_approval) à runAnswer, pas null.
+  let received: unknown = "untouched";
+  await routeAndRun({
+    text: "déploie le site et commit",
+    emit: noEmit, canAct: true, runAct: async () => {},
+    runAnswer: async (d) => { received = d; },
+  });
+  assert.ok(received && typeof received === "object", "décision matérialisée passée");
+  assert.equal((received as { kind: string }).kind, "act");
+  assert.equal((received as { requires_approval: boolean }).requires_approval, true);
 });
 
 test("routeAndRun : QUESTION → runAnswer", async () => {
