@@ -16,7 +16,7 @@
 //     resolveCredsRef (projects/helpers.ts) avant dispatch.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolAdapter, ToolSpec, ToolCallResult } from "../types.ts";
 
@@ -179,7 +179,11 @@ export class BrowserAgentAdapter implements ToolAdapter {
     this.projectId = pid;
     this.allowlist = resolveAllowlist();
     try {
-      mkdirSync(SCREENSHOT_DIR, { recursive: true });
+      // 0700 : les captures peuvent être sensibles ; on interdit l'accès aux
+      // autres users locaux (audit sécu 2026-06-15, F11). chmod aussi pour un
+      // dossier préexistant créé avant ce durcissement.
+      mkdirSync(SCREENSHOT_DIR, { recursive: true, mode: 0o700 });
+      chmodSync(SCREENSHOT_DIR, 0o700);
     } catch {
       /* tolérant */
     }

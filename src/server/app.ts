@@ -371,14 +371,13 @@ export interface BuiltApp {
 export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   const PORT = opts.port ?? Number(process.env.COUNCIL_PORT || 8787);
 
-  // Brief 1 v0.89.4 / Codex P1 fix — warn loud si flag eval reste actif en prod.
-  // Le bypass auth est désormais limité à /api/eval/* mais reste un risque si
-  // oublié activé en production.
+  // Audit sécu 2026-06-15 (F8) — le bypass auth /api/eval/* ne doit JAMAIS
+  // rester actif en prod : un flag eval oublié ouvre les routes eval sans
+  // session. On REFUSE le boot (fail-closed) au lieu d'un simple warn.
   if (process.env.BOBY_EVAL_MODE === "1" && process.env.NODE_ENV === "production") {
-    // eslint-disable-next-line no-console
-    console.warn(
-      "⚠️ BOBY_EVAL_MODE=1 in production — /api/eval/* bypass auth. " +
-        "/api/mcp/gateway/* est SÉCURISÉ (auth obligatoire). Retire ce flag si non-eval.",
+    throw new Error(
+      "BOBY_EVAL_MODE=1 interdit en production (bypass auth /api/eval/*). " +
+        "Retire ce flag avant de démarrer en prod.",
     );
   }
 
@@ -698,10 +697,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     loginFailures.recordSuccess(ip ?? "unknown");
     // AH4 : on enregistre IP + user-agent dans la session.
     const session = createAuthSession(SESSION_TTL, { ip, userAgent: ua });
-    // Secure cookie activable via env quand on est servi en HTTPS (Tailscale
-    // cert, reverse-proxy TLS, etc.). Audit Codex v0.2.0.
+    // Cookie de session : Secure par DÉFAUT en prod (le cookie ne doit jamais
+    // transiter sur un hop HTTP — myboby.org est exposé via Cloudflare Tunnel).
+    // `COUNCIL_COOKIE_SECURE=false` réservé au dev local en HTTP ; `=true` le
+    // force aussi en dev derrière un TLS (Tailscale cert). Audit 2026-06-15 (F9).
+    const cookieSecureFlag = (process.env.COUNCIL_COOKIE_SECURE ?? "").toLowerCase();
     const secureCookie =
-      (process.env.COUNCIL_COOKIE_SECURE ?? "").toLowerCase() === "true";
+      cookieSecureFlag === "true" ||
+      (process.env.NODE_ENV === "production" && cookieSecureFlag !== "false");
     reply.setCookie(SESSION_COOKIE, session.id, {
       httpOnly: true,
       sameSite: "strict",

@@ -58,6 +58,23 @@ const BUILTIN: Pattern[] = [
     kind: "credential-assign",
     re: /\b(password|passwd|secret|token|api_?key)\s*[:=]\s*['"]?[^\s'"&]+/gi,
   },
+  // Affectation type variable d'env `PREFIX_API_KEY=…`, `_TOKEN=…`, `_SECRET=…`.
+  // Le motif credential-assign ci-dessus rate ces formes : `\b` ne déclenche pas
+  // après un `_` (word char), donc `PERPLEXITY_API_KEY=` passait en clair.
+  // Suffixes alignés sur env_scrub.ts (SECRET_KEY_PATTERN). Uppercase-only
+  // (= forme des variables d'env) pour limiter les faux positifs en prose.
+  // (audit sécu 2026-06-15, F2 : PERPLEXITY/COMPOSIO/OPENROUTER/BRAVE/TAVILY/FAL/E2B fuyaient.)
+  {
+    kind: "env-credential",
+    re: /\b[A-Z][A-Z0-9_]*_(?:API_?KEY|APIKEY|KEY|TOKEN|SECRET|PASSWORD|ACCESS_KEY|CLIENT_SECRET|PRIVATE_KEY)\s*[:=]\s*['"]?[^\s'"&]+/g,
+  },
+  // Valeurs à préfixe distinctif (rattrape un token nu, sans `KEY=`). Composio
+  // est le plus sensible (accès Gmail/GitHub OAuth). OpenRouter `sk-or-…` est
+  // déjà couvert par le motif openai-key (`sk-…`).
+  { kind: "perplexity-key", re: /\bpplx-[A-Za-z0-9]{20,}/g },
+  { kind: "composio-key", re: /\bcomp_sk_[A-Za-z0-9._-]{16,}/g },
+  { kind: "tavily-key", re: /\btvly-[A-Za-z0-9]{16,}/g },
+  { kind: "e2b-key", re: /\be2b_[A-Za-z0-9]{16,}/g },
   // Clé en query string : `?api_key=…` ou `&token=…`.
   {
     kind: "url-credential",
@@ -117,8 +134,8 @@ export function redact(input: string): RedactResult {
       if (kind === "url-credential" && typeof args[0] === "string") {
         return `${args[0]}[REDACTED]`;
       }
-      // Pour `credential-assign` on conserve le `key=` pour la lisibilité.
-      if (kind === "credential-assign") {
+      // Pour `credential-assign`/`env-credential` on conserve le `key=` pour la lisibilité.
+      if (kind === "credential-assign" || kind === "env-credential") {
         const eq = match.indexOf("=");
         const colon = match.indexOf(":");
         const idx = eq >= 0 && (colon < 0 || eq < colon) ? eq : colon;

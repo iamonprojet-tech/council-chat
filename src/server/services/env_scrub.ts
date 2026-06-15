@@ -24,6 +24,10 @@
 // fuyaient toutes dans le terminal pty interactif). On combine donc cette
 // liste avec un scrub PAR MOTIF (isSecretEnvKey) auto-maintenu.
 const ADAPTER_SECRET_ENV_VARS = [
+  // Master key AES/HMAC — aucun suffixe du motif ne la capte (`_KEY` seul n'y
+  // est pas) ; ajout explicite (audit sécu 2026-06-15, F10). Aucun sous-process
+  // (terminal/pod/classroom/MCP) n'en a besoin.
+  "BOBY_GATEWAY_KEY",
   "E2B_API_KEY",
   "HIGGSFIELD_API_KEY",
   "TAVILY_API_KEY",

@@ -38,11 +38,81 @@ export function isBlockedIp(ip: string): boolean {
     if (lower === "::1" || lower === "::") return true;            // loopback / unspecified
     if (lower.startsWith("fe80")) return true;                     // link-local
     if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // ULA (mesh)
-    const mapped = lower.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-    if (mapped) return isBlockedIp(mapped[1]!);                     // IPv4-mapped
+    const v4 = embeddedIpv4(lower);    // IPv4-mapped / NAT64, TOUTE notation
+    if (v4) return isBlockedIp(v4);
     return false;
   }
   return false; // pas une IP littérale
+}
+
+/**
+ * Décompose une IPv6 littérale (déjà validée `isIP===6`) en ses 16 octets.
+ * Gère la compression `::` et un suffixe IPv4 dotted (`::ffff:1.2.3.4`).
+ * Renvoie null si la chaîne n'est pas décomposable (défensif).
+ */
+function ipv6ToBytes(ip: string): Uint8Array | null {
+  let s = ip;
+  // Suffixe IPv4 dotted → 2 hextets (ex: ::ffff:169.254.169.254).
+  const dot = s.indexOf(".");
+  if (dot !== -1) {
+    const colon = s.lastIndexOf(":", dot);
+    if (colon === -1) return null;
+    const v4 = s.slice(colon + 1).split(".").map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((v4[0]! << 8) | v4[1]!).toString(16);
+    const lo = ((v4[2]! << 8) | v4[3]!).toString(16);
+    s = `${s.slice(0, colon + 1)}${hi}:${lo}`;
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const toGroups = (part: string): number[] | null => {
+    if (part === "") return [];
+    const out: number[] = [];
+    for (const g of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(parseInt(g, 16));
+    }
+    return out;
+  };
+  const head = toGroups(halves[0]!);
+  const tail = halves.length === 2 ? toGroups(halves[1]!) : [];
+  if (head === null || tail === null) return null;
+  let groups: number[];
+  if (halves.length === 2) {
+    const fill = 8 - head.length - tail.length;
+    if (fill < 1) return null; // `::` représente ≥ 1 groupe
+    groups = [...head, ...new Array(fill).fill(0), ...tail];
+  } else {
+    groups = head;
+  }
+  if (groups.length !== 8) return null;
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) {
+    bytes[i * 2] = (groups[i]! >> 8) & 0xff;
+    bytes[i * 2 + 1] = groups[i]! & 0xff;
+  }
+  return bytes;
+}
+
+/**
+ * Si l'IPv6 encapsule une IPv4 — IPv4-mapped (`::ffff:0:0/96`) OU NAT64
+ * (`64:ff9b::/96`) — renvoie l'IPv4 embarquée en notation dotted, sinon null.
+ * Couvre TOUTES les notations (hex `::ffff:a9fe:a9fe`, longue, dotted) : Node
+ * normalise `http://[::ffff:169.254.169.254]/` en `::ffff:a9fe:a9fe`, donc la
+ * regex dotted seule laissait passer le bypass (audit sécu 2026-06-15, F1).
+ */
+function embeddedIpv4(ip: string): string | null {
+  const b = ipv6ToBytes(ip);
+  if (!b) return null;
+  const allZero = (from: number, to: number) => {
+    for (let i = from; i < to; i++) if (b[i] !== 0) return false;
+    return true;
+  };
+  const isMapped = allZero(0, 10) && b[10] === 0xff && b[11] === 0xff;        // ::ffff:0:0/96
+  const isNat64 =
+    b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && allZero(4, 12); // 64:ff9b::/96
+  if (isMapped || isNat64) return `${b[12]}.${b[13]}.${b[14]}.${b[15]}`;
+  return null;
 }
 
 /**

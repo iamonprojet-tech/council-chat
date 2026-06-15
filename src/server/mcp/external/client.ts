@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { assertPublicHttpUrl } from "./ssrf_guard.ts";
+import { scrubbedEnv } from "../../services/env_scrub.ts";
 
 export type MCPExternalTransport = "http" | "stdio";
 export type MCPExternalAuthScheme = "bearer" | "basic";
@@ -122,6 +123,12 @@ export class MCPExternalClient {
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      // Audit sécu 2026-06-15 (F10) : un serveur MCP stdio externe ne doit pas
+      // hériter des secrets applicatifs (BOBY_GATEWAY_KEY, clés API). On utilise
+      // scrubbedEnv (denylist) plutôt qu'une allowlist stricte pour préserver
+      // l'env bénin dont un serveur tiers peut dépendre (ex: deep-search lit ses
+      // propres clés depuis son ~/.env, mais a besoin de PATH/HOME/NODE_*).
+      env: scrubbedEnv(),
     });
     this.child = child;
     child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
