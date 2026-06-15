@@ -31,9 +31,23 @@
 //     de bord, propositions/notifs, sont gardés séparément en aval).
 
 import { getSetting, setSetting, insertAuditEvent } from "../db.ts";
+import { log } from "../logger.ts";
 
 /** Clé de setting unique. Absente / "0" / "false" ⇒ autonomie autorisée. */
 const HALT_KEY = "autonomy.halt";
+
+// F7 (audit 2026-06-15) : hooks exécutés quand le halt est POSÉ (true). Permet
+// de câbler un hard-kill des runs en vol (SIGKILL via killAllActiveRuns) SANS
+// importer executor.ts ici (découplage → zéro risque de cycle ; le câblage se
+// fait une fois au démarrage dans index.ts). L'annulation reste coopérative pour
+// le reste (frontières d'itération) ; ce hook ajoute le SIGKILL des process déjà
+// spawné, supprimant l'overshoot « ~1 opération en vol ».
+const onHaltHooks: Array<() => void> = [];
+
+/** Enregistre un hook exécuté à CHAQUE pose du halt (idempotent côté hook). */
+export function registerOnHalt(fn: () => void): void {
+  onHaltHooks.push(fn);
+}
 
 /** Levée quand un point d'entrée autonome refuse de démarrer car halt actif. */
 export class AutonomyHaltedError extends Error {
@@ -54,8 +68,22 @@ export function isAutonomyHalted(): boolean {
  * (kind "autonomy.halt"). `actor` = qui a déclenché (défaut "user").
  */
 export function setAutonomyHalt(halted: boolean, actor = "user"): void {
+  // Flag posé D'ABORD (le gate coopératif bloque tout nouveau run), PUIS hard-kill
+  // des runs en vol via les hooks (F7) — l'ordre garantit qu'un run tué ne peut pas
+  // redémarrer entre le kill et la pose du flag.
   setSetting(HALT_KEY, halted ? "1" : "0");
   insertAuditEvent("autonomy.halt", actor, { halted });
+  if (halted) {
+    for (const fn of onHaltHooks) {
+      try {
+        fn();
+      } catch (err) {
+        // Un hook (ex: kill) ne doit JAMAIS empêcher la pose effective du halt ;
+        // mais on ne l'avale pas en silence (un kill raté doit être visible).
+        log("error", { msg: "autonomy.halt hook failed", error: (err as Error)?.message ?? String(err) });
+      }
+    }
+  }
 }
 
 /** Throw AutonomyHaltedError si le kill-switch est posé. No-op sinon. */

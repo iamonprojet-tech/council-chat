@@ -32,6 +32,7 @@ import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
 import { log } from "./logger.ts";
 import { getActiveRunCount, killAllActiveRuns } from "./executor.ts";
+import { registerOnHalt } from "./autonomy/halt.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
 import { configureWebPush } from "./push/vapid.ts";
 import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./telegram/index.ts";
@@ -62,6 +63,12 @@ function handleFatal(type: "unhandledRejection" | "uncaughtException", err: unkn
 }
 process.on("unhandledRejection", (reason) => handleFatal("unhandledRejection", reason));
 process.on("uncaughtException", (err) => handleFatal("uncaughtException", err));
+
+// --- F7 (audit 2026-06-15) : kill-switch global → SIGKILL des runs en vol -----
+// Poser autonomy.halt SIGKILL désormais aussi les process déjà spawné (pas
+// seulement annulation coopérative au prochain checkpoint). Câblé ici (et pas
+// dans halt.ts) pour garder halt.ts découplé d'executor.ts (zéro cycle).
+registerOnHalt(killAllActiveRuns);
 
 // --- Item 3 (audit Codex 6-juin) : chaîne d'audit HMAC-keyed -------------
 // Injecte le resolver de sous-clé AVANT tout insertAuditEvent du boot (la

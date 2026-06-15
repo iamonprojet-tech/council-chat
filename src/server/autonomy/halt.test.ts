@@ -5,7 +5,7 @@ import "../test_helpers/force_test_db.ts";
 import { strict as assert } from "node:assert";
 import { beforeEach, describe, it } from "node:test";
 
-const { isAutonomyHalted, setAutonomyHalt, assertAutonomyNotHalted, AutonomyHaltedError } =
+const { isAutonomyHalted, setAutonomyHalt, assertAutonomyNotHalted, AutonomyHaltedError, registerOnHalt } =
   await import("./halt.ts");
 const { getSetting, setSetting, listAuditEvents } = await import("../db.ts");
 
@@ -64,5 +64,22 @@ describe("autonomy halt — kill-switch global", () => {
   it("assertAutonomyNotHalted no-op quand autonomie autorisée", () => {
     setAutonomyHalt(false, "test");
     assert.doesNotThrow(() => assertAutonomyNotHalted("ok"));
+  });
+
+  // F7 (audit 2026-06-15) — la pose du halt déclenche les hooks de hard-kill
+  // (câblés sur killAllActiveRuns dans index.ts) ; la levée ne les déclenche pas.
+  it("F7 : registerOnHalt — hook appelé à la POSE (true), pas à la levée (false)", () => {
+    let kills = 0;
+    registerOnHalt(() => { kills++; });
+    setAutonomyHalt(false, "test"); // levée : ne déclenche pas
+    assert.equal(kills, 0, "pas de kill à la levée");
+    setAutonomyHalt(true, "test");  // pose : déclenche le hook
+    assert.equal(kills, 1, "kill déclenché à la pose");
+  });
+
+  it("F7 : un hook qui throw n'empêche PAS la pose effective du halt", () => {
+    registerOnHalt(() => { throw new Error("kill boom"); });
+    assert.doesNotThrow(() => setAutonomyHalt(true, "test"));
+    assert.equal(isAutonomyHalted(), true);
   });
 });
