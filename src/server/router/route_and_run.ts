@@ -53,12 +53,15 @@ export interface RouteAndRunDeps {
  *
  * Cerveau (flag `brain.router.enabled`) : si ON, la SOURCE de la route devient un
  * appel LLM (`routeBrain`) au lieu du keyword-matcher ; sur erreur LLM, fallback
- * keyword (0 régression). Si OFF (défaut), chemin keyword strictement inchangé.
+ * keyword. Si OFF (défaut), la SOURCE reste le keyword-matcher.
  *
- * Filet sécu intérimaire (audit egress 2026-06-05) : sous le cerveau, une action
- * (`kind:"act"`) classée `requires_approval` n'est PAS exécutée — on surface
- * (event + audit) et on retombe sur une réponse council, en attendant le sandbox
- * egress (étape 7) et le cycle approve→resume (PR fix-501).
+ * Filet sécu intérimaire (audit egress 2026-06-05 + audit 2026-06-15 F3) : DANS
+ * LES DEUX MODES (cerveau ON et keyword par défaut), une ACTION (`kind:"act"`)
+ * n'est PAS auto-exécutée — on surface (event + audit) et on retombe sur une
+ * réponse council, en attendant le cycle approve→resume (PR fix-501). Le moteur
+ * reste joignable explicitement via le mode "projet" 🏗️. Avant F3, le mode
+ * keyword laissait une action déclenchée par un mot-clé (chat OU Telegram, donc
+ * contenu non-fiable) partir DIRECT en runEngine sans approbation.
  */
 export async function routeAndRun(
   opts: RouteAndRunOptions,
@@ -82,16 +85,29 @@ export async function routeAndRun(
       route = decision;
     }
   } else {
-    route = routeIntent(opts.text); // FLAG OFF (défaut) ⇒ chemin keyword inchangé
+    // FLAG OFF (défaut) : la SOURCE de la route reste le keyword-matcher. Mais si
+    // c'est une ACTION, on MATÉRIALISE une décision (intentRouteToDecision force
+    // requires_approval) pour que le filet sécu ci-dessous l'attrape AUSSI en mode
+    // keyword (audit 2026-06-15, F3) — sinon une action déclenchée par un simple
+    // mot-clé partait DIRECT en runEngine sans approbation. Une QUESTION garde
+    // decision=null ⇒ chemin council strictement inchangé (0 régression).
+    const kw = routeIntent(opts.text);
+    if (kw.kind === "act") {
+      decision = intentRouteToDecision(kw);
+      route = decision;
+    } else {
+      route = kw;
+    }
   }
 
   const wantsAct = route.kind === "act" && opts.canAct;
 
-  // Filet sécu FAIL-CLOSED LOCAL (revue Codex M-1) : sous le cerveau, AUCUNE
-  // action (kind:"act") ne s'auto-exécute — on surface pour approbation, SANS
-  // dépendre du flag requires_approval de la décision. route_and_run est ainsi
-  // l'enforceur indépendant (pas seulement parseBrainDecision) ; un mis-routing
-  // ou une décision injectée ne peut pas faire fuir une exécution non-approuvée.
+  // Filet sécu FAIL-CLOSED LOCAL (revue Codex M-1 + audit F3) : DANS LES DEUX
+  // MODES, AUCUNE action (kind:"act") ne s'auto-exécute — on surface pour
+  // approbation, SANS dépendre du flag requires_approval de la décision.
+  // route_and_run est l'enforceur indépendant ; un mis-routing ou une décision
+  // injectée ne peut pas faire fuir une exécution non-approuvée. Le moteur reste
+  // joignable explicitement via le mode "projet".
   if (decision && wantsAct) {
     opts.emit({
       type: "routing.requires_approval",
