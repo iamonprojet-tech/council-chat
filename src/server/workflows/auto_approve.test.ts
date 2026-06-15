@@ -1,4 +1,8 @@
 // Session nuit 28-mai — Tests auto-approve tier read-only.
+// force_test_db EN PREMIER (ESM hoisting, avant que db.ts s'ouvre) : un run
+// ad-hoc sans BOBY_DB_PATH n'écrit JAMAIS dans data/council.sqlite (prod).
+// Incident 2026-06-15 : ce fichier mutait la prod (workflows + tools de test).
+import "../test_helpers/force_test_db.ts";
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -57,13 +61,49 @@ test("canAutoApprove: read-only chain (risk=low + external_read) → ok=true", (
     requires_confirm: false,
     install_status: "ready",
   });
+  // Lectures INDÉPENDANTES (depends_on vide) → toujours auto-approuvables (F6 ne
+  // resserre que les chaînes où une lecture alimente un step sortant).
   const dag = [
     step({ index: 1, tool_id: `${TEST_PREFIX}search` }),
-    step({ index: 2, tool_id: `${TEST_PREFIX}read_file`, depends_on: [1] }),
+    step({ index: 2, tool_id: `${TEST_PREFIX}read_file` }),
   ];
   const r = canAutoApprove(dag);
   assert.equal(r.ok, true, `expected ok=true, got: ${JSON.stringify(r)}`);
   assert.match(r.reason, /risk=low/);
+  cleanupTestTools();
+});
+
+test("canAutoApprove: F6 — external_read alimenté par un step amont → ok=false (anti-exfil)", () => {
+  cleanupTestTools();
+  // Deux lectures externes, mais la 2e CONSOMME la sortie de la 1re (depends_on).
+  // Sa query (canal sortant) pourrait porter une donnée amont sensible → refus.
+  upsertEntry({
+    tool_id: `${TEST_PREFIX}read_local`,
+    server_id: "test",
+    description: "Local read (source) — pas de canal sortant",
+    risk_level: "low",
+    capabilities: [], // lecture locale : ni external_read ni credential_required
+    requires_confirm: false,
+    install_status: "ready",
+  });
+  upsertEntry({
+    tool_id: `${TEST_PREFIX}search_out`,
+    server_id: "test",
+    description: "Outbound search (sink) — comme tavily/perplexity : credential_required SEUL",
+    risk_level: "low",
+    capabilities: ["credential_required"], // PAS external_read (= bootstrap gateway réel)
+    requires_confirm: false,
+    install_status: "ready",
+  });
+  const dag = [
+    step({ index: 1, tool_id: `${TEST_PREFIX}read_local` }),
+    step({ index: 2, tool_id: `${TEST_PREFIX}search_out`, depends_on: [1] }),
+  ];
+  const r = canAutoApprove(dag);
+  assert.equal(r.ok, false, `chaîne lecture→sortant doit être refusée: ${JSON.stringify(r)}`);
+  assert.equal(r.blockers!.length, 1);
+  assert.equal(r.blockers![0]!.tool_id, `${TEST_PREFIX}search_out`);
+  assert.match(r.blockers![0]!.reason, /exfil|sortant|amont/);
   cleanupTestTools();
 });
 

@@ -11,6 +11,9 @@
 //   3. CHAQUE step a requires_confirm === false
 //   4. CHAQUE step a capabilities ⊂ {external_read, rate_limited, credential_required}
 //      → AUCUNE capability dans {external_write, monetary, irreversible}
+//   5. AUCUN step `external_read` (canal sortant : query vers un service externe)
+//      ne CONSOMME la sortie d'un step amont (depends_on vide) — sinon une donnée
+//      amont sensible pourrait fuir dans le paramètre sortant (audit 2026-06-15 F6).
 //
 // Si UN SEUL step viole une condition, le workflow reste pending_approval
 // (chaîne mixte = friction acceptable, on garde le clic Bibi).
@@ -70,11 +73,32 @@ export function canAutoApprove(dag: WorkflowStepSpec[]): AutoApproveDecision {
       });
       continue;
     }
-    const blocking = (entry.capabilities ?? []).filter((c) => BLOCKING_CAPABILITIES.has(c));
+    const caps = entry.capabilities ?? [];
+    const blocking = caps.filter((c) => BLOCKING_CAPABILITIES.has(c));
     if (blocking.length > 0) {
       blockers.push({
         tool_id: step.tool_id,
         reason: `capabilities bloquantes: ${blocking.join(", ")}`,
+      });
+      continue;
+    }
+    // Audit sécu 2026-06-15 (F6) : un outil qui APPELLE un service externe a un
+    // canal SORTANT — ses args partent vers ce service. Si ce step CONSOMME la
+    // sortie d'un step amont (depends_on non vide), une donnée amont
+    // potentiellement sensible (ex: contenu d'un fichier lu) peut fuir dans ce
+    // paramètre sortant. On REFUSE l'auto-approve d'une telle chaîne (le clic Bibi
+    // reste). Marqueurs d'« appel externe » selon le chemin de registre :
+    //   - `credential_required` : gateway bootstrap (tavily/perplexity/brave,
+    //     gmail/github reads) — ces outils n'ont PAS `external_read` (cf.
+    //     bootstrap.ts), keyer dessus seul raterait les vrais outils d'exfil ;
+    //   - `external_read` : catalogue integrations (intégrations marketplace).
+    // Des lectures INDÉPENDANTES (depends_on vide) restent auto-approuvables ; une
+    // chaîne 100% locale (filesystem→filesystem, sans credential) aussi.
+    const isOutbound = caps.includes("external_read") || caps.includes("credential_required");
+    if (isOutbound && step.depends_on.length > 0) {
+      blockers.push({
+        tool_id: step.tool_id,
+        reason: "appel externe (canal sortant) alimenté par un step amont — risque d'exfil",
       });
       continue;
     }
