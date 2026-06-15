@@ -1641,9 +1641,10 @@ export function activateHmacChain(actor: string): HmacActivationResult {
     const maxRow = db.prepare("SELECT MAX(rowid) AS m FROM audit_events").get() as { m: number | null };
     const hmacFrom = (maxRow.m ?? 0) + 1;
     // Settings AVANT l'insert → insertAuditEvent voit hmac_active=1 (même connexion,
-    // même transaction) et signe la sentinelle en HMAC.
-    setSetting("audit.chain.hmac_from_rowid", String(hmacFrom));
-    setSetting("audit.chain.hmac_active", "1");
+    // même transaction) et signe la sentinelle en HMAC. writeSettingRaw : seul
+    // chemin autorisé à écrire les clés réservées audit.chain.* (cf. setSetting, F4).
+    writeSettingRaw("audit.chain.hmac_from_rowid", String(hmacFrom));
+    writeSettingRaw("audit.chain.hmac_active", "1");
     const sentinel = insertAuditEvent("audit.chain.hmac_started", actor, {
       hmac_from_rowid: hmacFrom,
       algo: "hmac-sha256",
@@ -2130,10 +2131,35 @@ export function getSetting(key: string): string | null {
   return r?.value ?? null;
 }
 
-export function setSetting(key: string, value: string): void {
+// Clés de settings RÉSERVÉES : le setter PUBLIC les refuse. `audit.chain.*`
+// pilote l'intégrité de la chaîne d'audit (hmac_active, hmac_from_rowid,
+// genesis_rowid) ; une bascule `hmac_active→0` ou un déplacement de genesis
+// casserait la garantie. Seul le chemin interne contrôlé (`activateHmacChain`,
+// atomique + audité + vérifié-puis-commité) y écrit, via `writeSettingRaw`.
+//
+// PORTÉE (honnêteté, audit F4) : c'est de la DÉFENSE-EN-PROFONDEUR sur le setter
+// public — elle ferme l'écriture depuis une route / du code applicatif, PAS un
+// accès SQL brut via l'instance `db` exportée ni une RCE/vol de disque. La vraie
+// défense externe contre la forge reste l'ancrage WORM/R2 (append-only) + la
+// sous-clé HMAC env-only (cf. audit_key.ts). (Audit sécu 2026-06-15, F4.)
+const RESERVED_SETTING_PREFIXES = ["audit.chain."] as const;
+
+/** Écriture brute d'un setting. INTERNE : ne JAMAIS exporter (contourne le verrou). */
+function writeSettingRaw(key: string, value: string): void {
   db.prepare(
     "INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = ?",
   ).run(key, value, value);
+}
+
+export function setSetting(key: string, value: string): void {
+  if (RESERVED_SETTING_PREFIXES.some((p) => key.startsWith(p))) {
+    throw new Error(
+      `setSetting refusé sur une clé réservée (${key}) : les clés audit.chain.* ` +
+        `ne sont écrites que par le chemin interne contrôlé (activateHmacChain), ` +
+        `pas via le setter public (intégrité de la chaîne d'audit, F4).`,
+    );
+  }
+  writeSettingRaw(key, value);
 }
 
 function safeParse(s: string): Record<string, unknown> {
