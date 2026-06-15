@@ -26,7 +26,7 @@
 // à PR77.1 après merge PR-ISO.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolAdapter, ToolSpec, ToolCallResult } from "../types.ts";
 
@@ -143,7 +143,10 @@ export class PlaywrightAdapter implements ToolAdapter {
     // résoluble si on doit l'utiliser plus tard.
     this.allowlist = resolveAllowlist();
     try {
-      mkdirSync(SCREENSHOT_DIR, { recursive: true });
+      // 0700 : captures potentiellement sensibles, interdites aux autres users
+      // locaux (audit sécu 2026-06-15, F11) ; chmod couvre un dossier préexistant.
+      mkdirSync(SCREENSHOT_DIR, { recursive: true, mode: 0o700 });
+      chmodSync(SCREENSHOT_DIR, 0o700);
     } catch { /* tolérant */ }
     this.connected = true;
     return { ok: true };

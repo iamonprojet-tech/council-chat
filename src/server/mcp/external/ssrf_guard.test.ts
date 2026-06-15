@@ -23,6 +23,33 @@ test("isBlockedIp : v6 interne", () => {
   assert.equal(isBlockedIp("2001:4860:4860::8888"), false, "DNS Google v6 autorisé");
 });
 
+test("isBlockedIp : IPv4-mapped/NAT64 — toutes notations bloquées (régression F1)", () => {
+  // Bypass prouvés par l'audit 2026-06-15 (= 169.254.169.254 / 127.0.0.1) :
+  for (const ip of [
+    "::ffff:169.254.169.254",       // dotted (déjà couvert avant le fix)
+    "::ffff:a9fe:a9fe",             // hex compressé — forme normalisée par Node
+    "0:0:0:0:0:ffff:a9fe:a9fe",     // hex forme longue
+    "64:ff9b::a9fe:a9fe",           // NAT64 → 169.254.169.254
+    "::ffff:7f00:1",                // = 127.0.0.1 (loopback)
+    "::ffff:6440:1",                // = 100.64.0.1 (CGNAT Tailscale)
+    "::ffff:0.0.0.0",               // = 0.0.0.0
+  ]) {
+    assert.equal(isBlockedIp(ip), true, `${ip} doit être bloqué (IPv4 embarquée interne)`);
+  }
+  // Une IPv4 PUBLIQUE embarquée reste autorisée (pas de faux positif) :
+  assert.equal(isBlockedIp("::ffff:8.8.8.8"), false, "::ffff:8.8.8.8 (8.8.8.8 public) autorisé");
+  assert.equal(isBlockedIp("::ffff:808:808"), false, "::ffff:808:808 (8.8.8.8 hex) autorisé");
+});
+
+test("assertPublicHttpUrl : IPv6-mapped en URL ne bypasse plus (régression F1)", async () => {
+  // Node normalise [::ffff:169.254.169.254] en [::ffff:a9fe:a9fe] : le guard
+  // doit quand même le rejeter.
+  await assert.rejects(() => assertPublicHttpUrl("http://[::ffff:169.254.169.254]/"), /IP interne/);
+  await assert.rejects(() => assertPublicHttpUrl("http://[::ffff:a9fe:a9fe]/"), /IP interne/);
+  await assert.rejects(() => assertPublicHttpUrl("http://[::ffff:7f00:1]:8787/api"), /IP interne/);
+  await assert.rejects(() => assertPublicHttpUrl("http://[64:ff9b::a9fe:a9fe]/"), /IP interne/);
+});
+
 test("assertPublicHttpUrl : rejette protocole, localhost, IP interne, IMDS", async () => {
   await assert.rejects(() => assertPublicHttpUrl("ftp://example.com"), /protocole/);
   await assert.rejects(() => assertPublicHttpUrl("file:///etc/passwd"), /protocole/);

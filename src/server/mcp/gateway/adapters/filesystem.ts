@@ -21,6 +21,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ToolAdapter, ToolSpec, ToolCallResult } from "../types.ts";
+import { safeEnv } from "../../../connectors/process.ts";
 
 const SPAWN_TIMEOUT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -213,7 +214,12 @@ export class FilesystemAdapter implements ToolAdapter {
         {
           stdio: ["pipe", "pipe", "pipe"],
           detached: true,
-          env: { ...process.env, NPM_CONFIG_CACHE: npxCache, npm_config_cache: npxCache },
+          // Audit sécu 2026-06-15 (F10) : env ALLOWLISTÉ (safeEnv = PATH/HOME/locale)
+          // au lieu de {...process.env}. `npx -y` télécharge le paquet à l'exécution
+          // → un paquet compromis (typosquat/supply-chain) ne doit JAMAIS voir
+          // BOBY_GATEWAY_KEY / COMPOSIO_API_KEY / clés OAuth. Le serveur officiel
+          // filesystem n'a besoin d'aucune cred — juste du cache npx (réécrit ci-dessous).
+          env: { ...safeEnv(), NPM_CONFIG_CACHE: npxCache, npm_config_cache: npxCache },
         },
       );
 

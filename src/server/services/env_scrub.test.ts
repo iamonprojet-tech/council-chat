@@ -10,6 +10,8 @@ import { scrubbedEnv, isSecretEnvKey } from "./env_scrub.ts";
 test("isSecretEnvKey reconnaît les creds par liste et par motif", () => {
   // Liste explicite (creds de boot qui fuyaient).
   assert.ok(isSecretEnvKey("COMPOSIO_API_KEY"));
+  // Master key AES/HMAC — aucun suffixe du motif ne la capte (audit 2026-06-15, F10).
+  assert.ok(isSecretEnvKey("BOBY_GATEWAY_KEY"));
   assert.ok(isSecretEnvKey("OPENROUTER_API_KEY"));
   assert.ok(isSecretEnvKey("TELEGRAM_BOT_TOKEN"));
   assert.ok(isSecretEnvKey("COMPOSIO_GMAIL_MCP_URL"));
