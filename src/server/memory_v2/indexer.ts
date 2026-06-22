@@ -16,7 +16,7 @@
 //
 // Idempotent : pour chaque file/path → removeChunksForPath() puis re-insert.
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join, relative, resolve } from "node:path";
@@ -255,12 +255,25 @@ async function indexClassroom(stats: IndexStats): Promise<void> {
 }
 
 /** Index `git log --all` : N derniers commits (1 chunk = 1 commit). */
+export function buildGitLogArgs(repoRoot: string, limit: number): string[] {
+  return [
+    "-C",
+    repoRoot,
+    "log",
+    "--all",
+    "--no-merges",
+    "-n",
+    String(limit),
+    "--pretty=format:%H%x1f%ai%x1f%an%x1f%s%x1f%b%x1e",
+  ];
+}
+
 function indexGit(stats: IndexStats, limit = 200): void {
   let raw: string;
   try {
-    raw = execSync(
-      `git -C "${REPO_ROOT}" log --all --no-merges -n ${limit} ` +
-        `--pretty=format:'%H%x1f%ai%x1f%an%x1f%s%x1f%b%x1e'`,
+    raw = execFileSync(
+      "git",
+      buildGitLogArgs(REPO_ROOT, limit),
       { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
     );
   } catch {

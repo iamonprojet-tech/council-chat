@@ -12,7 +12,7 @@
 //     "Activer" pour voir l'explication.
 //
 // Sandbox :
-//   - Toutes les frames "input" sont validées côté serveur (checkSandbox).
+//   - Toutes les frames "input" sont validées côté serveur (garde-fou à état).
 //     Si bloqué, le serveur renvoie une frame `{ type: "blocked" }` + un
 //     message ANSI rouge dans le terminal.
 

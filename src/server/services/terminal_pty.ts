@@ -23,12 +23,31 @@ import { log } from "../logger.ts";
 
 const ENV_FLAG = "BOBY_TERMINAL_ENABLED";
 const DANGEROUS_FLAG = "BOBY_TERMINAL_ALLOW_DANGEROUS";
+const ALLOW_HOST_IN_PROD_FLAG = "BOBY_TERMINAL_ALLOW_HOST_IN_PROD";
+const ALLOW_DANGEROUS_IN_PROD_FLAG = "BOBY_TERMINAL_ALLOW_DANGEROUS_IN_PROD";
 
 export function isTerminalEnabled(): boolean {
-  return process.env[ENV_FLAG] === "1";
+  return terminalDisabledReason() === null;
+}
+
+export function terminalDisabledReason(): string | null {
+  if (process.env[ENV_FLAG] !== "1") return `${ENV_FLAG} != 1`;
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env[ALLOW_HOST_IN_PROD_FLAG] !== "1"
+  ) {
+    return `${ALLOW_HOST_IN_PROD_FLAG} != 1 in production`;
+  }
+  return null;
 }
 
 function dangerousAllowed(): boolean {
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env[ALLOW_DANGEROUS_IN_PROD_FLAG] !== "1"
+  ) {
+    return false;
+  }
   return process.env[DANGEROUS_FLAG] === "1";
 }
 
@@ -58,22 +77,96 @@ export interface SandboxResult {
   pattern?: string;
 }
 
-/**
- * Inspecte un buffer (input clavier ou paste) avant de le pousser au pty.
- * Si dangerousAllowed() === true, passthrough. Sinon, le premier pattern
- * matché bloque l'envoi.
- *
- * Note : on inspecte aussi le carriage return — tant que la commande n'est
- * pas validée (\r ou \n), l'utilisateur peut encore corriger.
- */
-export function checkSandbox(data: string): SandboxResult {
-  if (dangerousAllowed()) return { ok: true };
-  // Seulement valider sur enter — sinon on bloquerait le typing.
-  if (!/[\r\n]/.test(data)) return { ok: true };
+function inspectCommand(command: string): SandboxResult {
+  // bash retire un backslash qui échappe un caractère (hors quotes) avant
+  // d'exécuter : « rm -rf \/ » devient « rm -rf / », « r\m » devient « rm ».
+  // On dé-échappe la ligne reconstruite pour matcher ce que bash exécutera
+  // réellement, sinon un « \ » glissé dans un mot dangereux passerait.
+  const deEscaped = command.replace(/\\(.)/g, "$1");
   for (const { re, label } of DANGEROUS_PATTERNS) {
-    if (re.test(data)) return { ok: false, pattern: label };
+    if (re.test(deEscaped)) return { ok: false, pattern: label };
   }
   return { ok: true };
+}
+
+export interface SandboxInputGuard {
+  check(data: string): SandboxResult;
+  pending(): string;
+  reset(): void;
+}
+
+// Touche d'édition non linéaire détectée (curseur, kill-ring, séquence ESC).
+const NON_LINEAR_EDIT = "édition non linéaire (curseur/kill-ring) — retape la commande";
+
+/**
+ * Garde-fou à état sur le flux d'entrée du pty, frame par frame.
+ *
+ * Reconstruit la ligne en cours (`pending`) pour inspecter la commande à
+ * l'Entrée, et PAS au milieu de la frappe (sinon on bloquerait l'édition).
+ *
+ * Limite assumée : reconstruire le buffer readline depuis les octets bruts
+ * est ingagnable (kill-ring, historique, vi-mode, complétion). On ne modélise
+ * donc QUE l'édition linéaire (frappe + backspace + Ctrl-C qui abandonne la
+ * ligne). Dès qu'un octet de contrôle non modélisé apparaît (flèches, Home/
+ * Ctrl-A, Ctrl-U/Ctrl-Y, toute séquence ESC), la reconstruction n'est plus
+ * fiable : on marque la ligne `tainted` et on REFUSE l'Entrée par précaution
+ * (fail-closed). Ferme les contournements par réordonnancement curseur et par
+ * kill-ring/yank. Contrepartie : une ligne rappelée via flèche-haut (historique)
+ * est bloquée — l'utilisateur retape, ou met BOBY_TERMINAL_ALLOW_DANGEROUS=1.
+ */
+export function createSandboxInputGuard(): SandboxInputGuard {
+  let pending = "";
+  let tainted = false;
+  return {
+    check(data: string): SandboxResult {
+      if (dangerousAllowed()) return { ok: true };
+      let next = pending;
+      let nextTainted = tainted;
+      for (const ch of data) {
+        const code = ch.charCodeAt(0);
+        if (ch === "\r" || ch === "\n") {
+          // Continuation bash : un backslash final en nombre IMPAIR échappe le
+          // newline (PS2) → la commande logique continue sur la suite. On ne
+          // valide donc pas encore : on retire le backslash d'échappement et on
+          // accumule, sinon un mot dangereux coupé sur le « \ » passerait
+          // (« rm -rf \ » + entrée + « / » → bash exécute « rm -rf / »).
+          const trailingBackslashes = next.length - next.replace(/\\+$/, "").length;
+          if (trailingBackslashes % 2 === 1) {
+            next = next.slice(0, -1);
+            continue;
+          }
+          const verdict = inspectCommand(`${next}\n`);
+          if (!verdict.ok) return verdict;
+          if (nextTainted) return { ok: false, pattern: NON_LINEAR_EDIT };
+          next = "";
+          nextTainted = false;
+        } else if (ch === "\x03") {
+          // Ctrl-C : SIGINT, la ligne est abandonnée (rien de récupérable).
+          next = "";
+          nextTainted = false;
+        } else if (ch === "\b" || ch === "\x7f") {
+          // Backspace : fiable uniquement en frappe linéaire (cf tainted).
+          next = next.slice(0, -1);
+        } else if (code < 0x20 || code === 0x7f || ch === "\x1b") {
+          // Octet de contrôle / séquence ESC non modélisé (flèches, Home,
+          // Ctrl-A/U/Y/K/W…) → la reconstruction n'est plus fiable.
+          nextTainted = true;
+        } else {
+          next += ch;
+        }
+      }
+      pending = next;
+      tainted = nextTainted;
+      return { ok: true };
+    },
+    pending() {
+      return pending;
+    },
+    reset() {
+      pending = "";
+      tainted = false;
+    },
+  };
 }
 
 export interface TerminalSession {
