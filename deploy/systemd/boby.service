@@ -5,6 +5,11 @@ Wants=network-online.target
 
 [Service]
 Environment=BOBY_AGENT=claude
+# NODE_ENV=production verrouillé dans l'unit (pas seulement dans un drop-in
+# hôte) : plusieurs gardes prod (executor hôte, terminal, cookie secure, gate
+# eval) faillissent OUVERT si NODE_ENV est absent. Versionner l'invariant ici
+# évite un fail-open silencieux si le drop-in dérive.
+Environment=NODE_ENV=production
 # PR5 — Docker rootless workspace executor.
 # PATH inclut /home/ubuntu/bin (où vit le binaire docker rootless).
 # DOCKER_HOST + XDG_RUNTIME_DIR pointent vers la socket du user ubuntu

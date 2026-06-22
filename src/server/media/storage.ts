@@ -14,6 +14,7 @@ const MEDIA_DIR = process.env.BOBY_MEDIA_DIR
 
 /** Borne dure anti-OOM sur un download média (256 MiB). */
 const MAX_MEDIA_BYTES = 256 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
 
 mkdirSync(MEDIA_DIR, { recursive: true });
 
@@ -39,17 +40,10 @@ export async function downloadAndStore(
   type: "image" | "video" | "audio",
   url: string,
 ): Promise<{ path: string; size: number }> {
-  // SÉCU (audit P0) : l'URL vient d'une réponse provider (externe = untrusted).
-  // Garde SSRF avant tout fetch : refuse loopback / privé / link-local / IMDS.
-  await assertPublicHttpUrl(url);
-
   const path = pathForMedia(id, type);
-  const res = await fetch(url, {
-    headers: { "User-Agent": "boby-media/1.0" },
-    signal: AbortSignal.timeout(120_000),
-  });
+  const { response: res, finalUrl } = await fetchPublicMediaResponse(url);
   if (!res.ok) {
-    throw new Error(`download failed ${res.status} for ${url}`);
+    throw new Error(`download failed ${res.status} for ${finalUrl}`);
   }
   // Borne taille : Content-Length d'abord (peut mentir/manquer), puis lecture
   // streamée capée → on n'alloue jamais plus de MAX_MEDIA_BYTES en mémoire.
@@ -60,6 +54,32 @@ export async function downloadAndStore(
   const buf = await readBodyCapped(res, MAX_MEDIA_BYTES);
   writeFileSync(path, buf);
   return { path, size: buf.length };
+}
+
+export async function fetchPublicMediaResponse(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ response: Response; finalUrl: string }> {
+  let current = url;
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    // L'URL vient d'une réponse provider (externe = untrusted). On valide
+    // chaque hop de redirection avant fetch pour fermer le redirect-SSRF.
+    await assertPublicHttpUrl(current);
+    const res = await fetchImpl(current, {
+      headers: { "User-Agent": "boby-media/1.0" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (res.status < 300 || res.status >= 400) {
+      return { response: res, finalUrl: current };
+    }
+    const location = res.headers.get("location");
+    if (!location) {
+      throw new Error(`download redirect ${res.status} without Location for ${current}`);
+    }
+    current = new URL(location, current).toString();
+  }
+  throw new Error(`download redirect limit exceeded for ${url}`);
 }
 
 /** Lit le corps d'une réponse en abandonnant dès que `maxBytes` est dépassé. */

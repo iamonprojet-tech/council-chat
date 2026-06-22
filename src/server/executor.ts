@@ -39,8 +39,36 @@ const CLAUDE = process.env.CLAUDE_CLI || "claude";
 const CODEX = process.env.CODEX_CLI || "codex";
 const GEMINI = process.env.GEMINI_CLI || "gemini";
 const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
+const HOST_EXECUTOR_PROD_OVERRIDE = "BOBY_EXECUTOR_ALLOW_HOST_IN_PROD";
 
 const now = (): string => new Date().toISOString();
+
+export function isHostExecutorAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV !== "production" || env[HOST_EXECUTOR_PROD_OVERRIDE] === "1";
+}
+
+export interface ExecutorSpawnCommand {
+  cmd: string;
+  args: string[];
+  sleepProtected: boolean;
+}
+
+export function buildExecutorSpawnCommand(
+  cmd: string,
+  args: string[],
+  opts: { platform?: NodeJS.Platform; caffeinateExists?: boolean } = {},
+): ExecutorSpawnCommand {
+  const platform = opts.platform ?? process.platform;
+  const caffeinateExists = opts.caffeinateExists ?? existsSync("/usr/bin/caffeinate");
+  if (platform === "darwin" && caffeinateExists) {
+    return {
+      cmd: "/usr/bin/caffeinate",
+      args: ["-dimsu", cmd, ...args],
+      sleepProtected: true,
+    };
+  }
+  return { cmd, args, sleepProtected: false };
+}
 
 // --- Allowlist des dossiers projets ----------------------------------------
 
@@ -254,6 +282,21 @@ export async function startExecution(
     };
   }
 
+  if (!isHostExecutorAllowed()) {
+    insertAuditEvent("security.host_executor_blocked", "system", {
+      workOrderId,
+      executor: wo.executor,
+      project_path: wo.project_path,
+      override: HOST_EXECUTOR_PROD_OVERRIDE,
+    });
+    return {
+      ok: false,
+      error:
+        "Executor hôte désactivé en production. Utilise le runner sandbox ou " +
+        `${HOST_EXECUTOR_PROD_OVERRIDE}=1 pour un override explicite.`,
+    };
+  }
+
   // Anti-double-exécution : un seul run par work order et par dossier réel.
   const realTarget = realPath(wo.project_path);
   for (const a of activeRuns.values()) {
@@ -343,13 +386,10 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     execEnv.NO_COLOR = "1";
     execEnv.CI = "1";
   }
-  // v0.2.0b : wrapper `caffeinate -dimsu` empêche le Mac de dormir pendant
-  // un run, sans bloquer le sleep global hors-run.
-  const wrappedCmd = "/usr/bin/caffeinate";
-  const wrappedArgs = ["-dimsu", cmd, ...args];
+  const spawnCommand = buildExecutorSpawnCommand(cmd, args);
   let child: ChildProcess;
   try {
-    child = spawn(wrappedCmd, wrappedArgs, {
+    child = spawn(spawnCommand.cmd, spawnCommand.args, {
       cwd: wo.project_path,
       env: execEnv,
       detached: true,
@@ -361,7 +401,9 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     return;
   }
   activeRuns.set(run.id, { run, child });
-  emitLog("sys", "Sleep protection active (caffeinate).");
+  if (spawnCommand.sleepProtected) {
+    emitLog("sys", "Sleep protection active (caffeinate).");
+  }
 
   // v0.2.0b : enregistrement d'une tentative + heartbeat toutes les 5s.
   // Un kill -9 du Node coupe le heartbeat → reconciliation au prochain boot.

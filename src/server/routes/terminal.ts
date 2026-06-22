@@ -15,10 +15,11 @@ import type { WebSocket } from "ws";
 
 import {
   isTerminalEnabled,
+  terminalDisabledReason,
   createTerminalSession,
   getTerminalSession,
   closeTerminalSession,
-  checkSandbox,
+  createSandboxInputGuard,
 } from "../services/terminal_pty.ts";
 import { insertAuditEvent } from "../db.ts";
 
@@ -45,7 +46,10 @@ export function registerTerminalRoutes(
   deps: TerminalRouteDeps,
 ): void {
   if (!isTerminalEnabled()) {
-    app.log.info({ msg: "[terminal] BOBY_TERMINAL_ENABLED not set — terminal routes NOT registered" });
+    app.log.info({
+      msg: "[terminal] terminal routes NOT registered",
+      reason: terminalDisabledReason(),
+    });
     return;
   }
   app.log.warn({ msg: "[terminal] BOBY_TERMINAL_ENABLED=1 — /api/terminal/* + /ws/terminal/:id ENABLED" });
@@ -108,6 +112,7 @@ export function registerTerminalRoutes(
 
     const actor = req.cookies?.[SESSION_COOKIE] ?? "user";
     let closed = false;
+    const inputGuard = createSandboxInputGuard();
 
     const send = (frame: Record<string, unknown>): void => {
       if (closed) return;
@@ -141,12 +146,12 @@ export function registerTerminalRoutes(
         return;
       }
       if (frame.type === "input" && typeof frame.data === "string") {
-        const verdict = checkSandbox(frame.data);
+        const verdict = inputGuard.check(frame.data);
         if (!verdict.ok) {
           insertAuditEvent("terminal.command.blocked", actor, {
             sessionId,
             pattern: verdict.pattern,
-            preview: frame.data.slice(0, 200),
+            preview: inputGuard.pending().slice(0, 200) || frame.data.slice(0, 200),
           });
           send({ type: "blocked", pattern: verdict.pattern });
           // Envoie un newline + bannière à l'utilisateur pour signaler
