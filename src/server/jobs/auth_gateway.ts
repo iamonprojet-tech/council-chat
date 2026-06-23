@@ -116,7 +116,9 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
   const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
   const maxRequests = opts.maxRequests ?? 0;
   const maxRetries = opts.maxRetries ?? 2;
-  const maxBodyBytes = opts.maxBodyBytes ?? 50 * 1024 * 1024;
+  // 16 MiB : large pour un prompt claude (system + tools), borné pour le sidecar
+  // 128m (le buffer + Buffer.concat doublent transitoirement — audit Codex P2).
+  const maxBodyBytes = opts.maxBodyBytes ?? 16 * 1024 * 1024;
   const retryDelayMs = opts.retryDelayMs ?? 500;
   const RETRYABLE_STATUS = new Set([500, 529]);
   let requestCount = 0;
@@ -172,33 +174,61 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
     headers["x-api-key"] = apiKey;
     if (!headers["anthropic-version"]) headers["anthropic-version"] = ANTHROPIC_VERSION;
 
+    // Rejet EARLY sur Content-Length annoncé > cap : on ne bufferise même pas
+    // (anti-DoS mémoire, audit Codex P2). Le check streamé ci-dessous couvre le
+    // cas sans content-length (chunked).
+    const reject413 = (): void => {
+      if (res.headersSent) return;
+      // Connection: close → node ferme le socket après la réponse, le reste du corps
+      // non lu est jeté sans qu'on bufferise (plus sûr qu'un req.destroy() qui peut
+      // tronquer la réponse 413 en course).
+      res.writeHead(413, { "content-type": "application/json", "connection": "close" });
+      res.end(JSON.stringify({ error: "gateway: corps de requête trop volumineux." }));
+      opts.onLog?.({ method, path: logPath, status: 413 });
+    };
+    const declaredLen = Number(req.headers["content-length"] || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBodyBytes) {
+      reject413();
+      return;
+    }
+
     // Buffer du corps : gardé en mémoire (capé) pour pouvoir REJOUER la requête sur
-    // un 500/529 transitoire d'Anthropic (retry). 413 si trop gros.
+    // un 500/529 transitoire d'Anthropic (retry).
     const chunks: Buffer[] = [];
     let bodySize = 0;
-    let tooBig = false;
+    let aborted = false;
     req.on("data", (c: Buffer) => {
+      if (aborted) return;
       bodySize += c.length;
-      if (bodySize > maxBodyBytes) tooBig = true;
-      else chunks.push(c);
+      if (bodySize > maxBodyBytes) {
+        // Dépassement en cours de stream (pas de content-length) : on arrête de
+        // bufferiser (mémoire bornée) + 413 + Connection: close.
+        aborted = true;
+        chunks.length = 0; // libère le buffer accumulé
+        reject413();
+        return;
+      }
+      chunks.push(c);
     });
     req.on("error", () => { /* client a coupé : on laisse le forward gérer */ });
     req.on("end", () => {
-      if (tooBig) {
-        res.writeHead(413, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "gateway: corps de requête trop volumineux." }));
-        opts.onLog?.({ method, path: logPath, status: 413 });
-        return;
-      }
+      if (aborted) return;
       const body = Buffer.concat(chunks);
       const doRequest = opts.upstreamInsecureHttp ? httpRequest : httpsRequest;
 
       const attempt = (n: number): void => {
+        // Le client a déjà abandonné (fermé/aborté) → on n'appelle plus l'upstream
+        // (sinon des retries partent après le départ du client — audit Codex P3).
+        if (res.writableEnded || res.destroyed) return;
         const upstreamReq = doRequest(
           { host: upstreamHost, port: upstreamPort, method, path: rawPath, headers, agent: false },
           (upstreamRes) => {
             const status = upstreamRes.statusCode ?? 502;
-            // Retry sur un transitoire Anthropic (500/529) tant qu'il reste des essais.
+            // Retry sur un transitoire Anthropic (500/529). Rejoue AUSSI les POST :
+            // intentionnel — Anthropic documente le 500 comme transitoire (« retry »)
+            // et ses propres SDK rejouent /v1/messages sur 5xx (génération sans état
+            // persistant ; un doublon ne coûte que des tokens). Borné par maxRetries
+            // ET par le quota run (maxRequests). Audit Codex P2 : tradeoff assumé.
             if (RETRYABLE_STATUS.has(status) && n < maxRetries) {
               upstreamRes.resume(); // draine la réponse à jeter
               setTimeout(() => attempt(n + 1), retryDelayMs * (n + 1));
