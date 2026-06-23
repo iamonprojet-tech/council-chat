@@ -6,7 +6,8 @@
 # injecté au run de façon scopée (cf brief P0 v2 — auth gateway/token run-scoped).
 # Pas d'install via `curl|sh` (interdit §9) : le binaire est COPIÉ depuis le
 # contexte de build, stagé par deploy/sandbox/build-agent-claude.sh.
-FROM debian:bookworm-slim
+# Pinné par digest (reproductibilité + supply-chain). Mettre à jour si bump volontaire.
+FROM debian:bookworm-slim@sha256:96e378d7e6531ac9a15ad505478fcc2e69f371b10f5cdf87857c4b8188404716
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git bash ca-certificates tini \

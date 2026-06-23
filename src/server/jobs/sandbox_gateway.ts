@@ -284,6 +284,22 @@ export function setupSandboxGateway(opts: SandboxGatewayOptions): SandboxGateway
       const logs = run("docker", ["logs", "--tail", "5", sidecar], 5000);
       throw new SandboxGatewayError(`sidecar non démarré : ${(logs.stderr || logs.stdout).trim()}`);
     }
+    // Readiness HTTP : le PORT doit écouter (pas juste le process vivant) — sinon la
+    // 1ère requête claude peut rater dans la fenêtre process-up/listen (audit Codex P3).
+    // Sonde TCP via node DANS le sidecar (pas de curl dans l'image).
+    const probe = `const s=require('net').connect(${GW_PORT},'127.0.0.1');s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1000)`;
+    let listening = false;
+    for (let i = 0; i < 15; i++) {
+      if (run("docker", ["exec", sidecar, "node", "-e", probe], 5000).status === 0) {
+        listening = true;
+        break;
+      }
+      sleep(200);
+    }
+    if (!listening) {
+      const logs = run("docker", ["logs", "--tail", "5", sidecar], 5000);
+      throw new SandboxGatewayError(`sidecar n'écoute pas sur ${GW_PORT} : ${(logs.stderr || logs.stdout).trim()}`);
+    }
     return { internalNetwork: netInternal, baseUrl: `http://${sidecar}:${GW_PORT}`, runToken, label, teardown };
   } catch (e) {
     teardown();

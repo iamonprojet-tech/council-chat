@@ -238,6 +238,72 @@ test("quota run-scopé : 429 au-delà de maxRequests", async () => {
   }
 });
 
+/** Upstream mock qui renvoie une SÉQUENCE de statuts (un par requête reçue). */
+function startSeqUpstream(statuses: number[]): Promise<{ server: Server; port: number; count: () => number }> {
+  let i = 0;
+  const server = createServer((req: IncomingMessage, res) => {
+    req.resume();
+    req.on("end", () => {
+      const st = statuses[Math.min(i, statuses.length - 1)];
+      i++;
+      res.writeHead(st, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: st < 400 }));
+    });
+  });
+  return listen(server).then((port) => ({ server, port, count: () => i }));
+}
+
+test("retry : 500 transitoire rejoué → finit en 200", async () => {
+  const up = await startSeqUpstream([500, 500, 200]);
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY, maxRetries: 2, retryDelayMs: 1,
+    upstreamHost: "127.0.0.1", upstreamPort: up.port, upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    const r = await call(gwPort, "/v1/messages", { method: "POST", body: "{}" });
+    assert.equal(r.status, 200);
+    assert.equal(up.count(), 3); // 2 retries puis succès
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});
+
+test("retry : épuisé sur 500 persistant → renvoie le 500", async () => {
+  const up = await startSeqUpstream([500]);
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY, maxRetries: 1, retryDelayMs: 1,
+    upstreamHost: "127.0.0.1", upstreamPort: up.port, upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    const r = await call(gwPort, "/v1/messages", { method: "POST", body: "{}" });
+    assert.equal(r.status, 500);
+    assert.equal(up.count(), 2); // 1 essai + 1 retry
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});
+
+test("413 si le corps dépasse maxBodyBytes (upstream jamais touché)", async () => {
+  const up = await startMockUpstream();
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY, maxBodyBytes: 10,
+    upstreamHost: "127.0.0.1", upstreamPort: up.port, upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    const r = await call(gwPort, "/v1/messages", { method: "POST", body: "x".repeat(100) });
+    assert.equal(r.status, 413);
+    assert.equal(up.last(), null);
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});
+
 test("startAuthGatewayFromEnv lit la clé depuis ANTHROPIC_API_KEY_FILE (hors docker inspect)", async () => {
   const f = join(mkdtempSync(join(tmpdir(), "gwkey-")), "key");
   writeFileSync(f, REAL_KEY + "\n");
