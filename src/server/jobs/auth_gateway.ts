@@ -1,14 +1,16 @@
-// P0 « runner sandboxé » — Gateway d'injection d'auth Anthropic.
+// P0 « runner sandboxé » — Gateway d'injection d'auth (Anthropic | OpenAI).
 //
-// But : permettre à un claude CLI tournant DANS le sandbox de joindre l'API
-// Anthropic SANS jamais voir le credential réel. Le container reçoit seulement
-// `ANTHROPIC_BASE_URL=http://<gateway>` + une clé factice + un token run-scopé ;
-// ce gateway (tenu par boby, hors du container) remplace l'auth par la VRAIE
-// clé et relaie vers api.anthropic.com.
+// But : permettre à un CLI (claude OU codex) tournant DANS le sandbox de joindre
+// l'API de son provider SANS jamais voir le credential réel. Le container reçoit
+// seulement `<PROVIDER>_BASE_URL=http://<gateway>` + une clé factice + un token
+// run-scopé ; ce gateway (tenu par boby, hors du container) remplace l'auth par la
+// VRAIE clé et relaie vers l'upstream (api.anthropic.com en x-api-key, ou
+// api.openai.com en Authorization: Bearer — cf authScheme).
 //
 // Garde-fous :
-//   - upstream FIGÉ sur api.anthropic.com en HTTPS (jamais un proxy ouvert ;
-//     l'override http n'est permis que pour un host de TEST, pas l'upstream réel) ;
+//   - upstream CONTRAINT à une allow-list {api.anthropic.com, api.openai.com} en
+//     HTTPS (jamais un proxy ouvert ; l'override http n'est permis que vers un host
+//     de TEST hors allow-list, pas un upstream réel) ;
 //   - seules les routes `/v1/...` passent (sinon 403) ;
 //   - token run-scopé obligatoire à l'entrée prod (sinon refus = pas d'open-relay) ;
 //     comparé en temps constant (timingSafeEqual) ;
@@ -23,6 +25,10 @@ import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const UPSTREAM_HOST = "api.anthropic.com";
+// Allow-list STRICTE des upstreams réels autorisés (anti-SSRF/open-relay, CLAUDE.md §9).
+// L'upstream n'est configurable (BOBY_AUTH_GATEWAY_UPSTREAM_HOST) QUE vers ces hosts ;
+// tout autre = refus au démarrage. Empêche que le gateway devienne un relais ouvert.
+const ALLOWED_UPSTREAMS = new Set(["api.anthropic.com", "api.openai.com"]);
 const ALLOWED_PATH = /^\/v1\//;
 const ANTHROPIC_VERSION = "2023-06-01";
 
@@ -64,12 +70,25 @@ export interface AuthGatewayOptions {
    * si l'isolation réseau du sandbox échoue. Comparé en temps constant.
    */
   runToken?: string;
-  /** Override upstream (TESTS uniquement). Défaut : api.anthropic.com. */
+  /**
+   * Upstream réel. Défaut : api.anthropic.com. En prod, configurable via
+   * BOBY_AUTH_GATEWAY_UPSTREAM_HOST mais contraint à ALLOWED_UPSTREAMS
+   * (api.anthropic.com | api.openai.com). Un host de TEST (127.0.0.1) reste
+   * possible en appel direct de createAuthGateway (hors prod).
+   */
   upstreamHost?: string;
   /** Port upstream (TESTS). Défaut : 443 (https). */
   upstreamPort?: number;
   /** Forcer http au lieu de https vers l'upstream (TESTS local uniquement). */
   upstreamInsecureHttp?: boolean;
+  /**
+   * Schéma d'injection de la VRAIE clé vers l'upstream :
+   *  - "x-api-key" (défaut, Anthropic) : `x-api-key: <realKey>` + anthropic-version ;
+   *  - "bearer" (OpenAI/codex) : `Authorization: Bearer <realKey>`, pas d'anthropic-version.
+   * Quel que soit le schéma, le run-token entrant est accepté sur x-api-key,
+   * x-boby-gateway-token ET `Authorization: Bearer <runToken>` (codex envoie en Bearer).
+   */
+  authScheme?: "x-api-key" | "bearer";
   /** Timeout d'une requête relayée (ms). Défaut 10 min (runs longs). */
   timeoutMs?: number;
   /**
@@ -102,6 +121,18 @@ function tokenMatches(provided: string | string[] | undefined, expected: string)
 }
 
 /**
+ * Vrai si l'en-tête Authorization porte exactement `Bearer <expected>`. Le préfixe
+ * "Bearer " n'est pas secret (compare normal) ; le token l'est (timingSafeEqual).
+ * Refuse un en-tête absent OU dupliqué (string[]) — pas d'oracle de timing/relais.
+ */
+function bearerMatches(provided: string | string[] | undefined, expected: string): boolean {
+  if (typeof provided !== "string") return false;
+  const prefix = "Bearer ";
+  if (!provided.startsWith(prefix)) return false;
+  return tokenMatches(provided.slice(prefix.length), expected);
+}
+
+/**
  * Construit (sans démarrer) le serveur HTTP du gateway. Appeler `.listen()`.
  * Lève si `apiKey` est vide, ou si on tente d'envoyer la vraie clé en clair
  * (http) vers l'upstream réel Anthropic.
@@ -120,11 +151,13 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
   // 128m (le buffer + Buffer.concat doublent transitoirement — audit Codex P2).
   const maxBodyBytes = opts.maxBodyBytes ?? 16 * 1024 * 1024;
   const retryDelayMs = opts.retryDelayMs ?? 500;
+  const authScheme = opts.authScheme ?? "x-api-key";
   const RETRYABLE_STATUS = new Set([500, 529]);
   let requestCount = 0;
-  // Footgun guard : jamais la vraie clé en HTTP clair vers l'upstream Anthropic.
-  if (opts.upstreamInsecureHttp && upstreamHost === UPSTREAM_HOST) {
-    throw new Error("auth_gateway: upstreamInsecureHttp interdit vers api.anthropic.com (clé en clair).");
+  // Footgun guard : jamais la vraie clé en HTTP clair vers un upstream RÉEL (Anthropic
+  // ou OpenAI). L'override http n'est toléré que vers un host hors allow-list (test local).
+  if (opts.upstreamInsecureHttp && ALLOWED_UPSTREAMS.has(upstreamHost)) {
+    throw new Error("auth_gateway: upstreamInsecureHttp interdit vers un upstream réel (clé en clair).");
   }
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -132,14 +165,15 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
     const rawPath = req.url ?? "/";
     const logPath = rawPath.split("?")[0].slice(0, 120); // tronqué + sans query (hygiène log)
 
-    // Auth run-scopée. Le claude CLI n'envoie pas de header custom : il envoie sa
-    // clé via `x-api-key`. Le container reçoit donc ANTHROPIC_API_KEY=<runToken>
-    // (secret sans valeur hors du run). On accepte ce token via x-api-key OU via
-    // l'en-tête dédié x-boby-gateway-token ; sinon 401. Comparaison temps constant.
+    // Auth run-scopée. Les CLI n'envoient pas de header custom : ils envoient la clé
+    // factice via leur en-tête d'auth natif. claude → `x-api-key: <runToken>` ;
+    // codex/OpenAI → `Authorization: Bearer <runToken>`. On accepte le token sur l'un
+    // des trois (x-api-key, x-boby-gateway-token, Bearer) ; sinon 401. Temps constant.
     if (
       opts.runToken &&
       !tokenMatches(req.headers["x-boby-gateway-token"], opts.runToken) &&
-      !tokenMatches(req.headers["x-api-key"], opts.runToken)
+      !tokenMatches(req.headers["x-api-key"], opts.runToken) &&
+      !bearerMatches(req.headers["authorization"], opts.runToken)
     ) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "gateway: token run absent ou invalide." }));
@@ -171,8 +205,15 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
       if (STRIP_REQUEST_HEADERS.has(k.toLowerCase())) continue;
       headers[k] = Array.isArray(v) ? v.join(", ") : v;
     }
-    headers["x-api-key"] = apiKey;
-    if (!headers["anthropic-version"]) headers["anthropic-version"] = ANTHROPIC_VERSION;
+    // Injection de la VRAIE clé selon le schéma de l'upstream. `authorization` et
+    // `x-api-key` du client ont déjà été strippés (STRIP_REQUEST_HEADERS), donc on
+    // écrit par-dessus une valeur propre.
+    if (authScheme === "bearer") {
+      headers["authorization"] = `Bearer ${apiKey}`; // OpenAI/codex — pas d'anthropic-version
+    } else {
+      headers["x-api-key"] = apiKey;
+      if (!headers["anthropic-version"]) headers["anthropic-version"] = ANTHROPIC_VERSION;
+    }
 
     // Rejet EARLY sur Content-Length annoncé > cap : on ne bufferise même pas
     // (anti-DoS mémoire, audit Codex P2). Le check streamé ci-dessous couvre le
@@ -268,17 +309,22 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
   });
 }
 
-/** Lit la clé depuis un FICHIER (préféré : invisible de `docker inspect`) sinon l'env. */
+/**
+ * Lit la VRAIE clé depuis un FICHIER (préféré : invisible de `docker inspect`) sinon
+ * l'env. Le gateway est upstream-agnostique : il injecte « la clé réelle pour cet
+ * upstream ». Le sidecar ne monte QU'UN fichier-clé et pointe ANTHROPIC_API_KEY_FILE
+ * (anthropic) OU OPENAI_API_KEY_FILE (openai) dessus — on lit le premier présent.
+ */
 function readApiKeyFromEnv(env: NodeJS.ProcessEnv): string {
-  const file = env.ANTHROPIC_API_KEY_FILE;
+  const file = env.ANTHROPIC_API_KEY_FILE ?? env.OPENAI_API_KEY_FILE;
   if (file) {
     try {
       return readFileSync(file, "utf8").trim();
     } catch (e) {
-      throw new Error(`auth_gateway: lecture ANTHROPIC_API_KEY_FILE échouée: ${(e as Error).message}`);
+      throw new Error(`auth_gateway: lecture du fichier-clé échouée: ${(e as Error).message}`);
     }
   }
-  return env.ANTHROPIC_API_KEY ?? "";
+  return env.ANTHROPIC_API_KEY ?? env.OPENAI_API_KEY ?? "";
 }
 
 /**
@@ -297,10 +343,22 @@ export function startAuthGatewayFromEnv(env: NodeJS.ProcessEnv = process.env): S
   const port = Number(env.BOBY_AUTH_GATEWAY_PORT || 8791);
   const host = env.BOBY_AUTH_GATEWAY_HOST || "127.0.0.1";
   const maxRequests = Number(env.BOBY_AUTH_GATEWAY_MAX_REQUESTS || 0);
+  // Upstream configurable mais CONTRAINT à l'allow-list (anti-SSRF/open-relay §9).
+  // Absent → défaut createAuthGateway (api.anthropic.com).
+  const upstreamHostEnv = env.BOBY_AUTH_GATEWAY_UPSTREAM_HOST;
+  if (upstreamHostEnv && !ALLOWED_UPSTREAMS.has(upstreamHostEnv)) {
+    throw new Error(
+      `auth_gateway: upstream non autorisé "${upstreamHostEnv}" (allow-list: ${[...ALLOWED_UPSTREAMS].join(", ")}).`,
+    );
+  }
+  // Schéma d'auth : "bearer" (OpenAI/codex) sinon "x-api-key" (Anthropic, défaut).
+  const authScheme = env.BOBY_AUTH_GATEWAY_AUTH_SCHEME === "bearer" ? "bearer" : "x-api-key";
   const server = createAuthGateway({
     apiKey,
     runToken,
     maxRequests,
+    ...(upstreamHostEnv ? { upstreamHost: upstreamHostEnv } : {}),
+    authScheme,
     onLog: ({ method, path, status }) =>
       // eslint-disable-next-line no-console
       console.log(JSON.stringify({ kind: "auth_gateway", method, path, status })),

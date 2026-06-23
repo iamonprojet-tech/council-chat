@@ -332,3 +332,101 @@ test("403 hors /v1 — l'upstream n'est jamais touché", async () => {
     await close(up.server);
   }
 });
+
+// ── Voie OpenAI / codex (authScheme bearer) ──────────────────────────────────
+
+test("authScheme bearer : injecte Authorization Bearer, pas de x-api-key ni anthropic-version (codex)", async () => {
+  const up = await startMockUpstream();
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY,
+    authScheme: "bearer",
+    upstreamHost: "127.0.0.1",
+    upstreamPort: up.port,
+    upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    const r = await call(gwPort, "/v1/responses", {
+      method: "POST",
+      headers: { authorization: "Bearer dummy-cage-token", "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-5", input: "hi" }),
+    });
+    assert.equal(r.status, 200);
+    const seen = up.last();
+    assert.ok(seen, "upstream a reçu la requête");
+    // La VRAIE clé est injectée en Bearer ; la clé factice du client n'arrive jamais.
+    assert.equal(seen!.headers["authorization"], `Bearer ${REAL_KEY}`);
+    assert.equal(seen!.headers["x-api-key"], undefined); // pas de x-api-key en mode bearer
+    assert.equal(seen!.headers["anthropic-version"], undefined); // header Anthropic non envoyé à OpenAI
+    assert.equal(seen!.path, "/v1/responses");
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});
+
+test("runToken via Authorization Bearer (codex natif) → 200 + vraie clé ; mauvais/sans préfixe → 401", async () => {
+  const up = await startMockUpstream();
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY,
+    runToken: "rt-codex",
+    authScheme: "bearer",
+    upstreamHost: "127.0.0.1",
+    upstreamPort: up.port,
+    upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    // codex natif : OPENAI_API_KEY (= token run, clé factice) envoyé en Authorization: Bearer.
+    const ok = await call(gwPort, "/v1/responses", {
+      method: "POST",
+      headers: { authorization: "Bearer rt-codex" },
+      body: "{}",
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(up.last()!.headers["authorization"], `Bearer ${REAL_KEY}`);
+
+    // Mauvais token → 401.
+    const bad = await call(gwPort, "/v1/responses", {
+      method: "POST",
+      headers: { authorization: "Bearer wrong" },
+      body: "{}",
+    });
+    assert.equal(bad.status, 401);
+
+    // Token correct mais SANS préfixe "Bearer " → refus (pas de match laxiste).
+    const noPrefix = await call(gwPort, "/v1/responses", {
+      method: "POST",
+      headers: { authorization: "rt-codex" },
+      body: "{}",
+    });
+    assert.equal(noPrefix.status, 401);
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});
+
+test("startAuthGatewayFromEnv : upstream hors allow-list REFUSÉ (anti-SSRF/open-relay §9)", () => {
+  assert.throws(
+    () =>
+      startAuthGatewayFromEnv({
+        ANTHROPIC_API_KEY: REAL_KEY,
+        BOBY_AUTH_GATEWAY_TOKEN: "t",
+        BOBY_AUTH_GATEWAY_UPSTREAM_HOST: "evil.example.com",
+      }),
+    /non autorisé/,
+  );
+});
+
+test("startAuthGatewayFromEnv : upstream api.openai.com + bearer accepté (allow-list) + clé via OPENAI_API_KEY", async () => {
+  const srv = startAuthGatewayFromEnv({
+    OPENAI_API_KEY: REAL_KEY,
+    BOBY_AUTH_GATEWAY_TOKEN: "t",
+    BOBY_AUTH_GATEWAY_PORT: "0",
+    BOBY_AUTH_GATEWAY_UPSTREAM_HOST: "api.openai.com",
+    BOBY_AUTH_GATEWAY_AUTH_SCHEME: "bearer",
+  });
+  assert.ok(srv);
+  await close(srv);
+});

@@ -43,6 +43,32 @@ test("buildSidecarRunArgs : clé via FICHIER (pas -e), durci, token+quota", () =
   assert.doesNotMatch(s, /ANTHROPIC_API_KEY=[^_]/);
 });
 
+test("buildSidecarRunArgs : provider openai → fichier-clé OPENAI + upstream openai + schéma bearer", () => {
+  const args = buildSidecarRunArgs({
+    sidecar: "gw", netExternal: "ext", label: "boby-sandbox-gw=x",
+    keyPath: "/run/sgw/key", runToken: "rt", maxRequests: 50, image: "boby/sandbox-auth-gateway:v1",
+    provider: "openai",
+  });
+  const s = args.join(" ");
+  assert.match(s, /OPENAI_API_KEY_FILE=\/run\/key/);
+  assert.match(s, /BOBY_AUTH_GATEWAY_UPSTREAM_HOST=api\.openai\.com/);
+  assert.match(s, /BOBY_AUTH_GATEWAY_AUTH_SCHEME=bearer/);
+  // Pas le fichier-clé Anthropic (provider exclusif).
+  assert.doesNotMatch(s, /ANTHROPIC_API_KEY_FILE/);
+  // La VRAIE clé n'est jamais en -e (seulement le FICHIER).
+  assert.doesNotMatch(s, /OPENAI_API_KEY=[^_]/);
+});
+
+test("buildSidecarRunArgs : provider anthropic (défaut) inchangé (rétro-compat claude)", () => {
+  const s = buildSidecarRunArgs({
+    sidecar: "gw", netExternal: "ext", label: "l",
+    keyPath: "/run/key", runToken: "rt", maxRequests: 0, image: "boby/sandbox-auth-gateway:v1",
+  }).join(" ");
+  assert.match(s, /ANTHROPIC_API_KEY_FILE=\/run\/key/);
+  assert.doesNotMatch(s, /BOBY_AUTH_GATEWAY_UPSTREAM_HOST/);
+  assert.doesNotMatch(s, /BOBY_AUTH_GATEWAY_AUTH_SCHEME/);
+});
+
 test("buildSidecarRunArgs : rejette image/keyPath dangereux", () => {
   const base = { sidecar: "gw", netExternal: "ext", label: "l", keyPath: "/run/key", runToken: "rt", maxRequests: 0 };
   assert.throws(() => buildSidecarRunArgs({ ...base, image: "--privileged" }), SandboxGatewayError);

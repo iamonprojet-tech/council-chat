@@ -84,6 +84,8 @@ export interface RunAgentOptions {
       apiKey: string;
       maxRequests?: number;
       keyDir?: string;
+      /** "anthropic" (défaut, claude) ou "openai" (codex). Cf docker-sandbox.ts. */
+      provider?: "anthropic" | "openai";
     };
   };
 }

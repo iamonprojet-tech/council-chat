@@ -126,12 +126,18 @@ export interface SandboxRunOptions {
    * la VRAIE clé reste dans le sidecar gateway, jamais dans la cage.
    */
   egressGateway?: {
-    /** Vraie clé Anthropic (va au gateway, jamais à la cage). */
+    /** Vraie clé du provider (va au gateway, jamais à la cage). */
     apiKey: string;
     /** Quota requêtes du gateway. Défaut 0 = illimité. */
     maxRequests?: number;
     /** Base dir VISIBLE du daemon pour écrire le fichier-clé (PrivateTmp). */
     keyDir?: string;
+    /**
+     * Provider de l'upstream : "anthropic" (défaut, claude → ANTHROPIC_BASE_URL,
+     * x-api-key) ou "openai" (codex → OPENAI_BASE_URL, Bearer). Pilote les vars
+     * d'env injectées dans la cage ET le strip défensif des credentials entrants.
+     */
+    provider?: "anthropic" | "openai";
   };
 }
 
@@ -396,6 +402,7 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
   let gwHandle: SandboxGatewayHandle | null = null;
   let effectiveOpts = opts;
   if (opts.egressGateway) {
+    const provider = opts.egressGateway.provider ?? "anthropic";
     // P0 (audit Codex) : le fichier-clé NE DOIT PAS atterrir sous le worktree
     // (monté RW dans la cage), sinon la cage verrait la vraie clé.
     if (opts.egressGateway.keyDir) {
@@ -405,25 +412,30 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
       apiKey: opts.egressGateway.apiKey,
       runId: randomBytes(8).toString("hex"),
       maxRequests: opts.egressGateway.maxRequests,
+      provider,
       deps: opts.egressGateway.keyDir ? { writeKey: makeWriteKey(opts.egressGateway.keyDir) } : undefined,
     });
-    // Env cage : on RETIRE toute var ANTHROPIC_* réelle (audit Codex P2). La cage
-    // ne reçoit QUE l'URL gateway + le token factice ; jamais un autre credential
-    // Anthropic qu'un caller passerait par mégarde (ex via safeAgentEnv).
+    // Env cage : on RETIRE toute var credential réelle du provider (audit Codex P2).
+    // La cage ne reçoit QUE l'URL gateway + le token factice ; jamais un vrai
+    // credential qu'un caller passerait par mégarde (ex via safeAgentEnv).
+    //   - anthropic : strip ANTHROPIC_*, inject ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY
+    //   - openai    : strip OPENAI_*/CODEX_*, inject OPENAI_BASE_URL + OPENAI_API_KEY
+    const stripRe = provider === "openai" ? /^(OPENAI|CODEX)_/i : /^ANTHROPIC_/i;
     const cageEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(opts.env ?? {})) {
-      if (/^ANTHROPIC_/i.test(k)) continue;
+      if (stripRe.test(k)) continue;
       cageEnv[k] = v;
     }
+    // factice : le gateway authentifie ce token puis injecte la vraie clé.
+    const injected: Record<string, string> =
+      provider === "openai"
+        ? { OPENAI_BASE_URL: gwHandle.baseUrl, OPENAI_API_KEY: gwHandle.runToken }
+        : { ANTHROPIC_BASE_URL: gwHandle.baseUrl, ANTHROPIC_API_KEY: gwHandle.runToken };
     effectiveOpts = {
       ...opts,
       network: gwHandle.internalNetwork,
       label: gwHandle.label,
-      env: {
-        ...cageEnv,
-        ANTHROPIC_BASE_URL: gwHandle.baseUrl,
-        ANTHROPIC_API_KEY: gwHandle.runToken, // factice : le gateway l'authentifie puis injecte la vraie
-      },
+      env: { ...cageEnv, ...injected },
     };
   }
 

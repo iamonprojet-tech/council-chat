@@ -196,6 +196,55 @@ export function buildClaudeAgentSandboxed(job: AgentJobContext): RunAgentOptions
 }
 
 /**
+ * Variant SANDBOX du codex agent (codex = 2e agent sandboxé). Miroir de
+ * buildClaudeAgentSandboxed pour codex 0.141 :
+ *   - tourne le codex CLI de l'IMAGE (`codex` dans le PATH) ;
+ *   - provider CUSTOM "gw" → base_url = le gateway souverain (lu via $OPENAI_BASE_URL,
+ *     injecté par docker-sandbox au run : l'adresse du sidecar n'est connue qu'à ce
+ *     moment-là), env_key OPENAI_API_KEY = clé factice (token run), wire_api responses,
+ *     requires_openai_auth=false → clé API plateforme (jamais l'OAuth ChatGPT) ;
+ *   - prompt en STDIN (`codex exec … -`), pas en argv (anti-fuite audit, P1 Codex) ;
+ *   - --dangerously-bypass-approvals-and-sandbox : la cage Docker EST le sandbox
+ *     (codex ne tente pas son propre landlock/seccomp, qui échouerait sans capabilities) ;
+ *   - HOME sur le tmpfs de la cage (CODEX_HOME=$HOME/.codex vierge → 0 config user).
+ * À combiner côté index.ts avec sandbox.egressGateway{provider:"openai"} : la cage
+ * joint OpenAI UNIQUEMENT via le gateway ; la vraie clé reste au sidecar.
+ *
+ * base_url DOIT inclure /v1 (codex y ajoute la route : wire_api=responses → POST
+ * <base_url>/responses). Seul le prompt est non-trusté → il passe en stdin ; tout le
+ * reste de la string bash est statique/validé (modèle : charset sûr), donc injection-safe.
+ */
+export function buildCodexAgentSandboxed(job: AgentJobContext): RunAgentOptions {
+  const userPrompt = extractUserPrompt(job.intent);
+  const fullPrompt = wrapPromptForWorktree(userPrompt, job.id);
+  const timeoutMs = Number(process.env.BOBY_CODEX_TIMEOUT_MS) || DEFAULT_CODEX_TIMEOUT_MS;
+  // Modèle plateforme OpenAI (api.openai.com via gateway), configurable. Validé charset
+  // car interpolé dans la string bash — aucun input externe ici (le prompt va en stdin).
+  const rawModel = process.env.BOBY_SANDBOX_CODEX_MODEL || process.env.BOBY_CODEX_MODEL || "gpt-5";
+  const model = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : "gpt-5";
+  const script =
+    `mkdir -p "$HOME" && exec codex exec ` +
+    `--dangerously-bypass-approvals-and-sandbox --ignore-user-config --skip-git-repo-check ` +
+    `-c 'model_provider="gw"' ` +
+    `-c 'model_providers.gw.name="gw"' ` +
+    `-c "model_providers.gw.base_url=\\"$OPENAI_BASE_URL/v1\\"" ` +
+    `-c 'model_providers.gw.env_key="OPENAI_API_KEY"' ` +
+    `-c 'model_providers.gw.wire_api="responses"' ` +
+    `-c 'model_providers.gw.requires_openai_auth=false' ` +
+    `-m '${model}' -`;
+  return {
+    command: "bash",
+    args: ["-c", script, "bash"] as readonly string[],
+    stdin: fullPrompt,
+    env: {
+      HOME: "/tmp/agent-home",
+      BOBY_JOB_ID: job.id,
+    },
+    timeoutMs,
+  };
+}
+
+/**
  * Agent codex : lance le binaire codex CLI (OpenAI) en mode exec
  * (non-interactif), dans le worktree.
  *
