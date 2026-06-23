@@ -39,6 +39,12 @@ const BASE_EXACT = new Set([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "PWD",
 ]);
 const BASE_PREFIX = ["LC_", "XDG_"];
+/**
+ * Clés API réservées au runner sandboxé (gateway souverain) — JAMAIS passées aux
+ * CLI council/executor (qui utilisent leur abo : Max pour claude, ~/.codex pour
+ * codex…). Évite que le CLI facture la clé API au lieu de l'abonnement.
+ */
+export const GATEWAY_ONLY_KEYS = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]);
 
 /**
  * Environnement minimal transmis aux processus enfants. Chaque appelant
@@ -56,6 +62,11 @@ export function safeEnv(opts: {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
+    // Clés API RÉSERVÉES au runner sandboxé (gateway souverain) : jamais passées
+    // aux CLI council/executor, qui doivent s'authentifier via leur propre auth
+    // (abo Max pour claude, ~/.codex pour codex…). Sinon le CLI claude facturerait
+    // ANTHROPIC_API_KEY au lieu du Max — même si la clé matche le prefix ANTHROPIC_.
+    if (GATEWAY_ONLY_KEYS.has(k)) continue;
     if (exact.has(k) || prefixes.some((p) => k.startsWith(p))) out[k] = v;
   }
   // Certains CLI (kimi via `uv tool install`, autres outils Python user-scope)

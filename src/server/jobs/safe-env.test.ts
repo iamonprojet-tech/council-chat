@@ -56,10 +56,11 @@ const FORBIDDEN = [
   "FAL_KEY",
 ];
 
-test("safeAgentEnv(claude-code): expose Anthropic, masque tout le reste", () => {
+test("safeAgentEnv(claude-code): config Anthropic OUI, mais clé API NON (réservée au gateway)", () => {
   const env = safeAgentEnv("claude-code");
-  assert.equal(env.ANTHROPIC_API_KEY, "sk-ant-test");
-  assert.equal(env.CLAUDE_DEBUG, "1");
+  // La clé API est RÉSERVÉE au runner sandboxé (gateway) ; l'agent host utilise l'abo Max.
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.CLAUDE_DEBUG, "1"); // config non-secrète : OK
   // Aucun secret d'un autre provider
   assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(env.MOONSHOT_API_KEY, undefined);
@@ -68,9 +69,9 @@ test("safeAgentEnv(claude-code): expose Anthropic, masque tout le reste", () => 
   }
 });
 
-test("safeAgentEnv(codex): expose OpenAI/Codex, masque tout le reste", () => {
+test("safeAgentEnv(codex): config Codex OUI, mais clé OpenAI NON (réservée au gateway)", () => {
   const env = safeAgentEnv("codex");
-  assert.equal(env.OPENAI_API_KEY, "sk-openai-test");
+  assert.equal(env.OPENAI_API_KEY, undefined); // réservée au runner sandboxé (gateway)
   assert.equal(env.CODEX_CONFIG, "/tmp/codex");
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
   assert.equal(env.MOONSHOT_API_KEY, undefined);

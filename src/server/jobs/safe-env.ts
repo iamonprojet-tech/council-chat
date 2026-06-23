@@ -31,17 +31,25 @@ const BASE_EXACT: ReadonlySet<string> = new Set([
   "NODE_ENV",
 ]);
 const BASE_PREFIXES: readonly string[] = ["LC_", "XDG_"];
+// Clés API réservées au runner sandboxé (gateway souverain) — jamais à un agent
+// host, qui utilise son abo/auth. Matche les prefixes ANTHROPIC_/OPENAI_ sinon.
+// (Source unique : src/server/connectors/process.ts:GATEWAY_ONLY_KEYS — dupliqué
+// volontairement ici comme le reste de ce module, cf en-tête.)
+const GATEWAY_ONLY_KEYS: ReadonlySet<string> = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]);
 
 // Variables propres à chaque agent. Format: { exact, prefixes }.
 // Tout secret boby interne (BOBY_*, DOPPLER_*, OPENROUTER_*, etc.) est
 // EXCLU partout — les agents n'ont aucune raison légitime de les voir.
 const PROFILES: Record<AgentProfile, { exact: readonly string[]; prefixes: readonly string[] }> = {
   "claude-code": {
-    exact: ["ANTHROPIC_API_KEY"],
+    // PAS la clé API : l'agent host s'authentifie via l'abo Max (~/.claude). La clé
+    // API est RÉSERVÉE au runner sandboxé (gateway souverain) — cf GATEWAY_ONLY_KEYS.
+    exact: [],
     prefixes: ["CLAUDE_", "ANTHROPIC_"],
   },
   codex: {
-    exact: ["OPENAI_API_KEY"],
+    // PAS la clé API (idem : abo/auth ~/.codex ; clé OpenAI réservée au gateway).
+    exact: [],
     prefixes: ["CODEX_", "OPENAI_"],
   },
   gemini: {
@@ -80,6 +88,7 @@ export function safeAgentEnv(profile: AgentProfile): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
+    if (GATEWAY_ONLY_KEYS.has(k)) continue; // clé API réservée au gateway, jamais à l'agent host
     if (exactSet.has(k) || prefixes.some((p) => k.startsWith(p))) {
       out[k] = v;
     }
