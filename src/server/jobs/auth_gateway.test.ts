@@ -430,3 +430,36 @@ test("startAuthGatewayFromEnv : upstream api.openai.com + bearer accepté (allow
   assert.ok(srv);
   await close(srv);
 });
+
+test("createAuthGateway : refuse un upstream HTTPS hors allow-list (allow-list dans la primitive)", () => {
+  // HTTPS vers un host arbitraire → refus (plus de relais ouvert au niveau constructeur).
+  assert.throws(() => createAuthGateway({ apiKey: REAL_KEY, upstreamHost: "evil.example.com" }), /non autorisé/);
+  // Un host de TEST reste possible via le chemin http-clair (cantonné aux tests locaux).
+  const gw = createAuthGateway({ apiKey: REAL_KEY, upstreamHost: "127.0.0.1", upstreamInsecureHttp: true });
+  assert.ok(gw);
+  gw.close();
+});
+
+test("authScheme bearer : route restreinte à /v1/responses (codex) — autre /v1/* → 403 sans toucher l'upstream", async () => {
+  const up = await startMockUpstream();
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY,
+    authScheme: "bearer",
+    upstreamHost: "127.0.0.1",
+    upstreamPort: up.port,
+    upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    // Blast-radius borné : une cage codex compromise ne peut PAS taper /v1/files, /v1/models…
+    const blocked = await call(gwPort, "/v1/chat/completions", { method: "POST", body: "{}" });
+    assert.equal(blocked.status, 403);
+    assert.equal(up.last(), null, "upstream NON touché pour une route hors allow-list bearer");
+    // La route legit de codex (responses) passe.
+    assert.equal((await call(gwPort, "/v1/responses", { method: "POST", body: "{}" })).status, 200);
+    assert.equal(up.last()!.path, "/v1/responses");
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});

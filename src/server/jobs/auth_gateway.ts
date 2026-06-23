@@ -29,7 +29,13 @@ const UPSTREAM_HOST = "api.anthropic.com";
 // L'upstream n'est configurable (BOBY_AUTH_GATEWAY_UPSTREAM_HOST) QUE vers ces hosts ;
 // tout autre = refus au démarrage. Empêche que le gateway devienne un relais ouvert.
 const ALLOWED_UPSTREAMS = new Set(["api.anthropic.com", "api.openai.com"]);
+// Surface de routes autorisées, par schéma. Défense-en-profondeur : même si la cage
+// est compromise et connaît le token factice, elle ne peut atteindre QUE ce dont son
+// CLI a besoin sur l'upstream (pas tout /v1/* = pas un relais vers /v1/files, etc.).
+//   - x-api-key (Anthropic/claude, LIVE en prod) : /v1/* large, INCHANGÉ (zéro régression) ;
+//   - bearer (OpenAI/codex, nouveau) : UNIQUEMENT /v1/responses (le wire de codex 0.141).
 const ALLOWED_PATH = /^\/v1\//;
+const ALLOWED_PATH_BEARER = /^\/v1\/responses(?:[/?]|$)/;
 const ANTHROPIC_VERSION = "2023-06-01";
 
 // Auth cliente + hop-by-hop (RFC 7230 §6.1) : retirés avant relai pour que le
@@ -89,6 +95,12 @@ export interface AuthGatewayOptions {
    * x-boby-gateway-token ET `Authorization: Bearer <runToken>` (codex envoie en Bearer).
    */
   authScheme?: "x-api-key" | "bearer";
+  /**
+   * Override de la surface de routes autorisées. Par défaut, dérivée du schéma :
+   * x-api-key → /v1/* (large, claude) ; bearer → /v1/responses uniquement (codex).
+   * Restreint le blast-radius d'une cage compromise sur l'upstream.
+   */
+  allowedPath?: RegExp;
   /** Timeout d'une requête relayée (ms). Défaut 10 min (runs longs). */
   timeoutMs?: number;
   /**
@@ -123,7 +135,9 @@ function tokenMatches(provided: string | string[] | undefined, expected: string)
 /**
  * Vrai si l'en-tête Authorization porte exactement `Bearer <expected>`. Le préfixe
  * "Bearer " n'est pas secret (compare normal) ; le token l'est (timingSafeEqual).
- * Refuse un en-tête absent OU dupliqué (string[]) — pas d'oracle de timing/relais.
+ * Le garde `typeof !== "string"` écarte un en-tête absent (undefined). NB : Node ne
+ * livre PAS Authorization en tableau (sur duplication il garde la 1ère valeur), donc
+ * ce garde couvre l'absence, pas une protection anti-duplication du token en soi.
  */
 function bearerMatches(provided: string | string[] | undefined, expected: string): boolean {
   if (typeof provided !== "string") return false;
@@ -152,12 +166,24 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
   const maxBodyBytes = opts.maxBodyBytes ?? 16 * 1024 * 1024;
   const retryDelayMs = opts.retryDelayMs ?? 500;
   const authScheme = opts.authScheme ?? "x-api-key";
+  // Surface de routes : override explicite, sinon dérivée du schéma (claude /v1/* large,
+  // codex /v1/responses uniquement). Borne ce qu'une cage compromise peut relayer.
+  const allowedPath = opts.allowedPath ?? (authScheme === "bearer" ? ALLOWED_PATH_BEARER : ALLOWED_PATH);
   const RETRYABLE_STATUS = new Set([500, 529]);
   let requestCount = 0;
   // Footgun guard : jamais la vraie clé en HTTP clair vers un upstream RÉEL (Anthropic
   // ou OpenAI). L'override http n'est toléré que vers un host hors allow-list (test local).
   if (opts.upstreamInsecureHttp && ALLOWED_UPSTREAMS.has(upstreamHost)) {
     throw new Error("auth_gateway: upstreamInsecureHttp interdit vers un upstream réel (clé en clair).");
+  }
+  // Allow-list dans la PRIMITIVE (défense-en-profondeur, audit revue) : tout relai HTTPS
+  // DOIT viser un upstream autorisé. L'évasion (host arbitraire) reste cantonnée au chemin
+  // http-clair (upstreamInsecureHttp=true), borné aux tests locaux. startAuthGatewayFromEnv
+  // garde sa 2e barrière (message clair au démarrage env). Plus de relais HTTPS arbitraire.
+  if (!opts.upstreamInsecureHttp && !ALLOWED_UPSTREAMS.has(upstreamHost)) {
+    throw new Error(
+      `auth_gateway: upstream non autorisé "${upstreamHost}" (allow-list: ${[...ALLOWED_UPSTREAMS].join(", ")}).`,
+    );
   }
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -181,9 +207,9 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
       return;
     }
 
-    if (!ALLOWED_PATH.test(rawPath)) {
+    if (!allowedPath.test(rawPath)) {
       res.writeHead(403, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "gateway: seules les routes /v1/* sont autorisées." }));
+      res.end(JSON.stringify({ error: "gateway: route non autorisée." }));
       opts.onLog?.({ method, path: logPath, status: 403 });
       return;
     }
