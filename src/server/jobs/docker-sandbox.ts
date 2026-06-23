@@ -126,12 +126,18 @@ export interface SandboxRunOptions {
    * la VRAIE clé reste dans le sidecar gateway, jamais dans la cage.
    */
   egressGateway?: {
-    /** Vraie clé Anthropic (va au gateway, jamais à la cage). */
+    /** Vraie clé du provider (va au gateway, jamais à la cage). */
     apiKey: string;
     /** Quota requêtes du gateway. Défaut 0 = illimité. */
     maxRequests?: number;
     /** Base dir VISIBLE du daemon pour écrire le fichier-clé (PrivateTmp). */
     keyDir?: string;
+    /**
+     * Provider de l'upstream : "anthropic" (défaut, claude → ANTHROPIC_BASE_URL,
+     * x-api-key) ou "openai" (codex → OPENAI_BASE_URL, Bearer). Pilote les vars
+     * d'env injectées dans la cage ET le strip défensif des credentials entrants.
+     */
+    provider?: "anthropic" | "openai";
   };
 }
 
@@ -396,6 +402,7 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
   let gwHandle: SandboxGatewayHandle | null = null;
   let effectiveOpts = opts;
   if (opts.egressGateway) {
+    const provider = opts.egressGateway.provider ?? "anthropic";
     // P0 (audit Codex) : le fichier-clé NE DOIT PAS atterrir sous le worktree
     // (monté RW dans la cage), sinon la cage verrait la vraie clé.
     if (opts.egressGateway.keyDir) {
@@ -405,25 +412,17 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
       apiKey: opts.egressGateway.apiKey,
       runId: randomBytes(8).toString("hex"),
       maxRequests: opts.egressGateway.maxRequests,
+      provider,
       deps: opts.egressGateway.keyDir ? { writeKey: makeWriteKey(opts.egressGateway.keyDir) } : undefined,
     });
-    // Env cage : on RETIRE toute var ANTHROPIC_* réelle (audit Codex P2). La cage
-    // ne reçoit QUE l'URL gateway + le token factice ; jamais un autre credential
-    // Anthropic qu'un caller passerait par mégarde (ex via safeAgentEnv).
-    const cageEnv: Record<string, string> = {};
-    for (const [k, v] of Object.entries(opts.env ?? {})) {
-      if (/^ANTHROPIC_/i.test(k)) continue;
-      cageEnv[k] = v;
-    }
     effectiveOpts = {
       ...opts,
       network: gwHandle.internalNetwork,
       label: gwHandle.label,
-      env: {
-        ...cageEnv,
-        ANTHROPIC_BASE_URL: gwHandle.baseUrl,
-        ANTHROPIC_API_KEY: gwHandle.runToken, // factice : le gateway l'authentifie puis injecte la vraie
-      },
+      // Env cage : strip provider-AGNOSTIQUE des credentials (jamais une vraie clé d'un
+      // provider quelconque dans la cage) + injection URL gateway + token factice selon
+      // le provider. Pure & testée — cf buildCageEnv.
+      env: buildCageEnv(provider, opts.env, gwHandle.baseUrl, gwHandle.runToken),
     };
   }
 
@@ -559,6 +558,44 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
  * est bind-monté RW dans la cage (/workspace) ; un fichier-clé écrit dedans serait
  * lisible par l'agent → fuite de la vraie clé. Résout les symlinks (realpath).
  */
+/**
+ * Préfixes de CREDENTIALS provider strippés de l'env cage (défense-en-profondeur).
+ * Couvre les vraies clés API connues. EXCLUT volontairement CLAUDE_/CODEX_ : ce sont
+ * des namespaces de CONFIG (ex CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC), pas des secrets
+ * — les clés correspondantes sont ANTHROPIC_/OPENAI_, déjà couvertes.
+ */
+const CAGE_CRED_STRIP =
+  /^(ANTHROPIC|OPENAI|GEMINI|GOOGLE|MOONSHOT|KIMI|GROK|XAI|OPENROUTER|COHERE|MISTRAL|DEEPSEEK|PERPLEXITY|TAVILY)_/i;
+
+/**
+ * Construit l'env de la cage pour le câblage egress souverain (PURE, testable). Retire
+ * TOUT credential provider connu de l'env entrant (la cage ne doit jamais voir une vraie
+ * clé, quel que soit le provider — même si un caller en passe une par mégarde), puis
+ * injecte l'URL gateway + le token FACTICE selon le provider. La config non-secrète
+ * (HOME, CLAUDE_CODE_*, BOBY_JOB_ID…) est préservée.
+ */
+export function buildCageEnv(
+  provider: "anthropic" | "openai",
+  inEnv: Record<string, string> | undefined,
+  baseUrl: string,
+  runToken: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(inEnv ?? {})) {
+    if (CAGE_CRED_STRIP.test(k)) continue;
+    out[k] = v;
+  }
+  // factice : le gateway authentifie ce token puis injecte la vraie clé vers l'upstream.
+  if (provider === "openai") {
+    out.OPENAI_BASE_URL = baseUrl;
+    out.OPENAI_API_KEY = runToken;
+  } else {
+    out.ANTHROPIC_BASE_URL = baseUrl;
+    out.ANTHROPIC_API_KEY = runToken;
+  }
+  return out;
+}
+
 export function assertKeyDirOutsideWorktree(keyDir: string, worktreePath: string): void {
   const wtReal = realpathSync(resolve(worktreePath));
   const kd = resolve(keyDir);

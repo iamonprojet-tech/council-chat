@@ -40,7 +40,7 @@ import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
 import { sendApprovalToTelegram, sendPatchApprovalToTelegram } from "./jobs/telegram-bridge.ts";
 import { isDockerAvailable } from "./jobs/docker-sandbox.ts";
-import { buildAgentForJob, buildClaudeAgentSandboxed } from "./jobs/agent-builder.ts";
+import { buildAgentForJob, buildClaudeAgentSandboxed, buildCodexAgentSandboxed } from "./jobs/agent-builder.ts";
 import { gcAllGatewayOrphans, gcOrphanKeyDirs } from "./jobs/sandbox_gateway.ts";
 
 // --- Filet de dernier recours : crashs non gérés -------------------------
@@ -330,6 +330,29 @@ try {
               apiKey: realKey,
               keyDir: SANDBOX_GW_KEY_DIR,
               maxRequests: Number(process.env.BOBY_SANDBOX_GW_MAX_REQUESTS || 200),
+            },
+          },
+        };
+      }
+      // Sibling codex (2e agent sandboxé) : BOBY_AGENT=codex + clé API OpenAI dispo.
+      // La cage tourne l'image codex bakée et joint OpenAI UNIQUEMENT via le gateway
+      // (provider:"openai" → Authorization: Bearer vers api.openai.com ; vraie clé hors
+      // cage, prompt en stdin). Fail-closed comme claude : sans realKeyCodex, la branche
+      // ne fire pas → on retombe sur le runner sandboxé générique.
+      const isCodex = (process.env.BOBY_AGENT ?? "").toLowerCase() === "codex";
+      const realKeyCodex = process.env.OPENAI_API_KEY;
+      if (gatewayOn && isCodex && realKeyCodex) {
+        return {
+          ...buildCodexAgentSandboxed(job),
+          sandbox: {
+            imageTag: process.env.BOBY_SANDBOX_AGENT_CODEX_IMAGE ?? "boby/sandbox-agent-codex:v1",
+            noSudo: false,
+            user: process.env.BOBY_SANDBOX_USER ?? "rootless",
+            egressGateway: {
+              apiKey: realKeyCodex,
+              keyDir: SANDBOX_GW_KEY_DIR,
+              maxRequests: Number(process.env.BOBY_SANDBOX_GW_MAX_REQUESTS || 200),
+              provider: "openai",
             },
           },
         };

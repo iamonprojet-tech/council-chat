@@ -25,6 +25,7 @@ import { describe, it } from "node:test";
 
 import {
   assertKeyDirOutsideWorktree,
+  buildCageEnv,
   buildDockerArgs,
   isDockerAvailable,
   runInSandbox,
@@ -34,6 +35,51 @@ import {
 } from "./docker-sandbox.ts";
 
 const WORKTREE = "/tmp/boby-sandbox-test-fixture";
+
+// Fige le strip/inject de l'env cage (non-régression claude + isolation codex), sans Docker.
+describe("buildCageEnv (egress souverain)", () => {
+  const GW = "http://boby-sgw-abc-gw:8791";
+  const TOK = "run-deadbeef";
+
+  it("anthropic (défaut claude) : strip ANTHROPIC_*, inject BASE_URL+API_KEY factice, préserve config", () => {
+    const env = buildCageEnv("anthropic", {
+      ANTHROPIC_API_KEY: "sk-ant-REAL", // doit DISPARAÎTRE (puis réinjecté factice)
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", // config non-secrète → préservée
+      HOME: "/tmp/agent-home",
+      OPENAI_API_KEY: "sk-REAL-openai", // credential d'un AUTRE provider → strippé aussi
+    }, GW, TOK);
+    assert.equal(env.ANTHROPIC_BASE_URL, GW);
+    assert.equal(env.ANTHROPIC_API_KEY, TOK); // factice, pas la vraie
+    assert.notEqual(env.ANTHROPIC_API_KEY, "sk-ant-REAL");
+    assert.equal(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
+    assert.equal(env.HOME, "/tmp/agent-home");
+    assert.equal(env.OPENAI_API_KEY, undefined); // clé d'un autre provider ne fuit pas
+  });
+
+  it("openai (codex) : strip OPENAI_*/credentials, inject OPENAI_BASE_URL+API_KEY factice", () => {
+    const env = buildCageEnv("openai", {
+      OPENAI_API_KEY: "sk-proj-REAL",
+      ANTHROPIC_API_KEY: "sk-ant-REAL", // credential d'un AUTRE provider → strippé
+      HOME: "/tmp/agent-home",
+      BOBY_JOB_ID: "j1",
+    }, GW, TOK);
+    assert.equal(env.OPENAI_BASE_URL, GW);
+    assert.equal(env.OPENAI_API_KEY, TOK); // factice
+    assert.notEqual(env.OPENAI_API_KEY, "sk-proj-REAL");
+    assert.equal(env.ANTHROPIC_API_KEY, undefined); // ne fuit pas dans la cage codex
+    assert.equal(env.BOBY_JOB_ID, "j1");
+  });
+
+  it("strip couvre tous les providers connus (gemini/kimi/grok/openrouter…)", () => {
+    const env = buildCageEnv("openai", {
+      GEMINI_API_KEY: "x", MOONSHOT_API_KEY: "x", GROK_API_KEY: "x",
+      OPENROUTER_API_KEY: "x", GOOGLE_APPLICATION_CREDENTIALS: "/x", PERPLEXITY_API_KEY: "x",
+    }, GW, TOK);
+    for (const k of ["GEMINI_API_KEY", "MOONSHOT_API_KEY", "GROK_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "PERPLEXITY_API_KEY"]) {
+      assert.equal(env[k], undefined, `${k} doit être strippé`);
+    }
+  });
+});
 
 function baseOpts(over: Partial<SandboxRunOptions> = {}): SandboxRunOptions {
   return {

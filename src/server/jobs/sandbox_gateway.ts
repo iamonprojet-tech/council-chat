@@ -55,7 +55,7 @@ export interface SandboxGatewayDeps {
 }
 
 export interface SandboxGatewayOptions {
-  /** Vraie clé Anthropic (détenue par le gateway, jamais par la cage). */
+  /** Vraie clé du provider (détenue par le gateway, jamais par la cage). */
   apiKey: string;
   /** Identifiant du run (noms déterministes + GC). */
   runId: string;
@@ -65,15 +65,20 @@ export interface SandboxGatewayOptions {
   maxRequests?: number;
   /** Image du sidecar gateway (override tests). */
   image?: string;
+  /**
+   * Provider de l'upstream. "anthropic" (défaut, x-api-key→api.anthropic.com) ou
+   * "openai" (Bearer→api.openai.com pour codex). Pilote l'env du sidecar.
+   */
+  provider?: "anthropic" | "openai";
   deps?: SandboxGatewayDeps;
 }
 
 export interface SandboxGatewayHandle {
   /** Réseau --internal sur lequel lancer la cage (`--network=<…>`). */
   internalNetwork: string;
-  /** URL du gateway, à donner à la cage en ANTHROPIC_BASE_URL. */
+  /** URL du gateway, à donner à la cage en ANTHROPIC_BASE_URL (claude) ou OPENAI_BASE_URL (codex). */
   baseUrl: string;
-  /** Token run-scopé = ANTHROPIC_API_KEY (factice) de la cage. */
+  /** Token run-scopé = clé factice de la cage (ANTHROPIC_API_KEY / OPENAI_API_KEY). */
   runToken: string;
   /** Label docker du run (à apposer AUSSI sur la cage pour le GC). */
   label: string;
@@ -116,6 +121,8 @@ export function buildSidecarRunArgs(opts: {
   runToken: string;
   maxRequests: number;
   image: string;
+  /** "anthropic" (défaut) ou "openai" : pilote l'env d'auth/upstream du gateway. */
+  provider?: "anthropic" | "openai";
 }): string[] {
   if (!/^[a-zA-Z0-9_./:@-]+$/.test(opts.image) || opts.image.startsWith("-")) {
     throw new SandboxGatewayError(`image invalide "${opts.image}"`);
@@ -123,6 +130,16 @@ export function buildSidecarRunArgs(opts: {
   if (opts.keyPath.includes(":") || !opts.keyPath.startsWith("/")) {
     throw new SandboxGatewayError(`keyPath invalide "${opts.keyPath}"`);
   }
+  // Env provider-spécifique : nom du fichier-clé lu par le gateway + (openai) upstream
+  // OpenAI et schéma Bearer. Anthropic = défauts du gateway (x-api-key, api.anthropic.com).
+  const providerEnv =
+    opts.provider === "openai"
+      ? [
+          "--env", "OPENAI_API_KEY_FILE=/run/key",
+          "--env", "BOBY_AUTH_GATEWAY_UPSTREAM_HOST=api.openai.com",
+          "--env", "BOBY_AUTH_GATEWAY_AUTH_SCHEME=bearer",
+        ]
+      : ["--env", "ANTHROPIC_API_KEY_FILE=/run/key"];
   return [
     "run", "-d", "--name", opts.sidecar, "--network", opts.netExternal, "--label", opts.label,
     // --user 0:0 : en rootless = user host (proprio du fichier-clé 600) → peut le lire ;
@@ -132,7 +149,7 @@ export function buildSidecarRunArgs(opts: {
     "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m",
     "--memory=128m", "--pids-limit=256", "--cpus=0.5",
     "-v", `${opts.keyPath}:/run/key:ro`,
-    "--env", "ANTHROPIC_API_KEY_FILE=/run/key",
+    ...providerEnv,
     "--env", `BOBY_AUTH_GATEWAY_TOKEN=${opts.runToken}`,
     "--env", `BOBY_AUTH_GATEWAY_MAX_REQUESTS=${opts.maxRequests}`,
     opts.image,
@@ -254,6 +271,7 @@ export function setupSandboxGateway(opts: SandboxGatewayOptions): SandboxGateway
   const image = opts.image ?? AUTH_GATEWAY_IMAGE;
   const runToken = opts.runToken ?? `run-${randomBytes(18).toString("hex")}`;
   const maxRequests = opts.maxRequests ?? 0;
+  const provider = opts.provider ?? "anthropic";
   const { netInternal, netExternal, sidecar, label } = gatewayResourceNames(opts.runId);
 
   let key: KeyFile | null = null;
@@ -269,7 +287,7 @@ export function setupSandboxGateway(opts: SandboxGatewayOptions): SandboxGateway
     key = writeKey(opts.apiKey);
     mustRun(run, ["network", "create", netInternal, "--internal", "--label", label], `create ${netInternal}`);
     mustRun(run, ["network", "create", netExternal, "--label", label], `create ${netExternal}`);
-    mustRun(run, buildSidecarRunArgs({ sidecar, netExternal, label, keyPath: key.path, runToken, maxRequests, image }), `run sidecar ${sidecar}`);
+    mustRun(run, buildSidecarRunArgs({ sidecar, netExternal, label, keyPath: key.path, runToken, maxRequests, image, provider }), `run sidecar ${sidecar}`);
     mustRun(run, ["network", "connect", netInternal, sidecar], `connect ${sidecar} ${netInternal}`);
     // Readiness : le sidecar doit TOURNER (s'il a mal lu sa clé/config, il sort).
     let running = false;

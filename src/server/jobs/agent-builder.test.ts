@@ -13,6 +13,7 @@ import {
   buildClaudeAgent,
   buildClaudeAgentSandboxed,
   buildCodexAgent,
+  buildCodexAgentSandboxed,
   buildStubAgent,
   extractUserPrompt,
 } from "./agent-builder.ts";
@@ -35,6 +36,53 @@ describe("buildClaudeAgentSandboxed", () => {
     assert.equal(o.args[0], "-c");
     assert.match(o.args[1], /mkdir -p "\$HOME" && exec claude "\$@"/);
     assert.equal(o.env?.HOME, "/tmp/agent-home");
+  });
+});
+
+describe("buildCodexAgentSandboxed", () => {
+  const SAVED = ["BOBY_SANDBOX_CODEX_MODEL", "BOBY_CODEX_MODEL", "BOBY_CODEX_TIMEOUT_MS"];
+  let saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    saved = {};
+    for (const k of SAVED) { saved[k] = process.env[k]; delete process.env[k]; }
+  });
+  afterEach(() => {
+    for (const k of SAVED) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  });
+
+  it("prompt en STDIN, jamais en argv (anti-fuite audit)", () => {
+    const o = buildCodexAgentSandboxed({ id: "j1", intent: "écris hello.py" });
+    assert.equal(o.command, "bash");
+    assert.ok((o.stdin ?? "").includes("hello.py"));
+    assert.ok(!o.args.some((a) => a.includes("hello.py")));
+    assert.equal(o.env?.HOME, "/tmp/agent-home");
+  });
+
+  it("invocation codex : provider gw custom, base_url via $OPENAI_BASE_URL, bypass sandbox, prompt en stdin (-)", () => {
+    const o = buildCodexAgentSandboxed({ id: "j1", intent: "x" });
+    assert.equal(o.args[0], "-c");
+    const script = o.args[1];
+    assert.match(script, /exec codex exec/);
+    assert.match(script, /--dangerously-bypass-approvals-and-sandbox/);
+    assert.match(script, /--ignore-user-config/);
+    assert.match(script, /--skip-git-repo-check/);
+    assert.match(script, /model_provider="gw"/);
+    // base_url référence l'env injecté au run (adresse du sidecar) + suffixe /v1 obligatoire.
+    assert.match(script, /model_providers\.gw\.base_url=\\"\$OPENAI_BASE_URL\/v1\\"/);
+    assert.match(script, /model_providers\.gw\.env_key="OPENAI_API_KEY"/);
+    assert.match(script, /model_providers\.gw\.wire_api="responses"/);
+    assert.match(script, /model_providers\.gw\.requires_openai_auth=false/);
+    // prompt lu sur stdin → le script finit par " -".
+    assert.match(script, /\s-\s*$/);
+  });
+
+  it("modèle : défaut gpt-5, configurable via BOBY_SANDBOX_CODEX_MODEL, rejette un charset invalide", () => {
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5' -/);
+    process.env.BOBY_SANDBOX_CODEX_MODEL = "gpt-5-mini";
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5-mini' -/);
+    // Charset dangereux (espace/quote) → fallback sûr gpt-5 (jamais d'injection shell).
+    process.env.BOBY_SANDBOX_CODEX_MODEL = "evil'; rm -rf /";
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5' -/);
   });
 });
 
