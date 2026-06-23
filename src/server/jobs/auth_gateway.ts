@@ -20,6 +20,7 @@
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const UPSTREAM_HOST = "api.anthropic.com";
 const ALLOWED_PATH = /^\/v1\//;
@@ -41,7 +42,9 @@ const STRIP_REQUEST_HEADERS = new Set([
   "trailer",
   "upgrade",
   "expect",
-  "content-length", // recalculé par l'agent
+  // NB : on NE strippe PAS content-length. Le corps est relayé verbatim (req.pipe),
+  // donc le content-length du client est exact ; le retirer forcerait du chunked,
+  // qu'Anthropic peut rejeter (500) sur un gros corps (system prompt + tools de claude).
 ]);
 
 // En-têtes de réponse jamais relayés au container (défense-en-profondeur).
@@ -69,6 +72,12 @@ export interface AuthGatewayOptions {
   upstreamInsecureHttp?: boolean;
   /** Timeout d'une requête relayée (ms). Défaut 10 min (runs longs). */
   timeoutMs?: number;
+  /**
+   * Quota run-scopé : nombre MAX de requêtes relayées sur la durée de vie du
+   * gateway (le gateway est per-run). Au-delà → 429. 0/undefined = illimité.
+   * Borne l'abus de coût Anthropic depuis la cage même sans egress direct.
+   */
+  maxRequests?: number;
   /** Hook de log (method, path, status) — JAMAIS d'en-têtes/secret. */
   onLog?: (line: { method: string; path: string; status: number }) => void;
 }
@@ -95,6 +104,8 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
   const upstreamHost = opts.upstreamHost ?? UPSTREAM_HOST;
   const upstreamPort = opts.upstreamPort ?? 443;
   const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
+  const maxRequests = opts.maxRequests ?? 0;
+  let requestCount = 0;
   // Footgun guard : jamais la vraie clé en HTTP clair vers l'upstream Anthropic.
   if (opts.upstreamInsecureHttp && upstreamHost === UPSTREAM_HOST) {
     throw new Error("auth_gateway: upstreamInsecureHttp interdit vers api.anthropic.com (clé en clair).");
@@ -126,6 +137,15 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
       opts.onLog?.({ method, path: logPath, status: 403 });
       return;
     }
+
+    // Quota run-scopé : borne le nombre de requêtes relayées sur la vie du gateway.
+    if (maxRequests > 0 && requestCount >= maxRequests) {
+      res.writeHead(429, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "gateway: quota run dépassé." }));
+      opts.onLog?.({ method, path: logPath, status: 429 });
+      return;
+    }
+    requestCount++;
 
     // En-têtes relayés : copie du client SAUF auth/hop-by-hop, puis injection de
     // la vraie clé + la version. La clé factice du client est écrasée.
@@ -169,23 +189,39 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
   });
 }
 
+/** Lit la clé depuis un FICHIER (préféré : invisible de `docker inspect`) sinon l'env. */
+function readApiKeyFromEnv(env: NodeJS.ProcessEnv): string {
+  const file = env.ANTHROPIC_API_KEY_FILE;
+  if (file) {
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch (e) {
+      throw new Error(`auth_gateway: lecture ANTHROPIC_API_KEY_FILE échouée: ${(e as Error).message}`);
+    }
+  }
+  return env.ANTHROPIC_API_KEY ?? "";
+}
+
 /**
- * Point d'entrée CLI/sidecar prod. EXIGE ANTHROPIC_API_KEY ET
- * BOBY_AUTH_GATEWAY_TOKEN (fail-closed : pas de relais ouvert par oubli).
- * Port via BOBY_AUTH_GATEWAY_PORT (défaut 8791), écoute BOBY_AUTH_GATEWAY_HOST
- * (défaut 127.0.0.1). NE logge jamais la clé.
+ * Point d'entrée CLI/sidecar prod. EXIGE la clé (via ANTHROPIC_API_KEY_FILE —
+ * préféré, hors `docker inspect` — ou ANTHROPIC_API_KEY) ET BOBY_AUTH_GATEWAY_TOKEN
+ * (fail-closed : pas de relais ouvert par oubli). Port via BOBY_AUTH_GATEWAY_PORT
+ * (défaut 8791), écoute BOBY_AUTH_GATEWAY_HOST (défaut 127.0.0.1), quota via
+ * BOBY_AUTH_GATEWAY_MAX_REQUESTS. NE logge jamais la clé.
  */
 export function startAuthGatewayFromEnv(env: NodeJS.ProcessEnv = process.env): Server {
-  const apiKey = env.ANTHROPIC_API_KEY ?? "";
+  const apiKey = readApiKeyFromEnv(env);
   const runToken = env.BOBY_AUTH_GATEWAY_TOKEN ?? "";
   if (runToken.trim() === "") {
     throw new Error("auth_gateway: BOBY_AUTH_GATEWAY_TOKEN requis (refus d'un relais sans token).");
   }
   const port = Number(env.BOBY_AUTH_GATEWAY_PORT || 8791);
   const host = env.BOBY_AUTH_GATEWAY_HOST || "127.0.0.1";
+  const maxRequests = Number(env.BOBY_AUTH_GATEWAY_MAX_REQUESTS || 0);
   const server = createAuthGateway({
     apiKey,
     runToken,
+    maxRequests,
     onLog: ({ method, path, status }) =>
       // eslint-disable-next-line no-console
       console.log(JSON.stringify({ kind: "auth_gateway", method, path, status })),

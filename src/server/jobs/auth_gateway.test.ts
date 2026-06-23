@@ -7,6 +7,9 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { createAuthGateway, startAuthGatewayFromEnv } from "./auth_gateway.ts";
 
@@ -212,6 +215,37 @@ test("refuse upstreamInsecureHttp vers api.anthropic.com (clé en clair)", () =>
 
 test("startAuthGatewayFromEnv exige le token run (fail-closed)", () => {
   assert.throws(() => startAuthGatewayFromEnv({ ANTHROPIC_API_KEY: REAL_KEY }), /BOBY_AUTH_GATEWAY_TOKEN/);
+});
+
+test("quota run-scopé : 429 au-delà de maxRequests", async () => {
+  const up = await startMockUpstream();
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY,
+    maxRequests: 2,
+    upstreamHost: "127.0.0.1",
+    upstreamPort: up.port,
+    upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    assert.equal((await call(gwPort, "/v1/messages", { method: "POST", body: "{}" })).status, 200);
+    assert.equal((await call(gwPort, "/v1/messages", { method: "POST", body: "{}" })).status, 200);
+    const third = await call(gwPort, "/v1/messages", { method: "POST", body: "{}" });
+    assert.equal(third.status, 429); // quota dépassé
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});
+
+test("startAuthGatewayFromEnv lit la clé depuis ANTHROPIC_API_KEY_FILE (hors docker inspect)", async () => {
+  const f = join(mkdtempSync(join(tmpdir(), "gwkey-")), "key");
+  writeFileSync(f, REAL_KEY + "\n");
+  // Pas de ANTHROPIC_API_KEY en env → si la clé n'était pas lue du fichier,
+  // createAuthGateway throw "apiKey manquante". On arrive ici => fichier lu.
+  const srv = startAuthGatewayFromEnv({ ANTHROPIC_API_KEY_FILE: f, BOBY_AUTH_GATEWAY_TOKEN: "t", BOBY_AUTH_GATEWAY_PORT: "0" });
+  assert.ok(srv);
+  await close(srv);
 });
 
 test("403 hors /v1 — l'upstream n'est jamais touché", async () => {
