@@ -18,6 +18,18 @@ if [ -z "$CLAUDE_BIN" ] || [ ! -x "$CLAUDE_BIN" ]; then
   exit 1
 fi
 
+# Pinning supply-chain : vérifie le sha256 du binaire claude bakerisé. Rejette un
+# binaire inattendu (tampered / version différente prise dans le PATH). Override
+# explicite pour un upgrade volontaire : BOBY_CLAUDE_SHA256=<nouveau> ./build-agent-claude.sh
+EXPECTED_SHA="${BOBY_CLAUDE_SHA256:-e1246338699f04ee0e627dee3f6d4ed7a0bab48e0514bde69c6dad43bc303952}"
+ACTUAL_SHA="$(sha256sum "$CLAUDE_BIN" | awk '{print $1}')"
+echo "claude sha256: $ACTUAL_SHA"
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+  echo "ERREUR: sha256 du binaire claude inattendu (attendu $EXPECTED_SHA)." >&2
+  echo "  Upgrade volontaire ? relance avec : BOBY_CLAUDE_SHA256=$ACTUAL_SHA $0" >&2
+  exit 1
+fi
+
 CTX="$(mktemp -d)"
 cleanup() { rm -f "$CTX/Dockerfile" "$CTX/claude"; rmdir "$CTX" 2>/dev/null || true; }
 trap cleanup EXIT

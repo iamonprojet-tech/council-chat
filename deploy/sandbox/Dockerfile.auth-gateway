@@ -6,7 +6,8 @@
 #
 # Build depuis la RACINE du repo (contexte = repo) pour copier le module source :
 #   docker build -f deploy/sandbox/Dockerfile.auth-gateway -t boby/sandbox-auth-gateway:v1 .
-FROM node:22-slim
+# Pinné par digest (reproductibilité + supply-chain). Mettre à jour si bump volontaire.
+FROM node:22-slim@sha256:7af03b14a13c8cdd38e45058fd957bf00a72bbe17feac43b1c15a689c029c732
 
 # node 22 strippe les types TS ; on l'explicite pour ne pas dépendre du défaut.
 ENV NODE_OPTIONS=--experimental-strip-types \

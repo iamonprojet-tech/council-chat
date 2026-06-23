@@ -78,6 +78,16 @@ export interface AuthGatewayOptions {
    * Borne l'abus de coût Anthropic depuis la cage même sans egress direct.
    */
   maxRequests?: number;
+  /**
+   * Nb de retries sur un 500/529 transitoire d'Anthropic (api_error / overloaded),
+   * ou sur une erreur réseau. Le corps est bufferisé puis REJOUÉ. Défaut 2.
+   * Anthropic est notoirement flaky (sa doc dit « 500 = transitoire, réessayer »).
+   */
+  maxRetries?: number;
+  /** Cap mémoire du corps bufferisé pour permettre le retry (413 au-delà). Défaut 50 MiB. */
+  maxBodyBytes?: number;
+  /** Délai de base entre retries (ms, linéaire ×attempt). Défaut 500. */
+  retryDelayMs?: number;
   /** Hook de log (method, path, status) — JAMAIS d'en-têtes/secret. */
   onLog?: (line: { method: string; path: string; status: number }) => void;
 }
@@ -105,6 +115,12 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
   const upstreamPort = opts.upstreamPort ?? 443;
   const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
   const maxRequests = opts.maxRequests ?? 0;
+  const maxRetries = opts.maxRetries ?? 2;
+  // 16 MiB : large pour un prompt claude (system + tools), borné pour le sidecar
+  // 128m (le buffer + Buffer.concat doublent transitoirement — audit Codex P2).
+  const maxBodyBytes = opts.maxBodyBytes ?? 16 * 1024 * 1024;
+  const retryDelayMs = opts.retryDelayMs ?? 500;
+  const RETRYABLE_STATUS = new Set([500, 529]);
   let requestCount = 0;
   // Footgun guard : jamais la vraie clé en HTTP clair vers l'upstream Anthropic.
   if (opts.upstreamInsecureHttp && upstreamHost === UPSTREAM_HOST) {
@@ -158,34 +174,97 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
     headers["x-api-key"] = apiKey;
     if (!headers["anthropic-version"]) headers["anthropic-version"] = ANTHROPIC_VERSION;
 
-    const doRequest = opts.upstreamInsecureHttp ? httpRequest : httpsRequest;
-    const upstreamReq = doRequest(
-      { host: upstreamHost, port: upstreamPort, method, path: rawPath, headers, agent: false },
-      (upstreamRes) => {
-        const safeHeaders: Record<string, string | string[]> = {};
-        for (const [k, v] of Object.entries(upstreamRes.headers)) {
-          if (v === undefined) continue;
-          if (STRIP_RESPONSE_HEADERS.has(k.toLowerCase())) continue;
-          safeHeaders[k] = v;
-        }
-        res.writeHead(upstreamRes.statusCode ?? 502, safeHeaders);
-        upstreamRes.pipe(res);
-        opts.onLog?.({ method, path: logPath, status: upstreamRes.statusCode ?? 502 });
-      },
-    );
+    // Rejet EARLY sur Content-Length annoncé > cap : on ne bufferise même pas
+    // (anti-DoS mémoire, audit Codex P2). Le check streamé ci-dessous couvre le
+    // cas sans content-length (chunked).
+    const reject413 = (): void => {
+      if (res.headersSent) return;
+      // Connection: close → node ferme le socket après la réponse, le reste du corps
+      // non lu est jeté sans qu'on bufferise (plus sûr qu'un req.destroy() qui peut
+      // tronquer la réponse 413 en course).
+      res.writeHead(413, { "content-type": "application/json", "connection": "close" });
+      res.end(JSON.stringify({ error: "gateway: corps de requête trop volumineux." }));
+      opts.onLog?.({ method, path: logPath, status: 413 });
+    };
+    const declaredLen = Number(req.headers["content-length"] || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBodyBytes) {
+      reject413();
+      return;
+    }
 
-    upstreamReq.setTimeout(timeoutMs, () => upstreamReq.destroy(new Error("upstream timeout")));
-    upstreamReq.on("error", () => {
-      if (!res.headersSent) {
-        res.writeHead(502, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "gateway: upstream injoignable." }));
-      } else {
-        res.destroy();
+    // Buffer du corps : gardé en mémoire (capé) pour pouvoir REJOUER la requête sur
+    // un 500/529 transitoire d'Anthropic (retry).
+    const chunks: Buffer[] = [];
+    let bodySize = 0;
+    let aborted = false;
+    req.on("data", (c: Buffer) => {
+      if (aborted) return;
+      bodySize += c.length;
+      if (bodySize > maxBodyBytes) {
+        // Dépassement en cours de stream (pas de content-length) : on arrête de
+        // bufferiser (mémoire bornée) + 413 + Connection: close.
+        aborted = true;
+        chunks.length = 0; // libère le buffer accumulé
+        reject413();
+        return;
       }
-      opts.onLog?.({ method, path: logPath, status: 502 });
+      chunks.push(c);
     });
+    req.on("error", () => { /* client a coupé : on laisse le forward gérer */ });
+    req.on("end", () => {
+      if (aborted) return;
+      const body = Buffer.concat(chunks);
+      const doRequest = opts.upstreamInsecureHttp ? httpRequest : httpsRequest;
 
-    req.pipe(upstreamReq);
+      const attempt = (n: number): void => {
+        // Le client a déjà abandonné (fermé/aborté) → on n'appelle plus l'upstream
+        // (sinon des retries partent après le départ du client — audit Codex P3).
+        if (res.writableEnded || res.destroyed) return;
+        const upstreamReq = doRequest(
+          { host: upstreamHost, port: upstreamPort, method, path: rawPath, headers, agent: false },
+          (upstreamRes) => {
+            const status = upstreamRes.statusCode ?? 502;
+            // Retry sur un transitoire Anthropic (500/529). Rejoue AUSSI les POST :
+            // intentionnel — Anthropic documente le 500 comme transitoire (« retry »)
+            // et ses propres SDK rejouent /v1/messages sur 5xx (génération sans état
+            // persistant ; un doublon ne coûte que des tokens). Borné par maxRetries
+            // ET par le quota run (maxRequests). Audit Codex P2 : tradeoff assumé.
+            if (RETRYABLE_STATUS.has(status) && n < maxRetries) {
+              upstreamRes.resume(); // draine la réponse à jeter
+              setTimeout(() => attempt(n + 1), retryDelayMs * (n + 1));
+              return;
+            }
+            const safeHeaders: Record<string, string | string[]> = {};
+            for (const [k, v] of Object.entries(upstreamRes.headers)) {
+              if (v === undefined) continue;
+              if (STRIP_RESPONSE_HEADERS.has(k.toLowerCase())) continue;
+              safeHeaders[k] = v;
+            }
+            res.writeHead(status, safeHeaders);
+            upstreamRes.pipe(res);
+            opts.onLog?.({ method, path: logPath, status });
+          },
+        );
+        upstreamReq.setTimeout(timeoutMs, () => upstreamReq.destroy(new Error("upstream timeout")));
+        upstreamReq.on("error", () => {
+          // Erreur réseau = aussi transitoire : retry tant qu'il reste des essais
+          // (rien n'a encore été écrit au client à ce stade).
+          if (n < maxRetries && !res.headersSent) {
+            setTimeout(() => attempt(n + 1), retryDelayMs * (n + 1));
+            return;
+          }
+          if (!res.headersSent) {
+            res.writeHead(502, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "gateway: upstream injoignable." }));
+          } else {
+            res.destroy();
+          }
+          opts.onLog?.({ method, path: logPath, status: 502 });
+        });
+        upstreamReq.end(body);
+      };
+      attempt(0);
+    });
   });
 }
 
