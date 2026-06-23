@@ -65,7 +65,7 @@ WORK="$(mktemp -d)"
 # base_url via $OPENAI_BASE_URL, env_key=clé factice, wire_api=responses, bypass sandbox).
 # heredoc QUOTÉ → rien n'est expansé côté host ; $OPENAI_BASE_URL/$GW_MODEL s'expansent DANS la cage.
 read -r -d '' CAGE_SCRIPT <<'EOF' || true
-mkdir -p /tmp/h
+mkdir -p /tmp/h/.codex
 printf %s 'Réponds uniquement par le mot: PONG' | codex exec \
   --dangerously-bypass-approvals-and-sandbox --ignore-user-config --skip-git-repo-check \
   -c 'model_provider="gw"' \
@@ -85,7 +85,7 @@ if printf %s "$OUT" | grep -q "PONG"; then
   echo "  ✓ chaîne cage→gateway→OpenAI prouvée (PONG)"
 elif printf %s "$OUT" | grep -qiE "5[0-9][0-9]|internal server|overloaded|timeout"; then
   echo "  ⚠ codex: 5xx/timeout OpenAI (upstream, pas l'archi) — réessayer"; WARN=1
-elif printf %s "$OUT" | grep -qiE "model_not_found|does not exist|invalid model"; then
+elif printf %s "$OUT" | grep -qiE "model_not_found|model.*does not exist|do not have access|invalid model|unknown model"; then
   echo "  ⚠ modèle '$MODEL' indispo sur la clé plateforme — relance avec BOBY_SANDBOX_CODEX_MODEL=<modèle valide>"; WARN=1
 else
   echo "  ❌ pas de PONG ni d'erreur upstream connue — échec"; FAIL=1

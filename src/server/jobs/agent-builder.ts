@@ -223,7 +223,9 @@ export function buildCodexAgentSandboxed(job: AgentJobContext): RunAgentOptions 
   const rawModel = process.env.BOBY_SANDBOX_CODEX_MODEL || process.env.BOBY_CODEX_MODEL || "gpt-5";
   const model = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : "gpt-5";
   const script =
-    `mkdir -p "$HOME" && exec codex exec ` +
+    // `codex exec` EXIGE que CODEX_HOME (=$HOME/.codex dans l'image) existe, sinon il
+    // refuse de démarrer ("Error finding codex home … does not exist"). On le crée.
+    `mkdir -p "$HOME/.codex" && exec codex exec ` +
     `--dangerously-bypass-approvals-and-sandbox --ignore-user-config --skip-git-repo-check ` +
     `-c 'model_provider="gw"' ` +
     `-c 'model_providers.gw.name="gw"' ` +
