@@ -11,10 +11,32 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   buildAgentForJob,
   buildClaudeAgent,
+  buildClaudeAgentSandboxed,
   buildCodexAgent,
   buildStubAgent,
   extractUserPrompt,
 } from "./agent-builder.ts";
+
+describe("buildClaudeAgentSandboxed", () => {
+  it("prompt en STDIN, pas en argv (anti-fuite audit)", () => {
+    const o = buildClaudeAgentSandboxed({ id: "j1", intent: "écris hello.py" });
+    assert.equal(o.command, "bash");
+    // le prompt est dans stdin…
+    assert.ok((o.stdin ?? "").includes("hello.py"));
+    // …et JAMAIS dans les args (qui ne contiennent que le wrapper + flags claude).
+    assert.ok(!o.args.some((a) => a.includes("hello.py")));
+    assert.ok(o.args.includes("--print"));
+    // acceptEdits (PAS --dangerously-* qui est refusé en root par claude).
+    assert.ok(o.args.includes("--permission-mode") && o.args.includes("acceptEdits"));
+    assert.ok(!o.args.includes("--dangerously-skip-permissions"));
+  });
+  it("args claude positionnels (injection-safe), HOME tmpfs", () => {
+    const o = buildClaudeAgentSandboxed({ id: "j1", intent: "x" });
+    assert.equal(o.args[0], "-c");
+    assert.match(o.args[1], /mkdir -p "\$HOME" && exec claude "\$@"/);
+    assert.equal(o.env?.HOME, "/tmp/agent-home");
+  });
+});
 
 // Snapshot/restore de l'env autour de chaque test pour ne pas leaker
 // d'état entre tests (les builders lisent process.env).

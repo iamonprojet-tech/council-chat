@@ -40,7 +40,8 @@ import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
 import { sendApprovalToTelegram, sendPatchApprovalToTelegram } from "./jobs/telegram-bridge.ts";
 import { isDockerAvailable } from "./jobs/docker-sandbox.ts";
-import { buildAgentForJob } from "./jobs/agent-builder.ts";
+import { buildAgentForJob, buildClaudeAgentSandboxed } from "./jobs/agent-builder.ts";
+import { gcAllGatewayOrphans, gcOrphanKeyDirs } from "./jobs/sandbox_gateway.ts";
 
 // --- Filet de dernier recours : crashs non gérés -------------------------
 // Avant ce filet, un seul rejet de promesse non géré ou une exception
@@ -292,6 +293,12 @@ if (!sandboxActive) {
   }
 }
 
+// P0 brique 4 — egress souverain. Dossier daemon-visible (ReadWritePath du service)
+// pour les fichiers-clé éphémères du gateway (PrivateTmp=yes → pas /tmp).
+const SANDBOX_GW_KEY_DIR = resolve("data", "sandbox-gw-tmp");
+// Boot-GC : récupère les ressources gateway + fichiers-clé orphelins (crash dur).
+try { gcAllGatewayOrphans(); gcOrphanKeyDirs(SANDBOX_GW_KEY_DIR); } catch { /* best-effort */ }
+
 let pipeline: PipelineHandle | null = null;
 try {
   pipeline = createPipeline({
@@ -303,6 +310,30 @@ try {
       // Cf src/server/jobs/agent-builder.ts pour les détails.
       const inner = buildAgentForJob(job);
       if (!sandboxActive) return inner;
+
+      // P0 brique 4 — EGRESS SOUVERAIN (gated OFF par défaut : BOBY_SANDBOX_EGRESS_GATEWAY=1).
+      // Si activé + BOBY_AGENT=claude + clé API dispo : la cage tourne sur l'image
+      // claude bakée et joint Anthropic UNIQUEMENT via le gateway (vraie clé hors
+      // cage), prompt en stdin. Ne PAS réutiliser safeAgentEnv (audit Codex P2) :
+      // l'env cage est minimal (docker-sandbox.ts strippe ANTHROPIC_* + injecte le token factice).
+      const gatewayOn = process.env.BOBY_SANDBOX_EGRESS_GATEWAY === "1";
+      const isClaude = (process.env.BOBY_AGENT ?? "").toLowerCase() === "claude";
+      const realKey = process.env.ANTHROPIC_API_KEY;
+      if (gatewayOn && isClaude && realKey) {
+        return {
+          ...buildClaudeAgentSandboxed(job),
+          sandbox: {
+            imageTag: process.env.BOBY_SANDBOX_AGENT_IMAGE ?? "boby/sandbox-agent-claude:v1",
+            noSudo: false,
+            user: process.env.BOBY_SANDBOX_USER ?? "rootless",
+            egressGateway: {
+              apiKey: realKey,
+              keyDir: SANDBOX_GW_KEY_DIR,
+              maxRequests: Number(process.env.BOBY_SANDBOX_GW_MAX_REQUESTS || 200),
+            },
+          },
+        };
+      }
       // Sandbox active : on indique au runner qu'il doit exécuter la
       // commande DANS un container via `runInSandbox` (network=none,
       // cap-drop ALL, cidfile cleanup au timeout, etc.). Le runner se
