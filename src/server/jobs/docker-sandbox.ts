@@ -30,13 +30,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 import { makeWriteKey, setupSandboxGateway, type SandboxGatewayHandle } from "./sandbox_gateway.ts";
 
@@ -394,18 +396,31 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
   let gwHandle: SandboxGatewayHandle | null = null;
   let effectiveOpts = opts;
   if (opts.egressGateway) {
+    // P0 (audit Codex) : le fichier-clé NE DOIT PAS atterrir sous le worktree
+    // (monté RW dans la cage), sinon la cage verrait la vraie clé.
+    if (opts.egressGateway.keyDir) {
+      assertKeyDirOutsideWorktree(opts.egressGateway.keyDir, opts.worktreePath);
+    }
     gwHandle = setupSandboxGateway({
       apiKey: opts.egressGateway.apiKey,
       runId: randomBytes(8).toString("hex"),
       maxRequests: opts.egressGateway.maxRequests,
       deps: opts.egressGateway.keyDir ? { writeKey: makeWriteKey(opts.egressGateway.keyDir) } : undefined,
     });
+    // Env cage : on RETIRE toute var ANTHROPIC_* réelle (audit Codex P2). La cage
+    // ne reçoit QUE l'URL gateway + le token factice ; jamais un autre credential
+    // Anthropic qu'un caller passerait par mégarde (ex via safeAgentEnv).
+    const cageEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(opts.env ?? {})) {
+      if (/^ANTHROPIC_/i.test(k)) continue;
+      cageEnv[k] = v;
+    }
     effectiveOpts = {
       ...opts,
       network: gwHandle.internalNetwork,
       label: gwHandle.label,
       env: {
-        ...opts.env,
+        ...cageEnv,
         ANTHROPIC_BASE_URL: gwHandle.baseUrl,
         ANTHROPIC_API_KEY: gwHandle.runToken, // factice : le gateway l'authentifie puis injecte la vraie
       },
@@ -438,6 +453,9 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
     });
     if (effectiveOpts.stdin !== undefined && child.stdin) {
       // Écrit le prompt sur stdin puis ferme (claude -p sans arg lit stdin).
+      // Listener 'error' OBLIGATOIRE avant write : si le container ferme stdin
+      // (exit immédiat), un EPIPE async sans listener crasherait le process (Codex P2).
+      child.stdin.on("error", () => { /* EPIPE : container a fermé stdin, on ignore */ });
       try {
         child.stdin.write(effectiveOpts.stdin);
         child.stdin.end();
@@ -536,6 +554,22 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
  * Si stat() échoue (worktree pas encore créé) on retombe sur null pour
  * laisser l'image définir le user par défaut au lieu de crasher.
  */
+/**
+ * Garde P0 (audit Codex) : refuse un keyDir égal ou SOUS le worktree. Le worktree
+ * est bind-monté RW dans la cage (/workspace) ; un fichier-clé écrit dedans serait
+ * lisible par l'agent → fuite de la vraie clé. Résout les symlinks (realpath).
+ */
+export function assertKeyDirOutsideWorktree(keyDir: string, worktreePath: string): void {
+  const wtReal = realpathSync(resolve(worktreePath));
+  const kd = resolve(keyDir);
+  const kdReal = existsSync(kd) ? realpathSync(kd) : kd;
+  if (kdReal === wtReal || kdReal.startsWith(wtReal + sep)) {
+    throw new Error(
+      "egressGateway.keyDir ne doit pas être sous le worktree (la cage y verrait la vraie clé)",
+    );
+  }
+}
+
 function resolveUserSpec(
   user: SandboxRunOptions["user"],
   worktreeAbs: string,

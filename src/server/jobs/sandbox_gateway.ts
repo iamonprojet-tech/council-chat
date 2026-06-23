@@ -13,7 +13,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -172,8 +172,9 @@ function defaultWriteKey(apiKey: string): KeyFile {
 /** Écrit la clé dans un baseDir VISIBLE du daemon (pour boby.service PrivateTmp=yes). */
 export function makeWriteKey(baseDir: string): (apiKey: string) => KeyFile {
   return (apiKey) => {
-    mkdirSync(baseDir, { recursive: true });
-    const dir = mkdtempSync(join(baseDir, "sgw-"));
+    mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+    try { chmodSync(baseDir, 0o700); } catch { /* baseDir partagé : best-effort */ }
+    const dir = mkdtempSync(join(baseDir, "sgw-")); // mkdtemp = 0700
     const path = join(dir, "key");
     const cleanup = () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* */ } };
     try {
@@ -185,6 +186,31 @@ export function makeWriteKey(baseDir: string): (apiKey: string) => KeyFile {
       throw e;
     }
   };
+}
+
+/**
+ * GC des dossiers fichier-clé orphelins sous baseDir (crash dur : kill -9/reboot
+ * laisse le fichier-clé alors que teardown n'a pas tourné — audit Codex P1). À
+ * appeler au boot (comme gcAllGatewayOrphans). Supprime les `sgw-*` plus vieux
+ * que maxAgeMs (défaut 1h : aucun run sandbox ne dure si longtemps).
+ */
+export function gcOrphanKeyDirs(baseDir: string, maxAgeMs = 3_600_000): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(baseDir);
+  } catch {
+    return; // baseDir absent → rien à nettoyer
+  }
+  const now = Date.now();
+  for (const name of entries) {
+    if (!name.startsWith("sgw-")) continue;
+    const full = join(baseDir, name);
+    try {
+      if (now - statSync(full).mtimeMs > maxAgeMs) rmSync(full, { recursive: true, force: true });
+    } catch {
+      /* best-effort */
+    }
+  }
 }
 
 function busyWait(ms: number): void {

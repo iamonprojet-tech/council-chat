@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  assertKeyDirOutsideWorktree,
   buildDockerArgs,
   isDockerAvailable,
   runInSandbox,
@@ -42,6 +43,36 @@ function baseOpts(over: Partial<SandboxRunOptions> = {}): SandboxRunOptions {
     ...over,
   };
 }
+
+describe("egressGateway — durcissements brique 4 (audit Codex)", () => {
+  it("assertKeyDirOutsideWorktree : rejette keyDir ==/sous le worktree, accepte ailleurs", () => {
+    const wt = mkdtempSync(join(tmpdir(), "wt-guard-"));
+    try {
+      assert.throws(() => assertKeyDirOutsideWorktree(join(wt, "sub", ".gw"), wt), /sous le worktree/);
+      assert.throws(() => assertKeyDirOutsideWorktree(wt, wt), /sous le worktree/);
+      // un dossier HORS du worktree ne lève pas.
+      assertKeyDirOutsideWorktree(join(tmpdir(), "boby-gw-elsewhere"), wt);
+    } finally {
+      rmSync(wt, { recursive: true, force: true });
+    }
+  });
+
+  it("buildDockerArgs : network configurable + label + -i quand stdin", () => {
+    const a = buildDockerArgs(baseOpts({ network: "boby-sgw-x-int", label: "boby-sandbox-gw=x", stdin: "p" }));
+    assert.ok(a.includes("--network=boby-sgw-x-int"));
+    assert.ok(a.includes("--label"));
+    assert.ok(a.includes("boby-sandbox-gw=x"));
+    assert.ok(a.includes("-i"));
+    const b = buildDockerArgs(baseOpts());
+    assert.ok(b.includes("--network=none"));
+    assert.ok(!b.includes("-i"));
+  });
+
+  it("buildDockerArgs : rejette network/label avec injection de flag", () => {
+    assert.throws(() => buildDockerArgs(baseOpts({ network: "--privileged" })), /network invalide/);
+    assert.throws(() => buildDockerArgs(baseOpts({ label: "a b" })), /label invalide/);
+  });
+});
 
 describe("docker-sandbox.buildDockerArgs (unit)", () => {
   it("génère les flags sécurité par défaut", () => {
