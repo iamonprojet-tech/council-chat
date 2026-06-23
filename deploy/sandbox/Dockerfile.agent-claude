@@ -1,0 +1,29 @@
+# Image agent sandbox boby — CLI claude baké (P0 « runner sandboxé réel »).
+#
+# Base Debian (glibc) : le binaire claude standalone est un ELF dynamiquement lié
+# à la glibc → NE tourne PAS sur alpine/musl (raison pour laquelle saas-test ne
+# convient pas). Aucune auth/secret n'est bakée ici : le credential LLM est
+# injecté au run de façon scopée (cf brief P0 v2 — auth gateway/token run-scoped).
+# Pas d'install via `curl|sh` (interdit §9) : le binaire est COPIÉ depuis le
+# contexte de build, stagé par deploy/sandbox/build-agent-claude.sh.
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git bash ca-certificates tini \
+ && rm -rf /var/lib/apt/lists/*
+
+# HOME éphémère writable : le runner monte un tmpfs dessus ; on garantit l'ancrage
+# (le FS racine est monté --read-only par le runner, cf docker-sandbox.ts).
+ENV HOME=/tmp/agent-home \
+    XDG_CONFIG_HOME=/tmp/agent-home/.config \
+    XDG_CACHE_HOME=/tmp/agent-home/.cache
+RUN install -d -m 1777 /tmp/agent-home
+
+# CLI claude (binaire glibc pinné, ~223M). Smoke au build : si le binaire ne
+# tourne pas sur cette base, le build échoue ici.
+COPY claude /usr/local/bin/claude
+RUN chmod 0755 /usr/local/bin/claude && claude --version
+
+WORKDIR /workspace
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["claude", "--version"]
