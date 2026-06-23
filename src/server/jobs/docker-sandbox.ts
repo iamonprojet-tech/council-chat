@@ -28,14 +28,19 @@
 //     toucher Docker.
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
+
+import { makeWriteKey, setupSandboxGateway, type SandboxGatewayHandle } from "./sandbox_gateway.ts";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
 export type SandboxProfile = "saas-test" | "asset-render" | "hostile-cyber";
@@ -60,6 +65,12 @@ export interface SandboxRunOptions {
   timeoutMs?: number;
   /** Env vars passées DANS le container (whitelist explicite). */
   env?: Record<string, string>;
+  /**
+   * Si présent, écrit dans le stdin du container (`docker run -i`). Sert à passer
+   * le prompt agent SANS le mettre en argv (qui serait loggé dans l'audit — fuite
+   * d'input externe, audit Codex). claude `-p` sans prompt-arg lit le stdin.
+   */
+  stdin?: string;
   /** Tag de l'image Docker (override pour tests). */
   imageTag?: string;
   /** Cap mémoire (Docker syntax, ex "1g"). Default "1g". */
@@ -100,6 +111,28 @@ export interface SandboxRunOptions {
    * gitdir → on remonte le dir parent du gitdir cible.
    */
   gitdirMount?: string | null;
+  /**
+   * Réseau Docker de la cage. Défaut "none" (zéro sortie). Le câblage gateway
+   * (cf egressGateway) le remplace par le réseau --internal de la topologie.
+   * Validé strictement (anti-injection de flag).
+   */
+  network?: string;
+  /** Label docker apposé sur la cage (GC par label de la topologie gateway). */
+  label?: string;
+  /**
+   * Câblage egress souverain (P0 brique 4). Si présent, runInSandbox monte la
+   * topologie cage+gateway (cf sandbox_gateway.ts) : la cage tourne sur le réseau
+   * --internal et reçoit ANTHROPIC_BASE_URL→gateway + une clé FACTICE (= token run) ;
+   * la VRAIE clé reste dans le sidecar gateway, jamais dans la cage.
+   */
+  egressGateway?: {
+    /** Vraie clé Anthropic (va au gateway, jamais à la cage). */
+    apiKey: string;
+    /** Quota requêtes du gateway. Défaut 0 = illimité. */
+    maxRequests?: number;
+    /** Base dir VISIBLE du daemon pour écrire le fichier-clé (PrivateTmp). */
+    keyDir?: string;
+  };
 }
 
 export interface SandboxRunResult {
@@ -193,10 +226,17 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
     throw new Error(`buildDockerArgs: imageTag invalide "${image}"`);
   }
 
+  // Réseau : "none" par défaut (zéro sortie). Le câblage gateway passe le réseau
+  // --internal de la topologie. Validation stricte anti-injection de flag.
+  const network = opts.network ?? "none";
+  if (!/^[a-zA-Z0-9_.-]+$/.test(network) || network.startsWith("-")) {
+    throw new Error(`buildDockerArgs: network invalide "${network}"`);
+  }
+
   const args: string[] = [
     "run",
     "--rm",
-    "--network=none",
+    `--network=${network}`,
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
     "--read-only",
@@ -205,6 +245,19 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
     `--cpus=${cpu}`,
     "--pids-limit=256",
   ];
+
+  // -i : garde stdin ouvert pour pouvoir y écrire le prompt (anti-fuite argv/audit).
+  if (opts.stdin !== undefined) {
+    args.push("-i");
+  }
+
+  // Label (GC par label de la topologie gateway).
+  if (opts.label) {
+    if (!/^[a-zA-Z0-9_.=-]+$/.test(opts.label)) {
+      throw new Error(`buildDockerArgs: label invalide "${opts.label}"`);
+    }
+    args.push("--label", opts.label);
+  }
 
   // --- Choix du user (audit Codex P1) -------------------------------------
   // En rootless Docker, container UID 0 ↔ host service user (qui owns
@@ -336,13 +389,52 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
     );
   }
 
+  // Câblage egress souverain (P0 brique 4) : monte la topologie cage+gateway si
+  // demandé. La cage tourne alors sur le réseau --internal et reçoit
+  // ANTHROPIC_BASE_URL→gateway + une clé FACTICE (token run) ; la vraie clé reste
+  // dans le sidecar. teardown garanti en `finally`.
+  let gwHandle: SandboxGatewayHandle | null = null;
+  let effectiveOpts = opts;
+  if (opts.egressGateway) {
+    // P0 (audit Codex) : le fichier-clé NE DOIT PAS atterrir sous le worktree
+    // (monté RW dans la cage), sinon la cage verrait la vraie clé.
+    if (opts.egressGateway.keyDir) {
+      assertKeyDirOutsideWorktree(opts.egressGateway.keyDir, opts.worktreePath);
+    }
+    gwHandle = setupSandboxGateway({
+      apiKey: opts.egressGateway.apiKey,
+      runId: randomBytes(8).toString("hex"),
+      maxRequests: opts.egressGateway.maxRequests,
+      deps: opts.egressGateway.keyDir ? { writeKey: makeWriteKey(opts.egressGateway.keyDir) } : undefined,
+    });
+    // Env cage : on RETIRE toute var ANTHROPIC_* réelle (audit Codex P2). La cage
+    // ne reçoit QUE l'URL gateway + le token factice ; jamais un autre credential
+    // Anthropic qu'un caller passerait par mégarde (ex via safeAgentEnv).
+    const cageEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(opts.env ?? {})) {
+      if (/^ANTHROPIC_/i.test(k)) continue;
+      cageEnv[k] = v;
+    }
+    effectiveOpts = {
+      ...opts,
+      network: gwHandle.internalNetwork,
+      label: gwHandle.label,
+      env: {
+        ...cageEnv,
+        ANTHROPIC_BASE_URL: gwHandle.baseUrl,
+        ANTHROPIC_API_KEY: gwHandle.runToken, // factice : le gateway l'authentifie puis injecte la vraie
+      },
+    };
+  }
+
+  try {
   // cidfile : on récupère le container ID écrit par Docker au démarrage,
   // pour pouvoir le `docker kill` au timeout. Sans ça, tuer le client
   // local laisse le container en vie côté daemon (fuite ressources).
   const cidDir = mkdtempSync(join(tmpdir(), "boby-sandbox-cid-"));
   const cidPath = join(cidDir, "cid");
 
-  const dockerArgs = buildDockerArgs(opts);
+  const dockerArgs = buildDockerArgs(effectiveOpts);
   // Insère --cidfile juste après "run" pour rester en tête.
   dockerArgs.splice(1, 0, "--cidfile", cidPath);
 
@@ -356,9 +448,21 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
 
   const result = await new Promise<SandboxRunResult>((resolvePromise) => {
     const child = spawn(execCmd, execArgs, {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [effectiveOpts.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
       detached: true,
     });
+    if (effectiveOpts.stdin !== undefined && child.stdin) {
+      // Écrit le prompt sur stdin puis ferme (claude -p sans arg lit stdin).
+      // Listener 'error' OBLIGATOIRE avant write : si le container ferme stdin
+      // (exit immédiat), un EPIPE async sans listener crasherait le process (Codex P2).
+      child.stdin.on("error", () => { /* EPIPE : container a fermé stdin, on ignore */ });
+      try {
+        child.stdin.write(effectiveOpts.stdin);
+        child.stdin.end();
+      } catch {
+        /* le container peut avoir déjà fermé stdin */
+      }
+    }
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -434,6 +538,10 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
     /* ignore */
   }
   return result;
+  } finally {
+    // Teardown garanti de la topologie gateway (réseaux + sidecar + fichier-clé).
+    try { gwHandle?.teardown(); } catch { /* best-effort */ }
+  }
 }
 
 /**
@@ -446,6 +554,22 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
  * Si stat() échoue (worktree pas encore créé) on retombe sur null pour
  * laisser l'image définir le user par défaut au lieu de crasher.
  */
+/**
+ * Garde P0 (audit Codex) : refuse un keyDir égal ou SOUS le worktree. Le worktree
+ * est bind-monté RW dans la cage (/workspace) ; un fichier-clé écrit dedans serait
+ * lisible par l'agent → fuite de la vraie clé. Résout les symlinks (realpath).
+ */
+export function assertKeyDirOutsideWorktree(keyDir: string, worktreePath: string): void {
+  const wtReal = realpathSync(resolve(worktreePath));
+  const kd = resolve(keyDir);
+  const kdReal = existsSync(kd) ? realpathSync(kd) : kd;
+  if (kdReal === wtReal || kdReal.startsWith(wtReal + sep)) {
+    throw new Error(
+      "egressGateway.keyDir ne doit pas être sous le worktree (la cage y verrait la vraie clé)",
+    );
+  }
+}
+
 function resolveUserSpec(
   user: SandboxRunOptions["user"],
   worktreeAbs: string,

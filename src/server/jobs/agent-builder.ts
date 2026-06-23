@@ -161,6 +161,41 @@ export function buildClaudeAgent(job: AgentJobContext): RunAgentOptions {
 }
 
 /**
+ * Variant SANDBOX du claude agent (P0 brique 4). Différences vs buildClaudeAgent :
+ *   - tourne le claude CLI de l'IMAGE (`claude` dans le PATH), pas le binaire host ;
+ *   - prompt en STDIN (pas en argv → pas de fuite dans l'audit, P1 Codex) ;
+ *   - HOME créé sur le tmpfs de la cage (le tmpfs /tmp masque le HOME de l'image).
+ * À combiner côté index.ts avec sandbox.egressGateway (la cage reçoit
+ * ANTHROPIC_BASE_URL→gateway + une clé factice ; la vraie clé reste au sidecar).
+ */
+export function buildClaudeAgentSandboxed(job: AgentJobContext): RunAgentOptions {
+  const userPrompt = extractUserPrompt(job.intent);
+  const fullPrompt = wrapPromptForWorktree(userPrompt, job.id);
+  const timeoutMs = Number(process.env.BOBY_CLAUDE_TIMEOUT_MS) || DEFAULT_CLAUDE_TIMEOUT_MS;
+  const model = process.env.BOBY_CLAUDE_MODEL;
+  // bash -c '… "$@"' : les args claude sont POSITIONNELS (injection-safe — jamais
+  // interpolés dans la string). `exec` pour que claude soit PID 1 reaped par tini.
+  // `--permission-mode acceptEdits` (et PAS --dangerously-skip-permissions) :
+  //   1) claude REFUSE --dangerously-* en root, or la cage tourne --user 0:0
+  //      (= root-dans-userns, requis en rootless pour écrire /workspace) ;
+  //   2) acceptEdits auto-approuve les ÉDITIONS (pas le shell arbitraire) — plus
+  //      scopé, et le vrai confinement est la cage (network-isolée, cap-drop).
+  //      Même choix que l'executor du moteur (executor.ts).
+  const claudeArgs = ["--print", "--permission-mode", "acceptEdits", ...(model ? ["--model", model] : [])];
+  return {
+    command: "bash",
+    args: ["-c", 'mkdir -p "$HOME" && exec claude "$@"', "bash", ...claudeArgs] as readonly string[],
+    stdin: fullPrompt,
+    env: {
+      HOME: "/tmp/agent-home",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      BOBY_JOB_ID: job.id,
+    },
+    timeoutMs,
+  };
+}
+
+/**
  * Agent codex : lance le binaire codex CLI (OpenAI) en mode exec
  * (non-interactif), dans le worktree.
  *

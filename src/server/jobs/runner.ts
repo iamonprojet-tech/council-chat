@@ -38,6 +38,12 @@ export interface RunAgentOptions {
   timeoutMs?: number;
   /** Variables d'environnement supplémentaires. */
   env?: Record<string, string>;
+  /**
+   * Si présent, écrit dans le stdin du container sandboxé (`docker run -i`).
+   * Sert à passer le prompt agent SANS l'exposer en argv (fuite audit, P1 Codex).
+   * Ignoré hors sandbox.
+   */
+  stdin?: string;
   /** Chemin du worktree (défaut : déduit via BOBY_WORKTREE_DIR/{jobId}). */
   worktreePath?: string;
   /**
@@ -69,6 +75,16 @@ export interface RunAgentOptions {
      * BOBY_SANDBOX_USER (cf index.ts).
      */
     user?: string | null;
+    /**
+     * Câblage egress souverain (P0 brique 4). Si présent, runInSandbox monte la
+     * topologie cage+gateway : la cage joint Anthropic UNIQUEMENT via le gateway,
+     * la vraie clé reste dans le sidecar (jamais dans la cage). Cf docker-sandbox.ts.
+     */
+    egressGateway?: {
+      apiKey: string;
+      maxRequests?: number;
+      keyDir?: string;
+    };
   };
 }
 
@@ -223,12 +239,14 @@ async function runViaSandbox(
     args: opts.args,
     timeoutMs,
     env: opts.env,
+    stdin: opts.stdin,
     profile: sb.profile,
     noSudo: sb.noSudo,
     imageTag: sb.imageTag,
     dockerBin: sb.dockerBin,
     gitdirMount: sb.gitdirMount,
     user: sb.user,
+    egressGateway: sb.egressGateway,
   });
   return {
     exitCode: res.exitCode,
