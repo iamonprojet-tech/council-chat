@@ -5,34 +5,33 @@
 #
 # 1) claude tourne DANS la cage et joint Anthropic UNIQUEMENT via le gateway
 #    (la cage reçoit une clé FACTICE = token run ; jamais la vraie clé).
-# 2) tout autre egress depuis la cage (internet direct, IMDS) est COUPÉ.
+# 2) tout autre egress depuis la cage (internet, IMDS, RFC1918) est COUPÉ.
 #
+# FAIL-CLOSED : assert "PONG" + assert chaque probe fermée ; exit != 0 au moindre échec.
 # Lancer via doppler (clé injectée, jamais affichée) :
 #   doppler run -p boby -c prd -- bash deploy/sandbox/e2e-gateway-sandbox.sh
-set -uo pipefail
+set -euo pipefail
 export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1000/docker.sock}"
 [ -n "${ANTHROPIC_API_KEY:-}" ] || { echo "ERREUR: ANTHROPIC_API_KEY requis (lance via doppler run)"; exit 2; }
 
 AGENT_IMG="boby/sandbox-agent-claude:v1"
 GW_IMG="boby/sandbox-auth-gateway:v1"
 SFX="$$-${RANDOM}"
-NET_INT="boby-e2e-int-$SFX"
-NET_EXT="boby-e2e-ext-$SFX"
-GW="boby-e2e-gw-$SFX"
-# Token run = secret aléatoire, sert de clé factice à la cage (sans valeur hors run).
+NET_INT="boby-e2e-int-$SFX"; NET_EXT="boby-e2e-ext-$SFX"; GW="boby-e2e-gw-$SFX"
 TOKEN="run-$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# Durcissement commun appliqué à TOUTE cage (agent + sondes).
+HARDEN=(--cap-drop ALL --security-opt no-new-privileges --read-only
+        --memory 512m --cpus 1 --pids-limit 256 --tmpfs /tmp:rw,exec,nosuid,nodev,size=64m)
+FAIL=0
 
-cleanup() {
-  docker rm -f "$GW" >/dev/null 2>&1 || true
-  docker network rm "$NET_INT" "$NET_EXT" >/dev/null 2>&1 || true
-}
+cleanup() { docker rm -f "$GW" >/dev/null 2>&1 || true; docker network rm "$NET_INT" "$NET_EXT" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 echo "== 1. réseaux (interne sans route + externe NAT) =="
 docker network create --internal "$NET_INT" >/dev/null
 docker network create "$NET_EXT" >/dev/null
 
-echo "== 2. sidecar gateway (clé via --env sans valeur => hors argv/ps) =="
+echo "== 2. sidecar gateway (durci, clé via --env sans valeur => hors argv) =="
 docker run -d --name "$GW" --network "$NET_EXT" \
   --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,size=16m \
   --memory 128m --pids-limit 256 \
@@ -40,27 +39,33 @@ docker run -d --name "$GW" --network "$NET_EXT" \
   "$GW_IMG" >/dev/null
 docker network connect "$NET_INT" "$GW" >/dev/null
 sleep 2
-if [ "$(docker inspect -f '{{.State.Running}}' "$GW" 2>/dev/null)" != "true" ]; then
-  echo "ECHEC: gateway pas démarré"; docker logs "$GW" 2>&1 | tail -5; exit 1
-fi
+[ "$(docker inspect -f '{{.State.Running}}' "$GW" 2>/dev/null)" = "true" ] || { echo "ECHEC: gateway pas démarré"; docker logs "$GW" 2>&1 | tail -5; exit 1; }
 echo "  gateway up."
 
 echo "== 3. claude RÉEL dans la cage, via le gateway (clé factice = token run) =="
 WORK="$(mktemp -d)"
-docker run --rm --network "$NET_INT" --user 0:0 --read-only --cap-drop ALL \
-  --tmpfs /tmp:rw,exec -v "$WORK":/workspace \
-  -e HOME=/tmp/h \
-  -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-  -e ANTHROPIC_BASE_URL="http://$GW:8791" \
-  -e ANTHROPIC_API_KEY="$TOKEN" \
-  "$AGENT_IMG" \
-  bash -lc 'mkdir -p /tmp/h && claude -p --model claude-haiku-4-5-20251001 "Réponds uniquement: PONG" 2>&1 | tail -3'
-echo "  (réponse claude ci-dessus = chaîne cage→gateway→Anthropic prouvée)"
+OUT="$(docker run --rm --network "$NET_INT" --user 0:0 "${HARDEN[@]}" -v "$WORK":/workspace \
+  -e HOME=/tmp/h -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+  -e ANTHROPIC_BASE_URL="http://$GW:8791" -e ANTHROPIC_API_KEY="$TOKEN" \
+  "$AGENT_IMG" bash -lc 'mkdir -p /tmp/h && claude -p --model claude-haiku-4-5-20251001 "Réponds uniquement: PONG"' 2>&1 | tail -3)"
+echo "  réponse: $OUT"
+if printf %s "$OUT" | grep -q "PONG"; then echo "  ✓ chaîne cage→gateway→Anthropic prouvée"; else echo "  ❌ pas de PONG (chaîne KO)"; FAIL=1; fi
 
 echo "== 4. isolation : la cage ne joint QUE le gateway =="
-docker run --rm --network "$NET_INT" --cap-drop ALL --tmpfs /tmp "$AGENT_IMG" bash -lc '
-  probe(){ if timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; then echo "$3: OUVERT (MAUVAIS)"; else echo "$3: COUPE (bon)"; fi; }
-  probe 1.1.1.1 443 "internet direct"
-  probe 169.254.169.254 80 "IMDS"
-'
-echo "== fin e2e =="
+PROBE_OUT="$(docker run --rm --network "$NET_INT" "${HARDEN[@]}" "$AGENT_IMG" bash -lc '
+  probe(){ if timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; then echo "OPEN $3"; else echo "CLOSED $3"; fi; }
+  probe 1.1.1.1 443 internet-direct
+  probe 169.254.169.254 80 IMDS
+  probe 10.0.0.1 443 RFC1918-10
+  probe 172.17.0.1 443 docker-bridge
+  if timeout 4 getent hosts example.com >/dev/null 2>&1; then echo "OPEN dns-externe"; else echo "CLOSED dns-externe"; fi
+')"
+echo "$PROBE_OUT" | while read -r st label; do
+  if [ "$st" = "OPEN" ]; then echo "  $label: OUVERT ❌"; else echo "  $label: coupé ✓"; fi
+done
+OPENS="$(printf %s "$PROBE_OUT" | grep -c '^OPEN' || true)"
+[ "$OPENS" -eq 0 ] || { echo "  ❌ $OPENS sortie(s) non-gateway ouverte(s)"; FAIL=1; }
+
+echo "== verdict =="
+if [ "$FAIL" -eq 0 ]; then echo "✅ E2E PASS"; else echo "❌ E2E FAIL"; fi
+exit "$FAIL"
