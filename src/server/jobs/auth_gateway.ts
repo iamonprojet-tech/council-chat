@@ -105,8 +105,15 @@ export function createAuthGateway(opts: AuthGatewayOptions): Server {
     const rawPath = req.url ?? "/";
     const logPath = rawPath.split("?")[0].slice(0, 120); // tronqué + sans query (hygiène log)
 
-    // Défense-en-profondeur : token run-scopé (avant tout autre traitement).
-    if (opts.runToken && !tokenMatches(req.headers["x-boby-gateway-token"], opts.runToken)) {
+    // Auth run-scopée. Le claude CLI n'envoie pas de header custom : il envoie sa
+    // clé via `x-api-key`. Le container reçoit donc ANTHROPIC_API_KEY=<runToken>
+    // (secret sans valeur hors du run). On accepte ce token via x-api-key OU via
+    // l'en-tête dédié x-boby-gateway-token ; sinon 401. Comparaison temps constant.
+    if (
+      opts.runToken &&
+      !tokenMatches(req.headers["x-boby-gateway-token"], opts.runToken) &&
+      !tokenMatches(req.headers["x-api-key"], opts.runToken)
+    ) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "gateway: token run absent ou invalide." }));
       opts.onLog?.({ method, path: logPath, status: 401 });

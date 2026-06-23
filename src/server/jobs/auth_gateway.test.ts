@@ -135,6 +135,40 @@ test("runToken : 401 sans token, 200 avec, et le token ne fuit pas upstream", as
   }
 });
 
+test("auth via x-api-key=runToken (compat claude natif) → 200 + vraie clé injectée", async () => {
+  const up = await startMockUpstream();
+  const gw = createAuthGateway({
+    apiKey: REAL_KEY,
+    runToken: "rt-xyz",
+    upstreamHost: "127.0.0.1",
+    upstreamPort: up.port,
+    upstreamInsecureHttp: true,
+  });
+  const gwPort = await listen(gw);
+  try {
+    // claude natif envoie x-api-key = le token run (la « clé factice » du container).
+    const ok = await call(gwPort, "/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": "rt-xyz", "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(ok.status, 200);
+    // L'upstream reçoit la VRAIE clé (le token run a servi à authentifier, pas à appeler).
+    assert.equal(up.last()!.headers["x-api-key"], REAL_KEY);
+
+    // Mauvais token via x-api-key → 401.
+    const bad = await call(gwPort, "/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": "wrong-token" },
+      body: "{}",
+    });
+    assert.equal(bad.status, 401);
+  } finally {
+    await close(gw);
+    await close(up.server);
+  }
+});
+
 test("strippe les en-têtes de réponse sensibles (set-cookie, x-api-key)", async () => {
   const upstream = createServer((_req, res) => {
     res.setHeader("set-cookie", "sess=leak");
