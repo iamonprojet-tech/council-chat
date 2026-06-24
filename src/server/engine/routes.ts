@@ -15,9 +15,12 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { isEngineEnabled } from "./config.ts";
-import { getEngineRun, listEngineRuns, updateEngineRun } from "./store.ts";
+import { getEngineRun, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import { decidePlan } from "./plan_approval.ts";
-import { createConversation, getConversation } from "../db.ts";
+import { ensureSelfAuditWorkspace, releaseSelfAudit, tryAcquireSelfAudit, SELF_AUDIT_GOAL, SELF_PROJECT_SLUG } from "./self_audit.ts";
+import { getEnabledConnectors } from "../connectors/registry.ts";
+import { isAutonomyHalted } from "../autonomy/halt.ts";
+import { createConversation, getConversation, getProjectBySlug } from "../db.ts";
 
 // Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
 // approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
@@ -73,6 +76,76 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       testMode: test_mode,
     });
     return reply.send({ ok: true, run });
+  });
+
+  // Self-audit : provisionne un CLONE ISOLÉ du dépôt live de boby, crée une
+  // conversation 'projet' ciblant ce clone, et lance le moteur (council plan →
+  // agent corrige → council revue → patch). Le live n'est JAMAIS touché ; la
+  // livraison reste gatée (approbation du plan puis du patch). Comme approve-plan,
+  // l'exécution part EN ARRIÈRE-PLAN (streamée par la WS) → réponse non bloquante.
+  app.post("/api/engine/audit-self", async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!isEngineEnabled()) {
+      return reply.code(403).send({ ok: false, error: "moteur désactivé (engine.enabled=false)." });
+    }
+    // Kill-switch global : ne pas même provisionner si l'autonomie est suspendue.
+    if (isAutonomyHalted()) {
+      return reply.code(403).send({ ok: false, error: "autonomie suspendue (kill-switch « autonomy.halt »)." });
+    }
+    const b = (req.body ?? {}) as { goal?: string };
+    const goal = typeof b.goal === "string" && b.goal.trim().length > 0 ? b.goal.trim() : SELF_AUDIT_GOAL;
+
+    // Anti-concurrence — fenêtre LONGUE : refuser si un run est déjà actif sur
+    // boby-self (en attente d'approbation / exécution) — countActiveForProject.
+    const selfProject = getProjectBySlug(SELF_PROJECT_SLUG);
+    if (selfProject && countActiveForProject(selfProject.id) > 0) {
+      return reply.code(409).send({ ok: false, error: "un self-audit est déjà en cours sur boby-self." });
+    }
+    // Anti-concurrence — fenêtre COURTE (cross-review HIGH) : verrou SYNCHRONE
+    // test-and-set AVANT le 1er await (provisioning), sinon 2 requêtes quasi-
+    // simultanées passeraient toutes deux countActiveForProject avant qu'un run
+    // soit enregistré, et racreraient sur rmSync/clone du même workspace.
+    if (!tryAcquireSelfAudit()) {
+      return reply.code(409).send({ ok: false, error: "un self-audit est déjà en cours de lancement." });
+    }
+
+    let ws;
+    try {
+      ws = await ensureSelfAuditWorkspace();
+    } catch (e) {
+      releaseSelfAudit();
+      return reply.code(500).send({
+        ok: false,
+        error: `provision du workspace self-audit échouée : ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+
+    const conv = createConversation("Auto-audit de boby", "projet", ws.projectId);
+    // Council complet pour le plan + la revue (pas de fast-pool : on veut toutes
+    // les voix). mock écarté (déjà filtré par hideFromCouncil, défense en plus).
+    const participants = getEnabledConnectors().filter((c) => c.id !== "mock");
+
+    // Non bloquant : runEngine NE THROW JAMAIS (run_engine.ts) ; le seul rejet
+    // possible est capturé → état DB + event WS (même robustesse qu'approve-plan).
+    // Le verrou court est relâché quand le run initial s'achève (à la pause
+    // d'approbation pour plan_approval) → countActiveForProject prend le relais.
+    void runEngine({
+      goal,
+      conversationId: conv.id,
+      projectId: ws.projectId,
+      participants,
+      emit: broadcast,
+      userId: userIdFromReq(req),
+    }).catch((e) => {
+      const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+      broadcast({ type: "error", message: `self-audit moteur impossible : ${msg.slice(0, 200)}` });
+    }).finally(() => {
+      releaseSelfAudit();
+    });
+
+    // 202 Accepted : la mission est LANCÉE (le live arrive par la WS, l'état par
+    // le polling du panneau). conversation_id → l'UI bascule dessus pour suivre
+    // le déroulé et approuver le plan.
+    return reply.code(202).send({ ok: true, conversation_id: conv.id, project_id: ws.projectId });
   });
 
   app.get("/api/engine/runs", async (req: FastifyRequest, reply: FastifyReply) => {
