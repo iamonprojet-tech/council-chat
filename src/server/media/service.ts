@@ -166,64 +166,78 @@ export async function generate(input: GenerateInput): Promise<GenerationRow> {
     throw new Error(`budget: ${check.reason}`);
   }
 
-  const id = randomUUID();
-  const now = new Date().toISOString();
+  // Tout ce qui suit la réservation doit rembourser en cas d'échec AVANT
+  // l'armement du pipeline (cross-review HIGH : un throw sur l'INSERT ou l'audit
+  // fuyait sinon le budget réservé). Une fois le pipeline armé, son `.finally`
+  // possède le refund → on capture la row AVANT d'armer pour ne pas rembourser
+  // deux fois.
+  try {
+    const id = randomUUID();
+    const now = new Date().toISOString();
 
-  db.prepare(
-    `INSERT INTO media_generations
-       (id, user_id, tool_id, media_type, prompt, negative_prompt, duration_s, resolution,
-        aspect_ratio, seed, provider, provider_request_id, status, output_path, thumbnail_path,
-        cost_usd, error, meta, created_at, started_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-  ).run(
-    id,
-    input.user_id,
-    model.id,
-    model.type,
-    input.prompt,
-    input.negative_prompt ?? null,
-    input.duration_s ?? null,
-    input.resolution ?? null,
-    input.aspect_ratio ?? null,
-    input.seed ?? null,
-    model.provider,
-    null,
-    "queued",
-    null,
-    null,
-    cost_est,
-    null,
-    JSON.stringify({ model_version: model.provider_model, vendor: model.vendor }),
-    now,
-    null,
-    null,
-  );
+    db.prepare(
+      `INSERT INTO media_generations
+         (id, user_id, tool_id, media_type, prompt, negative_prompt, duration_s, resolution,
+          aspect_ratio, seed, provider, provider_request_id, status, output_path, thumbnail_path,
+          cost_usd, error, meta, created_at, started_at, finished_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id,
+      input.user_id,
+      model.id,
+      model.type,
+      input.prompt,
+      input.negative_prompt ?? null,
+      input.duration_s ?? null,
+      input.resolution ?? null,
+      input.aspect_ratio ?? null,
+      input.seed ?? null,
+      model.provider,
+      null,
+      "queued",
+      null,
+      null,
+      cost_est,
+      null,
+      JSON.stringify({ model_version: model.provider_model, vendor: model.vendor }),
+      now,
+      null,
+      null,
+    );
 
-  insertAuditEvent("media.generate.request", "media.gateway", {
-    id,
-    user_id: input.user_id,
-    model_id: model.id,
-    media_type: model.type,
-    cost_estimate_usd: cost_est,
-  });
-
-  // Lance le pipeline en arrière-plan ; on ne bloque pas la requête HTTP.
-  // (Un crash worker laissera la row "queued" → marquée "failed" après
-  // timeout watcher implémentable dans une PR suivante.)
-  runPipeline(id, model, input)
-    .catch((err: unknown) => {
-      db.prepare(
-        "UPDATE media_generations SET status='failed', error=?, finished_at=? WHERE id=?",
-      ).run((err as Error).message ?? "unknown", new Date().toISOString(), id);
-    })
-    .finally(() => {
-      // Refund de la réservation si la génération n'a pas abouti (modèle "facture
-      // au succès" préservé). Couvre tous les échecs (returns internes + throws).
-      const g = getGeneration(id);
-      if (!g || g.status !== "done") refundSpend(input.user_id, cost_est);
+    insertAuditEvent("media.generate.request", "media.gateway", {
+      id,
+      user_id: input.user_id,
+      model_id: model.id,
+      media_type: model.type,
+      cost_estimate_usd: cost_est,
     });
 
-  return getGeneration(id)!;
+    const row = getGeneration(id)!; // capturé AVANT l'armement (anti double-refund)
+
+    // Lance le pipeline en arrière-plan ; on ne bloque pas la requête HTTP.
+    // (Un crash worker laissera la row "queued" → marquée "failed" après
+    // timeout watcher implémentable dans une PR suivante.)
+    runPipeline(id, model, input)
+      .catch((err: unknown) => {
+        db.prepare(
+          "UPDATE media_generations SET status='failed', error=?, finished_at=? WHERE id=?",
+        ).run((err as Error).message ?? "unknown", new Date().toISOString(), id);
+      })
+      .finally(() => {
+        // Refund de la réservation si la génération n'a pas abouti (modèle "facture
+        // au succès" préservé). Couvre tous les échecs (returns internes + throws).
+        const g = getGeneration(id);
+        if (!g || g.status !== "done") refundSpend(input.user_id, cost_est);
+      });
+
+    return row;
+  } catch (err) {
+    // Échec synchrone AVANT l'armement du pipeline (INSERT / audit) : le `.finally`
+    // n'a pas été câblé → on rembourse ici la réservation, puis on propage.
+    refundSpend(input.user_id, cost_est);
+    throw err;
+  }
 }
 
 async function runPipeline(
