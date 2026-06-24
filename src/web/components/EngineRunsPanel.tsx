@@ -22,6 +22,7 @@ import {
   Package,
   PauseCircle,
   RefreshCw,
+  ShieldCheck,
   X,
   XCircle,
 } from "lucide-react";
@@ -64,15 +65,19 @@ export function EngineRunsPanel({
   onClose,
   conversationId,
   refreshTick = 0,
+  onStarted,
 }: {
   onClose: () => void;
   conversationId: string | null;
   /** Bumpé par App.tsx sur chaque event WS `engine.phase` → reload immédiat. */
   refreshTick?: number;
+  /** Appelé après lancement d'un self-audit : l'App bascule sur la conversation. */
+  onStarted?: (conversationId: string) => void;
 }): React.ReactElement {
   const [runs, setRuns] = useState<EngineRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Garde anti-réponse-stale (revue Codex HIGH) : si conversationId change pendant
   // un GET en vol, on ignore la réponse périmée pour ne pas peindre les runs d'une
@@ -162,6 +167,34 @@ export function EngineRunsPanel({
     [load, conversationId],
   );
 
+  // Lance un self-audit : boby audite + répare son PROPRE code (clone isolé).
+  // Verrou synchrone anti double-clic ; bascule sur la conversation créée.
+  const startingRef = useRef(false);
+  const startSelfAudit = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/engine/audit-self", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const j = (await r.json()) as { ok?: boolean; conversation_id?: string; error?: string };
+      if (!j.ok || !j.conversation_id) {
+        setErr(j.error ?? "lancement du self-audit échoué");
+        return;
+      }
+      onStarted?.(j.conversation_id);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }, [onStarted]);
+
   return (
     <div className="cc-panel" aria-label="Runs du moteur (Mission)">
       <div
@@ -172,6 +205,17 @@ export function EngineRunsPanel({
           <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
         </strong>
         <div style={{ display: "flex", gap: 6 }}>
+          <button
+            className="ring-primary"
+            onClick={() => void startSelfAudit()}
+            disabled={starting}
+            title="boby audite et répare son propre code (clone isolé, patch à approuver)"
+            aria-label="Auto-audit de boby"
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <ShieldCheck size={16} aria-hidden="true" />
+            {starting ? "Lancement…" : "Auto-audit de boby"}
+          </button>
           <button className="ring-primary" onClick={() => void load()} title="Rafraîchir" aria-label="Rafraîchir">
             <RefreshCw size={16} aria-hidden="true" />
           </button>

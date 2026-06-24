@@ -879,7 +879,7 @@ export function App(): React.ReactElement {
       : activeNav === "editor" ? <Suspense fallback={<LazyFallback />}><EditorPanel /></Suspense>
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
-      : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} /></Suspense>
+      : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
       : activeNav === "workorders" ? (
           <WorkOrderPanel
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
@@ -1236,7 +1236,7 @@ export function App(): React.ReactElement {
             </Suspense>
           ) : activeNav === "engine-runs" ? (
             <Suspense fallback={<LazyFallback />}>
-              <EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} />
+              <EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} />
             </Suspense>
           ) : activeNav === "editor" ? (
             <Suspense fallback={<LazyFallback />}>
