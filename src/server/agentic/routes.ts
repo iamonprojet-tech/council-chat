@@ -18,6 +18,7 @@ import { isAgenticLoopEnabled } from "./config.ts";
 import { createRun, getRun, listRuns, listEvents, updateRun, type AgenticRunRow } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
+import { normalizeApprovalDecision } from "../approval_decision.ts";
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -135,8 +136,10 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       });
     }
 
-    const decision: "approved" | "denied" =
-      b.decision === "denied" || b.decision === "reject" ? "denied" : "approved";
+    // FAIL-CLOSED (fix audit) : helper partagé — n'approuve que sur "approved"/
+    // "approve" explicite (avant : tout sauf "denied"/"reject" → approved, donc
+    // un POST vide reprenait une action high-risk en pause).
+    const decision = normalizeApprovalDecision(b.decision);
 
     // Consomme le pending_confirm (state machine human-confirm) — même API que
     // /api/tools/confirm et /api/workflows/:id/approve.
