@@ -105,6 +105,38 @@ test("decideConfirm cannot re-decide", () => {
   assert.match(r.error ?? "", /already approved/);
 });
 
+test("consumeApprovedConfirm : single-use (approved → used), rejeu refusé (fix replay)", () => {
+  const p = hc.createPendingConfirm({
+    user_id: "bibi",
+    tool_id: "stripe.charge",
+    args: { amount: 1000 },
+    risk_level: "high",
+    reason: "monetary",
+  });
+  hc.decideConfirm(p.id, "bibi", "approved");
+  // 1re consommation → OK, transition vers "used".
+  const c1 = hc.consumeApprovedConfirm(p.id, "bibi");
+  assert.equal(c1.ok, true);
+  assert.equal(hc.getPendingConfirm(p.id)?.status, "used");
+  // Rejeu du même confirm_id → refusé (plus "approved").
+  const c2 = hc.consumeApprovedConfirm(p.id, "bibi");
+  assert.equal(c2.ok, false);
+  assert.match(c2.error ?? "", /non consommable|used/);
+});
+
+test("consumeApprovedConfirm : refuse un confirm jamais approuvé (pending)", () => {
+  const p = hc.createPendingConfirm({
+    user_id: "bibi",
+    tool_id: "x.y",
+    args: { a: 1 },
+    risk_level: "high",
+    reason: "test",
+  });
+  const c = hc.consumeApprovedConfirm(p.id, "bibi");
+  assert.equal(c.ok, false); // status=pending → non consommable
+  assert.equal(hc.getPendingConfirm(p.id)?.status, "pending");
+});
+
 test("getPendingConfirm auto-expires past-TTL rows", () => {
   const p = hc.createPendingConfirm({
     user_id: "bibi",

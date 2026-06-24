@@ -16,7 +16,7 @@ import {
   type MediaModel,
   type MediaType,
 } from "./catalog.ts";
-import { checkBudget, recordSpend } from "./budget.ts";
+import { reserveSpend, refundSpend } from "./budget.ts";
 import {
   submit,
   status as falStatus,
@@ -158,7 +158,10 @@ export async function generate(input: GenerateInput): Promise<GenerationRow> {
   if (!model) throw new Error(`unknown model: ${input.model_id}`);
 
   const cost_est = estimateCost(model, input.duration_s);
-  const check = checkBudget(input.user_id, cost_est);
+  // RÉSERVATION ATOMIQUE (fix audit TOCTOU) : on débite le coût AVANT de lancer
+  // le pipeline (sinon N requêtes concurrentes passaient toutes le cap puisque
+  // recordSpend n'arrivait qu'après plusieurs minutes). Refund si échec (infra).
+  const check = reserveSpend(input.user_id, cost_est);
   if (!check.allow) {
     throw new Error(`budget: ${check.reason}`);
   }
@@ -207,11 +210,18 @@ export async function generate(input: GenerateInput): Promise<GenerationRow> {
   // Lance le pipeline en arrière-plan ; on ne bloque pas la requête HTTP.
   // (Un crash worker laissera la row "queued" → marquée "failed" après
   // timeout watcher implémentable dans une PR suivante.)
-  runPipeline(id, model, input).catch((err: unknown) => {
-    db.prepare(
-      "UPDATE media_generations SET status='failed', error=?, finished_at=? WHERE id=?",
-    ).run((err as Error).message ?? "unknown", new Date().toISOString(), id);
-  });
+  runPipeline(id, model, input)
+    .catch((err: unknown) => {
+      db.prepare(
+        "UPDATE media_generations SET status='failed', error=?, finished_at=? WHERE id=?",
+      ).run((err as Error).message ?? "unknown", new Date().toISOString(), id);
+    })
+    .finally(() => {
+      // Refund de la réservation si la génération n'a pas abouti (modèle "facture
+      // au succès" préservé). Couvre tous les échecs (returns internes + throws).
+      const g = getGeneration(id);
+      if (!g || g.status !== "done") refundSpend(input.user_id, cost_est);
+    });
 
   return getGeneration(id)!;
 }
@@ -301,7 +311,8 @@ async function runPipeline(
   }
 
   const cost_est = estimateCost(model, input.duration_s);
-  recordSpend(input.user_id, cost_est);
+  // Coût déjà RÉSERVÉ atomiquement à l'entrée (generate → reserveSpend). On ne
+  // re-débite plus ici (sinon double comptage) ; le succès "valide" la réservation.
   insertAuditEvent("media.generate.success", "media.gateway", {
     id,
     user_id: input.user_id,

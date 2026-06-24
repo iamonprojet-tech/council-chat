@@ -141,16 +141,21 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     // un POST vide reprenait une action high-risk en pause).
     const decision = normalizeApprovalDecision(b.decision);
 
+    // Résout le driver AVANT de consommer le confirm (fix audit) : la reprise
+    // (approuvée comme refusée) a besoin du driver. Si on consommait le confirm
+    // d'abord puis tombait en 503 driver, le retry échouerait en "already
+    // approved" et le run resterait coincé en needs_confirm. Check instantané
+    // (env), aucune dépendance à l'état du run.
+    const driver = resolveDriver();
+    if (!driver) {
+      return reply.code(503).send({ ok: false, error: "driver agentique indisponible (clé OpenRouter)." });
+    }
+
     // Consomme le pending_confirm (state machine human-confirm) — même API que
     // /api/tools/confirm et /api/workflows/:id/approve.
     const dec = decideConfirm(run.confirm_id, user_id, decision);
     if (!dec.ok) {
       return reply.code(400).send({ ok: false, error: dec.error, final: dec.final });
-    }
-
-    const driver = resolveDriver();
-    if (!driver) {
-      return reply.code(503).send({ ok: false, error: "driver agentique indisponible (clé OpenRouter)." });
     }
 
     // Reprend la boucle depuis l'état persisté.

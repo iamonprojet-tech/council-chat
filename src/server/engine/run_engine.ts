@@ -400,7 +400,10 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
         if (fix.attempts > 0) {
           push(`\n   ↳ auto-fix : ${fix.attempts} tentative(s) → ${fix.outcome === "pass" ? "✅ vert" : "toujours rouge, livraison gatée (revue humaine)"}.`);
         }
-        const finalOk = fix.verify?.ok ?? true;
+        // verify null (jamais lancé / aborté avant le 1er run) = PAS un succès :
+        // statut de phase "error", pas un "done" trompeur (fix audit, cosmétique —
+        // ne gate pas la livraison qui dépend d'execOk).
+        const finalOk = fix.verify?.ok ?? false;
         opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: finalOk ? "done" : "error" });
       } catch (err) {
         insertAuditEvent("engine.verify_error", "engine", { run_id: run.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });

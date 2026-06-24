@@ -76,6 +76,27 @@ test("budget checkBudget rejects over monthly cap", () => {
   assert.match(c.reason ?? "", /monthly cap exceeded/);
 });
 
+test("budget reserveSpend : débite atomiquement et refuse au-delà du cap (fix TOCTOU)", () => {
+  bud.setCaps("bibi", { daily_cap_usd: 5, monthly_cap_usd: 100 });
+  const r1 = bud.reserveSpend("bibi", 3);
+  assert.equal(r1.allow, true);
+  assert.equal(bud.getBudget("bibi").spent_today_usd, 3);
+  // 2e réservation qui dépasserait le cap (3+3 > 5) → refus SANS débit.
+  const r2 = bud.reserveSpend("bibi", 3);
+  assert.equal(r2.allow, false);
+  assert.match(r2.reason ?? "", /daily cap exceeded/);
+  assert.equal(bud.getBudget("bibi").spent_today_usd, 3, "aucun débit sur réservation refusée");
+});
+
+test("budget refundSpend : rembourse et clampe à 0", () => {
+  bud.setCaps("bibi", { daily_cap_usd: 100, monthly_cap_usd: 100 });
+  bud.reserveSpend("bibi", 4);
+  bud.refundSpend("bibi", 4);
+  assert.equal(bud.getBudget("bibi").spent_today_usd, 0);
+  bud.refundSpend("bibi", 4); // double-refund ne descend pas sous 0
+  assert.equal(bud.getBudget("bibi").spent_today_usd, 0);
+});
+
 test("service.generate (mock mode) inserts queued row", async () => {
   bud.setCaps("bibi", { daily_cap_usd: 100, monthly_cap_usd: 100 });
   const g = await svc.generate({

@@ -185,13 +185,20 @@ export async function* runCliStream(
   });
   if (opts.input !== undefined) child.stdin.end(opts.input);
   else child.stdin.end();
+  let stdoutEnded = false;
   try {
     for await (const buf of child.stdout as AsyncIterable<Buffer>) {
       produced = true;
       yield buf.toString();
     }
+    stdoutEnded = true; // stdout fermé naturellement → process en fin de vie.
   } finally {
     if (timer) clearTimeout(timer);
+    // Abandon PRÉCOCE du générateur (throw du consumer, abort, .return()) : la
+    // boucle sort sans que stdout soit fermé → le child garde son SIGTERM perdu
+    // (le timer est clear). On tue l'arbre pour ne pas laisser de process orphelin
+    // (fix audit). En complétion normale, on laisse le handler `close` lire le code.
+    if (!stdoutEnded) killTree(child.pid);
   }
   // stdout fermé : on attend le code de sortie (ou une erreur de spawn).
   const code: number | null =

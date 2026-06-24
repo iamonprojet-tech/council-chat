@@ -155,6 +155,46 @@ export function checkBudget(user_id: string, cost_usd: number): BudgetCheck {
   return { allow: true, budget: b };
 }
 
+/**
+ * RÉSERVE atomiquement le coût AVANT la génération (fix audit TOCTOU).
+ * `checkBudget` (lecture) puis `recordSpend` (écriture, minutes plus tard)
+ * laissaient N requêtes concurrentes passer toutes le cap. Ici l'UPDATE
+ * conditionnel `WHERE spent+cost <= cap` est atomique : une seule transaction
+ * SQLite gagne la capacité restante, les autres voient changes=0 (refus).
+ * Rembourser via `refundSpend` si la génération échoue (modèle "facture au succès").
+ */
+export function reserveSpend(user_id: string, cost_usd: number): BudgetCheck {
+  const b = ensureBudget(user_id); // applique d'abord les resets jour/mois
+  const res = db
+    .prepare(
+      `UPDATE media_budget
+       SET spent_today_usd = spent_today_usd + ?, spent_month_usd = spent_month_usd + ?
+       WHERE user_id = ?
+         AND spent_today_usd + ? <= daily_cap_usd
+         AND spent_month_usd + ? <= monthly_cap_usd`,
+    )
+    .run(cost_usd, cost_usd, user_id, cost_usd, cost_usd);
+  if (res.changes === 0) {
+    const reason =
+      b.spent_today_usd + cost_usd > b.daily_cap_usd
+        ? `daily cap exceeded (${(b.spent_today_usd + cost_usd).toFixed(2)} > ${b.daily_cap_usd})`
+        : `monthly cap exceeded (${(b.spent_month_usd + cost_usd).toFixed(2)} > ${b.monthly_cap_usd})`;
+    return { allow: false, reason, budget: b };
+  }
+  return { allow: true, budget: getBudget(user_id) };
+}
+
+/** Rembourse une réservation (génération échouée). Ne descend jamais sous 0. */
+export function refundSpend(user_id: string, cost_usd: number): BudgetRow {
+  db.prepare(
+    `UPDATE media_budget
+     SET spent_today_usd = MAX(0, spent_today_usd - ?),
+         spent_month_usd = MAX(0, spent_month_usd - ?)
+     WHERE user_id = ?`,
+  ).run(cost_usd, cost_usd, user_id);
+  return getBudget(user_id);
+}
+
 /** Inscrit le cost après génération (succès ou échec de l'invocation). */
 export function recordSpend(user_id: string, cost_usd: number): BudgetRow {
   ensureBudget(user_id);
