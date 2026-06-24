@@ -34,6 +34,7 @@ import {
   createPendingConfirm,
   decideConfirm,
   getPendingConfirm,
+  consumeApprovedConfirm,
   listPendingForUser,
   verifyArgsSignature,
 } from "./human_confirm.ts";
@@ -307,6 +308,13 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
           ok: false,
           error: "args mismatch with original confirm",
         });
+      }
+      // CONSOMME le confirm AVANT le dispatch (fix audit replay) : single-use
+      // atomique (approved → used). Un rejeu du même confirm_id obtient changes=0
+      // → 403. Fail-closed : si non consommable, on ne dispatche pas.
+      const consumed = consumeApprovedConfirm(b.confirm_id, identity.user_id);
+      if (!consumed.ok) {
+        return reply.code(403).send({ ok: false, error: consumed.error });
       }
     }
 

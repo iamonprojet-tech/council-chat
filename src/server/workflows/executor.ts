@@ -77,8 +77,15 @@ async function invokeTool(
   tool_id: string,
   args: Record<string, unknown>,
   ctx: { user_id: string; conversation_id: string },
+  test_mode: boolean,
 ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
-  if (MOCK_MODE()) {
+  // FIX AUDIT (test_mode bypass) : un workflow test_mode est un DRY-RUN. Avant,
+  // test_mode sautait la confirmation humaine (checkpoints.ts) MAIS invokeTool
+  // dispatchait quand même EN LIVE (mock seulement si BOBY_WORKFLOWS_MOCK=1) →
+  // des steps Slack/Telegram/write s'exécutaient sans approbation. On force donc
+  // le mock pour test_mode (comme agentic/engine) : aucun effet de bord réel,
+  // sauter le confirm devient inoffensif.
+  if (MOCK_MODE() || test_mode) {
     // Mode mock pour CI/tests offline : retourne un résultat synthétique.
     return {
       ok: true,
@@ -125,8 +132,9 @@ async function invokeStepWithSafety(opts: {
   spec: WorkflowStepSpec;
   priorResults: Record<number, unknown>;
   user_id: string;
+  test_mode: boolean;
 }): Promise<{ ok: true; data: unknown } | { ok: false; error: string; safety_blocked?: boolean }> {
-  const { workflow_id, s, spec, priorResults, user_id } = opts;
+  const { workflow_id, s, spec, priorResults, user_id, test_mode } = opts;
   const args = resolveArgs(spec.args, priorResults);
 
   // Safety hook ASI01 — defense-in-depth après approve (cf. Brief 3 bloquant #1).
@@ -172,7 +180,7 @@ async function invokeStepWithSafety(opts: {
     const result = await invokeTool(s.tool_id, args, {
       user_id,
       conversation_id: `workflow:${workflow_id}`,
-    });
+    }, test_mode);
     if (result.ok) {
       updateStep(workflow_id, s.step_index, {
         status: "done",
@@ -242,6 +250,15 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
   }
   if (wf.status === "failed") {
     return { ok: false, workflow: wf, error: "workflow already failed" };
+  }
+  // Anti-double-dispatch (fix audit) : un workflow déjà "running" = appel
+  // concurrent (retry réseau, double /execute, /approve + retry). No-op idempotent.
+  // execute() passe "planned"→"running" de façon SYNCHRONE avant son 1er await
+  // (et marque les steps "running" de même) → ce garde attrape tout 2e appel
+  // avant qu'il puisse re-dispatcher un step à effet de bord externe. Le resume
+  // après pause tourne en statut "paused" (pas "running"), donc non impacté.
+  if (wf.status === "running") {
+    return { ok: true, workflow: wf };
   }
   // KILL-SWITCH GLOBAL (autonomy.halt) — audit Codex CRITICAL : un workflow
   // approuvé exécute des tools de façon autonome ; refuse de (re)lancer si halt.
@@ -447,6 +464,7 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
         spec: v.spec,
         priorResults,
         user_id: wf!.user_id,
+        test_mode: wf!.test_mode,
       }),
     );
     const results = await Promise.all(invocations);

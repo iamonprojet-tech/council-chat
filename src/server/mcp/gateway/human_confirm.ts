@@ -10,7 +10,10 @@ import { getGatewayMasterKey } from "./credentials.ts";
 
 const TTL_MS = 15 * 60 * 1000;
 
-export type ConfirmStatus = "pending" | "approved" | "denied" | "expired";
+// "used" = confirm approuvé PUIS consommé par un invoke réussi → terminal, non
+// rejouable (fix audit : avant, /api/tools/invoke ne consommait pas le confirm,
+// donc le même confirm_id rejouait l'action high-risk indéfiniment).
+export type ConfirmStatus = "pending" | "approved" | "denied" | "expired" | "used";
 
 export interface PendingConfirm {
   id: string;
@@ -206,6 +209,30 @@ export function decideConfirm(
     risk_level: current.risk_level,
   });
   return { ok: true, final: decision };
+}
+
+/**
+ * CONSOMME atomiquement un confirm approuvé (transition approved → used) au
+ * moment où /api/tools/invoke s'en sert (fix audit replay). Single-use : seul le
+ * 1er invoke gagne (UPDATE ... WHERE status='approved'), tout rejeu obtient
+ * changes=0 → refus. Doit être appelé APRÈS la vérif user/tool/args-signature,
+ * AVANT le dispatch. Échec ⇒ ne pas dispatcher (fail-closed).
+ */
+export function consumeApprovedConfirm(
+  id: string,
+  user_id: string,
+): { ok: boolean; error?: string } {
+  const res = db
+    .prepare(
+      "UPDATE tools_pending_confirm SET status='used' WHERE id=? AND user_id=? AND status='approved'",
+    )
+    .run(id, user_id);
+  if (res.changes === 0) {
+    const latest = getPendingConfirm(id);
+    return { ok: false, error: `confirm non consommable (status=${latest?.status ?? "introuvable"})` };
+  }
+  insertAuditEvent("mcp.tool.confirm.consume", "mcp.gateway", { confirm_id: id, user_id });
+  return { ok: true };
 }
 
 export function listPendingForUser(user_id: string): PendingConfirm[] {

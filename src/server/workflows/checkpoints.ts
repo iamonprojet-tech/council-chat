@@ -72,7 +72,9 @@ export function isApproved(confirm_id: string, user_id: string): boolean {
   return c.status === "approved";
 }
 
-export function isDecided(confirm_id: string): "approved" | "denied" | "expired" | "pending" | null {
+export function isDecided(
+  confirm_id: string,
+): "approved" | "denied" | "expired" | "pending" | "used" | null {
   const c = getPendingConfirm(confirm_id);
   if (!c) return null;
   return c.status;
