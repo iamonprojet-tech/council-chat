@@ -17,6 +17,7 @@ import { readFileSync, existsSync } from "node:fs";
 // la même API que /api/tools/confirm (decideConfirm).
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { hashSteps, type ProposedStep } from "./proposal.ts";
+import { normalizeApprovalDecision } from "../approval_decision.ts";
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -83,8 +84,9 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       const wf = getWorkflow(id);
       if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
 
-      const decisionNorm =
-        b.decision === "denied" || b.decision === "reject" ? "denied" : "approved";
+      // FAIL-CLOSED (fix audit) : helper partagé — n'approuve que sur "approved"/
+      // "approve" explicite (avant : tout sauf "denied"/"reject" → approved).
+      const decisionNorm = normalizeApprovalDecision(b.decision);
 
       // -- Chemin v0.93.0 : workflow proposé par IA en attente d'approbation --
       if (wf.status === "pending_approval") {

@@ -17,6 +17,7 @@
 
 import { spawn } from "node:child_process";
 import { createJob } from "../jobs/store.ts";
+import { safeEnv, ENV_PROFILES } from "../connectors/process.ts";
 import { isEngineTelegramEnabled } from "../engine/config.ts";
 import { runEngineFromTelegram } from "./engine_bridge.ts";
 import type { TelegramClient } from "./client.ts";
@@ -259,7 +260,10 @@ function spawnClaudeCapture(
       claudeBin,
       ["--print", prompt],
       {
-        env: { ...process.env, HOME: process.env.HOME ?? "/home/ubuntu" },
+        // safeEnv (allowlist) : exclut BOBY_GATEWAY_KEY + *_API_KEY réservés au
+        // runner — sinon `{...process.env}` les fuitait au subprocess nourri de
+        // texte conversationnel non fiable (fix audit, même que council.ts).
+        env: safeEnv(ENV_PROFILES.claude),
         stdio: ["ignore", "pipe", "pipe"],
       },
     );

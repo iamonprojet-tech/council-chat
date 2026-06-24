@@ -86,6 +86,7 @@ import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
+import { normalizeApprovalDecision } from "./approval_decision.ts";
 import { registerEditorRoutes } from "./editor/routes.ts";
 import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
@@ -1648,7 +1649,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!confirm_id) {
       return reply.code(400).send({ ok: false, error: "confirm_id requis (workflow sans pending)" });
     }
-    const decision = b.decision === "denied" ? "denied" : "approved";
+    // FAIL-CLOSED (fix audit) : helper partagé — n'approuve que sur "approved"
+    // explicite (avant : tout sauf "denied" → approved, donc ce relai
+    // conversation approuvait un step sur POST malformé).
+    const decision = normalizeApprovalDecision(b.decision);
     const r = _decideConfirm(confirm_id, wf.user_id, decision);
     insertAuditEvent("conversation.workflow.approve", "user", {
       conversationId,

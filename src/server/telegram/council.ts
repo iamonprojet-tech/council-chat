@@ -15,6 +15,7 @@
 import { spawn } from "node:child_process";
 import type { TelegramClient } from "./client.ts";
 import { appendChatMessage, getRecentChatMessages, formatHistoryForPrompt, type ChatHistoryEntry } from "./history.ts";
+import { safeEnv, ENV_PROFILES } from "../connectors/process.ts";
 
 const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
 const DEFAULT_CODEX_BIN = "/usr/bin/codex";
@@ -153,20 +154,23 @@ function runAgentBinary(agent: CouncilAgent, prompt: string): Promise<string> {
   // texte, pas d'écriture de fichiers. Les tools restent skip en --print.
   if (agent === "claude") {
     const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
-    return spawnCapture(bin, ["--print", prompt], timeoutMs);
+    return spawnCapture(bin, ["--print", prompt], timeoutMs, safeEnv(ENV_PROFILES.claude));
   }
   if (agent === "codex") {
     const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
     // codex exec sans --full-auto = mode read-only, pas d'écriture.
-    return spawnCapture(bin, ["exec", prompt], timeoutMs);
+    return spawnCapture(bin, ["exec", prompt], timeoutMs, safeEnv(ENV_PROFILES.codex));
   }
   return Promise.reject(new Error(`agent inconnu: ${agent}`));
 }
 
-function spawnCapture(bin: string, args: string[], timeoutMs: number): Promise<string> {
+// env : passé par l'appelant via safeEnv(ENV_PROFILES.*) — allowlist qui exclut
+// BOBY_GATEWAY_KEY et les *_API_KEY réservés au runner (fix audit : `{...process.env}`
+// fuitait la master key + clés API dans le subprocess nourri de texte conversationnel).
+function spawnCapture(bin: string, args: string[], timeoutMs: number, env: NodeJS.ProcessEnv): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(bin, args, {
-      env: { ...process.env, HOME: process.env.HOME ?? "/home/ubuntu" },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
