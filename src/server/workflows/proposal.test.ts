@@ -38,6 +38,12 @@ test("parseWorkflowProposal: args input_step absent de depends_on → rejet (fix
     { step: 2, tool_id: "t.b", args: { input_step: 1 }, depends_on: [1] },
   ]));
   assert.ok(good !== null && good.ok === true, "doit être accepté");
+  // STRICT (cross-review) : input_step=true ne doit PAS être coercé en 1.
+  const coerced = parseWorkflowProposal(wf([
+    { step: 1, tool_id: "t.a", args: {}, depends_on: [] },
+    { step: 2, tool_id: "t.b", args: { input_step: true }, depends_on: [1] },
+  ]));
+  assert.ok(coerced !== null && coerced.ok === false, "input_step=true doit être rejeté (pas de coercition)");
 });
 
 test("parseWorkflowProposal: aucun bloc → null", () => {

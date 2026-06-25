@@ -176,7 +176,14 @@ export function parseWorkflowProposal(text: string): ParseResult | null {
   for (const s of validatedSteps) {
     for (const key of ["input_step", "text_from_step"] as const) {
       if (!(key in s.args)) continue;
-      const ref = typeof s.args[key] === "number" ? (s.args[key] as number) : Number(s.args[key]);
+      const v = s.args[key];
+      // STRICT (cross-review) : seulement un entier numérique OU une string
+      // strictement numérique. Number() coercerait true→1, null/""→0 et laisserait
+      // passer un ref malformé. On refuse boolean/null/objet/string non-numérique.
+      const ref =
+        typeof v === "number" && Number.isInteger(v) ? v
+        : typeof v === "string" && /^\d+$/.test(v) ? Number(v)
+        : NaN;
       if (!Number.isInteger(ref)) {
         return { ok: false, reason: `step ${s.step}.args.${key} doit être un entier (index de step)` };
       }
