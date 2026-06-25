@@ -18,6 +18,16 @@ beforeEach(() => {
   cred._resetKeyCacheForTest();
 });
 
+test("consumeOAuthState: expires_at corrompu (Date.parse NaN) → rejet fail-closed (fix audit)", () => {
+  const st = store.createOAuthState({
+    user_id: "bibi", provider: "github", redirect_uri: "https://x/cb", scopes: ["repo"],
+  });
+  // Corrompt la date d'expiration : Date.parse(...) renvoie NaN, et `NaN <= now`
+  // était false → l'état contournait l'expiration. Doit désormais être rejeté.
+  db.prepare("UPDATE oauth_states SET expires_at = ? WHERE state = ?").run("pas-une-date", st.state);
+  assert.equal(store.consumeOAuthState(st.state, "github"), null);
+});
+
 test("oauth store encrypts token set and reads it back", async () => {
   store.storeTokens("bibi", "github", {
     access_token: "gho_plaintext_should_not_appear",

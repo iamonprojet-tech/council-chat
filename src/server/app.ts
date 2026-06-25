@@ -1275,10 +1275,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       if (err instanceof WriteRefusedError) {
         return reply.code(403).send({ error: err.reason, detail: err.detail });
       }
-      return reply.code(500).send({
-        error: "command runner échoué",
-        detail: err instanceof Error ? err.message : String(err),
-      });
+      // Détail loggé serveur, générique au client (fix audit info-disclosure).
+      log("error", { msg: "command.runner.failed", error: err instanceof Error ? err.message : String(err) });
+      return reply.code(500).send({ error: "command runner échoué", detail: "internal error" });
     }
   });
 
@@ -1310,10 +1309,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       if (err instanceof CouncilAlreadyInFlightError) {
         return reply.code(409).send({ error: "review déjà en cours pour ce patch" });
       }
-      return reply.code(500).send({
-        error: "council review échoué",
-        detail: err instanceof Error ? err.message : String(err),
-      });
+      log("error", { msg: "council.review.failed", error: err instanceof Error ? err.message : String(err) });
+      return reply.code(500).send({ error: "council review échoué", detail: "internal error" });
     }
   });
 
@@ -1357,10 +1354,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       if (err instanceof PatchApplyError) {
         return reply.code(409).send({ error: err.reason, detail: err.detail });
       }
-      return reply.code(500).send({
-        error: "apply échoué",
-        detail: err instanceof Error ? err.message : String(err),
-      });
+      log("error", { msg: "patch.apply.failed", error: err instanceof Error ? err.message : String(err) });
+      return reply.code(500).send({ error: "apply échoué", detail: "internal error" });
     }
   });
 
@@ -1426,7 +1421,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       status: typeof q.status === "string" && q.status.length > 0
         ? (q.status as never)
         : undefined,
-      limit: typeof q.limit === "string" ? parseInt(q.limit, 10) : undefined,
+      limit: typeof q.limit === "string" && Number.isFinite(parseInt(q.limit, 10)) ? parseInt(q.limit, 10) : undefined,
     });
     return { items };
   });
@@ -1478,7 +1473,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       status: typeof q.status === "string" && q.status.length > 0
         ? (q.status as never)
         : undefined,
-      limit: typeof q.limit === "string" ? parseInt(q.limit, 10) : undefined,
+      limit: typeof q.limit === "string" && Number.isFinite(parseInt(q.limit, 10)) ? parseInt(q.limit, 10) : undefined,
     });
     return { items, ftsAvailable: memoryStatus().ftsAvailable };
   });
@@ -1494,8 +1489,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const q = (req.query ?? {}) as { q?: string; maxItems?: string; maxChars?: string };
     const pack = getMemoryContextForProject(id, {
       query: typeof q.q === "string" ? q.q : undefined,
-      maxItems: typeof q.maxItems === "string" ? parseInt(q.maxItems, 10) : undefined,
-      maxChars: typeof q.maxChars === "string" ? parseInt(q.maxChars, 10) : undefined,
+      maxItems: typeof q.maxItems === "string" && Number.isFinite(parseInt(q.maxItems, 10)) ? parseInt(q.maxItems, 10) : undefined,
+      maxChars: typeof q.maxChars === "string" && Number.isFinite(parseInt(q.maxChars, 10)) ? parseInt(q.maxChars, 10) : undefined,
       touch: false, // /context endpoint = preview pour Bibi, pas un usage prompt réel
     });
     return {

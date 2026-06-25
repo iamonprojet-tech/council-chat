@@ -13,6 +13,7 @@
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { handleMissingTool } from "./discovery.ts";
 import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
+import { consumeApprovedConfirm } from "../mcp/gateway/human_confirm.ts";
 import { appendAudit } from "./audit_log.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
@@ -392,6 +393,13 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
       if (effectiveSpec.requires_confirm && !wf.test_mode && wf.confirm_id && wf.current_step === s.step_index) {
         const decision = isDecided(wf.confirm_id);
         if (decision === "approved") {
+          // CONSOMME le confirm (approved → used) avant de l'utiliser — fix audit
+          // replay : sans ça, le confirm restait "approved" et pouvait être rejoué
+          // via /api/tools/invoke (même classe que F2). Fail-closed si déjà consommé.
+          const consumed = consumeApprovedConfirm(wf.confirm_id, wf.user_id);
+          if (!consumed.ok) {
+            return { ok: false, workflow: getWorkflow(workflow_id)!, error: consumed.error ?? "confirm non consommable" };
+          }
           appendAudit({
             ts: new Date().toISOString(),
             workflow_id,

@@ -29,7 +29,7 @@ import type { ToolDriver } from "./driver.ts";
 import type { PendingState, PersistedToolCall } from "./store.ts";
 import { insertAuditEvent } from "../db.ts";
 import { log } from "../logger.ts";
-import { scanToolOutput, neutralizeToolOutput } from "../security/tool_output_guard.ts";
+import { scanToolOutput, neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "../security/tool_output_guard.ts";
 import { estimateCallCostUsd, getRunCostCapUsd } from "./cost.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 
@@ -289,7 +289,11 @@ function pushToolObservation(
     log("security", { event: "tool_output_flagged", source: "agentic", tool_id, verdict: scan.verdict });
   }
   const safe = neutralizeToolOutput(serialized, scan);
-  state.messages.push({ role: "tool", tool_call_id: tc.id, content: safe.slice(0, TOOL_RESULT_CHAR_CAP) });
+  // Préfixe de défense structurelle (fix audit) : marque la sortie d'outil comme
+  // NON FIABLE pour le LLM, comme orchestrator.ts / engine/autofix.ts / council.
+  // La boucle agentique l'omettait (seuls scan+neutralize étaient appliqués).
+  const guarded = `${UNTRUSTED_TOOL_OUTPUT_GUARD}\n\n${safe}`;
+  state.messages.push({ role: "tool", tool_call_id: tc.id, content: guarded.slice(0, TOOL_RESULT_CHAR_CAP) });
 }
 
 /** Résolution + ASI01 + dispatch d'UN appel d'outil déjà décompté (reprise). */

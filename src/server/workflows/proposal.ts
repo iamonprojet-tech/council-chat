@@ -170,6 +170,29 @@ export function parseWorkflowProposal(text: string): ParseResult | null {
     }
   }
 
+  // Cohérence args↔depends_on (fix audit) : une step qui référence la sortie d'une
+  // autre via `input_step`/`text_from_step` DOIT la déclarer dans depends_on. Sinon
+  // resolveArgs() substituait silencieusement "" (perte de données silencieuse).
+  for (const s of validatedSteps) {
+    for (const key of ["input_step", "text_from_step"] as const) {
+      if (!(key in s.args)) continue;
+      const v = s.args[key];
+      // STRICT (cross-review) : seulement un entier numérique OU une string
+      // strictement numérique. Number() coercerait true→1, null/""→0 et laisserait
+      // passer un ref malformé. On refuse boolean/null/objet/string non-numérique.
+      const ref =
+        typeof v === "number" && Number.isInteger(v) ? v
+        : typeof v === "string" && /^\d+$/.test(v) ? Number(v)
+        : NaN;
+      if (!Number.isInteger(ref)) {
+        return { ok: false, reason: `step ${s.step}.args.${key} doit être un entier (index de step)` };
+      }
+      if (!s.depends_on.includes(ref)) {
+        return { ok: false, reason: `step ${s.step}.args.${key}=${ref} référence une step absente de depends_on` };
+      }
+    }
+  }
+
   const payload_sha256 = sha256Hex(canonicalJson(validatedSteps));
   return {
     ok: true,

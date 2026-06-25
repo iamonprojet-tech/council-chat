@@ -9,7 +9,7 @@
 //    les rows insérées portent un préfixe `smoke:` dans le subject pour
 //    être nettoyables facilement si besoin.
 
-import { _resetAllowedChatIds, getAllowedChatIds, isChatAllowed, loadAllowedChatIds } from "./auth.ts";
+import { _resetAllowedChatIds, getAllowedChatIds, isChatAllowed, loadAllowedChatIds, loadAllowedUserIds, isApprovalActorAllowed } from "./auth.ts";
 import { _escapeMdForTest } from "./notify.ts";
 import { createApproval, decideApproval, getApproval, listRecentApprovals } from "./approvals.ts";
 
@@ -101,6 +101,25 @@ section("approvals : CRUD + atomic transitions");
   const recent = listRecentApprovals({ limit: 100 });
   const ours = recent.filter((r) => r.kind === "smoke");
   assert(ours.length >= 3, `≥3 approvals smoke listées (vu ${ours.length})`);
+}
+
+// ---------------------------------------------------------------------------
+section("auth.isApprovalActorAllowed (fix audit : authz user sur callbacks)");
+{
+  _resetAllowedChatIds();
+  // Sans TELEGRAM_ALLOWED_USER_IDS : seuls les chats PRIVÉS sont autorisés.
+  loadAllowedUserIds({ TELEGRAM_ALLOWED_USER_IDS: "" });
+  assert(isApprovalActorAllowed({ chatType: "private", userId: 7, chatId: 7 }) === true, "chat privé → autorisé");
+  assert(isApprovalActorAllowed({ chatType: "group", userId: 7, chatId: -100 }) === false, "groupe sans allowlist user → refusé");
+  assert(isApprovalActorAllowed({ chatType: "supergroup", userId: 7, chatId: -100 }) === false, "supergroup → refusé");
+}
+{
+  _resetAllowedChatIds();
+  // Avec allowlist user : seul l'utilisateur listé décide, même en groupe.
+  loadAllowedUserIds({ TELEGRAM_ALLOWED_USER_IDS: "42" });
+  assert(isApprovalActorAllowed({ chatType: "group", userId: 42, chatId: -100 }) === true, "user 42 listé → autorisé en groupe");
+  assert(isApprovalActorAllowed({ chatType: "group", userId: 99, chatId: -100 }) === false, "user 99 absent → refusé");
+  assert(isApprovalActorAllowed({ chatType: "private", userId: 99, chatId: 99 }) === false, "user 99 absent → refusé même en privé");
 }
 
 // ---------------------------------------------------------------------------
