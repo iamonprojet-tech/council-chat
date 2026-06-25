@@ -372,10 +372,16 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     envProfile = ENV_PROFILES.gemini;
   } else {
     cmd = CODEX;
+    // Prompt via STDIN (pas en argument positionnel) — fix audit F5 : un prompt
+    // positionnel après les flags peut, selon le parseur, être interprété comme
+    // un flag s'il commence par "--". `codex exec` sans positionnel lit stdin.
+    // Claude fait déjà ça ; gemini passe par `-p <val>` (consommé, donc sûr).
     args = ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-C",
-       wo.project_path, "--color", "never", prompt];
+       wo.project_path, "--color", "never"];
     envProfile = ENV_PROFILES.codex;
   }
+  // codex lit aussi son prompt sur stdin (comme claude) → arg-injection éliminée.
+  const promptViaStdin = isClaude || (!isClaude && !isGemini);
 
   // Env scoppé : claude voit ANTHROPIC_/CLAUDE_, codex voit OPENAI_/CODEX_,
   // gemini voit GEMINI_/GOOGLE_. Pas de fuite croisée entre fournisseurs.
@@ -431,7 +437,7 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
   };
   child.stdout?.on("data", pump("stdout"));
   child.stderr?.on("data", pump("stderr"));
-  if (isClaude) child.stdin?.end(prompt);
+  if (promptViaStdin) child.stdin?.end(prompt);
   else child.stdin?.end();
 
   const code: number | null = await new Promise((res) => {
@@ -523,9 +529,10 @@ async function verifyRun(
     } else {
       const r = await runCli(
         CODEX,
+        // Prompt via stdin (input), pas en positionnel — fix audit F5 (cf exec).
         ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C",
-         wo.project_path, "--color", "never", "--json", prompt],
-        { timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
+         wo.project_path, "--color", "never", "--json"],
+        { input: prompt, timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
       );
       verdict = extractCodexAnswer(r.stdout);
     }
