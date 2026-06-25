@@ -43,4 +43,51 @@ export function isChatAllowed(chatId: number, context: string): boolean {
 /** Pour les tests : reset le cache de whitelist. */
 export function _resetAllowedChatIds(): void {
   allowed = null;
+  allowedUsers = undefined;
+}
+
+// --- Autorisation au niveau UTILISATEUR (callbacks décisionnels) -----------
+// isChatAllowed authentifie le CHAT. En chat de GROUPE, TOUT membre peut cliquer
+// un bouton d'approbation → escalade (fix audit). On exige donc une autorisation
+// au niveau de l'utilisateur pour les actions décisionnelles (approve/reject).
+//   undefined = pas encore chargé ; null = env non défini.
+let allowedUsers: Set<number> | null | undefined;
+
+export function loadAllowedUserIds(env: NodeJS.ProcessEnv = process.env): Set<number> | null {
+  const raw = env.TELEGRAM_ALLOWED_USER_IDS ?? "";
+  if (!raw.trim()) {
+    allowedUsers = null;
+    return null;
+  }
+  allowedUsers = new Set(
+    raw.split(/[,\s]+/).map((s) => Number(s.trim())).filter((n) => Number.isInteger(n)),
+  );
+  return allowedUsers;
+}
+
+function getAllowedUserIds(): Set<number> | null {
+  if (allowedUsers === undefined) loadAllowedUserIds();
+  return allowedUsers ?? null;
+}
+
+/**
+ * `true` si l'utilisateur peut prendre une décision (approve/reject) depuis ce chat.
+ *  - TELEGRAM_ALLOWED_USER_IDS défini → cb.from.id doit y figurer.
+ *  - sinon (fail-closed sur les groupes) → on n'autorise QUE les chats privés
+ *    (chat.type === "private", où chat.id === from.id, déjà authentifié par
+ *    isChatAllowed). Un chat de groupe whitelisté ne suffit alors PAS.
+ * Loggue chaque rejet en audit.
+ */
+export function isApprovalActorAllowed(opts: { chatType: string; userId: number; chatId: number }): boolean {
+  const users = getAllowedUserIds();
+  const ok = users ? users.has(opts.userId) : opts.chatType === "private";
+  if (!ok) {
+    insertAuditEvent("telegram.unauthorized", "system", {
+      chat_id: opts.chatId,
+      user_id: opts.userId,
+      chat_type: opts.chatType,
+      context: "callback_actor",
+    });
+  }
+  return ok;
 }

@@ -2782,7 +2782,9 @@ export function listMemoryItemsRow(filter: ListMemoryItemsFilter): MemoryItem[] 
     where.push("kind = ?");
     args.push(filter.kind);
   }
-  const limit = Math.min(Math.max(filter.limit ?? 200, 1), 1000);
+  // NaN-safe (fix audit) : `NaN ?? 200` = NaN (NaN n'est ni null ni undefined) →
+  // "LIMIT NaN" interpolé = SQL invalide / 500. On retombe sur le défaut si non-fini.
+  const limit = Math.min(Math.max(Number.isFinite(filter.limit) ? (filter.limit as number) : 200, 1), 1000);
   const sql = `SELECT * FROM memory_items WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT ${limit}`;
   return db.prepare(sql).all(...args as never[]) as unknown as MemoryItem[];
 }
@@ -2836,7 +2838,7 @@ export function searchMemoryItemsRow(input: {
   status?: MemoryStatus | "all";
   limit?: number;
 }): MemoryItem[] {
-  const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
+  const limit = Math.min(Math.max(Number.isFinite(input.limit) ? (input.limit as number) : 50, 1), 200);
   const statusClause =
     input.status === undefined ? "AND mi.status = 'active'" :
     input.status === "all" ? "" :

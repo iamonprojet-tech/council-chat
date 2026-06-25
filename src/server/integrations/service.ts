@@ -106,22 +106,24 @@ export async function testConnection(
     return { ok: false, error: `integration status=${spec.status}` };
   }
   try {
-    let r: { ok: boolean; error?: string; details?: unknown };
+    // Pas de champ `details` (fix audit info-disclosure) : il renvoyait la réponse
+    // API brute (team_id/bot_id/factures…) au client. On ne garde que ok + error.
+    let r: { ok: boolean; error?: string };
     if (spec_id === "slack") {
       const tok = getCredentialValue(user_id, "slack", "bot_token");
       if (!tok) return { ok: false, error: "bot_token absent" };
       const resp = await slack.authTest(tok);
-      r = { ok: resp.ok, error: resp.error, details: resp };
+      r = { ok: resp.ok, error: resp.error };
     } else if (spec_id === "telegram") {
       const tok = getCredentialValue(user_id, "telegram", "bot_token");
       if (!tok) return { ok: false, error: "bot_token absent" };
       const resp = await telegram.getMe(tok);
-      r = { ok: resp.ok, error: resp.description, details: resp };
+      r = { ok: resp.ok, error: resp.description };
     } else if (spec_id === "pennylane") {
       const tok = getCredentialValue(user_id, "pennylane", "api_token");
       if (!tok) return { ok: false, error: "api_token absent" };
       const resp = await pennylane.listInvoices(tok, { limit: 1 });
-      r = { ok: resp.ok, error: resp.error, details: resp };
+      r = { ok: resp.ok, error: resp.error };
     } else {
       return { ok: false, error: "test not implemented for this spec" };
     }
@@ -132,7 +134,14 @@ export async function testConnection(
     });
     return r;
   } catch (err) {
-    return { ok: false, error: (err as Error).message };
+    // Erreur détaillée loggée côté serveur, message générique au client (fix audit) :
+    // évite de fuiter des traces réseau/SyntaxError révélant l'infra.
+    insertAuditEvent("integrations.test.error", "integrations", {
+      user_id,
+      integration_id: spec_id,
+      error: (err as Error)?.message ?? String(err),
+    });
+    return { ok: false, error: "integration test failed" };
   }
 }
 
@@ -209,6 +218,13 @@ export async function invokeTool(
     }
     return { ok: false, error: `tool ${input.tool_name} not handled for ${input.spec_id}` };
   } catch (err) {
-    return { ok: false, error: (err as Error).message };
+    // Détail loggé serveur, message générique au client (fix audit info-disclosure).
+    insertAuditEvent("integrations.invoke.error", "integrations", {
+      user_id: input.user_id,
+      integration_id: input.spec_id,
+      tool_name: input.tool_name,
+      error: (err as Error)?.message ?? String(err),
+    });
+    return { ok: false, error: "integration call failed" };
   }
 }

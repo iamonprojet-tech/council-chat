@@ -17,7 +17,7 @@ import {
   listAuditEvents,
 } from "../db.ts";
 import type { TelegramClient } from "./client.ts";
-import { isChatAllowed } from "./auth.ts";
+import { isChatAllowed, isApprovalActorAllowed } from "./auth.ts";
 import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
 import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts";
 import { createJob, listJobEvents, listRecentJobs } from "../jobs/store.ts";
@@ -218,6 +218,14 @@ async function handleCallback(
   if (!isChatAllowed(chatId, "callback")) {
     // On répond quand même au callback pour que Telegram cesse de retransmettre.
     await client.answerCallbackQuery({ callback_query_id: cb.id });
+    return;
+  }
+  // Autorisation au niveau UTILISATEUR (fix audit IDOR/escalade) : isChatAllowed
+  // n'authentifie que le chat ; dans un groupe whitelisté, tout membre pourrait
+  // approuver. On exige que l'acteur soit autorisé (TELEGRAM_ALLOWED_USER_IDS, ou
+  // à défaut chat privé uniquement).
+  if (!isApprovalActorAllowed({ chatType: cb.message?.chat.type ?? "", userId: cb.from.id, chatId })) {
+    await client.answerCallbackQuery({ callback_query_id: cb.id, text: "Non autorisé", show_alert: true });
     return;
   }
   const data = cb.data ?? "";

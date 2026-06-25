@@ -101,6 +101,11 @@ export function registerMediaRoutes(app: FastifyInstance): void {
     const id = (req.params as { id?: string }).id ?? "";
     const g = getGeneration(id);
     if (!g) return reply.code(404).send({ ok: false, error: "generation not found" });
+    // Ownership (fix audit IDOR) : getGeneration ne filtre pas par user_id → un
+    // autre user authentifié pourrait lire une génération en devinant l'UUID.
+    if (g.user_id !== userIdFromReq(req)) {
+      return reply.code(403).send({ ok: false, error: "forbidden" });
+    }
     return reply.send({ ok: true, generation: g });
   });
 
@@ -111,6 +116,11 @@ export function registerMediaRoutes(app: FastifyInstance): void {
       const id = (req.params as { id?: string }).id ?? "";
       const g = getGeneration(id);
       if (!g) return reply.code(404).send({ ok: false, error: "generation not found" });
+      // Ownership (fix audit IDOR) : sinon n'importe quel user authentifié
+      // télécharge le binaire d'autrui en devinant l'UUID.
+      if (g.user_id !== userIdFromReq(req)) {
+        return reply.code(403).send({ ok: false, error: "forbidden" });
+      }
       if (g.status !== "done") {
         return reply.code(409).send({ ok: false, error: `status=${g.status}` });
       }

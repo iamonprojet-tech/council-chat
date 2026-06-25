@@ -37,7 +37,10 @@ import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workor
 
 const CLAUDE = process.env.CLAUDE_CLI || "claude";
 const CODEX = process.env.CODEX_CLI || "codex";
-const GEMINI = process.env.GEMINI_CLI || "gemini";
+// Défaut "agy" (Antigravity CLI) — fix audit : aligné sur connectors/gemini-cli.ts
+// après la migration 2026-06-24 (Google a déprécié `gemini` pour les comptes
+// individuels). L'ancien défaut "gemini" cassait l'executor si GEMINI_CLI absent.
+const GEMINI = process.env.GEMINI_CLI || "agy";
 const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
 const HOST_EXECUTOR_PROD_OVERRIDE = "BOBY_EXECUTOR_ALLOW_HOST_IN_PROD";
 

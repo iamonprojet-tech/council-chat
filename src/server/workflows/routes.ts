@@ -48,12 +48,24 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
   // Exécute (synchroniquement) ; renvoie status final ou needs_human
   app.post("/api/workflows/:id/execute", async (req: FastifyRequest, reply: FastifyReply) => {
     const id = (req.params as { id?: string }).id ?? "";
+    // Ownership (fix audit IDOR) : seul le propriétaire peut exécuter — /approve
+    // vérifiait déjà wf.user_id, pas /execute ni /cancel (incohérence).
+    const wf = getWorkflow(id);
+    if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
+    if (wf.user_id !== userIdFromReq(req)) {
+      return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+    }
     const r = await execute(id);
     return reply.code(r.ok ? 200 : r.needs_human ? 202 : 400).send(r);
   });
 
   app.post("/api/workflows/:id/cancel", async (req: FastifyRequest, reply: FastifyReply) => {
     const id = (req.params as { id?: string }).id ?? "";
+    const wf = getWorkflow(id);
+    if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
+    if (wf.user_id !== userIdFromReq(req)) {
+      return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+    }
     const ok = cancel(id);
     return reply.send({ ok });
   });

@@ -165,7 +165,11 @@ export function consumeOAuthState(state: string, provider: OAuthProviderId): OAu
           expires_at: string;
         }
       | undefined;
-  if (!row || Date.parse(row.expires_at) <= Date.now()) return null;
+  // NaN-safe (fix audit) : Date.parse(invalide) = NaN, et `NaN <= now` est false →
+  // un expires_at corrompu contournait l'expiration. On exige une date finie
+  // (cohérent avec isStillValid plus bas qui utilise Number.isFinite). Fail-closed.
+  const expiresMs = row ? Date.parse(row.expires_at) : NaN;
+  if (!row || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) return null;
   const consumed = db
     .prepare("UPDATE oauth_states SET consumed_at = ? WHERE state = ? AND consumed_at IS NULL")
     .run(nowIso(), state);

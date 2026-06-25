@@ -13,7 +13,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -195,7 +195,11 @@ export function makeWriteKey(baseDir: string): (apiKey: string) => KeyFile {
     const path = join(dir, "key");
     const cleanup = () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* */ } };
     try {
-      writeFileSync(path, apiKey, { mode: 0o600 });
+      // O_CREAT|O_EXCL ("wx") : échoue si `path` préexiste (anti-symlink/race) —
+      // fix audit. Le dir est mkdtemp 0700 frais, donc la fenêtre est minime, mais
+      // on ferme la porte par construction plutôt que par hypothèse.
+      const fd = openSync(path, "wx", 0o600);
+      try { writeFileSync(fd, apiKey); } finally { closeSync(fd); }
       chmodSync(path, 0o600);
       return { path, cleanup };
     } catch (e) {

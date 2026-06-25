@@ -141,8 +141,13 @@ function tokenMatches(provided: string | string[] | undefined, expected: string)
  */
 function bearerMatches(provided: string | string[] | undefined, expected: string): boolean {
   if (typeof provided !== "string") return false;
+  // Schéma "Bearer" insensible à la casse (RFC 6750 §2.1) — fix audit : un client
+  // envoyant "bearer <token>" était rejeté à tort. On ne touche qu'au préfixe ;
+  // le token lui-même reste comparé tel quel (timing-safe via tokenMatches).
   const prefix = "Bearer ";
-  if (!provided.startsWith(prefix)) return false;
+  if (provided.length < prefix.length || provided.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) {
+    return false;
+  }
   return tokenMatches(provided.slice(prefix.length), expected);
 }
 
