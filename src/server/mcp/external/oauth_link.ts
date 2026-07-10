@@ -31,14 +31,42 @@ export function oauthProviderForServer(server: MCPExternalServerRow): OAuthProvi
 }
 
 /**
+ * L'endpoint du serveur pointe-t-il vers l'origine canonique du provider OAuth ?
+ *
+ * Sans cette liaison, un serveur enregistré avec un id de provider (ex.
+ * "higgsfield") mais un endpoint arbitraire recevrait le bearer OAuth live de
+ * ce provider (exfil de token — audit H2). L'origine canonique = origine
+ * (scheme+host+port) de l'authorization_url du provider (== origine de son
+ * endpoint MCP). Comparaison d'origine EXACTE :
+ *   - le suffixe piégé "mcp.higgsfield.ai.evil.com" ne matche pas (host) ;
+ *   - un port non canonique "mcp.higgsfield.ai:9999" ne matche pas (port) ;
+ *   - le cleartext "http://mcp.higgsfield.ai" ne matche pas (scheme) → le
+ *     bearer OAuth n'est jamais envoyé en clair.
+ */
+function endpointMatchesProviderOrigin(endpoint: string, provider: OAuthProviderId): boolean {
+  const def = getOAuthProvider(provider);
+  if (!def) return false;
+  try {
+    return new URL(endpoint).origin === new URL(def.authorization_url).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Résout le bearer token à utiliser pour ce serveur MCP externe.
- * - serveur OAuth → token valide du store (refresh auto), sinon null
- *   (le connect échouera explicitement → invite à (re)connecter l'OAuth) ;
+ * - serveur OAuth (endpoint == origine canonique du provider) → token valide du
+ *   store (refresh auto), sinon null (le connect échouera explicitement → invite
+ *   à (re)connecter l'OAuth) ;
+ * - serveur OAuth dont l'endpoint ne matche pas l'origine du provider → null :
+ *   on ne relâche JAMAIS le token vivant vers un hôte/port/scheme tiers
+ *   (audit H2, exfil) ;
  * - serveur statique → token chiffré déchiffré.
  */
 export async function resolveMcpExternalToken(server: MCPExternalServerRow): Promise<string | null> {
   const provider = oauthProviderForServer(server);
   if (provider) {
+    if (!endpointMatchesProviderOrigin(server.endpoint, provider)) return null;
     const tokens = await getValidToken(OAUTH_USER, provider);
     return tokens?.access_token ?? null;
   }
