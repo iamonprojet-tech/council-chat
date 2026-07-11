@@ -14,6 +14,8 @@ export interface MCPExternalClientOptions {
   maxOutputBytes?: number;
   /** Tests d'intégration uniquement : autorise un endpoint loopback/privé. */
   allowInternalEndpoint?: boolean;
+  /** Injection fetch pour tests (défaut : global fetch). */
+  fetchImpl?: typeof fetch;
 }
 
 export interface MCPToolDefinition {
@@ -54,6 +56,9 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 // réel peut être volumineux (ex. Higgsfield = 35 outils ≈ 274 Ko en SSE) tout en
 // restant borné. Override possible par serveur via options.maxOutputBytes.
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
+// Cap de redirections suivies manuellement (cf. requestHttp). Aligné sur
+// media/storage.ts. Chaque hop est revalidé contre la garde SSRF.
+const MAX_HTTP_REDIRECTS = 5;
 
 // Handshake MCP (stdio) : un serveur conforme (FastMCP, etc.) refuse toute
 // requête `tools/list`/`tools/call` AVANT la séquence d'initialisation
@@ -81,6 +86,7 @@ export class MCPExternalClient {
   private readonly pending = new Map<number, PendingRpc>();
   private lastStderr = "";
   private readonly allowInternalEndpoint: boolean;
+  private readonly fetchImpl: typeof fetch;
 
   constructor(options: MCPExternalClientOptions) {
     this.transport = options.transport;
@@ -90,6 +96,7 @@ export class MCPExternalClient {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     this.allowInternalEndpoint = options.allowInternalEndpoint ?? false;
+    this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
   async connect(): Promise<{ ok: boolean; error?: string }> {
@@ -288,12 +295,7 @@ export class MCPExternalClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const res = await fetch(this.endpoint, {
-        method: "POST",
-        headers: this.httpHeaders(),
-        body: JSON.stringify(req),
-        signal: controller.signal,
-      });
+      const res = await this.fetchWithSafeRedirects(JSON.stringify(req), controller.signal);
       const text = await readResponseTextCapped(res, this.maxOutputBytes);
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${text.slice(0, 500)}`);
@@ -313,6 +315,50 @@ export class MCPExternalClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * POST vers l'endpoint en suivant les redirects MANUELLEMENT.
+   *
+   * `fetch` en `redirect:"follow"` (défaut) laisserait un serveur MCP public
+   * rediriger boby vers une adresse interne (loopback, IMDS 169.254.169.254,
+   * mesh Tailscale) via un simple 3xx : la garde SSRF ne valide que l'URL
+   * initiale au connect (audit H1). On revalide donc CHAQUE hop avant de le
+   * suivre. L'endpoint configuré peut être interne (opt-in test
+   * allowInternalEndpoint) mais une cible de redirection est une donnée non
+   * fiable → toujours strictement validée.
+   *
+   * Un redirect ne peut rester QUE sur l'origine configurée (scheme+host+port).
+   * Une cible cross-origin est refusée : sinon le corps JSON-RPC (args d'outils,
+   * prompts) ET le bearer partiraient vers un hôte tiers — c'est précisément le
+   * vecteur redirect-SSRF/exfil (audit H1/H2). Un endpoint MCP est fixe ;
+   * l'opérateur enregistre l'URL finale plutôt que de compter sur un redirect.
+   */
+  private async fetchWithSafeRedirects(body: string, signal: AbortSignal): Promise<Response> {
+    const headers = this.httpHeaders();
+    let current = this.endpoint;
+    for (let hop = 0; hop <= MAX_HTTP_REDIRECTS; hop++) {
+      // Tous les hops partagent l'origine de l'endpoint (une cible cross-origin
+      // est refusée plus bas) → même politique allowInternal qu'au connect : un
+      // redirect same-origin sur un serveur de test interne reste valide.
+      await assertPublicHttpUrl(current, { allowInternal: this.allowInternalEndpoint });
+      const res = await this.fetchImpl(current, {
+        method: "POST",
+        headers,
+        body,
+        redirect: "manual",
+        signal,
+      });
+      if (res.status < 300 || res.status >= 400) return res;
+      const location = res.headers.get("location");
+      if (!location) throw new Error(`MCP HTTP redirect ${res.status} without Location`);
+      const next = new URL(location, current).toString();
+      if (!sameOrigin(next, this.endpoint)) {
+        throw new Error(`MCP HTTP cross-origin redirect refused (${new URL(next).origin})`);
+      }
+      current = next;
+    }
+    throw new Error(`MCP HTTP redirect limit exceeded (${MAX_HTTP_REDIRECTS})`);
   }
 
   private requestStdio(req: JsonRpcRequest): Promise<unknown> {
@@ -488,6 +534,15 @@ async function readResponseTextCapped(res: Response, maxBytes: number): Promise<
     chunks.push(Buffer.from(value));
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Même origine (protocole + hôte + port) ? URL invalide → false (défensif). */
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 function isMcpToolDefinition(value: unknown): value is MCPToolDefinition {

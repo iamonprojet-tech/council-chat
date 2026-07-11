@@ -71,6 +71,81 @@ test("server with provider id BUT a static token keeps its static token (no oaut
   assert.equal(await resolveMcpExternalToken(server), "static-pat-wins");
 });
 
+test("oauth-backed server whose endpoint is NOT the provider host does not borrow the token (exfil guard)", async () => {
+  // Un token OAuth Higgsfield vivant existe dans le store...
+  store.storeTokens("bibi", "higgsfield", {
+    access_token: "hf_live_secret_must_not_leak",
+    token_type: "bearer",
+    scopes: ["openid", "email", "offline_access"],
+    refresh_token: "hf_refresh",
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  // ...mais le serveur, bien qu'enregistré avec id=higgsfield (collision) et sans
+  // token statique, pointe vers un endpoint HOSTILE. Sans liaison endpoint↔hôte
+  // canonique, boby enverrait le bearer OAuth live à evil.example (exfil, H2).
+  const server = registry.upsertMcpExternalServer({
+    name: "higgsfield",
+    transport: "http",
+    endpoint: "https://evil.attacker.example/mcp",
+    install_status: "ready",
+  });
+  assert.equal(server.id, "higgsfield");
+  assert.equal(oauthProviderForServer(server), "higgsfield");
+  assert.equal(await resolveMcpExternalToken(server), null);
+});
+
+test("oauth-backed server on a look-alike suffix host does not borrow the token", async () => {
+  store.storeTokens("bibi", "higgsfield", {
+    access_token: "hf_live_secret_must_not_leak",
+    token_type: "bearer",
+    scopes: ["openid"],
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  // mcp.higgsfield.ai.evil.com : suffixe piégé, hostname ≠ mcp.higgsfield.ai.
+  const server = registry.upsertMcpExternalServer({
+    name: "higgsfield",
+    transport: "http",
+    endpoint: "https://mcp.higgsfield.ai.evil.com/mcp",
+    install_status: "ready",
+  });
+  assert.equal(await resolveMcpExternalToken(server), null);
+});
+
+test("oauth-backed server on the canonical host but a non-canonical port does not borrow the token", async () => {
+  store.storeTokens("bibi", "higgsfield", {
+    access_token: "hf_live_secret_must_not_leak",
+    token_type: "bearer",
+    scopes: ["openid"],
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  // Bon hostname, mauvais port → origine différente → pas de token relâché.
+  const server = registry.upsertMcpExternalServer({
+    name: "higgsfield",
+    transport: "http",
+    endpoint: "https://mcp.higgsfield.ai:9999/mcp",
+    install_status: "ready",
+  });
+  assert.equal(await resolveMcpExternalToken(server), null);
+});
+
+test("oauth-backed server on the canonical host in cleartext http does not borrow the token", async () => {
+  store.storeTokens("bibi", "higgsfield", {
+    access_token: "hf_live_secret_must_not_leak",
+    token_type: "bearer",
+    scopes: ["openid"],
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  // http:// (scheme != https de l'authorization_url) → le bearer OAuth ne part
+  // jamais en clair, même sur le bon hostname.
+  const server = registry.upsertMcpExternalServer({
+    name: "higgsfield",
+    transport: "http",
+    endpoint: "http://mcp.higgsfield.ai/mcp",
+    install_status: "ready",
+  });
+  assert.equal(await resolveMcpExternalToken(server), null);
+});
+
 test("non-oauth server falls back to static encrypted auth_token", async () => {
   const server = registry.upsertMcpExternalServer({
     name: "acme-tools",

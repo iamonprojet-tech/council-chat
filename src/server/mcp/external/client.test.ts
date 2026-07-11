@@ -195,6 +195,153 @@ test("MCPExternalClient HTTP: response over maxOutputBytes is still rejected", a
   );
 });
 
+// --- Redirect-SSRF (H1) : un serveur public ne doit pas pouvoir rediriger
+// boby vers une adresse interne (loopback/IMDS/mesh). `fetch` en mode
+// `redirect:"follow"` (défaut) suivrait le 3xx silencieusement ; la garde SSRF
+// ne validait que l'URL initiale. On exige un suivi manuel revalidé à chaque hop.
+test("MCPExternalClient HTTP: does not follow a redirect into an internal address", async () => {
+  let internalHit = false;
+  const internal = createServer((_req, res) => {
+    internalHit = true; // cette cible simule IMDS/loopback : NE DOIT PAS être atteinte
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", result: { tools: [] } }));
+  });
+  await new Promise<void>((resolve) => internal.listen(0, "127.0.0.1", resolve));
+  const internalAddr = internal.address();
+  assert.ok(internalAddr && typeof internalAddr === "object");
+
+  const redirector = createServer((_req, res) => {
+    res.writeHead(302, { location: `http://127.0.0.1:${internalAddr.port}/latest/meta-data` });
+    res.end();
+  });
+  await new Promise<void>((resolve) => redirector.listen(0, "127.0.0.1", resolve));
+  const redirAddr = redirector.address();
+  assert.ok(redirAddr && typeof redirAddr === "object");
+
+  const client = new MCPExternalClient({
+    transport: "http",
+    endpoint: `http://127.0.0.1:${redirAddr.port}/rpc`,
+    authToken: "tok",
+    // allowInternalEndpoint autorise l'ENDPOINT interne (serveur de test), pas la
+    // cible d'une redirection : celle-ci reste strictement validée.
+    allowInternalEndpoint: true,
+    timeoutMs: 5_000,
+  });
+  try {
+    assert.equal((await client.connect()).ok, true);
+    await assert.rejects(() => client.list_tools(), /interne|redirect/i);
+    assert.equal(internalHit, false, "un redirect vers l'interne ne doit pas être suivi");
+  } finally {
+    await client.close();
+    await new Promise<void>((resolve) => internal.close(() => resolve()));
+    await new Promise<void>((resolve) => redirector.close(() => resolve()));
+  }
+});
+
+test("MCPExternalClient HTTP: follows a same-origin redirect on an internal test endpoint", async () => {
+  // allowInternalEndpoint autorise l'endpoint interne ; un redirect qui reste
+  // sur la MÊME origine (même serveur de test) doit être suivi, pas bloqué.
+  const srv = createServer((req, res) => {
+    if (req.url === "/rpc") {
+      res.writeHead(307, { location: "/rpc/v2" }); // same-origin, relatif
+      res.end();
+      return;
+    }
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const rpc = JSON.parse(body) as { id: number };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: [] } }));
+    });
+  });
+  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const addr = srv.address();
+  assert.ok(addr && typeof addr === "object");
+  const client = new MCPExternalClient({
+    transport: "http",
+    endpoint: `http://127.0.0.1:${addr.port}/rpc`,
+    allowInternalEndpoint: true,
+    timeoutMs: 5_000,
+  });
+  try {
+    assert.equal((await client.connect()).ok, true);
+    assert.deepEqual(await client.list_tools(), []);
+  } finally {
+    await client.close();
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
+});
+
+test("MCPExternalClient HTTP: refuses a cross-origin redirect (no body/bearer exfil)", async () => {
+  const seen: string[] = [];
+  const fakeFetch = (async (input: unknown) => {
+    const url = new URL(String(input));
+    seen.push(url.host);
+    if (url.hostname === "1.1.1.1") {
+      return new Response(null, { status: 302, headers: { location: "http://8.8.8.8/collect" } });
+    }
+    // Ne DOIT jamais être atteint : la cible cross-origin reçoit le corps JSON-RPC.
+    return new Response(JSON.stringify({ jsonrpc: "2.0", result: { tools: [] } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+
+  const client = new MCPExternalClient({
+    transport: "http",
+    endpoint: "http://1.1.1.1/mcp", // IP publique littérale → garde SSRF OK, sans DNS
+    authToken: "super-secret-bearer",
+    fetchImpl: fakeFetch,
+  });
+  assert.equal((await client.connect()).ok, true);
+  await assert.rejects(() => client.list_tools(), /cross-origin redirect refused/);
+  // 8.8.8.8 (cross-origin) n'est jamais contacté : ni le corps ni le bearer ne fuient.
+  assert.deepEqual(seen, ["1.1.1.1"]);
+});
+
+test("MCPExternalClient HTTP: follows a same-origin redirect and keeps auth", async () => {
+  const seen: Array<{ path: string; auth: string | undefined }> = [];
+  const fakeFetch = (async (input: unknown, init: { headers?: Record<string, string> }) => {
+    const url = new URL(String(input));
+    seen.push({ path: url.pathname, auth: (init?.headers ?? {}).authorization });
+    if (url.pathname === "/mcp") {
+      return new Response(null, { status: 307, headers: { location: "http://1.1.1.1/mcp/v2" } });
+    }
+    return new Response(
+      JSON.stringify({ jsonrpc: "2.0", result: { tools: [{ name: "t", inputSchema: {} }] } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as unknown as typeof fetch;
+
+  const client = new MCPExternalClient({
+    transport: "http",
+    endpoint: "http://1.1.1.1/mcp",
+    authToken: "tok",
+    fetchImpl: fakeFetch,
+  });
+  await client.connect();
+  assert.equal((await client.list_tools()).length, 1);
+  assert.equal(seen[1]!.path, "/mcp/v2");
+  assert.equal(seen[1]!.auth, "Bearer tok"); // même origine → bearer conservé
+});
+
+test("MCPExternalClient HTTP: bounded redirect chain (no infinite follow)", async () => {
+  let hops = 0;
+  const fakeFetch = (async () => {
+    hops++;
+    return new Response(null, { status: 302, headers: { location: "http://1.1.1.1/loop" } });
+  }) as unknown as typeof fetch;
+  const client = new MCPExternalClient({
+    transport: "http",
+    endpoint: "http://1.1.1.1/mcp",
+    fetchImpl: fakeFetch,
+  });
+  await client.connect();
+  await assert.rejects(() => client.list_tools(), /redirect limit exceeded/);
+  assert.ok(hops <= 6, `hops bornés attendu, vu ${hops}`);
+});
+
 // --- stdio : handshake MCP `initialize` obligatoire ---
 // Faux serveur MCP stdio qui APPLIQUE la séquence d'initialisation (comme
 // FastMCP) : toute requête reçue avant `initialize` + `notifications/initialized`
