@@ -19,7 +19,7 @@
 //    de PROD (data/council.sqlite) et la mutent. Base temp jetable par dossier.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -66,6 +66,19 @@ if (dirs.length === 0) {
 const LOG_DIR = join(tmpdir(), "boby-test-logs");
 try { rmSync(LOG_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 
+// Isolation des ARTEFACTS d'audit/workflow/media (HIGH-06) : sans ça, les tests
+// (DB temporaires montées via buildApp) écrivaient dans les MIROIRS de PROD —
+// data/audit.jsonl (chaîne d'audit HMAC), data/workflows/audit.log.jsonl +
+// missing_tools.md, data/media/. `make test` corrompait donc des artefacts live.
+// Un dir temp jetable par run couvre les trois overrides env.
+const ARTIFACT_DIR = join(tmpdir(), "boby-test-artifacts");
+try { rmSync(ARTIFACT_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
+const WORKFLOWS_DIR = join(ARTIFACT_DIR, "workflows");
+const MEDIA_DIR = join(ARTIFACT_DIR, "media");
+mkdirSync(WORKFLOWS_DIR, { recursive: true });
+mkdirSync(MEDIA_DIR, { recursive: true });
+const AUDIT_JSONL_PATH = join(ARTIFACT_DIR, "audit.jsonl");
+
 let totalPass = 0;
 const failed = [];
 
@@ -84,7 +97,15 @@ for (const [dir, files] of dirs) {
   console.log(`\n=== ${dir}  (${files.length} fichier(s)${serial ? ", série" : ""}) ===`);
   const r = spawnSync("node", args, {
     stdio: "inherit",
-    env: { ...process.env, NODE_NO_WARNINGS: "1", BOBY_DB_PATH: dbPath, BOBY_LOG_DIR: LOG_DIR },
+    env: {
+      ...process.env,
+      NODE_NO_WARNINGS: "1",
+      BOBY_DB_PATH: dbPath,
+      BOBY_LOG_DIR: LOG_DIR,
+      BOBY_AUDIT_JSONL_PATH: AUDIT_JSONL_PATH,
+      BOBY_WORKFLOWS_DIR: WORKFLOWS_DIR,
+      BOBY_MEDIA_DIR: MEDIA_DIR,
+    },
   });
   if (r.status === 0) {
     totalPass++;
