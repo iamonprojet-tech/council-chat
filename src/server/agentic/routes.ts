@@ -14,11 +14,58 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { randomUUID } from "node:crypto";
 import { runAgenticLoop, resumeAgenticLoop, type LoopDispatchFn } from "./loop.ts";
 import { resolveDriver } from "./driver.ts";
+import { listKnownServers, setServerStateForConv } from "../mcp/gateway/gateway.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
 import { createRun, getRun, listRuns, listEvents, updateRun, type AgenticRunRow } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
+
+// Scopes accordés à la conv d'un run agentique : LECTURE (recherche web, lecture
+// FS/GitHub/Gmail, browser read, LLM local) + fs:write (confiné au workspace
+// per-conv). Volontairement SANS les scopes d'écriture externe (gh:write,
+// gmail:write, dev:write, sandbox:exec, media:*) — un run autonome ne doit pas
+// muter l'extérieur par simple grant ; ces outils échouent sur scope (défaut sûr).
+const AGENTIC_READ_SCOPES: readonly string[] = [
+  "web:read",
+  "web:search",
+  "fs:read",
+  "fs:write",
+  "gh:read",
+  "browser:read",
+  "gmail:read",
+  "llm:local",
+];
+
+// Serveurs JAMAIS auto-activés pour une boucle autonome : exécution de code
+// (e2b, e2b_sandbox) et interaction navigateur (browser_agent). Certains de leurs
+// outils ont des required_scopes vides → une fois le serveur activé, le gate de
+// scope ne les retient plus, et un run autonome pourrait exécuter du code / piloter
+// un navigateur sans clic Bibi (cross-review grok). On les laisse désactivés :
+// Bibi les active explicitement pour la conv s'il le veut.
+const AGENTIC_EXCLUDED_SERVERS: ReadonlySet<string> = new Set([
+  "e2b",
+  "e2b_sandbox",
+  "browser_agent",
+]);
+
+/**
+ * Active les serveurs gateway (hors exec/navigateur) + accorde les scopes LECTURE
+ * pour la conversation d'un run agentique. Sans ça, la conv fraîche (agentic:<uuid>)
+ * n'a aucun serveur activé → safetyVerdict refuse tous les appels d'outils. Les
+ * écritures externes échouent sur scope (défaut sûr) ; les vrais gates restent
+ * (requires_confirm, ASI01, patterns d'args). fs:write est confiné au workspace
+ * per-conv.
+ */
+export function enableAgenticToolServers(conversation_id: string): void {
+  for (const server of listKnownServers()) {
+    if (AGENTIC_EXCLUDED_SERVERS.has(server)) continue;
+    setServerStateForConv(conversation_id, server, {
+      enabled: true,
+      grantedScopes: [...AGENTIC_READ_SCOPES],
+    });
+  }
+}
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -82,6 +129,10 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     const conversation_id = `agentic:${randomUUID()}`;
     const maxIterations =
       typeof b.max_iterations === "number" ? Math.max(1, Math.min(20, b.max_iterations)) : undefined;
+
+    // Active les serveurs d'outils pour la conv (sinon tous les appels sont
+    // refusés). Inutile en test_mode (dispatch mocké, aucun side-effect).
+    if (!test_mode) enableAgenticToolServers(conversation_id);
 
     // L1.3 — persiste le run (trace + reprise éventuelle).
     const run = createRun({ user_id, conversation_id, goal: b.goal, model: driver.model, test_mode });
