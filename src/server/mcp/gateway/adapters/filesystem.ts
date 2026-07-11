@@ -66,15 +66,20 @@ interface Pending {
 export interface FilesystemAdapterOptions {
   /** Identifiant de conv (PR-ISO). "global" = comportement v0.75.0 (singleton partagé). */
   convId?: string;
-  /** Roots autorisés. Si absent, dérivé de convId : ./workspaces/<convId>/ */
+  /** Roots autorisés. Si absent, dérivé de convId : data/workspaces/<convId>/ */
   allowedRoots?: string[];
 }
 
 import { mkdirSync, chmodSync, existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 
-/** Racine commune des workspaces per-conv (PR-ISO). Override via env BOBY_WORKSPACES_ROOT. */
-const WORKSPACES_ROOT = resolvePath(process.env.BOBY_WORKSPACES_ROOT ?? "./workspaces");
+// Racine commune des workspaces per-conv (PR-ISO). Override via BOBY_WORKSPACES_ROOT.
+// Défaut sous data/ (et non ./workspaces) : en prod le service tourne avec
+// ProtectHome=read-only et seul data/ est dans ReadWritePaths → `./workspaces`
+// n'était PAS inscriptible (mkdir workspaces/<conv> → ENOENT), donc le filesystem
+// MCP per-conversation était cassé (seul le root global /tmp marchait). data/ est
+// inscriptible sous le sandbox → les workspaces per-conv fonctionnent.
+const WORKSPACES_ROOT = resolvePath(process.env.BOBY_WORKSPACES_ROOT ?? "./data/workspaces");
 
 /** Sanitize convId pour usage dans un path. Conservateur : a-z0-9_- uniquement. */
 function sanitizeConvId(convId: string): string {
