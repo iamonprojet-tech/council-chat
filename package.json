@@ -26,10 +26,12 @@
     "test:all": "node scripts/test-all.mjs"
   },
   "dependencies": {
+    "@browserbasehq/stagehand": "^2.0.0",
     "@fastify/cookie": "^11.0.2",
     "@fastify/static": "^9.1.3",
     "@fastify/websocket": "^11.0.2",
     "@mistralai/mistralai": "^2.2.1",
+    "@modelcontextprotocol/server-filesystem": "2026.7.10",
     "@tanstack/react-virtual": "^3.13.25",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
@@ -41,7 +43,6 @@
     "lucide-react": "^1.16.0",
     "motion": "^12.40.0",
     "node-pty": "^1.1.0",
-    "@browserbasehq/stagehand": "^2.0.0",
     "playwright": "^1.50.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

@@ -1,8 +1,9 @@
 // PR75 — Filesystem MCP adapter (premier vrai protocole JSON-RPC over stdio).
 //
-// Spawne le serveur officiel Anthropic `@modelcontextprotocol/server-filesystem`
-// via `npx -y` (résolu au PATH du shell). Communication : JSON-RPC 2.0 sur
-// stdin/stdout du subprocess, messages newline-delimited.
+// Spawne le serveur officiel Anthropic `@modelcontextprotocol/server-filesystem`,
+// dépendance VENDORÉE verrouillée, via `node <bin>` (plus de `npx -y` runtime —
+// CRIT-01 maillon A). Communication : JSON-RPC 2.0 sur stdin/stdout du
+// subprocess, messages newline-delimited.
 //
 // Lifecycle :
 //   - lazy spawn au premier connect()
@@ -70,11 +71,34 @@ export interface FilesystemAdapterOptions {
   allowedRoots?: string[];
 }
 
-import { mkdirSync, chmodSync, existsSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import { createRequire } from "node:module";
+import { mkdirSync, chmodSync, existsSync, readFileSync } from "node:fs";
+import { resolve as resolvePath, dirname } from "node:path";
 
 /** Racine commune des workspaces per-conv (PR-ISO). Override via env BOBY_WORKSPACES_ROOT. */
 const WORKSPACES_ROOT = resolvePath(process.env.BOBY_WORKSPACES_ROOT ?? "./workspaces");
+
+const requireFromHere = createRequire(import.meta.url);
+
+/**
+ * Chemin du binaire filesystem MCP VENDORÉ. CRIT-01 (audit 10-juil, maillon A) :
+ * on n'exécute plus `npx -y` (qui téléchargeait la DERNIÈRE version du paquet au
+ * runtime = supply-chain RCE sous l'UID backend). Le serveur est désormais une
+ * dépendance EXACTE verrouillée (package-lock + intégrité SHA) ; on résout son
+ * binaire via son package.json (aucun champ `exports` restrictif) → robuste au
+ * cwd, sans fetch réseau. L'entrypoint est lu depuis le champ `bin` du paquet
+ * (robuste à un déplacement de dist/ lors d'un upgrade). Throw si la dépendance
+ * ou le binaire est absent (fail-closed).
+ */
+function resolveFsMcpBin(): string {
+  const pkgJsonPath = requireFromHere.resolve("@modelcontextprotocol/server-filesystem/package.json");
+  const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as { bin?: string | Record<string, string> };
+  const binRel = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.["mcp-server-filesystem"];
+  if (!binRel) throw new Error("champ bin 'mcp-server-filesystem' absent du package.json vendoré");
+  const binPath = resolvePath(dirname(pkgJsonPath), binRel);
+  if (!existsSync(binPath)) throw new Error(`binaire filesystem MCP vendoré introuvable: ${binPath}`);
+  return binPath;
+}
 
 /** Sanitize convId pour usage dans un path. Conservateur : a-z0-9_- uniquement. */
 function sanitizeConvId(convId: string): string {
@@ -192,34 +216,35 @@ export class FilesystemAdapter implements ToolAdapter {
     try {
       this.allowedRoots = this.resolveAllowedRoots();
       // Assurer qu'au moins le premier root existe (création best-effort).
-      // + cache npx dans un dossier INSCRIPTIBLE : en prod, le service tourne avec
-      // ProtectHome=read-only (~/.npm read-only) → `npx -y` échouait (exit 1) car
-      // il ne pouvait pas écrire son cache. On le redirige sous data/ (writable,
-      // dans ReadWritePaths). Override : BOBY_NPX_CACHE.
-      const { mkdirSync } = await import("node:fs");
-      const { resolve } = await import("node:path");
-      const npxCache = process.env.BOBY_NPX_CACHE || resolve(process.cwd(), "data", ".npm-cache");
       try {
-        mkdirSync(npxCache, { recursive: true });
         for (const r of this.allowedRoots) mkdirSync(r, { recursive: true });
       } catch { /* tolérant */ }
 
-      // PR-ISO : `detached: true` met npx + son enfant `node server-filesystem`
-      // dans un nouveau process group (pgid = pid du child). Cleanup via
-      // `process.kill(-pgid)` propage le signal à TOUT le groupe, évitant
-      // les orphelins quand npx meurt avant son enfant node.
+      // Binaire vendoré (dépendance verrouillée) — plus aucun `npx -y` runtime.
+      let fsMcpBin: string;
+      try {
+        fsMcpBin = resolveFsMcpBin();
+      } catch (err) {
+        return {
+          ok: false,
+          error: `filesystem MCP indisponible (dépendance manquante): ${(err as Error).message}`,
+        };
+      }
+
+      // PR-ISO : `detached: true` met le serveur filesystem dans un nouveau
+      // process group (pgid = pid du child). Cleanup via `process.kill(-pgid)`
+      // propage le signal à TOUT le groupe, évitant les orphelins.
+      // CRIT-01 (maillon A) : on lance le binaire vendoré via `node` (plus de
+      // fetch npx ni cache à écrire → compatible ProtectHome=read-only).
+      // F10 : env ALLOWLISTÉ (safeEnv = PATH/HOME/locale) — un serveur filesystem
+      // tiers ne doit jamais voir BOBY_GATEWAY_KEY / clés OAuth ; aucune cred requise.
       this.child = spawn(
-        "npx",
-        ["-y", "@modelcontextprotocol/server-filesystem", ...this.allowedRoots],
+        process.execPath,
+        [fsMcpBin, ...this.allowedRoots],
         {
           stdio: ["pipe", "pipe", "pipe"],
           detached: true,
-          // Audit sécu 2026-06-15 (F10) : env ALLOWLISTÉ (safeEnv = PATH/HOME/locale)
-          // au lieu de {...process.env}. `npx -y` télécharge le paquet à l'exécution
-          // → un paquet compromis (typosquat/supply-chain) ne doit JAMAIS voir
-          // BOBY_GATEWAY_KEY / COMPOSIO_API_KEY / clés OAuth. Le serveur officiel
-          // filesystem n'a besoin d'aucune cred — juste du cache npx (réécrit ci-dessous).
-          env: { ...safeEnv(), NPM_CONFIG_CACHE: npxCache, npm_config_cache: npxCache },
+          env: safeEnv(),
         },
       );
 
@@ -331,8 +356,8 @@ export class FilesystemAdapter implements ToolAdapter {
   /** Termine le subprocess. Idempotent.
    *
    *  PR-ISO : kill le process GROUP (pgid = child.pid grâce à detached:true)
-   *  pour récupérer le `node server-filesystem` que npx a fork. Sans ça, npx
-   *  meurt et son enfant devient orphelin (reparenté à init).
+   *  pour récupérer d'éventuels enfants du serveur filesystem. Sans ça, un
+   *  enfant survivant deviendrait orphelin (reparenté à init).
    */
   async dispose(): Promise<void> {
     if (!this.child) return;
