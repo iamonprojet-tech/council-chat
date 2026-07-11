@@ -18,8 +18,15 @@ import {
 } from "./gateway.ts";
 import type { McpServerId } from "./types.ts";
 
+// Dérivé de listKnownServers() (source de vérité runtime : adaptateurs built-in
+// + serveurs MCP externes ready) plutôt qu'une liste codée en dur. La liste en
+// dur avait dérivé du type McpServerId : gmail/perplexity/boby_local/browser_agent
+// (pourtant des McpServerId valides) ET les serveurs `mcp:*` externes étaient
+// rejetés en "server invalide" sur /state et /call, alors que callTool les gère.
+// Les gardes de sécurité (safetyVerdict + enable per-conv + scopes) restent
+// inchangées quel que soit le serveur.
 function isMcpServerId(s: unknown): s is McpServerId {
-  return s === "tavily" || s === "filesystem" || s === "github" || s === "playwright" || s === "e2b" || s === "e2b_sandbox";
+  return typeof s === "string" && (listKnownServers() as readonly string[]).includes(s);
 }
 
 export function registerMcpGatewayRoutes(app: FastifyInstance): void {
