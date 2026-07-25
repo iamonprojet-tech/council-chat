@@ -312,10 +312,50 @@ test("[ISO] convId non-global crée workspaces/<convId>/ avec mode 0700", async 
 
 test("[ISO] convId avec caractères dangereux sanitizé (sécurité path traversal)", () => {
   // L'adapter accepte le convId tel quel mais le sanitize côté workspace path.
-  // On vérifie l'instance + workspace via resolveAllowedRoots indirect via integration.
   const bad = new FilesystemAdapter({ convId: "../../etc/passwd" });
   assert.equal(bad.convId, "../../etc/passwd"); // store as-is dans l'instance
-  // Le sanitize transforme en "_.._etc_passwd" ou similaire au moment de workspace.
+});
+
+// Régression : le point faisait partie du jeu autorisé, donc convId=".."
+// traversait le filtre intact et resolve() le lisait comme un saut de
+// répertoire — la racine du serveur filesystem MCP devenait data/, soit
+// council.sqlite, audit.jsonl et les dumps, en lecture ET en écriture.
+test("[ISO] aucun convId ne peut sortir de la racine des workspaces", async () => {
+  const { _workspaceForConvId, _workspacesRoot } = await import("./filesystem.ts");
+  const { sep } = await import("node:path");
+  const root = _workspacesRoot();
+
+  // Les identifiants purement composés de points sont neutralisés.
+  for (const convId of ["..", ".", "...", "...."]) {
+    assert.equal(
+      _workspaceForConvId(convId),
+      root + sep + "default",
+      `convId ${JSON.stringify(convId)} doit retomber sur le workspace par défaut`,
+    );
+  }
+
+  // Cas généraux : le chemin résolu reste toujours sous la racine.
+  const hostiles = [
+    "../..",
+    "../../etc/passwd",
+    "..%2f..",
+    "../data",
+    "a/../../..",
+    "....//....//",
+    " ..",
+    "..\\..",
+  ];
+  for (const convId of hostiles) {
+    const dir = _workspaceForConvId(convId);
+    assert.ok(
+      dir.startsWith(root + sep),
+      `convId ${JSON.stringify(convId)} sort de la racine : ${dir}`,
+    );
+  }
+
+  // Un identifiant normal reste inchangé.
+  const uuid = "e9098f11-3fe8-4d21-9328-9e3a36e91b7d";
+  assert.equal(_workspaceForConvId(uuid), root + sep + uuid);
 });
 
 test("[ISO] explicit allowedRoots override convId default", () => {

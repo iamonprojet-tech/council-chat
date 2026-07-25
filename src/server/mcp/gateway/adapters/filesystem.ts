@@ -73,7 +73,7 @@ export interface FilesystemAdapterOptions {
 
 import { createRequire } from "node:module";
 import { mkdirSync, chmodSync, existsSync, readFileSync } from "node:fs";
-import { resolve as resolvePath, dirname } from "node:path";
+import { resolve as resolvePath, dirname, sep } from "node:path";
 
 // Racine commune des workspaces per-conv (PR-ISO). Override via BOBY_WORKSPACES_ROOT.
 // Défaut sous data/ (et non ./workspaces) : en prod le service tourne avec
@@ -108,11 +108,32 @@ function resolveFsMcpBin(): string {
 /** Sanitize convId pour usage dans un path. Conservateur : a-z0-9_- uniquement. */
 function sanitizeConvId(convId: string): string {
   const cleaned = convId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+  // Le point fait partie du jeu autorisé, donc "." et ".." traversaient le
+  // filtre intacts et resolve() les interprétait comme des sauts de répertoire :
+  // convId=".." enracinait le serveur filesystem MCP sur data/ — soit
+  // council.sqlite, audit.jsonl et les dumps, en lecture ET en écriture.
+  if (/^\.+$/.test(cleaned)) return "default";
   return cleaned.length > 0 ? cleaned : "default";
 }
 
+/** Exposé pour les tests : le confinement doit être assertable sans spawn. */
+export function _workspaceForConvId(convId: string): string {
+  return workspaceFor(convId);
+}
+
+/** Exposé pour les tests : racine commune effective. */
+export function _workspacesRoot(): string {
+  return WORKSPACES_ROOT;
+}
+
 function workspaceFor(convId: string): string {
-  return resolvePath(WORKSPACES_ROOT, sanitizeConvId(convId));
+  const dir = resolvePath(WORKSPACES_ROOT, sanitizeConvId(convId));
+  // Ceinture : quoi qu'il arrive au filtre ci-dessus, un workspace hors de la
+  // racine commune est une erreur, pas un chemin à servir.
+  if (dir !== WORKSPACES_ROOT && !dir.startsWith(WORKSPACES_ROOT + sep)) {
+    throw new Error(`workspace hors de la racine des conversations: ${dir}`);
+  }
+  return dir;
 }
 
 /** Crée workspaces/<convId>/ avec permissions 0700 (sanctuaire conv). */
