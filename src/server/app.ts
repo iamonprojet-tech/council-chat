@@ -714,7 +714,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       });
       return reply.code(401).send({
         error: "token_expired",
-        message: `Token expiré (âge ${ageDays?.toFixed(1)}j > ${TOKEN_MAX_AGE_DAYS}j). Lance \`npm run rotate-token\` ou utilise POST /api/auth/rotate.`,
+        // Ne PAS proposer POST /api/auth/rotate ici : cette route exige une
+        // session, or le login vient d'être refusé — c'était une impasse.
+        // La rotation passe par un accès au serveur, et c'est voulu.
+        message: `Token expiré (âge ${ageDays?.toFixed(1)}j > ${TOKEN_MAX_AGE_DAYS}j). Sur le serveur : \`npm run rotate-token\`.`,
       });
     }
 
