@@ -485,7 +485,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
   }
 
-  const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  // trustProxy limité à la loopback : les deux ingress publics (cloudflared pour
+  // myboby.org, tailscaled pour le Funnel) terminent sur 127.0.0.1. Sans ça tout
+  // le trafic Internet arrive avec req.ip = 127.0.0.1 — un seul bucket partagé,
+  // donc le lockout login de n'importe quel visiteur bloque aussi Bibi, et les
+  // sessions/audits n'attribuent plus rien. On ne fait confiance QU'à la
+  // loopback : la valeur retenue est celle ajoutée par le proxy local, pas un
+  // X-Forwarded-For que le client aurait forgé.
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 1_000_000,
+    trustProxy: ["127.0.0.1", "::1"],
+  });
   await app.register(cookie);
   await app.register(websocket);
 
@@ -1936,7 +1947,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerAutonomyRoutes(app);
   startAutonomyDaemon();
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
-  registerClassroomRoutes(app);
+  registerClassroomRoutes(app, { isAuthed, originAllowed });
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.
   registerTerminalRoutes(app, { isAuthed, originAllowed });
   // PR-MEM-V2 — Mémoire massive auto-indexée (FTS5 BM25 + recency + CDC boost).

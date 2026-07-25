@@ -70,7 +70,15 @@ function validateConfig(raw: unknown): { ok: true; config: ClassroomConfig } | {
   return { ok: true, config };
 }
 
-export function registerClassroomRoutes(app: FastifyInstance): void {
+export interface ClassroomRouteDeps {
+  isAuthed: (req: FastifyRequest) => boolean;
+  originAllowed: (origin: string | undefined) => boolean;
+}
+
+export function registerClassroomRoutes(
+  app: FastifyInstance,
+  deps: ClassroomRouteDeps,
+): void {
   if (!isEnabled()) {
     app.log.info({ msg: `[classroom] ${ENV_FLAG} not set — /api/classroom/* + WS NOT registered` });
     return;
@@ -146,6 +154,16 @@ export function registerClassroomRoutes(app: FastifyInstance): void {
     "/ws/classroom/:id",
     { websocket: true },
     (socket: WebSocket, req) => {
+      // Le hook onRequest global ne garde que /api/* : une WS sous /ws/ doit
+      // vérifier origine + session elle-même, comme /ws et /ws/terminal.
+      if (!deps.originAllowed(req.headers.origin)) {
+        socket.close(1008, "origin non autorisée");
+        return;
+      }
+      if (!deps.isAuthed(req)) {
+        socket.close(1008, "non authentifié");
+        return;
+      }
       const runId = req.params.id;
       const run = getRun(runId);
       if (!run) {
