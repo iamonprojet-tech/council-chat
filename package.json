@@ -14,6 +14,7 @@
     "start": "node src/server/index.ts",
     "build": "vite build",
     "check": "tsc --noEmit",
+    "rotate-token": "node scripts/rotate-token.ts",
     "test": "node scripts/test-all.mjs",
     "smoke": "node src/server/smoke.ts",
     "smoke:telegram": "node src/server/telegram/smoke.ts",
