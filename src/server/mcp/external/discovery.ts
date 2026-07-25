@@ -13,8 +13,13 @@ import { upsertEntry, type ToolCapability, type ToolCategory, type RiskLevel } f
 // Élargie pour couvrir destruction, exécution, exfil, mutations. Un tool
 // externe nommé "destroy_all_data" ou "exec_shell" passe désormais bien
 // en requires_confirm=true.
+// Check-up 25-juillet : la liste couvrait la destruction et la mutation, mais
+// pas la DÉPENSE. `mcp:higgsfield.generate_video` et `generate_image` — des
+// appels facturés — ressortaient en requires_confirm=0, donc atteignables par
+// une boucle autonome sans clic humain. D'où le second groupe : verbes de
+// génération média et d'achat.
 const CONFIRM_NAME_RE =
-  /(create|delete|update|deploy|send|post|write|publish|destroy|remove|drop|wipe|exec|run|eval|kill|purge|terminate|reset|push|merge|release|install|uninstall|revoke|grant|transfer|charge|pay|invoke|spawn|fork|launch|shutdown|stop|start|restart)/i;
+  /(create|delete|update|deploy|send|post|write|publish|destroy|remove|drop|wipe|exec|run|eval|kill|purge|terminate|reset|push|merge|release|install|uninstall|revoke|grant|transfer|charge|pay|invoke|spawn|fork|launch|shutdown|stop|start|restart|generate|render|upscale|animate|outpaint|reframe|enhance|dub|synthesize|transcribe|purchase|buy|subscribe|checkout|refund|change)/i;
 // Anti-faux-positif : si le tool name commence par un verbe read-only
 // reconnu (list_runs, get_published_posts), on revient à confirm=false
 // même si une sous-chaîne plus loin match (ex: "_run", "publish_status").
