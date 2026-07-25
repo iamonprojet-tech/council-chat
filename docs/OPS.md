@@ -1,132 +1,182 @@
 # Ops — sauvegarde, restauration, recovery
 
-Cockpit personnel = un seul utilisateur, mais une vraie hygiène. Voici les
-procédures pour ne rien perdre, et pour reprendre proprement après un crash
-ou un reboot.
+La production de boby est un **VPS Linux (Ubuntu, systemd, Doppler)**. Ce
+document décrit cette cible. Les commandes macOS de l'ancienne version de ce
+runbook (`security`, `launchctl`, `caffeinate`, chemins `/Users/sami`) ne
+s'exécutent pas ici : c'est ce qui a rendu la procédure de sauvegarde
+inopérante — et invisible — pendant deux mois.
+
+Le poste de Bibi (macOS) reste supporté par les scripts : ils détectent la
+plateforme. Seuls les chemins et l'ordonnancement ci-dessous sont spécifiques
+au serveur.
 
 ## Sauvegarde de la base
 
-Snapshot SQLite cohérent + chiffrement AES-256 avec passphrase Keychain.
+Snapshot SQLite cohérent (gère le WAL) + chiffrement AES-256-CBC / PBKDF2
+200 000 itérations + sidecar HMAC-SHA256.
 
 ```bash
-~/council-chat/scripts/backup.sh
+cd ~/council-chat && doppler run -- scripts/backup.sh
 ```
 
-Sortie : `~/council-chat/data/backups/<timestamp>.sqlite.enc`, permissions
-`600`, dossier `data/backups/` en `700`. Rotation 7 jours (les fichiers
-plus anciens sont supprimés automatiquement).
+Sortie : `~/council-chat/data/backups/<timestamp>.sqlite.enc` en `600`, dossier
+`data/backups/` en `700`, plus le `.hmac` associé. Rotation : 7 jours.
 
-La passphrase est créée au premier lancement et stockée dans le **Keychain
-macOS** :
-- service : `council-chat`
-- account : `backup-passphrase`
+### Où vit la passphrase
 
-Tu peux la consulter :
+Le script la résout dans cet ordre :
+
+1. **`BACKUP_PASSPHRASE`** (Doppler) — voie recommandée sur le serveur ;
+2. Keychain macOS (`security`) — poste de Bibi uniquement ;
+3. `~/.config/council-chat/backup-passphrase` (0600) — repli autonome, généré
+   au premier lancement si rien d'autre n'est disponible.
+
+> **Sans la passphrase, les archives ne valent rien.** Conserve-la hors de
+> cette machine. Le script refuse d'en générer une neuve si des archives
+> existent déjà : les rendre indéchiffrables en silence serait pire que
+> l'échec.
+
+Pour la poser dans Doppler :
+
 ```bash
-security find-generic-password -a backup-passphrase -s council-chat -w
+doppler secrets set BACKUP_PASSPHRASE="$(openssl rand -base64 32)"
 ```
+
+## Planification (systemd timer)
+
+`cron` ne rattrape pas une fenêtre manquée : si la machine est éteinte à
+l'heure dite, la sauvegarde est perdue sans un bruit. Le timer systemd, lui,
+rattrape (`Persistent=true`).
+
+```bash
+sudo install -o root -g root -m 0644 \
+  deploy/systemd/boby-backup.service /etc/systemd/system/boby-backup.service
+sudo install -o root -g root -m 0644 \
+  deploy/systemd/boby-backup.timer /etc/systemd/system/boby-backup.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now boby-backup.timer
+```
+
+Vérifier :
+
+```bash
+systemctl list-timers boby-backup.timer     # prochaine échéance
+sudo systemctl start boby-backup.service    # déclenchement manuel
+journalctl -u boby-backup.service -n 30     # résultat du dernier run
+ls -lh ~/council-chat/data/backups/         # artefacts réellement produits
+```
+
+**La vérification qui compte, c'est la dernière** : un timer actif ne prouve
+rien, un fichier `.sqlite.enc` daté d'aujourd'hui si.
+
+## Copie hors-site (R2)
+
+Sans copie hors-site, une panne du disque `/dev/sda1` détruit la base ET ses
+sauvegardes — elles vivent sur le même disque. L'ancrage WORM R2
+(`docs/RUNBOOK_WORM_R2.md`) ne remplace pas ça : il ancre des **empreintes**
+d'audit, pas les données.
+
+Le script pousse vers R2 si les quatre variables sont présentes et qu'un client
+S3 est installé (`aws` n'est pas présent sur ce VPS à ce jour) :
+
+```
+R2_BACKUP_ENDPOINT   https://<account>.r2.cloudflarestorage.com
+R2_BACKUP_BUCKET     ex. boby-backups (Object Lock rétention 30 j recommandé)
+R2_BACKUP_KEY        access key id
+R2_BACKUP_SECRET     secret access key
+```
+
+Tant qu'elles manquent, le script réussit mais affiche `OFF-SITE: NON` en
+avertissement. Passer `BACKUP_REQUIRE_OFFSITE=1` transforme cette situation en
+échec franc — à activer une fois R2 configuré, pour que l'absence de copie
+distante ne puisse plus passer inaperçue.
 
 ## Restauration
 
 ```bash
-# Récupère la passphrase (depuis le Keychain) sans la rendre visible.
-export PASS=$(security find-generic-password -a backup-passphrase -s council-chat -w)
+# 1) Passphrase (adapte la source à l'endroit où elle vit).
+export PASS=$(doppler secrets get BACKUP_PASSPHRASE --plain)
 
-STAMP=<le-timestamp-du-backup>
+STAMP=<timestamp-du-backup>
 ENC=~/council-chat/data/backups/${STAMP}.sqlite.enc
-MAC=~/council-chat/data/backups/${STAMP}.sqlite.enc.hmac
+MAC=${ENC}.hmac
 
-# 1) Vérifie le HMAC AVANT de déchiffrer (audit Codex v0.2.0 : authentification
-#    indépendante du chiffrement, détection d'altération).
+# 2) Vérifie le HMAC AVANT de déchiffrer : authentification indépendante du
+#    chiffrement, détecte toute altération de l'archive.
 EXPECTED=$(cat "$MAC")
 GOT=$(openssl dgst -sha256 -hmac "$PASS" -binary "$ENC" | openssl base64)
 if [ "$EXPECTED" != "$GOT" ]; then
-  echo "❌ HMAC invalide — backup altéré, on N'INSTALLE PAS."
+  echo "HMAC invalide — archive altérée, on N'INSTALLE PAS." >&2
   exit 1
 fi
 
-# 2) Décrypte vers un fichier temporaire (PAS sur la prod !).
+# 3) Déchiffre vers un fichier temporaire (jamais directement sur la prod).
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
   -in "$ENC" -out /tmp/restored.sqlite -pass env:PASS
 
-# 3) Vérifie l'intégrité SQLite.
+# 4) Vérifie l'intégrité avant de toucher à quoi que ce soit.
 sqlite3 /tmp/restored.sqlite "PRAGMA integrity_check;"
-
 unset PASS
 
-# 4) Arrête le backend AVANT de remplacer la prod.
-mv ~/council-chat/data/council.sqlite ~/council-chat/data/council.sqlite.before-restore
-# Supprime aussi les fichiers WAL/SHM (sinon SQLite peut réutiliser des
-# transactions de l'ancienne base).
-rm -f ~/council-chat/data/council.sqlite-wal ~/council-chat/data/council.sqlite-shm
-cp /tmp/restored.sqlite ~/council-chat/data/council.sqlite
-# Relance le backend.
+# 5) Arrête le backend AVANT de remplacer la base.
+sudo systemctl stop boby.service
+
+cd ~/council-chat/data
+mv council.sqlite council.sqlite.before-restore
+# Les WAL/SHM de l'ancienne base doivent partir, sinon SQLite peut rejouer
+# des transactions qui n'appartiennent plus à la base restaurée.
+rm -f council.sqlite-wal council.sqlite-shm
+cp /tmp/restored.sqlite council.sqlite
+chmod 600 council.sqlite
+
+sudo systemctl start boby.service
+curl -s http://127.0.0.1:8787/api/health
 ```
 
-## Lancement permanent via launchd (v0.2.0b)
+### Ce que la restauration ne rend pas
 
-Hermès se relance tout seul après crash et au login si tu installes le
-LaunchAgent :
+`scripts/backup.sh` ne sauvegarde que `data/council.sqlite`. Restent hors
+périmètre, et donc perdus en cas de sinistre :
+
+- `data/audit.jsonl` — le miroir anti-falsification du journal d'audit. Sans
+  lui, le recoupement base ↔ miroir devient impossible pour toute la période ;
+- `/var/lib/boby/projects/` — les workspaces de projet ;
+- `data/logs/` — les journaux quotidiens.
+
+C'est une limite assumée à ce jour, pas un oubli : à élargir quand la copie
+hors-site sera en place.
+
+## Le test qui prouve que tout ça marche
+
+`src/server/backup_script.test.ts` exerce la chaîne complète (sauvegarde →
+HMAC → déchiffrement → `integrity_check` → données identiques) sur une
+arborescence jetable via `BOBY_BACKUP_ROOT`. Il échoue si le script redevient
+non exécutable sur cette plateforme.
 
 ```bash
-~/council-chat/scripts/launchd/install.sh
+node --test --test-force-exit src/server/backup_script.test.ts
 ```
-
-Logs : `~/Library/Logs/hermes/api.log`.
-
-Limitation assumée : `LaunchAgent` par-utilisateur — **ne survit pas au
-logout**. Pour qu'il continue après une déconnexion, il faudrait un
-`LaunchDaemon` (root), mais ça complique l'auth des CLI (`~/.claude`,
-`~/.codex` sont attachés à la session). Choix Hermès : LaunchAgent + tu
-ne te déconnectes pas tant qu'un run important tourne.
-
-Désinstaller :
-```bash
-launchctl unload ~/Library/LaunchAgents/com.hermes.api.plist
-rm ~/Library/LaunchAgents/com.hermes.api.plist
-```
-
-## Sleep protection (v0.2.0b)
-
-Chaque run d'executor est lancé via `caffeinate -dimsu` : le Mac ne dort
-pas tant que le run tourne. Aucun réglage requis côté toi.
-
-## Reconciliation des tentatives orphelines (v0.2.0b)
-
-Chaque tentative d'exécution écrit un heartbeat toutes les 5 s dans
-`run_attempts`. Si le process Node meurt brutalement (kill -9, reboot),
-les tentatives sans heartbeat depuis >60 s sont automatiquement marquées
-`interrupted` au prochain démarrage du backend ET toutes les 5 min en
-cours de vie.
-
-## Automatiser (cron) — optionnel, v0.3
-
-Pour un backup quotidien (3 h du matin) :
-
-```bash
-crontab -e
-# Ajouter :
-0 3 * * * /Users/sami/council-chat/scripts/backup.sh >> /Users/sami/council-chat/data/logs/backup.log 2>&1
-```
-
-(En v0.3 on bascule sur un LaunchAgent dédié pour mieux logger.)
 
 ## Recovery au démarrage du backend
 
-Le serveur, au démarrage :
-1. Marque tout `executor_runs` en état `running`/`queued` comme `interrupted`
-   (un Node-process ne peut pas reprendre tout seul après être tombé) ;
-2. Émet un événement d'audit `executor.interrupted` pour chaque ;
-3. Démarre normalement.
+Au démarrage, le serveur :
 
-Les work orders correspondants restent en statut `consumed` (one-shot, pas
-de relance automatique). Si tu veux les rejouer, génère un nouveau work
-order — un WO ne peut être exécuté qu'une fois.
+1. marque tout `executor_runs` en `running`/`queued` comme `interrupted` (un
+   process Node ne peut pas reprendre seul après être tombé) ;
+2. émet un événement d'audit `executor.interrupted` pour chacun ;
+3. démarre normalement.
 
-## Audit log
+Les work orders correspondants restent `consumed` (one-shot, pas de relance
+automatique). Pour rejouer, génère un nouveau work order.
 
-Toute action sensible est consignée dans la table SQLite `audit_events`
-(append-only, triggers SQL qui interdisent UPDATE/DELETE). Visible via :
+Les tentatives orphelines sont réconciliées séparément : chaque tentative écrit
+un heartbeat toutes les 5 s dans `run_attempts` ; celles sans heartbeat depuis
+plus de 60 s passent en `interrupted` au démarrage et toutes les 5 minutes.
+
+## Journal d'audit
+
+Table SQLite `audit_events`, append-only (triggers SQL interdisant UPDATE et
+DELETE), doublée d'un miroir JSONL.
 
 ```bash
 sqlite3 ~/council-chat/data/council.sqlite \
@@ -137,20 +187,20 @@ Ou via l'API authentifiée : `GET /api/audit`.
 
 ## Token d'authentification (perte)
 
-Stocké dans le Keychain :
-- service : `council-chat`
-- account : `auth-token`
+Le stockage est abstrait par `src/server/keychain.ts` :
 
-Récupération :
-```bash
-security find-generic-password -a auth-token -s council-chat -w
-```
+- **Linux** : `~/.config/council-chat/secrets.json` (fichier 0600, dossier 0700)
+- macOS : Keychain, service `council-chat`, account `auth-token`
 
-Rotation manuelle (invalide tous les cookies existants) : supprime
-l'entrée du Keychain ET relance le backend — un nouveau token sera généré
-au premier démarrage.
+Lecture sur le serveur :
+
+Les clés y sont préfixées par le service (`<service>:<account>`) :
 
 ```bash
-security delete-generic-password -a auth-token -s council-chat
-# puis relancer le backend
+python3 -c "import json;print(json.load(open('$HOME/.config/council-chat/secrets.json'))['council-chat:auth-token'])"
 ```
+
+Rotation manuelle (invalide tous les cookies existants) : supprime l'entrée
+puis relance le backend, un nouveau token est généré au premier démarrage.
+L'endpoint authentifié `POST /api/auth/rotate` fait la même chose sans arrêt de
+service.

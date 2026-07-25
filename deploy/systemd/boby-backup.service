@@ -1,0 +1,28 @@
+[Unit]
+Description=Sauvegarde chiffrée de la base boby (council-chat)
+Documentation=file:///home/ubuntu/council-chat/docs/OPS.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/council-chat
+
+# La passphrase vient de Doppler (BACKUP_PASSPHRASE), comme les autres secrets.
+# Sans elle, le script bascule sur ~/.config/council-chat/backup-passphrase.
+ExecStart=/usr/bin/doppler run -- /home/ubuntu/council-chat/scripts/backup.sh
+
+# Le script lit la base et n'écrit que dans data/backups (+ le fichier de
+# passphrase de repli). Rien d'autre n'a besoin d'être inscriptible.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/council-chat/data
+ReadWritePaths=/home/ubuntu/.config/council-chat
+ReadWritePaths=/home/ubuntu/.doppler
+
+[Install]
+WantedBy=multi-user.target

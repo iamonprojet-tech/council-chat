@@ -7,7 +7,10 @@
 set -euo pipefail
 umask 077
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# BOBY_BACKUP_ROOT permet de pointer une arborescence jetable : sans ça le
+# script ne pouvait être exercé que contre la base de PRODUCTION, donc jamais
+# testé — c'est exactement pour ça que la panne ci-dessous a pu vivre 2 mois.
+ROOT="${BOBY_BACKUP_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 DB="$ROOT/data/council.sqlite"
 DEST_DIR="$ROOT/data/backups"
 SERVICE="council-chat"
@@ -39,13 +42,45 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Récupère (ou génère) la passphrase dans le Keychain.
-if ! PASS=$(security find-generic-password -a "$ACCOUNT" -s "$SERVICE" -w 2>/dev/null); then
+# Récupère (ou génère) la passphrase.
+#
+# Le script ne connaissait que le Keychain macOS (`security`). Sur le VPS Linux
+# ce binaire n'existe pas : `security add-generic-password` sortait en 127 sous
+# `set -e`, AVANT le moindre octet écrit. Aucune sauvegarde n'a donc jamais été
+# produite ici, alors que docs/OPS.md décrivait la procédure comme acquise.
+#
+# Ordre de résolution, du plus explicite au plus local :
+#   1. BACKUP_PASSPHRASE (Doppler / env)  — voie recommandée sur le serveur
+#   2. Keychain macOS                      — poste de Bibi
+#   3. fichier local 0600                  — repli autonome
+PASS_FILE="${BACKUP_PASSPHRASE_FILE:-$HOME/.config/council-chat/backup-passphrase}"
+if [ -n "${BACKUP_PASSPHRASE:-}" ]; then
+  PASS="$BACKUP_PASSPHRASE"
+elif command -v security >/dev/null 2>&1 && PASS=$(security find-generic-password -a "$ACCOUNT" -s "$SERVICE" -w 2>/dev/null); then
+  : # récupérée du Keychain
+elif [ -f "$PASS_FILE" ]; then
+  PASS=$(cat "$PASS_FILE")
+else
+  # Une passphrase neuve rend TOUTE sauvegarde antérieure indéchiffrable :
+  # on le dit fort plutôt que de le découvrir le jour de la restauration.
+  if compgen -G "$DEST_DIR/*.sqlite.enc" >/dev/null 2>&1; then
+    echo "[backup] ⚠️ Des sauvegardes existent mais aucune passphrase n'est accessible." >&2
+    echo "[backup] ⚠️ En générer une neuve les rendrait DÉFINITIVEMENT indéchiffrables." >&2
+    echo "[backup] ÉCHEC : fournis BACKUP_PASSPHRASE (ou $PASS_FILE) avant de continuer." >&2
+    exit 1
+  fi
   PASS=$(openssl rand -base64 32)
-  # `-w "$PASS"` est brièvement visible en argv : limitation connue de
-  # `security`. Pour un cockpit local mono-utilisateur, acceptable.
-  security add-generic-password -a "$ACCOUNT" -s "$SERVICE" -w "$PASS" -U
-  echo "[backup] Nouvelle passphrase générée (Keychain service=$SERVICE account=$ACCOUNT)."
+  if command -v security >/dev/null 2>&1; then
+    security add-generic-password -a "$ACCOUNT" -s "$SERVICE" -w "$PASS" -U
+    echo "[backup] Nouvelle passphrase générée (Keychain service=$SERVICE account=$ACCOUNT)."
+  else
+    mkdir -p "$(dirname "$PASS_FILE")"
+    chmod 700 "$(dirname "$PASS_FILE")"
+    printf '%s' "$PASS" > "$PASS_FILE"
+    chmod 600 "$PASS_FILE"
+    echo "[backup] Nouvelle passphrase générée → $PASS_FILE (0600)."
+    echo "[backup] SAUVEGARDE-LA HORS DE CETTE MACHINE : sans elle, les backups sont inutiles."
+  fi
 fi
 export PASS
 

@@ -1,0 +1,14 @@
+[Unit]
+Description=Sauvegarde quotidienne de la base boby
+Documentation=file:///home/ubuntu/council-chat/docs/OPS.md
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+# Rattrape un déclenchement manqué (VPS éteint, reboot). C'est ce que cron ne
+# fait pas : une fenêtre ratée y est perdue en silence.
+Persistent=true
+RandomizedDelaySec=300
+Unit=boby-backup.service
+
+[Install]
+WantedBy=timers.target
