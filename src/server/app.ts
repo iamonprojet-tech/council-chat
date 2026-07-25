@@ -533,8 +533,21 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       return;
     }
     // Seules les routes /api/* sont gardées ; les statiques (UI) restent libres.
-    if (req.url.startsWith("/api/")) {
-      const path = req.url.split("?")[0];
+    //
+    // Le routeur Fastify matche sur le chemin DÉCODÉ : garder sur `req.url` brut
+    // laissait passer `/%61pi/settings` (bypass total de l'auth, du lockout et du
+    // rate-limit, exploitable depuis les ingress publics). On décide donc sur le
+    // chemin décodé, et on garde aussi la forme brute par ceinture+bretelles.
+    const rawPath = req.url.split("?")[0];
+    let path: string;
+    try {
+      path = decodeURIComponent(rawPath);
+    } catch {
+      // Séquence % malformée : aucun usage légitime, on refuse (fail-closed).
+      await reply.code(400).send({ error: "Chemin invalide" });
+      return;
+    }
+    if (rawPath.startsWith("/api/") || path.startsWith("/api/")) {
       const authed = isAuthed(req);
       // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1.
       // Brief 1 v0.89.4 / Codex P1 fix: le bypass /api/mcp/gateway/* est retiré.
