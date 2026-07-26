@@ -3696,3 +3696,125 @@ réversible), `needsSearchGrounding` (déclencheurs actualité/prix/OSINT/CJK + 
 - **Audit Codex** (gpt, CLI local, jamais OpenRouter) sur ce diff docs — 0 fuite de secret (gitleaks + revue manuelle), PR #134-137 / findings F1-F11 / HEAD `f8e99c3` tous vérifiés cohérents avec les sources. **NO-GO initial → 4 corrections appliquées** : (1) « F1–F11 » sur-vendait — **F5 explicité comme non remédié** ; (2) placeholder résolu ; (3) attribution de l'incident `force_test_db` nuancée (sourcée body #137) ; (4) PR ouverte. **1 finding Codex réfuté par re-vérif** : `council-chat-s2 « ahead=3 » faux` → `git rev-list --count main..feat/s2-docker-sandbox` = **3** (exact ; Codex comparait `origin/…` au lieu de `main`).
 
 **État** : runtime inchangé (main `f8e99c3`, boby.service active, myboby.org 200) ; CDC à jour ; worktrees dev propres purgés ; branche `docs/cdc-catchup-15-16juin` → **PR ouverte** pour merge Bibi (pas de push direct main — §8).
+
+---
+
+## Session 10-juillet - audit complet code, sécurité, infra et tests
+
+Audit multi-passes du dépôt et de l'état live, consolidé dans
+`docs/audit/BOBY_AUDIT_COMPLET_2026-07-10.md`. Verdict : **NO-GO pour production autonome** avant P0.
+
+Constats dominants : serveur/build/suite principale fonctionnels et HMAC+WORM/auth/headers/cages solides;
+mais `npx -y` non versionné s'exécute automatiquement sur l'hôte, l'UID live dispose de
+`sudo NOPASSWD: ALL` avec NNP désactivé, les sessions/données ont des permissions trop larges, la vérification
+engine peut retomber sur l'hôte, les gates dépendances/Trivy/coverage sont faux-verts, les tests polluent le
+miroir audit et le backup/restore Ubuntu n'est pas démontré. Le tunnel modèle boucle en redémarrage.
+
+Vérifications : build vert, 32 groupes principaux verts, ASI01 28/28 et eval harness 192/192 hors gate,
+ancien eval 5/12, Semgrep 0 finding, historique Gitleaks 0, TruffleHog 0 verified, npm runtime 4 high,
+health local/externe 200. Le build dans le checkout live remplace immédiatement les assets web : P0 release.
+Aucun correctif applicatif inclus; le rapport et cette entrée constituent le seul diff. Gate final :
+`pre-commit --all-files` rouge sur baseline (18 reformatages hors scope annulés + ASI01 connu rescanné malgré
+`.semgrepignore`); aucun contournement ni modification du fichier safety verrouillé.
+
+---
+
+## Session 26-juillet — Mise à jour globale : CLI locaux, dépendances (majors), système
+
+**Sur « met tout à jour ».** Demande volontairement large → périmètre cadré avec Bibi avant d'agir
+(4 surfaces : apt système, deps npm du projet, CLI globaux, dépôt), avec choix explicite d'**inclure les
+majors breaking** côté npm.
+
+### Machine et blocage root
+La machine locale **est** le VPS (`vps-7111fde8`, tailscale `100.99.195.63`) — pas de cible distante ; le pod
+runpod est offline depuis 62 jours. **`sudo` exige désormais un mot de passe** : cela **corrobore par effet de
+bord** la fermeture du maillon B du CRIT-01 du 10-juillet (`NOPASSWD: ALL` retiré). Conséquence directe : tout
+ce qui vit sous `/usr` est hors de portée d'un agent — `npm config get prefix` = **`/usr`**, non writable, donc
+les 4 globaux périmés (`@google/gemini-cli` 0.46→0.52, `corepack`, `npm` 12.0.0→12.0.1, et une **copie masquée**
+de `@openai/codex` 0.144.1) **restent à faire par Bibi**, comme les 10 paquets apt.
+
+**Divergence relevée (non corrigée)** : `codex` existe en **double** — `~/.local/lib/node_modules` (0.145.0,
+celui qui gagne dans le `PATH`) et `/usr/lib/node_modules` (0.144.1, masqué). Dette signalée, pas touchée.
+
+### CLI locaux — montés (espace utilisateur, sans root)
+`grok` **0.2.51 → 0.2.112**, `agy` **1.1.1 → 1.1.7**, `kimi` deps Python rafraîchies (CLI déjà en 1.49.0),
+`claude` 2.1.220 et `codex` 0.145.0 déjà à jour. Vérifié par `--version` réel après coup, pas par la narration
+de l'outil.
+
+### Dépendances npm — PR #162 : `npm audit` 36 vulns (1 critical, 11 high) → **23 (0 critical, 0 high)**
+Montés : tous les minors/patches, **`@fastify/static` 9→10**, **`vite` 6→8 + `@vitejs/plugin-react` 4→6**,
+**`typescript` 5.9→7**, **`concurrently` 9→10**. Trois pièges, tous trouvés par vérification et non par lecture
+de changelog :
+
+- **`@fastify/static` v10 change le contrat de `setHeaders`** : il passe un `FastifyReply` au lieu du
+  `ServerResponse` brut (confirmé dans la source : `setHeaders?.(reply, metadata.path, metadata.stat)`).
+  `res.setHeader()` aurait levé un `TypeError` à l'exécution et **fait sauter les en-têtes anti-cache**
+  (retour de l'`index.html` stale après déploiement) — **aucun test existant ne couvrait ces en-têtes**.
+  Corrigé en `reply.header()`, prouvé via `app.inject()` sur GET 200, **304 (`If-None-Match` ET
+  `If-Modified-Since`), HEAD et Range 206** : `no-store` conservé partout.
+- **`vite` 8 remplace esbuild par rolldown/oxc.** Point vérifié explicitement : le **hash `sha256` du script
+  inline épinglé dans la CSP** (kill-switch, cf. #126) est **inchangé** — sinon la CSP aurait bloqué le
+  kill-switch. Build fait vers un **`outDir` jetable** : `dist/web` servi en prod jamais touché
+  (mtime resté au 10-juil, vérifié). Cf. [[reference_dist_web_prod_served]].
+- **`typescript` 7** introduit `TS2882` sur les imports CSS à effet de bord. Cause réelle : `tsconfig`
+  restreignait `"types": ["node"]`, donc `vite/client` (qui contient `declare module '*.css'`) n'était jamais
+  chargé. Fix = **une ligne**, aucun code applicatif touché.
+
+**`overrides: { "glob": "^13.0.6" }`** — les 4 high restants venaient de
+`server-filesystem@2026.7.10 → glob@10 → minimatch@9 → brace-expansion@2.1.2` (GHSA-mh99-v99m-4gvg, DoS/OOM),
+**sans correctif amont** (2026.7.10 est la dernière version). Le seul « fix » proposé par `npm audit` était un
+**downgrade de 7 mois**, refusé. Un `overrides: brace-expansion@^5.0.8` a été testé puis **rejeté** :
+`minimatch@9` fait `import expand from 'brace-expansion'` et la 5.x **n'a plus d'export default** → `TypeError`
+prouvé dès le premier appel, ce qui aurait détruit tout le matching de chemins de la MCP fs, allowlist incluse.
+**Fait décisif découvert ensuite** : `glob` **n'est jamais importé** — ni par `server-filesystem` ni par `e2b`
+(dépendance déclarée mais **morte** chez les deux). L'override retire donc le sous-arbre vulnérable **sans
+traverser aucun chemin de code**. `search_files` n'utilise pas `glob` : parcours maison +
+`minimatch(rel, pattern, { dot: true })` via la dépendance **propre** du paquet (`^10.0.1` → 10.2.5), déjà en
+10.x avant ce diff.
+
+**Non montés volontairement** :
+- **`@browserbasehq/stagehand` 2→3** : la classe `V3` **n'expose plus `.page`** et `act()` change de signature.
+  Or le code appelle `stagehand.page.route("**/*")` pour l'**allowlist réseau anti-exfiltration** (fix
+  cross-audit agy), sous un garde `typeof === "function"` → l'upgrade la ferait **sauter en silence**, sans que
+  ni le typecheck (import dynamique casté sur interface locale) ni les tests (stagehand mocké) ne l'attrapent.
+  Migration = chantier séparé.
+- **`@types/node` 22→26** : le runtime est Node **22.23.1** ; monter les types décrirait des API absentes.
+
+**Vérifications** : `npm run check` (TS 7) exit 0 ; `npm test` **33/33 dossiers, 0 fail** (identique à la
+baseline relevée avant travaux) ; `vite build` exit 0 ; `pre-commit run` **tout Passed** (gitleaks + semgrep) ;
+serveur MCP filesystem spawné pour de vrai avec `glob@13` → `initialize` + `tools/list` (14 outils) OK,
+`search_files "**/*.ts"` récursif correct, **lecture hors racine / via symlink échappant / `../../etc/passwd`
+toutes refusées**, zéro fuite, zéro `TypeError`.
+
+### Cross-review §8 — partiellement réfutée
+`codex` a dérivé sur un cheat-sheet React génerique, `grok -p` n'a rendu qu'un préambule, `kimi --print` a pris
+le prompt pour un nom de commande. **`agy --sandbox -p` a produit une vraie review**, confrontée aux preuves :
+sa claim principale était **fausse** (il décrivait le `setHeaders` de la v9, `reply.raw`) ; son point Windows
+sur `glob` était **hors sujet** (VPS Linux) ; ses deux remarques utiles ont été traitées — le trou 304/HEAD/Range
+de mon test (bouché, tout passe) et la portée globale de `vite/client` (**valide en théorie, impact nul
+aujourd'hui** : 0 import CSS et 0 `import.meta.env` dans `src/server`). Risque latent documenté ; le fix propre
+serait un tsconfig séparé pour `src/web`, hors périmètre.
+
+### Incident 2026-07-26 — `dist/web` de PROD réécrit par un reviewer agentique
+Mes propres builds visaient un `outDir` jetable (`dist/web` vérifié intact, mtime 10-juil, après chacun). Mais
+j'ai lancé les cross-reviews (`grok -p`, `agy --sandbox -p`) **dans le checkout live avec accès aux outils** :
+l'un d'eux a lancé un `npm run build` de vérification, qui écrit dans l'`outDir` **par défaut** = `dist/web` =
+**la prod**. Constaté à 22:12 : `dist/web/index.html` passé de 2779 o (10-juil) à 2861 o, **byte-identique
+(`md5 6065eaeb…`) à mon build vite 8** vérifié. Bundle sain en soi (hash CSP inline **inchangé** → kill-switch
+OK, myboby.org 200, `/api/health` 200).
+
+**Le vrai danger n'était pas le bundle mais l'incohérence source ↔ `node_modules`** : `@fastify/static` **10.1.2
+installé** face au code de main qui appelle encore `res.setHeader()`. Prouvé au runtime :
+`TypeError: res.setHeader is not a function` dans `pumpSendToReply` → **500 sur index.html et tous les assets
+au prochain redémarrage**, alors que des cycles autonomy tournent. Le process en vol (démarré 21:22) avait les
+anciens modules en mémoire, donc restait sain — mine à retardement, pas panne immédiate.
+
+**Leçon** : protéger mon propre `outDir` ne suffit pas si je confie le dépôt live à un autre agent. Un reviewer
+doit tourner sur **copie jetable** (clone/worktree), jamais dans le checkout qui sert la prod.
+Cf. [[reference_dist_web_prod_served]].
+
+**État fin de session** : **PR #162** ouverte (deps, non mergée) ; **PR #138** (rattrapage 15-16 juin) toujours
+ouverte et **MERGEABLE** — laissée à Bibi (§8), et cette entrée est **stackée dessus** pour éviter le conflit
+en fin de fichier. `boby.service` **active**, myboby.org **200**. Restent à Bibi : les 10 paquets apt, les 4
+globaux `/usr` (root requis), **et la décision de déploiement** — le checkout live et `node_modules` doivent
+être remis en cohérence (soit merger #162, soit `npm ci` sur main pour revenir à `@fastify/static` 9).
