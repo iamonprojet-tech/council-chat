@@ -20,6 +20,13 @@ const CLI = process.env.CODEX_CLI || "codex";
 // globale (qui sert aussi à l'usage direct de codex par Bibi).
 // Override via CODEX_REASONING_EFFORT (low|medium|high|xhigh).
 const REASONING = process.env.CODEX_REASONING_EFFORT || "high";
+// Modèle épinglé PAR APPEL (même raison que l'effort) : sans `-c model=…`, le
+// membre Codex du council suit ~/.codex/config.toml, qui peut changer au gré de
+// l'usage direct de codex par Bibi — boby annoncerait alors un modèle faux.
+// `gpt-5.6-sol` = la variante GPT-5.6 servie au compte ChatGPT (vérifié
+// 2026-07-26 : `gpt-5.6` nu est refusé — "not supported when using Codex with a
+// ChatGPT account"). Override via CODEX_CLI_MODEL.
+const CLI_MODEL = process.env.CODEX_CLI_MODEL || "gpt-5.6-sol";
 
 export class CodexCliConnector implements Connector {
   readonly id = "codex";
@@ -43,7 +50,7 @@ export class CodexCliConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `gpt-5.5 reasoning ${REASONING} (Codex CLI)`,
+          model: `${CLI_MODEL} reasoning ${REASONING} (Codex CLI)`,
         }),
         contextPath: req.contextPath,
       },
@@ -62,6 +69,7 @@ export class CodexCliConnector implements Connector {
       CLI,
       [
         "exec",
+        "-c", `model=${CLI_MODEL}`,
         "-c", `model_reasoning_effort=${REASONING}`,
         "--sandbox", "read-only",
         "--skip-git-repo-check",

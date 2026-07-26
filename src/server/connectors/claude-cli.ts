@@ -14,9 +14,14 @@ import { flattenPrompt } from "./prompt.ts";
 const CLI = process.env.CLAUDE_CLI || "claude";
 // Modèle épinglé : sans `--model`, le CLI claude prenait son défaut (Sonnet) →
 // le membre Claude du council ne tournait PAS sur le modèle le plus puissant.
-// `opus` = alias "dernier Opus" (= Opus 4.8 au 2026-05-29), future-proof.
+// `opus` = alias "dernier Opus" (= claude-opus-5 au 2026-07-26, vérifié via
+// `claude -p --model opus --output-format json`), future-proof.
 // Override via CLAUDE_CLI_MODEL.
 const CLI_MODEL = process.env.CLAUDE_CLI_MODEL || "opus";
+// L'alias ne dit pas au modèle QUI il est : on le résout pour l'identité du
+// prompt (même règle que agentic/loop.ts). Sous override, on affiche la valeur
+// brute — jamais une identité inventée.
+const MODEL_LABEL = CLI_MODEL === "opus" ? "claude-opus-5" : CLI_MODEL;
 
 export class ClaudeCliConnector implements Connector {
   readonly id = "claude";
@@ -40,7 +45,7 @@ export class ClaudeCliConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `claude-opus-4-8 (Claude Max, CLI --model ${CLI_MODEL})`,
+          model: `${MODEL_LABEL} (Claude Max, CLI --model ${CLI_MODEL})`,
         }),
         contextPath: req.contextPath,
       },

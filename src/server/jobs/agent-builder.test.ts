@@ -76,13 +76,13 @@ describe("buildCodexAgentSandboxed", () => {
     assert.match(script, /\s-\s*$/);
   });
 
-  it("modèle : défaut gpt-5, configurable via BOBY_SANDBOX_CODEX_MODEL, rejette un charset invalide", () => {
-    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5' -/);
-    process.env.BOBY_SANDBOX_CODEX_MODEL = "gpt-5-mini";
-    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5-mini' -/);
-    // Charset dangereux (espace/quote) → fallback sûr gpt-5 (jamais d'injection shell).
+  it("modèle : défaut gpt-5.6-sol, configurable via BOBY_SANDBOX_CODEX_MODEL, rejette un charset invalide", () => {
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.6-sol' -/);
+    process.env.BOBY_SANDBOX_CODEX_MODEL = "gpt-5.4-mini";
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.4-mini' -/);
+    // Charset dangereux (espace/quote) → fallback sûr (jamais d'injection shell).
     process.env.BOBY_SANDBOX_CODEX_MODEL = "evil'; rm -rf /";
-    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5' -/);
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.6-sol' -/);
   });
 });
 

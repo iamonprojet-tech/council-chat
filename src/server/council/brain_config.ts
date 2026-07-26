@@ -20,7 +20,7 @@ export function isBrainRouterEnabled(): boolean {
 
 /**
  * Modèle pilote du routeur. Défaut "opus" = alias "dernier Opus" du CLI Max
- * (claude-opus-4-8, gratuit sur l'abo), cf. `agentic/cli_driver.ts:192`.
+ * (claude-opus-5, gratuit sur l'abo), cf. `agentic/cli_driver.ts:192`.
  */
 export function getBrainModel(): string {
   return (

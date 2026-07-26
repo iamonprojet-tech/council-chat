@@ -18,6 +18,12 @@ import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.KIMI_CLI || "kimi";
+// Modèle épinglé : sans `-m`, kimi suit `default_model` de ~/.kimi/config.toml
+// (= kimi-code/kimi-for-coding, K2.7) → le membre Kimi ne tournait pas sur K3.
+// Clé telle que déclarée dans ce config. Override via KIMI_CLI_MODEL.
+const CLI_MODEL = process.env.KIMI_CLI_MODEL || "kimi-code/k3";
+// Idem claude-cli.ts : sous override, pas d'identité "K3" inventée.
+const MODEL_LABEL = CLI_MODEL === "kimi-code/k3" ? "Kimi K3" : CLI_MODEL;
 
 export class KimiCliConnector implements Connector {
   readonly id = "kimi";
@@ -40,7 +46,7 @@ export class KimiCliConnector implements Connector {
       connectorId: this.id,
       internal: flattenPrompt(req, {
         name: this.displayName,
-        model: "Kimi K2.6 (CLI Kimi Code — kimi-for-coding = K2.6)",
+        model: `${MODEL_LABEL} (CLI Kimi Code — ${CLI_MODEL})`,
       }),
     };
   }
@@ -51,6 +57,7 @@ export class KimiCliConnector implements Connector {
       CLI,
       [
         "--print",
+        "-m", CLI_MODEL,
         "--output-format", "stream-json",
         "--prompt", prompt,
         "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
@@ -96,7 +103,7 @@ export function extractKimiAnswer(stdout: string): string {
 }
 
 /**
- * PR-WIRE-5IA — extraction conjointe answer + thinking pour Kimi K2.x.
+ * PR-WIRE-5IA — extraction conjointe answer + thinking pour Kimi K2.x/K3.
  * Kimi émet en stream-json : { role:"assistant", content:[{type:"think",...},{type:"text",...}] }
  * On capture les deux types.
  */

@@ -32,6 +32,9 @@ const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
 const DEFAULT_CODEX_BIN = "/usr/bin/codex";
 const DEFAULT_GEMINI_BIN = "/usr/bin/gemini";
 const DEFAULT_KIMI_BIN = "/home/ubuntu/.local/bin/kimi";
+// Même épinglage que le connecteur kimi (connectors/kimi-cli.ts) : sans `-m`,
+// kimi retomberait sur le `default_model` du config utilisateur (K2.7).
+const KIMI_MODEL = process.env.KIMI_CLI_MODEL ?? "kimi-code/k3";
 const DEFAULT_TIMEOUT_MS = 180_000; // 3 min/agent ; en parallèle donc ~3 min mur
 const MAX_DIFF_FOR_AGENT_BYTES = 24 * 1024; // 24 KB max au prompt — claude/codex coupent au-delà
 
@@ -349,7 +352,9 @@ function spawnAgent(agent: CouncilAgent, prompt: string): Promise<string> {
     // --print seul renvoie un transcript d'agent). Lignée Moonshot = la plus
     // décorrélée. On retire la ligne de fin "To resume this session: kimi -r …".
     const bin = process.env.BOBY_KIMI_BIN ?? DEFAULT_KIMI_BIN;
-    return spawnCapture(bin, ["-p", prompt, "--print", "--quiet"], timeoutMs).then(stripKimiTrailer);
+    return spawnCapture(bin, ["-m", KIMI_MODEL, "-p", prompt, "--print", "--quiet"], timeoutMs).then(
+      stripKimiTrailer,
+    );
   }
   return Promise.reject(new Error(`agent council inconnu: ${agent}`));
 }
