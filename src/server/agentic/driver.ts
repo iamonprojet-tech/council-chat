@@ -6,8 +6,8 @@
 //
 // B2 (frontier, 29-mai) — DEUX implémentations live :
 //   - ClaudeCliToolDriver (cli_driver.ts) : CLI `claude` sur l'abonnement Max →
-//     Opus 4.8 GRATUIT. C'est le DÉFAUT (cf. coupure OpenRouter, décision Bibi).
-//   - OpenRouterToolDriver (ci-dessous) : Opus 4.8 facturé au token, opt-in
+//     Opus 5 GRATUIT. C'est le DÉFAUT (cf. coupure OpenRouter, décision Bibi).
+//   - OpenRouterToolDriver (ci-dessous) : Opus 5 facturé au token, opt-in
 //     explicite via BOBY_AGENTIC_DRIVER=openrouter.
 
 import {
@@ -37,7 +37,7 @@ export interface ToolDriver {
 // ⚠️ Comme les modèles council, le slug DOIT être vérifié en live (HTTP 200 +
 // support tools) avant de flipper agentic.loop.enabled=ON. Override via env.
 const DEFAULT_DRIVER_MODEL =
-  process.env.BOBY_AGENTIC_DRIVER_MODEL || "anthropic/claude-opus-4.8";
+  process.env.BOBY_AGENTIC_DRIVER_MODEL || "anthropic/claude-opus-5";
 
 export class OpenRouterToolDriver implements ToolDriver {
   readonly model: string;
@@ -76,7 +76,7 @@ export function agenticDriverMode(): "cli" | "openrouter" {
 /**
  * Résout le driver live depuis l'environnement.
  *   - Défaut (mode "cli") : ClaudeCliToolDriver sur le Max — TOUJOURS dispo,
- *     aucune clé requise, Opus 4.8 gratuit. Ne renvoie jamais null.
+ *     aucune clé requise, Opus 5 gratuit. Ne renvoie jamais null.
  *   - mode "openrouter" : OpenRouterToolDriver, null si pas de clé (l'appelant
  *     refuse alors avec 503).
  */

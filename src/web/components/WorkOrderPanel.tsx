@@ -315,7 +315,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                         style={{ width: "100%", justifyContent: "center", fontSize: 13.5 }}
                       >
                         <Rocket size={16} aria-hidden="true" /> Lancer {wo.executor === "codex"
-                          ? "Codex (GPT-5.5)"
+                          ? "Codex (GPT-5.6)"
                           : wo.executor === "gemini"
                           ? "Gemini CLI"
                           : "Claude Code"}

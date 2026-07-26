@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // L1.4 (frontier P1.x) — Vérifie EN LIVE que le slug du driver agentique
-// (BOBY_AGENTIC_DRIVER_MODEL, défaut anthropic/claude-opus-4.8) répond HTTP 200
+// (BOBY_AGENTIC_DRIVER_MODEL, défaut anthropic/claude-opus-5) répond HTTP 200
 // sur OpenRouter ET supporte le function-calling natif (renvoie un tool_call).
 //
 // À exécuter AVANT de flipper agentic.loop.enabled=ON (décision Bibi). Cohérent
@@ -9,7 +9,7 @@
 // Usage : node --env-file=.env scripts/check-agentic-driver.mjs
 //   exit 0 = slug OK (200 + tool_calls) ; exit 1 = KO (à diagnostiquer).
 
-const MODEL = process.env.BOBY_AGENTIC_DRIVER_MODEL || "anthropic/claude-opus-4.8";
+const MODEL = process.env.BOBY_AGENTIC_DRIVER_MODEL || "anthropic/claude-opus-5";
 const KEY = process.env.OPENROUTER_API_KEY || "";
 const BASE = (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "");
 
@@ -28,9 +28,9 @@ async function checkCatalog() {
   const j = await r.json();
   const ids = (j.data || []).map((m) => m.id);
   const exact = ids.includes(MODEL);
-  const near = ids.filter((id) => id.includes("opus-4") || id.includes("opus/4"));
+  const near = ids.filter((id) => id.includes("opus"));
   console.log(`• catalogue OpenRouter : ${ids.length} modèles. slug "${MODEL}" présent = ${exact}`);
-  if (!exact && near.length) console.log(`  variantes opus-4 dispo : ${near.join(", ")}`);
+  if (!exact && near.length) console.log(`  variantes opus dispo : ${near.join(", ")}`);
   return { ok: true, exact, near };
 }
 

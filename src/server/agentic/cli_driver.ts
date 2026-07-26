@@ -209,7 +209,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
 
   constructor(opts?: ClaudeCliDriverOptions) {
     this.cli = opts?.cli ?? process.env.CLAUDE_CLI ?? "claude";
-    // `opus` = alias "dernier Opus" du CLI = claude-opus-4-8 (Max, gratuit).
+    // `opus` = alias "dernier Opus" du CLI = claude-opus-5 (Max, gratuit).
     this.model = opts?.model ?? process.env.CLAUDE_CLI_MODEL ?? "opus";
     this.timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }

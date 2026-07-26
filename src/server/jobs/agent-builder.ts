@@ -27,6 +27,10 @@ const DEFAULT_CODEX_BIN = "/usr/bin/codex";
 const DEFAULT_CLAUDE_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
 const DEFAULT_CODEX_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
 const DEFAULT_STUB_TIMEOUT_MS = 30_000;
+// Modèle codex du sandbox : plateforme OpenAI via le gateway (clé API, pas
+// l'OAuth ChatGPT). `gpt-5.6-sol` est bien exposé par l'API plateforme
+// (vérifié 2026-07-26 sur GET /v1/models, aux côtés de -luna et -terra).
+const DEFAULT_SANDBOX_MODEL = "gpt-5.6-sol";
 
 export interface AgentJobContext {
   id: string;
@@ -220,8 +224,9 @@ export function buildCodexAgentSandboxed(job: AgentJobContext): RunAgentOptions 
   const timeoutMs = Number(process.env.BOBY_CODEX_TIMEOUT_MS) || DEFAULT_CODEX_TIMEOUT_MS;
   // Modèle plateforme OpenAI (api.openai.com via gateway), configurable. Validé charset
   // car interpolé dans la string bash — aucun input externe ici (le prompt va en stdin).
-  const rawModel = process.env.BOBY_SANDBOX_CODEX_MODEL || process.env.BOBY_CODEX_MODEL || "gpt-5";
-  const model = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : "gpt-5";
+  const rawModel =
+    process.env.BOBY_SANDBOX_CODEX_MODEL || process.env.BOBY_CODEX_MODEL || DEFAULT_SANDBOX_MODEL;
+  const model = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : DEFAULT_SANDBOX_MODEL;
   const script =
     // `codex exec` EXIGE que CODEX_HOME (=$HOME/.codex dans l'image) existe, sinon il
     // refuse de démarrer ("Error finding codex home … does not exist"). On le crée.

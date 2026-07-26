@@ -37,6 +37,10 @@ import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workor
 
 const CLAUDE = process.env.CLAUDE_CLI || "claude";
 const CODEX = process.env.CODEX_CLI || "codex";
+// Même épinglage que connectors/codex-cli.ts : sans `-c model=…`, l'executor
+// suivrait ~/.codex/config.toml, et l'UI (WorkOrderPanel) annoncerait un modèle
+// qui n'est pas forcément celui qui a écrit le patch.
+const CODEX_MODEL = process.env.CODEX_CLI_MODEL || "gpt-5.6-sol";
 // Défaut "agy" (Antigravity CLI) — fix audit : aligné sur connectors/gemini-cli.ts
 // après la migration 2026-06-24 (Google a déprécié `gemini` pour les comptes
 // individuels). L'ancien défaut "gemini" cassait l'executor si GEMINI_CLI absent.
@@ -379,8 +383,8 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     // positionnel après les flags peut, selon le parseur, être interprété comme
     // un flag s'il commence par "--". `codex exec` sans positionnel lit stdin.
     // Claude fait déjà ça ; gemini passe par `-p <val>` (consommé, donc sûr).
-    args = ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-C",
-       wo.project_path, "--color", "never"];
+    args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
+       "--skip-git-repo-check", "-C", wo.project_path, "--color", "never"];
     envProfile = ENV_PROFILES.codex;
   }
   // codex lit aussi son prompt sur stdin (comme claude) → arg-injection éliminée.

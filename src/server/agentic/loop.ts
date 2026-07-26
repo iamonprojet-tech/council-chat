@@ -158,7 +158,7 @@ const SYSTEM_PROMPT =
 // 30-mai — fix "l'agent s'auto-étiquette Opus 4.7" : son system prompt ne lui
 // disait pas son modèle → il devinait (faux). On le lui DIT, dérivé du driver.
 function driverIdentityLine(model: string): string {
-  const real = model === "opus" ? "claude-opus-4-8 (Claude Max)" : model;
+  const real = model === "opus" ? "claude-opus-5 (Claude Max)" : model;
   return (
     `\n\n[Identité] Tu es l'agent agentique de boby, tournant sur le modèle ${real}. ` +
     `Si on te demande quel modèle ou quelle IA tu es, réponds EXACTEMENT cela — ne devine pas, ` +
