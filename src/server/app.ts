@@ -2021,16 +2021,16 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // Désactive le Cache-Control auto de @fastify/static (sinon il met
       // `max-age=0` qui laisse le navigateur servir un 304 stale).
       cacheControl: false,
-      setHeaders: (res, path) => {
+      setHeaders: (reply, path) => {
         if (path.endsWith(".html") || path === distWeb) {
           // no-store = le navigateur ne stocke RIEN. Fini les cas où il
           // sert l'ancien index.html après un déploiement.
-          res.setHeader("Cache-Control", "no-store, must-revalidate");
-          res.setHeader("Pragma", "no-cache");
-          res.setHeader("Expires", "0");
+          reply.header("Cache-Control", "no-store, must-revalidate");
+          reply.header("Pragma", "no-cache");
+          reply.header("Expires", "0");
         } else if (path.includes("/assets/")) {
           // Hashed assets : cachables à vie sans risque.
-          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          reply.header("Cache-Control", "public, max-age=31536000, immutable");
         }
       },
     });
