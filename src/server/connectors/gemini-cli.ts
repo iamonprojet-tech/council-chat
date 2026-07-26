@@ -35,6 +35,9 @@ import { flattenPrompt } from "./prompt.ts";
 // `agy` est dans ~/.local/bin (ajouté au PATH par safeEnv). Override via GEMINI_CLI.
 const CLI = process.env.GEMINI_CLI || "agy";
 const CLI_MODEL = process.env.GEMINI_CLI_MODEL || "Gemini 3.5 Flash (High)";
+// L'effort High est intégré à cette variante de modèle. `agy --effort high`
+// est volontairement omis : la CLI le refuse avec un modèle déjà suffixé
+// "(High)" (vérifié en appel réel).
 // `--sandbox` en mode `-p` (read-only effectif) n'est fiable qu'à partir d'agy 1.0.6
 // (changelog Antigravity). En-dessous, la garantie read-only saute → on refuse (la
 // sécu du membre council en dépend). Audit cross-review.
@@ -50,6 +53,15 @@ export function agyMeetsMinVersion(versionOutput: string): boolean {
     if (v[i] < MIN_AGY[i]) return false;
   }
   return true; // exactement égal
+}
+
+export function buildGeminiCliArgs(prompt: string): string[] {
+  return [
+    "--model", CLI_MODEL,
+    "--sandbox",
+    "--print-timeout", "110s",
+    "-p", prompt,
+  ];
 }
 
 export class GeminiCliConnector implements Connector {
@@ -74,7 +86,7 @@ export class GeminiCliConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${CLI_MODEL} (Antigravity CLI, abonnement)`,
+          model: `${CLI_MODEL} (Antigravity CLI, effort High intégré)`,
         }),
       },
     };
@@ -86,12 +98,7 @@ export class GeminiCliConnector implements Connector {
     // --sandbox : READ-ONLY (aucune écriture/exécution d'effet de bord — vérifié).
     // -p : print non-interactif (prompt → réponse sur stdout). --print-timeout borné
     // juste sous le timeout 120s de runCliStream (qui kill l'arbre si dépassé).
-    const args = [
-      "--model", CLI_MODEL,
-      "--sandbox",
-      "--print-timeout", "110s",
-      "-p", prompt,
-    ];
+    const args = buildGeminiCliArgs(prompt);
     // Env MINIMAL (audit cross-review) : agy s'authentifie par FICHIER OAuth
     // (~/.gemini/antigravity-cli), pas par env. On NE passe donc AUCUNE var
     // GEMINI_/GOOGLE_ — sinon un secret traînant (GOOGLE_API_KEY…) serait lisible
