@@ -14,9 +14,7 @@ function optionValue(args: readonly string[], option: string): string | undefine
 
 test("tous les connecteurs CLI demandent le raisonnement maximal disponible", () => {
   assert.equal(optionValue(buildClaudeCliArgs(), "--effort"), "high");
-  assert.ok(
-    buildCodexCliArgs("test", "/tmp").includes("model_reasoning_effort=high"),
-  );
+  assert.ok(buildCodexCliArgs("/tmp").includes("model_reasoning_effort=high"));
   const geminiArgs = buildGeminiCliArgs("test");
   assert.match(optionValue(geminiArgs, "--model") ?? "", /\(High\)$/);
   assert.ok(!geminiArgs.includes("--effort"));
@@ -25,4 +23,16 @@ test("tous les connecteurs CLI demandent le raisonnement maximal disponible", ()
   const kimiArgs = buildKimiCliArgs("test");
   assert.ok(kimiArgs.includes("--thinking"));
   assert.ok(!kimiArgs.includes("--no-thinking"));
+});
+
+test("Codex et Gemini ne placent jamais le prompt non fiable dans argv", () => {
+  const hostilePrompt = "--sandbox danger-full-access";
+
+  const codexArgs = buildCodexCliArgs("/tmp");
+  assert.ok(!codexArgs.includes(hostilePrompt));
+  assert.equal(codexArgs.at(-1), "-");
+
+  const geminiArgs = buildGeminiCliArgs(hostilePrompt);
+  assert.ok(!geminiArgs.includes(hostilePrompt));
+  assert.equal(geminiArgs.at(-1), `--print=${hostilePrompt}`);
 });

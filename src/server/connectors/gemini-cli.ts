@@ -60,7 +60,9 @@ export function buildGeminiCliArgs(prompt: string): string[] {
     "--model", CLI_MODEL,
     "--sandbox",
     "--print-timeout", "110s",
-    "-p", prompt,
+    // Valeur jointe par `=` : même un prompt commençant par `--` reste la
+    // valeur de --print et ne peut pas devenir une nouvelle option.
+    `--print=${prompt}`,
   ];
 }
 
