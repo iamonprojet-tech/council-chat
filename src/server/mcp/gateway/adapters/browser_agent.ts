@@ -8,7 +8,7 @@
 //   - Session fresh par appel : Browserbase cloud browser, pas de local
 //     display server, pas de storage persistant.
 //   - Allowlist domaines via BOBY_BROWSER_AGENT_ALLOWED_DOMAINS
-//     (default ["*"]). Blocklist hardcoded : chase.com, paypal.com, gmail.com.
+//     (default deny). Blocklist hardcoded : chase.com, paypal.com, gmail.com.
 //   - max_steps default 20, hard cap 50.
 //   - Timeout 5 min par action semantic.
 //   - Screenshots → /tmp/browser_agent_screenshots/<hash>.png, rotation 50.
@@ -38,8 +38,14 @@ interface StagehandPageLike {
 
 interface StagehandLike {
   init(): Promise<void>;
-  page: StagehandPageLike;
-  act(opts: { action: string; modelName?: string }): Promise<StagehandActResult>;
+  context: {
+    pages(): StagehandPageLike[];
+    activePage?(): StagehandPageLike;
+  };
+  act(
+    instruction: string,
+    opts?: { timeout?: number; page?: StagehandPageLike },
+  ): Promise<StagehandActResult>;
   close(): Promise<void>;
 }
 
@@ -52,7 +58,6 @@ interface StagehandActResult {
 interface StagehandConstructor {
   new (opts: {
     apiKey: string;
-    projectId: string;
     env: "BROWSERBASE" | "LOCAL";
     [key: string]: unknown;
   }): StagehandLike;
@@ -104,7 +109,7 @@ function resolveAllowlist(): string[] {
   if (raw && raw.trim().length > 0) {
     return raw.split(",").map((s) => s.trim()).filter(Boolean);
   }
-  return ["*"];
+  return [];
 }
 
 function hostnameMatchesBlocklist(hostname: string): boolean {
@@ -175,6 +180,17 @@ export class BrowserAgentAdapter implements ToolAdapter {
       this.connected = false;
       return { ok: false, error: "BROWSERBASE_PROJECT_ID missing in environment" };
     }
+    // Le SDK Stagehand est temporairement retiré des dépendances : sa chaîne
+    // transitive contient des vulnérabilités sans version corrigée compatible.
+    // Les tests injectent un fake ; la production reste fail-closed jusqu'à une
+    // version upstream assainie ou un transport distant sandboxé.
+    if (!this.opts.stagehandFactory) {
+      this.connected = false;
+      return {
+        ok: false,
+        error: "browser_agent désactivé : SDK Stagehand en quarantaine sécurité",
+      };
+    }
     this.apiKey = key;
     this.projectId = pid;
     this.allowlist = resolveAllowlist();
@@ -225,7 +241,10 @@ export class BrowserAgentAdapter implements ToolAdapter {
     if (!StagehandCtor) {
       throw new Error("Stagehand constructor not found in @browserbasehq/stagehand");
     }
-    return new StagehandCtor(config);
+    // Stagehand v3 : la clé Browserbase est project-scoped ; `projectId`
+    // n'est plus une option constructeur. On garde sa validation en amont pour
+    // compatibilité de configuration Boby, sans envoyer d'option obsolète.
+    return new StagehandCtor({ apiKey: config.apiKey, env: config.env });
   }
 
   async call(tool: string, args: Record<string, unknown>): Promise<ToolCallResult> {
@@ -268,13 +287,15 @@ export class BrowserAgentAdapter implements ToolAdapter {
       });
 
       await stagehand.init();
+      const page = stagehand.context.activePage?.() ?? stagehand.context.pages()[0];
+      if (!page) throw new Error("Stagehand v3 n'a créé aucune page active");
 
-      // Fix cross-audit agy : interception réseau au niveau Playwright AVANT
+      // Fix cross-audit agy : interception réseau au niveau page AVANT
       // toute action. Bloque les requêtes vers domaines hors-allowlist
       // pendant act() — sinon le LLM peut rediriger vers attacker.com,
       // saisir des credentials, exfiltrer. page.route("**/*") attrape TOUT.
       try {
-        const pageWithRoute = stagehand.page as unknown as {
+        const pageWithRoute = page as unknown as {
           route?: (
             pattern: string,
             handler: (route: { request: () => { url: () => string }; abort: () => Promise<void>; continue: () => Promise<void> }) => Promise<void>,
@@ -309,12 +330,12 @@ export class BrowserAgentAdapter implements ToolAdapter {
         }
       } catch { /* mock test path */ }
 
-      await stagehand.page.goto(targetUrl);
+      await page.goto(targetUrl);
 
       // Pre-action screenshot
       const preHash = sha256Hex(`pre|${targetUrl}|${Date.now()}`);
       const prePath = join(SCREENSHOT_DIR, `${preHash}.png`);
-      await stagehand.page.screenshot({ path: prePath, type: "png" });
+      await page.screenshot({ path: prePath, type: "png" });
       rotateScreenshots(SCREENSHOT_DIR, SCREENSHOT_MAX_FILES);
       screenshots.push(prePath);
 
@@ -329,7 +350,10 @@ export class BrowserAgentAdapter implements ToolAdapter {
       });
       let result: StagehandActResult;
       try {
-        result = await Promise.race([stagehand.act({ action: combinedAction }), timeoutPromise]);
+        result = await Promise.race([
+          stagehand.act(combinedAction, { timeout: ACTION_TIMEOUT_MS, page }),
+          timeoutPromise,
+        ]);
       } finally {
         if (timeoutHandle) clearTimeout(timeoutHandle);
       }
@@ -342,12 +366,12 @@ export class BrowserAgentAdapter implements ToolAdapter {
             : JSON.stringify(result).slice(0, 2000);
       }
 
-      finalUrl = stagehand.page.url();
+      finalUrl = page.url();
 
       // Post-action screenshot
       const postHash = sha256Hex(`post|${finalUrl}|${Date.now()}`);
       const postPath = join(SCREENSHOT_DIR, `${postHash}.png`);
-      await stagehand.page.screenshot({ path: postPath, type: "png" });
+      await page.screenshot({ path: postPath, type: "png" });
       rotateScreenshots(SCREENSHOT_DIR, SCREENSHOT_MAX_FILES);
       screenshots.push(postPath);
 

@@ -388,6 +388,16 @@ process.stdin.on("data", (chunk) => {
 function send(obj) { process.stdout.write(JSON.stringify(obj) + "\\n"); }
 `;
 
+test("MCPExternalClient stdio: refusé par défaut pour ne jamais lancer de processus hôte", async () => {
+  const client = new MCPExternalClient({
+    transport: "stdio",
+    endpoint: `${process.execPath} -e "process.exit(0)"`,
+  });
+  const conn = await client.connect();
+  assert.equal(conn.ok, false);
+  assert.match(conn.error ?? "", /désactivé|interdite/i);
+});
+
 test("MCPExternalClient stdio: initialize handshake then tools/list + tools/call", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mcp-stdio-"));
   const scriptPath = join(dir, "fake_mcp_stdio.mjs");
@@ -396,6 +406,7 @@ test("MCPExternalClient stdio: initialize handshake then tools/list + tools/call
     transport: "stdio",
     endpoint: `${process.execPath} ${scriptPath}`,
     timeoutMs: 10_000,
+    allowHostStdioForTest: true,
   });
   try {
     const conn = await client.connect();
@@ -452,6 +463,7 @@ test("MCPExternalClient stdio: server dying right after initialize does not cras
     transport: "stdio",
     endpoint: `${process.execPath} ${scriptPath}`,
     timeoutMs: 3_000,
+    allowHostStdioForTest: true,
   });
   let reached = false;
   try {

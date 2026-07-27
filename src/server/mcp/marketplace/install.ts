@@ -10,7 +10,7 @@
 // Garde-fous (audits agy/Gemini/Codex pré-flight) :
 //   - Validation stricte des args contre snapshot.required_args (pas d'arg surprise)
 //   - Cache local des entries (pas dynamique smithery.ai → pas de supply chain attack)
-//   - Setting mcp.external.add_stdio_enabled obligatoire pour stdio (déjà v0.96)
+//   - Transport stdio refusé tant qu'un exécuteur sandboxé n'existe pas
 //   - Version pinning : curated_version stocké pour audit
 
 import { findSnapshotEntry, type McpSnapshotEntry } from "./snapshot.ts";
@@ -19,7 +19,6 @@ import {
   setMcpExternalServerStatus,
 } from "../external/registry_table.ts";
 import { discoverTools } from "../external/discovery.ts";
-import { getSetting } from "../../db.ts";
 
 export interface InstallSnapshotInput {
   /** Id de l'entry du snapshot, ex: "notion", "github_official". */
@@ -67,12 +66,6 @@ function expandEndpoint(template: string, args: Record<string, string>): string 
   });
 }
 
-function settingBool(key: string, def: boolean): boolean {
-  const s = getSetting(key);
-  if (s === null) return def;
-  return s === "1" || s === "true";
-}
-
 export async function installFromSnapshot(
   input: InstallSnapshotInput,
 ): Promise<InstallSnapshotResult> {
@@ -81,12 +74,12 @@ export async function installFromSnapshot(
     return { ok: false, error: `entry inconnue dans snapshot: ${input.entry_id}` };
   }
 
-  // Gate stdio : si transport stdio, on exige le setting opt-in v0.96.
-  if (entry.transport === "stdio" && !settingBool("mcp.external.add_stdio_enabled", false)) {
+  // Fail-closed : un endpoint stdio est une commande locale. Aucun setting ne
+  // peut réactiver ce chemin avant l'arrivée d'un exécuteur MCP sandboxé.
+  if (entry.transport === "stdio") {
     return {
       ok: false,
-      error:
-        "transport=stdio désactivé par défaut (vecteur RCE). Active mcp.external.add_stdio_enabled=1 pour autoriser.",
+      error: "transport=stdio désactivé : exécution hôte interdite, sandbox MCP requise",
     };
   }
 

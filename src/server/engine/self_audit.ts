@@ -137,7 +137,7 @@ export async function ensureSelfAuditWorkspace(): Promise<EngineWorkspace> {
   const canonical = realpathSync.native(repoPath);
   assertUnderProjectsRoot(canonical);
 
-  // Identité git locale au clone (getRepoStagedDiff fait `git add` ; certaines
+  // Identité git locale au clone (la collecte sandbox stage le diff ; certaines
   // commandes git refusent sans user configuré). Ne pollue pas le git global.
   await execFileP("git", ["-C", canonical, "config", "user.email", "boby@local"]);
   await execFileP("git", ["-C", canonical, "config", "user.name", "boby"]);
@@ -154,5 +154,12 @@ export async function ensureSelfAuditWorkspace(): Promise<EngineWorkspace> {
     repo: canonical,
     created: !existing,
   });
-  return { projectId: project.id, slug: SELF_PROJECT_SLUG, repoPath: canonical, created: !existing };
+  return {
+    projectId: project.id,
+    slug: SELF_PROJECT_SLUG,
+    repoPath: canonical,
+    targetRepoPath: canonical,
+    baseRef: liveHead,
+    created: !existing,
+  };
 }

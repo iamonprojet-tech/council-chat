@@ -27,7 +27,6 @@
     "test:all": "node scripts/test-all.mjs"
   },
   "dependencies": {
-    "@browserbasehq/stagehand": "^2.0.0",
     "@fastify/cookie": "^11.0.2",
     "@fastify/static": "^10.1.2",
     "@fastify/websocket": "^11.0.2",
@@ -67,6 +66,10 @@
     "vite": "^8.1.5"
   },
   "overrides": {
-    "glob": "^13.0.6"
+    "glob": "^13.0.6",
+    "@hono/node-server": "^2.0.12"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true
   }
 }

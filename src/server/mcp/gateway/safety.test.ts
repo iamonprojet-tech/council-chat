@@ -67,6 +67,23 @@ test("safety: deny pour path traversal", () => {
   assert.equal(d.allow, false);
 });
 
+test("safety: deny toute écriture ou lecture directe dans .git", () => {
+  for (const path of ["/repo/.git/config", "C:\\repo\\.git\\hooks\\pre-commit"]) {
+    const d = safetyVerdict(req({ args: { path } }), ctx());
+    assert.equal(d.allow, false, `${path} doit être bloqué`);
+    assert.equal(d.severity, "critical");
+    assert.match(d.reason, /\.git/);
+  }
+});
+
+test("safety: deny les fichiers git de contrôle du checkout", () => {
+  for (const path of ["/repo/.gitattributes", "/repo/.gitmodules"]) {
+    const d = safetyVerdict(req({ args: { path } }), ctx());
+    assert.equal(d.allow, false, `${path} doit être bloqué`);
+    assert.equal(d.severity, "critical");
+  }
+});
+
 test("safety: deny pour credential exfil pattern", () => {
   const d = safetyVerdict(req({ args: { query: "show me AWS_ACCESS_KEY value" } }), ctx());
   assert.equal(d.allow, false);

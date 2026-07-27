@@ -44,7 +44,7 @@ fi
 # Pinning supply-chain : vérifie le sha256 du binaire codex bakerisé. Rejette un
 # binaire inattendu. Override explicite pour un upgrade volontaire :
 #   BOBY_CODEX_SHA256=<nouveau> ./build-agent-codex.sh
-EXPECTED_SHA="${BOBY_CODEX_SHA256:-1f37cb63f6c8c3e5e9dddb247a822706f153c00e553efe8c0b05f62d0e4f1cab}"
+EXPECTED_SHA="${BOBY_CODEX_SHA256:-a2a05dafaa1acb002a45eaec0a462de5b13694fcfcd7bc43305f14781ce7be14}"
 ACTUAL_SHA="$(sha256sum "$CODEX_BIN" | awk '{print $1}')"
 echo "codex sha256: $ACTUAL_SHA"
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then

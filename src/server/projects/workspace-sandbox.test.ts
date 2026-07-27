@@ -5,7 +5,7 @@
 // quand Docker rootless est dispo (cf README pr5).
 
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
@@ -51,19 +51,22 @@ describe("isCageEgressEnabled — gate Brique 2 (défaut OFF)", () => {
 });
 
 describe("WORKSPACE_COMMAND_ARGV — argv figée, anti-injection", () => {
-  it("6 commandes attendues PR5", () => {
+  it("commandes attendues, y compris make et pytest isolés", () => {
     const keys = Object.keys(WORKSPACE_COMMAND_ARGV).sort();
     assert.deepEqual(
       keys,
-      ["git.diff", "git.log", "git.status", "npm.build", "npm.lint", "npm.test"],
+      [
+        "git.diff", "git.log", "git.status", "make.test",
+        "npm.build", "npm.lint", "npm.test", "python.pytest",
+      ],
     );
   });
 
-  it("git.* commandes commencent par 'git', npm.* par 'npm'", () => {
-    for (const [key, argv] of Object.entries(WORKSPACE_COMMAND_ARGV)) {
-      const expectedBin = key.split(".")[0];
-      assert.equal(argv[0], expectedBin, `${key} doit commencer par ${expectedBin}`);
-    }
+  it("chaque clé pointe vers le binaire fixe attendu", () => {
+    assert.equal(WORKSPACE_COMMAND_ARGV["git.status"]![0], "git");
+    assert.equal(WORKSPACE_COMMAND_ARGV["npm.test"]![0], "npm");
+    assert.equal(WORKSPACE_COMMAND_ARGV["make.test"]![0], "make");
+    assert.equal(WORKSPACE_COMMAND_ARGV["python.pytest"]![0], "python3");
   });
 
   it("argv en lecture seule (ReadonlyArray) — pas modifiable au runtime", () => {
@@ -257,18 +260,18 @@ describe("PR6 — patch via stdin (pas de bind mount /tmp/proposal.patch)", () =
   });
 });
 
-describe("PR6 — Dockerfile sans USER non-root (compat userns rootless)", () => {
-  // Audit Bibi PR6 : retrait du `USER boby` du Dockerfile justifié par
-  // l'incompatibilité avec le user mapping userns rootless + bind RW
-  // d'un repo owned ubuntu host. Test documentaire pour empêcher la
-  // ré-introduction par un futur agent.
-  //
-  // Ce test ne lit pas le Dockerfile (pas de FS access en test pur) — il
-  // documente l'invariant. La vérification réelle est dans le smoke
-  // build (deploy/sandbox/build-workspace-executor.sh).
-  it("flags docker run remplacent la défense USER non-root", () => {
+describe("PR6 — image non-root par défaut + override rootless explicite", () => {
+  it("le Dockerfile déclare un USER non-root", () => {
+    const dockerfile = readFileSync(
+      join(import.meta.dirname, "../../../deploy/sandbox/workspace-executor.Dockerfile"),
+      "utf8",
+    );
+    assert.match(dockerfile, /^USER 65532:65532$/m);
+  });
+
+  it("le runner rootless force uid 0 mappé sur le propriétaire host", () => {
     const args = _internals.buildBaseRunArgs("/var/lib/boby/projects/x/repo");
-    // Ces 4 flags compensent l'absence de USER non-root dans le Dockerfile.
+    assert.ok(args.includes("--user=0:0"));
     assert.ok(args.includes("--cap-drop=ALL"));
     assert.ok(args.includes("--security-opt=no-new-privileges"));
     assert.ok(args.includes("--read-only"));

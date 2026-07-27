@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Runner test:all — découverte RÉCURSIVE de toutes les suites `*.test.ts`
-// sous src/, chaque dossier lancé dans un process séparé pour isoler l'état
+// Runner test:all — découverte RÉCURSIVE de toutes les suites unitaires
+// `*.test.ts` sous src/ ainsi que les tests unitaires directement sous
+// tests/server/. Les sous-dossiers historiques tests/server/connectors et les
+// tests `test/integration/*.live` restent hors de ce gate : ils appellent de
+// vrais fournisseurs et doivent être lancés par un job d'intégration dédié.
 // (process.env / DB / module cache) entre dossiers.
 //
 // Usage : npm run test:all  (alias `npm test`)
@@ -24,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const ROOT = "src";
+const EXTRA_UNIT_ROOT = "tests/server";
 const TEST_TIMEOUT_MS = "60000";
 
 // Dossiers dont les suites partagent un état global (tools_registry, tables
@@ -41,8 +45,8 @@ const SERIAL_SUBSTRINGS = [
 ];
 
 function discoverTestDirs() {
-  const entries = readdirSync(ROOT, { recursive: true, withFileTypes: true });
   const byDir = new Map();
+  const entries = readdirSync(ROOT, { recursive: true, withFileTypes: true });
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith(".test.ts")) continue;
     // e.parentPath (Node 20.12+) ou e.path (fallback) = dossier du fichier.
@@ -50,12 +54,18 @@ function discoverTestDirs() {
     if (!byDir.has(dir)) byDir.set(dir, []);
     byDir.get(dir).push(`${dir}/${e.name}`);
   }
+  const extraFiles = readdirSync(EXTRA_UNIT_ROOT, { withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith(".test.ts"))
+    .map((e) => `${EXTRA_UNIT_ROOT}/${e.name}`);
+  if (extraFiles.length > 0) {
+    byDir.set(EXTRA_UNIT_ROOT, extraFiles);
+  }
   return [...byDir.entries()].sort(([a], [b]) => a.localeCompare(b));
 }
 
 const dirs = discoverTestDirs();
 if (dirs.length === 0) {
-  console.error("test:all — aucun fichier *.test.ts trouvé sous src/. Anormal.");
+  console.error(`test:all — aucun fichier *.test.ts trouvé sous ${ROOT} ou ${EXTRA_UNIT_ROOT}. Anormal.`);
   process.exit(1);
 }
 

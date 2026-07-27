@@ -35,6 +35,7 @@ test("buildSidecarRunArgs : clé via FICHIER (pas -e), durci, token+quota", () =
   assert.match(s, /ANTHROPIC_API_KEY_FILE=\/run\/key/);
   assert.match(s, /BOBY_AUTH_GATEWAY_TOKEN=rt/);
   assert.match(s, /BOBY_AUTH_GATEWAY_MAX_REQUESTS=50/);
+  assert.match(s, /BOBY_AUTH_GATEWAY_HOST=0\.0\.0\.0/);
   assert.match(s, /--user 0:0/);
   assert.match(s, /--cap-drop=ALL/);
   assert.match(s, /--read-only/);

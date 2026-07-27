@@ -10,9 +10,7 @@
 FROM node:22-slim@sha256:7af03b14a13c8cdd38e45058fd957bf00a72bbe17feac43b1c15a689c029c732
 
 # node 22 strippe les types TS ; on l'explicite pour ne pas dépendre du défaut.
-ENV NODE_OPTIONS=--experimental-strip-types \
-    BOBY_AUTH_GATEWAY_HOST=0.0.0.0 \
-    BOBY_AUTH_GATEWAY_PORT=8791
+ENV NODE_OPTIONS=--experimental-strip-types
 
 WORKDIR /app
 COPY src/server/jobs/auth_gateway.ts /app/auth_gateway.ts

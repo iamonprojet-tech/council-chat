@@ -185,23 +185,7 @@ export async function getRepoDiff(repoPath: string): Promise<string> {
   // -- pour terminer les options.
   const { stdout } = await execFileP(
     "git",
-    ["diff", "--no-color", "--no-ext-diff", "HEAD", "--"],
-    { cwd: repoPath, maxBuffer: 10 * 1024 * 1024 },
-  );
-  return stdout;
-}
-
-/**
- * Stage TOUT (y compris les fichiers non-trackés créés par l'agent) puis renvoie
- * le diff complet vs HEAD. Contrairement à getRepoDiff (`git diff HEAD` = trackés
- * uniquement), capture les nouveaux fichiers → indispensable pour le patch livré
- * par le moteur builder. Écrit dans l'index git (pas de commit).
- */
-export async function getRepoStagedDiff(repoPath: string): Promise<string> {
-  await execFileP("git", ["add", "-A"], { cwd: repoPath });
-  const { stdout } = await execFileP(
-    "git",
-    ["diff", "--cached", "--no-color", "--no-ext-diff", "HEAD", "--"],
+    ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--"],
     { cwd: repoPath, maxBuffer: 10 * 1024 * 1024 },
   );
   return stdout;
