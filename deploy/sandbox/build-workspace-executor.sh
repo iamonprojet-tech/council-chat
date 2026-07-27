@@ -129,6 +129,7 @@ else
     --cap-drop=ALL
     --security-opt=no-new-privileges
     --read-only
+    --user=0:0
     --tmpfs=/tmp:rw,nosuid,nodev,size=64m
     --tmpfs=/run:rw,nosuid,nodev,size=8m
     --pids-limit=256

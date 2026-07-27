@@ -150,6 +150,7 @@ export function buildSidecarRunArgs(opts: {
     "--memory=128m", "--pids-limit=256", "--cpus=0.5",
     "-v", `${opts.keyPath}:/run/key:ro`,
     ...providerEnv,
+    "--env", "BOBY_AUTH_GATEWAY_HOST=0.0.0.0",
     "--env", `BOBY_AUTH_GATEWAY_TOKEN=${opts.runToken}`,
     "--env", `BOBY_AUTH_GATEWAY_MAX_REQUESTS=${opts.maxRequests}`,
     opts.image,

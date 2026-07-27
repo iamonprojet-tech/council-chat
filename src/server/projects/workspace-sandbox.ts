@@ -111,6 +111,11 @@ function buildBaseRunArgs(repoPathCanonical: string, extraEnv: string[] = [], eg
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
     "--read-only",
+    // Le garde isWorkspaceSandboxReady exige Docker rootless : uid 0 dans
+    // la cage est mappé sur l'utilisateur du daemon, jamais sur root host.
+    // Cet override conserve l'écriture du bind mount ; l'image reste
+    // non-root par défaut pour tout lancement hors du runner.
+    "--user=0:0",
     "--tmpfs=/tmp:rw,nosuid,nodev,size=64m",
     "--tmpfs=/run:rw,nosuid,nodev,size=8m",
     `--pids-limit=${PIDS_LIMIT}`,

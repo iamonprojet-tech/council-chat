@@ -5,7 +5,7 @@
 // quand Docker rootless est dispo (cf README pr5).
 
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
@@ -260,18 +260,18 @@ describe("PR6 — patch via stdin (pas de bind mount /tmp/proposal.patch)", () =
   });
 });
 
-describe("PR6 — Dockerfile sans USER non-root (compat userns rootless)", () => {
-  // Audit Bibi PR6 : retrait du `USER boby` du Dockerfile justifié par
-  // l'incompatibilité avec le user mapping userns rootless + bind RW
-  // d'un repo owned ubuntu host. Test documentaire pour empêcher la
-  // ré-introduction par un futur agent.
-  //
-  // Ce test ne lit pas le Dockerfile (pas de FS access en test pur) — il
-  // documente l'invariant. La vérification réelle est dans le smoke
-  // build (deploy/sandbox/build-workspace-executor.sh).
-  it("flags docker run remplacent la défense USER non-root", () => {
+describe("PR6 — image non-root par défaut + override rootless explicite", () => {
+  it("le Dockerfile déclare un USER non-root", () => {
+    const dockerfile = readFileSync(
+      join(import.meta.dirname, "../../../deploy/sandbox/workspace-executor.Dockerfile"),
+      "utf8",
+    );
+    assert.match(dockerfile, /^USER 65532:65532$/m);
+  });
+
+  it("le runner rootless force uid 0 mappé sur le propriétaire host", () => {
     const args = _internals.buildBaseRunArgs("/var/lib/boby/projects/x/repo");
-    // Ces 4 flags compensent l'absence de USER non-root dans le Dockerfile.
+    assert.ok(args.includes("--user=0:0"));
     assert.ok(args.includes("--cap-drop=ALL"));
     assert.ok(args.includes("--security-opt=no-new-privileges"));
     assert.ok(args.includes("--read-only"));

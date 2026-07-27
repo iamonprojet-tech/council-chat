@@ -21,7 +21,7 @@ fi
 # Pinning supply-chain : vérifie le sha256 du binaire claude bakerisé. Rejette un
 # binaire inattendu (tampered / version différente prise dans le PATH). Override
 # explicite pour un upgrade volontaire : BOBY_CLAUDE_SHA256=<nouveau> ./build-agent-claude.sh
-EXPECTED_SHA="${BOBY_CLAUDE_SHA256:-e1246338699f04ee0e627dee3f6d4ed7a0bab48e0514bde69c6dad43bc303952}"
+EXPECTED_SHA="${BOBY_CLAUDE_SHA256:-674f61f20ff306f3100cf9200e4c36c4b70278b5bef2884549819b942a89c863}"
 ACTUAL_SHA="$(sha256sum "$CLAUDE_BIN" | awk '{print $1}')"
 echo "claude sha256: $ACTUAL_SHA"
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then

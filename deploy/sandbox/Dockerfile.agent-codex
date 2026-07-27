@@ -27,6 +27,10 @@ RUN install -d -m 1777 /tmp/agent-home
 COPY codex /usr/local/bin/codex
 RUN chmod 0755 /usr/local/bin/codex && codex --version
 
+RUN groupadd --system --gid 65532 agent \
+ && useradd --system --uid 65532 --gid 65532 --home-dir /tmp/agent-home --shell /usr/sbin/nologin agent
+
 WORKDIR /workspace
+USER 65532:65532
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["codex", "--version"]
