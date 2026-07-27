@@ -73,6 +73,7 @@ export interface ClaudeShellProps {
   onToggle: (id: string) => void;
   onSelectAll: () => void;
   onSelectAllStrict: () => void;
+  onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
   onSend: (text: string) => void;
   onMaxRounds: (n: number) => void;
@@ -330,6 +331,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onToggle={props.onToggle}
                   onSelectAll={props.onSelectAll}
                   onSelectAllStrict={props.onSelectAllStrict}
+                  onSelectCoreCouncil={props.onSelectCoreCouncil}
                   onJudge={props.onJudge}
                   onSend={props.onSend}
                   onMaxRounds={props.onMaxRounds}

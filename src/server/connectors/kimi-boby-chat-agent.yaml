@@ -1,0 +1,8 @@
+version: 1
+agent:
+  name: boby-chat
+  system_prompt_path: kimi-boby-chat-system.md
+  tools: []
+  allowed_tools: []
+  exclude_tools: []
+  subagents: {}

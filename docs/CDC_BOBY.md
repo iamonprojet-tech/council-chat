@@ -3930,3 +3930,71 @@ GitHub de la branche corrective.
 
 **Décision finale** : le council CLI de Boby est validé en production avec
 Claude High, Codex High, Gemini `(High)`, Kimi thinking activé et Grok High.
+
+---
+
+## Session 27-juillet — Salon partagé Claude · Codex · Kimi
+
+**Mandat Bibi** : créer un espace commun où Bibi, Claude, Codex et Kimi
+échangent dans la même conversation, puis livrer le changement en autonomie.
+
+### Conception retenue
+
+Le mode `discussion` existant reste la source unique du dialogue : il possède
+déjà l'historique partagé, les tours équitables, les mentions inter-agents,
+l'arrêt utilisateur et la limite de tours. Un preset UI
+`Équipe Claude · Codex · Kimi` sélectionne exactement les membres disponibles,
+bascule en Discussion et démarre avec trois tours. Le serveur déduplique,
+nettoie et borne à 16 les identifiants avant toute résolution de connecteur ;
+les valeurs non textuelles d'un payload non typé sont ignorées sans crash.
+
+### Kimi conversationnel, sans pouvoir système
+
+La CLI officielle Kimi 1.49.0 est appelée par stdin avec le modèle
+`kimi-code/k3` et thinking activé. Le profil dédié impose `tools: []`,
+`allowed_tools: []` et `subagents: {}`. Le MCP suit le schéma canonique
+`{"mcpServers": {}}`, le répertoire de skills est explicitement vide et le
+nombre d'étapes/retries est borné. Les plugins Kimi étant chargés séparément
+de `tools`, Boby refuse le tour si un plugin est installé. Chaque appel utilise
+un répertoire de travail privé 0700, supprimé dans un `finally`. Télémétrie,
+auto-update et cron sont désactivés. Aucun secret n'entre dans le dépôt.
+
+Ces garanties ne reposent pas seulement sur la documentation : la source de la
+version installée confirme que le prompt relatif est résolu depuis le dossier
+du fichier agent, que le fichier MCP explicite empêche le fallback vers le MCP
+global, que `{mcpServers:{}}` produit zéro serveur et que le schéma accepte les
+quatre clés du profil. Le service exécute directement `src/server/index.ts`,
+donc les assets voisins de `import.meta.url` sont ceux du checkout déployé et
+non des fichiers oubliés dans un bundle serveur.
+
+### Preuves avant fusion
+
+- TDD : tests du preset, de la déduplication/borne, des payloads non typés,
+  des assets Kimi, de l'absence de MCP et du refus des plugins.
+- Canari Kimi réel via la classe Boby : réponse exacte avec le profil final ;
+  zéro répertoire privé résiduel après l'appel.
+- Canari réel du mode Discussion : Claude, Codex et Kimi ont tous répondu dans
+  le même tour partagé, sans erreur ni fallback OpenRouter.
+- `npm run check` vert ; suite complète **34/34 groupes**, 0 échec ; build
+  Vite 8 vert dans un répertoire jetable ; `git diff --check` vert.
+- Pre-commit staged entièrement vert : validations de format, Gitleaks et
+  Semgrep sans finding.
+
+### Revue croisée
+
+Claude a demandé de prouver la disponibilité des assets, la résolution du
+prompt, le schéma MCP et les options de la CLI : ces points sont confirmés par
+le service, la source installée et les canaris réels. Sa remarque sur une
+possible mutation d'environnement est réfutée par `safeEnv()`, qui construit
+un nouvel objet à chaque appel.
+
+Kimi a trouvé un vrai crash possible sur un élément non textuel dans
+`participantIds` et le risque d'utiliser `/tmp` comme dossier de travail
+partagé : les deux sont corrigés et couverts par test. Son doute sur l'import
+de l'icône `Users` était levé par l'import déjà présent. Passe finale sur le
+diff complet et les preuves : **Claude `APPROUVE`, Kimi `APPROUVE`**, aucun
+CRITICAL / HIGH / MEDIUM actionnable.
+
+**État** : implémentation, preuves locales et revues terminées sur
+`feat/shared-cli-council-20260727`; fusion et preuve production restent
+conditionnées aux contrôles GitHub.

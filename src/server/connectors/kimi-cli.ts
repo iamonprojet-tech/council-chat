@@ -3,10 +3,12 @@
 // Auth : login OAuth « Kimi Code » (ou clé API) configuré une fois via
 // `kimi` puis `/login`. Pas de scraping, pas de triche.
 //
-// Note honnêteté : l'invocation et la détection « non configuré » sont
-// vérifiées. Le parsing de la sortie stream-json est tolérant mais n'a pas
-// pu être validé contre une session Kimi loguée (compte personnel requis).
-import { tmpdir } from "node:os";
+// L'invocation, le profil sans outil et le parsing stream-json sont validés
+// contre la session Kimi configurée sur le VPS (canari 2026-07-27).
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   AskRequest,
   Connector,
@@ -25,14 +27,65 @@ const CLI_MODEL = process.env.KIMI_CLI_MODEL || "kimi-code/k3";
 // Idem claude-cli.ts : sous override, pas d'identité "K3" inventée.
 const MODEL_LABEL = CLI_MODEL === "kimi-code/k3" ? "Kimi K3" : CLI_MODEL;
 
-export function buildKimiCliArgs(): string[] {
+export function getKimiChatAgentPath(): string {
+  return fileURLToPath(new URL("./kimi-boby-chat-agent.yaml", import.meta.url));
+}
+
+export function getKimiEmptyMcpPath(): string {
+  return fileURLToPath(new URL("./kimi-empty-mcp.json", import.meta.url));
+}
+
+export function getKimiChatSystemPath(): string {
+  return fileURLToPath(new URL("./kimi-boby-chat-system.md", import.meta.url));
+}
+
+export function getKimiEmptySkillsPath(): string {
+  return fileURLToPath(new URL("./kimi-empty-skills", import.meta.url));
+}
+
+export async function assertNoKimiPlugins(
+  pluginsDir = join(homedir(), ".kimi", "plugins"),
+): Promise<void> {
+  try {
+    const entries = await readdir(pluginsDir);
+    if (entries.length > 0) {
+      throw new Error(
+        "Kimi salon refusé : des plugins Kimi sont installés. " +
+          "Le salon exige un profil strictement sans outil.",
+      );
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+}
+
+export function buildKimiCliEnv(): NodeJS.ProcessEnv {
+  const env = safeEnv(ENV_PROFILES.kimi);
+  // Le fichier agent impose tools:[] + subagents:{} et est donc plus
+  // restrictif que l'agent par défaut. La version 1.49.0 installée prend
+  // nativement `--agent-file`; aucun drapeau expérimental global n'est requis.
+  env.KIMI_DISABLE_TELEMETRY = "1";
+  env.KIMI_CODE_NO_AUTO_UPDATE = "1";
+  env.KIMI_DISABLE_CRON = "1";
+  return env;
+}
+
+export function buildKimiCliArgs(workDir = tmpdir()): string[] {
   return [
     "--print",
     "-m", CLI_MODEL,
     "--thinking",
     "--input-format", "text",
     "--output-format", "stream-json",
-    "--work-dir", tmpdir(),
+    "--agent-file", getKimiChatAgentPath(),
+    // Fournir un fichier explicite empêche le chargement automatique du MCP
+    // utilisateur. Le custom agent refuse de toute façon tous les outils.
+    "--mcp-config-file", getKimiEmptyMcpPath(),
+    "--skills-dir", getKimiEmptySkillsPath(),
+    "--max-steps-per-turn", "1",
+    "--max-retries-per-step", "2",
+    "--work-dir", workDir,
   ];
 }
 
@@ -64,21 +117,33 @@ export class KimiCliConnector implements Connector {
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
     const prompt = handle.internal as string;
-    const r = await runCli(
-      CLI,
-      // Kimi n'expose pas de niveau high/medium : `--thinking` active son
-      // raisonnement maximal disponible pour le modèle sélectionné.
-      buildKimiCliArgs(),
-      // Brief 1 v0.89.4 — bump 30→60s : kimi-cli stream-json + thinking
-      // bloque 25-40s sur prompts longs.
-      // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
-      // (vu en live, "Délai dépassé 60000 ms pour kimi").
-      {
-        input: prompt,
-        timeoutMs: 120_000,
-        env: safeEnv(ENV_PROFILES.kimi),
-      },
-    );
+    // Les plugins Kimi sont chargés hors de la liste `tools` du fichier agent.
+    // Refus explicite avant le spawn : une installation future ne doit jamais
+    // réactiver silencieusement des outils dans le salon.
+    await assertNoKimiPlugins();
+    // Répertoire 0700 unique : aucune configuration ou skill de projet placé
+    // dans un /tmp partagé ne peut être découvert par le CLI.
+    const workDir = await mkdtemp(join(tmpdir(), "boby-kimi-chat-"));
+    let r: Awaited<ReturnType<typeof runCli>>;
+    try {
+      r = await runCli(
+        CLI,
+        // Kimi n'expose pas de niveau high/medium : `--thinking` active son
+        // raisonnement maximal disponible pour le modèle sélectionné.
+        buildKimiCliArgs(workDir),
+        // Brief 1 v0.89.4 — bump 30→60s : kimi-cli stream-json + thinking
+        // bloque 25-40s sur prompts longs.
+        // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
+        // (vu en live, "Délai dépassé 60000 ms pour kimi").
+        {
+          input: prompt,
+          timeoutMs: 120_000,
+          env: buildKimiCliEnv(),
+        },
+      );
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
     if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
       throw new Error(
         "Kimi non configuré. Lance `kimi` dans un terminal puis `/login` " +

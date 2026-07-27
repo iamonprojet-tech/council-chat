@@ -365,6 +365,9 @@
 .bclaude .chip--on { border-color: var(--primary); color: var(--fg); background: var(--primary-tint); }
 .bclaude .chip--ko { opacity: 0.55; }
 .bclaude .chip__dot { font-size: 8px; }
+.bclaude .chip--team {
+  border-color: var(--primary); color: var(--fg); background: var(--primary-tint);
+}
 .bclaude .composer__row {
   display: flex; align-items: flex-end; gap: 8px;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: 18px;

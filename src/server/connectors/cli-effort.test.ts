@@ -1,5 +1,7 @@
 import { strict as assert } from "node:assert";
-import { access, readFile, stat } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildClaudeCliArgs } from "./claude-cli.ts";
@@ -10,7 +12,15 @@ import {
   createGrokPromptFile,
   removeGrokPromptFile,
 } from "./grok_api.ts";
-import { buildKimiCliArgs } from "./kimi-cli.ts";
+import {
+  assertNoKimiPlugins,
+  buildKimiCliArgs,
+  buildKimiCliEnv,
+  getKimiChatAgentPath,
+  getKimiChatSystemPath,
+  getKimiEmptyMcpPath,
+  getKimiEmptySkillsPath,
+} from "./kimi-cli.ts";
 
 function optionValue(args: readonly string[], option: string): string | undefined {
   const index = args.indexOf(option);
@@ -48,6 +58,49 @@ test("aucun connecteur ne laisse un prompt non fiable devenir une option CLI", (
   const grokArgs = buildGrokCliArgs("/tmp/prompt.txt");
   assert.ok(!grokArgs.includes(hostilePrompt));
   assert.equal(optionValue(grokArgs, "--prompt-file"), "/tmp/prompt.txt");
+});
+
+test("Kimi est borné à un tour sans outil ni sous-agent", async () => {
+  const kimiArgs = buildKimiCliArgs();
+  assert.equal(optionValue(kimiArgs, "--agent-file"), getKimiChatAgentPath());
+  assert.equal(optionValue(kimiArgs, "--mcp-config-file"), getKimiEmptyMcpPath());
+  assert.equal(optionValue(kimiArgs, "--skills-dir"), getKimiEmptySkillsPath());
+  assert.equal(optionValue(kimiArgs, "--max-steps-per-turn"), "1");
+  assert.equal(optionValue(kimiArgs, "--max-retries-per-step"), "2");
+
+  const agent = await readFile(getKimiChatAgentPath(), "utf8");
+  assert.match(agent, /^\s+tools:\s*\[\]\s*$/m);
+  assert.match(agent, /^\s+subagents:\s*\{\}\s*$/m);
+  assert.match(agent, /system_prompt_path:\s*kimi-boby-chat-system\.md/);
+  assert.match(
+    await readFile(getKimiChatSystemPath(), "utf8"),
+    /aucun outil, fichier, terminal, sous-agent ou service MCP/,
+  );
+  assert.deepEqual(
+    JSON.parse(await readFile(getKimiEmptyMcpPath(), "utf8")),
+    { mcpServers: {} },
+  );
+
+  const env = buildKimiCliEnv();
+  assert.equal(env.KIMI_CODE_EXPERIMENTAL_FLAG, undefined);
+  assert.equal(env.KIMI_DISABLE_TELEMETRY, "1");
+  assert.equal(env.KIMI_CODE_NO_AUTO_UPDATE, "1");
+  assert.equal(env.KIMI_DISABLE_CRON, "1");
+});
+
+test("Kimi refuse de démarrer si un plugin pourrait réintroduire des outils", async () => {
+  const root = await mkdtemp(join(tmpdir(), "boby-kimi-plugins-"));
+  try {
+    await assertNoKimiPlugins(join(root, "absent"));
+    await assertNoKimiPlugins(root);
+    await writeFile(join(root, "plugin.json"), "{}");
+    await assert.rejects(
+      () => assertNoKimiPlugins(root),
+      /profil strictement sans outil/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("Grok reçoit le prompt dans un fichier temporaire privé puis supprimé", async () => {
