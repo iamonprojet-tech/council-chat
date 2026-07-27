@@ -3885,3 +3885,33 @@ relecteurs :
 **État** : commits code `e365e18`, `d4a1970`, `d4058ca` + journal `cf1528c`
 sur la branche. Merge, restart et preuve live à consigner séparément après les
 contrôles GitHub.
+
+### Déploiement puis correctif Grok découvert par la preuve intégrée
+
+- PR **#165** fusionnée dans `main` au commit `fdcebf3`, puis
+  `boby.service` redémarré avec succès.
+- Preuves après redémarrage : service `active`, `/api/health` local **200**,
+  `https://myboby.org/api/health` **200**, et variables Doppler High visibles
+  dans l'environnement du nouveau processus.
+- Une sonde passant par les vraies classes de connecteurs Boby a validé Claude,
+  Codex, Gemini et Kimi, mais a révélé un échec Grok non vu par l'appel shell
+  direct : Grok 0.2.112 ne peut pas rouvrir `/dev/stdin` lorsque stdin est un
+  pipe créé par Node (`ENXIO`).
+- Correctif TDD sur `fix/boby-grok-prompt-file` : prompt Grok écrit dans un
+  répertoire temporaire privé, fichier mode `0600`, transmis par
+  `--prompt-file`, puis supprimé systématiquement dans un `finally`. Le prompt
+  reste absent de `argv` et ne peut pas injecter une option CLI.
+- Test rouge reproduit avant implémentation, puis nouveau test de permissions,
+  contenu et suppression vert. `npm run check` vert ; `make test` :
+  **33/33 groupes**, 0 échec.
+- Sonde réelle finale depuis les cinq classes de connecteurs, sous la
+  configuration Doppler de production : **Claude OK, Codex OK, Gemini OK,
+  Kimi OK, Grok OK**. Aucun répertoire temporaire Grok résiduel après le test.
+- Cross-review : première passe Claude `NONE`, Gemini `MEDIUM` sur le nettoyage
+  après une écriture partielle ; nettoyage renforcé (`unlink` puis `rmdir`,
+  erreur agrégée si le cleanup échoue). Passe finale : **Claude `NONE`, Gemini
+  `NONE`**, soit 0 CRITICAL / HIGH / MEDIUM / LOW.
+
+**État démontré avant fusion du correctif** : code et tests verts dans le
+worktree isolé ; le service live reste sain sur `fdcebf3` pendant les contrôles
+GitHub de la branche corrective.

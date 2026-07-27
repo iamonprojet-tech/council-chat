@@ -9,7 +9,9 @@
 //
 // L'id reste "grok_api" pour ne pas casser la DB (killswitch:grok_api),
 // l'historique des conversations (author_id) ni les sélections de participants.
+import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type {
   AskRequest,
   Connector,
@@ -25,12 +27,45 @@ const CLI = process.env.GROK_CLI || "grok";
 // GROK_REASONING_EFFORT si une mission exige un autre compromis.
 const REASONING = process.env.GROK_REASONING_EFFORT || "high";
 
-export function buildGrokCliArgs(): string[] {
+export function buildGrokCliArgs(promptPath: string): string[] {
   return [
-    "--prompt-file", "/dev/stdin",
+    "--prompt-file", promptPath,
     "--reasoning-effort", REASONING,
     "--no-alt-screen",
   ];
+}
+
+/**
+ * Grok 0.2.112 ne sait pas rouvrir /dev/stdin lorsque stdin est un pipe créé
+ * par Node (ENXIO). Un fichier temporaire 0600 évite à la fois cette panne,
+ * l'injection d'options et l'exposition du prompt dans argv.
+ */
+export async function createGrokPromptFile(prompt: string): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "boby-grok-"));
+  const promptPath = join(directory, "prompt.txt");
+  try {
+    await writeFile(promptPath, prompt, { encoding: "utf8", mode: 0o600 });
+    return promptPath;
+  } catch (error) {
+    try {
+      await removeGrokPromptFile(promptPath);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Échec de création et de nettoyage du prompt temporaire Grok",
+      );
+    }
+    throw error;
+  }
+}
+
+export async function removeGrokPromptFile(promptPath: string): Promise<void> {
+  await unlink(promptPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  await rmdir(dirname(promptPath)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
 }
 
 export class GrokApiConnector implements Connector {
@@ -63,19 +98,24 @@ export class GrokApiConnector implements Connector {
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
     const { prompt } = handle.internal as { prompt: string };
-    // cwd = tmpdir : participant de chat pur (pas d'accès projet). --no-alt-screen
-    // évite la TUI plein écran en mode headless.
-    for await (const chunk of runCliStream(
-      CLI,
-      buildGrokCliArgs(),
-      {
-        input: prompt,
-        cwd: tmpdir(),
-        timeoutMs: 120_000,
-        env: safeEnv(ENV_PROFILES.grok),
-      },
-    )) {
-      if (chunk) yield { delta: chunk };
+    const promptPath = await createGrokPromptFile(prompt);
+    try {
+      // cwd = tmpdir : participant de chat pur (pas d'accès projet).
+      // Le prompt passe par un fichier privé éphémère : la CLI Grok 0.2.112
+      // échoue avec ENXIO sur /dev/stdin quand Node lui fournit un pipe.
+      for await (const chunk of runCliStream(
+        CLI,
+        buildGrokCliArgs(promptPath),
+        {
+          cwd: tmpdir(),
+          timeoutMs: 120_000,
+          env: safeEnv(ENV_PROFILES.grok),
+        },
+      )) {
+        if (chunk) yield { delta: chunk };
+      }
+    } finally {
+      await removeGrokPromptFile(promptPath);
     }
   }
 

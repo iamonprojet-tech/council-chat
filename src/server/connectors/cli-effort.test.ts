@@ -1,10 +1,15 @@
 import { strict as assert } from "node:assert";
+import { access, readFile, stat } from "node:fs/promises";
 import { test } from "node:test";
 
 import { buildClaudeCliArgs } from "./claude-cli.ts";
 import { buildCodexCliArgs } from "./codex-cli.ts";
 import { buildGeminiCliArgs } from "./gemini-cli.ts";
-import { buildGrokCliArgs } from "./grok_api.ts";
+import {
+  buildGrokCliArgs,
+  createGrokPromptFile,
+  removeGrokPromptFile,
+} from "./grok_api.ts";
 import { buildKimiCliArgs } from "./kimi-cli.ts";
 
 function optionValue(args: readonly string[], option: string): string | undefined {
@@ -18,7 +23,7 @@ test("tous les connecteurs CLI demandent le raisonnement maximal disponible", ()
   const geminiArgs = buildGeminiCliArgs("test");
   assert.match(optionValue(geminiArgs, "--model") ?? "", /\(High\)$/);
   assert.ok(!geminiArgs.includes("--effort"));
-  assert.equal(optionValue(buildGrokCliArgs(), "--reasoning-effort"), "high");
+  assert.equal(optionValue(buildGrokCliArgs("/tmp/prompt.txt"), "--reasoning-effort"), "high");
 
   const kimiArgs = buildKimiCliArgs();
   assert.ok(kimiArgs.includes("--thinking"));
@@ -40,7 +45,20 @@ test("aucun connecteur ne laisse un prompt non fiable devenir une option CLI", (
   assert.ok(!kimiArgs.includes(hostilePrompt));
   assert.equal(optionValue(kimiArgs, "--input-format"), "text");
 
-  const grokArgs = buildGrokCliArgs();
+  const grokArgs = buildGrokCliArgs("/tmp/prompt.txt");
   assert.ok(!grokArgs.includes(hostilePrompt));
-  assert.equal(optionValue(grokArgs, "--prompt-file"), "/dev/stdin");
+  assert.equal(optionValue(grokArgs, "--prompt-file"), "/tmp/prompt.txt");
+});
+
+test("Grok reçoit le prompt dans un fichier temporaire privé puis supprimé", async () => {
+  const prompt = "secret de test\n--reasoning-effort low";
+  const promptPath = await createGrokPromptFile(prompt);
+  try {
+    assert.equal(await readFile(promptPath, "utf8"), prompt);
+    assert.equal((await stat(promptPath)).mode & 0o777, 0o600);
+    assert.equal(optionValue(buildGrokCliArgs(promptPath), "--prompt-file"), promptPath);
+  } finally {
+    await removeGrokPromptFile(promptPath);
+  }
+  await assert.rejects(access(promptPath));
 });
