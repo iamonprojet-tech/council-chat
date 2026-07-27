@@ -76,7 +76,12 @@ check(
   "réponse mock reçue et terminée",
   m1.some((m) => m.role === "assistant" && m.status === "done" && m.content.length > 0),
 );
-check("événements de streaming émis", events.some((e) => e.type === "message.chunk"));
+check(
+  "événements de streaming émis",
+  events.some(
+    (e) => e.type === "message.chunk" || e.type === "message.chunk.batch",
+  ),
+);
 
 console.log("\n[2] Mode débat (mock comme participant + juge)");
 events.length = 0;
