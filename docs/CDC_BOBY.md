@@ -3915,3 +3915,18 @@ contrôles GitHub.
 **État démontré avant fusion du correctif** : code et tests verts dans le
 worktree isolé ; le service live reste sain sur `fdcebf3` pendant les contrôles
 GitHub de la branche corrective.
+
+### Preuve finale en production
+
+- PR **#166** : tous les contrôles GitHub verts (build, typecheck, tests,
+  Gitleaks, Semgrep et Trivy), puis fusion au commit `aa06cee`.
+- `main` mis à jour et `boby.service` redémarré ; nouveau processus actif,
+  aucun échec au démarrage.
+- Santé après redémarrage : `http://127.0.0.1:8787/api/health` **200** et
+  `https://myboby.org/api/health` **200**.
+- Sonde réelle lancée depuis le checkout live `aa06cee`, avec les secrets et
+  réglages Doppler de production, en passant par les cinq classes de
+  connecteurs : **Claude OK, Codex OK, Gemini OK, Kimi OK, Grok OK**.
+
+**Décision finale** : le council CLI de Boby est validé en production avec
+Claude High, Codex High, Gemini `(High)`, Kimi thinking activé et Grok High.
