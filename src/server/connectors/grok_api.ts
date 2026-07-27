@@ -25,8 +25,12 @@ const CLI = process.env.GROK_CLI || "grok";
 // GROK_REASONING_EFFORT si une mission exige un autre compromis.
 const REASONING = process.env.GROK_REASONING_EFFORT || "high";
 
-export function buildGrokCliArgs(prompt: string): string[] {
-  return ["-p", prompt, "--reasoning-effort", REASONING, "--no-alt-screen"];
+export function buildGrokCliArgs(): string[] {
+  return [
+    "--prompt-file", "/dev/stdin",
+    "--reasoning-effort", REASONING,
+    "--no-alt-screen",
+  ];
 }
 
 export class GrokApiConnector implements Connector {
@@ -63,8 +67,13 @@ export class GrokApiConnector implements Connector {
     // évite la TUI plein écran en mode headless.
     for await (const chunk of runCliStream(
       CLI,
-      buildGrokCliArgs(prompt),
-      { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.grok) },
+      buildGrokCliArgs(),
+      {
+        input: prompt,
+        cwd: tmpdir(),
+        timeoutMs: 120_000,
+        env: safeEnv(ENV_PROFILES.grok),
+      },
     )) {
       if (chunk) yield { delta: chunk };
     }

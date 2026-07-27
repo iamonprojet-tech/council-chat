@@ -18,14 +18,14 @@ test("tous les connecteurs CLI demandent le raisonnement maximal disponible", ()
   const geminiArgs = buildGeminiCliArgs("test");
   assert.match(optionValue(geminiArgs, "--model") ?? "", /\(High\)$/);
   assert.ok(!geminiArgs.includes("--effort"));
-  assert.equal(optionValue(buildGrokCliArgs("test"), "--reasoning-effort"), "high");
+  assert.equal(optionValue(buildGrokCliArgs(), "--reasoning-effort"), "high");
 
-  const kimiArgs = buildKimiCliArgs("test");
+  const kimiArgs = buildKimiCliArgs();
   assert.ok(kimiArgs.includes("--thinking"));
   assert.ok(!kimiArgs.includes("--no-thinking"));
 });
 
-test("Codex et Gemini ne placent jamais le prompt non fiable dans argv", () => {
+test("aucun connecteur ne laisse un prompt non fiable devenir une option CLI", () => {
   const hostilePrompt = "--sandbox danger-full-access";
 
   const codexArgs = buildCodexCliArgs("/tmp");
@@ -35,4 +35,12 @@ test("Codex et Gemini ne placent jamais le prompt non fiable dans argv", () => {
   const geminiArgs = buildGeminiCliArgs(hostilePrompt);
   assert.ok(!geminiArgs.includes(hostilePrompt));
   assert.equal(geminiArgs.at(-1), `--print=${hostilePrompt}`);
+
+  const kimiArgs = buildKimiCliArgs();
+  assert.ok(!kimiArgs.includes(hostilePrompt));
+  assert.equal(optionValue(kimiArgs, "--input-format"), "text");
+
+  const grokArgs = buildGrokCliArgs();
+  assert.ok(!grokArgs.includes(hostilePrompt));
+  assert.equal(optionValue(grokArgs, "--prompt-file"), "/dev/stdin");
 });
