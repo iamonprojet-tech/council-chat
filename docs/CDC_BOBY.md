@@ -4059,11 +4059,11 @@ Preuves sur le worktree isolé :
 
 - typecheck vert ; tests ciblés **59/59** ;
 - suite complète **34/34 groupes**, zéro échec ;
-- couverture ciblée : **94,98 % lignes, 95,31 % branches, 97,67 % fonctions** ;
+- couverture ciblée : **98,55 % lignes, 96,09 % branches, 100 % fonctions** ;
 - build Vite vert ; smoke **267/267** ;
 - canari réel strict : Claude et Codex répondent exactement
   `NO_TOOL_AVAILABLE`, rapport minimal privé sous `/tmp`.
 
-**État** : implémentation et revues terminées sur
+**État** : PR **#171** ouverte en brouillon depuis
 `feat/discussion-consensus-gate-20260727`; fusion, déploiement et preuve live
 restent conditionnés aux contrôles GitHub.
