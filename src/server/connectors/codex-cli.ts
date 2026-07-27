@@ -28,6 +28,20 @@ const REASONING = process.env.CODEX_REASONING_EFFORT || "high";
 // ChatGPT account"). Override via CODEX_CLI_MODEL.
 const CLI_MODEL = process.env.CODEX_CLI_MODEL || "gpt-5.6-sol";
 
+export function buildCodexCliArgs(cwd: string): string[] {
+  return [
+    "exec",
+    "-c", `model=${CLI_MODEL}`,
+    "-c", `model_reasoning_effort=${REASONING}`,
+    "--sandbox", "read-only",
+    "--skip-git-repo-check",
+    "-C", cwd,
+    "--color", "never",
+    "--json",
+    "-", // prompt lu depuis stdin : aucun contenu non fiable dans argv
+  ];
+}
+
 export class CodexCliConnector implements Connector {
   readonly id = "codex";
   readonly displayName = "Codex";
@@ -67,20 +81,15 @@ export class CodexCliConnector implements Connector {
     const cwd = contextPath ?? tmpdir();
     const r = await runCli(
       CLI,
-      [
-        "exec",
-        "-c", `model=${CLI_MODEL}`,
-        "-c", `model_reasoning_effort=${REASONING}`,
-        "--sandbox", "read-only",
-        "--skip-git-repo-check",
-        "-C", cwd,
-        "--color", "never",
-        "--json",
-        prompt,
-      ],
+      buildCodexCliArgs(cwd),
       // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
       // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
-      { cwd, timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.codex) },
+      {
+        input: prompt,
+        cwd,
+        timeoutMs: 120_000,
+        env: safeEnv(ENV_PROFILES.codex),
+      },
     );
     if (r.code !== 0 && !r.stdout.trim()) {
       throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);

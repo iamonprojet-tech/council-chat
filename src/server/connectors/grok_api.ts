@@ -21,10 +21,17 @@ import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts"
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GROK_CLI || "grok";
-// Effort de raisonnement (flag CLI : --reasoning-effort). "low" par défaut pour
-// ÉCONOMISER le crédit de l'abo xAI (grok-build à "high" = cher par appel). Bump
-// via GROK_REASONING_EFFORT="high" seulement si une mission le justifie.
-const REASONING = process.env.GROK_REASONING_EFFORT || "low";
+// Effort de raisonnement explicite pour le council. Override possible via
+// GROK_REASONING_EFFORT si une mission exige un autre compromis.
+const REASONING = process.env.GROK_REASONING_EFFORT || "high";
+
+export function buildGrokCliArgs(): string[] {
+  return [
+    "--prompt-file", "/dev/stdin",
+    "--reasoning-effort", REASONING,
+    "--no-alt-screen",
+  ];
+}
 
 export class GrokApiConnector implements Connector {
   readonly id = "grok_api";
@@ -60,8 +67,13 @@ export class GrokApiConnector implements Connector {
     // évite la TUI plein écran en mode headless.
     for await (const chunk of runCliStream(
       CLI,
-      ["-p", prompt, "--reasoning-effort", REASONING, "--no-alt-screen"],
-      { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.grok) },
+      buildGrokCliArgs(),
+      {
+        input: prompt,
+        cwd: tmpdir(),
+        timeoutMs: 120_000,
+        env: safeEnv(ENV_PROFILES.grok),
+      },
     )) {
       if (chunk) yield { delta: chunk };
     }

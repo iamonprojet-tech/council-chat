@@ -25,6 +25,17 @@ const CLI_MODEL = process.env.KIMI_CLI_MODEL || "kimi-code/k3";
 // Idem claude-cli.ts : sous override, pas d'identité "K3" inventée.
 const MODEL_LABEL = CLI_MODEL === "kimi-code/k3" ? "Kimi K3" : CLI_MODEL;
 
+export function buildKimiCliArgs(): string[] {
+  return [
+    "--print",
+    "-m", CLI_MODEL,
+    "--thinking",
+    "--input-format", "text",
+    "--output-format", "stream-json",
+    "--work-dir", tmpdir(),
+  ];
+}
+
 export class KimiCliConnector implements Connector {
   readonly id = "kimi";
   readonly displayName = "Kimi";
@@ -46,7 +57,7 @@ export class KimiCliConnector implements Connector {
       connectorId: this.id,
       internal: flattenPrompt(req, {
         name: this.displayName,
-        model: `${MODEL_LABEL} (CLI Kimi Code — ${CLI_MODEL})`,
+        model: `${MODEL_LABEL} (CLI Kimi Code — thinking activé)`,
       }),
     };
   }
@@ -55,18 +66,18 @@ export class KimiCliConnector implements Connector {
     const prompt = handle.internal as string;
     const r = await runCli(
       CLI,
-      [
-        "--print",
-        "-m", CLI_MODEL,
-        "--output-format", "stream-json",
-        "--prompt", prompt,
-        "--work-dir", tmpdir(), // participant de chat : pas d'accès projet
-      ],
+      // Kimi n'expose pas de niveau high/medium : `--thinking` active son
+      // raisonnement maximal disponible pour le modèle sélectionné.
+      buildKimiCliArgs(),
       // Brief 1 v0.89.4 — bump 30→60s : kimi-cli stream-json + thinking
       // bloque 25-40s sur prompts longs.
       // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
       // (vu en live, "Délai dépassé 60000 ms pour kimi").
-      { timeoutMs: 120_000, env: safeEnv(ENV_PROFILES.kimi) },
+      {
+        input: prompt,
+        timeoutMs: 120_000,
+        env: safeEnv(ENV_PROFILES.kimi),
+      },
     );
     if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
       throw new Error(
@@ -88,7 +99,7 @@ export class KimiCliConnector implements Connector {
     return ok
       ? {
           ok: true,
-          detail: `CLI \`${CLI}\` disponible. (Login : \`kimi\` puis \`/login\` si non fait.)`,
+          detail: `CLI \`${CLI}\` disponible (thinking activé). (Login : \`kimi\` puis \`/login\` si non fait.)`,
         }
       : {
           ok: false,

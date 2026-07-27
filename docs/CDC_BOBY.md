@@ -3818,3 +3818,70 @@ ouverte et **MERGEABLE** — laissée à Bibi (§8), et cette entrée est **stac
 en fin de fichier. `boby.service` **active**, myboby.org **200**. Restent à Bibi : les 10 paquets apt, les 4
 globaux `/usr` (root requis), **et la décision de déploiement** — le checkout live et `node_modules` doivent
 être remis en cohérence (soit merger #162, soit `npm ci` sur main pour revenir à `@fastify/static` 9).
+
+---
+
+## Session 27-juillet — Connecteurs council : chemins CLI corrigés + effort High
+
+**Mandat Bibi** : corriger Claude, Codex, Gemini, Kimi et Grok dans Boby, puis
+activer le niveau de raisonnement élevé pour tous.
+
+### Diagnostic vérifié
+
+- Les 5 CLI sont installés sur le VPS : Claude 2.1.220, Codex 0.145.0, agy
+  1.1.7, Kimi 1.49.0 et Grok 0.2.112.
+- Le service utilisait des noms de commandes relatifs. `safeEnv()` ajoutait
+  `~/.local/bin` en fin de PATH, mais Codex pouvait donc résoudre la copie
+  `/usr/bin/codex` 0.144.1 avant la copie utilisateur 0.145.0.
+- Codex demandait déjà `model_reasoning_effort=high`. Gemini sélectionnait déjà
+  la variante `Gemini 3.5 Flash (High)`. Claude n'avait pas de niveau explicite,
+  Kimi dépendait de son réglage par défaut et Grok était explicitement en `low`.
+
+### Correction livrée sur `fix/boby-cli-high-effort`
+
+- Chemins absolus des 5 CLI enregistrés dans Doppler `boby/prd`.
+- Claude : `--effort high`.
+- Codex : `model_reasoning_effort=high`, avec le bon binaire 0.145.0.
+- Gemini : modèle `(High)` conservé. Le flag générique `--effort high` n'est
+  **pas** ajouté car agy le refuse avec une variante déjà `(High)` ; ce refus a
+  été reproduit en appel réel avant correction.
+- Kimi : `--thinking` explicite. La CLI n'expose qu'un interrupteur
+  thinking/no-thinking, pas une échelle low/medium/high.
+- Grok : défaut corrigé de `low` vers `high`.
+- Test de contrat commun ajouté pour verrouiller ces cinq comportements.
+
+### Preuves avant déploiement
+
+- Appels réels courts : Claude, Codex, Gemini, Kimi et Grok répondent tous avec
+  la configuration finale ; aucun fallback OpenRouter.
+- `npm run check` : vert.
+- Connecteurs : 52 tests verts.
+- `make test` : **33/33 groupes**, 0 échec.
+- Pre-commit sur les 6 fichiers du diff : tout vert ; gitleaks staged : 0 leak ;
+  Semgrep sur le diff : 0 finding.
+- Le contrôle `pre-commit --all-files` reste rouge sur une dette de baseline
+  préexistante : 18 corrections de fin de ligne hors scope et un finding dans
+  `src/server/safety/asi01_detector.ts`, fichier verrouillé. Les modifications
+  automatiques hors scope ont été annulées, sans toucher au fichier safety.
+- Le script de cross-review cloud a été bloqué par la garde de la plateforme
+  car il exporte le diff privé vers Anthropic/OpenRouter. Aucun contournement.
+
+### Cross-review autorisée par Bibi puis durcissement
+
+Après autorisation explicite d'envoyer uniquement le diff privé aux deux
+relecteurs :
+
+- Passe 1 : Claude `NONE` ; Gemini a trouvé 2 HIGH d'injection d'arguments
+  possibles sur Codex et Gemini. Codex lit désormais le prompt sur stdin ;
+  Gemini utilise une valeur `--print=<prompt>` atomique.
+- Passe 2 : Claude `NONE` ; Gemini a trouvé le même risque préexistant sur Kimi
+  et Grok. Kimi lit désormais le prompt sur stdin (`--input-format text`) ;
+  Grok le lit via `--prompt-file /dev/stdin`.
+- Passe finale sur le diff complet : Claude `NONE`, Gemini `NONE`, donc
+  **0 CRITICAL / 0 HIGH / 0 MEDIUM / 0 LOW**.
+- Les quatre transports durcis ont été prouvés par de vrais appels CLI. Le
+  dernier `make test` reste à **33/33 groupes**, 0 échec.
+
+**État** : commits code `e365e18`, `d4a1970`, `d4058ca` + journal `cf1528c`
+sur la branche. Merge, restart et preuve live à consigner séparément après les
+contrôles GitHub.

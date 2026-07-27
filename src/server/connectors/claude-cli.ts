@@ -18,10 +18,29 @@ const CLI = process.env.CLAUDE_CLI || "claude";
 // `claude -p --model opus --output-format json`), future-proof.
 // Override via CLAUDE_CLI_MODEL.
 const CLI_MODEL = process.env.CLAUDE_CLI_MODEL || "opus";
+// Effort explicite : ne dépend pas du réglage interactif du compte Claude.
+// Override via CLAUDE_REASONING_EFFORT (low|medium|high|xhigh|max).
+const REASONING = process.env.CLAUDE_REASONING_EFFORT || "high";
 // L'alias ne dit pas au modèle QUI il est : on le résout pour l'identité du
 // prompt (même règle que agentic/loop.ts). Sous override, on affiche la valeur
 // brute — jamais une identité inventée.
 const MODEL_LABEL = CLI_MODEL === "opus" ? "claude-opus-5" : CLI_MODEL;
+
+export function buildClaudeCliArgs(contextPath?: string): string[] {
+  const args = [
+    "-p",
+    "--output-format", "stream-json",
+    "--include-partial-messages",
+    "--verbose",
+    "--model", CLI_MODEL,
+    "--effort", REASONING,
+  ];
+  if (contextPath) {
+    args.push("--allowedTools", "Read,Glob,Grep");
+    args.push("--disallowedTools", "Bash,Edit,Write,WebSearch,WebFetch");
+  }
+  return args;
+}
 
 export class ClaudeCliConnector implements Connector {
   readonly id = "claude";
@@ -45,7 +64,7 @@ export class ClaudeCliConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${MODEL_LABEL} (Claude Max, CLI --model ${CLI_MODEL})`,
+          model: `${MODEL_LABEL} (Claude Max, effort ${REASONING})`,
         }),
         contextPath: req.contextPath,
       },
@@ -60,20 +79,10 @@ export class ClaudeCliConnector implements Connector {
     // stream-json + include-partial-messages → events SSE Anthropic en JSONL :
     // les `content_block_delta` portent le texte token par token (et le
     // thinking). --verbose est requis par le CLI pour ce format de sortie.
-    const args = [
-      "-p",
-      "--output-format", "stream-json",
-      "--include-partial-messages",
-      "--verbose",
-      "--model", CLI_MODEL,
-    ];
-    if (contextPath) {
-      // Profil d'outils READ-ONLY pour le mode contexte projet. Allowlist
-      // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
-      // pas une garantie dure quand des MCP utilisateur sont chargés.
-      args.push("--allowedTools", "Read,Glob,Grep");
-      args.push("--disallowedTools", "Bash,Edit,Write,WebSearch,WebFetch");
-    }
+    // Profil d'outils READ-ONLY pour le mode contexte projet. Allowlist
+    // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
+    // pas une garantie dure quand des MCP utilisateur sont chargés.
+    const args = buildClaudeCliArgs(contextPath);
     let buf = "";
     let streamedText = false;
     let resultFallback = "";
