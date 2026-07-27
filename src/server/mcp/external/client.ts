@@ -16,6 +16,11 @@ export interface MCPExternalClientOptions {
   allowInternalEndpoint?: boolean;
   /** Injection fetch pour tests (défaut : global fetch). */
   fetchImpl?: typeof fetch;
+  /**
+   * Tests uniquement : permet d'exercer le protocole stdio avec un faux
+   * serveur local. Jamais activé par les routes ou services de production.
+   */
+  allowHostStdioForTest?: boolean;
 }
 
 export interface MCPToolDefinition {
@@ -86,6 +91,7 @@ export class MCPExternalClient {
   private readonly pending = new Map<number, PendingRpc>();
   private lastStderr = "";
   private readonly allowInternalEndpoint: boolean;
+  private readonly allowHostStdioForTest: boolean;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: MCPExternalClientOptions) {
@@ -96,6 +102,7 @@ export class MCPExternalClient {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     this.allowInternalEndpoint = options.allowInternalEndpoint ?? false;
+    this.allowHostStdioForTest = options.allowHostStdioForTest ?? false;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -111,6 +118,17 @@ export class MCPExternalClient {
       } catch (err) {
         return { ok: false, error: `invalid HTTP MCP endpoint: ${(err as Error).message}` };
       }
+    }
+
+    // Fail-closed : un endpoint stdio est une commande locale. Le lancer depuis
+    // le serveur Boby donnerait au package tiers le compte de service et son
+    // filesystem. Le transport reste lisible en DB pour compatibilité, mais
+    // doit être exécuté dans une sandbox dédiée avant toute réactivation.
+    if (!this.allowHostStdioForTest) {
+      return {
+        ok: false,
+        error: "stdio MCP désactivé : exécution de processus sur l'hôte interdite",
+      };
     }
 
     let command: string[];

@@ -34,6 +34,8 @@ export const COMMAND_ALLOWLIST: Record<string, { description: string }> = {
   "npm.test":   { description: "npm test (exécution sandbox)" },
   "npm.build":  { description: "npm run build (exécution sandbox)" },
   "npm.lint":   { description: "npm run lint (exécution sandbox)" },
+  "make.test":  { description: "make test (exécution sandbox)" },
+  "python.pytest": { description: "python3 -m pytest -q (exécution sandbox)" },
 };
 
 export const ALLOWLIST_KEYS: ReadonlySet<string> = new Set(Object.keys(COMMAND_ALLOWLIST));

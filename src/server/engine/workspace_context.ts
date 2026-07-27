@@ -1,18 +1,24 @@
-// Boby builder — workspace persistant pour le moteur (Phase 2 exécution).
+// Boby builder — workspace isolé par run pour le moteur (Phase 2 exécution).
 //
 // Deux modes (choix Bibi : auto par défaut, ciblable) :
 //   - projectId fourni → on bosse dans le repo du projet existant.
 //   - sinon → on auto-crée un projet éphémère (repo git réel sous PROJECTS_ROOT).
 //
-// Le point clé : on SCOPE le filesystem de la boucle agentique vers le repo du
-// projet en pré-chauffant son adapter (conv `engine:<runId>`) avec allowedRoots =
-// [repoPath]. La boucle écrit alors DANS le repo (plus de /tmp jetable), et
-// getRepoDiff() voit ses modifications → patch livrable.
+// Le point clé : l'agent n'écrit JAMAIS dans le repo canonique du projet. Chaque
+// run reçoit un clone dédié sous PROJECTS_ROOT/.engine-runs/<runId>/repo. Le
+// filesystem et les tests sont scopés sur ce clone ; seul un patch approuvé peut
+// ensuite modifier la cible canonique.
 
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
 import { createProject, getProject, getProjectBySlug } from "../db.ts";
 import {
+  assertUnderProjectsRoot,
   ensureRepoExists,
+  PROJECTS_ROOT,
   provisionProjectWorkspace,
   slugify,
 } from "../projects/workspace.ts";
@@ -20,6 +26,16 @@ import { getOrCreateFilesystemAdapter, setConvServerState } from "../mcp/gateway
 import type { McpServerId } from "../mcp/gateway/types.ts";
 import { listAll } from "../mcp/gateway/tools_registry.ts";
 import { buildToolSpecsFromEntries, type ToolSpecBundle } from "../agentic/tool_specs.ts";
+
+const execFileP = promisify(execFile);
+const ENGINE_RUN_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
+const SAFE_GIT_ENV = {
+  PATH: process.env.PATH ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+  HOME: "/nonexistent",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_TERMINAL_PROMPT: "0",
+};
 
 // Toolset FOCALISÉ du moteur : garantit la présence des outils d'écriture
 // filesystem (que le cap générique de buildToolSpecs — 60 outils round-robin —
@@ -77,7 +93,12 @@ export function buildEngineToolSpecs(): ToolSpecBundle {
 export interface EngineWorkspace {
   projectId: string;
   slug: string;
+  /** Clone isolé et jetable utilisé par l'agent pour ce run. */
   repoPath: string;
+  /** Repo canonique du projet, jamais exposé en écriture à l'agent. */
+  targetRepoPath: string;
+  /** HEAD immuable de la cible au moment du clone (gate anti-conflit à l'apply). */
+  baseRef: string;
   created: boolean;
 }
 
@@ -93,31 +114,98 @@ export function engineConvId(runId: string): string {
 export async function ensureEngineWorkspace(opts: {
   projectId?: string | null;
   goal: string;
+  runId: string;
 }): Promise<EngineWorkspace> {
+  let projectId: string;
+  let slug: string;
+  let targetRepoPath: string;
+  let created = false;
+
   // 1. Projet ciblé.
   if (opts.projectId) {
     const p = getProject(opts.projectId);
     if (!p) throw new Error(`projet ciblé introuvable : ${opts.projectId}`);
     if (!p.slug) throw new Error(`projet ${opts.projectId} sans slug (repo non géré par boby)`);
-    const repoPath = await ensureRepoExists(p.slug);
-    return { projectId: p.id, slug: p.slug, repoPath, created: false };
+    projectId = p.id;
+    slug = p.slug;
+    targetRepoPath = await ensureRepoExists(p.slug);
+  } else {
+    // 2. Auto-création. Slug unique dérivé du goal + suffixe aléatoire court.
+    const base = slugify(opts.goal).slice(0, 24) || "tache";
+    slug = `engine-${base}-${randomUUID().slice(0, 6)}`;
+    while (getProjectBySlug(slug)) slug = `engine-${base}-${randomUUID().slice(0, 6)}`;
+
+    targetRepoPath = await provisionProjectWorkspace(slug);
+    const project = createProject(
+      `Engine — ${opts.goal.slice(0, 60)}`,
+      null,
+      "#7c9cff",
+      slug,
+      targetRepoPath,
+    );
+    projectId = project.id;
+    created = true;
   }
 
-  // 2. Auto-création. Slug unique dérivé du goal + suffixe aléatoire court.
-  const base = slugify(opts.goal).slice(0, 24) || "tache";
-  let slug = `engine-${base}-${randomUUID().slice(0, 6)}`;
-  // Collision improbable mais on garantit l'unicité.
-  while (getProjectBySlug(slug)) slug = `engine-${base}-${randomUUID().slice(0, 6)}`;
-
-  const repoPath = await provisionProjectWorkspace(slug);
-  const project = createProject(
-    `Engine — ${opts.goal.slice(0, 60)}`,
-    null,
-    "#7c9cff",
+  const isolated = await cloneWorkspaceForRun(targetRepoPath, opts.runId);
+  return {
+    projectId,
     slug,
-    repoPath,
+    repoPath: isolated.repoPath,
+    targetRepoPath,
+    baseRef: isolated.baseRef,
+    created,
+  };
+}
+
+/**
+ * Crée un clone propre par run sans hériter de config Git globale/système.
+ * Refuse une cible dirty : un patch doit toujours être basé sur un HEAD exact.
+ */
+export async function cloneWorkspaceForRun(
+  targetRepoPath: string,
+  runId: string,
+): Promise<{ repoPath: string; baseRef: string }> {
+  if (!ENGINE_RUN_ID_RE.test(runId)) throw new Error("runId moteur invalide");
+  const target = realpathSync.native(targetRepoPath);
+  assertUnderProjectsRoot(target);
+
+  const { stdout: status } = await execFileP(
+    "git",
+    ["-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all"],
+    { cwd: target, env: SAFE_GIT_ENV },
   );
-  return { projectId: project.id, slug, repoPath, created: true };
+  if (status.trim()) {
+    throw new Error("repo projet non propre : clone moteur refusé pour préserver les modifications existantes");
+  }
+  const { stdout: head } = await execFileP(
+    "git",
+    ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"],
+    { cwd: target, env: SAFE_GIT_ENV },
+  );
+  const baseRef = head.trim();
+  if (!/^[a-f0-9]{40,64}$/i.test(baseRef)) throw new Error("HEAD projet invalide");
+
+  const runsRoot = resolve(PROJECTS_ROOT, ".engine-runs");
+  mkdirSync(runsRoot, { recursive: true, mode: 0o700 });
+  const runDir = resolve(runsRoot, runId);
+  const repoPath = resolve(runDir, "repo");
+  if (existsSync(runDir)) {
+    throw new Error(`workspace moteur déjà présent pour le run ${runId}`);
+  }
+  mkdirSync(runDir, { mode: 0o700 });
+  await execFileP(
+    "git",
+    [
+      "-c", "core.hooksPath=/dev/null",
+      "clone", "--quiet", "--no-hardlinks", "--no-recurse-submodules",
+      target, repoPath,
+    ],
+    { env: SAFE_GIT_ENV },
+  );
+  const canonical = realpathSync.native(repoPath);
+  assertUnderProjectsRoot(canonical);
+  return { repoPath: canonical, baseRef };
 }
 
 /**

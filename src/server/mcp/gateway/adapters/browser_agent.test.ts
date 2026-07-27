@@ -18,7 +18,7 @@ const ORIG_ALLOWLIST = process.env.BOBY_BROWSER_AGENT_ALLOWED_DOMAINS;
 beforeEach(() => {
   delete process.env.BROWSERBASE_API_KEY;
   delete process.env.BROWSERBASE_PROJECT_ID;
-  delete process.env.BOBY_BROWSER_AGENT_ALLOWED_DOMAINS;
+  process.env.BOBY_BROWSER_AGENT_ALLOWED_DOMAINS = "example.com";
 });
 
 afterEach(() => {
@@ -62,9 +62,11 @@ test("isUrlAllowed: bloque gmail.com (blocklist)", () => {
   assert.match(r.reason ?? "", /blocked/);
 });
 
-test("isUrlAllowed: autorise par défaut (allowlist '*')", () => {
+test("isUrlAllowed: refuse par défaut sans allowlist explicite", () => {
+  delete process.env.BOBY_BROWSER_AGENT_ALLOWED_DOMAINS;
   const r = isUrlAllowed("https://example.com");
-  assert.equal(r.allowed, true);
+  assert.equal(r.allowed, false);
+  assert.match(r.reason ?? "", /not_allowlisted/);
 });
 
 test("isUrlAllowed: respecte allowlist custom", () => {
@@ -78,7 +80,7 @@ test("isUrlAllowed: respecte allowlist custom", () => {
 // --- Adapter connect / listTools tests --------------------------------------
 
 test("connect: refuse sans BROWSERBASE_API_KEY", async () => {
-  const a = new BrowserAgentAdapter();
+  const a = new BrowserAgentAdapter({ stagehandFactory: async () => makeMockStagehand() as any });
   const r = await a.connect();
   assert.equal(r.ok, false);
   assert.match(r.error ?? "", /BROWSERBASE_API_KEY/);
@@ -86,19 +88,20 @@ test("connect: refuse sans BROWSERBASE_API_KEY", async () => {
 
 test("connect: refuse sans BROWSERBASE_PROJECT_ID", async () => {
   process.env.BROWSERBASE_API_KEY = "test-key";
-  const a = new BrowserAgentAdapter();
+  const a = new BrowserAgentAdapter({ stagehandFactory: async () => makeMockStagehand() as any });
   const r = await a.connect();
   assert.equal(r.ok, false);
   assert.match(r.error ?? "", /BROWSERBASE_PROJECT_ID/);
 });
 
-test("connect: ok avec les deux vars", async () => {
+test("connect: fail-closed sans factory tant que Stagehand est en quarantaine", async () => {
   process.env.BROWSERBASE_API_KEY = "test-key";
   process.env.BROWSERBASE_PROJECT_ID = "test-project";
   const a = new BrowserAgentAdapter();
   const r = await a.connect();
-  assert.equal(r.ok, true);
-  assert.equal(a.isConnected(), true);
+  assert.equal(r.ok, false);
+  assert.equal(a.isConnected(), false);
+  assert.match(r.error ?? "", /quarantaine/i);
 });
 
 test("listTools: expose browser.semantic_action", () => {
@@ -117,16 +120,21 @@ function makeMockStagehand(opts: {
   finalUrl?: string;
 } = {}) {
   const screenshots: Array<{ path?: string; type?: string }> = [];
+  const page = {
+    async goto() { /* no-op */ },
+    async screenshot(sOpts: { path?: string; type?: string }) {
+      screenshots.push(sOpts);
+      return Buffer.alloc(0);
+    },
+    url() {
+      return opts.finalUrl ?? "https://example.com/done";
+    },
+  };
   return {
     async init() { /* no-op */ },
-    page: {
-      async goto() { /* no-op */ },
-      async screenshot(sOpts: { path?: string; type?: string }) {
-        screenshots.push(sOpts);
-      },
-      url() {
-        return opts.finalUrl ?? "https://example.com/done";
-      },
+    context: {
+      pages() { return [page]; },
+      activePage() { return page; },
     },
     async act() {
       if (opts.throwOnAct) throw new Error("act failed");
@@ -140,7 +148,7 @@ function makeMockStagehand(opts: {
 test("call: refuse tool inconnu", async () => {
   process.env.BROWSERBASE_API_KEY = "k";
   process.env.BROWSERBASE_PROJECT_ID = "p";
-  const a = new BrowserAgentAdapter();
+  const a = new BrowserAgentAdapter({ stagehandFactory: async () => makeMockStagehand() as any });
   await a.connect();
   const r = await a.call("browser.unknown", {});
   assert.equal(r.ok, false);
@@ -157,7 +165,7 @@ test("call: refuse avant connect", async () => {
 test("call: refuse goal vide", async () => {
   process.env.BROWSERBASE_API_KEY = "k";
   process.env.BROWSERBASE_PROJECT_ID = "p";
-  const a = new BrowserAgentAdapter();
+  const a = new BrowserAgentAdapter({ stagehandFactory: async () => makeMockStagehand() as any });
   await a.connect();
   const r = await a.call("browser.semantic_action", { goal: "", target_url: "https://example.com" });
   assert.equal(r.ok, false);
@@ -167,7 +175,7 @@ test("call: refuse goal vide", async () => {
 test("call: refuse target_url vide", async () => {
   process.env.BROWSERBASE_API_KEY = "k";
   process.env.BROWSERBASE_PROJECT_ID = "p";
-  const a = new BrowserAgentAdapter();
+  const a = new BrowserAgentAdapter({ stagehandFactory: async () => makeMockStagehand() as any });
   await a.connect();
   const r = await a.call("browser.semantic_action", { goal: "click", target_url: "" });
   assert.equal(r.ok, false);
@@ -177,7 +185,7 @@ test("call: refuse target_url vide", async () => {
 test("call: refuse URL blocklist", async () => {
   process.env.BROWSERBASE_API_KEY = "k";
   process.env.BROWSERBASE_PROJECT_ID = "p";
-  const a = new BrowserAgentAdapter();
+  const a = new BrowserAgentAdapter({ stagehandFactory: async () => makeMockStagehand() as any });
   await a.connect();
   const r = await a.call("browser.semantic_action", { goal: "login", target_url: "https://chase.com" });
   assert.equal(r.ok, false);

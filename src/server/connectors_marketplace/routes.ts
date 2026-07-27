@@ -74,7 +74,7 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
       // Check if installed via tools_registry
       const tools = allTools.filter(t => t.server_id === entry.id || t.tool_id.startsWith(entry.id + "."));
       const isInstalled = tools.some(t => t.install_status === "ready");
-      
+
       // Check if MCP server exists
       const mcpServer = mcpServers.find(s => s.id === entry.id || s.name.toLowerCase() === entry.name.toLowerCase());
       const mcpStatus = mcpServer?.install_status || "not_installed";
@@ -149,14 +149,13 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
 
         const transport = entry.mcp_transport || "http";
 
-        // Fix cross-audit Codex : 1) gate stdio opt-in v0.96 réutilisé,
+        // Fix cross-audit Codex : 1) refus stdio jusqu'à sandbox dédiée,
         // 2) install_status="pending" puis discovery → tools réellement enregistrés,
         // 3) status passé à "ready" seulement après discovery réussie.
-        if (transport === "stdio" && !settingBool("mcp.external.add_stdio_enabled", false)) {
+        if (transport === "stdio") {
           return reply.code(403).send({
             ok: false,
-            error:
-              "transport=stdio désactivé par défaut (RCE gate v0.96). Active mcp.external.add_stdio_enabled=1.",
+            error: "transport=stdio désactivé : exécution hôte interdite, sandbox MCP requise",
           });
         }
         if (!settingBool("mcp.external.routes.enabled", true)) {

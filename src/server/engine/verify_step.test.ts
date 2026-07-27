@@ -65,16 +65,27 @@ test("runWorkspaceVerify : skip propre si aucune commande", async () => {
 test("runWorkspaceVerify : PASS quand le test sort 0", async () => {
   const d = tmp();
   writeFileSync(join(d, "package.json"), JSON.stringify({ name: "t", scripts: { test: "node -e \"process.exit(0)\"" } }));
-  const r = await runWorkspaceVerify(d);
+  const r = await runWorkspaceVerify(d, undefined, {
+    isolation: "sandbox",
+    sandboxReady: () => true,
+    canonicalize: () => d,
+    sandboxRunner: async () => okSandboxResult(),
+  });
   assert.equal(r.ran, true);
   assert.equal(r.ok, true, `attendu PASS, sortie: ${r.summary}`);
   assert.equal(r.command, "npm test --silent");
+  assert.equal(r.isolated, true);
 });
 
 test("runWorkspaceVerify : ÉCHEC quand le test sort 1", async () => {
   const d = tmp();
   writeFileSync(join(d, "package.json"), JSON.stringify({ name: "t", scripts: { test: "node -e \"process.exit(1)\"" } }));
-  const r = await runWorkspaceVerify(d);
+  const r = await runWorkspaceVerify(d, undefined, {
+    isolation: "sandbox",
+    sandboxReady: () => true,
+    canonicalize: () => d,
+    sandboxRunner: async () => ({ ...okSandboxResult(), ok: false, exitCode: 1 }),
+  });
   assert.equal(r.ran, true);
   assert.equal(r.ok, false, "attendu ÉCHEC");
 });
@@ -85,8 +96,8 @@ test("isVerifyEnabled : défaut true", () => {
 
 // --- 2.2 Isolation de l'exécution verify -----------------------------------
 
-test("getVerifyIsolation : défaut auto", () => {
-  assert.equal(getVerifyIsolation(), "auto");
+test("getVerifyIsolation : défaut sandbox", () => {
+  assert.equal(getVerifyIsolation(), "sandbox");
 });
 
 test("sandbox prête + npm → exécution ISOLÉE (conteneur), pas l'hôte", async () => {
@@ -108,7 +119,7 @@ test("sandbox prête + npm → exécution ISOLÉE (conteneur), pas l'hôte", asy
   assert.ok(!/HÔTE/.test(r.summary), "pas de mention hôte quand isolé");
 });
 
-test("mode auto + sandbox indisponible → repli HÔTE SIGNALÉ (jamais silencieux)", async () => {
+test("mode auto historique + sandbox indisponible → REFUSÉ (jamais d'hôte)", async () => {
   const d = npmTestWs();
   let sandboxCalled = false;
   const r = await runWorkspaceVerify(d, undefined, {
@@ -118,8 +129,9 @@ test("mode auto + sandbox indisponible → repli HÔTE SIGNALÉ (jamais silencie
   });
   assert.equal(sandboxCalled, false, "sandbox pas prête → pas d'appel conteneur");
   assert.equal(r.isolated, false);
-  assert.equal(r.ran, true, "auto retombe sur l'hôte (comportement perso préservé)");
-  assert.match(r.summary, /HÔTE/, "le repli hôte DOIT être signalé bruyamment");
+  assert.equal(r.ran, false);
+  assert.equal(r.ok, false);
+  assert.match(r.summary, /REFUS/i);
 });
 
 test("mode sandbox + sandbox indisponible → exécution REFUSÉE (aucun exec hôte)", async () => {
@@ -137,28 +149,31 @@ test("mode sandbox + sandbox indisponible → exécution REFUSÉE (aucun exec h�
   assert.match(r.summary, /REFUS/i);
 });
 
-test("mode sandbox + commande non isolable (make) → REFUSÉE", async () => {
+test("mode sandbox + make → exécution isolée", async () => {
   const dm = tmp();
   writeFileSync(join(dm, "Makefile"), "test:\n\t@echo ok\n");
+  let commandKey = "";
   const r = await runWorkspaceVerify(dm, undefined, {
-    isolation: "sandbox",
-    sandboxReady: () => true, // prête, mais 'make test' hors allowlist
-    sandboxRunner: async () => okSandboxResult(),
+    isolation: "sandbox", sandboxReady: () => true, canonicalize: () => dm,
+    sandboxRunner: async (input) => { commandKey = input.commandKey; return okSandboxResult(); },
   });
-  assert.equal(r.ran, false);
-  assert.match(r.summary, /non isolable/i);
+  assert.equal(r.ran, true);
+  assert.equal(r.ok, true);
+  assert.equal(r.isolated, true);
+  assert.equal(commandKey, "make.test");
 });
 
-test("mode host → exécution hôte assumée, sans préfixe d'avertissement auto", async () => {
+test("mode host historique → REFUSÉ (option non sécurisée neutralisée)", async () => {
   const d = npmTestWs();
   const r = await runWorkspaceVerify(d, undefined, {
     isolation: "host",
-    sandboxReady: () => true, // même prête, host = opt-out explicite
+    sandboxReady: () => false,
     sandboxRunner: async () => { throw new Error("ne doit pas être appelé"); },
   });
   assert.equal(r.isolated, false);
-  assert.equal(r.ran, true);
-  assert.ok(!/sandbox indisponible/.test(r.summary), "host = choix explicite, pas un repli signalé");
+  assert.equal(r.ran, false);
+  assert.equal(r.ok, false);
+  assert.match(r.summary, /REFUS/i);
 });
 
 test("le signal d'annulation est transmis au runner sandbox (régression Codex P2)", async () => {
@@ -174,7 +189,7 @@ test("le signal d'annulation est transmis au runner sandbox (régression Codex P
   assert.equal(seenSignal, ac.signal, "le runner sandbox doit recevoir l'AbortSignal");
 });
 
-test("mode auto + sandbox throw (race) → repli hôte signalé", async () => {
+test("mode auto + sandbox throw (race) → REFUSÉ sans repli hôte", async () => {
   const d = npmTestWs();
   const r = await runWorkspaceVerify(d, undefined, {
     isolation: "auto",
@@ -182,7 +197,8 @@ test("mode auto + sandbox throw (race) → repli hôte signalé", async () => {
     canonicalize: () => "/canonical/repo",
     sandboxRunner: async () => { throw new Error("SandboxNotReady race"); },
   });
-  assert.equal(r.isolated, false, "le throw conteneur retombe sur l'hôte en auto");
-  assert.equal(r.ran, true);
-  assert.match(r.summary, /HÔTE/);
+  assert.equal(r.isolated, false);
+  assert.equal(r.ran, false);
+  assert.equal(r.ok, false);
+  assert.match(r.summary, /REFUS/i);
 });

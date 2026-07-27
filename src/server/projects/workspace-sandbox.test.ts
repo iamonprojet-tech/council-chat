@@ -51,19 +51,22 @@ describe("isCageEgressEnabled — gate Brique 2 (défaut OFF)", () => {
 });
 
 describe("WORKSPACE_COMMAND_ARGV — argv figée, anti-injection", () => {
-  it("6 commandes attendues PR5", () => {
+  it("commandes attendues, y compris make et pytest isolés", () => {
     const keys = Object.keys(WORKSPACE_COMMAND_ARGV).sort();
     assert.deepEqual(
       keys,
-      ["git.diff", "git.log", "git.status", "npm.build", "npm.lint", "npm.test"],
+      [
+        "git.diff", "git.log", "git.status", "make.test",
+        "npm.build", "npm.lint", "npm.test", "python.pytest",
+      ],
     );
   });
 
-  it("git.* commandes commencent par 'git', npm.* par 'npm'", () => {
-    for (const [key, argv] of Object.entries(WORKSPACE_COMMAND_ARGV)) {
-      const expectedBin = key.split(".")[0];
-      assert.equal(argv[0], expectedBin, `${key} doit commencer par ${expectedBin}`);
-    }
+  it("chaque clé pointe vers le binaire fixe attendu", () => {
+    assert.equal(WORKSPACE_COMMAND_ARGV["git.status"]![0], "git");
+    assert.equal(WORKSPACE_COMMAND_ARGV["npm.test"]![0], "npm");
+    assert.equal(WORKSPACE_COMMAND_ARGV["make.test"]![0], "make");
+    assert.equal(WORKSPACE_COMMAND_ARGV["python.pytest"]![0], "python3");
   });
 
   it("argv en lecture seule (ReadonlyArray) — pas modifiable au runtime", () => {

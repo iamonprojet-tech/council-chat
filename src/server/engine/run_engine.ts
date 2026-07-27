@@ -17,7 +17,7 @@ import { runAgenticLoop, type LoopDispatchFn } from "../agentic/loop.ts";
 import { createRun } from "../agentic/store.ts";
 import { dbRecorder } from "../agentic/run_recorder.ts";
 import { insertMessage, updateMessage, insertAuditEvent, createPatchProposal } from "../db.ts";
-import { getRepoStagedDiff } from "../projects/workspace.ts";
+import { collectWorkspaceDiffInSandbox } from "../projects/workspace-sandbox.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
 import { resolveReviewers, getConfiguredReviewers, connectorLineage, availableReviewers } from "../jobs/council_review.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
@@ -72,9 +72,15 @@ export interface RunEngineOptions {
   // Injection tests (défauts = impls réelles) :
   driver?: ToolDriver;
   dispatch?: LoopDispatchFn;
-  workspaceProvider?: (o: { projectId?: string | null; goal: string }) => Promise<EngineWorkspace>;
+  workspaceProvider?: (o: {
+    projectId?: string | null;
+    goal: string;
+    runId: string;
+  }) => Promise<EngineWorkspace>;
   /** Injection tests (4.1) : runner de vérification. Défaut runWorkspaceVerify. */
   verifyRunner?: (repoPath: string, signal?: AbortSignal) => Promise<VerifyResult>;
+  /** Injection tests : collecte du diff. En production, exclusivement sandbox. */
+  diffCollector?: (repoPath: string) => Promise<string>;
 }
 
 // Dry-run : aucun outil réel exécuté.
@@ -88,6 +94,8 @@ const stubWorkspace = async (): Promise<EngineWorkspace> => ({
   projectId: "test-mode",
   slug: "test-mode",
   repoPath: "/tmp/boby-engine-testmode",
+  targetRepoPath: "/tmp/boby-engine-testmode-target",
+  baseRef: "0000000000000000000000000000000000000000",
   created: true,
 });
 
@@ -277,7 +285,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────
     push("\n📂 Préparation du workspace…");
     const provider = opts.workspaceProvider ?? (opts.testMode ? stubWorkspace : ensureEngineWorkspace);
-    const ws = await provider({ projectId: opts.projectId, goal: opts.goal });
+    const ws = await provider({ projectId: opts.projectId, goal: opts.goal, runId: run.id });
     safeUpdate({ project_id: ws.projectId, status: "executing", phase: "execute" });
     push(` ${ws.created ? "workspace créé" : "projet ciblé"} : \`${ws.slug}\`\n`);
 
@@ -419,7 +427,8 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       let diff = "";
       let diffFailed = false;
       try {
-        diff = await getRepoStagedDiff(ws.repoPath);
+        const diffCollector = opts.diffCollector ?? collectWorkspaceDiffInSandbox;
+        diff = await diffCollector(ws.repoPath);
       } catch (e) {
         diffFailed = true; // ex: ERR_CHILD_PROCESS_STDIO_MAXBUFFER (diff >10MB)
         insertAuditEvent("engine.diff_error", "engine", { run_id: run.id, error: e instanceof Error ? e.message : String(e) });
@@ -429,7 +438,13 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       } else if (diff.trim().length === 0) {
         push("\n\n📦 Aucune modification de fichier — rien à livrer.");
       } else {
-        const patch = createPatchProposal({ projectId: ws.projectId, title: opts.goal.slice(0, 120), diffText: diff, author: "boby-engine" });
+        const patch = createPatchProposal({
+          projectId: ws.projectId,
+          title: opts.goal.slice(0, 120),
+          diffText: diff,
+          baseRef: ws.baseRef,
+          author: "boby-engine",
+        });
         patchId = patch.id;
         safeUpdate({ patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
         push(`\n\n📦 Patch produit (${diff.split("\n").length} lignes).`);

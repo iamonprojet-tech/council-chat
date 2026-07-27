@@ -13,13 +13,13 @@
 
 FROM debian:12-slim
 
-# Install : git + nodejs + npm + utilitaires minimaux. Pas de build-essential
-# par défaut (si un projet a besoin, on ajoutera un layer custom).
+# Install : git + make + Python/pytest + utilitaires minimaux. Ces runtimes
+# couvrent strictement les commandes de vérification allowlistées.
 # DEBIAN_FRONTEND noninteractive pour éviter tout prompt apt.
 RUN export DEBIAN_FRONTEND=noninteractive \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
-      git ca-certificates curl gnupg xz-utils \
+      git make python3 python3-pytest ca-certificates curl gnupg xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
 # Node 22 LTS via dépôt APT SIGNÉ NodeSource. Audit P1 : plus de

@@ -14,7 +14,14 @@ const mockDriver = {
   model: "mock-opus",
   complete: async () => ({ content: "travail terminé.", thinking: "", tool_calls: [], finish_reason: "stop" }),
 };
-const ws: EngineWorkspace = { projectId: "proj-x", slug: "proj-x", repoPath: "/tmp/none-engine", created: true };
+const ws: EngineWorkspace = {
+  projectId: "proj-x",
+  slug: "proj-x",
+  repoPath: "/tmp/none-engine",
+  targetRepoPath: "/tmp/none-engine-target",
+  baseRef: "0000000000000000000000000000000000000000",
+  created: true,
+};
 
 beforeEach(() => _resetForTest());
 

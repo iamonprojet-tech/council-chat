@@ -26,10 +26,10 @@ lint: ## Lint (pre-commit run all)
 
 security: ## Scan sécu complet (gitleaks + trufflehog + semgrep + audit deps)
 	@echo "=== gitleaks ===" && gitleaks detect --no-git --verbose .
-	@echo "=== trufflehog ===" && if command -v trufflehog >/dev/null 2>&1; then trufflehog filesystem --only-verified --fail .; else echo "(trufflehog absent — skip)"; fi
+	@echo "=== trufflehog ===" && if command -v trufflehog >/dev/null 2>&1; then trufflehog --no-update filesystem --only-verified --fail .; else echo "(trufflehog absent — skip)"; fi
 	@echo "=== semgrep ===" && $(SEMGREP) --config=p/default --config=p/security-audit --config=p/secrets --error --skip-unknown-extensions .
-	@echo "=== pip-audit ===" && if [ -f requirements.txt ] || [ -f pyproject.toml ]; then $(PIPAUDIT) || true; fi
-	@echo "=== npm audit ===" && if [ -f package.json ]; then npm audit --audit-level=high || true; fi
+	@echo "=== pip-audit ===" && if [ -f requirements.txt ] || [ -f pyproject.toml ]; then test -x "$(PIPAUDIT)" || { echo "pip-audit absent"; exit 1; }; $(PIPAUDIT); fi
+	@echo "=== npm audit ===" && if [ -f package.json ]; then npm audit --audit-level=high; fi
 
 cross-review: ## Review du dernier commit via Claude API
 	@./scripts/cross-review.sh

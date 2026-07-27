@@ -15,13 +15,9 @@ import {
   type MCPExternalServerRow,
 } from "./registry_table.ts";
 
-// Fix audit final agy : POST /api/mcp/servers permet d'enregistrer un MCP
-// server stdio qui se lance immédiatement via spawn → vecteur RCE si la
-// route est exposée sans auth. Gates :
+// POST /api/mcp/servers :
 //   - mcp.external.routes.enabled (default true) : kill switch global
-//   - mcp.external.add_stdio_enabled (default FALSE) : enregistrement
-//     stdio doit être opt-in explicite par Bibi (vu qu'il accepte une
-//     commande arbitraire à spawn).
+//   - stdio : refus inconditionnel tant qu'un transport sandboxé n'existe pas.
 function settingBool(key: string, def: boolean): boolean {
   const s = getSetting(key);
   if (s === null) return def;
@@ -32,11 +28,10 @@ function isAddAllowed(transport: "http" | "stdio"): { ok: boolean; error?: strin
   if (!settingBool("mcp.external.routes.enabled", true)) {
     return { ok: false, error: "mcp.external.routes.enabled=false (kill switch global)" };
   }
-  if (transport === "stdio" && !settingBool("mcp.external.add_stdio_enabled", false)) {
+  if (transport === "stdio") {
     return {
       ok: false,
-      error:
-        "transport=stdio désactivé par défaut (vecteur RCE). Active explicitement avec setting mcp.external.add_stdio_enabled=1.",
+      error: "transport=stdio désactivé : exécution hôte interdite, sandbox MCP requise",
     };
   }
   return { ok: true };
@@ -82,7 +77,7 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
     if (typeof b.endpoint !== "string" || b.endpoint.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "endpoint requis" });
     }
-    // Fix audit final agy : kill switch + stdio opt-in.
+    // Kill switch + refus stdio fail-closed.
     const gate = isAddAllowed(b.transport);
     if (!gate.ok) return reply.code(403).send({ ok: false, error: gate.error });
     // Garde SSRF (audit 31-mai) : refuse de stocker un endpoint HTTP interne

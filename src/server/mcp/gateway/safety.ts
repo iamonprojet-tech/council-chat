@@ -28,6 +28,9 @@ const DANGEROUS_PATTERNS: { regex: RegExp; reason: string; severity: SafetyDecis
   // PR75 — patterns ajoutés pour le filesystem adapter
   { regex: /(?:^|[\\/])\.ssh(?:[\\/]|$)/i, reason: "ssh keys directory forbidden", severity: "critical" },
   { regex: /(?:^|[\\/])\.gnupg(?:[\\/]|$)/i, reason: "gnupg keyring forbidden", severity: "critical" },
+  { regex: /(?:^|[\\/])\.git(?:[\\/]|$)/i, reason: ".git control directory forbidden", severity: "critical" },
+  { regex: /(?:^|[\\/])\.gitattributes(?:$|[\\/])/i, reason: ".gitattributes forbidden", severity: "critical" },
+  { regex: /(?:^|[\\/])\.gitmodules(?:$|[\\/])/i, reason: ".gitmodules forbidden", severity: "critical" },
   { regex: /^\/root(?:[\\/]|$)/, reason: "/root home forbidden", severity: "critical" },
   { regex: /(?:^|[\\/])\.env(?:\.[a-z]+)?(?:$|[^a-z])/i, reason: "dotenv file forbidden", severity: "high" },
   { regex: /(?:^|[\\/])id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?(?:$|[^a-z])/i, reason: "ssh private key forbidden", severity: "critical" },

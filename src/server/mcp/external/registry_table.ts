@@ -68,7 +68,9 @@ export function listMcpExternalServers(status?: MCPExternalInstallStatus): MCPEx
 }
 
 export function listReadyMcpExternalServerIds(): `mcp:${string}`[] {
-  return listMcpExternalServers("ready").map((s) => toMcpExternalServerId(s.id));
+  return listMcpExternalServers("ready")
+    .filter((s) => s.transport === "http")
+    .map((s) => toMcpExternalServerId(s.id));
 }
 
 export function getMcpExternalServer(idOrServerId: string): MCPExternalServerRow | null {

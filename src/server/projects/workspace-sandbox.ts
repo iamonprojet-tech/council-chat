@@ -54,9 +54,12 @@ export const WORKSPACE_COMMAND_ARGV: Record<string, readonly string[]> = {
   "npm.test":   ["npm", "test", "--silent"],
   "npm.build":  ["npm", "run", "build", "--silent"],
   "npm.lint":   ["npm", "run", "lint", "--silent"],
+  "make.test":  ["make", "test"],
+  "python.pytest": ["python3", "-m", "pytest", "-q"],
 };
 
 const MAX_OUTPUT_BYTES = 256 * 1024;
+const MAX_PATCH_BYTES = 10 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 60_000;
 const APPLY_TIMEOUT_MS = 60_000;
 
@@ -184,6 +187,42 @@ export async function runWorkspaceCommandInSandbox(
 }
 
 /**
+ * Capture le patch complet du clone moteur, nouveaux fichiers inclus.
+ * `git add` peut déclencher des filtres définis par un dépôt hostile : ces
+ * opérations restent donc dans la cage sans réseau ni secrets, jamais l'hôte.
+ */
+export async function collectWorkspaceDiffInSandbox(
+  repoPathCanonical: string,
+): Promise<string> {
+  if (!isWorkspaceSandboxReady()) {
+    throw new SandboxNotReadyError("isWorkspaceSandboxReady=false", { ...getSandboxStatus() });
+  }
+  const addArgs = [
+    ...buildBaseRunArgs(repoPathCanonical),
+    WORKSPACE_IMAGE_NAME,
+    "git", "-c", "core.hooksPath=/dev/null", "add", "-A",
+  ];
+  const add = await runDocker(addArgs, DEFAULT_TIMEOUT_MS);
+  if (!add.ok) {
+    throw new Error(`collect diff: git add refusé (${add.stderr || add.stdout})`);
+  }
+  const diffArgs = [
+    ...buildBaseRunArgs(repoPathCanonical),
+    WORKSPACE_IMAGE_NAME,
+    "git", "-c", "core.hooksPath=/dev/null",
+    "diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--",
+  ];
+  const diff = await runDocker(diffArgs, DEFAULT_TIMEOUT_MS, undefined, undefined, MAX_PATCH_BYTES);
+  if (!diff.ok) {
+    throw new Error(`collect diff: git diff refusé (${diff.stderr || diff.stdout})`);
+  }
+  if (diff.stdoutTruncated) {
+    throw new Error(`collect diff: patch supérieur à ${MAX_PATCH_BYTES} octets`);
+  }
+  return diff.stdout;
+}
+
+/**
  * Applique un patch dans le container : git apply --check puis apply +
  * add -A + commit. Le patch est passé via un fichier mount-only-rw qui
  * vit dans un tmp host, monté en /tmp/patch.diff RO du container.
@@ -254,6 +293,20 @@ export async function applyPatchInSandbox(
   }
 
   try {
+    // 0. Refuse une cible déjà dirty. Le rollback destructif ci-dessous n'est
+    // sûr que si HEAD représente exactement l'état initial.
+    const statusArgs = [
+      ...buildBaseRunArgs(input.repoPathCanonical),
+      WORKSPACE_IMAGE_NAME,
+      "git", "-c", "core.hooksPath=/dev/null",
+      "status", "--porcelain=v1", "--untracked-files=all",
+    ];
+    const status = await runDocker(statusArgs, timeoutMs);
+    steps.push({ name: "git.status.preflight", result: status });
+    if (!status.ok || status.stdout.trim().length > 0) {
+      return { ok: false, commitSha: null, steps, rollbackAttempted: false, rollbackOk: false };
+    }
+
     // 1. git apply --check (dry-run, repo non modifié si fail)
     //    `docker run -i` + `git apply --check -` lit le patch depuis stdin.
     const checkArgs = [
@@ -360,7 +413,13 @@ function extractEmail(author: string): string {
  *
  * Capture stdout/stderr cap 256KB/stream, retourne SandboxRunResult.
  */
-function runDocker(args: string[], timeoutMs: number, stdinData?: string, signal?: AbortSignal): Promise<SandboxRunResult> {
+function runDocker(
+  args: string[],
+  timeoutMs: number,
+  stdinData?: string,
+  signal?: AbortSignal,
+  maxOutputBytes = MAX_OUTPUT_BYTES,
+): Promise<SandboxRunResult> {
   // 1. Allouer le cidfile DANS un tmp dir 0700, fichier qui n'existe pas
   //    encore (docker --cidfile refuse un fichier existant — c'est lui qui
   //    le crée). Le dir est 0700, le fichier sera créé par docker.
@@ -468,20 +527,20 @@ function runDocker(args: string[], timeoutMs: number, stdinData?: string, signal
     }
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdoutBuf.length >= MAX_OUTPUT_BYTES) {
+      if (stdoutBuf.length >= maxOutputBytes) {
         stdoutTruncated = true;
         return;
       }
-      const room = MAX_OUTPUT_BYTES - stdoutBuf.length;
+      const room = maxOutputBytes - stdoutBuf.length;
       stdoutBuf += chunk.toString("utf8", 0, Math.min(chunk.length, room));
       if (chunk.length > room) stdoutTruncated = true;
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderrBuf.length >= MAX_OUTPUT_BYTES) {
+      if (stderrBuf.length >= maxOutputBytes) {
         stderrTruncated = true;
         return;
       }
-      const room = MAX_OUTPUT_BYTES - stderrBuf.length;
+      const room = maxOutputBytes - stderrBuf.length;
       stderrBuf += chunk.toString("utf8", 0, Math.min(chunk.length, room));
       if (chunk.length > room) stderrTruncated = true;
     });
