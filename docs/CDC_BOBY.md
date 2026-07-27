@@ -4067,3 +4067,35 @@ Preuves sur le worktree isolé :
 **État** : PR **#171** ouverte en brouillon depuis
 `feat/discussion-consensus-gate-20260727`; fusion, déploiement et preuve live
 restent conditionnés aux contrôles GitHub.
+
+### Fusion et preuve finale en production
+
+- PR **#171** : contrôles GitHub CI et sécurité entièrement verts
+  (typecheck, build, tests, Gitleaks, Semgrep et Trivy), puis fusion dans
+  `main` au commit `107b9c0`.
+- Un tag local de retour
+  `pre-discussion-consensus-gate-20260727-d41ee276` a été posé avant
+  l'intégration. Le checkout de service conserve sans modification le travail
+  utilisateur non commité dans `training/nano/teach.py`.
+- `main` a été intégré au checkout réellement servi par le commit de fusion
+  local `f8118b0`. Typecheck et build ont réussi sur ce checkout avant
+  redémarrage.
+- Après redémarrage, `boby.service` est `active`; la santé locale et la santé
+  publique répondent toutes deux **HTTP 200**. Le journal confirme le backend
+  prêt sur le port 8787, le pipeline Boby démarré et la chaîne d'audit valide.
+- Les cinq suites ciblées ont été rejouées depuis le checkout actif après le
+  redémarrage : **59/59 tests passent**.
+- Le canari d'isolation des exécutables a validé Claude et Codex avec
+  `isolated: true`; son rapport minimal est privé en mode `0600` sous `/tmp`.
+- Un premier appel réel du gate sur une base SQLite temporaire a produit
+  Claude `DISAGREE` et Codex `AGREE`; le résultat global `DISAGREE` a été
+  persisté. Claude contestait correctement une conclusion de déploiement trop
+  large par rapport aux preuves fournies.
+- Après ajout des preuves manquantes et réduction de la conclusion à ce qui
+  était effectivement démontré, le second appel réel a obtenu Claude
+  `AGREE` et Codex `AGREE`, sans erreur ni blocker. Le résultat
+  `unanimous_agree` et sa carte ont été persistés dans une base temporaire.
+
+**Décision finale** : le gate contradictoire est actif en production, échoue
+de façon sûre en cas de désaccord et n'affiche un accord vert qu'après deux
+votes indépendants valides et unanimes.
