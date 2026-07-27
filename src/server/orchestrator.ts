@@ -49,8 +49,11 @@ import {
 } from "./council/answer_grounding.ts";
 import { applyFastPool } from "./council/fast_pool.ts";
 import { normalizeParticipantIds } from "./council/participants.ts";
+import { runDiscussionConsensusGate } from "./council/discussion_consensus_gate.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
+
+export const DEFAULT_DISCUSSION_GATE = runDiscussionConsensusGate;
 
 /** PR-MEM-V2 — Extrait le texte du dernier message utilisateur d'une AskRequest
  *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
@@ -68,15 +71,21 @@ function lastUserText(req: AskRequest): string | null {
   return null;
 }
 
-/** Transforme l'historique persisté en contexte pour les connecteurs. */
-function historyTurns(conversationId: string): ChatTurn[] {
-  return listMessages(conversationId)
+/** Transforme des messages persistés en contexte pour les connecteurs. */
+export function messagesToHistoryTurns(messages: Message[]): ChatTurn[] {
+  return messages
+    .filter((m) => m.author_id !== "council-consensus-gate")
     .filter((m) => m.status === "done" && m.content.trim() !== "")
     .map((m) => ({
       role: m.role === "user" ? "user" : "assistant",
       name: m.role === "user" ? "Vous" : m.author_name,
       content: m.content,
     }));
+}
+
+/** Charge puis transforme l'historique réellement utilisé par les connecteurs. */
+export function historyTurns(conversationId: string): ChatTurn[] {
+  return messagesToHistoryTurns(listMessages(conversationId));
 }
 
 /** Exécute un connecteur pour un tour : crée le message, streame, persiste. */
@@ -902,7 +911,7 @@ async function runDebate(
  * - La discussion s'arrête quand toutes les IA passent 2 fois d'affilée,
  *   au Stop utilisateur, ou au plafond de messages (maxRounds × participants).
  */
-async function runDiscussion(
+export async function runDiscussion(
   input: SendCommand,
   participants: Connector[],
   priorHistory: ChatTurn[],
@@ -910,8 +919,12 @@ async function runDiscussion(
   contextPath: string | undefined,
   signal?: AbortSignal,
   projectId: string | null = null,
+  deps?: {
+    consensusGate?: typeof runDiscussionConsensusGate;
+  },
 ): Promise<void> {
   const { conversationId, text, maxRounds } = input;
+  const consensusGate = deps?.consensusGate ?? DEFAULT_DISCUSSION_GATE;
   const share = effectiveShareThinking(input);
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
   const additions: ChatTurn[] = [question];
@@ -1067,11 +1080,15 @@ async function runDiscussion(
       const isPass = /^PASS\b\.?$/i.test(trimmed) || trimmed === "";
       if (isPass) {
         consecutivePasses++;
+        const passContent = `(${nextSpeaker.displayName} passe son tour)`;
+        const passMeta = { ...(m.meta ?? {}), passed: true };
         updateMessage(m.id, {
-          content: `(${nextSpeaker.displayName} passe son tour)`,
+          content: passContent,
           status: "done",
-          meta: { ...(m.meta ?? {}), passed: true },
+          meta: passMeta,
         });
+        m.content = passContent;
+        m.meta = passMeta;
       } else {
         consecutivePasses = 0;
         additions.push({
@@ -1095,7 +1112,34 @@ async function runDiscussion(
         status: "error",
         meta: { ...(m.meta ?? {}), connector_error: true },
       });
+      m.content = `⚠️ ${nextSpeaker.displayName} ${errorMsg}`;
+      m.status = "error";
+      m.meta = { ...(m.meta ?? {}), connector_error: true };
       lastSpeakerId = nextSpeaker.id;
+    }
+  }
+
+  if (!signal?.aborted) {
+    try {
+      await consensusGate({
+        conversationId,
+        question: text,
+        messages: spokenMessages,
+        participants: participants.map((participant) => ({
+          id: participant.id,
+          displayName: participant.displayName,
+        })),
+        round:
+          Math.max(0, ...spokenMessages.map((message) => message.round)) + 1,
+        signal,
+        emit,
+      });
+    } catch (error) {
+      log("error", {
+        source: "discussion_consensus_gate",
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 }

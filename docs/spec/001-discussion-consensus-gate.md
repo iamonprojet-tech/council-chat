@@ -3,7 +3,7 @@
 - **Statut** : accepted
 - **Auteurs** : Codex, contre-revue Claude
 - **Date** : 2026-07-27
-- **Lien PR** : à remplir au merge
+- **Lien PR** : [#171](https://github.com/iamonprojet-tech/council-chat/pull/171)
 - **Supersedes** : aucun
 - **Revue contradictoire** : `SPEC_ACCEPT` par Claude Code 2.1.220 après
   trois passes de revue le 2026-07-27

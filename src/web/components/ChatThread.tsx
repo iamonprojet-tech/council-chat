@@ -3,11 +3,14 @@ import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Brain, Check, Scale, Zap, Dog, AlertTriangle } from "lucide-react";
+import { Brain, Check, Dog, AlertTriangle } from "lucide-react";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 import type { Message } from "../lib/types.ts";
-import { isApprovalText } from "../lib/consensus.ts";
+import {
+  consensusCardFromMessage,
+  type ConsensusCard,
+} from "../lib/consensus_card.ts";
 import { useUIStore } from "../store/uiStore.ts";
 import { useThrottledValue } from "../hooks/useThrottledValue.ts";
 import { AILogo } from "./AILogo.tsx";
@@ -394,8 +397,50 @@ const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
   );
 });
 
+function ConsensusResultCard({
+  card,
+}: {
+  card: ConsensusCard;
+}): React.ReactElement {
+  const Icon = card.tone === "agree" ? Check : AlertTriangle;
+  return (
+    <section
+      className={`consensus-card consensus-card--${card.tone}`}
+      aria-label={card.title}
+    >
+      <div className="consensus-card__head">
+        <span className="consensus-card__icon">
+          <Icon size={15} aria-hidden="true" />
+        </span>
+        <strong className="consensus-card__title">{card.title}</strong>
+      </div>
+      {card.blockers.length > 0 && (
+        <ul className="consensus-card__blockers">
+          {card.blockers.map((blocker, index) => (
+            <li key={`${index}-${blocker}`}>{blocker}</li>
+          ))}
+        </ul>
+      )}
+      <div className="consensus-card__reviewers">
+        {card.reviewers.map((reviewer) => (
+          <span key={reviewer.reviewerId}>
+            {reviewer.reviewerId === "claude" ? "Claude" : "Codex"} :{" "}
+            {reviewer.error
+              ? `indisponible (${reviewer.error})`
+              : reviewer.verdict === "AGREE"
+                ? "d’accord"
+                : reviewer.verdict === "DISAGREE"
+                  ? "en désaccord"
+                  : "avis invalide"}
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 interface ThreadItem {
-  type: "message" | "round-sep" | "consensus-banner";
+  type: "message" | "round-sep";
   id: string;
   message?: Message;
   round?: number;
@@ -405,25 +450,17 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
   const parentRef = useRef<HTMLDivElement>(null);
   const showThinking = useUIStore((s) => s.showThinking);
 
-  // P2.1 — Virtualisation : on aplatit messages + séparateurs + bannières
+  // P2.1 — Virtualisation : on aplatit messages + séparateurs.
   const items = useMemo(() => {
     const out: ThreadItem[] = [];
     let lastRound = 0;
-    messages.forEach((m, index) => {
+    messages.forEach((m) => {
       const showSep = m.round > 0 && m.round !== lastRound;
-      const prevRound = lastRound;
       if (showSep) {
-        if (prevRound > 0) {
-          out.push({ type: "consensus-banner", id: `consensus-${prevRound}`, round: prevRound });
-        }
         out.push({ type: "round-sep", id: `sep-${m.round}`, round: m.round });
       }
       out.push({ type: "message", id: m.id, message: m });
       lastRound = m.round;
-
-      if (index === messages.length - 1 && m.round > 0) {
-        out.push({ type: "consensus-banner", id: `consensus-${m.round}`, round: m.round });
-      }
     });
     return out;
   }, [messages]);
@@ -491,65 +528,16 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
     );
   }
 
-  const getRoundConsensus = (roundNum: number) => {
-    const roundMsgs = messages.filter(
-      (m) => m.round === roundNum && m.role === "assistant" && m.status === "done"
-    );
-    if (roundMsgs.length < 2) return null;
-
-    const approvers = roundMsgs.filter((m) => isApprovalText(m.content));
-    const approvals = approvers.length;
-    const total = roundMsgs.length;
-    const ratio = approvals / total;
-
-    let tier: "unanimous" | "majority" | "individual" = "individual";
-    let verdictText = "Discussion libre";
-    let summaryText = "";
-
-    if (approvals === total) {
-      tier = "unanimous";
-      verdictText = "Convergence apparente";
-      summaryText = `Les ${total} IA semblent s'accorder (heuristique textuelle, à confirmer).`;
-    } else if (ratio >= 0.6) {
-      tier = "majority";
-      verdictText = "Tendance majoritaire favorable";
-      const dissenting = roundMsgs
-        .filter((m) => !isApprovalText(m.content))
-        .map((m) => m.author_name);
-      summaryText = `Approbation détectée pour ${approvals}/${total}. Restants : ${dissenting.join(", ")}.`;
-    } else if (approvals === 0) {
-      tier = "unanimous";
-      verdictText = "Aucune approbation explicite détectée";
-      summaryText = `Aucune des ${total} IA n'utilise un marqueur d'approbation clair.`;
-    } else {
-      tier = "individual";
-      verdictText = "Pas de tendance claire";
-      summaryText = `${approvals}/${total} approbations détectées — points de vue divergents.`;
-    }
-
-    return { tier, verdictText, summaryText, total };
-  };
-
-  const renderConsensusBanner = (roundNum: number) => {
-    const cons = getRoundConsensus(roundNum);
-    if (!cons) return null;
-    const ConsIcon = cons.tier === "unanimous" ? Check : cons.tier === "majority" ? Scale : Zap;
+  const renderItem = (item: ThreadItem): React.ReactNode => {
+    const card = item.message
+      ? consensusCardFromMessage(item.message)
+      : null;
     return (
-      <div className={`consensus-card consensus-card--${cons.tier}`}>
-        <div className="consensus-card__head">
-          <span className="consensus-card__icon"><ConsIcon size={14} aria-hidden="true" /></span>
-          <span className="consensus-card__title">
-            Consensus Round {roundNum} : <strong>{cons.verdictText}</strong>
-          </span>
-        </div>
-        <div className="consensus-card__body">{cons.summaryText}</div>
-      </div>
-    );
-  };
-
-  const renderItem = (item: ThreadItem): React.ReactNode => (
-    <>
-      {item.type === "message" && item.message && (
+      <>
+      {item.type === "message" && item.message && card && (
+        <ConsensusResultCard card={card} />
+      )}
+      {item.type === "message" && item.message && !card && (
         // Une réponse LLM UNTRUSTED qui casse le rendu (markdown/highlight) ne
         // doit faire planter QUE sa bulle, pas tout le fil.
         <ErrorBoundary
@@ -567,9 +555,9 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
       {item.type === "round-sep" && item.round && (
         <div className="round-sep">{ROUND_LABELS[item.round] ?? `Round ${item.round}`}</div>
       )}
-      {item.type === "consensus-banner" && item.round && renderConsensusBanner(item.round)}
-    </>
-  );
+      </>
+    );
+  };
 
   // Rendu direct pour les threads courts (préserve Ctrl+F, évite jank streaming).
   if (!useVirt) {

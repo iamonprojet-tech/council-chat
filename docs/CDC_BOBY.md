@@ -3998,3 +3998,72 @@ CRITICAL / HIGH / MEDIUM actionnable.
 **État** : implémentation, preuves locales et revues terminées sur
 `feat/shared-cli-council-20260727`; fusion et preuve production restent
 conditionnées aux contrôles GitHub.
+
+---
+
+## Session 27-juillet — Gate contradictoire de fin de Discussion
+
+**Mandat Bibi** : rendre le salon partagé fiable et challenger chaque étape
+avec Claude, sans afficher de faux accord.
+
+### Décision
+
+Chaque mode `discussion` dont les participants effectifs contiennent Claude et
+Codex se termine par deux ballots indépendants exécutés en parallèle. Le vert
+est strictement réservé à deux `AGREE` JSON valides sans blocker. Un désaccord
+connu reste rouge même si l'autre critique échoue ; toute absence, sortie
+invalide, erreur ou timeout sans désaccord connu reste ambre `UNRESOLVED`.
+Kimi participe au dialogue partagé mais ne vote pas dans cette première
+version. Les autres modes ne sont pas modifiés.
+
+### Isolation et données non fiables
+
+- Claude est lancé sans outil, MCP, commande slash ni persistance de session ;
+  son event `system/init` doit confirmer les trois listes vides.
+- Codex est éphémère, sans configuration/règles utilisateur, avec toutes les
+  surfaces d'outil désactivées et un sandbox lecture seule. Tout item hors
+  `reasoning` ou `agent_message` invalide le ballot.
+- Chaque critique travaille dans un répertoire temporaire privé, avec une
+  allowlist d'environnement sans clé fournisseur, endpoint alternatif, proxy
+  ni `NODE_OPTIONS`. Le timeout est de 120 secondes et l'abort tue le groupe
+  de processus complet.
+- La question et le dialogue sont pseudonymisés, neutralisés contre
+  l'injection, enfermés dans deux marqueurs aléatoires distincts et bornés à
+  2 000 + 10 000 caractères. Les PASS, erreurs et messages incomplets sont
+  exclus.
+- Le budget combiné est vérifié une fois ; chaque appel est pré-compté et suit
+  le circuit breaker. L'audit ne reçoit aucun transcript, résumé ni blocker.
+
+### Interface et preuve
+
+L'ancienne déduction par mots-clés (`isApprovalText`) est supprimée. La carte
+verte exige un message `system` authentique du backend, l'auteur réservé du
+gate, deux reviewers distincts Claude/Codex, deux `AGREE`, zéro erreur et zéro
+blocker. Les cartes du gate sont visibles mais exclues de `historyTurns`.
+
+Le TDD a été séparé en un commit rouge avant l'implémentation. Après quatre
+passes contradictoires, Claude a accepté les tests (`TESTS_ACCEPT`). Sa revue
+du code a ensuite trouvé un second chemin mort qui contournait budget et
+breaker ; ce chemin a été supprimé et les preuves de parallélisme et de
+neutralisation ont été déplacées sur le vrai gate. Revue finale :
+**Claude `CODE_ACCEPT`, aucun P0/P1**.
+
+Le pré-commit a ensuite signalé une expression régulière dynamique dans la
+pseudonymisation. Son remplacement littéral a révélé, grâce à la contre-revue
+Claude, un décalage Unicode reproductible avec `İ` qui pouvait couper la fin
+d'un message. Le pliage de casse conserve désormais exactement les indices ;
+le test de régression vérifie à la fois l'absence du nom et la conservation de
+la fin du message. Revue ciblée finale : **Claude `PATCH_ACCEPT`**.
+
+Preuves sur le worktree isolé :
+
+- typecheck vert ; tests ciblés **59/59** ;
+- suite complète **34/34 groupes**, zéro échec ;
+- couverture ciblée : **98,55 % lignes, 96,09 % branches, 100 % fonctions** ;
+- build Vite vert ; smoke **267/267** ;
+- canari réel strict : Claude et Codex répondent exactement
+  `NO_TOOL_AVAILABLE`, rapport minimal privé sous `/tmp`.
+
+**État** : PR **#171** ouverte en brouillon depuis
+`feat/discussion-consensus-gate-20260727`; fusion, déploiement et preuve live
+restent conditionnés aux contrôles GitHub.

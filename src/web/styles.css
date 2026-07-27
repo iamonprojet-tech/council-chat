@@ -1595,32 +1595,41 @@ textarea, input, select { font: inherit; }
 .consensus-card__title {
   color: var(--text-dim);
 }
-.consensus-card__body {
+.consensus-card__blockers {
+  margin: 4px 0 0;
+  padding-left: 36px;
   font-size: 11px;
   color: var(--muted);
+}
+.consensus-card__reviewers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
   padding-left: 22px;
+  font-size: 10.5px;
+  color: var(--muted);
 }
 
 /* Consensus themes */
-.consensus-card--unanimous {
+.consensus-card--agree {
   background: rgba(16, 185, 129, 0.02);
   border-color: rgba(16, 185, 129, 0.2);
 }
-.consensus-card--unanimous .consensus-card__icon {
+.consensus-card--agree .consensus-card__icon {
   color: rgb(16, 185, 129);
 }
-.consensus-card--majority {
-  background: rgba(59, 130, 246, 0.02);
-  border-color: rgba(59, 130, 246, 0.2);
+.consensus-card--disagree {
+  background: rgba(239, 68, 68, 0.03);
+  border-color: rgba(239, 68, 68, 0.24);
 }
-.consensus-card--majority .consensus-card__icon {
-  color: rgb(59, 130, 246);
+.consensus-card--disagree .consensus-card__icon {
+  color: rgb(239, 68, 68);
 }
-.consensus-card--individual {
+.consensus-card--unresolved {
   background: rgba(245, 158, 11, 0.02);
   border-color: rgba(245, 158, 11, 0.2);
 }
-.consensus-card--individual .consensus-card__icon {
+.consensus-card--unresolved .consensus-card__icon {
   color: rgb(245, 158, 11);
 }
 
