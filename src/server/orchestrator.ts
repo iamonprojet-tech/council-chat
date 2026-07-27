@@ -48,6 +48,7 @@ import {
   buildSearchGroundingBlock,
 } from "./council/answer_grounding.ts";
 import { applyFastPool } from "./council/fast_pool.ts";
+import { normalizeParticipantIds } from "./council/participants.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -466,7 +467,7 @@ export function buildThinkingPrefix(from: Message[]): string {
 /** Résout les ids de participants en connecteurs réellement disponibles. */
 function resolveParticipants(ids: string[], emit: Emit): Connector[] {
   const out: Connector[] = [];
-  for (const id of ids) {
+  for (const id of normalizeParticipantIds(ids)) {
     const c = getConnector(id);
     if (!c) {
       emit({ type: "error", message: `Connecteur inconnu : ${id}` });

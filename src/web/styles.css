@@ -652,6 +652,10 @@ textarea, input, select { font: inherit; }
 .chip--ko { opacity: .5; }
 .chip__dot { font-size: 9px; margin-right: 5px; }
 .chip--all { font-weight: 700; }
+.chip--team {
+  display: inline-flex; align-items: center; gap: 5px; font-weight: 700;
+  border-color: var(--accent); color: var(--text);
+}
 .composer__row { display: flex; gap: 10px; align-items: flex-end; }
 .composer__input {
   flex: 1;

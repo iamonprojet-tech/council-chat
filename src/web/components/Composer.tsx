@@ -17,6 +17,8 @@ interface Props {
   onSelectAll: () => void;
   /** Sélection STRICTE (jamais désélection) pour la mention « @Tous » du menu @. */
   onSelectAllStrict: () => void;
+  /** Preset de salon partagé Claude · Codex · Kimi. */
+  onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
   onSend: (text: string) => void;
   onMaxRounds: (n: number) => void;
@@ -242,6 +244,14 @@ export function Composer(props: Props): React.ReactElement {
       )}
 
       <div className="participants">
+        <button
+          type="button"
+          className="chip chip--team"
+          onClick={props.onSelectCoreCouncil}
+          title="Sélectionner Claude, Codex et Kimi puis ouvrir le mode Discussion"
+        >
+          <Users size={13} aria-hidden="true" /> Équipe Claude · Codex · Kimi
+        </button>
         <button
           className={`chip chip--all ${allOn ? "chip--on" : ""}`}
           onClick={props.onSelectAll}

@@ -3,6 +3,7 @@ import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
 import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
 import { MODE_LABEL, MODES } from "./lib/modes.ts";
+import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
 import { costsByAuthor, totalSessionCost, totalTokenCount } from "./lib/pricing.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer } from "./components/Composer.tsx";
@@ -498,6 +499,17 @@ export function App(): React.ReactElement {
   const selectAllStrict = (): void => {
     setSelected(connectors.filter((c) => c.enabled).map((c) => c.id));
   };
+  const selectCoreCouncil = (): void => {
+    const core = resolveCoreCouncilIds(connectors);
+    if (core.length === 0) {
+      pushAlert("Claude, Codex et Kimi sont indisponibles pour le moment.");
+      return;
+    }
+    setSelected(core);
+    setJudgeId(core[0] ?? "");
+    setMode("discussion");
+    setMaxRounds(3);
+  };
 
   const killSwitch = async (id: string, killed: boolean): Promise<void> => {
     await api.killSwitch(id, killed);
@@ -923,6 +935,7 @@ export function App(): React.ReactElement {
           onToggle={toggle}
           onSelectAll={selectAll}
           onSelectAllStrict={selectAllStrict}
+          onSelectCoreCouncil={selectCoreCouncil}
           onJudge={setJudgeId}
           onSend={send}
           onMaxRounds={setMaxRounds}
@@ -1178,6 +1191,7 @@ export function App(): React.ReactElement {
             onToggle={toggle}
             onSelectAll={selectAll}
             onSelectAllStrict={selectAllStrict}
+            onSelectCoreCouncil={selectCoreCouncil}
             onJudge={setJudgeId}
             onSend={send}
             onMaxRounds={setMaxRounds}
