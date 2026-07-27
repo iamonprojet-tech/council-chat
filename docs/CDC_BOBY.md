@@ -3866,5 +3866,22 @@ activer le niveau de raisonnement élevé pour tous.
 - Le script de cross-review cloud a été bloqué par la garde de la plateforme
   car il exporte le diff privé vers Anthropic/OpenRouter. Aucun contournement.
 
-**État** : commit code `e365e18`, branche locale prête. Merge, restart et preuve
-live à consigner séparément après les contrôles GitHub.
+### Cross-review autorisée par Bibi puis durcissement
+
+Après autorisation explicite d'envoyer uniquement le diff privé aux deux
+relecteurs :
+
+- Passe 1 : Claude `NONE` ; Gemini a trouvé 2 HIGH d'injection d'arguments
+  possibles sur Codex et Gemini. Codex lit désormais le prompt sur stdin ;
+  Gemini utilise une valeur `--print=<prompt>` atomique.
+- Passe 2 : Claude `NONE` ; Gemini a trouvé le même risque préexistant sur Kimi
+  et Grok. Kimi lit désormais le prompt sur stdin (`--input-format text`) ;
+  Grok le lit via `--prompt-file /dev/stdin`.
+- Passe finale sur le diff complet : Claude `NONE`, Gemini `NONE`, donc
+  **0 CRITICAL / 0 HIGH / 0 MEDIUM / 0 LOW**.
+- Les quatre transports durcis ont été prouvés par de vrais appels CLI. Le
+  dernier `make test` reste à **33/33 groupes**, 0 échec.
+
+**État** : commits code `e365e18`, `d4a1970`, `d4058ca` + journal `cf1528c`
+sur la branche. Merge, restart et preuve live à consigner séparément après les
+contrôles GitHub.
