@@ -78,16 +78,27 @@ FIELD_RE = {k: re.compile(rf"<{k}>(.*?)</{k}>", re.S) for k in
             ("prompt", "reasoning", "solution", "tests")}
 
 
+# Sur cet hôte, le sandbox bwrap de codex ne peut pas créer de namespaces utilisateur :
+# codex sort en silence (exit 0, sortie vide) dès qu'il lance un outil, et
+# `--sandbox read-only` l'empêche même d'écrire sa propre session. Contournement validé,
+# sans aucun flag de bypass : lui interdire les outils dans le prompt.
+NO_TOOLS = ("N'utilise AUCUN outil, AUCUNE recherche web, AUCUNE commande shell, "
+            "AUCUNE lecture de fichier. Produis directement la réponse demandée.\n\n")
+
+
 def call_teacher(teacher: str, prompt: str, timeout: int) -> str:
     """Un seul flux : le parallélisme n'apporte rien (mesuré)."""
     if teacher == "claude":
         cmd = ["claude", "-p", prompt]
     elif teacher == "codex":
-        cmd = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", prompt]
+        cmd = ["codex", "exec", "--skip-git-repo-check", NO_TOOLS + prompt]
     else:
         raise ValueError(teacher)
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # stdin=DEVNULL est obligatoire : codex exec lit stdin comme entrée
+        # supplémentaire et bloque jusqu'au timeout si on le laisse ouvert.
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
         return r.stdout
     except subprocess.TimeoutExpired:
         return ""
