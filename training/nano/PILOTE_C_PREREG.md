@@ -146,6 +146,70 @@ l'exploitation **à l'inférence** (Best-of-n, tests générés, exécution diff
 regroupement comportemental). L'échec de la distillation ne supprimerait pas la réserve
 mesurée — il signifierait qu'elle est plus facile à exploiter au décodage que dans les poids.
 
+## Amendement 1 — arbitré par Bibi, écrit AVANT tout entraînement
+
+### a) Budget d'échantillonnage figé à n=100, décidé maintenant et non après un résultat faible
+Chaque échec greedy reçoit **jusqu'à 100 tirages à T=0,8**. Le corpus RS-SFT final comprend
+tous les problèmes ayant **au moins une solution vérifiée dans ces 100 tirages** ; C-DAgger
+est réservé aux problèmes **toujours à 0/100**. Décider « on repassera à n=100 si RS-SFT
+manque de puissance » aurait créé un second protocole choisi après observation : ni optional
+stopping, ni réinterprétation postérieure.
+
+**Prédiction enregistrée avant la mesure** (ajustement de la courbe de couverture mesurée par
+sous-échantillonnage exact des 32 tirages existants ; résidus ≤ 1,1 pt sur 5 doublements) :
+couverture des 304 échecs greedy à n=100 = **35-37 %**, soit **107-114 récupérés** (gain de
+21-28 sur les 218), queue C-DAgger finale de **190-197**.
+*L'estimateur de Laplace est écarté : il attribue p ≈ 1,5 % à tout problème à 0/32, donc
+78 % de réveil, ce qui présuppose exactement ce qu'on mesure.*
+**Falsifiable** : très au-dessus (> 50 %) → c'était un budget de tirage insuffisant ;
+au niveau de la borne basse (~28 %) → la queue est une **queue de capacité**, pas
+d'échantillonnage.
+
+### b) Partition exacte de TRAIN (444)
+| population | n | traitement |
+|---|---|---|
+| greedy correct + sample vérifié | 113 | replay |
+| greedy correct sans sample vérifié | 27 | replay du greedy |
+| greedy faux + sample vérifié | 86 | signal frais RS-SFT |
+| greedy faux + aucun sample vérifié | **218** | queue C-DAgger |
+
+Les 27 ne reçoivent **jamais** de C-DAgger : leur solution greedy correcte suffit au replay.
+
+### c) HYBRID ne retire PAS de RS-SFT — C-DAgger déplace du REPLAY
+```
+RS-SFT :  RS frais + replay
+HYBRID :  MÊMES RS frais + C-DAgger + moins de replay
+```
+À budget total égal. **Motif** : si HYBRID remplaçait des exemples RS par du C, un échec de
+HYBRID pourrait venir du simple retrait de bonnes données gratuites, pas de C. Ainsi le test 2
+répond exactement à : *après avoir utilisé toutes les solutions gratuites disponibles, les
+corrections payantes font-elles mieux qu'un entraînement supplémentaire de rétention ?*
+
+### d) Pondération UNIFORME par problème
+Les 3 022 solutions vérifiées ne sont **pas** 3 022 observations indépendantes : le signal
+causal frais vaut 86 problèmes. Entraîner uniformément sur les lignes laisserait les problèmes
+facilement échantillonnables dominer le gradient. Donc : normaliser les programmes, regrouper
+les solutions proches par AST, garder **1 à 3 représentants distincts**, **même poids total
+par problème**, rééchantillonner un représentant différent entre époques.
+Positif principal privilégié : solution vérifiée **à forte log-probabilité sous BASE**, proche
+de la trajectoire greedy — plus facile à ramener vers l'argmax qu'une solution correcte rare.
+
+### e) Admissibilité d'une correction C-DAgger (après n=100)
+BASE échoue en greedy sous le protocole officiel **ET** aucun des 100 samples n'est vérifié
+**ET** le préfixe récolté reste compatible avec la sortie officielle actuelle **ET** la
+correction passe les assertions **ET** le différentiel contre la référence **ET** hors SEALED
+**ET** famille autorisée dans TRAIN. Toute correction dont le problème est finalement récupéré
+par RS-SFT est **retirée de HYBRID** (elle ne répond plus au cas d'usage économique de C) ;
+archivée pour analyse seulement.
+
+### f) Masse de probabilité fonctionnelle — mesure ajoutée au veto pass@k
+Pour chaque problème, `p̂ = solutions vérifiées / 100`. Comparé avant/après sur chaque bras :
+médiane de `p̂`, moyenne sur les problèmes initialement récupérables, nombre de problèmes
+passant de `0/100` à `≥1/100`, et le nombre passant de `≥1/100` à `0/100`.
+**Motif** : deux modèles peuvent avoir le même pass@10 en répartissant très différemment leur
+probabilité. Cette mesure dit si RS-SFT déplace réellement de la masse sur les bonnes
+trajectoires ou concentre seulement quelques problèmes faciles.
+
 ## Réserves écrites d'avance
 
 - MBPP est le banc d'entraînement ; **MBPP+ en dérive**, d'où l'exclusion des 378. Sans elle,
