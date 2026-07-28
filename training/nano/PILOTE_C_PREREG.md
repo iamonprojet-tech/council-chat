@@ -161,9 +161,20 @@ couverture des 304 échecs greedy à n=100 = **35-37 %**, soit **107-114 récup�
 21-28 sur les 218), queue C-DAgger finale de **190-197**.
 *L'estimateur de Laplace est écarté : il attribue p ≈ 1,5 % à tout problème à 0/32, donc
 78 % de réveil, ce qui présuppose exactement ce qu'on mesure.*
-**Falsifiable** : très au-dessus (> 50 %) → c'était un budget de tirage insuffisant ;
-au niveau de la borne basse (~28 %) → la queue est une **queue de capacité**, pas
-d'échantillonnage.
+**Falsifiable** : très au-dessus (> 50 %) → c'était un budget de tirage insuffisant.
+
+**Vocabulaire imposé, et il n'est pas cosmétique.** Une couverture qui resterait basse ne
+démontrerait **PAS** une « queue de capacité » — cette formulation, présente dans une version
+antérieure de ce document, était une surinterprétation. Le fait établi serait :
+
+> **ZERO-HIT-100** — aucun succès vérifié sous *cette* politique : T = 0,8, protocole officiel,
+> validation différentielle.
+
+Un problème à 0/100 peut encore relever d'une probabilité correcte extrêmement faible, d'un
+mauvais régime de décodage, d'un format de prompt défavorable, **ou** d'un véritable déficit de
+connaissance — et rien ici ne les départage. La conclusion valide est **économique**, pas
+théorique : après 100 tentatives gratuites sans succès, C-DAgger devient justifié sur cette
+population, la cause restant indéterminée.
 
 ### b) Partition exacte de TRAIN (444)
 | population | n | traitement |
