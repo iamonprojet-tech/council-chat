@@ -1,0 +1,6 @@
+interface:
+  display_name: "ORANGE LAB"
+  short_description: "Recherche frontière falsifiable et traçable"
+  default_prompt: "Utilise $orange-lab pour transformer cette anomalie en hypothèse falsifiable et pilote préenregistré."
+policy:
+  allow_implicit_invocation: true

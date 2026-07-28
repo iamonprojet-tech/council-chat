@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AskRequest } from "./types.ts";
+import { buildOrangeLabSection } from "./orange_lab.ts";
 import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
 
 // Constitution boby — chargée une fois au démarrage, préfixée à chaque
@@ -266,6 +267,8 @@ export function flattenPrompt(req: AskRequest, identity?: ConnectorIdentity): st
   if (agentsRules) {
     parts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
+  const orangeLab = buildOrangeLabSection(req);
+  if (orangeLab) parts.push(orangeLab);
   parts.push(`[Agency]\n${buildAgencySection(req.toolHints)}`);
   if (req.system) parts.push(`[Consigne]\n${req.system}`);
   const cleanHistory = filterHistory(req.history);
@@ -296,6 +299,8 @@ export function toRoleMessages(req: AskRequest, identity?: ConnectorIdentity): R
   if (agentsRules) {
     systemParts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
+  const orangeLab = buildOrangeLabSection(req);
+  if (orangeLab) systemParts.push(orangeLab);
   systemParts.push(buildAgencySection(req.toolHints));
   if (req.system) systemParts.push(req.system);
   if (systemParts.length > 0) {

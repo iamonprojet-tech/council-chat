@@ -4099,3 +4099,46 @@ restent conditionnés aux contrôles GitHub.
 **Décision finale** : le gate contradictoire est actif en production, échoue
 de façon sûre en cas de désaccord et n'affiche un accord vert qu'après deux
 votes indépendants valides et unanimes.
+
+---
+
+## Session 28-juillet — ORANGE LAB, skill de recherche frontière
+
+**Mandat Bibi** : versionner le protocole ORANGE LAB, l'activer sur la recherche
+frontière et l'exposer aux sept IA du council ainsi qu'aux CLI installées.
+
+### Source unique et activation
+
+- Source canonique : `.agents/skills/orange-lab/`; les contraintes NANO-BOBY
+  restent isolées dans `references/nano-boby.md`.
+- Boby active le corps complet seulement sur intention forte. La dernière
+  directive ORANGE explicite gagne; un opt-out NANO empêche sa référence.
+- `flattenPrompt()` et `toRoleMessages()` injectent le bloc une seule fois : les
+  sept connecteurs actifs héritent du même protocole.
+- Codex, Gemini, Kimi, Grok et Antigravity découvrent `.agents/skills`; Claude
+  suit les liens `.claude/skills`. Les liens utilisateur pointent vers la même
+  source versionnée. Aider 0.86.2 n'a pas d'auto-trigger `SKILL.md` natif.
+
+### Preuves locales
+
+- `quick_validate.py` : skill valide; `npm run check` : vert.
+- Tests ciblés : **12/12**, couvrant activation, opt-out, NANO conditionnel,
+  tâche ordinaire et injection exacte dans les sept IA actives.
+- Couverture `orange_lab.ts` : **98,11 % lignes, 81,82 % branches, 100 % fonctions**.
+- Canaris de découverte : Gemini et Grok listent `orange-lab` depuis le worktree
+  et depuis le lien utilisateur global.
+- Forward-test NANO indépendant : format exact A→I, pilote inférieur à 12 h,
+  gates chiffrés, protection pass@k et nouveauté laissée `Unknown novelty`.
+
+### Déploiement différé sans couplage caché
+
+Le checkout réellement servi contient des modifications chat-limit copiées
+après le démarrage du service et encore non finalisées. Le service actif ne les
+a donc pas chargées; un redémarrage ORANGE les activerait simultanément et
+couperait en outre tout council en cours.
+
+Le redémarrage est différé jusqu'à un checkout live propre et coordonné. Le
+skill reste utilisable immédiatement par les CLI via les liens utilisateur.
+
+**État** : implémentation isolée sur `feat/orange-lab-skill`; aucune mutation
+du checkout live et aucun redémarrage production pendant cette session.
