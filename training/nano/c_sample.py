@@ -241,17 +241,22 @@ def main() -> None:
     with out.open("w") as w:
         for d in docs:
             tid = d["task_id"]
-            good = []
+            good, n_a = [], 0
             for k, v in par.get(tid, []):
                 pass_ass = v["asserts"] == len(d["tests"])
                 pass_diff = v["diff_n"] == 0 or v["diff_ok"] == v["diff_n"]
                 n_ass += pass_ass
+                n_a += pass_ass
                 n_full += pass_ass and pass_diff
                 if pass_ass and pass_diff:
                     good.append(gens[tid][k])
+            # n_assert_ok est journalise SEPAREMENT de `verified` : c'est ce qui permet de
+            # compter les problemes PERDUS par la seule validation differentielle (>=1
+            # candidat passe les assertions, aucun ne passe l'oracle de reference). Sans ce
+            # champ on ne peut pas distinguer « jamais resolu » de « resolu en apparence ».
             w.write(json.dumps({"task_id": tid, "text": d["text"], "tests": d["tests"],
-                                "prompt": prompts[docs.index(d)],
-                                "verified": good, "n_cand": len(par.get(tid, []))}) + "\n")
+                                "prompt": prompts[docs.index(d)], "verified": good,
+                                "n_assert_ok": n_a, "n_cand": len(par.get(tid, []))}) + "\n")
     tot = len(jobs)
     print(f"[verifie] {n_ass}/{tot} passent les assertions MBPP ({100 * n_ass / max(tot,1):.1f}%)")
     print(f"[verifie] {n_full}/{tot} passent AUSSI le differentiel ({100 * n_full / max(tot,1):.1f}%)"
