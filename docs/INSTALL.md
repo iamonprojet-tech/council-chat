@@ -1,81 +1,139 @@
-# Installation
+# Installation — Boby Workspace
 
 ## 1. Pré-requis
 
-- **macOS** (testé sur macOS 26).
-- **Node.js ≥ 22.18** (le projet utilise `node:sqlite` natif et l'exécution
-  directe de TypeScript — aucune compilation). Vérifier : `node --version`.
-- Les **CLI des IA** que tu veux utiliser (voir §3). Aucune n'est obligatoire :
-  un connecteur dont le CLI est absent apparaît simplement « KO » dans l'UI.
+- **macOS ou Linux** ;
+- **Node.js ≥ 22.18** (`node:sqlite` natif et TypeScript exécuté directement) ;
+- au moins une CLI d'IA déjà authentifiée par abonnement ou OAuth.
 
-## 2. Installer le projet
+Une CLI absente n'empêche pas Boby de démarrer : son agent apparaît simplement
+indisponible. Aucun connecteur HTTP facturé à l'appel n'est chargé par défaut.
+
+## 2. Installer le dépôt
 
 ```bash
 cd ~/council-chat
 npm install
-cp .env.example .env      # optionnel : ajuste les variables si besoin
+cp .env.example .env   # optionnel
 ```
 
-## 3. Configurer les connecteurs
+## 3. Authentifier les IA
 
-Council Chat n'embarque aucune clé : chaque CLI gère sa propre authentification.
+### Claude — abonnement Claude
 
-### Claude — `claude`
-Déjà installé si tu utilises Claude Code. Le connecteur appelle `claude -p`.
-Login : géré par le CLI Claude.
+Le connecteur utilise le CLI officiel en mode non interactif :
 
-### Codex — `codex`
-CLI officiel OpenAI. Le connecteur l'utilise en `codex exec --sandbox read-only`
-comme participant de chat. Login : géré par le CLI Codex.
-
-### Gemini — `gemini`
 ```bash
-npm install -g @google/gemini-cli
-gemini            # première fois : login Google
+claude --version
+claude                 # effectuer le login si nécessaire
 ```
 
-### Kimi — `kimi`
+Boby appelle ensuite `claude -p`. La variable `ANTHROPIC_API_KEY` est supprimée
+de l'environnement transmis au processus afin d'éviter une facturation API
+silencieuse.
+
+### Codex — abonnement ChatGPT
+
 ```bash
-uv tool install kimi-cli      # nécessite uv (https://docs.astral.sh/uv/)
-kimi                          # première fois : taper /login (OAuth « Kimi Code »)
+codex --version
+codex                  # effectuer le login ChatGPT si nécessaire
 ```
-Le connecteur utilise `kimi --print --prompt …`.
 
-### Ollama (modèles locaux, dont DeepSeek)
+Le participant utilise `codex exec --sandbox read-only`. Les exécutions qui
+modifient un projet passent par le moteur séparé, l'allowlist et les validations.
+
+### Gemini — abonnement/OAuth Antigravity
+
+Boby utilise `agy`, pas l'ancien binaire `gemini` :
+
 ```bash
-brew install ollama           # si pas déjà installé
-ollama serve                  # démarre le démon (à laisser tourner)
-ollama pull llama3.2          # modèle généraliste par défaut
-ollama pull deepseek-r1       # pour le connecteur « DeepSeek (local) »
+agy --version
+agy                    # login OAuth si nécessaire
 ```
-Modèles configurables via `OLLAMA_MODEL` et `DEEPSEEK_MODEL` dans `.env`.
 
-## 4. Lancer
+La version doit être au moins `1.0.6`, car le mode lecture seule du participant
+dépend de son sandbox.
+
+### Kimi — OAuth Kimi Code
+
+```bash
+uv tool install kimi-cli
+kimi
+# puis /login
+```
+
+Le connecteur utilise un profil sans outil, sans sous-agent et sans MCP. Les
+variables `KIMI_API_KEY` et `MOONSHOT_API_KEY` sont retirées de son environnement.
+
+## 4. Modèles locaux facultatifs
+
+Ils ne sont chargés que sur activation explicite, afin de ne pas ralentir le
+boot ni les vérifications de santé.
+
+### vLLM privé
+
+```bash
+BOBY_LOCAL_VLLM_URL=http://127.0.0.1:8000
+```
+
+### Ollama
+
+```bash
+brew install ollama           # macOS
+ollama serve
+ollama pull qwen3:8b
+
+BOBY_ENABLE_OLLAMA=1
+OLLAMA_MODEL=qwen3:8b
+```
+
+## 5. Context OS
+
+Les messages originaux restent en base, mais Boby n'envoie pas tout l'historique
+à chaque IA. Les plafonds sont configurables :
+
+```bash
+BOBY_CONTEXT_MAX_CHARS=48000
+BOBY_CONTEXT_MAX_TURNS=24
+BOBY_CONTEXT_ANCHOR_CHARS=2000
+```
+
+Les valeurs par défaut favorisent les échanges récents et conservent une ancre
+de l'objectif initial. La mémoire projet complète ce contexte.
+
+## 6. Lancer
 
 ```bash
 npm run dev
 ```
-- Backend local : `http://127.0.0.1:8787`
-- Interface : `http://localhost:5173`
 
-Pour un lancement en un seul service (UI servie par le backend) :
+- backend : `http://127.0.0.1:8787` ;
+- interface : `http://localhost:5173`.
+
+Mode service unique :
+
 ```bash
-npm run build && npm start    # tout sur http://127.0.0.1:8787
+npm run build
+npm start
 ```
 
-## 5. Vérifier
+## 7. Vérifier avant utilisation
 
 ```bash
-npm run check     # type-check TypeScript
-npm run smoke     # test end-to-end du backend (connecteur mock, sans réseau)
+npm run check
+npm test
+npm run build
+npm run smoke
 ```
 
 ## Dépannage
 
-| Symptôme | Cause / solution |
+| Symptôme | Correction |
 |---|---|
-| Un connecteur affiche « CLI introuvable » | Le CLI n'est pas installé ou hors `PATH`. Voir §3. |
-| Ollama / DeepSeek « injoignable » | Lancer `ollama serve`. |
-| Ollama « modèle absent » | `ollama pull <modèle>`. |
-| Kimi renvoie une erreur de login | Lancer `kimi` puis `/login` une fois. |
-| Port 8787 occupé | Changer `COUNCIL_PORT` dans `.env`. |
+| `CLI introuvable` | Installer le CLI concerné et vérifier le `PATH`. |
+| Claude ou Codex semble utiliser une clé API | Retirer la clé du service parent ; Boby la filtre aussi côté enfant. |
+| `agy` refusé | Mettre Antigravity CLI à jour vers `1.0.6` ou plus récent. |
+| Kimi non configuré | Lancer `kimi`, puis `/login`. |
+| Ollama absent de l'interface | Définir `BOBY_ENABLE_OLLAMA=1` ou `OLLAMA_MODEL`. |
+| Modèle Ollama absent | Exécuter `ollama pull <modèle>`. |
+| Port occupé | Modifier `COUNCIL_PORT` dans `.env`. |
