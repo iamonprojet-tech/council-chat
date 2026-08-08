@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   CheckCircle2,
+  CircleHelp,
   FolderLock,
   LogOut,
   RefreshCw,
@@ -9,8 +10,8 @@ import {
   XCircle,
 } from "lucide-react";
 
-import type { Settings } from "../../lib/api.ts";
-import type { ConnectorInfo } from "../../lib/types.ts";
+import { api, type Settings } from "../../lib/api.ts";
+import type { ConnectorInfo, HealthStatus } from "../../lib/types.ts";
 
 interface WorkspaceSettingsProps {
   connectors: ConnectorInfo[];
@@ -34,6 +35,8 @@ export function WorkspaceSettings(props: WorkspaceSettingsProps): React.ReactEle
   const [busyConnector, setBusyConnector] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [addingRoot, setAddingRoot] = useState(false);
+  const [healthOverrides, setHealthOverrides] = useState<Record<string, HealthStatus | null>>({});
+
   const roots = props.settings?.allowedRoots ?? [];
   const visibleConnectors = useMemo(
     () => props.connectors.filter((connector) => connector.id !== "mock"),
@@ -48,14 +51,37 @@ export function WorkspaceSettings(props: WorkspaceSettingsProps): React.ReactEle
     setBusyConnector(connector.id);
     try {
       await props.onKill(connector.id, connector.enabled);
+      setHealthOverrides((current) => {
+        const next = { ...current };
+        delete next[connector.id];
+        return next;
+      });
     } finally {
       setBusyConnector(null);
     }
   };
 
+  /**
+   * Le démarrage ne sonde qu'une CLI afin de rester rapide. Cette action lance
+   * volontairement les health-checks de toutes les connexions visibles puis
+   * recharge leur état d'activation.
+   */
   const refresh = async (): Promise<void> => {
     setRefreshing(true);
     try {
+      const results = await Promise.allSettled(
+        visibleConnectors.map(async (connector) => {
+          const info = await api.connectorHealth(connector.id);
+          return [connector.id, info.health] as const;
+        }),
+      );
+      const next: Record<string, HealthStatus | null> = {};
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          next[result.value[0]] = result.value[1];
+        }
+      }
+      setHealthOverrides(next);
       await props.onRefresh();
     } finally {
       setRefreshing(false);
@@ -89,7 +115,7 @@ export function WorkspaceSettings(props: WorkspaceSettingsProps): React.ReactEle
           disabled={refreshing}
         >
           <RefreshCw size={15} className={refreshing ? "ws-spin" : ""} />
-          {refreshing ? "Vérification…" : "Actualiser"}
+          {refreshing ? "Vérification…" : "Vérifier toutes les connexions"}
         </button>
       </header>
 
@@ -115,15 +141,22 @@ export function WorkspaceSettings(props: WorkspaceSettingsProps): React.ReactEle
         </div>
         <div className="ws-connector-grid">
           {visibleConnectors.map((connector) => {
-            const healthy = connector.health?.ok === true;
-            const unknown = connector.health === null;
+            const health = Object.prototype.hasOwnProperty.call(healthOverrides, connector.id)
+              ? healthOverrides[connector.id]
+              : connector.health;
+            const healthy = health?.ok === true;
+            const unknown = health === null || health === undefined;
             return (
               <article
                 key={connector.id}
                 className={`ws-connector ${connector.enabled ? "" : "ws-connector--disabled"}`}
               >
-                <div className={`ws-connector__status ${healthy ? "ws-connector__status--ok" : ""}`}>
-                  {healthy ? <CheckCircle2 size={18} /> : <XCircle size={18} />}
+                <div className={`ws-connector__status ${healthy ? "ws-connector__status--ok" : unknown ? "ws-connector__status--unknown" : "ws-connector__status--down"}`}>
+                  {healthy
+                    ? <CheckCircle2 size={18} />
+                    : unknown
+                      ? <CircleHelp size={18} />
+                      : <XCircle size={18} />}
                 </div>
                 <div className="ws-connector__body">
                   <div className="ws-connector__title">
@@ -132,7 +165,9 @@ export function WorkspaceSettings(props: WorkspaceSettingsProps): React.ReactEle
                   </div>
                   <p>{connectorSource(connector)}</p>
                   <small>
-                    {unknown ? "État non vérifié" : connector.health?.detail ?? "Connexion indisponible"}
+                    {unknown
+                      ? "État non vérifié — utilise le contrôle manuel"
+                      : health?.detail ?? "Connexion indisponible"}
                   </small>
                 </div>
                 <button
