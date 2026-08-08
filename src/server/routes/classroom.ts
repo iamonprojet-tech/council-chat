@@ -35,6 +35,29 @@ function connectorAvailable(id: string): boolean {
   );
 }
 
+async function connectorHealth(ids: readonly string[]): Promise<{
+  ok: boolean;
+  unavailable: Array<{ id: string; detail: string }>;
+}> {
+  const unavailable = (
+    await Promise.all(
+      [...new Set(ids)].map(async (id) => {
+        const connector = getConnector(id);
+        if (!connector || !connectorAvailable(id)) {
+          return { id, detail: "connecteur absent ou désactivé" };
+        }
+        try {
+          const health = await connector.healthCheck();
+          return health.ok ? null : { id, detail: health.detail };
+        } catch (error) {
+          return { id, detail: error instanceof Error ? error.message : String(error) };
+        }
+      }),
+    )
+  ).filter((entry): entry is { id: string; detail: string } => entry !== null);
+  return { ok: unavailable.length === 0, unavailable };
+}
+
 export interface ClassroomRouteDeps {
   isAuthed: (req: FastifyRequest) => boolean;
   originAllowed: (origin: string | undefined) => boolean;
@@ -51,12 +74,30 @@ export function registerClassroomRoutes(
   app.log.info({ msg: "[classroom] salle d'apprentissage subscription-only active" });
 
   app.get("/api/classroom/connectors", async (_req, reply) => {
-    const connectors = getEnabledConnectors().map((connector) => ({
-      id: connector.id,
-      displayName: connector.displayName,
-      kind: connector.kind,
-      streaming: connector.supportsStreaming(),
-    }));
+    const connectors = await Promise.all(
+      getEnabledConnectors().map(async (connector) => {
+        try {
+          const health = await connector.healthCheck();
+          return {
+            id: connector.id,
+            displayName: connector.displayName,
+            kind: connector.kind,
+            streaming: connector.supportsStreaming(),
+            available: health.ok,
+            detail: health.detail,
+          };
+        } catch (error) {
+          return {
+            id: connector.id,
+            displayName: connector.displayName,
+            kind: connector.kind,
+            streaming: connector.supportsStreaming(),
+            available: false,
+            detail: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }),
+    );
     return reply.send({ ok: true, connectors });
   });
 
@@ -69,6 +110,17 @@ export function registerClassroomRoutes(
     const validated = validateClassroomConfig(body.config, { connectorAvailable });
     if (!validated.ok) {
       return reply.code(400).send({ ok: false, error: validated.error });
+    }
+
+    const health = await connectorHealth([
+      ...validated.config.teachers,
+      ...validated.config.judges,
+    ]);
+    if (!health.ok) {
+      return reply.code(409).send({
+        ok: false,
+        error: `CLI indisponible(s) : ${health.unavailable.map((entry) => `${entry.id} (${entry.detail})`).join(", ")}`,
+      });
     }
 
     try {
