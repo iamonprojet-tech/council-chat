@@ -9,6 +9,13 @@ on:
     paths:
       - package.json
       - .github/workflows/refresh-lock-artifact.yml
+  pull_request:
+    branches:
+      - main
+    paths:
+      - package.json
+      - package-lock.json
+      - .github/workflows/refresh-lock-artifact.yml
 
 permissions:
   contents: read
