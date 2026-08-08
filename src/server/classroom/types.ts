@@ -1,13 +1,10 @@
-// Types partagés pour la classroom (run de distillation boby-code).
+// Types partagés pour la salle de classe Boby.
 //
-// Une "classroom run" = un pipeline complet :
-//   extract → teachers → judge → filter → train_sft → train_dpo → eval
+// Une session = un pipeline auditable :
+//   extract → teachers CLI → judge CLI → filter → train_sft → train_dpo → eval
 //
-// Côté DB : `classroom_runs` porte l'état haut niveau ; les tables filles
-// (`classroom_problems`, `classroom_responses`, ...) stockent les artefacts
-// de chaque phase. Pas de table dédiée pour l'audit : la chaîne de hash est
-// portée par le job parent (table `jobs` + `job_events`) référencée par
-// `classroom_runs.job_id`.
+// Les enseignants et juges sont les connecteurs officiels déjà authentifiés
+// par abonnement/OAuth. Aucun prix par token n'est nécessaire au runtime.
 
 export type ClassroomStatus =
   | "pending"
@@ -38,23 +35,28 @@ export const CLASSROOM_PHASES: ClassroomPhase[] = [
 ];
 
 export interface ClassroomConfig {
-  /** Connector ids utilisés comme profs (envoient des réponses). */
+  /** Connector ids d'abonnement utilisés comme professeurs. */
   teachers: string[];
-  /** Connector ids utilisés comme juges (notent les réponses). */
+  /** Connector ids d'abonnement utilisés comme juges indépendants. */
   judges: string[];
-  /** Plafond budget USD (somme estimée des appels teachers + judges). */
-  budgetUsd: number;
+  /** Plafond dur d'invocations CLI sur la session complète. */
+  maxCalls: number;
+  /**
+   * Ancien champ conservé uniquement pour relire les sessions historiques.
+   * Le pipeline subscription-only l'ignore et n'autorise aucune dépense API.
+   */
+  budgetUsd?: number;
   /** Nb max de problèmes à extraire (train + holdout). */
   nProblems: number;
   /** Snapshot config training SFT (yaml-ish JSON). */
   sftConfig?: Record<string, unknown>;
   /** Snapshot config training DPO. */
   dpoConfig?: Record<string, unknown>;
-  /** Si défini, on saute le training et on s'arrête au filtrage (mode dataset-only). */
+  /** Saute le training et s'arrête au dataset validé. */
   skipTraining?: boolean;
-  /** Si défini, on saute l'éval comparatif (mode dataset+train uniquement). */
+  /** Saute l'évaluation comparative. */
   skipEval?: boolean;
-  /** Mode test : limite agressive du nb de problèmes + budget. */
+  /** Mode test : limite agressive du nombre de problèmes et d'appels. */
   test?: boolean;
 }
 
@@ -65,6 +67,7 @@ export interface ClassroomRun {
   status: ClassroomStatus;
   phase: ClassroomPhase;
   config: ClassroomConfig;
+  /** Colonne historique DB ; reste à zéro dans le mode abonnements. */
   costUsd: number;
   startedAt: string | null;
   finishedAt: string | null;
@@ -77,8 +80,8 @@ export interface ClassroomProblem {
   id: string;
   runId: string;
   split: "train" | "holdout";
-  source: string; // git_commit|task|eval|doc|test
-  prompt: string; // JSON ChatML messages array
+  source: string;
+  prompt: string;
   meta: Record<string, unknown>;
   createdAt: string;
 }
@@ -90,6 +93,7 @@ export interface ClassroomResponse {
   teacher: string;
   content: string;
   latencyMs: number | null;
+  /** Toujours null/0 pour les connecteurs par abonnement. */
   costUsd: number | null;
   error: string | null;
   createdAt: string;
@@ -134,7 +138,7 @@ export interface ClassroomAdapter {
 export interface ClassroomEval {
   id: string;
   runId: string;
-  setup: string; // qwen-base|qwen-sft|qwen-sft-dpo|claude-opus
+  setup: string;
   problemId: string | null;
   rating: number | null;
   beatsBaseline: boolean | null;
@@ -154,7 +158,6 @@ export interface ClassroomRunSummary {
   };
 }
 
-/** Payload envoyé sur le canal WebSocket de stream pour un run. */
 export type ClassroomStreamEvent =
   | { kind: "status"; runId: string; status: ClassroomStatus; phase: ClassroomPhase }
   | { kind: "phase.start"; runId: string; phase: ClassroomPhase; ts: string }
