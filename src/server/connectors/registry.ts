@@ -32,9 +32,9 @@ function buildConnectors(): Connector[] {
     visible.push(new BobyLocalConnector());
   }
 
-  // Ollama reste optionnel : sur un VPS sans daemon, il ne pollue ni le health
-  // check ni l'interface. L'activer avec BOBY_ENABLE_OLLAMA=1 ou OLLAMA_MODEL.
-  if (envEnabled("BOBY_ENABLE_OLLAMA") || (process.env.OLLAMA_MODEL ?? "").trim()) {
+  // Ollama est strictement opt-in. Définir seulement OLLAMA_MODEL choisit le
+  // modèle mais n'active pas le daemon : BOBY_ENABLE_OLLAMA=1 est obligatoire.
+  if (envEnabled("BOBY_ENABLE_OLLAMA")) {
     visible.push(new OllamaConnector());
   }
 
