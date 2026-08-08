@@ -14,12 +14,22 @@ import { compactAskRequest, type ContextWindowOptions } from "./request.ts";
  * Il empêche les CLI abonnement et les modèles locaux de recevoir l'historique
  * brut illimité. Le connecteur conserve son identité, ses capacités et son
  * protocole de sortie ; seule la requête entrante est compactée.
+ *
+ * Les propriétés sont déclarées séparément du constructeur : Node 22 exécute
+ * directement le TypeScript en mode strip-only et ne supporte pas les
+ * parameter properties (`constructor(private value: Type)`).
  */
 export class BoundedContextConnector implements Connector {
+  private readonly inner: Connector;
+  private readonly options: ContextWindowOptions;
+
   constructor(
-    private readonly inner: Connector,
-    private readonly options: ContextWindowOptions = {},
-  ) {}
+    inner: Connector,
+    options: ContextWindowOptions = {},
+  ) {
+    this.inner = inner;
+    this.options = options;
+  }
 
   get id(): string {
     return this.inner.id;
