@@ -1,91 +1,18 @@
-name: rewrite-classroom-temporary
+name: retired-classroom-rewrite
 
+# Workflow neutralisé : la migration automatique n'est plus autorisée.
+# Conservé temporairement dans la branche de refonte pour rendre le retrait
+# explicite et auditable ; il ne s'exécute que manuellement et n'écrit rien.
 on:
-  push:
-    branches:
-      - agent/workspace-refactor-v1
+  workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: rewrite-classroom-${{ github.ref }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  rewrite:
-    if: github.actor != 'github-actions[bot]'
+  retired:
     runs-on: ubuntu-latest
+    timeout-minutes: 1
     steps:
-      - name: Checkout branch
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: agent/workspace-refactor-v1
-          fetch-depth: 0
-      - name: Replace API teacher phases with subscription connectors
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          path = Path('src/server/jobs/classroom_job.ts')
-          text = path.read_text()
-          text = text.replace(
-              'import { mkdir, readFile } from "node:fs/promises";',
-              'import { mkdir, readFile, writeFile } from "node:fs/promises";',
-              1,
-          )
-          text = text.replace('  addRunCost,\n', '', 1)
-
-          type_import = '''import type {\n  ClassroomConfig,\n  ClassroomPhase,\n  ClassroomRun,\n} from "../classroom/types.ts";\n'''
-          pipeline_import = '''import type {\n  ClassroomConfig,\n  ClassroomPhase,\n  ClassroomRun,\n} from "../classroom/types.ts";\nimport {\n  buildSubscriptionDatasets,\n  collectSubscriptionTeachers,\n  judgeSubscriptionResponses,\n  toJsonl,\n  type ClassroomProblemRecord,\n  type SubscriptionResponseRecord,\n} from "../classroom/subscription_pipeline.ts";\n'''
-          if pipeline_import not in text:
-              if type_import not in text:
-                  raise SystemExit('classroom type import marker missing')
-              text = text.replace(type_import, pipeline_import, 1)
-
-          text = re.sub(
-              r'function emitCost\(runId: string, costUsd: number\): void \{\n  publish\(runId, \{ kind: "cost", runId, costUsd, ts: new Date\(\)\.toISOString\(\) \}\);\n\}\n',
-              '',
-              text,
-              count=1,
-          )
-
-          phase_ctx = '''interface PhaseCtx {\n  runId: string;\n  config: ClassroomConfig;\n  repoRoot: string;\n  signal: AbortSignal;\n  pod: PodRunner;\n}\n'''
-          helper = '''interface PhaseCtx {\n  runId: string;\n  config: ClassroomConfig;\n  repoRoot: string;\n  signal: AbortSignal;\n  pod: PodRunner;\n}\n\nfunction maxCallsFor(config: ClassroomConfig): number {\n  const fallback = config.nProblems * (new Set(config.teachers).size + new Set(config.judges).size);\n  const requested = Number.isFinite(config.maxCalls) ? config.maxCalls : fallback;\n  return Math.max(1, Math.min(1_000, Math.floor(requested)));\n}\n'''
-          if helper not in text:
-              if phase_ctx not in text:
-                  raise SystemExit('PhaseCtx marker missing')
-              text = text.replace(phase_ctx, helper, 1)
-
-          phases = '''async function phaseTeachers(\n  ctx: PhaseCtx,\n  problemsPath: string,\n): Promise<{ responsesPath: string; callsUsed: number }> {\n  emitPhaseStart(ctx.runId, "teachers");\n  const t0 = Date.now();\n  const outDir = join(ctx.repoRoot, "classroom", "datasets", "raw");\n  await mkdir(outDir, { recursive: true });\n  const responsesPath = join(outDir, `responses_run_${ctx.runId}.jsonl`);\n  const problems = await readJsonl<ClassroomProblemRecord>(problemsPath);\n  const totalLimit = maxCallsFor(ctx.config);\n  const judgeReserve = problems.length * new Set(ctx.config.judges).size;\n  const teacherLimit = Math.max(0, totalLimit - judgeReserve);\n  if (teacherLimit === 0) {\n    throw new Error(`maxCalls=${totalLimit} ne laisse aucun appel aux professeurs après la réserve jury`);\n  }\n\n  const result = await collectSubscriptionTeachers({\n    problems,\n    teacherIds: ctx.config.teachers,\n    maxCalls: teacherLimit,\n    signal: ctx.signal,\n    onEvent: (event) => emitLog(ctx.runId, event.message, event.level),\n  });\n  if (result.responses.length === 0) {\n    throw new Error("aucun professeur CLI n'a produit de réponse valide");\n  }\n  await writeFile(responsesPath, toJsonl(result.responses), "utf8");\n\n  for (const response of result.responses) {\n    insertResponse({\n      id: response.id,\n      runId: ctx.runId,\n      problemId: response.problem_id,\n      teacher: response.teacher,\n      content: response.content,\n      latencyMs: response.latency_ms,\n      costUsd: null,\n      error: null,\n    });\n  }\n  emitLog(\n    ctx.runId,\n    `teachers: ${result.responses.length} réponse(s), ${result.callsUsed} appel(s) abonnement, ${result.failures} échec(s)`,\n  );\n  emitPhaseEnd(ctx.runId, "teachers", t0);\n  return { responsesPath, callsUsed: result.callsUsed };\n}\n\nasync function phaseJudge(\n  ctx: PhaseCtx,\n  problemsPath: string,\n  responsesPath: string,\n  maxCalls: number,\n): Promise<{ sftPath: string; pairsPath: string; judgmentsPath: string }> {\n  emitPhaseStart(ctx.runId, "judge");\n  const t0 = Date.now();\n  const filteredDir = join(ctx.repoRoot, "classroom", "datasets", "filtered");\n  const rawDir = join(ctx.repoRoot, "classroom", "datasets", "raw");\n  await mkdir(filteredDir, { recursive: true });\n  await mkdir(rawDir, { recursive: true });\n  const sftPath = join(filteredDir, `sft_dataset_run_${ctx.runId}.jsonl`);\n  const pairsPath = join(filteredDir, `preference_pairs_run_${ctx.runId}.jsonl`);\n  const judgmentsPath = join(rawDir, `judgments_run_${ctx.runId}.jsonl`);\n  const problems = await readJsonl<ClassroomProblemRecord>(problemsPath);\n  const responses = await readJsonl<SubscriptionResponseRecord>(responsesPath);\n\n  const result = await judgeSubscriptionResponses({\n    problems,\n    responses,\n    judgeIds: ctx.config.judges,\n    maxCalls,\n    signal: ctx.signal,\n    onEvent: (event) => emitLog(ctx.runId, event.message, event.level),\n  });\n  if (result.judgments.length === 0) {\n    throw new Error("aucun juge CLI n'a produit de classement JSON valide");\n  }\n  const datasets = buildSubscriptionDatasets({\n    problems,\n    responses,\n    judgments: result.judgments,\n  });\n  if (datasets.sft.length === 0) {\n    throw new Error("aucune réponse n'atteint le seuil de qualité SFT");\n  }\n\n  await Promise.all([\n    writeFile(judgmentsPath, toJsonl(result.judgments), "utf8"),\n    writeFile(sftPath, toJsonl(datasets.sft), "utf8"),\n    writeFile(pairsPath, toJsonl(datasets.preferences), "utf8"),\n  ]);\n  for (const judgment of result.judgments) {\n    insertJudgment({\n      runId: ctx.runId,\n      problemId: judgment.problem_id,\n      responseId: judgment.response_id,\n      judge: judgment.judge,\n      score: judgment.score,\n      reasons: judgment.reasons,\n      raw: judgment.raw,\n    });\n  }\n  emitLog(\n    ctx.runId,\n    `judge: ${result.judgments.length} note(s), ${result.callsUsed} appel(s) abonnement, ` +\n      `${datasets.sft.length} ligne(s) SFT, ${datasets.preferences.length} paire(s) DPO`,\n  );\n  emitPhaseEnd(ctx.runId, "judge", t0);\n  return { sftPath, pairsPath, judgmentsPath };\n}\n\n'''
-          pattern = re.compile(
-              r'async function phaseTeachers\(.*?\nasync function phaseFilter',
-              flags=re.S,
-          )
-          match = pattern.search(text)
-          if not match:
-              raise SystemExit('teacher/judge phase block not found')
-          text = text[:match.start()] + phases + 'async function phaseFilter' + text[match.end():]
-
-          old_sequence = '''      const responsesPath = await phaseTeachers(ctx, problemsPath);\n      if (ctrl.signal.aborted) throw new Error("cancelled");\n\n      const { sftPath, pairsPath } = await phaseJudge(ctx, problemsPath, responsesPath);\n'''
-          new_sequence = '''      const teacherResult = await phaseTeachers(ctx, problemsPath);\n      if (ctrl.signal.aborted) throw new Error("cancelled");\n\n      const remainingCalls = maxCallsFor(ctx.config) - teacherResult.callsUsed;\n      if (remainingCalls <= 0) {\n        throw new Error("plafond d'appels épuisé avant le jury");\n      }\n      const { sftPath, pairsPath } = await phaseJudge(\n        ctx,\n        problemsPath,\n        teacherResult.responsesPath,\n        remainingCalls,\n      );\n'''
-          if old_sequence not in text:
-              raise SystemExit('pipeline sequence marker missing')
-          text = text.replace(old_sequence, new_sequence, 1)
-
-          if 'collect_teachers.py' in text or 'judge_filter.py' in text or 'providers.example.json' in text:
-              raise SystemExit('legacy API classroom references remain in classroom_job.ts')
-          path.write_text(text)
-          PY
-      - name: Commit migration
-        run: |
-          if git diff --quiet; then
-            echo 'No migration required.'
-            exit 0
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/server/jobs/classroom_job.ts
-          git commit -m 'refactor(classroom): teach through subscription CLIs'
-          git push origin HEAD:agent/workspace-refactor-v1
+      - name: Retired
+        run: echo "Classroom rewrite retired; no repository write is performed."
