@@ -21,6 +21,7 @@ const MIN_MAX_CHARS = 8_000;
 const MAX_MAX_CHARS = 160_000;
 const MIN_MAX_TURNS = 4;
 const MAX_MAX_TURNS = 80;
+const TRUNCATION_MARKER = "\n\n[… contenu tronqué par le Context OS …]\n\n";
 
 function boundedInteger(
   raw: string | undefined,
@@ -68,14 +69,26 @@ function turnSize(turn: ChatTurn): number {
 }
 
 function compactLongContent(content: string, maxChars: number): string {
-  if (content.length <= maxChars) return content;
-  const head = Math.max(256, Math.floor(maxChars * 0.58));
-  const tail = Math.max(128, maxChars - head - 96);
-  return `${content.slice(0, head)}\n\n[… contenu tronqué par le Context OS …]\n\n${content.slice(-tail)}`;
+  const safeMax = Math.max(128, maxChars);
+  if (content.length <= safeMax) return content;
+  if (safeMax <= TRUNCATION_MARKER.length + 96) {
+    return `${content.slice(0, safeMax - 1)}…`;
+  }
+  const payloadBudget = safeMax - TRUNCATION_MARKER.length;
+  const head = Math.max(64, Math.floor(payloadBudget * 0.62));
+  const tail = Math.max(32, payloadBudget - head);
+  return `${content.slice(0, head)}${TRUNCATION_MARKER}${content.slice(-tail)}`;
 }
 
-function initialObjective(history: ChatTurn[]): ChatTurn | null {
-  return history.find((turn) => turn.role === "user") ?? null;
+function initialObjectiveIndex(history: readonly ChatTurn[]): number {
+  return history.findIndex((turn) => turn.role === "user");
+}
+
+function anchorPrefix(omittedTurns: number): string {
+  return (
+    `[Rappel automatique — ${omittedTurns} tour(s) ancien(s) ne sont pas injectés. ` +
+    `Les décisions durables doivent provenir de la mémoire projet.]\n\n`
+  );
 }
 
 /**
@@ -109,13 +122,13 @@ export function compactHistory(
     return { history: [], omittedTurns: 0, includedChars: 0, maxChars, maxTurns };
   }
 
-  const selected: ChatTurn[] = [];
+  const selected: Array<{ index: number; turn: ChatTurn }> = [];
   let includedChars = 0;
 
   for (let index = history.length - 1; index >= 0; index -= 1) {
     if (selected.length >= maxTurns) break;
     const original = history[index]!;
-    const remaining = Math.max(512, maxChars - includedChars);
+    const remaining = Math.max(128, maxChars - includedChars - original.name.length - 24);
     const turn = {
       ...original,
       content: compactLongContent(original.content, remaining),
@@ -123,45 +136,72 @@ export function compactHistory(
     const size = turnSize(turn);
 
     if (selected.length > 0 && includedChars + size > maxChars) break;
-    selected.push(turn);
+    selected.push({ index, turn });
     includedChars += size;
     if (includedChars >= maxChars) break;
   }
 
   selected.reverse();
-  const selectedOriginalCount = selected.length;
-  const omittedTurns = Math.max(0, history.length - selectedOriginalCount);
+  const objectiveIndex = initialObjectiveIndex(history);
+  const objectiveSelected = objectiveIndex < 0 || selected.some((entry) => entry.index === objectiveIndex);
 
-  if (omittedTurns > 0) {
-    const objective = initialObjective(history);
-    const objectiveAlreadyPresent = objective
-      ? selected.some(
-          (turn) => turn.role === objective.role && turn.content === objective.content,
-        )
-      : true;
-
-    if (objective && !objectiveAlreadyPresent) {
-      const anchor: ChatTurn = {
-        role: "user",
-        name: "Objectif initial (Context OS)",
-        content:
-          `[Rappel automatique — ${omittedTurns} tour(s) ancien(s) ne sont pas injectés. ` +
-          `Les décisions durables doivent provenir de la mémoire projet.]\n\n` +
-          compactLongContent(objective.content, anchorChars),
-      };
-      const anchorSize = turnSize(anchor);
-
-      while (selected.length > 1 && includedChars + anchorSize > maxChars) {
-        const removed = selected.shift();
-        if (removed) includedChars -= turnSize(removed);
-      }
-      selected.unshift(anchor);
-      includedChars += anchorSize;
+  if (!objectiveSelected && objectiveIndex >= 0) {
+    while (selected.length >= maxTurns && selected.length > 1) {
+      const removed = selected.shift();
+      if (removed) includedChars -= turnSize(removed.turn);
     }
+
+    const anchorBodyBudget = Math.min(anchorChars, Math.max(256, Math.floor(maxChars * 0.25)));
+    let omittedTurns = history.length - selected.length;
+    let anchor: ChatTurn = {
+      role: "user",
+      name: "Objectif initial (Context OS)",
+      content:
+        anchorPrefix(omittedTurns) +
+        compactLongContent(history[objectiveIndex]!.content, anchorBodyBudget),
+    };
+    let anchorSize = turnSize(anchor);
+
+    while (selected.length > 1 && includedChars + anchorSize > maxChars) {
+      const removed = selected.shift();
+      if (removed) includedChars -= turnSize(removed.turn);
+      omittedTurns = history.length - selected.length;
+      anchor = {
+        ...anchor,
+        content:
+          anchorPrefix(omittedTurns) +
+          compactLongContent(history[objectiveIndex]!.content, anchorBodyBudget),
+      };
+      anchorSize = turnSize(anchor);
+    }
+
+    if (selected.length === 1 && includedChars + anchorSize > maxChars) {
+      const only = selected[0]!;
+      const available = Math.max(
+        128,
+        maxChars - anchorSize - only.turn.name.length - 24,
+      );
+      includedChars -= turnSize(only.turn);
+      only.turn = {
+        ...only.turn,
+        content: compactLongContent(only.turn.content, available),
+      };
+      includedChars += turnSize(only.turn);
+    }
+
+    selected.unshift({ index: objectiveIndex, turn: anchor });
+    includedChars += anchorSize;
   }
 
+  const retainedOriginalIndices = new Set(
+    selected
+      .filter((entry) => entry.turn.name !== "Objectif initial (Context OS)")
+      .map((entry) => entry.index),
+  );
+  const omittedTurns = Math.max(0, history.length - retainedOriginalIndices.size);
+
   return {
-    history: selected,
+    history: selected.map((entry) => entry.turn),
     omittedTurns,
     includedChars,
     maxChars,
@@ -174,6 +214,5 @@ export function compactAskRequest(
   options: ContextWindowOptions = {},
 ): AskRequest {
   const result = compactHistory(request.history, options);
-  if (result.history === request.history) return request;
   return { ...request, history: result.history };
 }
