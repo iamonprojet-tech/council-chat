@@ -3,12 +3,12 @@ import type { Mode } from "./types.ts";
 export const MODE_LABEL: Record<Mode, string> = {
   direct: "Direct",
   group: "Groupe",
-  debate: "Débat",
-  discussion: "Discussion",
+  debate: "Revue",
+  discussion: "Équipe",
   boss: "Boss",
   agentique: "Agentique",
-  projet: "Projet",
-  boby: "boby",
+  projet: "Construire",
+  boby: "Auto",
 };
 
 export const MODE_INFO: Record<
@@ -18,53 +18,46 @@ export const MODE_INFO: Record<
   direct: {
     label: "Direct",
     icon: "💬",
-    desc: "Dialogue en tête-à-tête avec l'IA de ton choix",
+    desc: "Travaille avec une IA précise, sans réunion inutile.",
   },
   group: {
     label: "Groupe",
     icon: "👥",
-    desc: "Chaque IA répond une fois à ton prompt",
+    desc: "Mode historique conservé pour les anciennes conversations.",
   },
   debate: {
-    label: "Débat",
+    label: "Revue",
     icon: "⚖️",
-    desc: "3 tours contradictoires + synthèse d'un juge",
+    desc: "Propositions indépendantes, critiques croisées puis décision du juge.",
   },
   discussion: {
-    label: "Discussion",
+    label: "Équipe",
     icon: "🔄",
-    desc: "Les IA dialoguent entre elles en boucle",
+    desc: "Claude, Codex, Gemini, Kimi et les modèles locaux collaborent.",
   },
-  // Brief 2 v0.92.0 — Boss : chef + auditeurs + synthèse + workflow approve.
   boss: {
     label: "Boss",
     icon: "👑",
-    desc: "Un chef propose, les auditeurs critiquent, synthèse + plan",
+    desc: "Mode historique conservé pour les anciennes conversations.",
   },
-  // 30-mai — Agentique : un agent self-healing qui appelle des outils (boucle
-  // plan→outil→observe→corrige), gated par agentic.loop.enabled.
   agentique: {
     label: "Agentique",
     icon: "🤖",
-    desc: "Un agent autonome qui appelle des outils pour accomplir ta demande",
+    desc: "Boucle autonome spécialisée, accessible depuis les missions avancées.",
   },
-  // Boby builder — moteur multi-IA : plan(council) → exécution → revue → livraison.
   projet: {
-    label: "Projet",
+    label: "Construire",
     icon: "🏗️",
-    desc: "Plusieurs IA planifient, exécutent et livrent un projet de bout en bout",
+    desc: "Planifie, exécute, teste et fait relire un travail dans le vrai dépôt.",
   },
-  // Colonne OS — entrée unifiée : tu tapes n'importe quoi, boby comprend et route
-  // (répondre via le council OU exécuter/construire via le moteur).
   boby: {
-    label: "boby",
-    icon: "🤖",
-    desc: "Dis n'importe quoi : boby comprend et route — répondre ou faire/livrer",
+    label: "Auto",
+    icon: "🧭",
+    desc: "Boby choisit le parcours le plus économique selon la demande.",
   },
 };
 
-// Sélecteur : group + boss retirés (décision Bibi 30-mai). agentique = agent solo
-// rapide ; projet = moteur multi-IA complet (plan→exécution→revue→livraison).
-// Les modes group/boss restent dans le type pour les conversations existantes.
-// "boby" en tête = l'entrée par défaut/recommandée (l'OS qui auto-route).
-export const MODES: Mode[] = ["boby", "direct", "debate", "discussion", "agentique", "projet"];
+// Le sélecteur principal reste volontairement court. Les modes historiques et
+// expérimentaux restent dans le type et continuent d'ouvrir les anciennes
+// conversations, mais ne polluent plus le parcours de travail quotidien.
+export const MODES: Mode[] = ["boby", "direct", "discussion", "debate", "projet"];
