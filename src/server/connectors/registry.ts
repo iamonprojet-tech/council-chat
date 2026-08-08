@@ -177,5 +177,10 @@ export async function allConnectorInfo(): Promise<ConnectorInfo[]> {
     }
   }
 
-  return CONNECTORS.map((connector) => infos.get(connector.id)!);
+  // Les connecteurs internes (notamment mock) restent disponibles aux tests et
+  // smokes via listConnectors/getEnabledConnectorsInternal, mais ne traversent
+  // jamais l'API publique ni l'interface du workspace.
+  return CONNECTORS
+    .filter((connector) => connector.hideFromCouncil !== true)
+    .map((connector) => infos.get(connector.id)!);
 }
