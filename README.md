@@ -9,7 +9,7 @@ leurs fichiers, leur mémoire et leurs critères de validation.**
 
 ## Ce que Boby réunit
 
-- **Travail multi-IA** — Direct, Équipe et Revue avec historique commun.
+- **Travail multi-IA** — modes Direct, Discussion, Projet et Boby avec historique commun.
 - **Projets réels** — dépôt Git, diff, propositions de patch, commandes
   autorisées, revue croisée et mémoire de projet.
 - **Exécution contrôlée** — Claude Code, Codex ou l’exécutant configuré ne
@@ -34,7 +34,7 @@ officielles déjà liées aux abonnements ou à OAuth.
 | **Gemini** | `agy`, abonnement/OAuth Antigravity | oui |
 | **Kimi** | `kimi --print`, OAuth Kimi Code | oui |
 | **boby-local** | serveur vLLM privé | seulement si `BOBY_LOCAL_VLLM_URL` est défini |
-| **Ollama** | daemon local | seulement si `BOBY_ENABLE_OLLAMA=1` ou `OLLAMA_MODEL` est défini |
+| **Ollama** | daemon local | seulement si `BOBY_ENABLE_OLLAMA=1` |
 | **Mock** | connecteur déterministe | tests uniquement, masqué de l’interface |
 
 Les anciens adaptateurs HTTP/API peuvent rester dans l’historique du dépôt,
@@ -84,6 +84,7 @@ pull request.
 | Fichier | Contenu |
 |---|---|
 | [`docs/INSTALL.md`](docs/INSTALL.md) | installation et authentification des CLI |
+| [`docs/WORKSPACE_REFACTOR.md`](docs/WORKSPACE_REFACTOR.md) | périmètre, décisions et gates de la refonte |
 | [`docs/USAGE.md`](docs/USAGE.md) | utilisation du workspace |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | architecture serveur et interface |
 | [`docs/CONNECTORS.md`](docs/CONNECTORS.md) | connecteurs, limites et sécurité |
