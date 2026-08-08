@@ -4,6 +4,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import "./styles.css";
 import "./styles/cockpit.css";
 import "./styles/claude.css";
+import "./styles/workspace.css";
 import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
 
 // Une seule application réelle. L'ancienne route #theme-v2 affichait une
