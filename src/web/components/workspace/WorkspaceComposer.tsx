@@ -3,7 +3,10 @@ import { FolderOpen, Send, Square, Users } from "lucide-react";
 
 import { MODE_LABEL } from "../../lib/modes.ts";
 import type { ConnectorInfo, Mode } from "../../lib/types.ts";
-import { visibleWorkspaceConnectors } from "../../lib/workspace.ts";
+import {
+  availableWorkspaceConnectors,
+  visibleWorkspaceConnectors,
+} from "../../lib/workspace.ts";
 
 /**
  * Contrat compatible avec l'ancien Composer afin que la refonte reste
@@ -49,8 +52,8 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
     [props.connectors],
   );
   const availableConnectors = useMemo(
-    () => connectors.filter((connector) => connectorState(connector) !== "down"),
-    [connectors],
+    () => availableWorkspaceConnectors(props.connectors),
+    [props.connectors],
   );
   const selectedConnectors = useMemo(
     () => availableConnectors.filter((connector) => props.selected.includes(connector.id)),
