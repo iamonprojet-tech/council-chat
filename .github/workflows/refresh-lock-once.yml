@@ -1,0 +1,49 @@
+# Workflow temporaire : régénère uniquement package-lock.json après le retrait
+# d'E2B, puis pousse ce fichier sur la branche de refonte. À supprimer dès succès.
+name: refresh-lock-once
+
+on:
+  push:
+    branches:
+      - codex/workspace-refactor-consolidated-v1
+    paths:
+      - package.json
+      - .github/workflows/refresh-lock-once.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-lock-once-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: codex/workspace-refactor-consolidated-v1
+          fetch-depth: 1
+
+      - name: Setup Node 22
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Regenerate package-lock only
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Commit generated lockfile
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "package-lock.json already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "refactor(deps): remove E2B from lockfile"
+          git push origin HEAD:codex/workspace-refactor-consolidated-v1
