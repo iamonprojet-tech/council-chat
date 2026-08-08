@@ -1,11 +1,8 @@
-import { useRef, useState } from "react";
-import { X, Folder, Brain } from "lucide-react";
+import { X } from "lucide-react";
+
 import type { Settings } from "../lib/api.ts";
 import type { ConnectorInfo } from "../lib/types.ts";
-import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
-import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
-import { Council } from "../pages/Settings/Council.tsx";
-import { useUIStore } from "../store/uiStore.ts";
+import { WorkspaceSettings } from "./workspace/WorkspaceSettings.tsx";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -18,126 +15,35 @@ interface Props {
   onClose: () => void;
 }
 
+/**
+ * Entrée de compatibilité pour les anciens layouts.
+ *
+ * Le panneau canonique est désormais WorkspaceSettings : il retire les écrans
+ * marketplace/API et ne conserve que les CLI abonnement, l'allowlist des
+ * dossiers, la vérification croisée et la session locale.
+ */
 export function SettingsPanel(props: Props): React.ReactElement {
-  const [root, setRoot] = useState("");
-  const roots = props.settings?.allowedRoots ?? [];
-  // Focus trap + Escape (audit A #20).
-  const drawerRef = useRef<HTMLDivElement>(null);
-  useDrawerFocus(drawerRef, props.onClose);
-
-  // PR-UX-V2 — préférence d'affichage des thinking tokens.
-  const showThinking = useUIStore((s) => s.showThinking);
-  const setShowThinking = useUIStore((s) => s.setShowThinking);
-
   return (
-    <div
-      className="drawer"
-      ref={drawerRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Réglages"
-      tabIndex={-1}
-    >
-      <div className="drawer__head">
-        Réglages
-        <span className="appbar__spacer" />
+    <div className="workspace-settings-shell">
+      <div className="workspace-settings-shell__top">
         <button
-          className="drawer__close"
+          type="button"
+          className="ws-action ws-action--quiet"
           onClick={props.onClose}
           aria-label="Fermer les réglages"
         >
-          <X size={18} aria-hidden="true" />
+          <X size={15} aria-hidden="true" /> Fermer
         </button>
       </div>
-      <div className="drawer__body">
-        <Council
-          connectors={props.connectors}
-          onKill={props.onKill}
-          onRefresh={props.onRefresh}
-        />
-
-        <div className="section-title">Exécutant — dossiers autorisés</div>
-        <div className="note">
-          L'exécutant (Claude Code / Codex) ne peut travailler QUE dans ces
-          dossiers. Allowlist de sécurité.
-        </div>
-        {roots.length === 0 && (
-          <div className="connector-row__detail">Aucun dossier autorisé pour l'instant.</div>
-        )}
-        {roots.map((r) => (
-          <div
-            key={r}
-            className="connector-row__detail"
-            style={{ display: "flex", alignItems: "center", gap: 6 }}
-          >
-            <Folder size={16} aria-hidden="true" />
-            <span>{r}</span>
-          </div>
-        ))}
-        <div className="field" style={{ marginTop: 8 }}>
-          <input
-            placeholder="/home/ubuntu/council-chat/examples/test-project"
-            value={root}
-            onChange={(e) => setRoot(e.target.value)}
-          />
-        </div>
-        <button
-          className="btn btn--sm"
-          disabled={!root.trim()}
-          onClick={() => {
-            props.onAddRoot(root.trim());
-            setRoot("");
-          }}
-        >
-          Ajouter ce dossier
-        </button>
-
-        <div className="section-title">Session</div>
-        <button className="btn btn--sm" onClick={props.onLogout}>
-          Se déconnecter
-        </button>
-
-        <div className="section-title">Vérification croisée</div>
-        <div className="connector-row">
-          <div className="connector-row__main">
-            <div className="connector-row__name">Vérifier après chaque exécution</div>
-            <div className="connector-row__detail">
-              L'agent opposé (Codex ↔ Claude Code) relit les fichiers réels et
-              rend un verdict PASS/FAIL par critère, dans le fil.
-            </div>
-          </div>
-          <button
-            className={`switch ${props.settings?.autoVerify ? "switch--on" : ""}`}
-            title="vérification croisée automatique"
-            onClick={props.onToggleVerify}
-          />
-        </div>
-
-        <div
-          className="section-title"
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
-        >
-          <Brain size={16} aria-hidden="true" />
-          <span>Affichage des pensées</span>
-        </div>
-        <div className="connector-row">
-          <div className="connector-row__main">
-            <div className="connector-row__name">Afficher les tokens de réflexion</div>
-            <div className="connector-row__detail">
-              Chaque bulle d'IA affiche un bouton dédié pour dérouler le
-              raisonnement interne du modèle (Claude extended-thinking,
-              OpenAI o-series, etc.) quand il est disponible.
-            </div>
-          </div>
-          <button
-            className={`switch ${showThinking ? "switch--on" : ""}`}
-            title="afficher les pensées (global)"
-            onClick={() => setShowThinking(!showThinking)}
-          />
-        </div>
-
-        <PushNotificationsPanel />
-      </div>
+      <WorkspaceSettings
+        connectors={props.connectors}
+        settings={props.settings}
+        onKill={props.onKill}
+        onRefresh={props.onRefresh}
+        onAddRoot={props.onAddRoot}
+        onToggleVerify={props.onToggleVerify}
+        onLogout={props.onLogout}
+      />
     </div>
   );
 }
