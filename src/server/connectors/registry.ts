@@ -5,17 +5,76 @@
 // déjà liée aux abonnements. Les modèles locaux sont opt-in par variable d'env.
 import { getSetting, setSetting } from "../db.ts";
 import { withBoundedContext } from "../context/bounded_connector.ts";
-import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
+import type {
+  AskRequest,
+  Connector,
+  ConnectorInfo,
+  HealthStatus,
+  ReplyChunk,
+  ReplyHandle,
+  Tier,
+} from "./types.ts";
 import { MockConnector } from "./mock.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
-import { OllamaConnector } from "./ollama.ts";
-import { BobyLocalConnector } from "./boby-local.ts";
 
 function envEnabled(name: string): boolean {
   return ["1", "true", "yes", "on"].includes((process.env[name] ?? "").trim().toLowerCase());
+}
+
+/**
+ * Proxy léger pour les modèles locaux optionnels.
+ *
+ * Le module lourd n'est importé qu'au premier appel réel. Sur un VPS où aucun
+ * runtime local n'est configuré, ni Ollama ni boby-local ne sont chargés dans
+ * le processus : démarrage plus rapide, moins de dépendances et tests
+ * d'isolation préservés.
+ */
+class LazyConnector implements Connector {
+  private instance: Promise<Connector> | null = null;
+
+  constructor(
+    readonly id: string,
+    readonly displayName: string,
+    readonly tier: Tier,
+    readonly kind: string,
+    private readonly capabilities: {
+      manualLogin: boolean;
+      groupDebate: boolean;
+      streaming: boolean;
+    },
+    private readonly load: () => Promise<Connector>,
+  ) {}
+
+  private getInstance(): Promise<Connector> {
+    this.instance ??= this.load();
+    return this.instance;
+  }
+
+  requiresManualLogin(): boolean {
+    return this.capabilities.manualLogin;
+  }
+  supportsGroupDebate(): boolean {
+    return this.capabilities.groupDebate;
+  }
+  supportsStreaming(): boolean {
+    return this.capabilities.streaming;
+  }
+
+  async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    return (await this.getInstance()).sendMessage(req);
+  }
+
+  async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
+    const connector = await this.getInstance();
+    for await (const chunk of connector.fetchReply(handle)) yield chunk;
+  }
+
+  async healthCheck(): Promise<HealthStatus> {
+    return (await this.getInstance()).healthCheck();
+  }
 }
 
 function buildConnectors(): Connector[] {
@@ -27,15 +86,40 @@ function buildConnectors(): Connector[] {
   ];
 
   // Le serveur vLLM souverain n'apparaît que lorsqu'une URL réelle est fournie.
-  // Cela évite un faux participant "mock" dans le workspace de production.
+  // Son module n'est chargé qu'au premier usage effectif.
   if ((process.env.BOBY_LOCAL_VLLM_URL ?? "").trim()) {
-    visible.push(new BobyLocalConnector());
+    visible.push(
+      new LazyConnector(
+        "boby-local",
+        "boby-local",
+        1,
+        "http",
+        { manualLogin: false, groupDebate: true, streaming: false },
+        async () => {
+          const { BobyLocalConnector } = await import("./boby-local.ts");
+          return new BobyLocalConnector();
+        },
+      ),
+    );
   }
 
-  // Ollama reste optionnel : sur un VPS sans daemon, il ne pollue ni le health
-  // check ni l'interface. L'activer avec BOBY_ENABLE_OLLAMA=1 ou OLLAMA_MODEL.
+  // Ollama reste optionnel : sur un VPS sans daemon, il ne pollue ni les
+  // imports, ni le health-check, ni l'interface.
   if (envEnabled("BOBY_ENABLE_OLLAMA") || (process.env.OLLAMA_MODEL ?? "").trim()) {
-    visible.push(new OllamaConnector());
+    const model = (process.env.OLLAMA_MODEL ?? "llama3.2").trim();
+    visible.push(
+      new LazyConnector(
+        "ollama",
+        `Ollama (${model})`,
+        1,
+        "http",
+        { manualLogin: false, groupDebate: true, streaming: true },
+        async () => {
+          const { OllamaConnector } = await import("./ollama.ts");
+          return new OllamaConnector({ model });
+        },
+      ),
+    );
   }
 
   return [
