@@ -96,6 +96,7 @@ export interface ConnectorInfo {
   supportsGroupDebate: boolean;
   supportsStreaming: boolean;
   enabled: boolean;
+  hideFromCouncil: boolean;
   health: HealthStatus | null;
 }
 
@@ -143,7 +144,6 @@ export type ServerEvent =
       exitCode: number | null;
     }
   | {
-      // Boby builder — progression du moteur multi-IA (mode 'projet'/'boby').
       type: "engine.phase";
       runId: string;
       phase: "plan" | "execute" | "verify" | "review" | "deliver";
@@ -151,7 +151,6 @@ export type ServerEvent =
       detail?: string;
     }
   | {
-      // LE CERVEAU (v1) — décision du routeur LLM (observabilité du routing live).
       type: "routing.classified";
       mode: "direct" | "debate" | "discussion" | "boss" | "group";
       kind: "answer" | "act";
@@ -159,14 +158,12 @@ export type ServerEvent =
       reason: string;
     }
   | {
-      // LE CERVEAU (v1) — action risquée routée mais NON exécutée (filet humain).
       type: "routing.requires_approval";
       intent: string;
       risk: "low" | "medium" | "high";
       reason: string;
     }
   | {
-      // GROUNDING deep_search — des sources web ont été injectées avant le council.
       type: "search.grounding";
       conversationId: string;
       sourceCount: number;
