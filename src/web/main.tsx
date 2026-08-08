@@ -1,16 +1,17 @@
 import { createRoot } from "react-dom/client";
 
-import { WorkspaceApp } from "./WorkspaceApp.tsx";
+import { App } from "./App.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { setupIosInstallHint, setupSwUpdateToast } from "./lib/pwaUi.ts";
 import "./styles.css";
 import "./styles/cockpit.css";
+import "./styles/claude.css";
 import "./styles/workspace.css";
 
 function rootView(): React.ReactElement {
   return (
     <ErrorBoundary label="workspace">
-      <WorkspaceApp />
+      <App />
     </ErrorBoundary>
   );
 }
