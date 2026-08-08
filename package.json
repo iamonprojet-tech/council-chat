@@ -2,7 +2,7 @@
   "name": "council-chat",
   "private": true,
   "version": "0.1.0",
-  "description": "Cockpit personnel local : un chat de groupe multi-IA avec mode débat et exécution Claude Code / Codex. Usage privé, non commercial.",
+  "description": "Boby Workspace : espace de travail privé multi-IA avec abonnements CLI, projets, mémoire, exécution et revue croisée.",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -15,6 +15,7 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "rotate-token": "node scripts/rotate-token.ts",
+    "review:workspace": "bash scripts/cross-review.sh",
     "test": "node scripts/test-all.mjs",
     "smoke": "node src/server/smoke.ts",
     "smoke:telegram": "node src/server/telegram/smoke.ts",
@@ -57,7 +58,7 @@
     "@types/node": "^22.13.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
-    "@types/web-push": "^3.6.4",
+    "@types/web-push": "^6.0.4",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^6.0.4",
     "concurrently": "^10.0.4",
