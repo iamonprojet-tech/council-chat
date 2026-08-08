@@ -1,21 +1,8 @@
-// PR-CLASS-INTEGRATION — endpoints REST + WS stream pour la classroom.
+// Salle de classe Boby — REST + WebSocket.
 //
-// Endpoints :
-//   POST   /api/classroom/runs             — démarre un nouveau run
-//   GET    /api/classroom/runs             — liste les runs récents
-//   GET    /api/classroom/runs/:id         — détail run + counts
-//   GET    /api/classroom/runs/:id/status  — status léger (poll-friendly)
-//   GET    /api/classroom/runs/:id/eval    — résultats eval
-//   POST   /api/classroom/runs/:id/cancel  — demande arrêt
-//   GET    /ws/classroom/:id               — WS stream des événements d'un run
-//
-// Auth : on ré-utilise le hook global `app.addHook("onRequest", ...)` qui
-// garde `/api/*` derrière la session boby. Pour le WS on duplique le check
-// d'auth comme `/ws` principal (cookie session + origin).
-//
-// Gating : `BOBY_CLASSROOM_ENABLED` (string "1"). Si non défini ou "0", les
-// routes ne sont pas enregistrées (404). Permet de désactiver la fonction
-// en prod sans recompiler.
+// La salle utilise exclusivement les connecteurs officiels déjà authentifiés
+// par abonnement/OAuth. Elle est active par défaut et peut être arrêtée avec
+// BOBY_CLASSROOM_ENABLED=0.
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { WebSocket } from "ws";
@@ -31,43 +18,70 @@ import {
 import { subscribe } from "../classroom/stream.ts";
 import { cancel as cancelRun, startClassroomRun } from "../jobs/classroom_job.ts";
 import type { ClassroomConfig } from "../classroom/types.ts";
+import { getConnector, getEnabledConnectors, isEnabled as connectorEnabled } from "../connectors/registry.ts";
 
 const ENV_FLAG = "BOBY_CLASSROOM_ENABLED";
+const MAX_PROBLEMS = 100;
+const MAX_CALLS = 500;
 
-function isEnabled(): boolean {
-  return process.env[ENV_FLAG] === "1";
+function classroomEnabled(): boolean {
+  return process.env[ENV_FLAG] !== "0";
+}
+
+function uniqueIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean))];
+}
+
+function unavailableConnector(ids: string[]): string | null {
+  for (const id of ids) {
+    const connector = getConnector(id);
+    if (!connector || !connectorEnabled(connector) || connector.hideFromCouncil) return id;
+  }
+  return null;
 }
 
 function validateConfig(raw: unknown): { ok: true; config: ClassroomConfig } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object") return { ok: false, error: "config requis (object)" };
   const r = raw as Record<string, unknown>;
-  const teachers = Array.isArray(r.teachers) ? r.teachers.filter((x): x is string => typeof x === "string") : [];
-  const judges = Array.isArray(r.judges) ? r.judges.filter((x): x is string => typeof x === "string") : [];
-  const budgetUsd = typeof r.budgetUsd === "number" ? r.budgetUsd : 0;
-  const nProblems = typeof r.nProblems === "number" ? Math.floor(r.nProblems) : 0;
-  if (teachers.length === 0) return { ok: false, error: "teachers non vide requis" };
-  if (judges.length === 0) return { ok: false, error: "judges non vide requis" };
-  if (budgetUsd <= 0 || budgetUsd > 200) return { ok: false, error: "budgetUsd doit être > 0 et <= 200" };
-  if (nProblems < 3) return { ok: false, error: "nProblems doit être >= 3" };
-  const config: ClassroomConfig = {
-    teachers,
-    judges,
-    budgetUsd,
-    nProblems,
-    sftConfig: typeof r.sftConfig === "object" && r.sftConfig ? r.sftConfig as Record<string, unknown> : undefined,
-    dpoConfig: typeof r.dpoConfig === "object" && r.dpoConfig ? r.dpoConfig as Record<string, unknown> : undefined,
-    skipTraining: r.skipTraining === true,
-    skipEval: r.skipEval === true,
-    test: r.test === true,
-  };
-  // Mode test : forcer skipTraining ET skipEval, plafonner nProblems à 10.
-  if (config.test) {
-    config.skipTraining = true;
-    config.skipEval = true;
-    config.nProblems = Math.min(config.nProblems, 10);
-    config.budgetUsd = Math.min(config.budgetUsd, 2);
+  const teachers = uniqueIds(r.teachers);
+  const judges = uniqueIds(r.judges);
+  const test = r.test === true;
+  let nProblems = typeof r.nProblems === "number" ? Math.floor(r.nProblems) : 0;
+  let maxCalls = typeof r.maxCalls === "number" ? Math.floor(r.maxCalls) : 0;
+
+  if (teachers.length === 0) return { ok: false, error: "au moins un professeur CLI est requis" };
+  if (judges.length === 0) return { ok: false, error: "au moins un juge CLI est requis" };
+  const unavailable = unavailableConnector([...teachers, ...judges]);
+  if (unavailable) return { ok: false, error: `connecteur ${unavailable} absent, désactivé ou non autorisé dans le conseil` };
+  if (nProblems < 3 || nProblems > MAX_PROBLEMS) {
+    return { ok: false, error: `nProblems doit être compris entre 3 et ${MAX_PROBLEMS}` };
   }
-  return { ok: true, config };
+
+  if (test) nProblems = Math.min(nProblems, 3);
+  const requiredCalls = nProblems * (teachers.length + judges.length);
+  if (maxCalls < requiredCalls || maxCalls > MAX_CALLS) {
+    return {
+      ok: false,
+      error: `maxCalls doit être compris entre ${requiredCalls} (cursus demandé) et ${MAX_CALLS}`,
+    };
+  }
+  if (test) maxCalls = Math.min(maxCalls, 30);
+
+  return {
+    ok: true,
+    config: {
+      teachers,
+      judges,
+      maxCalls,
+      nProblems,
+      sftConfig: typeof r.sftConfig === "object" && r.sftConfig ? r.sftConfig as Record<string, unknown> : undefined,
+      dpoConfig: typeof r.dpoConfig === "object" && r.dpoConfig ? r.dpoConfig as Record<string, unknown> : undefined,
+      skipTraining: test ? true : r.skipTraining === true,
+      skipEval: test ? true : r.skipEval === true,
+      test,
+    },
+  };
 }
 
 export interface ClassroomRouteDeps {
@@ -79,41 +93,52 @@ export function registerClassroomRoutes(
   app: FastifyInstance,
   deps: ClassroomRouteDeps,
 ): void {
-  if (!isEnabled()) {
-    app.log.info({ msg: `[classroom] ${ENV_FLAG} not set — /api/classroom/* + WS NOT registered` });
+  if (!classroomEnabled()) {
+    app.log.info({ msg: `[classroom] ${ENV_FLAG}=0 — routes désactivées` });
     return;
   }
-  app.log.warn({ msg: `[classroom] ${ENV_FLAG}=1 — /api/classroom/* + WS ENABLED` });
+  app.log.info({ msg: "[classroom] salle d'apprentissage subscription-only active" });
 
-  // POST /api/classroom/runs ----------------------------------------------
+  app.get("/api/classroom/connectors", async (_req, reply) => {
+    const connectors = getEnabledConnectors().map((connector) => ({
+      id: connector.id,
+      displayName: connector.displayName,
+      kind: connector.kind,
+      streaming: connector.supportsStreaming(),
+    }));
+    return reply.send({ ok: true, connectors });
+  });
+
   app.post("/api/classroom/runs", async (req: FastifyRequest, reply: FastifyReply) => {
     const body = (req.body ?? {}) as { name?: string; config?: unknown };
-    if (typeof body.name !== "string" || body.name.length === 0) {
+    if (typeof body.name !== "string" || body.name.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "name requis (string non vide)" });
     }
-    const v = validateConfig(body.config);
-    if (!v.ok) return reply.code(400).send({ ok: false, error: v.error });
+    const validated = validateConfig(body.config);
+    if (!validated.ok) return reply.code(400).send({ ok: false, error: validated.error });
     try {
-      const run = startClassroomRun({ name: body.name, config: v.config });
+      const run = startClassroomRun({ name: body.name.trim(), config: validated.config });
       return reply.code(201).send({ ok: true, run });
     } catch (err) {
       return reply.code(500).send({ ok: false, error: String(err) });
     }
   });
 
-  // GET /api/classroom/runs -----------------------------------------------
   app.get("/api/classroom/runs", async (_req, reply) => {
     return reply.send({ ok: true, runs: listRuns(50) });
   });
 
-  // GET /api/classroom/runs/:id -------------------------------------------
   app.get<{ Params: { id: string } }>("/api/classroom/runs/:id", async (req, reply) => {
-    const sum = runSummary(req.params.id);
-    if (!sum) return reply.code(404).send({ ok: false, error: "run introuvable" });
-    return reply.send({ ok: true, ...sum, datasets: listDatasets(req.params.id), adapters: listAdapters(req.params.id) });
+    const summary = runSummary(req.params.id);
+    if (!summary) return reply.code(404).send({ ok: false, error: "run introuvable" });
+    return reply.send({
+      ok: true,
+      ...summary,
+      datasets: listDatasets(req.params.id),
+      adapters: listAdapters(req.params.id),
+    });
   });
 
-  // GET /api/classroom/runs/:id/status ------------------------------------
   app.get<{ Params: { id: string } }>("/api/classroom/runs/:id/status", async (req, reply) => {
     const run = getRun(req.params.id);
     if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
@@ -122,21 +147,19 @@ export function registerClassroomRoutes(
       id: run.id,
       status: run.status,
       phase: run.phase,
-      costUsd: run.costUsd,
+      maxCalls: run.config.maxCalls,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
       error: run.error,
     });
   });
 
-  // GET /api/classroom/runs/:id/eval --------------------------------------
   app.get<{ Params: { id: string } }>("/api/classroom/runs/:id/eval", async (req, reply) => {
     const run = getRun(req.params.id);
     if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
     return reply.send({ ok: true, runId: run.id, evals: listEvals(run.id) });
   });
 
-  // POST /api/classroom/runs/:id/cancel -----------------------------------
   app.post<{ Params: { id: string } }>("/api/classroom/runs/:id/cancel", async (req, reply) => {
     const run = getRun(req.params.id);
     if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
@@ -147,15 +170,10 @@ export function registerClassroomRoutes(
     return reply.send({ ok: true, cancelled, run: getRun(run.id) });
   });
 
-  // GET /ws/classroom/:id -------------------------------------------------
-  // Stream les événements ClassroomStreamEvent au client. La WS reste
-  // ouverte tant que le run n'a pas émis `done` (le client peut close avant).
   app.get<{ Params: { id: string } }>(
     "/ws/classroom/:id",
     { websocket: true },
     (socket: WebSocket, req) => {
-      // Le hook onRequest global ne garde que /api/* : une WS sous /ws/ doit
-      // vérifier origine + session elle-même, comme /ws et /ws/terminal.
       if (!deps.originAllowed(req.headers.origin)) {
         socket.close(1008, "origin non autorisée");
         return;
@@ -171,8 +189,6 @@ export function registerClassroomRoutes(
         socket.close(1008, "run introuvable");
         return;
       }
-      // Snapshot status à l'ouverture, pour que le client reçoive l'état
-      // courant sans attendre la prochaine transition.
       try {
         socket.send(JSON.stringify({
           kind: "status",
@@ -180,13 +196,16 @@ export function registerClassroomRoutes(
           status: run.status,
           phase: run.phase,
         }));
-      } catch { /* socket déjà closed */ }
+      } catch {
+        // Socket déjà fermé.
+      }
 
-      const unsubscribe = subscribe(runId, (evt) => {
-        try { socket.send(JSON.stringify(evt)); } catch { /* */ }
-        if (evt.kind === "done") {
-          // Petit délai pour laisser le flush partir.
-          setTimeout(() => { try { socket.close(1000, "run done"); } catch { /* */ } }, 50);
+      const unsubscribe = subscribe(runId, (event) => {
+        try { socket.send(JSON.stringify(event)); } catch { /* socket fermé */ }
+        if (event.kind === "done") {
+          setTimeout(() => {
+            try { socket.close(1000, "run done"); } catch { /* socket fermé */ }
+          }, 50);
         }
       });
       socket.on("close", () => unsubscribe());
