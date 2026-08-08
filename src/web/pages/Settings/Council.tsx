@@ -10,31 +10,22 @@ interface Props {
   onRefresh: () => void;
 }
 
-// Fournisseur (provider) par connecteur — métadonnée stable, non mesurée.
-// Coût, latence et version de modèle ne sont PAS affichés : aucune source réelle
-// n'est branchée côté props (ConnectorInfo n'expose ni tarif ni latence ni model),
-// on ne montre donc pas de valeur fabriquée/périmée.
 const PROVIDER: Record<string, string> = {
-  claude: "Anthropic",
-  codex: "OpenAI",
-  gemini: "Google",
-  kimi: "Moonshot AI",
-  deepseek_api: "DeepSeek",
-  grok_api: "xAI",
-  minimax: "MiniMax",
-  mistral_api: "Mistral AI",
-  qwen_api: "Alibaba Cloud",
-  llama_api: "Meta",
-  "boby-local": "Local (vLLM)",
+  claude: "Anthropic · abonnement Claude",
+  codex: "OpenAI · abonnement ChatGPT",
+  gemini: "Google · OAuth Antigravity",
+  kimi: "Moonshot · OAuth Kimi Code",
+  "boby-local": "Local · vLLM",
+  ollama: "Local · Ollama",
 };
+
+const CORE_IDS = new Set(["claude", "codex", "gemini", "kimi"]);
 
 export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
+  const members = props.connectors.filter((connector) => !connector.hideFromCouncil);
 
-  // Connecteurs réellement rendus (filtrés sur les providers connus).
-  const members = props.connectors.filter((c) => PROVIDER[c.id] !== undefined);
-
-  const handleTestAll = async () => {
+  const handleTestAll = async (): Promise<void> => {
     setTestingAll(true);
     try {
       await props.onRefresh();
@@ -48,10 +39,10 @@ export function Council(props: Props): React.ReactElement {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
-            Membres du Conseil ({members.length} IA)
+            IA du workspace ({members.length})
           </h2>
           <p className="text-sm text-[var(--fg-muted)]">
-            Configurez et testez en temps réel l'ensemble du pool de modèles disponibles.
+            CLI d'abonnement et modèles locaux uniquement. Aucun fallback API payant.
           </p>
         </div>
         <button
@@ -65,42 +56,38 @@ export function Council(props: Props): React.ReactElement {
           ) : (
             <Play className="w-3.5 h-3.5" />
           )}
-          Tester tous les connecteurs
+          Vérifier les connexions
         </button>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {members.map((c) => {
-          const provider = PROVIDER[c.id] ?? "Inconnu";
-          const isHealthy = c.health?.ok ?? false;
-          const statusText = c.health ? c.health.detail : "Non testé";
-          const isFixed = ["claude", "codex", "gemini"].includes(c.id);
+        {members.map((connector) => {
+          const provider = PROVIDER[connector.id] ?? connector.kind;
+          const healthy = connector.health?.ok ?? false;
+          const statusText = connector.health?.detail ?? "Non testé";
+          const core = CORE_IDS.has(connector.id);
 
           return (
             <div
-              key={c.id}
-              className={`p-4 rounded-xl border bg-[var(--bg-card)] transition duration-200 hover:shadow-md flex flex-col justify-between ${
-                c.enabled ? "opacity-100" : "opacity-60"
-              }`}
-              style={{ borderColor: c.enabled ? "var(--border)" : "var(--border-muted)" }}
+              key={connector.id}
+              className={`p-4 rounded-xl border bg-[var(--bg-card)] transition duration-200 hover:shadow-md flex flex-col justify-between ${connector.enabled ? "opacity-100" : "opacity-60"}`}
+              style={{ borderColor: connector.enabled ? "var(--border)" : "var(--border-muted)" }}
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-2.5">
-                    {/* B7 : avatar agent UNIFIÉ avec le chat (même AILogo, même
-                        couleur par agent via .bcl-agent-ic[data-author] dans claude.css). */}
                     <div
-                      data-author={c.id}
-                      className={`bcl-agent-ic ${c.enabled ? "" : "opacity-50"}`}
+                      data-author={connector.id}
+                      className={`bcl-agent-ic ${connector.enabled ? "" : "opacity-50"}`}
                     >
-                      <AILogo id={c.id} size={16} />
+                      <AILogo id={connector.id} size={16} />
                     </div>
                     <div>
                       <h3 className="font-semibold text-sm text-[var(--fg)] flex items-center gap-1.5">
-                        {c.displayName}
-                        {isFixed && (
+                        {connector.displayName}
+                        {core && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 font-medium">
-                            Fixe
+                            Principal
                           </span>
                         )}
                       </h3>
@@ -111,16 +98,16 @@ export function Council(props: Props): React.ReactElement {
                   </div>
 
                   <button
-                    onClick={() => props.onKill(c.id, c.enabled)}
-                    className={`switch ${c.enabled ? "switch--on" : ""}`}
-                    title={c.enabled ? "Désactiver ce membre" : "Activer ce membre"}
+                    onClick={() => props.onKill(connector.id, connector.enabled)}
+                    className={`switch ${connector.enabled ? "switch--on" : ""}`}
+                    title={connector.enabled ? "Désactiver cette IA" : "Activer cette IA"}
                   />
                 </div>
               </div>
 
               <div className="flex items-center gap-1.5 mt-3 pt-1 text-[11px]">
-                {c.health ? (
-                  isHealthy ? (
+                {connector.health ? (
+                  healthy ? (
                     <CheckCircle className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                   ) : (
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
@@ -129,13 +116,7 @@ export function Council(props: Props): React.ReactElement {
                   <div className="w-2.5 h-2.5 rounded-full bg-neutral-600 shrink-0" />
                 )}
                 <span
-                  className={`truncate ${
-                    c.health
-                      ? isHealthy
-                        ? "text-emerald-500 font-medium"
-                        : "text-rose-500 font-medium"
-                      : "text-[var(--fg-muted)]"
-                  }`}
+                  className={`truncate ${connector.health ? healthy ? "text-emerald-500 font-medium" : "text-rose-500 font-medium" : "text-[var(--fg-muted)]"}`}
                   title={statusText}
                 >
                   {statusText}
