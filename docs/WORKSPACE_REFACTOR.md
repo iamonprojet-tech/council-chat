@@ -1,6 +1,6 @@
 # Boby Workspace — refonte V1
 
-> Branche de travail : `agent/workspace-refactor-v1`
+> Branche consolidée : `codex/workspace-refactor-consolidated-v1`
 >
 > But : transformer Council Chat en un espace de travail multi-IA privé,
 > fiable et peu coûteux, sans réécrire les fondations de sécurité déjà prouvées.
@@ -63,11 +63,14 @@ Kimi ou des modèles locaux.
 ## 4. Choix de performance et de coût
 
 - Le démarrage teste d'abord le connecteur préféré (`BOBY_DEFAULT_CONNECTOR`,
-  `claude` par défaut), afin de ne pas présélectionner toutes les IA.
-- Le bouton de réglages **Tester toutes les connexions** lance explicitement les
-  health-checks individuels ; les `--version`/tests locaux ne consomment pas de
-  génération de modèle.
-- Les modèles locaux sont absents du roster tant qu'ils ne sont pas configurés.
+  `claude` par défaut), afin de ne pas déclencher tous les CLI en parallèle.
+- Le bouton de réglages **Vérifier toutes les connexions** lance explicitement les
+  health-checks ; ils contrôlent les binaires et sessions, sans générer une
+  réponse de modèle.
+- Un agent explicitement en panne est retiré des sélections automatiques et ne
+  peut plus recevoir une mission ; un agent non encore sondé reste disponible.
+- `boby-local` n'existe dans le roster que si `BOBY_LOCAL_VLLM_URL` est défini.
+- Ollama exige `BOBY_ENABLE_OLLAMA=1` ; `OLLAMA_MODEL` seul ne l'active pas.
 - Les écrans de coûts USD estimés ont été retirés du parcours Workspace : avec
   des abonnements, ces valeurs étaient artificielles.
 - Le dashboard Projets factice est remplacé par le `ProjectWorkspace` relié au
@@ -83,6 +86,7 @@ npm run check
 npm run test:all
 npm run build
 npm run smoke
+npm run review:workspace -- --base main
 ```
 
 Puis effectuer les canaris manuels suivants :
@@ -91,7 +95,7 @@ Puis effectuer les canaris manuels suivants :
 2. affichage uniquement des CLI abonnement et des locaux explicitement activés ;
 3. une réponse Claude seule ;
 4. un conseil Claude + Codex + Kimi ;
-5. bouton **Tester toutes les connexions** ;
+5. bouton **Vérifier toutes les connexions** ;
 6. ouverture d'un projet réel, lecture du diff et de la mémoire ;
 7. envoi d'une conversation longue et vérification de la présence de l'objectif
    initial dans le contexte compacté ;
@@ -103,7 +107,9 @@ La branche ne doit pas être fusionnée si l'un de ces contrôles échoue.
 
 ## 6. Revue multi-IA demandée
 
-Les agents déjà connectés doivent recevoir le même diff et des rôles séparés :
+Le script `scripts/cross-review.sh` transmet le même diff à Claude et Codex via
+leurs CLI d'abonnement, après retrait explicite des clés API de l'environnement.
+Les rôles de revue complémentaires restent :
 
 - **Codex** : type-check, imports, React/TypeScript, chemins morts et tests ;
 - **Claude** : cohérence produit, orchestration, contexte et risques de régression ;
