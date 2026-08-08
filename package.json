@@ -16,16 +16,16 @@
     "check": "tsc --noEmit",
     "rotate-token": "node scripts/rotate-token.ts",
     "review:workspace": "bash scripts/cross-review.sh",
-    "test": "node scripts/test-all.mjs",
-    "smoke": "node src/server/smoke.ts",
-    "smoke:telegram": "node src/server/telegram/smoke.ts",
+    "test": "NODE_ENV=test BOBY_ENABLE_MOCK=1 node scripts/test-all.mjs",
+    "smoke": "NODE_ENV=test BOBY_ENABLE_MOCK=1 node src/server/smoke.ts",
+    "smoke:telegram": "NODE_ENV=test BOBY_ENABLE_MOCK=1 node src/server/telegram/smoke.ts",
     "eval": "node src/server/eval/run-cli.ts",
     "test:jobs": "node --test src/server/jobs/*.test.ts",
     "test:web": "node --test src/web/lib/*.test.ts",
     "test:workflows": "node --test --test-concurrency=1 src/server/workflows/*.test.ts",
     "test:gateway": "node --test --test-concurrency=1 src/server/mcp/gateway/*.test.ts src/server/oauth/*.test.ts",
-    "test:connectors": "node --test src/server/connectors/*.test.ts",
-    "test:all": "node scripts/test-all.mjs"
+    "test:connectors": "NODE_ENV=test BOBY_ENABLE_MOCK=1 node --test src/server/connectors/*.test.ts",
+    "test:all": "NODE_ENV=test BOBY_ENABLE_MOCK=1 node scripts/test-all.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
