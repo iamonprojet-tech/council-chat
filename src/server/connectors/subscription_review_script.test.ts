@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
@@ -30,4 +31,15 @@ test("la revue conserve le manifeste mais exclut les lockfiles générés du con
   assert.match(reviewScript, /git diff --name-status/);
   assert.match(reviewScript, /'\:\(exclude\)package-lock\.json'/);
   assert.match(reviewScript, /Les lockfiles générés sont volontairement exclus/);
+});
+
+test("le script de revue croisée est un programme bash valide", () => {
+  const result = spawnSync("bash", ["-n", "scripts/cross-review.sh"], {
+    encoding: "utf8",
+  });
+  assert.equal(
+    result.status,
+    0,
+    result.stderr || "bash -n a rejeté scripts/cross-review.sh",
+  );
 });
