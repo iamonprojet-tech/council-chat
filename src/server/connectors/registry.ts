@@ -143,6 +143,39 @@ export async function connectorInfo(
   };
 }
 
+function connectorProbeOrder(): Connector[] {
+  const preferred = (process.env.BOBY_DEFAULT_CONNECTOR || "claude").trim();
+  return [...CONNECTORS].sort((left, right) => {
+    if (left.id === preferred && right.id !== preferred) return -1;
+    if (right.id === preferred && left.id !== preferred) return 1;
+    if (left.hideFromCouncil && !right.hideFromCouncil) return 1;
+    if (right.hideFromCouncil && !left.hideFromCouncil) return -1;
+    return 0;
+  });
+}
+
+/**
+ * Le listing initial ne lance plus tous les CLI en parallèle. Il vérifie le
+ * connecteur préféré, puis les suivants seulement jusqu'au premier abonnement
+ * opérationnel. Les autres restent visibles et disposent du health-check manuel.
+ * Cela accélère le démarrage et évite que l'UI présélectionne toutes les IA.
+ */
 export async function allConnectorInfo(): Promise<ConnectorInfo[]> {
-  return Promise.all(CONNECTORS.map((connector) => connectorInfo(connector, true)));
+  const infos = new Map<string, ConnectorInfo>();
+  let healthyVisibleConnectorFound = false;
+
+  for (const connector of connectorProbeOrder()) {
+    const shouldProbe =
+      !healthyVisibleConnectorFound &&
+      connector.tier < 2 &&
+      connector.hideFromCouncil !== true &&
+      isEnabled(connector);
+    const info = await connectorInfo(connector, shouldProbe);
+    infos.set(connector.id, info);
+    if (info.health?.ok && connector.hideFromCouncil !== true) {
+      healthyVisibleConnectorFound = true;
+    }
+  }
+
+  return CONNECTORS.map((connector) => infos.get(connector.id)!);
 }
