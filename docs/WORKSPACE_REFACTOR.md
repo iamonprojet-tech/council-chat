@@ -85,15 +85,18 @@ sépare désormais les IA configurées des IA réellement vérifiées par health
 ## Sécurité des dépendances
 
 Les dépendances transitives vulnérables sont contraintes vers les versions
-corrigées signalées par le scanner du 8 août 2026 :
+corrigées signalées le 8 août 2026 :
 
 - `brace-expansion` : correctifs appliqués aux séries majeures 1 à 5 ;
 - `fast-uri` : 3.1.5 pour la série 3 et 4.1.2 pour la série 4 ;
+- `hono` : 4.12.34 ;
+- `nanoid` : 3.3.17 ;
 - `undici` : 7.29.0 pour la série 7 ;
 - alias E2B `undici8` : 8.9.0.
 
-Le lockfile est régénéré, compatible avec `npm ci` et soumis au scan Trivy sans
-exclusion locale des alertes.
+Le lockfile est régénéré et compatible avec `npm ci`. Le rapport
+`docs/NPM_AUDIT_REPORT.md` indique **0 vulnérabilité npm audit**. Trivy,
+Gitleaks et Semgrep restent actifs sans exclusion locale des alertes.
 
 ## Conditions avant fusion
 
