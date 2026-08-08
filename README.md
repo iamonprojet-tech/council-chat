@@ -1,78 +1,95 @@
-# Council Chat
+# Boby Workspace
 
-**Cockpit personnel local : un chat de groupe où plusieurs IA débattent, concluent,
-et l'on délègue la conclusion à Claude Code, Codex ou Gemini sur un vrai projet local.**
+**Espace de travail privé où plusieurs IA collaborent sur les mêmes projets,
+leurs fichiers, leur mémoire et leurs critères de validation.**
 
-> Outil **strictement personnel et non commercial**. Tourne en local sur macOS,
-> écoute uniquement sur `127.0.0.1`. Aucun secret n'est versionné.
+> Usage personnel. Le serveur écoute localement par défaut, les secrets ne sont
+> jamais versionnés et aucun connecteur facturé à l’appel n’est chargé dans le
+> conseil principal.
 
----
+## Ce que Boby réunit
 
-## Ce que ça fait
+- **Travail multi-IA** — Direct, Équipe et Revue avec historique commun.
+- **Projets réels** — dépôt Git, diff, propositions de patch, commandes
+  autorisées, revue croisée et mémoire de projet.
+- **Exécution contrôlée** — Claude Code, Codex ou l’exécutant configuré ne
+  travaillent que dans les dossiers explicitement autorisés.
+- **Context OS** — les messages bruts restent archivés, mais chaque appel reçoit
+  une fenêtre récente bornée et l’objectif initial. La mémoire projet complète
+  le contexte sans renvoyer toute la conversation à chaque tour.
+- **Salle de classe et évaluations** — génération d’exercices, professeurs,
+  juges, jeux de données et évaluations derrière des garde-fous explicites.
+- **Vérification croisée** — un autre agent relit le résultat et rend un verdict
+  PASS/FAIL sur les critères d’acceptation.
 
-- **Un fil unique** où plusieurs IA participent comme les membres d'un groupe.
-- **3 modes de conversation + 1 mode exécution** :
-  - **Direct** — tu écris, tu choisis `@une`, `@plusieurs` ou `@Tous` ; les réponses arrivent dans le fil.
-  - **Groupe** — chaque IA répond en voyant les réponses précédentes du tour.
-  - **Débat** — round 1 (réponses indépendantes) → round 2 (critiques croisées) → round 3 (synthèse d'un juge).
-  - **Work order** (panneau dédié) — le conseil produit un ordre de travail JSON structuré.
-- **Exécution réelle** — un work order validé à la main est délégué à `claude`, `codex` ou `gemini`
-  sur un dossier projet local ; les logs reviennent dans l'interface.
-- **Vérification croisée** — après exécution, l'agent opposé (Codex ↔ Claude Code) relit
-  les fichiers réels et rend un verdict PASS/FAIL par critère, directement dans le fil.
+## IA disponibles
 
-## Le conseil — connecteurs
+Le roster par défaut utilise exclusivement les authentifications des CLI
+officielles déjà liées aux abonnements ou à OAuth.
 
-Council Chat n'utilise **que des CLI officiels et des modèles locaux**. Pas de
-scraping web, pas de contournement de détection, pas de risque de bannissement.
+| Agent | Connexion | Chargé par défaut |
+|---|---|---:|
+| **Claude** | `claude -p`, abonnement Claude | oui |
+| **Codex** | `codex exec`, abonnement ChatGPT | oui |
+| **Gemini** | `agy`, abonnement/OAuth Antigravity | oui |
+| **Kimi** | `kimi --print`, OAuth Kimi Code | oui |
+| **boby-local** | serveur vLLM privé | seulement si `BOBY_LOCAL_VLLM_URL` est défini |
+| **Ollama** | daemon local | seulement si `BOBY_ENABLE_OLLAMA=1` ou `OLLAMA_MODEL` est défini |
+| **Mock** | connecteur déterministe | tests uniquement, masqué de l’interface |
 
-| Connecteur | Voie | Statut |
-|---|---|---|
-| **Claude** | CLI officiel `claude` (mode `-p`) | stable |
-| **Codex** | CLI officiel `codex` (mode `exec`, sandbox read-only en chat) | stable |
-| **Gemini** | CLI officiel `gemini` (`@google/gemini-cli`) | stable |
-| **Kimi** | CLI officiel `kimi` (Moonshot, mode `--print`) | stable |
-| **Ollama** | modèles locaux (Llama, Qwen, Mistral…) via `localhost:11434` | stable, local |
-| **DeepSeek** | modèle `deepseek-r1` servi en local par Ollama | stable, local |
-| **Mock** | connecteur factice déterministe | dev / tests |
+Les anciens adaptateurs HTTP/API peuvent rester dans l’historique du dépôt,
+mais ils ne sont pas instanciés par `connectors/registry.ts`.
 
-> Le choix « tout en CLI officiel » a remplacé une première piste de connecteurs
-> web automatisés. Le détail honnête de cette décision est dans
-> [`docs/CONNECTORS.md`](docs/CONNECTORS.md).
-
-## Démarrage rapide
+## Démarrage
 
 ```bash
 cd ~/council-chat
 npm install
-npm run dev          # backend + UI ; ouvre http://localhost:5173
+npm run dev
 ```
 
-Pré-requis et configuration des CLI : [`docs/INSTALL.md`](docs/INSTALL.md).
-Mode d'emploi complet (avec un exemple débat → exécution) : [`docs/USAGE.md`](docs/USAGE.md).
+Interface : `http://localhost:5173`  
+Backend : `http://127.0.0.1:8787`
 
-## Sécurité
+Avant le premier lancement, configure uniquement les CLI que tu utilises :
+[`docs/INSTALL.md`](docs/INSTALL.md).
 
-- Le serveur n'écoute que sur `127.0.0.1`.
-- Les secrets éventuels passent par le **Keychain macOS** ; jamais de fichier en clair, jamais dans le repo.
-- L'**executor** ne travaille que dans les dossiers d'une **allowlist** explicite,
-  lance `claude` en `--permission-mode acceptEdits`, `codex` en sandbox
-  `workspace-write` et `gemini` en `--approval-mode auto_edit` — **jamais** de
-  contournement des permissions.
-- Aucun work order n'est exécuté sans **validation humaine**.
+## Validation
+
+```bash
+npm run check      # TypeScript strict
+npm test           # suites node:test isolées
+npm run build      # build Vite
+npm run smoke      # parcours backend minimal avec le mock
+```
+
+La CI exécute le typecheck, les tests et le build sur chaque branche et chaque
+pull request.
+
+## Sécurité et maîtrise des coûts
+
+- `OPENAI_API_KEY` et `ANTHROPIC_API_KEY` ne sont jamais transmis aux CLI du
+  conseil ; elles utilisent leur propre authentification d’abonnement.
+- Aucun fallback silencieux vers OpenRouter ou une API payante n’est présent
+  dans le roster principal.
+- Le contexte conversationnel envoyé à chaque modèle est borné par défaut à
+  48 000 caractères et 24 tours ; les originaux restent en base.
+- Les écritures projet sont limitées par allowlist, sandbox, approbation humaine
+  et journaux d’audit.
+- Les modèles locaux sont opt-in : un service absent ne ralentit pas le
+  démarrage ni les vérifications de santé.
 
 ## Documentation
 
 | Fichier | Contenu |
 |---|---|
-| [`docs/INSTALL.md`](docs/INSTALL.md) | Installation et configuration des CLI |
-| [`docs/USAGE.md`](docs/USAGE.md) | Mode d'emploi + exemple débat → exécution |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Couches, schéma, carte des fichiers |
-| [`docs/CONNECTORS.md`](docs/CONNECTORS.md) | Connecteurs, limites, décisions honnêtes |
-| [`docs/work_order.schema.json`](docs/work_order.schema.json) | Schéma JSON du work order |
-| [`docs/CODEX_AUDIT_REQUEST.md`](docs/CODEX_AUDIT_REQUEST.md) | Demande d'audit croisé pour Codex |
+| [`docs/INSTALL.md`](docs/INSTALL.md) | installation et authentification des CLI |
+| [`docs/USAGE.md`](docs/USAGE.md) | utilisation du workspace |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | architecture serveur et interface |
+| [`docs/CONNECTORS.md`](docs/CONNECTORS.md) | connecteurs, limites et sécurité |
+| [`docs/work_order.schema.json`](docs/work_order.schema.json) | contrat des ordres de travail |
 
-## Statut
+## Stack
 
-MVP fonctionnel — version `0.1.0`. Stack : Node.js / TypeScript, Fastify + WebSocket,
-React + Vite, SQLite (`node:sqlite`), logs JSONL.
+Node.js 22 · TypeScript strict · Fastify · WebSocket · React · Vite · SQLite ·
+FTS5 · journaux JSONL.
