@@ -9,17 +9,16 @@
 //   - run(ctx) lance la pipeline en async tâche de fond.
 //   - Chaque phase est isolée dans une fonction `phaseX()` qui :
 //       1) publie `phase.start`
-//       2) fait son travail (subprocess Python existant ou TS natif)
+//       2) fait son travail (extract local, connecteurs CLI, puis training local)
 //       3) parse le JSONL produit et insère dans la table fille
-//       4) publie `phase.end` + métrique de coût
+//       4) publie `phase.end` + métriques de qualité et d’appels
 //   - Annulation coopérative : AbortController stocké dans
 //     `activeControllers`. cancel(runId) le fire.
 //   - Mode "test" / "skipTraining" / "skipEval" : pipeline tronqué pour
 //     valider le câblage sans cramer du GPU.
 //
-// Choix pragmatique : on garde les scripts Python existants comme
-// subprocess pour les phases extract/teachers/judge/eval (rewriting en TS
-// est un suivi). Le job runner les WRAPPE en lisant leurs sorties JSONL.
+// Seule l’extraction de dataset reste un script Python local. Les professeurs
+// et juges passent par les connecteurs d’abonnement bornés du workspace.
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -54,6 +53,7 @@ import {
   judgeSubscriptionResponses,
   toJsonl,
   type ClassroomProblemRecord,
+  type ConnectorResolver,
   type SubscriptionResponseRecord,
 } from "../classroom/subscription_pipeline.ts";
 
@@ -76,6 +76,7 @@ interface PhaseCtx {
   repoRoot: string;
   signal: AbortSignal;
   pod: PodRunner;
+  resolver?: ConnectorResolver;
 }
 
 function maxCallsFor(config: ClassroomConfig): number {
@@ -99,7 +100,7 @@ function emitLog(runId: string, message: string, level: "info" | "warn" | "error
 }
 
 /**
- * Exécute un script Python local (extract/teachers/judge/eval) et
+ * Exécute un script Python local d’extraction et
  * retourne le contenu de stdout. Stream les lignes log côté WS.
  */
 async function runPython(
@@ -222,6 +223,7 @@ async function phaseTeachers(
     teacherIds: ctx.config.teachers,
     maxCalls: teacherLimit,
     signal: ctx.signal,
+    resolver: ctx.resolver,
     onEvent: (event) => emitLog(ctx.runId, event.message, event.level),
   });
   if (result.responses.length === 0) {
@@ -273,6 +275,7 @@ async function phaseJudge(
     judgeIds: ctx.config.judges,
     maxCalls,
     signal: ctx.signal,
+    resolver: ctx.resolver,
     onEvent: (event) => emitLog(ctx.runId, event.message, event.level),
   });
   if (result.judgments.length === 0) {
@@ -315,7 +318,7 @@ async function phaseJudge(
 async function phaseFilter(ctx: PhaseCtx, sftPath: string, pairsPath: string): Promise<void> {
   emitPhaseStart(ctx.runId, "filter");
   const t0 = Date.now();
-  // judge_filter écrit déjà les datasets ; ici on les enregistre comme assets DB.
+  // Les datasets construits par le jury CLI sont enregistrés comme assets DB.
   const sft = await readJsonl<unknown>(sftPath);
   const pairs = await readJsonl<unknown>(pairsPath);
   insertDataset({ runId: ctx.runId, kind: "sft", path: sftPath, nRows: sft.length, sha256: null, meta: {} });
@@ -385,6 +388,8 @@ export interface StartClassroomInput {
   repoRoot?: string;
   /** Pod runner injectable (pour tests). */
   pod?: PodRunner;
+  /** Résolution de connecteurs injectable, sans réseau, pour les tests. */
+  resolver?: ConnectorResolver;
 }
 
 export function startClassroomRun(input: StartClassroomInput): ClassroomRun {
@@ -407,6 +412,7 @@ export function startClassroomRun(input: StartClassroomInput): ClassroomRun {
       repoRoot: input.repoRoot ?? process.cwd(),
       signal: ctrl.signal,
       pod: input.pod ?? new PodRunner({ repoRoot: input.repoRoot ?? process.cwd() }),
+      resolver: input.resolver,
     };
 
     try {
