@@ -1,0 +1,86 @@
+name: workspace-ui-cleanup-once
+
+on:
+  push:
+    branches:
+      - agent/workspace-refactor-stabilize
+    paths:
+      - .github/workflows/workspace-ui-cleanup-once.yml
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/workspace-refactor-stabilize
+          fetch-depth: 0
+
+      - name: Clean workspace status UI
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path("src/web/components/claude/ClaudeShell.tsx")
+          text = path.read_text()
+
+          replacements = [
+              (
+                  '  const visibleConnectors = props.connectors.filter((connector) => connector.enabled);\n'
+                  '  const okCount = visibleConnectors.filter((connector) => connector.health?.ok).length;\n'
+                  '  const total = visibleConnectors.length;\n'
+                  '  const health = total > 0 ? okCount / total : 0;',
+                  '  const visibleConnectors = props.connectors.filter(\n'
+                  '    (connector) => connector.enabled && connector.hideFromCouncil !== true,\n'
+                  '  );\n'
+                  '  const probedConnectors = visibleConnectors.filter((connector) => connector.health !== null);\n'
+                  '  const okCount = probedConnectors.filter((connector) => connector.health?.ok).length;\n'
+                  '  const total = visibleConnectors.length;\n'
+                  '  const probedTotal = probedConnectors.length;\n'
+                  '  const health = probedTotal > 0 ? okCount / probedTotal : 0;',
+              ),
+              (
+                  '              <div className="bclaude__stat-k">contexte</div>',
+                  '              <div className="bclaude__stat-k">session</div>',
+              ),
+              (
+                  '              <div className="bclaude__stat-k">agents</div>\n'
+                  '              <div className="bclaude__stat-v">{okCount}/{total}</div>',
+                  '              <div className="bclaude__stat-k">agents disponibles</div>\n'
+                  '              <div className="bclaude__stat-v">{total}</div>',
+              ),
+              (
+                  '              <div className="bclaude__kv"><dt>IA connectées</dt><dd>{okCount} / {total}</dd></div>',
+                  '              <div className="bclaude__kv"><dt>IA disponibles</dt><dd>{total}</dd></div>\n'
+                  '              <div className="bclaude__kv"><dt>IA vérifiées</dt><dd>{okCount} / {probedTotal}</dd></div>',
+              ),
+              (
+                  '  const agents = props.connectors.filter((connector) => connector.enabled);',
+                  '  const agents = props.connectors.filter(\n'
+                  '    (connector) => connector.enabled && connector.hideFromCouncil !== true,\n'
+                  '  );',
+              ),
+          ]
+
+          for old, new in replacements:
+              count = text.count(old)
+              if count != 1:
+                  raise SystemExit(f"replacement target count={count}: {old[:80]!r}")
+              text = text.replace(old, new)
+
+          path.write_text(text)
+          PY
+
+      - name: Remove one-shot workflow and commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/workspace-ui-cleanup-once.yml
+          git add src/web/components/claude/ClaudeShell.tsx
+          git commit -m "fix(workspace): hide internal agents and clarify health status"
+          git push origin HEAD:agent/workspace-refactor-stabilize
