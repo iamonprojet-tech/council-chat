@@ -57,9 +57,8 @@ le participant de chat.
 
 ### Gemini — Antigravity CLI `agy`
 
-Les comptes individuels utilisent désormais Antigravity CLI, pas l’ancien
-binaire `gemini`. Installe-le depuis le dépôt ou la documentation officielle,
-puis :
+Les comptes individuels utilisent Antigravity CLI, pas l’ancien binaire
+`gemini`. Installe-le depuis le dépôt ou la documentation officielle, puis :
 
 ```bash
 agy
@@ -101,6 +100,10 @@ Puis dans `.env` :
 BOBY_ENABLE_OLLAMA=1
 OLLAMA_MODEL=llama3.2
 ```
+
+`OLLAMA_MODEL` choisit le modèle mais n’active pas le connecteur. Le flag
+`BOBY_ENABLE_OLLAMA=1` est obligatoire afin qu’une valeur de modèle oubliée ne
+ralentisse pas le workspace.
 
 ### Serveur vLLM privé
 
@@ -156,6 +159,15 @@ Dans **Réglages**, lance ensuite le health-check du connecteur souhaité. Les
 agents non sondés restent sélectionnables ; un échec réel les rend indisponibles
 jusqu’à correction ou réactivation.
 
+Pour une revue indépendante du diff avec les deux abonnements principaux :
+
+```bash
+npm run review:workspace -- --base main
+```
+
+La revue n’utilise aucune clé API et bloque la livraison en présence d’un finding
+CRITICAL ou HIGH. Elle complète les tests ; elle ne les remplace pas.
+
 ## Dépannage
 
 | Symptôme | Cause probable / action |
@@ -165,7 +177,7 @@ jusqu’à correction ou réactivation.
 | Codex utilise une clé API | retirer `OPENAI_API_KEY` du service ; utiliser le login ChatGPT du CLI |
 | Gemini indisponible | utiliser `agy`, vérifier la version et refaire le login OAuth |
 | Kimi non configuré | lancer `kimi`, puis `/login` |
-| Ollama absent de l’interface | définir `BOBY_ENABLE_OLLAMA=1` ou `OLLAMA_MODEL` |
+| Ollama absent de l’interface | définir `BOBY_ENABLE_OLLAMA=1` puis redémarrer Boby |
 | Modèle Ollama absent | `ollama pull <modèle>` |
 | `boby-local` absent | définir `BOBY_LOCAL_VLLM_URL` |
 | Port 8787 occupé | changer `COUNCIL_PORT` |
