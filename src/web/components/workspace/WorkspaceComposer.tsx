@@ -48,14 +48,17 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
     () => visibleWorkspaceConnectors(props.connectors),
     [props.connectors],
   );
-
+  const availableConnectors = useMemo(
+    () => connectors.filter((connector) => connectorState(connector) !== "down"),
+    [connectors],
+  );
   const selectedConnectors = useMemo(
-    () => connectors.filter((connector) => props.selected.includes(connector.id)),
-    [connectors, props.selected],
+    () => availableConnectors.filter((connector) => props.selected.includes(connector.id)),
+    [availableConnectors, props.selected],
   );
 
-  const allSelected = connectors.length > 0
-    && connectors.every((connector) => props.selected.includes(connector.id));
+  const allSelected = availableConnectors.length > 0
+    && availableConnectors.every((connector) => props.selected.includes(connector.id));
   const trimmedText = text.trim();
   const localCommand = trimmedText.match(LOCAL_COMMAND);
   const canSubmit = Boolean(trimmedText)
@@ -67,6 +70,16 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
     if (selectedConnectors.some((connector) => connector.id === props.judgeId)) return;
     props.onJudge(selectedConnectors[0]?.id ?? "");
   }, [props.mode, props.judgeId, props.onJudge, selectedConnectors]);
+
+  const selectAvailable = (): void => {
+    const targetSelected = !allSelected;
+    const availableIds = new Set(availableConnectors.map((connector) => connector.id));
+    for (const connector of connectors) {
+      const shouldBeSelected = targetSelected && availableIds.has(connector.id);
+      const isSelected = props.selected.includes(connector.id);
+      if (shouldBeSelected !== isSelected) props.onToggle(connector.id);
+    }
+  };
 
   const submit = (): void => {
     const prompt = text.trim();
@@ -135,11 +148,12 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
           <button
             type="button"
             className={`ws-action ${allSelected ? "ws-action--selected" : "ws-action--quiet"}`}
-            onClick={props.onSelectAll}
-            disabled={props.busy || connectors.length === 0}
+            onClick={selectAvailable}
+            disabled={props.busy || availableConnectors.length === 0}
             aria-pressed={allSelected}
+            title="Sélectionner uniquement les IA disponibles"
           >
-            {allSelected ? "Désélectionner" : "Toutes les IA"}
+            {allSelected ? "Désélectionner" : "Toutes disponibles"}
           </button>
         </div>
       </div>
@@ -155,7 +169,7 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
               type="button"
               className={`ws-agent-chip ${selected ? "ws-agent-chip--active" : ""}`}
               onClick={() => props.onToggle(connector.id)}
-              disabled={!available || props.busy}
+              disabled={props.busy || (!available && !selected)}
               title={connector.health?.detail ?? `${connector.kind} · état non vérifié`}
               aria-pressed={selected}
             >
