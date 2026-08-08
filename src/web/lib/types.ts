@@ -96,6 +96,7 @@ export interface ConnectorInfo {
   supportsGroupDebate: boolean;
   supportsStreaming: boolean;
   enabled: boolean;
+  hideFromCouncil?: boolean;
   health: HealthStatus | null;
 }
 
