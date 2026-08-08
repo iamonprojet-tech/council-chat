@@ -1,18 +1,15 @@
 # CI bloquante — typecheck + tests + build.
 #
-# Créée le 2026-05-29 (audit frontier P0). Avant : AUCUN job ne lançait tsc
-# ni les tests sur PR → 855 cases / 73 fichiers ne tournaient jamais, et des
-# régressions réelles (ordering telegram, sortie claude tronquée, tests
-# périmés) dormaient en silence. Ces 3 jobs sont marqués required.
+# Les branches de travail sont contrôlées par l'événement pull_request. Seuls
+# main/master relancent la CI sur push : cela évite de payer deux runners pour
+# chaque commit d'une PR tout en gardant la branche principale protégée.
 #
 # Actions tierces PINNÉES PAR SHA (jamais par tag) — cf. AGENTS.md §5.
 name: ci
 
 on:
   push:
-    branches-ignore:
-      - 'gh-pages'
-      - 'dependabot/**'
+    branches: [main, master]
   pull_request:
     branches: [main, master]
   workflow_dispatch:
@@ -21,13 +18,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
     name: Typecheck (tsc)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -42,13 +40,13 @@ jobs:
         run: npm run check
 
   test:
-    name: Tests (node:test, 21 dossiers)
+    name: Tests (node:test)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       # Les tests [integration] filesystem spawnent un vrai serveur MCP via npx
       # (réseau registry npm) → impossible sur le runner hosted. Skip en CI ;
-      # ils tournent sur le VPS où le serveur est dispo. La logique pure
-      # (defaultHint, safety patterns, isolation pool) reste testée.
+      # ils tournent sur le VPS où le serveur est disponible.
       SKIP_FS_INTEGRATION: '1'
     steps:
       - name: Checkout
@@ -66,6 +64,7 @@ jobs:
   build:
     name: Build web (vite)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
