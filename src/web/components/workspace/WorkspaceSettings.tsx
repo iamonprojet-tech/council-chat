@@ -1,0 +1,216 @@
+import { useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  FolderLock,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  TerminalSquare,
+  XCircle,
+} from "lucide-react";
+
+import type { Settings } from "../../lib/api.ts";
+import type { ConnectorInfo } from "../../lib/types.ts";
+
+interface WorkspaceSettingsProps {
+  connectors: ConnectorInfo[];
+  settings: Settings | null;
+  onKill: (id: string, killed: boolean) => Promise<void> | void;
+  onRefresh: () => Promise<void> | void;
+  onAddRoot: (path: string) => Promise<void> | void;
+  onToggleVerify: () => Promise<void> | void;
+  onLogout: () => Promise<void> | void;
+}
+
+function connectorSource(connector: ConnectorInfo): string {
+  if (connector.kind === "cli") return "Abonnement / OAuth via CLI officielle";
+  if (connector.id === "boby-local") return "Serveur vLLM local";
+  if (connector.id.startsWith("ollama")) return "Modèle local Ollama";
+  return "Connexion locale";
+}
+
+export function WorkspaceSettings(props: WorkspaceSettingsProps): React.ReactElement {
+  const [rootPath, setRootPath] = useState("");
+  const [busyConnector, setBusyConnector] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [addingRoot, setAddingRoot] = useState(false);
+  const roots = props.settings?.allowedRoots ?? [];
+  const enabledCount = useMemo(
+    () => props.connectors.filter((connector) => connector.enabled).length,
+    [props.connectors],
+  );
+
+  const toggleConnector = async (connector: ConnectorInfo): Promise<void> => {
+    setBusyConnector(connector.id);
+    try {
+      await props.onKill(connector.id, connector.enabled);
+    } finally {
+      setBusyConnector(null);
+    }
+  };
+
+  const refresh = async (): Promise<void> => {
+    setRefreshing(true);
+    try {
+      await props.onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const addRoot = async (): Promise<void> => {
+    const path = rootPath.trim();
+    if (!path || addingRoot) return;
+    setAddingRoot(true);
+    try {
+      await props.onAddRoot(path);
+      setRootPath("");
+    } finally {
+      setAddingRoot(false);
+    }
+  };
+
+  return (
+    <div className="workspace-settings">
+      <header className="workspace-content-header">
+        <div>
+          <div className="ws-eyebrow">Configuration sûre</div>
+          <h1>Réglages du workspace</h1>
+          <p>Uniquement les abonnements CLI officiels et les modèles locaux explicitement activés.</p>
+        </div>
+        <button
+          type="button"
+          className="ws-action ws-action--quiet"
+          onClick={() => void refresh()}
+          disabled={refreshing}
+        >
+          <RefreshCw size={15} className={refreshing ? "ws-spin" : ""} />
+          {refreshing ? "Vérification…" : "Vérifier les connexions"}
+        </button>
+      </header>
+
+      <section className="ws-settings-card ws-settings-card--policy">
+        <div className="ws-settings-card__icon"><ShieldCheck size={22} /></div>
+        <div>
+          <h2>Mode abonnements uniquement</h2>
+          <p>
+            Boby ne charge aucun connecteur HTTP facturé à l’appel. Claude, Codex,
+            Gemini et Kimi utilisent leurs CLI officielles. Les clés OpenAI et
+            Anthropic sont retirées de l’environnement transmis aux processus.
+          </p>
+        </div>
+        <span className="ws-policy-badge">ACTIF</span>
+      </section>
+
+      <section className="ws-settings-section">
+        <div className="ws-settings-section__head">
+          <div>
+            <h2>Agents</h2>
+            <p>{enabledCount}/{props.connectors.length} activés. Un agent désactivé reste visible pour pouvoir être réactivé.</p>
+          </div>
+        </div>
+        <div className="ws-connector-grid">
+          {props.connectors.map((connector) => {
+            const healthy = connector.health?.ok === true;
+            const unknown = connector.health === null;
+            return (
+              <article key={connector.id} className={`ws-connector ${connector.enabled ? "" : "ws-connector--disabled"}`}>
+                <div className="ws-connector__status">
+                  {healthy ? <CheckCircle2 size={18} /> : <XCircle size={18} />}
+                </div>
+                <div className="ws-connector__body">
+                  <div className="ws-connector__title">
+                    <strong>{connector.displayName}</strong>
+                    <span>{connector.kind.toUpperCase()}</span>
+                  </div>
+                  <p>{connectorSource(connector)}</p>
+                  <small>
+                    {unknown
+                      ? "État non vérifié"
+                      : connector.health?.detail ?? "Connexion indisponible"}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className={`ws-switch ${connector.enabled ? "ws-switch--on" : ""}`}
+                  onClick={() => void toggleConnector(connector)}
+                  disabled={busyConnector === connector.id}
+                  aria-label={`${connector.enabled ? "Désactiver" : "Activer"} ${connector.displayName}`}
+                  aria-pressed={connector.enabled}
+                >
+                  <span />
+                </button>
+              </article>
+            );
+          })}
+          {props.connectors.length === 0 && (
+            <div className="ws-settings-empty">
+              <TerminalSquare size={22} /> Aucun connecteur trouvé. Installe et connecte au moins une CLI officielle.
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="ws-settings-section">
+        <div className="ws-settings-section__head">
+          <div>
+            <h2>Dossiers autorisés</h2>
+            <p>Claude Code, Codex et les exécutants ne peuvent écrire que dans cette allowlist.</p>
+          </div>
+          <FolderLock size={20} />
+        </div>
+        <div className="ws-root-list">
+          {roots.map((root) => <code key={root}>{root}</code>)}
+          {roots.length === 0 && <span>Aucun dossier autorisé.</span>}
+        </div>
+        <div className="ws-root-form">
+          <input
+            value={rootPath}
+            onChange={(event) => setRootPath(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void addRoot();
+            }}
+            placeholder="/chemin/absolu/du/projet"
+            disabled={addingRoot}
+          />
+          <button
+            type="button"
+            className="ws-action ws-action--primary"
+            disabled={!rootPath.trim() || addingRoot}
+            onClick={() => void addRoot()}
+          >
+            {addingRoot ? "Ajout…" : "Autoriser"}
+          </button>
+        </div>
+      </section>
+
+      <section className="ws-settings-section">
+        <div className="ws-setting-row">
+          <div>
+            <h2>Vérification croisée automatique</h2>
+            <p>L’agent opposé relit les fichiers et rend un verdict PASS/FAIL après l’exécution.</p>
+          </div>
+          <button
+            type="button"
+            className={`ws-switch ${props.settings?.autoVerify ? "ws-switch--on" : ""}`}
+            onClick={() => void props.onToggleVerify()}
+            aria-label="Activer la vérification croisée"
+            aria-pressed={props.settings?.autoVerify ?? false}
+          >
+            <span />
+          </button>
+        </div>
+      </section>
+
+      <section className="ws-settings-section ws-settings-section--danger">
+        <div>
+          <h2>Session</h2>
+          <p>Ferme la session locale sans modifier les connexions des CLI.</p>
+        </div>
+        <button type="button" className="ws-action ws-action--danger" onClick={() => void props.onLogout()}>
+          <LogOut size={15} /> Se déconnecter
+        </button>
+      </section>
+    </div>
+  );
+}
