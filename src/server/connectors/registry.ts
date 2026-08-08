@@ -198,7 +198,11 @@ export async function connectorInfo(
   runHealth = true,
 ): Promise<ConnectorInfo> {
   let health: HealthStatus | null = null;
-  if (runHealth) {
+  // Un serveur vLLM explicitement configuré doit toujours publier son état :
+  // contrairement aux CLI abonnement, ce health-check est local, peu coûteux
+  // et confirme que la configuration opt-in pointe vers un runtime vivant.
+  const shouldRunHealth = runHealth || connector.id === "boby-local";
+  if (shouldRunHealth) {
     try {
       health = await connector.healthCheck();
     } catch (error) {
