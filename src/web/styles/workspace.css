@@ -1,0 +1,240 @@
+.ws-composer {
+  width: 100%;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border, rgba(120, 120, 120, 0.24));
+  border-radius: 16px;
+  background: var(--surface, rgba(255, 255, 255, 0.92));
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.08);
+}
+
+.dark .ws-composer {
+  background: var(--surface, rgba(32, 32, 32, 0.94));
+}
+
+.ws-composer__toolbar,
+.ws-composer__toolbar-actions,
+.ws-composer__agents,
+.ws-composer__options,
+.ws-composer__foot {
+  display: flex;
+  align-items: center;
+}
+
+.ws-composer__toolbar {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ws-composer__toolbar-actions,
+.ws-composer__agents,
+.ws-composer__options {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ws-composer__mode {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.ws-composer__mode-label {
+  color: var(--fg-muted, #777);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ws-action,
+.ws-agent-chip {
+  appearance: none;
+  border: 1px solid var(--border, rgba(120, 120, 120, 0.25));
+  border-radius: 10px;
+  background: var(--surface-2, transparent);
+  color: var(--fg, inherit);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.ws-action {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.ws-action:hover:not(:disabled),
+.ws-agent-chip:hover:not(:disabled) {
+  border-color: var(--primary, #7a5cff);
+  transform: translateY(-1px);
+}
+
+.ws-action:disabled,
+.ws-agent-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.ws-action--quiet {
+  background: transparent;
+}
+
+.ws-action--selected,
+.ws-action--primary {
+  border-color: var(--primary, #7a5cff);
+  background: var(--primary, #7a5cff);
+  color: var(--primary-fg, #fff);
+}
+
+.ws-action--danger {
+  border-color: var(--danger, #c74848);
+  background: var(--danger, #c74848);
+  color: #fff;
+}
+
+.ws-composer__agents {
+  padding: 2px 0;
+}
+
+.ws-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.ws-agent-chip--active {
+  border-color: color-mix(in srgb, var(--primary, #7a5cff) 72%, transparent);
+  background: color-mix(in srgb, var(--primary, #7a5cff) 13%, transparent);
+}
+
+.ws-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--fg-muted, #888);
+}
+
+.ws-status-dot--ok {
+  background: var(--success, #2f9d62);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success, #2f9d62) 14%, transparent);
+}
+
+.ws-status-dot--down {
+  background: var(--danger, #c74848);
+}
+
+.ws-composer__empty {
+  color: var(--fg-muted, #777);
+  font-size: 12px;
+}
+
+.ws-composer__options {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2, rgba(128, 128, 128, 0.08));
+}
+
+.ws-composer__options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted, #777);
+  font-size: 12px;
+}
+
+.ws-composer__options select {
+  min-height: 32px;
+  border: 1px solid var(--border, rgba(120, 120, 120, 0.25));
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  color: var(--fg, #222);
+  padding: 0 8px;
+}
+
+.dark .ws-composer__options select {
+  background: var(--surface, #252525);
+}
+
+.ws-composer__input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.ws-composer__input-row textarea {
+  width: 100%;
+  min-height: 76px;
+  max-height: 220px;
+  resize: vertical;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  outline: none;
+  background: var(--surface-2, rgba(128, 128, 128, 0.08));
+  color: var(--fg, #222);
+  padding: 12px 13px;
+  font: inherit;
+  line-height: 1.45;
+}
+
+.ws-composer__input-row textarea:focus {
+  border-color: var(--primary, #7a5cff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary, #7a5cff) 12%, transparent);
+}
+
+.ws-composer__input-row textarea::placeholder {
+  color: var(--fg-subtle, #999);
+}
+
+.ws-composer__foot {
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--fg-subtle, #929292);
+  font-size: 10.5px;
+}
+
+@media (max-width: 760px) {
+  .ws-composer {
+    padding: 10px;
+    border-radius: 13px;
+  }
+
+  .ws-composer__toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .ws-composer__toolbar-actions {
+    width: 100%;
+  }
+
+  .ws-composer__toolbar-actions .ws-action {
+    flex: 1;
+  }
+
+  .ws-composer__input-row {
+    grid-template-columns: 1fr;
+  }
+
+  .ws-composer__input-row > .ws-action {
+    width: 100%;
+  }
+
+  .ws-composer__foot {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+}
