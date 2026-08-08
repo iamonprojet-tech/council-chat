@@ -39,8 +39,12 @@ export interface ClassroomConfig {
   teachers: string[];
   /** Connector ids d'abonnement utilisés comme juges indépendants. */
   judges: string[];
-  /** Plafond dur d'invocations CLI sur la session complète. */
-  maxCalls: number;
+  /**
+   * Plafond dur d'invocations CLI sur la session complète.
+   * Optionnel pour relire les anciennes sessions ; le runner calcule alors le
+   * minimum requis à partir du cursus au lieu de laisser les appels illimités.
+   */
+  maxCalls?: number;
   /**
    * Ancien champ conservé uniquement pour relire les sessions historiques.
    * Le pipeline subscription-only l'ignore et n'autorise aucune dépense API.
