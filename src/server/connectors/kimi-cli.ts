@@ -1,7 +1,7 @@
 // Tier 1 — connecteur Kimi via le CLI officiel `kimi` (Moonshot).
-// Mode non-interactif : `kimi --print --output-format stream-json --prompt …`.
-// Auth : login OAuth « Kimi Code » (ou clé API) configuré une fois via
-// `kimi` puis `/login`. Pas de scraping, pas de triche.
+// Mode non-interactif : `kimi --print --output-format stream-json`.
+// Auth : session OAuth « Kimi Code » configurée une fois via `kimi` puis
+// `/login`. Aucune variable de clé Kimi/Moonshot n'est transmise au processus.
 //
 // L'invocation, le profil sans outil et le parsing stream-json sont validés
 // contre la session Kimi configurée sur le VPS (canari 2026-07-27).
@@ -16,15 +16,14 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
-import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
+import { cliAvailable, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.KIMI_CLI || "kimi";
-// Modèle épinglé : sans `-m`, kimi suit `default_model` de ~/.kimi/config.toml
-// (= kimi-code/kimi-for-coding, K2.7) → le membre Kimi ne tournait pas sur K3.
-// Clé telle que déclarée dans ce config. Override via KIMI_CLI_MODEL.
+// Modèle épinglé : sans `-m`, kimi suit `default_model` de ~/.kimi/config.toml.
+// Override côté Boby via KIMI_CLI_MODEL ; cette variable n'est pas transmise au
+// processus enfant afin de ne pas ouvrir un canal de secrets provider.
 const CLI_MODEL = process.env.KIMI_CLI_MODEL || "kimi-code/k3";
-// Idem claude-cli.ts : sous override, pas d'identité "K3" inventée.
 const MODEL_LABEL = CLI_MODEL === "kimi-code/k3" ? "Kimi K3" : CLI_MODEL;
 
 export function getKimiChatAgentPath(): string {
@@ -61,10 +60,10 @@ export async function assertNoKimiPlugins(
 }
 
 export function buildKimiCliEnv(): NodeJS.ProcessEnv {
-  const env = safeEnv(ENV_PROFILES.kimi);
-  // Le fichier agent impose tools:[] + subagents:{} et est donc plus
-  // restrictif que l'agent par défaut. La version 1.49.0 installée prend
-  // nativement `--agent-file`; aucun drapeau expérimental global n'est requis.
+  // `safeEnv()` sans profil provider transmet uniquement PATH/HOME/locale.
+  // L'authentification provient donc obligatoirement des fichiers OAuth du CLI,
+  // jamais de KIMI_API_KEY, MOONSHOT_API_KEY ou d'une clé oubliée sur le VPS.
+  const env = safeEnv();
   env.KIMI_DISABLE_TELEMETRY = "1";
   env.KIMI_CODE_NO_AUTO_UPDATE = "1";
   env.KIMI_DISABLE_CRON = "1";
@@ -124,17 +123,11 @@ export class KimiCliConnector implements Connector {
     // Répertoire 0700 unique : aucune configuration ou skill de projet placé
     // dans un /tmp partagé ne peut être découvert par le CLI.
     const workDir = await mkdtemp(join(tmpdir(), "boby-kimi-chat-"));
-    let r: Awaited<ReturnType<typeof runCli>>;
+    let result: Awaited<ReturnType<typeof runCli>>;
     try {
-      r = await runCli(
+      result = await runCli(
         CLI,
-        // Kimi n'expose pas de niveau high/medium : `--thinking` active son
-        // raisonnement maximal disponible pour le modèle sélectionné.
         buildKimiCliArgs(workDir),
-        // Brief 1 v0.89.4 — bump 30→60s : kimi-cli stream-json + thinking
-        // bloque 25-40s sur prompts longs.
-        // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
-        // (vu en live, "Délai dépassé 60000 ms pour kimi").
         {
           input: prompt,
           timeoutMs: 120_000,
@@ -144,16 +137,16 @@ export class KimiCliConnector implements Connector {
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
-    if (/LLM not set/i.test(r.stdout) || /LLM not set/i.test(r.stderr)) {
+    if (/LLM not set/i.test(result.stdout) || /LLM not set/i.test(result.stderr)) {
       throw new Error(
         "Kimi non configuré. Lance `kimi` dans un terminal puis `/login` " +
           "(OAuth « Kimi Code ») une fois.",
       );
     }
-    const { answer, thinking } = extractKimiAnswerAndThinking(r.stdout);
-    if (!answer && r.code !== 0) {
+    const { answer, thinking } = extractKimiAnswerAndThinking(result.stdout);
+    if (!answer && result.code !== 0) {
       throw new Error(
-        `kimi CLI a échoué (code ${r.code}) : ${(r.stderr || r.stdout).slice(0, 300)}`,
+        `kimi CLI a échoué (code ${result.code}) : ${(result.stderr || result.stdout).slice(0, 300)}`,
       );
     }
     yield { delta: answer, thinking: thinking || undefined };
@@ -164,7 +157,7 @@ export class KimiCliConnector implements Connector {
     return ok
       ? {
           ok: true,
-          detail: `CLI \`${CLI}\` disponible (thinking activé). (Login : \`kimi\` puis \`/login\` si non fait.)`,
+          detail: `CLI \`${CLI}\` disponible, environnement OAuth-only. (Login : \`kimi\` puis \`/login\` si nécessaire.)`,
         }
       : {
           ok: false,
@@ -178,31 +171,27 @@ export function extractKimiAnswer(stdout: string): string {
   return extractKimiAnswerAndThinking(stdout).answer;
 }
 
-/**
- * PR-WIRE-5IA — extraction conjointe answer + thinking pour Kimi K2.x/K3.
- * Kimi émet en stream-json : { role:"assistant", content:[{type:"think",...},{type:"text",...}] }
- * On capture les deux types.
- */
+/** Extraction conjointe answer + thinking pour Kimi K2.x/K3. */
 export function extractKimiAnswerAndThinking(stdout: string): { answer: string; thinking: string } {
   let fromJsonText = "";
   const thinkParts: string[] = [];
   const plain: string[] = [];
   for (const line of stdout.split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    if (t.startsWith("{")) {
+    const text = line.trim();
+    if (!text) continue;
+    if (text.startsWith("{")) {
       try {
-        const ev = JSON.parse(t) as Record<string, unknown>;
-        const { text, think } = pickTextAndThink(ev);
-        if (text) fromJsonText = text;
-        if (think) thinkParts.push(think);
+        const event = JSON.parse(text) as Record<string, unknown>;
+        const picked = pickTextAndThink(event);
+        if (picked.text) fromJsonText = picked.text;
+        if (picked.think) thinkParts.push(picked.think);
         continue;
       } catch {
-        /* pas du JSON exploitable */
+        // pas du JSON exploitable
       }
     }
-    if (/^Turn(Begin|End)\(/.test(t) || t === "LLM not set") continue;
-    plain.push(t);
+    if (/^Turn(Begin|End)\(/.test(text) || text === "LLM not set") continue;
+    plain.push(text);
   }
   return {
     answer: (fromJsonText || plain.join("\n")).trim(),
@@ -210,23 +199,24 @@ export function extractKimiAnswerAndThinking(stdout: string): { answer: string; 
   };
 }
 
-function pickTextAndThink(ev: Record<string, unknown>): { text: string; think: string } {
+function pickTextAndThink(event: Record<string, unknown>): { text: string; think: string } {
   let text = "";
   let think = "";
-  if (typeof ev.text === "string") text = ev.text;
-  else if (typeof ev.content === "string") text = ev.content;
+  if (typeof event.text === "string") text = event.text;
+  else if (typeof event.content === "string") text = event.content;
 
-  if (Array.isArray(ev.content)) {
+  if (Array.isArray(event.content)) {
     const textOut: string[] = [];
     const thinkOut: string[] = [];
-    for (const raw of ev.content) {
+    for (const raw of event.content) {
       const block = raw as Record<string, unknown> | null;
       if (!block) continue;
       if (block.type === "text" && typeof block.text === "string") {
         textOut.push(block.text);
-      } else if (block.type === "think" && typeof block.text === "string") {
-        thinkOut.push(block.text);
-      } else if (block.type === "thinking" && typeof block.text === "string") {
+      } else if (
+        (block.type === "think" || block.type === "thinking")
+        && typeof block.text === "string"
+      ) {
         thinkOut.push(block.text);
       }
     }
@@ -234,10 +224,10 @@ function pickTextAndThink(ev: Record<string, unknown>): { text: string; think: s
     if (thinkOut.length > 0) think = thinkOut.join("\n");
   }
   if (!text) {
-    const message = ev.message as { content?: unknown } | undefined;
+    const message = event.message as { content?: unknown } | undefined;
     if (message && typeof message.content === "string") text = message.content;
     else {
-      const item = ev.item as { text?: unknown } | undefined;
+      const item = event.item as { text?: unknown } | undefined;
       if (item && typeof item.text === "string") text = item.text;
     }
   }
