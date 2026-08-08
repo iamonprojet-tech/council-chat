@@ -177,10 +177,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     [props.conversations, props.currentProject],
   );
   const convGroups = groupConversations(convForProject);
-  const visibleConnectors = props.connectors.filter((connector) => connector.enabled);
-  const okCount = visibleConnectors.filter((connector) => connector.health?.ok).length;
+  const visibleConnectors = props.connectors.filter(
+    (connector) => connector.enabled && connector.hideFromCouncil !== true,
+  );
+  const probedConnectors = visibleConnectors.filter((connector) => connector.health !== null);
+  const okCount = probedConnectors.filter((connector) => connector.health?.ok).length;
   const total = visibleConnectors.length;
-  const health = total > 0 ? okCount / total : 0;
+  const probedTotal = probedConnectors.length;
+  const health = probedTotal > 0 ? okCount / probedTotal : 0;
   const recent = props.activityEvents.slice(-6).reverse();
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
   const rootClass = `bclaude${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
@@ -347,12 +351,12 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
           <div className="bclaude__top-actions">
             <div className="bclaude__stat">
-              <div className="bclaude__stat-k">contexte</div>
+              <div className="bclaude__stat-k">session</div>
               <div className="bclaude__stat-v">{props.tokenCount.toLocaleString("fr-FR")}</div>
             </div>
             <div className="bclaude__stat">
-              <div className="bclaude__stat-k">agents</div>
-              <div className="bclaude__stat-v">{okCount}/{total}</div>
+              <div className="bclaude__stat-k">agents disponibles</div>
+              <div className="bclaude__stat-v">{total}</div>
             </div>
             <button
               className="bclaude__icon-btn"
@@ -435,7 +439,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               </div>
             </div>
             <dl style={{ marginTop: 16 }}>
-              <div className="bclaude__kv"><dt>IA connectées</dt><dd>{okCount} / {total}</dd></div>
+              <div className="bclaude__kv"><dt>IA disponibles</dt><dd>{total}</dd></div>
+              <div className="bclaude__kv"><dt>IA vérifiées</dt><dd>{okCount} / {probedTotal}</dd></div>
               <div className="bclaude__kv">
                 <dt>Transport</dt>
                 <dd style={{ color: props.wsConnected ? "var(--success)" : "var(--danger)" }}>
@@ -518,7 +523,9 @@ function Ring({ pct }: { pct: number }): React.ReactElement {
 }
 
 function HeroHome(props: ClaudeShellProps): React.ReactElement {
-  const agents = props.connectors.filter((connector) => connector.enabled);
+  const agents = props.connectors.filter(
+    (connector) => connector.enabled && connector.hideFromCouncil !== true,
+  );
   return (
     <div>
       <div className="stagger d1" style={{ marginBottom: 8 }}>
