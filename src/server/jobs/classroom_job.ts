@@ -80,7 +80,10 @@ interface PhaseCtx {
 
 function maxCallsFor(config: ClassroomConfig): number {
   const fallback = config.nProblems * (new Set(config.teachers).size + new Set(config.judges).size);
-  const requested = Number.isFinite(config.maxCalls) ? config.maxCalls : fallback;
+  const requested =
+  typeof config.maxCalls === "number" && Number.isFinite(config.maxCalls)
+    ? config.maxCalls
+    : fallback;
   return Math.max(1, Math.min(1_000, Math.floor(requested)));
 }
 
