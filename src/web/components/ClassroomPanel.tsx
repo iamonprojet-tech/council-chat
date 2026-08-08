@@ -1,31 +1,49 @@
-// PR-CLASS-INTEGRATION — UI Classroom : liste de runs, wizard nouveau run,
-// vue détail avec timeline + eval.
-//
-// Activation : `?classroom=1` dans l'URL (cf App.tsx). Standalone — pas
-// d'intégration dans le cockpit V3 pour ce PR (suivi).
-//
-// Backend gating : si `BOBY_CLASSROOM_ENABLED=1` est absent côté serveur,
-// les fetch retournent 404 → on affiche un message clair.
-
-import React, { useEffect, useRef, useState } from "react";
-import { RefreshCw, Plus, GraduationCap, Check, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Check,
+  GraduationCap,
+  Plus,
+  RefreshCw,
+  Square,
+  X,
+} from "lucide-react";
 
 interface ClassroomRunRow {
   id: string;
   name: string;
   status: "pending" | "running" | "completed" | "failed" | "cancelled";
   phase: string;
-  costUsd: number;
+  config?: {
+    teachers?: string[];
+    judges?: string[];
+    maxCalls?: number;
+    nProblems?: number;
+  };
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;
   error: string | null;
 }
 
+interface ConnectorOption {
+  id: string;
+  displayName: string;
+  kind: string;
+  streaming: boolean;
+}
+
 interface DetailPayload {
   ok: true;
   run: ClassroomRunRow;
-  counts: { problems: number; responses: number; judgments: number; datasets: number; adapters: number; evals: number };
+  counts: {
+    problems: number;
+    responses: number;
+    judgments: number;
+    datasets: number;
+    adapters: number;
+    evals: number;
+  };
   datasets: Array<{ id: string; kind: string; path: string; nRows: number }>;
   adapters: Array<{ id: string; stage: string; status: string; podPath: string }>;
 }
@@ -33,7 +51,12 @@ interface DetailPayload {
 interface EvalPayload {
   ok: true;
   runId: string;
-  evals: Array<{ id: string; setup: string; rating: number | null; beatsBaseline: boolean | null }>;
+  evals: Array<{
+    id: string;
+    setup: string;
+    rating: number | null;
+    beatsBaseline: boolean | null;
+  }>;
 }
 
 interface StreamEvent {
@@ -44,62 +67,75 @@ interface StreamEvent {
   level?: "info" | "warn" | "error";
   message?: string;
   ts?: string;
-  durationMs?: number;
-  costUsd?: number;
 }
 
-const PHASES = ["extract", "teachers", "judge", "filter", "train_sft", "train_dpo", "eval", "done"] as const;
+const PHASES = [
+  "extract",
+  "teachers",
+  "judge",
+  "filter",
+  "train_sft",
+  "train_dpo",
+  "eval",
+  "done",
+] as const;
 
 async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const response = await fetch(url, {
     method,
     credentials: "same-origin",
     headers: body ? { "content-type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${await res.text().catch(() => "")}`);
+  if (!response.ok) {
+    const message = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}${message ? ` : ${message}` : ""}`);
   }
-  return (await res.json()) as T;
+  return (await response.json()) as T;
 }
 
 function StatusBadge({ status }: { status: ClassroomRunRow["status"] }): React.ReactElement {
-  const color =
-    status === "completed" ? "var(--success)" :
-    status === "running" ? "var(--primary)" :
-    status === "failed" ? "var(--danger)" :
-    status === "cancelled" ? "var(--fg-muted)" : "var(--fg-muted)";
   const label =
     status === "completed" ? "Terminé" :
     status === "running" ? "En cours" :
     status === "failed" ? "Échec" :
     status === "cancelled" ? "Annulé" : "En attente";
-  return (
-    <span style={{
-      display: "inline-block", padding: "2px 8px", borderRadius: 4,
-      backgroundColor: color, color: "var(--primary-fg, #fff)", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
-    }}>{label}</span>
-  );
+  return <span className={`classroom-status classroom-status--${status}`}>{label}</span>;
 }
 
 function PhaseTimeline({ currentPhase, status }: { currentPhase: string; status: string }): React.ReactElement {
+  const currentIndex = PHASES.indexOf(currentPhase as typeof PHASES[number]);
   return (
-    <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
-      {PHASES.map((p) => {
-        const idx = PHASES.indexOf(currentPhase as typeof PHASES[number]);
-        const myIdx = PHASES.indexOf(p);
-        const done = myIdx < idx || status === "completed";
-        const active = myIdx === idx && status === "running";
-        const bg = done ? "var(--success)" : active ? "var(--primary)" : "var(--surface)";
-        const fg = done || active ? "var(--primary-fg, #fff)" : "var(--fg-muted)";
+    <div className="classroom-timeline" aria-label="Progression de la session">
+      {PHASES.map((phase, index) => {
+        const done = index < currentIndex || status === "completed";
+        const active = index === currentIndex && status === "running";
         return (
-          <div key={p} style={{
-            flex: 1, padding: "4px 6px", backgroundColor: bg, color: fg, fontSize: 10,
-            border: done || active ? "none" : "1px solid var(--border)",
-            borderRadius: 3, textAlign: "center", fontWeight: active ? 700 : 400,
-          }} title={p}>{p}</div>
+          <span
+            key={phase}
+            className={`classroom-phase${done ? " is-done" : ""}${active ? " is-active" : ""}`}
+            title={phase}
+          >
+            {phase}
+          </span>
         );
       })}
+    </div>
+  );
+}
+
+function EmptyState({ onNew }: { onNew: () => void }): React.ReactElement {
+  return (
+    <div className="classroom-empty">
+      <GraduationCap size={34} strokeWidth={1.5} />
+      <strong>Aucune session d’apprentissage</strong>
+      <span>
+        Boby peut faire travailler ses connecteurs d’abonnement comme professeurs et juges,
+        puis fabriquer un dataset vérifié sans API facturée au token.
+      </span>
+      <button type="button" className="classroom-primary" onClick={onNew}>
+        <Plus size={15} /> Créer la première session
+      </button>
     </div>
   );
 }
@@ -107,154 +143,272 @@ function PhaseTimeline({ currentPhase, status }: { currentPhase: string; status:
 function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () => void }): React.ReactElement {
   const [runs, setRuns] = useState<ClassroomRunRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const refresh = (): void => {
     setLoading(true);
     api<{ ok: boolean; runs: ClassroomRunRow[] }>("GET", "/api/classroom/runs")
-      .then((j) => { setRuns(j.runs); setErr(null); })
-      .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
+      .then((payload) => {
+        setRuns(payload.runs);
+        setError(null);
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
       .finally(() => setLoading(false));
   };
+
   useEffect(refresh, []);
 
   return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>Atelier</h2>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={refresh} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}>
-            <RefreshCw size={14} /> Rafraîchir
+    <section className="classroom-shell">
+      <header className="classroom-header">
+        <div>
+          <p className="classroom-eyebrow">Salle de classe</p>
+          <h2>Apprendre à partir des abonnements déjà connectés</h2>
+          <p>
+            Essai de l’élève, réponses des professeurs, classement JSON des juges,
+            puis création de jeux SFT et préférence.
+          </p>
+        </div>
+        <div className="classroom-actions">
+          <button type="button" onClick={refresh} disabled={loading}>
+            <RefreshCw size={15} /> Actualiser
           </button>
-          <button onClick={onNew} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "var(--primary)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
-            <Plus size={14} /> Nouvelle session
+          <button type="button" className="classroom-primary" onClick={onNew}>
+            <Plus size={15} /> Nouvelle session
           </button>
         </div>
-      </div>
-      {err && (
-        <div style={{ padding: 12, background: "var(--danger)", color: "var(--primary-fg, #fff)", borderRadius: 4, marginBottom: 16 }}>
-          Erreur : {err}<br />
-          (Vérifie que <code>BOBY_CLASSROOM_ENABLED=1</code> est positionné côté serveur.)
+      </header>
+
+      {error && (
+        <div className="classroom-error">
+          <strong>Salle indisponible.</strong> {error}
+          <br />Vérifie que <code>BOBY_CLASSROOM_ENABLED</code> n’est pas positionné à <code>0</code>.
         </div>
       )}
-      {loading && <div>Chargement…</div>}
-      {!loading && runs.length === 0 && !err && (
-        <div style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          textAlign: "center", gap: 8, padding: "48px 16px", color: "var(--fg-muted)",
-          border: "1px dashed var(--border)", borderRadius: 8,
-        }}>
-          <GraduationCap size={32} strokeWidth={1.5} />
-          <div style={{ fontWeight: 600, color: "var(--fg)" }}>Aucune session pour l'instant</div>
-          <div style={{ fontSize: 13 }}>Crée une nouvelle session pour lancer l'entraînement et l'évaluation.</div>
-        </div>
-      )}
-      <ul style={{ listStyle: "none", padding: 0 }}>
-        {runs.map((r) => (
-          <li key={r.id} onClick={() => onOpen(r.id)}
-              style={{ padding: 12, border: "1px solid var(--border)", borderRadius: 6, marginBottom: 8, cursor: "pointer" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>{r.name}</strong>
-              <StatusBadge status={r.status} />
+      {loading && <div className="classroom-loading">Chargement des sessions…</div>}
+      {!loading && runs.length === 0 && !error && <EmptyState onNew={onNew} />}
+
+      <div className="classroom-run-list">
+        {runs.map((run) => (
+          <button key={run.id} type="button" className="classroom-run" onClick={() => onOpen(run.id)}>
+            <div className="classroom-run-heading">
+              <div>
+                <strong>{run.name}</strong>
+                <span>
+                  {run.config?.nProblems ?? "?"} problèmes · plafond {run.config?.maxCalls ?? "?"} appels · {new Date(run.createdAt).toLocaleString("fr-FR")}
+                </span>
+              </div>
+              <StatusBadge status={run.status} />
             </div>
-            <div style={{ fontSize: 12, color: "var(--fg-muted)", marginTop: 4 }}>
-              phase : <code>{r.phase}</code> · coût : <strong>${r.costUsd.toFixed(4)}</strong> · {new Date(r.createdAt).toLocaleString("fr-FR")}
-            </div>
-            <PhaseTimeline currentPhase={r.phase} status={r.status} />
-          </li>
+            <PhaseTimeline currentPhase={run.phase} status={run.status} />
+          </button>
         ))}
-      </ul>
-    </div>
+      </div>
+    </section>
   );
 }
 
+function ConnectorSelector({
+  title,
+  connectors,
+  selected,
+  onToggle,
+}: {
+  title: string;
+  connectors: ConnectorOption[];
+  selected: Set<string>;
+  onToggle: (id: string) => void;
+}): React.ReactElement {
+  return (
+    <fieldset className="classroom-connectors">
+      <legend>{title}</legend>
+      {connectors.length === 0 ? (
+        <p>Aucun CLI d’abonnement disponible.</p>
+      ) : connectors.map((connector) => (
+        <label key={connector.id} className={selected.has(connector.id) ? "is-selected" : ""}>
+          <input
+            type="checkbox"
+            checked={selected.has(connector.id)}
+            onChange={() => onToggle(connector.id)}
+          />
+          <span>
+            <strong>{connector.displayName}</strong>
+            <small>{connector.id} · {connector.kind}</small>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function toggleSet(current: Set<string>, id: string): Set<string> {
+  const next = new Set(current);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
 function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void; onCancel: () => void }): React.ReactElement {
-  const [name, setName] = useState(`Session ${new Date().toISOString().slice(0, 16)}`);
-  const [teachers, setTeachers] = useState("claude,codex,gemini");
-  const [judges, setJudges] = useState("claude,gemini,kimi");
-  const [nProblems, setNProblems] = useState(5);
-  const [budgetUsd, setBudgetUsd] = useState(1);
+  const [connectors, setConnectors] = useState<ConnectorOption[]>([]);
+  const [teachers, setTeachers] = useState<Set<string>>(new Set());
+  const [judges, setJudges] = useState<Set<string>>(new Set());
+  const [name, setName] = useState(`Session ${new Date().toLocaleDateString("fr-FR")}`);
+  const [nProblems, setNProblems] = useState(3);
+  const [maxCalls, setMaxCalls] = useState(9);
+  const [testMode, setTestMode] = useState(true);
   const [skipTraining, setSkipTraining] = useState(true);
   const [skipEval, setSkipEval] = useState(true);
-  const [testMode, setTestMode] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<{ ok: boolean; connectors: ConnectorOption[] }>("GET", "/api/classroom/connectors")
+      .then((payload) => {
+        setConnectors(payload.connectors);
+        const ids = payload.connectors.map((connector) => connector.id);
+        const teacherDefaults = ids.slice(0, Math.min(2, ids.length));
+        const judgeDefaults = ids.length > 2 ? [ids[2]!] : ids.slice(0, 1);
+        setTeachers(new Set(teacherDefaults));
+        setJudges(new Set(judgeDefaults));
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+  }, []);
+
+  const minimumCalls = useMemo(
+    () => nProblems * (teachers.size + judges.size),
+    [nProblems, teachers, judges],
+  );
+
+  useEffect(() => {
+    setMaxCalls((current) => Math.max(current, minimumCalls));
+  }, [minimumCalls]);
 
   const submit = async (): Promise<void> => {
+    if (teachers.size === 0 || judges.size === 0) {
+      setError("Choisis au moins un professeur et un juge.");
+      return;
+    }
     setSubmitting(true);
-    setErr(null);
+    setError(null);
     try {
-      const res = await api<{ ok: boolean; run: ClassroomRunRow }>("POST", "/api/classroom/runs", {
+      const payload = await api<{ ok: boolean; run: ClassroomRunRow }>("POST", "/api/classroom/runs", {
         name,
         config: {
-          teachers: teachers.split(",").map((s) => s.trim()).filter(Boolean),
-          judges: judges.split(",").map((s) => s.trim()).filter(Boolean),
+          teachers: [...teachers],
+          judges: [...judges],
           nProblems,
-          budgetUsd,
+          maxCalls,
           skipTraining,
           skipEval,
           test: testMode,
         },
       });
-      onCreated(res.run.id);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      onCreated(payload.run.id);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div style={{ maxWidth: 600 }}>
-      <h2 style={{ marginTop: 0 }}>Nouvelle session Classroom</h2>
-      {err && <div style={{ padding: 12, background: "var(--danger)", color: "var(--primary-fg, #fff)", borderRadius: 4, marginBottom: 12 }}>{err}</div>}
-      <label style={{ display: "block", marginBottom: 12 }}>
-        Nom<br />
-        <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: "100%", padding: 6 }} />
+    <section className="classroom-shell classroom-wizard">
+      <button type="button" className="classroom-back" onClick={onCancel}>
+        <ArrowLeft size={15} /> Retour
+      </button>
+      <header className="classroom-header">
+        <div>
+          <p className="classroom-eyebrow">Nouvelle session</p>
+          <h2>Configurer les professeurs et le jury</h2>
+          <p>Chaque invocation consomme le quota de l’abonnement correspondant. Le plafond est dur.</p>
+        </div>
+      </header>
+
+      {error && <div className="classroom-error">{error}</div>}
+      <label className="classroom-field">
+        <span>Nom</span>
+        <input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
-      <label style={{ display: "block", marginBottom: 12 }}>
-        Profs (ids de connecteurs, séparés par des virgules)<br />
-        <input value={teachers} onChange={(e) => setTeachers(e.target.value)} style={{ width: "100%", padding: 6 }} />
-      </label>
-      <label style={{ display: "block", marginBottom: 12 }}>
-        Juges (ids de connecteurs, séparés par des virgules)<br />
-        <input value={judges} onChange={(e) => setJudges(e.target.value)} style={{ width: "100%", padding: 6 }} />
-      </label>
-      <div style={{ display: "flex", gap: 12, marginBottom: 12 }}>
-        <label style={{ flex: 1 }}>
-          Nb de problèmes<br />
-          <input type="number" min={3} value={nProblems} onChange={(e) => setNProblems(parseInt(e.target.value, 10) || 3)}
-                 style={{ width: "100%", padding: 6 }} />
+
+      <div className="classroom-selector-grid">
+        <ConnectorSelector
+          title="Professeurs"
+          connectors={connectors}
+          selected={teachers}
+          onToggle={(id) => setTeachers((current) => toggleSet(current, id))}
+        />
+        <ConnectorSelector
+          title="Juges"
+          connectors={connectors}
+          selected={judges}
+          onToggle={(id) => setJudges((current) => toggleSet(current, id))}
+        />
+      </div>
+
+      <div className="classroom-number-grid">
+        <label className="classroom-field">
+          <span>Problèmes</span>
+          <input
+            type="number"
+            min={3}
+            max={100}
+            value={nProblems}
+            onChange={(event) => setNProblems(Math.max(3, Number.parseInt(event.target.value, 10) || 3))}
+          />
         </label>
-        <label style={{ flex: 1 }}>
-          Budget USD<br />
-          <input type="number" step="0.1" min={0.1} value={budgetUsd}
-                 onChange={(e) => setBudgetUsd(parseFloat(e.target.value) || 0.1)}
-                 style={{ width: "100%", padding: 6 }} />
+        <label className="classroom-field">
+          <span>Plafond d’appels</span>
+          <input
+            type="number"
+            min={minimumCalls}
+            max={500}
+            value={maxCalls}
+            onChange={(event) => setMaxCalls(Math.max(minimumCalls, Number.parseInt(event.target.value, 10) || minimumCalls))}
+          />
+          <small>Minimum calculé : {minimumCalls}. Aucun dépassement automatique.</small>
         </label>
       </div>
-      <div style={{ marginBottom: 12 }}>
-        <label style={{ display: "block", marginBottom: 6 }}>
-          <input type="checkbox" checked={testMode} onChange={(e) => setTestMode(e.target.checked)} />
-          Mode test (passe l'entraînement + l'évaluation, plafonne nProblems/budget)
+
+      <div className="classroom-options">
+        <label>
+          <input type="checkbox" checked={testMode} onChange={(event) => setTestMode(event.target.checked)} />
+          Mode canari : 3 problèmes maximum, sans entraînement ni évaluation
         </label>
-        <label style={{ display: "block", marginBottom: 6 }}>
-          <input type="checkbox" checked={skipTraining} onChange={(e) => setSkipTraining(e.target.checked)} disabled={testMode} />
-          Passer l'entraînement (SFT + DPO)
+        <label>
+          <input
+            type="checkbox"
+            checked={skipTraining || testMode}
+            disabled={testMode}
+            onChange={(event) => setSkipTraining(event.target.checked)}
+          />
+          Produire uniquement les datasets, sans SFT/DPO GPU
         </label>
-        <label style={{ display: "block" }}>
-          <input type="checkbox" checked={skipEval} onChange={(e) => setSkipEval(e.target.checked)} disabled={testMode} />
-          Passer l'évaluation
+        <label>
+          <input
+            type="checkbox"
+            checked={skipEval || testMode}
+            disabled={testMode}
+            onChange={(event) => setSkipEval(event.target.checked)}
+          />
+          Ne pas lancer l’évaluation locale
         </label>
       </div>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={submit} disabled={submitting}
-                style={{ padding: "8px 16px", background: "var(--primary)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
-          {submitting ? "…" : "Lancer"}
+
+      <div className="classroom-summary">
+        <strong>{teachers.size}</strong> professeur(s) · <strong>{judges.size}</strong> juge(s) · jusqu’à <strong>{maxCalls}</strong> appels
+      </div>
+      <div className="classroom-actions">
+        <button type="button" onClick={onCancel}>Annuler</button>
+        <button
+          type="button"
+          className="classroom-primary"
+          disabled={submitting || connectors.length === 0}
+          onClick={submit}
+        >
+          {submitting ? "Démarrage…" : "Lancer la session"}
         </button>
-        <button onClick={onCancel} style={{ padding: "8px 16px" }}>Annuler</button>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -262,133 +416,149 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
   const [detail, setDetail] = useState<DetailPayload | null>(null);
   const [evals, setEvals] = useState<EvalPayload | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
-  const [err, setErr] = useState<string | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
 
   const refresh = (): void => {
     api<DetailPayload>("GET", `/api/classroom/runs/${runId}`)
-      .then(setDetail)
-      .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
-    api<EvalPayload>("GET", `/api/classroom/runs/${runId}/eval`).then(setEvals).catch(() => { /* */ });
+      .then((payload) => {
+        setDetail(payload);
+        setError(null);
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+    api<EvalPayload>("GET", `/api/classroom/runs/${runId}/eval`).then(setEvals).catch(() => undefined);
   };
 
   useEffect(() => {
     refresh();
     const scheme = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${scheme}://${location.host}/ws/classroom/${runId}`);
-    wsRef.current = ws;
-    ws.onmessage = (ev): void => {
+    const socket = new WebSocket(`${scheme}://${location.host}/ws/classroom/${runId}`);
+    socketRef.current = socket;
+    socket.onmessage = (frame): void => {
       try {
-        const e = JSON.parse(String(ev.data)) as StreamEvent;
-        if (e.kind === "log" && e.message) {
-          setLogs((prev) => {
-            const next = [...prev, `[${e.ts ?? ""}] ${e.message}`];
-            return next.length > 500 ? next.slice(-500) : next;
-          });
-        } else if (e.kind === "phase.start" || e.kind === "phase.end" || e.kind === "status" || e.kind === "cost" || e.kind === "done") {
-          // refresh on state transitions
+        const event = JSON.parse(String(frame.data)) as StreamEvent;
+        if (event.kind === "log" && event.message) {
+          setLogs((current) => [...current, `[${event.ts ?? ""}] ${event.message}`].slice(-500));
+        } else {
           refresh();
         }
-      } catch { /* ignore frame */ }
+      } catch {
+        // Frame inconnu : ne casse pas l’écran.
+      }
     };
-    ws.onerror = () => { /* */ };
-    return () => { try { ws.close(); } catch { /* */ } };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      try { socket.close(); } catch { /* déjà fermé */ }
+    };
   }, [runId]);
 
   const cancel = async (): Promise<void> => {
-    try { await api("POST", `/api/classroom/runs/${runId}/cancel`); refresh(); } catch { /* */ }
+    try {
+      await api("POST", `/api/classroom/runs/${runId}/cancel`);
+      refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
   };
 
-  if (err) return <div style={{ padding: 16, background: "var(--danger)", color: "var(--primary-fg, #fff)" }}>Erreur : {err}</div>;
-  if (!detail) return <div>Chargement…</div>;
-  const { run, counts } = detail;
   return (
-    <div>
-      <button onClick={onBack} style={{ marginBottom: 16 }}>← Retour</button>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h2 style={{ margin: 0 }}>{run.name}</h2>
-        <StatusBadge status={run.status} />
-      </div>
-      <div style={{ marginTop: 8, fontSize: 13, color: "var(--fg-muted)" }}>
-        id : <code>{run.id}</code> · coût : <strong>${run.costUsd.toFixed(4)}</strong> · phase : <code>{run.phase}</code>
-      </div>
-      {run.error && (
-        <div style={{ padding: 12, background: "var(--danger)", color: "var(--primary-fg, #fff)", borderRadius: 4, marginTop: 8 }}>
-          Erreur : {run.error}
-        </div>
-      )}
-      <PhaseTimeline currentPhase={run.phase} status={run.status} />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 16 }}>
-        {Object.entries(counts).map(([k, v]) => (
-          <div key={k} style={{ padding: 8, border: "1px solid var(--border)", borderRadius: 4 }}>
-            <div style={{ fontSize: 11, color: "var(--fg-muted)", textTransform: "uppercase" }}>{k}</div>
-            <div style={{ fontSize: 18, fontWeight: 600 }}>{v}</div>
+    <section className="classroom-shell">
+      <button type="button" className="classroom-back" onClick={onBack}>
+        <ArrowLeft size={15} /> Toutes les sessions
+      </button>
+      {error && <div className="classroom-error">{error}</div>}
+      {!detail ? <div className="classroom-loading">Chargement…</div> : (
+        <>
+          <header className="classroom-header">
+            <div>
+              <p className="classroom-eyebrow">Session</p>
+              <h2>{detail.run.name}</h2>
+              <p>
+                {detail.run.config?.teachers?.join(", ") || "professeurs inconnus"} → jury {detail.run.config?.judges?.join(", ") || "inconnu"}
+              </p>
+            </div>
+            <div className="classroom-actions">
+              <StatusBadge status={detail.run.status} />
+              {(detail.run.status === "running" || detail.run.status === "pending") && (
+                <button type="button" onClick={cancel}><Square size={14} /> Arrêter</button>
+              )}
+            </div>
+          </header>
+          <PhaseTimeline currentPhase={detail.run.phase} status={detail.run.status} />
+
+          <div className="classroom-metrics">
+            {Object.entries(detail.counts).map(([key, value]) => (
+              <div key={key}><strong>{value}</strong><span>{key}</span></div>
+            ))}
           </div>
-        ))}
-      </div>
-      {evals && evals.evals.length > 0 && (
-        <div style={{ marginTop: 16 }}>
-          <h3>Évaluation comparative</h3>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr>
-                <th style={{ textAlign: "left", padding: 6, borderBottom: "1px solid var(--border)" }}>Configuration</th>
-                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid var(--border)" }}>Note</th>
-                <th style={{ textAlign: "right", padding: 6, borderBottom: "1px solid var(--border)" }}>Bat la baseline</th>
-              </tr>
-            </thead>
-            <tbody>
-              {evals.evals.map((e) => (
-                <tr key={e.id}>
-                  <td style={{ padding: 6 }}><code>{e.setup}</code></td>
-                  <td style={{ padding: 6, textAlign: "right" }}>{e.rating?.toFixed(2) ?? "—"}</td>
-                  <td style={{ padding: 6, textAlign: "right" }}>{e.beatsBaseline === null ? "—" : e.beatsBaseline ? <Check size={14} style={{ color: "var(--success)", verticalAlign: "middle" }} aria-label="oui" /> : <X size={14} style={{ color: "var(--danger)", verticalAlign: "middle" }} aria-label="non" />}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+
+          {detail.run.error && <div className="classroom-error">{detail.run.error}</div>}
+          <div className="classroom-detail-grid">
+            <article>
+              <h3>Journal</h3>
+              <pre className="classroom-log">{logs.length ? logs.join("\n") : "En attente d’événements…"}</pre>
+            </article>
+            <article>
+              <h3>Artefacts</h3>
+              {detail.datasets.length === 0 ? <p>Aucun dataset enregistré.</p> : (
+                <ul className="classroom-artifacts">
+                  {detail.datasets.map((dataset) => (
+                    <li key={dataset.id}>
+                      <strong>{dataset.kind.toUpperCase()}</strong>
+                      <span>{dataset.nRows} lignes</span>
+                      <code>{dataset.path}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {evals && evals.evals.length > 0 && (
+                <>
+                  <h3>Évaluations</h3>
+                  <ul className="classroom-evals">
+                    {evals.evals.map((evaluation) => (
+                      <li key={evaluation.id}>
+                        {evaluation.beatsBaseline ? <Check size={14} /> : <X size={14} />}
+                        <span>{evaluation.setup}</span>
+                        <strong>{evaluation.rating ?? "—"}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </article>
+          </div>
+        </>
       )}
-      <div style={{ marginTop: 16 }}>
-        <h3>Logs en direct</h3>
-        <pre style={{
-          height: 240, overflow: "auto", padding: 8, background: "var(--surface)", color: "var(--fg-muted)",
-          fontSize: 11, fontFamily: "monospace", borderRadius: 4, border: "1px solid var(--border)",
-        }}>{logs.join("\n")}</pre>
-      </div>
-      {(run.status === "running" || run.status === "pending") && (
-        <button onClick={cancel}
-                style={{ marginTop: 16, padding: "8px 16px", background: "var(--danger)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
-          Annuler la session
-        </button>
-      )}
-    </div>
+    </section>
   );
 }
 
 export function ClassroomPanel(): React.ReactElement {
-  const [view, setView] = useState<{ kind: "list" } | { kind: "new" } | { kind: "detail"; id: string }>({ kind: "list" });
+  const [view, setView] = useState<"list" | "new" | "detail">("list");
+  const [runId, setRunId] = useState<string | null>(null);
+
+  if (view === "new") {
+    return (
+      <NewRunWizard
+        onCancel={() => setView("list")}
+        onCreated={(id) => {
+          setRunId(id);
+          setView("detail");
+        }}
+      />
+    );
+  }
+  if (view === "detail" && runId) {
+    return <RunDetail runId={runId} onBack={() => setView("list")} />;
+  }
   return (
-    <div style={{
-      maxWidth: 980, margin: "0 auto", padding: 20, color: "var(--fg)",
-      background: "var(--bg)", minHeight: "100vh",
-    }}>
-      {view.kind === "list" && (
-        <RunsList
-          onOpen={(id) => setView({ kind: "detail", id })}
-          onNew={() => setView({ kind: "new" })}
-        />
-      )}
-      {view.kind === "new" && (
-        <NewRunWizard
-          onCreated={(id) => setView({ kind: "detail", id })}
-          onCancel={() => setView({ kind: "list" })}
-        />
-      )}
-      {view.kind === "detail" && (
-        <RunDetail runId={view.id} onBack={() => setView({ kind: "list" })} />
-      )}
-    </div>
+    <RunsList
+      onNew={() => setView("new")}
+      onOpen={(id) => {
+        setRunId(id);
+        setView("detail");
+      }}
+    />
   );
 }
+
+export default ClassroomPanel;
