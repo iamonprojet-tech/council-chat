@@ -131,6 +131,11 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success, #2f9d62) 14%, transparent);
 }
 
+.ws-status-dot--idle {
+  background: var(--fg-subtle, #929292);
+  box-shadow: none;
+}
+
 .ws-status-dot--down {
   background: var(--danger, #c74848);
 }
