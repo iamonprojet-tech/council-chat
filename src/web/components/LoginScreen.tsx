@@ -11,43 +11,42 @@ export function LoginScreen(props: Props): React.ReactElement {
   const [busy, setBusy] = useState(false);
 
   const submit = async (): Promise<void> => {
-    const t = token.trim();
-    if (!t || busy) return;
+    const accessToken = token.trim();
+    if (!accessToken || busy) return;
     setBusy(true);
     setErr("");
-    const r = await props.onLogin(t);
+    const result = await props.onLogin(accessToken);
     setBusy(false);
-    if (!r.ok) setErr(r.error ?? "Token invalide");
+    if (!result.ok) setErr(result.error ?? "Token invalide");
   };
 
   return (
     <div className="login-cl">
       <div className="login-cl__card">
-        <div className="login-cl__brand">
-          🐶 boby
-        </div>
+        <div className="login-cl__brand">Boby Workspace</div>
         <p className="login-cl__hint">
-          Colle ton token d'accès (affiché par le backend à son premier
-          démarrage).
+          Espace de travail privé multi-IA. Colle le token d’accès affiché par
+          le backend lors de son initialisation.
         </p>
         <input
           className="login-cl__input"
           type="password"
-          placeholder="Token d'accès"
+          placeholder="Token d’accès"
           value={token}
-          onChange={(e) => setToken(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") submit();
+          onChange={(event) => setToken(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void submit();
           }}
           autoFocus
+          autoComplete="current-password"
         />
         {err && <div className="login-cl__err">{err}</div>}
         <button
           className="login-cl__btn"
           disabled={busy || !token.trim()}
-          onClick={submit}
+          onClick={() => void submit()}
         >
-          {busy ? "…" : "Se connecter"}
+          {busy ? "Connexion…" : "Ouvrir le workspace"}
         </button>
       </div>
     </div>
