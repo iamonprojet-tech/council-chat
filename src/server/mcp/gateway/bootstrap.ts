@@ -10,6 +10,7 @@ import { frToolDescription } from "./tool_descriptions_fr.ts";
 import type { McpServerId } from "./types.ts";
 import { db } from "../../db.ts";
 import { getCredentialValue } from "./credentials.ts";
+import { disabledCloudServerIds } from "./cloud_policy.ts";
 
 // Mapping adapter built-in → env var attendue. Permet de charger les creds
 // depuis la DB au boot et de marquer le tool ready sans nécessiter que
@@ -169,22 +170,30 @@ const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
 // Agency filtre sur "ready" → ces tools ne seront pas listés à l'IA si la
 // clé manque (anti-halluc : ne pas promettre ce qu'on ne peut pas tenir).
 function installStatusFor(sid: McpServerId): InstallStatus {
+  const envName = ADAPTER_ENV_VAR[sid];
+  if (envName) {
+    const stored = process.env[envName] ?? loadStoredCredential(String(sid));
+    if (stored && !process.env[envName]) process.env[envName] = stored;
+    return stored ? "ready" : "pending";
+  }
   if (sid === "gmail") return process.env.COMPOSIO_GMAIL_MCP_URL ? "ready" : "pending";
-  // github (Composio) : "ready" seulement si l'URL MCP est fournie, sinon l'IA
-  // recevrait des outils github non-connectés qui échouent à l'appel (502) et
-  // gaspillent des itérations. cf review OS spine.
   if (sid === "github") return process.env.COMPOSIO_GITHUB_MCP_URL ? "ready" : "pending";
+  if (sid === "browser_agent") {
+    return process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_PROJECT_ID
+      ? "ready"
+      : "pending";
+  }
   return "ready";
 }
 
-const RETIRED_CLOUD_SERVERS = ["e2b", "e2b_sandbox"] as const;
-
-function disableRetiredCloudTools(): void {
+function disableUnavailableCloudTools(): void {
+  const serverIds = disabledCloudServerIds();
+  if (serverIds.length === 0) return;
   try {
-    const placeholders = RETIRED_CLOUD_SERVERS.map(() => "?").join(", ");
+    const placeholders = serverIds.map(() => "?").join(", ");
     db.prepare(
       `UPDATE tools_registry SET install_status = 'disabled' WHERE server_id IN (${placeholders})`,
-    ).run(...RETIRED_CLOUD_SERVERS);
+    ).run(...serverIds);
   } catch {
     // Table absente pendant certains tests de bootstrap : no-op sûr.
   }
@@ -197,7 +206,7 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     return { count: 0, servers: [] };
   }
   bootstrapped = true;
-  disableRetiredCloudTools();
+  disableUnavailableCloudTools();
   // Hardening 28-mai — Async connect en background pour récupérer la VRAIE
   // liste de tools (au lieu du defaultToolsHint qui est conservateur, ex.
   // Composio Gmail = 11 hint vs 60+ live). Le connect peut prendre 1-3s par

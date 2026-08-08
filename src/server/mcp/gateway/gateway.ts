@@ -18,6 +18,7 @@ import {
   auditRequest,
 } from "./audit.ts";
 import { safetyVerdict } from "./safety.ts";
+import { cloudToolsEnabled } from "./cloud_policy.ts";
 import {
   getConvServerState,
   listConvServerStates,
@@ -55,23 +56,22 @@ const ADAPTERS = new Map<McpServerId, ToolAdapter>();
 // - PR76 : github (Composio HTTP MCP, stateless)
 // - PR-ISO : filesystem est désormais résolu PAR CONV via getOrCreateFilesystemAdapter().
 //           Le singleton ADAPTERS.get("filesystem") reste pour back-compat (convId absent).
-ADAPTERS.set("tavily", new TavilyAdapter());
 ADAPTERS.set("filesystem", new FilesystemAdapter());
-ADAPTERS.set("github", new ComposioGithubAdapter());
 ADAPTERS.set("playwright", new PlaywrightAdapter());
 ADAPTERS.set("boby_local", new BobyLocalAdapter());
-// Brief 1 v0.90.0 — Perplexity adapter (recherche profonde sourced).
-ADAPTERS.set("perplexity", new PerplexityAdapter());
-// Session nuit 28-mai — Composio Gmail adapter.
-ADAPTERS.set("gmail", new ComposioGmailAdapter());
 // P1.1 — dedicated local dev-tool dispatchers. No generic shell fallback.
 ADAPTERS.set("git" as McpServerId, new GitLocalAdapter());
 ADAPTERS.set("gh" as McpServerId, new GhLocalAdapter());
 ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
-// Higgsfield : plus d'adapter REST built-in (clé API). Désormais serveur MCP
-// externe OAuth (mcp:higgsfield, cf catalog auth_type=mcp_url + oauth_link).
-// v0.97 — Browser Agent (Stagehand + Browserbase, sémantique, ToS-safe).
-ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
+// Intégrations cloud historiques : jamais chargées par défaut. Elles exigent
+// une activation explicite afin que Boby reste local / abonnement-CLI.
+if (cloudToolsEnabled()) {
+  ADAPTERS.set("tavily", new TavilyAdapter());
+  ADAPTERS.set("github", new ComposioGithubAdapter());
+  ADAPTERS.set("perplexity", new PerplexityAdapter());
+  ADAPTERS.set("gmail", new ComposioGmailAdapter());
+  ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
+}
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
