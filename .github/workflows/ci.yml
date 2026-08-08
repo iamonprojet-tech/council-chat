@@ -1,8 +1,7 @@
 # CI bloquante — typecheck + tests + build.
 #
 # Créée le 2026-05-29 (audit frontier P0). Avant : AUCUN job ne lançait tsc
-# ni les tests sur PR → 855 cases / 73 fichiers ne tournaient jamais, et des
-# régressions réelles dormaient en silence. Ces 3 jobs sont marqués required.
+# ni les tests sur PR → des régressions réelles dormaient en silence.
 #
 # Actions tierces PINNÉES PAR SHA (jamais par tag) — cf. AGENTS.md §5.
 name: ci
@@ -74,8 +73,8 @@ jobs:
       - name: vite build
         run: npm run build
 
-  lock-refresh-diagnostic:
-    name: Lock refresh diagnostic (temporary)
+  dependency-diagnostic:
+    name: Dependency diagnostic (temporary)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -85,7 +84,15 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      - name: Refresh vulnerable transitive dependencies
-        run: npm update brace-expansion fast-uri undici --package-lock-only --ignore-scripts
-      - name: Print lockfile patch
-        run: git diff --no-ext-diff --no-color -- package-lock.json
+      - name: Install dependency tree without scripts
+        run: npm ci --ignore-scripts
+      - name: Print current registry versions
+        run: |
+          npm view brace-expansion version
+          npm view fast-uri version
+          npm view undici version
+      - name: Explain vulnerable packages
+        run: |
+          npm explain brace-expansion || true
+          npm explain fast-uri || true
+          npm explain undici || true
