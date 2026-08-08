@@ -1,24 +1,18 @@
 # Security CI — toutes les actions tierces sont pinnées par SHA, pas par tag.
-# Raison : actions tierces déjà compromises plusieurs fois (Trivy mars 2026,
-# tj-actions/changed-files 2024, etc.). Tag mutable = supply chain attack.
-#
-# Pour bump un SHA : checker la release officielle GitHub, copier le SHA full,
-# puis re-pinner ici. Renovate / Dependabot config recommandé en complément.
+# Raison : actions tierces déjà compromises plusieurs fois. Tag mutable =
+# risque supply-chain. Les branches de travail sont scannées sur pull_request ;
+# main/master restent scannées sur push et chaque semaine.
 name: security
 
 on:
   push:
-    # Toutes les branches — catch les findings avant l'ouverture de PR.
-    branches-ignore:
-      - 'gh-pages'
-      - 'dependabot/**'
+    branches: [main, master]
     paths-ignore:
       - 'docs/**'
       - '**.md'
   pull_request:
     branches: [main, master]
   schedule:
-    # Re-scan tous les lundis à 6h UTC pour nouvelles CVE
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
@@ -26,19 +20,17 @@ permissions:
   contents: read
   security-events: write
   actions: read
-  # gitleaks-action en mode ScanPullRequest liste les commits de la PR via
-  # l'API (pulls/:n/commits) — sans ce scope il échoue "Resource not
-  # accessible by integration" sur les events pull_request.
   pull-requests: read
 
 concurrency:
-  group: security-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   trivy:
     name: Trivy (filesystem + config)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -66,6 +58,7 @@ jobs:
   gitleaks:
     name: Gitleaks (secrets)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -81,10 +74,7 @@ jobs:
   semgrep:
     name: Semgrep SAST
     runs-on: ubuntu-latest
-    # Les ~20 findings pré-existants ont été traités (fix réel pour la crypto
-    # GCM, annotations `nosemgrep` justifiées pour les faux positifs, exclusions
-    # .semgrepignore pour docs/ + le fichier safety verrouillé). Semgrep est
-    # désormais bloquant : 0 finding attendu.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -98,11 +88,5 @@ jobs:
             p/secrets
             p/owasp-top-ten
 
-  # CodeQL retiré le 2026-05-29 : le repo est privé et GitHub Advanced
-  # Security n'est pas acheté ("Advanced security has not been purchased",
-  # HTTP 422 sur l'API). Sans GHAS, l'upload SARIF est rejeté ("Code scanning
-  # is not enabled") → 2 jobs perpétuellement rouges. La couverture SAST reste
-  # assurée par Semgrep (p/security-audit + p/owasp-top-ten), Trivy et
-  # Gitleaks. Pour réactiver : acheter GHAS (ou repo public), réactiver le
-  # Code Scanning en Settings, puis restaurer le job codeql (matrix js+python,
-  # queries security-extended,security-and-quality).
+  # CodeQL reste volontairement absent : GHAS n'est pas activé sur ce dépôt
+  # privé. La couverture SAST est assurée par Semgrep, Trivy et Gitleaks.
