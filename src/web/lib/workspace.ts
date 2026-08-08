@@ -11,6 +11,19 @@ export function visibleWorkspaceConnectors(
   return connectors.filter(isWorkspaceConnector);
 }
 
+/**
+ * Un état non encore vérifié reste utilisable : le premier appel constitue le
+ * canari réel. En revanche, un health-check explicitement rouge retire l'agent
+ * des sélections automatiques et des missions jusqu'à correction ou réactivation.
+ */
+export function availableWorkspaceConnectors(
+  connectors: readonly ConnectorInfo[],
+): ConnectorInfo[] {
+  return visibleWorkspaceConnectors(connectors).filter(
+    (connector) => connector.health?.ok !== false,
+  );
+}
+
 export interface WorkspaceHealth {
   visible: number;
   checked: number;
