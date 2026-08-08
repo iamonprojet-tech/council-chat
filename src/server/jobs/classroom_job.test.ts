@@ -73,29 +73,30 @@ class FakeConnector implements Connector {
   }
 }
 
+function judgeReply(request: AskRequest): string {
+  const ids = [...request.prompt.matchAll(/"response_id"\s*:\s*"(resp_[^"]+)"/g)]
+    .map((match) => match[1]!);
+  return JSON.stringify({
+    ranking: ids.map((responseId) => ({
+      response_id: responseId,
+      score: 9,
+      reason: "réponse correcte dans le test",
+    })),
+  });
+}
+
 function testResolver(): ConnectorResolver {
   const teacher = new FakeConnector(
     "fake-teacher",
     "Fake Teacher",
     (request) => `Réponse vérifiée à ${request.prompt}`,
   );
-  const judge = new FakeConnector(
-    "fake-judge",
-    "Fake Judge",
-    (request) => {
-      const ids = [...request.prompt.matchAll(/CANDIDAT\s+(resp_[^\s]+)/g)].map((match) => match[1]!);
-      return JSON.stringify({
-        ranking: ids.map((responseId) => ({
-          response_id: responseId,
-          score: 9,
-          reason: "réponse correcte dans le test",
-        })),
-      });
-    },
-  );
+  const judgeA = new FakeConnector("fake-judge-a", "Fake Judge A", judgeReply);
+  const judgeB = new FakeConnector("fake-judge-b", "Fake Judge B", judgeReply);
   const byId = new Map<string, Connector>([
     [teacher.id, teacher],
-    [judge.id, judge],
+    [judgeA.id, judgeA],
+    [judgeB.id, judgeB],
   ]);
   return {
     get: (id) => byId.get(id),
@@ -145,14 +146,14 @@ function waitForStatus(
 }
 
 describe("classroom_job subscription-only", () => {
-  it("termine avec problèmes, réponses CLI, jugements et dataset SFT", async () => {
+  it("termine avec réponses CLI et validation par deux juges", async () => {
     const repoRoot = buildFakeRepo("ok-repo", FAKE_EXTRACT_OK);
     const run = startClassroomRun({
       name: "e2e abonnement",
       config: {
         teachers: ["fake-teacher"],
-        judges: ["fake-judge"],
-        maxCalls: 6,
+        judges: ["fake-judge-a", "fake-judge-b"],
+        maxCalls: 9,
         nProblems: 3,
         skipTraining: true,
         skipEval: true,
@@ -165,7 +166,7 @@ describe("classroom_job subscription-only", () => {
     const summary = runSummary(run.id)!;
     assert.ok(summary.counts.problems >= 1, `problems=${summary.counts.problems}`);
     assert.ok(summary.counts.responses >= 1, `responses=${summary.counts.responses}`);
-    assert.ok(summary.counts.judgments >= 1, `judgments=${summary.counts.judgments}`);
+    assert.ok(summary.counts.judgments >= 2, `judgments=${summary.counts.judgments}`);
     assert.ok(summary.counts.datasets >= 1, `datasets=${summary.counts.datasets}`);
     assert.equal(summary.run.phase, "done");
     assert.equal(summary.run.status, "completed");
@@ -181,8 +182,8 @@ describe("classroom_job subscription-only", () => {
       name: "cancel test",
       config: {
         teachers: ["fake-teacher"],
-        judges: ["fake-judge"],
-        maxCalls: 6,
+        judges: ["fake-judge-a", "fake-judge-b"],
+        maxCalls: 9,
         nProblems: 3,
         skipTraining: true,
         skipEval: true,
