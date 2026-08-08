@@ -7,6 +7,7 @@ import { getSetting, setSetting } from "../db.ts";
 import { withBoundedContext } from "../context/bounded_connector.ts";
 import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
+import { mockConnectorEnabled } from "./mock_policy.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
@@ -40,7 +41,8 @@ function buildConnectors(): Connector[] {
 
   return [
     ...visible.map((connector) => withBoundedContext(connector)),
-    // Conservé uniquement pour tests/smokes. MockConnector est masqué du council.
+    // Conservé uniquement pour tests/smokes. MockConnector est masqué du council
+    // et isEnabled() le refuse hors runtime NODE_ENV=test explicitement opt-in.
     withBoundedContext(new MockConnector()),
   ];
 }
@@ -88,6 +90,7 @@ export function clearCooldown(id: string): void {
 
 // --- Disponibilité ---------------------------------------------------------
 export function isEnabled(connector: Connector): boolean {
+  if (connector.kind === "mock" && !mockConnectorEnabled()) return false;
   if (isKilled(connector.id)) return false;
   if (connector.tier === 2 && !tier2Enabled()) return false;
   return true;
