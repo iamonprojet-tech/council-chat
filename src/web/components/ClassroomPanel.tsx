@@ -212,11 +212,13 @@ function ConnectorSelector({
   title,
   connectors,
   selected,
+  disabled,
   onToggle,
 }: {
   title: string;
   connectors: ConnectorOption[];
   selected: Set<string>;
+  disabled: Set<string>;
   onToggle: (id: string) => void;
 }): React.ReactElement {
   return (
@@ -225,10 +227,14 @@ function ConnectorSelector({
       {connectors.length === 0 ? (
         <p>Aucun CLI d’abonnement disponible.</p>
       ) : connectors.map((connector) => (
-        <label key={connector.id} className={selected.has(connector.id) ? "is-selected" : ""}>
+        <label
+          key={connector.id}
+          className={`${selected.has(connector.id) ? "is-selected" : ""}${disabled.has(connector.id) ? " is-disabled" : ""}`}
+        >
           <input
             type="checkbox"
             checked={selected.has(connector.id)}
+            disabled={disabled.has(connector.id)}
             onChange={() => onToggle(connector.id)}
           />
           <span>
@@ -266,8 +272,8 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
       .then((payload) => {
         setConnectors(payload.connectors);
         const ids = payload.connectors.map((connector) => connector.id);
-        const teacherDefaults = ids.slice(0, Math.min(2, ids.length));
-        const judgeDefaults = ids.length > 2 ? [ids[2]!] : ids.slice(0, 1);
+        const teacherDefaults = ids.length >= 3 ? [ids[0]!] : ids.slice(0, 1);
+        const judgeDefaults = ids.length >= 3 ? ids.slice(1, 3) : [];
         setTeachers(new Set(teacherDefaults));
         setJudges(new Set(judgeDefaults));
       })
@@ -284,8 +290,8 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
   }, [minimumCalls]);
 
   const submit = async (): Promise<void> => {
-    if (teachers.size === 0 || judges.size === 0) {
-      setError("Choisis au moins un professeur et un juge.");
+    if (teachers.size === 0 || judges.size < 2) {
+      setError("Choisis au moins un professeur et deux juges indépendants.");
       return;
     }
     setSubmitting(true);
@@ -335,13 +341,29 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
           title="Professeurs"
           connectors={connectors}
           selected={teachers}
-          onToggle={(id) => setTeachers((current) => toggleSet(current, id))}
+          disabled={judges}
+          onToggle={(id) => {
+            setTeachers((current) => toggleSet(current, id));
+            setJudges((current) => {
+              const next = new Set(current);
+              next.delete(id);
+              return next;
+            });
+          }}
         />
         <ConnectorSelector
-          title="Juges"
+          title="Juges indépendants (minimum 2)"
           connectors={connectors}
           selected={judges}
-          onToggle={(id) => setJudges((current) => toggleSet(current, id))}
+          disabled={teachers}
+          onToggle={(id) => {
+            setJudges((current) => toggleSet(current, id));
+            setTeachers((current) => {
+              const next = new Set(current);
+              next.delete(id);
+              return next;
+            });
+          }}
         />
       </div>
 
@@ -395,14 +417,14 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
       </div>
 
       <div className="classroom-summary">
-        <strong>{teachers.size}</strong> professeur(s) · <strong>{judges.size}</strong> juge(s) · jusqu’à <strong>{maxCalls}</strong> appels
+        <strong>{teachers.size}</strong> professeur(s) · <strong>{judges.size}</strong> juges indépendants · jusqu’à <strong>{maxCalls}</strong> appels
       </div>
       <div className="classroom-actions">
         <button type="button" onClick={onCancel}>Annuler</button>
         <button
           type="button"
           className="classroom-primary"
-          disabled={submitting || connectors.length === 0}
+          disabled={submitting || connectors.length < 3 || teachers.size === 0 || judges.size < 2}
           onClick={submit}
         >
           {submitting ? "Démarrage…" : "Lancer la session"}

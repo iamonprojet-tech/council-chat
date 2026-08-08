@@ -373,10 +373,12 @@ export function buildSubscriptionDatasets(options: {
   judgments: SubscriptionJudgmentRecord[];
   minSftScore?: number;
   minPreferenceGap?: number;
+  minJudgeCount?: number;
   minIndependentJudges?: number;
 }): { sft: SubscriptionSftRow[]; preferences: SubscriptionPreferenceRow[] } {
   const minSftScore = options.minSftScore ?? 7;
   const minPreferenceGap = options.minPreferenceGap ?? 1;
+  const minJudgeCount = options.minJudgeCount ?? 2;
   const minIndependentJudges = Math.max(1, Math.floor(options.minIndependentJudges ?? 2));
   const problems = new Map(options.problems.map((problem) => [problem.id, problem]));
   const responsesById = new Map(options.responses.map((response) => [response.id, response]));

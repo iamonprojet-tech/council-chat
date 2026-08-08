@@ -287,6 +287,11 @@
   cursor: pointer;
 }
 
+.classroom-connectors label.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
 .classroom-connectors label:hover,
 .classroom-connectors label.is-selected {
   border-color: color-mix(in srgb, var(--primary, #6b55e7) 35%, transparent);
