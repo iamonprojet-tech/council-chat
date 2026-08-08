@@ -1,0 +1,42 @@
+# Workflow temporaire : régénère package-lock.json avec les overrides de
+# sécurité et l'exporte comme artefact. Il ne possède aucun droit d'écriture.
+name: refresh-lock-artifact
+
+on:
+  push:
+    branches:
+      - codex/workspace-refactor-consolidated-v1
+    paths:
+      - package.json
+      - .github/workflows/refresh-lock-artifact.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-lock-artifact-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Setup Node 22
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Regenerate lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Upload generated lockfile
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: patched-package-lock
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 1
