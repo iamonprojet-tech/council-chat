@@ -66,22 +66,37 @@ fi
 TMP_ROOT="$(mktemp -d -t boby-review.XXXXXX)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 DIFF_FILE="$TMP_ROOT/diff.patch"
+MANIFEST_FILE="$TMP_ROOT/manifest.txt"
 PROMPT_FILE="$TMP_ROOT/prompt.txt"
 CLAUDE_OUT="$TMP_ROOT/claude.txt"
 CODEX_OUT="$TMP_ROOT/codex.txt"
 CLAUDE_ERR="$TMP_ROOT/claude.err"
 CODEX_ERR="$TMP_ROOT/codex.err"
 
-# Trois points : inclut tous les commits de la branche depuis l'ancêtre commun.
-git diff --no-ext-diff --no-color --unified=40 "$BASE_REF"...HEAD > "$DIFF_FILE"
+# Le manifeste garde la vision complète. Le contexte de revue exclut seulement
+# les lockfiles générés : ils saturent la fenêtre sans aider à trouver un bug de
+# comportement. Les manifestes package restent inclus et Trivy/npm audit
+# contrôlent indépendamment l'arbre résolu.
+git diff --name-status "$BASE_REF"...HEAD > "$MANIFEST_FILE"
+git diff --no-ext-diff --no-color --unified=40 "$BASE_REF"...HEAD -- \
+  . \
+  ':(exclude)package-lock.json' \
+  ':(exclude)pnpm-lock.yaml' \
+  ':(exclude)yarn.lock' \
+  ':(exclude)bun.lockb' \
+  > "$DIFF_FILE"
 DIFF_BYTES="$(wc -c < "$DIFF_FILE" | tr -d ' ')"
 
-if (( DIFF_BYTES < 5 )); then
+if [[ ! -s "$MANIFEST_FILE" ]]; then
   echo "INFO: diff vide contre $BASE_REF. Rien à reviewer."
   exit 0
 fi
+if (( DIFF_BYTES < 5 )); then
+  echo "INFO: seules des sorties générées ont changé. Utilise la CI sécurité et les audits de dépendances."
+  exit 0
+fi
 if (( DIFF_BYTES > MAX_BYTES )); then
-  echo "ERR: diff trop grand pour une revue fiable (${DIFF_BYTES} octets > ${MAX_BYTES})." >&2
+  echo "ERR: diff source trop grand pour une revue fiable (${DIFF_BYTES} octets > ${MAX_BYTES})." >&2
   echo "     Découpe la branche ou choisis une base plus proche ; ne compresse pas aveuglément le contexte." >&2
   exit 2
 fi
@@ -95,13 +110,22 @@ manquant pour un risque important.
 Règles :
 - Ne propose pas de nouvelle fonctionnalité hors périmètre.
 - Ne valide pas une affirmation sans preuve dans le diff.
+- Les lockfiles générés sont volontairement exclus ; leur sécurité est vérifiée
+  séparément par Trivy et npm audit.
 - Pas de raisonnement privé ni de long préambule.
 - Une ligne par finding, exactement :
   SEVERITY|FILE:LINE|RULE|MESSAGE
 - SEVERITY ∈ CRITICAL, HIGH, MEDIUM, LOW.
 - Si rien d'actionnable : NONE
 
-DIFF :
+FICHIERS MODIFIÉS :
+```text
+PROMPT
+cat "$MANIFEST_FILE" >> "$PROMPT_FILE"
+cat >> "$PROMPT_FILE" <<'PROMPT'
+```
+
+DIFF SOURCE :
 ```diff
 PROMPT
 cat "$DIFF_FILE" >> "$PROMPT_FILE"
@@ -194,7 +218,7 @@ if (( CODEX_STATUS == 0 )) && [[ ! -s "$CODEX_FINDINGS" ]]; then
   exit 2
 fi
 
-echo "INFO: diff=${DIFF_BYTES} octets · base=${BASE_REF} · reviewers=${AVAILABLE}"
+echo "INFO: diff_source=${DIFF_BYTES} octets · base=${BASE_REF} · reviewers=${AVAILABLE}"
 echo
 echo "=== Claude (abonnement) ==="
 cat "$CLAUDE_FINDINGS" 2>/dev/null || true
