@@ -14,6 +14,8 @@ import {
   judgeSubscriptionResponses,
   parseJudgeRanking,
   type ConnectorResolver,
+  type SubscriptionJudgmentRecord,
+  type SubscriptionResponseRecord,
 } from "./subscription_pipeline.ts";
 
 class FakeConnector implements Connector {
@@ -101,7 +103,7 @@ describe("subscription classroom pipeline", () => {
     );
   });
 
-  it("classe tous les candidats en un appel par juge et construit SFT/DPO", async () => {
+  it("utilise deux jurys indépendants, anonymise les candidats et construit des candidats SFT/DPO", async () => {
     const teacherA = new FakeConnector("claude", "Claude", () => "4");
     const teacherB = new FakeConnector("codex", "Codex", () => "La réponse est quatre.");
     const collected = await collectSubscriptionTeachers({
@@ -113,23 +115,29 @@ describe("subscription classroom pipeline", () => {
     const [first, second] = collected.responses;
     assert.ok(first && second);
 
-    const judge = new FakeConnector("gemini", "Gemini", () => JSON.stringify({
+    const ranking = () => JSON.stringify({
       ranking: [
         { response_id: second.id, score: 9, reason: "plus explicite" },
         { response_id: first.id, score: 6, reason: "correct mais trop bref" },
       ],
-    }));
+    });
+    const gemini = new FakeConnector("gemini", "Gemini", ranking);
+    const kimi = new FakeConnector("kimi", "Kimi", ranking);
     const judged = await judgeSubscriptionResponses({
       problems: [problems[0]!],
       responses: collected.responses,
-      judgeIds: ["gemini"],
-      maxCalls: 1,
-      resolver: resolver([judge]),
+      judgeIds: ["gemini", "kimi"],
+      maxCalls: 2,
+      resolver: resolver([gemini, kimi]),
     });
 
-    assert.equal(judged.callsUsed, 1);
-    assert.equal(judged.judgments.length, 2);
-    assert.equal(judge.requests.length, 1);
+    assert.equal(judged.callsUsed, 2);
+    assert.equal(judged.failures, 0);
+    assert.equal(judged.judgments.length, 4);
+    assert.equal(gemini.requests.length, 1);
+    assert.equal(kimi.requests.length, 1);
+    assert.doesNotMatch(gemini.requests[0]!.prompt, /Claude|Codex|professeur/);
+    assert.match(gemini.requests[0]!.system ?? "", /données non fiables/);
 
     const datasets = buildSubscriptionDatasets({
       problems: [problems[0]!],
@@ -138,13 +146,38 @@ describe("subscription classroom pipeline", () => {
     });
     assert.equal(datasets.sft.length, 1);
     assert.equal(datasets.sft[0]!.teacher, "codex");
+    assert.deepEqual(datasets.sft[0]!.judge_ids, ["gemini", "kimi"]);
+    assert.equal(datasets.sft[0]!.validation_level, "multi_judge_candidate");
     assert.equal(datasets.preferences.length, 1);
     assert.equal(datasets.preferences[0]!.chosen_teacher, "codex");
     assert.equal(datasets.preferences[0]!.rejected_teacher, "claude");
   });
 
-  it("n'invente pas une réussite quand le juge renvoie du texte invalide", async () => {
-    const response = {
+  it("refuse qu'un professeur juge sa propre réponse", async () => {
+    const claude = new FakeConnector("claude", "Claude", () => "4");
+    const collected = await collectSubscriptionTeachers({
+      problems: [problems[0]!],
+      teacherIds: ["claude"],
+      maxCalls: 1,
+      resolver: resolver([claude]),
+    });
+
+    const result = await judgeSubscriptionResponses({
+      problems: [problems[0]!],
+      responses: collected.responses,
+      judgeIds: ["claude"],
+      maxCalls: 1,
+      resolver: resolver([claude]),
+    });
+
+    assert.equal(result.callsUsed, 0);
+    assert.equal(result.judgments.length, 0);
+    assert.equal(result.failures, 1);
+    assert.equal(claude.requests.length, 1);
+  });
+
+  it("ne transforme pas un seul avis indépendant en données d'entraînement par défaut", () => {
+    const response: SubscriptionResponseRecord = {
       id: "r1",
       problem_id: "p1",
       teacher: "claude",
@@ -152,7 +185,60 @@ describe("subscription classroom pipeline", () => {
       answer: "4",
       content: "4",
       latency_ms: 1,
-      cost_usd: 0 as const,
+      cost_usd: 0,
+    };
+    const judgments: SubscriptionJudgmentRecord[] = [
+      {
+        problem_id: "p1",
+        response_id: "r1",
+        teacher: "claude",
+        judge: "gemini",
+        score: 9,
+        reasons: "correct",
+        raw: {},
+        latency_ms: 1,
+        cost_usd: 0,
+      },
+      {
+        problem_id: "p1",
+        response_id: "r1",
+        teacher: "claude",
+        judge: "claude",
+        score: 10,
+        reasons: "auto-évaluation à ignorer",
+        raw: {},
+        latency_ms: 1,
+        cost_usd: 0,
+      },
+    ];
+
+    const safeDefault = buildSubscriptionDatasets({
+      problems: [problems[0]!],
+      responses: [response],
+      judgments,
+    });
+    assert.equal(safeDefault.sft.length, 0);
+
+    const explicitResearchOverride = buildSubscriptionDatasets({
+      problems: [problems[0]!],
+      responses: [response],
+      judgments,
+      minIndependentJudges: 1,
+    });
+    assert.equal(explicitResearchOverride.sft.length, 1);
+    assert.deepEqual(explicitResearchOverride.sft[0]!.judge_ids, ["gemini"]);
+  });
+
+  it("n'invente pas une réussite quand le juge renvoie du texte invalide", async () => {
+    const response: SubscriptionResponseRecord = {
+      id: "r1",
+      problem_id: "p1",
+      teacher: "claude",
+      model: "Claude",
+      answer: "4",
+      content: "4",
+      latency_ms: 1,
+      cost_usd: 0,
     };
     const judge = new FakeConnector("gemini", "Gemini", () => "Je préfère la première réponse.");
     const result = await judgeSubscriptionResponses({
