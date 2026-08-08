@@ -1,0 +1,52 @@
+name: refresh-lock-once
+
+on:
+  push:
+    branches:
+      - agent/workspace-refactor-stabilize
+    paths:
+      - package.json
+      - .github/workflows/refresh-lock-once.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-lock-once-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: agent/workspace-refactor-stabilize
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Refresh and verify package lock
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
+
+      - name: Remove one-shot workflow and commit lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/refresh-lock-once.yml
+          git add package.json package-lock.json
+          if git diff --cached --quiet; then
+            echo "No lockfile change required"
+            exit 0
+          fi
+          git commit -m "chore(deps): refresh lockfile after security pins"
+          git push origin HEAD:agent/workspace-refactor-stabilize
