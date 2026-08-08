@@ -25,3 +25,9 @@ test("la revue croisée ne contient aucun chemin API facturé", () => {
   assert.match(reviewScript, /-u OPENAI_API_KEY/);
   assert.match(reviewScript, /-u OPENROUTER_API_KEY/);
 });
+
+test("la revue conserve le manifeste mais exclut les lockfiles générés du contexte", () => {
+  assert.match(reviewScript, /git diff --name-status/);
+  assert.match(reviewScript, /'\:\(exclude\)package-lock\.json'/);
+  assert.match(reviewScript, /Les lockfiles générés sont volontairement exclus/);
+});
