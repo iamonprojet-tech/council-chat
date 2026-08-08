@@ -6,12 +6,13 @@ import {
   LogOut,
   RefreshCw,
   ShieldCheck,
-  TerminalSquare,
+  SquareTerminal,
   XCircle,
 } from "lucide-react";
 
 import { api, type Settings } from "../../lib/api.ts";
 import type { ConnectorInfo, HealthStatus } from "../../lib/types.ts";
+import "../../styles/workspace-settings.css";
 
 interface WorkspaceSettingsProps {
   connectors: ConnectorInfo[];
@@ -185,7 +186,7 @@ export function WorkspaceSettings(props: WorkspaceSettingsProps): React.ReactEle
           })}
           {visibleConnectors.length === 0 && (
             <div className="ws-settings-empty">
-              <TerminalSquare size={22} />
+              <SquareTerminal size={22} />
               Aucune CLI trouvée. Installe et connecte au moins un abonnement officiel.
             </div>
           )}
