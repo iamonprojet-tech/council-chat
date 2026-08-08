@@ -1,64 +1,32 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
-import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
 import "./styles/cockpit.css";
 import "./styles/claude.css";
 import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
 
-// Route minimaliste via hash : pas de react-router, on regarde juste
-// `location.hash` au boot. Ajouter d'autres routes ici si besoin.
-// - `#theme-v2` → mockup UI Claude.ai (démo de design, données mockées)
-// - défaut    → App principale boby
-function pickRoot(): React.ReactElement {
-  const inner =
-    typeof window !== "undefined" && window.location.hash === "#theme-v2" ? (
-      <BobyClaudeThemeV2 />
-    ) : (
-      <App />
-    );
-  // ErrorBoundary racine : un crash de rendu affiche un fallback au lieu de
-  // white-screener tout le cockpit.
-  return <ErrorBoundary label="app">{inner}</ErrorBoundary>;
-}
-
-// Pas de StrictMode : éviter le double-montage des effets (double WebSocket)
-// en développement.
 const rootEl = document.getElementById("root");
-const reactRoot = rootEl ? createRoot(rootEl) : null;
-if (reactRoot) reactRoot.render(pickRoot());
-
-// Re-render au changement de hash pour switch entre routes sans refresh.
-if (typeof window !== "undefined") {
-  window.addEventListener("hashchange", () => {
-    if (reactRoot) reactRoot.render(pickRoot());
-  });
+if (rootEl) {
+  createRoot(rootEl).render(
+    <ErrorBoundary label="app">
+      <App />
+    </ErrorBoundary>,
+  );
 }
 
-// Enregistre le Service Worker boby (PWA + Web Push).
-// Pas en dev (Vite a son propre HMR qui se confond avec le SW).
-if ("serviceWorker" in navigator && location.protocol !== "http:") {
-  // Note : Web Push exige HTTPS sauf sur localhost. En dev on enregistre
-  // quand même pour pouvoir tester la PWA, mais la subscription échouera.
+// Enregistre le Service Worker pour la PWA et les notifications. En local,
+// l'échec est silencieux afin de ne pas polluer l'espace de travail.
+if ("serviceWorker" in navigator) {
   navigator.serviceWorker
     .register("/sw.js", { scope: "/" })
-    .then((reg) => {
-      // Met à jour le SW au boot si une nouvelle version est dispo.
-      void reg.update();
-      // Toast quand une nouvelle version prend le contrôle (maj après deploy).
-      setupSwUpdateToast(reg);
+    .then((registration) => {
+      void registration.update();
+      setupSwUpdateToast(registration);
     })
-    .catch((err) => {
-      console.warn("Service Worker registration failed:", err);
+    .catch(() => {
+      // Best effort : l'application reste entièrement utilisable sans PWA.
     });
-} else if ("serviceWorker" in navigator) {
-  // Localhost (dev) : on enregistre quand même mais on log.
-  navigator.serviceWorker
-    .register("/sw.js", { scope: "/" })
-    .catch(() => { /* silencieux en dev */ });
 }
 
-// Hint d'installation iOS Safari (pas de prompt natif). No-op hors iOS Safari,
-// si déjà installé (standalone), ou si déjà rejeté.
 setupIosInstallHint();
