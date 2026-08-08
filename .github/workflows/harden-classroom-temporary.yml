@@ -1,0 +1,107 @@
+name: harden-classroom-temporary
+
+on:
+  push:
+    branches:
+      - agent/workspace-refactor-v1
+
+permissions:
+  contents: write
+
+concurrency:
+  group: harden-classroom-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: agent/workspace-refactor-v1
+          fetch-depth: 0
+      - name: Enforce two independent judge results end-to-end
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          pipeline = Path('src/server/classroom/subscription_pipeline.ts')
+          text = pipeline.read_text()
+          text = text.replace(
+              '  minSftScore?: number;\n  minPreferenceGap?: number;\n',
+              '  minSftScore?: number;\n  minPreferenceGap?: number;\n  minJudgeCount?: number;\n',
+              1,
+          )
+          text = text.replace(
+              '  const minSftScore = options.minSftScore ?? 7;\n  const minPreferenceGap = options.minPreferenceGap ?? 1;\n',
+              '  const minSftScore = options.minSftScore ?? 7;\n  const minPreferenceGap = options.minPreferenceGap ?? 1;\n  const minJudgeCount = options.minJudgeCount ?? 2;\n',
+              1,
+          )
+          text = text.replace(
+              '    if (responseScores.length === 0) continue;\n',
+              '    if (responseScores.length < minJudgeCount) continue;\n',
+              1,
+          )
+          pipeline.write_text(text)
+
+          ui = Path('src/web/components/ClassroomPanel.tsx')
+          text = ui.read_text()
+          text = text.replace(
+              '  selected,\n  onToggle,\n}: {\n  title: string;\n  connectors: ConnectorOption[];\n  selected: Set<string>;\n  onToggle: (id: string) => void;\n',
+              '  selected,\n  disabled,\n  onToggle,\n}: {\n  title: string;\n  connectors: ConnectorOption[];\n  selected: Set<string>;\n  disabled: Set<string>;\n  onToggle: (id: string) => void;\n',
+              1,
+          )
+          text = text.replace(
+              '<label key={connector.id} className={selected.has(connector.id) ? "is-selected" : ""}>\n          <input\n            type="checkbox"\n            checked={selected.has(connector.id)}\n            onChange={() => onToggle(connector.id)}\n',
+              '<label\n          key={connector.id}\n          className={`${selected.has(connector.id) ? "is-selected" : ""}${disabled.has(connector.id) ? " is-disabled" : ""}`}\n        >\n          <input\n            type="checkbox"\n            checked={selected.has(connector.id)}\n            disabled={disabled.has(connector.id)}\n            onChange={() => onToggle(connector.id)}\n',
+              1,
+          )
+          text = text.replace(
+              '        const teacherDefaults = ids.slice(0, Math.min(2, ids.length));\n        const judgeDefaults = ids.length > 2 ? [ids[2]!] : ids.slice(0, 1);\n',
+              '        const teacherDefaults = ids.length >= 3 ? [ids[0]!] : ids.slice(0, 1);\n        const judgeDefaults = ids.length >= 3 ? ids.slice(1, 3) : [];\n',
+              1,
+          )
+          text = text.replace(
+              '    if (teachers.size === 0 || judges.size === 0) {\n      setError("Choisis au moins un professeur et un juge.");\n',
+              '    if (teachers.size === 0 || judges.size < 2) {\n      setError("Choisis au moins un professeur et deux juges indépendants.");\n',
+              1,
+          )
+          old_selectors = '''        <ConnectorSelector\n          title="Professeurs"\n          connectors={connectors}\n          selected={teachers}\n          onToggle={(id) => setTeachers((current) => toggleSet(current, id))}\n        />\n        <ConnectorSelector\n          title="Juges"\n          connectors={connectors}\n          selected={judges}\n          onToggle={(id) => setJudges((current) => toggleSet(current, id))}\n        />\n'''
+          new_selectors = '''        <ConnectorSelector\n          title="Professeurs"\n          connectors={connectors}\n          selected={teachers}\n          disabled={judges}\n          onToggle={(id) => {\n            setTeachers((current) => toggleSet(current, id));\n            setJudges((current) => {\n              const next = new Set(current);\n              next.delete(id);\n              return next;\n            });\n          }}\n        />\n        <ConnectorSelector\n          title="Juges indépendants (minimum 2)"\n          connectors={connectors}\n          selected={judges}\n          disabled={teachers}\n          onToggle={(id) => {\n            setJudges((current) => toggleSet(current, id));\n            setTeachers((current) => {\n              const next = new Set(current);\n              next.delete(id);\n              return next;\n            });\n          }}\n        />\n'''
+          if old_selectors not in text:
+              raise SystemExit('classroom selector block missing')
+          text = text.replace(old_selectors, new_selectors, 1)
+          text = text.replace(
+              '          disabled={submitting || connectors.length === 0}\n',
+              '          disabled={submitting || connectors.length < 3 || teachers.size === 0 || judges.size < 2}\n',
+              1,
+          )
+          text = text.replace(
+              '<strong>{teachers.size}</strong> professeur(s) · <strong>{judges.size}</strong> juge(s)',
+              '<strong>{teachers.size}</strong> professeur(s) · <strong>{judges.size}</strong> juges indépendants',
+              1,
+          )
+          ui.write_text(text)
+
+          css = Path('src/web/styles/classroom.css')
+          text = css.read_text()
+          marker = '.classroom-connectors label:hover,\n.classroom-connectors label.is-selected {'
+          disabled_rule = '''.classroom-connectors label.is-disabled {\n  cursor: not-allowed;\n  opacity: 0.42;\n}\n\n'''
+          if disabled_rule not in text:
+              text = text.replace(marker, disabled_rule + marker, 1)
+          css.write_text(text)
+          PY
+      - name: Commit hardening
+        run: |
+          if git diff --quiet; then
+            echo 'No hardening required.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/server/classroom/subscription_pipeline.ts src/web/components/ClassroomPanel.tsx src/web/styles/classroom.css
+          git commit -m 'fix(classroom): require independent multi-judge evidence'
+          git push origin HEAD:agent/workspace-refactor-v1
