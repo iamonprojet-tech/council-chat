@@ -1,57 +1,53 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Send, Square, Users } from "lucide-react";
 
-import type { ConnectorInfo } from "../../lib/types.ts";
+import type { ConnectorInfo, Mode } from "../../lib/types.ts";
+import { MODE_LABEL } from "../../lib/modes.ts";
 
-export type WorkspaceMode = "direct" | "discussion" | "debate";
-
-const MODE_OPTIONS: ReadonlyArray<{
-  id: WorkspaceMode;
-  label: string;
-  description: string;
-}> = [
-  { id: "direct", label: "Direct", description: "Une réponse rapide des agents choisis" },
-  { id: "discussion", label: "Équipe", description: "Les agents se répondent sur plusieurs tours" },
-  { id: "debate", label: "Revue", description: "Propositions indépendantes, critique puis verdict" },
-];
-
+/**
+ * Contrat compatible avec l'ancien Composer afin que la refonte reste
+ * réversible et que App.tsx, ClaudeShell et les tests existants continuent de
+ * fonctionner. Les commandes expérimentales ne sont plus affichées, mais leurs
+ * callbacks restent acceptés pendant la migration.
+ */
 export interface WorkspaceComposerProps {
   connectors: ConnectorInfo[];
   selected: string[];
-  mode: WorkspaceMode;
+  mode: Mode;
   judgeId: string;
   busy: boolean;
   maxRounds: number;
   onToggle: (id: string) => void;
-  onSelectCore: () => void;
-  onMode: (mode: WorkspaceMode) => void;
+  onSelectAll: () => void;
+  onSelectAllStrict: () => void;
+  onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
-  onMaxRounds: (rounds: number) => void;
   onSend: (text: string) => void;
+  onMaxRounds: (rounds: number) => void;
   onStop: () => void;
+  onSetContext?: (path: string) => Promise<void>;
+  onCommand?: (cmd: string, args?: string) => void;
 }
 
 export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactElement {
   const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const connectors = useMemo(
-    () => props.connectors.filter((connector) => connector.enabled && connector.id !== "mock"),
+    () => props.connectors.filter(
+      (connector) => connector.enabled && connector.id !== "mock",
+    ),
     [props.connectors],
   );
   const selectedConnectors = useMemo(
     () => connectors.filter((connector) => props.selected.includes(connector.id)),
     [connectors, props.selected],
   );
-
-  useEffect(() => {
-    if (props.mode !== "debate") return;
-    if (selectedConnectors.some((connector) => connector.id === props.judgeId)) return;
-    props.onJudge(selectedConnectors[0]?.id ?? "");
-  }, [props.mode, props.judgeId, props.onJudge, selectedConnectors]);
+  const allSelected = connectors.length > 0
+    && connectors.every((connector) => props.selected.includes(connector.id));
 
   const submit = (): void => {
     const prompt = text.trim();
-    if (!prompt || props.busy || props.selected.length === 0) return;
+    if (!prompt || props.busy || selectedConnectors.length === 0) return;
     props.onSend(prompt);
     setText("");
     textareaRef.current?.focus();
@@ -59,36 +55,32 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
 
   return (
     <section className="ws-composer" aria-label="Composer une mission pour le conseil">
-      <div className="ws-composer__modes" role="group" aria-label="Mode de collaboration">
-        {MODE_OPTIONS.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            className={`ws-mode ${props.mode === option.id ? "ws-mode--active" : ""}`}
-            onClick={() => props.onMode(option.id)}
-            disabled={props.busy}
-            title={option.description}
-          >
-            <strong>{option.label}</strong>
-            <span>{option.description}</span>
-          </button>
-        ))}
-      </div>
-
       <div className="ws-composer__toolbar">
-        <div>
-          <span className="ws-composer__mode-label">Agents mobilisés</span>
-          <strong>{props.selected.length}</strong>
+        <div className="ws-composer__mode">
+          <span className="ws-composer__mode-label">Mode</span>
+          <strong>{MODE_LABEL[props.mode] ?? props.mode}</strong>
         </div>
-        <button
-          type="button"
-          className="ws-action ws-action--quiet"
-          onClick={props.onSelectCore}
-          disabled={props.busy || connectors.length === 0}
-          title="Mobiliser les meilleurs agents disponibles pour une décision importante"
-        >
-          <Users size={15} aria-hidden="true" /> Conseil principal
-        </button>
+
+        <div className="ws-composer__toolbar-actions">
+          <button
+            type="button"
+            className="ws-action ws-action--quiet"
+            onClick={props.onSelectCoreCouncil}
+            disabled={props.busy}
+            title="Sélectionner Claude, Codex, Kimi et Gemini lorsqu'ils sont disponibles"
+          >
+            <Users size={15} aria-hidden="true" /> Conseil principal
+          </button>
+          <button
+            type="button"
+            className={`ws-action ws-action--quiet ${allSelected ? "ws-action--selected" : ""}`}
+            onClick={props.onSelectAll}
+            disabled={props.busy || connectors.length === 0}
+            aria-pressed={allSelected}
+          >
+            Tous
+          </button>
+        </div>
       </div>
 
       <div className="ws-composer__agents" aria-label="Agents disponibles">
@@ -105,7 +97,9 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
               title={connector.health?.detail ?? connector.kind}
               aria-pressed={selected}
             >
-              <span className={`ws-status-dot ${available ? "ws-status-dot--ok" : "ws-status-dot--down"}`} />
+              <span
+                className={`ws-status-dot ${available ? "ws-status-dot--ok" : "ws-status-dot--down"}`}
+              />
               {connector.displayName}
             </button>
           );
@@ -142,7 +136,9 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
                 disabled={props.busy}
               >
                 {selectedConnectors.map((connector) => (
-                  <option key={connector.id} value={connector.id}>{connector.displayName}</option>
+                  <option key={connector.id} value={connector.id}>
+                    {connector.displayName}
+                  </option>
                 ))}
               </select>
             </label>
@@ -166,7 +162,11 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
           disabled={props.busy}
         />
         {props.busy && props.mode === "discussion" ? (
-          <button type="button" className="ws-action ws-action--danger" onClick={props.onStop}>
+          <button
+            type="button"
+            className="ws-action ws-action--danger"
+            onClick={props.onStop}
+          >
             <Square size={15} aria-hidden="true" /> Arrêter
           </button>
         ) : (
@@ -174,7 +174,7 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
             type="button"
             className="ws-action ws-action--primary"
             onClick={submit}
-            disabled={!text.trim() || props.busy || props.selected.length === 0}
+            disabled={!text.trim() || props.busy || selectedConnectors.length === 0}
           >
             <Send size={16} aria-hidden="true" /> Envoyer
           </button>
