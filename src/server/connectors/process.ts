@@ -39,12 +39,27 @@ const BASE_EXACT = new Set([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "PWD",
 ]);
 const BASE_PREFIX = ["LC_", "XDG_"];
+
 /**
- * Clés API réservées au runner sandboxé (gateway souverain) — JAMAIS passées aux
- * CLI council/executor (qui utilisent leur abo : Max pour claude, ~/.codex pour
- * codex…). Évite que le CLI facture la clé API au lieu de l'abonnement.
+ * Clés d'usage facturé réservées aux gateways explicites — JAMAIS passées aux
+ * CLI du council. Les CLI doivent utiliser l'authentification de l'abonnement
+ * ou OAuth déjà configurée localement. Cette liste empêche un secret traînant
+ * dans le service de faire basculer silencieusement un appel vers une API.
  */
-export const GATEWAY_ONLY_KEYS = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]);
+export const GATEWAY_ONLY_KEYS = new Set([
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "MOONSHOT_API_KEY",
+  "KIMI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "XAI_API_KEY",
+  "GROK_API_KEY",
+  "MINIMAX_API_KEY",
+  "MISTRAL_API_KEY",
+]);
 
 /**
  * Environnement minimal transmis aux processus enfants. Chaque appelant
@@ -62,10 +77,6 @@ export function safeEnv(opts: {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
-    // Clés API RÉSERVÉES au runner sandboxé (gateway souverain) : jamais passées
-    // aux CLI council/executor, qui doivent s'authentifier via leur propre auth
-    // (abo Max pour claude, ~/.codex pour codex…). Sinon le CLI claude facturerait
-    // ANTHROPIC_API_KEY au lieu du Max — même si la clé matche le prefix ANTHROPIC_.
     if (GATEWAY_ONLY_KEYS.has(k)) continue;
     if (exact.has(k) || prefixes.some((p) => k.startsWith(p))) out[k] = v;
   }
@@ -154,9 +165,6 @@ export function runCli(
  * stdout au fil de l'eau (au lieu de tout bufferiser à la fin). Le connecteur
  * parse ces morceaux en incrémental et yield ses propres deltas → l'orchestrateur
  * les pousse en `message.chunk.batch` vers l'UI (streaming live à l'écran).
- * stderr est collecté ; timeout via killTree de l'arbre de process.
- * Lève CliNotFoundError (ENOENT), CliTimeoutError (timeout), ou Error si le
- * process sort en code != 0 SANS avoir rien produit.
  */
 export async function* runCliStream(
   cmd: string,
@@ -191,21 +199,16 @@ export async function* runCliStream(
       produced = true;
       yield buf.toString();
     }
-    stdoutEnded = true; // stdout fermé naturellement → process en fin de vie.
+    stdoutEnded = true;
   } finally {
     if (timer) clearTimeout(timer);
-    // Abandon PRÉCOCE du générateur (throw du consumer, abort, .return()) : la
-    // boucle sort sans que stdout soit fermé → le child garde son SIGTERM perdu
-    // (le timer est clear). On tue l'arbre pour ne pas laisser de process orphelin
-    // (fix audit). En complétion normale, on laisse le handler `close` lire le code.
     if (!stdoutEnded) killTree(child.pid);
   }
-  // stdout fermé : on attend le code de sortie (ou une erreur de spawn).
   const code: number | null =
     child.exitCode ??
     (await new Promise<number | null>((res) => {
       child.once("close", (c) => res(c));
-      child.once("error", () => res(null)); // spawnErr déjà capturé
+      child.once("error", () => res(null));
     }));
   if (spawnErr) throw spawnErr;
   if (timedOut) throw new CliTimeoutError(cmd, opts.timeoutMs ?? 0);
