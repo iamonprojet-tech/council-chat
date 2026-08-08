@@ -22,7 +22,7 @@
 // est un suivi). Le job runner les WRAPPE en lisant leurs sorties JSONL.
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -32,7 +32,6 @@ import { log } from "../logger.ts";
 import { insertAuditEvent } from "../db.ts";
 import { PodRunner, type PodRunHandle } from "../services/pod_runner.ts";
 import {
-  addRunCost,
   createRun,
   getRun,
   insertDataset,
@@ -49,6 +48,14 @@ import type {
   ClassroomPhase,
   ClassroomRun,
 } from "../classroom/types.ts";
+import {
+  buildSubscriptionDatasets,
+  collectSubscriptionTeachers,
+  judgeSubscriptionResponses,
+  toJsonl,
+  type ClassroomProblemRecord,
+  type SubscriptionResponseRecord,
+} from "../classroom/subscription_pipeline.ts";
 
 // --- Annulation ----------------------------------------------------------
 
@@ -71,6 +78,12 @@ interface PhaseCtx {
   pod: PodRunner;
 }
 
+function maxCallsFor(config: ClassroomConfig): number {
+  const fallback = config.nProblems * (new Set(config.teachers).size + new Set(config.judges).size);
+  const requested = Number.isFinite(config.maxCalls) ? config.maxCalls : fallback;
+  return Math.max(1, Math.min(1_000, Math.floor(requested)));
+}
+
 function emitPhaseStart(runId: string, phase: ClassroomPhase): void {
   updateRunPhase(runId, phase);
   publish(runId, { kind: "phase.start", runId, phase, ts: new Date().toISOString() });
@@ -80,9 +93,6 @@ function emitPhaseEnd(runId: string, phase: ClassroomPhase, t0: number): void {
 }
 function emitLog(runId: string, message: string, level: "info" | "warn" | "error" = "info"): void {
   publish(runId, { kind: "log", runId, level, message, ts: new Date().toISOString() });
-}
-function emitCost(runId: string, costUsd: number): void {
-  publish(runId, { kind: "cost", runId, costUsd, ts: new Date().toISOString() });
 }
 
 /**
@@ -187,49 +197,61 @@ async function phaseExtract(ctx: PhaseCtx): Promise<{ problemsPath: string; hold
   return { problemsPath, holdoutPath };
 }
 
-async function phaseTeachers(ctx: PhaseCtx, problemsPath: string): Promise<string> {
+async function phaseTeachers(
+  ctx: PhaseCtx,
+  problemsPath: string,
+): Promise<{ responsesPath: string; callsUsed: number }> {
   emitPhaseStart(ctx.runId, "teachers");
   const t0 = Date.now();
   const outDir = join(ctx.repoRoot, "classroom", "datasets", "raw");
   await mkdir(outDir, { recursive: true });
-  const outPath = join(outDir, `responses_run_${ctx.runId}.jsonl`);
-  const configPath = join(ctx.repoRoot, "classroom", "configs", "providers.example.json");
-  await runPython(ctx, "classroom/scripts/collect_teachers.py", [
-    "--problems", problemsPath,
-    "--config", configPath,
-    "--out", outPath,
-    "--limit", String(ctx.config.nProblems),
-  ]);
-  const responses = await readJsonl<{
-    id?: string; problem_id: string; teacher: string; content: string;
-    latency_ms?: number; cost_usd?: number; error?: string | null;
-  }>(outPath);
-  let cost = 0;
-  for (const r of responses) {
-    // PRÉSERVER l'id émis par collect_teachers.py — il sert d'ancrage à
-    // judge_filter.py qui produit des judgments référençant cet id. Si on
-    // génère un UUID ici, le FK judgments → responses pète.
-    insertResponse({
-      id: r.id,
-      runId: ctx.runId,
-      problemId: r.problem_id,
-      teacher: r.teacher,
-      content: r.content,
-      latencyMs: r.latency_ms ?? null,
-      costUsd: r.cost_usd ?? null,
-      error: r.error ?? null,
-    });
-    if (typeof r.cost_usd === "number") cost += r.cost_usd;
+  const responsesPath = join(outDir, `responses_run_${ctx.runId}.jsonl`);
+  const problems = await readJsonl<ClassroomProblemRecord>(problemsPath);
+  const totalLimit = maxCallsFor(ctx.config);
+  const judgeReserve = problems.length * new Set(ctx.config.judges).size;
+  const teacherLimit = Math.max(0, totalLimit - judgeReserve);
+  if (teacherLimit === 0) {
+    throw new Error(`maxCalls=${totalLimit} ne laisse aucun appel aux professeurs après la réserve jury`);
   }
-  if (cost > 0) { addRunCost(ctx.runId, cost); emitCost(ctx.runId, cost); }
-  emitLog(ctx.runId, `teachers: ${responses.length} réponses (≈$${cost.toFixed(4)})`);
+
+  const result = await collectSubscriptionTeachers({
+    problems,
+    teacherIds: ctx.config.teachers,
+    maxCalls: teacherLimit,
+    signal: ctx.signal,
+    onEvent: (event) => emitLog(ctx.runId, event.message, event.level),
+  });
+  if (result.responses.length === 0) {
+    throw new Error("aucun professeur CLI n'a produit de réponse valide");
+  }
+  await writeFile(responsesPath, toJsonl(result.responses), "utf8");
+
+  for (const response of result.responses) {
+    insertResponse({
+      id: response.id,
+      runId: ctx.runId,
+      problemId: response.problem_id,
+      teacher: response.teacher,
+      content: response.content,
+      latencyMs: response.latency_ms,
+      costUsd: null,
+      error: null,
+    });
+  }
+  emitLog(
+    ctx.runId,
+    `teachers: ${result.responses.length} réponse(s), ${result.callsUsed} appel(s) abonnement, ${result.failures} échec(s)`,
+  );
   emitPhaseEnd(ctx.runId, "teachers", t0);
-  return outPath;
+  return { responsesPath, callsUsed: result.callsUsed };
 }
 
-async function phaseJudge(ctx: PhaseCtx, problemsPath: string, responsesPath: string): Promise<{
-  sftPath: string; pairsPath: string; judgmentsPath: string;
-}> {
+async function phaseJudge(
+  ctx: PhaseCtx,
+  problemsPath: string,
+  responsesPath: string,
+  maxCalls: number,
+): Promise<{ sftPath: string; pairsPath: string; judgmentsPath: string }> {
   emitPhaseStart(ctx.runId, "judge");
   const t0 = Date.now();
   const filteredDir = join(ctx.repoRoot, "classroom", "datasets", "filtered");
@@ -239,35 +261,50 @@ async function phaseJudge(ctx: PhaseCtx, problemsPath: string, responsesPath: st
   const sftPath = join(filteredDir, `sft_dataset_run_${ctx.runId}.jsonl`);
   const pairsPath = join(filteredDir, `preference_pairs_run_${ctx.runId}.jsonl`);
   const judgmentsPath = join(rawDir, `judgments_run_${ctx.runId}.jsonl`);
-  const configPath = join(ctx.repoRoot, "classroom", "configs", "providers.example.json");
-  await runPython(ctx, "classroom/scripts/judge_filter.py", [
-    "--problems", problemsPath,
-    "--responses", responsesPath,
-    "--config", configPath,
-    "--sft-out", sftPath,
-    "--pairs-out", pairsPath,
-    "--judgments-out", judgmentsPath,
+  const problems = await readJsonl<ClassroomProblemRecord>(problemsPath);
+  const responses = await readJsonl<SubscriptionResponseRecord>(responsesPath);
+
+  const result = await judgeSubscriptionResponses({
+    problems,
+    responses,
+    judgeIds: ctx.config.judges,
+    maxCalls,
+    signal: ctx.signal,
+    onEvent: (event) => emitLog(ctx.runId, event.message, event.level),
+  });
+  if (result.judgments.length === 0) {
+    throw new Error("aucun juge CLI n'a produit de classement JSON valide");
+  }
+  const datasets = buildSubscriptionDatasets({
+    problems,
+    responses,
+    judgments: result.judgments,
+  });
+  if (datasets.sft.length === 0) {
+    throw new Error("aucune réponse n'atteint le seuil de qualité SFT");
+  }
+
+  await Promise.all([
+    writeFile(judgmentsPath, toJsonl(result.judgments), "utf8"),
+    writeFile(sftPath, toJsonl(datasets.sft), "utf8"),
+    writeFile(pairsPath, toJsonl(datasets.preferences), "utf8"),
   ]);
-  const judgments = await readJsonl<{
-    problem_id: string; response_id: string; judge: string;
-    score: number; reasons?: string; raw?: Record<string, unknown>;
-    cost_usd?: number;
-  }>(judgmentsPath);
-  let cost = 0;
-  for (const j of judgments) {
+  for (const judgment of result.judgments) {
     insertJudgment({
       runId: ctx.runId,
-      problemId: j.problem_id,
-      responseId: j.response_id,
-      judge: j.judge,
-      score: j.score,
-      reasons: j.reasons ?? "",
-      raw: j.raw ?? {},
+      problemId: judgment.problem_id,
+      responseId: judgment.response_id,
+      judge: judgment.judge,
+      score: judgment.score,
+      reasons: judgment.reasons,
+      raw: judgment.raw,
     });
-    if (typeof j.cost_usd === "number") cost += j.cost_usd;
   }
-  if (cost > 0) { addRunCost(ctx.runId, cost); emitCost(ctx.runId, cost); }
-  emitLog(ctx.runId, `judge: ${judgments.length} jugements (≈$${cost.toFixed(4)})`);
+  emitLog(
+    ctx.runId,
+    `judge: ${result.judgments.length} note(s), ${result.callsUsed} appel(s) abonnement, ` +
+      `${datasets.sft.length} ligne(s) SFT, ${datasets.preferences.length} paire(s) DPO`,
+  );
   emitPhaseEnd(ctx.runId, "judge", t0);
   return { sftPath, pairsPath, judgmentsPath };
 }
@@ -373,10 +410,19 @@ export function startClassroomRun(input: StartClassroomInput): ClassroomRun {
       const { problemsPath, holdoutPath } = await phaseExtract(ctx);
       if (ctrl.signal.aborted) throw new Error("cancelled");
 
-      const responsesPath = await phaseTeachers(ctx, problemsPath);
+      const teacherResult = await phaseTeachers(ctx, problemsPath);
       if (ctrl.signal.aborted) throw new Error("cancelled");
 
-      const { sftPath, pairsPath } = await phaseJudge(ctx, problemsPath, responsesPath);
+      const remainingCalls = maxCallsFor(ctx.config) - teacherResult.callsUsed;
+      if (remainingCalls <= 0) {
+        throw new Error("plafond d'appels épuisé avant le jury");
+      }
+      const { sftPath, pairsPath } = await phaseJudge(
+        ctx,
+        problemsPath,
+        teacherResult.responsesPath,
+        remainingCalls,
+      );
       if (ctrl.signal.aborted) throw new Error("cancelled");
 
       await phaseFilter(ctx, sftPath, pairsPath);
