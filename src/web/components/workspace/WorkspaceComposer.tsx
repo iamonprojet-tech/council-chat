@@ -68,6 +68,17 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
     && !props.busy
     && (Boolean(localCommand) || selectedConnectors.length > 0);
 
+  // Nettoie les sélections historiques invisibles (notamment le mock de
+  // l'ancienne interface) ainsi que les connecteurs explicitement en panne.
+  // Cela empêche qu'un agent caché reçoive une mission après reconnexion.
+  useEffect(() => {
+    if (props.busy) return;
+    const availableIds = new Set(availableConnectors.map((connector) => connector.id));
+    for (const id of props.selected) {
+      if (!availableIds.has(id)) props.onToggle(id);
+    }
+  }, [availableConnectors, props.busy, props.onToggle, props.selected]);
+
   useEffect(() => {
     if (props.mode !== "debate") return;
     if (selectedConnectors.some((connector) => connector.id === props.judgeId)) return;
