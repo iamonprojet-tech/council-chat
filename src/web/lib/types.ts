@@ -31,7 +31,6 @@ export interface Message {
   content: string;
   status: MsgStatus;
   meta: Record<string, unknown>;
-  /** PR-UX-V2 — Reasoning/thinking tokens (Claude extended-thinking, OpenAI o-series, …). */
   thinking: string | null;
   created_at: string;
 }
@@ -96,7 +95,7 @@ export interface ConnectorInfo {
   supportsGroupDebate: boolean;
   supportsStreaming: boolean;
   enabled: boolean;
-  hideFromCouncil: boolean;
+  hideFromCouncil?: boolean;
   health: HealthStatus | null;
 }
 
