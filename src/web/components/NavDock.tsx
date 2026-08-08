@@ -1,10 +1,11 @@
 interface Props {
   activeId: NavId;
   onSelect: (id: NavId) => void;
-  /** Nombre d'alertes système non vues (toast récents). Affiché sur Paramètres. */
   alertCount?: number;
 }
 
+// Le type conserve les anciennes destinations pour les liens enregistrés et la
+// palette de commandes. La barre principale n'affiche que le parcours fiable.
 export type NavId =
   | "projects"
   | "chats"
@@ -20,41 +21,32 @@ export type NavId =
   | "settings";
 
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
-  { id: "projects", icon: "📁", label: "Projets" },
-  { id: "chats", icon: "💬", label: "Chats" },
-  { id: "proposals", icon: "🛎️", label: "Propositions" },
-  { id: "agentic-runs", icon: "🤖", label: "Agentic Runs" },
-  { id: "engine-runs", icon: "🏗️", label: "Moteur" },
-  { id: "editor", icon: "🖱️", label: "Éditeur" },
-  { id: "marketplace", icon: "🛒", label: "Marketplace" },
-  { id: "connectors", icon: "🔌", label: "Connecteurs" },
-  { id: "workorders", icon: "📋", label: "Work Orders" },
-  { id: "classroom", icon: "🎓", label: "Classroom" },
+  { id: "chats", icon: "💬", label: "Travail" },
+  { id: "projects", icon: "📁", label: "Projet" },
+  { id: "engine-runs", icon: "🏗️", label: "Missions" },
+  { id: "editor", icon: "⌨️", label: "Code" },
+  { id: "classroom", icon: "🎓", label: "Classe" },
   { id: "memory", icon: "🧠", label: "Mémoire" },
-  { id: "settings", icon: "⚙️", label: "Paramètres" },
+  { id: "settings", icon: "⚙️", label: "Réglages" },
 ];
 
-export function NavDock({
-  activeId,
-  onSelect,
-  alertCount,
-}: Props): React.ReactElement {
+export function NavDock({ activeId, onSelect, alertCount }: Props): React.ReactElement {
   return (
     <aside className="cc-navdock" aria-label="Navigation principale">
       <div className="cc-navdock__items">
-        {ITEMS.map((it) => {
-          const isActive = activeId === it.id;
+        {ITEMS.map((item) => {
+          const active = activeId === item.id;
           return (
             <button
-              key={it.id}
-              className={`cc-navdock__item ${isActive ? "cc-navdock__item--active" : ""}`}
-              onClick={() => onSelect(it.id)}
-              title={it.label}
-              aria-label={it.label}
-              aria-current={isActive ? "page" : undefined}
+              key={item.id}
+              className={`cc-navdock__item ${active ? "cc-navdock__item--active" : ""}`}
+              onClick={() => onSelect(item.id)}
+              title={item.label}
+              aria-label={item.label}
+              aria-current={active ? "page" : undefined}
             >
-              <span className="cc-navdock__icon">{it.icon}</span>
-              {it.id === "settings" && alertCount && alertCount > 0 ? (
+              <span className="cc-navdock__icon">{item.icon}</span>
+              {item.id === "settings" && alertCount && alertCount > 0 ? (
                 <span className="cc-navdock__badge" title={`${alertCount} alerte(s) récente(s)`}>
                   {alertCount > 9 ? "9+" : alertCount}
                 </span>
