@@ -7,6 +7,7 @@ import "./styles.css";
 import "./styles/cockpit.css";
 import "./styles/claude.css";
 import "./styles/workspace.css";
+import "./styles/workspace-settings.css";
 
 function rootView(): React.ReactElement {
   return (
