@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Send, Square, Users } from "lucide-react";
+import { FolderOpen, Send, Square, Users } from "lucide-react";
 
 import type { ConnectorInfo, Mode } from "../../lib/types.ts";
 import { MODE_LABEL } from "../../lib/modes.ts";
@@ -40,6 +40,7 @@ function connectorState(connector: ConnectorInfo): ConnectorState {
 
 export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactElement {
   const [text, setText] = useState("");
+  const [settingContext, setSettingContext] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const connectors = useMemo(
@@ -56,6 +57,11 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
 
   const allSelected = connectors.length > 0
     && connectors.every((connector) => props.selected.includes(connector.id));
+  const trimmedText = text.trim();
+  const localCommand = trimmedText.match(LOCAL_COMMAND);
+  const canSubmit = Boolean(trimmedText)
+    && !props.busy
+    && (Boolean(localCommand) || selectedConnectors.length > 0);
 
   useEffect(() => {
     if (props.mode !== "debate") return;
@@ -65,17 +71,35 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
 
   const submit = (): void => {
     const prompt = text.trim();
-    if (!prompt || props.busy || selectedConnectors.length === 0) return;
+    if (!prompt || props.busy) return;
 
     const command = prompt.match(LOCAL_COMMAND);
     if (command && props.onCommand) {
       props.onCommand(command[1]!.toLowerCase(), command[2]?.trim());
     } else {
+      if (selectedConnectors.length === 0) return;
       props.onSend(prompt);
     }
 
     setText("");
     textareaRef.current?.focus();
+  };
+
+  const chooseContext = async (): Promise<void> => {
+    if (!props.onSetContext || settingContext) return;
+    const path = window.prompt(
+      "Chemin absolu du dossier ou fichier à utiliser comme contexte :",
+      "",
+    )?.trim();
+    if (!path) return;
+
+    setSettingContext(true);
+    try {
+      await props.onSetContext(path);
+    } finally {
+      setSettingContext(false);
+      textareaRef.current?.focus();
+    }
   };
 
   return (
@@ -88,6 +112,18 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
         </div>
 
         <div className="ws-composer__toolbar-actions">
+          {props.onSetContext && (
+            <button
+              type="button"
+              className="ws-action ws-action--quiet"
+              onClick={() => void chooseContext()}
+              disabled={props.busy || settingContext}
+              title="Associer un dossier ou fichier local à cette conversation"
+            >
+              <FolderOpen size={15} aria-hidden="true" />
+              {settingContext ? "Contexte…" : "Contexte local"}
+            </button>
+          )}
           <button
             type="button"
             className="ws-action ws-action--quiet"
@@ -204,7 +240,7 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
             type="button"
             className="ws-action ws-action--primary"
             onClick={submit}
-            disabled={!text.trim() || props.busy || selectedConnectors.length === 0}
+            disabled={!canSubmit}
           >
             <Send size={16} aria-hidden="true" /> Envoyer
           </button>
