@@ -1,53 +1,50 @@
 // Registre des connecteurs : instanciation, kill switch, cooldown, état.
-// Le kill switch et l'activation globale du Tier 2 sont persistés en base
-// (table settings). Le cooldown Tier 2 est tenu en mémoire (process courant).
+//
+// Politique workspace : le conseil principal utilise uniquement les CLI
+// authentifiés par abonnement/OAuth. Les modèles locaux sont opt-in. Les
+// anciens adaptateurs API restent disponibles dans l'historique du dépôt mais
+// ne sont jamais instanciés par ce registre.
 import { getSetting, setSetting } from "../db.ts";
+import { withBoundedContext } from "../context/bounded_connector.ts";
 import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
-import { DeepSeekApiConnector } from "./deepseek_api.ts";
-import { GrokApiConnector } from "./grok_api.ts";
-import { MiniMaxApiConnector } from "./minimax_api.ts";
-// 2026-06-04 — Consolidation roster (Bibi) : Mistral/Qwen/GLM retirés du
-// council (« uniquement les meilleurs »). Imports conservés commentés pour
-// réintégration éventuelle.
-// import { MistralApiConnector } from "./mistral_api.ts";
-// import { QwenApiConnector } from "./qwen_api.ts";
-// import { GlmApiConnector } from "./glm_api.ts";
-// PR-PERF v0.94.0 — boby-local (Qwen3.6 27B sur pod) et PerplexityChat
-// retirés du council pour alléger le pool et focus sur les IAs SOTA cloud.
-// Fichiers conservés pour réintégration ultérieure (cf. BobyLocalConnector,
-// PerplexityChatConnector). Import à dé-commenter quand prêt à revenir.
-// import { BobyLocalConnector } from "./boby-local.ts";
-// import { PerplexityChatConnector } from "./perplexity-chat.ts";
+import { BobyLocalConnector } from "./boby-local.ts";
+import { OllamaConnector } from "./ollama.ts";
 
-// Conseil 7 IAs cloud SOTA + utility/local/mock connectors.
-// 2026-06-04 — Roster consolidé (Bibi) : Claude · GPT · Gemini · Grok · Kimi ·
-// DeepSeek · MiniMax. Mistral/Qwen/GLM retirés (« uniquement les meilleurs »).
-// boby-local (cerveau souverain) + connecteur cyber à réintégrer en 1B.
-const CONNECTORS: Connector[] = [
-  new ClaudeCliConnector(),
-  new CodexCliConnector(),
-  new GeminiCliConnector(),
-  new KimiCliConnector(),
-  new DeepSeekApiConnector(),
-  new GrokApiConnector(),
-  new MiniMaxApiConnector(),
-  // 2026-06-04 — soft-removed (consolidation roster) :
-  // new MistralApiConnector(),
-  // new QwenApiConnector(),
-  // new GlmApiConnector(),
-  // new BobyLocalConnector(),   // PR-PERF v0.94.0 — soft-removed (réintégration 1B)
-  // new PerplexityChatConnector(), // PR-PERF v0.94.0 — soft-removed
-  new MockConnector(),
-];
+function envEnabled(name: string): boolean {
+  const value = process.env[name]?.trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes";
+}
 
+function buildConnectors(): Connector[] {
+  const connectors: Connector[] = [
+    new ClaudeCliConnector(),
+    new CodexCliConnector(),
+    new GeminiCliConnector(),
+    new KimiCliConnector(),
+  ];
+
+  // Un modèle local absent ne doit pas ralentir le boot ni polluer la santé.
+  if (process.env.BOBY_LOCAL_VLLM_URL?.trim()) {
+    connectors.push(new BobyLocalConnector());
+  }
+  if (envEnabled("BOBY_ENABLE_OLLAMA") || process.env.OLLAMA_MODEL?.trim()) {
+    connectors.push(new OllamaConnector());
+  }
+
+  // Le mock reste accessible aux tests mais n'apparaît jamais dans le conseil.
+  connectors.push(new MockConnector());
+  return connectors.map((connector) => withBoundedContext(connector));
+}
+
+const CONNECTORS = buildConnectors();
 const byId = new Map(CONNECTORS.map((c) => [c.id, c]));
 
-// Cooldown Tier 2 : id -> timestamp epoch ms jusqu'auquel le connecteur est gelé.
+// Cooldown : id -> timestamp epoch ms jusqu'auquel le connecteur est gelé.
 const cooldowns = new Map<string, number>();
 
 // --- Kill switch -----------------------------------------------------------
@@ -58,7 +55,9 @@ export function setKilled(id: string, killed: boolean): void {
   setSetting(`killswitch:${id}`, killed ? "1" : "0");
 }
 
-// --- Activation globale du Tier 2 ------------------------------------------
+// --- Compatibilité historique Tier 2 --------------------------------------
+// Conservé pour ne pas casser les routes/settings existants. Aucun connecteur
+// Tier 2 n'est chargé dans le roster workspace.
 export function tier2Enabled(): boolean {
   const s = getSetting("tier2_enabled");
   if (s !== null) return s === "1";
@@ -85,7 +84,6 @@ export function clearCooldown(id: string): void {
 }
 
 // --- Disponibilité ---------------------------------------------------------
-/** Un connecteur est "enabled" s'il n'est pas tué et (Tier 2) globalement activé. */
 export function isEnabled(c: Connector): boolean {
   if (isKilled(c.id)) return false;
   if (c.tier === 2 && !tier2Enabled()) return false;
@@ -98,22 +96,16 @@ export function getConnector(id: string): Connector | undefined {
 export function listConnectors(): Connector[] {
   return [...CONNECTORS];
 }
-/**
- * Connecteurs activés visibles dans le council UI.
- * Exclut les hideFromCouncil (mock) tout en gardant l'accès direct via
- * getConnector() pour tests/smoke/eval.
- */
+/** Connecteurs activés visibles dans l'espace de travail. */
 export function getEnabledConnectors(): Connector[] {
   return CONNECTORS.filter((c) => isEnabled(c) && !c.hideFromCouncil);
 }
-/** Tous les connecteurs enabled (y compris hideFromCouncil) — pour internals. */
+/** Tous les connecteurs enabled, y compris le mock caché, pour les tests. */
 export function getEnabledConnectorsInternal(): Connector[] {
   return CONNECTORS.filter(isEnabled);
 }
 
 // --- Vue sérialisable pour le frontend -------------------------------------
-// runHealth = false évite de lancer un navigateur Playwright (Tier 2) à
-// chaque listing : le health check Tier 2 est déclenché à la demande.
 export async function connectorInfo(
   c: Connector,
   runHealth = true,
@@ -127,7 +119,12 @@ export async function connectorInfo(
     }
   }
   const cd = getCooldown(c.id);
-  if (cd > 0) health = { ...(health ?? { ok: false, detail: "en cooldown" }), cooldownUntil: cd };
+  if (cd > 0) {
+    health = {
+      ...(health ?? { ok: false, detail: "en cooldown" }),
+      cooldownUntil: cd,
+    };
+  }
   return {
     id: c.id,
     displayName: c.displayName,
@@ -144,6 +141,5 @@ export async function connectorInfo(
 }
 
 export async function allConnectorInfo(): Promise<ConnectorInfo[]> {
-  // Health auto pour Tier 0/1 (rapide) ; Tier 2 à la demande seulement.
   return Promise.all(CONNECTORS.map((c) => connectorInfo(c, c.tier < 2)));
 }
