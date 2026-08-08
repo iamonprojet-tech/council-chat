@@ -9,6 +9,10 @@ import {
   type ReactNode,
 } from "react";
 
+import type { ActivityEvent } from "./components/ActivityFeed.tsx";
+import { LoginScreen } from "./components/LoginScreen.tsx";
+import type { NavId } from "./components/NavDock.tsx";
+import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { api, type Settings } from "./lib/api.ts";
 import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
 import { totalTokenCount } from "./lib/pricing.ts";
@@ -21,41 +25,24 @@ import type {
   ServerEvent,
 } from "./lib/types.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
-import type { ActivityEvent } from "./components/ActivityFeed.tsx";
-import { CommandPalette } from "./components/CommandPalette.tsx";
-import { LoginScreen } from "./components/LoginScreen.tsx";
-import type { NavId } from "./components/NavDock.tsx";
-import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 
 const ClassroomPanel = lazy(() =>
-  import("./components/ClassroomPanel.tsx").then((module) => ({
-    default: module.ClassroomPanel,
-  })),
+  import("./components/ClassroomPanel.tsx").then((module) => ({ default: module.ClassroomPanel })),
 );
 const EditorPanel = lazy(() =>
-  import("./components/EditorPanel.tsx").then((module) => ({
-    default: module.EditorPanel,
-  })),
+  import("./components/EditorPanel.tsx").then((module) => ({ default: module.EditorPanel })),
 );
 const EngineRunsPanel = lazy(() =>
-  import("./components/EngineRunsPanel.tsx").then((module) => ({
-    default: module.EngineRunsPanel,
-  })),
+  import("./components/EngineRunsPanel.tsx").then((module) => ({ default: module.EngineRunsPanel })),
 );
 const ProjectDashboard = lazy(() =>
-  import("./components/ProjectDashboard.tsx").then((module) => ({
-    default: module.ProjectDashboard,
-  })),
+  import("./components/ProjectDashboard.tsx").then((module) => ({ default: module.ProjectDashboard })),
 );
 const SettingsPanel = lazy(() =>
-  import("./components/SettingsPanel.tsx").then((module) => ({
-    default: module.SettingsPanel,
-  })),
+  import("./components/SettingsPanel.tsx").then((module) => ({ default: module.SettingsPanel })),
 );
 const MemoryPage = lazy(() =>
-  import("./pages/Memory.tsx").then((module) => ({
-    default: module.MemoryPage,
-  })),
+  import("./pages/Memory.tsx").then((module) => ({ default: module.MemoryPage })),
 );
 
 const LazyFallback = (): React.ReactElement => (
@@ -64,19 +51,17 @@ const LazyFallback = (): React.ReactElement => (
   </div>
 );
 
-function visibleEnabled(connectors: readonly ConnectorInfo[]): ConnectorInfo[] {
-  return connectors.filter(
-    (connector) => connector.enabled && connector.id !== "mock",
-  );
+function available(connectors: readonly ConnectorInfo[]): ConnectorInfo[] {
+  return connectors.filter((connector) => connector.enabled && connector.id !== "mock");
 }
 
-function initialSelection(connectors: readonly ConnectorInfo[]): string[] {
-  const visible = visibleEnabled(connectors);
+function defaultSelection(connectors: readonly ConnectorInfo[]): string[] {
+  const visible = available(connectors);
   const healthy = visible.find((connector) => connector.health?.ok === true);
   return healthy ? [healthy.id] : visible[0] ? [visible[0].id] : [];
 }
 
-function createEvent(
+function activity(
   kind: ActivityEvent["kind"],
   text: string,
   actor?: string,
@@ -91,40 +76,34 @@ function createEvent(
 }
 
 export function WorkspaceApp(): React.ReactElement {
-  const [authState, setAuthState] = useState<"checking" | "anon" | "authed">(
-    "checking",
-  );
+  const [authState, setAuthState] = useState<"checking" | "anon" | "authed">("checking");
   const [connected, setConnected] = useState(false);
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [mode, setMode] = useState<Mode>("direct");
-  const [selected, setSelected] = useState<string[]>([]);
-  const [judgeId, setJudgeId] = useState("");
-  const [maxRounds, setMaxRounds] = useState(3);
-  const [busy, setBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [contextPath, setContextPath] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>("direct");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [judgeId, setJudgeId] = useState("");
+  const [maxRounds, setMaxRounds] = useState(3);
+  const [busy, setBusy] = useState(false);
   const [activeNav, setActiveNav] = useState<NavId>("chats");
-  const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
+  const [activities, setActivities] = useState<ActivityEvent[]>([]);
   const [alerts, setAlerts] = useState<Array<{ id: string; text: string }>>([]);
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [engineTick, setEngineTick] = useState(0);
 
   const wsRef = useRef<WsClient | null>(null);
   const eventRef = useRef<(event: ServerEvent) => void>(() => undefined);
   const conversationIdRef = useRef<string | null>(null);
+  const initializedRef = useRef(false);
   conversationIdRef.current = conversationId;
 
   const pushActivity = useCallback(
     (kind: ActivityEvent["kind"], text: string, actor?: string): void => {
-      setActivityEvents((current) => [
-        ...current.slice(-99),
-        createEvent(kind, text, actor),
-      ]);
+      setActivities((current) => [...current.slice(-99), activity(kind, text, actor)]);
     },
     [],
   );
@@ -133,7 +112,7 @@ export function WorkspaceApp(): React.ReactElement {
     const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
     setAlerts((current) => [...current.slice(-4), { id, text }]);
     window.setTimeout(() => {
-      setAlerts((current) => current.filter((alert) => alert.id !== id));
+      setAlerts((current) => current.filter((entry) => entry.id !== id));
     }, 6500);
   }, []);
 
@@ -144,9 +123,9 @@ export function WorkspaceApp(): React.ReactElement {
     return next;
   }, []);
 
-  const reloadAllConnectorHealth = useCallback(async (): Promise<void> => {
+  const checkAllConnectors = useCallback(async (): Promise<void> => {
     const base = await reloadConnectors();
-    const checked = await Promise.all(
+    const next = await Promise.all(
       base.map(async (connector) => {
         if (!connector.enabled || connector.id === "mock") return connector;
         try {
@@ -156,13 +135,18 @@ export function WorkspaceApp(): React.ReactElement {
         }
       }),
     );
-    setConnectors(checked);
+    setConnectors(next);
     setSelected((current) =>
-      current.filter((id) =>
-        checked.some((connector) => connector.id === id && connector.enabled),
-      ),
+      current.filter((id) => next.some((connector) => connector.id === id && connector.enabled)),
     );
   }, [reloadConnectors]);
+
+  const reloadProjects = useCallback(async (): Promise<Project[]> => {
+    const result = await api.listProjects();
+    const next = result.projects ?? [];
+    setProjects(next);
+    return next;
+  }, []);
 
   const reloadConversations = useCallback(async (): Promise<Conversation[]> => {
     const result = await api.listConversations();
@@ -172,15 +156,14 @@ export function WorkspaceApp(): React.ReactElement {
   }, []);
 
   const loadConversation = useCallback(
-    async (id: string, knownConversations?: readonly Conversation[]): Promise<void> => {
+    async (id: string, known: readonly Conversation[] = conversations): Promise<void> => {
       setBusy(true);
       try {
         const result = await api.conversation(id);
         setConversationId(id);
         setMessages(result.messages ?? []);
-        const known = knownConversations ?? conversations;
         const row = known.find((conversation) => conversation.id === id);
-        setContextPath(row?.context_path ?? null);
+        if (row?.mode) setMode(row.mode);
       } catch (error) {
         pushAlert(`Conversation inaccessible : ${String(error)}`);
       } finally {
@@ -191,16 +174,16 @@ export function WorkspaceApp(): React.ReactElement {
   );
 
   const createConversation = useCallback(
-    async (project = currentProject): Promise<string | null> => {
+    async (project: Project | null = currentProject): Promise<string | null> => {
       try {
-        const title = project ? `Mission — ${project.name}` : "Nouvelle mission";
-        const created = await api.createConversation(title, mode, project?.id ?? null);
+        const created = await api.createConversation(
+          project ? `Mission — ${project.name}` : "Nouvelle mission",
+          mode,
+          project?.id ?? null,
+        );
         setConversationId(created.id);
         setMessages([]);
-        setContextPath(project?.root_path ?? null);
-        if (project?.root_path) {
-          await api.setContext(created.id, project.root_path);
-        }
+        if (project?.root_path) await api.setContext(created.id, project.root_path);
         await reloadConversations();
         setActiveNav("chats");
         return created.id;
@@ -216,15 +199,10 @@ export function WorkspaceApp(): React.ReactElement {
     async (project: Project): Promise<void> => {
       setCurrentProject(project);
       localStorage.setItem("boby.currentProjectId", project.id);
-      const nextConversations = await reloadConversations();
-      const projectConversation = nextConversations.find(
-        (conversation) => conversation.project_id === project.id,
-      );
-      if (projectConversation) {
-        await loadConversation(projectConversation.id, nextConversations);
-      } else {
-        await createConversation(project);
-      }
+      const list = await reloadConversations();
+      const existing = list.find((conversation) => conversation.project_id === project.id);
+      if (existing) await loadConversation(existing.id, list);
+      else await createConversation(project);
       setActiveNav("chats");
     },
     [createConversation, loadConversation, reloadConversations],
@@ -233,35 +211,12 @@ export function WorkspaceApp(): React.ReactElement {
   const clearProject = useCallback(async (): Promise<void> => {
     setCurrentProject(null);
     localStorage.removeItem("boby.currentProjectId");
-    const nextConversations = await reloadConversations();
-    const generalConversation = nextConversations.find(
-      (conversation) => conversation.project_id === null,
-    );
-    if (generalConversation) {
-      await loadConversation(generalConversation.id, nextConversations);
-    } else {
-      await createConversation(null);
-    }
+    const list = await reloadConversations();
+    const existing = list.find((conversation) => conversation.project_id === null);
+    if (existing) await loadConversation(existing.id, list);
+    else await createConversation(null);
     setActiveNav("chats");
   }, [createConversation, loadConversation, reloadConversations]);
-
-  const handleLogin = useCallback(
-    async (token: string): Promise<{ ok: boolean; error?: string }> => {
-      const result = await api.login(token);
-      if (result.ok) setAuthState("authed");
-      return result;
-    },
-    [],
-  );
-
-  const handleLogout = useCallback(async (): Promise<void> => {
-    await api.logout();
-    wsRef.current?.close();
-    wsRef.current = null;
-    setMessages([]);
-    setConversationId(null);
-    setAuthState("anon");
-  }, []);
 
   useEffect(() => {
     void api.whoami().then((result) => {
@@ -270,7 +225,8 @@ export function WorkspaceApp(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    if (authState !== "authed") return;
+    if (authState !== "authed" || initializedRef.current) return;
+    initializedRef.current = true;
     let cancelled = false;
 
     void (async () => {
@@ -292,13 +248,13 @@ export function WorkspaceApp(): React.ReactElement {
         setProjects(nextProjects);
         setConversations(nextConversations);
 
-        const firstSelection = initialSelection(nextConnectors);
-        setSelected(firstSelection);
-        setJudgeId(firstSelection[0] ?? "");
+        const first = defaultSelection(nextConnectors);
+        setSelected(first);
+        setJudgeId(first[0] ?? "");
 
-        const storedProjectId = localStorage.getItem("boby.currentProjectId");
+        const savedProjectId = localStorage.getItem("boby.currentProjectId");
         const project =
-          nextProjects.find((candidate) => candidate.id === storedProjectId) ??
+          nextProjects.find((candidate) => candidate.id === savedProjectId) ??
           nextProjects[0] ??
           null;
         setCurrentProject(project);
@@ -306,11 +262,8 @@ export function WorkspaceApp(): React.ReactElement {
         const existing = nextConversations.find(
           (conversation) => conversation.project_id === (project?.id ?? null),
         );
-        if (existing) {
-          await loadConversation(existing.id, nextConversations);
-        } else {
-          await createConversation(project);
-        }
+        if (existing) await loadConversation(existing.id, nextConversations);
+        else await createConversation(project);
       } catch (error) {
         if (!cancelled) pushAlert(`Initialisation incomplète : ${String(error)}`);
       }
@@ -323,10 +276,7 @@ export function WorkspaceApp(): React.ReactElement {
 
   useEffect(() => {
     if (authState !== "authed") return;
-    const ws = connectWs(
-      (event) => eventRef.current(event),
-      setConnected,
-    );
+    const ws = connectWs((event) => eventRef.current(event), setConnected);
     wsRef.current = ws;
     return () => {
       ws.close();
@@ -349,7 +299,6 @@ export function WorkspaceApp(): React.ReactElement {
       );
       return;
     }
-
     if (event.type === "message.chunk" || event.type === "message.chunk.batch") {
       setMessages((current) =>
         current.map((message) =>
@@ -360,7 +309,6 @@ export function WorkspaceApp(): React.ReactElement {
       );
       return;
     }
-
     if (event.type === "message.thinking") {
       setMessages((current) =>
         current.map((message) =>
@@ -371,7 +319,6 @@ export function WorkspaceApp(): React.ReactElement {
       );
       return;
     }
-
     if (event.type === "message.done") {
       setMessages((current) =>
         current.map((message) =>
@@ -386,32 +333,27 @@ export function WorkspaceApp(): React.ReactElement {
       );
       return;
     }
-
     if (event.type === "turn.complete") {
       if (event.conversationId === conversationIdRef.current) setBusy(false);
       pushActivity("turn", "tour terminé");
       return;
     }
-
     if (event.type === "discussion.stopped") {
       if (event.conversationId === conversationIdRef.current) setBusy(false);
       pushActivity("system", "discussion arrêtée");
       return;
     }
-
     if (event.type === "cooldown") {
       pushAlert(`${event.connectorName} est temporairement indisponible (${event.reason}).`);
       pushActivity("error", `cooldown : ${event.reason}`, event.connectorName);
       return;
     }
-
     if (event.type === "error") {
       setBusy(false);
       pushAlert(event.message);
       pushActivity("error", event.message);
       return;
     }
-
     if (event.type === "engine.phase") {
       setEngineTick((current) => current + 1);
       pushActivity(
@@ -420,17 +362,14 @@ export function WorkspaceApp(): React.ReactElement {
       );
       return;
     }
-
     if (event.type === "routing.classified") {
       pushActivity("system", `routage ${event.kind}/${event.risk} → ${event.mode}`);
       return;
     }
-
     if (event.type === "routing.requires_approval") {
       pushActivity("system", `approbation requise : ${event.reason.slice(0, 140)}`);
       return;
     }
-
     if (event.type === "search.grounding") {
       pushActivity(
         "system",
@@ -438,17 +377,6 @@ export function WorkspaceApp(): React.ReactElement {
       );
     }
   };
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setCommandPaletteOpen((current) => !current);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   const send = useCallback(
     (text: string): void => {
@@ -460,7 +388,6 @@ export function WorkspaceApp(): React.ReactElement {
         pushAlert("Sélectionne au moins une IA disponible.");
         return;
       }
-
       wsRef.current.send({
         type: "send",
         conversationId,
@@ -476,28 +403,17 @@ export function WorkspaceApp(): React.ReactElement {
     [busy, connectors, conversationId, judgeId, maxRounds, mode, pushAlert, selected],
   );
 
-  const stopDiscussion = useCallback((): void => {
-    if (!conversationId || !wsRef.current) return;
-    wsRef.current.send({ type: "stop", conversationId });
-  }, [conversationId]);
-
   const toggleConnector = useCallback((id: string): void => {
     setSelected((current) =>
-      current.includes(id)
-        ? current.filter((candidate) => candidate !== id)
-        : [...current, id],
+      current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id],
     );
   }, []);
 
   const selectAll = useCallback((): void => {
-    const ids = visibleEnabled(connectors).map((connector) => connector.id);
+    const ids = available(connectors).map((connector) => connector.id);
     setSelected((current) =>
       ids.length > 0 && ids.every((id) => current.includes(id)) ? [] : ids,
     );
-  }, [connectors]);
-
-  const selectAllStrict = useCallback((): void => {
-    setSelected(visibleEnabled(connectors).map((connector) => connector.id));
   }, [connectors]);
 
   const selectCoreCouncil = useCallback((): void => {
@@ -511,16 +427,6 @@ export function WorkspaceApp(): React.ReactElement {
     setMode("discussion");
     setMaxRounds(3);
   }, [connectors, pushAlert]);
-
-  const setConversationContext = useCallback(
-    async (path: string): Promise<void> => {
-      if (!conversationId) return;
-      const result = await api.setContext(conversationId, path);
-      if (result.ok) setContextPath(result.contextPath);
-      else pushAlert(result.error ?? "Impossible de définir le dossier du projet.");
-    },
-    [conversationId, pushAlert],
-  );
 
   const killConnector = useCallback(
     async (id: string, killed: boolean): Promise<void> => {
@@ -549,40 +455,31 @@ export function WorkspaceApp(): React.ReactElement {
     );
   }, [settings]);
 
+  const handleLogout = useCallback(async (): Promise<void> => {
+    await api.logout();
+    initializedRef.current = false;
+    wsRef.current?.close();
+    wsRef.current = null;
+    setConversationId(null);
+    setMessages([]);
+    setAuthState("anon");
+  }, []);
+
   const handleCommand = useCallback(
-    async (command: string): Promise<void> => {
-      if (command === "clear") {
-        await createConversation();
-        return;
-      }
-      if (command === "verify") {
-        await toggleVerify();
-        pushAlert("Préférence de vérification mise à jour.");
-        return;
-      }
-      if (command === "wo") {
-        setActiveNav("engine-runs");
-        return;
-      }
-      if (command === "settings") {
-        setActiveNav("settings");
-        return;
-      }
-      pushAlert(`Commande retirée du workspace : ${command}`);
+    async (command: string, _args?: string): Promise<void> => {
+      if (command === "clear") await createConversation();
+      else if (command === "verify") await toggleVerify();
+      else if (command === "wo") setActiveNav("engine-runs");
+      else if (command === "search") setActiveNav("memory");
+      else pushAlert(`Commande retirée du workspace : ${command}`);
     },
     [createConversation, pushAlert, toggleVerify],
   );
 
-  const tokenCount = useMemo(() => totalTokenCount(messages), [messages]);
-
   const panel = useMemo<ReactNode>(() => {
     if (activeNav === "chats") return null;
     if (activeNav === "projects") {
-      return (
-        <Suspense fallback={<LazyFallback />}>
-          <ProjectDashboard />
-        </Suspense>
-      );
+      return <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>;
     }
     if (activeNav === "engine-runs") {
       return (
@@ -597,25 +494,13 @@ export function WorkspaceApp(): React.ReactElement {
       );
     }
     if (activeNav === "editor") {
-      return (
-        <Suspense fallback={<LazyFallback />}>
-          <EditorPanel />
-        </Suspense>
-      );
+      return <Suspense fallback={<LazyFallback />}><EditorPanel /></Suspense>;
     }
     if (activeNav === "classroom") {
-      return (
-        <Suspense fallback={<LazyFallback />}>
-          <ClassroomPanel />
-        </Suspense>
-      );
+      return <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>;
     }
     if (activeNav === "memory") {
-      return (
-        <Suspense fallback={<LazyFallback />}>
-          <MemoryPage />
-        </Suspense>
-      );
+      return <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>;
     }
     if (activeNav === "settings") {
       return (
@@ -624,7 +509,7 @@ export function WorkspaceApp(): React.ReactElement {
             connectors={connectors}
             settings={settings}
             onKill={(id, killed) => void killConnector(id, killed)}
-            onRefresh={() => void reloadAllConnectorHealth()}
+            onRefresh={() => void checkAllConnectors()}
             onAddRoot={(path) => void addRoot(path)}
             onToggleVerify={() => void toggleVerify()}
             onLogout={() => void handleLogout()}
@@ -637,29 +522,50 @@ export function WorkspaceApp(): React.ReactElement {
   }, [
     activeNav,
     addRoot,
+    checkAllConnectors,
     connectors,
     conversationId,
     engineTick,
     handleLogout,
     killConnector,
     loadConversation,
-    reloadAllConnectorHealth,
     settings,
     toggleVerify,
   ]);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setActiveNav("memory");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   if (authState === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;
   }
-
   if (authState === "anon") {
-    return <LoginScreen onLogin={handleLogin} />;
+    return (
+      <LoginScreen
+        onLogin={async (token) => {
+          const result = await api.login(token);
+          if (result.ok) setAuthState("authed");
+          return result;
+        }}
+      />
+    );
   }
 
   return (
     <ClaudeShell
       activeNav={activeNav}
-      onSelectNav={setActiveNav}
+      onSelectNav={(next) => {
+        setActiveNav(next);
+        if (next === "projects") void reloadProjects();
+      }}
       alertCount={alerts.length}
       conversations={conversations}
       conversationId={conversationId}
@@ -679,43 +585,33 @@ export function WorkspaceApp(): React.ReactElement {
       maxRounds={maxRounds}
       onToggle={toggleConnector}
       onSelectAll={selectAll}
-      onSelectAllStrict={selectAllStrict}
+      onSelectAllStrict={() => setSelected(available(connectors).map((connector) => connector.id))}
       onSelectCoreCouncil={selectCoreCouncil}
       onJudge={setJudgeId}
       onSend={send}
       onMaxRounds={setMaxRounds}
-      onStop={stopDiscussion}
-      onSetContext={setConversationContext}
+      onStop={() => {
+        if (conversationId && wsRef.current) {
+          wsRef.current.send({ type: "stop", conversationId });
+        }
+      }}
+      onSetContext={async (path) => {
+        if (!conversationId) return;
+        const result = await api.setContext(conversationId, path);
+        if (!result.ok) pushAlert(result.error ?? "Dossier de contexte refusé.");
+      }}
       onCommand={(command, args) => void handleCommand(command, args)}
-      tokenCount={tokenCount}
+      tokenCount={totalTokenCount(messages)}
       sessionCost={0}
       wsConnected={connected}
-      activityEvents={activityEvents}
+      activityEvents={activities}
       historicalCosts={[]}
       dailyBudget={0}
-      onOpenSearch={() => setCommandPaletteOpen(true)}
+      onOpenSearch={() => setActiveNav("memory")}
       legacyPanel={panel}
-      overlaySlot={
-        <CommandPalette
-          isOpen={commandPaletteOpen}
-          onClose={() => setCommandPaletteOpen(false)}
-          projects={projects}
-          conversations={conversations}
-          currentProject={currentProject}
-          mode={mode}
-          onSwitchProject={switchProject}
-          onSelectConversation={loadConversation}
-          onSwitchMode={setMode}
-          onExecuteCommand={handleCommand}
-          onToggleRightPanel={() => undefined}
-          onToggleSettings={() => setActiveNav("settings")}
-        />
-      }
       alertsSlot={
         <div className="alerts">
-          {alerts.map((alert) => (
-            <div className="alert" key={alert.id}>{alert.text}</div>
-          ))}
+          {alerts.map((entry) => <div className="alert" key={entry.id}>{entry.text}</div>)}
         </div>
       }
     />
