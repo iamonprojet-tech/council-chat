@@ -79,17 +79,21 @@ La navigation est recentrée sur :
 L'ancien tableau de modèles de projets est remplacé par le véritable
 `ProjectWorkspace`. Le compositeur affiche les modes utiles et le conseil
 principal sans commandes expérimentales ni indicateurs de coût API trompeurs.
+Les agents internes comme le connecteur mock restent cachés, et la disponibilité
+sépare désormais les IA configurées des IA réellement vérifiées par health-check.
 
 ## Sécurité des dépendances
 
-Les dépendances transitives vulnérables sont contraintes vers des versions
-corrigées de même série majeure :
+Les dépendances transitives vulnérables sont contraintes vers les versions
+corrigées signalées par le scanner du 8 août 2026 :
 
-- `brace-expansion` 1 à 5 ;
-- `fast-uri` 3.1.5 ou supérieur dans la série 3 ;
-- `undici` 7.24.4 ou supérieur dans la série 7.
+- `brace-expansion` : correctifs appliqués aux séries majeures 1 à 5 ;
+- `fast-uri` : 3.1.5 pour la série 3 et 4.1.2 pour la série 4 ;
+- `undici` : 7.29.0 pour la série 7 ;
+- alias E2B `undici8` : 8.9.0.
 
-Le lockfile est régénéré et doit rester compatible avec `npm ci`.
+Le lockfile est régénéré, compatible avec `npm ci` et soumis au scan Trivy sans
+exclusion locale des alertes.
 
 ## Conditions avant fusion
 
