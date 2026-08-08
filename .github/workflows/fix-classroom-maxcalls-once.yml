@@ -1,0 +1,48 @@
+name: fix-classroom-maxcalls-once
+
+on:
+  push:
+    branches:
+      - agent/workspace-refactor-v1
+    paths:
+      - .github/workflows/fix-classroom-maxcalls-once.yml
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout workspace branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: agent/workspace-refactor-v1
+          fetch-depth: 0
+
+      - name: Make optional maxCalls type-safe in the runner
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path('src/server/jobs/classroom_job.ts')
+          text = path.read_text()
+          old = '''  const requested = Number.isFinite(config.maxCalls) ? config.maxCalls : fallback;
+            return Math.max(1, Math.min(1_000, Math.floor(requested)));'''
+          new = '''  const requested =
+            typeof config.maxCalls === "number" && Number.isFinite(config.maxCalls)
+              ? config.maxCalls
+              : fallback;
+            return Math.max(1, Math.min(1_000, Math.floor(requested)));'''
+          if old not in text:
+              raise SystemExit('maxCallsFor pattern not found; refusing a blind edit')
+          path.write_text(text.replace(old, new, 1))
+          PY
+
+      - name: Commit patch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/server/jobs/classroom_job.ts
+          git commit -m "fix(classroom): default maxCalls for historical sessions"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
