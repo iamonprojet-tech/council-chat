@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { WorkspaceApp } from "./WorkspaceApp.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
@@ -7,58 +8,53 @@ import "./styles/cockpit.css";
 import "./styles/claude.css";
 import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
 
-// Route minimaliste via hash : pas de react-router, on regarde juste
-// `location.hash` au boot. Ajouter d'autres routes ici si besoin.
-// - `#theme-v2` → mockup UI Claude.ai (démo de design, données mockées)
-// - défaut    → App principale boby
+/**
+ * Routage de transition sans dépendance supplémentaire :
+ * - défaut : Workspace V1, interface de travail resserrée ;
+ * - #legacy : ancien cockpit complet pour retour arrière immédiat ;
+ * - #theme-v2 : ancienne maquette visuelle conservée pour comparaison.
+ */
 function pickRoot(): React.ReactElement {
-  const inner =
-    typeof window !== "undefined" && window.location.hash === "#theme-v2" ? (
-      <BobyClaudeThemeV2 />
-    ) : (
-      <App />
-    );
-  // ErrorBoundary racine : un crash de rendu affiche un fallback au lieu de
-  // white-screener tout le cockpit.
+  let inner: React.ReactElement;
+  if (typeof window !== "undefined" && window.location.hash === "#legacy") {
+    inner = <App />;
+  } else if (
+    typeof window !== "undefined" &&
+    window.location.hash === "#theme-v2"
+  ) {
+    inner = <BobyClaudeThemeV2 />;
+  } else {
+    inner = <WorkspaceApp />;
+  }
+
   return <ErrorBoundary label="app">{inner}</ErrorBoundary>;
 }
 
-// Pas de StrictMode : éviter le double-montage des effets (double WebSocket)
-// en développement.
+// Pas de StrictMode : éviter le double-montage des effets et WebSockets en dev.
 const rootEl = document.getElementById("root");
 const reactRoot = rootEl ? createRoot(rootEl) : null;
 if (reactRoot) reactRoot.render(pickRoot());
 
-// Re-render au changement de hash pour switch entre routes sans refresh.
 if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => {
     if (reactRoot) reactRoot.render(pickRoot());
   });
 }
 
-// Enregistre le Service Worker boby (PWA + Web Push).
-// Pas en dev (Vite a son propre HMR qui se confond avec le SW).
 if ("serviceWorker" in navigator && location.protocol !== "http:") {
-  // Note : Web Push exige HTTPS sauf sur localhost. En dev on enregistre
-  // quand même pour pouvoir tester la PWA, mais la subscription échouera.
   navigator.serviceWorker
     .register("/sw.js", { scope: "/" })
-    .then((reg) => {
-      // Met à jour le SW au boot si une nouvelle version est dispo.
-      void reg.update();
-      // Toast quand une nouvelle version prend le contrôle (maj après deploy).
-      setupSwUpdateToast(reg);
+    .then((registration) => {
+      void registration.update();
+      setupSwUpdateToast(registration);
     })
-    .catch((err) => {
-      console.warn("Service Worker registration failed:", err);
+    .catch((error) => {
+      console.warn("Service Worker registration failed:", error);
     });
 } else if ("serviceWorker" in navigator) {
-  // Localhost (dev) : on enregistre quand même mais on log.
   navigator.serviceWorker
     .register("/sw.js", { scope: "/" })
-    .catch(() => { /* silencieux en dev */ });
+    .catch(() => undefined);
 }
 
-// Hint d'installation iOS Safari (pas de prompt natif). No-op hors iOS Safari,
-// si déjà installé (standalone), ou si déjà rejeté.
 setupIosInstallHint();
