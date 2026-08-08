@@ -1,0 +1,103 @@
+name: enforce-local-tools-temporary
+
+on:
+  push:
+    branches:
+      - agent/workspace-refactor-v1
+
+permissions:
+  contents: write
+
+concurrency:
+  group: enforce-local-tools-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refactor:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: agent/workspace-refactor-v1
+          fetch-depth: 0
+      - name: Apply local-first runtime policy
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gateway = Path('src/server/mcp/gateway/gateway.ts')
+          text = gateway.read_text()
+          safety_import = 'import { safetyVerdict } from "./safety.ts";\n'
+          policy_import = 'import { cloudToolsEnabled } from "./cloud_policy.ts";\n'
+          if policy_import not in text:
+              text = text.replace(safety_import, safety_import + policy_import, 1)
+
+          for snippet in (
+              'ADAPTERS.set("tavily", new TavilyAdapter());\n',
+              'ADAPTERS.set("github", new ComposioGithubAdapter());\n',
+              '// Brief 1 v0.90.0 — Perplexity adapter (recherche profonde sourced).\nADAPTERS.set("perplexity", new PerplexityAdapter());\n',
+              '// Session nuit 28-mai — Composio Gmail adapter.\nADAPTERS.set("gmail", new ComposioGmailAdapter());\n',
+              '// Higgsfield : plus d\'adapter REST built-in (clé API). Désormais serveur MCP\n// externe OAuth (mcp:higgsfield, cf catalog auth_type=mcp_url + oauth_link).\n',
+              '// v0.97 — Browser Agent (Stagehand + Browserbase, sémantique, ToS-safe).\nADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());\n',
+          ):
+              text = text.replace(snippet, '')
+
+          insertion = '''// Intégrations cloud historiques : jamais chargées par défaut. Elles exigent\n// une activation explicite afin que Boby reste local / abonnement-CLI.\nif (cloudToolsEnabled()) {\n  ADAPTERS.set("tavily", new TavilyAdapter());\n  ADAPTERS.set("github", new ComposioGithubAdapter());\n  ADAPTERS.set("perplexity", new PerplexityAdapter());\n  ADAPTERS.set("gmail", new ComposioGmailAdapter());\n  ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());\n}\n'''
+          marker = 'ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());\n'
+          if insertion not in text:
+              if marker not in text:
+                  raise SystemExit('gateway insertion marker missing')
+              text = text.replace(marker, marker + insertion, 1)
+          gateway.write_text(text)
+
+          bootstrap = Path('src/server/mcp/gateway/bootstrap.ts')
+          text = bootstrap.read_text()
+          import_marker = 'import { getCredentialValue } from "./credentials.ts";\n'
+          import_line = 'import { disabledCloudServerIds } from "./cloud_policy.ts";\n'
+          if import_line not in text:
+              text = text.replace(import_marker, import_marker + import_line, 1)
+
+          old_status = '''function installStatusFor(sid: McpServerId): InstallStatus {\n  if (sid === "gmail") return process.env.COMPOSIO_GMAIL_MCP_URL ? "ready" : "pending";\n  // github (Composio) : "ready" seulement si l'URL MCP est fournie, sinon l'IA\n  // recevrait des outils github non-connectés qui échouent à l'appel (502) et\n  // gaspillent des itérations. cf review OS spine.\n  if (sid === "github") return process.env.COMPOSIO_GITHUB_MCP_URL ? "ready" : "pending";\n  return "ready";\n}\n'''
+          new_status = '''function installStatusFor(sid: McpServerId): InstallStatus {\n  const envName = ADAPTER_ENV_VAR[sid];\n  if (envName) {\n    const stored = process.env[envName] ?? loadStoredCredential(String(sid));\n    if (stored && !process.env[envName]) process.env[envName] = stored;\n    return stored ? "ready" : "pending";\n  }\n  if (sid === "gmail") return process.env.COMPOSIO_GMAIL_MCP_URL ? "ready" : "pending";\n  if (sid === "github") return process.env.COMPOSIO_GITHUB_MCP_URL ? "ready" : "pending";\n  if (sid === "browser_agent") {\n    return process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_PROJECT_ID\n      ? "ready"\n      : "pending";\n  }\n  return "ready";\n}\n'''
+          if old_status not in text:
+              raise SystemExit('installStatusFor block changed unexpectedly')
+          text = text.replace(old_status, new_status, 1)
+
+          text = re.sub(
+              r'const RETIRED_CLOUD_SERVERS = \["e2b", "e2b_sandbox"\] as const;\n\nfunction disableRetiredCloudTools\(\): void \{.*?\n\}\n',
+              '''function disableUnavailableCloudTools(): void {\n  const serverIds = disabledCloudServerIds();\n  if (serverIds.length === 0) return;\n  try {\n    const placeholders = serverIds.map(() => "?").join(", ");\n    db.prepare(\n      `UPDATE tools_registry SET install_status = 'disabled' WHERE server_id IN (${placeholders})`,\n    ).run(...serverIds);\n  } catch {\n    // Table absente pendant certains tests de bootstrap : no-op sûr.\n  }\n}\n''',
+              text,
+              count=1,
+              flags=re.S,
+          )
+          text = text.replace('  disableRetiredCloudTools();\n', '  disableUnavailableCloudTools();\n', 1)
+          bootstrap.write_text(text)
+          PY
+      - name: Guard against unconditional cloud registration
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const gateway = readFileSync('src/server/mcp/gateway/gateway.ts', 'utf8');
+          const start = gateway.indexOf('if (cloudToolsEnabled())');
+          if (start < 0) throw new Error('cloud opt-in block missing');
+          for (const id of ['tavily', 'github', 'perplexity', 'gmail', 'browser_agent']) {
+            const registration = `ADAPTERS.set("${id}`;
+            if (!gateway.slice(start).includes(registration)) {
+              throw new Error(`${id} is not inside the opt-in block`);
+            }
+          }
+          NODE
+      - name: Commit generated refactor
+        run: |
+          if git diff --quiet; then
+            echo 'No refactor required.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/server/mcp/gateway/gateway.ts src/server/mcp/gateway/bootstrap.ts
+          git commit -m 'refactor(tools): keep cloud adapters opt-in'
+          git push origin HEAD:agent/workspace-refactor-v1
