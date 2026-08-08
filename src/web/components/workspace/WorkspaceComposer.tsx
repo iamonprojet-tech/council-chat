@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, Send, Square, Users } from "lucide-react";
 
-import type { ConnectorInfo, Mode } from "../../lib/types.ts";
 import { MODE_LABEL } from "../../lib/modes.ts";
+import type { ConnectorInfo, Mode } from "../../lib/types.ts";
+import { visibleWorkspaceConnectors } from "../../lib/workspace.ts";
 
 /**
  * Contrat compatible avec l'ancien Composer afin que la refonte reste
@@ -44,9 +45,7 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const connectors = useMemo(
-    () => props.connectors.filter(
-      (connector) => connector.enabled && connector.id !== "mock",
-    ),
+    () => visibleWorkspaceConnectors(props.connectors),
     [props.connectors],
   );
 
@@ -129,7 +128,7 @@ export function WorkspaceComposer(props: WorkspaceComposerProps): React.ReactEle
             className="ws-action ws-action--quiet"
             onClick={props.onSelectCoreCouncil}
             disabled={props.busy || connectors.length === 0}
-            title="Sélectionner Claude, Codex et Kimi lorsqu'ils sont disponibles"
+            title="Sélectionner le conseil principal disponible"
           >
             <Users size={15} aria-hidden="true" /> Conseil principal
           </button>
