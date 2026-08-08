@@ -131,7 +131,19 @@
 }
 
 .ws-connector__status {
+  color: var(--fg-subtle, #919191);
+}
+
+.ws-connector__status--ok {
   color: var(--success, #2f9d62);
+}
+
+.ws-connector__status--unknown {
+  color: var(--fg-subtle, #919191);
+}
+
+.ws-connector__status--down {
+  color: var(--danger, #c74848);
 }
 
 .ws-connector__body {
