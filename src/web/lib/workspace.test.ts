@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ConnectorInfo } from "./types.ts";
-import { visibleWorkspaceConnectors, workspaceHealth } from "./workspace.ts";
+import {
+  availableWorkspaceConnectors,
+  visibleWorkspaceConnectors,
+  workspaceHealth,
+} from "./workspace.ts";
 
 function connector(
   id: string,
@@ -34,6 +38,17 @@ test("visibleWorkspaceConnectors retire mock, internes et désactivés", () => {
   ]);
 
   assert.deepEqual(visible.map((item) => item.id), ["claude", "kimi"]);
+});
+
+test("availableWorkspaceConnectors garde les non sondés mais retire les pannes connues", () => {
+  const available = availableWorkspaceConnectors([
+    connector("claude", { health: { ok: true, detail: "prêt" } }),
+    connector("codex"),
+    connector("kimi", { health: { ok: false, detail: "login requis" } }),
+    connector("mock"),
+  ]);
+
+  assert.deepEqual(available.map((item) => item.id), ["claude", "codex"]);
 });
 
 test("workspaceHealth ne traite pas un connecteur non sondé comme une panne", () => {
