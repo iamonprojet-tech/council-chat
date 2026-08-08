@@ -2,7 +2,7 @@
 //
 // Au démarrage du serveur, on synchronise tools_registry avec les tools
 // déclarés par chaque adapter (tavily/playwright/filesystem/composio_github/
-// boby_local/perplexity/e2b).
+// boby_local/perplexity).
 
 import { listKnownServers, getAdapter } from "./gateway.ts";
 import { upsertEntry, type ToolCategory, type InstallStatus } from "./tools_registry.ts";
@@ -15,7 +15,6 @@ import { getCredentialValue } from "./credentials.ts";
 // depuis la DB au boot et de marquer le tool ready sans nécessiter que
 // Bibi recolle sa clé après chaque restart.
 const ADAPTER_ENV_VAR: Record<string, string> = {
-  e2b_sandbox: "E2B_API_KEY",
   tavily: "TAVILY_API_KEY",
   perplexity: "PERPLEXITY_API_KEY",
 };
@@ -45,9 +44,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   playwright: "automation",
   boby_local: "dev",
   perplexity: "search",
-  e2b: "dev",
   browser_agent: "automation",
-  e2b_sandbox: "dev",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -58,9 +55,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   playwright: "medium",
   boby_local: "medium",
   perplexity: "low",
-  e2b: "high",
   browser_agent: "high",
-  e2b_sandbox: "high",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -71,13 +66,10 @@ const SERVER_TAGS: Record<string, string[]> = {
   playwright: ["browser", "playwright", "scraping"],
   boby_local: ["self", "boby", "introspection"],
   perplexity: ["search", "web", "research", "deep-research", "sourced"],
-  e2b: ["sandbox", "exec", "code", "python", "node", "bash", "firecracker"],
   browser_agent: ["browser", "stagehand", "semantic", "automation", "cloud"],
-  e2b_sandbox: ["sandbox", "e2b", "execution", "python", "node", "bash"],
 };
 
 // Tools high-impact = requires_confirm forcé au niveau server. Couvre :
-//   - e2b : exec code arbitraire dans sandbox
 //   - gmail : SEND/MODIFY/REPLY emails (les reads sont aussi confirm par
 //             prudence — granularité per-tool en PR follow-up)
 //   - github : create/update issues/PRs (idem reads par prudence)
@@ -89,7 +81,6 @@ const SERVER_TAGS: Record<string, string[]> = {
 // Granularité per-tool (gmail reads sans confirm) à raffiner en PR suivante
 // quand on aura un PER_TOOL_REQUIRES_CONFIRM map.
 const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
-  e2b: true,
   gmail: true,
   github: true,
   playwright: true,
@@ -133,7 +124,6 @@ const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
 // gmail/github n'ont PAS external_write, donc canAutoApprove peut les
 // autoriser en bypass.
 const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "monetary" | "irreversible">> = {
-  e2b: ["external_write"],
   gmail: ["external_write"],
   github: ["external_write"],
   playwright: ["external_write"],
@@ -179,13 +169,25 @@ const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
 // Agency filtre sur "ready" → ces tools ne seront pas listés à l'IA si la
 // clé manque (anti-halluc : ne pas promettre ce qu'on ne peut pas tenir).
 function installStatusFor(sid: McpServerId): InstallStatus {
-  if (sid === "e2b") return process.env.E2B_API_KEY ? "ready" : "pending";
   if (sid === "gmail") return process.env.COMPOSIO_GMAIL_MCP_URL ? "ready" : "pending";
   // github (Composio) : "ready" seulement si l'URL MCP est fournie, sinon l'IA
   // recevrait des outils github non-connectés qui échouent à l'appel (502) et
   // gaspillent des itérations. cf review OS spine.
   if (sid === "github") return process.env.COMPOSIO_GITHUB_MCP_URL ? "ready" : "pending";
   return "ready";
+}
+
+const RETIRED_CLOUD_SERVERS = ["e2b", "e2b_sandbox"] as const;
+
+function disableRetiredCloudTools(): void {
+  try {
+    const placeholders = RETIRED_CLOUD_SERVERS.map(() => "?").join(", ");
+    db.prepare(
+      `UPDATE tools_registry SET install_status = 'disabled' WHERE server_id IN (${placeholders})`,
+    ).run(...RETIRED_CLOUD_SERVERS);
+  } catch {
+    // Table absente pendant certains tests de bootstrap : no-op sûr.
+  }
 }
 
 let bootstrapped = false;
@@ -195,6 +197,7 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     return { count: 0, servers: [] };
   }
   bootstrapped = true;
+  disableRetiredCloudTools();
   // Hardening 28-mai — Async connect en background pour récupérer la VRAIE
   // liste de tools (au lieu du defaultToolsHint qui est conservateur, ex.
   // Composio Gmail = 11 hint vs 60+ live). Le connect peut prendre 1-3s par
