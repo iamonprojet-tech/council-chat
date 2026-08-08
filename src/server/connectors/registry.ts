@@ -1,37 +1,52 @@
-// Registre des connecteurs : instanciation, kill switch, cooldown, état.
+// Registre des connecteurs du workspace : abonnements officiels + modèles locaux.
 //
-// Politique workspace : le conseil principal utilise uniquement des CLI
-// authentifiés par abonnement/OAuth, plus le mock caché pour les tests. Les
-// anciens adaptateurs API restent dans le dépôt pour l'historique et un éventuel
-// usage explicite, mais ne sont ni instanciés ni visibles par défaut.
+// Politique V1 : aucun connecteur facturé à l'appel n'est chargé dans le runtime.
+// Claude, Codex, Gemini et Kimi utilisent leur CLI officielle et l'authentification
+// déjà liée aux abonnements. Les modèles locaux sont opt-in par variable d'env.
 import { getSetting, setSetting } from "../db.ts";
+import { withBoundedContext } from "../context/bounded_connector.ts";
 import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
-import { withBoundContext } from "./context-bound.ts";
+import { OllamaConnector } from "./ollama.ts";
+import { BobyLocalConnector } from "./boby-local.ts";
 
-/**
- * Roster volontairement réduit :
- * - Claude CLI : abonnement Claude ;
- * - Codex CLI : abonnement ChatGPT ;
- * - Gemini/Antigravity CLI : abonnement Google ;
- * - Kimi CLI : OAuth Kimi Code ;
- * - Mock : tests uniquement, masqué du conseil.
- *
- * Aucun connecteur HTTP facturé à l'usage n'est chargé dans le processus.
- */
-const CONNECTORS: Connector[] = [
-  withBoundContext(new ClaudeCliConnector()),
-  withBoundContext(new CodexCliConnector()),
-  withBoundContext(new GeminiCliConnector()),
-  withBoundContext(new KimiCliConnector()),
-  withBoundContext(new MockConnector()),
-];
+function envEnabled(name: string): boolean {
+  return ["1", "true", "yes", "on"].includes((process.env[name] ?? "").trim().toLowerCase());
+}
 
-const byId = new Map(CONNECTORS.map((c) => [c.id, c]));
+function buildConnectors(): Connector[] {
+  const visible: Connector[] = [
+    new ClaudeCliConnector(),
+    new CodexCliConnector(),
+    new GeminiCliConnector(),
+    new KimiCliConnector(),
+  ];
+
+  // Le serveur vLLM souverain n'apparaît que lorsqu'une URL réelle est fournie.
+  // Cela évite un faux participant "mock" dans le workspace de production.
+  if ((process.env.BOBY_LOCAL_VLLM_URL ?? "").trim()) {
+    visible.push(new BobyLocalConnector());
+  }
+
+  // Ollama reste optionnel : sur un VPS sans daemon, il ne pollue ni le health
+  // check ni l'interface. L'activer avec BOBY_ENABLE_OLLAMA=1 ou OLLAMA_MODEL.
+  if (envEnabled("BOBY_ENABLE_OLLAMA") || (process.env.OLLAMA_MODEL ?? "").trim()) {
+    visible.push(new OllamaConnector());
+  }
+
+  return [
+    ...visible.map((connector) => withBoundedContext(connector)),
+    // Conservé uniquement pour tests/smokes. MockConnector est masqué du council.
+    withBoundedContext(new MockConnector()),
+  ];
+}
+
+const CONNECTORS: Connector[] = buildConnectors();
+const byId = new Map(CONNECTORS.map((connector) => [connector.id, connector]));
 
 // Cooldown : id -> timestamp epoch ms jusqu'auquel le connecteur est gelé.
 const cooldowns = new Map<string, number>();
@@ -44,13 +59,12 @@ export function setKilled(id: string, killed: boolean): void {
   setSetting(`killswitch:${id}`, killed ? "1" : "0");
 }
 
-// --- Compatibilité historique Tier 2 --------------------------------------
-// Conservé pour ne pas casser les routes/settings existants. Aucun connecteur
-// Tier 2 n'est chargé dans le roster workspace.
+// Compatibilité de configuration : le runtime workspace ne charge plus aucun
+// Tier 2, mais ces helpers restent exposés pour ne pas casser les réglages/API.
 export function tier2Enabled(): boolean {
-  const s = getSetting("tier2_enabled");
-  if (s !== null) return s === "1";
-  return (process.env.TIER2_ENABLED || "false") === "true";
+  const stored = getSetting("tier2_enabled");
+  if (stored !== null) return stored === "1";
+  return false;
 }
 export function setTier2Enabled(on: boolean): void {
   setSetting("tier2_enabled", on ? "1" : "0");
@@ -73,9 +87,9 @@ export function clearCooldown(id: string): void {
 }
 
 // --- Disponibilité ---------------------------------------------------------
-export function isEnabled(c: Connector): boolean {
-  if (isKilled(c.id)) return false;
-  if (c.tier === 2 && !tier2Enabled()) return false;
+export function isEnabled(connector: Connector): boolean {
+  if (isKilled(connector.id)) return false;
+  if (connector.tier === 2 && !tier2Enabled()) return false;
   return true;
 }
 
@@ -85,50 +99,50 @@ export function getConnector(id: string): Connector | undefined {
 export function listConnectors(): Connector[] {
   return [...CONNECTORS];
 }
-/** Connecteurs activés visibles dans l'espace de travail. */
 export function getEnabledConnectors(): Connector[] {
-  return CONNECTORS.filter((c) => isEnabled(c) && !c.hideFromCouncil);
+  return CONNECTORS.filter(
+    (connector) => isEnabled(connector) && !connector.hideFromCouncil,
+  );
 }
-/** Tous les connecteurs enabled, y compris le mock caché, pour les tests. */
 export function getEnabledConnectorsInternal(): Connector[] {
   return CONNECTORS.filter(isEnabled);
 }
 
 // --- Vue sérialisable pour le frontend -------------------------------------
 export async function connectorInfo(
-  c: Connector,
+  connector: Connector,
   runHealth = true,
 ): Promise<ConnectorInfo> {
   let health: HealthStatus | null = null;
   if (runHealth) {
     try {
-      health = await c.healthCheck();
-    } catch (err) {
-      health = { ok: false, detail: `healthCheck a échoué : ${String(err)}` };
+      health = await connector.healthCheck();
+    } catch (error) {
+      health = { ok: false, detail: `healthCheck a échoué : ${String(error)}` };
     }
   }
-  const cd = getCooldown(c.id);
-  if (cd > 0) {
+  const cooldownUntil = getCooldown(connector.id);
+  if (cooldownUntil > 0) {
     health = {
       ...(health ?? { ok: false, detail: "en cooldown" }),
-      cooldownUntil: cd,
+      cooldownUntil,
     };
   }
   return {
-    id: c.id,
-    displayName: c.displayName,
-    tier: c.tier,
-    kind: c.kind,
-    experimental: c.tier === 2,
-    requiresManualLogin: c.requiresManualLogin(),
-    supportsGroupDebate: c.supportsGroupDebate(),
-    supportsStreaming: c.supportsStreaming(),
-    enabled: isEnabled(c),
-    hideFromCouncil: c.hideFromCouncil === true,
+    id: connector.id,
+    displayName: connector.displayName,
+    tier: connector.tier,
+    kind: connector.kind,
+    experimental: connector.tier === 2,
+    requiresManualLogin: connector.requiresManualLogin(),
+    supportsGroupDebate: connector.supportsGroupDebate(),
+    supportsStreaming: connector.supportsStreaming(),
+    enabled: isEnabled(connector),
+    hideFromCouncil: connector.hideFromCouncil === true,
     health,
   };
 }
 
 export async function allConnectorInfo(): Promise<ConnectorInfo[]> {
-  return Promise.all(CONNECTORS.map((c) => connectorInfo(c, c.tier < 2)));
+  return Promise.all(CONNECTORS.map((connector) => connectorInfo(connector, true)));
 }
