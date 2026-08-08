@@ -96,6 +96,9 @@ export interface ConnectorInfo {
   supportsGroupDebate: boolean;
   supportsStreaming: boolean;
   enabled: boolean;
+  /** Connecteur interne (mock, grader, etc.) : ne doit jamais apparaître dans le workspace. */
+  hideFromCouncil: boolean;
+  /** null = pas encore sondé, false = indisponible, true = prêt. */
   health: HealthStatus | null;
 }
 
