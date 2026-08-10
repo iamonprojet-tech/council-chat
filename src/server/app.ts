@@ -173,6 +173,38 @@ const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
 
 /**
+ * Cookie de session : Secure par DÉFAUT en prod (ne doit jamais transiter
+ * sur un hop HTTP — myboby.org est exposé via Cloudflare Tunnel).
+ * `COUNCIL_COOKIE_SECURE=false` réservé au dev local en HTTP ; `=true` le
+ * force aussi en dev derrière un TLS (Tailscale cert). Audit 2026-06-15 (F9).
+ *
+ * setCookie et clearCookie DOIVENT partager les mêmes attributs (path /
+ * httpOnly / sameSite / secure), sinon le navigateur ignore le clear et le
+ * cookie fantôme reste — login "impossible" après un logout incomplet.
+ */
+function sessionCookieSecure(): boolean {
+  const flag = (process.env.COUNCIL_COOKIE_SECURE ?? "").toLowerCase();
+  return (
+    flag === "true" ||
+    (process.env.NODE_ENV === "production" && flag !== "false")
+  );
+}
+
+function sessionCookieBaseOpts(): {
+  httpOnly: true;
+  sameSite: "strict";
+  path: "/";
+  secure: boolean;
+} {
+  return {
+    httpOnly: true,
+    sameSite: "strict",
+    path: "/",
+    secure: sessionCookieSecure(),
+  };
+}
+
+/**
  * Période du ping WebSocket. Doit rester nettement sous le délai d'inactivité
  * du proxy le plus strict devant boby (tunnel Cloudflare / Funnel Tailscale,
  * de l'ordre de la centaine de secondes).
@@ -807,19 +839,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     loginFailures.recordSuccess(ip ?? "unknown");
     // AH4 : on enregistre IP + user-agent dans la session.
     const session = createAuthSession(SESSION_TTL, { ip, userAgent: ua });
-    // Cookie de session : Secure par DÉFAUT en prod (le cookie ne doit jamais
-    // transiter sur un hop HTTP — myboby.org est exposé via Cloudflare Tunnel).
-    // `COUNCIL_COOKIE_SECURE=false` réservé au dev local en HTTP ; `=true` le
-    // force aussi en dev derrière un TLS (Tailscale cert). Audit 2026-06-15 (F9).
-    const cookieSecureFlag = (process.env.COUNCIL_COOKIE_SECURE ?? "").toLowerCase();
-    const secureCookie =
-      cookieSecureFlag === "true" ||
-      (process.env.NODE_ENV === "production" && cookieSecureFlag !== "false");
     reply.setCookie(SESSION_COOKIE, session.id, {
-      httpOnly: true,
-      sameSite: "strict",
-      path: "/",
-      secure: secureCookie,
+      ...sessionCookieBaseOpts(),
       maxAge: SESSION_TTL,
     });
     insertAuditEvent("auth.login", session.id, { ip, ua });
@@ -834,7 +855,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       insertAuditEvent("auth.logout", sid, {});
       insertAuditEvent("auth.session.closed", sid, { reason: "logout" });
     }
-    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    // Attributs identiques au setCookie — sinon clear ignoré par le navigateur.
+    reply.clearCookie(SESSION_COOKIE, sessionCookieBaseOpts());
     return { ok: true };
   });
 
@@ -2202,6 +2224,8 @@ export {
   PUBLIC_PATHS,
   SESSION_TTL,
   SESSION_COOKIE,
+  sessionCookieSecure,
+  sessionCookieBaseOpts,
   canonicalize,
   bodyHashOf,
   parseSendCommand,

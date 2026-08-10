@@ -401,9 +401,21 @@ export function App(): React.ReactElement {
 
   const handleLogin = async (
     token: string,
-  ): Promise<{ ok: boolean; error?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; message?: string }> => {
     const r = await api.login(token);
-    if (r.ok) setAuthState("authed");
+    if (!r.ok) return r;
+    // Cookie Secure + page en HTTP : le navigateur peut ignorer Set-Cookie.
+    // Sans ce contrôle l'UI passait en "authed" puis 401 en rafale.
+    const me = await api.whoami();
+    if (!me.authenticated) {
+      return {
+        ok: false,
+        error: "session_not_stored",
+        message:
+          "Session non enregistrée (cookie Secure). Ouvre https://myboby.org, ou en local HTTP mets COUNCIL_COOKIE_SECURE=false.",
+      };
+    }
+    setAuthState("authed");
     return r;
   };
   const handleLogout = async (): Promise<void> => {
