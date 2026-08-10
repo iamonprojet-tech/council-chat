@@ -17,6 +17,7 @@ import {
   X,
   Inbox,
 } from "lucide-react";
+import { SkeletonList } from "./Skeleton.tsx";
 
 interface WfStep {
   tool_id: string;
@@ -100,9 +101,9 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <strong style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 8 }}>
           <Bell size={16} aria-hidden="true" /> Propositions ({wfs.length})
-        </strong>
+        </h1>
         <div style={{ display: "flex", gap: 6 }}>
           <button className="ring-primary" onClick={() => void load()} title="Rafraîchir" aria-label="Rafraîchir">
             <RefreshCw size={16} aria-hidden="true" />
@@ -116,7 +117,7 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
       {err && <div className="wf-banner__err">{err}</div>}
 
       {loading && wfs.length === 0 ? (
-        <p style={{ color: "var(--fg-muted)" }}>Chargement…</p>
+        <SkeletonList rows={3} />
       ) : wfs.length === 0 ? (
         <div
           style={{

@@ -1,214 +1,191 @@
 # Reprise — Audit « ticket unique » boby (54 items)
 
-**Dernière mise à jour : 2026-08-10.** Document de passation : il doit suffire
-à reprendre le chantier sans relire l'historique de conversation.
+**Dernière mise à jour : 2026-08-10 (fin de la campagne).** Document de
+passation : il doit suffire à reprendre le chantier sans relire l'historique de
+conversation.
 
 ---
 
 ## Où en est-on
 
-Branche de travail : **`fix/audit-ticket-p0-20260810`** (empilée sur
-`feat/audit-ui-p4-20260810`, elle-même non poussée).
-Base : `main` au commit de merge `ed6cb84`.
+**Les 54 items sont traités.** Il ne reste ni P2, ni P3, ni budget/tokens.
 
 | Bande | Items | État |
 |---|---|---|
-| **P0** | 1–10 | ✅ **terminé** (commits `619928b`, `f0f0d9a`) |
-| **P1** | 11–25 | ✅ **terminé** (commit `4e5d4ca`) |
-| **P2** | 26–40 | ⬜ **à faire** — a11y, propreté, données |
-| **P3** | 41–47 | ⬜ **à faire** — design et responsive |
-| **Budget/tokens** | 48–49 | ⬜ **à faire** — le problème d'origine |
-| 50–54 | — | « ce qui marche, ne pas casser » : rien à faire, à ne pas régresser |
+| **P0** | 1–10 | ✅ commits `619928b`, `f0f0d9a` |
+| **P1** | 11–25 | ✅ commit `4e5d4ca` |
+| **P2** | 26–40 | ✅ commit `4640dab` |
+| **P3** | 41–47 | ✅ commit `d2f5ba1` |
+| **Budget/tokens** | 48–49 | ✅ commit `c85bc87` |
+| 50–54 | — | « ce qui marche » : rien à faire, non régressé (e2e) |
 
-Sur les 15 items P1, **8 étaient déjà corrigés** par la passe d'audit
-précédente (#11, #12, #13, #14, #15, #16, #18, #19). Vérifier avant de refaire
-reste la bonne méthode : plusieurs items du ticket décrivent des symptômes
-constatés en **production**, qui tourne encore le code de `main`.
+### ⚠️ Le travail est dans un WORKTREE, sur une autre branche
+
+```
+/home/ubuntu/council-chat        → fix/audit-ticket-p0-20260810   (P0+P1)
+/home/ubuntu/council-chat-p2p3   → fix/audit-ticket-p2p3-20260810 (P2+P3+48/49)
+```
+
+La branche `fix/audit-ticket-p2p3-20260810` part de `a095903` et contient
+`4640dab`, `d2f5ba1`, `c85bc87`. **Elle n'est ni fusionnée, ni poussée, et
+aucune PR n'est ouverte** — décision qui revient à Bibi.
+
+Le worktree contient deux liens symboliques non versionnés, à recréer si on le
+détruit puis le refait : `node_modules` et `.env` pointent vers ceux du dépôt
+principal.
+
+### Pourquoi un worktree — incident de concurrence
+
+Pendant la session, **un autre agent écrivait dans `/home/ubuntu/council-chat`
+sur la même branche**. À 15:48 il a commité le chantier cookie de session
+(`a095903`) — décision que ce document réservait à Bibi — et remis l'arbre à
+plat au passage, effaçant tout le travail non commité en cours (correctifs a11y
+et fichier de tests). D'où l'isolation dans un worktree dédié.
+
+**À vérifier avant toute reprise dans le dépôt principal : qu'aucun autre agent
+n'y tourne.** `ps aux | grep -E "claude|codex"`.
 
 ---
 
 ## ⚠️ Rien n'est déployé
 
 `boby.service` tourne le code de `main` (démarré le 2026-08-08). **Aucun
-correctif de cette branche n'est actif.** Le déploiement demande un `sudo` que
+correctif de cette campagne n'est actif.** Le déploiement demande un `sudo` que
 l'agent n'a pas :
 
 ```bash
 sudo systemctl restart boby.service
 ```
 
-Conséquence directe : tout re-test « sur myboby.org » observera les bugs
-d'origine, pas les correctifs. Ne pas conclure que le travail n'a pas marché.
+Conséquence : tout re-test « sur myboby.org » observera les bugs d'origine.
+
+**Piège de vérification** : le serveur sert `dist/web`, c'est-à-dire le
+**build**, pas les sources. Modifier un `.tsx` sans relancer `npm run build` ne
+change rien à ce que voient les tests e2e ou le navigateur.
 
 ---
 
-## ⚠️ Chantier « cookie de session » non commité dans l'arbre
+## Ce qui a été fait, bande par bande
 
-Un chantier tiers, **antérieur et étranger à cet audit**, vit en modifications
-non commitées :
+### P2 (26–40) — commit `4640dab`
 
-- `src/server/app.ts` — helpers `sessionCookieSecure()` / `sessionCookieBaseOpts()`
-- `src/web/App.tsx` — contrôle `whoami` après login
-- `src/web/components/LoginScreen.tsx`
-- non suivis : `src/server/session_cookie.test.ts`,
-  `src/web/lib/login_attempt.ts`, `src/web/lib/login_attempt.test.ts`
+- **26–29, 31 (a11y)** : 7 panneaux sur 12 n'avaient aucun `<h1>`, le fil de
+  conversation non plus ; la colonne centrale du shell était un `<div>` sans
+  landmark `<main>` ; toasts et état de génération n'étaient annoncés par
+  aucune région live ; 5 champs n'avaient qu'un placeholder. **#31 était déjà
+  corrigé** (l'anneau de focus existait) — verrouillé en non-régression.
+- **30, 32–34** : ni description ni og:image. `.btn--success`,
+  `.btn--danger-ghost` et `.btn--xs` étaient **utilisés sans avoir jamais été
+  définis** — « Approuver » tombait sur le style neutre pendant que « Rejeter »
+  s'affichait en aplat rouge. `.bclaude .btn` fixe `height: 36px`, ce qui
+  neutralise toute variante compacte définie au seul padding. Formulaire de
+  l'Atelier en HTML brut. Curseur « Tours auto » natif, libellé non lié.
+- **35–39** : pagination et filtre des runs agentiques passés **en SQL** ;
+  squelettes de chargement ; confirmation avant envoi coûteux avec estimation ;
+  `messageCost` ignorait les messages en streaming, donc le coût affiché ne
+  bougeait pas pendant une génération. **#36 et #40 étaient déjà corrigés.**
 
-Il **partage deux fichiers** avec le travail d'audit (`app.ts`, `App.tsx`). Il
-n'a été ni commité, ni modifié, ni jeté — c'est une décision qui revient à Bibi.
+### P3 (41–47) — commit `d2f5ba1`
 
-### Procédure pour committer sans l'embarquer
+- **41 était déjà traité** (mesuré à 420 px : pas de débordement, tiroir
+  fonctionnel).
+- **42 était un vrai trou, et pire que décrit** : sous 900 px le panneau
+  système est masqué et la conversation dispose de 607 px ; dès 901 px la
+  grille desktop reprend ses trois colonnes et n'en laisse plus que **412 px à
+  1024 px**. Élargir l'écran *rétrécissait* la lecture. Entre 901 et 1200 px le
+  panneau passe en survol.
+- **43** : `--fg-subtle` à 2,9:1 sur `--surface-2` en sombre. Recalibré par la
+  mesure (0.540 → 0.680). Deux autres cas : bouton « Chercher » de la Mémoire
+  en blanc sur l'accent (2,6:1), heure d'une conversation active à 3,7:1.
+- **44–45, 47** : échelle de titre unique pour les 12 écrans ; palette de badges
+  commune dont la couleur de texte tire vers `--text` (contraste tenu dans les
+  deux thèmes sans écrire deux palettes) ; icône ajoutée sur Supprimer,
+  Archiver, Annuler la session et Stop.
 
-```bash
-SCRATCH=/tmp/boby-split && mkdir -p $SCRATCH
-git add <tous-mes-fichiers-sauf-app.ts-et-App.tsx>
-git diff src/server/app.ts src/web/App.tsx > $SCRATCH/all.patch
-# découpe par hunk : « préexistant » = contient sessionCookie|session_not_stored|api.whoami
-python3 - <<'PY'
-import re, pathlib
-SP="/tmp/boby-split/"
-txt = pathlib.Path(SP+"all.patch").read_text()
-PRE = re.compile(r'sessionCookie|session_not_stored|api\.whoami')
-mine, pre = [], []
-for f in re.split(r'(?m)^(?=diff --git )', txt):
-    if not f.strip(): continue
-    he = f.index('@@'); header = f[:he]
-    hunks = [h for h in re.split(r'(?m)^(?=@@ )', f[he:]) if h.strip()]
-    m  = [h for h in hunks if not PRE.search(h)]
-    p_ = [h for h in hunks if PRE.search(h)]
-    if m: mine.append(header + "".join(m))
-    if p_: pre.append(header + "".join(p_))
-pathlib.Path(SP+"mine.patch").write_text("".join(mine))
-pathlib.Path(SP+"pre.patch").write_text("".join(pre))
-PY
-git checkout HEAD -- src/server/app.ts src/web/App.tsx
-git apply --3way $SCRATCH/mine.patch && git add src/server/app.ts src/web/App.tsx
-npm run test:all && git commit   # puis :
-git apply $SCRATCH/pre.patch     # restaure le chantier cookie, non commité
-```
+### Budget / tokens (48–49) — commit `c85bc87`
 
-**Piège rencontré** : un hunk peut contenir À LA FOIS du code d'audit et du
-code cookie s'ils sont adjacents. Toujours revérifier
-`grep -c "sessionCookie" mine.patch` → doit valoir 0, puis `npx tsc --noEmit`
-sur l'index seul.
+Le problème d'origine : **1 989 505 tokens contre 1 000 000 au plafond**. La
+cause n'est pas un message géant — `historyTurns()` renvoyait tout l'historique,
+et celui-ci repart en entier à *chaque* appel de modèle, multiplié par le
+nombre de participants et de tours (débat 7 agents × 3 tours = 22 appels).
 
-**Attendu** : sans le chantier cookie, `src/server/session_cookie.test.ts`
-échoue (son implémentation est absente de l'index). C'est normal — ce n'est pas
-une régression de l'audit.
-
----
-
-## Ce qui reste — P2 (items 26 à 40)
-
-Accessibilité, propreté, données. Aucun n'a été commencé.
-
-- **26** un `<h1>` par vue (il n'y en a aucun dans toute l'app)
-- **27** landmarks `<main>` / `<nav>` / `<header>`
-- **28** régions `aria-live` (streaming, toasts, erreurs sont muets au lecteur d'écran)
-- **29** `<label>` / `aria-label` sur les champs (recherche Catalogue, recherche Mémoire, allowlist, composer)
-- **30** `<meta name="description">` + `og:image`
-- **31** focus visible au clavier (outline actuellement supprimé)
-- **32** boutons Approuver/Refuser des ordres de travail : alignement, hauteurs, couleur de l'action destructive
-- **33** formulaire « Nouvelle session » de l'Atelier : HTML brut non stylé
-- **34** slider « Tours auto » du mode Discussion : `<input type=range>` natif, sans valeur affichée
-- **35** pagination + filtres sur Runs agentiques
-- **36** état vide utile sur Propositions (« 0 » nu)
-- **37** squelettes de chargement
-- **38** confirmation avant action coûteuse, avec estimation du coût
-- **39** coût en temps réel pendant une génération
-- **40** retirer `/api/terminal/status` des appels si la route reste absente — **déjà réglé** (la route existe désormais, cf P1 #12) : à vérifier puis clore
-
-## Ce qui reste — P3 (items 41 à 47)
-
-- **41** mobile 420 px : header cassé, chevauchements, pas de drawer pour la sidebar
-- **42** breakpoint tablette 768–1024 px non traité
-- **43** contrastes AA 4.5:1 en sombre (textes secondaires, badges)
-- **44** hiérarchie typographique trop plate
-- **45** badges de statut cohérents (une seule palette réutilisée)
-- **46** densité d'espacement homogène entre les 12 sections
-- **47** icône + libellé sur les boutons destructifs
-
-Note : la passe d'audit précédente a déjà traité une partie du responsive
-(header mobile sous 480 px, cartes projet, drawer terminal) — **vérifier avant
-de refaire**, comme pour P1.
-
-## Ce qui reste — budget / tokens (48–49)
-
-C'est le **problème d'origine** de tout le ticket, et le plus structurant.
-
-- **48** une session a atteint 1 989 505 tokens contre 1 000 000 max :
-  - fenêtre glissante + résumé automatique des anciens tours ;
-  - ne **jamais** injecter les logs de runs agentiques complets dans le
-    contexte — les résumer ou les référencer par ID ;
-  - compteur de tokens de la conversation dans l'UI, alerte à 70 %, bouton
-    « Résumer et repartir » ;
-  - plafond configurable **par mode** (le débat multiplie par 7).
-- **49** bouton « Nouvelle conversation à partir d'un résumé ».
-
-Points d'entrée : `src/server/orchestrator.ts` (`historyTurns`,
-`messagesToHistoryTurns`), `src/web/lib/pricing.ts` (`totalTokenCount`).
+- Fenêtre glissante dans `src/server/council/history_window.ts` : tours anciens
+  condensés en un tour de résumé, récents intacts, éviction si ça déborde
+  encore. Le résumé est **borné au tiers du budget** — sans cette borne,
+  condenser 500 tours produit un résumé de plusieurs dizaines de milliers de
+  caractères et le plafond ne tient plus.
+- Résumé **extractif**, pas généré par un modèle : un résumé LLM à chaque tour
+  ajouterait un appel facturé à chaque envoi, et rendrait la fonction non
+  déterministe donc intestable.
+- Traces de runs tronquées et **référencées par identifiant**, jamais
+  réinjectées en entier.
+- **Plafond par mode**, réglage `context.window` (JSON). Réglage illisible ou
+  absurde → valeurs par défaut, jamais un historique vide.
+- UI : pourcentage de remplissage sur le compteur, alerte à 70 %, bouton
+  « Résumer et repartir ».
+- `POST /api/conversations/:id/summarize-restart` (#49) : conversation neuve
+  amorcée par le résumé, l'ancienne intacte. Mesuré à moins d'un dixième du
+  volume.
 
 ---
 
 ## Méthode qui a marché — à conserver
 
-1. **Reproduire avant de corriger.** Trois items sur dix avaient une cause
-   différente de celle supposée par le ticket (cf ci-dessous).
-2. **Test rouge d'abord.** Chaque correctif de bug a un test vérifié en échec
-   SANS le correctif.
-3. **Vérifier ce que le ticket dit déjà corrigé** — 8 items P1 sur 15 l'étaient.
-4. Plancher avant de dire « fait » : `npm run test:all` (34/34 dossiers),
+1. **Vérifier avant de refaire.** Sur 54 items, **6 étaient déjà corrigés**
+   (#31, #36, #40, #41, et 8 des 15 P1 lors de la passe précédente). Les
+   vérifier a coûté bien moins cher que les refaire, et les tests les
+   verrouillent désormais.
+2. **Test rouge d'abord**, y compris pour l'UI : le harnais Playwright
+   (`tests/e2e/harness.mjs`) rend mesurable ce qu'on croyait subjectif —
+   contraste, largeur de colonne, débordement, nom accessible.
+3. **Vérifier qu'un test SAIT ÉCHOUER.** La première version du test de
+   contraste passait au vert en ne mesurant **rien** : l'app définit ses
+   couleurs en `oklch()`, qu'un parseur `rgb()` rejette en silence. Sonde de
+   contrôle : compter les éléments réellement mesurés. La conversion passe
+   désormais par un canvas.
+4. Plancher avant de dire « fait » : `npm run test:all` (34/34),
    `npm run smoke` (267/267), `npx tsc --noEmit`, `npm run build`,
-   `pre-commit run`.
-
-### Causes racines qui ne sautaient pas aux yeux
-
-- **Atelier (#5)** : `boby.service` tourne sous `ProtectHome=read-only` ;
-  seuls `data/` et `.git/` sont accessibles en écriture sous le repo (vérifié
-  par `grep -E "home|council-chat" /proc/$(systemctl show boby.service -p MainPID --value)/mounts`).
-  Écrire `classroom/reports/` levait un `PermissionError`.
-- **Moteur bloqué (#7)** : **même cause que #5**. L'ancien chemin écrivait dans
-  un fichier **suivi par git**, donc chaque run salissait le repo — et un repo
-  sale fait refuser le clone du moteur.
-- **Boucle agentique (#3)** : `callTool` validait l'outil AVANT la connexion de
-  l'adaptateur, donc contre `defaultToolsHint()`, une amorce codée en dur de 6
-  outils. Comme le rejet précédait la connexion, la vraie liste n'était jamais
-  apprise.
-- **Débat (#4)** : aucun keepalive WebSocket. Cloudflare Tunnel et Funnel
-  Tailscale ferment une socket silencieuse ; le client se reconnectait sans
-  jamais resynchroniser.
+   `pre-commit run`, `npm run test:e2e` (56/56).
 
 ---
 
-## Réserves à lever (dette assumée, écrite dans les commits)
+## Réserves assumées (écrites dans les commits)
 
-- **#4 non reproduit en conditions réelles.** La cause est établie par lecture
-  du code et de la topologie réseau, pas par un débat 7 agents live (facturé).
-  À confirmer après déploiement.
-- **#8 (notifications push)** : « Chrome supprime le prompt et rend `default` »
-  est une **hypothèse** — pas de navigateur pour la vérifier. Le correctif rend
-  le bouton bavard dans tous les cas, mais si la cause est ailleurs il restera
-  inopérant.
+- **#4 non reproduit en conditions réelles** (héritage P0) : cause établie par
+  lecture du code et de la topologie réseau, pas par un débat 7 agents live.
+- **#8 (notifications push)** : « Chrome supprime le prompt » reste une
+  hypothèse, pas de navigateur pour la vérifier.
+- **#48, seuil de 70 %** : le franchissement n'est pas joué en e2e. Il faudrait
+  ~84 000 caractères d'historique, donc de vrais tours facturés ou une route de
+  seed réservée aux tests — surface d'API non justifiée. Le calcul est couvert
+  côté serveur, le câblage budget → UI par un test de bout en bout.
+- **Estimation de coût (#38)** : la confirmation avant envoi est couverte par 7
+  tests unitaires ; son déclenchement réel dépend des connecteurs sains, qui
+  varient selon l'environnement — non joué en e2e.
 
-## Trouvailles hors périmètre, non traitées
+## Trouvailles hors périmètre, toujours non traitées
 
-- **`npm run test:gateway` : 11 échecs PRÉEXISTANTS** (identiques avant toute
-  modification — vérifié par `git stash`). Ils ne sont pas couverts par
-  `test:all`, d'où leur survie. À traiter dans un chantier dédié.
-- **`src/web/components/WorkOrderPanel.tsx` → `getSimulatedDiff()` fabrique un
-  faux diff.** Le panneau « Fichiers impactés → Diff » affiche du code inventé
-  présenté comme réel. Plus grave que du code mort ; l'audit ne l'a pas relevé.
-  Non touché (règle de chirurgie), mais à décider.
-- `executor_allowed_roots` vaut `""` en base de production. `seedAllowedRootsAtBoot`
-  l'amorcera au prochain démarrage — **donc au restart cité plus haut**.
+- **`npm run test:gateway` : 11 échecs PRÉEXISTANTS** (vérifié par `git stash`
+  avant toute modification). Non couverts par `test:all`, d'où leur survie.
+  Chantier dédié.
+- **`WorkOrderPanel.tsx` → `getSimulatedDiff()` fabrique un faux diff.** Le
+  panneau « Fichiers impactés → Diff » affiche du code inventé présenté comme
+  réel. Non touché (règle de chirurgie), à décider.
+- `executor_allowed_roots` vaut `""` en base de production.
+  `seedAllowedRootsAtBoot` l'amorcera au prochain démarrage.
 
 ---
 
 ## Commandes de reprise
 
 ```bash
-cd /home/ubuntu/council-chat
-git branch --show-current          # attendu : fix/audit-ticket-p0-20260810
-git log --oneline main..HEAD       # attendu : 3 commits d'audit + 5 de la passe précédente
-git status --short                 # attendu : le seul chantier cookie (cf ci-dessus)
-npm run test:all                   # attendu : 34/34
+cd /home/ubuntu/council-chat-p2p3
+git branch --show-current              # attendu : fix/audit-ticket-p2p3-20260810
+git log --oneline origin/main..HEAD    # attendu : 13 commits
+git status --short                     # attendu : vide
+npm run build && npm run test:all      # 34/34
+npm run test:e2e                       # 56/56
 ```
+
+Le dépôt principal utilise un `main` LOCAL périmé : comparer à `origin/main`,
+pas à `main`.

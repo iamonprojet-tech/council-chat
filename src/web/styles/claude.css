@@ -67,8 +67,14 @@
   --surface-2:  oklch(0.270 0.008 70);
   --surface-3:  oklch(0.305 0.009 70);
   --fg:         oklch(0.945 0.014 80);
-  --fg-muted:   oklch(0.700 0.012 75);
-  --fg-subtle:  oklch(0.540 0.010 75);
+  /* Contraste AA en sombre (audit ticket unique 2026-08-10, P3 #43).
+     `--fg-subtle` était à 0.540 : 2,9:1 sur --surface-2 et 3,5:1 sur --bg,
+     sous le seuil 4,5:1 partout où il sert (libellés de groupe, titres de
+     section, indice du composer, texte de recherche). Mesuré : 0.680 donne
+     4,7:1 sur la surface la plus claire. `--fg-muted` monte avec lui pour que
+     les deux niveaux restent distincts à l'œil. */
+  --fg-muted:   oklch(0.780 0.012 75);
+  --fg-subtle:  oklch(0.680 0.010 75);
   --border:     oklch(0.320 0.010 72);
   --border-strong: oklch(0.410 0.012 72);
   --primary:    oklch(0.720 0.140 45);
@@ -387,7 +393,39 @@
 .bclaude .btn--primary:hover { background: var(--primary-hover); }
 .bclaude .btn--primary:disabled { opacity: 0.4; cursor: not-allowed; }
 .bclaude .btn--danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+/* Même gabarit que le bouton primaire : sans ça, « Rejeter » (32 px, rayon 8)
+   et « Approuver » (38 px, pilule) ne s'alignaient pas dans la même rangée, pas
+   plus que « Stop » à côté d'« Envoyer » (audit ticket unique, P2 #32). */
+.bclaude .btn--success,
+.bclaude .btn--danger {
+  border-radius: 999px; height: 38px; padding: 0 20px;
+  font-weight: 600; white-space: nowrap;
+}
+.bclaude .btn--success { background: var(--success); border-color: var(--success); color: #fff; }
+.bclaude .btn--success:hover { filter: brightness(1.06); }
+.bclaude .btn--danger-ghost { background: transparent; color: var(--danger); border-color: var(--danger); }
+.bclaude .btn--danger-ghost:hover { background: color-mix(in oklch, var(--danger) 10%, transparent); }
+/* `.bclaude .btn` fixe `height: 36px` : les variantes compactes définies par
+   le seul padding n'avaient aucun effet dans cette UI. */
+.bclaude .btn--xs { height: 26px; padding: 0 10px; font-size: 11px; border-radius: 8px; }
 .bclaude .field label { font-size: 11.5px; color: var(--fg-muted); }
+/* Curseur « Tours auto » : contrôle natif brut, seul élément non stylé du
+   composer (audit ticket unique 2026-08-10, P2 #34). */
+.bclaude input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 132px; flex: none; height: 4px; padding: 0;
+  border: 0; border-radius: 999px; background: var(--surface-3);
+}
+.bclaude input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border: 0; border-radius: 50%;
+  background: var(--primary); cursor: pointer;
+}
+.bclaude input[type="range"]::-moz-range-thumb {
+  width: 14px; height: 14px; border: 0; border-radius: 50%;
+  background: var(--primary); cursor: pointer;
+}
+.bclaude input[type="range"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .bclaude .field select, .bclaude .field input[type="text"] { font-family: var(--sans); }
 .bclaude .cc-share-thinking { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-muted); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
 .bclaude .cc-share-thinking--on { border-color: var(--primary); color: var(--fg); }
@@ -1565,6 +1603,37 @@
   .bclaude .codeblock__copy { min-height: 36px; padding: 6px 10px; }
 }
 
+/* ── Alerte de remplissage du contexte (#48) ──────────────────────────────── */
+.bclaude__ctx-warn {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 0 24px; padding: 10px 14px;
+  border: 1px solid color-mix(in oklch, var(--amber-text) 40%, var(--border));
+  background: color-mix(in oklch, var(--amber-text) 10%, transparent);
+  border-radius: 10px; font-size: 12.5px; color: var(--fg);
+}
+.bclaude__ctx-warn button { margin-left: auto; flex: none; }
+.bclaude__stat--warn .bclaude__stat-k,
+.bclaude__stat--warn .bclaude__stat-v { color: var(--amber-text); }
+
+/* ── TABLETTE 901–1200px : panneau système en survol ────────────────────────
+   Le palier tablette n'existait pas (audit ticket unique 2026-08-10, P3 #42).
+   Sous 900px le panneau système est masqué et la conversation dispose de
+   607px ; dès 901px la grille desktop reprend ses trois colonnes et n'en
+   laisse plus que 412px à 1024px. Élargir l'écran RÉTRÉCISSAIT la lecture.
+   Ici le panneau se superpose au lieu de prendre une colonne : il reste
+   consultable, sans amputer le contenu. Au-delà de 1200px la grille à trois
+   colonnes redevient confortable et reprend la main. */
+@media (min-width: 901px) and (max-width: 1200px) {
+  .bclaude.bclaude--sys { grid-template-columns: 280px 1fr; }
+  .bclaude__sys {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 60;
+    width: min(332px, 42vw);
+    box-shadow: -12px 0 40px color-mix(in oklch, var(--fg) 14%, transparent);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
 /* ── Header mobile (audit UI 2026-08-10, P3 #19) ────────────────────────────
    Le raccourci ⌘K n'existe pas au doigt : sous 768px le badge ne fait
    qu'occuper la place et venait chevaucher l'icône stats. */
@@ -1663,6 +1732,8 @@
 .bclaude__conv-menu-pop button {
   padding: 8px 12px; text-align: left; font-size: 13px;
   background: transparent; border: 0; color: var(--fg); cursor: pointer;
+  /* Les entrées portent désormais une icône en plus du libellé (P3 #47). */
+  display: flex; align-items: center; gap: 8px;
 }
 .bclaude__conv-menu-pop button:hover { background: var(--surface-2); }
 

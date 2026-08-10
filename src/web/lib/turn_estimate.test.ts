@@ -1,0 +1,70 @@
+// Audit ticket unique 2026-08-10, P2 #38 — aucune action coûteuse ne
+// demandait confirmation, et rien n'annonçait le coût. Le mode débat multiplie
+// les appels par 7 sans que l'UI l'ait jamais dit.
+
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import {
+  CONFIRM_ABOVE_USD,
+  callsForTurn,
+  describeEstimate,
+  estimateTurnCost,
+  needsCostConfirmation,
+} from "./turn_estimate.ts";
+
+const SEPT_AGENTS = ["claude", "codex", "gemini", "kimi", "perplexity", "grok_api", "minimax"];
+
+test("un tour direct = un appel par participant", () => {
+  assert.equal(callsForTurn("direct", 7, 2), 7);
+});
+
+test("le débat multiplie par 3 et ajoute le juge", () => {
+  assert.equal(callsForTurn("debate", 7, 2), 22);
+});
+
+test("la discussion multiplie par le nombre de tours demandé", () => {
+  assert.equal(callsForTurn("discussion", 7, 5), 35);
+  // Un maxRounds absurde ne doit pas produire zéro appel.
+  assert.equal(callsForTurn("discussion", 3, 0), 3);
+});
+
+test("sans participant, il n'y a rien à estimer", () => {
+  const e = estimateTurnCost({
+    mode: "debate", participantIds: [], maxRounds: 3, promptChars: 500, historyChars: 0,
+  });
+  assert.deepEqual(e, { calls: 0, usd: 0 });
+});
+
+test("le coût croît avec l'historique renvoyé à chaque appel", () => {
+  const base = {
+    mode: "direct" as const,
+    participantIds: SEPT_AGENTS,
+    maxRounds: 1,
+    promptChars: 400,
+  };
+  const court = estimateTurnCost({ ...base, historyChars: 1_000 });
+  const long = estimateTurnCost({ ...base, historyChars: 400_000 });
+  assert.ok(long.usd > court.usd * 10, "un historique 400× plus long doit se voir");
+});
+
+test("un débat à 7 agents sur un long historique dépasse le seuil de confirmation", () => {
+  // Le cas qui a motivé le ticket : personne n'avait demandé 22 appels.
+  const e = estimateTurnCost({
+    mode: "debate",
+    participantIds: SEPT_AGENTS,
+    maxRounds: 3,
+    promptChars: 800,
+    historyChars: 200_000,
+  });
+  assert.equal(e.calls, 22);
+  assert.ok(needsCostConfirmation(e), `estimé $${e.usd.toFixed(3)}, seuil $${CONFIRM_ABOVE_USD}`);
+  assert.match(describeEstimate(e, "debate"), /22 appels/);
+});
+
+test("un simple bonjour en direct ne demande pas confirmation", () => {
+  const e = estimateTurnCost({
+    mode: "direct", participantIds: ["claude"], maxRounds: 1, promptChars: 20, historyChars: 0,
+  });
+  assert.equal(needsCostConfirmation(e), false, "le garde-fou ne doit pas gêner l'usage courant");
+});

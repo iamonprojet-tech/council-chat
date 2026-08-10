@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal,
+  Scale, RefreshCcw, MoreHorizontal, Archive,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -95,6 +95,10 @@ export interface ClaudeShellProps {
   overlaySlot?: ReactNode;
   /** Toasts d'alerte — même raison (sinon ils gardent le style sombre legacy). */
   alertsSlot?: ReactNode;
+  /** Plafond de contexte du mode courant, en caractères (#48). */
+  contextBudgetChars?: number;
+  /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
+  onSummarizeRestart?: () => void;
   /** Renomme une conversation (menu ⋯ de la sidebar — audit P1 #21). */
   onRenameConversation?: (id: string, title: string) => void;
   /** Archive une conversation. Réversible : rien n'est détruit. */
@@ -151,6 +155,24 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
   const convGroups = groupConversations(convForProject);
+
+  const currentConvTitle =
+    props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
+
+  // Sert l'estimation de coût avant envoi (P2 #38) : c'est l'historique, renvoyé
+  // à chaque appel de modèle, qui domine le coût d'un tour.
+  const historyChars = useMemo(
+    () => props.messages.reduce((n, m) => n + m.content.length, 0),
+    [props.messages],
+  );
+
+  // Remplissage de la fenêtre de contexte (#48). Le compteur de tokens existait
+  // déjà mais ne se comparait à RIEN : impossible de savoir si 300 000 tokens
+  // était confortable ou au bord de la rupture. Alerte à 70 %, avant la
+  // saturation et pas après.
+  const budget = props.contextBudgetChars ?? 0;
+  const remplissage = budget > 0 ? historyChars / budget : 0;
+  const contexteTendu = remplissage >= 0.7;
 
   const okCount = props.connectors.filter((c) => c.health?.ok).length;
   const total = props.connectors.length;
@@ -222,7 +244,11 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                       <div className="bclaude__conv-title">{c.title}</div>
                       <div className="bclaude__conv-meta">
                         <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
-                        <span className="mono" style={{ color: "var(--fg-subtle)" }}>
+                        {/* Sans surcharge de couleur : sur une ligne active, le
+                            fond est teinté d'accent et `--fg-subtle` y tombait
+                            à 3,7:1. L'heure s'aligne sur le libellé de mode
+                            voisin (P3 #43). */}
+                        <span className="mono">
                           {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
                         </span>
                       </div>
@@ -282,7 +308,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       </aside>
 
       {/* ── Main ────────────────────────────────────────────────── */}
-      <div className="bclaude__main">
+      {/* <main> et non <div> : sans landmark principal, un lecteur d'écran n'a
+          aucun moyen de sauter la navigation (audit ticket unique, P2 #27). */}
+      <main className="bclaude__main">
         <header className="bclaude__top">
           <button
             className="bclaude__icon-btn bclaude__menu-btn"
@@ -317,8 +345,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </button>
 
           <div className="bclaude__top-actions">
-            <div className="bclaude__stat">
-              <div className="bclaude__stat-k">tokens</div>
+            <div className={`bclaude__stat${contexteTendu ? " bclaude__stat--warn" : ""}`}>
+              <div className="bclaude__stat-k">
+                tokens{budget > 0 ? ` · ${Math.round(remplissage * 100)}%` : ""}
+              </div>
               <div className="bclaude__stat-v">{props.tokenCount.toLocaleString("fr-FR")}</div>
             </div>
             <div className="bclaude__stat">
@@ -334,6 +364,20 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </div>
         </header>
 
+        {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
+            sortie de secours à portée de clic (#48, #49). */}
+        {isChat && contexteTendu && props.onSummarizeRestart && (
+          <div className="bclaude__ctx-warn" role="status">
+            <span>
+              Contexte rempli à {Math.round(remplissage * 100)} %. Au-delà, les
+              tours les plus anciens sont condensés automatiquement.
+            </span>
+            <button className="btn btn--xs" onClick={props.onSummarizeRestart}>
+              Résumer et repartir
+            </button>
+          </div>
+        )}
+
         {isChat ? (
           <>
             <div className="bclaude__scroll">
@@ -341,7 +385,13 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                 {props.messages.length === 0 ? (
                   <HeroHome {...props} />
                 ) : (
-                  <ChatThread messages={props.messages} />
+                  <>
+                    {/* L'état vide est titré par le hero ; le fil ne l'était par
+                        rien du tout (P2 #26). Le titre est déjà visible dans le
+                        fil d'Ariane, d'où le rendu hors écran. */}
+                    <h1 className="sr-only">{currentConvTitle}</h1>
+                    <ChatThread messages={props.messages} />
+                  </>
                 )}
               </div>
             </div>
@@ -365,6 +415,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onSetContext={props.onSetContext}
                   onCommand={props.onCommand}
                   focusSignal={props.composerFocusSignal}
+                  historyChars={historyChars}
                 />
               </div>
             </div>
@@ -372,7 +423,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         ) : (
           <div className={`bclaude__panel-wrap${props.activeNav === "editor" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
         )}
-      </div>
+
+        {/* Région live PERMANENTE : une région insérée en même temps que son
+            contenu n'est pas annoncée. Elle porte l'état de génération, muet
+            jusque-là pour un lecteur d'écran (P2 #28). */}
+        <div className="bclaude__live-status sr-only" role="status" aria-live="polite">
+          {props.busy ? "Génération en cours." : ""}
+        </div>
+      </main>
 
       {/* ── System panel (toggle) ──────────────────────────────── */}
       {sysOpen && (
@@ -605,7 +663,8 @@ function ConvMenu(props: {
                 }
               }}
             >
-              Archiver
+              {/* Action destructive : icône ET libellé (P3 #47). */}
+              <Archive size={13} aria-hidden="true" /> Archiver
             </button>
           )}
         </div>

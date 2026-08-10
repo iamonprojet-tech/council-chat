@@ -6,6 +6,7 @@
 // PR #21, mai 2026 — frontend de PR #18 backend.
 
 import { useEffect, useState } from "react";
+import { Trash2 } from "lucide-react";
 
 interface PushSubscriptionInfo {
   id: string;
@@ -305,12 +306,15 @@ export function PushNotificationsPanel(): React.ReactElement {
                     )}
                   </div>
                 </div>
+                {/* Action destructive : icône + libellé, et le style qui va
+                    avec (audit ticket unique 2026-08-10, P3 #47). */}
                 <button
-                  className="btn btn--sm"
+                  className="btn btn--sm btn--danger-ghost"
                   onClick={() => void unsubscribe(true, s.id)}
                   title="Supprimer cet appareil de la liste"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
-                  Supprimer
+                  <Trash2 size={14} aria-hidden="true" /> Supprimer
                 </button>
               </li>
             ))}

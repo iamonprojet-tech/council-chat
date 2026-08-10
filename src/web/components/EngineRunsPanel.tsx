@@ -26,6 +26,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { SkeletonList } from "./Skeleton.tsx";
 
 type IconComponent = typeof Circle;
 
@@ -264,9 +265,9 @@ export function EngineRunsPanel({
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <strong style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
           <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
-        </strong>
+        </h1>
         <div style={{ display: "flex", gap: 6 }}>
           <button
             className="ring-primary"
@@ -352,7 +353,7 @@ export function EngineRunsPanel({
           Ouvre une conversation pour voir ses missions du moteur.
         </p>
       ) : loading && runs.length === 0 ? (
-        <p style={{ color: "var(--fg-muted)" }}>Chargement…</p>
+        <SkeletonList rows={3} />
       ) : runs.length === 0 ? (
         <div
           style={{

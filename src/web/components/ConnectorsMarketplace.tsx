@@ -117,6 +117,8 @@ export function ConnectorsMarketplace(): React.ReactElement {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" size={16} />
             <input
               className="bg-panel border border-border rounded-lg pl-10 pr-4 py-2 text-sm w-64 text-text"
+              type="search"
+              aria-label="Rechercher un connecteur"
               placeholder="Rechercher un connecteur..."
               value={search}
               onChange={e => setSearch(e.target.value)}

@@ -55,9 +55,17 @@ function respondingAgents(messages: Message[]): string[] {
   return [...ids];
 }
 
-/** Coût de sortie d'un message d'agent. 0 pour un message utilisateur. */
+/**
+ * Coût de sortie d'un message d'agent. 0 pour un message utilisateur.
+ *
+ * `streaming` compte AUTANT que `done` : les tokens déjà reçus sont déjà
+ * produits, donc déjà facturés. Ne compter que `done` figeait le compteur
+ * pendant toute la génération, puis le faisait sauter d'un coup à la fin
+ * (audit ticket unique 2026-08-10, P2 #39). `error` reste à 0.
+ */
 export function messageCost(m: Message): number {
-  if (m.status !== "done" || !m.content) return 0;
+  if (m.status !== "done" && m.status !== "streaming") return 0;
+  if (!m.content) return 0;
   if (m.role === "user" || m.role === "system") return 0;
   const tokens = m.content.length / CHARS_PER_TOKEN_ESTIMATE;
   return tokens * ratesFor(m.author_id).output;

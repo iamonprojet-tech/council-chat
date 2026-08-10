@@ -21,7 +21,7 @@ import {
 import { resolveDriver } from "./driver.ts";
 import { enableAgenticToolServers } from "./enable_servers.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
-import { createRun, getRun, listRuns, listEvents, updateRun, type AgenticRunRow } from "./store.ts";
+import { countRuns, createRun, getRun, listRuns, listEvents, updateRun, type AgenticRunRow } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
@@ -117,13 +117,26 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
 
   // L1.3 — listing des runs (panneau cockpit "Agentic Runs").
   app.get("/api/agentic/runs", async (req: FastifyRequest, reply: FastifyReply) => {
-    const q = req.query as { limit?: string };
+    const q = req.query as { limit?: string; offset?: string; status?: string };
     const limit = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 50;
-    const runs = listRuns(userIdFromReq(req), limit).map(toSummary);
+    const offset = q.offset ? Math.max(0, Number(q.offset) || 0) : 0;
+    // Statut filtré en SQL (P2 #35). Une valeur inconnue ne renvoie simplement
+    // aucun run — pas d'erreur, le panneau affiche son état vide.
+    const status = typeof q.status === "string" && q.status !== "" ? q.status : undefined;
+    const userId = userIdFromReq(req);
+    const runs = listRuns(userId, limit, { offset, status }).map(toSummary);
+    const total = countRuns(userId, status);
     // Le plafond d'itérations n'était exposé nulle part : un run mourait en
     // « plafond itérations » sans que l'UI puisse dire à combien
     // (audit UI 2026-08-10, P4 #26).
-    return reply.send({ ok: true, runs, default_max_iterations: DEFAULT_MAX_ITERATIONS });
+    return reply.send({
+      ok: true,
+      runs,
+      total,
+      offset,
+      limit,
+      default_max_iterations: DEFAULT_MAX_ITERATIONS,
+    });
   });
 
   app.get("/api/agentic/runs/:id", async (req: FastifyRequest, reply: FastifyReply) => {

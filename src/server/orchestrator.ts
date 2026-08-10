@@ -52,6 +52,7 @@ import {
 import { applyFastPool } from "./council/fast_pool.ts";
 import { normalizeParticipantIds } from "./council/participants.ts";
 import { runDiscussionConsensusGate } from "./council/discussion_consensus_gate.ts";
+import { buildHistoryWindow, windowForMode } from "./council/history_window.ts";
 // P2 (frontier) — modules débat (consensus Star Chamber + Chatham House) câblés.
 import { buildConsensusReport, consensusBanner, anonymizedRound } from "./council/debate_consensus.ts";
 
@@ -73,6 +74,34 @@ function lastUserText(req: AskRequest): string | null {
   return null;
 }
 
+/** Auteurs dont les bulles sont des traces d'exécution, pas de la conversation. */
+const AUTEURS_DE_TRACE = new Set(["engine", "agent"]);
+/** Au-delà, une trace est référencée au lieu d'être recopiée (#48). */
+const TRACE_MAX_CHARS = 1_200;
+
+/**
+ * Une bulle de run (moteur, boucle agentique) accumule une ligne par appel
+ * d'outil et atteint couramment des dizaines de milliers de caractères. Réinjectée
+ * telle quelle à chaque tour suivant, ET à chaque participant, c'est la
+ * première source de gonflement du contexte (audit ticket unique, #48 :
+ * « ne JAMAIS injecter les logs de runs agentiques complets »).
+ *
+ * On garde la tête — objectif et premières décisions — et on référence le run
+ * par son identifiant, consultable dans le cockpit.
+ */
+function condenseTrace(m: Message): string {
+  if (!AUTEURS_DE_TRACE.has(m.author_id) || m.content.length <= TRACE_MAX_CHARS) {
+    return m.content;
+  }
+  const runId = (m.meta as { runId?: string } | null)?.runId;
+  const reference = runId ? `run ${runId}` : `message ${m.id}`;
+  return (
+    `${m.content.slice(0, TRACE_MAX_CHARS)}\n\n` +
+    `[trace tronquée — ${m.content.length} caractères au total, ` +
+    `détail complet dans le cockpit : ${reference}]`
+  );
+}
+
 /** Transforme des messages persistés en contexte pour les connecteurs. */
 export function messagesToHistoryTurns(messages: Message[]): ChatTurn[] {
   return messages
@@ -81,13 +110,20 @@ export function messagesToHistoryTurns(messages: Message[]): ChatTurn[] {
     .map((m) => ({
       role: m.role === "user" ? "user" : "assistant",
       name: m.role === "user" ? "Vous" : m.author_name,
-      content: m.content,
+      content: condenseTrace(m),
     }));
 }
 
-/** Charge puis transforme l'historique réellement utilisé par les connecteurs. */
-export function historyTurns(conversationId: string): ChatTurn[] {
-  return messagesToHistoryTurns(listMessages(conversationId));
+/**
+ * Charge puis transforme l'historique réellement utilisé par les connecteurs,
+ * borné par la fenêtre glissante du mode (#48). Sans ce plafond, l'historique
+ * entier repartait à chaque appel — c'est ce qui a mené une session à
+ * 1 989 505 tokens pour un maximum de 1 000 000.
+ */
+export function historyTurns(conversationId: string, mode?: string): ChatTurn[] {
+  const bruts = messagesToHistoryTurns(listMessages(conversationId));
+  const fenetre = windowForMode(mode ?? "direct", getSetting("context.window"));
+  return buildHistoryWindow(bruts, fenetre);
 }
 
 /** Exécute un connecteur pour un tour : crée le message, streame, persiste. */
@@ -530,8 +566,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
     participants = applyFastPool(participants, text).participants;
 
-    // Contexte antérieur (avant le message courant).
-    const priorHistory = historyTurns(conversationId);
+    // Contexte antérieur (avant le message courant), borné selon le mode.
+    const priorHistory = historyTurns(conversationId, mode);
 
     // Le titre est-il encore celui posé à la création ? On le sait avant
     // d'insérer : aucun message utilisateur antérieur = premier tour.

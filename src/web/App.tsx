@@ -657,6 +657,25 @@ export function App(): React.ReactElement {
     }
   };
 
+  /**
+   * Repart d'une conversation neuve amorcée par le résumé de la courante
+   * (audit ticket unique 2026-08-10, #48 et #49). L'ancienne n'est ni
+   * archivée ni supprimée : on la quitte, elle reste consultable.
+   */
+  const summarizeAndRestart = async (): Promise<void> => {
+    if (!conversationId) return;
+    const r = await api.summarizeRestart(conversationId);
+    if (!r.ok || !r.conversation) {
+      pushAlert(r.error ?? "Impossible de repartir d'un résumé.");
+      return;
+    }
+    await reloadConversations();
+    await handleSelectConversation(r.conversation.id);
+    setActiveNav("chats");
+    setComposerFocusSignal((n) => n + 1);
+    pushAlert("Nouvelle conversation démarrée à partir du résumé de la précédente.");
+  };
+
   // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
   // Best-effort : un brouillon non sauvé ne doit jamais casser la saisie.
   const saveWorkOrderDraft = (draft: { projectPath: string; executor: string }): void => {
@@ -1086,6 +1105,8 @@ export function App(): React.ReactElement {
           onCommand={handleCommand}
           composerFocusSignal={composerFocusSignal}
           tokenCount={tokenCount}
+          contextBudgetChars={settings?.contextBudget?.[mode]}
+          onSummarizeRestart={() => void summarizeAndRestart()}
           sessionCost={sessionCost}
           wsConnected={connected}
           activityEvents={activityEvents}
@@ -1111,7 +1132,10 @@ export function App(): React.ReactElement {
             />
           }
           alertsSlot={
-            <div className="alerts">
+            // Les toasts (erreurs, cooldowns, refus de commande) apparaissaient
+            // et disparaissaient sans qu'un lecteur d'écran en dise un mot
+            // (audit ticket unique 2026-08-10, P2 #28).
+            <div className="alerts" role="status" aria-live="polite">
               {roundProgress && (
                 <div className="alert alert--progress" role="status" aria-live="polite">
                   <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}
@@ -1347,6 +1371,7 @@ export function App(): React.ReactElement {
             onSetContext={setContext}
             onCommand={handleCommand}
             focusSignal={composerFocusSignal}
+            historyChars={messages.reduce((n, m) => n + m.content.length, 0)}
           />
           <AgentBar
             connectors={connectors}
@@ -1436,7 +1461,7 @@ export function App(): React.ReactElement {
         onSetBudget={promptBudget}
       />
 
-      <div className="alerts">
+      <div className="alerts" role="status" aria-live="polite">
         {roundProgress && (
           <div className="alert alert--progress" role="status" aria-live="polite">
             <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}

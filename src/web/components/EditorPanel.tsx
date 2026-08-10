@@ -326,7 +326,7 @@ export function EditorPanel() {
       {/* Arborescence */}
       <div className="editor-panel__tree">
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <span style={{ fontWeight: 600, fontSize: 14 }}>Éditeur boby</span>
+          <h1 className="view-title">Éditeur boby</h1>
           <button
             onClick={createFile}
             style={{ ...btn, marginLeft: "auto", padding: "3px 8px" }}

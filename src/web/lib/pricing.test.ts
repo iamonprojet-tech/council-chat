@@ -94,3 +94,27 @@ test("la somme par agent recompose le total de session", () => {
 test("un message en erreur n'est pas facturé", () => {
   assert.equal(messageCost(msg({ status: "error" })), 0);
 });
+
+// Audit ticket unique 2026-08-10, P2 #39 — le coût affiché ne bougeait pas
+// pendant une génération : `messageCost` ne comptait QUE les messages
+// `status === "done"`. Les tokens d'un message en cours de streaming sont
+// pourtant déjà produits et déjà facturés par le fournisseur ; le compteur
+// sautait donc d'un coup à la fin du tour.
+test("un message en cours de streaming coûte déjà quelque chose", () => {
+  const enCours = msg({ status: "streaming", content: "y".repeat(4000) });
+  assert.ok(
+    messageCost(enCours) > 0,
+    "le coût doit suivre la génération, pas apparaître à la fin",
+  );
+});
+
+test("le coût d'un message croît avec le contenu déjà streamé", () => {
+  const debut = messageCost(msg({ status: "streaming", content: "y".repeat(400) }));
+  const milieu = messageCost(msg({ status: "streaming", content: "y".repeat(4000) }));
+  assert.ok(milieu > debut, `${milieu} doit dépasser ${debut}`);
+});
+
+test("un message vide ou en erreur ne coûte rien", () => {
+  assert.equal(messageCost(msg({ status: "streaming", content: "" })), 0);
+  assert.equal(messageCost(msg({ status: "error", content: "boom" })), 0);
+});

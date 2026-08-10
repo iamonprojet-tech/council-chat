@@ -347,11 +347,13 @@ export function ProjectDashboard(): React.ReactElement {
             </p>
             <div className="flex gap-3 pt-2">
               <button className="btn flex-1" onClick={() => setPendingArchive(null)}>Annuler</button>
+              {/* Confirmer un archivage n'est pas une action « primaire » :
+                  icône + libellé, style destructif (P3 #47). */}
               <button
-                className="btn btn--primary flex-1"
+                className="btn btn--danger flex-1 inline-flex items-center justify-center gap-2"
                 onClick={() => handleArchive(pendingArchive)}
               >
-                Archiver
+                <Archive size={14} aria-hidden="true" /> Archiver
               </button>
             </div>
           </div>
