@@ -18,6 +18,7 @@ import { resolve, sep } from "node:path";
 import {
   consumeAndCreateRun,
   finishRunAttempt,
+  getRun,
   getSetting,
   getWorkOrder,
   heartbeatRunAttempt,
@@ -34,6 +35,17 @@ import { ENV_PROFILES, killTree, runCli, safeEnv } from "./connectors/process.ts
 import { extractCodexAnswer } from "./connectors/codex-cli.ts";
 import { redactText } from "./redact.ts";
 import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workorder.ts";
+import {
+  autoCommitWorktree,
+  captureDiff,
+  captureHeadSha,
+  captureDiffStats,
+  cleanupSandboxWorktree,
+  createSandboxWorktree,
+  listChangedFiles,
+  mergeSandboxWorktree,
+} from "./sandbox/git_sandbox.ts";
+import type { SandboxBranch } from "./sandbox/types.ts";
 
 const CLAUDE = process.env.CLAUDE_CLI || "claude";
 const CODEX = process.env.CODEX_CLI || "codex";
@@ -52,6 +64,35 @@ const now = (): string => new Date().toISOString();
 
 export function isHostExecutorAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_ENV !== "production" || env[HOST_EXECUTOR_PROD_OVERRIDE] === "1";
+}
+
+/**
+ * Où doit tourner ce work order.
+ *
+ * Un work order antérieur au champ `isolation` n'en porte pas : en production
+ * on le bascule en sandbox plutôt que de le refuser, sinon l'exécution reste
+ * inaccessible — c'était exactement l'impasse signalée (« utilise le runner
+ * sandbox » alors qu'aucun runner sandbox n'était câblé). Hors production, on
+ * conserve le comportement historique (hôte direct).
+ */
+export function resolveIsolation(
+  wo: Pick<WorkOrder, "isolation">,
+  env: NodeJS.ProcessEnv = process.env,
+): "host" | "sandbox" {
+  if (wo.isolation) return wo.isolation;
+  return env.NODE_ENV === "production" ? "sandbox" : "host";
+}
+
+/** État sérialisé dans `executor_runs.sandbox_json`. */
+export interface SandboxRunState {
+  branch: SandboxBranch;
+  headSha: string | null;
+  diff: string;
+  truncated: boolean;
+  stats: { additions: number; deletions: number; filesChanged: number };
+  files: string[];
+  decidedAt: string | null;
+  decision: "applied" | "discarded" | null;
 }
 
 export interface ExecutorSpawnCommand {
@@ -244,6 +285,81 @@ export function cancelExecution(runId: string): { ok: boolean; error?: string } 
   return { ok: true };
 }
 
+/** État sandbox d'un run, ou null (run hôte, ou sandbox sans changement). */
+export function getSandboxState(runId: string): SandboxRunState | null {
+  const run = getRun(runId);
+  if (!run?.sandbox_json) return null;
+  try {
+    return JSON.parse(run.sandbox_json) as SandboxRunState;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tranche le sort d'un run sandbox : fusionner le worktree dans la branche
+ * d'origine, ou le jeter. Aucun écrit n'a lieu hors de cette fonction — c'est
+ * le seul point où le travail d'un agent atteint le dépôt de Bibi.
+ *
+ * `mergeSandboxWorktree` porte ses propres gardes (SHA attendu contre TOCTOU,
+ * refus si le worktree principal est sale) et nettoie après un merge réussi.
+ */
+export function decideSandboxRun(
+  runId: string,
+  decision: "apply" | "discard",
+): { ok: boolean; error?: string } {
+  const run = getRun(runId);
+  if (!run) return { ok: false, error: "Run introuvable." };
+  if (run.status !== "review") {
+    return { ok: false, error: `Ce run n'attend pas de décision (statut : ${run.status}).` };
+  }
+  const state = getSandboxState(runId);
+  if (!state) return { ok: false, error: "État sandbox illisible ou absent." };
+  if (state.decision) {
+    return { ok: false, error: `Décision déjà prise (${state.decision}).` };
+  }
+  // Le chemin est revalidé ici : l'allowlist a pu changer entre le lancement
+  // et la décision, et c'est ce clic-ci qui écrit dans le dépôt.
+  if (!isPathAllowed(run.project_path)) {
+    return { ok: false, error: `Chemin « ${run.project_path} » hors allowlist.` };
+  }
+
+  if (decision === "apply") {
+    // Sans SHA connu, on refuse plutôt que de fusionner sans garde TOCTOU.
+    if (!state.headSha) {
+      return {
+        ok: false,
+        error: "État sandbox sans SHA de référence : fusion refusée (garde anti-TOCTOU).",
+      };
+    }
+    const r = mergeSandboxWorktree(run.project_path, state.branch, {
+      expectedHeadSha: state.headSha,
+      message: `Merge sandbox ${state.branch.name} (run ${runId})`,
+    });
+    if (!r.merged) {
+      insertAuditEvent("executor.sandbox.apply_failed", "user", { runId, error: r.error });
+      return { ok: false, error: r.error ?? "Merge refusé." };
+    }
+  } else {
+    cleanupSandboxWorktree(run.project_path, state.branch);
+  }
+
+  updateRun(runId, {
+    status: decision === "apply" ? "done" : "error",
+    sandbox_json: JSON.stringify({
+      ...state,
+      decidedAt: now(),
+      decision: decision === "apply" ? "applied" : "discarded",
+    } satisfies SandboxRunState),
+  });
+  insertAuditEvent(
+    decision === "apply" ? "executor.sandbox.applied" : "executor.sandbox.discarded",
+    "user",
+    { runId, branch: state.branch.name, files: state.files.length },
+  );
+  return { ok: true };
+}
+
 // --- Formatage de la sortie claude stream-json -----------------------------
 function formatClaudeLine(line: string): string | null {
   const trimmed = line.trim();
@@ -317,7 +433,12 @@ export async function startExecution(
     };
   }
 
-  if (!isHostExecutorAllowed()) {
+  // La porte ne concerne QUE l'exécution directe sur l'hôte : l'isolation
+  // sandbox tourne dans un worktree jetable et reste donc ouverte en
+  // production. Avant, elle bloquait tout et renvoyait vers un « runner
+  // sandbox » qui n'existait pas — les ordres de travail s'arrêtaient là.
+  const isolation = resolveIsolation(wo);
+  if (isolation === "host" && !isHostExecutorAllowed()) {
     insertAuditEvent("security.host_executor_blocked", "system", {
       workOrderId,
       executor: wo.executor,
@@ -327,8 +448,10 @@ export async function startExecution(
     return {
       ok: false,
       error:
-        "Executor hôte désactivé en production. Utilise le runner sandbox ou " +
-        `${HOST_EXECUTOR_PROD_OVERRIDE}=1 pour un override explicite.`,
+        "Exécution directe sur l'hôte désactivée en production. Choisis " +
+        "l'exécution « Sandbox » (worktree isolé, diff soumis à ton " +
+        `approbation), ou définis ${HOST_EXECUTOR_PROD_OVERRIDE}=1 pour un ` +
+        "override explicite.",
     };
   }
 
@@ -365,11 +488,16 @@ export async function startExecution(
   log("executor", { run: run.id, executor: wo.executor, path: wo.project_path });
   emit({ type: "executor.status", runId: run.id, status: "queued", exitCode: null });
 
-  void execute(run, wo, emit); // asynchrone : les logs arrivent via emit
+  void execute(run, wo, emit, isolation); // asynchrone : les logs arrivent via emit
   return { ok: true, run };
 }
 
-async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<void> {
+async function execute(
+  run: ExecutorRun,
+  wo: WorkOrder,
+  emit: Emit,
+  isolation: "host" | "sandbox" = "host",
+): Promise<void> {
   updateRun(run.id, { status: "running", started_at: now() });
   emit({ type: "executor.status", runId: run.id, status: "running", exitCode: null });
 
@@ -382,7 +510,32 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     log("executor", { run: run.id, stream, line: safe });
     logLines.push(safe);
   };
-  emitLog("sys", `Exécution via ${wo.executor} dans ${wo.project_path}`);
+  // Isolation sandbox : l'agent ne voit qu'un worktree jetable dérivé de HEAD.
+  // Le worktree principal de Bibi n'est jamais touché — ni pendant le run, ni
+  // si le run échoue, ni si le diff est refusé.
+  let sandbox: SandboxBranch | null = null;
+  let cwd = wo.project_path;
+  if (isolation === "sandbox") {
+    try {
+      sandbox = createSandboxWorktree(wo.project_path, run.work_order_id);
+      cwd = sandbox.worktreePath;
+      updateRun(run.id, {
+        sandbox_json: JSON.stringify({
+          branch: sandbox, headSha: null, diff: "", truncated: false,
+          stats: { additions: 0, deletions: 0, filesChanged: 0 },
+          files: [], decidedAt: null, decision: null,
+        } satisfies SandboxRunState),
+      });
+      emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
+    } catch (err) {
+      emitLog("sys", `Sandbox impossible : ${String(err)}`);
+      updateRun(run.id, { status: "error", finished_at: now() });
+      emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
+      return;
+    }
+  }
+
+  emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
 
   const prompt = buildExecutorPrompt(wo);
   const isClaude = wo.executor === "claude-code";
@@ -411,8 +564,12 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
     // positionnel après les flags peut, selon le parseur, être interprété comme
     // un flag s'il commence par "--". `codex exec` sans positionnel lit stdin.
     // Claude fait déjà ça ; gemini passe par `-p <val>` (consommé, donc sûr).
+    // `-C` DOIT valoir `cwd`, pas `wo.project_path` : ce flag redéfinit le
+    // dossier de travail de codex et écrasait donc le worktree sandbox — en
+    // isolation sandbox, l'agent écrivait droit dans le dépôt principal, avant
+    // toute approbation (cross-review Codex, défaut critique).
     args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
-       "--skip-git-repo-check", "-C", wo.project_path, "--color", "never"];
+       "--skip-git-repo-check", "-C", cwd, "--color", "never"];
     envProfile = ENV_PROFILES.codex;
   }
   // codex lit aussi son prompt sur stdin (comme claude) → arg-injection éliminée.
@@ -431,7 +588,7 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
   let child: ChildProcess;
   try {
     child = spawn(spawnCommand.cmd, spawnCommand.args, {
-      cwd: wo.project_path,
+      cwd,
       env: execEnv,
       detached: true,
     });
@@ -491,8 +648,52 @@ async function execute(run: ExecutorRun, wo: WorkOrder, emit: Emit): Promise<voi
   clearTimeout(timer);
   clearInterval(heartbeat);
   activeRuns.delete(run.id);
-  const status = !timedOut && code === 0 ? "done" : "error";
-  finishRunAttempt(attempt.id, status, code);
+  let status: "done" | "error" | "review" = !timedOut && code === 0 ? "done" : "error";
+
+  // Capture du résultat sandbox AVANT de figer le statut : un run en échec peut
+  // avoir produit un travail partiel qui mérite d'être vu. Rien n'est fusionné
+  // ici — c'est Bibi qui tranche (cf `decideSandboxRun`).
+  if (sandbox) {
+    try {
+      // `autoCommitWorktree` renvoie null quand il n'y a RIEN à committer —
+      // ce qui arrive aussi quand l'agent a commité lui-même. Sans ce repli, on
+      // stockait headSha=null, et `decideSandboxRun` passait alors
+      // expectedHeadSha=undefined : la garde TOCTOU du merge sautait
+      // silencieusement (cross-review Codex).
+      const headSha =
+        autoCommitWorktree(sandbox, `sandbox: ${wo.goal}`) ??
+        captureHeadSha(sandbox.worktreePath);
+      const { diff, truncated } = captureDiff(sandbox.worktreePath, sandbox.baseSha);
+      const stats = captureDiffStats(sandbox.worktreePath, sandbox.baseSha);
+      const files = listChangedFiles(sandbox.worktreePath, sandbox.baseSha);
+      if (files.length === 0) {
+        // Aucun changement : rien à réviser, et garder le worktree ne ferait
+        // qu'accumuler des dossiers morts sous data/sandboxes/.
+        cleanupSandboxWorktree(wo.project_path, sandbox);
+        emitLog("sys", "Sandbox : aucun changement produit, worktree nettoyé.");
+        updateRun(run.id, { sandbox_json: null });
+      } else {
+        status = "review";
+        updateRun(run.id, {
+          sandbox_json: JSON.stringify({
+            branch: { ...sandbox, headSha },
+            headSha, diff, truncated, stats, files,
+            decidedAt: null, decision: null,
+          } satisfies SandboxRunState),
+        });
+        emitLog(
+          "sys",
+          `Sandbox : ${stats.filesChanged} fichier(s), +${stats.additions}/-${stats.deletions} — ` +
+            "en attente de ta décision (appliquer ou jeter).",
+        );
+      }
+    } catch (err) {
+      emitLog("sys", `Sandbox : capture du diff impossible — ${String(err)}`);
+      status = "error";
+    }
+  }
+
+  finishRunAttempt(attempt.id, status === "review" ? "done" : status, code);
   updateRun(run.id, { status, exit_code: code, finished_at: now() });
   emitLog("sys", `Terminé — code ${code}${timedOut ? " (timeout)" : ""}`);
   emit({ type: "executor.status", runId: run.id, status, exitCode: code });

@@ -81,4 +81,3 @@ Impact : commit / branche / cost
 **Choix** : injection UNIQUE dans `runConnector()` après `withMemoryV2Prefix`, AVANT `c.sendMessage(req)`.
 **Raison** : Karpathy principe 3 (Surgical Changes). Tous les 5 call sites passent par runConnector (vérifié grep). 1 ligne ajoutée au lieu de 5. Ordre final correct car les memory injects précèdent.
 **Impact** : 1 import + 1 ligne d'injection dans orchestrator.ts. Zero régression possible (toggle OFF par settings = no-op).
-

@@ -158,7 +158,28 @@ export const api = {
     projectPath?: string;
     executor?: string;
     connectorId?: string;
+    isolation?: "host" | "sandbox";
   }) => jpost<GenerateResult>("/api/workorder", body),
+  /** Diff RÉEL produit par un run sandbox, en attente de décision. */
+  sandboxResult: (runId: string) =>
+    jget<{
+      ok: boolean;
+      error?: string;
+      sandbox?: {
+        branch: { name: string; worktreePath: string; originalBranch: string };
+        diff: string;
+        truncated: boolean;
+        stats: { additions: number; deletions: number; filesChanged: number };
+        files: string[];
+        decision: "applied" | "discarded" | null;
+      };
+    }>(`/api/executor/runs/${runId}/sandbox`),
+  decideSandbox: (runId: string, decision: "apply" | "discard") =>
+    jpost<{ ok: boolean; error?: string }>(
+      `/api/executor/runs/${runId}/sandbox/decide`,
+      { decision },
+      newIdemKey(),
+    ),
   decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
     jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
   runExecutor: (workOrderId: string) =>

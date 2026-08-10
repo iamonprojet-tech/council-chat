@@ -23,7 +23,7 @@ const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const BobyClaudeThemeV3Monolith = lazy(() => import("./components/cockpit/BobyClaudeThemeV3Monolith.tsx"));
-import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
+import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { NavDock, type NavId } from "./components/NavDock.tsx";
@@ -217,6 +217,11 @@ export function App(): React.ReactElement {
       const matchingConv = conversations.find((c) => c.id === id);
       if (matchingConv) {
         setContextPathState(matchingConv.context_path);
+        // Le mode persisté de la conversation n'était jamais relu : `mode`
+        // restait sur son initialisation "direct", donc le badge du fil
+        // d'ariane et le pied du composeur annonçaient DIRECT même sur une
+        // conversation stockée en projet ou en agentique.
+        if (matchingConv.mode) setMode(matchingConv.mode);
         if (matchingConv.project_id) {
           const p = projects.find((x) => x.id === matchingConv.project_id);
           if (p) {
@@ -322,6 +327,9 @@ export function App(): React.ReactElement {
         const matchingConv = convList.find((c) => c.id === convIdToLoad);
         if (matchingConv) {
           setContextPathState(matchingConv.context_path);
+          // Même raison qu'à la sélection manuelle : sans ça, la conversation
+          // restaurée au démarrage s'affiche en DIRECT quel que soit son mode.
+          if (matchingConv.mode) setMode(matchingConv.mode);
         }
       } else {
         // Nouvelle conversation liée au projet (ou sans projet si aucun).
@@ -474,6 +482,9 @@ export function App(): React.ReactElement {
       setConversations((list) =>
         list.map((c) => (c.id === e.conversationId ? { ...c, mode: e.mode } : c)),
       );
+      // La sidebar suivait, mais pas le badge du fil d'ariane ni le pied du
+      // composeur, qui lisent `mode` et restaient sur DIRECT.
+      if (e.conversationId === conversationId) setMode(e.mode);
     } else if (e.type === "round.start") {
       // Débat : sans ce retour, les longues phases entre rounds n'affichaient
       // strictement rien et donnaient l'impression d'un tour mort (P0 #4).
@@ -610,11 +621,15 @@ export function App(): React.ReactElement {
     setSettings((s) => (s ? { ...s, autoVerify: r.autoVerify } : s));
   };
 
-  const generateWO = async (projectPath: string, executor: string): Promise<void> => {
+  const generateWO = async (
+    projectPath: string,
+    executor: string,
+    isolation: Isolation = "sandbox",
+  ): Promise<void> => {
     if (!conversationId) return;
     setWo({ generating: true, result: null, status: "" });
     setExec(null);
-    const result = await api.generateWorkOrder({ conversationId, projectPath, executor });
+    const result = await api.generateWorkOrder({ conversationId, projectPath, executor, isolation });
     setWo({ generating: false, result, status: result.ok ? "draft" : "" });
     if (!result.ok) pushAlert("Work order non généré — voir le panneau.");
   };
@@ -922,9 +937,22 @@ export function App(): React.ReactElement {
           `Tape /verify à nouveau pour annuler.`,
       );
     } else if (cmd === "cost") {
-      const count = messages.length;
-      const estimated = (count * 0.002).toFixed(3);
-      pushAlert(`Coût estimé de la conversation : ~${estimated} USD (${count} messages).`);
+      // Avant : `messages.length * 0.002`, un nombre inventé qui ne pouvait pas
+      // coïncider avec le compteur d'en-tête (lequel somme les vrais coûts via
+      // totalSessionCost) — d'où les 0,008 $ affichés contre ~0,012 $ annoncés.
+      // Même source pour les deux, désormais.
+      const total = totalSessionCost(messages);
+      const tokens = totalTokenCount(messages);
+      const parAuteur = Object.entries(costsByAuthor(messages))
+        .filter(([, c]) => c > 0)
+        .sort((a, b) => b[1] - a[1])
+        .map(([id, c]) => `${id} ${c.toFixed(4)} $`)
+        .join(" · ");
+      pushAlert(
+        `Coût de la conversation : ${total.toFixed(4)} USD · ` +
+          `~${Math.round(tokens).toLocaleString("fr-FR")} tokens · ${messages.length} messages.` +
+          (parAuteur ? `\nPar agent : ${parAuteur}` : ""),
+      );
     } else if (cmd === "test-push") {
       if ("Notification" in window) {
         if (Notification.permission === "granted") {

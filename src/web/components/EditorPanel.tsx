@@ -243,6 +243,8 @@ export function EditorPanel() {
   const [aiInstruction, setAiInstruction] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiProposal, setAiProposal] = useState<string | null>(null);
+  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFilePath, setNewFilePath] = useState("nouveau.ts");
 
   const refreshTree = useCallback(async () => {
     try {
@@ -267,16 +269,21 @@ export function EditorPanel() {
   // Création de fichier (audit UI 2026-08-10, P4 #24). Le backend accepte déjà
   // un chemin imbriqué (« src/lib/util.ts ») et crée les dossiers manquants,
   // donc un simple champ de chemin suffit à construire une arborescence.
-  const createFile = useCallback(async () => {
-    const raw = window.prompt(
-      "Chemin du nouveau fichier (les dossiers manquants sont créés) :",
-      "nouveau.ts",
-    );
-    const path = raw?.trim();
+  //
+  // La saisie passe par une modale du panneau, PLUS par window.prompt() : le
+  // dialogue natif gelait toute l'application (rendu, WebSocket, streaming en
+  // cours) tant qu'on n'y avait pas répondu. L'avertissement « modifications
+  // non sauvées » est intégré à la même modale, ce qui supprime au passage le
+  // second dialogue bloquant (window.confirm).
+  const createFile = useCallback(() => {
+    setNewFilePath("nouveau.ts");
+    setNewFileOpen(true);
+  }, []);
+
+  const confirmCreateFile = useCallback(async () => {
+    const path = newFilePath.trim();
     if (!path) return;
-    if (dirty && !window.confirm("Le fichier ouvert a des modifications non sauvées. Continuer ?")) {
-      return;
-    }
+    setNewFileOpen(false);
     try {
       await api("/api/editor/file", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -290,7 +297,7 @@ export function EditorPanel() {
       // sortie de workspace : on relaie sa raison telle quelle.
       setStatus(`Création KO : ${(e as Error).message}`);
     }
-  }, [dirty, refreshTree, openFile]);
+  }, [newFilePath, refreshTree, openFile]);
 
   const save = useCallback(async () => {
     if (!openPath) return;
@@ -387,6 +394,50 @@ export function EditorPanel() {
           </div>
         )}
       </div>
+
+      {newFileOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nouveau fichier"
+        >
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 className="text-lg font-semibold">Nouveau fichier</h3>
+            <p className="text-sm text-muted">
+              Les dossiers manquants sont créés. Un chemin imbriqué est accepté
+              (« src/lib/util.ts »).
+            </p>
+            <input
+              autoFocus
+              value={newFilePath}
+              onChange={(e) => setNewFilePath(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void confirmCreateFile();
+                else if (e.key === "Escape") setNewFileOpen(false);
+              }}
+              placeholder="nouveau.ts"
+              style={{ width: "100%", background: "var(--panel-2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6, padding: 8 }}
+            />
+            {dirty && (
+              <p className="text-sm" style={{ color: "var(--warning, #e0a63c)" }}>
+                Le fichier ouvert a des modifications non sauvées : ouvrir un
+                nouveau fichier les abandonnera.
+              </p>
+            )}
+            <div className="flex gap-3 pt-2">
+              <button className="btn flex-1" onClick={() => setNewFileOpen(false)}>Annuler</button>
+              <button
+                className="btn btn--primary flex-1"
+                disabled={!newFilePath.trim()}
+                onClick={() => void confirmCreateFile()}
+              >
+                Créer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

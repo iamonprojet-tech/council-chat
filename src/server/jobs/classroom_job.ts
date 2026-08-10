@@ -38,6 +38,7 @@ import {
   insertDataset,
   insertEval,
   insertJudgment,
+  insertLog,
   insertProblem,
   insertResponse,
   updateRunPhase,
@@ -80,6 +81,14 @@ function emitPhaseEnd(runId: string, phase: ClassroomPhase, t0: number): void {
 }
 function emitLog(runId: string, message: string, level: "info" | "warn" | "error" = "info"): void {
   publish(runId, { kind: "log", runId, level, message, ts: new Date().toISOString() });
+  // `publish` ne fait que diffuser sur le bus mémoire : sans cette écriture, les
+  // logs d'une session terminée étaient définitivement perdus (panneau vide à
+  // la réouverture) et le traceback d'un échec n'était lisible nulle part.
+  try {
+    insertLog(runId, message, level);
+  } catch {
+    // Un log qui ne s'écrit pas ne doit jamais faire tomber le run lui-même.
+  }
 }
 function emitCost(runId: string, costUsd: number): void {
   publish(runId, { kind: "cost", runId, costUsd, ts: new Date().toISOString() });

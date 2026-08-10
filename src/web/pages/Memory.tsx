@@ -73,11 +73,18 @@ async function apiGet<T>(path: string): Promise<T> {
 }
 
 async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  // Sans corps, on N'ENVOIE PAS `Content-Type: application/json` : Fastify
+  // rejette sinon la requête en 400 FST_ERR_CTP_EMPTY_JSON_BODY avant même
+  // d'atteindre le handler. C'était la cause du « Réindexer » en 400 alors que
+  // le même appel en curl avec un corps correct renvoyait 202 — le correctif
+  // posé sur `jpost` (lib/api.ts) avait manqué CE helper dupliqué.
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
   const r = await fetch(path, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return (await r.json()) as T;

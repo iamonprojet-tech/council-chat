@@ -1,7 +1,7 @@
 # PR-CLASS-0 Report - boby-code distillation pilot
 
-Date: 2026-05-24  
-Branch: `feat/pr-class0-boby-code`  
+Date: 2026-05-24
+Branch: `feat/pr-class0-boby-code`
 Base: `main @ e3c27850378b2734385c538c6c9390d7bae04689`
 
 ## Verdict
@@ -124,4 +124,3 @@ Not available.
 | cost <= $60 | Passed |
 
 Recommendation: do not merge and do not tag. Resume PR-CLASS-0 only after `python3 classroom/scripts/preflight.py --require-filtered` passes. Immediate next fixes: add a real OpenAI-compatible provider key with the requested teacher/judge model routing, rerun phases 3-4, then resume `bash classroom/scripts/pod_setup_training.sh` with constrained dependencies. PR-CLASS-1 should make the gateway route/type/UI exposure for `boby_local` explicit once the adapter has a live vLLM target.
-

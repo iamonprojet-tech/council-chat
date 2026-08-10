@@ -59,4 +59,3 @@ else
 fi
 
 echo "[pod_setup] complete"
-

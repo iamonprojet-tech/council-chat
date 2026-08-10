@@ -27,6 +27,7 @@ import {
   listEvals,
   listDatasets,
   listAdapters,
+  listLogs,
 } from "../classroom/store.ts";
 import { subscribe } from "../classroom/stream.ts";
 import { cancel as cancelRun, startClassroomRun } from "../jobs/classroom_job.ts";
@@ -127,6 +128,15 @@ export function registerClassroomRoutes(
       finishedAt: run.finishedAt,
       error: run.error,
     });
+  });
+
+  // GET /api/classroom/runs/:id/logs --------------------------------------
+  // Les logs n'existaient qu'en direct sur le WebSocket : rouvrir une session
+  // terminée montrait un panneau vide, traceback d'échec compris.
+  app.get<{ Params: { id: string } }>("/api/classroom/runs/:id/logs", async (req, reply) => {
+    const run = getRun(req.params.id);
+    if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
+    return reply.send({ ok: true, runId: run.id, logs: listLogs(run.id) });
   });
 
   // GET /api/classroom/runs/:id/eval --------------------------------------

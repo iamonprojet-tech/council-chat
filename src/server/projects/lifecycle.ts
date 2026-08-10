@@ -8,6 +8,7 @@ import {
   linkProjectWorkflow,
   getProjectWorkflows,
   listActiveProjects,
+  listProjects,
   type Project,
 } from "../db.ts";
 import { createWorkflow, getWorkflow, updateWorkflow } from "../workflows/store.ts";
@@ -141,7 +142,17 @@ export function resumeProject(project_id: string): LaunchProjectResult {
   }
   const wf = getWorkflow(project.last_workflow_id);
   if (!wf) {
-    return { ok: false, error: "workflow de référence introuvable" };
+    // La référence pointait dans le vide et n'était jamais nettoyée : le
+    // projet restait DÉFINITIVEMENT non reprenable, chaque clic sur
+    // « Reprendre » renvoyant le même 400 sans issue. On purge la référence
+    // morte pour rendre le projet relançable, et on dit quoi faire.
+    updateProject(project.id, { last_workflow_id: null, status: "failed" });
+    return {
+      ok: false,
+      error:
+        "le workflow de ce projet n'existe plus (référence orpheline, désormais purgée) : " +
+        "il n'y a rien à reprendre, relance le projet.",
+    };
   }
   if (wf.status === "done" || wf.status === "cancelled") {
     return { ok: false, error: `workflow déjà ${wf.status}` };
@@ -165,8 +176,36 @@ export function resumeProject(project_id: string): LaunchProjectResult {
   return { ok: true, project: getProject(project.id)!, workflow: wf };
 }
 
+/**
+ * Au boot : purge les références de workflow orphelines sur TOUS les projets.
+ *
+ * `reconcileProjectsAtBoot` ne parcourt que les projets building/review. Un
+ * projet déjà tombé en `failed` avec une référence morte n'était donc jamais
+ * réconcilié : sa reprise restait cassée pour toujours. On balaie ici la table
+ * entière, archivés compris.
+ *
+ * Renvoie les ids nettoyés (traçabilité au démarrage).
+ */
+export function purgeDanglingWorkflowRefs(): string[] {
+  const purged: string[] = [];
+  for (const p of listProjects(true)) {
+    if (!p.last_workflow_id) continue;
+    if (getWorkflow(p.last_workflow_id)) continue;
+    updateProject(p.id, { last_workflow_id: null });
+    purged.push(p.id);
+  }
+  if (purged.length > 0) {
+    log("event", {
+      msg: `références de workflow orphelines purgées sur ${purged.length} projet(s)`,
+      projects: purged,
+    });
+  }
+  return purged;
+}
+
 /** Au boot : réconcilie les projets building/review avec le statut réel de leur workflow. */
 export function reconcileProjectsAtBoot(): void {
+  purgeDanglingWorkflowRefs();
   const active = listActiveProjects();
   for (const p of active) {
     if (!p.last_workflow_id) {
@@ -175,7 +214,9 @@ export function reconcileProjectsAtBoot(): void {
     }
     const wf = getWorkflow(p.last_workflow_id);
     if (!wf) {
-      updateProject(p.id, { status: "failed" });
+      // Purger la référence morte en même temps que le statut : la laisser en
+      // place condamnait « Reprendre » à un 400 perpétuel.
+      updateProject(p.id, { status: "failed", last_workflow_id: null });
       continue;
     }
     if (wf.status === "done") {

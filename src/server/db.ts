@@ -158,6 +158,11 @@ try { db.exec("CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked ON auth_sess
 try { db.exec("ALTER TABLE conversations ADD COLUMN archived_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_archived ON conversations(archived_at)"); } catch { /* déjà là */ }
 
+// Isolation sandbox : état du worktree (branche, baseSha, diff, stats) attaché
+// au run. NULL pour un run hôte. Sans cette colonne, le diff capturé n'aurait
+// nulle part où vivre entre la fin du run et la décision de Bibi.
+try { db.exec("ALTER TABLE executor_runs ADD COLUMN sandbox_json TEXT"); } catch { /* déjà là */ }
+
 // Migration approval one-shot sur work_orders.
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_by_run_id TEXT"); } catch { /* déjà là */ }
@@ -828,11 +833,17 @@ export interface ExecutorRun {
   work_order_id: string;
   executor: "claude-code" | "codex" | "gemini";
   project_path: string;
-  status: "queued" | "running" | "done" | "error" | "interrupted";
+  /**
+   * `review` = run sandbox terminé, diff capturé, en attente de la décision
+   * humaine (appliquer ou jeter). Il n'existe que pour l'isolation sandbox.
+   */
+  status: "queued" | "running" | "done" | "error" | "interrupted" | "review";
   exit_code: number | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+  /** État du worktree sandbox sérialisé (SandboxRunState), null en mode hôte. */
+  sandbox_json: string | null;
 }
 
 export interface AuditEvent {
@@ -2082,6 +2093,7 @@ export function consumeAndCreateRun(
       started_at: null,
       finished_at: null,
       created_at: now(),
+      sandbox_json: null,
     };
     db.prepare(
       `INSERT INTO executor_runs
@@ -2119,6 +2131,7 @@ function _insertRunUnsafe(
     started_at: null,
     finished_at: null,
     created_at: now(),
+    sandbox_json: null,
   };
   db.prepare(
     `INSERT INTO executor_runs
@@ -2133,9 +2146,11 @@ function _insertRunUnsafe(
 
 export function updateRun(
   id: string,
-  patch: Partial<Pick<ExecutorRun, "status" | "exit_code" | "started_at" | "finished_at">>,
+  patch: Partial<
+    Pick<ExecutorRun, "status" | "exit_code" | "started_at" | "finished_at" | "sandbox_json">
+  >,
 ): void {
-  const allowed = ["status", "exit_code", "started_at", "finished_at"];
+  const allowed = ["status", "exit_code", "started_at", "finished_at", "sandbox_json"];
   for (const [k, v] of Object.entries(patch)) {
     if (!allowed.includes(k)) {
       throw new Error(`Colonnage dynamique invalide pour updateRun: ${k}`);

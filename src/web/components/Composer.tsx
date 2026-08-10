@@ -58,6 +58,12 @@ export function Composer(props: Props): React.ReactElement {
   const [menuIndex, setMenuIndex] = useState(0);
   const [dragActive, setDragActive] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const activeSuggestionRef = useRef<HTMLDivElement>(null);
+
+  // Garde l'entrée surlignée dans le cadre du menu, qui défile désormais.
+  useEffect(() => {
+    activeSuggestionRef.current?.scrollIntoView({ block: "nearest" });
+  }, [menuIndex]);
 
   const { focusSignal } = props;
   useEffect(() => {
@@ -266,6 +272,9 @@ export function Composer(props: Props): React.ReactElement {
           {filteredSuggestions.map((item, idx) => (
             <div
               key={item.id}
+              // La liste défile désormais (max-height) : sans ça, flécher vers
+              // une entrée hors cadre déplaçait un surlignage invisible.
+              ref={idx === menuIndex ? activeSuggestionRef : null}
               className={`composer__suggestion-item ${idx === menuIndex ? "composer__suggestion-item--active" : ""}`}
               onClick={() => selectSuggestion(item)}
               onMouseEnter={() => setMenuIndex(idx)}

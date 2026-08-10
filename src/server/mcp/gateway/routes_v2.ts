@@ -10,6 +10,8 @@
 //   POST /api/tools/install               → planInstall + (si execute) performInstall
 //   POST /api/tools/rollback              → désinstaller un auto-install
 //   POST /api/tools/invoke                → wrapper safety+policy+invoke
+//   POST /api/tools/credentials           → enregistre une clé de service hérité
+//   POST /api/tools/test/:service_name    → teste un service hérité
 //   GET  /api/tools/:tool_id              → détail d'un tool (catch-all à la fin)
 //
 // Toutes les routes sous /api/* sont gardées par l'auth session existante.
@@ -40,6 +42,8 @@ import {
 } from "./human_confirm.ts";
 import { listCatalog, searchCatalog, getCandidate } from "./discovery.ts";
 import { performInstall, rollbackInstall, planInstall } from "./install.ts";
+import { storeCredential, getCredentialValue } from "./credentials.ts";
+import { testConnection } from "../../integrations/service.ts";
 import { callTool } from "./gateway.ts";
 import type { McpServerId } from "./types.ts";
 // Brief 1 v0.90.0 / Codex BLOQUANT — bridge dispatcher → integrations service.
@@ -359,6 +363,92 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     });
     return reply.code(result.status).send(result.body);
   });
+
+  /**
+   * Enregistre une clé pour un service hérité (section « Clés API héritées »).
+   * L'UI appelle cet endpoint depuis v0.96 (`setToolCredential`) mais il n'a
+   * jamais été câblé : le dialogue « Configurer » partait en 404 silencieux et
+   * la clé n'était jamais stockée. Le chiffrement est délégué à
+   * `storeCredential` (AES-GCM, table `tools_credentials`).
+   */
+  app.post(
+    "/api/tools/credentials",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const b = (req.body ?? {}) as {
+        service_name?: string;
+        field_name?: string;
+        value?: string;
+      };
+      if (typeof b.service_name !== "string" || !b.service_name) {
+        return reply.code(400).send({ ok: false, error: "service_name requis" });
+      }
+      if (typeof b.field_name !== "string" || !b.field_name) {
+        return reply.code(400).send({ ok: false, error: "field_name requis" });
+      }
+      if (typeof b.value !== "string" || b.value === "") {
+        return reply.code(400).send({ ok: false, error: "value requise" });
+      }
+      storeCredential({
+        user_id: userIdFromReq(req),
+        service_name: b.service_name,
+        field_name: b.field_name,
+        value: b.value,
+      });
+      // La valeur n'est jamais renvoyée ni journalisée : seul le fait qu'elle
+      // soit enregistrée l'est.
+      return reply.send({ ok: true, service_name: b.service_name, field_name: b.field_name });
+    },
+  );
+
+  /**
+   * Teste un service hérité. `:service_name` est le `server_id` du registry
+   * (l'UI groupe ses cartes par service, cf `groupByService`).
+   *
+   * Deux régimes, et le `detail` dit TOUJOURS lequel a tourné — sans ça un
+   * simple « Service opérationnel » ferait passer une clé présente pour une
+   * clé valide :
+   *   - intégration live (slack/telegram/pennylane) → vrai appel réseau ;
+   *   - sinon → vérification que la clé est stockée ET déchiffrable.
+   *
+   * Route STATIQUE déclarée avant le catch-all. Absente jusqu'ici : les ~28
+   * boutons « Tester » partaient tous en 404.
+   */
+  app.post(
+    "/api/tools/test/:service_name",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const sid = (req.params as { service_name?: string }).service_name ?? "";
+      const uid = userIdFromReq(req);
+
+      if (LIVE_INTEGRATIONS.has(sid)) {
+        const r = await testConnection(uid, sid);
+        return reply.code(r.ok ? 200 : 400).send({
+          ok: r.ok,
+          detail: r.ok ? "connexion vérifiée auprès du service" : (r.error ?? "échec de connexion"),
+        });
+      }
+
+      const tools = listAll().filter((e) => e.server_id === sid);
+      if (tools.length === 0) {
+        return reply
+          .code(404)
+          .send({ ok: false, detail: `service « ${sid} » absent du registry` });
+      }
+
+      const key = getCredentialValue(uid, sid, "api_key");
+      if (key === null) {
+        return reply.code(400).send({
+          ok: false,
+          detail: "aucune clé enregistrée (ou clé illisible) — utilise « Configurer »",
+        });
+      }
+
+      const ready = tools.filter((e) => e.install_status === "ready").length;
+      return reply.send({
+        ok: true,
+        detail: `clé enregistrée et déchiffrable · ${ready}/${tools.length} outil(s) prêt(s) — connexion réseau non testée`,
+      });
+    },
+  );
 
   // Catch-all à la fin pour éviter de masquer les autres /api/tools/*
   app.get(

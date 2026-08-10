@@ -17,6 +17,14 @@ export interface WorkOrder {
   acceptance_criteria: string[];
   risk_level: "low" | "medium" | "high";
   requires_human_approval: true;
+  /**
+   * Où tourne l'agent. Absent sur les work orders antérieurs, d'où l'optionnel :
+   * `resolveIsolation` (executor.ts) tranche alors selon l'environnement.
+   *   - "sandbox" : worktree git isolé, diff soumis à approbation avant merge ;
+   *   - "host"    : directement dans le dossier projet (refusé en production
+   *                 sans override explicite).
+   */
+  isolation?: "host" | "sandbox";
 }
 
 // Chemins relatifs, sans "..", sans préfixe "/" (durcissement — audit Codex).
@@ -47,6 +55,9 @@ export const WORK_ORDER_SCHEMA = {
     acceptance_criteria: { type: "array", minItems: 1, items: strItem },
     risk_level: { type: "string", enum: ["low", "medium", "high"] },
     requires_human_approval: { type: "boolean", const: true },
+    // Hors `required` : les work orders déjà en base n'ont pas ce champ et
+    // doivent rester valides.
+    isolation: { type: "string", enum: ["host", "sandbox"] },
   },
 } as const;
 
@@ -144,7 +155,12 @@ export interface GenerateResult {
  */
 export async function generateWorkOrder(
   conversationId: string,
-  opts: { connectorId?: string; projectPath?: string; executor?: string } = {},
+  opts: {
+    connectorId?: string;
+    projectPath?: string;
+    executor?: string;
+    isolation?: string;
+  } = {},
 ): Promise<GenerateResult> {
   const connectorId = opts.connectorId ?? "claude";
   const connector = getConnector(connectorId);
@@ -196,11 +212,14 @@ export async function generateWorkOrder(
   const parsed = extractJson(raw);
   if (!parsed) return { ok: false, errors: ["Aucun JSON exploitable dans la réponse"], raw };
 
-  // Seuls ces 3 champs sont fixés côté serveur ; le reste est validé tel quel.
+  // Seuls ces champs sont fixés côté serveur ; le reste est validé tel quel.
+  // `isolation` en fait partie : c'est une décision de sécurité, pas quelque
+  // chose qu'on laisse un modèle choisir dans son JSON.
   const candidate: Record<string, unknown> = {
     ...parsed,
     project_path: opts.projectPath || parsed.project_path,
     executor,
+    isolation: opts.isolation === "host" ? "host" : "sandbox",
     requires_human_approval: true,
   };
 

@@ -35,7 +35,8 @@ export type ServerEvent =
   | {
       type: "executor.status";
       runId: string;
-      status: "queued" | "running" | "done" | "error";
+      // `review` : run sandbox terminé, diff capturé, en attente de décision.
+      status: "queued" | "running" | "done" | "error" | "review";
       exitCode: number | null;
     }
   | {

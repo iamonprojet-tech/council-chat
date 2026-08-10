@@ -254,6 +254,17 @@ export function TerminalPanel(): React.ReactElement {
                 </>
               ) : null}
               .
+              {/* Le motif brut est exact mais muet sur l'intention : sans cette
+                  phrase, un verrouillage DÉLIBÉRÉ se lit comme une panne ou une
+                  variable oubliée. Aucune alternative n'est proposée — il n'en
+                  existe pas côté hôte. */}
+              {status.reason?.includes("in production") ? (
+                <div style={{ marginTop: 8, opacity: 0.85 }}>
+                  Verrouillage volontaire : un shell hôte depuis le navigateur sur
+                  une instance exposée sur Internet n'est pas activable
+                  d'un clic. Le déverrouiller demande un accès à la machine.
+                </div>
+              ) : null}
             </div>
           )}
           {status?.enabled && (

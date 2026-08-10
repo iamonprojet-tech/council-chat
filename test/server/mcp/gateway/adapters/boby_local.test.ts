@@ -58,4 +58,3 @@ test("boby_local sends OpenAI-compatible chat completion payload", async () => {
     globalThis.fetch = prevFetch;
   }
 });
-

@@ -116,4 +116,3 @@ Branche maître prévue: `feat/pr-omega-master` (depuis main @ v0.85.0 quand mer
 - Mock mode par défaut sur Fal.ai (FAL_KEY absent)
 
 **PR-4 et PR-5 reportés** : workflows + auto-improve hors scope cette nuit (cf. DEC-002).
-

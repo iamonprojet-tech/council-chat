@@ -147,6 +147,8 @@ import {
   allowedRoots,
   autoVerifyEnabled,
   cancelExecution,
+  decideSandboxRun,
+  getSandboxState,
   getActiveRunCount,
   isPathAllowed,
   setAutoVerify,
@@ -1923,6 +1925,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       projectPath?: string;
       executor?: string;
       connectorId?: string;
+      isolation?: string;
     };
     if (!b.conversationId) return { ok: false, errors: ["conversationId requis"] };
     // Garde allowlist AVANT la génération : sans elle, on dépensait un appel
@@ -1950,6 +1953,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       projectPath: b.projectPath,
       executor: b.executor,
       connectorId: b.connectorId,
+      isolation: b.isolation,
     });
   });
 
@@ -2053,6 +2057,41 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // de ce qu'on cache via completeIdempotency → les rejeux reçoivent un
       // body distinct du 1er hit, ce qui casse la sémantique idempotente.
       // On send manuellement le même body que celui mis en cache.
+      const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
+      completeIdempotency(idem.key, errResponse, 500);
+      log("event", { msg: "idempotent handler exception", route: req.url, err: String(err) });
+      return reply.code(500).send(errResponse);
+    }
+  });
+
+  // Résultat d'un run sandbox : le diff réel produit dans le worktree isolé,
+  // en attente de décision. C'est ce que Bibi relit avant d'appliquer.
+  app.get<{ Params: { runId: string } }>("/api/executor/runs/:runId/sandbox", async (req, reply) => {
+    const state = getSandboxState(req.params.runId);
+    if (!state) {
+      return reply.code(404).send({ ok: false, error: "Aucun résultat sandbox pour ce run." });
+    }
+    return reply.send({ ok: true, runId: req.params.runId, sandbox: state });
+  });
+
+  // Applique (merge --no-ff dans la branche d'origine) ou jette le worktree.
+  // Seul point où le travail d'un agent atteint le dépôt : idempotent via la
+  // même mécanique que run/cancel, et refusé si une décision existe déjà.
+  app.post<{ Params: { runId: string } }>("/api/executor/runs/:runId/sandbox/decide", async (req, reply) => {
+    const idem = await reserveIdempotency(req, reply);
+    if (!idem.proceed) return reply;
+    try {
+      const { decision } = (req.body ?? {}) as { decision?: string };
+      if (decision !== "apply" && decision !== "discard") {
+        const response = { ok: false, error: "decision doit valoir 'apply' ou 'discard'" };
+        completeIdempotency(idem.key, response, 400);
+        return reply.code(400).send(response);
+      }
+      const result = decideSandboxRun(req.params.runId, decision);
+      const status = result.ok ? 200 : 400;
+      completeIdempotency(idem.key, result, status);
+      return reply.code(status).send(result);
+    } catch (err) {
       const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
       completeIdempotency(idem.key, errResponse, 500);
       log("event", { msg: "idempotent handler exception", route: req.url, err: String(err) });

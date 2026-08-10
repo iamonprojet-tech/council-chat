@@ -277,6 +277,21 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
 
   useEffect(() => {
     refresh();
+    // Les logs persistés d'abord : sans ça, une session terminée affichait un
+    // panneau vide (le WebSocket ne rejoue pas ce qui a été diffusé avant la
+    // connexion), traceback d'échec compris.
+    api<{ logs: Array<{ level: string; message: string; createdAt: string }> }>(
+      "GET",
+      `/api/classroom/runs/${runId}/logs`,
+    )
+      .then((r) => {
+        const passe = (r.logs ?? []).map((l) => `[${l.createdAt}] ${l.message}`);
+        // Préfixe, jamais remplace : sur un run actif, des lignes ont pu
+        // arriver par le WebSocket avant que cette requête ne réponde.
+        setLogs((prev) => [...passe, ...prev]);
+      })
+      .catch(() => { /* le direct prendra le relais */ });
+
     const scheme = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${scheme}://${location.host}/ws/classroom/${runId}`);
     wsRef.current = ws;

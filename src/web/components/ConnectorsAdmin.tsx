@@ -453,7 +453,10 @@ export function ConnectorsAdmin(): React.ReactElement {
                       res.ok ? (
                         <span className="inline-flex items-center gap-1.5">
                           <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
-                          Service opérationnel
+                          {/* On affiche CE QUI a été vérifié : hors intégration live, le
+                              test ne prouve que la présence d'une clé lisible, pas que le
+                              service répond. « Service opérationnel » était trompeur. */}
+                          {res.detail ?? "Service opérationnel"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5">

@@ -6,7 +6,7 @@ import {
   Slash, ClipboardList, MessagesSquare, CheckCheck, Calculator,
   ChevronDown
 } from 'lucide-react';
- 
+
 export default function BobyClaudeThemeV3() {
   const [mode, setMode] = useState('Direct');
   const [selected, setSelected] = useState(new Set(['Claude', 'Codex', 'Gemini']));
@@ -21,7 +21,7 @@ export default function BobyClaudeThemeV3() {
   const [mounted, setMounted] = useState(false);
   const textareaRef = useRef(null);
   const composerRef = useRef(null);
- 
+
   useEffect(() => {
     const id = 'boby-fonts-v3';
     if (!document.getElementById(id)) {
@@ -33,21 +33,21 @@ export default function BobyClaudeThemeV3() {
     }
     requestAnimationFrame(() => setMounted(true));
   }, []);
- 
+
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
       textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 180) + 'px';
     }
   }, [composer]);
- 
+
   // Auto-open slash menu when textarea starts with /
   useEffect(() => {
     if (composer === '/' || composer.startsWith('/ ')) {
       setSlashOpen(true);
     }
   }, [composer]);
- 
+
   // Close slash on outside click
   useEffect(() => {
     if (!slashOpen) return;
@@ -59,14 +59,14 @@ export default function BobyClaudeThemeV3() {
     setTimeout(() => document.addEventListener('click', onClick), 0);
     return () => document.removeEventListener('click', onClick);
   }, [slashOpen]);
- 
+
   const modes = [
     { id: 'Direct',     icon: MessageSquare, desc: "1-to-1 avec l'IA de ton choix" },
     { id: 'Groupe',     icon: Users,         desc: 'Chaque IA répond une fois' },
     { id: 'Débat',      icon: Scale,         desc: '3 rounds + synthèse' },
     { id: 'Discussion', icon: RefreshCcw,    desc: 'Les IA dialoguent en boucle' },
   ];
- 
+
   const agents = [
     { id: 'Claude',     role: 'Raisonnement & écriture longue', status: 'live',  cost: '$0.000', tier: 'stable' },
     { id: 'Codex',      role: 'Code & refactor',                status: 'live',  cost: '$0.000', tier: 'stable' },
@@ -77,7 +77,7 @@ export default function BobyClaudeThemeV3() {
     { id: 'Perplexity', role: 'Recherche temps réel',           status: 'idle',  cost: '$0.000', tier: 'stable' },
     { id: 'Mock',       role: 'Test sans coût',                 status: 'live',  cost: '$0.000', tier: 'stable' },
   ];
- 
+
   const conversations = [
     { group: "Aujourd'hui", items: [
       { id: 1, title: 'Conseil — inject-proj',           mode: 'Direct', meta: '21:39', active: true },
@@ -92,7 +92,7 @@ export default function BobyClaudeThemeV3() {
       { id: 6, title: 'CrewAI vs autogen orchestration', mode: 'Discussion', meta: 'dim.' },
     ]},
   ];
- 
+
   const projects = [
     { id: 'sans', label: 'Sans projet' },
     { id: 'inject-proj', label: 'inject-proj' },
@@ -100,14 +100,14 @@ export default function BobyClaudeThemeV3() {
     { id: 'cameleon', label: 'Caméléon' },
     { id: 'brikq', label: 'BRIKQ' },
   ];
- 
+
   const quickActions = [
     { id: 'work-order',   icon: ClipboardList,  label: 'Work Order',     desc: 'Brief structuré multi-étapes' },
     { id: 'new-chat',     icon: MessagesSquare, label: 'Nouveau Chat',   desc: 'Démarre une conversation propre' },
     { id: 'auto-verif',   icon: CheckCheck,     label: 'Auto-vérif',     desc: 'Vérifier les claims avant envoi' },
     { id: 'estimate',     icon: Calculator,     label: 'Estimer coût',   desc: 'Tokens × prix par participant' },
   ];
- 
+
   const toggleAgent = (id) => {
     setSelected(prev => {
       const next = new Set(prev);
@@ -115,14 +115,14 @@ export default function BobyClaudeThemeV3() {
       return next;
     });
   };
- 
+
   const applyQuickAction = (id) => {
     const a = quickActions.find(x => x.id === id);
     if (a) setComposer(`/${a.label.toLowerCase().replace(/\s+/g, '-')} `);
     setSlashOpen(false);
     setTimeout(() => textareaRef.current?.focus(), 50);
   };
- 
+
   const css = `
     .boby-root {
       --bg:        ${dark ? 'oklch(0.205 0.005 75)' : 'oklch(0.976 0.018 80)'};
@@ -154,18 +154,18 @@ export default function BobyClaudeThemeV3() {
     .boby-root .serif { font-family: var(--serif); font-feature-settings: "liga","kern"; letter-spacing: -0.012em; }
     .boby-root .mono  { font-family: var(--mono);  font-variant-numeric: tabular-nums; }
     .boby-root .ring-primary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 8px; }
- 
+
     .boby-root .scrollbar-thin::-webkit-scrollbar { height: 4px; width: 4px; }
     .boby-root .scrollbar-thin::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
     .boby-root .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
     .boby-root .mask-fade-r { mask-image: linear-gradient(to right, black 80%, transparent 100%); -webkit-mask-image: linear-gradient(to right, black 80%, transparent 100%); }
- 
+
     .boby-root .pulse-dot { animation: bb-pulse 2.2s ease-in-out infinite; }
     @keyframes bb-pulse {
       0%, 100% { opacity: 1; transform: scale(1); }
       50%      { opacity: 0.5; transform: scale(0.82); }
     }
- 
+
     .boby-root .stagger {
       opacity: 0;
       transform: translateY(6px);
@@ -177,20 +177,20 @@ export default function BobyClaudeThemeV3() {
     .boby-root .stagger.d3 { transition-delay: 100ms; }
     .boby-root .stagger.d4 { transition-delay: 150ms; }
     .boby-root .stagger.d5 { transition-delay: 200ms; }
- 
+
     .boby-root .lift {
       transition: transform 200ms var(--ease), border-color 200ms var(--ease), background 180ms var(--ease);
     }
     .boby-root .lift:hover { transform: translateY(-1px); border-color: var(--border-strong); }
     .boby-root .lift:active { transform: translateY(0); }
- 
+
     .boby-root .drawer-r { transform: translateX(100%); transition: transform 300ms var(--ease); }
     .boby-root .drawer-r.open { transform: translateX(0); }
     .boby-root .drawer-l { transform: translateX(-100%); transition: transform 300ms var(--ease); }
     .boby-root .drawer-l.open { transform: translateX(0); }
     .boby-root .scrim { background: rgba(0,0,0,0); transition: background 280ms var(--ease); }
     .boby-root .scrim.open { background: rgba(0,0,0,0.42); }
- 
+
     .boby-root .composer-shell {
       transition: border-color 180ms var(--ease), box-shadow 180ms var(--ease);
     }
@@ -198,24 +198,24 @@ export default function BobyClaudeThemeV3() {
       border-color: var(--fg-muted);
       box-shadow: 0 0 0 1px var(--fg-muted);
     }
- 
+
     .boby-root textarea { font-family: var(--sans); }
     .boby-root textarea::placeholder { color: var(--fg-subtle); }
     .boby-root textarea:disabled { opacity: 0.5; }
- 
+
     .boby-root .mode-active { box-shadow: inset 0 0 0 1px var(--primary); }
- 
+
     .boby-root .tab-active::before {
       content: ''; position: absolute; top: 0; left: 50%;
       transform: translateX(-50%); width: 24px; height: 2px;
       background: var(--primary); border-radius: 0 0 2px 2px;
     }
- 
+
     .boby-root .send-btn .arrow { transition: transform 180ms var(--ease); }
     .boby-root .send-btn:hover:not(:disabled) { background: var(--primary-hover); }
     .boby-root .send-btn:hover:not(:disabled) .arrow { transform: translateY(-1px); }
     .boby-root .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
- 
+
     .boby-root .slash-menu {
       opacity: 0;
       transform: translateY(6px) scale(0.98);
@@ -229,11 +229,11 @@ export default function BobyClaudeThemeV3() {
     }
     .boby-root .slash-item { transition: background 140ms var(--ease); }
     .boby-root .slash-item:hover { background: var(--surface-2); }
- 
+
     .boby-root .chip-row { scrollbar-width: none; }
     .boby-root .chip-row::-webkit-scrollbar { display: none; }
   `;
- 
+
   const StatusDot = ({ status }) => {
     const color = status === 'live' ? 'var(--success)' : status === 'error' ? 'var(--danger)' : 'var(--idle)';
     return (
@@ -243,7 +243,7 @@ export default function BobyClaudeThemeV3() {
       />
     );
   };
- 
+
   const Pill = ({ active, children, onClick, status }) => (
     <button
       onClick={onClick}
@@ -259,7 +259,7 @@ export default function BobyClaudeThemeV3() {
       <span>@{children}</span>
     </button>
   );
- 
+
   // ─── Header ────────────────────────────────────────────────────────
   const Header = () => (
     <header
@@ -275,7 +275,7 @@ export default function BobyClaudeThemeV3() {
         >
           <Menu className="w-5 h-5" />
         </button>
- 
+
         <div className="flex items-center gap-2.5 min-w-0">
           <div
             className="w-7 h-7 rounded-md grid place-items-center shrink-0"
@@ -291,7 +291,7 @@ export default function BobyClaudeThemeV3() {
             <span className="text-[10px] mono font-medium uppercase tracking-[0.14em] hidden sm:inline" style={{ color: 'var(--primary)' }}>{mode.toLowerCase()}</span>
           </div>
         </div>
- 
+
         <div
           className="hidden md:flex items-center gap-2 flex-1 max-w-md mx-auto h-9 px-3 rounded-md border"
           style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
@@ -300,7 +300,7 @@ export default function BobyClaudeThemeV3() {
           <input className="bg-transparent flex-1 text-[13px] outline-none" placeholder="Rechercher…" />
           <kbd className="text-[10px] mono px-1.5 py-0.5 rounded border" style={{ borderColor: 'var(--border)', color: 'var(--fg-subtle)' }}>⌘K</kbd>
         </div>
- 
+
         <div className="ml-auto flex items-center gap-0.5">
           <button className="md:hidden p-2 rounded-md ring-primary" style={{ color: 'var(--fg-muted)' }} aria-label="Rechercher">
             <Search className="w-5 h-5" strokeWidth={1.8} />
@@ -325,7 +325,7 @@ export default function BobyClaudeThemeV3() {
       </div>
     </header>
   );
- 
+
   // ─── Sidebar Conversations + Projets ───────────────────────────────
   const ConversationsList = () => (
     <div className="flex flex-col h-full">
@@ -335,7 +335,7 @@ export default function BobyClaudeThemeV3() {
           <Plus className="w-4 h-4" />
         </button>
       </div>
- 
+
       {/* Projects — dropdown style, pas tabs horizontaux */}
       <div className="px-3 pt-3 pb-2 border-b" style={{ borderColor: 'var(--border)' }}>
         <div className="text-[10px] uppercase tracking-[0.16em] font-medium mb-2 px-1" style={{ color: 'var(--fg-subtle)' }}>
@@ -353,7 +353,7 @@ export default function BobyClaudeThemeV3() {
         </button>
         <div className="mt-1 text-[10px] mono" style={{ color: 'var(--fg-subtle)' }}>{projects.length} projets</div>
       </div>
- 
+
       <div className="flex-1 overflow-y-auto px-2 py-3">
         {conversations.map((group, gi) => (
           <div key={group.group} className={gi > 0 ? 'mt-5' : ''}>
@@ -384,7 +384,7 @@ export default function BobyClaudeThemeV3() {
           </div>
         ))}
       </div>
- 
+
       <div className="border-t p-2" style={{ borderColor: 'var(--border)' }}>
         <div className="text-[10px] uppercase tracking-[0.16em] font-medium px-2.5 py-1.5" style={{ color: 'var(--fg-subtle)' }}>Mode</div>
         {modes.map(m => {
@@ -411,7 +411,7 @@ export default function BobyClaudeThemeV3() {
       </div>
     </div>
   );
- 
+
   // ─── System Panel ─────────────────────────────────────────────────
   const SystemPanel = () => (
     <div className="flex flex-col h-full">
@@ -419,7 +419,7 @@ export default function BobyClaudeThemeV3() {
         <span className="text-[10px] uppercase tracking-[0.16em] font-medium" style={{ color: 'var(--fg-muted)' }}>System</span>
         <StatusDot status="live" />
       </div>
- 
+
       <div className="p-5 border-b" style={{ borderColor: 'var(--border)' }}>
         <div className="flex items-center gap-4">
           <svg viewBox="0 0 64 64" className="w-16 h-16 -rotate-90 shrink-0">
@@ -440,7 +440,7 @@ export default function BobyClaudeThemeV3() {
           <div className="flex justify-between"><dt style={{ color: 'var(--fg-muted)' }}>Keychain</dt><dd className="mono">actif</dd></div>
         </dl>
       </div>
- 
+
       <div className="p-5 border-b" style={{ borderColor: 'var(--border)' }}>
         <div className="flex items-center justify-between mb-2.5">
           <span className="text-[10px] uppercase tracking-[0.16em] font-medium" style={{ color: 'var(--fg-muted)' }}>Activity</span>
@@ -448,7 +448,7 @@ export default function BobyClaudeThemeV3() {
         </div>
         <p className="text-[13px] italic leading-relaxed" style={{ color: 'var(--fg-subtle)' }}>Aucune activité — démarre une conversation.</p>
       </div>
- 
+
       <div className="p-5">
         <div className="flex items-center justify-between mb-4">
           <span className="text-[10px] uppercase tracking-[0.16em] font-medium" style={{ color: 'var(--fg-muted)' }}>Usage 7j</span>
@@ -471,7 +471,7 @@ export default function BobyClaudeThemeV3() {
       </div>
     </div>
   );
- 
+
   // ─── Composer (claude.ai final + slash menu) ──────────────────────
   const Composer = () => (
     <div
@@ -484,7 +484,7 @@ export default function BobyClaudeThemeV3() {
       }}
     >
       <div className="max-w-3xl mx-auto px-3 md:px-8 pb-3 md:pb-4 relative">
- 
+
         {/* Slash menu overlay */}
         <div
           className={`slash-menu absolute left-3 right-3 md:left-8 md:right-8 bottom-full mb-2 rounded-2xl border overflow-hidden ${slashOpen ? 'open' : ''}`}
@@ -518,7 +518,7 @@ export default function BobyClaudeThemeV3() {
             })}
           </div>
         </div>
- 
+
         {/* Mentions row */}
         <div className="chip-row flex gap-2 overflow-x-auto mask-fade-r pb-2.5" style={{ scrollSnapType: 'x proximity' }}>
           <Pill active>Tous</Pill>
@@ -528,7 +528,7 @@ export default function BobyClaudeThemeV3() {
             </Pill>
           ))}
         </div>
- 
+
         {/* Composer shell */}
         <div
           className="composer-shell rounded-2xl border overflow-hidden"
@@ -573,7 +573,7 @@ export default function BobyClaudeThemeV3() {
                 <ChevronDown className="w-3 h-3" />
               </button>
             </div>
- 
+
             <div className="flex items-center gap-1 shrink-0">
               <button
                 className="h-9 w-9 grid place-items-center rounded-lg ring-primary lift"
@@ -597,7 +597,7 @@ export default function BobyClaudeThemeV3() {
             </div>
           </div>
         </div>
- 
+
         <div className="hidden md:flex items-center justify-between mt-2 px-1 text-[11px]" style={{ color: 'var(--fg-subtle)' }}>
           <span className="mono">budget jour <span style={{ color: 'var(--fg-muted)' }}>$0.000 / $5.00</span> · {[...selected].length} participants · mode {mode.toLowerCase()}</span>
           <span><kbd className="mono px-1 py-0.5 rounded border" style={{ borderColor: 'var(--border)' }}>↵</kbd> envoyer · <kbd className="mono px-1 py-0.5 rounded border" style={{ borderColor: 'var(--border)' }}>⇧↵</kbd> nouvelle ligne</span>
@@ -608,14 +608,14 @@ export default function BobyClaudeThemeV3() {
       </div>
     </div>
   );
- 
+
   // ─── Main ─────────────────────────────────────────────────────────
   return (
     <div className={`boby-root ${mounted ? 'mounted' : ''}`}>
       <style>{css}</style>
- 
+
       <Header />
- 
+
       <div className="flex">
         <aside
           className="hidden lg:flex w-[260px] shrink-0 border-r flex-col"
@@ -623,10 +623,10 @@ export default function BobyClaudeThemeV3() {
         >
           <ConversationsList />
         </aside>
- 
+
         <main className="flex-1 min-w-0 pb-[calc(env(safe-area-inset-bottom)+260px)] md:pb-[240px]">
           <div className="max-w-3xl mx-auto px-4 md:px-10 py-5 md:py-10">
- 
+
             <div className="flex items-center justify-between gap-3 pb-4 mb-6 md:mb-9 border-b stagger d1" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center gap-2 min-w-0 text-[13px]" style={{ color: 'var(--fg-muted)' }}>
                 <Folder className="w-3.5 h-3.5 shrink-0" />
@@ -639,7 +639,7 @@ export default function BobyClaudeThemeV3() {
                 définir
               </button>
             </div>
- 
+
             <div className="mb-7 md:mb-12 stagger d2">
               <h1 className="serif text-[36px] md:text-6xl font-medium leading-[1.04] tracking-[-0.02em]">
                 boby<span style={{ color: 'var(--fg-subtle)' }} className="italic font-normal">.</span>
@@ -651,7 +651,7 @@ export default function BobyClaudeThemeV3() {
                 Pilote tes agents depuis un seul cockpit. Active des participants, choisis un mode, lance le débat.
               </p>
             </div>
- 
+
             <section className="mb-8 md:mb-11 stagger d3">
               <h2 className="text-[10px] uppercase tracking-[0.16em] font-medium mb-3.5" style={{ color: 'var(--fg-muted)' }}>Mode de session</h2>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-3">
@@ -677,7 +677,7 @@ export default function BobyClaudeThemeV3() {
                 })}
               </div>
             </section>
- 
+
             <section className="stagger d4">
               <div className="flex items-end justify-between mb-3.5">
                 <div className="flex items-baseline gap-2.5">
@@ -690,7 +690,7 @@ export default function BobyClaudeThemeV3() {
                   tout sélectionner
                 </button>
               </div>
- 
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-3">
                 {agents.slice(0, 6).map(a => {
                   const active = selected.has(a.id);
@@ -736,7 +736,7 @@ export default function BobyClaudeThemeV3() {
             </section>
           </div>
         </main>
- 
+
         <aside
           className="hidden md:flex w-[280px] xl:w-[320px] shrink-0 border-l flex-col"
           style={{ borderColor: 'var(--border)', height: 'calc(100vh - 56px)', position: 'sticky', top: 56 }}
@@ -744,9 +744,9 @@ export default function BobyClaudeThemeV3() {
           <SystemPanel />
         </aside>
       </div>
- 
+
       <Composer />
- 
+
       <nav
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t flex"
         style={{
@@ -781,7 +781,7 @@ export default function BobyClaudeThemeV3() {
           );
         })}
       </nav>
- 
+
       <div className={`lg:hidden fixed inset-0 z-40 ${convDrawerOpen ? '' : 'pointer-events-none'}`}>
         <div className={`absolute inset-0 scrim ${convDrawerOpen ? 'open' : ''}`} onClick={() => setConvDrawerOpen(false)} />
         <aside className={`absolute left-0 top-0 bottom-0 w-[88%] max-w-[330px] drawer-l ${convDrawerOpen ? 'open' : ''} flex flex-col`} style={{ background: 'var(--bg)' }}>
@@ -792,7 +792,7 @@ export default function BobyClaudeThemeV3() {
           <div className="flex-1 overflow-y-auto"><ConversationsList /></div>
         </aside>
       </div>
- 
+
       <div className={`md:hidden fixed inset-0 z-40 ${drawerOpen ? '' : 'pointer-events-none'}`}>
         <div className={`absolute inset-0 scrim ${drawerOpen ? 'open' : ''}`} onClick={() => setDrawerOpen(false)} />
         <aside className={`absolute right-0 top-0 bottom-0 w-[88%] max-w-[340px] drawer-r ${drawerOpen ? 'open' : ''} flex flex-col`} style={{ background: 'var(--bg)' }}>
