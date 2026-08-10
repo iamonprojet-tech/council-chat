@@ -8,7 +8,8 @@ conversation.
 
 ## Où en est-on
 
-**Les 54 items sont traités.** Il ne reste ni P2, ni P3, ni budget/tokens.
+**Les 54 items sont traités, fusionnés et construits.** Il ne reste que le
+redémarrage du service (`sudo`, non délégable à un agent).
 
 | Bande | Items | État |
 |---|---|---|
@@ -17,33 +18,32 @@ conversation.
 | **P2** | 26–40 | ✅ commit `4640dab` |
 | **P3** | 41–47 | ✅ commit `d2f5ba1` |
 | **Budget/tokens** | 48–49 | ✅ commit `c85bc87` |
+| **Fusion** | — | ✅ merge `5398086` sur la branche déployée |
 | 50–54 | — | « ce qui marche » : rien à faire, non régressé (e2e) |
 
-### ⚠️ Le travail est dans un WORKTREE, sur une autre branche
+### Où vit le code
 
-```
-/home/ubuntu/council-chat        → fix/audit-ticket-p0-20260810   (P0+P1)
-/home/ubuntu/council-chat-p2p3   → fix/audit-ticket-p2p3-20260810 (P2+P3+48/49)
-```
+Tout est fusionné dans **`fix/audit-ticket-p0-20260810`** (merge `5398086`),
+la branche que `boby.service` exécute. Le worktree temporaire
+`/home/ubuntu/council-chat-p2p3` a servi à isoler le travail pendant la
+campagne ; il a été supprimé une fois la fusion faite.
 
-La branche `fix/audit-ticket-p2p3-20260810` part de `a095903` et contient
-`4640dab`, `d2f5ba1`, `c85bc87`. **Elle n'est ni fusionnée, ni poussée, et
-aucune PR n'est ouverte** — décision qui revient à Bibi.
+### Incident de concurrence — à retenir
 
-Le worktree contient deux liens symboliques non versionnés, à recréer si on le
-détruit puis le refait : `node_modules` et `.env` pointent vers ceux du dépôt
-principal.
+Pendant la session, **un autre agent (codex) écrivait dans le même dépôt, sur
+la même branche**. Deux conséquences :
 
-### Pourquoi un worktree — incident de concurrence
+1. à 15:48 il a commité le chantier cookie de session (`a095903`) — décision
+   que ce document réservait à Bibi — et remis l'arbre à plat au passage,
+   effaçant tout le travail non commité en cours ;
+2. il a commité `96e20c6` (logout public) juste avant d'être arrêté, ce qui a
+   transformé le fast-forward prévu en vraie fusion. Les deux côtés touchaient
+   `src/server/app.ts` : la fusion automatique était propre, mais elle a été
+   vérifiée (logout public et route summarize-restart coexistent, suites des
+   deux côtés vertes) avant d'être commitée.
 
-Pendant la session, **un autre agent écrivait dans `/home/ubuntu/council-chat`
-sur la même branche**. À 15:48 il a commité le chantier cookie de session
-(`a095903`) — décision que ce document réservait à Bibi — et remis l'arbre à
-plat au passage, effaçant tout le travail non commité en cours (correctifs a11y
-et fichier de tests). D'où l'isolation dans un worktree dédié.
-
-**À vérifier avant toute reprise dans le dépôt principal : qu'aucun autre agent
-n'y tourne.** `ps aux | grep -E "claude|codex"`.
+**Avant d'écrire dans ce dépôt : vérifier qu'aucun autre agent n'y tourne.**
+`ps aux | grep -E "claude|codex"`.
 
 ---
 
@@ -176,16 +176,27 @@ nombre de participants et de tours (débat 7 agents × 3 tours = 22 appels).
 
 ---
 
-## Commandes de reprise
+## Commandes de vérification
 
 ```bash
-cd /home/ubuntu/council-chat-p2p3
-git branch --show-current              # attendu : fix/audit-ticket-p2p3-20260810
-git log --oneline origin/main..HEAD    # attendu : 13 commits
-git status --short                     # attendu : vide
+cd /home/ubuntu/council-chat
+git branch --show-current              # fix/audit-ticket-p0-20260810
+git log --oneline -1                   # 5398086 (merge)
+git status --short                     # vide
 npm run build && npm run test:all      # 34/34
 npm run test:e2e                       # 56/56
 ```
 
-Le dépôt principal utilise un `main` LOCAL périmé : comparer à `origin/main`,
-pas à `main`.
+Le dépôt a un `main` LOCAL périmé : comparer à `origin/main`, jamais à `main`.
+
+---
+
+## Reste à faire (hors périmètre de cette campagne)
+
+| Sujet | État |
+|---|---|
+| **`npm run test:gateway` : 11 échecs PRÉEXISTANTS** | Vérifiés par `git stash` avant toute modification, donc antérieurs à la campagne. Non couverts par `test:all`, d'où leur survie. Chantier dédié. |
+| **`WorkOrderPanel.tsx` → `getSimulatedDiff()`** | Le panneau « Fichiers impactés → Diff » affiche un diff FABRIQUÉ, présenté comme réel. Plus grave que du code mort. Non touché (règle de chirurgie) — à décider : brancher sur le vrai diff, ou retirer le panneau. |
+| **Seuil de 70 % (#48) non joué en e2e** | Il faudrait ~84 000 caractères d'historique, donc de vrais tours facturés ou une route de seed réservée aux tests. Le calcul est couvert côté serveur, le câblage budget → UI par un test de bout en bout ; le franchissement lui-même, non. |
+| **Estimation de coût (#38) non jouée en e2e** | 7 tests unitaires couvrent la décision ; le déclenchement réel dépend des connecteurs sains, qui varient selon l'environnement. |
+| **#4 et #8 (héritage P0)** | #4 (keepalive WebSocket) établi par lecture du code et de la topologie réseau, jamais reproduit en débat live. #8 (notifications push) repose sur une hypothèse Chrome non vérifiable sans navigateur. |
