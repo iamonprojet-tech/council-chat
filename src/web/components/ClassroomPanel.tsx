@@ -8,7 +8,7 @@
 // les fetch retournent 404 → on affiche un message clair.
 
 import React, { useEffect, useRef, useState } from "react";
-import { RefreshCw, Plus, GraduationCap, Check, X } from "lucide-react";
+import { RefreshCw, Plus, GraduationCap, Check, X, Ban } from "lucide-react";
 import { SkeletonList } from "./Skeleton.tsx";
 
 interface ClassroomRunRow {
@@ -64,23 +64,18 @@ async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** Badge de statut — palette commune `.status-badge` (P3 #45). */
 function StatusBadge({ status }: { status: ClassroomRunRow["status"] }): React.ReactElement {
-  const color =
-    status === "completed" ? "var(--success)" :
-    status === "running" ? "var(--primary)" :
-    status === "failed" ? "var(--danger)" :
-    status === "cancelled" ? "var(--fg-muted)" : "var(--fg-muted)";
+  const variante =
+    status === "completed" ? "ok" :
+    status === "running" ? "busy" :
+    status === "failed" ? "err" : "idle";
   const label =
     status === "completed" ? "Terminé" :
     status === "running" ? "En cours" :
     status === "failed" ? "Échec" :
     status === "cancelled" ? "Annulé" : "En attente";
-  return (
-    <span style={{
-      display: "inline-block", padding: "2px 8px", borderRadius: 4,
-      backgroundColor: color, color: "var(--primary-fg, #fff)", fontSize: 11, fontWeight: 600, textTransform: "uppercase",
-    }}>{label}</span>
-  );
+  return <span className={`status-badge status-badge--${variante}`}>{label}</span>;
 }
 
 function PhaseTimeline({ currentPhase, status }: { currentPhase: string; status: string }): React.ReactElement {
@@ -122,7 +117,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h1 className="view-title" style={{ margin: 0, fontSize: "1.5em", fontWeight: 700 }}>Atelier</h1>
+        <h1 className="view-title">Atelier</h1>
         <div style={{ display: "flex", gap: 8 }}>
           <button onClick={refresh} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}>
             <RefreshCw size={14} /> Rafraîchir
@@ -207,7 +202,7 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
 
   return (
     <div style={{ maxWidth: 600 }}>
-      <h1 className="view-title" style={{ marginTop: 0, fontSize: "1.5em", fontWeight: 700 }}>Nouvelle session Classroom</h1>
+      <h1 className="view-title">Nouvelle session Classroom</h1>
       {err && <div style={{ padding: 12, background: "var(--danger)", color: "var(--primary-fg, #fff)", borderRadius: 4, marginBottom: 12 }}>{err}</div>}
       {/* Le formulaire était du HTML brut : <br/> en guise de mise en page et
           champs non stylés au milieu d'une app qui a ses propres classes
@@ -315,7 +310,7 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
     <div>
       <button onClick={onBack} style={{ marginBottom: 16 }}>← Retour</button>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 className="view-title" style={{ margin: 0, fontSize: "1.5em", fontWeight: 700 }}>{run.name}</h1>
+        <h1 className="view-title">{run.name}</h1>
         <StatusBadge status={run.status} />
       </div>
       <div style={{ marginTop: 8, fontSize: 13, color: "var(--fg-muted)" }}>
@@ -365,10 +360,11 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
           fontSize: 11, fontFamily: "monospace", borderRadius: 4, border: "1px solid var(--border)",
         }}>{logs.join("\n")}</pre>
       </div>
+      {/* Interrompt un run en cours : icône + libellé (P3 #47). */}
       {(run.status === "running" || run.status === "pending") && (
         <button onClick={cancel}
-                style={{ marginTop: 16, padding: "8px 16px", background: "var(--danger)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
-          Annuler la session
+                style={{ marginTop: 16, padding: "8px 16px", background: "var(--danger)", color: "#fff", border: "none", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Ban size={14} aria-hidden="true" /> Annuler la session
         </button>
       )}
     </div>

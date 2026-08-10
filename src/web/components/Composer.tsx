@@ -4,7 +4,7 @@ import { useUIStore } from "../store/uiStore.ts";
 import { describeEstimate, estimateTurnCost, needsCostConfirmation } from "../lib/turn_estimate.ts";
 import {
   Settings2, Search, Eraser, FlaskConical, Coins, Bell,
-  Users, Bot, Crown, Brain, FolderOpen, type LucideIcon,
+  Users, Bot, Crown, Brain, FolderOpen, Square, type LucideIcon,
 } from "lucide-react";
 
 interface Props {
@@ -405,9 +405,14 @@ export function Composer(props: Props): React.ReactElement {
         >
           {busy ? "…" : "Envoyer"}
         </button>
+        {/* Interrompt une discussion en cours : icône + libellé (P3 #47). */}
         {mode === "discussion" && busy && (
-          <button className="btn btn--danger" onClick={props.onStop}>
-            Stop
+          <button
+            className="btn btn--danger"
+            onClick={props.onStop}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <Square size={13} aria-hidden="true" /> Stop
           </button>
         )}
       </div>

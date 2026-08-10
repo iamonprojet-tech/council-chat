@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal,
+  Scale, RefreshCcw, MoreHorizontal, Archive,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -232,7 +232,11 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                       <div className="bclaude__conv-title">{c.title}</div>
                       <div className="bclaude__conv-meta">
                         <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
-                        <span className="mono" style={{ color: "var(--fg-subtle)" }}>
+                        {/* Sans surcharge de couleur : sur une ligne active, le
+                            fond est teinté d'accent et `--fg-subtle` y tombait
+                            à 3,7:1. L'heure s'aligne sur le libellé de mode
+                            voisin (P3 #43). */}
+                        <span className="mono">
                           {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
                         </span>
                       </div>
@@ -631,7 +635,8 @@ function ConvMenu(props: {
                 }
               }}
             >
-              Archiver
+              {/* Action destructive : icône ET libellé (P3 #47). */}
+              <Archive size={13} aria-hidden="true" /> Archiver
             </button>
           )}
         </div>

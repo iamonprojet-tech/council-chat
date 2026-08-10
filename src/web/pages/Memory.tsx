@@ -389,7 +389,9 @@ function StatCard({ label, value, onClick }: {
 }
 
 const btnPrimary: React.CSSProperties = {
-  background: "var(--accent)", color: "#fff", border: "none", padding: "8px 14px",
+  // Blanc sur l'accent : 2,6:1 en thème sombre, où l'accent est clair. Le token
+  // prévu pour ça donne 7,3:1 (audit ticket unique 2026-08-10, P3 #43).
+  background: "var(--accent)", color: "var(--primary-fg, #fff)", border: "none", padding: "8px 14px",
   borderRadius: 6, fontSize: 14, cursor: "pointer", fontWeight: 600,
 };
 const btnSecondary: React.CSSProperties = {

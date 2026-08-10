@@ -67,8 +67,14 @@
   --surface-2:  oklch(0.270 0.008 70);
   --surface-3:  oklch(0.305 0.009 70);
   --fg:         oklch(0.945 0.014 80);
-  --fg-muted:   oklch(0.700 0.012 75);
-  --fg-subtle:  oklch(0.540 0.010 75);
+  /* Contraste AA en sombre (audit ticket unique 2026-08-10, P3 #43).
+     `--fg-subtle` était à 0.540 : 2,9:1 sur --surface-2 et 3,5:1 sur --bg,
+     sous le seuil 4,5:1 partout où il sert (libellés de groupe, titres de
+     section, indice du composer, texte de recherche). Mesuré : 0.680 donne
+     4,7:1 sur la surface la plus claire. `--fg-muted` monte avec lui pour que
+     les deux niveaux restent distincts à l'œil. */
+  --fg-muted:   oklch(0.780 0.012 75);
+  --fg-subtle:  oklch(0.680 0.010 75);
   --border:     oklch(0.320 0.010 72);
   --border-strong: oklch(0.410 0.012 72);
   --primary:    oklch(0.720 0.140 45);
@@ -1597,6 +1603,25 @@
   .bclaude .codeblock__copy { min-height: 36px; padding: 6px 10px; }
 }
 
+/* ── TABLETTE 901–1200px : panneau système en survol ────────────────────────
+   Le palier tablette n'existait pas (audit ticket unique 2026-08-10, P3 #42).
+   Sous 900px le panneau système est masqué et la conversation dispose de
+   607px ; dès 901px la grille desktop reprend ses trois colonnes et n'en
+   laisse plus que 412px à 1024px. Élargir l'écran RÉTRÉCISSAIT la lecture.
+   Ici le panneau se superpose au lieu de prendre une colonne : il reste
+   consultable, sans amputer le contenu. Au-delà de 1200px la grille à trois
+   colonnes redevient confortable et reprend la main. */
+@media (min-width: 901px) and (max-width: 1200px) {
+  .bclaude.bclaude--sys { grid-template-columns: 280px 1fr; }
+  .bclaude__sys {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 60;
+    width: min(332px, 42vw);
+    box-shadow: -12px 0 40px color-mix(in oklch, var(--fg) 14%, transparent);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
 /* ── Header mobile (audit UI 2026-08-10, P3 #19) ────────────────────────────
    Le raccourci ⌘K n'existe pas au doigt : sous 768px le badge ne fait
    qu'occuper la place et venait chevaucher l'icône stats. */
@@ -1695,6 +1720,8 @@
 .bclaude__conv-menu-pop button {
   padding: 8px 12px; text-align: left; font-size: 13px;
   background: transparent; border: 0; color: var(--fg); cursor: pointer;
+  /* Les entrées portent désormais une icône en plus du libellé (P3 #47). */
+  display: flex; align-items: center; gap: 8px;
 }
 .bclaude__conv-menu-pop button:hover { background: var(--surface-2); }
 

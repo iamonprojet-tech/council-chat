@@ -711,6 +711,25 @@ textarea, input, select { font: inherit; }
   letter-spacing: 0.2px;
 }
 
+/* --- Badges de statut : une seule palette (P3 #45) ------------------------
+   L'Atelier peignait ses badges en aplat de couleur pleine avec un texte
+   `--primary-fg` : blanc sur vert clair en thème clair, soit 3,4:1 — sous le
+   seuil AA pour du 11px. Les autres écrans utilisaient déjà les mêmes tokens
+   sémantiques, mais sous une autre forme. Ici : fond teinté, texte dans la
+   couleur pleine — le contraste tient dans les deux thèmes par construction. */
+.status-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+  border: 1px solid transparent;
+}
+/* Le texte tire vers `--text` : la teinte reste identifiable et le contraste
+   monte dans les DEUX thèmes (en clair `--text` est sombre, en sombre il est
+   clair) sans avoir à écrire deux palettes. */
+.status-badge--ok   { color: color-mix(in srgb, var(--green) 55%, var(--text));  background: color-mix(in srgb, var(--green) 14%, transparent);  border-color: color-mix(in srgb, var(--green) 35%, transparent); }
+.status-badge--busy { color: color-mix(in srgb, var(--accent) 55%, var(--text)); background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.status-badge--err  { color: color-mix(in srgb, var(--red) 55%, var(--text));    background: color-mix(in srgb, var(--red) 14%, transparent);    border-color: color-mix(in srgb, var(--red) 35%, transparent); }
+.status-badge--idle { color: color-mix(in srgb, var(--muted) 40%, var(--text));  background: color-mix(in srgb, var(--muted) 14%, transparent);  border-color: var(--border-soft); }
+
 /* --- Squelettes de chargement (P2 #37) --- */
 .skeleton-list { display: flex; flex-direction: column; gap: 12px; }
 .skeleton-row {
@@ -747,9 +766,16 @@ textarea, input, select { font: inherit; }
 .runs-pager__pos { font-size: 11.5px; color: var(--muted); }
 
 /* --- Accessibilité (audit ticket unique 2026-08-10, P2 #26 / #28) --- */
-/* Chaque vue porte un <h1>. Les en-têtes de panneau avaient déjà leur échelle
-   typographique : la balise change, le rendu non. */
-.view-title { font: inherit; font-weight: 600; margin: 0; }
+/* Chaque vue porte un <h1>, à la MÊME taille partout. Les en-têtes de panneau
+   étaient au corps de texte : rien ne distinguait le titre d'un écran de son
+   contenu, et chaque panneau avait sa propre taille (P2 #26, P3 #44 et #46). */
+.view-title {
+  font: inherit;
+  font-size: 1.5em;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0;
+}
 /* Contenu destiné aux seuls lecteurs d'écran (titre du fil, statut de
    génération). Retiré du flux sans `display:none`, qui le rendrait muet. */
 .sr-only {
