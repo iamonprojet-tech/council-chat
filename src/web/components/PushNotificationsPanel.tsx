@@ -18,6 +18,8 @@ interface PushSubscriptionInfo {
 interface State {
   status: "loading" | "unsupported" | "denied" | "off" | "on" | "error";
   error: string | null;
+  /** Souscription en cours — le bouton doit le dire (audit P0 #8). */
+  busy?: boolean;
   myDeviceLabel: string;
   subscriptions: PushSubscriptionInfo[];
 }
@@ -44,6 +46,14 @@ function bufToBase64(buf: ArrayBuffer): string {
   let s = "";
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
   return btoa(s);
+}
+
+/** Borne une promesse qui peut ne jamais se résoudre (serviceWorker.ready). */
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_, rej) => setTimeout(() => rej(new Error(message)), ms)),
+  ]);
 }
 
 async function jget<T>(url: string): Promise<T> {
@@ -120,13 +130,39 @@ export function PushNotificationsPanel(): React.ReactElement {
   }, []);
 
   async function subscribe(): Promise<void> {
+    setState((s) => ({ ...s, error: null, busy: true }));
     try {
       const perm = await Notification.requestPermission();
-      if (perm !== "granted") {
-        setState((s) => ({ ...s, status: "denied", error: null }));
+      // « default » ≠ « denied ». Chrome supprime la boîte de dialogue quand
+      // l'engagement du site est faible ou qu'un prompt a déjà été ignoré :
+      // requestPermission() rend alors « default » SANS rien afficher. Le code
+      // basculait en "denied", donc aucun prompt, aucun POST, et un état muet
+      // — exactement le bouton « totalement mort » du rapport
+      // (audit ticket unique 2026-08-10, P0 #8).
+      if (perm === "default") {
+        setState((s) => ({
+          ...s,
+          status: "off",
+          busy: false,
+          error:
+            "Le navigateur n'a pas affiché la demande d'autorisation. Ouvre l'icône " +
+            "de cadenas (ou la cloche) dans la barre d'adresse et autorise les " +
+            "notifications pour ce site, puis réessaie.",
+        }));
         return;
       }
-      const reg = await navigator.serviceWorker.ready;
+      if (perm !== "granted") {
+        setState((s) => ({ ...s, status: "denied", busy: false, error: null }));
+        return;
+      }
+      // `serviceWorker.ready` ne se résout JAMAIS s'il n'y a pas de
+      // registration active pour ce scope : sans borne, le bouton reste
+      // silencieux indéfiniment.
+      const reg = await withTimeout(
+        navigator.serviceWorker.ready,
+        10_000,
+        "Le service worker n'est pas actif sur cette page (recharge la page, ou installe la PWA sur iOS).",
+      );
       const { publicKey } = await jget<{ publicKey: string }>("/api/push/public-key");
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
@@ -140,10 +176,12 @@ export function PushNotificationsPanel(): React.ReactElement {
         label: state.myDeviceLabel,
       });
       await refreshState();
+      setState((s) => ({ ...s, busy: false }));
     } catch (err) {
       setState((s) => ({
         ...s,
         status: "error",
+        busy: false,
         error: err instanceof Error ? err.message : String(err),
       }));
     }
@@ -222,9 +260,20 @@ export function PushNotificationsPanel(): React.ReactElement {
             />
           </div>
           {state.status === "off" ? (
-            <button className="btn btn--primary" onClick={() => void subscribe()}>
-              Activer les notifications sur cet appareil
-            </button>
+            <>
+              {state.error && (
+                <div className="note note--warn" role="alert" style={{ marginBottom: 8 }}>
+                  {state.error}
+                </div>
+              )}
+              <button
+                className="btn btn--primary"
+                disabled={state.busy === true}
+                onClick={() => void subscribe()}
+              >
+                {state.busy ? "Activation…" : "Activer les notifications sur cet appareil"}
+              </button>
+            </>
           ) : (
             <div className="row-actions">
               <button className="btn" onClick={() => void unsubscribe(false)}>

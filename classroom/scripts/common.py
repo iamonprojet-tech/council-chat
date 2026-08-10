@@ -20,7 +20,21 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RUN_LOG = ROOT / "classroom" / "reports" / "run_log.jsonl"
+
+# Répertoire d'ÉTAT de la classroom (sorties de run, journaux).
+#
+# Pourquoi pas `classroom/reports/` : boby.service tourne sous
+# `ProtectHome=read-only` et n'ouvre en écriture que les chemins de
+# `ReadWritePaths` — sous le repo, uniquement `data/` et `.git/`. Écrire dans
+# `classroom/` levait donc `OSError: [Errno 30] Read-only file system` dès le
+# premier `log_event`, ce qui faisait échouer l'Atelier instantanément avec un
+# traceback brut (audit ticket unique 2026-08-10, P0 #5).
+#
+# Bénéfice secondaire : `data/` est gitignoré. L'ancien chemin écrivait dans un
+# fichier SUIVI par git, ce qui salissait le repo à chaque run — et un repo sale
+# fait ensuite refuser le clone du Moteur (P0 #7). Même cause, deux symptômes.
+STATE_DIR = Path(os.environ.get("BOBY_CLASSROOM_STATE_DIR") or (ROOT / "data" / "classroom"))
+RUN_LOG = STATE_DIR / "reports" / "run_log.jsonl"
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -59,17 +73,49 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+class ClassroomWriteError(RuntimeError):
+    """Écriture impossible — message lisible plutôt qu'un traceback brut.
+
+    Remonte la CAUSE (dossier en lecture seule, permission refusée) et le
+    chemin visé, pour que l'UI de l'Atelier affiche autre chose qu'une pile
+    d'appels (audit ticket unique 2026-08-10, P0 #5).
+    """
+
+
+def _writable_or_raise(path: Path) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as err:
+        raise ClassroomWriteError(
+            f"Impossible de créer le dossier {path.parent} ({err.strerror}). "
+            f"L'Atelier n'écrit que sous un chemin autorisé en écriture — "
+            f"définis BOBY_CLASSROOM_STATE_DIR sur un dossier accessible."
+        ) from err
+
+
 def append_jsonl(path: Path, row: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+    _writable_or_raise(path)
+    try:
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError as err:
+        raise ClassroomWriteError(
+            f"Écriture refusée sur {path} ({err.strerror}). "
+            f"Définis BOBY_CLASSROOM_STATE_DIR sur un dossier accessible en écriture."
+        ) from err
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        for row in rows:
-            f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+    _writable_or_raise(path)
+    try:
+        with path.open("w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError as err:
+        raise ClassroomWriteError(
+            f"Écriture refusée sur {path} ({err.strerror}). "
+            f"Définis BOBY_CLASSROOM_STATE_DIR sur un dossier accessible en écriture."
+        ) from err
 
 
 def log_event(phase: str, event: str, **fields: Any) -> None:

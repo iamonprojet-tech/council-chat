@@ -106,9 +106,14 @@ export function App(): React.ReactElement {
   const [newProjPath, setNewProjPath] = useState("");
   const [newProjBusy, setNewProjBusy] = useState(false);
   const [alerts, setAlerts] = useState<{ id: number; text: string }[]>([]);
+  /** Round de débat en cours (null hors débat) — cf event `round.start`. */
+  const [roundProgress, setRoundProgress] = useState<{ round: number; label: string } | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [wo, setWo] = useState<WoState>({ generating: false, result: null, status: "" });
   const [exec, setExec] = useState<ExecState | null>(null);
+  /** Dernier échec de lancement d'executor, affiché dans le panneau (P0 #6). */
+  const [runError, setRunError] = useState<string | null>(null);
+  const [runPending, setRunPending] = useState(false);
   const [contextPath, setContextPathState] = useState<string | null>(null);
   const [ctxBusy, setCtxBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -158,6 +163,7 @@ export function App(): React.ReactElement {
   // dernière version du handler, sans avoir à reconnecter à chaque
   // render. Évite les closures stales (audit A #9).
   const onEventRef = useRef<(e: ServerEvent) => void>(() => {});
+  const resyncAfterReconnectRef = useRef<() => Promise<void>>(async () => {});
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
@@ -327,7 +333,11 @@ export function App(): React.ReactElement {
     // entre l'ouverture du WS et le useEffect post-render qui laisserait
     // onEventRef.current à sa valeur d'init no-op (audit final).
     onEventRef.current = onEvent;
-    const ws = connectWs((e) => onEventRef.current(e), setConnected);
+    const ws = connectWs(
+      (e) => onEventRef.current(e),
+      setConnected,
+      () => void resyncAfterReconnectRef.current(),
+    );
     wsRef.current = ws;
     return () => ws.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -338,6 +348,26 @@ export function App(): React.ReactElement {
   useEffect(() => {
     onEventRef.current = onEvent;
   });
+
+  // Rattrapage après une coupure WebSocket. Les événements émis pendant la
+  // coupure sont définitivement perdus : sans ce rechargement, un débat qui
+  // s'est déroulé côté serveur restait invisible jusqu'à un rechargement
+  // manuel de la page (audit ticket unique 2026-08-10, P0 #4).
+  useEffect(() => {
+    resyncAfterReconnectRef.current = async () => {
+      if (!conversationId) return;
+      try {
+        const res = await api.conversation(conversationId);
+        const msgs = res.messages ?? [];
+        setMessages(msgs);
+        // Un tour a pu se terminer pendant la coupure : sans ça l'UI reste
+        // bloquée en « occupé » et le composer refuse toute saisie.
+        setBusy(msgs.some((m) => m.status === "streaming"));
+      } catch {
+        /* la prochaine reconnexion réessaiera */
+      }
+    };
+  }, [conversationId]);
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -413,11 +443,24 @@ export function App(): React.ReactElement {
       setConversations((list) =>
         list.map((c) => (c.id === e.conversationId ? { ...c, title: e.title } : c)),
       );
+    } else if (e.type === "conversation.mode_changed") {
+      // Le serveur a réaligné le mode sur celui réellement joué : la sidebar
+      // affichait sinon le mode figé à la création (P0 #9).
+      setConversations((list) =>
+        list.map((c) => (c.id === e.conversationId ? { ...c, mode: e.mode } : c)),
+      );
+    } else if (e.type === "round.start") {
+      // Débat : sans ce retour, les longues phases entre rounds n'affichaient
+      // strictement rien et donnaient l'impression d'un tour mort (P0 #4).
+      setRoundProgress({ round: e.round, label: e.label });
+      pushActivity({ kind: "turn", text: e.label });
     } else if (e.type === "turn.complete") {
       setBusy(false);
+      setRoundProgress(null);
       pushActivity({ kind: "turn", text: "tour terminé" });
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
+      setRoundProgress(null);
       pushActivity({ kind: "system", text: "discussion stoppée" });
     } else if (e.type === "error") {
       pushAlert(e.message);
@@ -564,10 +607,22 @@ export function App(): React.ReactElement {
   const runExecutor = async (): Promise<void> => {
     const id = wo.result?.row?.id;
     if (!id) return;
+    setRunError(null);
+    setRunPending(true);
     setExec({ runId: "", status: "queued", logs: [] });
-    const r = await api.runExecutor(id);
+    let r: Awaited<ReturnType<typeof api.runExecutor>>;
+    try {
+      r = await api.runExecutor(id);
+    } finally {
+      setRunPending(false);
+    }
     if (!r.ok) {
-      pushAlert(r.error ?? "Échec du lancement de l'executor.");
+      // Le message du serveur est la seule information utile ici (allowlist,
+      // work order non approuvé, executor hôte refusé). Il était jeté : toast
+      // ET détail persistant dans le panneau (audit P0 #6).
+      const detail = r.error ?? "Échec du lancement de l'executor.";
+      setRunError(detail);
+      pushAlert(detail);
       setExec(null);
     } else if (r.run) {
       const runId = r.run.id;
@@ -910,6 +965,7 @@ export function App(): React.ReactElement {
       : activeNav === "workorders" ? (
           <WorkOrderPanel
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
+            allowedRoots={settings?.allowedRoots ?? []} runError={runError} runPending={runPending}
             onGenerate={generateWO} onDecide={decideWO} onRun={runExecutor} onCancel={cancelRun}
             onClose={() => setActiveNav("chats")}
           />
@@ -985,6 +1041,11 @@ export function App(): React.ReactElement {
           }
           alertsSlot={
             <div className="alerts">
+              {roundProgress && (
+                <div className="alert alert--progress" role="status" aria-live="polite">
+                  <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3)
+                </div>
+              )}
               {alerts.map((a) => (<div className="alert" key={a.id}>{a.text}</div>))}
             </div>
           }
@@ -1251,6 +1312,9 @@ export function App(): React.ReactElement {
               result={wo.result}
               woStatus={wo.status}
               exec={exec}
+              allowedRoots={settings?.allowedRoots ?? []}
+              runError={runError}
+              runPending={runPending}
               onGenerate={generateWO}
               onDecide={decideWO}
               onRun={runExecutor}
@@ -1300,6 +1364,11 @@ export function App(): React.ReactElement {
       />
 
       <div className="alerts">
+        {roundProgress && (
+          <div className="alert alert--progress" role="status" aria-live="polite">
+            <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3)
+          </div>
+        )}
         {alerts.map((a) => (
           <div className="alert" key={a.id}>
             {a.text}

@@ -24,6 +24,15 @@ interface Props {
   result: GenerateResult | null;
   woStatus: string;
   exec: ExecState | null;
+  /**
+   * Racines autorisées de l'executor. Vide = aucune exécution possible : on
+   * bloque en amont plutôt que de laisser cliquer vers un 400 muet (P0 #1).
+   */
+  allowedRoots: string[];
+  /** Message d'échec du dernier lancement d'executor (P0 #6). */
+  runError: string | null;
+  /** Lancement en cours — le bouton doit le dire (P0 #6). */
+  runPending: boolean;
   onGenerate: (projectPath: string, executor: string) => void;
   onDecide: (d: "approved" | "rejected") => void;
   onRun: () => void;
@@ -31,9 +40,39 @@ interface Props {
   onClose: () => void;
 }
 
+/** Clé du brouillon de cible — un panneau refermé ne doit pas le perdre (P0 #10a). */
+const DRAFT_KEY = "boby.workorder.draft";
+
+function loadDraft(): { projectPath: string; executor: string } {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return { projectPath: "", executor: "claude-code" };
+    const d = JSON.parse(raw) as { projectPath?: unknown; executor?: unknown };
+    return {
+      projectPath: typeof d.projectPath === "string" ? d.projectPath : "",
+      executor: typeof d.executor === "string" ? d.executor : "claude-code",
+    };
+  } catch {
+    return { projectPath: "", executor: "claude-code" };
+  }
+}
+
 export function WorkOrderPanel(props: Props): React.ReactElement {
-  const [projectPath, setProjectPath] = useState("");
-  const [executor, setExecutor] = useState("claude-code");
+  const draft = useRef(loadDraft()).current;
+  const [projectPath, setProjectPath] = useState(draft.projectPath);
+  const [executor, setExecutor] = useState(draft.executor);
+
+  // Le brouillon survit à la navigation : quitter le panneau puis y revenir
+  // ne doit plus vider la cible saisie, sans avertissement (P0 #10a).
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectPath, executor }));
+    } catch {
+      /* quota/mode privé : le brouillon est un confort, pas un prérequis */
+    }
+  }, [projectPath, executor]);
+
+  const noAllowedRoots = props.allowedRoots.length === 0;
   const [searchQuery, setSearchQuery] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
   const [activeDiffFile, setActiveDiffFile] = useState<string | null>(null);
@@ -139,6 +178,19 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
           <>
             {/* Étape 1 : Génération */}
             <div className="section-title">1 · Cible de génération</div>
+
+            {/* Sans racine autorisée, TOUT échoue en 400 sans explication :
+                génération, executor, écriture fichier. On le dit avant, et on
+                verrouille les boutons (audit P0 #1). */}
+            {noAllowedRoots && (
+              <div className="note note--warn" role="alert" style={{ marginBottom: 12 }}>
+                <strong>Aucun dossier autorisé n'est configuré.</strong>
+                <br />
+                L'exécuteur et les ordres de travail refuseront toute cible tant qu'une
+                racine n'est pas déclarée. Ajoute-la dans <strong>Réglages → Dossiers
+                autorisés</strong>, puis reviens ici.
+              </div>
+            )}
             <div className="field">
               <label>Dossier projet cible (project_path)</label>
               <input
@@ -157,7 +209,8 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             </div>
             <button
               className="btn btn--primary"
-              disabled={props.generating}
+              disabled={props.generating || noAllowedRoots}
+              title={noAllowedRoots ? "Configure d'abord un dossier autorisé" : undefined}
               onClick={() => props.onGenerate(projectPath.trim(), executor)}
               style={{ width: "100%", justifyContent: "center" }}
             >
@@ -308,17 +361,37 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                       Exécutant : <strong>{wo.executor}</strong> — ciblant{" "}
                       <code>{wo.project_path}</code>
                     </div>
+                    {/* Le lancement échouait en 400 sans AUCUN retour : le
+                        bouton restait identique et Bibi croyait que ça
+                        tournait. On expose l'attente puis l'échec, avec le
+                        message du serveur (audit P0 #6). */}
+                    {props.runError && (
+                      <div className="note note--warn" role="alert" style={{ marginTop: 8 }}>
+                        <strong>Lancement refusé :</strong> {props.runError}
+                      </div>
+                    )}
                     {!exec && (
                       <button
                         className="btn btn--primary"
+                        disabled={props.runPending}
                         onClick={props.onRun}
                         style={{ width: "100%", justifyContent: "center", fontSize: 13.5 }}
                       >
-                        <Rocket size={16} aria-hidden="true" /> Lancer {wo.executor === "codex"
-                          ? "Codex (GPT-5.6)"
-                          : wo.executor === "gemini"
-                          ? "Gemini CLI"
-                          : "Claude Code"}
+                        {props.runPending ? (
+                          <>
+                            <span className="spinner-mini" /> Lancement…
+                          </>
+                        ) : (
+                          <>
+                            <Rocket size={16} aria-hidden="true" />{" "}
+                            {props.runError ? "Réessayer" : "Lancer"}{" "}
+                            {wo.executor === "codex"
+                              ? "Codex (GPT-5.6)"
+                              : wo.executor === "gemini"
+                              ? "Gemini CLI"
+                              : "Claude Code"}
+                          </>
+                        )}
                       </button>
                     )}
                   </div>

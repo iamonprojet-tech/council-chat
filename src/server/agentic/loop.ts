@@ -253,6 +253,32 @@ interface DriveDeps {
   recorder?: RunRecorder;
   onToolEvent?: (e: AgenticToolEvent) => void;
   tool_events: AgenticToolEvent[];
+  /**
+   * Compteur d'échecs IDENTIQUES par (tool_id, message d'erreur) — cf
+   * REPEATED_TOOL_FAILURE_CAP. Non persisté : une reprise après confirmation
+   * repart avec des compteurs neufs (on ne veut pas qu'un run repris meure sur
+   * l'historique d'un run précédent).
+   */
+  failureStreaks: Map<string, number>;
+}
+
+/**
+ * Nombre d'échecs IDENTIQUES (même outil, même erreur) tolérés avant de couper.
+ *
+ * Sans ce plafond, un outil annoncé au modèle mais absent du serveur MCP fait
+ * boucler la machine jusqu'à `maxIterations` : le modèle relit l'erreur, la
+ * juge transitoire, et rappelle le même outil. Observé en production sur
+ * `filesystem.directory_tree` — 8 itérations brûlées, aucune conclusion
+ * (audit ticket unique 2026-08-10, P0 #3).
+ *
+ * On compare le COUPLE (tool_id, erreur) : deux erreurs DIFFÉRENTES sur le même
+ * outil restent du self-healing légitime et ne déclenchent rien.
+ */
+const REPEATED_TOOL_FAILURE_CAP = 2;
+
+/** Clé de streak : outil + erreur normalisée (bornée, pour ignorer le bruit). */
+function failureKey(tool_id: string, error: string | undefined): string {
+  return `${tool_id}::${(error ?? "").trim().slice(0, 200)}`;
 }
 
 /**
@@ -343,6 +369,14 @@ async function executeApprovedCall(
 
 function emit(deps: DriveDeps, e: AgenticToolEvent): void {
   deps.tool_events.push(e);
+  // Comptabilise les échecs identiques (cf REPEATED_TOOL_FAILURE_CAP). Un
+  // succès remet le compteur de CE couple à zéro : seule une série
+  // ininterrompue compte comme "l'outil ne marche pas".
+  if (e.tool_id) {
+    const key = failureKey(e.tool_id, e.error);
+    if (e.ok) deps.failureStreaks.delete(key);
+    else deps.failureStreaks.set(key, (deps.failureStreaks.get(key) ?? 0) + 1);
+  }
   try {
     deps.onToolEvent?.(e);
   } catch {
@@ -555,6 +589,30 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
 
     // Traite la tête de queue.
     const head = await processQueueHead(state, deps);
+
+    // Circuit-breaker : le même outil vient d'échouer REPEATED_TOOL_FAILURE_CAP
+    // fois avec exactement la même erreur. Insister ne peut pas aboutir (outil
+    // absent, scope refusé, serveur mort) — on coupe avec un message qui NOMME
+    // l'outil et la cause, au lieu de laisser le run mourir sur « plafond
+    // d'itérations atteint sans conclusion » (audit P0 #3).
+    const stuck = [...deps.failureStreaks.entries()].find(
+      ([, n]) => n >= REPEATED_TOOL_FAILURE_CAP,
+    );
+    if (stuck) {
+      const [key, count] = stuck;
+      const sep = key.indexOf("::");
+      const toolId = key.slice(0, sep);
+      const cause = key.slice(sep + 2);
+      insertAuditEvent("agentic.tool_repeated_failure", "agentic", {
+        tool_id: toolId, failures: count, iterations: state.iteration, error: cause.slice(0, 200),
+      });
+      return terminal(deps, state, "error", null, {
+        error:
+          `l'outil ${toolId} a échoué ${count} fois avec la même erreur — boucle stoppée ` +
+          `au lieu d'épuiser le plafond d'itérations. Cause : ${cause}`,
+      });
+    }
+
     if (head.kind === "pause") {
       const pending: PendingState = {
         queue: state.queue, // tête non shiftée = outil à confirmer
@@ -633,6 +691,7 @@ function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
     recorder: opts.recorder,
     onToolEvent: opts.onToolEvent,
     tool_events: [],
+    failureStreaks: new Map(),
   };
 }
 

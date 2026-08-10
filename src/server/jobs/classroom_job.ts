@@ -86,6 +86,35 @@ function emitCost(runId: string, costUsd: number): void {
 }
 
 /**
+ * Racine d'ÉTAT de la classroom : `data/classroom` sous le repo.
+ *
+ * `classroom/` est en LECTURE SEULE pour le service (`ProtectHome=read-only` +
+ * `ReadWritePaths` qui ne liste que `data/` et `.git/`) : y écrire faisait
+ * échouer chaque run dès le premier log. `data/` est writable ET gitignoré,
+ * donc les sorties de run ne salissent plus le repo — un repo sale faisant
+ * par ailleurs refuser le clone du Moteur.
+ * Audit ticket unique 2026-08-10, P0 #5 (et cause de #7).
+ */
+function classroomStateDir(ctx: PhaseCtx, ...parts: string[]): string {
+  return join(ctx.repoRoot, "data", "classroom", ...parts);
+}
+
+/**
+ * Réduit un stderr Python à une phrase affichable.
+ *
+ * Priorité au message d'une `ClassroomWriteError` (déjà rédigée pour un
+ * humain) ; à défaut, la dernière ligne non vide du traceback, qui porte le
+ * type d'exception. Le traceback complet reste dans les logs streamés.
+ */
+export function explainPythonFailure(stderr: string, exitCode: number): string {
+  const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
+  const explained = lines.find((l) => l.includes("ClassroomWriteError:"));
+  if (explained) return explained.slice(explained.indexOf("ClassroomWriteError:") + 20).trim();
+  const last = lines.at(-1);
+  return last ? last.slice(0, 300) : `arrêt en code ${exitCode}, sans message`;
+}
+
+/**
  * Exécute un script Python local (extract/teachers/judge/eval) et
  * retourne le contenu de stdout. Stream les lignes log côté WS.
  */
@@ -102,7 +131,12 @@ async function runPython(
   // vers les jobs classroom Python.
   const child = spawn("python3", [scriptAbs, ...args], {
     cwd: ctx.repoRoot,
-    env: scrubbedEnv({ PYTHONUNBUFFERED: "1" }),
+    env: scrubbedEnv({
+      PYTHONUNBUFFERED: "1",
+      // Journal de run (common.py) : hors de `classroom/`, en lecture seule
+      // pour le service. Cf classroomStateDir().
+      BOBY_CLASSROOM_STATE_DIR: classroomStateDir(ctx),
+    }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   ctx.signal.addEventListener("abort", () => {
@@ -128,7 +162,10 @@ async function runPython(
   });
   const code = child.exitCode ?? -1;
   if (code !== 0) {
-    throw new Error(`python ${scriptRelPath} exit ${code}\n${bufErr.slice(0, 500)}`);
+    // Un traceback Python brut ne dit rien d'exploitable dans l'UI. Quand le
+    // script a levé une erreur EXPLIQUÉE (ClassroomWriteError), on ne remonte
+    // que ce message ; sinon on garde la dernière ligne utile de stderr.
+    throw new Error(`${scriptRelPath} : ${explainPythonFailure(bufErr, code)}`);
   }
   return { code, stdout };
 }
@@ -149,7 +186,7 @@ async function readJsonl<T>(path: string): Promise<T[]> {
 async function phaseExtract(ctx: PhaseCtx): Promise<{ problemsPath: string; holdoutPath: string }> {
   emitPhaseStart(ctx.runId, "extract");
   const t0 = Date.now();
-  const baseDir = join(ctx.repoRoot, "classroom", "datasets", "raw");
+  const baseDir = classroomStateDir(ctx, "datasets", "raw");
   await mkdir(baseDir, { recursive: true });
   const problemsPath = join(baseDir, `problems_run_${ctx.runId}.jsonl`);
   const holdoutPath = join(baseDir, `holdout_run_${ctx.runId}.jsonl`);
@@ -190,7 +227,7 @@ async function phaseExtract(ctx: PhaseCtx): Promise<{ problemsPath: string; hold
 async function phaseTeachers(ctx: PhaseCtx, problemsPath: string): Promise<string> {
   emitPhaseStart(ctx.runId, "teachers");
   const t0 = Date.now();
-  const outDir = join(ctx.repoRoot, "classroom", "datasets", "raw");
+  const outDir = classroomStateDir(ctx, "datasets", "raw");
   await mkdir(outDir, { recursive: true });
   const outPath = join(outDir, `responses_run_${ctx.runId}.jsonl`);
   const configPath = join(ctx.repoRoot, "classroom", "configs", "providers.example.json");
@@ -232,8 +269,8 @@ async function phaseJudge(ctx: PhaseCtx, problemsPath: string, responsesPath: st
 }> {
   emitPhaseStart(ctx.runId, "judge");
   const t0 = Date.now();
-  const filteredDir = join(ctx.repoRoot, "classroom", "datasets", "filtered");
-  const rawDir = join(ctx.repoRoot, "classroom", "datasets", "raw");
+  const filteredDir = classroomStateDir(ctx, "datasets", "filtered");
+  const rawDir = classroomStateDir(ctx, "datasets", "raw");
   await mkdir(filteredDir, { recursive: true });
   await mkdir(rawDir, { recursive: true });
   const sftPath = join(filteredDir, `sft_dataset_run_${ctx.runId}.jsonl`);

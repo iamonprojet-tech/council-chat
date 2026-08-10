@@ -171,6 +171,13 @@ const BOBY_VERSION = process.env.BOBY_VERSION || "0.92.0";
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
 
+/**
+ * Période du ping WebSocket. Doit rester nettement sous le délai d'inactivité
+ * du proxy le plus strict devant boby (tunnel Cloudflare / Funnel Tailscale,
+ * de l'ordre de la centaine de secondes).
+ */
+const WS_PING_INTERVAL_MS = 25_000;
+
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_AUTHED = 240;
 const RATE_MAX_LOGIN = 8;
@@ -611,6 +618,27 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
     }
   }
+
+  // Keepalive WebSocket.
+  //
+  // boby est exposé via un tunnel Cloudflare (myboby.org) et un Funnel
+  // Tailscale : tous deux ferment une WebSocket restée SILENCIEUSE trop
+  // longtemps. Un tour de débat enchaîne 7 agents en parallèle puis des
+  // transitions de round — les trous sans le moindre octet dépassent ce délai.
+  // La socket tombait donc en plein tour ; le client se reconnectait mais avait
+  // déjà perdu les événements, d'où « le débat n'apparaît qu'après
+  // rechargement » (audit ticket unique 2026-08-10, P0 #4).
+  //
+  // Un ping protocolaire suffit : il compte comme du trafic pour les deux
+  // proxies sans polluer le flux applicatif. `unref()` pour ne pas retenir le
+  // process (tests, arrêt propre).
+  const wsPing = setInterval(() => {
+    for (const ws of clients) {
+      try { ws.ping(); } catch { /* socket déjà morte : purgée au close */ }
+    }
+  }, WS_PING_INTERVAL_MS);
+  wsPing.unref();
+  app.addHook("onClose", async () => { clearInterval(wsPing); });
 
   // Controllers d'annulation par conversation (mode discussion).
   const discussionControllers = new Map<string, AbortController>();

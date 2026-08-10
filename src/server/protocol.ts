@@ -18,6 +18,12 @@ export type ServerEvent =
   | { type: "error"; message: string }
   /** Titre dérivé du 1er message utilisateur (cf conversation_title.ts). */
   | { type: "conversation.renamed"; conversationId: string; title: string }
+  /**
+   * Le mode persisté a été réaligné sur le mode réellement joué. Sans cet
+   * événement, la sidebar gardait le mode figé à la création (une conversation
+   * de débat s'affichait DIRECT) jusqu'au rechargement.
+   */
+  | { type: "conversation.mode_changed"; conversationId: string; mode: string }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {

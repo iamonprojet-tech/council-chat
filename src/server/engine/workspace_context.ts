@@ -162,6 +162,19 @@ export async function ensureEngineWorkspace(opts: {
  * Crée un clone propre par run sans hériter de config Git globale/système.
  * Refuse une cible dirty : un patch doit toujours être basé sur un HEAD exact.
  */
+/**
+ * Rend un `git status --porcelain` lisible : quelques fichiers nommés, le
+ * reste compté. Borné pour ne pas déverser un status de 500 lignes dans une
+ * bulle de chat.
+ */
+export function summarizeDirtyStatus(porcelain: string, maxListed = 10): string {
+  const lines = porcelain.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+  const shown = lines.slice(0, maxListed).map((l) => `  ${l}`);
+  const rest = lines.length - shown.length;
+  const suffix = rest > 0 ? `\n  … et ${rest} autre(s) fichier(s)` : "";
+  return `${lines.length} fichier(s) en attente :\n${shown.join("\n")}${suffix}`;
+}
+
 export async function cloneWorkspaceForRun(
   targetRepoPath: string,
   runId: string,
@@ -176,7 +189,19 @@ export async function cloneWorkspaceForRun(
     { cwd: target, env: SAFE_GIT_ENV },
   );
   if (status.trim()) {
-    throw new Error("repo projet non propre : clone moteur refusé pour préserver les modifications existantes");
+    // Le message ne disait QUE « non propre » : aucun moyen de savoir quoi
+    // nettoyer, donc cul-de-sac (audit ticket unique 2026-08-10, P0 #7). On
+    // liste les fichiers en cause et on donne la sortie.
+    //
+    // On n'offre volontairement PAS de « forcer » : un patch du moteur doit
+    // être basé sur un HEAD exact, sinon le diff produit est ininterprétable
+    // et peut écraser du travail non commité. Le déblocage reste une décision
+    // humaine explicite (stash ou commit).
+    throw new Error(
+      `repo projet non propre : clone moteur refusé pour préserver les modifications existantes.\n` +
+      `${summarizeDirtyStatus(status)}\n` +
+      `Committe ou remise ces changements (git stash -u), puis relance.`,
+    );
   }
   const { stdout: head } = await execFileP(
     "git",

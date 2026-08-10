@@ -974,6 +974,17 @@ textarea, input, select { font: inherit; }
   pointer-events: auto;
   max-width: 380px;
 }
+/* Progression de round (débat) : information, pas erreur — donc neutre et non
+   rouge, contrairement aux toasts d'alerte. Audit P0 #4. */
+.alert--progress {
+  background: linear-gradient(135deg, rgba(30, 41, 59, .95) 0%, rgba(22, 30, 44, .95) 100%);
+  border-color: var(--border-soft, rgba(148, 163, 184, .35));
+  color: #dbeafe;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 @keyframes alert-slide-in {
   from { opacity: 0; transform: translateX(20px); }
   to { opacity: 1; transform: translateX(0); }

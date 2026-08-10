@@ -509,6 +509,16 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     }
     const contextPath = conv.context_path ?? undefined;
 
+    // Le mode n'était écrit qu'à la CRÉATION : une conversation démarrée en
+    // direct puis menée en débat restait libellée DIRECT dans la sidebar
+    // (audit ticket unique 2026-08-10, P0 #9). On réaligne sur le mode
+    // réellement joué. Placé AVANT la résolution des participants : le libellé
+    // doit refléter le mode choisi même si le tour échoue derrière.
+    if (mode !== conv.mode) {
+      updateConversation(conversationId, { mode });
+      emit({ type: "conversation.mode_changed", conversationId, mode });
+    }
+
     let participants = resolveParticipants(input.participantIds, emit);
     if (participants.length === 0) {
       emit({ type: "error", message: "Aucun participant disponible pour ce tour." });

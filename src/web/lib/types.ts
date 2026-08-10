@@ -135,6 +135,7 @@ export type ServerEvent =
     }
   | { type: "error"; message: string }
   | { type: "conversation.renamed"; conversationId: string; title: string }
+  | { type: "conversation.mode_changed"; conversationId: string; mode: Mode }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {
