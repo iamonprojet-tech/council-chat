@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
+import { mcpStatusBadge } from "../lib/mcp_status.ts";
 import {
   Plus,
   RefreshCw,
@@ -269,18 +270,22 @@ export function ConnectorsAdmin(): React.ReactElement {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-bold">{server.name}</span>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        server.install_status === 'installed' ? 'bg-green/10 text-green border border-green/20' :
-                        server.install_status === 'error' ? 'bg-red/10 text-red border border-red/20' :
-                        'bg-amber/10 text-amber border border-amber/20'
-                      }`}>
-                        {server.install_status === 'installed' ? 'Installé' :
-                         server.install_status === 'error' ? 'Erreur' :
-                         server.install_status === 'pending' ? 'En attente' :
-                         server.install_status}
-                      </span>
+                      {(() => {
+                        const badge = mcpStatusBadge(server);
+                        return (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${badge.className}`}
+                            title={badge.title}
+                          >
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
+                    {mcpStatusBadge(server).hint && (
+                      <div className="text-xs text-muted mt-1">{mcpStatusBadge(server).hint}</div>
+                    )}
                   </div>
                 </div>
 

@@ -16,7 +16,7 @@
     "check": "tsc --noEmit",
     "rotate-token": "node scripts/rotate-token.ts",
     "test": "node scripts/test-all.mjs",
-    "smoke": "node src/server/smoke.ts",
+    "smoke": "node scripts/run-smoke.mjs",
     "smoke:telegram": "node src/server/telegram/smoke.ts",
     "eval": "node src/server/eval/run-cli.ts",
     "test:jobs": "node --test src/server/jobs/*.test.ts",

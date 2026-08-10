@@ -30,7 +30,10 @@ export function ProjectDashboard(): React.ReactElement {
   const [detailId, setDetailId] = useState<string | null>(null);
 
   // Heuristique : runs éphémères / eval / test à masquer par défaut (données réelles non pérennes).
-  const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|Crée (à|un) la racine|VERIF_LIVE|DEMO\.md/i;
+  // `Crée (à|un) la racine` ne matchait AUCUN projet réel — le libellé produit
+  // est « Crée un fichier X à la racine » (audit UI 2026-08-10, P2 #13). Même
+  // liste que scripts/purge-test-projects.mjs.
+  const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|^Engine —|à la racine|VERIF_LIVE|DEMO\.md|^PR\d+[ -]|^PostMerge|smoke|^FooDup$/i;
   const isTestProject = (project: ProjectV2): boolean => TEST_PROJECT_RE.test(project.name ?? "");
 
   const visibleProjects = showTests ? projects : projects.filter((p) => !isTestProject(p));

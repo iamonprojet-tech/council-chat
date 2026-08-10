@@ -41,8 +41,14 @@ export interface McpServer {
   name: string;
   transport: "http" | "stdio";
   endpoint: string;
-  install_status: "pending" | "installed" | "error";
+  // Union RÉELLE du serveur (cf server/mcp/external/registry_table.ts). Le type
+  // déclarait "pending | installed | error", trois valeurs que le backend
+  // n'émet jamais : le badge de statut retombait donc sur la valeur brute
+  // (« failed » en anglais, couleur ambre) — audit UI 2026-08-10, P2 #15.
+  install_status: "ready" | "pending" | "failed" | "disabled";
   tools_count: number;
+  /** Dernier contact réussi. null = jamais joint depuis l'enregistrement. */
+  last_seen?: string | null;
   tools?: Array<{ name: string; description?: string }>;
 }
 

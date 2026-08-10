@@ -304,7 +304,22 @@ export function EditorPanel() {
       {/* Éditeur */}
       <div className="editor-panel__main">
         <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
-          <span style={{ color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{openPath ?? "—"}{dirty ? " •" : ""}</span>
+          {/* Ce « — » se lisait comme un bouton non labellisé à gauche de
+              Sauver (audit UI 2026-08-10, P2 #14). C'est le chemin du fichier
+              ouvert : on nomme l'état vide au lieu d'afficher un tiret. */}
+          {openPath ? (
+            <span
+              title={openPath}
+              style={{ color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              {openPath}
+              {dirty ? " •" : ""}
+            </span>
+          ) : (
+            <span style={{ color: "var(--fg-muted, #9aa1ad)", whiteSpace: "nowrap" }}>
+              Aucun fichier ouvert
+            </span>
+          )}
           <button onClick={save} disabled={!openPath || !dirty} style={btn}>
             <Save size={16} /> Sauver
           </button>
