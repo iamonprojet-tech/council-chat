@@ -387,7 +387,39 @@
 .bclaude .btn--primary:hover { background: var(--primary-hover); }
 .bclaude .btn--primary:disabled { opacity: 0.4; cursor: not-allowed; }
 .bclaude .btn--danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+/* Même gabarit que le bouton primaire : sans ça, « Rejeter » (32 px, rayon 8)
+   et « Approuver » (38 px, pilule) ne s'alignaient pas dans la même rangée, pas
+   plus que « Stop » à côté d'« Envoyer » (audit ticket unique, P2 #32). */
+.bclaude .btn--success,
+.bclaude .btn--danger {
+  border-radius: 999px; height: 38px; padding: 0 20px;
+  font-weight: 600; white-space: nowrap;
+}
+.bclaude .btn--success { background: var(--success); border-color: var(--success); color: #fff; }
+.bclaude .btn--success:hover { filter: brightness(1.06); }
+.bclaude .btn--danger-ghost { background: transparent; color: var(--danger); border-color: var(--danger); }
+.bclaude .btn--danger-ghost:hover { background: color-mix(in oklch, var(--danger) 10%, transparent); }
+/* `.bclaude .btn` fixe `height: 36px` : les variantes compactes définies par
+   le seul padding n'avaient aucun effet dans cette UI. */
+.bclaude .btn--xs { height: 26px; padding: 0 10px; font-size: 11px; border-radius: 8px; }
 .bclaude .field label { font-size: 11.5px; color: var(--fg-muted); }
+/* Curseur « Tours auto » : contrôle natif brut, seul élément non stylé du
+   composer (audit ticket unique 2026-08-10, P2 #34). */
+.bclaude input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 132px; flex: none; height: 4px; padding: 0;
+  border: 0; border-radius: 999px; background: var(--surface-3);
+}
+.bclaude input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border: 0; border-radius: 50%;
+  background: var(--primary); cursor: pointer;
+}
+.bclaude input[type="range"]::-moz-range-thumb {
+  width: 14px; height: 14px; border: 0; border-radius: 50%;
+  background: var(--primary); cursor: pointer;
+}
+.bclaude input[type="range"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .bclaude .field select, .bclaude .field input[type="text"] { font-family: var(--sans); }
 .bclaude .cc-share-thinking { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-muted); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
 .bclaude .cc-share-thinking--on { border-color: var(--primary); color: var(--fg); }

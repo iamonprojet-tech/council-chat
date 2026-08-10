@@ -9,6 +9,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { RefreshCw, Plus, GraduationCap, Check, X } from "lucide-react";
+import { SkeletonList } from "./Skeleton.tsx";
 
 interface ClassroomRunRow {
   id: string;
@@ -121,7 +122,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>Atelier</h2>
+        <h1 className="view-title" style={{ margin: 0, fontSize: "1.5em", fontWeight: 700 }}>Atelier</h1>
         <div style={{ display: "flex", gap: 8 }}>
           <button onClick={refresh} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}>
             <RefreshCw size={14} /> Rafraîchir
@@ -137,7 +138,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
           (Vérifie que <code>BOBY_CLASSROOM_ENABLED=1</code> est positionné côté serveur.)
         </div>
       )}
-      {loading && <div>Chargement…</div>}
+      {loading && <SkeletonList rows={3} />}
       {!loading && runs.length === 0 && !err && (
         <div style={{
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
@@ -206,53 +207,60 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
 
   return (
     <div style={{ maxWidth: 600 }}>
-      <h2 style={{ marginTop: 0 }}>Nouvelle session Classroom</h2>
+      <h1 className="view-title" style={{ marginTop: 0, fontSize: "1.5em", fontWeight: 700 }}>Nouvelle session Classroom</h1>
       {err && <div style={{ padding: 12, background: "var(--danger)", color: "var(--primary-fg, #fff)", borderRadius: 4, marginBottom: 12 }}>{err}</div>}
-      <label style={{ display: "block", marginBottom: 12 }}>
-        Nom<br />
-        <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: "100%", padding: 6 }} />
-      </label>
-      <label style={{ display: "block", marginBottom: 12 }}>
-        Profs (ids de connecteurs, séparés par des virgules)<br />
-        <input value={teachers} onChange={(e) => setTeachers(e.target.value)} style={{ width: "100%", padding: 6 }} />
-      </label>
-      <label style={{ display: "block", marginBottom: 12 }}>
-        Juges (ids de connecteurs, séparés par des virgules)<br />
-        <input value={judges} onChange={(e) => setJudges(e.target.value)} style={{ width: "100%", padding: 6 }} />
-      </label>
-      <div style={{ display: "flex", gap: 12, marginBottom: 12 }}>
-        <label style={{ flex: 1 }}>
-          Nb de problèmes<br />
-          <input type="number" min={3} value={nProblems} onChange={(e) => setNProblems(parseInt(e.target.value, 10) || 3)}
-                 style={{ width: "100%", padding: 6 }} />
-        </label>
-        <label style={{ flex: 1 }}>
-          Budget USD<br />
-          <input type="number" step="0.1" min={0.1} value={budgetUsd}
-                 onChange={(e) => setBudgetUsd(parseFloat(e.target.value) || 0.1)}
-                 style={{ width: "100%", padding: 6 }} />
-        </label>
+      {/* Le formulaire était du HTML brut : <br/> en guise de mise en page et
+          champs non stylés au milieu d'une app qui a ses propres classes
+          (audit ticket unique 2026-08-10, P2 #33). On réutilise `.field`. */}
+      <div className="field">
+        <label htmlFor="classroom-name">Nom</label>
+        <input id="classroom-name" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
-      <div style={{ marginBottom: 12 }}>
-        <label style={{ display: "block", marginBottom: 6 }}>
-          <input type="checkbox" checked={testMode} onChange={(e) => setTestMode(e.target.checked)} />
-          Mode test (passe l'entraînement + l'évaluation, plafonne nProblems/budget)
-        </label>
-        <label style={{ display: "block", marginBottom: 6 }}>
-          <input type="checkbox" checked={skipTraining} onChange={(e) => setSkipTraining(e.target.checked)} disabled={testMode} />
-          Passer l'entraînement (SFT + DPO)
-        </label>
-        <label style={{ display: "block" }}>
-          <input type="checkbox" checked={skipEval} onChange={(e) => setSkipEval(e.target.checked)} disabled={testMode} />
-          Passer l'évaluation
-        </label>
+      <div className="field">
+        <label htmlFor="classroom-teachers">Profs (ids de connecteurs, séparés par des virgules)</label>
+        <input id="classroom-teachers" value={teachers} onChange={(e) => setTeachers(e.target.value)} />
       </div>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={submit} disabled={submitting}
-                style={{ padding: "8px 16px", background: "var(--primary)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
+      <div className="field">
+        <label htmlFor="classroom-judges">Juges (ids de connecteurs, séparés par des virgules)</label>
+        <input id="classroom-judges" value={judges} onChange={(e) => setJudges(e.target.value)} />
+      </div>
+      <div className="field--row">
+        <div className="field">
+          <label htmlFor="classroom-nproblems">Nb de problèmes</label>
+          <input id="classroom-nproblems" type="number" min={3} value={nProblems}
+                 onChange={(e) => setNProblems(parseInt(e.target.value, 10) || 3)} />
+        </div>
+        <div className="field">
+          <label htmlFor="classroom-budget">Budget USD</label>
+          <input id="classroom-budget" type="number" step="0.1" min={0.1} value={budgetUsd}
+                 onChange={(e) => setBudgetUsd(parseFloat(e.target.value) || 0.1)} />
+        </div>
+      </div>
+      <div style={{ margin: "12px 0" }}>
+        <div className="field--check">
+          <label>
+            <input type="checkbox" checked={testMode} onChange={(e) => setTestMode(e.target.checked)} />
+            Mode test (passe l'entraînement + l'évaluation, plafonne nProblems/budget)
+          </label>
+        </div>
+        <div className="field--check">
+          <label>
+            <input type="checkbox" checked={skipTraining} onChange={(e) => setSkipTraining(e.target.checked)} disabled={testMode} />
+            Passer l'entraînement (SFT + DPO)
+          </label>
+        </div>
+        <div className="field--check">
+          <label>
+            <input type="checkbox" checked={skipEval} onChange={(e) => setSkipEval(e.target.checked)} disabled={testMode} />
+            Passer l'évaluation
+          </label>
+        </div>
+      </div>
+      <div className="row-actions">
+        <button className="btn btn--primary" onClick={submit} disabled={submitting}>
           {submitting ? "…" : "Lancer"}
         </button>
-        <button onClick={onCancel} style={{ padding: "8px 16px" }}>Annuler</button>
+        <button className="btn" onClick={onCancel}>Annuler</button>
       </div>
     </div>
   );
@@ -307,7 +315,7 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }): Re
     <div>
       <button onClick={onBack} style={{ marginBottom: 16 }}>← Retour</button>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h2 style={{ margin: 0 }}>{run.name}</h2>
+        <h1 className="view-title" style={{ margin: 0, fontSize: "1.5em", fontWeight: 700 }}>{run.name}</h1>
         <StatusBadge status={run.status} />
       </div>
       <div style={{ marginTop: 8, fontSize: 13, color: "var(--fg-muted)" }}>

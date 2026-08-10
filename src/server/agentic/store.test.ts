@@ -100,4 +100,47 @@ describe("agentic store", () => {
     assert.equal(mine.length, 1);
     assert.equal(mine[0]!.goal, "a");
   });
+
+  // Audit ticket unique 2026-08-10, P2 #35 — le panneau chargeait les 100
+  // derniers runs d'un bloc, sans page suivante ni filtre : au-delà, les runs
+  // plus anciens étaient inatteignables depuis l'UI.
+  describe("pagination et filtre (P2 #35)", () => {
+    const seed = (n: number, status: "done" | "error" | "running" = "done"): void => {
+      for (let i = 0; i < n; i++) {
+        const r = store.createRun({
+          user_id: "bibi",
+          conversation_id: `c${i}`,
+          goal: `objectif ${i}`,
+          model: "m",
+        });
+        if (status !== "running") store.updateRun(r.id, { status });
+      }
+    };
+
+    it("offset donne la page suivante sans recouvrement", () => {
+      seed(5);
+      const page1 = store.listRuns("bibi", 2, { offset: 0 });
+      const page2 = store.listRuns("bibi", 2, { offset: 2 });
+      assert.equal(page1.length, 2);
+      assert.equal(page2.length, 2);
+      const ids = new Set([...page1, ...page2].map((r) => r.id));
+      assert.equal(ids.size, 4, "les deux pages ne doivent pas se recouvrir");
+    });
+
+    it("le filtre de statut porte sur TOUTE la table, pas sur la page courante", () => {
+      seed(3, "error");
+      seed(2, "done");
+      const enErreur = store.listRuns("bibi", 50, { status: "error" });
+      assert.equal(enErreur.length, 3);
+      assert.ok(enErreur.every((r) => r.status === "error"));
+    });
+
+    it("countRuns donne le total, indispensable pour afficher « page x / y »", () => {
+      seed(4, "done");
+      seed(3, "error");
+      assert.equal(store.countRuns("bibi"), 7);
+      assert.equal(store.countRuns("bibi", "error"), 3);
+      assert.equal(store.countRuns("autre"), 0);
+    });
+  });
 });

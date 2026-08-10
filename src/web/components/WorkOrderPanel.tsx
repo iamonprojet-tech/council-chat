@@ -151,7 +151,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
       tabIndex={-1}
     >
       <div className="drawer__head">
-        <span>Ordres de travail</span>
+        <h1 className="view-title">Ordres de travail</h1>
         <span className="appbar__spacer" />
         <button
           className="drawer__close"

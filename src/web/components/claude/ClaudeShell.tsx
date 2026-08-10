@@ -152,6 +152,16 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
   const convGroups = groupConversations(convForProject);
 
+  const currentConvTitle =
+    props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
+
+  // Sert l'estimation de coût avant envoi (P2 #38) : c'est l'historique, renvoyé
+  // à chaque appel de modèle, qui domine le coût d'un tour.
+  const historyChars = useMemo(
+    () => props.messages.reduce((n, m) => n + m.content.length, 0),
+    [props.messages],
+  );
+
   const okCount = props.connectors.filter((c) => c.health?.ok).length;
   const total = props.connectors.length;
   const health = total > 0 ? okCount / total : 0;
@@ -282,7 +292,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       </aside>
 
       {/* ── Main ────────────────────────────────────────────────── */}
-      <div className="bclaude__main">
+      {/* <main> et non <div> : sans landmark principal, un lecteur d'écran n'a
+          aucun moyen de sauter la navigation (audit ticket unique, P2 #27). */}
+      <main className="bclaude__main">
         <header className="bclaude__top">
           <button
             className="bclaude__icon-btn bclaude__menu-btn"
@@ -341,7 +353,13 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                 {props.messages.length === 0 ? (
                   <HeroHome {...props} />
                 ) : (
-                  <ChatThread messages={props.messages} />
+                  <>
+                    {/* L'état vide est titré par le hero ; le fil ne l'était par
+                        rien du tout (P2 #26). Le titre est déjà visible dans le
+                        fil d'Ariane, d'où le rendu hors écran. */}
+                    <h1 className="sr-only">{currentConvTitle}</h1>
+                    <ChatThread messages={props.messages} />
+                  </>
                 )}
               </div>
             </div>
@@ -365,6 +383,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onSetContext={props.onSetContext}
                   onCommand={props.onCommand}
                   focusSignal={props.composerFocusSignal}
+                  historyChars={historyChars}
                 />
               </div>
             </div>
@@ -372,7 +391,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         ) : (
           <div className={`bclaude__panel-wrap${props.activeNav === "editor" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
         )}
-      </div>
+
+        {/* Région live PERMANENTE : une région insérée en même temps que son
+            contenu n'est pas annoncée. Elle porte l'état de génération, muet
+            jusque-là pour un lecteur d'écran (P2 #28). */}
+        <div className="bclaude__live-status sr-only" role="status" aria-live="polite">
+          {props.busy ? "Génération en cours." : ""}
+        </div>
+      </main>
 
       {/* ── System panel (toggle) ──────────────────────────────── */}
       {sysOpen && (

@@ -245,7 +245,8 @@ export function MemoryPage(): React.ReactElement {
         display: "flex", gap: 8, marginBottom: 20, alignItems: "center", flexWrap: "wrap",
       }}>
         <input
-          type="text"
+          type="search"
+          aria-label="Rechercher dans la mémoire"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && search()}
@@ -257,6 +258,7 @@ export function MemoryPage(): React.ReactElement {
           }}
         />
         <select
+          aria-label="Filtrer par source"
           value={source}
           onChange={(e) => setSource(e.target.value)}
           style={{

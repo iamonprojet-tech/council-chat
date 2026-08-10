@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 import { useUIStore } from "../store/uiStore.ts";
+import { describeEstimate, estimateTurnCost, needsCostConfirmation } from "../lib/turn_estimate.ts";
 import {
   Settings2, Search, Eraser, FlaskConical, Coins, Bell,
   Users, Bot, Crown, Brain, FolderOpen, type LucideIcon,
@@ -31,6 +32,11 @@ interface Props {
    * part dans le champ de l'écran précédent (audit UI 2026-08-10, P0 #3).
    */
   focusSignal?: number;
+  /**
+   * Longueur de l'historique déjà accumulé. Il repart à CHAQUE appel de
+   * modèle : c'est lui qui fait exploser le coût d'un tour, pas le prompt.
+   */
+  historyChars?: number;
 }
 
 const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
@@ -156,6 +162,22 @@ export function Composer(props: Props): React.ReactElement {
     }
 
     if (selected.length === 0) return;
+
+    // Rien n'annonçait ce qu'un envoi allait coûter : en débat ou discussion,
+    // un seul Entrée déclenche des dizaines d'appels (audit ticket unique
+    // 2026-08-10, P2 #38). On ne demande confirmation qu'au-dessus du seuil,
+    // pour ne pas transformer chaque message en dialogue.
+    const estimation = estimateTurnCost({
+      mode,
+      participantIds: selected,
+      maxRounds,
+      promptChars: t.length,
+      historyChars: props.historyChars ?? 0,
+    });
+    if (needsCostConfirmation(estimation) && !window.confirm(describeEstimate(estimation, mode))) {
+      return;
+    }
+
     props.onSend(t);
     setText("");
   };
@@ -304,8 +326,12 @@ export function Composer(props: Props): React.ReactElement {
 
       {mode === "discussion" && (
         <div className="field" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
-          <label>Tours auto : {maxRounds}</label>
+          {/* Le libellé affichait déjà la valeur mais n'était lié à AUCUN champ :
+              cliquer dessus ne faisait rien et un lecteur d'écran annonçait un
+              curseur anonyme. Le `htmlFor` répare le lien (P2 #34). */}
+          <label htmlFor="composer-max-rounds">Tours auto : {maxRounds}</label>
           <input
+            id="composer-max-rounds"
             type="range"
             min={1}
             max={10}
@@ -366,6 +392,7 @@ export function Composer(props: Props): React.ReactElement {
         <textarea
           ref={textareaRef}
           className="composer__input"
+          aria-label="Message au conseil"
           placeholder="Écris au conseil… (Tapez / pour les commandes, @ pour mentionner)"
           value={text}
           onChange={handleChange}
