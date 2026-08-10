@@ -15,15 +15,19 @@ export const MODE_INFO: Record<
   Mode,
   { label: string; icon: string; desc: string }
 > = {
+  // Le libellé promettait un « tête-à-tête » alors que le mode diffuse à TOUS
+  // les participants sélectionnés (cf orchestrator.ts, fan-out council). Le
+  // comportement est voulu ; c'est la description qui mentait — audit UI
+  // 2026-08-10, P1 #7.
   direct: {
     label: "Direct",
     icon: "💬",
-    desc: "Dialogue en tête-à-tête avec l'IA de ton choix",
+    desc: "Les IA sélectionnées répondent en parallèle, une passe chacune",
   },
   group: {
     label: "Groupe",
     icon: "👥",
-    desc: "Chaque IA répond une fois à ton prompt",
+    desc: "Chaque IA répond une fois, en séquence, en voyant les précédentes",
   },
   debate: {
     label: "Débat",

@@ -7,9 +7,11 @@ import {
   insertAuditEvent,
   insertMessage,
   listMessages,
+  updateConversation,
   updateMessage,
   type Message,
 } from "./db.ts";
+import { deriveConversationTitle } from "./conversation_title.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
@@ -521,6 +523,10 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // Contexte antérieur (avant le message courant).
     const priorHistory = historyTurns(conversationId);
 
+    // Le titre est-il encore celui posé à la création ? On le sait avant
+    // d'insérer : aucun message utilisateur antérieur = premier tour.
+    const isFirstUserTurn = !listMessages(conversationId).some((m) => m.role === "user");
+
     // Message utilisateur.
     const userMsg = insertMessage({
       conversation_id: conversationId,
@@ -532,6 +538,17 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       status: "done",
     });
     emit({ type: "message.created", message: userMsg });
+
+    // Titre dérivé du premier message : sans ça, toutes les conversations
+    // héritaient du gabarit `Conseil HH:MM — <projet>` et étaient
+    // indiscernables dans la sidebar (audit UI 2026-08-10, P1 #10).
+    if (isFirstUserTurn) {
+      const derived = deriveConversationTitle(text);
+      if (derived && derived !== conv.title) {
+        updateConversation(conversationId, { title: derived });
+        emit({ type: "conversation.renamed", conversationId, title: derived });
+      }
+    }
 
     // ASI01 defense-in-depth (PR79). Détection pre-LLM des patterns de
     // détournement d'objectif / fuite de prompt système. HIGH → exclusion

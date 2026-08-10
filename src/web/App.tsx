@@ -407,6 +407,12 @@ export function App(): React.ReactElement {
             : x,
         ),
       );
+    } else if (e.type === "conversation.renamed") {
+      // Le serveur a dérivé le titre du 1er message : on met la sidebar à
+      // jour sans recharger toute la liste.
+      setConversations((list) =>
+        list.map((c) => (c.id === e.conversationId ? { ...c, title: e.title } : c)),
+      );
     } else if (e.type === "turn.complete") {
       setBusy(false);
       pushActivity({ kind: "turn", text: "tour terminé" });

@@ -128,6 +128,7 @@ export type ServerEvent =
       until: number;
     }
   | { type: "error"; message: string }
+  | { type: "conversation.renamed"; conversationId: string; title: string }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {

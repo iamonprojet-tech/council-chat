@@ -44,8 +44,8 @@ interface Section {
 }
 
 const MODES: { value: Mode; label: string; hint: string }[] = [
-  { value: "direct", label: "Mode Direct", hint: "1 IA à la fois" },
-  { value: "group", label: "Mode Groupe", hint: "Plusieurs IA en parallèle" },
+  { value: "direct", label: "Mode Direct", hint: "Toutes les IA choisies, en parallèle" },
+  { value: "group", label: "Mode Groupe", hint: "Toutes les IA choisies, en séquence" },
   { value: "debate", label: "Mode Débat", hint: "Tours contradictoires" },
   { value: "discussion", label: "Mode Discussion", hint: "Conversation libre" },
 ];
@@ -107,6 +107,7 @@ export function CommandPalette(props: Props): ReactElement | null {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   // Restaure le focus à l'élément qui l'avait avant ouverture du palette
   // (document.body.focus() est no-op sauf si tabindex="-1"). Audit B.
   const previousActiveRef = useRef<HTMLElement | null>(null);
@@ -114,13 +115,27 @@ export function CommandPalette(props: Props): ReactElement | null {
   // Reset state + capture / restore focus à l'ouverture / fermeture.
   useEffect(() => {
     if (isOpen) {
-      previousActiveRef.current =
-        (typeof document !== "undefined"
+      const active =
+        typeof document !== "undefined"
           ? (document.activeElement as HTMLElement | null)
-          : null);
+          : null;
+      // Ne JAMAIS mémoriser un nœud du palette lui-même : au moment où cet
+      // effet tourne, l'autofocus React a déjà pu déplacer le focus sur
+      // l'input. On restaurerait alors le focus sur un nœud démonté.
+      previousActiveRef.current = active && active !== inputRef.current ? active : null;
       setQuery("");
       setActiveIndex(0);
-    } else if (previousActiveRef.current) {
+      // Focus EXPLICITE. `autoFocus` seul ne suffisait pas : les premiers
+      // caractères tapés juste après ⌘K étaient perdus (audit UI
+      // 2026-08-10, P1 #9). Le rAF passe après la peinture, donc après tout
+      // focus concurrent posé dans le même tick.
+      const raf = requestAnimationFrame(() => {
+        inputRef.current?.focus({ preventScroll: true });
+        inputRef.current?.select();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    if (previousActiveRef.current) {
       try {
         previousActiveRef.current.focus({ preventScroll: true });
       } catch {
@@ -128,6 +143,7 @@ export function CommandPalette(props: Props): ReactElement | null {
       }
       previousActiveRef.current = null;
     }
+    return undefined;
   }, [isOpen]);
 
   const sections: Section[] = useMemo(() => {
@@ -311,6 +327,7 @@ export function CommandPalette(props: Props): ReactElement | null {
         <div className="cc-palette-input-wrap">
           <span className="cc-palette-input-icon">⌘K</span>
           <input
+            ref={inputRef}
             className="cc-palette-input"
             type="text"
             autoFocus

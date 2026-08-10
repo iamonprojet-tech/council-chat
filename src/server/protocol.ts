@@ -16,6 +16,8 @@ export type ServerEvent =
       until: number;
     }
   | { type: "error"; message: string }
+  /** Titre dérivé du 1er message utilisateur (cf conversation_title.ts). */
+  | { type: "conversation.renamed"; conversationId: string; title: string }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {

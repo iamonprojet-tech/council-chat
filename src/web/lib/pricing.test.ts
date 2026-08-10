@@ -1,0 +1,96 @@
+// Audit UI 2026-08-10, P1 #8 — le compteur SESSION restait à $0.000 alors que
+// TOKENS montait. Deux causes :
+//   - le prompt utilisateur n'était jamais facturé (aucun tarif pour l'auteur
+//     « user »), donc un tour dont les réponses n'étaient pas encore arrivées
+//     coûtait 0 ;
+//   - 3 des 7 agents du conseil (deepseek_api, grok_api, minimax) n'avaient
+//     aucune entrée dans la table de tarifs → coût 0 en silence.
+
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import {
+  AGENT_RATES,
+  costsByAuthor,
+  messageCost,
+  promptCost,
+  totalSessionCost,
+  totalTokenCount,
+} from "./pricing.ts";
+import type { Message } from "./types.ts";
+
+function msg(over: Partial<Message>): Message {
+  return {
+    id: over.id ?? "m1",
+    conversation_id: "c1",
+    role: "assistant",
+    author_id: "claude",
+    author_name: "Claude",
+    tier: 1,
+    round: 0,
+    content: "x".repeat(400),
+    status: "done",
+    meta: {},
+    created_at: "2026-08-10T00:00:00.000Z",
+    ...over,
+  } as Message;
+}
+
+test("un prompt utilisateur seul coûte plus que zéro", () => {
+  // Le symptôme rapporté : TOKENS > 0 mais SESSION à $0.000.
+  const messages = [msg({ role: "user", author_id: "user", content: "x".repeat(60) })];
+
+  assert.ok(totalTokenCount(messages) > 0, "précondition : des tokens sont comptés");
+  assert.ok(totalSessionCost(messages) > 0, "un coût non nul doit être affiché");
+});
+
+test("le prompt est facturé une fois par agent qui répond", () => {
+  const prompt = msg({ id: "u", role: "user", author_id: "user", content: "x".repeat(400) });
+  const un = [prompt, msg({ id: "a", author_id: "claude", content: "" })];
+  const deux = [
+    prompt,
+    msg({ id: "a", author_id: "claude", content: "" }),
+    msg({ id: "b", author_id: "codex", content: "" }),
+  ];
+
+  const coutUn = promptCost(un);
+  const coutDeux = promptCost(deux);
+
+  assert.ok(coutUn > 0);
+  assert.ok(
+    coutDeux > coutUn,
+    "diffuser le même prompt à 2 agents doit coûter plus qu'à 1",
+  );
+});
+
+test("tous les agents du conseil en production sont tarifés", () => {
+  // Les 7 auteurs réellement présents en base de prod.
+  for (const id of ["claude", "codex", "deepseek_api", "gemini", "grok_api", "kimi", "minimax"]) {
+    assert.ok(AGENT_RATES[id], `tarif manquant pour ${id}`);
+    assert.ok(AGENT_RATES[id].output > 0, `tarif de sortie nul pour ${id}`);
+  }
+});
+
+test("un connecteur inconnu retombe sur un tarif non nul", () => {
+  const cost = messageCost(msg({ author_id: "connecteur-jamais-vu" }));
+  assert.ok(cost > 0, "un agent non tarifé ne doit pas paraître gratuit");
+});
+
+test("la somme par agent recompose le total de session", () => {
+  const messages = [
+    msg({ id: "u", role: "user", author_id: "user", content: "x".repeat(200) }),
+    msg({ id: "a", author_id: "claude", content: "y".repeat(800) }),
+    msg({ id: "b", author_id: "minimax", content: "z".repeat(600) }),
+  ];
+
+  const parAgent = Object.values(costsByAuthor(messages)).reduce((a, b) => a + b, 0);
+
+  assert.ok(
+    Math.abs(parAgent - totalSessionCost(messages)) < 1e-12,
+    `détail ${parAgent} ≠ total ${totalSessionCost(messages)}`,
+  );
+});
+
+test("un message en erreur n'est pas facturé", () => {
+  assert.equal(messageCost(msg({ status: "error" })), 0);
+});
