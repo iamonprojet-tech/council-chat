@@ -286,7 +286,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             <span className="bclaude__crumb-mode">{MODE_LABEL[props.mode] ?? props.mode}</span>
           </div>
 
-          <button className="bclaude__search" onClick={props.onOpenSearch}>
+          {/* Sous 480px le libellé et le badge ⌘K sont masqués en CSS : il ne
+              reste que la loupe, d'où le aria-label (audit UI #19). */}
+          <button
+            className="bclaude__search"
+            onClick={props.onOpenSearch}
+            aria-label="Rechercher"
+            title="Rechercher (⌘K)"
+          >
             <Search size={14} />
             <span>Rechercher…</span>
             <kbd>⌘K</kbd>
@@ -401,13 +408,39 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   );
 }
 
+/**
+ * Anneau de progression. `pathLength={100}` normalise la longueur du tracé :
+ * plus de circonférence à calculer, et l'arc se lit directement en pourcents.
+ * On anime `stroke-dashoffset` (une seule valeur numérique) et non
+ * `stroke-dasharray` (une liste) — l'anneau restait vide à 100 % (audit UI
+ * 2026-08-10, P3 #22).
+ */
 function Ring({ pct }: { pct: number }): React.ReactElement {
-  const r = 26, c = 2 * Math.PI * r;
+  const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(1, pct)) : 0;
   return (
-    <svg viewBox="0 0 64 64" width="56" height="56" style={{ transform: "rotate(-90deg)", flex: "none" }}>
-      <circle cx="32" cy="32" r={r} fill="none" stroke="var(--surface-3)" strokeWidth="5" />
-      <circle cx="32" cy="32" r={r} fill="none" stroke="var(--primary)" strokeWidth="5" strokeLinecap="round"
-        strokeDasharray={`${pct * c} ${c}`} style={{ transition: "stroke-dasharray 600ms var(--ease)" }} />
+    <svg
+      viewBox="0 0 64 64"
+      width="56"
+      height="56"
+      style={{ transform: "rotate(-90deg)", flex: "none" }}
+      role="img"
+      aria-label={`Santé ${Math.round(clamped * 100)} %`}
+    >
+      <circle cx="32" cy="32" r="26" fill="none" stroke="var(--surface-3)" strokeWidth="5" />
+      <circle
+        cx="32"
+        cy="32"
+        r="26"
+        fill="none"
+        stroke="var(--primary)"
+        strokeWidth="5"
+        // À 0 %, un cap arrondi dessinerait un point sur un anneau vide.
+        strokeLinecap={clamped === 0 ? "butt" : "round"}
+        pathLength={100}
+        strokeDasharray="100"
+        strokeDashoffset={100 - clamped * 100}
+        style={{ transition: "stroke-dashoffset 600ms var(--ease)" }}
+      />
     </svg>
   );
 }

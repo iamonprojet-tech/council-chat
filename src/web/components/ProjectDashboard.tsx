@@ -171,19 +171,25 @@ export function ProjectDashboard(): React.ReactElement {
         {visibleProjects.map(project => (
           <div key={project.id} className="bg-panel rounded-2xl border border-border overflow-hidden flex flex-col group hover:border-accent/30 transition-all">
             <div className="p-5 space-y-4 flex-1">
-              <div className="flex justify-between items-start gap-2">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+              {/* Le badge de statut partageait la ligne du titre : sur une
+                  carte étroite il ne laissait que « x » ou « bob (s… »
+                  (audit UI 2026-08-10, P3 #16/#17). Il a désormais sa propre
+                  ligne, le titre dispose de toute la largeur. */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
                     {project.name.charAt(0)}
                   </div>
-                  <div className="min-w-0">
-                    <h3 className="card-title font-semibold text-sm line-clamp-2" title={project.name}>{project.name}</h3>
-                    <div className="text-[10px] text-muted uppercase tracking-wider font-medium">{project.template_id || "Personnalisé"}</div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="card-title font-semibold text-sm line-clamp-2 break-words" title={project.name}>{project.name}</h3>
+                    <div className="text-[10px] text-muted uppercase tracking-wider font-medium truncate" title={project.template_id || "Personnalisé"}>
+                      {project.template_id || "Personnalisé"}
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft shrink-0" style={{ whiteSpace: "nowrap" }}>
+                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft self-start w-fit max-w-full" style={{ whiteSpace: "nowrap" }}>
                   {getStatusIcon(project.status)}
-                  <span className="text-[10px] font-semibold uppercase" style={{ whiteSpace: "nowrap" }}>{getStatusLabel(project.status)}</span>
+                  <span className="text-[10px] font-semibold uppercase">{getStatusLabel(project.status)}</span>
                 </div>
               </div>
 
@@ -207,17 +213,17 @@ export function ProjectDashboard(): React.ReactElement {
               </div>
             </div>
 
-            <div className="p-4 bg-panel-2 border-t border-border flex gap-2">
+            <div className="p-4 bg-panel-2 border-t border-border flex flex-wrap gap-2">
               {/* Icône Info et non ExternalLink : la vue détail s'ouvre dans
                   l'app, elle n'a jamais ouvert d'onglet (audit UI #2). */}
               <button
-                className="btn btn--sm flex-1 flex items-center justify-center gap-2"
+                className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
                 onClick={() => setDetailId(project.id)}
               >
                 Voir détails <Info size={12} />
               </button>
               {project.status === 'failed' && (
-                <button className="btn btn--sm flex-1 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
+                <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
                   <Play size={12} /> Reprendre
                 </button>
               )}

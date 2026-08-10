@@ -849,10 +849,33 @@
    5. ONGLETS « RÉGLAGES / MÉMOIRE / CONNECTEURS (admin) »
    Conteneurs de page : on respire (largeur de lecture, padding haut).
    ════════════════════════════════════════════════════════════════════════ */
-.bclaude .drawer__body { padding: 24px 28px 56px !important; max-width: 760px; margin: 0 auto; }
+/* Mise en page asymétrique + champ project_path coupé (audit UI 2026-08-10,
+   P3 #21). `.drawer` est un conteneur flex EN COLONNE : y poser
+   `margin-left/right: auto` sans largeur fait rétrécir l'enfant à son contenu
+   au lieu de l'étirer (les marges auto absorbent l'espace de l'axe croisé et
+   annulent le `stretch` par défaut). D'où un en-tête large de 181px, un
+   stepper de 332px et un corps de 268px dans un drawer de 760px — mesuré au
+   navigateur. `width: 100%` rétablit l'étirement ; `max-width` + marges auto
+   ne servent plus qu'à centrer au-delà de 760px. */
+.bclaude .drawer__head,
+.bclaude .drawer__body,
+.bclaude .wo-stepper {
+  width: 100%;
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.bclaude .drawer__body { padding: 24px 28px 56px !important; }
+.bclaude .wo-stepper { padding: 14px 28px !important; background: transparent; }
 .bclaude .drawer__head {
-  padding: 18px 28px !important; font-family: var(--serif);
+  padding: 18px 28px !important;
   font-size: 16px; font-weight: 600; letter-spacing: -0.005em;
+}
+
+/* Chemin de projet : police monospace et pleine largeur de colonne — le champ
+   coupait le chemin, qu'on doit pouvoir relire en entier avant de lancer. */
+.bclaude .field input[placeholder^="/"] {
+  font-family: var(--font-mono); font-size: 12.5px; width: 100%;
 }
 .bclaude .connectors-admin { padding: 28px 32px 56px !important; max-width: 920px; }
 
@@ -1093,9 +1116,22 @@
 .bclaude .cc-terminal--open .cc-terminal__toggle { color: #8a8a96; }
 .bclaude .cc-terminal__body, .bclaude .cc-terminal__xterm { background: #0d0d14; }
 .bclaude .cc-terminal__placeholder { color: #8a8a96; }
-/* réserver l'espace de la barre repliée (32px) pour ne rien masquer */
-.bclaude__scroll, .bclaude__panel-wrap, .bclaude__sys { padding-bottom: 36px; }
-.bclaude__dock { padding-bottom: 44px; }
+/* Le drawer terminal est en `position: fixed` : déplié, il recouvrait le
+   composer (audit UI 2026-08-10, P3 #18). `--boby-terminal-h` est publiée par
+   TerminalPanel via un ResizeObserver — on réserve donc sa hauteur RÉELLE,
+   repliée (32px) comme dépliée. Le repli sert de valeur par défaut au cas où
+   le panneau n'est pas monté.
+
+   La réserve est posée sur la COLONNE (`__main`, `__sys`), pas sur le dock :
+   le dock est un enfant flex `flex: none`, sa hauteur ne fait que grandir, et
+   son padding le poussait hors du conteneur au lieu de le remonter — mesuré
+   au navigateur : dock 400→946 pour un viewport de 900. Sur la colonne, la
+   zone de scroll (`flex: 1`) absorbe la réserve et le composer remonte. */
+.bclaude__main, .bclaude__sys {
+  padding-bottom: calc(var(--boby-terminal-h, 32px) + 8px);
+  box-sizing: border-box;
+}
+.bclaude__dock { padding-bottom: 14px; }
 
 /* ════════════════════════════════════════════════════════════════════════
    UNIFICATION claude.ai : MÊME police + MÊME colonne centrée partout.
@@ -1325,10 +1361,17 @@
   font-feature-settings: normal;
 }
 
-/* SERIF = uniquement wordmark + hero. Tout le reste en sans (Hanken Grotesk). */
+/* SERIF = uniquement wordmark + hero. Tout le reste en sans (Hanken Grotesk).
+   Trois titres échappaient encore à la règle — l'en-tête des tiroirs
+   (Réglages, Ordres de travail), le H1 de Mémoire et celui de Connecteurs —
+   d'où des titres serif sur certains écrans seulement
+   (audit UI 2026-08-10, P3 #20). */
 .bclaude .serif,
 .bclaude .bclaude__card-t,
 .bclaude .bclaude__crumbs b,
+.bclaude .drawer__head,
+.bclaude .bclaude__panel-wrap header > h1,
+.bclaude .connectors-admin > header h1,
 .bclaude .bclaude__ring-num { font-family: var(--font-sans); letter-spacing: normal; }
 .bclaude .bclaude__hero-h,
 .bclaude .bclaude__hero-sub,
@@ -1520,6 +1563,35 @@
   .bclaude__nav-item { height: auto; min-height: 44px; }
   .bclaude .chip { min-height: 44px; display: inline-flex; align-items: center; }
   .bclaude .codeblock__copy { min-height: 36px; padding: 6px 10px; }
+}
+
+/* ── Header mobile (audit UI 2026-08-10, P3 #19) ────────────────────────────
+   Le raccourci ⌘K n'existe pas au doigt : sous 768px le badge ne fait
+   qu'occuper la place et venait chevaucher l'icône stats. */
+@media (max-width: 768px) {
+  .bclaude__search kbd { display: none; }
+}
+
+/* Sous 480px, la barre de recherche se réduisait à une pilule vide (le
+   libellé était entièrement ellipsé) et donc illisible. On assume l'icône :
+   une loupe, cible tactile pleine, qui ouvre la palette en plein écran. */
+@media (max-width: 480px) {
+  .bclaude__search {
+    flex: none; width: 44px; height: 44px; padding: 0;
+    justify-content: center; margin: 0; max-width: none;
+  }
+  .bclaude__search span { display: none; }
+  .bclaude__search svg { width: 18px; height: 18px; }
+  .bclaude__crumbs { min-width: 0; flex: 1; }
+  .bclaude__crumb-proj { max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Palette en plein écran : à cette largeur, une carte flottante à 14vh du
+     haut laisse trois résultats visibles au-dessus du clavier virtuel. */
+  .cc-palette-backdrop { padding-top: 0; }
+  .cc-palette {
+    width: 100%; max-width: none; height: 100%; max-height: none;
+    border-radius: 0; border-left: 0; border-right: 0;
+  }
 }
 
 /* ── EditorPanel : 3 colonnes desktop → empilées en mobile ──────────────────
