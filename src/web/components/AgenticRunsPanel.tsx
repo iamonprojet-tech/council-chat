@@ -84,16 +84,25 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
   const [err, setErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
+  // Plafond réellement appliqué côté serveur : les runs mouraient « plafond
+  // itérations » sans qu'on sache à combien (audit UI 2026-08-10, P4 #26).
+  const [maxIterations, setMaxIterations] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
       const r = await fetch("/api/agentic/runs?limit=100");
-      const j = (await r.json()) as { ok?: boolean; runs?: RunSummary[]; error?: string };
+      const j = (await r.json()) as {
+        ok?: boolean;
+        runs?: RunSummary[];
+        error?: string;
+        default_max_iterations?: number;
+      };
       if (!j.ok) {
         setErr(j.error ?? "chargement échoué");
         return;
       }
       setRuns(j.runs ?? []);
+      if (typeof j.default_max_iterations === "number") setMaxIterations(j.default_max_iterations);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -133,6 +142,29 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
         });
         const j = (await r.json()) as { ok?: boolean; error?: string };
         if (!j.ok && j.error) setErr(j.error);
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(null);
+        await load();
+      }
+    },
+    [load],
+  );
+
+  // Relance : on repart du MÊME objectif, dans une nouvelle conversation
+  // agentique côté serveur. Le run d'origine reste intact pour comparaison.
+  const relaunch = useCallback(
+    async (run: RunSummary) => {
+      setBusy(run.id);
+      try {
+        const r = await fetch("/api/agentic/run", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ goal: run.goal, test_mode: run.test_mode }),
+        });
+        const j = (await r.json()) as { ok?: boolean; error?: string };
+        if (j.ok === false) setErr(j.error ?? `Relance refusée (HTTP ${r.status})`);
       } catch (e) {
         setErr(e instanceof Error ? e.message : String(e));
       } finally {
@@ -214,13 +246,24 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
               </div>
               <div className="wf-banner__meta">
                 <span className="wf-banner__stats">
-                  {st.label} · {run.iterations} itér · {run.tool_calls} appel{run.tool_calls > 1 ? "s" : ""}
+                  {st.label} · {run.iterations}
+                  {maxIterations !== null ? ` / ${maxIterations}` : ""} itér ·{" "}
+                  {run.tool_calls} appel{run.tool_calls > 1 ? "s" : ""}
                   {run.test_mode ? " · dry-run" : ""}
                 </span>
                 <span className="wf-banner__summary" style={{ opacity: 0.7 }}>
                   {run.model}
                 </span>
               </div>
+
+              {/* Un run qui meurt au plafond n'expliquait rien. */}
+              {run.status === "max_iterations" && (
+                <div className="wf-banner__summary" style={{ marginTop: 6, opacity: 0.85 }}>
+                  Arrêté au plafond de {maxIterations ?? run.iterations} itérations sans avoir
+                  conclu. Relance avec un objectif plus étroit, ou vérifie que les outils
+                  nécessaires sont bien activés pour la conversation.
+                </div>
+              )}
 
               {run.error && <div className="wf-banner__err">{run.error}</div>}
               {run.final_text && !isPaused && (
@@ -265,6 +308,22 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                     </button>
                   </div>
                 </>
+              )}
+
+              {/* Relance : disponible sur tout run terminé, quel qu'en soit
+                  le motif d'arrêt (audit UI 2026-08-10, P4 #26). */}
+              {["max_iterations", "error", "aborted", "done", "cost_exceeded"].includes(run.status) && (
+                <div className="wf-banner__actions">
+                  <button
+                    disabled={busy === run.id}
+                    onClick={() => void relaunch(run)}
+                    title="Relancer le même objectif dans un nouveau run"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    {busy === run.id ? "Relance…" : "Relancer"}
+                  </button>
+                </div>
               )}
 
               {isOpen && (

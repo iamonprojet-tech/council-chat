@@ -227,7 +227,10 @@ export function MemoryPage(): React.ReactElement {
         gap: 12, marginBottom: 20,
       }}>
         <StatCard label="Chunks indexés" value={stats?.total_chunks ?? "—"} />
-        <StatCard label="Statut" value={stats?.indexing ? "Indexation…" : "En attente"} />
+        {/* « En attente » s'affichait dès que l'indexeur n'était pas en train
+            de tourner — c'est-à-dire presque toujours, index complet compris
+            (audit UI 2026-08-10, P4 #27). On dit maintenant l'état réel. */}
+        <StatCard label="Statut" value={memoryStatusLabel(stats)} />
         <StatCard label="FTS5" value={stats?.fts_available ? "active" : "fallback LIKE"} />
         <StatCard label="Mémoire V2" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
         <StatCard
@@ -345,6 +348,20 @@ export function MemoryPage(): React.ReactElement {
       </section>
     </div>
   );
+}
+
+/**
+ * État réel de l'index mémoire. `indexing` ne dit que « l'indexeur tourne en ce
+ * moment » : l'afficher comme « En attente » le reste du temps laissait croire
+ * que rien n'était indexé, alors que FTS5 servait déjà des milliers de chunks
+ * (audit UI 2026-08-10, P4 #27).
+ */
+export function memoryStatusLabel(stats: Stats | null): string {
+  if (!stats) return "—";
+  if (stats.indexing) return "Indexation…";
+  if (!stats.enabled) return "Désactivée";
+  if (stats.total_chunks > 0) return "Indexé";
+  return "Vide — jamais indexé";
 }
 
 function StatCard({ label, value, onClick }: {

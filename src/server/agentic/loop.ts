@@ -135,7 +135,8 @@ export interface ResumeOptions {
   recorder?: RunRecorder;
 }
 
-const DEFAULT_MAX_ITERATIONS = 8;
+/** Exporté pour que l'UI puisse afficher le plafond réellement appliqué. */
+export const DEFAULT_MAX_ITERATIONS = 8;
 const DEFAULT_MAX_TOOL_CALLS = 24;
 const TOOL_RESULT_CHAR_CAP = 8000;
 

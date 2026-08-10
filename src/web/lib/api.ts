@@ -5,11 +5,19 @@ import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts
 // erreur HTTP — renvoie un objet { error } que l'UI sait afficher.
 async function readJson<T>(r: Response): Promise<T> {
   const text = await r.text();
+  let parsed: unknown;
   try {
-    return JSON.parse(text) as T;
+    parsed = JSON.parse(text);
   } catch {
-    return { error: `Réponse non-JSON du serveur (HTTP ${r.status})` } as T;
+    return { error: `Réponse non-JSON du serveur (HTTP ${r.status})`, httpStatus: r.status } as T;
   }
+  // Le code HTTP était perdu ici : l'UI ne pouvait afficher que « Test
+  // échoué », sans le distinguer d'un 404, d'un 502 ou d'un timeout
+  // (audit UI 2026-08-10, P4 #23). On l'attache à la réponse.
+  if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+    (parsed as Record<string, unknown>).httpStatus = r.status;
+  }
+  return parsed as T;
 }
 async function jget<T>(url: string): Promise<T> {
   return readJson<T>(await fetch(url, { credentials: "same-origin" }));
@@ -65,7 +73,7 @@ export const api = {
   whoami: () =>
     jget<{ authenticated: boolean; sessionId?: string; expiresAt?: string }>("/api/auth/whoami"),
   login: (token: string) =>
-    jpost<{ ok: boolean; error?: string }>("/api/auth/login", { token }),
+    jpost<{ ok: boolean; error?: string; message?: string }>("/api/auth/login", { token }),
   logout: () => jpost<{ ok: boolean }>("/api/auth/logout"),
   audit: () => jget<{ events: Array<{ id: string; ts: string; kind: string; actor: string; payload: Record<string, unknown> }> }>("/api/audit"),
 
@@ -146,8 +154,26 @@ export const api = {
   listMcpServers: () => jget<{ servers: import("./types.ts").McpServer[] }>("/api/mcp/servers"),
   addMcpServer: (body: { name: string; transport: "http" | "stdio"; endpoint: string; auth_token?: string }) =>
     jpost<{ ok: boolean; server: import("./types.ts").McpServer }>("/api/mcp/servers", body),
-  testMcpServer: (id: string) => jpost<{ ok: boolean; health: { ok: boolean; detail?: string } }>(`/api/mcp/servers/${id}/test`),
-  refreshMcpTools: (id: string) => jpost<{ ok: boolean; tools_count: number }>(`/api/mcp/servers/${id}/refresh`),
+  // Forme RÉELLE renvoyée par le serveur (cf mcp/external/routes.ts). Le type
+  // annonçait `{ health: { ok, detail } }`, un objet que le backend n'a jamais
+  // envoyé : lire `res.health.detail` levait une TypeError et le toast de
+  // succès ne s'affichait jamais (audit UI 2026-08-10, P4 #23).
+  testMcpServer: (id: string) =>
+    jpost<{
+      ok: boolean;
+      server_id?: string;
+      tools_count?: number;
+      error?: string;
+      elapsed_ms?: number;
+      timed_out?: boolean;
+      httpStatus?: number;
+    }>(`/api/mcp/servers/${id}/test`),
+  // Le chemin appelé était `/refresh`, la route s'appelle `/refresh-tools` :
+  // le bouton « Actualiser » partait en 404 sans rien dire.
+  refreshMcpTools: (id: string) =>
+    jpost<{ ok: boolean; error?: string; httpStatus?: number; discovery?: { count?: number } }>(
+      `/api/mcp/servers/${id}/refresh-tools`,
+    ),
   deleteMcpServer: async (id: string) =>
     readJson<{ ok: boolean }>(await fetch(`/api/mcp/servers/${id}`, { method: "DELETE", credentials: "same-origin" })),
 

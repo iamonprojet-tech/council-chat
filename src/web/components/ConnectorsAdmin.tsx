@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
 import { mcpStatusBadge } from "../lib/mcp_status.ts";
+import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import {
   Plus,
   RefreshCw,
@@ -150,12 +151,13 @@ export function ConnectorsAdmin(): React.ReactElement {
       res.ok ? (
         <span className="inline-flex items-center gap-1.5">
           <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
-          Test réussi : {res.health.detail || "OK"}
+          Test réussi : {res.tools_count ?? 0} outil(s)
+          {typeof res.elapsed_ms === "number" ? ` en ${(res.elapsed_ms / 1000).toFixed(1)} s` : ""}
         </span>
       ) : (
         <span className="inline-flex items-center gap-1.5">
           <XCircle size={14} style={{ color: "var(--danger)" }} />
-          Test échoué
+          {formatApiError(`Test du serveur ${id}`, res)}
         </span>
       )
     );
@@ -163,7 +165,15 @@ export function ConnectorsAdmin(): React.ReactElement {
   };
 
   const handleRefreshMcp = async (id: string) => {
-    await api.refreshMcpTools(id);
+    const res = await api.refreshMcpTools(id);
+    if (!isApiOk(res)) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Actualisation de ${id}`, res)}
+        </span>,
+      );
+    }
     fetchData();
   };
 

@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { Save, Sparkles, Check, X, File, Folder } from "lucide-react";
+import { Save, Sparkles, Check, X, File, Folder, FilePlus } from "lucide-react";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 
@@ -264,6 +264,34 @@ export function EditorPanel() {
 
   const onChangeCode = useCallback((v: string) => { setCode(v); setDirty(true); }, []);
 
+  // Création de fichier (audit UI 2026-08-10, P4 #24). Le backend accepte déjà
+  // un chemin imbriqué (« src/lib/util.ts ») et crée les dossiers manquants,
+  // donc un simple champ de chemin suffit à construire une arborescence.
+  const createFile = useCallback(async () => {
+    const raw = window.prompt(
+      "Chemin du nouveau fichier (les dossiers manquants sont créés) :",
+      "nouveau.ts",
+    );
+    const path = raw?.trim();
+    if (!path) return;
+    if (dirty && !window.confirm("Le fichier ouvert a des modifications non sauvées. Continuer ?")) {
+      return;
+    }
+    try {
+      await api("/api/editor/file", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path, content: "" }),
+      });
+      await refreshTree();
+      await openFile(path);
+      setStatus(`Créé : ${path}`);
+    } catch (e) {
+      // Le serveur refuse les extensions non texte, les dotfiles et toute
+      // sortie de workspace : on relaie sa raison telle quelle.
+      setStatus(`Création KO : ${(e as Error).message}`);
+    }
+  }, [dirty, refreshTree, openFile]);
+
   const save = useCallback(async () => {
     if (!openPath) return;
     try {
@@ -297,7 +325,16 @@ export function EditorPanel() {
     <div className="editor-panel">
       {/* Arborescence */}
       <div className="editor-panel__tree">
-        <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 14 }}>Éditeur boby</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+          <span style={{ fontWeight: 600, fontSize: 14 }}>Éditeur boby</span>
+          <button
+            onClick={createFile}
+            style={{ ...btn, marginLeft: "auto", padding: "3px 8px" }}
+            title="Créer un fichier (chemin imbriqué accepté)"
+          >
+            <FilePlus size={14} /> Nouveau
+          </button>
+        </div>
         <FileTree nodes={tree} openPath={openPath} onOpen={openFile} />
       </div>
 

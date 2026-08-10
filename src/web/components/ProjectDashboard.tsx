@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
+import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
 import {
   Rocket,
@@ -13,8 +14,20 @@ import {
   Search,
   ChevronRight,
   Eye,
-  EyeOff
+  EyeOff,
+  Filter,
+  ArrowUpDown,
+  Archive
 } from "lucide-react";
+
+const STATUS_LABELS: Record<string, string> = {
+  idle: "En attente",
+  planning: "Planification",
+  building: "Construction",
+  review: "Revue",
+  deployed: "Déployé",
+  failed: "Échec",
+};
 
 export function ProjectDashboard(): React.ReactElement {
   const [projects, setProjects] = useState<ProjectV2[]>([]);
@@ -28,6 +41,9 @@ export function ProjectDashboard(): React.ReactElement {
   const [busy, setBusy] = useState(false);
   const [showTests, setShowTests] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | ProjectV2["status"]>("all");
+  const [sortBy, setSortBy] = useState<"recent" | "oldest" | "name">("recent");
+  const [pendingArchive, setPendingArchive] = useState<ProjectV2 | null>(null);
 
   // Heuristique : runs éphémères / eval / test à masquer par défaut (données réelles non pérennes).
   // `Crée (à|un) la racine` ne matchait AUCUN projet réel — le libellé produit
@@ -36,8 +52,24 @@ export function ProjectDashboard(): React.ReactElement {
   const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|^Engine —|à la racine|VERIF_LIVE|DEMO\.md|^PR\d+[ -]|^PostMerge|smoke|^FooDup$/i;
   const isTestProject = (project: ProjectV2): boolean => TEST_PROJECT_RE.test(project.name ?? "");
 
-  const visibleProjects = showTests ? projects : projects.filter((p) => !isTestProject(p));
   const hiddenTestCount = projects.length - projects.filter((p) => !isTestProject(p)).length;
+
+  const visibleProjects = (showTests ? projects : projects.filter((p) => !isTestProject(p)))
+    .filter((p) => statusFilter === "all" || p.status === statusFilter)
+    .slice()
+    .sort((a, b) => {
+      if (sortBy === "name") return (a.name ?? "").localeCompare(b.name ?? "", "fr");
+      const ta = new Date(a.created_at).getTime();
+      const tb = new Date(b.created_at).getTime();
+      return sortBy === "oldest" ? ta - tb : tb - ta;
+    });
+
+  // Comptage par statut : un filtre qui ne mène qu'à du vide n'aide personne.
+  const statusCounts = (showTests ? projects : projects.filter((p) => !isTestProject(p)))
+    .reduce<Record<string, number>>((acc, p) => {
+      acc[p.status] = (acc[p.status] ?? 0) + 1;
+      return acc;
+    }, {});
 
   const fetchData = async () => {
     setLoading(true);
@@ -96,6 +128,19 @@ export function ProjectDashboard(): React.ReactElement {
     fetchData();
   };
 
+  // Archivage et non suppression : l'opération est RÉVERSIBLE (archived_at,
+  // le projet sort simplement de la liste) et ne détruit ni sa mémoire, ni ses
+  // patches, ni ses ordres de travail. La suppression définitive passe par
+  // scripts/purge-test-projects.mjs, sous contrôle humain.
+  const handleArchive = async (project: ProjectV2) => {
+    const res = await api.archiveProject(project.id);
+    if (!isApiOk(res)) {
+      setLaunchError(formatApiError(`Archivage de « ${project.name} »`, res));
+    }
+    setPendingArchive(null);
+    fetchData();
+  };
+
   const getStatusIcon = (status: ProjectV2["status"]) => {
     switch (status) {
       case "idle": return <Clock size={16} className="text-muted" />;
@@ -108,14 +153,6 @@ export function ProjectDashboard(): React.ReactElement {
     }
   };
 
-  const STATUS_LABELS: Record<string, string> = {
-    idle: "En attente",
-    planning: "Planification",
-    building: "Construction",
-    review: "Revue",
-    deployed: "Déployé",
-    failed: "Échec",
-  };
   const getStatusLabel = (status: ProjectV2["status"]) => STATUS_LABELS[status] ?? status;
 
   if (loading) return <div className="p-8 text-muted">Chargement du tableau de bord...</div>;
@@ -152,6 +189,50 @@ export function ProjectDashboard(): React.ReactElement {
           </button>
         </div>
       </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-xs text-muted">
+          <Filter size={14} aria-hidden="true" />
+          <span className="sr-only">Filtrer par statut</span>
+          <select
+            className="bg-cc-bg-deep border border-border rounded-lg px-2 py-1.5 text-sm"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            aria-label="Filtrer par statut"
+          >
+            <option value="all">Tous les statuts</option>
+            {Object.keys(STATUS_LABELS).map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABELS[s]}{statusCounts[s] ? ` (${statusCounts[s]})` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs text-muted">
+          <ArrowUpDown size={14} aria-hidden="true" />
+          <span className="sr-only">Trier</span>
+          <select
+            className="bg-cc-bg-deep border border-border rounded-lg px-2 py-1.5 text-sm"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label="Trier les projets"
+          >
+            <option value="recent">Plus récents d'abord</option>
+            <option value="oldest">Plus anciens d'abord</option>
+            <option value="name">Nom (A→Z)</option>
+          </select>
+        </label>
+        <span className="text-xs text-muted">
+          {visibleProjects.length} projet{visibleProjects.length > 1 ? "s" : ""} affiché
+          {visibleProjects.length > 1 ? "s" : ""}
+        </span>
+      </div>
+
+      {launchError && !showLaunchModal && (
+        <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+          {launchError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {visibleProjects.length === 0 && (
@@ -227,10 +308,44 @@ export function ProjectDashboard(): React.ReactElement {
                   <Play size={12} /> Reprendre
                 </button>
               )}
+              <button
+                className="btn btn--sm btn--ghost px-2 text-red hover:bg-red/10"
+                onClick={() => setPendingArchive(project)}
+                title="Archiver ce projet (réversible)"
+                aria-label={`Archiver le projet ${project.name}`}
+              >
+                <Archive size={14} />
+              </button>
             </div>
           </div>
         ))}
       </div>
+
+      {pendingArchive && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmer l'archivage"
+        >
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 className="text-lg font-semibold">Archiver ce projet ?</h3>
+            <p className="text-sm text-muted break-words">
+              « {pendingArchive.name} » sortira de la liste. Sa mémoire, ses patches et
+              ses ordres de travail sont conservés — l'opération est réversible.
+            </p>
+            <div className="flex gap-3 pt-2">
+              <button className="btn flex-1" onClick={() => setPendingArchive(null)}>Annuler</button>
+              <button
+                className="btn btn--primary flex-1"
+                onClick={() => handleArchive(pendingArchive)}
+              >
+                Archiver
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {detailId && (
         <ProjectDetail

@@ -12,7 +12,12 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { randomUUID } from "node:crypto";
-import { runAgenticLoop, resumeAgenticLoop, type LoopDispatchFn } from "./loop.ts";
+import {
+  runAgenticLoop,
+  resumeAgenticLoop,
+  DEFAULT_MAX_ITERATIONS,
+  type LoopDispatchFn,
+} from "./loop.ts";
 import { resolveDriver } from "./driver.ts";
 import { enableAgenticToolServers } from "./enable_servers.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
@@ -115,7 +120,10 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     const q = req.query as { limit?: string };
     const limit = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 50;
     const runs = listRuns(userIdFromReq(req), limit).map(toSummary);
-    return reply.send({ ok: true, runs });
+    // Le plafond d'itérations n'était exposé nulle part : un run mourait en
+    // « plafond itérations » sans que l'UI puisse dire à combien
+    // (audit UI 2026-08-10, P4 #26).
+    return reply.send({ ok: true, runs, default_max_iterations: DEFAULT_MAX_ITERATIONS });
   });
 
   app.get("/api/agentic/runs/:id", async (req: FastifyRequest, reply: FastifyReply) => {
