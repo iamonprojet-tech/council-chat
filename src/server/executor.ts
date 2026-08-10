@@ -167,6 +167,34 @@ export function pruneMissingAllowedRoots(): string[] {
   return removed;
 }
 
+/**
+ * Amorce l'allowlist au boot quand elle est VIDE. Sans ça, une installation
+ * fraîche (ou une base dont le setting a été vidé) présente un formulaire
+ * d'ordre de travail pré-rempli sur le dossier boby, laisse générer le work
+ * order, puis échoue au run sur « Aucun dossier autorisé » — audit UI
+ * 2026-08-10, P0 #1.
+ *
+ * Strictement additif et non destructif :
+ *  - no-op dès qu'une racine existe (env ou setting) : on n'écrase jamais une
+ *    configuration posée par un humain ;
+ *  - la racine amorcée est le dossier d'exécution du serveur, c'est-à-dire
+ *    exactement le chemin que l'UI pré-remplit ;
+ *  - n'ouvre aucune capacité nouvelle : `startExecution` exige toujours un work
+ *    order au statut `approved` (validation humaine) et, en production,
+ *    l'executor hôte reste refusé sans override explicite.
+ *
+ * Désactivable par `BOBY_EXECUTOR_SEED_ROOTS=0`.
+ */
+export function seedAllowedRootsAtBoot(cwd: string = process.cwd()): string[] {
+  if (process.env.BOBY_EXECUTOR_SEED_ROOTS === "0") return [];
+  if (allowedRoots().length > 0) return [];
+  const root = realPath(cwd);
+  if (!root) return [];
+  addAllowedRoot(root);
+  insertAuditEvent("executor.allowlist.seed", "system", { path: root });
+  return [root];
+}
+
 /** realpath (résout les symlinks) ; null si le chemin n'existe pas. */
 function realPath(p: string): string | null {
   try {

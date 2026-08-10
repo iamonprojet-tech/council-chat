@@ -4,8 +4,10 @@
 //   GET    /api/terminal/status            — flags d'activation
 //   GET    /ws/terminal/:sessionId         — bridge stdio bash ↔ navigateur
 //
-// Gating : BOBY_TERMINAL_ENABLED=1. Si off, ni REST ni WS ne sont
-// enregistrés (404 propre).
+// Gating : BOBY_TERMINAL_ENABLED=1. Si off, la session REST et le WS ne sont
+// pas enregistrés — mais `/api/terminal/status` l'est TOUJOURS, sinon l'UI
+// reçoit un 404 opaque et affiche « active BOBY_TERMINAL_ENABLED=1 » alors que
+// la vraie cause peut être tout autre (audit UI 2026-08-10, P0 #4).
 //
 // Auth : `/api/terminal/*` est protégé par le hook global onRequest. Pour
 // le WS, on duplique le check (cookie session + origin) comme `/ws`.
@@ -45,9 +47,23 @@ export function registerTerminalRoutes(
   app: FastifyInstance,
   deps: TerminalRouteDeps,
 ): void {
+  // -------------------------------------------------------------------------
+  // GET /api/terminal/status — TOUJOURS enregistrée (activée ou non).
+  // -------------------------------------------------------------------------
+  app.get("/api/terminal/status", async () => {
+    const reason = terminalDisabledReason();
+    return {
+      ok: true,
+      enabled: reason === null,
+      reason,
+      dangerousAllowed:
+        reason === null && process.env.BOBY_TERMINAL_ALLOW_DANGEROUS === "1",
+    };
+  });
+
   if (!isTerminalEnabled()) {
     app.log.info({
-      msg: "[terminal] terminal routes NOT registered",
+      msg: "[terminal] terminal session routes NOT registered",
       reason: terminalDisabledReason(),
     });
     return;
@@ -76,15 +92,6 @@ export function registerTerminalRoutes(
       return reply.code(500).send({ ok: false, error: String(err) });
     }
   });
-
-  // -------------------------------------------------------------------------
-  // GET /api/terminal/status
-  // -------------------------------------------------------------------------
-  app.get("/api/terminal/status", async () => ({
-    ok: true,
-    enabled: true,
-    dangerousAllowed: process.env.BOBY_TERMINAL_ALLOW_DANGEROUS === "1",
-  }));
 
   // -------------------------------------------------------------------------
   // GET /ws/terminal/:sessionId

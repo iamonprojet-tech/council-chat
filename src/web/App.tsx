@@ -116,6 +116,8 @@ export function App(): React.ReactElement {
 
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
+  // Incrémenté pour redonner le focus au composer (création de conversation).
+  const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
   // Mission e2e — compteur bumpé à chaque event WS `engine.phase` : le panneau
   // Moteur recharge immédiatement (au lieu d'attendre le polling 8s).
@@ -233,6 +235,12 @@ export function App(): React.ReactElement {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       setConversationId(conv.id);
       setMessages([]);
+      // La conversation était bien créée (200) mais la vue restait sur l'écran
+      // courant : depuis Réglages, la frappe suivante partait dans le champ
+      // « dossier autorisé » (audit UI 2026-08-10, P0 #3). On bascule sur
+      // Discussions et on redonne le focus au composer.
+      setActiveNav("chats");
+      setDrawer(null);
       if (currentProject?.root_path) {
         await api.setContext(conv.id, currentProject.root_path);
         setContextPathState(currentProject.root_path);
@@ -240,6 +248,7 @@ export function App(): React.ReactElement {
         setContextPathState(null);
       }
       await reloadConversations();
+      setComposerFocusSignal((n) => n + 1);
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
@@ -942,6 +951,7 @@ export function App(): React.ReactElement {
           onStop={stopDiscussion}
           onSetContext={setContext}
           onCommand={handleCommand}
+          composerFocusSignal={composerFocusSignal}
           tokenCount={tokenCount}
           sessionCost={sessionCost}
           wsConnected={connected}
@@ -1198,6 +1208,7 @@ export function App(): React.ReactElement {
             onStop={stopDiscussion}
             onSetContext={setContext}
             onCommand={handleCommand}
+            focusSignal={composerFocusSignal}
           />
           <AgentBar
             connectors={connectors}

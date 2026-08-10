@@ -80,6 +80,8 @@ export interface ClaudeShellProps {
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
   onCommand: (cmd: string, args?: string) => void;
+  /** Relayé au Composer : focus la saisie après création de conversation. */
+  composerFocusSignal?: number;
   tokenCount: number;
   sessionCost: number;
   wsConnected: boolean;
@@ -338,6 +340,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onStop={props.onStop}
                   onSetContext={props.onSetContext}
                   onCommand={props.onCommand}
+                  focusSignal={props.composerFocusSignal}
                 />
               </div>
             </div>

@@ -25,6 +25,12 @@ interface Props {
   onStop: () => void;
   onSetContext?: (path: string) => Promise<void>;
   onCommand?: (cmd: string, args?: string) => void;
+  /**
+   * Compteur : toute incrémentation redonne le focus à la zone de saisie.
+   * Utilisé après la création d'une conversation, sinon la frappe suivante
+   * part dans le champ de l'écran précédent (audit UI 2026-08-10, P0 #3).
+   */
+  focusSignal?: number;
 }
 
 const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
@@ -46,6 +52,15 @@ export function Composer(props: Props): React.ReactElement {
   const [menuIndex, setMenuIndex] = useState(0);
   const [dragActive, setDragActive] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const { focusSignal } = props;
+  useEffect(() => {
+    if (!focusSignal) return;
+    // rAF : le composer vient peut-être d'être (re)monté par un changement de
+    // vue, le nœud n'est pas encore focusable au moment de l'effet.
+    const raf = requestAnimationFrame(() => textareaRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [focusSignal]);
 
   const mentions = [
     { id: "tous", name: "@Tous", desc: "Sélectionner tous les participants", icon: Users, connectorId: null },

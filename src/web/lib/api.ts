@@ -15,7 +15,13 @@ async function jget<T>(url: string): Promise<T> {
   return readJson<T>(await fetch(url, { credentials: "same-origin" }));
 }
 async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<T> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
+  // Sans corps, on N'ENVOIE PAS `content-type: application/json` : Fastify
+  // rejette alors la requête en 400 FST_ERR_CTP_EMPTY_JSON_BODY avant même
+  // d'atteindre le handler. C'était la cause des « Test échoué » sur
+  // /api/mcp/servers/:id/test et de tous les POST sans payload
+  // (logout, health, refresh, resume…) — audit UI 2026-08-10, P0 #5.
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
   if (idemKey) headers["idempotency-key"] = idemKey;
   return readJson<T>(
     await fetch(url, {
@@ -135,7 +141,7 @@ export const api = {
         health: { ok: boolean; detail?: string };
       }>;
     }>("/api/mcp/servers"),
-  
+
   // Codex MCP servers management
   listMcpServers: () => jget<{ servers: import("./types.ts").McpServer[] }>("/api/mcp/servers"),
   addMcpServer: (body: { name: string; transport: "http" | "stdio"; endpoint: string; auth_token?: string }) =>
@@ -155,9 +161,36 @@ export const api = {
 
   // Kimi Projects lifecycle
   listProjectTemplates: () => jget<{ templates: import("./types.ts").ProjectTemplate[] }>("/api/projects/templates"),
-  launchProject: (template_id: string, inputs: Record<string, string>) =>
-    jpost<{ ok: boolean; project_id: string }>("/api/projects/launch", { template_id, inputs }),
-  resumeProject: (id: string) => jpost<{ ok: boolean }>(`/api/projects/lifecycle/${id}/resume`),
+  // `name` est OBLIGATOIRE côté serveur : l'omettre renvoyait un 400
+  // « template_id et name sont requis » que l'UI avalait en silence
+  // (audit UI 2026-08-10, P0/P1 #11).
+  launchProject: (template_id: string, name: string, inputs: Record<string, string>) =>
+    jpost<{ ok: boolean; error?: string; project?: import("./types.ts").ProjectV2 }>(
+      "/api/projects/launch",
+      { template_id, name, inputs },
+    ),
+  resumeProject: (id: string) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/projects/lifecycle/${id}/resume`),
+  getProjectStatus: (id: string) =>
+    jget<{
+      ok: boolean;
+      error?: string;
+      project?: import("./types.ts").ProjectV2;
+      last_workflow?: { id: string; title: string; status: string; goal: string } | null;
+      steps_progress?: { total: number; done: number; failed: number };
+    }>(`/api/projects/lifecycle/${id}`),
+  getWorkflowSteps: (id: string) =>
+    jget<{
+      ok: boolean;
+      error?: string;
+      steps?: Array<{
+        id: string;
+        step_index: number;
+        tool_id: string;
+        status: string;
+        error: string | null;
+      }>;
+    }>(`/api/workflows/${id}/steps`),
 
   mcpCall: (serverId: string, toolName: string, params: Record<string, unknown>, estimatedCostUsd?: number) =>
     jpost<{

@@ -27,6 +27,8 @@ const LS_OPEN_KEY = "boby.terminalOpen";
 interface StatusResp {
   ok: boolean;
   enabled: boolean;
+  /** Raison exacte du refus côté serveur (flag manquant, prod gate…). */
+  reason?: string | null;
   dangerousAllowed?: boolean;
 }
 
@@ -223,8 +225,13 @@ export function TerminalPanel(): React.ReactElement {
           )}
           {status && !status.enabled && (
             <div className="cc-terminal__placeholder">
-              Terminal désactivé côté serveur. Lance le serveur avec{" "}
-              <code>BOBY_TERMINAL_ENABLED=1</code> pour l'activer.
+              Terminal désactivé côté serveur
+              {status.reason ? (
+                <>
+                  {" "}(<code>{status.reason}</code>)
+                </>
+              ) : null}
+              .
             </div>
           )}
           {status?.enabled && (

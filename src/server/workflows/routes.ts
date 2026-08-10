@@ -201,6 +201,16 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     return reply.send({ ok: true, workflow: wf, steps });
   });
 
+  // Sous-ressource dédiée : `/api/workflows/:id` renvoie déjà les steps, mais
+  // les appelants qui ne veulent que la progression tombaient en 404
+  // (audit UI 2026-08-10, P0 #6).
+  app.get("/api/workflows/:id/steps", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const wf = getWorkflow(id);
+    if (!wf) return reply.code(404).send({ ok: false, error: "not found" });
+    return reply.send({ ok: true, workflow_id: id, steps: listSteps(id) });
+  });
+
   app.get(
     "/api/workflows/:id/audit",
     async (req: FastifyRequest, reply: FastifyReply) => {

@@ -11,7 +11,6 @@ import {
   AlertCircle,
   Construction,
   Search,
-  ExternalLink,
   ChevronRight,
   Eye,
   EyeOff
@@ -24,8 +23,11 @@ export function ProjectDashboard(): React.ReactElement {
   const [showLaunchModal, setShowLaunchModal] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<ProjectTemplate | null>(null);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
+  const [projectName, setProjectName] = useState("");
+  const [launchError, setLaunchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showTests, setShowTests] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
 
   // Heuristique : runs éphémères / eval / test à masquer par défaut (données réelles non pérennes).
   const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|Crée (à|un) la racine|VERIF_LIVE|DEMO\.md/i;
@@ -58,22 +60,36 @@ export function ProjectDashboard(): React.ReactElement {
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTemplate) return;
+    const name = projectName.trim();
+    if (!name) {
+      setLaunchError("Le nom du projet est obligatoire.");
+      return;
+    }
     setBusy(true);
+    setLaunchError(null);
     try {
-      const res = await api.launchProject(selectedTemplate.id, formInputs);
+      const res = await api.launchProject(selectedTemplate.id, name, formInputs);
       if (res.ok) {
         setShowLaunchModal(false);
         setSelectedTemplate(null);
         setFormInputs({});
+        setProjectName("");
         fetchData();
+      } else {
+        // Le serveur renvoyait déjà un `error` détaillé, l'UI le jetait :
+        // le lancement échouait sans un mot (audit UI 2026-08-10, #11).
+        setLaunchError(res.error ?? "Lancement refusé par le serveur (aucun détail fourni).");
       }
+    } catch (err) {
+      setLaunchError(String(err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleResume = async (id: string) => {
-    await api.resumeProject(id);
+    const res = await api.resumeProject(id);
+    if (!res.ok) setLaunchError(res.error ?? "Reprise refusée par le serveur.");
     fetchData();
   };
 
@@ -189,23 +205,31 @@ export function ProjectDashboard(): React.ReactElement {
             </div>
 
             <div className="p-4 bg-panel-2 border-t border-border flex gap-2">
-              <button className="btn btn--sm flex-1 flex items-center justify-center gap-2">
-                Voir détails <ExternalLink size={12} />
+              {/* Icône Info et non ExternalLink : la vue détail s'ouvre dans
+                  l'app, elle n'a jamais ouvert d'onglet (audit UI #2). */}
+              <button
+                className="btn btn--sm flex-1 flex items-center justify-center gap-2"
+                onClick={() => setDetailId(project.id)}
+              >
+                Voir détails <Info size={12} />
               </button>
               {project.status === 'failed' && (
                 <button className="btn btn--sm flex-1 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
                   <Play size={12} /> Reprendre
                 </button>
               )}
-              {project.last_workflow_id && (
-                <button className="btn btn--sm btn--ghost px-2" title="Voir le workflow">
-                  <ChevronRight size={16} />
-                </button>
-              )}
             </div>
           </div>
         ))}
       </div>
+
+      {detailId && (
+        <ProjectDetail
+          projectId={detailId}
+          statusLabel={getStatusLabel}
+          onClose={() => setDetailId(null)}
+        />
+      )}
 
       {/* MODAL: LAUNCH PROJECT */}
       {showLaunchModal && (
@@ -228,6 +252,8 @@ export function ProjectDashboard(): React.ReactElement {
                         const initial: Record<string, string> = {};
                         temp.ask_for.forEach(f => initial[f.name] = "");
                         setFormInputs(initial);
+                        setProjectName("");
+                        setLaunchError(null);
                       }}
                     >
                       <div className="flex justify-between items-start mb-2">
@@ -247,6 +273,20 @@ export function ProjectDashboard(): React.ReactElement {
                   </div>
 
                   <div className="grid gap-4">
+                    {/* Champ dédié : tous les templates n'ont pas de `name`
+                        dans leur ask_for, et le serveur l'exige. */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
+                        Nom du projet <span className="text-red">*</span>
+                      </label>
+                      <input
+                        className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
+                        value={projectName}
+                        onChange={e => setProjectName(e.target.value)}
+                        required
+                        placeholder={selectedTemplate.name}
+                      />
+                    </div>
                     {selectedTemplate.ask_for.map(field => (
                       <div key={field.name} className="space-y-1.5">
                         <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
@@ -283,6 +323,12 @@ export function ProjectDashboard(): React.ReactElement {
                     ))}
                   </div>
 
+                  {launchError && (
+                    <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+                      <strong>Lancement refusé :</strong> {launchError}
+                    </div>
+                  )}
+
                   <div className="flex gap-4 pt-4">
                     <button type="button" className="btn flex-1 p-3" onClick={() => setSelectedTemplate(null)}>Retour</button>
                     <button type="submit" className="btn btn--primary flex-1 p-3" disabled={busy}>
@@ -295,6 +341,151 @@ export function ProjectDashboard(): React.ReactElement {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+interface WorkflowStep {
+  id: string;
+  step_index: number;
+  tool_id: string;
+  status: string;
+  error: string | null;
+}
+
+interface DetailState {
+  project: ProjectV2 | null;
+  workflow: { id: string; title: string; status: string; goal: string } | null;
+  steps: WorkflowStep[];
+  error: string | null;
+  loading: boolean;
+}
+
+/**
+ * Vue détail d'un projet. Le bouton « Voir détails » était un no-op : il
+ * n'existait ni route ni panneau (audit UI 2026-08-10, P0 #2). On lit le
+ * statut réel via /api/projects/lifecycle/:id puis les étapes via
+ * /api/workflows/:id/steps.
+ */
+function ProjectDetail(props: {
+  projectId: string;
+  statusLabel: (s: ProjectV2["status"]) => string;
+  onClose: () => void;
+}): React.ReactElement {
+  const [state, setState] = useState<DetailState>({
+    project: null,
+    workflow: null,
+    steps: [],
+    error: null,
+    loading: true,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const res = await api.getProjectStatus(props.projectId);
+      if (cancelled) return;
+      if (!res.ok || !res.project) {
+        setState({
+          project: null,
+          workflow: null,
+          steps: [],
+          error: res.error ?? "Projet introuvable.",
+          loading: false,
+        });
+        return;
+      }
+      const workflow = res.last_workflow ?? null;
+      let steps: WorkflowStep[] = [];
+      if (workflow) {
+        const stepsRes = await api.getWorkflowSteps(workflow.id);
+        if (cancelled) return;
+        steps = stepsRes.steps ?? [];
+      }
+      setState({ project: res.project, workflow, steps, error: null, loading: false });
+    })();
+    return () => { cancelled = true; };
+  }, [props.projectId]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Détails du projet"
+    >
+      <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
+        <div className="p-6 border-b border-border flex justify-between items-center gap-4">
+          <h3 className="text-xl font-semibold min-w-0 truncate">
+            {state.project?.name ?? "Détails du projet"}
+          </h3>
+          <button className="text-muted hover:text-text shrink-0" onClick={props.onClose} aria-label="Fermer">×</button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {state.loading && <div className="text-muted">Chargement…</div>}
+          {state.error && (
+            <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+              {state.error}
+            </div>
+          )}
+
+          {state.project && (
+            <dl className="grid grid-cols-2 gap-4 text-sm">
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Statut</dt>
+                <dd>{props.statusLabel(state.project.status)}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Modèle</dt>
+                <dd className="truncate">{state.project.template_id || "Personnalisé"}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Créé le</dt>
+                <dd>{new Date(state.project.created_at).toLocaleString("fr-FR")}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Dossier</dt>
+                <dd className="truncate" title={state.project.root_path ?? ""}>
+                  {state.project.root_path ?? "—"}
+                </dd>
+              </div>
+            </dl>
+          )}
+
+          {state.workflow && (
+            <div className="space-y-3">
+              <div className="text-[10px] font-bold uppercase text-muted">
+                Workflow — {state.workflow.status}
+              </div>
+              <div className="text-sm">{state.workflow.title}</div>
+              {state.steps.length === 0 ? (
+                <div className="text-muted text-sm">Aucune étape enregistrée.</div>
+              ) : (
+                <ol className="space-y-1.5">
+                  {state.steps.map((s) => (
+                    <li
+                      key={s.id}
+                      className="flex items-start gap-3 text-sm border border-border-soft rounded-lg p-2.5"
+                    >
+                      <span className="text-muted mono shrink-0">{s.step_index + 1}</span>
+                      <span className="min-w-0 flex-1 break-words">
+                        {s.tool_id}
+                        {s.error && <span className="block text-red text-xs mt-1">{s.error}</span>}
+                      </span>
+                      <span className="text-[10px] font-semibold uppercase shrink-0">{s.status}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+
+          {state.project && !state.workflow && !state.loading && (
+            <div className="text-muted text-sm">Aucun workflow lié à ce projet.</div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

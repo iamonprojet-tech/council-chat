@@ -141,6 +141,7 @@ import {
   autoVerifyEnabled,
   cancelExecution,
   getActiveRunCount,
+  isPathAllowed,
   setAutoVerify,
   startExecution,
 } from "./executor.ts";
@@ -1750,6 +1751,27 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       connectorId?: string;
     };
     if (!b.conversationId) return { ok: false, errors: ["conversationId requis"] };
+    // Garde allowlist AVANT la génération : sans elle, on dépensait un appel
+    // LLM pour produire un work order condamné à mourir en « ÉCHEC » au run
+    // (audit UI 2026-08-10, P0 #1). Message actionnable, pas un 400 nu.
+    if (b.projectPath && b.projectPath.trim() !== "") {
+      const target = b.projectPath.trim();
+      if (!existsSync(target)) {
+        return { ok: false, errors: [`Le dossier « ${target} » n'existe pas sur le serveur.`] };
+      }
+      if (!isPathAllowed(target)) {
+        const roots = allowedRoots();
+        return {
+          ok: false,
+          errors: [
+            roots.length === 0
+              ? `Aucun dossier autorisé. Ajoute « ${target} » dans Réglages → Dossiers autorisés avant de générer.`
+              : `Chemin « ${target} » hors allowlist. Dossiers autorisés : ${roots.join(", ")}. ` +
+                `Ajoute-le dans Réglages → Dossiers autorisés.`,
+          ],
+        };
+      }
+    }
     return generateWorkOrder(b.conversationId, {
       projectPath: b.projectPath,
       executor: b.executor,

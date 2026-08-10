@@ -31,7 +31,7 @@ import { getGatewayMasterKey } from "./mcp/gateway/credentials.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
 import { log } from "./logger.ts";
-import { getActiveRunCount, killAllActiveRuns } from "./executor.ts";
+import { getActiveRunCount, killAllActiveRuns, seedAllowedRootsAtBoot } from "./executor.ts";
 import { registerOnHalt } from "./autonomy/halt.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
 import { configureWebPush } from "./push/vapid.ts";
@@ -118,6 +118,12 @@ if (staleAttempts.length > 0) {
     insertAuditEvent("executor.attempt.interrupted", "system", { attemptId: a.id, runId: a.run_id });
   }
 }
+// 2ter. Allowlist executor : amorce le dossier courant si elle est vide.
+const seededRoots = seedAllowedRootsAtBoot();
+if (seededRoots.length > 0) {
+  log("event", { msg: "allowlist executor amorcée (elle était vide)", roots: seededRoots });
+}
+
 // PR-B v0.96 — Réconciliation projets building/review au boot.
 reconcileProjectsAtBoot();
 // Boby builder — réconcilie les engine_runs orphelins (crash inter-phase).
