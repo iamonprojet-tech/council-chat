@@ -160,6 +160,10 @@ import type {
 // et health liveness minimal.
 const PUBLIC_PATHS = new Set([
   "/api/auth/login",
+  // Logout public : le handler révoque si session valide ET clear le cookie
+  // dans tous les cas. Si logout exigeait une session, un cookie fantôme
+  // (session déjà morte / clear raté) restait indéfiniment — login « cassé ».
+  "/api/auth/logout",
   "/api/auth/whoami",
   "/api/health",
   "/api/version",

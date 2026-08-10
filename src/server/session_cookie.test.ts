@@ -43,6 +43,13 @@ describe("cookie session — set et clear partagent les attributs (source)", () 
       /clearCookie\(\s*SESSION_COOKIE\s*,\s*\{\s*path:\s*["']\/["']\s*\}\s*\)/,
     );
   });
+
+  it("logout est dans PUBLIC_PATHS (clear même si session déjà morte)", () => {
+    assert.match(
+      src,
+      /PUBLIC_PATHS\s*=\s*new Set\(\[[\s\S]*?["']\/api\/auth\/logout["']/,
+    );
+  });
 });
 
 describe("cookie session — inject login/logout", () => {
@@ -157,5 +164,20 @@ describe("cookie session — inject login/logout", () => {
       headers: { cookie: `${SESSION_COOKIE}=${sid}` },
     });
     assert.equal((me2.json() as { authenticated: boolean }).authenticated, false);
+  });
+
+  it("logout reste public : cookie fantôme (session morte) est quand même clear", async () => {
+    // Session id inventé = cookie fantôme. Sans logout public → 401 avant clear.
+    const logout = await app.inject({
+      method: "POST",
+      url: "/api/auth/logout",
+      headers: { cookie: `${SESSION_COOKIE}=00000000-0000-4000-8000-000000000000` },
+    });
+    assert.equal(logout.statusCode, 200, logout.body);
+    const sc = cookieAttrs(logout.headers["set-cookie"]);
+    assert.match(sc, new RegExp(`${SESSION_COOKIE}=`));
+    assert.match(sc, /HttpOnly/i);
+    assert.match(sc, /SameSite=Strict/i);
+    assert.match(sc, /Path=\//i);
   });
 });
