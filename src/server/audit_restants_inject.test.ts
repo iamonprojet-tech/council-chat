@@ -170,6 +170,69 @@ describe("#3 — l'Atelier peut rejouer le même corpus", () => {
   });
 });
 
+describe("hors périmètre — violations de FK dormantes", () => {
+  it("remet à NULL les work_orders dont la conversation a disparu", async () => {
+    const db = await import("./db.ts");
+    const conv = db.createConversation("à supprimer", "direct", null);
+    const wo = db.insertWorkOrder(conv.id, {
+      project_name: "p", project_path: "/tmp/p", goal: "g",
+      executor: "claude-code", tasks: ["t"], constraints: [],
+      files_to_create: [], files_to_modify: [], acceptance_criteria: ["a"],
+      risk_level: "low", requires_human_approval: true,
+    });
+
+    // Suppression HORS contrainte (foreign_keys off), comme l'a fait le wipe de
+    // conversations : le ON DELETE SET NULL ne joue pas, la référence survit.
+    db.db.exec("PRAGMA foreign_keys=OFF;");
+    db.db.prepare("DELETE FROM conversations WHERE id = ?").run(conv.id);
+    db.db.exec("PRAGMA foreign_keys=ON;");
+
+    const avant = db.db.prepare("PRAGMA foreign_key_check(work_orders)").all() as unknown[];
+    assert.ok(avant.length > 0, "précondition : la violation doit exister");
+
+    const repares = db.reconcileOrphanWorkOrderConversations();
+
+    assert.ok(repares >= 1);
+    const apres = db.db.prepare("PRAGMA foreign_key_check(work_orders)").all() as unknown[];
+    assert.equal(apres.length, 0, "plus aucune violation");
+    const row = db.getWorkOrder(wo.id);
+    assert.equal(row?.conversation_id, null, "le work order survit, sans conversation");
+
+    // Idempotent : un second passage ne touche plus rien.
+    assert.equal(db.reconcileOrphanWorkOrderConversations(), 0);
+  });
+
+  it("empêche un jugement de citer une réponse d'un autre run", async () => {
+    const store = await import("./classroom/store.ts");
+    const runA = store.createRun({ name: "juge-A", config: TEST_CONFIG });
+    const runB = store.createRun({ name: "juge-B", config: TEST_CONFIG });
+
+    store.insertProblem({ id: "pb1", runId: runA.id, split: "train", source: "git", prompt: "{}" });
+    store.insertProblem({ id: "pb1", runId: runB.id, split: "train", source: "git", prompt: "{}" });
+    const repA = store.insertResponse({
+      runId: runA.id, problemId: "pb1", teacher: "t1", content: "c",
+      latencyMs: null, costUsd: null, error: null,
+    });
+
+    // Avant : la FK portait sur response_id SEUL, donc l'id de réponse du run A
+    // satisfaisait la contrainte depuis le run B. Désormais refusé.
+    assert.throws(
+      () => store.insertJudgment({
+        runId: runB.id, problemId: "pb1", responseId: repA.id,
+        judge: "j1", score: 5, reasons: "", raw: {},
+      }),
+      /FOREIGN KEY|constraint/i,
+      "un jugement du run B ne doit pas pouvoir citer une réponse du run A",
+    );
+
+    // Le cas légitime (même run) passe toujours.
+    assert.doesNotThrow(() => store.insertJudgment({
+      runId: runA.id, problemId: "pb1", responseId: repA.id,
+      judge: "j1", score: 5, reasons: "", raw: {},
+    }));
+  });
+});
+
 describe("#11 — isolation sandbox des ordres de travail", () => {
   it("ne bloque plus que l'exécution hôte en production", async () => {
     const { resolveIsolation, isHostExecutorAllowed } = await import("./executor.ts");

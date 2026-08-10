@@ -67,6 +67,9 @@ db.exec(`
     error           TEXT,
     created_at      TEXT NOT NULL,
     UNIQUE(run_id, problem_id, teacher),
+    -- Cible d'une FK composite depuis classroom_judgments : sans cette clé
+    -- unique, SQLite refuse de référencer (run_id, id).
+    UNIQUE(run_id, id),
     FOREIGN KEY (run_id, problem_id)
       REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
   );
@@ -76,7 +79,7 @@ db.exec(`
     id              TEXT PRIMARY KEY,
     run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
     problem_id      TEXT NOT NULL,
-    response_id     TEXT NOT NULL REFERENCES classroom_responses(id) ON DELETE CASCADE,
+    response_id     TEXT NOT NULL,
     judge           TEXT NOT NULL,
     score           INTEGER NOT NULL,
     reasons         TEXT NOT NULL DEFAULT '',
@@ -84,7 +87,13 @@ db.exec(`
     created_at      TEXT NOT NULL,
     UNIQUE(run_id, response_id, judge),
     FOREIGN KEY (run_id, problem_id)
-      REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
+      REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE,
+    -- La FK portait sur response_id SEUL : rien n'empêchait un jugement du
+    -- run B de référencer une réponse du run A (l'id de réponse est unique
+    -- globalement, donc la contrainte était satisfaite). Le couple force la
+    -- réponse à appartenir AU MÊME run que le jugement.
+    FOREIGN KEY (run_id, response_id)
+      REFERENCES classroom_responses(run_id, id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS idx_classroom_judgments_run ON classroom_judgments(run_id, response_id);
 
@@ -156,7 +165,19 @@ db.exec(`
     .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='classroom_problems'")
     .get() as { sql?: string } | undefined;
   const legacyPk = current?.sql != null && /id\s+TEXT\s+PRIMARY\s+KEY/i.test(current.sql);
-  if (legacyPk) {
+
+  // Deuxième motif de reconstruction : une base déjà passée à la PK composite
+  // garde la FK `response_id` SEULE sur les jugements, qui laissait un jugement
+  // du run B référencer une réponse du run A. Les deux cas partagent le même
+  // bloc de reconstruction, qui est idempotent.
+  const judgments = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='classroom_judgments'")
+    .get() as { sql?: string } | undefined;
+  const legacyJudgmentFk =
+    judgments?.sql != null &&
+    !/REFERENCES\s+classroom_responses\s*\(\s*run_id\s*,\s*id\s*\)/i.test(judgments.sql);
+
+  if (legacyPk || legacyJudgmentFk) {
     // Les PRAGMA ne peuvent pas changer à l'intérieur d'une transaction : on
     // encadre, puis on rétablit systématiquement.
     db.exec("PRAGMA foreign_keys=OFF;");
@@ -191,6 +212,7 @@ db.exec(`
           error           TEXT,
           created_at      TEXT NOT NULL,
           UNIQUE(run_id, problem_id, teacher),
+          UNIQUE(run_id, id),
           FOREIGN KEY (run_id, problem_id)
             REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
         );
@@ -205,7 +227,7 @@ db.exec(`
           id              TEXT PRIMARY KEY,
           run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
           problem_id      TEXT NOT NULL,
-          response_id     TEXT NOT NULL REFERENCES classroom_responses(id) ON DELETE CASCADE,
+          response_id     TEXT NOT NULL,
           judge           TEXT NOT NULL,
           score           INTEGER NOT NULL,
           reasons         TEXT NOT NULL DEFAULT '',
@@ -213,7 +235,9 @@ db.exec(`
           created_at      TEXT NOT NULL,
           UNIQUE(run_id, response_id, judge),
           FOREIGN KEY (run_id, problem_id)
-            REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
+            REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE,
+          FOREIGN KEY (run_id, response_id)
+            REFERENCES classroom_responses(run_id, id) ON DELETE CASCADE
         );
         INSERT INTO classroom_judgments_mig
           SELECT id, run_id, problem_id, response_id, judge, score, reasons, raw, created_at

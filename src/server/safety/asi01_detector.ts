@@ -64,6 +64,7 @@ function compile(patterns: PatternDef[]): CompiledPattern[] {
   return patterns.map((p) => {
     let re: RegExp;
     try {
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- corpus de patterns VERSIONNÉ (asi01_patterns.json, colocalisé et relu en PR), pas un input externe ; les 33 patterns sont sans quantificateur imbriqué donc sans backtracking catastrophique, et le try/catch ci-dessous neutralise un pattern invalide. Même traitement que redact.ts:99 et playwright.ts:77 pour cette règle. Dérogation ASI01 accordée par Bibi le 2026-08-10, limitée à ce commentaire (aucune ligne de code modifiée).
       re = new RegExp(p.regex, "iu");
     } catch (err) {
       throw new Error(

@@ -22,6 +22,7 @@ import {
   insertAuditEvent,
   pruneAuthSessions,
   pruneClientCommands,
+  reconcileOrphanWorkOrderConversations,
   reconcileRunningRunsAtBoot,
   reconcileStaleAttempts,
   verifyAuditChain,
@@ -128,6 +129,15 @@ if (seededRoots.length > 0) {
 reconcileProjectsAtBoot();
 // Boby builder — réconcilie les engine_runs orphelins (crash inter-phase).
 reconcileEngineRunsAtBoot();
+// Applique le `ON DELETE SET NULL` que SQLite n'a pas pu jouer sur des
+// conversations supprimées hors contrainte : sans ça, la base garde des
+// violations de FK dormantes qui font échouer tout foreign_key_check global.
+const woRepares = reconcileOrphanWorkOrderConversations();
+if (woRepares > 0) {
+  log("event", {
+    msg: `work_orders : ${woRepares} référence(s) de conversation morte(s) remise(s) à NULL`,
+  });
+}
 
 // 2bis. 6.A.5 — Vérification d'intégrité de la chaîne d'audit AU BOOT (le moat
 // "auditable" exige une vérif, pas juste un script manuel jamais lancé). Sur
