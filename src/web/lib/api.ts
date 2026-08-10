@@ -60,9 +60,16 @@ export interface StartResult {
   error?: string;
 }
 
+export interface WorkOrderDraft {
+  projectPath: string;
+  executor: string;
+}
+
 export interface Settings {
   tier2Enabled: boolean;
   allowedRoots: string[];
+  /** Brouillon de cible des ordres de travail, persisté serveur (P0 #10a). */
+  workOrderDraft?: WorkOrderDraft;
   ollamaModel: string;
   autoVerify: boolean;
   port: number;
@@ -136,6 +143,11 @@ export const api = {
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   setAutoVerify: (enabled: boolean) =>
     jpost<{ ok: boolean; autoVerify: boolean }>("/api/settings/auto-verify", { enabled }),
+  saveWorkOrderDraft: (draft: WorkOrderDraft) =>
+    jpost<{ ok: boolean; workOrderDraft: WorkOrderDraft }>(
+      "/api/settings/workorder-draft",
+      draft,
+    ),
 
   // --- MCP (web search etc.) ---
   // Aligné sur le vrai contrat src/server/mcp/types.ts MCPToolCallResult.

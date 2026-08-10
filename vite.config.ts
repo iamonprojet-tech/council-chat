@@ -18,6 +18,17 @@ export default defineConfig({
   },
   build: {
     outDir: "../../dist/web",
-    emptyOutDir: true,
+    // Les assets de la build PRÉCÉDENTE sont conservés volontairement.
+    //
+    // Les panneaux sont chargés en `lazy()` : un onglet ouvert avant un
+    // déploiement garde en mémoire l'ancien manifeste et demandera un chunk
+    // hashé qui n'existe plus. Vider le dossier à chaque build casse donc
+    // toutes les sessions ouvertes (audit ticket unique 2026-08-10, P0 #2).
+    // `main.tsx` recharge automatiquement dans ce cas, mais laisser les
+    // anciens fichiers évite le rechargement pour un simple lazy-load.
+    //
+    // Le ménage est fait par `scripts/prune-stale-assets.mjs` (assets non
+    // référencés ET plus vieux que 24 h), pas par le build.
+    emptyOutDir: false,
   },
 });

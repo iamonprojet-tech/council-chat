@@ -791,7 +791,7 @@ async function runDebate(
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
 
   // --- Round 1 : réponses indépendantes ---
-  emit({ type: "round.start", round: 1, label: "Round 1 — réponses indépendantes" });
+  emit({ type: "round.start", round: 1, label: "Round 1 — réponses indépendantes", totalAgents: participants.length });
   const r1 = await Promise.all(
     participants.map((c) =>
       runConnector(
@@ -843,7 +843,7 @@ async function runDebate(
   const chathamOn = getSetting("council.chatham_house.enabled") === "true";
 
   // --- Round 2 : critiques croisées ---
-  emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées" });
+  emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées", totalAgents: participants.length });
   const share = effectiveShareThinking(input) && !chathamOn;
   const r2: Message[] = [];
   for (const c of participants) {
@@ -888,7 +888,7 @@ async function runDebate(
   if (signal?.aborted) return;
 
   // --- Round 3 : synthèse du juge ---
-  emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge" });
+  emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge", totalAgents: 1 });
   // Audit Codex P2 + Phase 3.1 P1 : si le juge demandé est en breaker open,
   // on fallback sur un participant sain. Sinon le round 3 est juste un
   // message d'erreur. IMPORTANT : on utilise getBreakerState() (read-only)

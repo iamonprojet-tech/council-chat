@@ -178,6 +178,35 @@ const SESSION_COOKIE = "hermes_session";
  */
 const WS_PING_INTERVAL_MS = 25_000;
 
+/** Exécutants acceptés pour un ordre de travail (borne le brouillon persisté). */
+const WORK_ORDER_EXECUTORS = ["claude-code", "codex", "gemini"];
+
+export interface WorkOrderDraft {
+  projectPath: string;
+  executor: string;
+}
+
+/**
+ * Brouillon de cible des ordres de travail (P0 #10a).
+ * Tolérant à une valeur absente ou corrompue : on retombe sur un brouillon
+ * vide plutôt que de faire échouer GET /api/settings.
+ */
+export function readWorkOrderDraft(): WorkOrderDraft {
+  const raw = getSetting("workorder.draft");
+  if (!raw) return { projectPath: "", executor: "claude-code" };
+  try {
+    const d = JSON.parse(raw) as Partial<WorkOrderDraft>;
+    return {
+      projectPath: typeof d.projectPath === "string" ? d.projectPath : "",
+      executor: WORK_ORDER_EXECUTORS.includes(String(d.executor))
+        ? String(d.executor)
+        : "claude-code",
+    };
+  } catch {
+    return { projectPath: "", executor: "claude-code" };
+  }
+}
+
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_AUTHED = 240;
 const RATE_MAX_LOGIN = 8;
@@ -1930,8 +1959,27 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       auditorsLimit: Math.max(1, Math.min(8, Number(getSetting("boss_mode.auditors_limit")) || 5)),
       autoApproveSafe: getSetting("boss_mode.auto_approve_safe") === "1",
     },
+    // P0 #10a — brouillon de cible des ordres de travail. Persisté côté
+    // serveur EN PLUS du localStorage : la saisie survit ainsi au changement
+    // d'appareil et au vidage du cache, pas seulement à la navigation.
+    workOrderDraft: readWorkOrderDraft(),
     port: PORT,
   }));
+
+  // P0 #10a — enregistre le brouillon de cible. Volontairement tolérant : un
+  // brouillon n'est pas une donnée critique, il ne doit jamais faire échouer
+  // une frappe. Les valeurs sont bornées pour ne pas stocker n'importe quoi.
+  app.post("/api/settings/workorder-draft", async (req, reply) => {
+    const b = (req.body ?? {}) as { projectPath?: unknown; executor?: unknown };
+    const draft = {
+      projectPath: typeof b.projectPath === "string" ? b.projectPath.slice(0, 512) : "",
+      executor: WORK_ORDER_EXECUTORS.includes(String(b.executor))
+        ? String(b.executor)
+        : "claude-code",
+    };
+    setSetting("workorder.draft", JSON.stringify(draft));
+    return reply.send({ ok: true, workOrderDraft: draft });
+  });
 
   // Brief 2 v0.92.0 — Settings boss_mode (chef + limite auditeurs + auto-approve)
   app.post("/api/settings/boss-mode", async (req, reply) => {

@@ -125,7 +125,7 @@ export type ServerEvent =
   | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
-  | { type: "round.start"; round: number; label: string }
+  | { type: "round.start"; round: number; label: string; totalAgents?: number }
   | {
       type: "cooldown";
       connectorId: string;

@@ -106,8 +106,14 @@ export function App(): React.ReactElement {
   const [newProjPath, setNewProjPath] = useState("");
   const [newProjBusy, setNewProjBusy] = useState(false);
   const [alerts, setAlerts] = useState<{ id: number; text: string }[]>([]);
-  /** Round de débat en cours (null hors débat) — cf event `round.start`. */
-  const [roundProgress, setRoundProgress] = useState<{ round: number; label: string } | null>(null);
+  /**
+   * Round de débat en cours (null hors débat) — cf event `round.start`.
+   * `done` compte les agents ayant terminé DANS ce round, pour afficher
+   * « agent 4/7 » et non un simple libellé figé (audit P0 #4).
+   */
+  const [roundProgress, setRoundProgress] = useState<
+    { round: number; label: string; total: number; done: number } | null
+  >(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [wo, setWo] = useState<WoState>({ generating: false, result: null, status: "" });
   const [exec, setExec] = useState<ExecState | null>(null);
@@ -426,6 +432,8 @@ export function App(): React.ReactElement {
         ),
       );
     } else if (e.type === "message.done") {
+      // Un agent de plus a fini son tour dans le round courant.
+      setRoundProgress((p) => (p ? { ...p, done: Math.min(p.done + 1, p.total || p.done + 1) } : p));
       setMessages((m) =>
         m.map((x) =>
           x.id === e.messageId
@@ -452,7 +460,7 @@ export function App(): React.ReactElement {
     } else if (e.type === "round.start") {
       // Débat : sans ce retour, les longues phases entre rounds n'affichaient
       // strictement rien et donnaient l'impression d'un tour mort (P0 #4).
-      setRoundProgress({ round: e.round, label: e.label });
+      setRoundProgress({ round: e.round, label: e.label, total: e.totalAgents ?? 0, done: 0 });
       pushActivity({ kind: "turn", text: e.label });
     } else if (e.type === "turn.complete") {
       setBusy(false);
@@ -604,6 +612,12 @@ export function App(): React.ReactElement {
       playCooldownSound();
     }
   };
+  // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
+  // Best-effort : un brouillon non sauvé ne doit jamais casser la saisie.
+  const saveWorkOrderDraft = (draft: { projectPath: string; executor: string }): void => {
+    void api.saveWorkOrderDraft(draft).catch(() => { /* le localStorage a déjà pris le relais */ });
+  };
+
   const runExecutor = async (): Promise<void> => {
     const id = wo.result?.row?.id;
     if (!id) return;
@@ -966,6 +980,7 @@ export function App(): React.ReactElement {
           <WorkOrderPanel
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
             allowedRoots={settings?.allowedRoots ?? []} runError={runError} runPending={runPending}
+            savedDraft={settings?.workOrderDraft} onSaveDraft={saveWorkOrderDraft}
             onGenerate={generateWO} onDecide={decideWO} onRun={runExecutor} onCancel={cancelRun}
             onClose={() => setActiveNav("chats")}
           />
@@ -1043,7 +1058,7 @@ export function App(): React.ReactElement {
             <div className="alerts">
               {roundProgress && (
                 <div className="alert alert--progress" role="status" aria-live="polite">
-                  <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3)
+                  <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}
                 </div>
               )}
               {alerts.map((a) => (<div className="alert" key={a.id}>{a.text}</div>))}
@@ -1315,6 +1330,8 @@ export function App(): React.ReactElement {
               allowedRoots={settings?.allowedRoots ?? []}
               runError={runError}
               runPending={runPending}
+              savedDraft={settings?.workOrderDraft}
+              onSaveDraft={saveWorkOrderDraft}
               onGenerate={generateWO}
               onDecide={decideWO}
               onRun={runExecutor}
@@ -1366,7 +1383,7 @@ export function App(): React.ReactElement {
       <div className="alerts">
         {roundProgress && (
           <div className="alert alert--progress" role="status" aria-live="polite">
-            <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3)
+            <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}
           </div>
         )}
         {alerts.map((a) => (

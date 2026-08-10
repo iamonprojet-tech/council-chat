@@ -33,6 +33,10 @@ interface Props {
   runError: string | null;
   /** Lancement en cours — le bouton doit le dire (P0 #6). */
   runPending: boolean;
+  /** Brouillon de cible connu du serveur (P0 #10a). */
+  savedDraft?: { projectPath: string; executor: string };
+  /** Persiste le brouillon côté serveur (débounce assuré par le panneau). */
+  onSaveDraft?: (draft: { projectPath: string; executor: string }) => void;
   onGenerate: (projectPath: string, executor: string) => void;
   onDecide: (d: "approved" | "rejected") => void;
   onRun: () => void;
@@ -58,9 +62,14 @@ function loadDraft(): { projectPath: string; executor: string } {
 }
 
 export function WorkOrderPanel(props: Props): React.ReactElement {
-  const draft = useRef(loadDraft()).current;
-  const [projectPath, setProjectPath] = useState(draft.projectPath);
-  const [executor, setExecutor] = useState(draft.executor);
+  // Le brouillon serveur fait autorité s'il porte une valeur : il suit Bibi
+  // d'un appareil à l'autre. Le localStorage sert de reprise immédiate (avant
+  // même que /api/settings ait répondu) et de filet hors-ligne.
+  const local = useRef(loadDraft()).current;
+  const seed = props.savedDraft?.projectPath ? props.savedDraft : local;
+  const [projectPath, setProjectPath] = useState(seed.projectPath);
+  const [executor, setExecutor] = useState(seed.executor);
+  const hydrated = useRef(false);
 
   // Le brouillon survit à la navigation : quitter le panneau puis y revenir
   // ne doit plus vider la cible saisie, sans avertissement (P0 #10a).
@@ -70,6 +79,16 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
     } catch {
       /* quota/mode privé : le brouillon est un confort, pas un prérequis */
     }
+    // Persistance serveur débouncée : une frappe ne doit pas générer un POST
+    // par caractère. Le premier passage (montage) n'écrit rien — sinon on
+    // écraserait le brouillon serveur avec l'état local avant hydratation.
+    if (!hydrated.current) {
+      hydrated.current = true;
+      return;
+    }
+    const t = setTimeout(() => props.onSaveDraft?.({ projectPath, executor }), 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectPath, executor]);
 
   const noAllowedRoots = props.allowedRoots.length === 0;
