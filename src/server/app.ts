@@ -33,10 +33,12 @@ import {
   getSetting,
   getWorkOrder,
   insertAuditEvent,
+  insertMessage,
   insertProjectWorkOrder,
   listActiveAuthSessions,
   listAuditEvents,
   listConversations,
+  setConversationArchived,
   listMessages,
   listPatchProposals,
   listProjectWorkOrders,
@@ -45,6 +47,7 @@ import {
   revokeAuthSession,
   setContextPath,
   setSetting,
+  updateConversation,
   updateProject,
 } from "./db.ts";
 import {
@@ -131,7 +134,11 @@ import {
   setTier2Enabled,
   tier2Enabled,
 } from "./connectors/registry.ts";
-import { runTurn } from "./orchestrator.ts";
+import { messagesToHistoryTurns, runTurn } from "./orchestrator.ts";
+import { summarizeTurns, windowForMode } from "./council/history_window.ts";
+
+/** Modes dont le plafond de contexte est exposé à l'UI (#48). */
+const MODES_CONTEXTE = ["direct", "group", "debate", "discussion", "boss", "agentique", "projet", "boby"] as const;
 import { generateWorkOrder } from "./workorder.ts";
 import { registerPushRoutes } from "./push/routes.ts";
 import { registerMCPRoutes } from "./mcp/routes.ts";
@@ -140,7 +147,10 @@ import {
   allowedRoots,
   autoVerifyEnabled,
   cancelExecution,
+  decideSandboxRun,
+  getSandboxState,
   getActiveRunCount,
+  isPathAllowed,
   setAutoVerify,
   startExecution,
 } from "./executor.ts";
@@ -158,6 +168,10 @@ import type {
 // et health liveness minimal.
 const PUBLIC_PATHS = new Set([
   "/api/auth/login",
+  // Logout public : le handler révoque si session valide ET clear le cookie
+  // dans tous les cas. Si logout exigeait une session, un cookie fantôme
+  // (session déjà morte / clear raté) restait indéfiniment — login « cassé ».
+  "/api/auth/logout",
   "/api/auth/whoami",
   "/api/health",
   "/api/version",
@@ -169,6 +183,97 @@ const BOBY_VERSION = process.env.BOBY_VERSION || "0.92.0";
 
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
+
+/**
+ * Cookie de session : Secure par DÉFAUT en prod (ne doit jamais transiter
+ * sur un hop HTTP — myboby.org est exposé via Cloudflare Tunnel).
+ * `COUNCIL_COOKIE_SECURE=false` réservé au dev local en HTTP ; `=true` le
+ * force aussi en dev derrière un TLS (Tailscale cert). Audit 2026-06-15 (F9).
+ *
+ * setCookie et clearCookie DOIVENT partager les mêmes attributs (path /
+ * httpOnly / sameSite / secure), sinon le navigateur ignore le clear et le
+ * cookie fantôme reste — login "impossible" après un logout incomplet.
+ */
+function sessionCookieSecure(): boolean {
+  const flag = (process.env.COUNCIL_COOKIE_SECURE ?? "").toLowerCase();
+  return (
+    flag === "true" ||
+    (process.env.NODE_ENV === "production" && flag !== "false")
+  );
+}
+
+function sessionCookieBaseOpts(): {
+  httpOnly: true;
+  sameSite: "strict";
+  path: "/";
+  secure: boolean;
+} {
+  return {
+    httpOnly: true,
+    sameSite: "strict",
+    path: "/",
+    secure: sessionCookieSecure(),
+  };
+}
+
+/**
+ * Période du ping WebSocket. Doit rester nettement sous le délai d'inactivité
+ * du proxy le plus strict devant boby (tunnel Cloudflare / Funnel Tailscale,
+ * de l'ordre de la centaine de secondes).
+ */
+const WS_PING_INTERVAL_MS = 25_000;
+
+export interface UiPrefs {
+  showThinking: boolean;
+  shareThinking: boolean;
+}
+
+/**
+ * Préférences d'affichage persistées serveur (P1 #23). Défaut : tout activé,
+ * pour ne rien changer au comportement observé jusqu'ici.
+ */
+export function readUiPrefs(): UiPrefs {
+  const raw = getSetting("ui.prefs");
+  if (!raw) return { showThinking: true, shareThinking: true };
+  try {
+    const d = JSON.parse(raw) as Partial<UiPrefs>;
+    return {
+      showThinking: typeof d.showThinking === "boolean" ? d.showThinking : true,
+      shareThinking: typeof d.shareThinking === "boolean" ? d.shareThinking : true,
+    };
+  } catch {
+    return { showThinking: true, shareThinking: true };
+  }
+}
+
+/** Exécutants acceptés pour un ordre de travail (borne le brouillon persisté). */
+const WORK_ORDER_EXECUTORS = ["claude-code", "codex", "gemini"];
+
+export interface WorkOrderDraft {
+  projectPath: string;
+  executor: string;
+}
+
+/**
+ * Brouillon de cible des ordres de travail (P0 #10a).
+ * Tolérant à une valeur absente ou corrompue : on retombe sur un brouillon
+ * vide plutôt que de faire échouer GET /api/settings.
+ */
+export function readWorkOrderDraft(): WorkOrderDraft {
+  const raw = getSetting("workorder.draft");
+  if (!raw) return { projectPath: "", executor: "claude-code" };
+  try {
+    const d = JSON.parse(raw) as Partial<WorkOrderDraft>;
+    return {
+      projectPath: typeof d.projectPath === "string" ? d.projectPath : "",
+      executor: WORK_ORDER_EXECUTORS.includes(String(d.executor))
+        ? String(d.executor)
+        : "claude-code",
+    };
+  } catch {
+    return { projectPath: "", executor: "claude-code" };
+  }
+}
 
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_AUTHED = 240;
@@ -611,6 +716,27 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
   }
 
+  // Keepalive WebSocket.
+  //
+  // boby est exposé via un tunnel Cloudflare (myboby.org) et un Funnel
+  // Tailscale : tous deux ferment une WebSocket restée SILENCIEUSE trop
+  // longtemps. Un tour de débat enchaîne 7 agents en parallèle puis des
+  // transitions de round — les trous sans le moindre octet dépassent ce délai.
+  // La socket tombait donc en plein tour ; le client se reconnectait mais avait
+  // déjà perdu les événements, d'où « le débat n'apparaît qu'après
+  // rechargement » (audit ticket unique 2026-08-10, P0 #4).
+  //
+  // Un ping protocolaire suffit : il compte comme du trafic pour les deux
+  // proxies sans polluer le flux applicatif. `unref()` pour ne pas retenir le
+  // process (tests, arrêt propre).
+  const wsPing = setInterval(() => {
+    for (const ws of clients) {
+      try { ws.ping(); } catch { /* socket déjà morte : purgée au close */ }
+    }
+  }, WS_PING_INTERVAL_MS);
+  wsPing.unref();
+  app.addHook("onClose", async () => { clearInterval(wsPing); });
+
   // Controllers d'annulation par conversation (mode discussion).
   const discussionControllers = new Map<string, AbortController>();
 
@@ -725,19 +851,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     loginFailures.recordSuccess(ip ?? "unknown");
     // AH4 : on enregistre IP + user-agent dans la session.
     const session = createAuthSession(SESSION_TTL, { ip, userAgent: ua });
-    // Cookie de session : Secure par DÉFAUT en prod (le cookie ne doit jamais
-    // transiter sur un hop HTTP — myboby.org est exposé via Cloudflare Tunnel).
-    // `COUNCIL_COOKIE_SECURE=false` réservé au dev local en HTTP ; `=true` le
-    // force aussi en dev derrière un TLS (Tailscale cert). Audit 2026-06-15 (F9).
-    const cookieSecureFlag = (process.env.COUNCIL_COOKIE_SECURE ?? "").toLowerCase();
-    const secureCookie =
-      cookieSecureFlag === "true" ||
-      (process.env.NODE_ENV === "production" && cookieSecureFlag !== "false");
     reply.setCookie(SESSION_COOKIE, session.id, {
-      httpOnly: true,
-      sameSite: "strict",
-      path: "/",
-      secure: secureCookie,
+      ...sessionCookieBaseOpts(),
       maxAge: SESSION_TTL,
     });
     insertAuditEvent("auth.login", session.id, { ip, ua });
@@ -752,7 +867,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       insertAuditEvent("auth.logout", sid, {});
       insertAuditEvent("auth.session.closed", sid, { reason: "logout" });
     }
-    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    // Attributs identiques au setCookie — sinon clear ignoré par le navigateur.
+    reply.clearCookie(SESSION_COOKIE, sessionCookieBaseOpts());
     return { ok: true };
   });
 
@@ -1703,6 +1819,67 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.code(r.status).send(r.body);
   });
 
+  // P1 #21 — archivage d'une conversation (réversible, aucun message détruit).
+  app.post("/api/conversations/:id/archive", async (req, reply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const b = (req.body ?? {}) as { archived?: unknown };
+    const archived = b.archived === undefined ? true : b.archived === true;
+    if (!setConversationArchived(id, archived)) {
+      return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+    }
+    insertAuditEvent("conversation.archive", "user", { id, archived });
+    return reply.send({ ok: true, archived });
+  });
+
+  /**
+   * Repart d'un résumé (audit ticket unique 2026-08-10, #48 et #49).
+   *
+   * Quand une conversation devient trop lourde, la seule issue était d'en
+   * ouvrir une vide et de tout perdre. Ici on crée une conversation neuve,
+   * amorcée par le résumé condensé de l'ancienne : le fil reste lisible, le
+   * contexte repart à quelques milliers de caractères au lieu de centaines de
+   * milliers. L'ancienne conversation n'est ni modifiée ni supprimée.
+   */
+  app.post("/api/conversations/:id/summarize-restart", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const conv = getConversation(id);
+    if (!conv) return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+
+    const turns = messagesToHistoryTurns(listMessages(id));
+    if (turns.length === 0) {
+      return reply.code(400).send({ ok: false, error: "Conversation vide : rien à résumer." });
+    }
+    const resume = summarizeTurns(turns);
+    if (!resume) {
+      return reply.code(400).send({ ok: false, error: "Résumé impossible." });
+    }
+
+    const suite = createConversation(
+      `${conv.title} — suite`,
+      conv.mode as "direct" | "group" | "debate" | "discussion",
+      conv.project_id ?? null,
+    );
+    const amorce = insertMessage({
+      conversation_id: suite.id,
+      role: "user",
+      author_id: "user",
+      author_name: "Vous",
+      tier: 1,
+      content: resume.content,
+      status: "done",
+    });
+    if (conv.context_path) {
+      updateConversation(suite.id, { contextPath: conv.context_path });
+    }
+    insertAuditEvent("conversation.summarize_restart", "user", {
+      from: id,
+      to: suite.id,
+      turns: turns.length,
+      resume_chars: resume.content.length,
+    });
+    return reply.send({ ok: true, conversation: suite, message: amorce });
+  });
+
   app.get("/api/conversations/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const conv = getConversation(id);
@@ -1748,12 +1925,35 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       projectPath?: string;
       executor?: string;
       connectorId?: string;
+      isolation?: string;
     };
     if (!b.conversationId) return { ok: false, errors: ["conversationId requis"] };
+    // Garde allowlist AVANT la génération : sans elle, on dépensait un appel
+    // LLM pour produire un work order condamné à mourir en « ÉCHEC » au run
+    // (audit UI 2026-08-10, P0 #1). Message actionnable, pas un 400 nu.
+    if (b.projectPath && b.projectPath.trim() !== "") {
+      const target = b.projectPath.trim();
+      if (!existsSync(target)) {
+        return { ok: false, errors: [`Le dossier « ${target} » n'existe pas sur le serveur.`] };
+      }
+      if (!isPathAllowed(target)) {
+        const roots = allowedRoots();
+        return {
+          ok: false,
+          errors: [
+            roots.length === 0
+              ? `Aucun dossier autorisé. Ajoute « ${target} » dans Réglages → Dossiers autorisés avant de générer.`
+              : `Chemin « ${target} » hors allowlist. Dossiers autorisés : ${roots.join(", ")}. ` +
+                `Ajoute-le dans Réglages → Dossiers autorisés.`,
+          ],
+        };
+      }
+    }
     return generateWorkOrder(b.conversationId, {
       projectPath: b.projectPath,
       executor: b.executor,
       connectorId: b.connectorId,
+      isolation: b.isolation,
     });
   });
 
@@ -1864,9 +2064,49 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
   });
 
+  // Résultat d'un run sandbox : le diff réel produit dans le worktree isolé,
+  // en attente de décision. C'est ce que Bibi relit avant d'appliquer.
+  app.get<{ Params: { runId: string } }>("/api/executor/runs/:runId/sandbox", async (req, reply) => {
+    const state = getSandboxState(req.params.runId);
+    if (!state) {
+      return reply.code(404).send({ ok: false, error: "Aucun résultat sandbox pour ce run." });
+    }
+    return reply.send({ ok: true, runId: req.params.runId, sandbox: state });
+  });
+
+  // Applique (merge --no-ff dans la branche d'origine) ou jette le worktree.
+  // Seul point où le travail d'un agent atteint le dépôt : idempotent via la
+  // même mécanique que run/cancel, et refusé si une décision existe déjà.
+  app.post<{ Params: { runId: string } }>("/api/executor/runs/:runId/sandbox/decide", async (req, reply) => {
+    const idem = await reserveIdempotency(req, reply);
+    if (!idem.proceed) return reply;
+    try {
+      const { decision } = (req.body ?? {}) as { decision?: string };
+      if (decision !== "apply" && decision !== "discard") {
+        const response = { ok: false, error: "decision doit valoir 'apply' ou 'discard'" };
+        completeIdempotency(idem.key, response, 400);
+        return reply.code(400).send(response);
+      }
+      const result = decideSandboxRun(req.params.runId, decision);
+      const status = result.ok ? 200 : 400;
+      completeIdempotency(idem.key, result, status);
+      return reply.code(status).send(result);
+    } catch (err) {
+      const errResponse = { ok: false, error: "Erreur interne", details: String(err) };
+      completeIdempotency(idem.key, errResponse, 500);
+      log("event", { msg: "idempotent handler exception", route: req.url, err: String(err) });
+      return reply.code(500).send(errResponse);
+    }
+  });
+
   app.get("/api/settings", async () => ({
     tier2Enabled: tier2Enabled(),
     allowedRoots: allowedRoots(),
+    // Plafond de contexte par mode, en caractères (#48). Exposé pour que l'UI
+    // puisse prévenir AVANT la saturation au lieu de la constater après.
+    contextBudget: Object.fromEntries(
+      MODES_CONTEXTE.map((m) => [m, windowForMode(m, getSetting("context.window")).maxChars]),
+    ),
     ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
     autoVerify: autoVerifyEnabled(),
     bobyContextEnabled: isBobyContextEnabled(),
@@ -1880,8 +2120,43 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       auditorsLimit: Math.max(1, Math.min(8, Number(getSetting("boss_mode.auditors_limit")) || 5)),
       autoApproveSafe: getSetting("boss_mode.auto_approve_safe") === "1",
     },
+    // P1 #23 — préférences d'affichage persistées SERVEUR. Elles ne vivaient
+    // que dans localStorage, contrairement à « Vérifier après chaque
+    // exécution » : deux réglages voisins se comportaient différemment d'un
+    // appareil à l'autre.
+    uiPrefs: readUiPrefs(),
+    // P0 #10a — brouillon de cible des ordres de travail. Persisté côté
+    // serveur EN PLUS du localStorage : la saisie survit ainsi au changement
+    // d'appareil et au vidage du cache, pas seulement à la navigation.
+    workOrderDraft: readWorkOrderDraft(),
     port: PORT,
   }));
+
+  // P0 #10a — enregistre le brouillon de cible. Volontairement tolérant : un
+  // brouillon n'est pas une donnée critique, il ne doit jamais faire échouer
+  // une frappe. Les valeurs sont bornées pour ne pas stocker n'importe quoi.
+  app.post("/api/settings/workorder-draft", async (req, reply) => {
+    const b = (req.body ?? {}) as { projectPath?: unknown; executor?: unknown };
+    const draft = {
+      projectPath: typeof b.projectPath === "string" ? b.projectPath.slice(0, 512) : "",
+      executor: WORK_ORDER_EXECUTORS.includes(String(b.executor))
+        ? String(b.executor)
+        : "claude-code",
+    };
+    setSetting("workorder.draft", JSON.stringify(draft));
+    return reply.send({ ok: true, workOrderDraft: draft });
+  });
+
+  // P1 #23 — préférences d'affichage (thinking tokens). Patch partiel : un
+  // champ absent n'écrase pas la valeur enregistrée.
+  app.post("/api/settings/ui-prefs", async (req, reply) => {
+    const b = (req.body ?? {}) as { showThinking?: unknown; shareThinking?: unknown };
+    const next = { ...readUiPrefs() };
+    if (typeof b.showThinking === "boolean") next.showThinking = b.showThinking;
+    if (typeof b.shareThinking === "boolean") next.shareThinking = b.shareThinking;
+    setSetting("ui.prefs", JSON.stringify(next));
+    return reply.send({ ok: true, uiPrefs: next });
+  });
 
   // Brief 2 v0.92.0 — Settings boss_mode (chef + limite auditeurs + auto-approve)
   app.post("/api/settings/boss-mode", async (req, reply) => {
@@ -2052,6 +2327,8 @@ export {
   PUBLIC_PATHS,
   SESSION_TTL,
   SESSION_COOKIE,
+  sessionCookieSecure,
+  sessionCookieBaseOpts,
   canonicalize,
   bodyHashOf,
   parseSendCommand,

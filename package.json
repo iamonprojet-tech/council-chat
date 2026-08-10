@@ -16,7 +16,7 @@
     "check": "tsc --noEmit",
     "rotate-token": "node scripts/rotate-token.ts",
     "test": "node scripts/test-all.mjs",
-    "smoke": "node src/server/smoke.ts",
+    "smoke": "node scripts/run-smoke.mjs",
     "smoke:telegram": "node src/server/telegram/smoke.ts",
     "eval": "node src/server/eval/run-cli.ts",
     "test:jobs": "node --test src/server/jobs/*.test.ts",
@@ -24,7 +24,9 @@
     "test:workflows": "node --test --test-concurrency=1 src/server/workflows/*.test.ts",
     "test:gateway": "node --test --test-concurrency=1 src/server/mcp/gateway/*.test.ts src/server/oauth/*.test.ts",
     "test:connectors": "node --test src/server/connectors/*.test.ts",
-    "test:all": "node scripts/test-all.mjs"
+    "test:all": "node scripts/test-all.mjs",
+    "test:e2e": "node --test --test-concurrency=1 --test-timeout=180000 tests/e2e/*.e2e.test.mjs",
+    "prune-assets": "node scripts/prune-stale-assets.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

@@ -61,6 +61,8 @@ interface UIState {
   setShowThinking: (on: boolean) => void;
   shareThinking: boolean;
   setShareThinking: (on: boolean) => void;
+  /** Applique les préférences persistées côté serveur (P1 #23). */
+  hydrateUiPrefs: (prefs: { showThinking?: boolean; shareThinking?: boolean }) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -107,25 +109,61 @@ export const useUIStore = create<UIState>((set) => ({
   mobileTab: "cockpit",
   setMobileTab: (mobileTab) => set({ mobileTab }),
 
-  // PR-UX-V2 — préférences thinking (persistées via localStorage côté App.tsx)
-  showThinking: (() => {
-    try {
-      const v = typeof localStorage !== "undefined" ? localStorage.getItem("boby.showThinking") : null;
-      return v === null ? true : v === "1";
-    } catch { return true; }
-  })(),
+  // PR-UX-V2 — préférences thinking.
+  //
+  // Elles ne vivaient QUE dans localStorage, alors que « Vérifier après chaque
+  // exécution » est persisté serveur : deux réglages voisins se comportaient
+  // différemment d'un appareil à l'autre (audit ticket unique 2026-08-10,
+  // P1 #23). Elles sont désormais poussées sur /api/settings/ui-prefs, le
+  // localStorage ne servant plus que d'affichage immédiat avant l'hydratation.
+  showThinking: readLocalPref("boby.showThinking"),
   setShowThinking: (on) => {
-    try { localStorage.setItem("boby.showThinking", on ? "1" : "0"); } catch { /* quota */ }
+    writeLocalPref("boby.showThinking", on);
+    void pushUiPref({ showThinking: on });
     set({ showThinking: on });
   },
-  shareThinking: (() => {
-    try {
-      const v = typeof localStorage !== "undefined" ? localStorage.getItem("boby.shareThinking") : null;
-      return v === null ? true : v === "1";
-    } catch { return true; }
-  })(),
+  shareThinking: readLocalPref("boby.shareThinking"),
   setShareThinking: (on) => {
-    try { localStorage.setItem("boby.shareThinking", on ? "1" : "0"); } catch { /* quota */ }
+    writeLocalPref("boby.shareThinking", on);
+    void pushUiPref({ shareThinking: on });
     set({ shareThinking: on });
   },
+  /** Applique les préférences reçues du serveur (hydratation au boot). */
+  hydrateUiPrefs: (prefs) =>
+    set((s) => ({
+      showThinking: prefs.showThinking ?? s.showThinking,
+      shareThinking: prefs.shareThinking ?? s.shareThinking,
+    })),
 }));
+
+/** Lecture tolérante d'une préférence locale (défaut : activée). */
+function readLocalPref(key: string): boolean {
+  try {
+    const v = typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+    return v === null ? true : v === "1";
+  } catch {
+    return true;
+  }
+}
+
+function writeLocalPref(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? "1" : "0");
+  } catch {
+    /* quota / navigation privée : la persistance serveur prend le relais */
+  }
+}
+
+/** Pousse la préférence côté serveur. Best-effort : ne casse jamais l'UI. */
+async function pushUiPref(patch: { showThinking?: boolean; shareThinking?: boolean }): Promise<void> {
+  try {
+    await fetch("/api/settings/ui-prefs", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+  } catch {
+    /* hors-ligne : le localStorage a déjà pris la valeur */
+  }
+}

@@ -15,12 +15,13 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { isEngineEnabled } from "./config.ts";
-import { getEngineRun, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
+import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import { decidePlan } from "./plan_approval.ts";
 import { ensureSelfAuditWorkspace, releaseSelfAudit, tryAcquireSelfAudit, SELF_AUDIT_GOAL, SELF_PROJECT_SLUG } from "./self_audit.ts";
 import { getEnabledConnectors } from "../connectors/registry.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
-import { createConversation, getConversation, getProjectBySlug } from "../db.ts";
+import { createConversation, getConversation, getProjectBySlug, insertAuditEvent } from "../db.ts";
+import { inspectWorkspaceCleanliness, projectRepoPath, stashWorkspaceChanges } from "./workspace_context.ts";
 
 // Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
 // approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
@@ -149,12 +150,58 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
   });
 
   app.get("/api/engine/runs", async (req: FastifyRequest, reply: FastifyReply) => {
-    const q = req.query as { conversation_id?: string; limit?: string };
-    if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
-      return reply.code(400).send({ ok: false, error: "conversation_id requis" });
-    }
+    const q = req.query as { conversation_id?: string; limit?: string; scope?: string };
     const limit = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 50;
+    // P1 #20 — `scope=active` liste les missions EN COURS toutes conversations
+    // confondues : une mission longue ne doit pas devenir invisible parce que
+    // Bibi a changé de conversation.
+    if (q.scope === "active") {
+      return reply.send({ ok: true, runs: listActiveEngineRuns(limit) });
+    }
+    if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
+      return reply.code(400).send({ ok: false, error: "conversation_id requis (ou scope=active)" });
+    }
     return reply.send({ ok: true, runs: listEngineRuns(q.conversation_id, limit) });
+  });
+
+  // P0 #7 — état de propreté du repo d'un projet, en lecture seule. L'UI
+  // l'affiche pour que Bibi sache QUELS fichiers bloquent le clone du moteur,
+  // au lieu du seul « repo projet non propre ».
+  app.get("/api/engine/workspace-status", async (req: FastifyRequest, reply: FastifyReply) => {
+    const q = req.query as { project_id?: string };
+    if (typeof q.project_id !== "string" || q.project_id.length === 0) {
+      return reply.code(400).send({ ok: false, error: "project_id requis" });
+    }
+    try {
+      const path = projectRepoPath(q.project_id);
+      return reply.send({ ok: true, path, ...(await inspectWorkspaceCleanliness(path)) });
+    } catch (err) {
+      return reply.code(400).send({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  // P0 #7 — remisage explicite pour débloquer le moteur. Action MUTANTE :
+  // bornée à PROJECTS_ROOT par `stashWorkspaceChanges`, réversible (git stash
+  // pop), auditée ici, et confirmée côté UI. Aucun « forcer » n'est exposé :
+  // un patch du moteur doit rester basé sur un HEAD exact.
+  app.post("/api/engine/workspace-stash", async (req: FastifyRequest, reply: FastifyReply) => {
+    const b = (req.body ?? {}) as { project_id?: string };
+    if (typeof b.project_id !== "string" || b.project_id.length === 0) {
+      return reply.code(400).send({ ok: false, error: "project_id requis" });
+    }
+    try {
+      const path = projectRepoPath(b.project_id);
+      const r = await stashWorkspaceChanges(path);
+      insertAuditEvent("engine.workspace.stash", userIdFromReq(req), {
+        project_id: b.project_id,
+        path,
+        ok: r.ok,
+        detail: r.ok ? r.message : r.error,
+      });
+      return reply.code(r.ok ? 200 : 400).send(r);
+    } catch (err) {
+      return reply.code(400).send({ ok: false, error: (err as Error).message });
+    }
   });
 
   app.get("/api/engine/runs/:id", async (req: FastifyRequest, reply: FastifyReply) => {

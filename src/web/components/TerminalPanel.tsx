@@ -27,6 +27,8 @@ const LS_OPEN_KEY = "boby.terminalOpen";
 interface StatusResp {
   ok: boolean;
   enabled: boolean;
+  /** Raison exacte du refus côté serveur (flag manquant, prod gate…). */
+  reason?: string | null;
   dangerousAllowed?: boolean;
 }
 
@@ -52,6 +54,7 @@ export function TerminalPanel(): React.ReactElement {
   const [dangerous, setDangerous] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -60,6 +63,27 @@ export function TerminalPanel(): React.ReactElement {
   // Persist open state.
   useEffect(() => {
     try { localStorage.setItem(LS_OPEN_KEY, open ? "1" : "0"); } catch { /* quota */ }
+  }, [open]);
+
+  // Le drawer est en `position: fixed` : ouvert, il recouvrait le composer
+  // (audit UI 2026-08-10, P3 #18). On publie sa hauteur RÉELLE sur la racine
+  // du document, et le CSS réserve exactement ça. Une valeur en dur (42vh, la
+  // hauteur maximale) sur-réservait : replié comme déplié sur un contenu
+  // court, le composer remontait de 190px pour un drawer de 66px.
+  useEffect(() => {
+    const el = rootRef.current;
+    const root = document.documentElement;
+    if (!el) return;
+    const publish = (): void => {
+      root.style.setProperty("--boby-terminal-h", `${Math.round(el.getBoundingClientRect().height)}px`);
+    };
+    publish();
+    const ro = new ResizeObserver(publish);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--boby-terminal-h");
+    };
   }, [open]);
 
   // Fetch status once (lazy : on n'interroge qu'à la première ouverture
@@ -198,7 +222,7 @@ export function TerminalPanel(): React.ReactElement {
   }, [open, status?.enabled]);
 
   return (
-    <div className={`cc-terminal ${open ? "cc-terminal--open" : "cc-terminal--collapsed"}`}>
+    <div ref={rootRef} className={`cc-terminal ${open ? "cc-terminal--open" : "cc-terminal--collapsed"}`}>
       <button
         type="button"
         className="cc-terminal__toggle"
@@ -223,8 +247,24 @@ export function TerminalPanel(): React.ReactElement {
           )}
           {status && !status.enabled && (
             <div className="cc-terminal__placeholder">
-              Terminal désactivé côté serveur. Lance le serveur avec{" "}
-              <code>BOBY_TERMINAL_ENABLED=1</code> pour l'activer.
+              Terminal désactivé côté serveur
+              {status.reason ? (
+                <>
+                  {" "}(<code>{status.reason}</code>)
+                </>
+              ) : null}
+              .
+              {/* Le motif brut est exact mais muet sur l'intention : sans cette
+                  phrase, un verrouillage DÉLIBÉRÉ se lit comme une panne ou une
+                  variable oubliée. Aucune alternative n'est proposée — il n'en
+                  existe pas côté hôte. */}
+              {status.reason?.includes("in production") ? (
+                <div style={{ marginTop: 8, opacity: 0.85 }}>
+                  Verrouillage volontaire : un shell hôte depuis le navigateur sur
+                  une instance exposée sur Internet n'est pas activable
+                  d'un clic. Le déverrouiller demande un accès à la machine.
+                </div>
+              ) : null}
             </div>
           )}
           {status?.enabled && (

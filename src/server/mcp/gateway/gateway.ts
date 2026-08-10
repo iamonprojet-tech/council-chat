@@ -147,7 +147,22 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     return { status: 404, body: r };
   }
 
-  const toolSpec = findTool(adapter, req.tool);
+  // La liste d'outils d'un adapter FROID n'est qu'une amorce codée en dur
+  // (`defaultToolsHint`) ; la vraie liste vient du `tools/list` post-connect.
+  // Valider contre l'amorce rejetait en 404 tout outil réel absent de celle-ci
+  // — `filesystem.directory_tree` par exemple — et comme le rejet précède la
+  // connexion, l'adapter n'apprenait JAMAIS la vraie liste : le modèle
+  // réessayait à l'identique jusqu'au plafond d'itérations (audit ticket
+  // unique 2026-08-10, P0 #3). On laisse donc l'adapter se connecter avant de
+  // conclure à l'inexistence de l'outil.
+  //
+  // L'ordre safety est préservé : `safetyVerdict` reste évalué plus bas, AVANT
+  // tout `adapter.call`. Se connecter ne fait qu'énumérer les outils.
+  let toolSpec = findTool(adapter, req.tool);
+  if (!toolSpec && !adapter.isConnected()) {
+    const conn = await adapter.connect();
+    if (conn.ok) toolSpec = findTool(adapter, req.tool);
+  }
   if (!toolSpec) {
     const r = { ok: false, error: `unknown tool "${req.tool}" for server "${req.server}"`, server: req.server, tool: req.tool };
     auditComplete(req, r, Date.now() - t0);

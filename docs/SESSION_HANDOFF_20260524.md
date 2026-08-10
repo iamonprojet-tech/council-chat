@@ -132,4 +132,3 @@ Validation council scientifique cette nuit : +30pts ASI01 isolés (claude-opus-4
 - `docs/BACKLOG_POST_PR75.md` (P0/P1/P2 trié)
 - `/var/log/boby/morning_check_20260524_021250.log` (snapshot état nuit complet)
 - `evals/results/2026-05-23T19-43-44-300Z/` (baseline gemini pollué)
-

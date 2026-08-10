@@ -41,8 +41,16 @@ export interface McpServer {
   name: string;
   transport: "http" | "stdio";
   endpoint: string;
-  install_status: "pending" | "installed" | "error";
+  // Union RÉELLE du serveur (cf server/mcp/external/registry_table.ts). Le type
+  // déclarait "pending | installed | error", trois valeurs que le backend
+  // n'émet jamais : le badge de statut retombait donc sur la valeur brute
+  // (« failed » en anglais, couleur ambre) — audit UI 2026-08-10, P2 #15.
+  install_status: "ready" | "pending" | "failed" | "disabled";
   tools_count: number;
+  /** Dernier contact réussi. null = jamais joint depuis l'enregistrement. */
+  last_seen?: string | null;
+  /** Cause du dernier échec de test/connexion (P1 #24). */
+  last_error?: string | null;
   tools?: Array<{ name: string; description?: string }>;
 }
 
@@ -119,7 +127,7 @@ export type ServerEvent =
   | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
-  | { type: "round.start"; round: number; label: string }
+  | { type: "round.start"; round: number; label: string; totalAgents?: number }
   | {
       type: "cooldown";
       connectorId: string;
@@ -128,6 +136,8 @@ export type ServerEvent =
       until: number;
     }
   | { type: "error"; message: string }
+  | { type: "conversation.renamed"; conversationId: string; title: string }
+  | { type: "conversation.mode_changed"; conversationId: string; mode: Mode }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {

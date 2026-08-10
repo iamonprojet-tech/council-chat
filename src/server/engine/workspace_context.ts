@@ -159,6 +159,107 @@ export async function ensureEngineWorkspace(opts: {
 }
 
 /**
+ * Rend un `git status --porcelain` lisible : quelques fichiers nommés, le
+ * reste compté. Borné pour ne pas déverser un status de 500 lignes dans une
+ * bulle de chat.
+ */
+export function summarizeDirtyStatus(porcelain: string, maxListed = 10): string {
+  const lines = porcelain.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+  const shown = lines.slice(0, maxListed).map((l) => `  ${l}`);
+  const rest = lines.length - shown.length;
+  const suffix = rest > 0 ? `\n  … et ${rest} autre(s) fichier(s)` : "";
+  return `${lines.length} fichier(s) en attente :\n${shown.join("\n")}${suffix}`;
+}
+
+/**
+ * Chemin du repo d'un projet boby, sans rien créer.
+ *
+ * Les routes d'inspection/déblocage prennent un `project_id`, jamais un chemin
+ * brut : le client ne peut donc pas viser un dépôt arbitraire de l'hôte.
+ */
+export function projectRepoPath(projectId: string): string {
+  const p = getProject(projectId);
+  if (!p) throw new Error(`projet introuvable : ${projectId}`);
+  if (!p.slug) throw new Error(`projet ${projectId} sans slug (repo non géré par boby)`);
+  return resolve(PROJECTS_ROOT, p.slug);
+}
+
+export interface WorkspaceCleanliness {
+  clean: boolean;
+  /** Lignes brutes de `git status --porcelain=v1` (bornées). */
+  entries: string[];
+  /** Résumé prêt à afficher, vide si propre. */
+  summary: string;
+}
+
+/**
+ * État de propreté du repo cible, en LECTURE SEULE.
+ *
+ * Le moteur refusait un repo sale sans dire lequel des fichiers posait
+ * problème : cul-de-sac (audit ticket unique 2026-08-10, P0 #7). L'UI
+ * interroge cette fonction pour afficher la liste AVANT de proposer une
+ * action.
+ */
+export async function inspectWorkspaceCleanliness(
+  targetRepoPath: string,
+): Promise<WorkspaceCleanliness> {
+  const target = realpathSync.native(targetRepoPath);
+  // Défense : la lecture reste bornée au périmètre des projets boby.
+  assertUnderProjectsRoot(target);
+  const { stdout } = await execFileP(
+    "git",
+    ["-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all"],
+    { cwd: target, env: SAFE_GIT_ENV },
+  );
+  const entries = stdout.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+  return {
+    clean: entries.length === 0,
+    entries: entries.slice(0, 200),
+    summary: entries.length === 0 ? "" : summarizeDirtyStatus(stdout),
+  };
+}
+
+/**
+ * Remise les modifications du repo cible (`git stash push -u`) pour débloquer
+ * le moteur.
+ *
+ * Bornes délibérées :
+ *  - le chemin DOIT être sous PROJECTS_ROOT (`assertUnderProjectsRoot`) : cette
+ *    action ne peut pas viser un dépôt arbitraire de l'hôte ;
+ *  - `stash` est RÉVERSIBLE (`git stash pop`) — on n'expose ni `reset --hard`,
+ *    ni `checkout --force`, ni un mode « forcer » qui produirait un patch basé
+ *    sur un HEAD inexact ;
+ *  - l'appel est audité, et l'UI demande une confirmation explicite.
+ */
+export async function stashWorkspaceChanges(
+  targetRepoPath: string,
+): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  const target = realpathSync.native(targetRepoPath);
+  assertUnderProjectsRoot(target);
+  const state = await inspectWorkspaceCleanliness(target);
+  if (state.clean) return { ok: true, message: "Rien à remiser : le repo est déjà propre." };
+  try {
+    const { stdout } = await execFileP(
+      "git",
+      [
+        "-c", "core.hooksPath=/dev/null",
+        "stash", "push", "--include-untracked",
+        "-m", "boby-moteur : remisage avant clone",
+      ],
+      { cwd: target, env: SAFE_GIT_ENV },
+    );
+    return {
+      ok: true,
+      message:
+        `${state.entries.length} fichier(s) remisés. ${stdout.trim()} ` +
+        `Récupérables avec « git stash pop » dans ${target}.`,
+    };
+  } catch (err) {
+    return { ok: false, error: `git stash a échoué : ${(err as Error).message}` };
+  }
+}
+
+/**
  * Crée un clone propre par run sans hériter de config Git globale/système.
  * Refuse une cible dirty : un patch doit toujours être basé sur un HEAD exact.
  */
@@ -176,7 +277,19 @@ export async function cloneWorkspaceForRun(
     { cwd: target, env: SAFE_GIT_ENV },
   );
   if (status.trim()) {
-    throw new Error("repo projet non propre : clone moteur refusé pour préserver les modifications existantes");
+    // Le message ne disait QUE « non propre » : aucun moyen de savoir quoi
+    // nettoyer, donc cul-de-sac (audit ticket unique 2026-08-10, P0 #7). On
+    // liste les fichiers en cause et on donne la sortie.
+    //
+    // On n'offre volontairement PAS de « forcer » : un patch du moteur doit
+    // être basé sur un HEAD exact, sinon le diff produit est ininterprétable
+    // et peut écraser du travail non commité. Le déblocage reste une décision
+    // humaine explicite (stash ou commit).
+    throw new Error(
+      `repo projet non propre : clone moteur refusé pour préserver les modifications existantes.\n` +
+      `${summarizeDirtyStatus(status)}\n` +
+      `Committe ou remise ces changements (git stash -u), puis relance.`,
+    );
   }
   const { stdout: head } = await execFileP(
     "git",

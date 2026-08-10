@@ -7,7 +7,7 @@ export type ServerEvent =
   | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
-  | { type: "round.start"; round: number; label: string }
+  | { type: "round.start"; round: number; label: string; totalAgents?: number }
   | {
       type: "cooldown";
       connectorId: string;
@@ -16,6 +16,14 @@ export type ServerEvent =
       until: number;
     }
   | { type: "error"; message: string }
+  /** Titre dérivé du 1er message utilisateur (cf conversation_title.ts). */
+  | { type: "conversation.renamed"; conversationId: string; title: string }
+  /**
+   * Le mode persisté a été réaligné sur le mode réellement joué. Sans cet
+   * événement, la sidebar gardait le mode figé à la création (une conversation
+   * de débat s'affichait DIRECT) jusqu'au rechargement.
+   */
+  | { type: "conversation.mode_changed"; conversationId: string; mode: string }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {
@@ -27,7 +35,8 @@ export type ServerEvent =
   | {
       type: "executor.status";
       runId: string;
-      status: "queued" | "running" | "done" | "error";
+      // `review` : run sandbox terminé, diff capturé, en attente de décision.
+      status: "queued" | "running" | "done" | "error" | "review";
       exitCode: number | null;
     }
   | {

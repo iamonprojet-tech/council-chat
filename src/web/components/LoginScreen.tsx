@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { runLoginAttempt, type LoginResponse } from "../lib/login_attempt.ts";
 import "../styles/login.css";
 
 interface Props {
-  onLogin: (token: string) => Promise<{ ok: boolean; error?: string }>;
+  onLogin: (token: string) => Promise<LoginResponse>;
 }
 
 export function LoginScreen(props: Props): React.ReactElement {
@@ -15,9 +16,14 @@ export function LoginScreen(props: Props): React.ReactElement {
     if (!t || busy) return;
     setBusy(true);
     setErr("");
-    const r = await props.onLogin(t);
-    setBusy(false);
-    if (!r.ok) setErr(r.error ?? "Token invalide");
+    // try/finally : si onLogin throw (fetch réseau), le bouton ne doit
+    // pas rester bloqué sur « … » sans message (bug login UI).
+    try {
+      const r = await runLoginAttempt(props.onLogin, t);
+      if (!r.ok) setErr(r.error ?? "Token invalide");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (

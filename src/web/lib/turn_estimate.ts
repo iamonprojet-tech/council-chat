@@ -1,0 +1,88 @@
+// Estimation du coût d'un tour AVANT de l'envoyer (audit ticket unique
+// 2026-08-10, P2 #38).
+//
+// Le cockpit ne disait jamais ce qu'un envoi allait coûter. En mode débat ou
+// discussion, un seul Entrée déclenche des dizaines d'appels : c'est exactement
+// le mécanisme qui a mené une session à 1 989 505 tokens (#48). L'estimation
+// est volontairement grossière — elle sert à distinguer « quelques centimes »
+// de « plus d'un dollar », pas à facturer.
+
+import { AGENT_RATES, FALLBACK_RATE } from "./pricing.ts";
+import type { Mode } from "./types.ts";
+
+/** Longueur moyenne d'une réponse d'agent, en tokens. Ordre de grandeur. */
+const OUTPUT_TOKENS_PER_CALL = 700;
+const CHARS_PER_TOKEN = 4;
+
+export interface TurnEstimateInput {
+  mode: Mode;
+  /** Ids des connecteurs qui vont répondre. */
+  participantIds: string[];
+  /** Tours demandés en mode discussion. */
+  maxRounds: number;
+  /** Longueur du prompt saisi. */
+  promptChars: number;
+  /** Longueur de l'historique déjà accumulé, renvoyé à CHAQUE appel. */
+  historyChars: number;
+}
+
+export interface TurnEstimate {
+  /** Nombre d'appels de modèle que ce tour va déclencher. */
+  calls: number;
+  usd: number;
+}
+
+/**
+ * Appels déclenchés par un tour, par mode. Un mode inconnu retombe sur « une
+ * passe par participant » : sous-estimer vaut mieux qu'inventer un multiplicateur.
+ */
+export function callsForTurn(mode: Mode, participants: number, maxRounds: number): number {
+  if (participants <= 0) return 0;
+  switch (mode) {
+    // 3 tours contradictoires, plus la synthèse du juge.
+    case "debate":
+      return participants * 3 + 1;
+    // Les IA se répondent en boucle : le multiplicateur est choisi par l'humain.
+    case "discussion":
+      return participants * Math.max(1, maxRounds);
+    // Un chef propose, les autres auditent, puis une synthèse.
+    case "boss":
+      return participants + 1;
+    default:
+      return participants;
+  }
+}
+
+export function estimateTurnCost(input: TurnEstimateInput): TurnEstimate {
+  const calls = callsForTurn(input.mode, input.participantIds.length, input.maxRounds);
+  if (calls === 0) return { calls: 0, usd: 0 };
+
+  const inputTokens = (input.historyChars + input.promptChars) / CHARS_PER_TOKEN;
+  // Tarif moyen des participants : le tour est réparti entre eux.
+  const rates = input.participantIds.map((id) => AGENT_RATES[id] ?? FALLBACK_RATE);
+  const avgIn = rates.reduce((a, r) => a + r.input, 0) / rates.length;
+  const avgOut = rates.reduce((a, r) => a + r.output, 0) / rates.length;
+
+  const usd = calls * (inputTokens * avgIn + OUTPUT_TOKENS_PER_CALL * avgOut);
+  return { calls, usd };
+}
+
+/**
+ * Seuil au-delà duquel un envoi demande confirmation. Volontairement bas : le
+ * but est d'attraper le tour qui part à 30 appels sans que personne l'ait voulu,
+ * pas de commenter chaque message.
+ */
+export const CONFIRM_ABOVE_USD = 0.1;
+
+export function needsCostConfirmation(estimate: TurnEstimate): boolean {
+  return estimate.usd >= CONFIRM_ABOVE_USD;
+}
+
+/** Phrase affichée dans la confirmation. */
+export function describeEstimate(estimate: TurnEstimate, mode: Mode): string {
+  return (
+    `Ce tour en mode « ${mode} » va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
+    `de modèle, pour un coût estimé à ~$${estimate.usd.toFixed(2)}.\n\n` +
+    `Envoyer quand même ?`
+  );
+}

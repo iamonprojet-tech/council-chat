@@ -23,6 +23,46 @@ function pickRoot(): React.ReactElement {
   return <ErrorBoundary label="app">{inner}</ErrorBoundary>;
 }
 
+// Chunks obsolètes après un redéploiement.
+//
+// Les panneaux lourds sont chargés en `lazy()`. Après un déploiement, les
+// fichiers hashés de la version précédente n'existent plus : la première
+// navigation vers un onglet non encore chargé échoue en
+// « Failed to fetch dynamically imported module », l'ErrorBoundary racine
+// prend le relais et propose « Réessayer » — un bouton qui ne PEUT pas
+// marcher, puisque le chunk demandé a disparu du serveur. Seul un
+// rechargement complet récupère le nouveau manifeste.
+//
+// Vite émet `vite:preloadError` précisément dans ce cas : on recharge une
+// seule fois. Le drapeau de session évite la boucle de rechargement si
+// l'échec vient d'autre chose (réseau coupé, asset réellement absent).
+const RELOAD_FLAG = "boby.chunkReloadedAt";
+function reloadOnceForStaleChunk(): void {
+  try {
+    const last = Number(sessionStorage.getItem(RELOAD_FLAG) ?? 0);
+    // 30 s : au-delà, un nouvel échec est un nouvel incident, pas une boucle.
+    if (Date.now() - last < 30_000) return;
+    sessionStorage.setItem(RELOAD_FLAG, String(Date.now()));
+  } catch {
+    /* sessionStorage indisponible : on recharge quand même, une fois. */
+  }
+  window.location.reload();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("vite:preloadError", (e) => {
+    e.preventDefault(); // sinon Vite relance l'erreur non gérée
+    reloadOnceForStaleChunk();
+  });
+  // Filet : certains navigateurs remontent l'échec d'import dynamique en
+  // rejet de promesse non catché sans passer par `vite:preloadError`.
+  window.addEventListener("unhandledrejection", (e) => {
+    const msg = String((e.reason as Error | undefined)?.message ?? e.reason ?? "");
+    if (/dynamically imported module|Importing a module script failed/i.test(msg)) {
+      reloadOnceForStaleChunk();
+    }
+  });
+}
+
 // Pas de StrictMode : éviter le double-montage des effets (double WebSocket)
 // en développement.
 const rootEl = document.getElementById("root");

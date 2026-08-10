@@ -26,6 +26,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { SkeletonList } from "./Skeleton.tsx";
 
 type IconComponent = typeof Circle;
 
@@ -75,6 +76,8 @@ export function EngineRunsPanel({
   onStarted?: (conversationId: string) => void;
 }): React.ReactElement {
   const [runs, setRuns] = useState<EngineRun[]>([]);
+  /** Missions en cours toutes conversations confondues (P1 #20). */
+  const [activeRuns, setActiveRuns] = useState<EngineRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -92,6 +95,17 @@ export function EngineRunsPanel({
     // doit invalider une requête en vol d'une conv précédente, sinon sa réponse
     // tardive repeindrait des runs après le setRuns([]).
     const seq = ++reqSeq.current;
+    // P1 #20 — les missions EN COURS sont chargées quelle que soit la
+    // conversation affichée. Sans ça, l'auto-audit disparaissait de la liste
+    // dès qu'on changeait de conversation, sans qu'on sache s'il tournait
+    // toujours. Requête séparée : elle ne dépend pas de conversationId.
+    try {
+      const ra = await fetch("/api/engine/runs?scope=active&limit=50");
+      const ja = (await ra.json()) as { ok?: boolean; runs?: EngineRun[] };
+      if (seq === reqSeq.current && ja.ok) setActiveRuns(ja.runs ?? []);
+    } catch {
+      /* la liste de la conversation reste affichée */
+    }
     if (!conversationId) {
       setRuns([]);
       setLoading(false);
@@ -136,6 +150,50 @@ export function EngineRunsPanel({
     }
   }, [refreshTick, load]);
 
+  // P0 #7 — détail « repo sale » du projet visé par un run bloqué, plus
+  // l'action de déblocage. Sans ça, « repo projet non propre » était un
+  // cul-de-sac : aucun moyen de savoir quoi nettoyer depuis l'UI.
+  const [dirty, setDirty] = useState<
+    { projectId: string; entries: string[]; summary: string } | null
+  >(null);
+  const [stashing, setStashing] = useState(false);
+
+  const loadDirtyState = useCallback(async (run: EngineRun) => {
+    if (!run.project_id) return;
+    try {
+      const r = await fetch(
+        `/api/engine/workspace-status?project_id=${encodeURIComponent(run.project_id)}`,
+      );
+      const j = (await r.json()) as {
+        ok?: boolean; path?: string; entries?: string[]; summary?: string;
+      };
+      if (j.ok && j.entries && j.entries.length > 0) {
+        setDirty({ projectId: run.project_id, entries: j.entries, summary: j.summary ?? "" });
+      }
+    } catch {
+      /* l'erreur principale reste affichée ; ce détail est un bonus */
+    }
+  }, []);
+
+  const stashDirty = useCallback(async () => {
+    if (!dirty || stashing) return;
+    setStashing(true);
+    try {
+      const r = await fetch("/api/engine/workspace-stash", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ project_id: dirty.projectId }),
+      });
+      const j = (await r.json()) as { ok?: boolean; message?: string; error?: string };
+      setErr(j.ok ? (j.message ?? "Remisage effectué.") : (j.error ?? "remisage échoué"));
+      if (j.ok) setDirty(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStashing(false);
+    }
+  }, [dirty, stashing]);
+
   const decide = useCallback(
     async (run: EngineRun, decision: "approved" | "denied") => {
       // Fail-closed (revue Codex HIGH) : ne JAMAIS décider sur un run qui n'est pas
@@ -155,7 +213,13 @@ export function EngineRunsPanel({
           body: JSON.stringify({ decision }),
         });
         const j = (await r.json()) as { ok?: boolean; error?: string };
-        if (!j.ok && j.error) setErr(j.error);
+        if (!j.ok && j.error) {
+          setErr(j.error);
+          // Le moteur refuse un repo sale. Plutôt qu'un cul-de-sac, on va
+          // chercher QUELS fichiers bloquent et on propose le remisage
+          // (audit ticket unique 2026-08-10, P0 #7).
+          if (/non propre/i.test(j.error)) void loadDirtyState(run);
+        }
       } catch (e) {
         setErr(e instanceof Error ? e.message : String(e));
       } finally {
@@ -201,9 +265,9 @@ export function EngineRunsPanel({
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <strong style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
           <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
-        </strong>
+        </h1>
         <div style={{ display: "flex", gap: 6 }}>
           <button
             className="ring-primary"
@@ -227,12 +291,69 @@ export function EngineRunsPanel({
 
       {err && <div className="wf-banner__err">{err}</div>}
 
+      {/* P0 #7 — « repo projet non propre » était un cul-de-sac. On nomme les
+          fichiers qui bloquent et on propose la seule sortie sûre : le
+          remisage, réversible par « git stash pop ». Pas de « forcer » : un
+          patch du moteur doit rester basé sur un HEAD exact. */}
+      {dirty && (
+        <div className="wf-banner__err" role="alert" style={{ marginTop: 8 }}>
+          <strong>Le repo du projet contient {dirty.entries.length} modification(s) non commitée(s).</strong>
+          <pre
+            style={{
+              margin: "6px 0",
+              maxHeight: 160,
+              overflow: "auto",
+              fontSize: 12,
+              whiteSpace: "pre-wrap",
+            }}
+          >
+            {dirty.entries.join("\n")}
+          </pre>
+          <div className="row-actions">
+            <button className="btn btn--xs" disabled={stashing} onClick={() => void stashDirty()}>
+              {stashing ? "Remisage…" : "Remiser (git stash -u)"}
+            </button>
+            <button className="btn btn--xs" onClick={() => setDirty(null)}>
+              Je committe moi-même
+            </button>
+          </div>
+          <div style={{ marginTop: 6, fontSize: 12, opacity: 0.85 }}>
+            Le remisage est réversible : <code>git stash pop</code> restaure tout.
+          </div>
+        </div>
+      )}
+
+      {/* P1 #20 — missions en cours ailleurs. Une mission longue (auto-audit)
+          disparaissait de la liste dès qu'on changeait de conversation, sans
+          moyen de savoir si elle tournait encore. */}
+      {activeRuns.filter((r) => r.conversation_id !== conversationId).length > 0 && (
+        <div className="wf-banner" style={{ marginBottom: 10 }}>
+          <strong>Missions en cours dans d'autres conversations</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+            {activeRuns
+              .filter((r) => r.conversation_id !== conversationId)
+              .map((r) => (
+                <li key={r.id} style={{ fontSize: 13 }}>
+                  <button
+                    className="btn btn--xs"
+                    style={{ marginRight: 6 }}
+                    onClick={() => onStarted?.(r.conversation_id)}
+                  >
+                    Ouvrir
+                  </button>
+                  {r.goal.slice(0, 70)} — <span className="mono">{r.status}</span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+
       {!conversationId ? (
         <p style={{ color: "var(--fg-muted)", lineHeight: 1.5 }}>
           Ouvre une conversation pour voir ses missions du moteur.
         </p>
       ) : loading && runs.length === 0 ? (
-        <p style={{ color: "var(--fg-muted)" }}>Chargement…</p>
+        <SkeletonList rows={3} />
       ) : runs.length === 0 ? (
         <div
           style={{

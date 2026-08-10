@@ -149,6 +149,20 @@ try { db.exec("ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT"); } catch {
 try { db.exec("ALTER TABLE auth_sessions ADD COLUMN revoked_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked ON auth_sessions(revoked_at)"); } catch { /* déjà là */ }
 
+// --- Archivage de conversation (audit ticket unique 2026-08-10, P1 #21) ----
+// La sidebar n'offrait aucune action : ni renommage, ni retrait. Le renommage
+// passait déjà par PATCH /api/conversations/:id ; il manquait un moyen de
+// SORTIR une conversation de la liste. On archive (réversible, rien n'est
+// détruit) plutôt que de supprimer — une suppression serait irréversible sur
+// une app exposée sur Internet.
+try { db.exec("ALTER TABLE conversations ADD COLUMN archived_at TEXT"); } catch { /* déjà là */ }
+try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_archived ON conversations(archived_at)"); } catch { /* déjà là */ }
+
+// Isolation sandbox : état du worktree (branche, baseSha, diff, stats) attaché
+// au run. NULL pour un run hôte. Sans cette colonne, le diff capturé n'aurait
+// nulle part où vivre entre la fin du run et la décision de Bibi.
+try { db.exec("ALTER TABLE executor_runs ADD COLUMN sandbox_json TEXT"); } catch { /* déjà là */ }
+
 // Migration approval one-shot sur work_orders.
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_by_run_id TEXT"); } catch { /* déjà là */ }
@@ -534,6 +548,10 @@ db.exec(`
 `);
 
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN name TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+// P1 #24 — dernier message d'erreur d'un serveur MCP. Un connecteur en panne
+// s'affichait « FAILED » sans la moindre explication ni action possible : on
+// conserve la cause du dernier échec pour l'exposer dans l'UI.
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN last_error TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN transport TEXT NOT NULL DEFAULT 'http'"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN auth_token_b64 TEXT"); } catch { /* déjà là */ }
@@ -759,6 +777,8 @@ export interface Conversation {
   project_id: string | null;
   created_at: string;
   updated_at: string;
+  /** Non-null = sortie de la liste (P1 #21). */
+  archived_at?: string | null;
 }
 
 export interface Project {
@@ -813,11 +833,17 @@ export interface ExecutorRun {
   work_order_id: string;
   executor: "claude-code" | "codex" | "gemini";
   project_path: string;
-  status: "queued" | "running" | "done" | "error" | "interrupted";
+  /**
+   * `review` = run sandbox terminé, diff capturé, en attente de la décision
+   * humaine (appliquer ou jeter). Il n'existe que pour l'isolation sandbox.
+   */
+  status: "queued" | "running" | "done" | "error" | "interrupted" | "review";
   exit_code: number | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+  /** État du worktree sandbox sérialisé (SandboxRunState), null en mode hôte. */
+  sandbox_json: string | null;
 }
 
 export interface AuditEvent {
@@ -1000,6 +1026,32 @@ export function updateProject(
   return (r.changes ?? 0) === 1;
 }
 
+/**
+ * Remet à NULL les `work_orders.conversation_id` qui pointent vers une
+ * conversation disparue.
+ *
+ * La colonne est déclarée `ON DELETE SET NULL` : ces lignes auraient dû être
+ * nettoyées par SQLite. Elles ne l'ont pas été — des conversations ont été
+ * supprimées en masse alors que `PRAGMA foreign_keys` n'était pas actif (cf la
+ * sauvegarde `council.sqlite.bak-chat-wipe-20260615`). Résultat : 54 violations
+ * de clé étrangère dormantes, qui font échouer tout `PRAGMA foreign_key_check`
+ * global et donc toute future migration qui voudrait s'y fier.
+ *
+ * On applique exactement ce que la contrainte prescrivait. Renvoie le nombre de
+ * lignes réparées.
+ */
+export function reconcileOrphanWorkOrderConversations(): number {
+  const r = db
+    .prepare(
+      `UPDATE work_orders SET conversation_id = NULL
+       WHERE conversation_id IS NOT NULL
+         AND conversation_id NOT IN (SELECT id FROM conversations)`,
+    )
+    .run();
+  // `changes` est number | bigint côté node:sqlite.
+  return Number(r.changes ?? 0);
+}
+
 export function archiveProject(id: string): boolean {
   const r = db.prepare("UPDATE projects SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
     .run(now(), id);
@@ -1114,10 +1166,24 @@ export function setContextPath(id: string, contextPath: string | null): boolean 
   return (r.changes ?? 0) === 1;
 }
 
-export function listConversations(): Conversation[] {
-  return db
-    .prepare("SELECT * FROM conversations ORDER BY updated_at DESC")
-    .all() as unknown as Conversation[];
+export function listConversations(includeArchived = false): Conversation[] {
+  // Les conversations archivées sortent de la liste par défaut. `IS NULL`
+  // couvre aussi les lignes créées avant la migration (colonne absente → NULL).
+  const sql = includeArchived
+    ? "SELECT * FROM conversations ORDER BY updated_at DESC"
+    : "SELECT * FROM conversations WHERE archived_at IS NULL ORDER BY updated_at DESC";
+  return db.prepare(sql).all() as unknown as Conversation[];
+}
+
+/**
+ * Archive (ou désarchive) une conversation. Réversible par construction :
+ * aucun message n'est touché. Renvoie false si l'id n'existe pas.
+ */
+export function setConversationArchived(id: string, archived: boolean): boolean {
+  const info = db
+    .prepare("UPDATE conversations SET archived_at = ?, updated_at = ? WHERE id = ?")
+    .run(archived ? now() : null, now(), id);
+  return info.changes > 0;
 }
 
 export function getConversation(id: string): Conversation | null {
@@ -2053,6 +2119,7 @@ export function consumeAndCreateRun(
       started_at: null,
       finished_at: null,
       created_at: now(),
+      sandbox_json: null,
     };
     db.prepare(
       `INSERT INTO executor_runs
@@ -2090,6 +2157,7 @@ function _insertRunUnsafe(
     started_at: null,
     finished_at: null,
     created_at: now(),
+    sandbox_json: null,
   };
   db.prepare(
     `INSERT INTO executor_runs
@@ -2104,9 +2172,11 @@ function _insertRunUnsafe(
 
 export function updateRun(
   id: string,
-  patch: Partial<Pick<ExecutorRun, "status" | "exit_code" | "started_at" | "finished_at">>,
+  patch: Partial<
+    Pick<ExecutorRun, "status" | "exit_code" | "started_at" | "finished_at" | "sandbox_json">
+  >,
 ): void {
-  const allowed = ["status", "exit_code", "started_at", "finished_at"];
+  const allowed = ["status", "exit_code", "started_at", "finished_at", "sandbox_json"];
   for (const [k, v] of Object.entries(patch)) {
     if (!allowed.includes(k)) {
       throw new Error(`Colonnage dynamique invalide pour updateRun: ${k}`);

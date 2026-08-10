@@ -23,6 +23,7 @@ import {
   Circle,
   type LucideIcon,
 } from "lucide-react";
+import { SkeletonList } from "./Skeleton.tsx";
 
 interface RunSummary {
   id: string;
@@ -71,6 +72,9 @@ function statusOf(s: string): StatusMeta {
   return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
 }
 
+/** Runs par page (P2 #35). */
+const PAGE_SIZE = 20;
+
 function eventVerdict(e: RunEvent): string {
   if (e.blocked_by_safety) return `bloqué (ASI01)`;
   if (e.ok) return (e.result_preview ?? "").trim();
@@ -84,23 +88,45 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
   const [err, setErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
+  // Plafond réellement appliqué côté serveur : les runs mouraient « plafond
+  // itérations » sans qu'on sache à combien (audit UI 2026-08-10, P4 #26).
+  const [maxIterations, setMaxIterations] = useState<number | null>(null);
+  // P2 #35 — le panneau chargeait 100 runs d'un bloc : au-delà, les plus
+  // anciens étaient inatteignables, et rien ne permettait d'isoler les runs
+  // en échec. Filtre et pagination sont appliqués EN SQL (cf store.listRuns).
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch("/api/agentic/runs?limit=100");
-      const j = (await r.json()) as { ok?: boolean; runs?: RunSummary[]; error?: string };
+      const params = new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        offset: String(page * PAGE_SIZE),
+      });
+      if (status) params.set("status", status);
+      const r = await fetch(`/api/agentic/runs?${params}`);
+      const j = (await r.json()) as {
+        ok?: boolean;
+        runs?: RunSummary[];
+        total?: number;
+        error?: string;
+        default_max_iterations?: number;
+      };
       if (!j.ok) {
         setErr(j.error ?? "chargement échoué");
         return;
       }
       setRuns(j.runs ?? []);
+      setTotal(j.total ?? 0);
+      if (typeof j.default_max_iterations === "number") setMaxIterations(j.default_max_iterations);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page, status]);
 
   const loadDetail = useCallback(async (id: string) => {
     try {
@@ -143,15 +169,38 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
     [load],
   );
 
+  // Relance : on repart du MÊME objectif, dans une nouvelle conversation
+  // agentique côté serveur. Le run d'origine reste intact pour comparaison.
+  const relaunch = useCallback(
+    async (run: RunSummary) => {
+      setBusy(run.id);
+      try {
+        const r = await fetch("/api/agentic/run", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ goal: run.goal, test_mode: run.test_mode }),
+        });
+        const j = (await r.json()) as { ok?: boolean; error?: string };
+        if (j.ok === false) setErr(j.error ?? `Relance refusée (HTTP ${r.status})`);
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(null);
+        await load();
+      }
+    },
+    [load],
+  );
+
   return (
     <div className="cc-panel" aria-label="Runs agentiques">
       <div
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <strong style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <Bot size={16} aria-hidden="true" /> Runs agentiques ({runs.length})
-        </strong>
+        <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <Bot size={16} aria-hidden="true" /> Runs agentiques ({total})
+        </h1>
         <div style={{ display: "flex", gap: 6 }}>
           <button className="ring-primary" onClick={() => void load()} title="Rafraîchir" aria-label="Rafraîchir">
             <RefreshCw size={16} aria-hidden="true" />
@@ -164,8 +213,25 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
 
       {err && <div className="wf-banner__err">{err}</div>}
 
+      <div className="runs-toolbar">
+        <label htmlFor="agentic-status">Statut</label>
+        <select
+          id="agentic-status"
+          value={status}
+          onChange={(e) => { setStatus(e.target.value); setPage(0); }}
+        >
+          <option value="">Tous</option>
+          {Object.entries(STATUS_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>{v.label}</option>
+          ))}
+        </select>
+        <span className="runs-toolbar__count mono">
+          {total} run{total > 1 ? "s" : ""}
+        </span>
+      </div>
+
       {loading && runs.length === 0 ? (
-        <p style={{ color: "var(--fg-muted)" }}>Chargement…</p>
+        <SkeletonList rows={4} />
       ) : runs.length === 0 ? (
         <div
           style={{
@@ -179,11 +245,21 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
           }}
         >
           <Inbox size={28} aria-hidden="true" style={{ opacity: 0.6 }} />
-          <strong style={{ color: "var(--fg)", fontWeight: 600 }}>Aucun run agentique</strong>
-          <span style={{ lineHeight: 1.5, maxWidth: 360 }}>
-            Lance un objectif en mode direct, boucle activée, et la trace plan → action →
-            observation apparaîtra ici.
-          </span>
+          {/* Un filtre sans résultat n'est PAS une absence de run : dire
+              « lance un objectif » serait faux et cacherait le filtre actif. */}
+          <strong style={{ color: "var(--fg)", fontWeight: 600 }}>
+            {status ? `Aucun run « ${statusOf(status).label} »` : "Aucun run agentique"}
+          </strong>
+          {status ? (
+            <button className="btn btn--xs" onClick={() => { setStatus(""); setPage(0); }}>
+              Retirer le filtre
+            </button>
+          ) : (
+            <span style={{ lineHeight: 1.5, maxWidth: 360 }}>
+              Lance un objectif en mode direct, boucle activée, et la trace plan → action →
+              observation apparaîtra ici.
+            </span>
+          )}
         </div>
       ) : (
         runs.map((run) => {
@@ -214,13 +290,24 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
               </div>
               <div className="wf-banner__meta">
                 <span className="wf-banner__stats">
-                  {st.label} · {run.iterations} itér · {run.tool_calls} appel{run.tool_calls > 1 ? "s" : ""}
+                  {st.label} · {run.iterations}
+                  {maxIterations !== null ? ` / ${maxIterations}` : ""} itér ·{" "}
+                  {run.tool_calls} appel{run.tool_calls > 1 ? "s" : ""}
                   {run.test_mode ? " · dry-run" : ""}
                 </span>
                 <span className="wf-banner__summary" style={{ opacity: 0.7 }}>
                   {run.model}
                 </span>
               </div>
+
+              {/* Un run qui meurt au plafond n'expliquait rien. */}
+              {run.status === "max_iterations" && (
+                <div className="wf-banner__summary" style={{ marginTop: 6, opacity: 0.85 }}>
+                  Arrêté au plafond de {maxIterations ?? run.iterations} itérations sans avoir
+                  conclu. Relance avec un objectif plus étroit, ou vérifie que les outils
+                  nécessaires sont bien activés pour la conversation.
+                </div>
+              )}
 
               {run.error && <div className="wf-banner__err">{run.error}</div>}
               {run.final_text && !isPaused && (
@@ -267,6 +354,22 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                 </>
               )}
 
+              {/* Relance : disponible sur tout run terminé, quel qu'en soit
+                  le motif d'arrêt (audit UI 2026-08-10, P4 #26). */}
+              {["max_iterations", "error", "aborted", "done", "cost_exceeded"].includes(run.status) && (
+                <div className="wf-banner__actions">
+                  <button
+                    disabled={busy === run.id}
+                    onClick={() => void relaunch(run)}
+                    title="Relancer le même objectif dans un nouveau run"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    {busy === run.id ? "Relance…" : "Relancer"}
+                  </button>
+                </div>
+              )}
+
               {isOpen && (
                 <div style={{ marginTop: 8, fontSize: 12, fontFamily: "var(--font-mono, monospace)" }}>
                   {events.length === 0 ? (
@@ -310,6 +413,28 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
             </div>
           );
         })
+      )}
+
+      {total > PAGE_SIZE && (
+        <nav className="runs-pager" aria-label="Pagination des runs">
+          <button
+            className="btn btn--xs"
+            disabled={page === 0}
+            onClick={() => setPage((p) => Math.max(0, p - 1))}
+          >
+            Précédent
+          </button>
+          <span className="runs-pager__pos">
+            page {page + 1} / {Math.max(1, Math.ceil(total / PAGE_SIZE))}
+          </span>
+          <button
+            className="btn btn--xs"
+            disabled={(page + 1) * PAGE_SIZE >= total}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Suivant
+          </button>
+        </nav>
       )}
     </div>
   );

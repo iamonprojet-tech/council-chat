@@ -73,11 +73,18 @@ async function apiGet<T>(path: string): Promise<T> {
 }
 
 async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  // Sans corps, on N'ENVOIE PAS `Content-Type: application/json` : Fastify
+  // rejette sinon la requête en 400 FST_ERR_CTP_EMPTY_JSON_BODY avant même
+  // d'atteindre le handler. C'était la cause du « Réindexer » en 400 alors que
+  // le même appel en curl avec un corps correct renvoyait 202 — le correctif
+  // posé sur `jpost` (lib/api.ts) avait manqué CE helper dupliqué.
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
   const r = await fetch(path, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return (await r.json()) as T;
@@ -227,7 +234,10 @@ export function MemoryPage(): React.ReactElement {
         gap: 12, marginBottom: 20,
       }}>
         <StatCard label="Chunks indexés" value={stats?.total_chunks ?? "—"} />
-        <StatCard label="Statut" value={stats?.indexing ? "Indexation…" : "En attente"} />
+        {/* « En attente » s'affichait dès que l'indexeur n'était pas en train
+            de tourner — c'est-à-dire presque toujours, index complet compris
+            (audit UI 2026-08-10, P4 #27). On dit maintenant l'état réel. */}
+        <StatCard label="Statut" value={memoryStatusLabel(stats)} />
         <StatCard label="FTS5" value={stats?.fts_available ? "active" : "fallback LIKE"} />
         <StatCard label="Mémoire V2" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
         <StatCard
@@ -242,7 +252,8 @@ export function MemoryPage(): React.ReactElement {
         display: "flex", gap: 8, marginBottom: 20, alignItems: "center", flexWrap: "wrap",
       }}>
         <input
-          type="text"
+          type="search"
+          aria-label="Rechercher dans la mémoire"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && search()}
@@ -254,6 +265,7 @@ export function MemoryPage(): React.ReactElement {
           }}
         />
         <select
+          aria-label="Filtrer par source"
           value={source}
           onChange={(e) => setSource(e.target.value)}
           style={{
@@ -347,6 +359,20 @@ export function MemoryPage(): React.ReactElement {
   );
 }
 
+/**
+ * État réel de l'index mémoire. `indexing` ne dit que « l'indexeur tourne en ce
+ * moment » : l'afficher comme « En attente » le reste du temps laissait croire
+ * que rien n'était indexé, alors que FTS5 servait déjà des milliers de chunks
+ * (audit UI 2026-08-10, P4 #27).
+ */
+export function memoryStatusLabel(stats: Stats | null): string {
+  if (!stats) return "—";
+  if (stats.indexing) return "Indexation…";
+  if (!stats.enabled) return "Désactivée";
+  if (stats.total_chunks > 0) return "Indexé";
+  return "Vide — jamais indexé";
+}
+
 function StatCard({ label, value, onClick }: {
   label: string;
   value: React.ReactNode;
@@ -370,7 +396,9 @@ function StatCard({ label, value, onClick }: {
 }
 
 const btnPrimary: React.CSSProperties = {
-  background: "var(--accent)", color: "#fff", border: "none", padding: "8px 14px",
+  // Blanc sur l'accent : 2,6:1 en thème sombre, où l'accent est clair. Le token
+  // prévu pour ça donne 7,3:1 (audit ticket unique 2026-08-10, P3 #43).
+  background: "var(--accent)", color: "var(--primary-fg, #fff)", border: "none", padding: "8px 14px",
   borderRadius: 6, fontSize: 14, cursor: "pointer", fontWeight: 600,
 };
 const btnSecondary: React.CSSProperties = {

@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw,
+  Scale, RefreshCcw, MoreHorizontal, Archive,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -80,6 +80,8 @@ export interface ClaudeShellProps {
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
   onCommand: (cmd: string, args?: string) => void;
+  /** Relayé au Composer : focus la saisie après création de conversation. */
+  composerFocusSignal?: number;
   tokenCount: number;
   sessionCost: number;
   wsConnected: boolean;
@@ -93,6 +95,14 @@ export interface ClaudeShellProps {
   overlaySlot?: ReactNode;
   /** Toasts d'alerte — même raison (sinon ils gardent le style sombre legacy). */
   alertsSlot?: ReactNode;
+  /** Plafond de contexte du mode courant, en caractères (#48). */
+  contextBudgetChars?: number;
+  /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
+  onSummarizeRestart?: () => void;
+  /** Renomme une conversation (menu ⋯ de la sidebar — audit P1 #21). */
+  onRenameConversation?: (id: string, title: string) => void;
+  /** Archive une conversation. Réversible : rien n'est détruit. */
+  onArchiveConversation?: (id: string) => void;
 }
 
 interface ConvGroup { label: string; items: Conversation[]; }
@@ -145,6 +155,24 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
   const convGroups = groupConversations(convForProject);
+
+  const currentConvTitle =
+    props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
+
+  // Sert l'estimation de coût avant envoi (P2 #38) : c'est l'historique, renvoyé
+  // à chaque appel de modèle, qui domine le coût d'un tour.
+  const historyChars = useMemo(
+    () => props.messages.reduce((n, m) => n + m.content.length, 0),
+    [props.messages],
+  );
+
+  // Remplissage de la fenêtre de contexte (#48). Le compteur de tokens existait
+  // déjà mais ne se comparait à RIEN : impossible de savoir si 300 000 tokens
+  // était confortable ou au bord de la rupture. Alerte à 70 %, avant la
+  // saturation et pas après.
+  const budget = props.contextBudgetChars ?? 0;
+  const remplissage = budget > 0 ? historyChars / budget : 0;
+  const contexteTendu = remplissage >= 0.7;
 
   const okCount = props.connectors.filter((c) => c.health?.ok).length;
   const total = props.connectors.length;
@@ -202,20 +230,37 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               <div key={g.label}>
                 <div className="bclaude__group-label">{g.label}</div>
                 {g.items.map((c) => (
-                  <button
+                  // Ligne = conteneur positionné : le menu ⋯ ne peut pas être
+                  // un bouton DANS un bouton (HTML invalide, clic capturé).
+                  <div
                     key={c.id}
-                    className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
-                    onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
-                    title={c.title}
+                    className={`bclaude__conv-row ${props.conversationId === c.id ? "bclaude__conv-row--active" : ""}`}
                   >
-                    <div className="bclaude__conv-title">{c.title}</div>
-                    <div className="bclaude__conv-meta">
-                      <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
-                      <span className="mono" style={{ color: "var(--fg-subtle)" }}>
-                        {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    </div>
-                  </button>
+                    <button
+                      className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
+                      onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
+                      title={c.title}
+                    >
+                      <div className="bclaude__conv-title">{c.title}</div>
+                      <div className="bclaude__conv-meta">
+                        <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
+                        {/* Sans surcharge de couleur : sur une ligne active, le
+                            fond est teinté d'accent et `--fg-subtle` y tombait
+                            à 3,7:1. L'heure s'aligne sur le libellé de mode
+                            voisin (P3 #43). */}
+                        <span className="mono">
+                          {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+                    </button>
+                    {(props.onRenameConversation || props.onArchiveConversation) && (
+                      <ConvMenu
+                        conv={c}
+                        onRename={props.onRenameConversation}
+                        onArchive={props.onArchiveConversation}
+                      />
+                    )}
+                  </div>
                 ))}
               </div>
             ))}
@@ -263,7 +308,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       </aside>
 
       {/* ── Main ────────────────────────────────────────────────── */}
-      <div className="bclaude__main">
+      {/* <main> et non <div> : sans landmark principal, un lecteur d'écran n'a
+          aucun moyen de sauter la navigation (audit ticket unique, P2 #27). */}
+      <main className="bclaude__main">
         <header className="bclaude__top">
           <button
             className="bclaude__icon-btn bclaude__menu-btn"
@@ -284,15 +331,24 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             <span className="bclaude__crumb-mode">{MODE_LABEL[props.mode] ?? props.mode}</span>
           </div>
 
-          <button className="bclaude__search" onClick={props.onOpenSearch}>
+          {/* Sous 480px le libellé et le badge ⌘K sont masqués en CSS : il ne
+              reste que la loupe, d'où le aria-label (audit UI #19). */}
+          <button
+            className="bclaude__search"
+            onClick={props.onOpenSearch}
+            aria-label="Rechercher"
+            title="Rechercher (⌘K)"
+          >
             <Search size={14} />
             <span>Rechercher…</span>
             <kbd>⌘K</kbd>
           </button>
 
           <div className="bclaude__top-actions">
-            <div className="bclaude__stat">
-              <div className="bclaude__stat-k">tokens</div>
+            <div className={`bclaude__stat${contexteTendu ? " bclaude__stat--warn" : ""}`}>
+              <div className="bclaude__stat-k">
+                tokens{budget > 0 ? ` · ${Math.round(remplissage * 100)}%` : ""}
+              </div>
               <div className="bclaude__stat-v">{props.tokenCount.toLocaleString("fr-FR")}</div>
             </div>
             <div className="bclaude__stat">
@@ -308,6 +364,20 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </div>
         </header>
 
+        {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
+            sortie de secours à portée de clic (#48, #49). */}
+        {isChat && contexteTendu && props.onSummarizeRestart && (
+          <div className="bclaude__ctx-warn" role="status">
+            <span>
+              Contexte rempli à {Math.round(remplissage * 100)} %. Au-delà, les
+              tours les plus anciens sont condensés automatiquement.
+            </span>
+            <button className="btn btn--xs" onClick={props.onSummarizeRestart}>
+              Résumer et repartir
+            </button>
+          </div>
+        )}
+
         {isChat ? (
           <>
             <div className="bclaude__scroll">
@@ -315,7 +385,13 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                 {props.messages.length === 0 ? (
                   <HeroHome {...props} />
                 ) : (
-                  <ChatThread messages={props.messages} />
+                  <>
+                    {/* L'état vide est titré par le hero ; le fil ne l'était par
+                        rien du tout (P2 #26). Le titre est déjà visible dans le
+                        fil d'Ariane, d'où le rendu hors écran. */}
+                    <h1 className="sr-only">{currentConvTitle}</h1>
+                    <ChatThread messages={props.messages} />
+                  </>
                 )}
               </div>
             </div>
@@ -338,6 +414,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onStop={props.onStop}
                   onSetContext={props.onSetContext}
                   onCommand={props.onCommand}
+                  focusSignal={props.composerFocusSignal}
+                  historyChars={historyChars}
                 />
               </div>
             </div>
@@ -345,7 +423,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         ) : (
           <div className={`bclaude__panel-wrap${props.activeNav === "editor" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
         )}
-      </div>
+
+        {/* Région live PERMANENTE : une région insérée en même temps que son
+            contenu n'est pas annoncée. Elle porte l'état de génération, muet
+            jusque-là pour un lecteur d'écran (P2 #28). */}
+        <div className="bclaude__live-status sr-only" role="status" aria-live="polite">
+          {props.busy ? "Génération en cours." : ""}
+        </div>
+      </main>
 
       {/* ── System panel (toggle) ──────────────────────────────── */}
       {sysOpen && (
@@ -398,13 +483,39 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   );
 }
 
+/**
+ * Anneau de progression. `pathLength={100}` normalise la longueur du tracé :
+ * plus de circonférence à calculer, et l'arc se lit directement en pourcents.
+ * On anime `stroke-dashoffset` (une seule valeur numérique) et non
+ * `stroke-dasharray` (une liste) — l'anneau restait vide à 100 % (audit UI
+ * 2026-08-10, P3 #22).
+ */
 function Ring({ pct }: { pct: number }): React.ReactElement {
-  const r = 26, c = 2 * Math.PI * r;
+  const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(1, pct)) : 0;
   return (
-    <svg viewBox="0 0 64 64" width="56" height="56" style={{ transform: "rotate(-90deg)", flex: "none" }}>
-      <circle cx="32" cy="32" r={r} fill="none" stroke="var(--surface-3)" strokeWidth="5" />
-      <circle cx="32" cy="32" r={r} fill="none" stroke="var(--primary)" strokeWidth="5" strokeLinecap="round"
-        strokeDasharray={`${pct * c} ${c}`} style={{ transition: "stroke-dasharray 600ms var(--ease)" }} />
+    <svg
+      viewBox="0 0 64 64"
+      width="56"
+      height="56"
+      style={{ transform: "rotate(-90deg)", flex: "none" }}
+      role="img"
+      aria-label={`Santé ${Math.round(clamped * 100)} %`}
+    >
+      <circle cx="32" cy="32" r="26" fill="none" stroke="var(--surface-3)" strokeWidth="5" />
+      <circle
+        cx="32"
+        cy="32"
+        r="26"
+        fill="none"
+        stroke="var(--primary)"
+        strokeWidth="5"
+        // À 0 %, un cap arrondi dessinerait un point sur un anneau vide.
+        strokeLinecap={clamped === 0 ? "butt" : "round"}
+        pathLength={100}
+        strokeDasharray="100"
+        strokeDashoffset={100 - clamped * 100}
+        style={{ transition: "stroke-dashoffset 600ms var(--ease)" }}
+      />
     </svg>
   );
 }
@@ -462,6 +573,102 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
           })}
         </div>
       </section>
+    </div>
+  );
+}
+
+
+/**
+ * Menu ⋯ d'une conversation (audit ticket unique 2026-08-10, P1 #21).
+ *
+ * Il n'existait AUCUN moyen de renommer une conversation : pas de menu
+ * contextuel, pas d'action au survol, et le double-clic se contentait de
+ * l'ouvrir. Le renommage se fait en place (input), l'archivage est confirmé.
+ *
+ * Pas de suppression définitive : elle serait irréversible et aucune route ne
+ * l'expose. L'archivage sort la conversation de la liste sans rien détruire.
+ */
+function ConvMenu(props: {
+  conv: Conversation;
+  onRename?: (id: string, title: string) => void;
+  onArchive?: (id: string) => void;
+}): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(props.conv.title);
+
+  // Un clic ailleurs referme le menu — sinon il reste ouvert en permanence
+  // dès qu'on navigue.
+  useEffect(() => {
+    if (!open) return;
+    const close = (): void => setOpen(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [open]);
+
+  if (editing) {
+    const commit = (): void => {
+      const t = draft.trim();
+      // Le serveur borne à 1-200 caractères ; un titre vide est ignoré plutôt
+      // que rejeté en 400.
+      if (t.length > 0 && t !== props.conv.title) props.onRename?.(props.conv.id, t.slice(0, 200));
+      setEditing(false);
+    };
+    return (
+      <input
+        className="bclaude__conv-rename"
+        aria-label="Nouveau titre de la conversation"
+        value={draft}
+        autoFocus
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") { setDraft(props.conv.title); setEditing(false); }
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="bclaude__conv-menu">
+      <button
+        className="bclaude__conv-menu-btn"
+        aria-label={`Actions sur « ${props.conv.title} »`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+      >
+        <MoreHorizontal size={15} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="bclaude__conv-menu-pop" role="menu">
+          {props.onRename && (
+            <button
+              role="menuitem"
+              onClick={(e) => { e.stopPropagation(); setDraft(props.conv.title); setEditing(true); setOpen(false); }}
+            >
+              Renommer
+            </button>
+          )}
+          {props.onArchive && (
+            <button
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpen(false);
+                if (window.confirm(`Archiver « ${props.conv.title} » ? Elle sort de la liste, rien n'est supprimé.`)) {
+                  props.onArchive?.(props.conv.id);
+                }
+              }}
+            >
+              {/* Action destructive : icône ET libellé (P3 #47). */}
+              <Archive size={13} aria-hidden="true" /> Archiver
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

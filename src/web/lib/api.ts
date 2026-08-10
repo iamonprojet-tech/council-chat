@@ -5,17 +5,31 @@ import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts
 // erreur HTTP — renvoie un objet { error } que l'UI sait afficher.
 async function readJson<T>(r: Response): Promise<T> {
   const text = await r.text();
+  let parsed: unknown;
   try {
-    return JSON.parse(text) as T;
+    parsed = JSON.parse(text);
   } catch {
-    return { error: `Réponse non-JSON du serveur (HTTP ${r.status})` } as T;
+    return { error: `Réponse non-JSON du serveur (HTTP ${r.status})`, httpStatus: r.status } as T;
   }
+  // Le code HTTP était perdu ici : l'UI ne pouvait afficher que « Test
+  // échoué », sans le distinguer d'un 404, d'un 502 ou d'un timeout
+  // (audit UI 2026-08-10, P4 #23). On l'attache à la réponse.
+  if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+    (parsed as Record<string, unknown>).httpStatus = r.status;
+  }
+  return parsed as T;
 }
 async function jget<T>(url: string): Promise<T> {
   return readJson<T>(await fetch(url, { credentials: "same-origin" }));
 }
 async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<T> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
+  // Sans corps, on N'ENVOIE PAS `content-type: application/json` : Fastify
+  // rejette alors la requête en 400 FST_ERR_CTP_EMPTY_JSON_BODY avant même
+  // d'atteindre le handler. C'était la cause des « Test échoué » sur
+  // /api/mcp/servers/:id/test et de tous les POST sans payload
+  // (logout, health, refresh, resume…) — audit UI 2026-08-10, P0 #5.
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
   if (idemKey) headers["idempotency-key"] = idemKey;
   return readJson<T>(
     await fetch(url, {
@@ -23,6 +37,17 @@ async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<
       headers,
       credentials: "same-origin",
       body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+
+async function jpatch<T>(url: string, body: unknown): Promise<T> {
+  return readJson<T>(
+    await fetch(url, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(body),
     }),
   );
 }
@@ -46,12 +71,23 @@ export interface StartResult {
   error?: string;
 }
 
+export interface WorkOrderDraft {
+  projectPath: string;
+  executor: string;
+}
+
 export interface Settings {
   tier2Enabled: boolean;
   allowedRoots: string[];
+  /** Brouillon de cible des ordres de travail, persisté serveur (P0 #10a). */
+  workOrderDraft?: WorkOrderDraft;
+  /** Préférences d'affichage persistées serveur (P1 #23). */
+  uiPrefs?: { showThinking: boolean; shareThinking: boolean };
   ollamaModel: string;
   autoVerify: boolean;
   port: number;
+  /** Plafond de contexte par mode, en caractères (#48). */
+  contextBudget?: Record<string, number>;
 }
 
 export const api = {
@@ -59,7 +95,7 @@ export const api = {
   whoami: () =>
     jget<{ authenticated: boolean; sessionId?: string; expiresAt?: string }>("/api/auth/whoami"),
   login: (token: string) =>
-    jpost<{ ok: boolean; error?: string }>("/api/auth/login", { token }),
+    jpost<{ ok: boolean; error?: string; message?: string }>("/api/auth/login", { token }),
   logout: () => jpost<{ ok: boolean }>("/api/auth/logout"),
   audit: () => jget<{ events: Array<{ id: string; ts: string; kind: string; actor: string; payload: Record<string, unknown> }> }>("/api/audit"),
 
@@ -74,6 +110,19 @@ export const api = {
     jpost<{ id: string }>("/api/conversations", { title, mode, projectId }),
   listConversations: () =>
     jget<{ conversations: Conversation[] }>("/api/conversations"),
+  /** Renomme une conversation (menu ⋯ de la sidebar — P1 #21). */
+  renameConversation: (id: string, title: string) =>
+    jpatch<{ ok: boolean; error?: string }>(`/api/conversations/${id}`, { title }),
+  /** Archive une conversation : elle sort de la liste, rien n'est détruit. */
+  archiveConversation: (id: string, archived = true) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/conversations/${id}/archive`, { archived }),
+
+  /** Repart d'un résumé dans une conversation neuve (#48 / #49). */
+  summarizeRestart: (id: string) =>
+    jpost<{ ok: boolean; error?: string; conversation?: Conversation }>(
+      `/api/conversations/${id}/summarize-restart`,
+      {},
+    ),
 
   listProjects: () =>
     jget<{
@@ -109,7 +158,28 @@ export const api = {
     projectPath?: string;
     executor?: string;
     connectorId?: string;
+    isolation?: "host" | "sandbox";
   }) => jpost<GenerateResult>("/api/workorder", body),
+  /** Diff RÉEL produit par un run sandbox, en attente de décision. */
+  sandboxResult: (runId: string) =>
+    jget<{
+      ok: boolean;
+      error?: string;
+      sandbox?: {
+        branch: { name: string; worktreePath: string; originalBranch: string };
+        diff: string;
+        truncated: boolean;
+        stats: { additions: number; deletions: number; filesChanged: number };
+        files: string[];
+        decision: "applied" | "discarded" | null;
+      };
+    }>(`/api/executor/runs/${runId}/sandbox`),
+  decideSandbox: (runId: string, decision: "apply" | "discard") =>
+    jpost<{ ok: boolean; error?: string }>(
+      `/api/executor/runs/${runId}/sandbox/decide`,
+      { decision },
+      newIdemKey(),
+    ),
   decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
     jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
   runExecutor: (workOrderId: string) =>
@@ -122,6 +192,11 @@ export const api = {
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   setAutoVerify: (enabled: boolean) =>
     jpost<{ ok: boolean; autoVerify: boolean }>("/api/settings/auto-verify", { enabled }),
+  saveWorkOrderDraft: (draft: WorkOrderDraft) =>
+    jpost<{ ok: boolean; workOrderDraft: WorkOrderDraft }>(
+      "/api/settings/workorder-draft",
+      draft,
+    ),
 
   // --- MCP (web search etc.) ---
   // Aligné sur le vrai contrat src/server/mcp/types.ts MCPToolCallResult.
@@ -135,13 +210,31 @@ export const api = {
         health: { ok: boolean; detail?: string };
       }>;
     }>("/api/mcp/servers"),
-  
+
   // Codex MCP servers management
   listMcpServers: () => jget<{ servers: import("./types.ts").McpServer[] }>("/api/mcp/servers"),
   addMcpServer: (body: { name: string; transport: "http" | "stdio"; endpoint: string; auth_token?: string }) =>
     jpost<{ ok: boolean; server: import("./types.ts").McpServer }>("/api/mcp/servers", body),
-  testMcpServer: (id: string) => jpost<{ ok: boolean; health: { ok: boolean; detail?: string } }>(`/api/mcp/servers/${id}/test`),
-  refreshMcpTools: (id: string) => jpost<{ ok: boolean; tools_count: number }>(`/api/mcp/servers/${id}/refresh`),
+  // Forme RÉELLE renvoyée par le serveur (cf mcp/external/routes.ts). Le type
+  // annonçait `{ health: { ok, detail } }`, un objet que le backend n'a jamais
+  // envoyé : lire `res.health.detail` levait une TypeError et le toast de
+  // succès ne s'affichait jamais (audit UI 2026-08-10, P4 #23).
+  testMcpServer: (id: string) =>
+    jpost<{
+      ok: boolean;
+      server_id?: string;
+      tools_count?: number;
+      error?: string;
+      elapsed_ms?: number;
+      timed_out?: boolean;
+      httpStatus?: number;
+    }>(`/api/mcp/servers/${id}/test`),
+  // Le chemin appelé était `/refresh`, la route s'appelle `/refresh-tools` :
+  // le bouton « Actualiser » partait en 404 sans rien dire.
+  refreshMcpTools: (id: string) =>
+    jpost<{ ok: boolean; error?: string; httpStatus?: number; discovery?: { count?: number } }>(
+      `/api/mcp/servers/${id}/refresh-tools`,
+    ),
   deleteMcpServer: async (id: string) =>
     readJson<{ ok: boolean }>(await fetch(`/api/mcp/servers/${id}`, { method: "DELETE", credentials: "same-origin" })),
 
@@ -155,9 +248,36 @@ export const api = {
 
   // Kimi Projects lifecycle
   listProjectTemplates: () => jget<{ templates: import("./types.ts").ProjectTemplate[] }>("/api/projects/templates"),
-  launchProject: (template_id: string, inputs: Record<string, string>) =>
-    jpost<{ ok: boolean; project_id: string }>("/api/projects/launch", { template_id, inputs }),
-  resumeProject: (id: string) => jpost<{ ok: boolean }>(`/api/projects/lifecycle/${id}/resume`),
+  // `name` est OBLIGATOIRE côté serveur : l'omettre renvoyait un 400
+  // « template_id et name sont requis » que l'UI avalait en silence
+  // (audit UI 2026-08-10, P0/P1 #11).
+  launchProject: (template_id: string, name: string, inputs: Record<string, string>) =>
+    jpost<{ ok: boolean; error?: string; project?: import("./types.ts").ProjectV2 }>(
+      "/api/projects/launch",
+      { template_id, name, inputs },
+    ),
+  resumeProject: (id: string) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/projects/lifecycle/${id}/resume`),
+  getProjectStatus: (id: string) =>
+    jget<{
+      ok: boolean;
+      error?: string;
+      project?: import("./types.ts").ProjectV2;
+      last_workflow?: { id: string; title: string; status: string; goal: string } | null;
+      steps_progress?: { total: number; done: number; failed: number };
+    }>(`/api/projects/lifecycle/${id}`),
+  getWorkflowSteps: (id: string) =>
+    jget<{
+      ok: boolean;
+      error?: string;
+      steps?: Array<{
+        id: string;
+        step_index: number;
+        tool_id: string;
+        status: string;
+        error: string | null;
+      }>;
+    }>(`/api/workflows/${id}/steps`),
 
   mcpCall: (serverId: string, toolName: string, params: Record<string, unknown>, estimatedCostUsd?: number) =>
     jpost<{

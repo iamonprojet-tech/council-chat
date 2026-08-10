@@ -17,6 +17,14 @@ export interface WorkOrder {
   acceptance_criteria: string[];
   risk_level: "low" | "medium" | "high";
   requires_human_approval: true;
+  /**
+   * Où tourne l'agent. Absent sur les work orders antérieurs, d'où l'optionnel :
+   * `resolveIsolation` (executor.ts) tranche alors selon l'environnement.
+   *   - "sandbox" : worktree git isolé, diff soumis à approbation avant merge ;
+   *   - "host"    : directement dans le dossier projet (refusé en production
+   *                 sans override explicite).
+   */
+  isolation?: "host" | "sandbox";
 }
 
 // Chemins relatifs, sans "..", sans préfixe "/" (durcissement — audit Codex).
@@ -47,6 +55,9 @@ export const WORK_ORDER_SCHEMA = {
     acceptance_criteria: { type: "array", minItems: 1, items: strItem },
     risk_level: { type: "string", enum: ["low", "medium", "high"] },
     requires_human_approval: { type: "boolean", const: true },
+    // Hors `required` : les work orders déjà en base n'ont pas ce champ et
+    // doivent rester valides.
+    isolation: { type: "string", enum: ["host", "sandbox"] },
   },
 } as const;
 
@@ -73,9 +84,25 @@ export function validateWorkOrder(payload: unknown): ValidationResult {
  * Le suivi des chaînes/échappements évite qu'un `}` dans une string casse
  * l'extraction (audit Codex).
  */
-function extractJson(text: string): Record<string, unknown> | null {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const s = fenced ? fenced[1] : text;
+export function extractJson(text: string): Record<string, unknown> | null {
+  // On essaie CHAQUE bloc ``` dans l'ordre, puis le texte brut. Avant, seul le
+  // premier bloc était tenté : un modèle qui illustrait une commande shell
+  // avant de livrer son JSON faisait échouer l'extraction alors que le JSON
+  // était juste en dessous (audit ticket unique 2026-08-10, P0 #10c).
+  const candidates: string[] = [];
+  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)) {
+    if (m[1]) candidates.push(m[1]);
+  }
+  candidates.push(text);
+  for (const candidate of candidates) {
+    const parsed = scanBalancedObject(candidate);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+/** Premier objet `{...}` équilibré d'une chaîne, ou null. */
+function scanBalancedObject(s: string): Record<string, unknown> | null {
   const start = s.indexOf("{");
   if (start < 0) return null;
   let depth = 0;
@@ -105,6 +132,13 @@ function extractJson(text: string): Record<string, unknown> | null {
   return null;
 }
 
+/**
+ * Nombre minimal de messages exploitables avant d'accepter de générer un ordre
+ * de travail. En dessous, le modèle n'a rien à résumer et répond « Discussion
+ * vide » — ce qui remontait à Bibi sous forme d'erreur de parsing JSON.
+ */
+const MIN_MESSAGES_FOR_WORK_ORDER = 2;
+
 export interface GenerateResult {
   ok: boolean;
   workOrder?: WorkOrder;
@@ -121,7 +155,12 @@ export interface GenerateResult {
  */
 export async function generateWorkOrder(
   conversationId: string,
-  opts: { connectorId?: string; projectPath?: string; executor?: string } = {},
+  opts: {
+    connectorId?: string;
+    projectPath?: string;
+    executor?: string;
+    isolation?: string;
+  } = {},
 ): Promise<GenerateResult> {
   const connectorId = opts.connectorId ?? "claude";
   const connector = getConnector(connectorId);
@@ -133,10 +172,25 @@ export async function generateWorkOrder(
       : opts.executor === "gemini"
         ? "gemini"
         : "claude-code";
-  const digest = listMessages(conversationId)
-    .filter((m) => m.status === "done")
-    .map((m) => `${m.author_name} : ${m.content}`)
-    .join("\n\n");
+  // Garde AVANT l'appel LLM : une conversation sans matière produit une
+  // réponse du type « Discussion vide », donc un échec présenté comme une
+  // erreur de parsing JSON — incompréhensible, et payé au passage. On refuse
+  // en amont, en disant quoi faire (audit ticket unique 2026-08-10, P0 #10b).
+  const usable = listMessages(conversationId).filter(
+    (m) => m.status === "done" && m.content.trim().length > 0,
+  );
+  if (usable.length < MIN_MESSAGES_FOR_WORK_ORDER) {
+    return {
+      ok: false,
+      errors: [
+        `Cette conversation ne contient que ${usable.length} message(s) exploitable(s) : ` +
+        `il en faut au moins ${MIN_MESSAGES_FOR_WORK_ORDER}. Échange d'abord sur ce que tu veux ` +
+        `faire, puis relance la génération — l'ordre de travail est dérivé de la discussion.`,
+      ],
+    };
+  }
+
+  const digest = usable.map((m) => `${m.author_name} : ${m.content}`).join("\n\n");
 
   const prompt =
     `À partir de la discussion suivante, produis UN SEUL objet JSON ` +
@@ -158,11 +212,14 @@ export async function generateWorkOrder(
   const parsed = extractJson(raw);
   if (!parsed) return { ok: false, errors: ["Aucun JSON exploitable dans la réponse"], raw };
 
-  // Seuls ces 3 champs sont fixés côté serveur ; le reste est validé tel quel.
+  // Seuls ces champs sont fixés côté serveur ; le reste est validé tel quel.
+  // `isolation` en fait partie : c'est une décision de sécurité, pas quelque
+  // chose qu'on laisse un modèle choisir dans son JSON.
   const candidate: Record<string, unknown> = {
     ...parsed,
     project_path: opts.projectPath || parsed.project_path,
     executor,
+    isolation: opts.isolation === "host" ? "host" : "sandbox",
     requires_human_approval: true,
   };
 

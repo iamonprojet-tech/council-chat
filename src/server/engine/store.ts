@@ -142,6 +142,26 @@ export function listEngineRuns(conversation_id: string, limit = 50): EngineRunRo
   return rows.map(rowToRun);
 }
 
+/**
+ * Runs ACTIFS toutes conversations confondues (audit ticket unique
+ * 2026-08-10, P1 #20).
+ *
+ * Le panneau ne listait que les runs de la conversation affichée : changer de
+ * conversation faisait disparaître une mission en cours, sans qu'on sache si
+ * elle tournait toujours. Une mission longue doit rester visible où qu'on
+ * soit.
+ */
+export function listActiveEngineRuns(limit = 50): EngineRunRow[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM engine_runs
+       WHERE status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')
+       ORDER BY created_at DESC LIMIT ?`,
+    )
+    .all(Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
+  return rows.map(rowToRun);
+}
+
 /** Nombre de runs actifs (non terminaux) sur un projet — garde anti-conflit git. */
 export function countActiveForProject(project_id: string): number {
   const row = db

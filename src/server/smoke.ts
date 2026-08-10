@@ -1,5 +1,14 @@
 // Test end-to-end du backend, sans réseau : utilise le connecteur mock.
 // Lancer : npm run smoke
+//
+// ⚠️ Ce fichier ÉCRIT de vraies lignes (projets « test-memory-1/2 »,
+// « inject-proj », conversations, work orders) dans la base pointée par
+// BOBY_DB_PATH. Il ne doit JAMAIS être lancé directement par `node
+// src/server/smoke.ts` : sans isolation il vise `data/council.sqlite`, la base
+// de PRODUCTION — 111 projets de test s'y étaient accumulés, tous bloqués en
+// « En attente » dans l'écran Projets (audit UI 2026-08-10, P2 #13).
+//
+// `npm run smoke` passe par `scripts/run-smoke.mjs`, qui pose une base jetable.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {

@@ -22,6 +22,7 @@ import {
   insertAuditEvent,
   pruneAuthSessions,
   pruneClientCommands,
+  reconcileOrphanWorkOrderConversations,
   reconcileRunningRunsAtBoot,
   reconcileStaleAttempts,
   verifyAuditChain,
@@ -31,7 +32,7 @@ import { getGatewayMasterKey } from "./mcp/gateway/credentials.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
 import { log } from "./logger.ts";
-import { getActiveRunCount, killAllActiveRuns } from "./executor.ts";
+import { getActiveRunCount, killAllActiveRuns, seedAllowedRootsAtBoot } from "./executor.ts";
 import { registerOnHalt } from "./autonomy/halt.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
 import { configureWebPush } from "./push/vapid.ts";
@@ -118,10 +119,25 @@ if (staleAttempts.length > 0) {
     insertAuditEvent("executor.attempt.interrupted", "system", { attemptId: a.id, runId: a.run_id });
   }
 }
+// 2ter. Allowlist executor : amorce le dossier courant si elle est vide.
+const seededRoots = seedAllowedRootsAtBoot();
+if (seededRoots.length > 0) {
+  log("event", { msg: "allowlist executor amorcée (elle était vide)", roots: seededRoots });
+}
+
 // PR-B v0.96 — Réconciliation projets building/review au boot.
 reconcileProjectsAtBoot();
 // Boby builder — réconcilie les engine_runs orphelins (crash inter-phase).
 reconcileEngineRunsAtBoot();
+// Applique le `ON DELETE SET NULL` que SQLite n'a pas pu jouer sur des
+// conversations supprimées hors contrainte : sans ça, la base garde des
+// violations de FK dormantes qui font échouer tout foreign_key_check global.
+const woRepares = reconcileOrphanWorkOrderConversations();
+if (woRepares > 0) {
+  log("event", {
+    msg: `work_orders : ${woRepares} référence(s) de conversation morte(s) remise(s) à NULL`,
+  });
+}
 
 // 2bis. 6.A.5 — Vérification d'intégrité de la chaîne d'audit AU BOOT (le moat
 // "auditable" exige une vérif, pas juste un script manuel jamais lancé). Sur

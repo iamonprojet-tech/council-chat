@@ -39,7 +39,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
       tabIndex={-1}
     >
       <div className="drawer__head">
-        Réglages
+        <h1 className="view-title">Réglages</h1>
         <span className="appbar__spacer" />
         <button
           className="drawer__close"
@@ -76,6 +76,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
         ))}
         <div className="field" style={{ marginTop: 8 }}>
           <input
+            aria-label="Chemin d'un dossier à autoriser pour l'exécutant"
             placeholder="/home/ubuntu/council-chat/examples/test-project"
             value={root}
             onChange={(e) => setRoot(e.target.value)}

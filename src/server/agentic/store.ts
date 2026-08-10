@@ -250,11 +250,37 @@ export function getRun(id: string): AgenticRunRow | null {
   return row ? rowToRun(row) : null;
 }
 
-export function listRuns(user_id: string, limit = 50): AgenticRunRow[] {
+/**
+ * Runs d'un utilisateur, du plus récent au plus ancien.
+ *
+ * `offset` et `status` sont appliqués EN SQL et non côté client : filtrer la
+ * seule page déjà chargée donnerait un décompte faux dès que la table dépasse
+ * la limite (audit ticket unique 2026-08-10, P2 #35).
+ */
+export function listRuns(
+  user_id: string,
+  limit = 50,
+  opts: { offset?: number; status?: string } = {},
+): AgenticRunRow[] {
+  const offset = Math.max(0, opts.offset ?? 0);
+  const where = opts.status ? "WHERE user_id=? AND status=?" : "WHERE user_id=?";
+  const params: string[] = opts.status ? [user_id, opts.status] : [user_id];
   const rows = db
-    .prepare("SELECT * FROM agentic_runs WHERE user_id=? ORDER BY created_at DESC LIMIT ?")
-    .all(user_id, Math.max(1, Math.min(500, limit))) as unknown as DbRun[];
+    .prepare(
+      `SELECT * FROM agentic_runs ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, Math.max(1, Math.min(500, limit)), offset) as unknown as DbRun[];
   return rows.map(rowToRun);
+}
+
+/** Total des runs (même filtre que `listRuns`) — pour afficher « page x / y ». */
+export function countRuns(user_id: string, status?: string): number {
+  const where = status ? "WHERE user_id=? AND status=?" : "WHERE user_id=?";
+  const params: string[] = status ? [user_id, status] : [user_id];
+  const row = db
+    .prepare(`SELECT COUNT(*) AS n FROM agentic_runs ${where}`)
+    .get(...params) as unknown as { n: number };
+  return row?.n ?? 0;
 }
 
 // Hardening H5 — allowlist explicite des colonnes UPDATE (anti SQL-injection

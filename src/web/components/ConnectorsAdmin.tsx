@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
+import { mcpStatusBadge } from "../lib/mcp_status.ts";
+import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import {
   Plus,
   RefreshCw,
@@ -149,12 +151,13 @@ export function ConnectorsAdmin(): React.ReactElement {
       res.ok ? (
         <span className="inline-flex items-center gap-1.5">
           <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
-          Test réussi : {res.health.detail || "OK"}
+          Test réussi : {res.tools_count ?? 0} outil(s)
+          {typeof res.elapsed_ms === "number" ? ` en ${(res.elapsed_ms / 1000).toFixed(1)} s` : ""}
         </span>
       ) : (
         <span className="inline-flex items-center gap-1.5">
           <XCircle size={14} style={{ color: "var(--danger)" }} />
-          Test échoué
+          {formatApiError(`Test du serveur ${id}`, res)}
         </span>
       )
     );
@@ -162,8 +165,40 @@ export function ConnectorsAdmin(): React.ReactElement {
   };
 
   const handleRefreshMcp = async (id: string) => {
-    await api.refreshMcpTools(id);
+    const res = await api.refreshMcpTools(id);
+    if (!isApiOk(res)) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Actualisation de ${id}`, res)}
+        </span>,
+      );
+    }
     fetchData();
+  };
+
+  // P1 #24 — remédiation en un clic : on teste, et si le serveur répond on
+  // redécouvre ses outils dans la foulée. Sans ça, un serveur en échec restait
+  // affiché « FAILED » sans issue.
+  const handleReconnectMcp = async (id: string) => {
+    const res = await api.testMcpServer(id);
+    if (!res.ok) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Reconnexion de ${id}`, res)}
+        </span>,
+      );
+      fetchData();
+      return;
+    }
+    await handleRefreshMcp(id);
+    setToast(
+      <span className="inline-flex items-center gap-1.5">
+        <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+        {id} reconnecté : {res.tools_count ?? 0} outil(s)
+      </span>,
+    );
   };
 
   const handleDeleteMcp = async (id: string) => {
@@ -269,18 +304,29 @@ export function ConnectorsAdmin(): React.ReactElement {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-bold">{server.name}</span>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        server.install_status === 'installed' ? 'bg-green/10 text-green border border-green/20' :
-                        server.install_status === 'error' ? 'bg-red/10 text-red border border-red/20' :
-                        'bg-amber/10 text-amber border border-amber/20'
-                      }`}>
-                        {server.install_status === 'installed' ? 'Installé' :
-                         server.install_status === 'error' ? 'Erreur' :
-                         server.install_status === 'pending' ? 'En attente' :
-                         server.install_status}
-                      </span>
+                      {(() => {
+                        const badge = mcpStatusBadge(server);
+                        return (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${badge.className}`}
+                            title={badge.title}
+                          >
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
+                    {mcpStatusBadge(server).hint && (
+                      <div className="text-xs text-muted mt-1">{mcpStatusBadge(server).hint}</div>
+                    )}
+                    {/* La cause du dernier échec, sans quoi « FAILED » ne dit
+                        rien d'exploitable (P1 #24). */}
+                    {server.last_error && (
+                      <div className="text-xs mt-1" style={{ color: "var(--danger)" }}>
+                        Dernière erreur : {server.last_error}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -296,6 +342,17 @@ export function ConnectorsAdmin(): React.ReactElement {
                     <button className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
                       <RefreshCw size={12} /> Actualiser
                     </button>
+                    {/* P1 #24 — un connecteur en panne n'offrait AUCUNE action
+                        de remédiation. « Reconnecter » rejoue le test puis, s'il
+                        passe, redécouvre les outils. */}
+                    {(server.install_status === "failed" || server.install_status === "pending") && (
+                      <button
+                        className="btn btn--sm btn--primary flex items-center gap-1"
+                        onClick={() => void handleReconnectMcp(server.id)}
+                      >
+                        <RefreshCw size={12} /> Reconnecter
+                      </button>
+                    )}
                     <button className="btn btn--sm btn--ghost text-red hover:bg-red/10" onClick={() => handleDeleteMcp(server.id)}>
                       <Trash2 size={12} />
                     </button>
@@ -396,7 +453,10 @@ export function ConnectorsAdmin(): React.ReactElement {
                       res.ok ? (
                         <span className="inline-flex items-center gap-1.5">
                           <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
-                          Service opérationnel
+                          {/* On affiche CE QUI a été vérifié : hors intégration live, le
+                              test ne prouve que la présence d'une clé lisible, pas que le
+                              service répond. « Service opérationnel » était trompeur. */}
+                          {res.detail ?? "Service opérationnel"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5">

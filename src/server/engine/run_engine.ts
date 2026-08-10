@@ -275,9 +275,13 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       !opts.signal?.aborted
     ) {
       createPlanConfirm(run, planText, opts.goal, opts.userId ?? "bibi");
+      // Le message affiché à Bibi ne doit pas contenir d'instruction machine :
+      // « POST /api/engine/runs/<id>/approve-plan » fuitait tel quel dans le
+      // chat (audit ticket unique 2026-08-10, P1 #17). L'approbation se fait
+      // par le bouton du panneau Moteur, qui lit le run en attente.
       push(
-        `\n\n⏸️ **Plan en attente d'approbation.** Approuve pour lancer l'exécution ` +
-          `(POST /api/engine/runs/${run.id}/approve-plan).`,
+        `\n\n⏸️ **Plan en attente d'approbation.** ` +
+          `Ouvre le panneau **Moteur** pour l'approuver ou le refuser.`,
       );
       return finishPaused();
     }

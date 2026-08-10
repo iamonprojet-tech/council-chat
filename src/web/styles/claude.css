@@ -67,8 +67,14 @@
   --surface-2:  oklch(0.270 0.008 70);
   --surface-3:  oklch(0.305 0.009 70);
   --fg:         oklch(0.945 0.014 80);
-  --fg-muted:   oklch(0.700 0.012 75);
-  --fg-subtle:  oklch(0.540 0.010 75);
+  /* Contraste AA en sombre (audit ticket unique 2026-08-10, P3 #43).
+     `--fg-subtle` était à 0.540 : 2,9:1 sur --surface-2 et 3,5:1 sur --bg,
+     sous le seuil 4,5:1 partout où il sert (libellés de groupe, titres de
+     section, indice du composer, texte de recherche). Mesuré : 0.680 donne
+     4,7:1 sur la surface la plus claire. `--fg-muted` monte avec lui pour que
+     les deux niveaux restent distincts à l'œil. */
+  --fg-muted:   oklch(0.780 0.012 75);
+  --fg-subtle:  oklch(0.680 0.010 75);
   --border:     oklch(0.320 0.010 72);
   --border-strong: oklch(0.410 0.012 72);
   --primary:    oklch(0.720 0.140 45);
@@ -387,11 +393,47 @@
 .bclaude .btn--primary:hover { background: var(--primary-hover); }
 .bclaude .btn--primary:disabled { opacity: 0.4; cursor: not-allowed; }
 .bclaude .btn--danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+/* Même gabarit que le bouton primaire : sans ça, « Rejeter » (32 px, rayon 8)
+   et « Approuver » (38 px, pilule) ne s'alignaient pas dans la même rangée, pas
+   plus que « Stop » à côté d'« Envoyer » (audit ticket unique, P2 #32). */
+.bclaude .btn--success,
+.bclaude .btn--danger {
+  border-radius: 999px; height: 38px; padding: 0 20px;
+  font-weight: 600; white-space: nowrap;
+}
+.bclaude .btn--success { background: var(--success); border-color: var(--success); color: #fff; }
+.bclaude .btn--success:hover { filter: brightness(1.06); }
+.bclaude .btn--danger-ghost { background: transparent; color: var(--danger); border-color: var(--danger); }
+.bclaude .btn--danger-ghost:hover { background: color-mix(in oklch, var(--danger) 10%, transparent); }
+/* `.bclaude .btn` fixe `height: 36px` : les variantes compactes définies par
+   le seul padding n'avaient aucun effet dans cette UI. */
+.bclaude .btn--xs { height: 26px; padding: 0 10px; font-size: 11px; border-radius: 8px; }
 .bclaude .field label { font-size: 11.5px; color: var(--fg-muted); }
+/* Curseur « Tours auto » : contrôle natif brut, seul élément non stylé du
+   composer (audit ticket unique 2026-08-10, P2 #34). */
+.bclaude input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 132px; flex: none; height: 4px; padding: 0;
+  border: 0; border-radius: 999px; background: var(--surface-3);
+}
+.bclaude input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border: 0; border-radius: 50%;
+  background: var(--primary); cursor: pointer;
+}
+.bclaude input[type="range"]::-moz-range-thumb {
+  width: 14px; height: 14px; border: 0; border-radius: 50%;
+  background: var(--primary); cursor: pointer;
+}
+.bclaude input[type="range"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .bclaude .field select, .bclaude .field input[type="text"] { font-family: var(--sans); }
 .bclaude .cc-share-thinking { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-muted); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
 .bclaude .cc-share-thinking--on { border-color: var(--primary); color: var(--fg); }
-.bclaude .composer__suggestions { position: absolute; bottom: 100%; left: 24px; right: 24px; max-width: 720px; margin: 0 auto 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.12); overflow: hidden; }
+/* `overflow: hidden` sans max-height rognait la liste sans jamais offrir de
+   scroll : sur 5 commandes, /cost était inatteignable à la souris. Cette règle
+   scopée .bclaude l'emportait (spécificité + ordre d'import) sur le
+   max-height/overflow-y posé dans styles.css, qui restait donc sans effet. */
+.bclaude .composer__suggestions { position: absolute; bottom: 100%; left: 24px; right: 24px; max-width: 720px; margin: 0 auto 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.12); max-height: min(320px, 40vh); overflow-y: auto; overscroll-behavior: contain; }
 .bclaude .composer__suggestion-item { display: flex; gap: 10px; padding: 9px 12px; }
 .bclaude .composer__suggestion-item--active { background: var(--primary-tint); }
 .bclaude .composer__suggestion-name { font-size: 13px; font-weight: 500; }
@@ -849,10 +891,33 @@
    5. ONGLETS « RÉGLAGES / MÉMOIRE / CONNECTEURS (admin) »
    Conteneurs de page : on respire (largeur de lecture, padding haut).
    ════════════════════════════════════════════════════════════════════════ */
-.bclaude .drawer__body { padding: 24px 28px 56px !important; max-width: 760px; margin: 0 auto; }
+/* Mise en page asymétrique + champ project_path coupé (audit UI 2026-08-10,
+   P3 #21). `.drawer` est un conteneur flex EN COLONNE : y poser
+   `margin-left/right: auto` sans largeur fait rétrécir l'enfant à son contenu
+   au lieu de l'étirer (les marges auto absorbent l'espace de l'axe croisé et
+   annulent le `stretch` par défaut). D'où un en-tête large de 181px, un
+   stepper de 332px et un corps de 268px dans un drawer de 760px — mesuré au
+   navigateur. `width: 100%` rétablit l'étirement ; `max-width` + marges auto
+   ne servent plus qu'à centrer au-delà de 760px. */
+.bclaude .drawer__head,
+.bclaude .drawer__body,
+.bclaude .wo-stepper {
+  width: 100%;
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.bclaude .drawer__body { padding: 24px 28px 56px !important; }
+.bclaude .wo-stepper { padding: 14px 28px !important; background: transparent; }
 .bclaude .drawer__head {
-  padding: 18px 28px !important; font-family: var(--serif);
+  padding: 18px 28px !important;
   font-size: 16px; font-weight: 600; letter-spacing: -0.005em;
+}
+
+/* Chemin de projet : police monospace et pleine largeur de colonne — le champ
+   coupait le chemin, qu'on doit pouvoir relire en entier avant de lancer. */
+.bclaude .field input[placeholder^="/"] {
+  font-family: var(--font-mono); font-size: 12.5px; width: 100%;
 }
 .bclaude .connectors-admin { padding: 28px 32px 56px !important; max-width: 920px; }
 
@@ -1093,9 +1158,22 @@
 .bclaude .cc-terminal--open .cc-terminal__toggle { color: #8a8a96; }
 .bclaude .cc-terminal__body, .bclaude .cc-terminal__xterm { background: #0d0d14; }
 .bclaude .cc-terminal__placeholder { color: #8a8a96; }
-/* réserver l'espace de la barre repliée (32px) pour ne rien masquer */
-.bclaude__scroll, .bclaude__panel-wrap, .bclaude__sys { padding-bottom: 36px; }
-.bclaude__dock { padding-bottom: 44px; }
+/* Le drawer terminal est en `position: fixed` : déplié, il recouvrait le
+   composer (audit UI 2026-08-10, P3 #18). `--boby-terminal-h` est publiée par
+   TerminalPanel via un ResizeObserver — on réserve donc sa hauteur RÉELLE,
+   repliée (32px) comme dépliée. Le repli sert de valeur par défaut au cas où
+   le panneau n'est pas monté.
+
+   La réserve est posée sur la COLONNE (`__main`, `__sys`), pas sur le dock :
+   le dock est un enfant flex `flex: none`, sa hauteur ne fait que grandir, et
+   son padding le poussait hors du conteneur au lieu de le remonter — mesuré
+   au navigateur : dock 400→946 pour un viewport de 900. Sur la colonne, la
+   zone de scroll (`flex: 1`) absorbe la réserve et le composer remonte. */
+.bclaude__main, .bclaude__sys {
+  padding-bottom: calc(var(--boby-terminal-h, 32px) + 8px);
+  box-sizing: border-box;
+}
+.bclaude__dock { padding-bottom: 14px; }
 
 /* ════════════════════════════════════════════════════════════════════════
    UNIFICATION claude.ai : MÊME police + MÊME colonne centrée partout.
@@ -1325,10 +1403,17 @@
   font-feature-settings: normal;
 }
 
-/* SERIF = uniquement wordmark + hero. Tout le reste en sans (Hanken Grotesk). */
+/* SERIF = uniquement wordmark + hero. Tout le reste en sans (Hanken Grotesk).
+   Trois titres échappaient encore à la règle — l'en-tête des tiroirs
+   (Réglages, Ordres de travail), le H1 de Mémoire et celui de Connecteurs —
+   d'où des titres serif sur certains écrans seulement
+   (audit UI 2026-08-10, P3 #20). */
 .bclaude .serif,
 .bclaude .bclaude__card-t,
 .bclaude .bclaude__crumbs b,
+.bclaude .drawer__head,
+.bclaude .bclaude__panel-wrap header > h1,
+.bclaude .connectors-admin > header h1,
 .bclaude .bclaude__ring-num { font-family: var(--font-sans); letter-spacing: normal; }
 .bclaude .bclaude__hero-h,
 .bclaude .bclaude__hero-sub,
@@ -1522,6 +1607,66 @@
   .bclaude .codeblock__copy { min-height: 36px; padding: 6px 10px; }
 }
 
+/* ── Alerte de remplissage du contexte (#48) ──────────────────────────────── */
+.bclaude__ctx-warn {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 0 24px; padding: 10px 14px;
+  border: 1px solid color-mix(in oklch, var(--amber-text) 40%, var(--border));
+  background: color-mix(in oklch, var(--amber-text) 10%, transparent);
+  border-radius: 10px; font-size: 12.5px; color: var(--fg);
+}
+.bclaude__ctx-warn button { margin-left: auto; flex: none; }
+.bclaude__stat--warn .bclaude__stat-k,
+.bclaude__stat--warn .bclaude__stat-v { color: var(--amber-text); }
+
+/* ── TABLETTE 901–1200px : panneau système en survol ────────────────────────
+   Le palier tablette n'existait pas (audit ticket unique 2026-08-10, P3 #42).
+   Sous 900px le panneau système est masqué et la conversation dispose de
+   607px ; dès 901px la grille desktop reprend ses trois colonnes et n'en
+   laisse plus que 412px à 1024px. Élargir l'écran RÉTRÉCISSAIT la lecture.
+   Ici le panneau se superpose au lieu de prendre une colonne : il reste
+   consultable, sans amputer le contenu. Au-delà de 1200px la grille à trois
+   colonnes redevient confortable et reprend la main. */
+@media (min-width: 901px) and (max-width: 1200px) {
+  .bclaude.bclaude--sys { grid-template-columns: 280px 1fr; }
+  .bclaude__sys {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 60;
+    width: min(332px, 42vw);
+    box-shadow: -12px 0 40px color-mix(in oklch, var(--fg) 14%, transparent);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* ── Header mobile (audit UI 2026-08-10, P3 #19) ────────────────────────────
+   Le raccourci ⌘K n'existe pas au doigt : sous 768px le badge ne fait
+   qu'occuper la place et venait chevaucher l'icône stats. */
+@media (max-width: 768px) {
+  .bclaude__search kbd { display: none; }
+}
+
+/* Sous 480px, la barre de recherche se réduisait à une pilule vide (le
+   libellé était entièrement ellipsé) et donc illisible. On assume l'icône :
+   une loupe, cible tactile pleine, qui ouvre la palette en plein écran. */
+@media (max-width: 480px) {
+  .bclaude__search {
+    flex: none; width: 44px; height: 44px; padding: 0;
+    justify-content: center; margin: 0; max-width: none;
+  }
+  .bclaude__search span { display: none; }
+  .bclaude__search svg { width: 18px; height: 18px; }
+  .bclaude__crumbs { min-width: 0; flex: 1; }
+  .bclaude__crumb-proj { max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Palette en plein écran : à cette largeur, une carte flottante à 14vh du
+     haut laisse trois résultats visibles au-dessus du clavier virtuel. */
+  .cc-palette-backdrop { padding-top: 0; }
+  .cc-palette {
+    width: 100%; max-width: none; height: 100%; max-height: none;
+    border-radius: 0; border-left: 0; border-right: 0;
+  }
+}
+
 /* ── EditorPanel : 3 colonnes desktop → empilées en mobile ──────────────────
    Les largeurs étaient inline (220/320px) → l'éditeur central tombait à 0 et
    les colonnes se chevauchaient <600px. Classes + stacking ≤900px. */
@@ -1563,3 +1708,41 @@
   min-width: 32px; min-height: 32px; border-radius: 8px;
 }
 .pwa-bar__close:hover { background: rgba(0, 0, 0, 0.06); color: #2d2a26; }
+
+/* Menu ⋯ d'une conversation (audit ticket unique 2026-08-10, P1 #21).
+   La ligne porte le positionnement ; le bouton d'ouverture n'apparaît qu'au
+   survol ou au focus clavier, pour ne pas alourdir la liste. */
+.bclaude__conv-row { position: relative; display: block; }
+.bclaude__conv-row .bclaude__conv { width: 100%; padding-right: 34px; }
+
+.bclaude__conv-menu { position: absolute; top: 6px; right: 4px; }
+.bclaude__conv-menu-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 6px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--fg-subtle); cursor: pointer; opacity: 0;
+  transition: opacity .12s ease, background .12s ease;
+}
+.bclaude__conv-row:hover .bclaude__conv-menu-btn,
+.bclaude__conv-menu-btn:focus-visible { opacity: 1; }
+.bclaude__conv-menu-btn:hover { background: var(--surface-2); color: var(--fg); }
+
+.bclaude__conv-menu-pop {
+  position: absolute; top: 28px; right: 0; z-index: 40; min-width: 150px;
+  display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 18, 16, .16); overflow: hidden;
+}
+.bclaude__conv-menu-pop button {
+  padding: 8px 12px; text-align: left; font-size: 13px;
+  background: transparent; border: 0; color: var(--fg); cursor: pointer;
+  /* Les entrées portent désormais une icône en plus du libellé (P3 #47). */
+  display: flex; align-items: center; gap: 8px;
+}
+.bclaude__conv-menu-pop button:hover { background: var(--surface-2); }
+
+.bclaude__conv-rename {
+  width: 100%; padding: 8px 10px; font-size: 13px;
+  border: 1px solid var(--primary); border-radius: 8px;
+  background: var(--surface); color: var(--fg);
+}

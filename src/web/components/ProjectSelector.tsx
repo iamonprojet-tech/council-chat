@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface Project {
   id: string;
@@ -20,6 +20,35 @@ export function ProjectSelector(props: Props): React.ReactElement {
   const [name, setName] = useState("");
   const [rootPath, setRootPath] = useState("");
   const [busy, setBusy] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Miroir de `creating` lisible depuis les écouteurs natifs, qui capturent
+  // l'état du rendu où ils ont été posés.
+  const creatingRef = useRef(creating);
+  creatingRef.current = creating;
+
+  // Le menu ne se fermait ni avec Échap ni par clic extérieur : il fallait
+  // recliquer pile sur le bouton, et tant qu'il restait ouvert il recouvrait
+  // les entrées Mémoire et Réglages de la barre latérale.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      // Échap retire d'abord le formulaire de création, puis ferme le menu.
+      if (creatingRef.current) setCreating(false);
+      else setOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent): void => {
+      if (rootRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+      setCreating(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [open]);
 
   const submit = async (): Promise<void> => {
     const n = name.trim();
@@ -37,9 +66,11 @@ export function ProjectSelector(props: Props): React.ReactElement {
   };
 
   return (
-    <div className="proj-selector">
+    <div className="proj-selector" ref={rootRef}>
       <button
         className="proj-selector__btn"
+        aria-expanded={open}
+        aria-haspopup="menu"
         onClick={() => setOpen((o) => !o)}
         title={props.current?.root_path ?? "Aucun projet actif"}
       >

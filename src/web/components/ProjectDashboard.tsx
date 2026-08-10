@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
+import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
 import {
   Rocket,
@@ -11,11 +12,22 @@ import {
   AlertCircle,
   Construction,
   Search,
-  ExternalLink,
   ChevronRight,
   Eye,
-  EyeOff
+  EyeOff,
+  Filter,
+  ArrowUpDown,
+  Archive
 } from "lucide-react";
+
+const STATUS_LABELS: Record<string, string> = {
+  idle: "En attente",
+  planning: "Planification",
+  building: "Construction",
+  review: "Revue",
+  deployed: "Déployé",
+  failed: "Échec",
+};
 
 export function ProjectDashboard(): React.ReactElement {
   const [projects, setProjects] = useState<ProjectV2[]>([]);
@@ -24,15 +36,40 @@ export function ProjectDashboard(): React.ReactElement {
   const [showLaunchModal, setShowLaunchModal] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<ProjectTemplate | null>(null);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
+  const [projectName, setProjectName] = useState("");
+  const [launchError, setLaunchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showTests, setShowTests] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | ProjectV2["status"]>("all");
+  const [sortBy, setSortBy] = useState<"recent" | "oldest" | "name">("recent");
+  const [pendingArchive, setPendingArchive] = useState<ProjectV2 | null>(null);
 
   // Heuristique : runs éphémères / eval / test à masquer par défaut (données réelles non pérennes).
-  const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|Crée (à|un) la racine|VERIF_LIVE|DEMO\.md/i;
+  // `Crée (à|un) la racine` ne matchait AUCUN projet réel — le libellé produit
+  // est « Crée un fichier X à la racine » (audit UI 2026-08-10, P2 #13). Même
+  // liste que scripts/purge-test-projects.mjs.
+  const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|^Engine —|à la racine|VERIF_LIVE|DEMO\.md|^PR\d+[ -]|^PostMerge|smoke|^FooDup$/i;
   const isTestProject = (project: ProjectV2): boolean => TEST_PROJECT_RE.test(project.name ?? "");
 
-  const visibleProjects = showTests ? projects : projects.filter((p) => !isTestProject(p));
   const hiddenTestCount = projects.length - projects.filter((p) => !isTestProject(p)).length;
+
+  const visibleProjects = (showTests ? projects : projects.filter((p) => !isTestProject(p)))
+    .filter((p) => statusFilter === "all" || p.status === statusFilter)
+    .slice()
+    .sort((a, b) => {
+      if (sortBy === "name") return (a.name ?? "").localeCompare(b.name ?? "", "fr");
+      const ta = new Date(a.created_at).getTime();
+      const tb = new Date(b.created_at).getTime();
+      return sortBy === "oldest" ? ta - tb : tb - ta;
+    });
+
+  // Comptage par statut : un filtre qui ne mène qu'à du vide n'aide personne.
+  const statusCounts = (showTests ? projects : projects.filter((p) => !isTestProject(p)))
+    .reduce<Record<string, number>>((acc, p) => {
+      acc[p.status] = (acc[p.status] ?? 0) + 1;
+      return acc;
+    }, {});
 
   const fetchData = async () => {
     setLoading(true);
@@ -58,22 +95,49 @@ export function ProjectDashboard(): React.ReactElement {
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTemplate) return;
+    const name = projectName.trim();
+    if (!name) {
+      setLaunchError("Le nom du projet est obligatoire.");
+      return;
+    }
     setBusy(true);
+    setLaunchError(null);
     try {
-      const res = await api.launchProject(selectedTemplate.id, formInputs);
+      const res = await api.launchProject(selectedTemplate.id, name, formInputs);
       if (res.ok) {
         setShowLaunchModal(false);
         setSelectedTemplate(null);
         setFormInputs({});
+        setProjectName("");
         fetchData();
+      } else {
+        // Le serveur renvoyait déjà un `error` détaillé, l'UI le jetait :
+        // le lancement échouait sans un mot (audit UI 2026-08-10, #11).
+        setLaunchError(res.error ?? "Lancement refusé par le serveur (aucun détail fourni).");
       }
+    } catch (err) {
+      setLaunchError(String(err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleResume = async (id: string) => {
-    await api.resumeProject(id);
+    const res = await api.resumeProject(id);
+    if (!res.ok) setLaunchError(res.error ?? "Reprise refusée par le serveur.");
+    fetchData();
+  };
+
+  // Archivage et non suppression : l'opération est RÉVERSIBLE (archived_at,
+  // le projet sort simplement de la liste) et ne détruit ni sa mémoire, ni ses
+  // patches, ni ses ordres de travail. La suppression définitive passe par
+  // scripts/purge-test-projects.mjs, sous contrôle humain.
+  const handleArchive = async (project: ProjectV2) => {
+    const res = await api.archiveProject(project.id);
+    if (!isApiOk(res)) {
+      setLaunchError(formatApiError(`Archivage de « ${project.name} »`, res));
+    }
+    setPendingArchive(null);
     fetchData();
   };
 
@@ -89,14 +153,6 @@ export function ProjectDashboard(): React.ReactElement {
     }
   };
 
-  const STATUS_LABELS: Record<string, string> = {
-    idle: "En attente",
-    planning: "Planification",
-    building: "Construction",
-    review: "Revue",
-    deployed: "Déployé",
-    failed: "Échec",
-  };
   const getStatusLabel = (status: ProjectV2["status"]) => STATUS_LABELS[status] ?? status;
 
   if (loading) return <div className="p-8 text-muted">Chargement du tableau de bord...</div>;
@@ -134,6 +190,50 @@ export function ProjectDashboard(): React.ReactElement {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-xs text-muted">
+          <Filter size={14} aria-hidden="true" />
+          <span className="sr-only">Filtrer par statut</span>
+          <select
+            className="bg-cc-bg-deep border border-border rounded-lg px-2 py-1.5 text-sm"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            aria-label="Filtrer par statut"
+          >
+            <option value="all">Tous les statuts</option>
+            {Object.keys(STATUS_LABELS).map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABELS[s]}{statusCounts[s] ? ` (${statusCounts[s]})` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs text-muted">
+          <ArrowUpDown size={14} aria-hidden="true" />
+          <span className="sr-only">Trier</span>
+          <select
+            className="bg-cc-bg-deep border border-border rounded-lg px-2 py-1.5 text-sm"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label="Trier les projets"
+          >
+            <option value="recent">Plus récents d'abord</option>
+            <option value="oldest">Plus anciens d'abord</option>
+            <option value="name">Nom (A→Z)</option>
+          </select>
+        </label>
+        <span className="text-xs text-muted">
+          {visibleProjects.length} projet{visibleProjects.length > 1 ? "s" : ""} affiché
+          {visibleProjects.length > 1 ? "s" : ""}
+        </span>
+      </div>
+
+      {launchError && !showLaunchModal && (
+        <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+          {launchError}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {visibleProjects.length === 0 && (
           <div className="col-span-full p-12 border border-dashed border-border rounded-2xl text-center space-y-4">
@@ -152,19 +252,25 @@ export function ProjectDashboard(): React.ReactElement {
         {visibleProjects.map(project => (
           <div key={project.id} className="bg-panel rounded-2xl border border-border overflow-hidden flex flex-col group hover:border-accent/30 transition-all">
             <div className="p-5 space-y-4 flex-1">
-              <div className="flex justify-between items-start gap-2">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+              {/* Le badge de statut partageait la ligne du titre : sur une
+                  carte étroite il ne laissait que « x » ou « bob (s… »
+                  (audit UI 2026-08-10, P3 #16/#17). Il a désormais sa propre
+                  ligne, le titre dispose de toute la largeur. */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
                     {project.name.charAt(0)}
                   </div>
-                  <div className="min-w-0">
-                    <h3 className="card-title font-semibold text-sm line-clamp-2" title={project.name}>{project.name}</h3>
-                    <div className="text-[10px] text-muted uppercase tracking-wider font-medium">{project.template_id || "Personnalisé"}</div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="card-title font-semibold text-sm line-clamp-2 break-words" title={project.name}>{project.name}</h3>
+                    <div className="text-[10px] text-muted uppercase tracking-wider font-medium truncate" title={project.template_id || "Personnalisé"}>
+                      {project.template_id || "Personnalisé"}
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft shrink-0" style={{ whiteSpace: "nowrap" }}>
+                <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-cc-bg-deep border border-border-soft self-start w-fit max-w-full" style={{ whiteSpace: "nowrap" }}>
                   {getStatusIcon(project.status)}
-                  <span className="text-[10px] font-semibold uppercase" style={{ whiteSpace: "nowrap" }}>{getStatusLabel(project.status)}</span>
+                  <span className="text-[10px] font-semibold uppercase">{getStatusLabel(project.status)}</span>
                 </div>
               </div>
 
@@ -188,24 +294,79 @@ export function ProjectDashboard(): React.ReactElement {
               </div>
             </div>
 
-            <div className="p-4 bg-panel-2 border-t border-border flex gap-2">
-              <button className="btn btn--sm flex-1 flex items-center justify-center gap-2">
-                Voir détails <ExternalLink size={12} />
+            <div className="p-4 bg-panel-2 border-t border-border flex flex-wrap gap-2">
+              {/* Icône Info et non ExternalLink : la vue détail s'ouvre dans
+                  l'app, elle n'a jamais ouvert d'onglet (audit UI #2). */}
+              <button
+                className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
+                onClick={() => setDetailId(project.id)}
+              >
+                Voir détails <Info size={12} />
               </button>
               {project.status === 'failed' && (
-                <button className="btn btn--sm flex-1 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
-                  <Play size={12} /> Reprendre
-                </button>
+                <>
+                  {/* P1 #25 — un projet en ÉCHEC n'exposait ni explication ni
+                      log : impossible de savoir POURQUOI avant de relancer.
+                      Le détail porte l'étape fautive et son message. */}
+                  <button
+                    className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
+                    onClick={() => setDetailId(project.id)}
+                  >
+                    <AlertCircle size={12} /> Voir les logs
+                  </button>
+                  <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
+                    <Play size={12} /> Reprendre
+                  </button>
+                </>
               )}
-              {project.last_workflow_id && (
-                <button className="btn btn--sm btn--ghost px-2" title="Voir le workflow">
-                  <ChevronRight size={16} />
-                </button>
-              )}
+              <button
+                className="btn btn--sm btn--ghost px-2 text-red hover:bg-red/10"
+                onClick={() => setPendingArchive(project)}
+                title="Archiver ce projet (réversible)"
+                aria-label={`Archiver le projet ${project.name}`}
+              >
+                <Archive size={14} />
+              </button>
             </div>
           </div>
         ))}
       </div>
+
+      {pendingArchive && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmer l'archivage"
+        >
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 className="text-lg font-semibold">Archiver ce projet ?</h3>
+            <p className="text-sm text-muted break-words">
+              « {pendingArchive.name} » sortira de la liste. Sa mémoire, ses patches et
+              ses ordres de travail sont conservés — l'opération est réversible.
+            </p>
+            <div className="flex gap-3 pt-2">
+              <button className="btn flex-1" onClick={() => setPendingArchive(null)}>Annuler</button>
+              {/* Confirmer un archivage n'est pas une action « primaire » :
+                  icône + libellé, style destructif (P3 #47). */}
+              <button
+                className="btn btn--danger flex-1 inline-flex items-center justify-center gap-2"
+                onClick={() => handleArchive(pendingArchive)}
+              >
+                <Archive size={14} aria-hidden="true" /> Archiver
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {detailId && (
+        <ProjectDetail
+          projectId={detailId}
+          statusLabel={getStatusLabel}
+          onClose={() => setDetailId(null)}
+        />
+      )}
 
       {/* MODAL: LAUNCH PROJECT */}
       {showLaunchModal && (
@@ -228,6 +389,8 @@ export function ProjectDashboard(): React.ReactElement {
                         const initial: Record<string, string> = {};
                         temp.ask_for.forEach(f => initial[f.name] = "");
                         setFormInputs(initial);
+                        setProjectName("");
+                        setLaunchError(null);
                       }}
                     >
                       <div className="flex justify-between items-start mb-2">
@@ -247,6 +410,20 @@ export function ProjectDashboard(): React.ReactElement {
                   </div>
 
                   <div className="grid gap-4">
+                    {/* Champ dédié : tous les templates n'ont pas de `name`
+                        dans leur ask_for, et le serveur l'exige. */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
+                        Nom du projet <span className="text-red">*</span>
+                      </label>
+                      <input
+                        className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
+                        value={projectName}
+                        onChange={e => setProjectName(e.target.value)}
+                        required
+                        placeholder={selectedTemplate.name}
+                      />
+                    </div>
                     {selectedTemplate.ask_for.map(field => (
                       <div key={field.name} className="space-y-1.5">
                         <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
@@ -283,6 +460,12 @@ export function ProjectDashboard(): React.ReactElement {
                     ))}
                   </div>
 
+                  {launchError && (
+                    <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+                      <strong>Lancement refusé :</strong> {launchError}
+                    </div>
+                  )}
+
                   <div className="flex gap-4 pt-4">
                     <button type="button" className="btn flex-1 p-3" onClick={() => setSelectedTemplate(null)}>Retour</button>
                     <button type="submit" className="btn btn--primary flex-1 p-3" disabled={busy}>
@@ -295,6 +478,168 @@ export function ProjectDashboard(): React.ReactElement {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+interface WorkflowStep {
+  id: string;
+  step_index: number;
+  tool_id: string;
+  status: string;
+  error: string | null;
+}
+
+interface DetailState {
+  project: ProjectV2 | null;
+  workflow: { id: string; title: string; status: string; goal: string } | null;
+  steps: WorkflowStep[];
+  error: string | null;
+  loading: boolean;
+}
+
+/**
+ * Vue détail d'un projet. Le bouton « Voir détails » était un no-op : il
+ * n'existait ni route ni panneau (audit UI 2026-08-10, P0 #2). On lit le
+ * statut réel via /api/projects/lifecycle/:id puis les étapes via
+ * /api/workflows/:id/steps.
+ */
+function ProjectDetail(props: {
+  projectId: string;
+  statusLabel: (s: ProjectV2["status"]) => string;
+  onClose: () => void;
+}): React.ReactElement {
+  const [state, setState] = useState<DetailState>({
+    project: null,
+    workflow: null,
+    steps: [],
+    error: null,
+    loading: true,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const res = await api.getProjectStatus(props.projectId);
+      if (cancelled) return;
+      if (!res.ok || !res.project) {
+        setState({
+          project: null,
+          workflow: null,
+          steps: [],
+          error: res.error ?? "Projet introuvable.",
+          loading: false,
+        });
+        return;
+      }
+      const workflow = res.last_workflow ?? null;
+      let steps: WorkflowStep[] = [];
+      if (workflow) {
+        const stepsRes = await api.getWorkflowSteps(workflow.id);
+        if (cancelled) return;
+        steps = stepsRes.steps ?? [];
+      }
+      setState({ project: res.project, workflow, steps, error: null, loading: false });
+    })();
+    return () => { cancelled = true; };
+  }, [props.projectId]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Détails du projet"
+    >
+      <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
+        <div className="p-6 border-b border-border flex justify-between items-center gap-4">
+          <h3 className="text-xl font-semibold min-w-0 truncate">
+            {state.project?.name ?? "Détails du projet"}
+          </h3>
+          <button className="text-muted hover:text-text shrink-0" onClick={props.onClose} aria-label="Fermer">×</button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {state.loading && <div className="text-muted">Chargement…</div>}
+          {state.error && (
+            <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+              {state.error}
+            </div>
+          )}
+
+          {state.project && (
+            <dl className="grid grid-cols-2 gap-4 text-sm">
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Statut</dt>
+                <dd>{props.statusLabel(state.project.status)}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Modèle</dt>
+                <dd className="truncate">{state.project.template_id || "Personnalisé"}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Créé le</dt>
+                <dd>{new Date(state.project.created_at).toLocaleString("fr-FR")}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-bold uppercase text-muted">Dossier</dt>
+                <dd className="truncate" title={state.project.root_path ?? ""}>
+                  {state.project.root_path ?? "—"}
+                </dd>
+              </div>
+            </dl>
+          )}
+
+          {/* P1 #25 — l'étape fautive remonte EN TÊTE du détail : sans ça, il
+              fallait dérouler tout le workflow pour trouver la cause. */}
+          {state.steps.some((s) => s.status === "failed" || s.error) && (
+            <div className="note note--warn" role="alert">
+              <strong>Cause de l'échec</strong>
+              {state.steps
+                .filter((s) => s.status === "failed" || s.error)
+                .slice(0, 3)
+                .map((s) => (
+                  <div key={s.id} className="text-sm mt-1">
+                    Étape {s.step_index + 1} — <span className="mono">{s.tool_id}</span>
+                    {s.error && <div className="text-xs mt-0.5">{s.error}</div>}
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {state.workflow && (
+            <div className="space-y-3">
+              <div className="text-[10px] font-bold uppercase text-muted">
+                Workflow — {state.workflow.status}
+              </div>
+              <div className="text-sm">{state.workflow.title}</div>
+              {state.steps.length === 0 ? (
+                <div className="text-muted text-sm">Aucune étape enregistrée.</div>
+              ) : (
+                <ol className="space-y-1.5">
+                  {state.steps.map((s) => (
+                    <li
+                      key={s.id}
+                      className="flex items-start gap-3 text-sm border border-border-soft rounded-lg p-2.5"
+                    >
+                      <span className="text-muted mono shrink-0">{s.step_index + 1}</span>
+                      <span className="min-w-0 flex-1 break-words">
+                        {s.tool_id}
+                        {s.error && <span className="block text-red text-xs mt-1">{s.error}</span>}
+                      </span>
+                      <span className="text-[10px] font-semibold uppercase shrink-0">{s.status}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+
+          {state.project && !state.workflow && !state.loading && (
+            <div className="text-muted text-sm">Aucun workflow lié à ce projet.</div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

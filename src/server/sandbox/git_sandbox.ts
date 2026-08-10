@@ -308,7 +308,25 @@ export function mergeSandboxWorktree(
     // Checkout originalBranch dans le worktree principal (safe, pas dirty).
     runGit(projectPath, ["checkout", branch.originalBranch]);
     const msg = opts.message ?? `Merge sandbox branch ${branch.name}`;
-    runGit(projectPath, ["merge", "--no-ff", "-m", msg, branch.name]);
+    try {
+      runGit(projectPath, ["merge", "--no-ff", "-m", msg, branch.name]);
+    } catch (mergeErr) {
+      // Un merge en conflit laisse le dépôt PRINCIPAL en état intermédiaire,
+      // avec marqueurs de conflit dans les fichiers. Sans ce `--abort`, un
+      // refus de fusion laissait Bibi avec un dépôt à moitié fusionné à
+      // réparer à la main (cross-review Codex).
+      try {
+        runGit(projectPath, ["merge", "--abort"]);
+      } catch { /* pas de merge en cours : rien à annuler */ }
+      return {
+        merged: false,
+        error:
+          `Merge impossible (conflit ou refus git) : ${
+            mergeErr instanceof Error ? mergeErr.message : String(mergeErr)
+          }. Le dépôt a été remis dans son état d'avant la tentative ; le ` +
+          `worktree sandbox est conservé.`,
+      };
+    }
 
     // Cleanup worktree + branche après merge réussi.
     cleanupSandboxWorktree(projectPath, branch);

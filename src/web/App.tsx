@@ -23,7 +23,7 @@ const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const BobyClaudeThemeV3Monolith = lazy(() => import("./components/cockpit/BobyClaudeThemeV3Monolith.tsx"));
-import { WorkOrderPanel, type ExecState } from "./components/WorkOrderPanel.tsx";
+import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { NavDock, type NavId } from "./components/NavDock.tsx";
@@ -100,15 +100,27 @@ export function App(): React.ReactElement {
   const isCommandPaletteOpen = useUIStore((s) => s.isCommandPaletteOpen);
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen);
   const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
+  const hydrateUiPrefs = useUIStore((s) => s.hydrateUiPrefs);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [newProjPath, setNewProjPath] = useState("");
   const [newProjBusy, setNewProjBusy] = useState(false);
   const [alerts, setAlerts] = useState<{ id: number; text: string }[]>([]);
+  /**
+   * Round de débat en cours (null hors débat) — cf event `round.start`.
+   * `done` compte les agents ayant terminé DANS ce round, pour afficher
+   * « agent 4/7 » et non un simple libellé figé (audit P0 #4).
+   */
+  const [roundProgress, setRoundProgress] = useState<
+    { round: number; label: string; total: number; done: number } | null
+  >(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [wo, setWo] = useState<WoState>({ generating: false, result: null, status: "" });
   const [exec, setExec] = useState<ExecState | null>(null);
+  /** Dernier échec de lancement d'executor, affiché dans le panneau (P0 #6). */
+  const [runError, setRunError] = useState<string | null>(null);
+  const [runPending, setRunPending] = useState(false);
   const [contextPath, setContextPathState] = useState<string | null>(null);
   const [ctxBusy, setCtxBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -116,6 +128,8 @@ export function App(): React.ReactElement {
 
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
+  // Incrémenté pour redonner le focus au composer (création de conversation).
+  const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
   // Mission e2e — compteur bumpé à chaque event WS `engine.phase` : le panneau
   // Moteur recharge immédiatement (au lieu d'attendre le polling 8s).
@@ -156,6 +170,7 @@ export function App(): React.ReactElement {
   // dernière version du handler, sans avoir à reconnecter à chaque
   // render. Évite les closures stales (audit A #9).
   const onEventRef = useRef<(e: ServerEvent) => void>(() => {});
+  const resyncAfterReconnectRef = useRef<() => Promise<void>>(async () => {});
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
@@ -202,6 +217,11 @@ export function App(): React.ReactElement {
       const matchingConv = conversations.find((c) => c.id === id);
       if (matchingConv) {
         setContextPathState(matchingConv.context_path);
+        // Le mode persisté de la conversation n'était jamais relu : `mode`
+        // restait sur son initialisation "direct", donc le badge du fil
+        // d'ariane et le pied du composeur annonçaient DIRECT même sur une
+        // conversation stockée en projet ou en agentique.
+        if (matchingConv.mode) setMode(matchingConv.mode);
         if (matchingConv.project_id) {
           const p = projects.find((x) => x.id === matchingConv.project_id);
           if (p) {
@@ -233,6 +253,12 @@ export function App(): React.ReactElement {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       setConversationId(conv.id);
       setMessages([]);
+      // La conversation était bien créée (200) mais la vue restait sur l'écran
+      // courant : depuis Réglages, la frappe suivante partait dans le champ
+      // « dossier autorisé » (audit UI 2026-08-10, P0 #3). On bascule sur
+      // Discussions et on redonne le focus au composer.
+      setActiveNav("chats");
+      setDrawer(null);
       if (currentProject?.root_path) {
         await api.setContext(conv.id, currentProject.root_path);
         setContextPathState(currentProject.root_path);
@@ -240,6 +266,7 @@ export function App(): React.ReactElement {
         setContextPathState(null);
       }
       await reloadConversations();
+      setComposerFocusSignal((n) => n + 1);
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
@@ -256,7 +283,11 @@ export function App(): React.ReactElement {
       const sel = ok.length > 0 ? ok : ["mock"];
       setSelected(sel);
       setJudgeId(sel[0] ?? "");
-      setSettings(await api.settings());
+      const loadedSettings = await api.settings();
+      setSettings(loadedSettings);
+      // P1 #23 — les préférences d'affichage font autorité côté serveur : on
+      // les applique par-dessus la valeur locale lue au démarrage du store.
+      if (loadedSettings.uiPrefs) hydrateUiPrefs(loadedSettings.uiPrefs);
 
       // Charger les projets
       const projRes = await api.listProjects();
@@ -296,6 +327,9 @@ export function App(): React.ReactElement {
         const matchingConv = convList.find((c) => c.id === convIdToLoad);
         if (matchingConv) {
           setContextPathState(matchingConv.context_path);
+          // Même raison qu'à la sélection manuelle : sans ça, la conversation
+          // restaurée au démarrage s'affiche en DIRECT quel que soit son mode.
+          if (matchingConv.mode) setMode(matchingConv.mode);
         }
       } else {
         // Nouvelle conversation liée au projet (ou sans projet si aucun).
@@ -318,7 +352,11 @@ export function App(): React.ReactElement {
     // entre l'ouverture du WS et le useEffect post-render qui laisserait
     // onEventRef.current à sa valeur d'init no-op (audit final).
     onEventRef.current = onEvent;
-    const ws = connectWs((e) => onEventRef.current(e), setConnected);
+    const ws = connectWs(
+      (e) => onEventRef.current(e),
+      setConnected,
+      () => void resyncAfterReconnectRef.current(),
+    );
     wsRef.current = ws;
     return () => ws.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -329,6 +367,26 @@ export function App(): React.ReactElement {
   useEffect(() => {
     onEventRef.current = onEvent;
   });
+
+  // Rattrapage après une coupure WebSocket. Les événements émis pendant la
+  // coupure sont définitivement perdus : sans ce rechargement, un débat qui
+  // s'est déroulé côté serveur restait invisible jusqu'à un rechargement
+  // manuel de la page (audit ticket unique 2026-08-10, P0 #4).
+  useEffect(() => {
+    resyncAfterReconnectRef.current = async () => {
+      if (!conversationId) return;
+      try {
+        const res = await api.conversation(conversationId);
+        const msgs = res.messages ?? [];
+        setMessages(msgs);
+        // Un tour a pu se terminer pendant la coupure : sans ça l'UI reste
+        // bloquée en « occupé » et le composer refuse toute saisie.
+        setBusy(msgs.some((m) => m.status === "streaming"));
+      } catch {
+        /* la prochaine reconnexion réessaiera */
+      }
+    };
+  }, [conversationId]);
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -351,9 +409,21 @@ export function App(): React.ReactElement {
 
   const handleLogin = async (
     token: string,
-  ): Promise<{ ok: boolean; error?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; message?: string }> => {
     const r = await api.login(token);
-    if (r.ok) setAuthState("authed");
+    if (!r.ok) return r;
+    // Cookie Secure + page en HTTP : le navigateur peut ignorer Set-Cookie.
+    // Sans ce contrôle l'UI passait en "authed" puis 401 en rafale.
+    const me = await api.whoami();
+    if (!me.authenticated) {
+      return {
+        ok: false,
+        error: "session_not_stored",
+        message:
+          "Session non enregistrée (cookie Secure). Ouvre https://myboby.org, ou en local HTTP mets COUNCIL_COOKIE_SECURE=false.",
+      };
+    }
+    setAuthState("authed");
     return r;
   };
   const handleLogout = async (): Promise<void> => {
@@ -387,6 +457,8 @@ export function App(): React.ReactElement {
         ),
       );
     } else if (e.type === "message.done") {
+      // Un agent de plus a fini son tour dans le round courant.
+      setRoundProgress((p) => (p ? { ...p, done: Math.min(p.done + 1, p.total || p.done + 1) } : p));
       setMessages((m) =>
         m.map((x) =>
           x.id === e.messageId
@@ -398,11 +470,33 @@ export function App(): React.ReactElement {
             : x,
         ),
       );
+    } else if (e.type === "conversation.renamed") {
+      // Le serveur a dérivé le titre du 1er message : on met la sidebar à
+      // jour sans recharger toute la liste.
+      setConversations((list) =>
+        list.map((c) => (c.id === e.conversationId ? { ...c, title: e.title } : c)),
+      );
+    } else if (e.type === "conversation.mode_changed") {
+      // Le serveur a réaligné le mode sur celui réellement joué : la sidebar
+      // affichait sinon le mode figé à la création (P0 #9).
+      setConversations((list) =>
+        list.map((c) => (c.id === e.conversationId ? { ...c, mode: e.mode } : c)),
+      );
+      // La sidebar suivait, mais pas le badge du fil d'ariane ni le pied du
+      // composeur, qui lisent `mode` et restaient sur DIRECT.
+      if (e.conversationId === conversationId) setMode(e.mode);
+    } else if (e.type === "round.start") {
+      // Débat : sans ce retour, les longues phases entre rounds n'affichaient
+      // strictement rien et donnaient l'impression d'un tour mort (P0 #4).
+      setRoundProgress({ round: e.round, label: e.label, total: e.totalAgents ?? 0, done: 0 });
+      pushActivity({ kind: "turn", text: e.label });
     } else if (e.type === "turn.complete") {
       setBusy(false);
+      setRoundProgress(null);
       pushActivity({ kind: "turn", text: "tour terminé" });
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
+      setRoundProgress(null);
       pushActivity({ kind: "system", text: "discussion stoppée" });
     } else if (e.type === "error") {
       pushAlert(e.message);
@@ -527,11 +621,15 @@ export function App(): React.ReactElement {
     setSettings((s) => (s ? { ...s, autoVerify: r.autoVerify } : s));
   };
 
-  const generateWO = async (projectPath: string, executor: string): Promise<void> => {
+  const generateWO = async (
+    projectPath: string,
+    executor: string,
+    isolation: Isolation = "sandbox",
+  ): Promise<void> => {
     if (!conversationId) return;
     setWo({ generating: true, result: null, status: "" });
     setExec(null);
-    const result = await api.generateWorkOrder({ conversationId, projectPath, executor });
+    const result = await api.generateWorkOrder({ conversationId, projectPath, executor, isolation });
     setWo({ generating: false, result, status: result.ok ? "draft" : "" });
     if (!result.ok) pushAlert("Work order non généré — voir le panneau.");
   };
@@ -546,13 +644,78 @@ export function App(): React.ReactElement {
       playCooldownSound();
     }
   };
+  // P1 #21 — renommage / archivage depuis la sidebar. Mise à jour optimiste
+  // puis rechargement : la liste doit refléter le serveur, pas l'espoir.
+  const renameConversation = async (id: string, title: string): Promise<void> => {
+    setConversations((list) => list.map((c) => (c.id === id ? { ...c, title } : c)));
+    const r = await api.renameConversation(id, title);
+    if (!r.ok) {
+      pushAlert(r.error ?? "Renommage refusé.");
+      const res = await api.listConversations();
+      setConversations(res.conversations ?? []);
+    }
+  };
+
+  const archiveConversation = async (id: string): Promise<void> => {
+    const r = await api.archiveConversation(id);
+    if (!r.ok) {
+      pushAlert(r.error ?? "Archivage refusé.");
+      return;
+    }
+    setConversations((list) => list.filter((c) => c.id !== id));
+    pushAlert("Conversation archivée (rien n'a été supprimé).");
+    // La conversation archivée était affichée : on repart sur une autre.
+    if (conversationId === id) {
+      const rest = conversations.filter((c) => c.id !== id);
+      if (rest[0]) await handleSelectConversation(rest[0].id);
+      else { setConversationId(null); setMessages([]); }
+    }
+  };
+
+  /**
+   * Repart d'une conversation neuve amorcée par le résumé de la courante
+   * (audit ticket unique 2026-08-10, #48 et #49). L'ancienne n'est ni
+   * archivée ni supprimée : on la quitte, elle reste consultable.
+   */
+  const summarizeAndRestart = async (): Promise<void> => {
+    if (!conversationId) return;
+    const r = await api.summarizeRestart(conversationId);
+    if (!r.ok || !r.conversation) {
+      pushAlert(r.error ?? "Impossible de repartir d'un résumé.");
+      return;
+    }
+    await reloadConversations();
+    await handleSelectConversation(r.conversation.id);
+    setActiveNav("chats");
+    setComposerFocusSignal((n) => n + 1);
+    pushAlert("Nouvelle conversation démarrée à partir du résumé de la précédente.");
+  };
+
+  // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
+  // Best-effort : un brouillon non sauvé ne doit jamais casser la saisie.
+  const saveWorkOrderDraft = (draft: { projectPath: string; executor: string }): void => {
+    void api.saveWorkOrderDraft(draft).catch(() => { /* le localStorage a déjà pris le relais */ });
+  };
+
   const runExecutor = async (): Promise<void> => {
     const id = wo.result?.row?.id;
     if (!id) return;
+    setRunError(null);
+    setRunPending(true);
     setExec({ runId: "", status: "queued", logs: [] });
-    const r = await api.runExecutor(id);
+    let r: Awaited<ReturnType<typeof api.runExecutor>>;
+    try {
+      r = await api.runExecutor(id);
+    } finally {
+      setRunPending(false);
+    }
     if (!r.ok) {
-      pushAlert(r.error ?? "Échec du lancement de l'executor.");
+      // Le message du serveur est la seule information utile ici (allowlist,
+      // work order non approuvé, executor hôte refusé). Il était jeté : toast
+      // ET détail persistant dans le panneau (audit P0 #6).
+      const detail = r.error ?? "Échec du lancement de l'executor.";
+      setRunError(detail);
+      pushAlert(detail);
       setExec(null);
     } else if (r.run) {
       const runId = r.run.id;
@@ -762,12 +925,34 @@ export function App(): React.ReactElement {
       await handleCreateConversation();
       pushAlert("Nouvelle conversation démarrée.");
     } else if (cmd === "verify") {
-      await toggleVerify();
-      pushAlert(`Auto-vérification : ${!(settings?.autoVerify ?? true) ? "Activée" : "Désactivée"}`);
+      // « Auto-vérification : Désactivée » ne disait pas s'il s'agissait de
+      // l'état AVANT ou APRÈS la bascule, et rien ne permettait de revenir en
+      // arrière (audit ticket unique 2026-08-10, P1 #22). On annonce l'état
+      // RÉSULTANT, lu depuis la réponse serveur, avec l'annulation.
+      const before = settings?.autoVerify ?? true;
+      const r = await api.setAutoVerify(!before);
+      setSettings((s) => (s ? { ...s, autoVerify: r.autoVerify } : s));
+      pushAlert(
+        `Auto-vérification désormais ${r.autoVerify ? "ACTIVÉE" : "DÉSACTIVÉE"}. ` +
+          `Tape /verify à nouveau pour annuler.`,
+      );
     } else if (cmd === "cost") {
-      const count = messages.length;
-      const estimated = (count * 0.002).toFixed(3);
-      pushAlert(`Coût estimé de la conversation : ~${estimated} USD (${count} messages).`);
+      // Avant : `messages.length * 0.002`, un nombre inventé qui ne pouvait pas
+      // coïncider avec le compteur d'en-tête (lequel somme les vrais coûts via
+      // totalSessionCost) — d'où les 0,008 $ affichés contre ~0,012 $ annoncés.
+      // Même source pour les deux, désormais.
+      const total = totalSessionCost(messages);
+      const tokens = totalTokenCount(messages);
+      const parAuteur = Object.entries(costsByAuthor(messages))
+        .filter(([, c]) => c > 0)
+        .sort((a, b) => b[1] - a[1])
+        .map(([id, c]) => `${id} ${c.toFixed(4)} $`)
+        .join(" · ");
+      pushAlert(
+        `Coût de la conversation : ${total.toFixed(4)} USD · ` +
+          `~${Math.round(tokens).toLocaleString("fr-FR")} tokens · ${messages.length} messages.` +
+          (parAuteur ? `\nPar agent : ${parAuteur}` : ""),
+      );
     } else if (cmd === "test-push") {
       if ("Notification" in window) {
         if (Notification.permission === "granted") {
@@ -895,6 +1080,8 @@ export function App(): React.ReactElement {
       : activeNav === "workorders" ? (
           <WorkOrderPanel
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
+            allowedRoots={settings?.allowedRoots ?? []} runError={runError} runPending={runPending}
+            savedDraft={settings?.workOrderDraft} onSaveDraft={saveWorkOrderDraft}
             onGenerate={generateWO} onDecide={decideWO} onRun={runExecutor} onCancel={cancelRun}
             onClose={() => setActiveNav("chats")}
           />
@@ -920,6 +1107,8 @@ export function App(): React.ReactElement {
           conversationId={conversationId}
           onSelectConversation={handleSelectConversation}
           onCreateConversation={handleCreateConversation}
+          onRenameConversation={(id, t) => void renameConversation(id, t)}
+          onArchiveConversation={(id) => void archiveConversation(id)}
           projects={projects}
           currentProject={currentProject}
           onSwitchProject={switchProject}
@@ -942,7 +1131,10 @@ export function App(): React.ReactElement {
           onStop={stopDiscussion}
           onSetContext={setContext}
           onCommand={handleCommand}
+          composerFocusSignal={composerFocusSignal}
           tokenCount={tokenCount}
+          contextBudgetChars={settings?.contextBudget?.[mode]}
+          onSummarizeRestart={() => void summarizeAndRestart()}
           sessionCost={sessionCost}
           wsConnected={connected}
           activityEvents={activityEvents}
@@ -968,7 +1160,15 @@ export function App(): React.ReactElement {
             />
           }
           alertsSlot={
-            <div className="alerts">
+            // Les toasts (erreurs, cooldowns, refus de commande) apparaissaient
+            // et disparaissaient sans qu'un lecteur d'écran en dise un mot
+            // (audit ticket unique 2026-08-10, P2 #28).
+            <div className="alerts" role="status" aria-live="polite">
+              {roundProgress && (
+                <div className="alert alert--progress" role="status" aria-live="polite">
+                  <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}
+                </div>
+              )}
               {alerts.map((a) => (<div className="alert" key={a.id}>{a.text}</div>))}
             </div>
           }
@@ -1198,6 +1398,8 @@ export function App(): React.ReactElement {
             onStop={stopDiscussion}
             onSetContext={setContext}
             onCommand={handleCommand}
+            focusSignal={composerFocusSignal}
+            historyChars={messages.reduce((n, m) => n + m.content.length, 0)}
           />
           <AgentBar
             connectors={connectors}
@@ -1234,6 +1436,11 @@ export function App(): React.ReactElement {
               result={wo.result}
               woStatus={wo.status}
               exec={exec}
+              allowedRoots={settings?.allowedRoots ?? []}
+              runError={runError}
+              runPending={runPending}
+              savedDraft={settings?.workOrderDraft}
+              onSaveDraft={saveWorkOrderDraft}
               onGenerate={generateWO}
               onDecide={decideWO}
               onRun={runExecutor}
@@ -1282,7 +1489,12 @@ export function App(): React.ReactElement {
         onSetBudget={promptBudget}
       />
 
-      <div className="alerts">
+      <div className="alerts" role="status" aria-live="polite">
+        {roundProgress && (
+          <div className="alert alert--progress" role="status" aria-live="polite">
+            <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}
+          </div>
+        )}
         {alerts.map((a) => (
           <div className="alert" key={a.id}>
             {a.text}

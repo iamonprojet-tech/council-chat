@@ -38,42 +38,62 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_classroom_runs_status ON classroom_runs(status, created_at);
 
+  -- La clé porte sur (run_id, id), PAS sur id seul : les ids de problème sont
+  -- DÉTERMINISTES (stable_id dans extract_dataset.py, ex. « commit_c4fefe… »),
+  -- donc rejouer le pipeline sur le même corpus régénère exactement les mêmes
+  -- ids. Avec id en clé primaire, la phase extract du 2e run mourait sur
+  -- « UNIQUE constraint failed: classroom_problems.id » et l'Atelier ne
+  -- pouvait jamais tourner deux fois. Un problème appartient à un run.
   CREATE TABLE IF NOT EXISTS classroom_problems (
-    id              TEXT PRIMARY KEY,
+    id              TEXT NOT NULL,
     run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
     split           TEXT NOT NULL,
     source          TEXT NOT NULL,
     prompt          TEXT NOT NULL,
     meta            TEXT NOT NULL DEFAULT '{}',
-    created_at      TEXT NOT NULL
+    created_at      TEXT NOT NULL,
+    PRIMARY KEY (run_id, id)
   );
   CREATE INDEX IF NOT EXISTS idx_classroom_problems_run ON classroom_problems(run_id, split);
 
   CREATE TABLE IF NOT EXISTS classroom_responses (
     id              TEXT PRIMARY KEY,
     run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
-    problem_id      TEXT NOT NULL REFERENCES classroom_problems(id) ON DELETE CASCADE,
+    problem_id      TEXT NOT NULL,
     teacher         TEXT NOT NULL,
     content         TEXT NOT NULL,
     latency_ms      INTEGER,
     cost_usd        REAL,
     error           TEXT,
     created_at      TEXT NOT NULL,
-    UNIQUE(run_id, problem_id, teacher)
+    UNIQUE(run_id, problem_id, teacher),
+    -- Cible d'une FK composite depuis classroom_judgments : sans cette clé
+    -- unique, SQLite refuse de référencer (run_id, id).
+    UNIQUE(run_id, id),
+    FOREIGN KEY (run_id, problem_id)
+      REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS idx_classroom_responses_run ON classroom_responses(run_id, problem_id);
 
   CREATE TABLE IF NOT EXISTS classroom_judgments (
     id              TEXT PRIMARY KEY,
     run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
-    problem_id      TEXT NOT NULL REFERENCES classroom_problems(id) ON DELETE CASCADE,
-    response_id     TEXT NOT NULL REFERENCES classroom_responses(id) ON DELETE CASCADE,
+    problem_id      TEXT NOT NULL,
+    response_id     TEXT NOT NULL,
     judge           TEXT NOT NULL,
     score           INTEGER NOT NULL,
     reasons         TEXT NOT NULL DEFAULT '',
     raw             TEXT NOT NULL DEFAULT '{}',
     created_at      TEXT NOT NULL,
-    UNIQUE(run_id, response_id, judge)
+    UNIQUE(run_id, response_id, judge),
+    FOREIGN KEY (run_id, problem_id)
+      REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE,
+    -- La FK portait sur response_id SEUL : rien n'empêchait un jugement du
+    -- run B de référencer une réponse du run A (l'id de réponse est unique
+    -- globalement, donc la contrainte était satisfaite). Le couple force la
+    -- réponse à appartenir AU MÊME run que le jugement.
+    FOREIGN KEY (run_id, response_id)
+      REFERENCES classroom_responses(run_id, id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS idx_classroom_judgments_run ON classroom_judgments(run_id, response_id);
 
@@ -107,14 +127,176 @@ db.exec(`
     id              TEXT PRIMARY KEY,
     run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
     setup           TEXT NOT NULL,
-    problem_id      TEXT REFERENCES classroom_problems(id) ON DELETE SET NULL,
+    problem_id      TEXT,
     rating          REAL,
     beats_baseline  INTEGER,
     payload         TEXT NOT NULL DEFAULT '{}',
-    created_at      TEXT NOT NULL
+    created_at      TEXT NOT NULL,
+    -- CASCADE et non SET NULL : une FK composite ne peut pas annuler run_id,
+    -- qui est NOT NULL. Sans effet pratique — les problèmes ne disparaissent
+    -- qu'avec leur run, qui emporte déjà ses evals par la FK run_id.
+    FOREIGN KEY (run_id, problem_id)
+      REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS idx_classroom_evals_run ON classroom_evals(run_id, setup);
+
+  -- Les logs n'étaient que diffusés en direct (bus mémoire) : rouvrir une
+  -- session passée affichait un panneau vide, et le traceback d'un échec
+  -- n'était consultable nulle part. On les persiste pour pouvoir les relire.
+  CREATE TABLE IF NOT EXISTS classroom_logs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
+    level           TEXT NOT NULL DEFAULT 'info',
+    message         TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_classroom_logs_run ON classroom_logs(run_id, id);
 `);
+
+// --- Migration : PK (run_id, id) sur classroom_problems -------------------
+//
+// `CREATE TABLE IF NOT EXISTS` ne touche pas une table déjà créée : les bases
+// existantes gardent l'ancienne PK sur `id` seul et continuent de planter en
+// phase extract au 2e run. SQLite ne sait pas modifier une clé primaire, d'où
+// la reconstruction. Les trois tables qui référençaient `classroom_problems(id)`
+// suivent, avec une FK composite.
+{
+  const current = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='classroom_problems'")
+    .get() as { sql?: string } | undefined;
+  const legacyPk = current?.sql != null && /id\s+TEXT\s+PRIMARY\s+KEY/i.test(current.sql);
+
+  // Deuxième motif de reconstruction : une base déjà passée à la PK composite
+  // garde la FK `response_id` SEULE sur les jugements, qui laissait un jugement
+  // du run B référencer une réponse du run A. Les deux cas partagent le même
+  // bloc de reconstruction, qui est idempotent.
+  const judgments = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='classroom_judgments'")
+    .get() as { sql?: string } | undefined;
+  const legacyJudgmentFk =
+    judgments?.sql != null &&
+    !/REFERENCES\s+classroom_responses\s*\(\s*run_id\s*,\s*id\s*\)/i.test(judgments.sql);
+
+  if (legacyPk || legacyJudgmentFk) {
+    // Les PRAGMA ne peuvent pas changer à l'intérieur d'une transaction : on
+    // encadre, puis on rétablit systématiquement.
+    db.exec("PRAGMA foreign_keys=OFF;");
+    try {
+      db.exec(`
+        BEGIN;
+
+        CREATE TABLE classroom_problems_mig (
+          id              TEXT NOT NULL,
+          run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
+          split           TEXT NOT NULL,
+          source          TEXT NOT NULL,
+          prompt          TEXT NOT NULL,
+          meta            TEXT NOT NULL DEFAULT '{}',
+          created_at      TEXT NOT NULL,
+          PRIMARY KEY (run_id, id)
+        );
+        INSERT INTO classroom_problems_mig (id, run_id, split, source, prompt, meta, created_at)
+          SELECT id, run_id, split, source, prompt, meta, created_at FROM classroom_problems;
+        DROP TABLE classroom_problems;
+        ALTER TABLE classroom_problems_mig RENAME TO classroom_problems;
+        CREATE INDEX IF NOT EXISTS idx_classroom_problems_run ON classroom_problems(run_id, split);
+
+        CREATE TABLE classroom_responses_mig (
+          id              TEXT PRIMARY KEY,
+          run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
+          problem_id      TEXT NOT NULL,
+          teacher         TEXT NOT NULL,
+          content         TEXT NOT NULL,
+          latency_ms      INTEGER,
+          cost_usd        REAL,
+          error           TEXT,
+          created_at      TEXT NOT NULL,
+          UNIQUE(run_id, problem_id, teacher),
+          UNIQUE(run_id, id),
+          FOREIGN KEY (run_id, problem_id)
+            REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
+        );
+        INSERT INTO classroom_responses_mig
+          SELECT id, run_id, problem_id, teacher, content, latency_ms, cost_usd, error, created_at
+          FROM classroom_responses;
+        DROP TABLE classroom_responses;
+        ALTER TABLE classroom_responses_mig RENAME TO classroom_responses;
+        CREATE INDEX IF NOT EXISTS idx_classroom_responses_run ON classroom_responses(run_id, problem_id);
+
+        CREATE TABLE classroom_judgments_mig (
+          id              TEXT PRIMARY KEY,
+          run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
+          problem_id      TEXT NOT NULL,
+          response_id     TEXT NOT NULL,
+          judge           TEXT NOT NULL,
+          score           INTEGER NOT NULL,
+          reasons         TEXT NOT NULL DEFAULT '',
+          raw             TEXT NOT NULL DEFAULT '{}',
+          created_at      TEXT NOT NULL,
+          UNIQUE(run_id, response_id, judge),
+          FOREIGN KEY (run_id, problem_id)
+            REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE,
+          FOREIGN KEY (run_id, response_id)
+            REFERENCES classroom_responses(run_id, id) ON DELETE CASCADE
+        );
+        INSERT INTO classroom_judgments_mig
+          SELECT id, run_id, problem_id, response_id, judge, score, reasons, raw, created_at
+          FROM classroom_judgments;
+        DROP TABLE classroom_judgments;
+        ALTER TABLE classroom_judgments_mig RENAME TO classroom_judgments;
+        CREATE INDEX IF NOT EXISTS idx_classroom_judgments_run ON classroom_judgments(run_id, response_id);
+
+        CREATE TABLE classroom_evals_mig (
+          id              TEXT PRIMARY KEY,
+          run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
+          setup           TEXT NOT NULL,
+          problem_id      TEXT,
+          rating          REAL,
+          beats_baseline  INTEGER,
+          payload         TEXT NOT NULL DEFAULT '{}',
+          created_at      TEXT NOT NULL,
+          FOREIGN KEY (run_id, problem_id)
+            REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
+        );
+        INSERT INTO classroom_evals_mig
+          SELECT id, run_id, setup, problem_id, rating, beats_baseline, payload, created_at
+          FROM classroom_evals;
+        DROP TABLE classroom_evals;
+        ALTER TABLE classroom_evals_mig RENAME TO classroom_evals;
+        CREATE INDEX IF NOT EXISTS idx_classroom_evals_run ON classroom_evals(run_id, setup);
+      `);
+
+      // Contrôle AVANT COMMIT, comme l'impose la procédure SQLite de
+      // changement de schéma : les FK sont désactivées pendant la
+      // reconstruction, donc rien n'a été vérifié. L'ancien schéma autorisait
+      // des associations inter-runs qui deviennent des violations avec les FK
+      // composites — mieux vaut le voir ici que plus tard (cross-review Codex).
+      // Table par table, et PAS un `PRAGMA foreign_key_check` global : la base
+      // porte des violations préexistantes sans rapport (work_orders pointant
+      // vers des conversations supprimées) qui feraient échouer une migration
+      // pourtant saine.
+      const aVerifier = [
+        "classroom_problems", "classroom_responses", "classroom_judgments", "classroom_evals",
+      ];
+      for (const table of aVerifier) {
+        const violations = db.prepare(`PRAGMA foreign_key_check(${table})`).all() as unknown[];
+        if (violations.length > 0) {
+          db.exec("ROLLBACK;");
+          throw new Error(
+            `Migration classroom annulée : ${violations.length} violation(s) de clé ` +
+              `étrangère sur ${table}. Base laissée intacte.`,
+          );
+        }
+      }
+      db.exec("COMMIT;");
+    } catch (err) {
+      try { db.exec("ROLLBACK;"); } catch { /* déjà annulée */ }
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys=ON;");
+    }
+  }
+}
 
 // --- Helpers internes -----------------------------------------------------
 
@@ -257,9 +439,18 @@ export function insertProblem(p: {
   prompt: string;
   meta?: Record<string, unknown>;
 }): void {
+  // Upsert plutôt qu'INSERT nu : la phase extract peut être rejouée pour un
+  // même run (reprise après échec) et les ids sont déterministes. `ON CONFLICT
+  // DO UPDATE` et surtout PAS `INSERT OR REPLACE`, qui supprime puis réinsère
+  // — et emporterait au passage les réponses et jugements liés par cascade.
   db.prepare(
     `INSERT INTO classroom_problems (id, run_id, split, source, prompt, meta, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(run_id, id) DO UPDATE SET
+       split  = excluded.split,
+       source = excluded.source,
+       prompt = excluded.prompt,
+       meta   = excluded.meta`,
   ).run(
     p.id,
     p.runId,
@@ -565,6 +756,45 @@ export function listEvals(runId: string): ClassroomEval[] {
     payload: safeParse<Record<string, unknown>>(r.payload, {}),
     createdAt: r.created_at,
   }));
+}
+
+// --- Logs -------------------------------------------------------------------
+
+export interface ClassroomLogLine {
+  level: "info" | "warn" | "error";
+  message: string;
+  createdAt: string;
+}
+
+export function insertLog(
+  runId: string,
+  message: string,
+  level: "info" | "warn" | "error" = "info",
+): void {
+  db.prepare(
+    `INSERT INTO classroom_logs (run_id, level, message, created_at) VALUES (?, ?, ?, ?)`,
+  ).run(runId, level, message, isoNow());
+}
+
+/**
+ * Logs d'un run, du plus ancien au plus récent. `limit` borne la lecture par la
+ * FIN (un run bavard ne doit pas noyer le panneau ni la réponse HTTP) tout en
+ * restituant les lignes dans l'ordre chronologique.
+ */
+export function listLogs(runId: string, limit = 2000): ClassroomLogLine[] {
+  const rows = db
+    .prepare(
+      `SELECT level, message, created_at FROM classroom_logs
+       WHERE run_id = ? ORDER BY id DESC LIMIT ?`,
+    )
+    .all(runId, limit) as Array<{ level: string; message: string; created_at: string }>;
+  return rows
+    .reverse()
+    .map((r) => ({
+      level: r.level as "info" | "warn" | "error",
+      message: r.message,
+      createdAt: r.created_at,
+    }));
 }
 
 // --- Résumé -----------------------------------------------------------------

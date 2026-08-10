@@ -114,7 +114,10 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
         discovery,
       });
     } catch (err) {
-      setMcpExternalServerStatus(server.id, "failed", { touchLastSeen: true });
+      setMcpExternalServerStatus(server.id, "failed", {
+        touchLastSeen: true,
+        lastError: String((err as Error).message ?? "").slice(0, 500),
+      });
       const saved = getMcpExternalServer(server.id) ?? server;
       return reply.code(502).send({
         ok: false,
@@ -156,6 +159,17 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
       setMcpExternalServerStatus(server.id, server.install_status as MCPExternalInstallStatus, {
         tools_count: result.tools_count,
         touchLastSeen: true,
+        // Un succès efface la cause d'échec précédente (P1 #24).
+        lastError: null,
+      });
+    } else {
+      // On CONSERVE la cause : un connecteur « FAILED » sans explication ne
+      // laissait aucune prise pour le réparer (audit ticket unique
+      // 2026-08-10, P1 #24). Le statut n'est pas dégradé ici — seul le test
+      // a échoué, l'enregistrement reste ce qu'il était.
+      setMcpExternalServerStatus(server.id, server.install_status as MCPExternalInstallStatus, {
+        touchLastSeen: false,
+        lastError: String(result.error ?? "échec du test, sans détail").slice(0, 500),
       });
     }
     return reply.code(result.ok ? 200 : 502).send(result);
@@ -169,26 +183,76 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
   });
 }
 
-async function testServer(server: MCPExternalServerRow): Promise<{
+/**
+ * Budget total du health-check, connexion + list_tools comprises. Court
+ * VOLONTAIREMENT : le défaut client (30 s par requête, donc ~60 s cumulés)
+ * dépassait le délai des proxies devant boby (Cloudflare) et l'appel mourait
+ * en 502 sans jamais rendre de verdict — audit UI 2026-08-10, P0 #5.
+ */
+export const TEST_BUDGET_MS = Number(process.env.BOBY_MCP_TEST_TIMEOUT_MS || 8_000);
+
+/**
+ * Borne le TOTAL d'une sonde, pas chaque requête. Le timeout par requête du
+ * client (30 s) laissait `connect()` puis `list_tools()` cumuler ~60 s : la
+ * réponse arrivait après le délai des proxies devant boby et l'UI ne voyait
+ * qu'un 502 sans verdict.
+ */
+export async function runWithBudget<T>(work: () => Promise<T>, budgetMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const budget = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`health-check dépassé après ${budgetMs} ms`)),
+      budgetMs,
+    );
+  });
+  try {
+    return await Promise.race([work(), budget]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export interface McpTestResult {
   ok: boolean;
   server_id: `mcp:${string}`;
   tools_count?: number;
   error?: string;
-}> {
+  elapsed_ms: number;
+  timed_out?: boolean;
+}
+
+async function testServer(
+  server: MCPExternalServerRow,
+  budgetMs: number = TEST_BUDGET_MS,
+): Promise<McpTestResult> {
+  const startedAt = Date.now();
   const client = new MCPExternalClient({
     transport: server.transport,
     endpoint: server.endpoint,
     authToken: decryptMcpExternalAuthToken(server),
+    timeoutMs: budgetMs,
   });
   try {
-    const conn = await client.connect();
-    if (!conn.ok) {
-      return { ok: false, server_id: `mcp:${server.id}`, error: conn.error ?? "connect failed" };
-    }
-    const tools = await client.list_tools();
-    return { ok: true, server_id: `mcp:${server.id}`, tools_count: tools.length };
+    const tools_count = await runWithBudget(async () => {
+      const conn = await client.connect();
+      if (!conn.ok) throw new Error(conn.error ?? "connect failed");
+      return (await client.list_tools()).length;
+    }, budgetMs);
+    return {
+      ok: true,
+      server_id: `mcp:${server.id}`,
+      tools_count,
+      elapsed_ms: Date.now() - startedAt,
+    };
   } catch (err) {
-    return { ok: false, server_id: `mcp:${server.id}`, error: (err as Error).message };
+    const message = (err as Error).message;
+    return {
+      ok: false,
+      server_id: `mcp:${server.id}`,
+      error: message,
+      elapsed_ms: Date.now() - startedAt,
+      timed_out: /dépassé|timed out/i.test(message),
+    };
   } finally {
     await client.close();
   }

@@ -555,3 +555,60 @@ describe("runAgenticLoop — kill-switch global (autonomy.halt)", () => {
     }
   });
 });
+
+// Audit ticket unique 2026-08-10, P0 #3 — un outil annoncé au modèle mais
+// absent du serveur MCP produisait le MÊME échec à chaque tour, jusqu'au
+// plafond d'itérations (8 tours brûlés, aucune conclusion). Le breaker coupe
+// au 2e échec identique, sans toucher au self-healing (erreurs DIFFÉRENTES).
+describe("runAgenticLoop — circuit-breaker sur échec répété du même outil", () => {
+  it("stoppe au 2e échec identique du même outil au lieu d'épuiser les itérations", async () => {
+    const driver = new MockDriver([
+      toolCall("filesystem__directory_tree", { path: "." }, "c1"),
+      toolCall("filesystem__directory_tree", { path: "." }, "c2"),
+      toolCall("filesystem__directory_tree", { path: "." }, "c3"),
+      finalText("ne doit jamais être atteint"),
+    ]);
+    let dispatched = 0;
+    const dispatch: Dispatch = async () => {
+      dispatched++;
+      return { ok: false, error: 'unknown tool "filesystem.directory_tree" for server "filesystem"' };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "liste les fichiers à la racine",
+      conversation_id: "agentic:breaker",
+      driver: driver as unknown as Driver,
+      dispatch,
+      toolSpecs: bundleFor({ filesystem__directory_tree: "filesystem.directory_tree" }),
+      maxIterations: 8,
+    });
+    assert.equal(dispatched, 2, "doit couper au 2e échec, pas en brûler 8");
+    assert.notEqual(res.status, "max_iterations", "ne doit PAS finir sur le plafond d'itérations");
+    assert.match(res.error ?? "", /filesystem\.directory_tree/);
+    assert.match(res.error ?? "", /2 fois|échoué/i);
+  });
+
+  it("n'interfère pas avec le self-healing : deux erreurs DIFFÉRENTES ne coupent pas", async () => {
+    const driver = new MockDriver([
+      toolCall("tavily__search", { query: "a" }, "c1"),
+      toolCall("tavily__search", { query: "b" }, "c2"),
+      finalText("Résultat final."),
+    ]);
+    const scripted = [
+      { ok: false, error: "requête invalide" },
+      { ok: false, error: "quota dépassé" },
+    ];
+    const dispatch: Dispatch = async () => scripted.shift()!;
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "cherche",
+      conversation_id: "agentic:breaker2",
+      driver: driver as unknown as Driver,
+      dispatch,
+      toolSpecs: bundleFor({ tavily__search: "tavily.search" }),
+      maxIterations: 8,
+    });
+    assert.equal(res.status, "done");
+    assert.equal(res.final_text, "Résultat final.");
+  });
+});

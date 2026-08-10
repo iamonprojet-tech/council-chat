@@ -9,13 +9,17 @@ import {
   Rocket,
   FileText,
 } from "lucide-react";
-import type { GenerateResult } from "../lib/api.ts";
+import { api, type GenerateResult } from "../lib/api.ts";
 import type { WorkOrder } from "../lib/types.ts";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 
+/** Où tourne l'agent : copie jetable du dépôt, ou dossier projet directement. */
+export type Isolation = "host" | "sandbox";
+
 export interface ExecState {
   runId: string;
-  status: "queued" | "running" | "done" | "error";
+  /** `review` : run sandbox terminé, diff capturé, en attente de décision. */
+  status: "queued" | "running" | "done" | "error" | "review";
   logs: { stream: string; line: string }[];
 }
 
@@ -24,16 +28,77 @@ interface Props {
   result: GenerateResult | null;
   woStatus: string;
   exec: ExecState | null;
-  onGenerate: (projectPath: string, executor: string) => void;
+  /**
+   * Racines autorisées de l'executor. Vide = aucune exécution possible : on
+   * bloque en amont plutôt que de laisser cliquer vers un 400 muet (P0 #1).
+   */
+  allowedRoots: string[];
+  /** Message d'échec du dernier lancement d'executor (P0 #6). */
+  runError: string | null;
+  /** Lancement en cours — le bouton doit le dire (P0 #6). */
+  runPending: boolean;
+  /** Brouillon de cible connu du serveur (P0 #10a). */
+  savedDraft?: { projectPath: string; executor: string };
+  /** Persiste le brouillon côté serveur (débounce assuré par le panneau). */
+  onSaveDraft?: (draft: { projectPath: string; executor: string }) => void;
+  onGenerate: (projectPath: string, executor: string, isolation: Isolation) => void;
   onDecide: (d: "approved" | "rejected") => void;
   onRun: () => void;
   onCancel: () => void;
   onClose: () => void;
 }
 
+/** Clé du brouillon de cible — un panneau refermé ne doit pas le perdre (P0 #10a). */
+const DRAFT_KEY = "boby.workorder.draft";
+
+function loadDraft(): { projectPath: string; executor: string } {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return { projectPath: "", executor: "claude-code" };
+    const d = JSON.parse(raw) as { projectPath?: unknown; executor?: unknown };
+    return {
+      projectPath: typeof d.projectPath === "string" ? d.projectPath : "",
+      executor: typeof d.executor === "string" ? d.executor : "claude-code",
+    };
+  } catch {
+    return { projectPath: "", executor: "claude-code" };
+  }
+}
+
 export function WorkOrderPanel(props: Props): React.ReactElement {
-  const [projectPath, setProjectPath] = useState("");
-  const [executor, setExecutor] = useState("claude-code");
+  // Le brouillon serveur fait autorité s'il porte une valeur : il suit Bibi
+  // d'un appareil à l'autre. Le localStorage sert de reprise immédiate (avant
+  // même que /api/settings ait répondu) et de filet hors-ligne.
+  const local = useRef(loadDraft()).current;
+  const seed = props.savedDraft?.projectPath ? props.savedDraft : local;
+  const [projectPath, setProjectPath] = useState(seed.projectPath);
+  const [executor, setExecutor] = useState(seed.executor);
+  // Sandbox par défaut : c'est le mode qui fonctionne en production, et le seul
+  // qui ne touche pas au dépôt sans validation.
+  const [isolation, setIsolation] = useState<Isolation>("sandbox");
+  const hydrated = useRef(false);
+
+  // Le brouillon survit à la navigation : quitter le panneau puis y revenir
+  // ne doit plus vider la cible saisie, sans avertissement (P0 #10a).
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ projectPath, executor }));
+    } catch {
+      /* quota/mode privé : le brouillon est un confort, pas un prérequis */
+    }
+    // Persistance serveur débouncée : une frappe ne doit pas générer un POST
+    // par caractère. Le premier passage (montage) n'écrit rien — sinon on
+    // écraserait le brouillon serveur avec l'état local avant hydratation.
+    if (!hydrated.current) {
+      hydrated.current = true;
+      return;
+    }
+    const t = setTimeout(() => props.onSaveDraft?.({ projectPath, executor }), 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectPath, executor]);
+
+  const noAllowedRoots = props.allowedRoots.length === 0;
   const [searchQuery, setSearchQuery] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
   const [activeDiffFile, setActiveDiffFile] = useState<string | null>(null);
@@ -93,7 +158,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
       tabIndex={-1}
     >
       <div className="drawer__head">
-        <span>Ordres de travail</span>
+        <h1 className="view-title">Ordres de travail</h1>
         <span className="appbar__spacer" />
         <button
           className="drawer__close"
@@ -128,17 +193,28 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
       </div>
 
       <div className="drawer__body">
-        {activeDiffFile ? (
+        {activeDiffFile && props.exec?.runId ? (
           <UnifiedDiff
-            filename={activeDiffFile}
-            goal={wo?.goal ?? ""}
-            isCreation={wo?.files_to_create.includes(activeDiffFile) ?? false}
+            runId={props.exec.runId}
             onClose={() => setActiveDiffFile(null)}
           />
         ) : (
           <>
             {/* Étape 1 : Génération */}
             <div className="section-title">1 · Cible de génération</div>
+
+            {/* Sans racine autorisée, TOUT échoue en 400 sans explication :
+                génération, executor, écriture fichier. On le dit avant, et on
+                verrouille les boutons (audit P0 #1). */}
+            {noAllowedRoots && (
+              <div className="note note--warn" role="alert" style={{ marginBottom: 12 }}>
+                <strong>Aucun dossier autorisé n'est configuré.</strong>
+                <br />
+                L'exécuteur et les ordres de travail refuseront toute cible tant qu'une
+                racine n'est pas déclarée. Ajoute-la dans <strong>Réglages → Dossiers
+                autorisés</strong>, puis reviens ici.
+              </div>
+            )}
             <div className="field">
               <label>Dossier projet cible (project_path)</label>
               <input
@@ -155,10 +231,26 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                 <option value="gemini">Gemini</option>
               </select>
             </div>
+            {/* Deuxième axe, distinct de l'exécutant : l'agent dit QUI travaille,
+                l'isolation dit OÙ. Sans ce choix, l'exécution était refusée en
+                production et renvoyait vers un « runner sandbox » inexistant. */}
+            <div className="field">
+              <label>Exécution</label>
+              <select value={isolation} onChange={(e) => setIsolation(e.target.value as Isolation)}>
+                <option value="sandbox">Sandbox — worktree isolé, diff à approuver</option>
+                <option value="host">Hôte — écrit directement (refusé en production)</option>
+              </select>
+              <div className="wo-hint" style={{ fontSize: 11, opacity: 0.75, marginTop: 4 }}>
+                {isolation === "sandbox"
+                  ? "L'agent travaille dans une copie jetable du dépôt : aucune modification n'atteint ton code avant que tu approuves le diff. Ce n'est PAS une isolation système — l'agent tourne sous le même utilisateur et peut encore écrire hors du dépôt par chemin absolu."
+                  : "L'agent écrit directement dans le dossier projet, sans revue préalable. Bloqué en production sauf override explicite."}
+              </div>
+            </div>
             <button
               className="btn btn--primary"
-              disabled={props.generating}
-              onClick={() => props.onGenerate(projectPath.trim(), executor)}
+              disabled={props.generating || noAllowedRoots}
+              title={noAllowedRoots ? "Configure d'abord un dossier autorisé" : undefined}
+              onClick={() => props.onGenerate(projectPath.trim(), executor, isolation)}
               style={{ width: "100%", justifyContent: "center" }}
             >
               {props.generating ? (
@@ -226,32 +318,36 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                     </div>
                   )}
 
+                  {/* Ces fichiers sont ceux que le PLAN annonce, pas un
+                      résultat. Le libellé promettait « cliquez pour voir le
+                      Diff » avant même toute exécution — d'où le diff fabriqué
+                      qu'affichait ce panneau. Le vrai diff n'existe qu'après un
+                      run sandbox, et s'ouvre par le bouton ci-dessous. */}
                   <div className="wo-card__section">
                     <div className="wo-card__section-title">
-                      <FolderOpen size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} /> Fichiers impactés (cliquez pour voir le Diff)
+                      <FolderOpen size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} /> Fichiers annoncés par le plan
                     </div>
                     <div className="wo-files-grid">
                       {wo.files_to_create && wo.files_to_create.map((f, idx) => (
-                        <button
-                          key={idx}
-                          className="wo-file-badge wo-file-badge--create"
-                          onClick={() => setActiveDiffFile(f)}
-                          title="Fichier à créer - Cliquez pour prévisualiser"
-                        >
+                        <span key={idx} className="wo-file-badge wo-file-badge--create" title="Fichier que le plan prévoit de créer">
                           <span className="wo-file-badge__icon">+</span> {f.split("/").pop()}
-                        </button>
+                        </span>
                       ))}
                       {wo.files_to_modify && wo.files_to_modify.map((f, idx) => (
-                        <button
-                          key={idx}
-                          className="wo-file-badge wo-file-badge--modify"
-                          onClick={() => setActiveDiffFile(f)}
-                          title="Fichier à modifier - Cliquez pour voir le Diff"
-                        >
+                        <span key={idx} className="wo-file-badge wo-file-badge--modify" title="Fichier que le plan prévoit de modifier">
                           <span className="wo-file-badge__icon"><Pencil size={14} aria-hidden="true" /></span> {f.split("/").pop()}
-                        </button>
+                        </span>
                       ))}
                     </div>
+                    {props.exec?.status === "review" && (
+                      <button
+                        className="btn btn--primary"
+                        style={{ marginTop: 10 }}
+                        onClick={() => setActiveDiffFile(props.exec?.runId ?? null)}
+                      >
+                        <FileText size={14} aria-hidden="true" /> Voir le diff réel et décider
+                      </button>
+                    )}
                   </div>
 
                   <details className="wo-card__details">
@@ -308,17 +404,37 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                       Exécutant : <strong>{wo.executor}</strong> — ciblant{" "}
                       <code>{wo.project_path}</code>
                     </div>
+                    {/* Le lancement échouait en 400 sans AUCUN retour : le
+                        bouton restait identique et Bibi croyait que ça
+                        tournait. On expose l'attente puis l'échec, avec le
+                        message du serveur (audit P0 #6). */}
+                    {props.runError && (
+                      <div className="note note--warn" role="alert" style={{ marginTop: 8 }}>
+                        <strong>Lancement refusé :</strong> {props.runError}
+                      </div>
+                    )}
                     {!exec && (
                       <button
                         className="btn btn--primary"
+                        disabled={props.runPending}
                         onClick={props.onRun}
                         style={{ width: "100%", justifyContent: "center", fontSize: 13.5 }}
                       >
-                        <Rocket size={16} aria-hidden="true" /> Lancer {wo.executor === "codex"
-                          ? "Codex (GPT-5.6)"
-                          : wo.executor === "gemini"
-                          ? "Gemini CLI"
-                          : "Claude Code"}
+                        {props.runPending ? (
+                          <>
+                            <span className="spinner-mini" /> Lancement…
+                          </>
+                        ) : (
+                          <>
+                            <Rocket size={16} aria-hidden="true" />{" "}
+                            {props.runError ? "Réessayer" : "Lancer"}{" "}
+                            {wo.executor === "codex"
+                              ? "Codex (GPT-5.6)"
+                              : wo.executor === "gemini"
+                              ? "Gemini CLI"
+                              : "Claude Code"}
+                          </>
+                        )}
                       </button>
                     )}
                   </div>
@@ -404,107 +520,69 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
   );
 }
 
-// --- Composant interne de Diff unifié (GitHub style) ---
+
+// --- Diff unifié — RÉEL, lu depuis le worktree sandbox ----------------------
+//
+// Ce panneau affichait auparavant un diff FABRIQUÉ (`getSimulatedDiff`) : des
+// lignes inventées à partir du nom de fichier et de l'objectif, présentées
+// comme le résultat de l'agent. Rien ne le signalait à l'écran. Maintenant que
+// l'exécution sandbox produit un vrai diff (git diff base..HEAD dans le
+// worktree isolé), on affiche celui-là — et rien s'il n'y en a pas.
 interface DiffProps {
-  filename: string;
-  goal: string;
-  isCreation: boolean;
+  runId: string;
   onClose: () => void;
+  /** Rafraîchit l'état parent après une décision (le run change de statut). */
+  onDecided?: () => void;
 }
 
-function UnifiedDiff({ filename, goal, isCreation, onClose }: DiffProps) {
-  const getSimulatedDiff = (file: string, g: string) => {
-    const fn = file.split("/").pop() || file;
-    const lines = [
-      `diff --git a/${fn} b/${fn}`,
-    ];
-    if (isCreation) {
-      lines.push(
-        `new file mode 100644`,
-        `index 0000000..7a5e9b8`,
-        `--- /dev/null`,
-        `+++ b/${fn}`,
-        `@@ -0,0 +1,15 @@`
-      );
-      if (fn.endsWith(".ts") || fn.endsWith(".tsx") || fn.endsWith(".js")) {
-        lines.push(
-          `+// Nouveau fichier créé pour implémenter : ${g}`,
-          `+import { log } from "./logger.ts";`,
-          `+`,
-          `+export interface Config {`,
-          `+  enabled: boolean;`,
-          `+  sandboxMode: boolean;`,
-          `+}`,
-          `+`,
-          `+export async function initialize(config: Config): Promise<void> {`,
-          `+  log("Initialisation...", config);`,
-          `+  // TODO: implémenter la logique spécifique`,
-          `+}`
-        );
-      } else {
-        lines.push(
-          `+# ${fn} créé pour : ${g}`,
-          `+enabled = true`,
-          `+security = high`
-        );
+interface SandboxView {
+  branch: { name: string; worktreePath: string; originalBranch: string };
+  diff: string;
+  truncated: boolean;
+  stats: { additions: number; deletions: number; filesChanged: number };
+  files: string[];
+  decision: "applied" | "discarded" | null;
+}
+
+function UnifiedDiff({ runId, onClose, onDecided }: DiffProps): React.ReactElement {
+  const [sandbox, setSandbox] = useState<SandboxView | null>(null);
+  const [erreur, setErreur] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let vivant = true;
+    api.sandboxResult(runId)
+      .then((r) => {
+        if (!vivant) return;
+        if (r.ok && r.sandbox) setSandbox(r.sandbox as SandboxView);
+        else setErreur(r.error ?? "Aucun résultat sandbox pour ce run.");
+      })
+      .catch((e: unknown) => vivant && setErreur(e instanceof Error ? e.message : String(e)));
+    return () => { vivant = false; };
+  }, [runId]);
+
+  const decider = async (decision: "apply" | "discard"): Promise<void> => {
+    setBusy(true);
+    try {
+      const r = await api.decideSandbox(runId, decision);
+      if (!r.ok) setErreur(r.error ?? "Décision refusée.");
+      else {
+        setSandbox((s) => (s ? { ...s, decision: decision === "apply" ? "applied" : "discarded" } : s));
+        onDecided?.();
       }
-      return lines;
+    } finally {
+      setBusy(false);
     }
-
-    lines.push(
-      `index 4a5e2f1..9b8c7d6 100644`,
-      `--- a/${fn}`,
-      `+++ b/${fn}`,
-      `@@ -12,18 +12,24 @@`
-    );
-
-    if (fn.endsWith(".ts") || fn.endsWith(".tsx") || fn.endsWith(".js")) {
-      lines.push(
-        ` // Initialisation du gestionnaire de sessions`,
-        `-const session = new SessionManager({ timeout: 3600 });`,
-        `+const session = new SessionManager({`,
-        `+  timeout: 3600,`,
-        `+  secure: true,`,
-        `+  httpOnly: true, // Correction v0.2.1 (Audit de Sécurité)`,
-        `+  sameSite: "strict"`,
-        `+});`,
-        ` `,
-        ` function authorize(user) {`,
-        `-  if (user && user.role) {`,
-        `+  // Sécurisation contre l'injection de rôles`,
-        `+  if (user && typeof user.role === "string" && !user.role.includes("..")) {`,
-        `     return db.roles.find(user.role);`,
-        `   }`
-      );
-    } else if (fn.endsWith(".css")) {
-      lines.push(
-        ` .panel {`,
-        `-  background: #fff;`,
-        `-  color: #000;`,
-        `+  background: var(--panel);`,
-        `+  color: var(--text);`,
-        `+  backdrop-filter: blur(12px);`,
-        `+  border: 1px solid var(--border-soft);`,
-        ` }`
-      );
-    } else {
-      lines.push(
-        ` // Modifications de configuration`,
-        `-mode: "legacy",`,
-        `+mode: "sandbox", // Pre-execution sandbox activation`,
-        `+securityLevel: "high"`
-      );
-    }
-    return lines;
   };
 
-  const diffLines = getSimulatedDiff(filename, goal);
+  const lignes = sandbox ? sandbox.diff.split("\n") : [];
 
   return (
     <div className="diff-panel">
       <div className="diff-panel__head">
         <span>
-          <FileText size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} /> Diff : {filename.split("/").pop()}
+          <FileText size={14} aria-hidden="true" style={{ color: "var(--fg-muted)" }} />{" "}
+          Diff réel {sandbox ? `— ${sandbox.stats.filesChanged} fichier(s)` : ""}
         </span>
         <span className="appbar__spacer" />
         <button className="diff-panel__close" onClick={onClose} title="Retour au plan">
@@ -512,33 +590,63 @@ function UnifiedDiff({ filename, goal, isCreation, onClose }: DiffProps) {
         </button>
       </div>
       <div className="diff-panel__body">
-        <div className="diff-panel__info">
-          {isCreation ? "Création complète" : "Modification de fichier"} — Prévisualisation du plan
-        </div>
-        <div className="diff-lines">
-          {diffLines.map((line, idx) => {
-            let type = "info";
-            if (line.startsWith("+")) type = "add";
-            else if (line.startsWith("-")) type = "del";
-            else if (
-              line.startsWith("diff") ||
-              line.startsWith("index") ||
-              line.startsWith("---") ||
-              line.startsWith("+++") ||
-              line.startsWith("@@") ||
-              line.startsWith("new file")
-            ) {
-              type = "meta";
-            }
+        {erreur && <div className="note note--warn">{erreur}</div>}
+        {!sandbox && !erreur && <div className="diff-panel__info">Lecture du worktree sandbox…</div>}
 
-            return (
-              <div key={idx} className={`diff-line diff-line--${type}`}>
-                <span className="diff-line__num">{idx + 1}</span>
-                <span className="diff-line__content">{line}</span>
+        {sandbox && (
+          <>
+            <div className="diff-panel__info">
+              Branche <code>{sandbox.branch.name}</code> → <code>{sandbox.branch.originalBranch}</code>
+              {" · "}+{sandbox.stats.additions}/-{sandbox.stats.deletions}
+              {sandbox.truncated ? " · diff tronqué à l'affichage" : ""}
+            </div>
+
+            {sandbox.decision ? (
+              <div className="note" style={{ marginBottom: 12 }}>
+                {sandbox.decision === "applied"
+                  ? "Diff appliqué : la branche a été fusionnée dans le dépôt."
+                  : "Diff jeté : le worktree a été supprimé, ton dépôt est intact."}
               </div>
-            );
-          })}
-        </div>
+            ) : (
+              <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => void decider("apply")}
+                >
+                  Appliquer au dépôt
+                </button>
+                <button className="btn btn--danger" disabled={busy} onClick={() => void decider("discard")}>
+                  Jeter
+                </button>
+              </div>
+            )}
+
+            <div className="diff-lines">
+              {lignes.map((line, idx) => {
+                let type = "info";
+                if (line.startsWith("+")) type = "add";
+                else if (line.startsWith("-")) type = "del";
+                else if (
+                  line.startsWith("diff") ||
+                  line.startsWith("index") ||
+                  line.startsWith("---") ||
+                  line.startsWith("+++") ||
+                  line.startsWith("@@") ||
+                  line.startsWith("new file")
+                ) {
+                  type = "meta";
+                }
+                return (
+                  <div key={idx} className={`diff-line diff-line--${type}`}>
+                    <span className="diff-line__num">{idx + 1}</span>
+                    <span className="diff-line__content">{line}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

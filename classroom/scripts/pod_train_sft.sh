@@ -18,4 +18,3 @@ export HF_HOME=/workspace/hf-cache
 mkdir -p /workspace/classroom/reports
 
 axolotl train /workspace/classroom/configs/sft_qwen36_27b_qlora.yml 2>&1 | tee /workspace/classroom/reports/sft_train.log
-

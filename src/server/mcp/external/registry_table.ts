@@ -13,6 +13,8 @@ export interface MCPExternalServerRow {
   auth_token_b64: string | null;
   install_status: MCPExternalInstallStatus;
   last_seen: string | null;
+  /** Dernier échec de test/connexion (P1 #24). */
+  last_error?: string | null;
   tools_count: number;
 }
 
@@ -25,6 +27,8 @@ export interface MCPExternalServerPublic {
   has_auth_token: boolean;
   install_status: MCPExternalInstallStatus;
   last_seen: string | null;
+  /** Dernier échec de test/connexion (P1 #24). */
+  last_error?: string | null;
   tools_count: number;
 }
 
@@ -119,23 +123,27 @@ export function upsertMcpExternalServer(input: UpsertMCPExternalServerInput): MC
 export function setMcpExternalServerStatus(
   idOrServerId: string,
   status: MCPExternalInstallStatus,
-  options: { tools_count?: number; touchLastSeen?: boolean } = {},
+  options: { tools_count?: number; touchLastSeen?: boolean; lastError?: string | null } = {},
 ): void {
   const id = normalizeMcpExternalId(idOrServerId);
   const lastSeen = options.touchLastSeen === false ? null : new Date().toISOString();
+  // P1 #24 : un succès EFFACE l'erreur précédente, un échec l'enregistre.
+  // `undefined` = ne touche pas la colonne (appelants qui ne la gèrent pas).
+  const errPatch = options.lastError === undefined ? "" : ", last_error=?";
+  const errArgs = options.lastError === undefined ? [] : [options.lastError];
   if (lastSeen) {
     db.prepare(
       `UPDATE mcp_external_servers
-       SET install_status=?, tools_count=COALESCE(?, tools_count), last_seen=?
+       SET install_status=?, tools_count=COALESCE(?, tools_count), last_seen=?${errPatch}
        WHERE id=?`,
-    ).run(status, options.tools_count ?? null, lastSeen, id);
+    ).run(status, options.tools_count ?? null, lastSeen, ...errArgs, id);
     return;
   }
   db.prepare(
     `UPDATE mcp_external_servers
-     SET install_status=?, tools_count=COALESCE(?, tools_count)
+     SET install_status=?, tools_count=COALESCE(?, tools_count)${errPatch}
      WHERE id=?`,
-  ).run(status, options.tools_count ?? null, id);
+  ).run(status, options.tools_count ?? null, ...errArgs, id);
 }
 
 export function deleteMcpExternalServer(idOrServerId: string): boolean {
@@ -180,6 +188,7 @@ export function publicMcpExternalServer(server: MCPExternalServerRow): MCPExtern
     install_status: server.install_status,
     last_seen: server.last_seen,
     tools_count: server.tools_count,
+    last_error: server.last_error ?? null,
   };
 }
 

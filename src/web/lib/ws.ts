@@ -10,9 +10,18 @@ export interface WsClient {
 export function connectWs(
   onEvent: (e: ServerEvent) => void,
   onStatus?: (connected: boolean) => void,
+  /**
+   * Appelé quand la socket se rouvre APRÈS une coupure (jamais à la première
+   * connexion). Les événements émis pendant la coupure sont définitivement
+   * perdus : l'appelant doit recharger l'état depuis l'API, sinon la vue reste
+   * figée jusqu'à un rechargement manuel — c'est ce qui faisait croire que le
+   * mode débat ne streamait pas (audit ticket unique 2026-08-10, P0 #4).
+   */
+  onReconnect?: () => void,
 ): WsClient {
   let ws: WebSocket | null = null;
   let closed = false;
+  let everConnected = false;
   const queue: string[] = [];
 
   const open = (): void => {
@@ -22,6 +31,8 @@ export function connectWs(
     ws = new WebSocket(`${scheme}://${location.host}/ws`);
     ws.onopen = () => {
       onStatus?.(true);
+      if (everConnected) onReconnect?.();
+      everConnected = true;
       while (queue.length && ws) ws.send(queue.shift()!);
     };
     ws.onmessage = (ev: MessageEvent) => {

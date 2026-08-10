@@ -12,6 +12,7 @@ import { insertMessage, updateMessage } from "../db.ts";
 import { runAgenticLoop, type LoopDispatchFn } from "./loop.ts";
 import type { ToolDriver } from "./driver.ts";
 import { createRun } from "./store.ts";
+import { enableAgenticToolServers } from "./enable_servers.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { log } from "../logger.ts";
 
@@ -59,6 +60,17 @@ export async function runAgenticDirectTurn(
     goal: input.text,
     model: deps.driver.model,
   });
+
+  // Le gate de sécurité gateway exige que le serveur soit activé POUR LA
+  // CONVERSATION. `/api/agentic/run` le faisait, pas ce chemin-ci : lancée
+  // depuis le chat, la boucle voyait tous ses outils refusés
+  // (« server not enabled for conversation ») et brûlait ses itérations
+  // jusqu'au plafond — audit UI 2026-08-10, P1 #12.
+  //
+  // Mêmes bornes que la route dédiée : scopes de LECTURE uniquement,
+  // serveurs exec/navigateur jamais auto-activés. En dry-run (dispatch
+  // mocké) rien n'est activé, aucun outil réel n'est joint.
+  if (!deps.dispatch) enableAgenticToolServers(input.conversationId);
 
   let content = "";
   const pushLine = (line: string): void => {
