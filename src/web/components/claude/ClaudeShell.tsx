@@ -95,6 +95,10 @@ export interface ClaudeShellProps {
   overlaySlot?: ReactNode;
   /** Toasts d'alerte — même raison (sinon ils gardent le style sombre legacy). */
   alertsSlot?: ReactNode;
+  /** Plafond de contexte du mode courant, en caractères (#48). */
+  contextBudgetChars?: number;
+  /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
+  onSummarizeRestart?: () => void;
   /** Renomme une conversation (menu ⋯ de la sidebar — audit P1 #21). */
   onRenameConversation?: (id: string, title: string) => void;
   /** Archive une conversation. Réversible : rien n'est détruit. */
@@ -161,6 +165,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     () => props.messages.reduce((n, m) => n + m.content.length, 0),
     [props.messages],
   );
+
+  // Remplissage de la fenêtre de contexte (#48). Le compteur de tokens existait
+  // déjà mais ne se comparait à RIEN : impossible de savoir si 300 000 tokens
+  // était confortable ou au bord de la rupture. Alerte à 70 %, avant la
+  // saturation et pas après.
+  const budget = props.contextBudgetChars ?? 0;
+  const remplissage = budget > 0 ? historyChars / budget : 0;
+  const contexteTendu = remplissage >= 0.7;
 
   const okCount = props.connectors.filter((c) => c.health?.ok).length;
   const total = props.connectors.length;
@@ -333,8 +345,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </button>
 
           <div className="bclaude__top-actions">
-            <div className="bclaude__stat">
-              <div className="bclaude__stat-k">tokens</div>
+            <div className={`bclaude__stat${contexteTendu ? " bclaude__stat--warn" : ""}`}>
+              <div className="bclaude__stat-k">
+                tokens{budget > 0 ? ` · ${Math.round(remplissage * 100)}%` : ""}
+              </div>
               <div className="bclaude__stat-v">{props.tokenCount.toLocaleString("fr-FR")}</div>
             </div>
             <div className="bclaude__stat">
@@ -349,6 +363,20 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </button>
           </div>
         </header>
+
+        {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
+            sortie de secours à portée de clic (#48, #49). */}
+        {isChat && contexteTendu && props.onSummarizeRestart && (
+          <div className="bclaude__ctx-warn" role="status">
+            <span>
+              Contexte rempli à {Math.round(remplissage * 100)} %. Au-delà, les
+              tours les plus anciens sont condensés automatiquement.
+            </span>
+            <button className="btn btn--xs" onClick={props.onSummarizeRestart}>
+              Résumer et repartir
+            </button>
+          </div>
+        )}
 
         {isChat ? (
           <>

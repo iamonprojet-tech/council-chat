@@ -86,6 +86,8 @@ export interface Settings {
   ollamaModel: string;
   autoVerify: boolean;
   port: number;
+  /** Plafond de contexte par mode, en caractères (#48). */
+  contextBudget?: Record<string, number>;
 }
 
 export const api = {
@@ -114,6 +116,13 @@ export const api = {
   /** Archive une conversation : elle sort de la liste, rien n'est détruit. */
   archiveConversation: (id: string, archived = true) =>
     jpost<{ ok: boolean; error?: string }>(`/api/conversations/${id}/archive`, { archived }),
+
+  /** Repart d'un résumé dans une conversation neuve (#48 / #49). */
+  summarizeRestart: (id: string) =>
+    jpost<{ ok: boolean; error?: string; conversation?: Conversation }>(
+      `/api/conversations/${id}/summarize-restart`,
+      {},
+    ),
 
   listProjects: () =>
     jget<{

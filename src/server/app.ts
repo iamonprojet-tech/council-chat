@@ -33,6 +33,7 @@ import {
   getSetting,
   getWorkOrder,
   insertAuditEvent,
+  insertMessage,
   insertProjectWorkOrder,
   listActiveAuthSessions,
   listAuditEvents,
@@ -46,6 +47,7 @@ import {
   revokeAuthSession,
   setContextPath,
   setSetting,
+  updateConversation,
   updateProject,
 } from "./db.ts";
 import {
@@ -132,7 +134,11 @@ import {
   setTier2Enabled,
   tier2Enabled,
 } from "./connectors/registry.ts";
-import { runTurn } from "./orchestrator.ts";
+import { messagesToHistoryTurns, runTurn } from "./orchestrator.ts";
+import { summarizeTurns, windowForMode } from "./council/history_window.ts";
+
+/** Modes dont le plafond de contexte est exposé à l'UI (#48). */
+const MODES_CONTEXTE = ["direct", "group", "debate", "discussion", "boss", "agentique", "projet", "boby"] as const;
 import { generateWorkOrder } from "./workorder.ts";
 import { registerPushRoutes } from "./push/routes.ts";
 import { registerMCPRoutes } from "./mcp/routes.ts";
@@ -1819,6 +1825,55 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.send({ ok: true, archived });
   });
 
+  /**
+   * Repart d'un résumé (audit ticket unique 2026-08-10, #48 et #49).
+   *
+   * Quand une conversation devient trop lourde, la seule issue était d'en
+   * ouvrir une vide et de tout perdre. Ici on crée une conversation neuve,
+   * amorcée par le résumé condensé de l'ancienne : le fil reste lisible, le
+   * contexte repart à quelques milliers de caractères au lieu de centaines de
+   * milliers. L'ancienne conversation n'est ni modifiée ni supprimée.
+   */
+  app.post("/api/conversations/:id/summarize-restart", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const conv = getConversation(id);
+    if (!conv) return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+
+    const turns = messagesToHistoryTurns(listMessages(id));
+    if (turns.length === 0) {
+      return reply.code(400).send({ ok: false, error: "Conversation vide : rien à résumer." });
+    }
+    const resume = summarizeTurns(turns);
+    if (!resume) {
+      return reply.code(400).send({ ok: false, error: "Résumé impossible." });
+    }
+
+    const suite = createConversation(
+      `${conv.title} — suite`,
+      conv.mode as "direct" | "group" | "debate" | "discussion",
+      conv.project_id ?? null,
+    );
+    const amorce = insertMessage({
+      conversation_id: suite.id,
+      role: "user",
+      author_id: "user",
+      author_name: "Vous",
+      tier: 1,
+      content: resume.content,
+      status: "done",
+    });
+    if (conv.context_path) {
+      updateConversation(suite.id, { contextPath: conv.context_path });
+    }
+    insertAuditEvent("conversation.summarize_restart", "user", {
+      from: id,
+      to: suite.id,
+      turns: turns.length,
+      resume_chars: resume.content.length,
+    });
+    return reply.send({ ok: true, conversation: suite, message: amorce });
+  });
+
   app.get("/api/conversations/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const conv = getConversation(id);
@@ -2004,6 +2059,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.get("/api/settings", async () => ({
     tier2Enabled: tier2Enabled(),
     allowedRoots: allowedRoots(),
+    // Plafond de contexte par mode, en caractères (#48). Exposé pour que l'UI
+    // puisse prévenir AVANT la saturation au lieu de la constater après.
+    contextBudget: Object.fromEntries(
+      MODES_CONTEXTE.map((m) => [m, windowForMode(m, getSetting("context.window")).maxChars]),
+    ),
     ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
     autoVerify: autoVerifyEnabled(),
     bobyContextEnabled: isBobyContextEnabled(),
