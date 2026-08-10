@@ -1026,6 +1026,32 @@ export function updateProject(
   return (r.changes ?? 0) === 1;
 }
 
+/**
+ * Remet à NULL les `work_orders.conversation_id` qui pointent vers une
+ * conversation disparue.
+ *
+ * La colonne est déclarée `ON DELETE SET NULL` : ces lignes auraient dû être
+ * nettoyées par SQLite. Elles ne l'ont pas été — des conversations ont été
+ * supprimées en masse alors que `PRAGMA foreign_keys` n'était pas actif (cf la
+ * sauvegarde `council.sqlite.bak-chat-wipe-20260615`). Résultat : 54 violations
+ * de clé étrangère dormantes, qui font échouer tout `PRAGMA foreign_key_check`
+ * global et donc toute future migration qui voudrait s'y fier.
+ *
+ * On applique exactement ce que la contrainte prescrivait. Renvoie le nombre de
+ * lignes réparées.
+ */
+export function reconcileOrphanWorkOrderConversations(): number {
+  const r = db
+    .prepare(
+      `UPDATE work_orders SET conversation_id = NULL
+       WHERE conversation_id IS NOT NULL
+         AND conversation_id NOT IN (SELECT id FROM conversations)`,
+    )
+    .run();
+  // `changes` est number | bigint côté node:sqlite.
+  return Number(r.changes ?? 0);
+}
+
 export function archiveProject(id: string): boolean {
   const r = db.prepare("UPDATE projects SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
     .run(now(), id);
