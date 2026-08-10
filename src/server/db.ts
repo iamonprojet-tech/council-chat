@@ -149,6 +149,15 @@ try { db.exec("ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT"); } catch {
 try { db.exec("ALTER TABLE auth_sessions ADD COLUMN revoked_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked ON auth_sessions(revoked_at)"); } catch { /* déjà là */ }
 
+// --- Archivage de conversation (audit ticket unique 2026-08-10, P1 #21) ----
+// La sidebar n'offrait aucune action : ni renommage, ni retrait. Le renommage
+// passait déjà par PATCH /api/conversations/:id ; il manquait un moyen de
+// SORTIR une conversation de la liste. On archive (réversible, rien n'est
+// détruit) plutôt que de supprimer — une suppression serait irréversible sur
+// une app exposée sur Internet.
+try { db.exec("ALTER TABLE conversations ADD COLUMN archived_at TEXT"); } catch { /* déjà là */ }
+try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_archived ON conversations(archived_at)"); } catch { /* déjà là */ }
+
 // Migration approval one-shot sur work_orders.
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE work_orders ADD COLUMN consumed_by_run_id TEXT"); } catch { /* déjà là */ }
@@ -534,6 +543,10 @@ db.exec(`
 `);
 
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN name TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+// P1 #24 — dernier message d'erreur d'un serveur MCP. Un connecteur en panne
+// s'affichait « FAILED » sans la moindre explication ni action possible : on
+// conserve la cause du dernier échec pour l'exposer dans l'UI.
+try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN last_error TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN transport TEXT NOT NULL DEFAULT 'http'"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN auth_token_b64 TEXT"); } catch { /* déjà là */ }
@@ -759,6 +772,8 @@ export interface Conversation {
   project_id: string | null;
   created_at: string;
   updated_at: string;
+  /** Non-null = sortie de la liste (P1 #21). */
+  archived_at?: string | null;
 }
 
 export interface Project {
@@ -1114,10 +1129,24 @@ export function setContextPath(id: string, contextPath: string | null): boolean 
   return (r.changes ?? 0) === 1;
 }
 
-export function listConversations(): Conversation[] {
-  return db
-    .prepare("SELECT * FROM conversations ORDER BY updated_at DESC")
-    .all() as unknown as Conversation[];
+export function listConversations(includeArchived = false): Conversation[] {
+  // Les conversations archivées sortent de la liste par défaut. `IS NULL`
+  // couvre aussi les lignes créées avant la migration (colonne absente → NULL).
+  const sql = includeArchived
+    ? "SELECT * FROM conversations ORDER BY updated_at DESC"
+    : "SELECT * FROM conversations WHERE archived_at IS NULL ORDER BY updated_at DESC";
+  return db.prepare(sql).all() as unknown as Conversation[];
+}
+
+/**
+ * Archive (ou désarchive) une conversation. Réversible par construction :
+ * aucun message n'est touché. Renvoie false si l'id n'existe pas.
+ */
+export function setConversationArchived(id: string, archived: boolean): boolean {
+  const info = db
+    .prepare("UPDATE conversations SET archived_at = ?, updated_at = ? WHERE id = ?")
+    .run(archived ? now() : null, now(), id);
+  return info.changes > 0;
 }
 
 export function getConversation(id: string): Conversation | null {

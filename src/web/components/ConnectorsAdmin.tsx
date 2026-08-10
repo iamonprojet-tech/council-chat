@@ -177,6 +177,30 @@ export function ConnectorsAdmin(): React.ReactElement {
     fetchData();
   };
 
+  // P1 #24 — remédiation en un clic : on teste, et si le serveur répond on
+  // redécouvre ses outils dans la foulée. Sans ça, un serveur en échec restait
+  // affiché « FAILED » sans issue.
+  const handleReconnectMcp = async (id: string) => {
+    const res = await api.testMcpServer(id);
+    if (!res.ok) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Reconnexion de ${id}`, res)}
+        </span>,
+      );
+      fetchData();
+      return;
+    }
+    await handleRefreshMcp(id);
+    setToast(
+      <span className="inline-flex items-center gap-1.5">
+        <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+        {id} reconnecté : {res.tools_count ?? 0} outil(s)
+      </span>,
+    );
+  };
+
   const handleDeleteMcp = async (id: string) => {
     if (!confirm("Supprimer ce serveur MCP ?")) return;
     const res = await api.deleteMcpServer(id);
@@ -296,6 +320,13 @@ export function ConnectorsAdmin(): React.ReactElement {
                     {mcpStatusBadge(server).hint && (
                       <div className="text-xs text-muted mt-1">{mcpStatusBadge(server).hint}</div>
                     )}
+                    {/* La cause du dernier échec, sans quoi « FAILED » ne dit
+                        rien d'exploitable (P1 #24). */}
+                    {server.last_error && (
+                      <div className="text-xs mt-1" style={{ color: "var(--danger)" }}>
+                        Dernière erreur : {server.last_error}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -311,6 +342,17 @@ export function ConnectorsAdmin(): React.ReactElement {
                     <button className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
                       <RefreshCw size={12} /> Actualiser
                     </button>
+                    {/* P1 #24 — un connecteur en panne n'offrait AUCUNE action
+                        de remédiation. « Reconnecter » rejoue le test puis, s'il
+                        passe, redécouvre les outils. */}
+                    {(server.install_status === "failed" || server.install_status === "pending") && (
+                      <button
+                        className="btn btn--sm btn--primary flex items-center gap-1"
+                        onClick={() => void handleReconnectMcp(server.id)}
+                      >
+                        <RefreshCw size={12} /> Reconnecter
+                      </button>
+                    )}
                     <button className="btn btn--sm btn--ghost text-red hover:bg-red/10" onClick={() => handleDeleteMcp(server.id)}>
                       <Trash2 size={12} />
                     </button>

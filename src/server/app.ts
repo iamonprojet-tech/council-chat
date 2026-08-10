@@ -37,6 +37,7 @@ import {
   listActiveAuthSessions,
   listAuditEvents,
   listConversations,
+  setConversationArchived,
   listMessages,
   listPatchProposals,
   listProjectWorkOrders,
@@ -177,6 +178,29 @@ const SESSION_COOKIE = "hermes_session";
  * de l'ordre de la centaine de secondes).
  */
 const WS_PING_INTERVAL_MS = 25_000;
+
+export interface UiPrefs {
+  showThinking: boolean;
+  shareThinking: boolean;
+}
+
+/**
+ * Préférences d'affichage persistées serveur (P1 #23). Défaut : tout activé,
+ * pour ne rien changer au comportement observé jusqu'ici.
+ */
+export function readUiPrefs(): UiPrefs {
+  const raw = getSetting("ui.prefs");
+  if (!raw) return { showThinking: true, shareThinking: true };
+  try {
+    const d = JSON.parse(raw) as Partial<UiPrefs>;
+    return {
+      showThinking: typeof d.showThinking === "boolean" ? d.showThinking : true,
+      shareThinking: typeof d.shareThinking === "boolean" ? d.shareThinking : true,
+    };
+  } catch {
+    return { showThinking: true, shareThinking: true };
+  }
+}
 
 /** Exécutants acceptés pour un ordre de travail (borne le brouillon persisté). */
 const WORK_ORDER_EXECUTORS = ["claude-code", "codex", "gemini"];
@@ -1761,6 +1785,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.code(r.status).send(r.body);
   });
 
+  // P1 #21 — archivage d'une conversation (réversible, aucun message détruit).
+  app.post("/api/conversations/:id/archive", async (req, reply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const b = (req.body ?? {}) as { archived?: unknown };
+    const archived = b.archived === undefined ? true : b.archived === true;
+    if (!setConversationArchived(id, archived)) {
+      return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+    }
+    insertAuditEvent("conversation.archive", "user", { id, archived });
+    return reply.send({ ok: true, archived });
+  });
+
   app.get("/api/conversations/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const conv = getConversation(id);
@@ -1959,6 +1995,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       auditorsLimit: Math.max(1, Math.min(8, Number(getSetting("boss_mode.auditors_limit")) || 5)),
       autoApproveSafe: getSetting("boss_mode.auto_approve_safe") === "1",
     },
+    // P1 #23 — préférences d'affichage persistées SERVEUR. Elles ne vivaient
+    // que dans localStorage, contrairement à « Vérifier après chaque
+    // exécution » : deux réglages voisins se comportaient différemment d'un
+    // appareil à l'autre.
+    uiPrefs: readUiPrefs(),
     // P0 #10a — brouillon de cible des ordres de travail. Persisté côté
     // serveur EN PLUS du localStorage : la saisie survit ainsi au changement
     // d'appareil et au vidage du cache, pas seulement à la navigation.
@@ -1979,6 +2020,17 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     };
     setSetting("workorder.draft", JSON.stringify(draft));
     return reply.send({ ok: true, workOrderDraft: draft });
+  });
+
+  // P1 #23 — préférences d'affichage (thinking tokens). Patch partiel : un
+  // champ absent n'écrase pas la valeur enregistrée.
+  app.post("/api/settings/ui-prefs", async (req, reply) => {
+    const b = (req.body ?? {}) as { showThinking?: unknown; shareThinking?: unknown };
+    const next = { ...readUiPrefs() };
+    if (typeof b.showThinking === "boolean") next.showThinking = b.showThinking;
+    if (typeof b.shareThinking === "boolean") next.shareThinking = b.shareThinking;
+    setSetting("ui.prefs", JSON.stringify(next));
+    return reply.send({ ok: true, uiPrefs: next });
   });
 
   // Brief 2 v0.92.0 — Settings boss_mode (chef + limite auditeurs + auto-approve)

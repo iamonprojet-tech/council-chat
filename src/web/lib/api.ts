@@ -41,6 +41,17 @@ async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<
   );
 }
 
+async function jpatch<T>(url: string, body: unknown): Promise<T> {
+  return readJson<T>(
+    await fetch(url, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
 // Génération d'Idempotency-Key côté client pour les actions critiques.
 function newIdemKey(): string {
   return (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 48);
@@ -70,6 +81,8 @@ export interface Settings {
   allowedRoots: string[];
   /** Brouillon de cible des ordres de travail, persisté serveur (P0 #10a). */
   workOrderDraft?: WorkOrderDraft;
+  /** Préférences d'affichage persistées serveur (P1 #23). */
+  uiPrefs?: { showThinking: boolean; shareThinking: boolean };
   ollamaModel: string;
   autoVerify: boolean;
   port: number;
@@ -95,6 +108,12 @@ export const api = {
     jpost<{ id: string }>("/api/conversations", { title, mode, projectId }),
   listConversations: () =>
     jget<{ conversations: Conversation[] }>("/api/conversations"),
+  /** Renomme une conversation (menu ⋯ de la sidebar — P1 #21). */
+  renameConversation: (id: string, title: string) =>
+    jpatch<{ ok: boolean; error?: string }>(`/api/conversations/${id}`, { title }),
+  /** Archive une conversation : elle sort de la liste, rien n'est détruit. */
+  archiveConversation: (id: string, archived = true) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/conversations/${id}/archive`, { archived }),
 
   listProjects: () =>
     jget<{

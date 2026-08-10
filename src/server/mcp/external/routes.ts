@@ -114,7 +114,10 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
         discovery,
       });
     } catch (err) {
-      setMcpExternalServerStatus(server.id, "failed", { touchLastSeen: true });
+      setMcpExternalServerStatus(server.id, "failed", {
+        touchLastSeen: true,
+        lastError: String((err as Error).message ?? "").slice(0, 500),
+      });
       const saved = getMcpExternalServer(server.id) ?? server;
       return reply.code(502).send({
         ok: false,
@@ -156,6 +159,17 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
       setMcpExternalServerStatus(server.id, server.install_status as MCPExternalInstallStatus, {
         tools_count: result.tools_count,
         touchLastSeen: true,
+        // Un succès efface la cause d'échec précédente (P1 #24).
+        lastError: null,
+      });
+    } else {
+      // On CONSERVE la cause : un connecteur « FAILED » sans explication ne
+      // laissait aucune prise pour le réparer (audit ticket unique
+      // 2026-08-10, P1 #24). Le statut n'est pas dégradé ici — seul le test
+      // a échoué, l'enregistrement reste ce qu'il était.
+      setMcpExternalServerStatus(server.id, server.install_status as MCPExternalInstallStatus, {
+        touchLastSeen: false,
+        lastError: String(result.error ?? "échec du test, sans détail").slice(0, 500),
       });
     }
     return reply.code(result.ok ? 200 : 502).send(result);

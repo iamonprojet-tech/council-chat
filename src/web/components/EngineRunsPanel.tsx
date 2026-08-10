@@ -75,6 +75,8 @@ export function EngineRunsPanel({
   onStarted?: (conversationId: string) => void;
 }): React.ReactElement {
   const [runs, setRuns] = useState<EngineRun[]>([]);
+  /** Missions en cours toutes conversations confondues (P1 #20). */
+  const [activeRuns, setActiveRuns] = useState<EngineRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -92,6 +94,17 @@ export function EngineRunsPanel({
     // doit invalider une requête en vol d'une conv précédente, sinon sa réponse
     // tardive repeindrait des runs après le setRuns([]).
     const seq = ++reqSeq.current;
+    // P1 #20 — les missions EN COURS sont chargées quelle que soit la
+    // conversation affichée. Sans ça, l'auto-audit disparaissait de la liste
+    // dès qu'on changeait de conversation, sans qu'on sache s'il tournait
+    // toujours. Requête séparée : elle ne dépend pas de conversationId.
+    try {
+      const ra = await fetch("/api/engine/runs?scope=active&limit=50");
+      const ja = (await ra.json()) as { ok?: boolean; runs?: EngineRun[] };
+      if (seq === reqSeq.current && ja.ok) setActiveRuns(ja.runs ?? []);
+    } catch {
+      /* la liste de la conversation reste affichée */
+    }
     if (!conversationId) {
       setRuns([]);
       setLoading(false);
@@ -306,6 +319,31 @@ export function EngineRunsPanel({
           <div style={{ marginTop: 6, fontSize: 12, opacity: 0.85 }}>
             Le remisage est réversible : <code>git stash pop</code> restaure tout.
           </div>
+        </div>
+      )}
+
+      {/* P1 #20 — missions en cours ailleurs. Une mission longue (auto-audit)
+          disparaissait de la liste dès qu'on changeait de conversation, sans
+          moyen de savoir si elle tournait encore. */}
+      {activeRuns.filter((r) => r.conversation_id !== conversationId).length > 0 && (
+        <div className="wf-banner" style={{ marginBottom: 10 }}>
+          <strong>Missions en cours dans d'autres conversations</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+            {activeRuns
+              .filter((r) => r.conversation_id !== conversationId)
+              .map((r) => (
+                <li key={r.id} style={{ fontSize: 13 }}>
+                  <button
+                    className="btn btn--xs"
+                    style={{ marginRight: 6 }}
+                    onClick={() => onStarted?.(r.conversation_id)}
+                  >
+                    Ouvrir
+                  </button>
+                  {r.goal.slice(0, 70)} — <span className="mono">{r.status}</span>
+                </li>
+              ))}
+          </ul>
         </div>
       )}
 

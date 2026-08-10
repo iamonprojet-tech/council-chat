@@ -304,9 +304,20 @@ export function ProjectDashboard(): React.ReactElement {
                 Voir détails <Info size={12} />
               </button>
               {project.status === 'failed' && (
-                <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
-                  <Play size={12} /> Reprendre
-                </button>
+                <>
+                  {/* P1 #25 — un projet en ÉCHEC n'exposait ni explication ni
+                      log : impossible de savoir POURQUOI avant de relancer.
+                      Le détail porte l'étape fautive et son message. */}
+                  <button
+                    className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
+                    onClick={() => setDetailId(project.id)}
+                  >
+                    <AlertCircle size={12} /> Voir les logs
+                  </button>
+                  <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
+                    <Play size={12} /> Reprendre
+                  </button>
+                </>
               )}
               <button
                 className="btn btn--sm btn--ghost px-2 text-red hover:bg-red/10"
@@ -575,6 +586,23 @@ function ProjectDetail(props: {
                 </dd>
               </div>
             </dl>
+          )}
+
+          {/* P1 #25 — l'étape fautive remonte EN TÊTE du détail : sans ça, il
+              fallait dérouler tout le workflow pour trouver la cause. */}
+          {state.steps.some((s) => s.status === "failed" || s.error) && (
+            <div className="note note--warn" role="alert">
+              <strong>Cause de l'échec</strong>
+              {state.steps
+                .filter((s) => s.status === "failed" || s.error)
+                .slice(0, 3)
+                .map((s) => (
+                  <div key={s.id} className="text-sm mt-1">
+                    Étape {s.step_index + 1} — <span className="mono">{s.tool_id}</span>
+                    {s.error && <div className="text-xs mt-0.5">{s.error}</div>}
+                  </div>
+                ))}
+            </div>
           )}
 
           {state.workflow && (

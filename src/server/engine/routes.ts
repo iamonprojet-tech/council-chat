@@ -15,7 +15,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { isEngineEnabled } from "./config.ts";
-import { getEngineRun, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
+import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import { decidePlan } from "./plan_approval.ts";
 import { ensureSelfAuditWorkspace, releaseSelfAudit, tryAcquireSelfAudit, SELF_AUDIT_GOAL, SELF_PROJECT_SLUG } from "./self_audit.ts";
 import { getEnabledConnectors } from "../connectors/registry.ts";
@@ -150,11 +150,17 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
   });
 
   app.get("/api/engine/runs", async (req: FastifyRequest, reply: FastifyReply) => {
-    const q = req.query as { conversation_id?: string; limit?: string };
-    if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
-      return reply.code(400).send({ ok: false, error: "conversation_id requis" });
-    }
+    const q = req.query as { conversation_id?: string; limit?: string; scope?: string };
     const limit = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 50;
+    // P1 #20 — `scope=active` liste les missions EN COURS toutes conversations
+    // confondues : une mission longue ne doit pas devenir invisible parce que
+    // Bibi a changé de conversation.
+    if (q.scope === "active") {
+      return reply.send({ ok: true, runs: listActiveEngineRuns(limit) });
+    }
+    if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
+      return reply.code(400).send({ ok: false, error: "conversation_id requis (ou scope=active)" });
+    }
     return reply.send({ ok: true, runs: listEngineRuns(q.conversation_id, limit) });
   });
 

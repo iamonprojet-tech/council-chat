@@ -100,6 +100,7 @@ export function App(): React.ReactElement {
   const isCommandPaletteOpen = useUIStore((s) => s.isCommandPaletteOpen);
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen);
   const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
+  const hydrateUiPrefs = useUIStore((s) => s.hydrateUiPrefs);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
   const [newProjName, setNewProjName] = useState("");
@@ -277,7 +278,11 @@ export function App(): React.ReactElement {
       const sel = ok.length > 0 ? ok : ["mock"];
       setSelected(sel);
       setJudgeId(sel[0] ?? "");
-      setSettings(await api.settings());
+      const loadedSettings = await api.settings();
+      setSettings(loadedSettings);
+      // P1 #23 — les préférences d'affichage font autorité côté serveur : on
+      // les applique par-dessus la valeur locale lue au démarrage du store.
+      if (loadedSettings.uiPrefs) hydrateUiPrefs(loadedSettings.uiPrefs);
 
       // Charger les projets
       const projRes = await api.listProjects();
@@ -612,6 +617,34 @@ export function App(): React.ReactElement {
       playCooldownSound();
     }
   };
+  // P1 #21 — renommage / archivage depuis la sidebar. Mise à jour optimiste
+  // puis rechargement : la liste doit refléter le serveur, pas l'espoir.
+  const renameConversation = async (id: string, title: string): Promise<void> => {
+    setConversations((list) => list.map((c) => (c.id === id ? { ...c, title } : c)));
+    const r = await api.renameConversation(id, title);
+    if (!r.ok) {
+      pushAlert(r.error ?? "Renommage refusé.");
+      const res = await api.listConversations();
+      setConversations(res.conversations ?? []);
+    }
+  };
+
+  const archiveConversation = async (id: string): Promise<void> => {
+    const r = await api.archiveConversation(id);
+    if (!r.ok) {
+      pushAlert(r.error ?? "Archivage refusé.");
+      return;
+    }
+    setConversations((list) => list.filter((c) => c.id !== id));
+    pushAlert("Conversation archivée (rien n'a été supprimé).");
+    // La conversation archivée était affichée : on repart sur une autre.
+    if (conversationId === id) {
+      const rest = conversations.filter((c) => c.id !== id);
+      if (rest[0]) await handleSelectConversation(rest[0].id);
+      else { setConversationId(null); setMessages([]); }
+    }
+  };
+
   // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
   // Best-effort : un brouillon non sauvé ne doit jamais casser la saisie.
   const saveWorkOrderDraft = (draft: { projectPath: string; executor: string }): void => {
@@ -846,8 +879,17 @@ export function App(): React.ReactElement {
       await handleCreateConversation();
       pushAlert("Nouvelle conversation démarrée.");
     } else if (cmd === "verify") {
-      await toggleVerify();
-      pushAlert(`Auto-vérification : ${!(settings?.autoVerify ?? true) ? "Activée" : "Désactivée"}`);
+      // « Auto-vérification : Désactivée » ne disait pas s'il s'agissait de
+      // l'état AVANT ou APRÈS la bascule, et rien ne permettait de revenir en
+      // arrière (audit ticket unique 2026-08-10, P1 #22). On annonce l'état
+      // RÉSULTANT, lu depuis la réponse serveur, avec l'annulation.
+      const before = settings?.autoVerify ?? true;
+      const r = await api.setAutoVerify(!before);
+      setSettings((s) => (s ? { ...s, autoVerify: r.autoVerify } : s));
+      pushAlert(
+        `Auto-vérification désormais ${r.autoVerify ? "ACTIVÉE" : "DÉSACTIVÉE"}. ` +
+          `Tape /verify à nouveau pour annuler.`,
+      );
     } else if (cmd === "cost") {
       const count = messages.length;
       const estimated = (count * 0.002).toFixed(3);
@@ -1006,6 +1048,8 @@ export function App(): React.ReactElement {
           conversationId={conversationId}
           onSelectConversation={handleSelectConversation}
           onCreateConversation={handleCreateConversation}
+          onRenameConversation={(id, t) => void renameConversation(id, t)}
+          onArchiveConversation={(id) => void archiveConversation(id)}
           projects={projects}
           currentProject={currentProject}
           onSwitchProject={switchProject}

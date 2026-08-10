@@ -1635,3 +1635,39 @@
   min-width: 32px; min-height: 32px; border-radius: 8px;
 }
 .pwa-bar__close:hover { background: rgba(0, 0, 0, 0.06); color: #2d2a26; }
+
+/* Menu ⋯ d'une conversation (audit ticket unique 2026-08-10, P1 #21).
+   La ligne porte le positionnement ; le bouton d'ouverture n'apparaît qu'au
+   survol ou au focus clavier, pour ne pas alourdir la liste. */
+.bclaude__conv-row { position: relative; display: block; }
+.bclaude__conv-row .bclaude__conv { width: 100%; padding-right: 34px; }
+
+.bclaude__conv-menu { position: absolute; top: 6px; right: 4px; }
+.bclaude__conv-menu-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 6px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--fg-subtle); cursor: pointer; opacity: 0;
+  transition: opacity .12s ease, background .12s ease;
+}
+.bclaude__conv-row:hover .bclaude__conv-menu-btn,
+.bclaude__conv-menu-btn:focus-visible { opacity: 1; }
+.bclaude__conv-menu-btn:hover { background: var(--surface-2); color: var(--fg); }
+
+.bclaude__conv-menu-pop {
+  position: absolute; top: 28px; right: 0; z-index: 40; min-width: 150px;
+  display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 18, 16, .16); overflow: hidden;
+}
+.bclaude__conv-menu-pop button {
+  padding: 8px 12px; text-align: left; font-size: 13px;
+  background: transparent; border: 0; color: var(--fg); cursor: pointer;
+}
+.bclaude__conv-menu-pop button:hover { background: var(--surface-2); }
+
+.bclaude__conv-rename {
+  width: 100%; padding: 8px 10px; font-size: 13px;
+  border: 1px solid var(--primary); border-radius: 8px;
+  background: var(--surface); color: var(--fg);
+}

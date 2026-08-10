@@ -49,6 +49,8 @@ export interface McpServer {
   tools_count: number;
   /** Dernier contact réussi. null = jamais joint depuis l'enregistrement. */
   last_seen?: string | null;
+  /** Cause du dernier échec de test/connexion (P1 #24). */
+  last_error?: string | null;
   tools?: Array<{ name: string; description?: string }>;
 }
 

@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw,
+  Scale, RefreshCcw, MoreHorizontal,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -95,6 +95,10 @@ export interface ClaudeShellProps {
   overlaySlot?: ReactNode;
   /** Toasts d'alerte — même raison (sinon ils gardent le style sombre legacy). */
   alertsSlot?: ReactNode;
+  /** Renomme une conversation (menu ⋯ de la sidebar — audit P1 #21). */
+  onRenameConversation?: (id: string, title: string) => void;
+  /** Archive une conversation. Réversible : rien n'est détruit. */
+  onArchiveConversation?: (id: string) => void;
 }
 
 interface ConvGroup { label: string; items: Conversation[]; }
@@ -204,20 +208,33 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               <div key={g.label}>
                 <div className="bclaude__group-label">{g.label}</div>
                 {g.items.map((c) => (
-                  <button
+                  // Ligne = conteneur positionné : le menu ⋯ ne peut pas être
+                  // un bouton DANS un bouton (HTML invalide, clic capturé).
+                  <div
                     key={c.id}
-                    className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
-                    onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
-                    title={c.title}
+                    className={`bclaude__conv-row ${props.conversationId === c.id ? "bclaude__conv-row--active" : ""}`}
                   >
-                    <div className="bclaude__conv-title">{c.title}</div>
-                    <div className="bclaude__conv-meta">
-                      <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
-                      <span className="mono" style={{ color: "var(--fg-subtle)" }}>
-                        {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    </div>
-                  </button>
+                    <button
+                      className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
+                      onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
+                      title={c.title}
+                    >
+                      <div className="bclaude__conv-title">{c.title}</div>
+                      <div className="bclaude__conv-meta">
+                        <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
+                        <span className="mono" style={{ color: "var(--fg-subtle)" }}>
+                          {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+                    </button>
+                    {(props.onRenameConversation || props.onArchiveConversation) && (
+                      <ConvMenu
+                        conv={c}
+                        onRename={props.onRenameConversation}
+                        onArchive={props.onArchiveConversation}
+                      />
+                    )}
+                  </div>
                 ))}
               </div>
             ))}
@@ -498,6 +515,101 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
           })}
         </div>
       </section>
+    </div>
+  );
+}
+
+
+/**
+ * Menu ⋯ d'une conversation (audit ticket unique 2026-08-10, P1 #21).
+ *
+ * Il n'existait AUCUN moyen de renommer une conversation : pas de menu
+ * contextuel, pas d'action au survol, et le double-clic se contentait de
+ * l'ouvrir. Le renommage se fait en place (input), l'archivage est confirmé.
+ *
+ * Pas de suppression définitive : elle serait irréversible et aucune route ne
+ * l'expose. L'archivage sort la conversation de la liste sans rien détruire.
+ */
+function ConvMenu(props: {
+  conv: Conversation;
+  onRename?: (id: string, title: string) => void;
+  onArchive?: (id: string) => void;
+}): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(props.conv.title);
+
+  // Un clic ailleurs referme le menu — sinon il reste ouvert en permanence
+  // dès qu'on navigue.
+  useEffect(() => {
+    if (!open) return;
+    const close = (): void => setOpen(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [open]);
+
+  if (editing) {
+    const commit = (): void => {
+      const t = draft.trim();
+      // Le serveur borne à 1-200 caractères ; un titre vide est ignoré plutôt
+      // que rejeté en 400.
+      if (t.length > 0 && t !== props.conv.title) props.onRename?.(props.conv.id, t.slice(0, 200));
+      setEditing(false);
+    };
+    return (
+      <input
+        className="bclaude__conv-rename"
+        aria-label="Nouveau titre de la conversation"
+        value={draft}
+        autoFocus
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") { setDraft(props.conv.title); setEditing(false); }
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="bclaude__conv-menu">
+      <button
+        className="bclaude__conv-menu-btn"
+        aria-label={`Actions sur « ${props.conv.title} »`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+      >
+        <MoreHorizontal size={15} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="bclaude__conv-menu-pop" role="menu">
+          {props.onRename && (
+            <button
+              role="menuitem"
+              onClick={(e) => { e.stopPropagation(); setDraft(props.conv.title); setEditing(true); setOpen(false); }}
+            >
+              Renommer
+            </button>
+          )}
+          {props.onArchive && (
+            <button
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpen(false);
+                if (window.confirm(`Archiver « ${props.conv.title} » ? Elle sort de la liste, rien n'est supprimé.`)) {
+                  props.onArchive?.(props.conv.id);
+                }
+              }}
+            >
+              Archiver
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
