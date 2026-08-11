@@ -11,7 +11,15 @@ process.env.BOBY_DB_PATH = join(root, "test.sqlite");
 
 const { ensureRepoExists } = await import("../projects/workspace.ts");
 const { createProject, db } = await import("../db.ts");
-const { ensureEngineWorkspace, cloneWorkspaceForRun } = await import("./workspace_context.ts");
+const { getConvServerState, _resetFilesystemPool } = await import("../mcp/gateway/state.ts");
+const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
+const {
+  ensureEngineWorkspace,
+  cloneWorkspaceForRun,
+  resolveExistingEngineWorkspace,
+  buildEngineToolSpecs,
+  prepareAgentWorkspace,
+} = await import("./workspace_context.ts");
 
 after(() => {
   try { db.close(); } catch { /* isolation test */ }
@@ -52,6 +60,21 @@ test("ensureEngineWorkspace renvoie cible + base_ref et un clone dédié", async
   assert.match(ws.baseRef, /^[a-f0-9]{40,64}$/i);
 });
 
+test("resolveExistingEngineWorkspace réutilise le clone sans le recréer", async () => {
+  const target = await ensureRepoExists("project-existing");
+  const project = createProject("Existing", null, "#fff", "project-existing", target);
+  const provisioned = await ensureEngineWorkspace({
+    projectId: project.id,
+    goal: "reprendre le clone existant",
+    runId: "run-existing-1",
+  });
+  const reopened = await resolveExistingEngineWorkspace({
+    projectId: project.id,
+    runId: "run-existing-1",
+  });
+  assert.deepEqual(reopened, { ...provisioned, created: false });
+});
+
 test("cloneWorkspaceForRun refuse une cible qui contient des changements", async () => {
   const target = await ensureRepoExists("dirty-target");
   writeFileSync(join(target, "local.txt"), "à préserver\n");
@@ -60,4 +83,42 @@ test("cloneWorkspaceForRun refuse une cible qui contient des changements", async
     /non propre/,
   );
   assert.equal(readFileSync(join(target, "local.txt"), "utf8"), "à préserver\n");
+});
+
+test("workspace READ_ONLY n'accorde que fs:read et n'expose aucun outil mutateur", () => {
+  for (const tool_id of [
+    "filesystem.read_text_file",
+    "filesystem.list_directory",
+    "filesystem.search_files",
+    "filesystem.write_file",
+    "filesystem.create_directory",
+    "filesystem.edit_file",
+  ]) {
+    upsertEntry({
+      tool_id,
+      server_id: "filesystem",
+      description: tool_id,
+      required_scopes: tool_id.includes("read") || tool_id.includes("list") || tool_id.includes("search")
+        ? ["fs:read"]
+        : ["fs:read", "fs:write"],
+      install_status: "ready",
+      requires_confirm: false,
+    });
+  }
+  const convId = "engine:workspace-read-only";
+  prepareAgentWorkspace(convId, root, "READ_ONLY");
+  assert.deepEqual(getConvServerState(convId, "filesystem"), {
+    enabled: true,
+    grantedScopes: ["fs:read"],
+  });
+  const names = new Set(buildEngineToolSpecs("READ_ONLY").reverseMap.values());
+  assert.deepEqual(
+    [...names].sort(),
+    [
+      "filesystem.list_directory",
+      "filesystem.read_text_file",
+      "filesystem.search_files",
+    ],
+  );
+  _resetFilesystemPool();
 });

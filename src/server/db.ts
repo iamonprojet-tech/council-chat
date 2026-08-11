@@ -7,6 +7,7 @@ import { dirname, resolve } from "node:path";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
 import { getAuditKey, hmacEventHash } from "./audit_key.ts";
+import { applyContinuityMigrations } from "./continuity/migration.ts";
 
 // BOBY_DB_PATH permet aux tests (et à un éventuel processus isolé) de
 // pointer une autre base SQLite sans toucher data/council.sqlite.
@@ -763,6 +764,10 @@ db.exec(`
 // idempotente (colonne ajoutée a posteriori, pattern workflows.payload_sha256).
 try { db.exec("ALTER TABLE engine_runs ADD COLUMN confirm_id TEXT"); } catch { /* déjà là */ }
 
+// V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
+// racine mission canonique référencée par toutes les tables d'extension.
+applyContinuityMigrations(db);
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------
@@ -1418,38 +1423,49 @@ export function insertAuditEvent(
   actor: string,
   payload: Record<string, unknown>,
 ): AuditEvent {
-  const prevRow = db
-    .prepare("SELECT id, event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1")
-    .get() as { id: string; event_hash: string | null } | undefined;
-  // Redaction systématique du payload avant persistance (audit Codex v0.2.0).
-  const safePayload = redactDeep(payload);
-  const row: AuditEvent = {
-    id: randomUUID(),
-    ts: now(),
-    kind,
-    actor,
-    payload: safePayload,
-    prev_event_id: prevRow?.id ?? null,
-  };
-  // Hardening 28-mai H4 — Hash chain. Le hash inclut le hash précédent → tout
-  // insert/modify dans la chaîne casse les hashes des events postérieurs.
-  // Item 3 (audit Codex 6-juin) : si la chaîne est passée en mode HMAC-keyed
-  // (`audit.chain.hmac_active=1`), les NOUVEAUX events sont signés en
-  // HMAC-SHA256(sous-clé HKDF) — infalsifiables sans la master key (qui n'est
-  // plus en DB après purge). Sinon SHA-256 (comportement historique). Le mode
-  // HMAC est FAIL-CLOSED : si actif et clé absente, `hmacEventHash` throw (jamais
-  // de fallback SHA-256 silencieux qui rouvrirait la faille de forge). Le boot
-  // invariant (index.ts) garantit clé présente ⟺ hmac actif, donc ce throw est
-  // inatteignable en prod servie.
-  const prevHash = prevRow?.event_hash ?? "";
-  const payloadJson = JSON.stringify(row.payload);
-  const message = prevHash + row.id + row.ts + row.kind + row.actor + payloadJson;
-  const eventHash = isHmacActive()
-    ? hmacEventHash(message)
-    : createHash("sha256").update(message).digest("hex");
-  db.prepare(
-    "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash) VALUES (?,?,?,?,?,?,?,?)",
-  ).run(row.id, row.ts, row.kind, row.actor, payloadJson, row.prev_event_id, prevHash || null, eventHash);
+  const ownsTransaction = !db.isTransaction;
+  if (ownsTransaction) db.exec("BEGIN IMMEDIATE");
+  let row: AuditEvent;
+  try {
+    const prevRow = db
+      .prepare("SELECT id, event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1")
+      .get() as { id: string; event_hash: string | null } | undefined;
+    // Redaction systématique du payload avant persistance (audit Codex v0.2.0).
+    const safePayload = redactDeep(payload);
+    row = {
+      id: randomUUID(),
+      ts: now(),
+      kind,
+      actor,
+      payload: safePayload,
+      prev_event_id: prevRow?.id ?? null,
+    };
+    // Hardening 28-mai H4 — Hash chain. Le hash inclut le hash précédent → tout
+    // insert/modify dans la chaîne casse les hashes des events postérieurs.
+    // Item 3 (audit Codex 6-juin) : si la chaîne est passée en mode HMAC-keyed
+    // (`audit.chain.hmac_active=1`), les NOUVEAUX events sont signés en
+    // HMAC-SHA256(sous-clé HKDF) — infalsifiables sans la master key (qui n'est
+    // plus en DB après purge). Sinon SHA-256 (comportement historique). Le mode
+    // HMAC est FAIL-CLOSED : si actif et clé absente, `hmacEventHash` throw (jamais
+    // de fallback SHA-256 silencieux qui rouvrirait la faille de forge). Le boot
+    // invariant (index.ts) garantit clé présente ⟺ hmac actif, donc ce throw est
+    // inatteignable en prod servie.
+    const prevHash = prevRow?.event_hash ?? "";
+    const payloadJson = JSON.stringify(row.payload);
+    const message = prevHash + row.id + row.ts + row.kind + row.actor + payloadJson;
+    const eventHash = isHmacActive()
+      ? hmacEventHash(message)
+      : createHash("sha256").update(message).digest("hex");
+    db.prepare(
+      "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(row.id, row.ts, row.kind, row.actor, payloadJson, row.prev_event_id, prevHash || null, eventHash);
+    if (ownsTransaction) db.exec("COMMIT");
+  } catch (error) {
+    if (ownsTransaction) {
+      try { db.exec("ROLLBACK"); } catch { /* transaction déjà fermée */ }
+    }
+    throw error;
+  }
   // Miroir append-only sur disque (best-effort, ne fait jamais planter). Si un
   // appelant transactionnel a ouvert un buffer, on DIFFÈRE l'écriture jusqu'au
   // flush post-COMMIT (atomicité miroir/DB, audit Codex MED).

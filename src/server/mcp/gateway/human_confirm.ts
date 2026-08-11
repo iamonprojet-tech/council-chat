@@ -247,5 +247,11 @@ export function listPendingForUser(user_id: string): PendingConfirm[] {
 }
 
 export function _resetForTest(): void {
-  db.exec("DELETE FROM tools_pending_confirm");
+  db.exec(`DELETE FROM tools_pending_confirm
+    WHERE id NOT IN (
+      SELECT activation_confirm_id FROM continuity_contracts
+      WHERE activation_confirm_id IS NOT NULL
+      UNION
+      SELECT confirmation_id FROM continuity_memory_qualifications
+    )`);
 }

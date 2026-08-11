@@ -101,12 +101,66 @@ test("testConnection rejects non-live integrations", async () => {
 });
 
 test("invokeTool fails fast when creds absent", async () => {
+  let effects = 0;
   const r = await svc.invokeTool({
     user_id: "bibi",
     spec_id: "telegram",
     tool_name: "telegram.send_message",
     args: { chat_id: "123", text: "hi" },
+    onEffectStarted: () => { effects += 1; },
   });
   assert.equal(r.ok, false);
   assert.match(r.error ?? "", /absent/);
+  assert.equal(effects, 0);
+});
+
+test("invokeTool marque seulement le démarrage d'un appel réseau réel", async () => {
+  svc.storeFields("bibi", "slack", { bot_token: "xoxb-mock" });
+  svc.storeFields("bibi", "pennylane", { api_token: "pny-mock" });
+  const originalFetch = globalThis.fetch;
+  let effects = 0;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, ts: "test-ts" }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    const unknown = await svc.invokeTool({
+      user_id: "bibi",
+      spec_id: "slack",
+      tool_name: "slack.unknown",
+      args: {},
+      onEffectStarted: () => { effects += 1; },
+    });
+    assert.equal(unknown.ok, false);
+    assert.equal(effects, 0);
+    const invalid = await svc.invokeTool({
+      user_id: "bibi",
+      spec_id: "slack",
+      tool_name: "slack.post_message",
+      args: { channel: "", text: "" },
+      onEffectStarted: () => { effects += 1; },
+    });
+    assert.equal(invalid.ok, false);
+    assert.equal(effects, 0);
+    const invalidInvoice = await svc.invokeTool({
+      user_id: "bibi",
+      spec_id: "pennylane",
+      tool_name: "pennylane.create_draft_invoice",
+      args: { customer_id: 1, line_items: [null] },
+      onEffectStarted: () => { effects += 1; },
+    });
+    assert.equal(invalidInvoice.ok, false);
+    assert.equal(effects, 0);
+    const sent = await svc.invokeTool({
+      user_id: "bibi",
+      spec_id: "slack",
+      tool_name: "slack.post_message",
+      args: { channel: "C-TEST", text: "hello" },
+      onEffectStarted: () => { effects += 1; },
+    });
+    assert.equal(sent.ok, true);
+    assert.equal(effects, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

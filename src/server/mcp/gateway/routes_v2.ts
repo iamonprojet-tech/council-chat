@@ -44,8 +44,14 @@ import { listCatalog, searchCatalog, getCandidate } from "./discovery.ts";
 import { performInstall, rollbackInstall, planInstall } from "./install.ts";
 import { storeCredential, getCredentialValue } from "./credentials.ts";
 import { testConnection } from "../../integrations/service.ts";
-import { callTool } from "./gateway.ts";
+import {
+  auditShadowGatewayComparison,
+  callTool,
+  consumeReceiptGuardedEngineDispatchContextCheck,
+  continuityGatewayContextError,
+} from "./gateway.ts";
 import type { McpServerId } from "./types.ts";
+import { insertAuditEvent } from "../../db.ts";
 // Brief 1 v0.90.0 / Codex BLOQUANT — bridge dispatcher → integrations service.
 // Permet à /api/tools/invoke de router slack.*, telegram.*, pennylane.*
 // (live integrations) sans devoir créer un ToolAdapter par intégration.
@@ -246,6 +252,28 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     }
     const args = b.args ?? {};
 
+    // Préflight continuity avant policy/rate/confirm. Flag OFF, ou conv non
+    // engine : aucun lookup supplémentaire et ordre historique inchangé.
+    const continuityError = continuityGatewayContextError({
+      conversationId: b.conversation_id,
+      tool: b.tool_id,
+      args,
+    });
+    if (continuityError) {
+      const continuityEntry = getEntry(b.tool_id);
+      if (continuityEntry && LIVE_INTEGRATIONS.has(continuityEntry.server_id)) {
+        insertAuditEvent("continuity.dispatch.refused", "continuity", {
+          mission_id: b.conversation_id.slice("engine:".length),
+          run_id: null,
+          action_id: null,
+          tool_id: b.tool_id,
+          reason: continuityError,
+          boundary: "api.tools.invoke.live_integration",
+        });
+        return reply.code(403).send({ ok: false, error: continuityError });
+      }
+    }
+
     const identity: AgentIdentity = {
       user_id: userIdFromReq(req),
       agent_id: agentIdFromReq(req),
@@ -328,19 +356,51 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     // directement via integrations/service.ts. Pas besoin de ToolAdapter par
     // intégration : service.ts gère déjà credentials + dispatch interne.
     if (LIVE_INTEGRATIONS.has(entry.server_id)) {
-      const r = await invokeIntegrationTool({
-        user_id: identity.user_id,
-        spec_id: entry.server_id,
-        tool_name: b.tool_id,
+      const continuityCheck = consumeReceiptGuardedEngineDispatchContextCheck({
+        conversationId: b.conversation_id,
+        tool: b.tool_id,
         args,
       });
-      return reply.code(r.ok ? 200 : 502).send({
-        ok: r.ok,
-        data: r.data,
-        error: r.error,
-        server: entry.server_id,
-        tool: b.tool_id,
-      });
+      if (continuityCheck.error) {
+        insertAuditEvent("continuity.dispatch.refused", "continuity", {
+          mission_id: b.conversation_id.slice("engine:".length),
+          run_id: null,
+          action_id: null,
+          tool_id: b.tool_id,
+          reason: continuityCheck.error,
+          boundary: "api.tools.invoke.live_integration",
+        });
+        return reply.code(403).send({ ok: false, error: continuityCheck.error });
+      }
+      let effectStarted = false;
+      try {
+        const r = await invokeIntegrationTool({
+          user_id: identity.user_id,
+          spec_id: entry.server_id,
+          tool_name: b.tool_id,
+          args,
+          onEffectStarted: () => { effectStarted = true; },
+        });
+        auditShadowGatewayComparison(continuityCheck.shadow, {
+          effect_started: effectStarted,
+          actual_ok: r.ok,
+          actual_status: r.ok ? 200 : 502,
+        });
+        return reply.code(r.ok ? 200 : 502).send({
+          ok: r.ok,
+          data: r.data,
+          error: r.error,
+          server: entry.server_id,
+          tool: b.tool_id,
+        });
+      } catch (error) {
+        auditShadowGatewayComparison(continuityCheck.shadow, {
+          effect_started: effectStarted,
+          actual_ok: false,
+          actual_status: "threw",
+        });
+        throw error;
+      }
     }
 
     if (!isMcpServerId(entry.server_id)) {

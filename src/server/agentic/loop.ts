@@ -328,7 +328,7 @@ async function executeApprovedCall(
   tc: PersistedToolCall,
   state: LoopState,
   deps: DriveDeps,
-): Promise<void> {
+): Promise<string | null> {
   const iteration = state.iteration;
   const ctx: DispatchCtx = { user_id: deps.user_id, conversation_id: deps.conversation_id };
   const tool_id = deps.bundle.reverseMap.get(tc.name) ?? null;
@@ -340,7 +340,7 @@ async function executeApprovedCall(
     const obs: DispatchResult = { ok: false, error: `outil inconnu : ${tc.name}` };
     state.messages.push(toolMsg(tc.id, obs));
     emit(deps, { iteration, fn_name: tc.name, tool_id: null, args, ok: false, error: obs.error });
-    return;
+    return null;
   }
   // Re-détection ASI01 (defense-in-depth, même à la reprise).
   const verdict = detectAsi01(`${tool_id}\n${JSON.stringify(args)}`);
@@ -349,7 +349,7 @@ async function executeApprovedCall(
     state.messages.push(toolMsg(tc.id, { ok: false, error: reason }));
     emit(deps, { iteration, fn_name: tc.name, tool_id, args, ok: false, blocked_by_safety: true, error: reason });
     insertAuditEvent("agentic.safety_blocked", "agentic", { iteration, tool_id, hits: verdict.hits.map((h) => h.id) });
-    return;
+    return null;
   }
   let obs: DispatchResult;
   try {
@@ -365,6 +365,7 @@ async function executeApprovedCall(
   insertAuditEvent("agentic.tool", "agentic", {
     iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : (obs.error ?? "").slice(0, 200),
   });
+  return obs.terminal === true ? (obs.error ?? "dispatch terminal refusé") : null;
 }
 
 function emit(deps: DriveDeps, e: AgenticToolEvent): void {
@@ -391,6 +392,7 @@ function emit(deps: DriveDeps, e: AgenticToolEvent): void {
 
 type HeadResult =
   | { kind: "continue" }
+  | { kind: "terminal"; error: string }
   | { kind: "pause"; confirm_id: string; tool_id: string; reason: string };
 
 /**
@@ -473,6 +475,9 @@ async function processQueueHead(
     iteration: state.iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : (obs.error ?? "").slice(0, 200),
   });
   state.queue.shift();
+  if (obs.terminal === true) {
+    return { kind: "terminal", error: obs.error ?? "dispatch terminal refusé" };
+  }
   return { kind: "continue" };
 }
 
@@ -589,6 +594,10 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
 
     // Traite la tête de queue.
     const head = await processQueueHead(state, deps);
+
+    if (head.kind === "terminal") {
+      return terminal(deps, state, "error", null, { error: head.error });
+    }
 
     // Circuit-breaker : le même outil vient d'échouer REPEATED_TOOL_FAILURE_CAP
     // fois avec exactement la même erreur. Insister ne peut pas aboutir (outil
@@ -768,7 +777,10 @@ export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticRes
   if (head) {
     if (opts.headDecision === "approved") {
       // Déjà décompté à la pause → dispatch direct (avec re-check ASI01).
-      await executeApprovedCall(head, state, deps);
+      const terminalError = await executeApprovedCall(head, state, deps);
+      if (terminalError !== null) {
+        return terminal(deps, state, "error", null, { error: terminalError });
+      }
     } else {
       // Refus Bibi → résultat d'outil "refusé" réinjecté, le modèle enchaîne.
       const tool_id = deps.bundle.reverseMap.get(head.name) ?? null;

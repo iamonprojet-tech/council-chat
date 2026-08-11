@@ -15,15 +15,19 @@ async function pnyCall(
   token: string,
   path: string,
   init: { method: "GET" | "POST"; body?: Record<string, unknown> } = { method: "GET" },
+  onEffectStarted?: () => void,
 ): Promise<PennylaneResponse> {
+  const body = init.body ? JSON.stringify(init.body) : undefined;
+  const signal = AbortSignal.timeout(20_000);
+  onEffectStarted?.();
   const res = await fetch(`${BASE}/${path}`, {
     method: init.method,
     headers: {
       Authorization: `Bearer ${token}`,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
     },
-    body: init.body ? JSON.stringify(init.body) : undefined,
-    signal: AbortSignal.timeout(20_000),
+    body,
+    signal,
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
@@ -36,11 +40,12 @@ async function pnyCall(
 export async function listInvoices(
   token: string,
   args: { limit?: number; page?: number } = {},
+  onEffectStarted?: () => void,
 ): Promise<PennylaneResponse> {
   const params = new URLSearchParams();
   params.set("per_page", String(Math.min(100, Math.max(1, args.limit ?? 25))));
   if (args.page) params.set("page", String(args.page));
-  return pnyCall(token, `customer_invoices?${params.toString()}`);
+  return pnyCall(token, `customer_invoices?${params.toString()}`, undefined, onEffectStarted);
 }
 
 export async function createDraftInvoice(
@@ -51,6 +56,7 @@ export async function createDraftInvoice(
     invoice_date?: string;
     deadline?: string;
   },
+  onEffectStarted?: () => void,
 ): Promise<PennylaneResponse> {
   if (!args.customer_id || !Array.isArray(args.line_items) || args.line_items.length === 0) {
     return { ok: false, error: "customer_id + line_items requis" };
@@ -71,5 +77,5 @@ export async function createDraftInvoice(
         ...(args.deadline ? { deadline: args.deadline } : {}),
       },
     },
-  });
+  }, onEffectStarted);
 }

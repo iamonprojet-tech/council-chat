@@ -17,17 +17,21 @@ async function slackCall(
   token: string,
   path: string,
   init: { method: "GET" | "POST"; body?: Record<string, unknown> } = { method: "GET" },
+  onEffectStarted?: () => void,
 ): Promise<SlackResponse> {
   const isPost = init.method === "POST";
   const url = isPost ? `${BASE}/${path}` : `${BASE}/${path}`;
+  const body = isPost ? JSON.stringify(init.body ?? {}) : undefined;
+  const signal = AbortSignal.timeout(15_000);
+  onEffectStarted?.();
   const res = await fetch(url, {
     method: init.method,
     headers: {
       Authorization: `Bearer ${token}`,
       ...(isPost ? { "Content-Type": "application/json; charset=utf-8" } : {}),
     },
-    body: isPost ? JSON.stringify(init.body ?? {}) : undefined,
-    signal: AbortSignal.timeout(15_000),
+    body,
+    signal,
   });
   if (!res.ok) {
     return { ok: false, error: `HTTP ${res.status}` };
@@ -42,6 +46,7 @@ export async function authTest(token: string): Promise<SlackResponse> {
 export async function postMessage(
   token: string,
   args: { channel: string; text: string; thread_ts?: string },
+  onEffectStarted?: () => void,
 ): Promise<SlackResponse> {
   if (!args.channel || !args.text) {
     return { ok: false, error: "channel + text requis" };
@@ -53,16 +58,17 @@ export async function postMessage(
       text: args.text,
       ...(args.thread_ts ? { thread_ts: args.thread_ts } : {}),
     },
-  });
+  }, onEffectStarted);
 }
 
 export async function listChannels(
   token: string,
   args: { types?: string; limit?: number } = {},
+  onEffectStarted?: () => void,
 ): Promise<SlackResponse> {
   const params = new URLSearchParams({
     types: args.types ?? "public_channel,private_channel",
     limit: String(Math.min(1000, Math.max(1, args.limit ?? 200))),
   });
-  return slackCall(token, `conversations.list?${params.toString()}`);
+  return slackCall(token, `conversations.list?${params.toString()}`, undefined, onEffectStarted);
 }

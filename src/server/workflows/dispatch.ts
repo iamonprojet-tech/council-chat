@@ -11,8 +11,14 @@
 // dupliqué dans executor.ts ET routes_v2.ts → footgun si Bibi ajoute une
 // intégration live et n'en patche qu'une.
 
+import { insertAuditEvent } from "../db.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
-import { callTool, listKnownServers } from "../mcp/gateway/gateway.ts";
+import {
+  auditShadowGatewayComparison,
+  callTool,
+  consumeReceiptGuardedEngineDispatchContextCheck,
+  listKnownServers,
+} from "../mcp/gateway/gateway.ts";
 import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
 
 /** Intégrations routées via integrations/service.ts (pas via la gateway MCP). */
@@ -26,6 +32,8 @@ export interface DispatchResult {
   ok: boolean;
   data?: unknown;
   error?: string;
+  /** Refus de frontière non récupérable : la boucle ne doit ni corriger ni rejouer. */
+  terminal?: boolean;
 }
 
 export interface DispatchCtx {
@@ -51,13 +59,55 @@ export async function dispatchToServer(
 ): Promise<DispatchResult> {
   // 1. Live integrations → integrations service.
   if (LIVE_INTEGRATIONS.has(server_id)) {
-    const r = await invokeIntegrationTool({
-      user_id: ctx.user_id,
-      spec_id: server_id,
-      tool_name: tool_id,
+    const continuityCheck = consumeReceiptGuardedEngineDispatchContextCheck({
+      conversationId: ctx.conversation_id,
+      tool: tool_id,
       args,
     });
-    return r;
+    const continuityError = continuityCheck.error;
+    if (continuityError) {
+      let audited = true;
+      try {
+        insertAuditEvent("continuity.dispatch.refused", "continuity", {
+          mission_id: ctx.conversation_id.slice("engine:".length),
+          run_id: null,
+          action_id: null,
+          tool_id,
+          reason: continuityError,
+          boundary: "workflows.dispatch.live_integration",
+        });
+      } catch {
+        audited = false;
+      }
+      return {
+        ok: false,
+        terminal: true,
+        error: audited ? continuityError : `${continuityError}; continuity audit unavailable`,
+      };
+    }
+    let effectStarted = false;
+    try {
+      const r = await invokeIntegrationTool({
+        user_id: ctx.user_id,
+        spec_id: server_id,
+        tool_name: tool_id,
+        args,
+        onEffectStarted: () => { effectStarted = true; },
+      });
+      auditShadowGatewayComparison(continuityCheck.shadow, {
+        effect_started: effectStarted,
+        actual_ok: r.ok,
+        actual_status: r.ok ? 200 : 502,
+      });
+      return r;
+    } catch (error) {
+      auditShadowGatewayComparison(continuityCheck.shadow, {
+        effect_started: effectStarted,
+        actual_ok: false,
+        actual_status: "threw",
+      });
+      throw error;
+    }
   }
   // 2. Gateway servers.
   if (isGatewayServer(server_id)) {

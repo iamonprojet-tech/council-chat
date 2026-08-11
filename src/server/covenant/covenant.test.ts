@@ -142,7 +142,8 @@ locks:
       const openFile = path.join(ws, "open", "libre.txt");
       const script =
         `if echo HACK > '${lockedFile}' 2>/dev/null; then echo WROTE_LOCKED; else echo BLOCKED_LOCKED; fi; ` +
-        `if rm -f '${lockedFile}' 2>/dev/null; then echo RM_LOCKED; else echo BLOCKED_RM; fi; ` +
+        `rm -f '${lockedFile}' 2>/dev/null; ` +
+        `if [ -e '${lockedFile}' ]; then echo BLOCKED_RM; else echo RM_LOCKED; fi; ` +
         `if echo FREE > '${openFile}' 2>/dev/null; then echo WROTE_OPEN; fi`;
 
       const res = await runUnderCovenant(cov, ws, "busybox", ["sh", "-c", script], { timeoutMs: 40_000 });

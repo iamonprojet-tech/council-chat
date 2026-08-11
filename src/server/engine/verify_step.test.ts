@@ -8,7 +8,13 @@ import { join } from "node:path";
 
 process.env.BOBY_DB_PATH = join(mkdtempSync(join(tmpdir(), "boby-verify-")), "test.sqlite");
 
-const { detectVerifyCommand, runWorkspaceVerify, isVerifyEnabled, getVerifyIsolation } = await import("./verify_step.ts");
+const {
+  assertAuthenticVerifyResult,
+  detectVerifyCommand,
+  runWorkspaceVerify,
+  isVerifyEnabled,
+  getVerifyIsolation,
+} = await import("./verify_step.ts");
 
 function tmp(): string {
   return mkdtempSync(join(tmpdir(), "boby-verify-ws-"));
@@ -59,6 +65,7 @@ test("runWorkspaceVerify : skip propre si aucune commande", async () => {
   const r = await runWorkspaceVerify(tmp());
   assert.equal(r.ran, false);
   assert.equal(r.ok, true);
+  assert.equal(r.cwd, null);
   assert.match(r.summary, /aucun test/i);
 });
 
@@ -74,7 +81,13 @@ test("runWorkspaceVerify : PASS quand le test sort 0", async () => {
   assert.equal(r.ran, true);
   assert.equal(r.ok, true, `attendu PASS, sortie: ${r.summary}`);
   assert.equal(r.command, "npm test --silent");
+  assert.equal(r.cwd, d);
   assert.equal(r.isolated, true);
+  assert.throws(
+    () => assertAuthenticVerifyResult(r),
+    /sandbox runtime observée/,
+    "un runner injecté ne peut pas produire une preuve VERIFIED",
+  );
 });
 
 test("runWorkspaceVerify : ÉCHEC quand le test sort 1", async () => {
@@ -88,6 +101,7 @@ test("runWorkspaceVerify : ÉCHEC quand le test sort 1", async () => {
   });
   assert.equal(r.ran, true);
   assert.equal(r.ok, false, "attendu ÉCHEC");
+  assert.equal(r.cwd, d);
 });
 
 test("isVerifyEnabled : défaut true", () => {
@@ -112,6 +126,7 @@ test("sandbox prête + npm → exécution ISOLÉE (conteneur), pas l'hôte", asy
   assert.equal(r.isolated, true, "doit tourner dans le conteneur");
   assert.equal(r.ran, true);
   assert.equal(r.ok, true);
+  assert.equal(r.cwd, "/canonical/repo");
   assert.ok(sandboxCalled, "le runner sandbox doit être appelé");
   const called = sandboxCalled as unknown as { repoPathCanonical: string; commandKey: string };
   assert.equal(called.commandKey, "npm.test");
@@ -131,6 +146,7 @@ test("mode auto historique + sandbox indisponible → REFUSÉ (jamais d'hôte)",
   assert.equal(r.isolated, false);
   assert.equal(r.ran, false);
   assert.equal(r.ok, false);
+  assert.equal(r.cwd, null);
   assert.match(r.summary, /REFUS/i);
 });
 
@@ -145,6 +161,7 @@ test("mode sandbox + sandbox indisponible → exécution REFUSÉE (aucun exec h�
   assert.equal(sandboxCalled, false);
   assert.equal(r.ran, false, "mode sandbox ne doit JAMAIS exécuter sur l'hôte");
   assert.equal(r.ok, false);
+  assert.equal(r.cwd, null);
   assert.equal(r.isolated, false);
   assert.match(r.summary, /REFUS/i);
 });
@@ -159,6 +176,7 @@ test("mode sandbox + make → exécution isolée", async () => {
   });
   assert.equal(r.ran, true);
   assert.equal(r.ok, true);
+  assert.equal(r.cwd, dm);
   assert.equal(r.isolated, true);
   assert.equal(commandKey, "make.test");
 });
@@ -173,6 +191,7 @@ test("mode host historique → REFUSÉ (option non sécurisée neutralisée)", a
   assert.equal(r.isolated, false);
   assert.equal(r.ran, false);
   assert.equal(r.ok, false);
+  assert.equal(r.cwd, null);
   assert.match(r.summary, /REFUS/i);
 });
 
@@ -200,5 +219,6 @@ test("mode auto + sandbox throw (race) → REFUSÉ sans repli hôte", async () =
   assert.equal(r.isolated, false);
   assert.equal(r.ran, false);
   assert.equal(r.ok, false);
+  assert.equal(r.cwd, null);
   assert.match(r.summary, /REFUS/i);
 });

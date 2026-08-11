@@ -1,0 +1,85 @@
+import "../../test_helpers/force_test_db.ts";
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { upsertEntry } from "../gateway/tools_registry.ts";
+import { dispatchToMcpExternal } from "./dispatcher.ts";
+import {
+  _resetMcpExternalServersForTest,
+  upsertMcpExternalServer,
+} from "./registry_table.ts";
+
+test("external MCP: effect_started commence seulement à tools/call", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    calls += 1;
+    const request = JSON.parse(String(init?.body)) as { id: number; method: string };
+    assert.equal(request.method, "tools/call");
+    return new Response(JSON.stringify({
+      jsonrpc: "2.0",
+      id: request.id,
+      result: { content: [{ type: "text", text: "ok" }] },
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    _resetMcpExternalServersForTest();
+    upsertMcpExternalServer({
+      id: "effect-proof",
+      name: "Effect proof",
+      transport: "http",
+      endpoint: "https://93.184.216.34/mcp",
+      install_status: "ready",
+    });
+    upsertEntry({
+      tool_id: "mcp:effect-proof.search_items",
+      server_id: "mcp:effect-proof",
+      description: "effect boundary proof",
+      install_status: "ready",
+    });
+    let effects = 0;
+    const result = await dispatchToMcpExternal(
+      "mcp:effect-proof.search_items",
+      { query: "boby" },
+      {
+        server_id: "mcp:effect-proof",
+        onEffectStarted: () => { effects += 1; },
+      },
+    );
+    assert.equal(result.ok, true, result.error);
+    assert.equal(effects, 1);
+    assert.equal(calls, 1);
+
+    upsertMcpExternalServer({
+      id: "effect-not-ready",
+      name: "Effect not ready",
+      transport: "http",
+      endpoint: "https://93.184.216.34/mcp",
+      install_status: "pending",
+    });
+    upsertEntry({
+      tool_id: "mcp:effect-not-ready.search_items",
+      server_id: "mcp:effect-not-ready",
+      description: "pre-effect refusal proof",
+      install_status: "ready",
+    });
+    const refused = await dispatchToMcpExternal(
+      "mcp:effect-not-ready.search_items",
+      {},
+      {
+        server_id: "mcp:effect-not-ready",
+        onEffectStarted: () => { effects += 1; },
+      },
+    );
+    assert.equal(refused.ok, false);
+    assert.equal(effects, 1, "un refus avant tools/call ne démarre aucun effet");
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    _resetMcpExternalServersForTest();
+  }
+});

@@ -26,12 +26,41 @@ export interface VerifyResult {
   ran: boolean;
   /** Commande lancée (affichable), ou null si skip. */
   command: string | null;
+  /** Répertoire canonique réellement transmis au runner, null si non exécuté. */
+  cwd: string | null;
   /** true si exit 0 (ou skip). */
   ok: boolean;
   /** Sortie tronquée (stdout+stderr) ou raison du skip. */
   summary: string;
   /** true = exécuté dans un conteneur jetable isolé ; false = sur l'HÔTE. */
   isolated: boolean;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  durationMs: number | null;
+}
+
+const AUTHENTIC_VERIFY_RESULTS = new WeakSet<VerifyResult>();
+const OBSERVED_SANDBOX_VERIFY_RESULTS = new WeakSet<VerifyResult>();
+
+function authenticVerifyResult(result: VerifyResult, observedSandbox = false): VerifyResult {
+  const frozen = Object.freeze(result);
+  AUTHENTIC_VERIFY_RESULTS.add(frozen);
+  if (observedSandbox) OBSERVED_SANDBOX_VERIFY_RESULTS.add(frozen);
+  return frozen;
+}
+
+export function assertAuthenticVerifyResult(result: VerifyResult): void {
+  if (!AUTHENTIC_VERIFY_RESULTS.has(result) || !Object.isFrozen(result)) {
+    throw new Error("verify result: receipt runtime authentique requis");
+  }
+  if (result.ran && !OBSERVED_SANDBOX_VERIFY_RESULTS.has(result)) {
+    throw new Error("verify result: exécution sandbox runtime observée requise");
+  }
 }
 
 /** Mode d'isolation de l'exécution verify (2.2). */
@@ -129,16 +158,30 @@ export interface VerifyDeps {
   canonicalize?: (repoPath: string) => string | null;
 }
 
-function sandboxResultToVerify(cmd: string[], r: SandboxRunResult): VerifyResult {
+function sandboxResultToVerify(
+  cmd: string[],
+  cwd: string,
+  r: SandboxRunResult,
+  observedSandbox: boolean,
+): VerifyResult {
   const out = ((r.stdout ?? "") + (r.stderr ?? "")).slice(-MAX_OUTPUT);
   const prefix = r.timedOut ? "[timeout — conteneur tué]\n" : "";
-  return {
+  return authenticVerifyResult({
     ran: true,
     command: cmd.join(" "),
+    cwd,
     ok: r.exitCode === 0 && !r.timedOut,
     summary: (prefix + out) || "(aucune sortie)",
     isolated: true,
-  };
+    exitCode: r.exitCode,
+    signal: r.signal,
+    timedOut: r.timedOut,
+    stdout: r.stdout,
+    stderr: r.stderr,
+    stdoutTruncated: r.stdoutTruncated,
+    stderrTruncated: r.stderrTruncated,
+    durationMs: r.durationMs,
+  }, observedSandbox);
 }
 
 /**
@@ -154,15 +197,42 @@ export async function runWorkspaceVerify(
   signal?: AbortSignal,
   deps: VerifyDeps = {},
 ): Promise<VerifyResult> {
-  const cmd = detectVerifyCommand(repoPath);
-  if (!cmd) {
-    return {
+  if (Object.keys(deps).length > 0 && process.env.NODE_ENV !== "test") {
+    return authenticVerifyResult({
       ran: false,
       command: null,
+      cwd: null,
+      ok: false,
+      summary: "injection de dépendances VERIFY refusée hors test",
+      isolated: false,
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: "",
+      stderr: "injection de dépendances VERIFY refusée hors test",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      durationMs: null,
+    });
+  }
+  const cmd = detectVerifyCommand(repoPath);
+  if (!cmd) {
+    return authenticVerifyResult({
+      ran: false,
+      command: null,
+      cwd: null,
       ok: true,
       summary: "aucun test/build détecté (ni package.json:test, ni Makefile:test, ni pytest)",
       isolated: false,
-    };
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      durationMs: null,
+    });
   }
 
   // La valeur reste lue pour compatibilité/observabilité, mais "auto" et "host"
@@ -170,6 +240,7 @@ export async function runWorkspaceVerify(
   const isolation = deps.isolation ?? getVerifyIsolation();
   const sandboxReady = deps.sandboxReady ?? isWorkspaceSandboxReady;
   const sandboxRunner = deps.sandboxRunner ?? runWorkspaceCommandInSandbox;
+  const observedSandbox = deps.sandboxRunner === undefined;
   const canonicalize = deps.canonicalize ?? defaultCanonicalize;
 
   const commandKey = SANDBOX_COMMAND_KEY[cmd.join(" ")];
@@ -184,17 +255,26 @@ export async function runWorkspaceVerify(
         timeoutMs: TIMEOUT_MS,
         signal,
       });
-      return sandboxResultToVerify(cmd, r);
+      return sandboxResultToVerify(cmd, canonical, r, observedSandbox);
     } catch (e) {
-      return {
+      return authenticVerifyResult({
         ran: false,
         command: cmd.join(" "),
+        cwd: null,
         ok: false,
         isolated: false,
         summary:
           `⚠️ isolation obligatoire : l'exécution conteneur a échoué : ${(e as Error).message}. ` +
           `Exécution sur l'hôte REFUSÉE (réglage demandé=${isolation}).`,
-      };
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: e instanceof Error ? e.message : String(e),
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        durationMs: null,
+      });
     }
   }
 
@@ -204,13 +284,22 @@ export async function runWorkspaceVerify(
       : !ready
         ? "sandbox indisponible (Docker rootless / image manquants)"
         : "chemin repo non canonique sous PROJECTS_ROOT";
-  return {
+  return authenticVerifyResult({
     ran: false,
     command: cmd.join(" "),
+    cwd: null,
     ok: false,
     isolated: false,
     summary:
       `⚠️ isolation obligatoire mais ${why}. Exécution sur l'hôte REFUSÉE ` +
       `(réglage demandé=${isolation}).`,
-  };
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    stdout: "",
+    stderr: why,
+    stdoutTruncated: false,
+    stderrTruncated: false,
+    durationMs: null,
+  });
 }

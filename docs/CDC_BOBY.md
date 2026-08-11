@@ -4099,3 +4099,98 @@ restent conditionnés aux contrôles GitHub.
 **Décision finale** : le gate contradictoire est actif en production, échoue
 de façon sûre en cas de désaccord et n'affiche un accord vert qu'après deux
 votes indépendants valides et unanimes.
+
+---
+
+## Session 11-août — Audit isolé Continuity V3.29
+
+**Mandat Bibi** : reprendre le chantier V3.29 dans un laboratoire sans accès
+production, fermer uniquement les causes du verdict `PARTIAL`, puis produire
+une reconstruction et une revue indépendantes V3.29B sans intégration ni
+déploiement.
+
+### Invariants renforcés dans le laboratoire
+
+- la Capsule est canonique sur deux SQLite réellement distinctes et sa chaîne
+  est monotone, y compris après supersession de Contract et résolution tardive
+  d'une failure portée par plusieurs descendants ;
+- les rollbacks Foundation/Runtime sont transactionnels, couvrent les FK
+  auto-référentes et restaurent le trigger Foundation autonome ;
+- le lease d'écriture est lié au PID et au start-token noyau du writer ; un
+  autre processus ne peut ni acquérir en son nom ni réutiliser son fence ;
+- le guard, désactivé par défaut, borne une seule action canonique au scope du
+  Contract, exige Gate/lease/fence et protège aussi les chokepoints gateway MCP
+  et intégrations live par une capability exacte one-shot ;
+- le Proof Pack réévalue le Gate contre la Capsule et le Contract historiques,
+  conserve un `cwd_ref` portable et ne promeut qu'un test isolé réellement
+  observé avec entrée et sortie hashées.
+
+Les tests ciblés indépendants passent : Foundation **19/19**, Runtime
+**18/18** sous Docker rootless, engine continuity **10/10**, gateway/dispatch
+**20/20**, sans SKIP. Les scénarios runtime incluent de vrais workers tués par
+SIGKILL aux frontières d'écriture/checkpoint et la preuve de non-duplication.
+
+### Limites conservées
+
+Le chemin runtime raccordé reste volontairement mono-action : sous le flag,
+les phases verify/autofix/diff/review/delivery non receiptées sont refusées et
+la mission ne peut donc pas encore être déclarée complète par ce chemin. La
+preuve de reprise avec un CLI fournisseur officiel et les contrôles V3.29B
+restent à exécuter dans le laboratoire frais. Aucun changement n'a été apporté
+à la source protégée, aucun commit, push, service ou déploiement n'a été fait.
+
+**État** : correction de laboratoire en validation ; aucun label `STABLE`.
+
+---
+
+## Session 11-août — Correctif V3.29D, migrations gelées et mode gate
+
+**Mandat Bibi** : conserver les migrations `001`–`003` byte-identiques,
+porter le mode gate par une nouvelle migration `004` réversible, puis rejouer
+les preuves concernées sans toucher aux artefacts V3.29C ni à la production.
+
+### Gel et migration additive
+
+- Les checksums gelés restent exactement `0f8aac8737accbf595173ab69180ef3f963d0915dd7f87de00c757711987b0f3`,
+  `85eeb9fa28bcb304b77b44c75335b0b14ed97b75b554b85e28e6e7faef02625d`
+  et `5b158f42948b2b285ccfb4278b4f69507b808286f811c28d1fcec2248a29fdf8`.
+- La migration additive `v3.29.004-continuity-mode-gate`, checksum
+  `68669e1afc5e3fb7bb683251eeb6507cd2f30e356baeeeb52d02d87d8eab7d6a`,
+  remplace puis restaure exactement les cinq triggers concernés. Son rollback
+  refuse un checksum journalisé divergent avant toute mutation.
+- `off`, valeur absente ou inconnue, et `shadow` laissent les transitions
+  legacy passer ; `enforce` protège les missions avec Contract actif ; `canary`
+  exige simultanément l'allowlist projet et l'allowlist mission.
+- Un guard atomique supplémentaire refuse l'activation d'un Contract DRAFT si
+  le projet de la mission a dérivé depuis sa validation. Les fonctions du mode
+  étant propres à chaque connexion SQLite, tout writer doit exécuter le
+  bootstrap migration à l'ouverture ; une connexion brute échoue fermée.
+- Le rollback restaure le schéma antérieur mais ne reconstruit pas
+  rétroactivement les preuves des transitions acceptées en `off`/`shadow`.
+
+### Raccordement shadow et audit
+
+Le preview du receipt guard est sans écriture et couvre décisions sûres,
+conflits, replays et états terminaux. La télémétrie distingue désormais l'appel
+du dispatcher (`actual_dispatch_called`) du début réel d'un effet
+(`effect_started`). Ce dernier n'est posé qu'immédiatement avant l'appel réseau
+ou `tools/call`, après validation et sérialisation ; credentials absents, outil
+inconnu ou payload invalide restent à `false`. Le verrou transactionnel de la
+hash-chain d'audit reste indépendant du mode continuity.
+
+### Preuves rejouées sur le candidat final
+
+- diff cumulatif V3.29C indexé : SHA-256
+  `3ff3f13f3f1e6c2d484cdd968a2d58c7deea56a7b39158e032073bfda0b42940`,
+  identique à l'artefact gelé et aux deux reconstructions fraîches déjà
+  vérifiées ; aucun octet V3.29D n'y est inclus ;
+- Continuity Foundation + Runtime : **84/84** ; migrations seules : **14/14** ;
+- failpoints ciblés : **18/18 tests**, couvrant **19 frontières** de crash ;
+- matrice externe immuable `run-003` : **10/10 PASS**, intégrité SQLite et FK
+  vérifiées, scan secret embarqué vert ;
+- typecheck, tests intégrations **12/12** et revues ciblées migration/shadow :
+  zéro BLOCKER/HIGH.
+
+Les contrôles transverses et le commit signé restent les conditions de clôture
+du candidat. Aucun fichier de production, service ou artefact V3.29C n'a été
+modifié ; aucun label `STABLE` n'est déclaré.

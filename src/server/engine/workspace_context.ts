@@ -72,12 +72,21 @@ const ENGINE_TOOL_IDS: readonly string[] = [
   "npm.test",
 ];
 
+const ENGINE_READ_ONLY_TOOL_IDS: ReadonlySet<string> = new Set([
+  "filesystem.read_text_file",
+  "filesystem.list_directory",
+  "filesystem.search_files",
+]);
+
+export type EngineWorkspaceAccessMode = "READ_ONLY" | "WRITE";
+
 /** Bundle d'outils curé pour la boucle agentique du moteur (injecté via toolSpecs). */
-export function buildEngineToolSpecs(): ToolSpecBundle {
+export function buildEngineToolSpecs(accessMode: EngineWorkspaceAccessMode = "WRITE"): ToolSpecBundle {
   const want = new Set(ENGINE_TOOL_IDS);
   const ready = listAll().filter(
     (e) =>
       want.has(e.tool_id) &&
+      (accessMode === "WRITE" || ENGINE_READ_ONLY_TOOL_IDS.has(e.tool_id)) &&
       e.install_status === "ready" &&
       // Robustesse : le moteur est AUTONOME sur les outils safe ; la pause humaine
       // = l'approbation du PATCH livré (Phase 4), pas des appels d'outils. On EXCLUT
@@ -155,6 +164,54 @@ export async function ensureEngineWorkspace(opts: {
     targetRepoPath,
     baseRef: isolated.baseRef,
     created,
+  };
+}
+
+/**
+ * Rouvre en lecture seule le clone déterministe d'une mission déjà provisionnée.
+ * Contrairement à ensureEngineWorkspace, cette fonction ne crée ni projet, ni
+ * dossier, ni clone : toute absence ou divergence de HEAD est terminale.
+ */
+export async function resolveExistingEngineWorkspace(opts: {
+  projectId: string;
+  runId: string;
+}): Promise<EngineWorkspace> {
+  if (!ENGINE_RUN_ID_RE.test(opts.runId)) throw new Error("runId moteur invalide");
+  const project = getProject(opts.projectId);
+  if (!project) throw new Error(`projet ciblé introuvable : ${opts.projectId}`);
+  if (!project.slug) throw new Error(`projet ${opts.projectId} sans slug (repo non géré par boby)`);
+  if (!project.repo_path) throw new Error(`projet ${opts.projectId} sans repo_path canonique`);
+
+  const targetRepoPath = realpathSync.native(project.repo_path);
+  const expectedRepoPath = resolve(PROJECTS_ROOT, ".engine-runs", opts.runId, "repo");
+  if (!existsSync(expectedRepoPath)) {
+    throw new Error(`workspace moteur préexistant requis pour le run ${opts.runId}`);
+  }
+  const repoPath = realpathSync.native(expectedRepoPath);
+  assertUnderProjectsRoot(targetRepoPath);
+  assertUnderProjectsRoot(repoPath);
+
+  const [{ stdout: workspaceHead }, { stdout: targetHead }] = await Promise.all([
+    execFileP("git", ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"], {
+      cwd: repoPath,
+      env: SAFE_GIT_ENV,
+    }),
+    execFileP("git", ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"], {
+      cwd: targetRepoPath,
+      env: SAFE_GIT_ENV,
+    }),
+  ]);
+  const baseRef = workspaceHead.trim();
+  if (!/^[a-f0-9]{40,64}$/i.test(baseRef) || targetHead.trim() !== baseRef) {
+    throw new Error("workspace moteur préexistant divergent de la cible canonique");
+  }
+  return {
+    projectId: project.id,
+    slug: project.slug,
+    repoPath,
+    targetRepoPath,
+    baseRef,
+    created: false,
   };
 }
 
@@ -327,12 +384,16 @@ export async function cloneWorkspaceForRun(
  *  - active filesystem (fs:read/fs:write) + les autres servers ready pour la conv
  *    (single-user boby : on accorde les scopes requis, comme le workflow executor).
  */
-export function prepareAgentWorkspace(convId: string, repoPath: string): void {
+export function prepareAgentWorkspace(
+  convId: string,
+  repoPath: string,
+  accessMode: EngineWorkspaceAccessMode = "WRITE",
+): void {
   // Adapter filesystem scopé au repo (idempotent : pré-création dans le pool).
   getOrCreateFilesystemAdapter(convId, [repoPath]);
   setConvServerState(convId, "filesystem" as McpServerId, {
     enabled: true,
-    grantedScopes: ["fs:read", "fs:write"],
+    grantedScopes: accessMode === "WRITE" ? ["fs:read", "fs:write"] : ["fs:read"],
   });
 
   // Active les autres servers des outils ready (tavily/gh/git/npm/sandbox…) avec
@@ -344,6 +405,15 @@ export function prepareAgentWorkspace(convId: string, repoPath: string): void {
     const set = scopesByServer.get(e.server_id) ?? new Set<string>();
     for (const s of e.required_scopes) set.add(s);
     scopesByServer.set(e.server_id, set);
+  }
+  if (accessMode === "READ_ONLY") {
+    for (const server of scopesByServer.keys()) {
+      setConvServerState(convId, server as McpServerId, {
+        enabled: false,
+        grantedScopes: [],
+      });
+    }
+    return;
   }
   for (const [server, scopes] of scopesByServer) {
     setConvServerState(convId, server as McpServerId, {

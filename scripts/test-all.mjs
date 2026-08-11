@@ -36,6 +36,7 @@ const TEST_TIMEOUT_MS = "60000";
 const SERIAL_SUBSTRINGS = [
   "src/server/workflows",
   "src/server/connectors", // prompt.test.ts DELETE/INSERT tools_registry (fallback + tools-dans-chat) → série sinon flake concurrent
+  "src/server/continuity", // contrat/capsule/runtime partagent la DB et la chaîne d'audit du dossier
   "src/server/mcp",
   "src/server/memory", // *_inject.test.ts montent l'app
   "src/server/projects", // pr3_inject / projects_inject
@@ -109,6 +110,13 @@ for (const [dir, files] of dirs) {
     stdio: "inherit",
     env: {
       ...process.env,
+      // Les preuves Continuity et le test Covenant de verrouillage de chemin
+      // exercent le vrai Docker rootless. Les autres suites historiques
+      // testent explicitement le fail-closed "Docker indisponible".
+      ...(dir.startsWith("src/server/continuity") || dir.startsWith("src/server/covenant")
+        ? {}
+        : { DOCKER_HOST: `unix://${join(ARTIFACT_DIR, "docker-unavailable.sock")}` }),
+      NODE_ENV: "test",
       NODE_NO_WARNINGS: "1",
       BOBY_DB_PATH: dbPath,
       BOBY_LOG_DIR: LOG_DIR,

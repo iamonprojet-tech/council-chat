@@ -12,11 +12,15 @@
 //     non connecté, on retourne une error explicite, JAMAIS un fallback.
 //   - Chaque étape (request, allow/deny, complete) est auditée.
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import {
   auditComplete,
   auditDecision,
   auditRequest,
 } from "./audit.ts";
+import { insertAuditEvent } from "../../db.ts";
+import { resolveEngineContinuityPolicy } from "../../engine/config.ts";
 import { safetyVerdict } from "./safety.ts";
 import {
   getConvServerState,
@@ -50,6 +54,161 @@ import type {
 } from "./types.ts";
 
 const ADAPTERS = new Map<McpServerId, ToolAdapter>();
+
+interface ReceiptGuardedGatewayContext {
+  conversationId: string;
+  tool: string;
+  args: Record<string, unknown>;
+  consumed: boolean;
+}
+
+const receiptGuardedGatewayContext = new AsyncLocalStorage<ReceiptGuardedGatewayContext>();
+const shadowGatewayContext = new AsyncLocalStorage<Omit<ReceiptGuardedGatewayContext, "consumed">>();
+const RECEIPT_CONTEXT_REQUIRED =
+  "continuity: receipt-guarded engine dispatch context required";
+
+export interface ShadowGatewayObservation {
+  correlation_id: string;
+  mission_id: string;
+  tool_id: string;
+  simulated_allow: boolean;
+}
+
+interface ContinuityGatewayContextCheck {
+  error: string | null;
+  shadow: ShadowGatewayObservation | null;
+}
+
+/**
+ * Capacité interne posée autour du seul effet déjà préparé par une action receiptée.
+ * L'identité objet de `args` empêche qu'un autre appel reconstruit dans le même
+ * contexte asynchrone ne profite de l'autorisation.
+ */
+export async function runInReceiptGuardedGatewayContext<T>(input: {
+  conversationId: string;
+  tool: string;
+  args: Record<string, unknown>;
+  effect: () => Promise<T>;
+}): Promise<T> {
+  return await receiptGuardedGatewayContext.run(
+    {
+      conversationId: input.conversationId,
+      tool: input.tool,
+      args: input.args,
+      consumed: false,
+    },
+    input.effect,
+  );
+}
+
+/** Contexte de simulation distinct : il ne peut jamais être consommé comme autorité réelle. */
+export async function runInShadowGatewayContext<T>(input: {
+  conversationId: string;
+  tool: string;
+  args: Record<string, unknown>;
+  effect: () => Promise<T>;
+}): Promise<T> {
+  return await shadowGatewayContext.run(
+    {
+      conversationId: input.conversationId,
+      tool: input.tool,
+      args: input.args,
+    },
+    input.effect,
+  );
+}
+
+function continuityGatewayContextErrorInternal(input: {
+  conversationId: string;
+  tool: string;
+  args: Record<string, unknown>;
+}, consume: boolean): ContinuityGatewayContextCheck {
+  if (!input.conversationId.startsWith("engine:")) {
+    return { error: null, shadow: null };
+  }
+  const missionId = input.conversationId.slice("engine:".length);
+  const policy = resolveEngineContinuityPolicy({ missionId });
+  if (!policy.enforce && !policy.shadow) return { error: null, shadow: null };
+  if (policy.shadow) {
+    const context = shadowGatewayContext.getStore();
+    const allowed = context !== undefined
+      && context.conversationId === input.conversationId
+      && context.tool === input.tool
+      && context.args === input.args;
+    if (!consume) return { error: null, shadow: null };
+    const shadow = {
+      correlation_id: randomUUID(),
+      mission_id: missionId,
+      tool_id: input.tool,
+      simulated_allow: allowed,
+    };
+    try {
+      insertAuditEvent("continuity.shadow.gateway_decision", "continuity", {
+        ...shadow,
+        simulated_reason: allowed ? "shadow engine dispatch context valid" : RECEIPT_CONTEXT_REQUIRED,
+        decision_applied: false,
+      });
+    } catch { /* shadow telemetry reste fail-open */ }
+    return { error: null, shadow };
+  }
+  const context = receiptGuardedGatewayContext.getStore();
+  const allowed = context !== undefined
+    && context.conversationId === input.conversationId
+    && context.tool === input.tool
+    && context.args === input.args
+    && !context.consumed;
+  if (allowed && context) {
+    // AsyncLocalStorage partage cet objet dans toute la chaîne asynchrone :
+    // l'affectation synchrone forme le one-shot avant le premier await/adapter.
+    if (consume) context.consumed = true;
+    return { error: null, shadow: null };
+  }
+  return { error: RECEIPT_CONTEXT_REQUIRED, shadow: null };
+}
+
+/** Retourne un motif uniquement pour un appel engine non lié à l'effet receipté exact. */
+export function continuityGatewayContextError(input: {
+  conversationId: string;
+  tool: string;
+  args: Record<string, unknown>;
+}): string | null {
+  return continuityGatewayContextErrorInternal(input, false).error;
+}
+
+/** Consomme le one-shot pour un effet live qui ne traverse pas callTool(). */
+export function consumeReceiptGuardedEngineDispatchContext(input: {
+  conversationId: string;
+  tool: string;
+  args: Record<string, unknown>;
+}): string | null {
+  return continuityGatewayContextErrorInternal(input, true).error;
+}
+
+export function consumeReceiptGuardedEngineDispatchContextCheck(input: {
+  conversationId: string;
+  tool: string;
+  args: Record<string, unknown>;
+}): ContinuityGatewayContextCheck {
+  return continuityGatewayContextErrorInternal(input, true);
+}
+
+export function auditShadowGatewayComparison(
+  shadow: ShadowGatewayObservation | null,
+  outcome: {
+    effect_started: boolean;
+    actual_ok: boolean;
+    actual_status: number | string;
+  },
+): void {
+  if (!shadow) return;
+  try {
+    insertAuditEvent("continuity.shadow.gateway_comparison", "continuity", {
+      ...shadow,
+      ...outcome,
+      decision_applied: false,
+    });
+  } catch { /* shadow telemetry reste fail-open */ }
+}
 
 // Bootstrap statique :
 // - PR74 : tavily (REST, stateless)
@@ -133,10 +292,41 @@ export interface CallToolDecision {
 export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> {
   const t0 = Date.now();
   auditRequest(req);
+  const continuityCheck = consumeReceiptGuardedEngineDispatchContextCheck({
+    conversationId: req.conversationId,
+    tool: req.tool,
+    args: req.args,
+  });
+  let effectStarted = false;
+  const finish = (outcome: CallToolDecision): CallToolDecision => {
+    auditShadowGatewayComparison(continuityCheck.shadow, {
+      effect_started: effectStarted,
+      actual_ok: outcome.body.ok,
+      actual_status: outcome.status,
+    });
+    return outcome;
+  };
+  const continuityError = continuityCheck.error;
+  if (continuityError) {
+    const decision = { allow: false, reason: continuityError, severity: "critical" as const };
+    auditDecision(req, decision);
+    const r = {
+      ok: false,
+      error: `denied: ${continuityError}`,
+      server: req.server,
+      tool: req.tool,
+      safety: { allow: false, reason: continuityError },
+    };
+    auditComplete(req, r, Date.now() - t0);
+    return finish({ status: 403, body: r });
+  }
   const serverName = String(req.server);
 
   if (serverName.startsWith("mcp:")) {
-    return await callExternalMcpTool(req, t0, serverName);
+    const outcome = await callExternalMcpTool(req, t0, serverName, () => {
+      effectStarted = true;
+    });
+    return finish(outcome);
   }
 
   // PR-ISO : pour filesystem, l'adapter dépend du convId (pool LRU).
@@ -144,7 +334,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   if (!adapter) {
     const r = { ok: false, error: `unknown server "${req.server}"`, server: req.server, tool: req.tool };
     auditComplete(req, r, Date.now() - t0);
-    return { status: 404, body: r };
+    return finish({ status: 404, body: r });
   }
 
   // La liste d'outils d'un adapter FROID n'est qu'une amorce codée en dur
@@ -166,7 +356,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   if (!toolSpec) {
     const r = { ok: false, error: `unknown tool "${req.tool}" for server "${req.server}"`, server: req.server, tool: req.tool };
     auditComplete(req, r, Date.now() - t0);
-    return { status: 404, body: r };
+    return finish({ status: 404, body: r });
   }
 
   // État courant de la conv pour ce serveur.
@@ -189,7 +379,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
       safety: { allow: false, reason: decision.reason },
     };
     auditComplete(req, r, Date.now() - t0);
-    return { status: 403, body: r };
+    return finish({ status: 403, body: r });
   }
 
   // Dispatch effective. Aucun fallback : si l'adapter retourne une erreur,
@@ -205,11 +395,12 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
         safety: { allow: true, reason: decision.reason },
       };
       auditComplete(req, r, Date.now() - t0);
-      return { status: 502, body: r };
+      return finish({ status: 502, body: r });
     }
   }
 
   let result: ToolCallResult;
+  effectStarted = true;
   try {
     result = await adapter.call(req.tool, req.args);
   } catch (err) {
@@ -223,13 +414,14 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     safety: { allow: true, reason: decision.reason },
   };
   auditComplete(req, { ok: result.ok, error: result.error }, Date.now() - t0);
-  return { status: result.ok ? 200 : 502, body: r };
+  return finish({ status: result.ok ? 200 : 502, body: r });
 }
 
 async function callExternalMcpTool(
   req: ToolCallRequest,
   t0: number,
   serverName: string,
+  onEffectStarted: () => void,
 ): Promise<CallToolDecision> {
   const entry = getEntry(req.tool);
   if (!entry || entry.server_id !== serverName) {
@@ -266,6 +458,7 @@ async function callExternalMcpTool(
   const result = await dispatchToMcpExternal(req.tool, req.args, {
     server_id: serverName,
     conversationId: req.conversationId,
+    onEffectStarted,
   });
   const r = {
     ...result,

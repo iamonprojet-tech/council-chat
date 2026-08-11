@@ -10,6 +10,8 @@ export interface MCPExternalDispatchContext {
   conversationId?: string;
   /** Si fourni, un abort ferme le client (tue le child stdio) → appel annulé. */
   signal?: AbortSignal;
+  /** Marque l'entrée dans l'appel outil réel, après validation et connexion. */
+  onEffectStarted?: () => void;
 }
 
 export async function dispatchToMcpExternal(
@@ -45,6 +47,8 @@ export async function dispatchToMcpExternal(
     const conn = await client.connect();
     if (!conn.ok) return { ok: false, error: `connect failed: ${conn.error ?? "unknown"}` };
     const rawName = rawToolNameFromRegistryId(serverId, tool_id);
+    if (!rawName) return { ok: false, error: `empty external MCP tool name: ${tool_id}` };
+    ctx.onEffectStarted?.();
     const result = await client.call_tool(rawName, args);
     return { ok: true, data: result };
   } catch (err) {

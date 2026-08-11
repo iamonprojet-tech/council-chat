@@ -8,6 +8,8 @@
 // par appel d'outil dans loop.ts) ; le src/server/safety/ n'est que CONSOMMÉ.
 // Injectable (driver/dispatch/workspaceProvider) → testable sans réseau ni git.
 
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { Emit } from "../protocol.ts";
 import type { Connector } from "../connectors/types.ts";
 import type { ToolDriver } from "../agentic/driver.ts";
@@ -16,15 +18,21 @@ import { runEnginePlan } from "./planner.ts";
 import { runAgenticLoop, type LoopDispatchFn } from "../agentic/loop.ts";
 import { createRun } from "../agentic/store.ts";
 import { dbRecorder } from "../agentic/run_recorder.ts";
-import { insertMessage, updateMessage, insertAuditEvent, createPatchProposal } from "../db.ts";
+import { db, insertMessage, updateMessage, insertAuditEvent, createPatchProposal } from "../db.ts";
+import { dispatchTool } from "../workflows/dispatch.ts";
 import { collectWorkspaceDiffInSandbox } from "../projects/workspace-sandbox.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
 import { resolveReviewers, getConfiguredReviewers, connectorLineage, availableReviewers } from "../jobs/council_review.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
+import { runInShadowGatewayContext } from "../mcp/gateway/gateway.ts";
 import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { withMemoryPrefix } from "../memory/inject.ts";
 import { withBobyContextPrefix } from "../prompts/boby_context.ts";
-import { isEngineReviewEnabled, isEnginePlanApprovalEnabled } from "./config.ts";
+import {
+  resolveEngineContinuityPolicy,
+  isEngineReviewEnabled,
+  isEnginePlanApprovalEnabled,
+} from "./config.ts";
 import { createPlanConfirm } from "./plan_approval.ts";
 import { runWorkspaceVerify, isVerifyEnabled, type VerifyResult } from "./verify_step.ts";
 import { runVerifyFixLoop, getAutofixMaxAttempts, buildFixGoal } from "./autofix.ts";
@@ -39,6 +47,7 @@ import {
 } from "./store.ts";
 import {
   ensureEngineWorkspace,
+  resolveExistingEngineWorkspace,
   prepareAgentWorkspace,
   buildWorkspaceSystemPrefix,
   buildEngineToolSpecs,
@@ -47,6 +56,31 @@ import {
 } from "./workspace_context.ts";
 import { log } from "../logger.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
+import {
+  computeContractSha256,
+  getActiveMissionContract,
+  type MissionContract,
+} from "../continuity/contract.ts";
+import {
+  getMissionCapsule,
+  verifyMissionCapsule,
+  type MissionCapsule,
+} from "../continuity/capsule.ts";
+import {
+  assertMissionFence,
+  captureWorkerProcessIdentity,
+  getMissionLease,
+  getMissionRun,
+  type MissionLease,
+  type MissionRun,
+} from "../continuity/lease.ts";
+import { canonicalJson, sha256Canonical, type JsonValue } from "../continuity/canonical.ts";
+import {
+  createReceiptGuardedMissionDispatch,
+  isReceiptGuardedMissionDispatch,
+  previewReceiptGuardedMissionDispatch,
+} from "../continuity/dispatch-guard.ts";
+import { assertRecordedComprehensionGate } from "../continuity/gate.ts";
 
 export interface RunEngineOptions {
   goal: string;
@@ -99,6 +133,306 @@ const stubWorkspace = async (): Promise<EngineWorkspace> => ({
   created: true,
 });
 
+const MUTATING_FILESYSTEM_TOOLS: ReadonlySet<string> = new Set([
+  "filesystem.write_file",
+  "filesystem.create_directory",
+  "filesystem.edit_file",
+]);
+
+interface ContinuityExecution {
+  contract: MissionContract;
+  capsule: MissionCapsule;
+  lease: MissionLease;
+  missionRun: MissionRun;
+}
+
+function latestCanonicalCapsule(missionId: string): MissionCapsule {
+  const rows = db.prepare(
+    `SELECT c.capsule_id, c.capsule_sha256 FROM continuity_capsules c
+     WHERE c.mission_id=? AND NOT EXISTS (
+       SELECT 1 FROM continuity_capsules child
+       WHERE child.mission_id=c.mission_id AND child.parent_capsule_id=c.capsule_id
+     )`,
+  ).all(missionId) as Array<{ capsule_id: string; capsule_sha256: string }>;
+  if (rows.length !== 1) throw new Error("continuity: leaf Mission Capsule canonique unique requise");
+  const row = rows[0]!;
+  const capsule = getMissionCapsule(row.capsule_id);
+  if (!capsule || capsule.capsule_sha256 !== row.capsule_sha256
+      || verifyMissionCapsule(capsule).ok !== true) {
+    throw new Error("continuity: hash Mission Capsule invalide");
+  }
+  return capsule;
+}
+
+function assertCapsuleDescendsFrom(capsule: MissionCapsule, ancestorId: string): void {
+  let current: MissionCapsule | null = capsule;
+  const seen = new Set<string>();
+  while (current) {
+    if (current.capsule_id === ancestorId) return;
+    if (seen.has(current.capsule_id)) break;
+    seen.add(current.capsule_id);
+    current = current.parent_capsule_id === null
+      ? null
+      : getMissionCapsule(current.parent_capsule_id);
+  }
+  throw new Error("continuity: Capsule courante hors lignée du Gate");
+}
+
+function assertLeaseHistory(lease: MissionLease): void {
+  const event = db.prepare(
+    `SELECT kind, payload_json, event_sha256 FROM continuity_lease_events
+     WHERE mission_id=? AND run_id=? AND lease_id=? AND fencing_token=?
+       AND kind IN ('ACQUIRED','RENEWED')
+     ORDER BY rowid DESC LIMIT 1`,
+  ).get(lease.mission_id, lease.run_id, lease.lease_id, lease.fencing_token) as
+    | { kind: "ACQUIRED" | "RENEWED"; payload_json: string; event_sha256: string }
+    | undefined;
+  if (!event) throw new Error("continuity: preuve historique de lease absente");
+  const payload = JSON.parse(event.payload_json) as Record<string, JsonValue>;
+  if (event.event_sha256 !== sha256Canonical(payload)
+      || payload.kind !== event.kind
+      || payload.mission_id !== lease.mission_id
+      || payload.run_id !== lease.run_id
+      || payload.lease_id !== lease.lease_id
+      || payload.fencing_token !== lease.fencing_token
+      || payload.expires_at_ms !== lease.expires_at_ms) {
+    throw new Error("continuity: preuve historique de lease incohérente");
+  }
+}
+
+function assertRecoveryGate(
+  missionRun: MissionRun,
+  contract: MissionContract,
+  capsule: MissionCapsule,
+): void {
+  if (missionRun.recovered_from_run_id === null) return;
+  const rows = db.prepare(
+    `SELECT g.gate_result_id, g.recovery_id, g.contract_sha256, g.capsule_id,
+            g.capsule_sha256, g.response_json, g.checks_json, g.passed,
+            g.result_sha256, r.previous_run_id, r.rebuilt_capsule_id,
+            r.rebuilt_capsule_sha256, r.status
+     FROM continuity_gate_results g
+     JOIN continuity_recoveries r ON r.recovery_id=g.recovery_id
+     WHERE g.mission_id=? AND g.run_id=?`,
+  ).all(missionRun.mission_id, missionRun.run_id) as Array<{
+    gate_result_id: string;
+    recovery_id: string;
+    contract_sha256: string;
+    capsule_id: string;
+    capsule_sha256: string;
+    response_json: string;
+    checks_json: string;
+    passed: number;
+    result_sha256: string;
+    previous_run_id: string;
+    rebuilt_capsule_id: string;
+    rebuilt_capsule_sha256: string;
+    status: string;
+  }>;
+  if (rows.length !== 1) throw new Error("continuity: Gate canonique unique requis");
+  const gate = rows[0]!;
+  if (gate.passed !== 1 || gate.status !== "GRANTED"
+      || gate.previous_run_id !== missionRun.recovered_from_run_id
+      || gate.contract_sha256 !== contract.contract_sha256
+      || gate.capsule_id !== gate.rebuilt_capsule_id
+      || gate.capsule_sha256 !== gate.rebuilt_capsule_sha256) {
+    throw new Error("continuity: historique Recovery/Gate incohérent");
+  }
+  const gateCapsule = getMissionCapsule(gate.capsule_id);
+  if (!gateCapsule || gateCapsule.capsule_sha256 !== gate.capsule_sha256) {
+    throw new Error("continuity: Capsule du Gate invalide");
+  }
+  if (gate.gate_result_id !== `gate-${sha256Canonical({
+    recovery_id: gate.recovery_id,
+    run_id: missionRun.run_id,
+    result_sha256: gate.result_sha256,
+  })}`) {
+    throw new Error("continuity: identifiant Gate canonique invalide");
+  }
+  assertRecordedComprehensionGate({
+    mission_id: missionRun.mission_id,
+    contract_sha256: gate.contract_sha256,
+    capsule_id: gate.capsule_id,
+    capsule_sha256: gate.capsule_sha256,
+    response: JSON.parse(gate.response_json) as unknown,
+    checks: JSON.parse(gate.checks_json) as unknown,
+    passed: gate.passed === 1,
+    result_sha256: gate.result_sha256,
+  }, gateCapsule.mission_contract, gateCapsule);
+  assertCapsuleDescendsFrom(capsule, gate.capsule_id);
+  const previous = getMissionRun(missionRun.recovered_from_run_id);
+  if (!previous || previous.mission_id !== missionRun.mission_id
+      || previous.provider !== missionRun.provider || previous.cli !== missionRun.cli
+      || previous.state !== "INTERRUPTED" || previous.access_mode !== "READ_ONLY") {
+    throw new Error("continuity: run Recovery source incohérent");
+  }
+}
+
+function resolveContinuityExecution(missionId: string, projectId: string | null): ContinuityExecution {
+  if (!projectId) throw new Error("continuity: project_id serveur requis");
+  const contract = getActiveMissionContract(missionId);
+  if (!contract || contract.mission_id !== missionId || contract.project_id !== projectId
+      || computeContractSha256(contract) !== contract.contract_sha256) {
+    throw new Error("continuity: Mission Contract actif canonique requis");
+  }
+  const capsule = latestCanonicalCapsule(missionId);
+  if (capsule.mission_id !== missionId || capsule.project_id !== projectId
+      || capsule.contract_id !== contract.contract_id
+      || capsule.contract_sha256 !== contract.contract_sha256) {
+    throw new Error("continuity: Capsule/Contract/mission incohérents");
+  }
+  const lease = getMissionLease(missionId);
+  if (!lease) throw new Error("continuity: write lease required");
+  const missionRun = getMissionRun(lease.run_id);
+  if (!missionRun || missionRun.mission_id !== missionId
+      || missionRun.state !== "ACTIVE" || missionRun.access_mode !== "WRITE"
+      || missionRun.fencing_token !== lease.fencing_token) {
+    throw new Error("continuity: mission run writer actif requis");
+  }
+  const worker = captureWorkerProcessIdentity(process.pid);
+  if (missionRun.worker_pid !== worker.pid || missionRun.worker_start_token !== worker.start_token) {
+    throw new Error("continuity: identité processus writer différente du serveur courant");
+  }
+  assertMissionFence(lease, Date.now());
+  assertLeaseHistory(lease);
+  assertRecoveryGate(missionRun, contract, capsule);
+  return { contract, capsule, lease, missionRun };
+}
+
+function isUnder(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function canonicalProspectivePath(rootPath: string, inputPath: string): string {
+  if (!isAbsolute(inputPath) || inputPath.includes("\0") || inputPath.includes("\\")) {
+    throw new Error("continuity: chemin filesystem absolu canonique requis");
+  }
+  if (inputPath.split("/").includes("..")) {
+    throw new Error("continuity: segment '..' interdit dans le chemin filesystem");
+  }
+  const root = realpathSync.native(rootPath);
+  const lexical = resolve(inputPath);
+  if (!isUnder(root, lexical)) throw new Error("continuity: chemin filesystem hors workspace");
+  let probe = lexical;
+  const suffix: string[] = [];
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) throw new Error("continuity: parent filesystem introuvable");
+    suffix.unshift(basename(probe));
+    probe = parent;
+  }
+  const canonical = resolve(realpathSync.native(probe), ...suffix);
+  if (!isUnder(root, canonical)) throw new Error("continuity: chemin filesystem via symlink hors workspace");
+  return canonical;
+}
+
+function normalizedContractScope(rootPath: string, scope: string): string {
+  if (scope.includes("\0") || scope.includes("\\") || isAbsolute(scope)
+      || scope.split("/").includes("..")) {
+    throw new Error("continuity: entrée contract.scope invalide");
+  }
+  const root = realpathSync.native(rootPath);
+  const canonical = canonicalProspectivePath(root, resolve(root, scope));
+  const rel = relative(root, canonical).split(sep).join("/");
+  return rel === "" ? "." : rel;
+}
+
+function assertFilesystemActionInScope(
+  contract: MissionContract,
+  workspaceRoot: string,
+  toolId: string,
+  args: Record<string, unknown>,
+): void {
+  if (!MUTATING_FILESYSTEM_TOOLS.has(toolId)) return;
+  if (typeof args.path !== "string" || args.path.trim() === "") {
+    throw new Error("continuity: path requis pour une mutation filesystem");
+  }
+  const root = realpathSync.native(workspaceRoot);
+  const candidate = canonicalProspectivePath(root, args.path);
+  const rel = relative(root, candidate).split(sep).join("/") || ".";
+  const allowed = contract.scope.some((scope) => {
+    const normalized = normalizedContractScope(root, scope);
+    return normalized === "." || rel === normalized || rel.startsWith(`${normalized}/`);
+  });
+  if (!allowed) throw new Error("continuity: prochaine action filesystem hors contract.scope");
+}
+
+function capsuleRequest(capsule: MissionCapsule): {
+  tool_id: string;
+  args: Record<string, unknown>;
+  context: { user_id: string; conversation_id: string };
+} {
+  const data = capsule.next_safe_action.data;
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("continuity: next_safe_action invalide");
+  }
+  const request = data as Record<string, unknown>;
+  if (typeof request.tool_id !== "string"
+      || request.args === null || typeof request.args !== "object" || Array.isArray(request.args)
+      || request.context === null || typeof request.context !== "object" || Array.isArray(request.context)) {
+    throw new Error("continuity: requête next_safe_action invalide");
+  }
+  const context = request.context as Record<string, unknown>;
+  if (typeof context.user_id !== "string" || typeof context.conversation_id !== "string") {
+    throw new Error("continuity: contexte next_safe_action invalide");
+  }
+  return {
+    tool_id: request.tool_id,
+    args: request.args as Record<string, unknown>,
+    context: { user_id: context.user_id, conversation_id: context.conversation_id },
+  };
+}
+
+function auditContinuityBoundary(
+  allowed: boolean,
+  missionId: string,
+  execution: ContinuityExecution | null,
+  reason: string,
+): void {
+  insertAuditEvent(
+    allowed ? "continuity.engine.allowed" : "continuity.engine.refused",
+    "continuity",
+    {
+      mission_id: missionId,
+      run_id: execution?.missionRun.run_id ?? null,
+      contract_sha256: execution?.contract.contract_sha256 ?? null,
+      capsule_sha256: execution?.capsule.capsule_sha256 ?? null,
+      fencing_token: execution?.lease.fencing_token ?? null,
+      reason,
+    },
+  );
+}
+
+function assertContinuityDispatchAuthorized(input: {
+  missionId: string;
+  execution: ContinuityExecution;
+  workspace: EngineWorkspace;
+  toolId: string;
+  args: Record<string, unknown>;
+  context: { user_id: string; conversation_id: string };
+}): void {
+  const active = getActiveMissionContract(input.missionId);
+  if (!active || active.contract_id !== input.execution.contract.contract_id
+      || active.contract_sha256 !== input.execution.contract.contract_sha256
+      || computeContractSha256(active) !== active.contract_sha256) {
+    throw new Error("continuity: Mission Contract actif changé pendant le run");
+  }
+  const capsule = latestCanonicalCapsule(input.missionId);
+  if (capsule.project_id !== input.workspace.projectId
+      || capsule.contract_id !== active.contract_id
+      || capsule.contract_sha256 !== active.contract_sha256) {
+    throw new Error("continuity: Capsule courante hors contrat actif");
+  }
+  const expected = capsuleRequest(capsule);
+  const observed = { tool_id: input.toolId, args: input.args, context: input.context };
+  if (canonicalJson(expected as unknown as JsonValue)
+      !== canonicalJson(observed as unknown as JsonValue)) {
+    throw new Error("continuity: dispatch différent de next_safe_action canonique");
+  }
+  assertFilesystemActionInScope(active, input.workspace.repoPath, input.toolId, input.args);
+}
+
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   // PR#3 — resume : réutilise le run en pause (sinon en crée un neuf).
   const existing = opts.resumeRunId ? getEngineRun(opts.resumeRunId) : null;
@@ -123,12 +457,25 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       project_id: opts.projectId ?? null,
       test_mode: opts.testMode === true,
     });
+  let continuityPolicy = resolveEngineContinuityPolicy({
+    missionId: run.id,
+  });
+  let continuityGuardEnabled = continuityPolicy.enforce;
+  let continuityShadowDecision: {
+    allow: boolean;
+    reason: string;
+    wouldDispatch?: boolean;
+  } | null = null;
   insertAuditEvent(existing ? "engine.resume" : "engine.start", "engine", {
     run_id: run.id,
     conversation_id: opts.conversationId,
     goal: opts.goal.slice(0, 300),
     project_id: opts.projectId ?? null,
     test_mode: opts.testMode === true,
+    ...(continuityPolicy.mode === "off" ? {} : {
+      continuity_mode: continuityPolicy.mode,
+      continuity_guard: continuityGuardEnabled,
+    }),
   });
 
   // Bulle de chat unique qui streame la progression du moteur.
@@ -159,11 +506,23 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       log("engine", { run_id: run.id, persist_error: e instanceof Error ? e.message : String(e) });
     }
   };
+  const auditShadowOutcome = (fallbackStatus: string): void => {
+    if (!continuityShadowDecision) return;
+    try {
+      insertAuditEvent("continuity.shadow.outcome", "continuity", {
+        mission_id: run.id,
+        simulated_allow: continuityShadowDecision.allow,
+        actual_status: getEngineRun(run.id)?.status ?? fallbackStatus,
+        decision_applied: false,
+      });
+    } catch { /* shadow telemetry reste fail-open */ }
+  };
   const finish = (status: "done" | "error"): EngineRunRow => {
     try {
       updateMessage(msg.id, { content, status });
     } catch { /* bulle best-effort */ }
     opts.emit({ type: "message.done", messageId: msg.id, status });
+    auditShadowOutcome(status);
     return getEngineRun(run.id) ?? run;
   };
   // PR#3 — fin sur pause d'approbation : la bulle reste lisible ("done"), mais le
@@ -173,6 +532,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       updateMessage(msg.id, { content, status: "done" });
     } catch { /* bulle best-effort */ }
     opts.emit({ type: "message.done", messageId: msg.id, status: "done" });
+    auditShadowOutcome("awaiting_plan_approval");
     return getEngineRun(run.id) ?? run;
   };
 
@@ -234,7 +594,17 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     //    déjà approuvé et fourni via opts.approvedPlan). ──
     let planText = opts.approvedPlan ?? "";
     const conns = opts.participants ?? [];
-    if (!opts.resumeRunId && !opts.testMode && conns.length > 0 && !opts.signal?.aborted) {
+    if (continuityGuardEnabled && !opts.resumeRunId && !opts.testMode
+        && conns.length > 0 && !opts.signal?.aborted) {
+      // Les connecteurs council (dont les CLI) ne sont pas couverts par une
+      // action Capsule/receipt. Aucun appel externe avant la validation du Gate.
+      insertAuditEvent("continuity.engine.plan_skipped", "continuity", {
+        mission_id: run.id,
+        reason: "plan council sans receipt interdit avant validation",
+      });
+    }
+    if (!continuityGuardEnabled && !opts.resumeRunId && !opts.testMode
+        && conns.length > 0 && !opts.signal?.aborted) {
       safeUpdate({ status: "planning", phase: "plan" });
       opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "started" });
       push("🧠 Le council planifie…");
@@ -287,9 +657,85 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     }
 
     // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────
+    // V3.29 : sous mode enforce/canary autorisé, mission/contrat/Capsule/run/lease sont déjà
+    // provisionnés. On valide tout AVANT de rouvrir le clone existant ; jamais
+    // d'auto-création ou de workspaceProvider potentiellement mutateur.
     push("\n📂 Préparation du workspace…");
-    const provider = opts.workspaceProvider ?? (opts.testMode ? stubWorkspace : ensureEngineWorkspace);
-    const ws = await provider({ projectId: opts.projectId, goal: opts.goal, runId: run.id });
+    continuityPolicy = resolveEngineContinuityPolicy({ missionId: run.id });
+    continuityGuardEnabled = continuityPolicy.enforce;
+    let continuityExecution: ContinuityExecution | null = null;
+    let continuityShadowExecution: ContinuityExecution | null = null;
+    let continuityShadowWorkspace: EngineWorkspace | null = null;
+    let ws: EngineWorkspace;
+    if (continuityGuardEnabled) {
+      try {
+        if (opts.dispatch && isReceiptGuardedMissionDispatch(opts.dispatch)) {
+          throw new Error("continuity: double receipt guard refusé");
+        }
+        continuityExecution = resolveContinuityExecution(run.id, run.project_id);
+        ws = await resolveExistingEngineWorkspace({
+          projectId: continuityExecution.contract.project_id,
+          runId: run.id,
+        });
+        const next = capsuleRequest(continuityExecution.capsule);
+        if (next.context.user_id !== "bibi" || next.context.conversation_id !== convId) {
+          throw new Error("continuity: contexte next_safe_action différent du runtime serveur");
+        }
+        assertFilesystemActionInScope(
+          continuityExecution.contract,
+          ws.repoPath,
+          next.tool_id,
+          next.args,
+        );
+        auditContinuityBoundary(true, run.id, continuityExecution, "runtime continuity ready");
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        auditContinuityBoundary(false, run.id, continuityExecution, reason);
+        throw error;
+      }
+    } else {
+      if (continuityPolicy.shadow) {
+        try {
+          if (opts.dispatch && isReceiptGuardedMissionDispatch(opts.dispatch)) {
+            throw new Error("continuity: double receipt guard refusé");
+          }
+          continuityShadowExecution = resolveContinuityExecution(run.id, run.project_id);
+          continuityShadowWorkspace = await resolveExistingEngineWorkspace({
+            projectId: continuityShadowExecution.contract.project_id,
+            runId: run.id,
+          });
+          const next = capsuleRequest(continuityShadowExecution.capsule);
+          if (next.context.user_id !== "bibi" || next.context.conversation_id !== convId) {
+            throw new Error("continuity: contexte next_safe_action différent du runtime serveur");
+          }
+          assertFilesystemActionInScope(
+            continuityShadowExecution.contract,
+            continuityShadowWorkspace.repoPath,
+            next.tool_id,
+            next.args,
+          );
+          continuityShadowDecision = { allow: true, reason: "runtime continuity ready" };
+        } catch (error) {
+          continuityShadowExecution = null;
+          continuityShadowWorkspace = null;
+          continuityShadowDecision = {
+            allow: false,
+            reason: error instanceof Error ? error.message : String(error),
+          };
+        }
+        try {
+          insertAuditEvent("continuity.shadow.guard_decision", "continuity", {
+            mission_id: run.id,
+            project_id: run.project_id,
+            simulated_allow: continuityShadowDecision.allow,
+            simulated_reason: continuityShadowDecision.reason,
+            decision_applied: false,
+          });
+        } catch { /* shadow telemetry reste fail-open */ }
+      }
+      const provider = opts.workspaceProvider ?? (opts.testMode ? stubWorkspace : ensureEngineWorkspace);
+      ws = await provider({ projectId: opts.projectId, goal: opts.goal, runId: run.id });
+    }
     safeUpdate({ project_id: ws.projectId, status: "executing", phase: "execute" });
     push(` ${ws.created ? "workspace créé" : "projet ciblé"} : \`${ws.slug}\`\n`);
 
@@ -315,7 +761,124 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       return finish("error");
     }
 
-    prepareAgentWorkspace(convId, ws.repoPath);
+    const rawDispatch = opts.dispatch ?? (opts.testMode ? mockDispatch : dispatchTool);
+    let effectiveDispatch: LoopDispatchFn | undefined;
+    if (continuityExecution) {
+      const enforcedExecution = continuityExecution;
+      effectiveDispatch = createReceiptGuardedMissionDispatch({
+        mission_id: run.id,
+        run_id: enforcedExecution.missionRun.run_id,
+        dispatch: rawDispatch,
+        authorize: (toolId, args, context) => {
+          assertContinuityDispatchAuthorized({
+            missionId: run.id,
+            execution: enforcedExecution,
+            workspace: ws,
+            toolId,
+            args,
+            context,
+          });
+        },
+      });
+    } else if (continuityPolicy.shadow) {
+      const simulatedExecution = continuityShadowExecution;
+      effectiveDispatch = async (toolId, args, context) => {
+        let decision = continuityShadowDecision ?? {
+          allow: false,
+          reason: "continuity: runtime guard non évalué",
+        };
+        if (simulatedExecution && continuityShadowWorkspace) {
+          try {
+            const currentExecution = resolveContinuityExecution(run.id, run.project_id);
+            if (currentExecution.contract.contract_id !== simulatedExecution.contract.contract_id
+                || currentExecution.contract.contract_sha256 !== simulatedExecution.contract.contract_sha256
+                || currentExecution.missionRun.run_id !== simulatedExecution.missionRun.run_id) {
+              throw new Error("continuity: autorité runtime changée pendant le run");
+            }
+            const currentWorkspace = await resolveExistingEngineWorkspace({
+              projectId: currentExecution.contract.project_id,
+              runId: run.id,
+            });
+            const preview = previewReceiptGuardedMissionDispatch({
+              mission_id: run.id,
+              run_id: simulatedExecution.missionRun.run_id,
+              tool_id: toolId,
+              args,
+              context,
+              authorize: () => {
+                assertContinuityDispatchAuthorized({
+                  missionId: run.id,
+                  execution: simulatedExecution,
+                  workspace: currentWorkspace,
+                  toolId,
+                  args,
+                  context,
+                });
+              },
+            });
+            decision = {
+              allow: preview.allow,
+              reason: preview.reason,
+              wouldDispatch: preview.would_dispatch,
+            };
+          } catch (error) {
+            decision = {
+              allow: false,
+              reason: error instanceof Error ? error.message : String(error),
+            };
+          }
+        }
+        continuityShadowDecision = decision;
+        try {
+          insertAuditEvent("continuity.shadow.dispatch_decision", "continuity", {
+            mission_id: run.id,
+            tool_id: toolId,
+            simulated_allow: decision.allow,
+            simulated_reason: decision.reason,
+            simulated_would_dispatch: decision.wouldDispatch ?? false,
+            decision_applied: false,
+          });
+        } catch { /* shadow telemetry reste fail-open */ }
+        try {
+          const actual = decision.allow && decision.wouldDispatch !== false
+            ? await runInShadowGatewayContext({
+              conversationId: context.conversation_id,
+              tool: toolId,
+              args,
+              effect: () => rawDispatch(toolId, args, context),
+            })
+            : await rawDispatch(toolId, args, context);
+          try {
+            insertAuditEvent("continuity.shadow.dispatch_comparison", "continuity", {
+              mission_id: run.id,
+              tool_id: toolId,
+              simulated_allow: decision.allow,
+              simulated_would_dispatch: decision.wouldDispatch ?? false,
+              actual_dispatch_called: true,
+              actual_ok: actual.ok,
+              decision_applied: false,
+            });
+          } catch { /* shadow telemetry reste fail-open */ }
+          return actual;
+        } catch (error) {
+          try {
+            insertAuditEvent("continuity.shadow.dispatch_comparison", "continuity", {
+              mission_id: run.id,
+              tool_id: toolId,
+              simulated_allow: decision.allow,
+              simulated_would_dispatch: decision.wouldDispatch ?? false,
+              actual_dispatch_called: true,
+              actual_ok: false,
+              actual_threw: true,
+              decision_applied: false,
+            });
+          } catch { /* shadow telemetry reste fail-open */ }
+          throw error;
+        }
+      };
+    }
+
+    prepareAgentWorkspace(convId, ws.repoPath, "WRITE");
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: "started" });
     push(`\n🤖 L'agent (${driver.model}) travaille…\n`);
 
@@ -346,7 +909,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       signal: opts.signal,
       maxIterations: opts.maxAgentIterations,
       toolSpecs: opts.testMode ? undefined : buildEngineToolSpecs(),
-      dispatch: opts.testMode ? mockDispatch : opts.dispatch,
+      dispatch: effectiveDispatch ?? (opts.testMode ? mockDispatch : opts.dispatch),
       recorder: dbRecorder(agRun.id),
       onToolEvent: (e) => {
         const label = e.tool_id ?? e.fn_name;
@@ -358,12 +921,27 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: execOk ? "done" : "error" });
     if (result.final_text) push(`\n\n${result.final_text}`);
 
+    // Sous continuity, seule la next_safe_action canonique est autorisée à
+    // muter le workspace et elle vient d'être receiptée par effectiveDispatch.
+    // VERIFY peut exécuter le repo sur un bind RW, AUTO-FIX redéclenche l'agent,
+    // et la collecte du diff fait `git add -A` : ces chemins restent donc
+    // fermés tant qu'ils ne sont pas eux-mêmes modélisés comme actions Capsule.
+    if (continuityExecution && execOk) {
+      insertAuditEvent("continuity.engine.post_dispatch_skipped", "continuity", {
+        mission_id: run.id,
+        run_id: continuityExecution.missionRun.run_id,
+        skipped_phases: ["verify", "autofix", "diff", "review", "delivery"],
+        reason: "actions post-dispatch sans receipt interdites",
+      });
+      push("\n\n🔒 Continuity : phases post-dispatch non receiptées désactivées.");
+    }
+
     // ── PHASE 2.5 — VERIFY + AUTO-FIX (4.1) : lance les tests/build, et si rouge,
     //    re-exécute l'agent avec la sortie d'échec → re-verify, borné
     //    (engine.autofix.max_attempts, défaut 2). « Itère jusqu'au vert ». La
     //    livraison reste gatée par Bibi ; chaque tour de fix est borné par le
     //    kill-switch coût (6.A.1). ──
-    if (!opts.testMode && execOk && isVerifyEnabled()) {
+    if (!continuityExecution && !opts.testMode && execOk && isVerifyEnabled()) {
       opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "started" });
       push("\n\n🧪 Vérification (tests/build)…");
       try {
@@ -384,7 +962,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
               signal: opts.signal,
               maxIterations: opts.maxAgentIterations,
               toolSpecs: buildEngineToolSpecs(),
-              dispatch: opts.dispatch,
+              dispatch: effectiveDispatch ?? opts.dispatch,
               recorder: dbRecorder(fixRun.id),
               onToolEvent: (e) => {
                 const label = e.tool_id ?? e.fn_name;
@@ -427,7 +1005,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     // ── PHASE 3 — REVUE (council) + PHASE 4 — LIVRAISON (patch). Seulement si
     //    l'exécution a réussi. testMode = pas de diff/patch réel. ──
     let patchId: string | null = null;
-    if (!opts.testMode && execOk) {
+    if (!continuityExecution && !opts.testMode && execOk) {
       let diff = "";
       let diffFailed = false;
       try {
