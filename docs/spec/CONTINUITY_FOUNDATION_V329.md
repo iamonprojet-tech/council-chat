@@ -69,16 +69,22 @@ Packs remain out of scope.
   continuity IDs from an untrusted client.
 - Each write dispatch reloads the latest canonical Capsule and authorizes only
   its exact `next_safe_action`, under the active Contract hash and an unexpired
-  write lease. Every authorization and refusal is appended to the audit chain;
-  a continuity refusal is terminal for the agentic loop.
+  write lease. The complete lease fence is revalidated again immediately before
+  the guarded external dispatch. Every authorization and refusal is appended to
+  the audit chain; a continuity refusal is terminal for the agentic loop.
 - V3.29 continuity runtime authorizes one Capsule leaf action. Council planning
   is skipped before that boundary, and verify, autofix, diff, review and delivery
   are skipped afterwards because they are not receipt-modelled actions. Direct
   gateway calls using the engine conversation are refused unless they execute
   inside the receipt guard's internal authorization context.
 - Checkpoint bytes are written, synced, renamed and re-read before a finalized DB
-  row can become the mission head.
+  row can become the mission head. Each checkpoint has its own transactionally
+  bound audit event; that event's row cursor and the checkpoint creation date,
+  never those of the source Capsule, are stored in the hashed checkpoint payload.
 - A quarantined checkpoint never becomes a promoted head.
+- A destructive operation starts only with a used high-risk confirmation whose
+  valid signature binds the exact operation/idempotency key, mission, action
+  type and ID, canonical target and user.
 - Completed action receipts are replayed without re-execution. A crash after an
   opaque external effect but before its receipt is `UNKNOWN` and quarantined;
   V3.29 does not claim impossible exactly-once semantics for that case.

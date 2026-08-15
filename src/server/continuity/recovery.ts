@@ -462,10 +462,14 @@ function reconcileInterruptedOperations(input: {
 function assertPostCheckpointWindowRecoverable(
   previous: MissionCapsule,
   stopProof: StopProof,
+  checkpointCursor = previous.source_event_cursor,
 ): number {
+  if (!Number.isSafeInteger(checkpointCursor) || checkpointCursor < previous.source_event_cursor) {
+    throw new Error("recovery: curseur checkpoint incohérent avec la Capsule");
+  }
   const events = db.prepare(
     "SELECT id, kind, actor, payload_json, rowid FROM audit_events WHERE rowid>? ORDER BY rowid ASC",
-  ).all(previous.source_event_cursor) as unknown as Array<{
+  ).all(checkpointCursor) as unknown as Array<{
     id: string;
     kind: string;
     actor: string;
@@ -512,15 +516,23 @@ function assertPostCheckpointWindowRecoverable(
     }
     throw new Error(`recovery: événement post-checkpoint non réconcilié (${event.kind})`);
   }
-  return events.at(-1)?.rowid ?? previous.source_event_cursor;
+  return events.at(-1)?.rowid ?? checkpointCursor;
 }
 
-function rebuildCapsule(previous: MissionCapsule, stopProof: StopProof): MissionCapsule {
+function rebuildCapsule(
+  previous: MissionCapsule,
+  stopProof: StopProof,
+  checkpointCursor: number,
+): MissionCapsule {
   const contract = getActiveMissionContract(previous.mission_id);
   if (!contract || contract.contract_id !== previous.contract_id) {
     throw new Error("recovery: contrat actif différent du checkpoint");
   }
-  const cursor = assertPostCheckpointWindowRecoverable(previous, stopProof);
+  const cursor = assertPostCheckpointWindowRecoverable(
+    previous,
+    stopProof,
+    Math.max(previous.source_event_cursor, checkpointCursor),
+  );
   const stopPayload: JsonValue = {
     method: stopProof.method,
     mission_id: stopProof.mission_id,
@@ -1059,7 +1071,7 @@ export function beginSameCliRecovery(input: {
       checkpoint_capsule_id: verified.checkpoint.capsule_id,
       head_generation: head.head_generation,
     });
-    rebuilt = rebuildCapsule(previousCapsule, stopProof);
+    rebuilt = rebuildCapsule(previousCapsule, stopProof, verified.checkpoint.source_event_cursor);
     saveMissionCapsule(rebuilt);
   } catch (error) {
     quarantineRecoveryHead({

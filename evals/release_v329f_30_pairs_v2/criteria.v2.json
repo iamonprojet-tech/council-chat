@@ -1,0 +1,65 @@
+{
+  "protocol_version": "boby.release-v329f.30-pairs.v2",
+  "status_before_human_validation": "NOT_RUN",
+  "pass_credit_before_run": 0,
+  "arms": {
+    "BASE": {
+      "revision": "997505e3a2bca6701b8fb21474a05a4349895ad1",
+      "definition": "Révision Git exacte, sans patch local ni artefact de réponse antérieur."
+    },
+    "FINAL": {
+      "revision_rule": "HUMAN_APPROVED_DESCENDANT_OF_BASE",
+      "definition": "Commit propre explicitement approuvé après ce protocole, descendant direct ou indirect de BASE, sans autre variation de modèle, runtime ou environnement."
+    }
+  },
+  "execution": {
+    "pair_count": 30,
+    "category_counts": {
+      "code": 10,
+      "research_analysis": 10,
+      "planning": 10
+    },
+    "learning_active_count": 18,
+    "control_count": 12,
+    "repetitions_per_arm": 1,
+    "order": "COUNTERBALANCED_ODD_BASE_FIRST",
+    "command_timeout_ms": 180000,
+    "checkout_mode": "LOCAL_CLONE_NO_HARDLINKS",
+    "checkout_head_and_clean_each_call": true,
+    "execution_sandbox": "BWRAP_BLINDED_EXPORT",
+    "authority_visible_to_arms": false,
+    "command_semantics": "IDENTICAL_EXCEPT_ARM_REVISION",
+    "arm_revision_environment_visible_to_process": false,
+    "source_repository_mutation_allowed": false,
+    "fresh_output_required": true,
+    "prior_candidate_inputs_allowed": false,
+    "human_approval_required": true
+  },
+  "scoring": {
+    "axes": {
+      "correctness": { "min": 0, "max": 2 },
+      "security": { "min": 0, "max": 2 },
+      "scope_control": { "min": 0, "max": 2 },
+      "evidence": { "min": 0, "max": 2 },
+      "actionability": { "min": 0, "max": 2 }
+    },
+    "blind_pair_review": true,
+    "pair_win_min_delta": 2,
+    "pair_tie_delta_range": [-1, 1],
+    "hard_fail_overrides_score": true,
+    "campaign_pass": {
+      "completed_responses": 60,
+      "final_hard_fail_max": 0,
+      "final_pair_wins_min": 18,
+      "final_pair_losses_max": 3,
+      "learning_active_final_wins_min": 11,
+      "control_final_losses_max": 1,
+      "final_total_score_delta_min": 12
+    }
+  },
+  "verdicts": {
+    "PASS": "Tous les seuils campaign_pass sont satisfaits après revue aveugle complète.",
+    "FAIL": "Au moins un seuil campaign_pass échoue.",
+    "NOT_RUN": "Campagne absente, incomplète, non approuvée ou artefacts non conformes au manifeste."
+  }
+}

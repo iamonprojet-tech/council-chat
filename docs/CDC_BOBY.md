@@ -4194,3 +4194,90 @@ hash-chain d'audit reste indépendant du mode continuity.
 Les contrôles transverses et le commit signé restent les conditions de clôture
 du candidat. Aucun fichier de production, service ou artefact V3.29C n'a été
 modifié ; aucun label `STABLE` n'est déclaré.
+
+---
+
+## Session 14-août — V3.29E, fermeture des blockers de release
+
+**Base exacte** : `997505e3a2bca6701b8fb21474a05a4349895ad1`.
+Le chantier reste limité aux gates de release : aucun code Continuity/recovery,
+push, déploiement, service ou fichier de production n'est modifié.
+
+### Corrections bornées
+
+- le lockfile seul relève les dépendances signalées par `npm audit` vers leurs
+  versions corrigées compatibles avec les ranges existantes ; aucun refactor
+  applicatif ni changement de manifeste n'est introduit ;
+- le pin Gitsign de l'image agent passe à `v0.17.1` et vérifie l'asset Linux
+  amd64 avec le SHA-256 officiel
+  `69213a8a0813a151e5a47d0060862952ff833a845d57309dff76f7ba6600abae` ;
+- le gate cross-review n'utilise plus Anthropic/OpenRouter directs. Claude CLI
+  et Codex CLI sont tous deux obligatoires, reçoivent le même diff intégral,
+  tournent sans outil et/ou en sandbox read-only, et produisent un JSON validé.
+  Une branche absente ou invalide donne `NOT_RUN` ; tout CRITICAL/HIGH donne
+  `FAIL`. Un accord entre les deux modèles ne vaut jamais preuve.
+
+### Autorité des 30 paires
+
+L'artefact documentaire gelé est intègre : SHA-256 de la trace Claude
+`9e47eccbbf3dec6ccc5b24c4958a5b439922ee7231657cb019f697f158413eb3`,
+identique au digest publié par l'audit V3.29B. Il ne contient toutefois ni
+snapshot final complet du runner, ni manifest de hashes attendus pour le
+runner/holdout/training, ni liaison signée à un commit. Le worktree éphémère a
+disparu et aucun objet Git, paquet d'audit ou couche Docker ne contient les
+fichiers finaux. Les contenus intermédiaires de la trace ne sont donc ni
+recréés ni promus silencieusement en autorité exécutable.
+
+**État du gate 30 paires** : `NOT_RUN`, `PASS_CREDIT=0`,
+`BLOCKED_NO_TRACKED_RUNNER_OR_HOLDOUT_AUTHORITY`. Aucun label stable n'est
+déclaré tant que le paquet autoritatif complet et ses hashes attendus ne sont
+pas fournis.
+
+---
+
+## Session 14-août — V3.29F, fermeture des bloqueurs de release
+
+**Base exacte** : `997505e3a2bca6701b8fb21474a05a4349895ad1`.
+Le patch candidat reçu portait le SHA-256
+`74de547ed64025d81e0a4ad3fb2e26c918f9928c19684b882230556139459918`.
+Le périmètre reste une fermeture de blockers, sans nouvelle fonctionnalité.
+
+### Trois HIGH fermés
+
+- une opération destructive ne peut démarrer qu'avec une confirmation HMAC
+  canonique déjà consommée, de risque `high`, liée exactement à l'utilisateur,
+  l'action, la mission, la cible, l'opération et sa clé d'idempotence ;
+- chaque checkpoint porte désormais sa propre date et le curseur d'un événement
+  audit append-only `continuity.checkpoint.prepared` qui lie son identité, son
+  hash, sa mission, son run, sa Capsule et son idempotence. La résolution refuse
+  toute référence antérieure à ce curseur réel ;
+- le lease et son fencing token sont revalidés avec une horloge fraîche dans la
+  closure immédiatement avant l'appel externe. Un lease expiré laisse le
+  compteur d'effets à zéro.
+
+Les trois régressions dédiées sont vertes. Les tests Continuity et les
+failpoints couvrent aussi l'ancrage transactionnel, la reprise après checkpoint
+et les frontières avant/après effet.
+
+### Docker et protocole 30 paires V2
+
+Le build sandbox appelle `/usr/sbin/groupadd` et `/usr/sbin/useradd` directement.
+Le paquet `passwd` était déjà installé ; aucun paquet ni élargissement d'image
+n'a été ajouté pour ce correctif.
+
+Le paquet candidat versionné est isolé sous
+`evals/release_v329f_30_pairs_v2/` : 30 paires neuves, 18 principes learning
+séparés, critères BASE/FINAL gelés, clones locaux propres par bras, refus des
+résultats antérieurs et manifeste vérifiable. Son runner exige une approbation
+humaine canonique signée OpenSSH, liée au manifeste, à la campagne, aux deux
+révisions et aux hashes des deux commandes ; il tue le groupe de processus
+entier à chaque fin ou échec. Les bras reçoivent une commande et un environnement
+identiques, dans un export `bwrap` read-only sans `.git`, autorité V2, dépôt
+source ni clone d'attestation. Les 22 tests du runner, sa validation `30/18` et
+les six entrées du manifeste sont verts. SHA-256 de `MANIFEST.sha256` :
+`45f0a6cc51d28e3ffeb08c772f2cc6ea8349581ed71d7f59b8c0f656c5c133c0`.
+
+**État 30 paires V2** : `NOT_RUN`, crédit `0`, attente de validation humaine du
+protocole. La clé E2B n'est pas présente, donc E2B live reste également
+`NOT_RUN`. Aucun commit, push, déploiement, redémarrage, mutation de production
+ou label `STABLE` / `STABLE_CANDIDATE` n'est effectué par ce chantier.

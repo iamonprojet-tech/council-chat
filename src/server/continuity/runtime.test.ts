@@ -12,7 +12,11 @@ import { test } from "node:test";
 import { db, insertAuditEvent, verifyAuditChain } from "../db.ts";
 import { createEngineRun } from "../engine/store.ts";
 import { runWorkspaceVerify } from "../engine/verify_step.ts";
-import { consumeApprovedConfirm, decideConfirm } from "../mcp/gateway/human_confirm.ts";
+import {
+  consumeApprovedConfirm,
+  createPendingConfirm,
+  decideConfirm,
+} from "../mcp/gateway/human_confirm.ts";
 import { completeMissionAction, failMissionAction, prepareMissionAction } from "./action-receipt.ts";
 import {
   compileMissionCapsule,
@@ -79,6 +83,7 @@ import {
 import { listRunLifecycleEvents } from "./run-lifecycle.ts";
 import { parseSemanticAuditSuggestion, semanticAuditor } from "./semantic-auditor.ts";
 import { recordShadowEvent } from "./shadow.ts";
+import { resolveCanonicalSource } from "./source-reference.ts";
 import { recordProcessExitStopProof } from "./stop-proof.ts";
 import {
   buildFinalMissionProofPack,
@@ -828,6 +833,233 @@ test("checkpoint: finalisation atomique, hash vérifié et reprise idempotente",
   const corrupted = verifyCheckpoint(checkpoint.checkpoint_id, fixture.workspaceRoot, fixture.continuityRoot);
   assert.equal(corrupted.ok, false);
   assert.match(corrupted.ok ? "" : corrupted.reason, /manifeste fichiers incohérent/);
+});
+
+test("checkpoint: la référence porte la date et le curseur réels de création", () => {
+  const fixture = createFixture();
+  const laterEvent = insertAuditEvent("continuity.checkpoint.fixture", "continuity.test", {
+    mission_id: fixture.missionId,
+  });
+  const realCursor = (db.prepare(
+    "SELECT rowid FROM audit_events WHERE id=?",
+  ).get(laterEvent.id) as { rowid: number }).rowid;
+  const checkpointMs = Date.parse(laterEvent.ts) + 1_000;
+  const lease = acquireMissionLease({
+    run_id: fixture.runId,
+    now_ms: checkpointMs - 100,
+    ttl_ms: 10_000,
+    previous_writer_stopped: false,
+  });
+  const checkpoint = createAtomicCheckpoint({
+    lease,
+    clock: () => checkpointMs,
+    capsule_id: fixture.capsule.capsule_id,
+    workspace_root: fixture.workspaceRoot,
+    continuity_root: fixture.continuityRoot,
+    modified_file_paths: ["state.txt"],
+    artifact_manifest: [],
+    current_diff: [],
+    tests_executed: [],
+    errors: [],
+    decision_candidates: [],
+    requested_status: "CLEAN",
+    idempotency_scope: "checkpoint-real-provenance",
+  });
+
+  assert.ok(checkpoint.source_event_cursor > realCursor);
+  assert.equal(checkpoint.created_at, new Date(checkpointMs).toISOString());
+  assert.notEqual(checkpoint.created_at, fixture.capsule.created_at);
+  assert.equal(checkpoint.payload.source_event_cursor, checkpoint.source_event_cursor);
+  assert.equal(checkpoint.payload.created_at, checkpoint.created_at);
+  const anchor = db.prepare(
+    "SELECT kind, actor, payload_json FROM audit_events WHERE rowid=?",
+  ).get(checkpoint.source_event_cursor) as {
+    kind: string;
+    actor: string;
+    payload_json: string;
+  };
+  assert.equal(anchor.kind, "continuity.checkpoint.prepared");
+  assert.equal(anchor.actor, "continuity.checkpoint");
+  assert.deepEqual(JSON.parse(anchor.payload_json), {
+    checkpoint_id: checkpoint.checkpoint_id,
+    checkpoint_sha256: checkpoint.checkpoint_sha256,
+    mission_id: fixture.missionId,
+    run_id: fixture.runId,
+    capsule_id: fixture.capsule.capsule_id,
+    capsule_sha256: fixture.capsule.capsule_sha256,
+    source_event_cursor: checkpoint.source_event_cursor,
+    idempotency_key: checkpoint.idempotency_key,
+    created_at: checkpoint.created_at,
+  });
+  assert.throws(
+    () => resolveCanonicalSource(
+      { checkpoint_id: checkpoint.checkpoint_id },
+      "verified_state",
+      {
+        mission_id: fixture.missionId,
+        project_id: fixture.projectId,
+        source_event_cursor: realCursor,
+      },
+    ),
+    /checkpoint_id après cursor/,
+  );
+  const resolved = resolveCanonicalSource(
+    { checkpoint_id: checkpoint.checkpoint_id },
+    "verified_state",
+    {
+      mission_id: fixture.missionId,
+      project_id: fixture.projectId,
+      source_event_cursor: checkpoint.source_event_cursor,
+    },
+  );
+  assert.equal(resolved.status, "VERIFIED");
+
+  const retry = createAtomicCheckpoint({
+    lease,
+    clock: () => checkpointMs,
+    capsule_id: fixture.capsule.capsule_id,
+    workspace_root: fixture.workspaceRoot,
+    continuity_root: fixture.continuityRoot,
+    modified_file_paths: ["state.txt"],
+    artifact_manifest: [],
+    current_diff: [],
+    tests_executed: [],
+    errors: [],
+    decision_candidates: [],
+    requested_status: "CLEAN",
+    idempotency_scope: "checkpoint-real-provenance",
+  });
+  assert.equal(retry.checkpoint_id, checkpoint.checkpoint_id);
+  assert.equal((db.prepare(
+    `SELECT COUNT(*) AS count FROM audit_events
+     WHERE kind='continuity.checkpoint.prepared'
+       AND json_extract(payload_json, '$.idempotency_key')=?`,
+  ).get(checkpoint.idempotency_key) as { count: number }).count, 1);
+});
+
+test("checkpoint: un curseur Capsule antérieur à l'événement d'existence est refusé", () => {
+  const fixture = createFixture();
+  const lease = acquireInitialLease(fixture);
+  const prior = db.prepare(
+    "SELECT kind FROM audit_events WHERE rowid=?",
+  ).get(fixture.capsule.source_event_cursor) as { kind: string };
+  assert.notEqual(prior.kind, "continuity.checkpoint.prepared");
+  const createdAt = iso(50);
+  const mission = db.prepare("SELECT status FROM engine_runs WHERE id=?").get(fixture.missionId) as
+    { status: string };
+  const fileBytes = readFileSync(fixture.filePath);
+  const payload = {
+    schema_version: "boby.checkpoint.v1",
+    mission_id: fixture.missionId,
+    run_id: fixture.runId,
+    seq: 1,
+    previous_checkpoint_id: null,
+    previous_head_generation: 0,
+    lease: { lease_id: lease.lease_id, fencing_token: lease.fencing_token },
+    mission_state: mission.status,
+    capsule: { capsule_id: fixture.capsule.capsule_id, capsule_sha256: fixture.capsule.capsule_sha256 },
+    modified_files: [{
+      relative_path: "state.txt",
+      sha256: createHash("sha256").update(fileBytes).digest("hex"),
+      byte_size: fileBytes.byteLength,
+    }],
+    artifact_manifest: [],
+    current_diff: [],
+    tests_executed: [],
+    errors: [],
+    decision_candidates: [],
+    next_safe_action: JSON.parse(
+      canonicalJson(fixture.capsule.next_safe_action as unknown as JsonValue),
+    ) as JsonValue,
+    status: "DIRTY_RECOVERABLE",
+    source_event_cursor: fixture.capsule.source_event_cursor,
+    created_at: createdAt,
+  } satisfies Record<string, JsonValue>;
+  const checkpointSha256 = sha256Canonical(payload);
+  const checkpointId = `checkpoint-${checkpointSha256}`;
+  const blob = Buffer.from(canonicalJson({ checkpoint_sha256: checkpointSha256, payload }), "utf8");
+  const blobSha256 = createHash("sha256").update(blob).digest("hex");
+  const storageRelpath = `blobs/${checkpointSha256}.json`;
+  mkdirSync(join(fixture.continuityRoot, "blobs"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(fixture.continuityRoot, storageRelpath), blob, { mode: 0o600 });
+  db.prepare(
+    `INSERT INTO continuity_checkpoints
+       (checkpoint_id, mission_id, run_id, seq, previous_checkpoint_id,
+        lease_id, fencing_token, capsule_id, capsule_sha256, source_event_cursor,
+        status, storage_state, payload_json, checkpoint_sha256, blob_sha256,
+        storage_relpath, idempotency_key, created_at, finalized_at, abandoned_reason)
+     VALUES (?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, 'DIRTY_RECOVERABLE', 'FINALIZED',
+             ?, ?, ?, ?, ?, ?, ?, NULL)`,
+  ).run(
+    checkpointId,
+    fixture.missionId,
+    fixture.runId,
+    lease.lease_id,
+    lease.fencing_token,
+    fixture.capsule.capsule_id,
+    fixture.capsule.capsule_sha256,
+    fixture.capsule.source_event_cursor,
+    canonicalJson(payload),
+    checkpointSha256,
+    blobSha256,
+    storageRelpath,
+    sha256Canonical({ mission_id: fixture.missionId, scope: "legacy-capsule-cursor" }),
+    createdAt,
+    createdAt,
+  );
+
+  const verification = verifyCheckpoint(
+    checkpointId,
+    fixture.workspaceRoot,
+    fixture.continuityRoot,
+  );
+  assert.equal(verification.ok, false);
+  assert.match(verification.ok ? "" : verification.reason, /ancrage audit checkpoint incohérent/);
+
+  const headCursor = (db.prepare(
+    "SELECT COALESCE(MAX(rowid), 0) AS cursor FROM audit_events",
+  ).get() as { cursor: number }).cursor;
+  assert.ok(headCursor >= fixture.capsule.source_event_cursor);
+  assert.throws(
+    () => resolveCanonicalSource(
+      { checkpoint_id: checkpointId },
+      "verified_state",
+      {
+        mission_id: fixture.missionId,
+        project_id: fixture.projectId,
+        source_event_cursor: headCursor,
+      },
+    ),
+    /ancrage audit incohérent/,
+  );
+});
+
+test("dispatch: un lease expiré juste avant l'effet interdit tout appel externe", async () => {
+  const fixture = createFixture();
+  acquireInitialLease(fixture);
+  let clockCalls = 0;
+  let effectCalls = 0;
+  const dispatch = createReceiptGuardedMissionDispatch({
+    mission_id: fixture.missionId,
+    run_id: fixture.runId,
+    action_id: fixture.capsule.next_safe_action.id,
+    clock: () => {
+      clockCalls += 1;
+      return clockCalls === 1 ? BASE_MS + 100 : BASE_MS + 1_001;
+    },
+    dispatch: async () => {
+      effectCalls += 1;
+      return { ok: true, data: { effect_calls: effectCalls } };
+    },
+  });
+
+  const result = await dispatch("fs.write", {}, {
+    user_id: "bibi-test",
+    conversation_id: fixture.missionId,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /lease absent, expiré ou obsolète/);
+  assert.equal(effectCalls, 0);
 });
 
 test("checkpoint: interruption avant promotion ne crée pas de fausse tête et retry finalise une fois", () => {
@@ -1642,6 +1874,89 @@ test("journal d'opérations: taxonomie fermée et transitions durables", () => {
   });
   assert.equal(committed.state, "COMMITTED");
   assert.equal(getOperation(committed.operation_id)?.operation_id, committed.operation_id);
+});
+
+test("journal d'opérations: approbation destructive liée à mission, action, cible et utilisateur", () => {
+  const fixture = createFixture();
+  const lease = acquireInitialLease(fixture);
+  const target = {
+    action_id: "action-delete-fixture",
+    tool_id: "filesystem.delete",
+    args: { path: "state.txt" },
+    context: {
+      user_id: "bibi-test",
+      conversation_id: fixture.missionId,
+    },
+  } satisfies Record<string, JsonValue>;
+  const prepared = prepareOperation({
+    project_id: fixture.projectId,
+    mission_id: fixture.missionId,
+    run_id: fixture.runId,
+    lease,
+    idempotency_key: nextId("operation-destructive-binding"),
+    action_type: "filesystem.delete",
+    target,
+    precondition_hashes: { capsule_sha256: fixture.capsule.capsule_sha256 },
+    now_ms: BASE_MS + 10,
+    prepared_at: iso(10),
+    capabilities: { irreversible: true },
+  });
+  const exactBinding = {
+    operation_id: prepared.operation.operation_id,
+    idempotency_key: prepared.operation.idempotency_key,
+    mission_id: fixture.missionId,
+    action_id: target.action_id,
+    action_type: prepared.operation.action_type,
+    target,
+    user_id: target.context.user_id,
+  };
+  const mismatches = [
+    { ...exactBinding, mission_id: "mission-other" },
+    { ...exactBinding, action_id: "action-other" },
+    { ...exactBinding, target: { ...target, args: { path: "other.txt" } } },
+    { ...exactBinding, user_id: "user-other" },
+    { ...exactBinding, operation_id: "operation-other" },
+    { ...exactBinding, idempotency_key: "idempotency-other" },
+    { ...exactBinding, action_type: "filesystem.move" },
+  ];
+
+  for (const [index, args] of mismatches.entries()) {
+    const approval = createPendingConfirm({
+      user_id: index === 3 ? "user-other" : "bibi-test",
+      tool_id: "filesystem.delete",
+      args,
+      risk_level: "high",
+      reason: `test mismatch ${index}`,
+    });
+    assert.equal(decideConfirm(approval.id, approval.user_id, "approved").ok, true);
+    assert.equal(consumeApprovedConfirm(approval.id, approval.user_id).ok, true);
+    assert.throws(() => startOperation({
+      operation_id: prepared.operation.operation_id,
+      lease,
+      now_ms: BASE_MS + 20 + index,
+      started_at: iso(20 + index),
+      human_approval_id: approval.id,
+    }), /approbation humaine liée/);
+    assert.equal(getOperation(prepared.operation.operation_id)?.state, "PREPARED");
+  }
+
+  const approval = createPendingConfirm({
+    user_id: "bibi-test",
+    tool_id: "filesystem.delete",
+    args: exactBinding,
+    risk_level: "high",
+    reason: "test exact destructive binding",
+  });
+  assert.equal(decideConfirm(approval.id, "bibi-test", "approved").ok, true);
+  assert.equal(consumeApprovedConfirm(approval.id, "bibi-test").ok, true);
+  const started = startOperation({
+    operation_id: prepared.operation.operation_id,
+    lease,
+    now_ms: BASE_MS + 30,
+    started_at: iso(30),
+    human_approval_id: approval.id,
+  });
+  assert.equal(started.state, "STARTED");
 });
 
 test("journal d'opérations: PREPARED interdit CLEAN et la libération du lease", () => {
@@ -3241,8 +3556,32 @@ test("recovery Capsule lineage: une tête avancée hors du rebuilt est quarantin
   payload.seq = source.seq + 1;
   payload.previous_checkpoint_id = head.current_checkpoint_id;
   payload.previous_head_generation = head.head_generation;
+  const createdAt = iso(2_500);
+  const idempotencyKey = sha256Canonical({
+    mission_id: fixture.missionId,
+    scope: "off-recovery-lineage",
+  });
+  const sourceEventCursor = (db.prepare(
+    "SELECT COALESCE(MAX(rowid), 0) + 1 AS cursor FROM audit_events",
+  ).get() as { cursor: number }).cursor;
+  payload.source_event_cursor = sourceEventCursor;
+  payload.created_at = createdAt;
   const checkpointSha256 = sha256Canonical(payload);
   const checkpointId = `checkpoint-${checkpointSha256}`;
+  const anchor = insertAuditEvent("continuity.checkpoint.prepared", "continuity.checkpoint", {
+    checkpoint_id: checkpointId,
+    checkpoint_sha256: checkpointSha256,
+    mission_id: fixture.missionId,
+    run_id: source.run_id,
+    capsule_id: source.capsule_id,
+    capsule_sha256: source.capsule_sha256,
+    source_event_cursor: sourceEventCursor,
+    idempotency_key: idempotencyKey,
+    created_at: createdAt,
+  });
+  assert.equal((db.prepare(
+    "SELECT rowid FROM audit_events WHERE id=?",
+  ).get(anchor.id) as { rowid: number }).rowid, sourceEventCursor);
   const blob = Buffer.from(canonicalJson({ checkpoint_sha256: checkpointSha256, payload }), "utf8");
   const blobSha256 = createHash("sha256").update(blob).digest("hex");
   const storageRelpath = `blobs/${checkpointSha256}.json`;
@@ -3269,15 +3608,15 @@ test("recovery Capsule lineage: une tête avancée hors du rebuilt est quarantin
     source.fencing_token,
     source.capsule_id,
     source.capsule_sha256,
-    source.source_event_cursor,
+    sourceEventCursor,
     source.status,
     canonicalJson(payload),
     checkpointSha256,
     blobSha256,
     storageRelpath,
-    sha256Canonical({ mission_id: fixture.missionId, scope: "off-recovery-lineage" }),
-    source.created_at,
-      iso(2_500),
+    idempotencyKey,
+    createdAt,
+    createdAt,
     );
   } finally {
     db.exec(checkpointRunGuardSql);

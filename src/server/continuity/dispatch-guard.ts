@@ -456,7 +456,10 @@ export function createReceiptGuardedMissionDispatch(input: {
         conversationId: context.conversation_id,
         tool: toolId,
         args,
-        effect: () => input.dispatch(toolId, args, context),
+        effect: () => {
+          assertMissionFence(lease, clock());
+          return input.dispatch(toolId, args, context);
+        },
       });
       runLabFailpoint(input.lab_failpoint, "after_effect_before_observed");
       const canonicalResult = JSON.parse(canonicalJson(result as unknown as JsonValue)) as JsonValue;

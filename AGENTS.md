@@ -126,12 +126,15 @@ confirmation humaine** (sauf override Bibi écrit).
 Pour qu'un changement soit considéré **terminé**, exécuter dans l'ordre :
 
 1. `pre-commit run --all-files` → 0 erreur.
-2. `gitleaks detect --no-git --staged` → 0 leak.
+2. `gitleaks git --staged --redact .` → 0 leak.
 3. `semgrep --config=p/security-audit --error <fichiers>` → 0 HIGH/CRITICAL.
 4. `make test` → vert.
 5. **Cross-model review** si le diff touche du code sensible (auth, crypto,
    safety/ASI, SQL/ORM, parsing d'input externe, exec de subprocess) :
-   `./scripts/cross-review.sh` → 0 finding CRITICAL.
+   `./scripts/cross-review.sh --base <SHA40>` → revues Claude CLI et Codex CLI
+   toutes deux `COMPLETED`, sorties JSON structurées valides, 0 finding
+   CRITICAL/HIGH. Les deux CLI sont confinés en lecture seule et un accord entre
+   modèles ne constitue jamais une preuve indépendante.
 6. Commit signé via `gitsign` (config locale, phase 10).
 7. Conventional Commit **sans** trailer `Co-authored-by:` (décision Bibi 6-juin :
    aucune signature IA sur son GitHub — cf §4).
@@ -203,7 +206,7 @@ pip-audit                              # Python
 npm audit --audit-level=high           # Node
 
 # Cross-model review (code sensible) :
-./scripts/cross-review.sh
+./scripts/cross-review.sh --base <SHA40>
 
 # Tests + lint + sécu :
 make security && make test
@@ -268,9 +271,12 @@ que la mémoire est encore vraie dans le code actuel.
    `WIP — work in progress`.
 2. **Branches `feat/*` ou `chore/*`** : une IA = une branche = un scope clair.
    Ne pas modifier la branche d'une autre IA sans coordination.
-3. **Reviews croisées** : `claude /code-review`, `codex review --base main`,
-   `agy -p "review du diff actuel..."`. Finding sur le code d'une autre IA →
-   ouvrir une PR fix (ou commit fix direct si tu as la branche).
+3. **Reviews croisées de release** : `./scripts/cross-review.sh --base <SHA40>`
+   exécute obligatoirement Claude CLI et Codex CLI, en lecture seule, sur le
+   même diff intégral et avec un schéma commun. Toute exécution manquante, sortie
+   invalide ou finding CRITICAL/HIGH ferme le gate. Un accord entre IA ne vaut
+   jamais preuve. Finding sur le code d'une autre IA → ouvrir une PR fix (ou
+   commit fix direct si tu as la branche).
 4. **Mettre à jour AGENTS.md** si une décision technique structurante est
    prise (convention, exception au workflow, nouveau garde-fou).
 
@@ -278,9 +284,9 @@ que la mémoire est encore vraie dans le code actuel.
 
 ## Métadonnées
 
-- Version : 2.0
-- Date : 2026-05-27
+- Version : 2.1
+- Date : 2026-08-14
 - Maintenu par : tous les agents IA, en respectant les règles ci-dessus.
-- Versions tools de référence (au 2026-05-27) : gitleaks v8.21.2,
-  trufflehog v3.86.1, gitsign v0.12.0, semgrep configs `p/default` +
+- Versions tools de référence (au 2026-08-14) : gitleaks v8.21.2,
+  trufflehog v3.86.1, gitsign v0.17.1, semgrep configs `p/default` +
   `p/security-audit` + `p/secrets`, jaegertracing/all-in-one:1.62.

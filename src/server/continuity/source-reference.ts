@@ -597,45 +597,80 @@ function resolveCheckpoint(
   ).get();
   if (!table) throw new Error(`checkpoint_id non supporté avant migration runtime: ${reference.checkpoint_id}`);
   const row = db.prepare(
-    `SELECT checkpoint_id, mission_id, status, storage_state, payload_json,
-            checkpoint_sha256, created_at
+    `SELECT checkpoint_id, mission_id, run_id, status, storage_state, payload_json,
+            checkpoint_sha256, blob_sha256, storage_relpath, capsule_id, capsule_sha256,
+            source_event_cursor, idempotency_key, created_at
      FROM continuity_checkpoints WHERE checkpoint_id=?`,
   ).get(reference.checkpoint_id) as {
     checkpoint_id: string;
     mission_id: string;
+    run_id: string;
     status: string;
     storage_state: string;
     payload_json: string;
     checkpoint_sha256: string;
+    blob_sha256: string;
+    storage_relpath: string;
+    capsule_id: string;
+    capsule_sha256: string;
+    source_event_cursor: number;
+    idempotency_key: string;
     created_at: string;
   } | undefined;
   if (!row || row.mission_id !== context.mission_id || row.storage_state !== "FINALIZED"
       || row.status === "DIRTY_QUARANTINED" || !isSha256(row.checkpoint_sha256)) {
     throw new Error(`checkpoint_id non vérifié: ${reference.checkpoint_id}`);
   }
+  if (!Number.isSafeInteger(row.source_event_cursor) || row.source_event_cursor < 1) {
+    throw new Error(`checkpoint_id ${row.checkpoint_id}: curseur réel invalide`);
+  }
+  if (row.source_event_cursor > context.source_event_cursor) {
+    throw new Error(`checkpoint_id après cursor: ${row.checkpoint_id}`);
+  }
+  assertAuditSnapshot(context.source_event_cursor);
   const payload = parseObject(row.payload_json, `checkpoint ${row.checkpoint_id}`);
   if (sha256Canonical(payload as unknown as JsonValue) !== row.checkpoint_sha256
       || row.checkpoint_id !== `checkpoint-${row.checkpoint_sha256}`) {
     throw new Error(`checkpoint_id ${row.checkpoint_id}: hash logique incorrect`);
   }
-  const storage = db.prepare(
-    "SELECT blob_sha256, storage_relpath, capsule_id, capsule_sha256 FROM continuity_checkpoints WHERE checkpoint_id=?",
-  ).get(row.checkpoint_id) as {
-    blob_sha256: string;
-    storage_relpath: string;
-    capsule_id: string;
-    capsule_sha256: string;
+  if (payload.source_event_cursor !== row.source_event_cursor || payload.created_at !== row.created_at) {
+    throw new Error(`checkpoint_id ${row.checkpoint_id}: provenance logique incohérente`);
+  }
+  const anchor = db.prepare(
+    `SELECT kind, actor, payload_json, event_hash FROM audit_events WHERE rowid=?`,
+  ).get(row.source_event_cursor) as {
+    kind: string;
+    actor: string;
+    payload_json: string;
+    event_hash: string | null;
+  } | undefined;
+  const expectedAnchor = {
+    checkpoint_id: row.checkpoint_id,
+    checkpoint_sha256: row.checkpoint_sha256,
+    mission_id: row.mission_id,
+    run_id: row.run_id,
+    capsule_id: row.capsule_id,
+    capsule_sha256: row.capsule_sha256,
+    source_event_cursor: row.source_event_cursor,
+    idempotency_key: row.idempotency_key,
+    created_at: row.created_at,
   };
+  if (!anchor || anchor.kind !== "continuity.checkpoint.prepared"
+      || anchor.actor !== "continuity.checkpoint" || !isSha256(anchor.event_hash)
+      || canonicalJson(parseObject(anchor.payload_json, `ancrage checkpoint ${row.checkpoint_id}`) as JsonValue)
+        !== canonicalJson(expectedAnchor as unknown as JsonValue)) {
+    throw new Error(`checkpoint_id ${row.checkpoint_id}: ancrage audit incohérent`);
+  }
   const rootValue = process.env.BOBY_CONTINUITY_ROOT;
   if (!rootValue) throw new Error(`checkpoint_id ${row.checkpoint_id}: racine continuity absente`);
   const root = realpathSync.native(rootValue);
-  const blobPath = resolve(root, storage.storage_relpath);
+  const blobPath = resolve(root, row.storage_relpath);
   if (!blobPath.startsWith(root + sep) || realpathSync.native(blobPath) !== blobPath
       || !lstatSync(blobPath).isFile() || lstatSync(blobPath).isSymbolicLink()) {
     throw new Error(`checkpoint_id ${row.checkpoint_id}: blob invalide`);
   }
   const blob = readFileSync(blobPath);
-  if (createHash("sha256").update(blob).digest("hex") !== storage.blob_sha256) {
+  if (createHash("sha256").update(blob).digest("hex") !== row.blob_sha256) {
     throw new Error(`checkpoint_id ${row.checkpoint_id}: hash blob incorrect`);
   }
   const envelope = JSON.parse(blob.toString("utf8")) as { checkpoint_sha256?: unknown; payload?: unknown };
@@ -645,8 +680,8 @@ function resolveCheckpoint(
   }
   const capsule = db.prepare(
     "SELECT capsule_sha256 FROM continuity_capsules WHERE capsule_id=?",
-  ).get(storage.capsule_id) as { capsule_sha256: string } | undefined;
-  if (!capsule || capsule.capsule_sha256 !== storage.capsule_sha256) {
+  ).get(row.capsule_id) as { capsule_sha256: string } | undefined;
+  if (!capsule || capsule.capsule_sha256 !== row.capsule_sha256) {
     throw new Error(`checkpoint_id ${row.checkpoint_id}: Capsule incohérente`);
   }
   return {

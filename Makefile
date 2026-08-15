@@ -31,8 +31,9 @@ security: ## Scan sécu complet (gitleaks + trufflehog + semgrep + audit deps)
 	@echo "=== pip-audit ===" && if [ -f requirements.txt ] || [ -f pyproject.toml ]; then test -x "$(PIPAUDIT)" || { echo "pip-audit absent"; exit 1; }; $(PIPAUDIT); fi
 	@echo "=== npm audit ===" && if [ -f package.json ]; then npm audit --audit-level=high; fi
 
-cross-review: ## Review du dernier commit via Claude API
-	@./scripts/cross-review.sh
+cross-review: ## Review read-only structurée via Claude CLI + Codex CLI (BASE_SHA=<SHA40>)
+	@test -n "$(BASE_SHA)" || { echo "BASE_SHA=<SHA40> requis" >&2; exit 2; }
+	@./scripts/cross-review.sh --base "$(BASE_SHA)"
 
 observability: ## Démarre la stack OTel (Jaeger all-in-one)
 	docker compose -f infra/observability/docker-compose.yml up -d

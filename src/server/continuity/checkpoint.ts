@@ -16,9 +16,15 @@ import {
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-import { db } from "../db.ts";
+import {
+  beginAuditJsonlBuffering,
+  db,
+  discardAuditJsonlBuffer,
+  flushAuditJsonlBuffer,
+  insertAuditEvent,
+} from "../db.ts";
 import { getMissionCapsule, isCapsuleAncestor, type MissionCapsule } from "./capsule.ts";
-import { canonicalJson, compareCodeUnits, sha256Canonical, type JsonValue } from "./canonical.ts";
+import { canonicalJson, compareCodeUnits, isSha256, sha256Canonical, type JsonValue } from "./canonical.ts";
 import { assertMissionContractComplete, getActiveMissionContract } from "./contract.ts";
 import { assertMissionFence, type MissionLease } from "./lease.ts";
 
@@ -88,13 +94,16 @@ function sha256Bytes(bytes: Uint8Array): string {
 }
 
 function withImmediate<T>(database: DatabaseSync, operation: () => T): T {
-  database.exec("BEGIN IMMEDIATE");
+  beginAuditJsonlBuffering();
   try {
+    database.exec("BEGIN IMMEDIATE");
     const value = operation();
     database.exec("COMMIT");
+    flushAuditJsonlBuffer();
     return value;
   } catch (error) {
-    database.exec("ROLLBACK");
+    if (database.isTransaction) database.exec("ROLLBACK");
+    discardAuditJsonlBuffer();
     throw error;
   }
 }
@@ -354,7 +363,8 @@ export function createAtomicCheckpoint(input: {
   });
 
   const prepared = withImmediate(db, () => {
-    assertMissionFence(input.lease, clock(), db);
+    const checkpointNowMs = clock();
+    assertMissionFence(input.lease, checkpointNowMs, db);
     assertRecoveryCapsuleLineage(
       input.lease.mission_id,
       input.lease.run_id,
@@ -384,6 +394,10 @@ export function createAtomicCheckpoint(input: {
       | { status: string }
       | undefined;
     if (!mission) throw new Error("checkpoint: mission canonique introuvable");
+    const createdAt = existing?.created_at ?? new Date(checkpointNowMs).toISOString();
+    const sourceEventCursor = existing?.source_event_cursor ?? (db.prepare(
+      "SELECT COALESCE(MAX(rowid), 0) + 1 AS cursor FROM audit_events",
+    ).get() as { cursor: number }).cursor;
     const payload = {
       schema_version: "boby.checkpoint.v1",
       mission_id: input.lease.mission_id,
@@ -413,7 +427,8 @@ export function createAtomicCheckpoint(input: {
         canonicalJson(capsule.next_safe_action as unknown as JsonValue),
       ) as JsonValue,
       status,
-      created_at: capsule.created_at,
+      source_event_cursor: sourceEventCursor,
+      created_at: createdAt,
     } satisfies Record<string, JsonValue>;
     const checkpointSha256 = sha256Canonical(payload);
     const checkpointId = `checkpoint-${checkpointSha256}`;
@@ -428,6 +443,23 @@ export function createAtomicCheckpoint(input: {
         throw new Error("checkpoint: conflit d'idempotence");
       }
       return { row: existing, blob };
+    }
+    const anchor = insertAuditEvent("continuity.checkpoint.prepared", "continuity.checkpoint", {
+      checkpoint_id: checkpointId,
+      checkpoint_sha256: checkpointSha256,
+      mission_id: input.lease.mission_id,
+      run_id: input.lease.run_id,
+      capsule_id: capsule.capsule_id,
+      capsule_sha256: capsule.capsule_sha256,
+      source_event_cursor: sourceEventCursor,
+      idempotency_key: idempotencyKey,
+      created_at: createdAt,
+    });
+    const anchorCursor = (db.prepare(
+      "SELECT rowid FROM audit_events WHERE id=?",
+    ).get(anchor.id) as { rowid: number }).rowid;
+    if (anchorCursor !== sourceEventCursor) {
+      throw new Error("checkpoint: curseur d'ancrage audit incohérent");
     }
     db.prepare(
       `INSERT INTO continuity_checkpoints
@@ -446,14 +478,14 @@ export function createAtomicCheckpoint(input: {
       input.lease.fencing_token,
       capsule.capsule_id,
       capsule.capsule_sha256,
-      capsule.source_event_cursor,
+      sourceEventCursor,
       status,
       canonicalJson(payload),
       checkpointSha256,
       blobSha256,
       storageRelpath,
       idempotencyKey,
-      capsule.created_at,
+      createdAt,
     );
     return {
       row: db.prepare("SELECT * FROM continuity_checkpoints WHERE checkpoint_id=?")
@@ -539,6 +571,37 @@ export function verifyCheckpoint(
     if (sha256Canonical(checkpoint.payload) !== checkpoint.checkpoint_sha256
         || checkpoint.checkpoint_id !== `checkpoint-${checkpoint.checkpoint_sha256}`) {
       return { ok: false, reason: "hash checkpoint incorrect" };
+    }
+    if (checkpoint.payload.source_event_cursor !== checkpoint.source_event_cursor
+        || checkpoint.payload.created_at !== checkpoint.created_at) {
+      return { ok: false, reason: "provenance checkpoint incohérente" };
+    }
+    // Fail-closed: BASE ancre le curseur Capsule, antérieur à l'existence du
+    // checkpoint. Seul `continuity.checkpoint.prepared` est un événement d'existence.
+    const anchor = db.prepare(
+      "SELECT kind, actor, payload_json, event_hash FROM audit_events WHERE rowid=?",
+    ).get(checkpoint.source_event_cursor) as {
+      kind: string;
+      actor: string;
+      payload_json: string;
+      event_hash: string | null;
+    } | undefined;
+    const expectedAnchor = {
+      checkpoint_id: checkpoint.checkpoint_id,
+      checkpoint_sha256: checkpoint.checkpoint_sha256,
+      mission_id: checkpoint.mission_id,
+      run_id: checkpoint.run_id,
+      capsule_id: checkpoint.capsule_id,
+      capsule_sha256: checkpoint.capsule_sha256,
+      source_event_cursor: checkpoint.source_event_cursor,
+      idempotency_key: checkpoint.idempotency_key,
+      created_at: checkpoint.created_at,
+    };
+    if (!anchor || anchor.kind !== "continuity.checkpoint.prepared"
+        || anchor.actor !== "continuity.checkpoint" || !isSha256(anchor.event_hash)
+        || canonicalJson(JSON.parse(anchor.payload_json) as JsonValue)
+          !== canonicalJson(expectedAnchor as unknown as JsonValue)) {
+      return { ok: false, reason: "ancrage audit checkpoint incohérent" };
     }
     const blobPath = resolve(root, checkpoint.storage_relpath);
     if (blobPath !== root && !blobPath.startsWith(root + sep)) return { ok: false, reason: "chemin blob hors racine" };

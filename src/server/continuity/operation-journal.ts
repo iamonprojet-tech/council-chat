@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { db } from "../db.ts";
+import { verifyArgsSignature } from "../mcp/gateway/human_confirm.ts";
 import { canonicalJson, sha256Canonical, type JsonValue } from "./canonical.ts";
 import { assertMissionFence, type MissionLease } from "./lease.ts";
 
@@ -251,6 +252,62 @@ function requireOperationLease(
   }
 }
 
+function assertDestructiveApproval(
+  operation: DurableOperation,
+  approvalId: string,
+  database: DatabaseSync,
+): void {
+  const context = operation.target.context;
+  const actionId = operation.target.action_id;
+  if (context === null || typeof context !== "object" || Array.isArray(context)
+      || typeof context.user_id !== "string" || context.user_id.trim() === ""
+      || typeof actionId !== "string" || actionId.trim() === "") {
+    throw new Error("operation DESTRUCTIVE: approbation humaine liée invalide");
+  }
+  const approval = database.prepare(
+    `SELECT user_id, tool_id, args_json, risk_level, status
+     FROM tools_pending_confirm WHERE id=?`,
+  ).get(approvalId) as {
+    user_id: string;
+    tool_id: string;
+    args_json: string;
+    risk_level: string;
+    status: string;
+  } | undefined;
+  if (!approval || approval.status !== "used" || approval.risk_level !== "high"
+      || approval.user_id !== context.user_id || approval.tool_id !== operation.action_type) {
+    throw new Error("operation DESTRUCTIVE: approbation humaine liée invalide");
+  }
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(approval.args_json);
+  } catch {
+    throw new Error("operation DESTRUCTIVE: approbation humaine liée invalide");
+  }
+  if (envelope === null || typeof envelope !== "object" || Array.isArray(envelope)) {
+    throw new Error("operation DESTRUCTIVE: approbation humaine liée invalide");
+  }
+  const args = (envelope as { args?: unknown }).args;
+  const signature = (envelope as { sig?: unknown }).sig;
+  if (args === null || typeof args !== "object" || Array.isArray(args)
+      || typeof signature !== "string"
+      || !verifyArgsSignature(args as Record<string, unknown>, signature)) {
+    throw new Error("operation DESTRUCTIVE: approbation humaine liée invalide");
+  }
+  const expected = {
+    operation_id: operation.operation_id,
+    idempotency_key: operation.idempotency_key,
+    mission_id: operation.mission_id,
+    action_id: actionId,
+    action_type: operation.action_type,
+    target: operation.target,
+    user_id: context.user_id,
+  };
+  if (canonicalJson(args as JsonValue) !== canonicalJson(expected as unknown as JsonValue)) {
+    throw new Error("operation DESTRUCTIVE: approbation humaine liée invalide");
+  }
+}
+
 export function startOperation(input: {
   operation_id: string;
   lease: MissionLease;
@@ -267,10 +324,7 @@ export function startOperation(input: {
       if (!input.human_approval_id) {
         throw new Error("operation DESTRUCTIVE: approbation humaine explicite requise");
       }
-      const approval = database.prepare(
-        "SELECT 1 AS present FROM tools_pending_confirm WHERE id=? AND status='used'",
-      ).get(input.human_approval_id);
-      if (!approval) throw new Error("operation DESTRUCTIVE: approbation humaine canonique absente");
+      assertDestructiveApproval(operation, input.human_approval_id, database);
     }
     const updated = database.prepare(
       `UPDATE continuity_operations SET state='STARTED', started_at=?, failure_reason=NULL
