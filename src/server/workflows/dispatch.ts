@@ -11,6 +11,7 @@
 // dupliqué dans executor.ts ET routes_v2.ts → footgun si Bibi ajoute une
 // intégration live et n'en patche qu'une.
 
+import { resolveContinuityMissionId } from "../continuity/policy.ts";
 import { insertAuditEvent } from "../db.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import {
@@ -39,11 +40,23 @@ export interface DispatchResult {
 export interface DispatchCtx {
   user_id: string;
   conversation_id: string;
+  /** Identité Continuity typée. Absente → résolution legacy `engine:`. */
+  mission_id?: string;
 }
 
 /** true si `server_id` est un serveur connu de la gateway MCP. */
 export function isGatewayServer(server_id: string): boolean {
   return listKnownServers().some((id) => id === server_id);
+}
+
+function continuityIdentityError(ctx: DispatchCtx): string | null {
+  const resolved = resolveContinuityMissionId(ctx);
+  return resolved.ok ? null : resolved.reason;
+}
+
+function resolvedMissionId(ctx: DispatchCtx): string | null {
+  const resolved = resolveContinuityMissionId(ctx);
+  return resolved.ok ? resolved.mission_id : null;
 }
 
 /**
@@ -57,19 +70,24 @@ export async function dispatchToServer(
   args: Record<string, unknown>,
   ctx: DispatchCtx,
 ): Promise<DispatchResult> {
+  const identityError = continuityIdentityError(ctx);
+  if (identityError) {
+    return { ok: false, terminal: true, error: identityError };
+  }
   // 1. Live integrations → integrations service.
   if (LIVE_INTEGRATIONS.has(server_id)) {
     const continuityCheck = consumeReceiptGuardedEngineDispatchContextCheck({
       conversationId: ctx.conversation_id,
       tool: tool_id,
       args,
+      mission_id: ctx.mission_id,
     });
     const continuityError = continuityCheck.error;
     if (continuityError) {
       let audited = true;
       try {
         insertAuditEvent("continuity.dispatch.refused", "continuity", {
-          mission_id: ctx.conversation_id.slice("engine:".length),
+          mission_id: resolvedMissionId(ctx),
           run_id: null,
           action_id: null,
           tool_id,
@@ -116,6 +134,7 @@ export async function dispatchToServer(
       tool: tool_id,
       args,
       conversationId: ctx.conversation_id,
+      mission_id: ctx.mission_id,
     });
     return { ok: r.body.ok, data: r.body.data, error: r.body.error };
   }
@@ -135,6 +154,10 @@ export async function dispatchTool(
   args: Record<string, unknown>,
   ctx: DispatchCtx,
 ): Promise<DispatchResult> {
+  const identityError = continuityIdentityError(ctx);
+  if (identityError) {
+    return { ok: false, terminal: true, error: identityError };
+  }
   const entry = getEntry(tool_id);
   if (!entry) {
     return { ok: false, error: `tool ${tool_id} not in registry` };

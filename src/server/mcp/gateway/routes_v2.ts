@@ -51,6 +51,7 @@ import {
   continuityGatewayContextError,
 } from "./gateway.ts";
 import type { McpServerId } from "./types.ts";
+import { resolveContinuityMissionId } from "../../continuity/policy.ts";
 import { insertAuditEvent } from "../../db.ts";
 // Brief 1 v0.90.0 / Codex BLOQUANT — bridge dispatcher → integrations service.
 // Permet à /api/tools/invoke de router slack.*, telegram.*, pennylane.*
@@ -263,7 +264,10 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       const continuityEntry = getEntry(b.tool_id);
       if (continuityEntry && LIVE_INTEGRATIONS.has(continuityEntry.server_id)) {
         insertAuditEvent("continuity.dispatch.refused", "continuity", {
-          mission_id: b.conversation_id.slice("engine:".length),
+          mission_id: (() => {
+            const resolved = resolveContinuityMissionId({ conversation_id: b.conversation_id });
+            return resolved.ok ? resolved.mission_id : null;
+          })(),
           run_id: null,
           action_id: null,
           tool_id: b.tool_id,
@@ -363,7 +367,10 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       });
       if (continuityCheck.error) {
         insertAuditEvent("continuity.dispatch.refused", "continuity", {
-          mission_id: b.conversation_id.slice("engine:".length),
+          mission_id: (() => {
+            const resolved = resolveContinuityMissionId({ conversation_id: b.conversation_id });
+            return resolved.ok ? resolved.mission_id : null;
+          })(),
           run_id: null,
           action_id: null,
           tool_id: b.tool_id,

@@ -39,6 +39,7 @@ import {
   rejectOperation,
   startOperation,
 } from "../../continuity/operation-journal.ts";
+import { CONTINUITY_IDENTITY_MISMATCH } from "../../continuity/policy.ts";
 import { dispatchToServer } from "../../workflows/dispatch.ts";
 import { storeCredential } from "./credentials.ts";
 import {
@@ -764,6 +765,86 @@ test("gateway continuity: enforce/canary refusent, shadow observe et off reste i
     process.env.BOBY_CONTINUITY_MODE = "off";
     delete process.env.BOBY_CONTINUITY_CANARY_PROJECTS;
     delete process.env.BOBY_CONTINUITY_CANARY_MISSIONS;
+    adapter.call = originalCall;
+    adapter.isConnected = originalIsConnected;
+  }
+});
+
+test("gateway continuity: identités typée et legacy divergentes refusent avant policy et effet", async () => {
+  const adapter = getAdapter("tavily");
+  assert.ok(adapter);
+  const originalCall = adapter.call;
+  const originalIsConnected = adapter.isConnected;
+  let effects = 0;
+  adapter.isConnected = () => true;
+  adapter.call = async () => {
+    effects += 1;
+    return { ok: true, data: { effect: effects } };
+  };
+  const args = { query: "identity conflict" };
+  const previous = process.env.BOBY_CONTINUITY_MODE;
+  process.env.BOBY_CONTINUITY_MODE = "off";
+  try {
+    const conflictConv = "engine:legacy-id";
+    setServerStateForConv(conflictConv, "tavily", {
+      enabled: true,
+      grantedScopes: ["web:read"],
+    });
+    const denied = await callTool({
+      server: "tavily",
+      tool: "tavily.search",
+      args,
+      conversationId: conflictConv,
+      mission_id: "typed-id",
+    });
+    assert.equal(denied.status, 403);
+    assert.match(denied.body.error ?? "", new RegExp(CONTINUITY_IDENTITY_MISMATCH));
+    assert.equal(effects, 0, "aucun effet adapter avant le refus d'identité");
+
+    const equalConv = "engine:same-id";
+    setServerStateForConv(equalConv, "tavily", {
+      enabled: true,
+      grantedScopes: ["web:read"],
+    });
+    const equal = await callTool({
+      server: "tavily",
+      tool: "tavily.search",
+      args,
+      conversationId: equalConv,
+      mission_id: "same-id",
+    });
+    assert.equal(equal.status, 200, "identités égales: chemin inchangé");
+    assert.equal(effects, 1);
+
+    setServerStateForConv("conv-typed-only", "tavily", {
+      enabled: true,
+      grantedScopes: ["web:read"],
+    });
+    const typedOnly = await callTool({
+      server: "tavily",
+      tool: "tavily.search",
+      args,
+      conversationId: "conv-typed-only",
+      mission_id: "typed-only",
+    });
+    assert.equal(typedOnly.status, 200, "mission_id typé seul: chemin inchangé");
+    assert.equal(effects, 2);
+
+    setServerStateForConv("engine:legacy-only", "tavily", {
+      enabled: true,
+      grantedScopes: ["web:read"],
+    });
+    const legacyOnly = await callTool({
+      server: "tavily",
+      tool: "tavily.search",
+      args,
+      conversationId: "engine:legacy-only",
+    });
+    assert.equal(legacyOnly.status, 200, "legacy seul: chemin inchangé");
+    assert.equal(effects, 3);
+  } finally {
+    if (previous === undefined) delete process.env.BOBY_CONTINUITY_MODE;
+    else process.env.BOBY_CONTINUITY_MODE = previous;
     adapter.call = originalCall;
     adapter.isConnected = originalIsConnected;
   }

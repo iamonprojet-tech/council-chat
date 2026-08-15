@@ -39,6 +39,8 @@ export interface ToolCallRequest {
   args: Record<string, unknown>;
   /** Identifiant de la conversation (pour scope lookup). */
   conversationId: string;
+  /** Identité Continuity typée. Absente → résolution legacy `engine:`. */
+  mission_id?: string;
 }
 
 export interface ToolCallResult {

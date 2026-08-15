@@ -5,7 +5,7 @@ process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-engine-run-tes
 process.env.BOBY_LOG_DIR = "/tmp";
 
 const { runEngine } = await import("./run_engine.ts");
-const { getEngineContinuityMode, resolveEngineContinuityPolicy } = await import("./config.ts");
+const { getEngineContinuityMode, resolveEngineContinuityPolicy } = await import("../continuity/policy.ts");
 const { _resetForTest, getEngineRun, createEngineRun, updateEngineRun } = await import("./store.ts");
 const { createConversation, db, setSetting } = await import("../db.ts");
 import type { ServerEvent } from "../protocol.ts";

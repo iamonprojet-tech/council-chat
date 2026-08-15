@@ -13,7 +13,7 @@ process.env.BOBY_GATEWAY_KEY = "d".repeat(64);
 process.env.BOBY_CONTINUITY_MODE = "enforce";
 
 const { runEngine } = await import("./run_engine.ts");
-const { resolveEngineContinuityPolicy } = await import("./config.ts");
+const { resolveEngineContinuityPolicy } = await import("../continuity/policy.ts");
 const { cloneWorkspaceForRun, engineConvId } = await import("./workspace_context.ts");
 const { createEngineRun, updateEngineRun } = await import("./store.ts");
 const { ensureRepoExists } = await import("../projects/workspace.ts");

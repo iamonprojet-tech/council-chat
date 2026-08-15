@@ -23,6 +23,7 @@
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { createPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import { resolveContinuityMissionId } from "../continuity/policy.ts";
 import { dispatchTool, type DispatchCtx, type DispatchResult } from "../workflows/dispatch.ts";
 import { buildToolSpecs, type ToolSpecBundle } from "./tool_specs.ts";
 import type { ToolDriver } from "./driver.ts";
@@ -101,6 +102,8 @@ export interface RunAgenticLoopOptions {
   goal: string;
   user_id: string;
   conversation_id: string;
+  /** Identité Continuity typée. Absente → résolution legacy `engine:`. */
+  mission_id?: string;
   driver: ToolDriver;
   maxIterations?: number;
   maxToolCalls?: number;
@@ -119,6 +122,8 @@ export interface RunAgenticLoopOptions {
 export interface ResumeOptions {
   user_id: string;
   conversation_id: string;
+  /** Identité Continuity typée. Absente → résolution legacy `engine:`. */
+  mission_id?: string;
   driver: ToolDriver;
   /** Transcript persisté (messages OpenAI) au moment de la pause. */
   messages: Messages;
@@ -239,6 +244,7 @@ interface LoopState {
 interface DriveDeps {
   user_id: string;
   conversation_id: string;
+  mission_id?: string;
   driver: ToolDriver;
   bundle: ToolSpecBundle;
   dispatch: LoopDispatchFn;
@@ -330,7 +336,7 @@ async function executeApprovedCall(
   deps: DriveDeps,
 ): Promise<string | null> {
   const iteration = state.iteration;
-  const ctx: DispatchCtx = { user_id: deps.user_id, conversation_id: deps.conversation_id };
+  const ctx: DispatchCtx = buildDispatchCtx(deps);
   const tool_id = deps.bundle.reverseMap.get(tc.name) ?? null;
   const isFlat = deps.bundle.flatFns?.has(tc.name) ?? false;
   const argRes = extractArgs(tc.arguments, isFlat);
@@ -459,7 +465,7 @@ async function processQueueHead(
 
   // Dispatch réel (self-healing). La tête a été décomptée → executeApprovedCall
   // ne re-décompte pas ; on dispatche directement ici.
-  const ctx: DispatchCtx = { user_id: deps.user_id, conversation_id: deps.conversation_id };
+  const ctx: DispatchCtx = buildDispatchCtx(deps);
   let obs: DispatchResult;
   try {
     obs = await deps.dispatch(tool_id, args, ctx);
@@ -684,10 +690,23 @@ function terminal(
   };
 }
 
+function buildDispatchCtx(deps: DriveDeps): DispatchCtx {
+  const resolved = resolveContinuityMissionId({
+    mission_id: deps.mission_id,
+    conversation_id: deps.conversation_id,
+  });
+  return {
+    user_id: deps.user_id,
+    conversation_id: deps.conversation_id,
+    mission_id: resolved.ok ? (resolved.mission_id ?? undefined) : deps.mission_id,
+  };
+}
+
 function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
   return {
     user_id: opts.user_id,
     conversation_id: opts.conversation_id,
+    mission_id: opts.mission_id,
     driver: opts.driver,
     bundle: opts.toolSpecs ?? buildToolSpecs((opts as RunAgenticLoopOptions).toolCap),
     dispatch: opts.dispatch ?? dispatchTool,

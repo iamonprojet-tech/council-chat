@@ -20,7 +20,7 @@ import {
   auditRequest,
 } from "./audit.ts";
 import { insertAuditEvent } from "../../db.ts";
-import { resolveEngineContinuityPolicy } from "../../engine/config.ts";
+import { resolveContinuityMissionId, resolveEngineContinuityPolicy } from "../../continuity/policy.ts";
 import { safetyVerdict } from "./safety.ts";
 import {
   getConvServerState,
@@ -122,11 +122,19 @@ function continuityGatewayContextErrorInternal(input: {
   conversationId: string;
   tool: string;
   args: Record<string, unknown>;
+  mission_id?: string;
 }, consume: boolean): ContinuityGatewayContextCheck {
-  if (!input.conversationId.startsWith("engine:")) {
+  const resolved = resolveContinuityMissionId({
+    mission_id: input.mission_id,
+    conversation_id: input.conversationId,
+  });
+  if (!resolved.ok) {
+    return { error: resolved.reason, shadow: null };
+  }
+  const missionId = resolved.mission_id;
+  if (!missionId) {
     return { error: null, shadow: null };
   }
-  const missionId = input.conversationId.slice("engine:".length);
   const policy = resolveEngineContinuityPolicy({ missionId });
   if (!policy.enforce && !policy.shadow) return { error: null, shadow: null };
   if (policy.shadow) {
@@ -171,6 +179,7 @@ export function continuityGatewayContextError(input: {
   conversationId: string;
   tool: string;
   args: Record<string, unknown>;
+  mission_id?: string;
 }): string | null {
   return continuityGatewayContextErrorInternal(input, false).error;
 }
@@ -180,6 +189,7 @@ export function consumeReceiptGuardedEngineDispatchContext(input: {
   conversationId: string;
   tool: string;
   args: Record<string, unknown>;
+  mission_id?: string;
 }): string | null {
   return continuityGatewayContextErrorInternal(input, true).error;
 }
@@ -188,6 +198,7 @@ export function consumeReceiptGuardedEngineDispatchContextCheck(input: {
   conversationId: string;
   tool: string;
   args: Record<string, unknown>;
+  mission_id?: string;
 }): ContinuityGatewayContextCheck {
   return continuityGatewayContextErrorInternal(input, true);
 }
@@ -296,6 +307,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     conversationId: req.conversationId,
     tool: req.tool,
     args: req.args,
+    mission_id: req.mission_id,
   });
   let effectStarted = false;
   const finish = (outcome: CallToolDecision): CallToolDecision => {

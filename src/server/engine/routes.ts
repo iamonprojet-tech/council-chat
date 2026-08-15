@@ -14,6 +14,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
+import { withMissionIdentityBadge } from "../continuity/policy.ts";
 import { isEngineEnabled } from "./config.ts";
 import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import { decidePlan } from "./plan_approval.ts";
@@ -76,7 +77,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       emit: noopEmit,
       testMode: test_mode,
     });
-    return reply.send({ ok: true, run });
+    return reply.send({ ok: true, run: withMissionIdentityBadge(run) });
   });
 
   // Self-audit : provisionne un CLONE ISOLÉ du dépôt live de boby, crée une
@@ -156,12 +157,12 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     // confondues : une mission longue ne doit pas devenir invisible parce que
     // Bibi a changé de conversation.
     if (q.scope === "active") {
-      return reply.send({ ok: true, runs: listActiveEngineRuns(limit) });
+      return reply.send({ ok: true, runs: listActiveEngineRuns(limit).map(withMissionIdentityBadge) });
     }
     if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
       return reply.code(400).send({ ok: false, error: "conversation_id requis (ou scope=active)" });
     }
-    return reply.send({ ok: true, runs: listEngineRuns(q.conversation_id, limit) });
+    return reply.send({ ok: true, runs: listEngineRuns(q.conversation_id, limit).map(withMissionIdentityBadge) });
   });
 
   // P0 #7 — état de propreté du repo d'un projet, en lecture seule. L'UI
@@ -208,7 +209,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     const id = (req.params as { id?: string }).id ?? "";
     const run = getEngineRun(id);
     if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
-    return reply.send({ ok: true, run });
+    return reply.send({ ok: true, run: withMissionIdentityBadge(run) });
   });
 
   // PR#3 — approuve/refuse le plan council (Phase 1) d'un run en pause, puis (si
@@ -245,7 +246,8 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       if (!res.ok) return reply.code(400).send({ ok: false, error: res.error });
 
       if (decision === "denied") {
-        return reply.send({ ok: true, decision, run: getEngineRun(id) });
+        const denied = getEngineRun(id);
+        return reply.send({ ok: true, decision, run: denied ? withMissionIdentityBadge(denied) : denied });
       }
 
       // Approbation consommée atomiquement ci-dessus (decidePlan → decideConfirm HMAC) :
@@ -287,7 +289,13 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       // 202 Accepted : l'exécution est LANCÉE, pas terminée. Le run renvoyé est un
       // instantané (peut être transitoire) ; le live arrive par la WS, l'état final par
       // le polling du panneau. `resumed:true` distingue ce cas du `denied` synchrone.
-      return reply.code(202).send({ ok: true, decision, run: getEngineRun(id), resumed: true });
+      const resumed = getEngineRun(id);
+      return reply.code(202).send({
+        ok: true,
+        decision,
+        run: resumed ? withMissionIdentityBadge(resumed) : resumed,
+        resumed: true,
+      });
     },
   );
 }

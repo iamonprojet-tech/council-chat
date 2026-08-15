@@ -26,6 +26,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { displayMissionIdentityBadge } from "../lib/mission_identity_badge.ts";
 import { SkeletonList } from "./Skeleton.tsx";
 
 type IconComponent = typeof Circle;
@@ -43,6 +44,7 @@ interface EngineRun {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  identity_badge?: string;
 }
 
 const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: string }> = {
@@ -378,6 +380,7 @@ export function EngineRunsPanel({
         runs.map((run) => {
           const st = statusOf(run.status);
           const isPaused = run.status === "awaiting_plan_approval";
+          const identity = displayMissionIdentityBadge(run.identity_badge);
           return (
             <div
               key={run.id}
@@ -396,6 +399,7 @@ export function EngineRunsPanel({
                   {st.label}
                   {run.phase ? ` · phase ${run.phase}` : ""}
                   {run.test_mode ? " · dry-run" : ""}
+                  {identity ? ` · ${identity}` : ""}
                 </span>
                 {run.patch_proposal_id && (
                   <span className="wf-banner__summary" style={{ opacity: 0.7 }}>

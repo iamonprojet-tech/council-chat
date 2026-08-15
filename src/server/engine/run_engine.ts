@@ -28,11 +28,8 @@ import { runInShadowGatewayContext } from "../mcp/gateway/gateway.ts";
 import { closeFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { withMemoryPrefix } from "../memory/inject.ts";
 import { withBobyContextPrefix } from "../prompts/boby_context.ts";
-import {
-  resolveEngineContinuityPolicy,
-  isEngineReviewEnabled,
-  isEnginePlanApprovalEnabled,
-} from "./config.ts";
+import { isEngineReviewEnabled, isEnginePlanApprovalEnabled } from "./config.ts";
+import { resolveEngineContinuityPolicy } from "../continuity/policy.ts";
 import { createPlanConfirm } from "./plan_approval.ts";
 import { runWorkspaceVerify, isVerifyEnabled, type VerifyResult } from "./verify_step.ts";
 import { runVerifyFixLoop, getAutofixMaxAttempts, buildFixGoal } from "./autofix.ts";
@@ -425,7 +422,14 @@ function assertContinuityDispatchAuthorized(input: {
     throw new Error("continuity: Capsule courante hors contrat actif");
   }
   const expected = capsuleRequest(capsule);
-  const observed = { tool_id: input.toolId, args: input.args, context: input.context };
+  const observed = {
+    tool_id: input.toolId,
+    args: input.args,
+    context: {
+      user_id: input.context.user_id,
+      conversation_id: input.context.conversation_id,
+    },
+  };
   if (canonicalJson(expected as unknown as JsonValue)
       !== canonicalJson(observed as unknown as JsonValue)) {
     throw new Error("continuity: dispatch différent de next_safe_action canonique");
@@ -905,6 +909,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       goal: wsGoal,
       user_id: "bibi",
       conversation_id: convId,
+      mission_id: run.id,
       driver,
       signal: opts.signal,
       maxIterations: opts.maxAgentIterations,
@@ -958,6 +963,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
               goal: fixGoal,
               user_id: "bibi",
               conversation_id: convId,
+              mission_id: run.id,
               driver,
               signal: opts.signal,
               maxIterations: opts.maxAgentIterations,
