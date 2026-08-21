@@ -275,6 +275,19 @@ export function resumeProject(project_id: string): LaunchProjectResult {
   if (wf.status === "done" || wf.status === "cancelled") {
     return { ok: false, error: `workflow déjà ${wf.status}` };
   }
+  // `failed` inclut désormais les workflows clos par la réconciliation de boot
+  // (interrompus par un redémarrage). execute() les refuse — « workflow already
+  // failed » —, mais il est appelé sans await juste en dessous : sans ce refus
+  // en amont, la route répondrait « repris » puis basculerait le projet en échec
+  // de façon asynchrone. On refuse franchement, en disant quoi faire.
+  if (wf.status === "failed") {
+    return {
+      ok: false,
+      error:
+        `workflow déjà failed${wf.error ? ` (${wf.error})` : ""} : ` +
+        "un workflow échoué n'est pas rejouable, relance le projet.",
+    };
+  }
 
   updateProject(project.id, { status: "building" });
 

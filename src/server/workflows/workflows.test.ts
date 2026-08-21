@@ -376,3 +376,68 @@ test("checkpoint repris distingue une décision refusée d'une expiration réell
   assert.equal(expired.error, "validation humaine expirée");
   assert.equal(store.getWorkflow("wf-confirm-expired")?.status, "cancelled");
 });
+
+// Régression (audit 2026-08-21) : un workflow resté « running » après un
+// redémarrage était inexécutable À VIE. Son processus est mort, rien ne le
+// reprend, et la garde anti-double-dispatch d'execute() (status === "running"
+// → no-op ok:true) refuse tout nouvel appel. Le projet lié restait « building »
+// pour toujours, reconcileProjectsAtBoot laissant intact un projet dont le
+// workflow tourne encore.
+test("réconciliation au boot : un workflow running est clos en failed, les autres états intacts", async () => {
+  const dag = [
+    {
+      index: 0,
+      tool_id: "tavily.search",
+      args: {},
+      depends_on: [],
+      description: "d",
+      requires_confirm: false,
+    },
+  ];
+  store.createWorkflow({ id: "wf-boot-running", user_id: "bibi", title: "t", goal: "g", dag, initial_status: "running" });
+  store.createWorkflow({ id: "wf-boot-planned", user_id: "bibi", title: "t", goal: "g", dag, initial_status: "planned" });
+  store.createWorkflow({ id: "wf-boot-paused", user_id: "bibi", title: "t", goal: "g", dag, initial_status: "paused" });
+
+  // Avant réconciliation : execute() no-op, le workflow est bloqué.
+  const bloque = await exec.execute("wf-boot-running");
+  assert.equal(bloque.ok, true, "la garde anti-double-dispatch renvoie ok sans rien lancer");
+  assert.equal(store.getWorkflow("wf-boot-running")?.status, "running");
+
+  assert.equal(store.reconcileRunningWorkflowsAtBoot(), 1, "un seul workflow running à clore");
+
+  const clos = store.getWorkflow("wf-boot-running");
+  assert.equal(clos?.status, "failed");
+  assert.match(String(clos?.error), /redémarrage/);
+  assert.ok(clos?.finished_at, "finished_at doit être posé, sinon l'état n'est pas terminal");
+  // Les états qu'un redémarrage n'invalide pas ne bougent pas.
+  assert.equal(store.getWorkflow("wf-boot-planned")?.status, "planned");
+  assert.equal(store.getWorkflow("wf-boot-paused")?.status, "paused");
+  // Idempotent : un second boot ne clôt plus rien.
+  assert.equal(store.reconcileRunningWorkflowsAtBoot(), 0);
+});
+
+// Corollaire du correctif : « Reprendre » ne doit pas prétendre reprendre ce que
+// la réconciliation vient de clore. execute() est appelé SANS await par
+// resumeProject, donc sans refus en amont la route répondrait 200 « repris »
+// avant de basculer le projet en échec de façon asynchrone.
+test("réconciliation au boot : « Reprendre » refuse franchement un workflow clos", async () => {
+  const lifecycle = await import("../projects/lifecycle.ts");
+  const projets = await import("../db.ts");
+  const dag = [
+    { index: 0, tool_id: "tavily.search", args: {}, depends_on: [], description: "d", requires_confirm: false },
+  ];
+  store.createWorkflow({ id: "wf-resume-clos", user_id: "bibi", title: "t", goal: "g", dag, initial_status: "running" });
+  const projet = projets.createProject("projet-resume", null);
+  projets.updateProject(projet.id, { status: "building", last_workflow_id: "wf-resume-clos" });
+
+  assert.equal(store.reconcileRunningWorkflowsAtBoot(), 1);
+  // État réel après un boot : reconcileProjectsAtBoot a suivi le workflow en échec.
+  projets.updateProject(projet.id, { status: "failed" });
+
+  const res = lifecycle.resumeProject(projet.id);
+  assert.equal(res.ok, false, "reprendre un workflow clos ne doit pas répondre ok");
+  assert.match(String((res as { error: string }).error), /relance le projet/);
+  // Le refus doit être franc : pas de bascule en « building » suivie d'un échec
+  // asynchrone, ce que produirait un execute() lancé sans await.
+  assert.equal(projets.getProject(projet.id)?.status, "failed", "le projet ne doit pas repasser en building");
+});

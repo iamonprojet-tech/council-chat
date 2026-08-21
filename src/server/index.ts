@@ -31,6 +31,7 @@ import { getAuditKey, setAuditKeyResolver } from "./audit_key.ts";
 import { getGatewayMasterKey } from "./mcp/gateway/credentials.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
+import { reconcileRunningWorkflowsAtBoot } from "./workflows/store.ts";
 import { log } from "./logger.ts";
 import {
   awaitActiveRunsDrain,
@@ -334,6 +335,17 @@ if (jobsBoot.degraded) {
   insertAuditEvent("jobs.boot_degraded", "system", {
     quarantined: jobsBoot.quarantined,
     policy_error: jobsBoot.policyError,
+  });
+}
+
+// Workflows restés « running » : leur processus est mort, la garde
+// anti-double-dispatch d'execute() les refuserait en no-op pour toujours.
+// DOIT précéder reconcileProjectsAtBoot() : celle-ci laisse un projet en
+// « building » tant que son workflow n'est pas dans un état terminal.
+const workflowsInterrompus = reconcileRunningWorkflowsAtBoot();
+if (workflowsInterrompus > 0) {
+  log("event", {
+    msg: `workflows interrompus par un redémarrage : ${workflowsInterrompus} clos en failed`,
   });
 }
 
