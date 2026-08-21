@@ -95,6 +95,7 @@ export function MemoryPage(): React.ReactElement {
   const [q, setQ] = useState("");
   const [source, setSource] = useState("");
   const [results, setResults] = useState<ChunkPreview[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [reindexing, setReindexing] = useState(false);
@@ -149,6 +150,7 @@ export function MemoryPage(): React.ReactElement {
       if (source) url.searchParams.set("source", source);
       const r = await apiGet<{ results: ChunkPreview[] }>(url.pathname + url.search);
       setResults(r.results);
+      setHasSearched(true);
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -255,8 +257,12 @@ export function MemoryPage(): React.ReactElement {
           type="search"
           aria-label="Rechercher dans la mémoire"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && search()}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setResults([]);
+            setHasSearched(false);
+          }}
+          onKeyDown={(e) => e.key === "Enter" && q.trim() && search()}
           placeholder="Recherche dans la mémoire (ex: PRs mergées cette semaine)"
           style={{
             flex: "1 1 280px",
@@ -267,7 +273,11 @@ export function MemoryPage(): React.ReactElement {
         <select
           aria-label="Filtrer par source"
           value={source}
-          onChange={(e) => setSource(e.target.value)}
+          onChange={(e) => {
+            setSource(e.target.value);
+            setResults([]);
+            setHasSearched(false);
+          }}
           style={{
             background: "var(--panel)", border: "1px solid var(--border)",
             color: "var(--text)", padding: "8px 12px", borderRadius: 6, fontSize: 14,
@@ -277,7 +287,7 @@ export function MemoryPage(): React.ReactElement {
             <option key={s || "all"} value={s}>{SOURCE_LABEL[s] ?? s}</option>
           ))}
         </select>
-        <button onClick={search} disabled={busy} style={btnPrimary}>
+        <button onClick={search} disabled={busy || !q.trim()} style={btnPrimary}>
           {busy ? "…" : "Chercher"}
         </button>
         <button onClick={reindex} disabled={reindexing || stats?.indexing} style={btnSecondary}>
@@ -286,9 +296,16 @@ export function MemoryPage(): React.ReactElement {
       </section>
 
       <section style={{ marginBottom: 28 }}>
+        {results.length > 0 && (
+          <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>
+            Résultats ({results.length})
+          </h2>
+        )}
         {results.length === 0 && !busy && (
-          <p style={{ color: "var(--muted)", fontSize: 13 }}>
-            Saisissez une requête puis lancez la recherche pour explorer la mémoire.
+          <p role="status" style={{ color: "var(--muted)", fontSize: 13 }}>
+            {hasSearched
+              ? `Aucun résultat pour « ${q.trim()} ». Essaie un autre terme ou une autre source.`
+              : "Saisissez une requête puis lancez la recherche pour explorer la mémoire."}
           </p>
         )}
         {results.map((c) => (
@@ -328,7 +345,7 @@ export function MemoryPage(): React.ReactElement {
                 marginTop: 12, padding: 12, background: "var(--bg)",
                 border: "1px solid var(--border-soft)", borderRadius: 4,
                 color: "var(--text)", fontSize: 11, overflow: "auto",
-                whiteSpace: "pre-wrap",
+                whiteSpace: "pre-wrap", maxHeight: 360,
               }}>{expandedContent}</pre>
             )}
           </div>

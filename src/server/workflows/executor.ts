@@ -10,10 +10,15 @@
 //      renvoyer un résultat synthétique sans appeler le réseau.
 //   5. Stocker result + status, append audit.
 
+import { allowExternalMcpDispatch, isRegistryEntryCallable } from "../mcp/external/callable.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { handleMissingTool } from "./discovery.ts";
 import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
-import { consumeApprovedConfirm } from "../mcp/gateway/human_confirm.ts";
+import {
+  consumeApprovedConfirm,
+  type ApprovedDispatchReceipt,
+} from "../mcp/gateway/human_confirm.ts";
+import { toolRequiresHumanConfirm } from "../mcp/gateway/tool_confirm_gate.ts";
 import { appendAudit } from "./audit_log.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
@@ -28,7 +33,11 @@ import type { WorkflowRow, WorkflowStepRow, WorkflowStepSpec } from "./types.ts"
 // Brief 2 v0.91.0 — branchement live executor → tool dispatcher central.
 // P1 v1 : la logique de routing (LIVE_INTEGRATIONS / gateway) vit désormais
 // dans workflows/dispatch.ts (source unique partagée avec agentic/loop.ts).
-import { dispatchToServer } from "./dispatch.ts";
+import {
+  authorizeToolDispatch,
+  dispatchToServer,
+  type DispatchCtx,
+} from "./dispatch.ts";
 import { setConvServerState } from "../mcp/gateway/state.ts";
 import { listAll as listAllRegistryEntries } from "../mcp/gateway/tools_registry.ts";
 import type { McpServerId } from "../mcp/gateway/types.ts";
@@ -42,7 +51,7 @@ type DispatchFn = (
   tool_id: string,
   server_id: string,
   args: Record<string, unknown>,
-  ctx: { user_id: string; conversation_id: string },
+  ctx: DispatchCtx,
 ) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
 
 /** Test-only: substitue le dispatcher live (réinitialiser à null après usage). */
@@ -77,7 +86,7 @@ function resolveArgs(
 async function invokeTool(
   tool_id: string,
   args: Record<string, unknown>,
-  ctx: { user_id: string; conversation_id: string },
+  ctx: DispatchCtx,
   test_mode: boolean,
 ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   // FIX AUDIT (test_mode bypass) : un workflow test_mode est un DRY-RUN. Avant,
@@ -105,14 +114,34 @@ async function invokeTool(
   if (!entry) {
     return { ok: false, error: `tool ${tool_id} not in registry` };
   }
-  const dispatch = dispatchOverride ?? dispatchToServer;
-  return dispatch(tool_id, entry.server_id, args, ctx);
+  if (!isRegistryEntryCallable(entry)) {
+    return { ok: false, error: "install_status not callable" };
+  }
+  if (entry.server_id.startsWith("mcp:")) {
+    const allowed = allowExternalMcpDispatch(tool_id, entry.server_id);
+    if (!allowed.ok) return { ok: false, error: allowed.error };
+  }
+  if (dispatchOverride) {
+    const authorization = authorizeToolDispatch(tool_id, args, ctx, entry.server_id);
+    if (!authorization.ok) return authorization.result;
+    return dispatchOverride(tool_id, entry.server_id, args, ctx);
+  }
+  return dispatchToServer(tool_id, entry.server_id, args, ctx);
 }
 
 // Fix cross-audit Codex : strict whitelist par spec brief.
 // - timeout générique retiré (matchait des messages applicatifs non-transient)
 // - ECONNREFUSED retiré (= service down/misconfigured, le retry retarde le fail diagnostique)
 const TRANSIENT_ERROR_RE = /\bETIMEDOUT\b|\bECONNRESET\b|HTTP 5\d\d/i;
+const NON_REPLAYABLE_CAPABILITIES = new Set(["external_write", "monetary", "irreversible"]);
+
+export function automaticRetryBudget(tool_id: string): number {
+  const entry = getEntry(tool_id);
+  if (entry?.capabilities.some((capability) => NON_REPLAYABLE_CAPABILITIES.has(capability))) {
+    return 0;
+  }
+  return 3;
+}
 
 function isTransientError(err: string | undefined): boolean {
   if (!err) return false;
@@ -134,8 +163,9 @@ async function invokeStepWithSafety(opts: {
   priorResults: Record<number, unknown>;
   user_id: string;
   test_mode: boolean;
+  confirmation_receipt?: ApprovedDispatchReceipt;
 }): Promise<{ ok: true; data: unknown } | { ok: false; error: string; safety_blocked?: boolean }> {
-  const { workflow_id, s, spec, priorResults, user_id, test_mode } = opts;
+  const { workflow_id, s, spec, priorResults, user_id, test_mode, confirmation_receipt } = opts;
   const args = resolveArgs(spec.args, priorResults);
 
   // Safety hook ASI01 — defense-in-depth après approve (cf. Brief 3 bloquant #1).
@@ -168,7 +198,9 @@ async function invokeStepWithSafety(opts: {
     payload: { step_index: s.step_index, tool_id: s.tool_id },
   });
 
-  const MAX_RETRIES = 3;
+  // Une écriture externe peut avoir réussi côté fournisseur avant un HTTP 500.
+  // Sans clé d'idempotence prouvée, la rejouer créerait jusqu'à quatre effets.
+  const MAX_RETRIES = automaticRetryBudget(s.tool_id);
   const BASE_DELAYS_MS = [1000, 2000, 4000];
   let lastError: string | undefined;
 
@@ -181,6 +213,7 @@ async function invokeStepWithSafety(opts: {
     const result = await invokeTool(s.tool_id, args, {
       user_id,
       conversation_id: `workflow:${workflow_id}`,
+      confirmation_receipt,
     }, test_mode);
     if (result.ok) {
       updateStep(workflow_id, s.step_index, {
@@ -351,10 +384,24 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
     });
     if (ready.length === 0) break; // deadlock ou tout est paused
 
+    // Une vague peut contenir plusieurs écritures sensibles indépendantes.
+    // On n'en présente qu'UNE au juge à la fois : sinon le 2e checkpoint
+    // interromprait la vague après consommation du 1er et orphelinerait son
+    // approbation. Les vagues sans checkpoint restent parallèles.
+    const sensitive = ready.find((step) => {
+      const entry = getEntry(step.tool_id);
+      return entry ? toolRequiresHumanConfirm(step.tool_id, entry.server_id) : false;
+    });
+    const readyForWave = sensitive ? [sensitive] : ready;
+
     // --- Pré-validation séquentielle : discovery + checkpoint ---
     // Reste séquentielle car peut return early (pause/cancel/fail-fast).
-    const validated: { s: WorkflowStepRow; spec: WorkflowStepSpec }[] = [];
-    for (const s of ready) {
+    const validated: {
+      s: WorkflowStepRow;
+      spec: WorkflowStepSpec;
+      confirmation_receipt?: ApprovedDispatchReceipt;
+    }[] = [];
+    for (const s of readyForWave) {
       const spec = wf.dag.find((d) => d.index === s.step_index);
       if (!spec) {
         updateStep(workflow_id, s.step_index, { status: "failed", error: "spec missing for step" });
@@ -364,6 +411,20 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
 
       // Discovery : tool_id existe ?
       const entry = getEntry(s.tool_id);
+      if (entry && !isRegistryEntryCallable(entry)) {
+        const warning = `tool ${s.tool_id} install_status not callable`;
+        updateStep(workflow_id, s.step_index, { status: "failed", error: warning });
+        updateWorkflow(workflow_id, { status: "failed", error: warning, finished_at: new Date().toISOString() });
+        return { ok: false, workflow: getWorkflow(workflow_id)!, error: warning };
+      }
+      if (entry?.server_id.startsWith("mcp:")) {
+        const allowed = allowExternalMcpDispatch(s.tool_id, entry.server_id);
+        if (!allowed.ok) {
+          updateStep(workflow_id, s.step_index, { status: "failed", error: allowed.error });
+          updateWorkflow(workflow_id, { status: "failed", error: allowed.error, finished_at: new Date().toISOString() });
+          return { ok: false, workflow: getWorkflow(workflow_id)!, error: allowed.error };
+        }
+      }
       if (!entry) {
         const report = handleMissingTool(workflow_id, s.tool_id);
         const warning = report.warning
@@ -387,7 +448,11 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
       }
 
       // requires_confirm calculé côté serveur depuis registry (bloquant #2).
-      const effectiveSpec: WorkflowStepSpec = { ...spec, requires_confirm: entry.requires_confirm };
+      const effectiveSpec: WorkflowStepSpec = {
+        ...spec,
+        requires_confirm: toolRequiresHumanConfirm(s.tool_id, entry.server_id),
+      };
+      let confirmationReceipt: ApprovedDispatchReceipt | undefined;
 
       // Checkpoint resume : confirm_id existant pour ce step ?
       if (effectiveSpec.requires_confirm && !wf.test_mode && wf.confirm_id && wf.current_step === s.step_index) {
@@ -397,9 +462,10 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
           // replay : sans ça, le confirm restait "approved" et pouvait être rejoué
           // via /api/tools/invoke (même classe que F2). Fail-closed si déjà consommé.
           const consumed = consumeApprovedConfirm(wf.confirm_id, wf.user_id);
-          if (!consumed.ok) {
+          if (!consumed.ok || !consumed.receipt) {
             return { ok: false, workflow: getWorkflow(workflow_id)!, error: consumed.error ?? "confirm non consommable" };
           }
+          confirmationReceipt = consumed.receipt;
           appendAudit({
             ts: new Date().toISOString(),
             workflow_id,
@@ -417,7 +483,9 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
           });
           updateWorkflow(workflow_id, {
             status: "cancelled",
-            error: `workflow cancelled : confirm ${wf.confirm_id} ${decision}`,
+            error: decision === "denied"
+              ? "workflow annulé par décision humaine"
+              : "workflow annulé car la validation humaine a expiré",
             finished_at: new Date().toISOString(),
           });
           appendAudit({
@@ -426,7 +494,11 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
             kind: "workflow.cancelled",
             payload: { reason: `confirm ${decision}` },
           });
-          return { ok: false, workflow: getWorkflow(workflow_id)!, error: `confirm ${decision}` };
+          return {
+            ok: false,
+            workflow: getWorkflow(workflow_id)!,
+            error: decision === "denied" ? "validation humaine refusée" : "validation humaine expirée",
+          };
         } else {
           return {
             ok: false,
@@ -439,7 +511,13 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
           };
         }
       } else {
-        const cp = evaluateCheckpoint(workflow_id, wf.user_id, effectiveSpec, wf.test_mode);
+        const cp = evaluateCheckpoint(
+          workflow_id,
+          wf.user_id,
+          { ...effectiveSpec, args: resolveArgs(effectiveSpec.args, priorResults) },
+          wf.test_mode,
+          { server: entry.server_id, conversationId: `workflow:${workflow_id}` },
+        );
         if (cp.needs_human) {
           updateStep(workflow_id, s.step_index, { status: "pending" });
           updateWorkflow(workflow_id, {
@@ -459,7 +537,7 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
         }
       }
 
-      validated.push({ s, spec });
+      validated.push({ s, spec, confirmation_receipt: confirmationReceipt });
     }
 
     if (validated.length === 0) break;
@@ -473,6 +551,7 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
         priorResults,
         user_id: wf!.user_id,
         test_mode: wf!.test_mode,
+        confirmation_receipt: v.confirmation_receipt,
       }),
     );
     const results = await Promise.all(invocations);

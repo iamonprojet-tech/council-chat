@@ -14,7 +14,9 @@
 # Lancer via doppler (clé injectée, jamais affichée) :
 #   doppler run -p boby -c prd -- bash deploy/sandbox/e2e-gateway-sandbox-codex.sh
 set -euo pipefail
-export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1000/docker.sock}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOCKER_HOST="$(/bin/bash "$HERE/../docker-nonruntime-boundary.sh")" || exit 1
+export DOCKER_HOST
 [ -n "${OPENAI_API_KEY:-}" ] || { echo "ERREUR: OPENAI_API_KEY requis (lance via doppler run)"; exit 2; }
 
 AGENT_IMG="boby/sandbox-agent-codex:v1"

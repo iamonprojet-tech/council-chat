@@ -15,9 +15,9 @@ import { startHarness } from "./harness.mjs";
 
 const NAV_SECTIONS = [
   "Discussions",
+  "Studio",
   "Projets",
-  "Moteur",
-  "Éditeur",
+  "Missions",
   "Runs agentiques",
   "Propositions",
   "Catalogue",
@@ -138,10 +138,21 @@ describe("projets", () => {
       await page.waitForTimeout(1200);
 
       await page.locator("button", { hasText: "Voir détails" }).first().click();
-      await page.waitForSelector('[aria-label="Détails du projet"]', { timeout: 10_000 });
+      const dialog = page.locator('[aria-label="Détails du projet"]');
+      await dialog.waitFor({ timeout: 10_000 });
 
-      const txt = await page.locator('[aria-label="Détails du projet"]').innerText();
-      assert.match(txt, /projet-e2e-detail/);
+      // Le dialogue s'ouvre AVANT la fin du chargement lifecycle : lire son
+      // texte immédiatement ne verrait que « Chargement… ». On attend donc un
+      // état terminal observable — fiche projet chargée OU erreur affichée —
+      // au lieu d'une temporisation aveugle.
+      await dialog
+        .getByText("Statut", { exact: true })
+        .or(dialog.getByRole("alert"))
+        .first()
+        .waitFor({ timeout: 20_000 });
+
+      const txt = await dialog.innerText();
+      assert.match(txt, /projet-e2e-detail/, `vue détail non chargée : ${txt}`);
       assert.match(txt, /STATUT/i, "la vue détail doit montrer le statut réel");
     } finally {
       await ctx.close();
@@ -151,14 +162,37 @@ describe("projets", () => {
   it("un lancement refusé affiche le motif renvoyé par le serveur", async () => {
     const { ctx, page } = await harness.newPage();
     try {
+      // Ce test vérifie la remontée d'un refus et non l'état du catalogue MCP.
+      // Une registry froide rend aujourd'hui tous les modèles indisponibles ;
+      // fournir ici un modèle disponible garde le scénario déterministe sans
+      // prétendre qu'un connecteur réel est READY.
+      await page.route("**/api/projects/templates", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            templates: [{
+              id: "e2e-launch-refusal",
+              name: "Modèle E2E",
+              description: "Fixture locale sans connecteur",
+              category: "test",
+              available: true,
+              unavailable_tools: [],
+              ask_for: [],
+            }],
+          }),
+        });
+      });
       await page.getByRole("button", { name: "Projets", exact: true }).first().click();
       await page.waitForTimeout(1000);
       await page.locator("button", { hasText: "Lancer un projet" }).first().click();
       await page.waitForTimeout(600);
 
-      // Premier modèle DU MODAL (`.grid > div` seul attrapait la grille des
-      // cartes projet restée derrière l'overlay).
-      await page.locator(".fixed.z-50 .grid > div").first().click();
+      // Premier modèle DISPONIBLE du dialogue. Les modèles sont désormais
+      // des boutons sémantiques (et non des `<div>` cliquables) ; borner le
+      // sélecteur au dialogue évite toujours la grille projet en arrière-plan.
+      const launchDialog = page.getByRole("dialog", { name: "Lancer un nouveau projet" });
+      await launchDialog.locator(".grid > button:not([disabled])").first().click();
       await page.waitForTimeout(500);
 
       // Nom laissé vide → refus, avec un message visible (P1 #11 : l'UI

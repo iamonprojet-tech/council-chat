@@ -59,7 +59,11 @@ async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${await res.text().catch(() => "")}`);
+    const error = new Error(res.status === 404
+      ? "L'Atelier n'est pas activé sur ce serveur."
+      : `L'Atelier est momentanément indisponible (HTTP ${res.status}).`);
+    Object.assign(error, { status: res.status });
+    throw error;
   }
   return (await res.json()) as T;
 }
@@ -104,12 +108,19 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
   const [runs, setRuns] = useState<ClassroomRunRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  const [available, setAvailable] = useState<boolean | null>(null);
 
   const refresh = (): void => {
     setLoading(true);
     api<{ ok: boolean; runs: ClassroomRunRow[] }>("GET", "/api/classroom/runs")
-      .then((j) => { setRuns(j.runs); setErr(null); })
-      .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
+      .then((j) => { setRuns(j.runs); setErr(null); setAvailable(true); })
+      .catch((e: unknown) => {
+        const status = typeof e === "object" && e !== null && "status" in e
+          ? Number((e as { status?: unknown }).status)
+          : 0;
+        setAvailable(status === 404 ? false : null);
+        setErr(e instanceof Error ? e.message : "L'Atelier est momentanément indisponible.");
+      })
       .finally(() => setLoading(false));
   };
   useEffect(refresh, []);
@@ -122,15 +133,16 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
           <button onClick={refresh} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}>
             <RefreshCw size={14} /> Rafraîchir
           </button>
-          <button onClick={onNew} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "var(--primary)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
+          <button onClick={onNew} disabled={available !== true} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "var(--primary)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
             <Plus size={14} /> Nouvelle session
           </button>
         </div>
       </div>
       {err && (
-        <div style={{ padding: 12, background: "var(--danger)", color: "var(--primary-fg, #fff)", borderRadius: 4, marginBottom: 16 }}>
-          Erreur : {err}<br />
-          (Vérifie que <code>BOBY_CLASSROOM_ENABLED=1</code> est positionné côté serveur.)
+        <div role="status" style={{ padding: 14, background: "var(--surface)", color: "var(--fg)", border: "1px solid var(--border)", borderRadius: 8, marginBottom: 16 }}>
+          <strong>{available === false ? "Atelier non activé" : "Atelier indisponible"}</strong><br />
+          <span style={{ color: "var(--fg-muted)" }}>{err}</span>
+          {available === false && <div style={{ marginTop: 6, fontSize: 12 }}>Un administrateur doit activer cette capacité côté serveur avant de créer une session.</div>}
         </div>
       )}
       {loading && <SkeletonList rows={3} />}
@@ -177,8 +189,16 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
   const [err, setErr] = useState<string | null>(null);
 
   const submit = async (): Promise<void> => {
-    setSubmitting(true);
     setErr(null);
+    if (nProblems < 3) {
+      setErr("Le nombre de problèmes doit être au minimum de 3.");
+      return;
+    }
+    if (budgetUsd < 0.1) {
+      setErr("Le budget doit être au minimum de 0,10 $. ");
+      return;
+    }
+    setSubmitting(true);
     try {
       const res = await api<{ ok: boolean; run: ClassroomRunRow }>("POST", "/api/classroom/runs", {
         name,
@@ -212,11 +232,11 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
         <input id="classroom-name" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="field">
-        <label htmlFor="classroom-teachers">Profs (ids de connecteurs, séparés par des virgules)</label>
+        <label htmlFor="classroom-teachers">Professeurs (claude, codex, gemini, kimi, deepseek)</label>
         <input id="classroom-teachers" value={teachers} onChange={(e) => setTeachers(e.target.value)} />
       </div>
       <div className="field">
-        <label htmlFor="classroom-judges">Juges (ids de connecteurs, séparés par des virgules)</label>
+        <label htmlFor="classroom-judges">Juges (claude, codex, gemini)</label>
         <input id="classroom-judges" value={judges} onChange={(e) => setJudges(e.target.value)} />
       </div>
       <div className="field--row">
@@ -241,13 +261,13 @@ function NewRunWizard({ onCreated, onCancel }: { onCreated: (id: string) => void
         <div className="field--check">
           <label>
             <input type="checkbox" checked={skipTraining} onChange={(e) => setSkipTraining(e.target.checked)} disabled={testMode} />
-            Passer l'entraînement (SFT + DPO)
+            Ignorer l'entraînement (SFT + DPO)
           </label>
         </div>
         <div className="field--check">
           <label>
             <input type="checkbox" checked={skipEval} onChange={(e) => setSkipEval(e.target.checked)} disabled={testMode} />
-            Passer l'évaluation
+            Ignorer l'évaluation
           </label>
         </div>
       </div>

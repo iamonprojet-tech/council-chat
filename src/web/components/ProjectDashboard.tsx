@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
+import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import {
   Rocket,
   Plus,
@@ -27,6 +28,7 @@ const STATUS_LABELS: Record<string, string> = {
   review: "Revue",
   deployed: "Déployé",
   failed: "Échec",
+  cancelled: "Annulé par le juge",
 };
 
 export function ProjectDashboard(): React.ReactElement {
@@ -95,6 +97,10 @@ export function ProjectDashboard(): React.ReactElement {
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTemplate) return;
+    if (!selectedTemplate.available) {
+      setLaunchError(`Modèle indisponible : ${selectedTemplate.unavailable_tools.join(", ")}`);
+      return;
+    }
     const name = projectName.trim();
     if (!name) {
       setLaunchError("Le nom du projet est obligatoire.");
@@ -149,6 +155,7 @@ export function ProjectDashboard(): React.ReactElement {
       case "review": return <Info size={16} className="text-accent-2" />;
       case "deployed": return <CheckCircle2 size={16} className="text-green" />;
       case "failed": return <AlertCircle size={16} className="text-red" />;
+      case "cancelled": return <AlertCircle size={16} className="text-muted" />;
       default: return <Clock size={16} />;
     }
   };
@@ -364,27 +371,41 @@ export function ProjectDashboard(): React.ReactElement {
         <ProjectDetail
           projectId={detailId}
           statusLabel={getStatusLabel}
+          onUpdated={fetchData}
           onClose={() => setDetailId(null)}
         />
       )}
 
       {/* MODAL: LAUNCH PROJECT */}
       {showLaunchModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Lancer un nouveau projet"
+        >
           <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="p-6 border-bottom border-border flex justify-between items-center">
               <h3 className="text-xl font-semibold">Lancer un nouveau projet</h3>
-              <button className="text-muted hover:text-text" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
+              <button className="text-muted hover:text-text" aria-label="Fermer" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               {!selectedTemplate ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {templates.map(temp => (
-                    <div
+                    <button
+                      type="button"
                       key={temp.id}
-                      className="p-4 rounded-xl border border-border hover:border-accent cursor-pointer bg-panel-2 transition-all group"
+                      className={`p-4 rounded-xl border bg-panel-2 transition-all group text-left ${
+                        temp.available
+                          ? "border-border hover:border-accent cursor-pointer"
+                          : "border-amber/30 opacity-70 cursor-not-allowed"
+                      }`}
+                      disabled={!temp.available}
+                      aria-describedby={!temp.available ? `template-unavailable-${temp.id}` : undefined}
                       onClick={() => {
+                        if (!temp.available) return;
                         setSelectedTemplate(temp);
                         const initial: Record<string, string> = {};
                         temp.ask_for.forEach(f => initial[f.name] = "");
@@ -395,10 +416,20 @@ export function ProjectDashboard(): React.ReactElement {
                     >
                       <div className="flex justify-between items-start mb-2">
                         <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">{temp.category}</span>
+                        {!temp.available && (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber/10 text-amber border border-amber/30">
+                            À connecter
+                          </span>
+                        )}
                       </div>
                       <h4 className="font-semibold mb-1 group-hover:text-accent transition-colors">{temp.name}</h4>
                       <p className="text-xs text-muted line-clamp-2">{temp.description}</p>
-                    </div>
+                      {!temp.available && (
+                        <p id={`template-unavailable-${temp.id}`} className="text-[11px] text-amber mt-2 break-words">
+                          Outils indisponibles : {temp.unavailable_tools.join(", ")}
+                        </p>
+                      )}
+                    </button>
                   ))}
                 </div>
               ) : (
@@ -413,10 +444,11 @@ export function ProjectDashboard(): React.ReactElement {
                     {/* Champ dédié : tous les templates n'ont pas de `name`
                         dans leur ask_for, et le serveur l'exige. */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
+                      <label htmlFor="project-launch-project-name" className="text-xs font-bold text-muted uppercase flex items-center gap-1">
                         Nom du projet <span className="text-red">*</span>
                       </label>
                       <input
+                        id="project-launch-project-name"
                         className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                         value={projectName}
                         onChange={e => setProjectName(e.target.value)}
@@ -426,11 +458,12 @@ export function ProjectDashboard(): React.ReactElement {
                     </div>
                     {selectedTemplate.ask_for.map(field => (
                       <div key={field.name} className="space-y-1.5">
-                        <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
+                        <label htmlFor={`project-launch-${field.name}`} className="text-xs font-bold text-muted uppercase flex items-center gap-1">
                           {field.label} {field.required && <span className="text-red">*</span>}
                         </label>
                         {field.type === 'select' ? (
                           <select
+                            id={`project-launch-${field.name}`}
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -441,6 +474,7 @@ export function ProjectDashboard(): React.ReactElement {
                           </select>
                         ) : field.type === 'text' ? (
                           <textarea
+                            id={`project-launch-${field.name}`}
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm min-h-[100px]"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -449,6 +483,7 @@ export function ProjectDashboard(): React.ReactElement {
                           />
                         ) : (
                           <input
+                            id={`project-launch-${field.name}`}
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -507,8 +542,10 @@ interface DetailState {
 function ProjectDetail(props: {
   projectId: string;
   statusLabel: (s: ProjectV2["status"]) => string;
+  onUpdated: () => void | Promise<void>;
   onClose: () => void;
 }): React.ReactElement {
+  const [refreshTick, setRefreshTick] = useState(0);
   const [state, setState] = useState<DetailState>({
     project: null,
     workflow: null,
@@ -542,7 +579,7 @@ function ProjectDetail(props: {
       setState({ project: res.project, workflow, steps, error: null, loading: false });
     })();
     return () => { cancelled = true; };
-  }, [props.projectId]);
+  }, [props.projectId, refreshTick]);
 
   return (
     <div
@@ -609,6 +646,13 @@ function ProjectDetail(props: {
 
           {state.workflow && (
             <div className="space-y-3">
+              <WorkflowApprovalBanner
+                meta={{ workflow_id: state.workflow.id }}
+                onUpdated={async () => {
+                  setRefreshTick((n) => n + 1);
+                  await props.onUpdated();
+                }}
+              />
               <div className="text-[10px] font-bold uppercase text-muted">
                 Workflow — {state.workflow.status}
               </div>

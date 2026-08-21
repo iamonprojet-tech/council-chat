@@ -66,7 +66,7 @@ function wrapPromptForWorktree(userPrompt: string, jobId: string): string {
     `Job ID : ${jobId.slice(0, 8)}`,
     ``,
     `Contexte :`,
-    `- Tu travailles dans un worktree git séparé (HEAD = branche feat/job-<id>).`,
+    `- Tu travailles dans un worktree Git séparé, avec HEAD détaché sur une base immuable ; Boby gère seul le nom logique feat/job-<id>.`,
     `- Les fichiers que tu modifies seront review par un humain via approval Telegram avant merge.`,
     `- Reste focalisé sur le worktree courant : pas d'écriture hors de ce répertoire.`,
     `- Pas de questions à l'utilisateur : il a déjà donné sa requête, exécute.`,
@@ -77,6 +77,22 @@ function wrapPromptForWorktree(userPrompt: string, jobId: string): string {
     userPrompt,
     ``,
     `Fin de la requête. Termine ta sortie par un court résumé (1-2 lignes) de ce que tu as fait — ce résumé sera affiché à l'humain qui review ton diff.`,
+  ].join("\n");
+}
+
+function wrapPromptForReadOnlyReview(userPrompt: string, jobId: string): string {
+  return [
+    "Tu es le juge technique indépendant d'un changement produit par un autre agent.",
+    `Review ID : ${jobId.slice(0, 8)}`,
+    "",
+    "Règles absolues :",
+    "- lecture seule ; ne modifie, ne crée et ne supprime aucun fichier ;",
+    "- examine uniquement le worktree courant /workspace ;",
+    "- fonde chaque conclusion sur les fichiers réellement présents ;",
+    "- n'exécute aucune action réseau, publication ou déploiement.",
+    "",
+    "Mission de revue :",
+    userPrompt,
   ].join("\n");
 }
 
@@ -115,6 +131,7 @@ export function buildStubAgent(job: AgentJobContext): RunAgentOptions {
     args: ["-e", script] as readonly string[],
     env,
     timeoutMs: DEFAULT_STUB_TIMEOUT_MS,
+    trustedStub: true,
   };
 }
 
@@ -199,6 +216,25 @@ export function buildClaudeAgentSandboxed(job: AgentJobContext): RunAgentOptions
   };
 }
 
+/** Contre-revue Claude strictement read-only dans une cage montée RO. */
+export function buildClaudeReviewerSandboxed(job: AgentJobContext): RunAgentOptions {
+  const prompt = wrapPromptForReadOnlyReview(extractUserPrompt(job.intent), job.id);
+  const timeoutMs = Number(process.env.BOBY_CLAUDE_TIMEOUT_MS) || DEFAULT_CLAUDE_TIMEOUT_MS;
+  const model = process.env.BOBY_CLAUDE_MODEL;
+  const args = ["--print", "--permission-mode", "plan", ...(model ? ["--model", model] : [])];
+  return {
+    command: "bash",
+    args: ["-c", 'mkdir -p "$HOME" && exec claude "$@"', "bash", ...args] as readonly string[],
+    stdin: prompt,
+    env: {
+      HOME: "/tmp/agent-home",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      BOBY_JOB_ID: job.id,
+    },
+    timeoutMs,
+  };
+}
+
 /**
  * Variant SANDBOX du codex agent (codex = 2e agent sandboxé). Miroir de
  * buildClaudeAgentSandboxed pour codex 0.141 :
@@ -247,6 +283,32 @@ export function buildCodexAgentSandboxed(job: AgentJobContext): RunAgentOptions 
       HOME: "/tmp/agent-home",
       BOBY_JOB_ID: job.id,
     },
+    timeoutMs,
+  };
+}
+
+/** Contre-revue Codex avec son propre mode read-only, en plus du bind Docker RO. */
+export function buildCodexReviewerSandboxed(job: AgentJobContext): RunAgentOptions {
+  const prompt = wrapPromptForReadOnlyReview(extractUserPrompt(job.intent), job.id);
+  const timeoutMs = Number(process.env.BOBY_CODEX_TIMEOUT_MS) || DEFAULT_CODEX_TIMEOUT_MS;
+  const rawModel =
+    process.env.BOBY_SANDBOX_CODEX_MODEL || process.env.BOBY_CODEX_MODEL || DEFAULT_SANDBOX_MODEL;
+  const model = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : DEFAULT_SANDBOX_MODEL;
+  const script =
+    `mkdir -p "$HOME/.codex" && exec codex exec ` +
+    `--sandbox read-only --ignore-user-config --skip-git-repo-check ` +
+    `-c 'model_provider="gw"' ` +
+    `-c 'model_providers.gw.name="gw"' ` +
+    `-c "model_providers.gw.base_url=\\"$OPENAI_BASE_URL/v1\\"" ` +
+    `-c 'model_providers.gw.env_key="OPENAI_API_KEY"' ` +
+    `-c 'model_providers.gw.wire_api="responses"' ` +
+    `-c 'model_providers.gw.requires_openai_auth=false' ` +
+    `-m '${model}' -`;
+  return {
+    command: "bash",
+    args: ["-c", script, "bash"] as readonly string[],
+    stdin: prompt,
+    env: { HOME: "/tmp/agent-home", BOBY_JOB_ID: job.id },
     timeoutMs,
   };
 }

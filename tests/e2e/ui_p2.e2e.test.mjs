@@ -115,6 +115,14 @@ describe("#33 formulaire de l'Atelier", () => {
   it("« Nouvelle session » utilise les champs de l'app, pas du HTML brut", async () => {
     const { ctx, page } = await harness.newPage();
     try {
+      // Le serveur de lab garde volontairement l'Atelier OFF. Ce test porte
+      // sur le formulaire, pas sur le feature gate : on simule uniquement la
+      // liste vide disponible, sans provider ni effet externe.
+      await page.route(/\/api\/classroom\/runs(?:\?|$)/, (route) => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, runs: [] }),
+      }));
       await page.getByRole("button", { name: "Atelier", exact: true }).first().click();
       await page.waitForTimeout(900);
       await page.getByRole("button", { name: /Nouvelle session/ }).first().click();

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
+import { errorMessage } from "../lib/api_error.ts";
 import {
   Search,
   ExternalLink,
@@ -53,17 +54,21 @@ export function ConnectorsMarketplace(): React.ReactElement {
   const [selected, setSelected] = useState<MarketplaceEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const [installErr, setInstallErr] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
   const [formData, setFormData] = useState({ api_key: "", mcp_url: "" });
 
   const fetchData = async () => {
     setLoading(true);
     try {
       const res = await api.marketplace();
-      if (res.ok) {
+      if (res.ok && Array.isArray(res.marketplace)) {
+        setListError(null);
         setMarketplace(res.marketplace);
+      } else {
+        setListError((res as { error?: string }).error ?? "liste marketplace indisponible");
       }
     } catch (e) {
-      console.error("Failed to fetch marketplace:", e);
+      setListError(errorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -79,15 +84,30 @@ export function ConnectorsMarketplace(): React.ReactElement {
     setInstallErr(null);
     try {
       const res = await api.installMarketplaceConnector(selected.id, formData);
-      if (res.ok) {
+      const adapterErr = (res as { adapter_error?: string }).adapter_error;
+      const toolsInstalled = (res as { tools_installed?: number }).tools_installed ?? 0;
+      const status = (res as { status?: string }).status;
+      if (res.ok && !adapterErr && toolsInstalled > 0 && status === "ready") {
+        setSelected(null);
+        setFormData({ api_key: "", mcp_url: "" });
+        fetchData();
+      } else if (res.ok && !adapterErr && selected.auth_type !== "mcp_url") {
         setSelected(null);
         setFormData({ api_key: "", mcp_url: "" });
         fetchData();
       } else {
-        setInstallErr((res as { error?: string }).error ?? "échec de l'installation");
+        const zeroTools = selected.auth_type === "mcp_url" && (toolsInstalled === 0 || status === "pending");
+        setInstallErr(
+          adapterErr
+            ?? (res as { error?: string }).error
+            ?? (res as { message?: string }).message
+            ?? (zeroTools
+              ? "0 outil découvert — le connecteur reste PENDING. Vérifie l'endpoint MCP ou réessaie."
+              : "échec de l'installation"),
+        );
       }
     } catch (e) {
-      setInstallErr(e instanceof Error ? e.message : String(e));
+      setInstallErr(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -143,6 +163,21 @@ export function ConnectorsMarketplace(): React.ReactElement {
         ))}
       </nav>
 
+      {listError && (
+        <div className="border rounded-xl px-4 py-3 text-sm" style={{ borderColor: "var(--danger)", color: "var(--danger)" }} role="alert">
+          {listError}
+        </div>
+      )}
+      {!listError && marketplace.length === 0 && (
+        <div className="border border-dashed border-border rounded-xl p-10 text-center text-muted" role="status">
+          Catalogue vide.
+        </div>
+      )}
+      {!listError && marketplace.length > 0 && filtered.length === 0 && (
+        <div className="border border-dashed border-border rounded-xl p-10 text-center text-muted" role="status">
+          Aucun résultat pour cette recherche.
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map(item => (
           <div
@@ -262,10 +297,17 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     </p>
                   </div>
                 ) : selected.auth_type === 'native' ? (
-                  <div className="p-4 bg-green/5 border border-green/20 rounded-2xl text-center space-y-2">
-                    <CheckCircle2 className="mx-auto text-green" size={32} />
-                    <div className="font-bold text-green">Connecteur prêt</div>
-                    <p className="text-xs text-green/70">Ce service est déjà configuré nativement dans boby.</p>
+                  <div className="p-4 bg-cc-bg-deep border border-border-soft rounded-2xl text-center space-y-2">
+                    <div className="font-bold text-muted">
+                      {selected.status === "ready"
+                        ? "Natif vérifié"
+                        : selected.status === "pending"
+                          ? "En attente"
+                          : "Natif non raccordé"}
+                    </div>
+                    {selected.status !== "ready" && (
+                      <p className="text-xs text-muted-dim">Pas de sonde fournisseur vérifiée — ce n'est pas READY.</p>
+                    )}
                   </div>
                 ) : selected.auth_type === 'api_key' ? (
                   <div className="space-y-4">

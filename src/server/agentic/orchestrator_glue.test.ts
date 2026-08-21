@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import Fastify from "fastify";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-agentic-glue-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
@@ -13,6 +14,9 @@ process.env.BOBY_GATEWAY_KEY = "b".repeat(64);
 const { runAgenticDirectTurn } = await import("./orchestrator_glue.ts");
 const { createConversation } = await import("../db.ts");
 const { upsertEntry, _resetForTest } = await import("../mcp/gateway/tools_registry.ts");
+const { registerAgenticRoutes } = await import("./routes.ts");
+const { getRun, listRuns } = await import("./store.ts");
+const { setAutonomyHalt } = await import("../autonomy/halt.ts");
 
 type ToolDriver = Parameters<typeof runAgenticDirectTurn>[2]["driver"];
 type Emit = Parameters<typeof runAgenticDirectTurn>[1];
@@ -121,5 +125,53 @@ describe("runAgenticDirectTurn", () => {
     assert.match(chunks, /danger\.delete/);
     const done = events.find((e) => e.type === "message.done")!;
     assert.equal(done.status, "done");
+  });
+
+  it("reprend publiquement un run en pause et respecte immédiatement le kill-switch", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "danger.coverage_delete",
+      server_id: "coverage",
+      description: "action de test soumise à approbation",
+      install_status: "ready",
+      risk_level: "high",
+      requires_confirm: true,
+    });
+    const conversationId = newConv();
+    const { emit } = collector();
+    const driver = new MockDriver([
+      toolCall("danger__coverage_delete", { id: "fixture" }),
+    ]) as ToolDriver;
+
+    await runAgenticDirectTurn({ conversationId, text: "action à confirmer" }, emit, {
+      driver,
+      dispatch: async () => ({ ok: true }),
+    });
+    const paused = listRuns("bibi", 20).find((run) => run.conversation_id === conversationId);
+    assert.ok(paused);
+    assert.equal(paused.status, "needs_confirm");
+    assert.ok(paused.confirm_id);
+
+    const app = Fastify({ logger: false });
+    registerAgenticRoutes(app);
+    setAutonomyHalt(true, "coverage-test");
+    try {
+      await app.ready();
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/agentic/runs/${paused.id}/approve`,
+        headers: { "x-boby-user": "bibi", "content-type": "application/json" },
+        payload: { decision: "denied" },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().status, "aborted");
+      assert.equal(response.json().decision, "denied");
+      assert.equal(response.json().run_id, paused.id);
+      assert.equal(getRun(paused.id)?.status, "aborted");
+      assert.equal(getRun(paused.id)?.confirm_id, null);
+    } finally {
+      setAutonomyHalt(false, "coverage-test");
+      await app.close();
+    }
   });
 });

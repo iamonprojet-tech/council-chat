@@ -223,8 +223,7 @@ describe("PR5 — sandbox status endpoint (authed, shape étendue)", () => {
     for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "writeEnabled"] as const) {
       assert.equal(typeof body[k], "boolean", `${k} doit être boolean`);
     }
-    // PR5 : wired hardcoded true
-    assert.equal(body.realWorkspaceSandboxWired, true, "PR5 — executor câblé");
+    assert.equal(body.realWorkspaceSandboxWired, false, "mutateurs Docker hors lifecycle interdits");
     // En CI : sous-checks runtime manquants → writeEnabled false
     assert.equal(body.writeEnabled, false);
   });
@@ -235,7 +234,7 @@ describe("PR5 — sandbox status endpoint (authed, shape étendue)", () => {
       const r = await authedGet("/api/sandbox/status");
       const body = r.json() as { optIn: boolean; writeEnabled: boolean; realWorkspaceSandboxWired: boolean };
       assert.equal(body.optIn, true);
-      assert.equal(body.realWorkspaceSandboxWired, true);
+      assert.equal(body.realWorkspaceSandboxWired, false);
       assert.equal(body.writeEnabled, false, "opt-in seul ne suffit pas");
     } finally {
       delete process.env.BOBY_SANDBOX_ACTIVE;

@@ -9,8 +9,10 @@
 // PR3 — verrou hardcodé `REAL_WORKSPACE_SANDBOX_WIRED = false` empêchait
 // tout write tant que l'executor n'était pas câblé.
 //
-// PR5 — l'executor RÉEL est désormais câblé (workspace-sandbox.ts qui
-// utilise Docker rootless). Le verrou est levé MAIS gated par 5 sous-checks
+// L'executor historique workspace-sandbox.ts appelle encore Docker hors du
+// journal lifecycle commun. Il reste donc volontairement désactivé tant que
+// la frontière causale (signal/timeout/crash) n'est pas migrée et prouvée.
+// Le verrou pourra être relevé uniquement avec les 5 sous-checks
 // cumulatifs :
 //   1. optIn = BOBY_SANDBOX_ACTIVE === "true" (admin a explicitement opt-in)
 //   2. dockerAvailable = `docker version` répond (sans sudo)
@@ -40,7 +42,7 @@ import {
  * NB : ce verrou seul ne suffit pas. Le `writeEnabled` exige aussi
  * dockerRootless=true et workspaceImageAvailable=true à runtime.
  */
-export const REAL_WORKSPACE_SANDBOX_WIRED = true;
+export const REAL_WORKSPACE_SANDBOX_WIRED = false;
 
 /** Nom de l'image Docker du workspace executor. */
 export const WORKSPACE_IMAGE_NAME = "boby-workspace-executor:v1";

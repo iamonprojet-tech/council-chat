@@ -1,21 +1,43 @@
 // PR-B v0.96 — Routes API pour le lifecycle projet.
 
 import type { FastifyInstance } from "fastify";
-import { listTemplates, getTemplate } from "./templates.ts";
+import { listTemplates, getTemplate, type ProjectTemplate } from "./templates.ts";
 import { launchProject, getProjectStatus, resumeProject } from "./lifecycle.ts";
 import { listProjects, getProject } from "../db.ts";
 import { insertAuditEvent } from "../db.ts";
+import { getEntry } from "../mcp/gateway/tools_registry.ts";
+import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
+
+function unavailableToolsForTemplate(template: ProjectTemplate): string[] {
+  try {
+    return Array.from(new Set(
+      template.generate_workflow({})
+        .map((step) => step.tool_id)
+        .filter((toolId) => {
+          const entry = getEntry(toolId);
+          return !entry || !isToolSelectableForAgents(entry);
+        }),
+    ));
+  } catch {
+    return ["template_generation_error"];
+  }
+}
 
 export function registerProjectLifecycleRoutes(app: FastifyInstance): void {
   // GET /api/projects/templates — liste les 7 templates avec ask_for fields
   app.get("/api/projects/templates", async (_req, reply) => {
-    const templates = listTemplates().map((t) => ({
-      id: t.id,
-      name: t.name,
-      description: t.description,
-      category: t.category,
-      ask_for: t.ask_for,
-    }));
+    const templates = listTemplates().map((t) => {
+      const unavailable_tools = unavailableToolsForTemplate(t);
+      return {
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        category: t.category,
+        ask_for: t.ask_for,
+        available: unavailable_tools.length === 0,
+        unavailable_tools,
+      };
+    });
     return reply.send({ templates });
   });
 
@@ -48,7 +70,7 @@ export function registerProjectLifecycleRoutes(app: FastifyInstance): void {
     const headerUser = req.headers["x-boby-user"];
     const user_id = typeof headerUser === "string" && headerUser.length > 0 ? headerUser : "bibi";
 
-    const result = launchProject({ user_id, template_id, name, inputs });
+    const result = await launchProject({ user_id, template_id, name, inputs });
     if (!result.ok) {
       return reply.status(400).send({ ok: false, error: result.error });
     }

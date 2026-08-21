@@ -15,7 +15,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { withMissionIdentityBadge } from "../continuity/policy.ts";
-import { isEngineEnabled } from "./config.ts";
+import { isEngineEnabled, selfAuditGovernanceError } from "./config.ts";
 import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import { decidePlan } from "./plan_approval.ts";
 import { ensureSelfAuditWorkspace, releaseSelfAudit, tryAcquireSelfAudit, SELF_AUDIT_GOAL, SELF_PROJECT_SLUG } from "./self_audit.ts";
@@ -23,10 +23,16 @@ import { getEnabledConnectors } from "../connectors/registry.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { createConversation, getConversation, getProjectBySlug, insertAuditEvent } from "../db.ts";
 import { inspectWorkspaceCleanliness, projectRepoPath, stashWorkspaceChanges } from "./workspace_context.ts";
+import { extractEnginePlanPreview } from "./plan_preview.ts";
+import { listMessages } from "../db.ts";
 
 // Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
 // approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
 const noopEmit: Emit = () => {};
+// Un run moteur réel doit pouvoir lire, éditer, tester puis conclure. Le plafond
+// agentique générique de 8 tours coupait régulièrement l'auto-audit après son
+// dernier outil, avant la réponse finale. Le cap reste dur et borné.
+export const ENGINE_MAX_AGENT_ITERATIONS = 16;
 
 // Identité de l'appelant (single-user boby : "bibi" par défaut). Même idiome que
 // agentic/routes.ts — utilisé pour le user_id de la confirmation HMAC du plan.
@@ -34,6 +40,14 @@ function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
   if (typeof h === "string" && h.length > 0) return h;
   return "bibi";
+}
+
+function presentEngineRun(run: NonNullable<ReturnType<typeof getEngineRun>>) {
+  const plan_preview = [...listMessages(run.conversation_id)]
+    .reverse()
+    .map((message) => extractEnginePlanPreview(message.content))
+    .find((preview) => preview !== null) ?? null;
+  return { ...withMissionIdentityBadge(run), plan_preview };
 }
 
 // `broadcast` = l'emit WebSocket (app.ts) : approve-plan streame les phases du moteur
@@ -76,8 +90,9 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       projectId: typeof b.project_id === "string" ? b.project_id : null,
       emit: noopEmit,
       testMode: test_mode,
+      maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
     });
-    return reply.send({ ok: true, run: withMissionIdentityBadge(run) });
+    return reply.send({ ok: true, run: presentEngineRun(run) });
   });
 
   // Self-audit : provisionne un CLONE ISOLÉ du dépôt live de boby, crée une
@@ -86,8 +101,9 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
   // livraison reste gatée (approbation du plan puis du patch). Comme approve-plan,
   // l'exécution part EN ARRIÈRE-PLAN (streamée par la WS) → réponse non bloquante.
   app.post("/api/engine/audit-self", async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!isEngineEnabled()) {
-      return reply.code(403).send({ ok: false, error: "moteur désactivé (engine.enabled=false)." });
+    const governanceError = selfAuditGovernanceError();
+    if (governanceError) {
+      return reply.code(403).send({ ok: false, error: governanceError });
     }
     // Kill-switch global : ne pas même provisionner si l'autonomie est suspendue.
     if (isAutonomyHalted()) {
@@ -137,6 +153,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       participants,
       emit: broadcast,
       userId: userIdFromReq(req),
+      maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
     }).catch((e) => {
       const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
       broadcast({ type: "error", message: `self-audit moteur impossible : ${msg.slice(0, 200)}` });
@@ -157,12 +174,12 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     // confondues : une mission longue ne doit pas devenir invisible parce que
     // Bibi a changé de conversation.
     if (q.scope === "active") {
-      return reply.send({ ok: true, runs: listActiveEngineRuns(limit).map(withMissionIdentityBadge) });
+      return reply.send({ ok: true, runs: listActiveEngineRuns(limit).map(presentEngineRun) });
     }
     if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
       return reply.code(400).send({ ok: false, error: "conversation_id requis (ou scope=active)" });
     }
-    return reply.send({ ok: true, runs: listEngineRuns(q.conversation_id, limit).map(withMissionIdentityBadge) });
+    return reply.send({ ok: true, runs: listEngineRuns(q.conversation_id, limit).map(presentEngineRun) });
   });
 
   // P0 #7 — état de propreté du repo d'un projet, en lecture seule. L'UI
@@ -209,7 +226,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     const id = (req.params as { id?: string }).id ?? "";
     const run = getEngineRun(id);
     if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
-    return reply.send({ ok: true, run: withMissionIdentityBadge(run) });
+    return reply.send({ ok: true, run: presentEngineRun(run) });
   });
 
   // PR#3 — approuve/refuse le plan council (Phase 1) d'un run en pause, puis (si
@@ -247,7 +264,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
 
       if (decision === "denied") {
         const denied = getEngineRun(id);
-        return reply.send({ ok: true, decision, run: denied ? withMissionIdentityBadge(denied) : denied });
+        return reply.send({ ok: true, decision, run: denied ? presentEngineRun(denied) : denied });
       }
 
       // Approbation consommée atomiquement ci-dessus (decidePlan → decideConfirm HMAC) :
@@ -269,6 +286,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         approvedPlan: res.approvedPlan ?? "",
         testMode: run.test_mode,
         userId: user_id,
+        maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
       }).catch((e) => {
         const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
         try {
@@ -293,7 +311,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       return reply.code(202).send({
         ok: true,
         decision,
-        run: resumed ? withMissionIdentityBadge(resumed) : resumed,
+        run: resumed ? presentEngineRun(resumed) : resumed,
         resumed: true,
       });
     },

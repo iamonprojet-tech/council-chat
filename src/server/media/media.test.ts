@@ -10,10 +10,15 @@ const cat = await import("./catalog.ts");
 const bud = await import("./budget.ts");
 const svc = await import("./service.ts");
 const fal = await import("./fal_client.ts");
+const mediaBootstrap = await import("./bootstrap.ts");
+const toolRegistry = await import("../mcp/gateway/tools_registry.ts");
+const agentTools = await import("../agentic/tool_specs.ts");
 
 beforeEach(() => {
   bud._resetForTest();
   svc._resetForTest();
+  mediaBootstrap._resetBootstrapForTest();
+  toolRegistry._resetForTest();
 });
 
 test("catalog listAllModels >= 13 models", () => {
@@ -33,6 +38,18 @@ test("catalog includes Veo 3.1 + Flux 2 + Imagen 4", () => {
   assert.ok(cat.getModel("fal.veo-3-1"));
   assert.ok(cat.getModel("fal.flux-2"));
   assert.ok(cat.getModel("fal.imagen-4"));
+});
+
+test("bootstrap garde les modèles média PENDING tant que le dispatcher ne les exécute pas", () => {
+  const result = mediaBootstrap.bootstrapMediaModels();
+  assert.equal(result.count, cat.listAllModels().length);
+  const mediaEntries = toolRegistry.listAll().filter((entry) => entry.server_id === "media");
+  assert.equal(mediaEntries.length, result.count);
+  assert.ok(mediaEntries.every((entry) => entry.install_status === "pending"));
+  assert.equal(
+    agentTools.selectReadyTools(1_000).some((entry) => entry.server_id === "media"),
+    false,
+  );
 });
 
 test("fal client is in mock mode without FAL_KEY", () => {

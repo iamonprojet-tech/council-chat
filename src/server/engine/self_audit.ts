@@ -80,8 +80,12 @@ export const SELF_AUDIT_GOAL =
   "3. CORRIGE : correctifs chirurgicaux et minimaux (parcimonie + chirurgie). Ajoute ou " +
   "ajuste un test qui prouve le fix quand c'est pertinent.\n" +
   "4. INTERDIT : ne modifie JAMAIS src/server/safety/ (verrouillé). Ne touche pas aux " +
-  "secrets. Aucun refactor cosmétique non demandé.\n" +
-  "5. CONCLUS en texte : liste ce que tu as trouvé et corrigé. Le council relira ton diff " +
+  "secrets. Aucun refactor cosmétique non demandé. Travaille uniquement dans le workspace " +
+  "isolé déjà fourni : ne crée ni branche ni worktree supplémentaire. Ne fais aucun commit, " +
+  "aucune signature, aucun tag, aucun push et aucune pull request.\n" +
+  "5. LIVRE UNIQUEMENT UN DIFF LOCAL : le council relira ce diff et Bibi décidera ensuite. " +
+  "N'appelle aucun outil de publication ou de communication externe.\n" +
+  "6. CONCLUS en texte : liste ce que tu as trouvé et corrigé. Le council relira ton diff " +
   "et Bibi approuvera le patch avant toute application sur le repo réel.";
 
 /** HEAD sha d'un repo git. Throw si le chemin n'est pas un dépôt git. */

@@ -26,14 +26,32 @@ export function isNeverConfigured(server: Pick<McpServer, "install_status" | "to
 }
 
 export function mcpStatusBadge(
-  server: Pick<McpServer, "install_status" | "tools_count">,
+  server: Pick<McpServer, "install_status" | "tools_count"> & {
+    adapter_error?: string | null;
+  },
 ): McpStatusBadge {
+  if (server.adapter_error) {
+    return {
+      label: "Échec",
+      className: "bg-red/10 text-red border border-red/20",
+      title: "L'adapter a échoué — le stockage d'une clé ne suffit pas",
+      hint: server.adapter_error,
+    };
+  }
   if (isNeverConfigured(server)) {
     return {
       label: "Non configuré",
       className: "bg-muted/10 text-muted border border-border",
       title: "Aucun outil n'a jamais été découvert sur ce serveur",
       hint: "Jamais joint : vérifie l'endpoint et le jeton, ou supprime l'entrée.",
+    };
+  }
+  if (server.install_status === "ready" && server.tools_count === 0) {
+    return {
+      label: "En attente",
+      className: "bg-amber/10 text-amber border border-amber/20",
+      title: "0 outil — PENDING / NOT_SUPPORTED, pas READY",
+      hint: "Aucun outil découvert : ce n'est pas READY.",
     };
   }
   switch (server.install_status) {

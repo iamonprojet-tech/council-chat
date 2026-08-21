@@ -67,6 +67,19 @@ test("npm.test defaults to npm run check with fixed argv", async () => {
   }
 });
 
+test("npm.test autorise le script standard test des projets générés", async () => {
+  const t = makeRoot();
+  try {
+    installFakeNpm(t);
+    const result = await new NpmLocalAdapter().call("npm.test", { cwd: t.repo, script: "test" });
+    assert.equal(result.ok, true, result.error);
+    const calls = readFileSync(t.capture, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(calls[0], ["run", "test"]);
+  } finally {
+    cleanup(t);
+  }
+});
+
 test("npm.test rejects arbitrary scripts and unknown args", async () => {
   const adapter = new NpmLocalAdapter();
 

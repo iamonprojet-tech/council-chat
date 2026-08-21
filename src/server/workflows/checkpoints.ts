@@ -22,6 +22,7 @@ export function evaluateCheckpoint(
   user_id: string,
   step: WorkflowStepSpec,
   test_mode: boolean,
+  context?: { server: string; conversationId: string },
 ): CheckpointResult {
   if (!step.requires_confirm) {
     return { needs_human: false, approved: true, confirm_id: null, reason: "no checkpoint required" };
@@ -40,6 +41,8 @@ export function evaluateCheckpoint(
     user_id,
     tool_id: step.tool_id,
     args: step.args,
+    server: context?.server,
+    conversationId: context?.conversationId,
     risk_level: "high",
     reason: `workflow step ${step.index} : ${step.description}`,
   });

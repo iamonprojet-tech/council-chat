@@ -6,11 +6,13 @@
 // bundle via ChatThread). AUCUNE dépendance CDN (audit Codex 8-juin : Monaco-CDN = supply-chain
 // HIGH sur une app authentifiée → remplacé par highlight.js local, langues chargées à la demande).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Save, Sparkles, Check, X, File, Folder, FilePlus } from "lucide-react";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
+import { AppDialog } from "./AppDialog.tsx";
+import { renderSafeHighlight } from "../lib/safe_highlight.ts";
 
 type TreeNode = { name: string; path: string; type: "file" | "dir"; children?: TreeNode[] };
 
@@ -56,11 +58,6 @@ function ensureLanguage(lang: string): Promise<boolean> {
     langPromises.set(lang, p);
   }
   return p;
-}
-
-const HTML_ESCAPE: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "/": "&#x2F;" };
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"'/]/g, (c) => HTML_ESCAPE[c] ?? c);
 }
 
 function langFromPath(p: string): string {
@@ -131,21 +128,28 @@ const EDITOR_LIGHT_CSS = `
 .boby-editor-light .hljs-strong { font-weight: 600; }
 `;
 
-function CodeEditor({ value, language, onChange }: { value: string; language: string; onChange: (v: string) => void }) {
+function CodeEditor({ value, language, label, onChange }: {
+  value: string;
+  language: string;
+  label: string;
+  onChange: (v: string) => void;
+}) {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
-  const [html, setHtml] = useState("");
+  const [highlighted, setHighlighted] = useState<ReactNode>(value);
 
   useEffect(() => {
     let alive = true;
     const render = () => {
-      let out: string;
+      let out: ReactNode;
       try {
-        out = language && hljs.getLanguage(language) ? hljs.highlight(value, { language }).value : escapeHtml(value);
+        out = language && hljs.getLanguage(language)
+          ? renderSafeHighlight(hljs.highlight(value, { language }), value)
+          : value;
       } catch {
-        out = escapeHtml(value);
+        out = value;
       }
-      if (alive) setHtml(out);
+      if (alive) setHighlighted(out);
     };
     render();
     if (language && !hljs.getLanguage(language)) ensureLanguage(language).then((ok) => { if (ok) render(); });
@@ -179,15 +183,13 @@ function CodeEditor({ value, language, onChange }: { value: string; language: st
         aria-hidden
         style={{ ...SHARED, position: "absolute", inset: 0, overflow: "auto", pointerEvents: "none", color: "var(--fg)" }}
       >
-        {/* hljs.highlight ÉCHAPPE son entrée → le HTML injecté ne contient que des <span> hljs (pas de XSS). */}
-        <code
-          className="hljs"
-          style={{ background: "transparent", padding: 0 }}
-          dangerouslySetInnerHTML={{ __html: html + "\n" }} // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml
-        />
+        <code className="hljs" style={{ background: "transparent", padding: 0 }}>
+          {highlighted}{"\n"}
+        </code>
       </pre>
       <textarea
         ref={taRef}
+        aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onScroll={syncScroll}
@@ -218,14 +220,18 @@ function FileTree({ nodes, openPath, onOpen, depth = 0 }: {
               {n.children && <FileTree nodes={n.children} openPath={openPath} onOpen={onOpen} depth={depth + 1} />}
             </>
           ) : (
-            <div
+            <button
+              type="button"
+              className="editor-panel__file"
               onClick={() => onOpen(n.path)}
+              aria-current={openPath === n.path ? "page" : undefined}
               style={{
-                display: "flex", alignItems: "center", gap: 6, padding: "2px 6px", cursor: "pointer", borderRadius: 4,
+                display: "flex", alignItems: "center", gap: 6, width: "100%", padding: "2px 6px", cursor: "pointer", borderRadius: 4,
+                border: 0, textAlign: "left",
                 color: "var(--text)",
                 background: openPath === n.path ? "var(--accent-dim)" : "transparent",
               }}
-            ><File size={16} style={{ flexShrink: 0, color: "var(--fg-muted, #9aa1ad)" }} /> {n.name}</div>
+            ><File size={16} style={{ flexShrink: 0, color: "var(--fg-muted, #9aa1ad)" }} /> {n.name}</button>
           )}
         </li>
       ))}
@@ -233,7 +239,9 @@ function FileTree({ nodes, openPath, onOpen, depth = 0 }: {
   );
 }
 
-export function EditorPanel() {
+export function EditorPanel(props?: { embedded?: boolean }) {
+  let embedded = false;
+  if (props !== undefined && props.embedded !== undefined) embedded = props.embedded;
   const [tree, setTree] = useState<TreeNode[]>([]);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [code, setCode] = useState<string>("// Ouvre un fichier à gauche, ou demande une modif à l'IA à droite.");
@@ -245,6 +253,9 @@ export function EditorPanel() {
   const [aiProposal, setAiProposal] = useState<string | null>(null);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newFilePath, setNewFilePath] = useState("nouveau.ts");
+  const [pendingOpenPath, setPendingOpenPath] = useState<string | null>(null);
+  const aiInstructionId = useId();
+  const newFilePathId = useId();
 
   const refreshTree = useCallback(async () => {
     try {
@@ -265,6 +276,21 @@ export function EditorPanel() {
   }, []);
 
   const onChangeCode = useCallback((v: string) => { setCode(v); setDirty(true); }, []);
+
+  const requestOpenFile = useCallback((path: string) => {
+    if (path === openPath) return;
+    if (dirty) {
+      setPendingOpenPath(path);
+      return;
+    }
+    void openFile(path);
+  }, [dirty, openFile, openPath]);
+
+  const discardAndOpen = useCallback(() => {
+    const path = pendingOpenPath;
+    setPendingOpenPath(null);
+    if (path) void openFile(path);
+  }, [openFile, pendingOpenPath]);
 
   // Création de fichier (audit UI 2026-08-10, P4 #24). Le backend accepte déjà
   // un chemin imbriqué (« src/lib/util.ts ») et crée les dossiers manquants,
@@ -332,9 +358,12 @@ export function EditorPanel() {
     <div className="editor-panel">
       {/* Arborescence */}
       <div className="editor-panel__tree">
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <h1 className="view-title">Éditeur boby</h1>
+        <div className="editor-panel__tree-head" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+          {embedded
+            ? <h2 className="view-title">Éditeur boby</h2>
+            : <h1 className="view-title">Éditeur boby</h1>}
           <button
+            type="button"
             onClick={createFile}
             style={{ ...btn, marginLeft: "auto", padding: "3px 8px" }}
             title="Créer un fichier (chemin imbriqué accepté)"
@@ -342,12 +371,12 @@ export function EditorPanel() {
             <FilePlus size={14} /> Nouveau
           </button>
         </div>
-        <FileTree nodes={tree} openPath={openPath} onOpen={openFile} />
+        <FileTree nodes={tree} openPath={openPath} onOpen={requestOpenFile} />
       </div>
 
       {/* Éditeur */}
       <div className="editor-panel__main">
-        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
+        <div className="editor-panel__toolbar" style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
           {/* Ce « — » se lisait comme un bouton non labellisé à gauche de
               Sauver (audit UI 2026-08-10, P2 #14). C'est le chemin du fichier
               ouvert : on nomme l'état vide au lieu d'afficher un tiret. */}
@@ -364,23 +393,29 @@ export function EditorPanel() {
               Aucun fichier ouvert
             </span>
           )}
-          <button onClick={save} disabled={!openPath || !dirty} style={btn}>
+          <button type="button" onClick={save} disabled={!openPath || !dirty} style={btn}>
             <Save size={16} /> Sauver
           </button>
-          <span style={{ marginLeft: "auto", color: "var(--fg-muted, #9aa1ad)", fontSize: 12, whiteSpace: "nowrap" }}>{status}</span>
+          <span role="status" aria-live="polite" style={{ marginLeft: "auto", color: "var(--fg-muted, #9aa1ad)", fontSize: 12, whiteSpace: "nowrap" }}>{status}</span>
         </div>
-        <CodeEditor value={code} language={language} onChange={onChangeCode} />
+        <CodeEditor
+          value={code}
+          language={language}
+          label={openPath ? `Éditeur de code — ${openPath}` : "Éditeur de code — aucun fichier ouvert"}
+          onChange={onChangeCode}
+        />
       </div>
 
       {/* Panneau IA */}
       <div className="editor-panel__ai">
-        <div style={{ fontWeight: 600, fontSize: 14 }}>IA boby — édite ce fichier</div>
+        <label htmlFor={aiInstructionId} style={{ fontWeight: 600, fontSize: 14 }}>IA boby — édite ce fichier</label>
         <textarea
+          id={aiInstructionId}
           value={aiInstruction} onChange={(e) => setAiInstruction(e.target.value)}
           placeholder="Ex : ajoute une fonction qui additionne deux nombres + un test"
           style={{ height: 90, resize: "vertical", background: "var(--panel-2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6, padding: 8 }}
         />
-        <button onClick={askAI} disabled={aiBusy || !aiInstruction.trim()} style={btnPrimary}>
+        <button type="button" onClick={askAI} disabled={aiBusy || !aiInstruction.trim()} style={btnPrimary}>
           <Sparkles size={16} /> {aiBusy ? "En cours…" : "Demander à l'IA"}
         </button>
         {aiProposal != null && (
@@ -388,8 +423,8 @@ export function EditorPanel() {
             <div style={{ color: "var(--fg-muted, #9aa1ad)" }}>Proposition (relis avant d'appliquer) :</div>
             <pre style={{ flex: 1, overflow: "auto", background: "var(--panel-2)", border: "1px solid var(--border)", borderRadius: 6, padding: 8, margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{aiProposal}</pre>
             <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={applyAI} style={{ ...btn, color: "var(--success, var(--green))" }}><Check size={16} /> Appliquer</button>
-              <button onClick={() => setAiProposal(null)} style={btn}><X size={16} /> Ignorer</button>
+              <button type="button" onClick={applyAI} style={{ ...btn, color: "var(--success, var(--green))" }}><Check size={16} /> Appliquer</button>
+              <button type="button" onClick={() => setAiProposal(null)} style={btn}><X size={16} /> Ignorer</button>
             </div>
           </div>
         )}
@@ -408,7 +443,9 @@ export function EditorPanel() {
               Les dossiers manquants sont créés. Un chemin imbriqué est accepté
               (« src/lib/util.ts »).
             </p>
+            <label htmlFor={newFilePathId} className="text-sm font-medium">Chemin du fichier</label>
             <input
+              id={newFilePathId}
               autoFocus
               value={newFilePath}
               onChange={(e) => setNewFilePath(e.target.value)}
@@ -426,8 +463,9 @@ export function EditorPanel() {
               </p>
             )}
             <div className="flex gap-3 pt-2">
-              <button className="btn flex-1" onClick={() => setNewFileOpen(false)}>Annuler</button>
+              <button type="button" className="btn flex-1" onClick={() => setNewFileOpen(false)}>Annuler</button>
               <button
+                type="button"
                 className="btn btn--primary flex-1"
                 disabled={!newFilePath.trim()}
                 onClick={() => void confirmCreateFile()}
@@ -438,6 +476,18 @@ export function EditorPanel() {
           </div>
         </div>
       )}
+
+      <AppDialog
+        open={pendingOpenPath !== null}
+        title="Abandonner les modifications ?"
+        description={pendingOpenPath
+          ? `Le fichier courant contient des changements non sauvés. Ouvrir « ${pendingOpenPath} » les abandonnera.`
+          : undefined}
+        confirmLabel="Abandonner et ouvrir"
+        danger
+        onConfirm={discardAndOpen}
+        onCancel={() => setPendingOpenPath(null)}
+      />
     </div>
   );
 }

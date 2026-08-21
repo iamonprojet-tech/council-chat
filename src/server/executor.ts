@@ -36,16 +36,13 @@ import { extractCodexAnswer } from "./connectors/codex-cli.ts";
 import { redactText } from "./redact.ts";
 import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workorder.ts";
 import {
-  autoCommitWorktree,
-  captureDiff,
-  captureHeadSha,
-  captureDiffStats,
   cleanupSandboxWorktree,
-  createSandboxWorktree,
-  listChangedFiles,
   mergeSandboxWorktree,
 } from "./sandbox/git_sandbox.ts";
 import type { SandboxBranch } from "./sandbox/types.ts";
+import { preflightExecutorCage } from "./sandbox/executor_cage.ts";
+
+export { buildExecutorPrompt } from "./workorder.ts";
 
 const CLAUDE = process.env.CLAUDE_CLI || "claude";
 const CODEX = process.env.CODEX_CLI || "codex";
@@ -53,17 +50,11 @@ const CODEX = process.env.CODEX_CLI || "codex";
 // suivrait ~/.codex/config.toml, et l'UI (WorkOrderPanel) annoncerait un modèle
 // qui n'est pas forcément celui qui a écrit le patch.
 const CODEX_MODEL = process.env.CODEX_CLI_MODEL || "gpt-5.6-sol";
-// Défaut "agy" (Antigravity CLI) — fix audit : aligné sur connectors/gemini-cli.ts
-// après la migration 2026-06-24 (Google a déprécié `gemini` pour les comptes
-// individuels). L'ancien défaut "gemini" cassait l'executor si GEMINI_CLI absent.
-const GEMINI = process.env.GEMINI_CLI || "agy";
 const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
-const HOST_EXECUTOR_PROD_OVERRIDE = "BOBY_EXECUTOR_ALLOW_HOST_IN_PROD";
-
 const now = (): string => new Date().toISOString();
 
 export function isHostExecutorAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.NODE_ENV !== "production" || env[HOST_EXECUTOR_PROD_OVERRIDE] === "1";
+  return env.NODE_ENV === "development" || env.NODE_ENV === "test";
 }
 
 /**
@@ -83,6 +74,11 @@ export function resolveIsolation(
   return env.NODE_ENV === "production" ? "sandbox" : "host";
 }
 
+/** Chemin unique que la revue read-only est autorisée à inspecter. */
+export function verificationPath(wo: Pick<WorkOrder, "project_path">, sandboxPath: string | null): string {
+  return sandboxPath ?? wo.project_path;
+}
+
 /** État sérialisé dans `executor_runs.sandbox_json`. */
 export interface SandboxRunState {
   branch: SandboxBranch;
@@ -93,6 +89,8 @@ export interface SandboxRunState {
   files: string[];
   decidedAt: string | null;
   decision: "applied" | "discarded" | null;
+  quarantined?: boolean;
+  quarantineReason?: string | null;
 }
 
 export interface ExecutorSpawnCommand {
@@ -258,12 +256,23 @@ export function isPathAllowed(projectPath: string): boolean {
 // --- Registre des exécutions en cours --------------------------------------
 interface ActiveRun {
   run: ExecutorRun;
-  child: ChildProcess;
+  cancel: () => void;
 }
 const activeRuns = new Map<string, ActiveRun>();
+let executionAdmissionsOpen = true;
 
 export function getActiveRunCount(): number {
   return activeRuns.size;
+}
+
+export function closeExecutionAdmissions(): void {
+  executionAdmissionsOpen = false;
+}
+
+export async function awaitActiveRunsDrain(): Promise<void> {
+  while (activeRuns.size > 0) {
+    await new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 10));
+  }
 }
 
 /**
@@ -271,15 +280,13 @@ export function getActiveRunCount(): number {
  * laisser de processus orphelins après un arrêt du serveur (audit Codex v0.2.1).
  */
 export function killAllActiveRuns(): void {
-  for (const { child } of activeRuns.values()) {
-    killTree(child.pid);
-  }
+  for (const { cancel } of activeRuns.values()) cancel();
 }
 
 export function cancelExecution(runId: string): { ok: boolean; error?: string } {
   const active = activeRuns.get(runId);
   if (!active) return { ok: false, error: "Aucune exécution active pour ce run." };
-  killTree(active.child.pid);
+  active.cancel();
   log("executor", { run: runId, cancelled: true });
   insertAuditEvent("executor.run.cancel", "user", { runId });
   return { ok: true };
@@ -310,6 +317,9 @@ export function decideSandboxRun(
 ): { ok: boolean; error?: string } {
   const run = getRun(runId);
   if (!run) return { ok: false, error: "Run introuvable." };
+  if (activeRuns.has(runId)) {
+    return { ok: false, error: "La contre-revue isolée est encore en cours." };
+  }
   if (run.status !== "review") {
     return { ok: false, error: `Ce run n'attend pas de décision (statut : ${run.status}).` };
   }
@@ -340,8 +350,17 @@ export function decideSandboxRun(
       insertAuditEvent("executor.sandbox.apply_failed", "user", { runId, error: r.error });
       return { ok: false, error: r.error ?? "Merge refusé." };
     }
+    if (r.error) {
+      insertAuditEvent("executor.sandbox.apply_cleanup_pending", "user", { runId, error: r.error });
+    }
   } else {
-    cleanupSandboxWorktree(run.project_path, state.branch);
+    const cleanup = cleanupSandboxWorktree(run.project_path, state.branch, state.headSha ?? state.branch.baseSha);
+    if (!cleanup.cleaned) {
+      insertAuditEvent("executor.sandbox.discard_cleanup_failed", "user", { runId, error: cleanup.error });
+      let cleanupError = cleanup.error;
+      if (cleanupError === undefined || cleanupError === null) cleanupError = "Nettoyage sandbox non prouvé.";
+      return { ok: false, error: cleanupError };
+    }
   }
 
   updateRun(runId, {
@@ -401,6 +420,9 @@ export async function startExecution(
   workOrderId: string,
   emit: Emit,
 ): Promise<StartResult> {
+  if (!executionAdmissionsOpen) {
+    return { ok: false, error: "Runtime en arrêt de sécurité : nouvelle exécution refusée." };
+  }
   const row = getWorkOrder(workOrderId);
   if (!row) return { ok: false, error: "Work order introuvable." };
   if (row.status !== "approved") {
@@ -443,15 +465,27 @@ export async function startExecution(
       workOrderId,
       executor: wo.executor,
       project_path: wo.project_path,
-      override: HOST_EXECUTOR_PROD_OVERRIDE,
     });
     return {
       ok: false,
       error:
         "Exécution directe sur l'hôte désactivée en production. Choisis " +
-        "l'exécution « Sandbox » (worktree isolé, diff soumis à ton " +
-        `approbation), ou définis ${HOST_EXECUTOR_PROD_OVERRIDE}=1 pour un ` +
-        "override explicite.",
+        "l'exécution « Cage rootless » (Docker isolé, diff soumis à ton " +
+        "approbation). Aucun override hôte n'est accepté hors développement ou test.",
+    };
+  }
+
+  const autoReview = autoVerifyEnabled();
+  if (isolation === "sandbox") {
+    const cage = preflightExecutorCage(wo.executor);
+    insertAuditEvent("security.executor_cage_blocked", "system", {
+      workOrderId,
+      executor: wo.executor,
+      codes: cage.probes.map((probe) => probe.code),
+    });
+    return {
+      ok: false,
+      error: `Cage WorkOrder indisponible avant consommation de l'approbation : ${cage.error}`,
     };
   }
 
@@ -488,7 +522,7 @@ export async function startExecution(
   log("executor", { run: run.id, executor: wo.executor, path: wo.project_path });
   emit({ type: "executor.status", runId: run.id, status: "queued", exitCode: null });
 
-  void execute(run, wo, emit, isolation); // asynchrone : les logs arrivent via emit
+  void execute(run, wo, emit, autoReview); // asynchrone : les logs arrivent via emit
   return { ok: true, run };
 }
 
@@ -496,126 +530,48 @@ async function execute(
   run: ExecutorRun,
   wo: WorkOrder,
   emit: Emit,
-  isolation: "host" | "sandbox" = "host",
+  autoReview: boolean,
 ): Promise<void> {
   updateRun(run.id, { status: "running", started_at: now() });
   emit({ type: "executor.status", runId: run.id, status: "running", exitCode: null });
 
   const logLines: string[] = [];
+  let agentLogBytes = 0;
+  let agentLogTruncated = false;
+  const AGENT_LOG_BUDGET = 512 * 1024;
+  const LOG_LINE_CAP = 8 * 1024;
   // Redaction AVANT diffusion WS et écriture JSONL — sorties d'agent
   // peuvent contenir des secrets d'env ou de fichiers lus.
   const emitLog = (stream: "stdout" | "stderr" | "sys", line: string): void => {
-    const safe = redactText(line);
+    if (stream !== "sys") {
+      if (agentLogBytes >= AGENT_LOG_BUDGET) {
+        if (!agentLogTruncated) {
+          agentLogTruncated = true;
+          emitLog("sys", "Sortie agent tronquée après 512 Kio (budget mémoire/journal atteint). ");
+        }
+        return;
+      }
+      agentLogBytes += Buffer.byteLength(line, "utf8");
+    }
+    const clipped = line.length > LOG_LINE_CAP
+      ? `${line.slice(0, LOG_LINE_CAP)}\n[… ligne tronquée …]`
+      : line;
+    const safe = redactText(clipped);
     emit({ type: "executor.log", runId: run.id, stream, line: safe });
     log("executor", { run: run.id, stream, line: safe });
     logLines.push(safe);
+    if (logLines.length > 240) logLines.shift();
   };
-  // Isolation sandbox : l'agent ne voit qu'un worktree jetable dérivé de HEAD.
-  // Le worktree principal de Bibi n'est jamais touché — ni pendant le run, ni
-  // si le run échoue, ni si le diff est refusé.
-  let sandbox: SandboxBranch | null = null;
-  let cwd = wo.project_path;
-  if (isolation === "sandbox") {
-    try {
-      sandbox = createSandboxWorktree(wo.project_path, run.work_order_id);
-      cwd = sandbox.worktreePath;
-      updateRun(run.id, {
-        sandbox_json: JSON.stringify({
-          branch: sandbox, headSha: null, diff: "", truncated: false,
-          stats: { additions: 0, deletions: 0, filesChanged: 0 },
-          files: [], decidedAt: null, decision: null,
-        } satisfies SandboxRunState),
-      });
-      emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
-    } catch (err) {
-      emitLog("sys", `Sandbox impossible : ${String(err)}`);
-      updateRun(run.id, { status: "error", finished_at: now() });
-      emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
-      return;
-    }
-  }
+  // `startExecution` refuse toute isolation sandbox avant consommation de
+  // l'approbation (cage WorkOrder retirée de cette release, cf executor_cage).
+  // `execute` ne voit donc que des runs hôte.
+  const cwd = wo.project_path;
 
   emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
 
-  const prompt = buildExecutorPrompt(wo);
+  // Le prompt doit désigner le même cwd que le processus.
+  const prompt = buildExecutorPrompt(wo, cwd);
   const isClaude = wo.executor === "claude-code";
-  const isGemini = wo.executor === "gemini";
-  let cmd: string;
-  let args: string[];
-  let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex | typeof ENV_PROFILES.gemini;
-  if (isClaude) {
-    cmd = CLAUDE;
-    args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
-    envProfile = ENV_PROFILES.claude;
-  } else if (isGemini) {
-    cmd = GEMINI;
-    // --approval-mode auto_edit : auto-approuve UNIQUEMENT les outils
-    // d'édition (write/replace), pas le shell arbitraire. Équivalent
-    // sémantique du --permission-mode acceptEdits de claude.
-    // --skip-trust : autorise le CLI à opérer dans le cwd sans prompt
-    // de trust (le cwd est déjà validé par l'allowlist isPathAllowed).
-    // TERM=dumb / NO_COLOR / CI=1 dans l'env pour éviter les séquences
-    // ANSI parasites (voir gemini-cli.ts pour la justification).
-    args = ["--approval-mode", "auto_edit", "--skip-trust", "-o", "text", "-p", prompt];
-    envProfile = ENV_PROFILES.gemini;
-  } else {
-    cmd = CODEX;
-    // Prompt via STDIN (pas en argument positionnel) — fix audit F5 : un prompt
-    // positionnel après les flags peut, selon le parseur, être interprété comme
-    // un flag s'il commence par "--". `codex exec` sans positionnel lit stdin.
-    // Claude fait déjà ça ; gemini passe par `-p <val>` (consommé, donc sûr).
-    // `-C` DOIT valoir `cwd`, pas `wo.project_path` : ce flag redéfinit le
-    // dossier de travail de codex et écrasait donc le worktree sandbox — en
-    // isolation sandbox, l'agent écrivait droit dans le dépôt principal, avant
-    // toute approbation (cross-review Codex, défaut critique).
-    args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
-       "--skip-git-repo-check", "-C", cwd, "--color", "never"];
-    envProfile = ENV_PROFILES.codex;
-  }
-  // codex lit aussi son prompt sur stdin (comme claude) → arg-injection éliminée.
-  const promptViaStdin = isClaude || (!isClaude && !isGemini);
-
-  // Env scoppé : claude voit ANTHROPIC_/CLAUDE_, codex voit OPENAI_/CODEX_,
-  // gemini voit GEMINI_/GOOGLE_. Pas de fuite croisée entre fournisseurs.
-  const execEnv = safeEnv(envProfile);
-  if (isGemini) {
-    // Désactive les séquences ANSI / warnings 256-color du CLI gemini.
-    execEnv.TERM = "dumb";
-    execEnv.NO_COLOR = "1";
-    execEnv.CI = "1";
-  }
-  const spawnCommand = buildExecutorSpawnCommand(cmd, args);
-  let child: ChildProcess;
-  try {
-    child = spawn(spawnCommand.cmd, spawnCommand.args, {
-      cwd,
-      env: execEnv,
-      detached: true,
-    });
-  } catch (err) {
-    emitLog("sys", `Échec du lancement : ${String(err)}`);
-    updateRun(run.id, { status: "error", finished_at: now() });
-    emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
-    return;
-  }
-  activeRuns.set(run.id, { run, child });
-  if (spawnCommand.sleepProtected) {
-    emitLog("sys", "Sleep protection active (caffeinate).");
-  }
-
-  // v0.2.0b : enregistrement d'une tentative + heartbeat toutes les 5s.
-  // Un kill -9 du Node coupe le heartbeat → reconciliation au prochain boot.
-  const attempt = insertRunAttempt(run.id, child.pid ?? 0);
-  const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
-  heartbeat.unref();
-
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    emitLog("sys", `Délai dépassé (${EXEC_TIMEOUT_MS} ms) — arrêt forcé.`);
-    killTree(child.pid);
-  }, EXEC_TIMEOUT_MS);
-
   const buffers = { stdout: "", stderr: "" };
   const pump = (stream: "stdout" | "stderr") => (data: Buffer): void => {
     buffers[stream] += data.toString();
@@ -626,74 +582,67 @@ async function execute(
       const line = isClaude && stream === "stdout" ? formatClaudeLine(raw) : raw;
       if (line && line.trim()) emitLog(stream, line);
     }
+    if (buffers[stream].length > LOG_LINE_CAP) {
+      emitLog(stream, `${buffers[stream].slice(0, LOG_LINE_CAP)}\n[… flux sans retour ligne tronqué …]`);
+      buffers[stream] = "";
+    }
   };
+  let code: number | null = null;
+  let timedOut = false;
+
+  let cmd: string;
+  let args: string[];
+  let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex;
+  if (isClaude) {
+    cmd = CLAUDE;
+    args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
+    envProfile = ENV_PROFILES.claude;
+  } else {
+    cmd = CODEX;
+    args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
+      "--skip-git-repo-check", "-C", cwd, "--color", "never"];
+    envProfile = ENV_PROFILES.codex;
+  }
+  const execEnv = safeEnv(envProfile);
+  const spawnCommand = buildExecutorSpawnCommand(cmd, args);
+  let child: ChildProcess;
+  try {
+    child = spawn(spawnCommand.cmd, spawnCommand.args, { cwd, env: execEnv, detached: true });
+  } catch (err) {
+    emitLog("sys", `Échec du lancement : ${String(err)}`);
+    updateRun(run.id, { status: "error", finished_at: now() });
+    emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
+    return;
+  }
+  activeRuns.set(run.id, { run, cancel: () => killTree(child.pid) });
+  if (spawnCommand.sleepProtected) emitLog("sys", "Sleep protection active (caffeinate).");
+  const attempt = insertRunAttempt(run.id, child.pid ?? 0);
+  const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
+  heartbeat.unref();
+  const timer = setTimeout(() => {
+    timedOut = true;
+    emitLog("sys", `Délai dépassé (${EXEC_TIMEOUT_MS} ms) — arrêt forcé.`);
+    killTree(child.pid);
+  }, EXEC_TIMEOUT_MS);
   child.stdout?.on("data", pump("stdout"));
   child.stderr?.on("data", pump("stderr"));
-  if (promptViaStdin) child.stdin?.end(prompt);
-  else child.stdin?.end();
-
-  const code: number | null = await new Promise((res) => {
+  child.stdin?.end(prompt);
+  code = await new Promise((res) => {
     child.on("error", (err) => {
       emitLog("sys", `Erreur processus : ${String(err)}`);
       res(null);
     });
-    child.on("close", (c) => {
-      for (const s of ["stdout", "stderr"] as const) {
-        if (buffers[s].trim()) emitLog(s, buffers[s]);
-      }
-      res(c);
-    });
+    child.on("close", res);
   });
-
   clearTimeout(timer);
   clearInterval(heartbeat);
   activeRuns.delete(run.id);
-  let status: "done" | "error" | "review" = !timedOut && code === 0 ? "done" : "error";
-
-  // Capture du résultat sandbox AVANT de figer le statut : un run en échec peut
-  // avoir produit un travail partiel qui mérite d'être vu. Rien n'est fusionné
-  // ici — c'est Bibi qui tranche (cf `decideSandboxRun`).
-  if (sandbox) {
-    try {
-      // `autoCommitWorktree` renvoie null quand il n'y a RIEN à committer —
-      // ce qui arrive aussi quand l'agent a commité lui-même. Sans ce repli, on
-      // stockait headSha=null, et `decideSandboxRun` passait alors
-      // expectedHeadSha=undefined : la garde TOCTOU du merge sautait
-      // silencieusement (cross-review Codex).
-      const headSha =
-        autoCommitWorktree(sandbox, `sandbox: ${wo.goal}`) ??
-        captureHeadSha(sandbox.worktreePath);
-      const { diff, truncated } = captureDiff(sandbox.worktreePath, sandbox.baseSha);
-      const stats = captureDiffStats(sandbox.worktreePath, sandbox.baseSha);
-      const files = listChangedFiles(sandbox.worktreePath, sandbox.baseSha);
-      if (files.length === 0) {
-        // Aucun changement : rien à réviser, et garder le worktree ne ferait
-        // qu'accumuler des dossiers morts sous data/sandboxes/.
-        cleanupSandboxWorktree(wo.project_path, sandbox);
-        emitLog("sys", "Sandbox : aucun changement produit, worktree nettoyé.");
-        updateRun(run.id, { sandbox_json: null });
-      } else {
-        status = "review";
-        updateRun(run.id, {
-          sandbox_json: JSON.stringify({
-            branch: { ...sandbox, headSha },
-            headSha, diff, truncated, stats, files,
-            decidedAt: null, decision: null,
-          } satisfies SandboxRunState),
-        });
-        emitLog(
-          "sys",
-          `Sandbox : ${stats.filesChanged} fichier(s), +${stats.additions}/-${stats.deletions} — ` +
-            "en attente de ta décision (appliquer ou jeter).",
-        );
-      }
-    } catch (err) {
-      emitLog("sys", `Sandbox : capture du diff impossible — ${String(err)}`);
-      status = "error";
-    }
+  for (const stream of ["stdout", "stderr"] as const) {
+    if (buffers[stream].trim()) emitLog(stream, buffers[stream]);
   }
+  const status: "done" | "error" = !timedOut && code === 0 ? "done" : "error";
 
-  finishRunAttempt(attempt.id, status === "review" ? "done" : status, code);
+  finishRunAttempt(attempt.id, status, code);
   updateRun(run.id, { status, exit_code: code, finished_at: now() });
   emitLog("sys", `Terminé — code ${code}${timedOut ? " (timeout)" : ""}`);
   emit({ type: "executor.status", runId: run.id, status, exitCode: code });
@@ -706,9 +655,9 @@ async function execute(
   });
 
   // Vérification croisée : l'AUTRE agent relit le résultat (lecture seule).
-  if (autoVerifyEnabled()) {
+  if (autoReview) {
     try {
-      await verifyRun(run, wo, logLines, emit);
+      await verifyRun(run, wo, logLines, emit, verificationPath(wo, null));
     } catch (err) {
       emitLog("sys", `Vérification non aboutie : ${String(err)}`);
     }
@@ -725,6 +674,7 @@ async function verifyRun(
   wo: WorkOrder,
   logLines: string[],
   emit: Emit,
+  targetPath: string,
 ): Promise<void> {
   const verifier = wo.executor === "claude-code" ? "codex" : "claude";
   const vName = verifier === "codex" ? "Codex" : "Claude";
@@ -752,7 +702,7 @@ async function verifyRun(
   try {
     if (verifier === "claude") {
       const r = await runCli(CLAUDE, ["-p", "--output-format", "json"], {
-        cwd: wo.project_path,
+        cwd: targetPath,
         input: prompt,
         timeoutMs: 240_000,
         env: safeEnv(ENV_PROFILES.claude),
@@ -767,7 +717,7 @@ async function verifyRun(
         CODEX,
         // Prompt via stdin (input), pas en positionnel — fix audit F5 (cf exec).
         ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C",
-         wo.project_path, "--color", "never", "--json"],
+         targetPath, "--color", "never", "--json"],
         { input: prompt, timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
       );
       verdict = extractCodexAnswer(r.stdout);

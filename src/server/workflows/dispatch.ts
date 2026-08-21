@@ -14,6 +14,12 @@
 import { resolveContinuityMissionId } from "../continuity/policy.ts";
 import { insertAuditEvent } from "../db.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
+import { checkRateLimit, policyVerdict } from "../mcp/gateway/policy.ts";
+import {
+  type ApprovedDispatchReceipt,
+  useApprovedDispatchReceipt,
+} from "../mcp/gateway/human_confirm.ts";
+import { toolRequiresHumanConfirm } from "../mcp/gateway/tool_confirm_gate.ts";
 import {
   auditShadowGatewayComparison,
   callTool,
@@ -42,7 +48,21 @@ export interface DispatchCtx {
   conversation_id: string;
   /** Identité Continuity typée. Absente → résolution legacy `engine:`. */
   mission_id?: string;
+  /** Capacité éphémère émise après consommation atomique d'une approbation. */
+  confirmation_receipt?: ApprovedDispatchReceipt;
+  /**
+   * Dispense interne, bornée au clone du moteur. La frontière autoritaire
+   * revalide elle-même l'identité engine, le serveur et l'outil exact : ce
+   * champ seul ne suffit jamais à autoriser un autre effet.
+   */
+  engine_workspace_confirmation_exempt_tools?: ReadonlySet<string>;
 }
+
+export const ENGINE_WORKSPACE_PATCH_TOOLS: ReadonlySet<string> = new Set([
+  "filesystem.write_file",
+  "filesystem.create_directory",
+  "filesystem.edit_file",
+]);
 
 /** true si `server_id` est un serveur connu de la gateway MCP. */
 export function isGatewayServer(server_id: string): boolean {
@@ -59,6 +79,90 @@ function resolvedMissionId(ctx: DispatchCtx): string | null {
   return resolved.ok ? resolved.mission_id : null;
 }
 
+type DispatchAuthorization =
+  | { ok: true; server_id: string }
+  | { ok: false; result: DispatchResult };
+
+/**
+ * Frontière autoritaire juste avant tout effet interne. Elle revalide le
+ * registry, la policy, le quota et — si la policy courante l'exige — une
+ * capacité humaine liée à user/tool/args/server/conversation et single-use.
+ */
+export function authorizeToolDispatch(
+  tool_id: string,
+  args: Record<string, unknown>,
+  ctx: DispatchCtx,
+  expectedServer?: string,
+): DispatchAuthorization {
+  const identityError = continuityIdentityError(ctx);
+  if (identityError) {
+    return { ok: false, result: { ok: false, terminal: true, error: identityError } };
+  }
+  const entry = getEntry(tool_id);
+  if (!entry) {
+    return { ok: false, result: { ok: false, terminal: true, error: `tool ${tool_id} not in registry` } };
+  }
+  if (entry.install_status !== "ready") {
+    return {
+      ok: false,
+      result: { ok: false, terminal: true, error: "install_status not callable" },
+    };
+  }
+  if (expectedServer && entry.server_id !== expectedServer) {
+    return {
+      ok: false,
+      result: { ok: false, terminal: true, error: "registry server mismatch" },
+    };
+  }
+  const policy = policyVerdict({ user_id: ctx.user_id, agent_id: "internal-agent" }, tool_id);
+  if (!policy.allow) {
+    return {
+      ok: false,
+      result: { ok: false, terminal: true, error: `policy: ${policy.reason}` },
+    };
+  }
+  const rate = checkRateLimit(ctx.user_id, tool_id);
+  if (!rate.allow) {
+    return {
+      ok: false,
+      result: { ok: false, terminal: true, error: "rate limit exceeded" },
+    };
+  }
+  const engineWorkspaceExempt = Boolean(
+    ctx.mission_id
+    && ctx.conversation_id === `engine:${ctx.mission_id}`
+    && entry.server_id === "filesystem"
+    && ENGINE_WORKSPACE_PATCH_TOOLS.has(tool_id)
+    && ctx.engine_workspace_confirmation_exempt_tools?.has(tool_id)
+    && !entry.capabilities.some((capability) =>
+      capability === "monetary"
+      || capability === "irreversible"),
+  );
+  const mustConfirm = (
+    toolRequiresHumanConfirm(tool_id, entry.server_id) || policy.requires_confirm
+  ) && !engineWorkspaceExempt;
+  if (mustConfirm || ctx.confirmation_receipt) {
+    const approved = useApprovedDispatchReceipt(ctx.confirmation_receipt, {
+      user_id: ctx.user_id,
+      tool_id,
+      args,
+      server: entry.server_id,
+      conversationId: ctx.conversation_id,
+    });
+    if (!approved) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          terminal: true,
+          error: "confirmation humaine courante requise ou preuve invalide",
+        },
+      };
+    }
+  }
+  return { ok: true, server_id: entry.server_id };
+}
+
 /**
  * Dispatche un appel d'outil vers son backend selon `server_id`.
  * Signature alignée sur l'ancien `dispatchLive` d'executor.ts pour rester
@@ -70,10 +174,8 @@ export async function dispatchToServer(
   args: Record<string, unknown>,
   ctx: DispatchCtx,
 ): Promise<DispatchResult> {
-  const identityError = continuityIdentityError(ctx);
-  if (identityError) {
-    return { ok: false, terminal: true, error: identityError };
-  }
+  const authorization = authorizeToolDispatch(tool_id, args, ctx, server_id);
+  if (!authorization.ok) return authorization.result;
   // 1. Live integrations → integrations service.
   if (LIVE_INTEGRATIONS.has(server_id)) {
     const continuityCheck = consumeReceiptGuardedEngineDispatchContextCheck({
@@ -128,7 +230,7 @@ export async function dispatchToServer(
     }
   }
   // 2. Gateway servers.
-  if (isGatewayServer(server_id)) {
+  if (server_id.startsWith("mcp:") || isGatewayServer(server_id)) {
     const r = await callTool({
       server: server_id as Parameters<typeof callTool>[0]["server"],
       tool: tool_id,

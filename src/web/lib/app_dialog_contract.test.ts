@@ -1,0 +1,25 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const uiFiles = [
+  "../components/Composer.tsx",
+  "../components/ConnectorsAdmin.tsx",
+  "../components/cockpit/ProjectMemoryPanel.tsx",
+  "../App.tsx",
+];
+
+test("les actions sensibles utilisent le dialogue Boby, jamais confirm/prompt natif", () => {
+  for (const rel of uiFiles) {
+    const source = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /\b(?:window\.)?(?:confirm|prompt)\s*\(/, rel);
+  }
+});
+
+test("le dialogue Boby est modal, nommé et fermable au clavier", () => {
+  const source = readFileSync(new URL("../components/AppDialog.tsx", import.meta.url), "utf8");
+  assert.match(source, /role="dialog"/);
+  assert.match(source, /aria-modal="true"/);
+  assert.match(source, /aria-labelledby=/);
+  assert.match(source, /event\.key === "Escape"/);
+});

@@ -38,9 +38,11 @@ export interface Message {
 
 export interface McpServer {
   id: string;
+  server_id?: `mcp:${string}`;
   name: string;
   transport: "http" | "stdio";
   endpoint: string;
+  has_auth_token?: boolean;
   // Union RÉELLE du serveur (cf server/mcp/external/registry_table.ts). Le type
   // déclarait "pending | installed | error", trois valeurs que le backend
   // n'émet jamais : le badge de statut retombait donc sur la valeur brute
@@ -51,7 +53,14 @@ export interface McpServer {
   last_seen?: string | null;
   /** Cause du dernier échec de test/connexion (P1 #24). */
   last_error?: string | null;
+  /** Échec d'activation adapter : interdit d'afficher READY. */
+  adapter_error?: string | null;
   tools?: Array<{ name: string; description?: string }>;
+}
+
+export interface McpExternalServerList {
+  ok: true;
+  servers: McpServer[];
 }
 
 export interface ToolRegistryItem {
@@ -60,6 +69,9 @@ export interface ToolRegistryItem {
   name: string;
   description: string;
   status: "ready" | "pending";
+  adapter_error?: string | null;
+  credential_only?: boolean;
+  verified?: boolean;
 }
 
 export interface ProjectTemplate {
@@ -67,6 +79,8 @@ export interface ProjectTemplate {
   name: string;
   description: string;
   category: string;
+  available: boolean;
+  unavailable_tools: string[];
   ask_for: Array<{
     name: string;
     label: string;
@@ -77,7 +91,7 @@ export interface ProjectTemplate {
 }
 
 export interface ProjectV2 extends Project {
-  status: "idle" | "planning" | "building" | "review" | "deployed" | "failed";
+  status: "idle" | "planning" | "building" | "review" | "deployed" | "failed" | "cancelled";
   template_id: string;
   last_workflow_id: string | null;
   created_at: string;
@@ -111,7 +125,7 @@ export interface WorkOrder {
   project_name: string;
   project_path: string;
   goal: string;
-  executor: "claude-code" | "codex" | "gemini";
+  executor: "claude-code" | "codex";
   tasks: string[];
   constraints: string[];
   files_to_create: string[];

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../../db.ts";
+import { getOAuthProvider } from "../../oauth/providers.ts";
 import { decryptValue, encryptValue, type EncryptedField } from "../gateway/credentials.ts";
 import type { MCPExternalTransport } from "./client.ts";
 
@@ -30,6 +31,7 @@ export interface MCPExternalServerPublic {
   /** Dernier échec de test/connexion (P1 #24). */
   last_error?: string | null;
   tools_count: number;
+  tools?: Array<{ name: string; description?: string }>;
 }
 
 export interface UpsertMCPExternalServerInput {
@@ -49,6 +51,7 @@ interface DbRow {
   auth_token_b64: string | null;
   install_status: string;
   last_seen: string | null;
+  last_error?: string | null;
   tools_count: number | null;
 }
 
@@ -85,10 +88,54 @@ export function getMcpExternalServer(idOrServerId: string): MCPExternalServerRow
   return row ? rowToServer(row) : null;
 }
 
+/**
+ * Un secret statique ou OAuth ne doit jamais pouvoir quitter Boby en clair.
+ * Cette garde est indépendante de la protection SSRF : elle ne résout aucun
+ * DNS et doit donc être appelée avant tout stockage ou début de sonde réseau.
+ */
+export function assertSecureMcpExternalAuthTransport(input: {
+  id: string;
+  transport: MCPExternalTransport;
+  endpoint: string;
+  hasStaticAuth: boolean;
+}): void {
+  if (input.transport !== "http") return;
+  const id = normalizeMcpExternalId(input.id);
+  const carriesCredentials = input.hasStaticAuth || getOAuthProvider(id) !== null;
+  if (!carriesCredentials) return;
+  let url: URL;
+  try {
+    url = new URL(input.endpoint);
+  } catch {
+    throw new Error("endpoint MCP authentifié invalide");
+  }
+  if (url.protocol !== "https:") {
+    throw new Error("HTTPS requis pour tout serveur MCP authentifié");
+  }
+}
+
+export function assertSecureMcpExternalServerAuthTransport(server: MCPExternalServerRow): void {
+  assertSecureMcpExternalAuthTransport({
+    id: server.id,
+    transport: server.transport,
+    endpoint: server.endpoint,
+    hasStaticAuth: Boolean(server.auth_token_b64),
+  });
+}
+
 export function upsertMcpExternalServer(input: UpsertMCPExternalServerInput): MCPExternalServerRow {
   const id = input.id ? normalizeMcpExternalId(input.id) : nextServerId(input.name);
   validateServerInput({ ...input, id });
   const existing = getMcpExternalServer(id);
+  const hasStaticAuth = input.auth_token === undefined
+    ? Boolean(existing?.auth_token_b64)
+    : Boolean(input.auth_token);
+  assertSecureMcpExternalAuthTransport({
+    id,
+    transport: input.transport,
+    endpoint: input.endpoint.trim(),
+    hasStaticAuth,
+  });
   const auth_token_b64 =
     input.auth_token === undefined
       ? existing?.auth_token_b64 ?? null
@@ -211,6 +258,7 @@ function rowToServer(row: DbRow): MCPExternalServerRow {
     auth_token_b64: row.auth_token_b64 ?? null,
     install_status: asInstallStatus(row.install_status),
     last_seen: row.last_seen ?? null,
+    last_error: row.last_error ?? null,
     tools_count: Number(row.tools_count ?? 0),
   };
 }

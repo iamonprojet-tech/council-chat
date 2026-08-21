@@ -4,7 +4,7 @@
 // Le bootstrap (token, reconciliation, MCP, web-push, signal handlers, listen)
 // est dans `index.ts`.
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, resolve, sep } from "node:path";
+import { basename, isAbsolute, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import Fastify, {
   type FastifyInstance,
@@ -151,10 +151,12 @@ import {
   getSandboxState,
   getActiveRunCount,
   isPathAllowed,
+  removeAllowedRoot,
   setAutoVerify,
   startExecution,
 } from "./executor.ts";
 import { cliAvailable } from "./connectors/process.ts";
+import { degradationSnapshot, isDegraded } from "./health/degradation.ts";
 import type {
   ClientCommand,
   SendCommand,
@@ -247,7 +249,7 @@ export function readUiPrefs(): UiPrefs {
 }
 
 /** Exécutants acceptés pour un ordre de travail (borne le brouillon persisté). */
-const WORK_ORDER_EXECUTORS = ["claude-code", "codex", "gemini"];
+const WORK_ORDER_EXECUTORS = ["claude-code", "codex"];
 
 export interface WorkOrderDraft {
   projectPath: string;
@@ -461,6 +463,16 @@ function validateContextPath(input: string): { ok: true; canonical: string } | {
 export interface BuildAppOptions {
   /** Port HTTP. Sert à construire ALLOWED_ORIGINS et à exposer dans /api/settings. */
   port?: number;
+  /**
+   * Lab E2E : n'exécute aucun bootstrap adapter/subprocess.
+   * Interdit en NODE_ENV=production (fail-closed).
+   */
+  labIsolated?: boolean;
+  /**
+   * Racine statique jetable du laboratoire E2E. Une production ne peut jamais
+   * rediriger son bundle par cette option.
+   */
+  staticRoot?: string;
 }
 
 export interface BuiltApp {
@@ -475,6 +487,12 @@ export interface BuiltApp {
 }
 
 export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
+  if (opts.labIsolated && process.env.NODE_ENV === "production") {
+    throw new Error("labIsolated interdit en NODE_ENV=production");
+  }
+  if (opts.staticRoot !== undefined && (!opts.labIsolated || !isAbsolute(opts.staticRoot))) {
+    throw new Error("staticRoot absolu réservé au laboratoire E2E");
+  }
   const PORT = opts.port ?? Number(process.env.COUNCIL_PORT || 8787);
 
   // Audit sécu 2026-06-15 (F8) — le bypass auth /api/eval/* ne doit JAMAIS
@@ -951,7 +969,16 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   const BUILD_HASH = String(Date.now());
 
   // Public minimal : ne fuit aucune info d'inventaire (audit Codex v0.2.0).
-  app.get("/api/health", async () => ({ ok: true }));
+  //
+  // `degraded` est le seul champ ajouté au contrat public : un booléen, sans
+  // code ni détail. Il existe parce qu'un 200 `{"ok":true}` a masqué, le
+  // 2026-08-20, un pipeline jobs qui bouclait à ~49 erreurs/seconde. Une gate
+  // de déploiement DOIT exiger `ok === true && degraded === false` ; le code
+  // HTTP seul ne prouve plus rien. `ok` reste la liveness (le process répond),
+  // pour ne pas transformer une dégradation interne en panne vue de l'extérieur.
+  app.get("/api/health", async function healthLiveness() {
+    return { ok: true, degraded: isDegraded() };
+  });
   // PR-CLEANUP v0.89.2 : /health racine pour monitoring externe
   // (uptime monitors, healthchecks.io, etc.). Différent de /api/health/*.
   // Pas sous /api/* donc pas soumis à l'auth hook.
@@ -975,6 +1002,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // (check policy → sanitize → audit) défini dans mcp/security.ts.
   // NB : bootstrapMCPServers() est appelé séparément depuis index.ts (bootstrap process).
   registerMCPRoutes(app);
+
+  // Détail des dégradations : authed (les codes et détails décrivent
+  // l'intérieur du système). Source unique du diagnostic quand /api/health
+  // renvoie degraded:true.
+  app.get("/api/health/degradation", async function healthDegradation() {
+    // `ts` vient du snapshot : c'est l'instant du CALCUL, pas celui de la
+    // réponse. Un opérateur doit pouvoir dire de quand date le verdict.
+    return { ok: true, ...degradationSnapshot() };
+  });
 
   // Readiness détaillée : authed, et CLI checks cachés 30s pour éviter de
   // spawner `--version` à chaque hit.
@@ -1928,11 +1964,21 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       isolation?: string;
     };
     if (!b.conversationId) return { ok: false, errors: ["conversationId requis"] };
+    const projectPath = typeof b.projectPath === "string" ? b.projectPath.trim() : "";
+    if (!projectPath) {
+      return {
+        ok: false,
+        errors: ["Dossier projet cible requis. Choisis un dossier autorisé avant de générer."],
+      };
+    }
+    if (b.executor && !WORK_ORDER_EXECUTORS.includes(b.executor)) {
+      return { ok: false, errors: [`Exécutant indisponible : ${b.executor}`] };
+    }
     // Garde allowlist AVANT la génération : sans elle, on dépensait un appel
     // LLM pour produire un work order condamné à mourir en « ÉCHEC » au run
     // (audit UI 2026-08-10, P0 #1). Message actionnable, pas un 400 nu.
-    if (b.projectPath && b.projectPath.trim() !== "") {
-      const target = b.projectPath.trim();
+    if (projectPath) {
+      const target = projectPath;
       if (!existsSync(target)) {
         return { ok: false, errors: [`Le dossier « ${target} » n'existe pas sur le serveur.`] };
       }
@@ -1950,7 +1996,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
     }
     return generateWorkOrder(b.conversationId, {
-      projectPath: b.projectPath,
+      projectPath,
       executor: b.executor,
       connectorId: b.connectorId,
       isolation: b.isolation,
@@ -2195,13 +2241,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMcpExternalRoutes(app);
   // v0.97 — Marketplace MCP snapshot local (30 entries curated, 1-clic install).
   registerMcpMarketplaceRoutes(app);
-  bootstrapToolsRegistry();
+  if (!opts.labIsolated) bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
-  bootstrapMediaModels();
+  if (!opts.labIsolated) bootstrapMediaModels();
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);
-  bootstrapIntegrationsTools();
+  if (!opts.labIsolated) bootstrapIntegrationsTools();
   // v0.97 — OAuth natif providers utiles (GitHub/Slack/Notion), PKCE + refresh chiffré.
   registerOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
@@ -2288,8 +2334,37 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return { ok: true, allowedRoots: allowedRoots() };
   });
 
+  app.delete("/api/settings/allowed-root", async (req, reply) => {
+    const { path } = (req.body ?? {}) as { path?: string };
+    if (!path) return reply.code(400).send({ error: "path requis" });
+    if (!path.startsWith("/") || path.includes("\0")) {
+      return reply.code(400).send({ ok: false, error: "path absolu valide requis" });
+    }
+    const requested = resolve(path);
+    let requestedCanonical: string | null = null;
+    try { requestedCanonical = realpathSync.native(requested); } catch { /* racine supprimée : match lexical exact */ }
+    const exactRoot = allowedRoots().find((root) => {
+      if (resolve(root) === requested) return true;
+      try {
+        return requestedCanonical !== null && realpathSync.native(root) === requestedCanonical;
+      } catch {
+        return false;
+      }
+    });
+    if (!exactRoot) {
+      return reply.code(404).send({ ok: false, error: "Dossier autorisé introuvable." });
+    }
+    removeAllowedRoot(exactRoot);
+    const auditPath = requestedCanonical ?? requested;
+    insertAuditEvent("executor.allowlist.remove", "user", {
+      basename: basename(auditPath),
+      pathHash: createHash("sha256").update(auditPath).digest("hex").slice(0, 16),
+    });
+    return { ok: true, allowedRoots: allowedRoots() };
+  });
+
   // --- Service du frontend buildé (production) ---------------------------
-  const distWeb = resolve(process.cwd(), "dist/web");
+  const distWeb = opts.staticRoot ?? resolve(process.cwd(), "dist/web");
   if (existsSync(distWeb)) {
     await app.register(fastifyStatic, {
       root: distWeb,

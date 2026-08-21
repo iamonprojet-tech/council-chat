@@ -4,7 +4,7 @@
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
 import { useEffect, useMemo, useState, type ReactNode, type ComponentType } from "react";
 import {
-  Sun, Moon, Search, Plus, BarChart3, Menu,
+  Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
   Scale, RefreshCcw, MoreHorizontal, Archive,
@@ -16,14 +16,15 @@ import type { NavId } from "../NavDock.tsx";
 import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { ChatThread } from "../ChatThread.tsx";
 import { Composer } from "../Composer.tsx";
+import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 
 type LucideIcon = ComponentType<LucideProps>;
 
 const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
   { id: "chats", icon: MessageSquare, label: "Discussions" },
+  { id: "editor", icon: FileCode, label: "Studio" },
   { id: "projects", icon: FolderKanban, label: "Projets" },
-  { id: "engine-runs", icon: Hammer, label: "Moteur" },
-  { id: "editor", icon: FileCode, label: "Éditeur" },
+  { id: "engine-runs", icon: Hammer, label: "Missions" },
   { id: "agentic-runs", icon: Bot, label: "Runs agentiques" },
   { id: "proposals", icon: Bell, label: "Propositions" },
   { id: "marketplace", icon: ShoppingBag, label: "Catalogue" },
@@ -88,6 +89,7 @@ export interface ClaudeShellProps {
   activityEvents: ActivityEvent[];
   historicalCosts: number[];
   dailyBudget: number;
+  onSetBudget: () => void;
   onOpenSearch: () => void;
   legacyPanel: ReactNode | null;
   terminalSlot?: ReactNode;
@@ -199,7 +201,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           <span className="bclaude__brand-name">boby</span>
         </div>
 
-        <button className="bclaude__newchat" onClick={props.onCreateConversation}>
+        <button className="bclaude__newchat" onClick={() => {
+          setSideOpen(false);
+          props.onCreateConversation();
+        }}>
           <Plus size={16} /> Nouvelle conversation
         </button>
 
@@ -355,7 +360,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               <div className="bclaude__stat-k">session</div>
               <div className="bclaude__stat-v">${props.sessionCost.toFixed(3)}</div>
             </div>
-            <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label="Afficher le panneau système" aria-pressed={sysOpen}>
+            <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label={sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"} aria-pressed={sysOpen}>
               <BarChart3 size={17} />
             </button>
             <button className="bclaude__icon-btn" onClick={() => setDark((v) => !v)} title="Thème clair/sombre" aria-label={dark ? "Passer en thème clair" : "Passer en thème sombre"}>
@@ -434,7 +439,22 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
       {/* ── System panel (toggle) ──────────────────────────────── */}
       {sysOpen && (
-        <aside className="bclaude__sys">
+        <>
+        <button
+          type="button"
+          className="bclaude__sys-backdrop"
+          aria-label="Fermer le panneau système"
+          onClick={() => setSysOpen(false)}
+        />
+        <aside className="bclaude__sys" aria-label="État du système">
+          <button
+            type="button"
+            className="bclaude__sys-close"
+            aria-label="Fermer le panneau système"
+            onClick={() => setSysOpen(false)}
+          >
+            <X size={17} />
+          </button>
           <div className="bclaude__sys-sec">
             <div className="bclaude__sys-h"><span>Système</span><StatusDot ok={props.wsConnected} /></div>
             <div className="bclaude__ring-wrap">
@@ -472,8 +492,18 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                 />
               ))}
             </div>
+            <button
+              type="button"
+              className="bclaude__budget"
+              onClick={props.onSetBudget}
+              aria-label="Modifier le budget quotidien"
+            >
+              <span>Budget quotidien</span>
+              <strong>${props.dailyBudget.toFixed(2)}</strong>
+            </button>
           </div>
         </aside>
+        </>
       )}
 
       {props.terminalSlot}
@@ -524,6 +554,7 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
   // C4 : afficher TOUS les agents du conseil (le cap à 6 cachait le 7e et
   // rendait incohérent le compteur « N/total » et les Réglages).
   const agents = props.connectors;
+  const selectable = selectableConnectorIds(agents);
   return (
     <div>
       <div className="stagger d1" style={{ marginBottom: 8 }}>
@@ -554,14 +585,17 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
 
       <section className="bclaude__section stagger d3">
         <h2 className="bclaude__section-h">
-          Agents disponibles
-          <span className="mono" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>{props.selected.length}/{props.connectors.length}</span>
+          Agents
+          <span className="mono" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>
+            {selectable.length} disponibles · {props.selected.filter((id) => selectable.includes(id)).length} sélectionnés
+          </span>
         </h2>
         <div className="bclaude__cards bclaude__cards--agents">
           {agents.map((a) => {
             const active = props.selected.includes(a.id);
+            const available = isConnectorSelectable(a);
             return (
-              <button key={a.id} className={`bclaude__card ${active ? "bclaude__card--active" : ""}`} onClick={() => props.onToggle(a.id)} style={{ opacity: a.health && !a.health.ok ? 0.7 : 1 }}>
+              <button key={a.id} className={`bclaude__card ${active ? "bclaude__card--active" : ""}`} onClick={() => props.onToggle(a.id)} disabled={!available} aria-disabled={!available} style={{ opacity: available ? 1 : 0.55 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
                   <span className="bclaude__chip-emoji mono" style={{ fontSize: 11, fontWeight: 600 }}>{a.displayName.slice(0, 2).toUpperCase()}</span>
                   <span className="bclaude__card-t" style={{ fontSize: 15 }}>{a.displayName}</span>
@@ -596,6 +630,7 @@ function ConvMenu(props: {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(props.conv.title);
+  const [confirmArchive, setConfirmArchive] = useState(false);
 
   // Un clic ailleurs referme le menu — sinon il reste ouvert en permanence
   // dès qu'on navigue.
@@ -657,15 +692,19 @@ function ConvMenu(props: {
               role="menuitem"
               onClick={(e) => {
                 e.stopPropagation();
-                setOpen(false);
-                if (window.confirm(`Archiver « ${props.conv.title} » ? Elle sort de la liste, rien n'est supprimé.`)) {
-                  props.onArchive?.(props.conv.id);
-                }
+                setConfirmArchive(true);
               }}
             >
               {/* Action destructive : icône ET libellé (P3 #47). */}
               <Archive size={13} aria-hidden="true" /> Archiver
             </button>
+          )}
+          {confirmArchive && (
+            <div className="bclaude__conv-confirm" role="group" aria-label={`Confirmer l'archivage de ${props.conv.title}`}>
+              <span>Retirer de la liste ?</span>
+              <button onClick={(e) => { e.stopPropagation(); props.onArchive?.(props.conv.id); setConfirmArchive(false); setOpen(false); }}>Confirmer</button>
+              <button onClick={(e) => { e.stopPropagation(); setConfirmArchive(false); }}>Annuler</button>
+            </div>
           )}
         </div>
       )}

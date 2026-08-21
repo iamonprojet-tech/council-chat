@@ -36,8 +36,11 @@ function getFocusable(root: HTMLElement): HTMLElement[] {
 export function useDrawerFocus(
   ref: RefObject<HTMLElement | null>,
   onClose: () => void,
+  enabled?: boolean,
 ): void {
+  if (enabled === undefined) enabled = true;
   useEffect(() => {
+    if (!enabled) return;
     const root = ref.current;
     if (!root) return;
 
@@ -110,5 +113,5 @@ export function useDrawerFocus(
         }
       }
     };
-  }, [ref, onClose]);
+  }, [ref, onClose, enabled]);
 }

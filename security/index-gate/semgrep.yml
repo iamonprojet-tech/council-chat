@@ -1,0 +1,41 @@
+rules:
+  - id: boby-no-eval
+    message: eval et Function dynamiques sont interdits dans le produit
+    severity: ERROR
+    languages: [javascript, typescript]
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: boby-no-child-process-shell
+    message: un child_process produit ne doit pas activer shell:true
+    severity: ERROR
+    languages: [javascript, typescript]
+    patterns:
+      - pattern: '$F(..., { ..., shell: $X, ... })'
+      - pattern-not: '$F(..., { ..., shell: false, ... })'
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(exec|execSync|spawn|spawnSync)$
+
+  - id: boby-no-python-shell-true
+    message: subprocess shell=True est interdit
+    severity: ERROR
+    languages: [python]
+    pattern: subprocess.$F(..., shell=True, ...)
+
+  - id: boby-no-unsafe-pickle
+    message: pickle.load(s) est interdit dans le produit
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+
+  - id: boby-no-dangerous-html
+    message: HTML brut non assaini interdit
+    severity: ERROR
+    languages: [javascript, typescript]
+    pattern-either:
+      - pattern: $X.innerHTML = $Y
+      - pattern: <$X dangerouslySetInnerHTML={...} />

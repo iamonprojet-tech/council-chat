@@ -22,9 +22,19 @@
 
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
-import { createPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import {
+  consumeApprovedConfirm,
+  createPendingConfirm,
+  type ApprovedDispatchReceipt,
+} from "../mcp/gateway/human_confirm.ts";
+import { toolRequiresHumanConfirm } from "../mcp/gateway/tool_confirm_gate.ts";
 import { resolveContinuityMissionId } from "../continuity/policy.ts";
-import { dispatchTool, type DispatchCtx, type DispatchResult } from "../workflows/dispatch.ts";
+import {
+  dispatchTool,
+  ENGINE_WORKSPACE_PATCH_TOOLS,
+  type DispatchCtx,
+  type DispatchResult,
+} from "../workflows/dispatch.ts";
 import { buildToolSpecs, type ToolSpecBundle } from "./tool_specs.ts";
 import type { ToolDriver } from "./driver.ts";
 import type { PendingState, PersistedToolCall } from "./store.ts";
@@ -113,6 +123,13 @@ export interface RunAgenticLoopOptions {
   /** Injection test : dispatch (défaut dispatchTool) + specs (défaut registry). */
   dispatch?: LoopDispatchFn;
   toolSpecs?: ToolSpecBundle;
+  /**
+   * Outils dispensés de confirmation INTERMÉDIAIRE dans un workspace moteur.
+   * La dispense n'est effective que si `conversation_id === engine:<mission_id>`,
+   * que le serveur est `filesystem` et qu'aucune capability high-impact n'est
+   * attachée à l'outil. L'approbation humaine reste portée par le patch final.
+   */
+  confirmationExemptToolIds?: readonly string[] | ReadonlySet<string>;
   /** Callback live : appelé à chaque event d'outil observé (progress UI). */
   onToolEvent?: (e: AgenticToolEvent) => void;
   /** Persistance DB injectable (L1.3) — absent en test. */
@@ -131,11 +148,14 @@ export interface ResumeOptions {
   pending: PendingState;
   /** Décision Bibi sur l'outil en tête de queue (celui mis en pause). */
   headDecision: "approved" | "denied";
+  /** Confirmation décidée par la route, consommée atomiquement ici. */
+  confirm_id?: string;
   maxIterations?: number;
   maxToolCalls?: number;
   signal?: AbortSignal;
   dispatch?: LoopDispatchFn;
   toolSpecs?: ToolSpecBundle;
+  confirmationExemptToolIds?: readonly string[] | ReadonlySet<string>;
   onToolEvent?: (e: AgenticToolEvent) => void;
   recorder?: RunRecorder;
 }
@@ -255,6 +275,7 @@ interface DriveDeps {
   /** Modèle du driver, pour le pricing de l'estimation coût. */
   driverModel: string;
   test_mode: boolean;
+  confirmationExemptToolIds: ReadonlySet<string>;
   signal?: AbortSignal;
   recorder?: RunRecorder;
   onToolEvent?: (e: AgenticToolEvent) => void;
@@ -334,9 +355,13 @@ async function executeApprovedCall(
   tc: PersistedToolCall,
   state: LoopState,
   deps: DriveDeps,
+  confirmationReceipt: ApprovedDispatchReceipt,
 ): Promise<string | null> {
   const iteration = state.iteration;
-  const ctx: DispatchCtx = buildDispatchCtx(deps);
+  const ctx: DispatchCtx = {
+    ...buildDispatchCtx(deps),
+    confirmation_receipt: confirmationReceipt,
+  };
   const tool_id = deps.bundle.reverseMap.get(tc.name) ?? null;
   const isFlat = deps.bundle.flatFns?.has(tc.name) ?? false;
   const argRes = extractArgs(tc.arguments, isFlat);
@@ -447,13 +472,29 @@ async function processQueueHead(
     return { kind: "continue" };
   }
 
-  // requires_confirm → PAUSE (Bibi autorisateur). test_mode bypasse.
+  // Le moteur peut dispenser UNIQUEMENT ses écritures filesystem dans son
+  // clone `engine:<mission_id>` : la cible canonique reste inaccessible et le
+  // patch final reste soumis à Bibi. Toute autre conversation/capability garde
+  // la pause fail-closed.
   const entry = getEntry(tool_id);
-  if (entry?.requires_confirm === true && !deps.test_mode) {
+  const engineWorkspaceExempt = Boolean(
+    entry
+    && deps.mission_id
+    && deps.conversation_id === `engine:${deps.mission_id}`
+    && entry.server_id === "filesystem"
+    && ENGINE_WORKSPACE_PATCH_TOOLS.has(tool_id)
+    && deps.confirmationExemptToolIds.has(tool_id)
+    && !entry.capabilities.some((capability) =>
+      capability === "monetary"
+      || capability === "irreversible"),
+  );
+  if (entry && toolRequiresHumanConfirm(tool_id, entry.server_id) && !deps.test_mode && !engineWorkspaceExempt) {
     const pending = createPendingConfirm({
       user_id: deps.user_id,
       tool_id,
       args,
+      server: entry.server_id,
+      conversationId: deps.conversation_id,
       risk_level: entry?.risk_level ?? "high",
       reason: `boucle agentique : appel ${tool_id} requiert confirmation`,
     });
@@ -699,6 +740,10 @@ function buildDispatchCtx(deps: DriveDeps): DispatchCtx {
     user_id: deps.user_id,
     conversation_id: deps.conversation_id,
     mission_id: resolved.ok ? (resolved.mission_id ?? undefined) : deps.mission_id,
+    engine_workspace_confirmation_exempt_tools:
+      deps.mission_id && deps.conversation_id === `engine:${deps.mission_id}`
+        ? deps.confirmationExemptToolIds
+        : undefined,
   };
 }
 
@@ -715,6 +760,7 @@ function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
     maxCostUsd: getRunCostCapUsd(),
     driverModel: opts.driver.model,
     test_mode: (opts as RunAgenticLoopOptions).test_mode === true,
+    confirmationExemptToolIds: new Set(opts.confirmationExemptToolIds ?? []),
     signal: opts.signal,
     recorder: opts.recorder,
     onToolEvent: opts.onToolEvent,
@@ -795,8 +841,17 @@ export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticRes
   const head = state.queue.shift();
   if (head) {
     if (opts.headDecision === "approved") {
+      if (!opts.confirm_id) {
+        return terminal(deps, state, "error", null, { error: "confirm_id requis pour la reprise approuvée" });
+      }
+      const consumed = consumeApprovedConfirm(opts.confirm_id, opts.user_id);
+      if (!consumed.ok || !consumed.receipt) {
+        return terminal(deps, state, "error", null, {
+          error: consumed.error ?? "confirmation non consommable",
+        });
+      }
       // Déjà décompté à la pause → dispatch direct (avec re-check ASI01).
-      const terminalError = await executeApprovedCall(head, state, deps);
+      const terminalError = await executeApprovedCall(head, state, deps, consumed.receipt);
       if (terminalError !== null) {
         return terminal(deps, state, "error", null, { error: terminalError });
       }

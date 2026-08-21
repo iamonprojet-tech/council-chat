@@ -11,7 +11,7 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
 const { db } = await import("../db.ts");
 const reg = await import("../mcp/gateway/tools_registry.ts");
-const { listTemplates } = await import("./templates.ts");
+const { getTemplate, listTemplates } = await import("./templates.ts");
 
 beforeEach(() => {
   reg._resetForTest();
@@ -79,6 +79,32 @@ describe("templates — 7 templates génèrent des DAG valides", () => {
       }
     });
   }
+});
+
+describe("templates — les dossiers parents existent avant les écritures", () => {
+  it("cli-node crée src avant d'écrire les fichiers TypeScript", () => {
+    const dag = getTemplate("cli-node")!.generate_workflow({
+      name: "Audit CLI",
+      command_purpose: "Afficher OK",
+    });
+    const mkdirSrc = dag.find((s) =>
+      s.tool_id === "filesystem.create_directory" && String(s.args.path).endsWith("/src")
+    );
+    assert.ok(mkdirSrc, "le template doit créer le dossier src");
+    for (const write of dag.filter((s) => String(s.args.path ?? "").includes("/src/"))) {
+      assert.ok(write.depends_on.includes(mkdirSrc.index), `${String(write.args.path)} dépend de mkdir src`);
+    }
+  });
+
+  it("web-blog crée posts avant d'écrire le premier article", () => {
+    const dag = getTemplate("web-blog")!.generate_workflow({ name: "Audit Blog", niche: "IA" });
+    const mkdirPosts = dag.find((s) =>
+      s.tool_id === "filesystem.create_directory" && String(s.args.path).endsWith("/posts")
+    );
+    assert.ok(mkdirPosts, "le template doit créer le dossier posts");
+    const article = dag.find((s) => String(s.args.path ?? "").endsWith("/posts/hello.mdx"));
+    assert.ok(article?.depends_on.includes(mkdirPosts.index));
+  });
 });
 
 // Cleanup final (node:test ne supporte pas afterAll natif en ESM simple, on garde process.on)

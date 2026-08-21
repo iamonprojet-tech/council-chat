@@ -170,7 +170,7 @@ function ordered<T>(values: T[]): T[] {
 
 function signedEnvelope(args: Record<string, unknown>): string {
   const signature = createHmac("sha256", Buffer.from(GATEWAY_KEY, "hex"))
-    .update(JSON.stringify(args))
+    .update(JSON.stringify({ args, server: "", conversationId: "" }))
     .digest("hex");
   return JSON.stringify({ args, sig: signature });
 }

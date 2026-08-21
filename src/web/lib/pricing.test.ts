@@ -12,6 +12,7 @@ import { test } from "node:test";
 import {
   AGENT_RATES,
   costsByAuthor,
+  loadHistoricalCosts,
   messageCost,
   promptCost,
   totalSessionCost,
@@ -117,4 +118,22 @@ test("le coût d'un message croît avec le contenu déjà streamé", () => {
 test("un message vide ou en erreur ne coûte rien", () => {
   assert.equal(messageCost(msg({ status: "streaming", content: "" })), 0);
   assert.equal(messageCost(msg({ status: "error", content: "boom" })), 0);
+});
+
+test("la semaine fictive historique est migrée vers zéro", () => {
+  assert.deepEqual(
+    loadHistoricalCosts(JSON.stringify([0.12, 0.45, 0.88, 0.35, 1.22, 0.64, 0])),
+    [0, 0, 0, 0, 0, 0, 0],
+  );
+  assert.deepEqual(loadHistoricalCosts(null), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(loadHistoricalCosts("not-json"), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(loadHistoricalCosts(JSON.stringify([0, 0, 0, 0, 0, 0, 1.25])), [0, 0, 0, 0, 0, 0, 1.25]);
+});
+
+test("les diagnostics d'erreur ne gonflent pas le compteur de tokens", () => {
+  const messages = [
+    msg({ id: "u", role: "user", status: "done", content: "question" }),
+    msg({ id: "e", role: "assistant", status: "error", content: "x".repeat(4_000) }),
+  ];
+  assert.equal(totalTokenCount(messages), 2);
 });

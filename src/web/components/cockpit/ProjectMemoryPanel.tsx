@@ -7,6 +7,7 @@
 // Aucun affichage cross-projet : tous les fetch sont scopés à projectId.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AppDialog } from "../AppDialog.tsx";
 
 type Kind = "decision" | "fact" | "convention" | "command" | "gotcha"
   | "stack" | "preference" | "risk" | "todo" | "summary";
@@ -57,6 +58,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [supersedeDraft, setSupersedeDraft] = useState<{ item: MemoryItem; title: string; content: string } | null>(null);
 
   const refresh = useCallback(async () => {
     if (!projectId) { setItems([]); return; }
@@ -130,28 +132,30 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
     }
   }, [refresh]);
 
-  const onSupersede = useCallback(async (item: MemoryItem) => {
-    const newTitle = prompt(`Remplacer "${item.title}" par (nouveau titre) :`, item.title);
-    if (!newTitle) return;
-    const newContent = prompt("Nouveau contenu :", item.content);
-    if (!newContent) return;
-    setBusy(`sup:${item.id}`);
+  const onSupersede = useCallback(async () => {
+    const draft = supersedeDraft;
+    if (!draft || !draft.title.trim() || !draft.content.trim()) return;
+    setBusy(`sup:${draft.item.id}`);
     try {
-      await api(`/api/memory/${item.id}/supersede`, {
+      await api(`/api/memory/${draft.item.id}/supersede`, {
         method: "POST",
         body: JSON.stringify({
           newItem: {
-            kind: item.kind, title: newTitle, content: newContent, sourceType: "manual",
+            kind: draft.item.kind,
+            title: draft.title.trim(),
+            content: draft.content.trim(),
+            sourceType: "manual",
           },
         }),
       });
+      setSupersedeDraft(null);
       await refresh();
     } catch (e) {
       setErr(`Supersede: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
-  }, [refresh]);
+  }, [refresh, supersedeDraft]);
 
   const grouped = useMemo(() => {
     const byKind = new Map<Kind, MemoryItem[]>();
@@ -183,6 +187,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
         </span>
         <div className="flex-1" />
         <select
+          aria-label="Filtrer la mémoire par statut"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as Status | "all")}
           className="text-[12px] px-2 h-8 rounded-md border"
@@ -195,6 +200,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
           <option value="all">all</option>
         </select>
         <select
+          aria-label="Filtrer la mémoire par type"
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value as Kind | "")}
           className="text-[12px] px-2 h-8 rounded-md border"
@@ -204,6 +210,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
           {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
         </select>
         <button
+          type="button"
           onClick={() => setCreating((v) => !v)}
           className="text-[12px] px-3 h-8 rounded-md border ring-primary lift"
           style={{ borderColor: "var(--border)", color: "var(--fg)" }}
@@ -213,6 +220,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
       </div>
 
       <input
+        aria-label="Rechercher dans la mémoire du projet"
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -225,6 +233,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
         <div className="border rounded-md p-3 mb-3 space-y-2" style={{ borderColor: "var(--border)" }}>
           <div className="flex gap-2">
             <select
+              aria-label="Type de la nouvelle mémoire"
               value={form.kind}
               onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value as Kind }))}
               className="text-[12px] px-2 h-8 rounded-md border"
@@ -233,6 +242,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
               {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
             </select>
             <input
+              aria-label="Titre de la nouvelle mémoire"
               type="text"
               value={form.title}
               onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
@@ -242,6 +252,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
             />
           </div>
           <textarea
+            aria-label="Contenu de la nouvelle mémoire"
             value={form.content}
             onChange={(e) => setForm((f) => ({ ...f, content: e.target.value }))}
             placeholder="Contenu (max 16000 chars)"
@@ -250,6 +261,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
             style={{ borderColor: "var(--border)", color: "var(--fg)", background: "transparent" }}
           />
           <button
+            type="button"
             onClick={onCreate}
             disabled={busy === "create"}
             className="text-[12px] px-3 h-8 rounded-md border ring-primary lift"
@@ -321,6 +333,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
                   <div className="flex gap-1.5 flex-wrap">
                     {it.status === "draft" && (
                       <button
+                        type="button"
                         onClick={() => void onActivate(it.id)}
                         disabled={busy === `act:${it.id}`}
                         className="text-[11px] px-2 h-7 rounded-md border ring-primary lift"
@@ -332,7 +345,8 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
                     {(it.status === "draft" || it.status === "active") && (
                       <>
                         <button
-                          onClick={() => void onSupersede(it)}
+                          type="button"
+                          onClick={() => setSupersedeDraft({ item: it, title: it.title, content: it.content })}
                           disabled={busy === `sup:${it.id}`}
                           className="text-[11px] px-2 h-7 rounded-md border ring-primary lift"
                           style={{ borderColor: "var(--border)", color: "var(--fg)" }}
@@ -340,6 +354,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
                           Supersede
                         </button>
                         <button
+                          type="button"
                           onClick={() => void onArchive(it.id)}
                           disabled={busy === `arch:${it.id}`}
                           className="text-[11px] px-2 h-7 rounded-md border ring-primary lift"
@@ -356,6 +371,31 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
           </div>
         ))}
       </div>
+      <AppDialog
+        open={supersedeDraft !== null}
+        title="Remplacer cette mémoire"
+        description="La version actuelle restera traçable comme remplacée. La nouvelle version deviendra la référence active."
+        confirmLabel="Créer la nouvelle version"
+        busy={supersedeDraft !== null && busy === `sup:${supersedeDraft.item.id}`}
+        confirmDisabled={!supersedeDraft?.title.trim() || !supersedeDraft?.content.trim()}
+        onCancel={() => setSupersedeDraft(null)}
+        onConfirm={() => void onSupersede()}
+      >
+        <label>
+          Titre
+          <input
+            value={supersedeDraft?.title ?? ""}
+            onChange={(event) => setSupersedeDraft((current) => current ? { ...current, title: event.target.value } : null)}
+          />
+        </label>
+        <label>
+          Contenu
+          <textarea
+            value={supersedeDraft?.content ?? ""}
+            onChange={(event) => setSupersedeDraft((current) => current ? { ...current, content: event.target.value } : null)}
+          />
+        </label>
+      </AppDialog>
     </section>
   );
 }

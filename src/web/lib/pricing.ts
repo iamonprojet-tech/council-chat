@@ -33,6 +33,28 @@ export const AGENT_RATES: Record<string, RatePerToken> = {
 export const FALLBACK_RATE: RatePerToken = { input: 0.000001, output: 0.000004 };
 
 const CHARS_PER_TOKEN_ESTIMATE = 4;
+const LEGACY_FAKE_WEEK = [0.12, 0.45, 0.88, 0.35, 1.22, 0.64, 0];
+
+export const EMPTY_COST_WEEK = [0, 0, 0, 0, 0, 0, 0] as const;
+
+/**
+ * Charge uniquement des coûts réellement observés. L'ancienne maquette avait
+ * persisté une semaine fictive à 3,66 $ dans le navigateur : elle est migrée
+ * vers zéro pour ne jamais présenter une dépense inventée.
+ */
+export function loadHistoricalCosts(raw: string | null): number[] {
+  if (!raw) return [...EMPTY_COST_WEEK];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length !== 7) return [...EMPTY_COST_WEEK];
+    const values = parsed.map(Number);
+    if (values.some((value) => !Number.isFinite(value) || value < 0)) return [...EMPTY_COST_WEEK];
+    if (values.every((value, index) => value === LEGACY_FAKE_WEEK[index])) return [...EMPTY_COST_WEEK];
+    return values;
+  } catch {
+    return [...EMPTY_COST_WEEK];
+  }
+}
 
 export function approxTokensFromContent(content: string): number {
   return Math.floor(content.length / CHARS_PER_TOKEN_ESTIMATE);
@@ -120,6 +142,9 @@ export function costsByAuthor(messages: Message[]): Record<string, number> {
 
 export function totalTokenCount(messages: Message[]): number {
   let acc = 0;
-  for (const m of messages) acc += approxTokensFromContent(m.content);
+  for (const m of messages) {
+    if (m.status === "error" && m.role !== "user") continue;
+    acc += approxTokensFromContent(m.content);
+  }
   return acc;
 }

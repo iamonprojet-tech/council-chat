@@ -11,13 +11,22 @@ process.env.BOBY_DB_PATH = join(root, "test.sqlite");
 
 const { ensureRepoExists } = await import("../projects/workspace.ts");
 const { createProject, db } = await import("../db.ts");
-const { getConvServerState, _resetFilesystemPool } = await import("../mcp/gateway/state.ts");
+const {
+  getConvServerState,
+  getOrCreateFilesystemAdapter,
+  listFilesystemAdapterConvIds,
+  setConvServerState,
+  _resetFilesystemPool,
+} = await import("../mcp/gateway/state.ts");
+const { callTool, connectServer } = await import("../mcp/gateway/gateway.ts");
 const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
+const { runAgenticLoop } = await import("../agentic/loop.ts");
 const {
   ensureEngineWorkspace,
   cloneWorkspaceForRun,
   resolveExistingEngineWorkspace,
   buildEngineToolSpecs,
+  buildWorkspaceSystemPrefix,
   prepareAgentWorkspace,
 } = await import("./workspace_context.ts");
 
@@ -120,5 +129,146 @@ test("workspace READ_ONLY n'accorde que fs:read et n'expose aucun outil mutateur
       "filesystem.search_files",
     ],
   );
+  _resetFilesystemPool();
+});
+
+test("workspace prompt ne promet aucun outil absent et conserve le contrôle humain", () => {
+  const prefix = buildWorkspaceSystemPrefix({
+    projectId: "project-test",
+    slug: "project-test",
+    targetRepoPath: "/tmp/target",
+    repoPath: "/tmp/clone",
+    baseRef: "deadbeef",
+    created: true,
+  });
+  assert.match(prefix, /uniquement les outils effectivement fournis/);
+  assert.match(prefix, /Toute action sensible reste soumise aux contrôles et confirmations/);
+  assert.doesNotMatch(prefix, /Tu peux aussi chercher sur le web \(tavily\.search\)/);
+  assert.doesNotMatch(prefix, /aucun outil ne demande de confirmation/);
+});
+
+test("E2E moteur local : un outil globalement confirm écrit seulement dans le clone", async () => {
+  upsertEntry({
+    tool_id: "filesystem.write_file",
+    server_id: "filesystem",
+    description: "write",
+    required_scopes: ["fs:read", "fs:write"],
+    install_status: "ready",
+    risk_level: "medium",
+    requires_confirm: true,
+    capabilities: ["credential_required", "external_write"],
+  });
+  const target = await ensureRepoExists("engine-write-e2e");
+  const project = createProject("Engine write E2E", null, "#fff", "engine-write-e2e", target);
+  const missionId = "engine-write-e2e-1";
+  const ws = await ensureEngineWorkspace({ projectId: project.id, goal: "crée hello.txt", runId: missionId });
+  const convId = `engine:${missionId}`;
+  prepareAgentWorkspace(convId, ws.repoPath, "WRITE");
+
+  let turn = 0;
+  const driver = {
+    model: "mock-engine-write",
+    async complete() {
+      turn++;
+      if (turn === 1) {
+        return {
+          content: "",
+          thinking: "",
+          tool_calls: [{
+            id: "write-1",
+            name: "filesystem__write_file",
+            arguments: JSON.stringify({ path: join(ws.repoPath, "hello.txt"), content: "écrit par boby\n" }),
+          }],
+          finish_reason: "tool_calls",
+        };
+      }
+      return { content: "terminé", thinking: "", tool_calls: [], finish_reason: "stop" };
+    },
+  };
+
+  const result = await runAgenticLoop({
+    goal: "crée hello.txt",
+    user_id: "bibi",
+    conversation_id: convId,
+    mission_id: missionId,
+    driver,
+    toolSpecs: buildEngineToolSpecs(),
+    confirmationExemptToolIds: new Set(["filesystem.write_file"]),
+  });
+  assert.equal(result.status, "done", JSON.stringify(result));
+  assert.equal(readFileSync(join(ws.repoPath, "hello.txt"), "utf8"), "écrit par boby\n");
+  assert.throws(() => readFileSync(join(target, "hello.txt"), "utf8"), /ENOENT/);
+  _resetFilesystemPool();
+});
+
+test("un adapter engine évincé échoue fermé au lieu de recréer une racine par défaut", async () => {
+  const target = await ensureRepoExists("engine-evicted-e2e");
+  const project = createProject("Engine evicted E2E", null, "#fff", "engine-evicted-e2e", target);
+  const missionId = "engine-evicted-e2e-1";
+  const ws = await ensureEngineWorkspace({ projectId: project.id, goal: "crée lost.txt", runId: missionId });
+  const convId = `engine:${missionId}`;
+  prepareAgentWorkspace(convId, ws.repoPath, "WRITE");
+  _resetFilesystemPool();
+
+  const outcome = await callTool({
+    server: "filesystem",
+    tool: "filesystem.write_file",
+    args: { path: join(ws.repoPath, "lost.txt"), content: "ne doit pas être écrit\n" },
+    conversationId: convId,
+    mission_id: missionId,
+  });
+  assert.equal(outcome.status, 404);
+  assert.match(outcome.body.error ?? "", /unknown server/);
+  assert.equal(listFilesystemAdapterConvIds().includes(convId), false);
+  assert.throws(() => readFileSync(join(ws.repoPath, "lost.txt"), "utf8"), /ENOENT/);
+});
+
+test("connectServer ne peut pas pré-polluer une conversation engine", async () => {
+  _resetFilesystemPool();
+  for (const convId of ["engine:connect-pollution-1", "workflow:connect-pollution-1"]) {
+    const connected = await connectServer("filesystem", {}, convId);
+    assert.equal(connected.ok, false);
+    assert.match(connected.error ?? "", /unknown server/);
+    assert.equal(listFilesystemAdapterConvIds().includes(convId), false);
+  }
+});
+
+test("un adapter workflow évincé échoue fermé au lieu d'écrire hors repo", async () => {
+  _resetFilesystemPool();
+  const target = await ensureRepoExists("workflow-evicted-e2e");
+  const convId = "workflow:evicted-e2e-1";
+  getOrCreateFilesystemAdapter(convId, [target]);
+  setConvServerState(convId, "filesystem", {
+    enabled: true,
+    grantedScopes: ["fs:read", "fs:write"],
+  });
+  _resetFilesystemPool();
+
+  const outcome = await callTool({
+    server: "filesystem",
+    tool: "filesystem.write_file",
+    args: { path: join(target, "lost-workflow.txt"), content: "ne doit pas être écrit\n" },
+    conversationId: convId,
+  });
+  assert.equal(outcome.status, 404);
+  assert.match(outcome.body.error ?? "", /unknown server/);
+  assert.equal(listFilesystemAdapterConvIds().includes(convId), false);
+  assert.throws(() => readFileSync(join(target, "lost-workflow.txt"), "utf8"), /ENOENT/);
+});
+
+test("prepareAgentWorkspace refuse un adapter préexistant avec une autre racine", async () => {
+  _resetFilesystemPool();
+  const target = await ensureRepoExists("engine-root-mismatch-e2e");
+  const project = createProject("Engine roots mismatch", null, "#fff", "engine-root-mismatch-e2e", target);
+  const missionId = "engine-root-mismatch-e2e-1";
+  const ws = await ensureEngineWorkspace({ projectId: project.id, goal: "crée mismatch.txt", runId: missionId });
+  const convId = `engine:${missionId}`;
+  getOrCreateFilesystemAdapter(convId);
+
+  assert.throws(
+    () => prepareAgentWorkspace(convId, ws.repoPath, "WRITE"),
+    /filesystem adapter roots mismatch/,
+  );
+  assert.throws(() => readFileSync(join(ws.repoPath, "mismatch.txt"), "utf8"), /ENOENT/);
   _resetFilesystemPool();
 });

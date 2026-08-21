@@ -2,6 +2,7 @@
 Description=boby council-chat backend
 After=network-online.target tailscaled.service
 Wants=network-online.target
+OnFailure=boby-docker-reset.service
 
 [Service]
 Environment=BOBY_AGENT=claude
@@ -15,8 +16,12 @@ Environment=NODE_ENV=production
 # DOCKER_HOST + XDG_RUNTIME_DIR pointent vers la socket du user ubuntu
 # (uid 1000). Sans ces 3 lignes, boby.service ne voit pas docker.
 Environment=PATH=/home/ubuntu/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-Environment=DOCKER_HOST=unix:///run/user/1000/docker.sock
+Environment=DOCKER_HOST=unix:///run/user/1000/boby-docker/docker.sock
 Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=BOBY_DOCKER_REQUIRE_DEDICATED=1
+Environment=BOBY_DOCKER_SOCKET_PATH=/run/user/1000/boby-docker/docker.sock
+Environment=BOBY_DOCKER_DATA_ROOT=/home/ubuntu/.local/state/boby-docker/data
+Environment=BOBY_DOCKER_EPOCH_FILE=/run/user/1000/boby-docker/epoch.ready
 # PR5 — opt-in workspace-write. À ne mettre à true QUE si :
 #   - Docker rootless installé + image workspace présente
 #   - smoke réel (deploy/sandbox/build-workspace-executor.sh) passe
@@ -26,8 +31,10 @@ Type=simple
 User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/council-chat
+ExecStartPre=/home/ubuntu/council-chat/deploy/sandbox/ensure-boby-docker.sh
 ExecStart=/usr/bin/doppler run -- /usr/bin/npm start
 Restart=on-failure
+RestartPreventExitStatus=1
 RestartSec=5
 StandardOutput=journal
 StandardError=journal

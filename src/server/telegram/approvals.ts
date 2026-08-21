@@ -95,6 +95,8 @@ function fromRow(r: RawApproval): Approval {
 }
 
 export interface CreateApprovalInput {
+  /** ID déterministe optionnel pour les gates durables/rejouables. */
+  id?: string;
   kind: string;
   ref_id?: string | null;
   subject: string;
@@ -102,8 +104,11 @@ export interface CreateApprovalInput {
 }
 
 export function createApproval(input: CreateApprovalInput): Approval {
+  if (input.id !== undefined && !/^[A-Za-z0-9_-]{8,64}$/.test(input.id)) {
+    throw new Error("approval id déterministe invalide");
+  }
   const row: Approval = {
-    id: shortId(),
+    id: input.id ?? shortId(),
     kind: input.kind,
     ref_id: input.ref_id ?? null,
     subject: input.subject,
@@ -131,6 +136,38 @@ export function createApproval(input: CreateApprovalInput): Approval {
     ref_id: row.ref_id,
   });
   return row;
+}
+
+/**
+ * Crée une approval à ID déterministe, ou rend l'existante si son reçu est
+ * strictement identique. Cette primitive permet de reprendre après un crash
+ * entre la transition durable du job et l'envoi Telegram sans créer deux
+ * décisions concurrentes.
+ */
+export function ensureApproval(input: CreateApprovalInput & { id: string }): Approval {
+  const existing = getApproval(input.id);
+  if (existing) {
+    const expectedPayload = JSON.stringify(input.payload ?? {});
+    if (existing.kind !== input.kind || existing.ref_id !== (input.ref_id ?? null) ||
+        existing.subject !== input.subject || JSON.stringify(existing.payload) !== expectedPayload) {
+      throw new Error(`approval déterministe ${input.id} liée à un autre reçu`);
+    }
+    return existing;
+  }
+  try {
+    return createApproval(input);
+  } catch (error) {
+    // Une autre boucle/processus a pu insérer le même ID entre SELECT et
+    // INSERT. On ne l'accepte que si son contenu est exactement le même.
+    const raced = getApproval(input.id);
+    if (!raced) throw error;
+    const expectedPayload = JSON.stringify(input.payload ?? {});
+    if (raced.kind !== input.kind || raced.ref_id !== (input.ref_id ?? null) ||
+        raced.subject !== input.subject || JSON.stringify(raced.payload) !== expectedPayload) {
+      throw new Error(`approval déterministe ${input.id} en conflit`);
+    }
+    return raced;
+  }
 }
 
 export function getApproval(id: string): Approval | null {
@@ -219,6 +256,55 @@ export function expireOldApprovals(maxAgeMs: number): number {
     )
     .run(now(), threshold);
   return Number(r.changes ?? 0);
+}
+
+/**
+ * Toutes les approvals rattachées à un job, du plus récent au plus ancien.
+ *
+ * L'index `idx_approvals_ref(kind, ref_id)` existait déjà mais aucune requête
+ * ne l'utilisait : il n'y avait aucune primitive « les approvals du job X »,
+ * donc aucun moyen de nettoyer derrière un job gelé.
+ */
+export function listApprovalsForRef(refId: string): Approval[] {
+  const rows = db.prepare(
+    "SELECT * FROM approvals WHERE ref_id = ? ORDER BY created_at DESC",
+  ).all(refId);
+  return (rows as unknown as RawApproval[]).map(fromRow);
+}
+
+/**
+ * Expire les approvals ENCORE OUVERTES d'un job. Renvoie les identifiants
+ * effectivement expirés.
+ *
+ * Appelée quand un job part en quarantaine : sans ça, l'approval restait
+ * `pending` avec son clavier inline vivant côté Telegram, et un clic ultérieur
+ * la brûlait définitivement en `approved` sans que rien ne soit appliqué.
+ * `decideApproval` filtrant sur `status='pending'`, expirer suffit à rendre le
+ * vieux bouton inopérant — et le handler le dit désormais explicitement.
+ *
+ * Les approvals déjà décidées ne sont PAS réécrites : on ne réécrit pas une
+ * décision humaine passée.
+ */
+export function expireOpenApprovalsForRef(refId: string, reason: string): string[] {
+  const open = listApprovalsForRef(refId).filter(function isPending(approval) {
+    return approval.status === "pending";
+  });
+  const expired: string[] = [];
+  for (const approval of open) {
+    const res = db.prepare(
+      "UPDATE approvals SET status = 'expired', decided_by = ?, decided_at = ? " +
+        "WHERE id = ? AND status = 'pending'",
+    ).run(`system:${reason}`, now(), approval.id);
+    if (Number(res.changes ?? 0) === 1) expired.push(approval.id);
+  }
+  if (expired.length > 0) {
+    insertAuditEvent("approval.expired_for_ref", `system:${reason}`, {
+      ref_id: refId,
+      reason,
+      approval_ids: expired,
+    });
+  }
+  return expired;
 }
 
 /** ID court lisible dans l'UI Telegram (8 chars base64url, 48 bits CSPRNG). */

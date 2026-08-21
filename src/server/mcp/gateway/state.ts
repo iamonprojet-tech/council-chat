@@ -147,6 +147,10 @@ export function getOrCreateFilesystemAdapter(
   const key = convId && convId.length > 0 ? convId : "global";
   const existing = fsPool.get(key);
   if (existing) {
+    if (allowedRoots && allowedRoots.length > 0
+        && !existing.adapter.hasExactExplicitRoots(allowedRoots)) {
+      throw new Error(`filesystem adapter roots mismatch for conversation ${key}`);
+    }
     touchEntry(key);
     return existing.adapter;
   }
@@ -159,6 +163,18 @@ export function getOrCreateFilesystemAdapter(
   );
   fsPool.set(key, { adapter, connecting: null });
   return adapter;
+}
+
+/**
+ * Retourne uniquement un adapter déjà provisionné. Les conversations moteur
+ * utilisent cette variante au dispatch : après éviction/fermeture, recréer un
+ * adapter sans `allowedRoots` ferait sortir silencieusement du clone isolé.
+ */
+export function getExistingFilesystemAdapter(convId: string): FilesystemAdapter | undefined {
+  const existing = fsPool.get(convId);
+  if (!existing) return undefined;
+  touchEntry(convId);
+  return existing.adapter;
 }
 
 /** Liste convIds actifs (pour debug + tests). */

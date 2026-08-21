@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
-import { X, Folder, Brain } from "lucide-react";
+import { X, Folder, Brain, Trash2 } from "lucide-react";
 import type { Settings } from "../lib/api.ts";
+import { errorMessage } from "../lib/api_error.ts";
 import type { ConnectorInfo } from "../lib/types.ts";
 import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
+import { McpPanel } from "./McpPanel.tsx";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 import { Council } from "../pages/Settings/Council.tsx";
 import { useUIStore } from "../store/uiStore.ts";
@@ -11,19 +13,24 @@ interface Props {
   connectors: ConnectorInfo[];
   settings: Settings | null;
   onKill: (id: string, killed: boolean) => void;
-  onRefresh: () => void;
-  onAddRoot: (path: string) => void;
+  onRefresh: () => Promise<ConnectorInfo[]>;
+  onAddRoot: (path: string) => Promise<void>;
+  onRemoveRoot: (path: string) => Promise<void>;
   onToggleVerify: () => void;
   onLogout: () => void;
   onClose: () => void;
+  conversationId: string | null;
+  asPage?: boolean;
 }
 
 export function SettingsPanel(props: Props): React.ReactElement {
   const [root, setRoot] = useState("");
+  const [rootMutation, setRootMutation] = useState<string | null>(null);
+  const [rootFeedback, setRootFeedback] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const roots = props.settings?.allowedRoots ?? [];
   // Focus trap + Escape (audit A #20).
   const drawerRef = useRef<HTMLDivElement>(null);
-  useDrawerFocus(drawerRef, props.onClose);
+  useDrawerFocus(drawerRef, props.onClose, !props.asPage);
 
   // PR-UX-V2 — préférence d'affichage des thinking tokens.
   const showThinking = useUIStore((s) => s.showThinking);
@@ -31,10 +38,10 @@ export function SettingsPanel(props: Props): React.ReactElement {
 
   return (
     <div
-      className="drawer"
+      className={`drawer${props.asPage ? " drawer--page" : ""}`}
       ref={drawerRef}
-      role="dialog"
-      aria-modal="true"
+      role={props.asPage ? "region" : "dialog"}
+      aria-modal={props.asPage ? undefined : "true"}
       aria-label="Réglages"
       tabIndex={-1}
     >
@@ -56,6 +63,9 @@ export function SettingsPanel(props: Props): React.ReactElement {
           onRefresh={props.onRefresh}
         />
 
+        <div className="section-title">Serveurs MCP</div>
+        <McpPanel conversationId={props.conversationId} />
+
         <div className="section-title">Exécutant — dossiers autorisés</div>
         <div className="note">
           L'exécutant (Claude Code / Codex) ne peut travailler QUE dans ces
@@ -72,6 +82,26 @@ export function SettingsPanel(props: Props): React.ReactElement {
           >
             <Folder size={16} aria-hidden="true" />
             <span>{r}</span>
+            <button
+              className="btn btn--xs btn--danger-ghost"
+              style={{ marginLeft: "auto" }}
+              disabled={rootMutation !== null}
+              onClick={async () => {
+                setRootMutation(`remove:${r}`);
+                setRootFeedback(null);
+                try {
+                  await props.onRemoveRoot(r);
+                  setRootFeedback({ kind: "success", text: "Dossier retiré." });
+                } catch (error) {
+                  setRootFeedback({ kind: "error", text: errorMessage(error) });
+                } finally {
+                  setRootMutation(null);
+                }
+              }}
+              aria-label={`Retirer ${r} des dossiers autorisés`}
+            >
+              <Trash2 size={13} aria-hidden="true" /> Retirer
+            </button>
           </div>
         ))}
         <div className="field" style={{ marginTop: 8 }}>
@@ -84,14 +114,34 @@ export function SettingsPanel(props: Props): React.ReactElement {
         </div>
         <button
           className="btn btn--sm"
-          disabled={!root.trim()}
-          onClick={() => {
-            props.onAddRoot(root.trim());
-            setRoot("");
+          disabled={!root.trim() || rootMutation !== null}
+          onClick={async () => {
+            const requestedRoot = root.trim();
+            setRootMutation("add");
+            setRootFeedback(null);
+            try {
+              await props.onAddRoot(requestedRoot);
+              setRoot("");
+              setRootFeedback({ kind: "success", text: "Dossier autorisé." });
+            } catch (error) {
+              setRootFeedback({ kind: "error", text: errorMessage(error) });
+            } finally {
+              setRootMutation(null);
+            }
           }}
         >
-          Ajouter ce dossier
+          {rootMutation === "add" ? "Ajout…" : "Ajouter ce dossier"}
         </button>
+        {rootFeedback && (
+          <div
+            role={rootFeedback.kind === "error" ? "alert" : "status"}
+            aria-live="polite"
+            className="connector-row__detail"
+            style={{ color: rootFeedback.kind === "error" ? "var(--danger)" : "var(--success)", marginTop: 8 }}
+          >
+            {rootFeedback.text}
+          </div>
+        )}
 
         <div className="section-title">Session</div>
         <button className="btn btn--sm" onClick={props.onLogout}>

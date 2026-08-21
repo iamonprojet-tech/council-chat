@@ -1,32 +1,52 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MCPExternalClient } from "./client.ts";
-import { discoverTools } from "./discovery.ts";
+import { discoverTools, rawToolNameFromRegistryId, reconcileDiscoveredTools } from "./discovery.ts";
+import { listAll } from "../gateway/tools_registry.ts";
 import { assertPublicHttpUrl } from "./ssrf_guard.ts";
-import { getSetting } from "../../db.ts";
+import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "./kill_switch.ts";
 import {
+  assertSecureMcpExternalAuthTransport,
+  assertSecureMcpExternalServerAuthTransport,
   decryptMcpExternalAuthToken,
   deleteMcpExternalServer,
+  deleteMcpExternalServerTools,
   getMcpExternalServer,
   listMcpExternalServers,
   publicMcpExternalServer,
   setMcpExternalServerStatus,
+  toMcpExternalServerId,
   upsertMcpExternalServer,
-  type MCPExternalInstallStatus,
+  type MCPExternalServerPublic,
   type MCPExternalServerRow,
 } from "./registry_table.ts";
 
-// POST /api/mcp/servers :
-//   - mcp.external.routes.enabled (default true) : kill switch global
-//   - stdio : refus inconditionnel tant qu'un transport sandboxé n'existe pas.
-function settingBool(key: string, def: boolean): boolean {
-  const s = getSetting(key);
-  if (s === null) return def;
-  return s === "1" || s === "true";
+export function installStatusAfterProbe(ok: boolean, toolsCount?: number): "ready" | "failed" | "pending" {
+  if (!ok) return "failed";
+  if (!toolsCount || toolsCount < 1) return "pending";
+  return "ready";
 }
 
+function publicServerWithTools(server: MCPExternalServerRow): MCPExternalServerPublic & {
+  tools: Array<{ name: string; description?: string }>;
+} {
+  const serverId = toMcpExternalServerId(server.id);
+  const tools = listAll()
+    .filter((e) => e.server_id === serverId)
+    .map((e) => ({
+      name: rawToolNameFromRegistryId(serverId, e.tool_id),
+      description: e.description,
+    }));
+  return { ...publicMcpExternalServer(server), tools };
+}
+
+// Admin : /api/mcp/external/servers (GET list exclusif).
+// Mutations aussi exposées sous /api/mcp/servers/* (compat, pas le GET).
+// POST :
+//   - mcp.external.routes.enabled (default true) : kill switch global
+//   - stdio : refus inconditionnel tant qu'un transport sandboxé n'existe pas.
 function isAddAllowed(transport: "http" | "stdio"): { ok: boolean; error?: string } {
-  if (!settingBool("mcp.external.routes.enabled", true)) {
-    return { ok: false, error: "mcp.external.routes.enabled=false (kill switch global)" };
+  if (!mcpExternalRoutesEnabled()) {
+    return { ok: false, error: mcpExternalDisabledError() };
   }
   if (transport === "stdio") {
     return {
@@ -48,25 +68,13 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
   const listHandler = async (_req: FastifyRequest, reply: FastifyReply) => {
     return reply.send({
       ok: true,
-      servers: listMcpExternalServers().map(publicMcpExternalServer),
+      servers: listMcpExternalServers().map(publicServerWithTools),
     });
   };
 
-  if (!hasRoute(app, "GET", "/api/mcp/servers")) {
-    app.get("/api/mcp/servers", listHandler);
-  } else {
-    app.addHook("preHandler", async (req, reply) => {
-      const path = req.url.split("?", 1)[0];
-      if (req.method === "GET" && path === "/api/mcp/servers") {
-        await listHandler(req, reply);
-        return reply;
-      }
-      return undefined;
-    });
-  }
   app.get("/api/mcp/external/servers", listHandler);
 
-  app.post("/api/mcp/servers", async (req: FastifyRequest, reply: FastifyReply) => {
+  const addHandler = async (req: FastifyRequest, reply: FastifyReply) => {
     const b = (req.body ?? {}) as CreateServerBody;
     if (typeof b.name !== "string" || b.name.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "name requis" });
@@ -80,6 +88,21 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
     // Kill switch + refus stdio fail-closed.
     const gate = isAddAllowed(b.transport);
     if (!gate.ok) return reply.code(403).send({ ok: false, error: gate.error });
+    const authToken = typeof b.auth_token === "string" && b.auth_token.length > 0
+      ? b.auth_token
+      : null;
+    // Refus purement local AVANT résolution DNS/discovery : aucun secret ne
+    // peut être envoyé ni même stocké pour un endpoint HTTP en clair.
+    try {
+      assertSecureMcpExternalAuthTransport({
+        id: "manual",
+        transport: b.transport,
+        endpoint: b.endpoint,
+        hasStaticAuth: Boolean(authToken),
+      });
+    } catch (err) {
+      return reply.code(400).send({ ok: false, error: (err as Error).message });
+    }
     // Garde SSRF (audit 31-mai) : refuse de stocker un endpoint HTTP interne
     // (loopback/privé/link-local/IMDS/mesh). Re-vérifié au connect (autoritatif).
     if (b.transport === "http") {
@@ -89,9 +112,6 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
         return reply.code(400).send({ ok: false, error: (err as Error).message });
       }
     }
-    const authToken = typeof b.auth_token === "string" && b.auth_token.length > 0
-      ? b.auth_token
-      : null;
     let server: MCPExternalServerRow;
     try {
       server = upsertMcpExternalServer({
@@ -110,7 +130,7 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
       const saved = getMcpExternalServer(server.id) ?? server;
       return reply.code(201).send({
         ok: true,
-        server: publicMcpExternalServer(saved),
+        server: publicServerWithTools(saved),
         discovery,
       });
     } catch (err) {
@@ -122,31 +142,41 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
       return reply.code(502).send({
         ok: false,
         error: (err as Error).message,
-        server: publicMcpExternalServer(saved),
+        server: publicServerWithTools(saved),
       });
     }
-  });
+  };
 
-  app.post(
-    "/api/mcp/servers/:id/refresh-tools",
-    async (req: FastifyRequest, reply: FastifyReply) => {
-      const id = paramId(req);
-      if (!id) return reply.code(400).send({ ok: false, error: "id requis" });
-      try {
-        const discovery = await discoverTools(id);
-        const server = getMcpExternalServer(id);
-        return reply.send({
-          ok: true,
-          server: server ? publicMcpExternalServer(server) : null,
-          discovery,
-        });
-      } catch (err) {
-        return reply.code(502).send({ ok: false, error: (err as Error).message });
-      }
-    },
-  );
+  const refreshHandler = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!mcpExternalRoutesEnabled()) {
+      return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
+    }
+    const id = paramId(req);
+    if (!id) return reply.code(400).send({ ok: false, error: "id requis" });
+    try {
+      const discovery = await discoverTools(id);
+      const server = getMcpExternalServer(id);
+      return reply.send({
+        ok: true,
+        server: server ? publicServerWithTools(server) : null,
+        discovery,
+      });
+    } catch (err) {
+      const message = String((err as Error).message ?? "").slice(0, 500);
+      setMcpExternalServerStatus(id, "failed", { touchLastSeen: false, lastError: message });
+      const server = getMcpExternalServer(id);
+      return reply.code(502).send({
+        ok: false,
+        error: (err as Error).message,
+        server: server ? publicServerWithTools(server) : null,
+      });
+    }
+  };
 
-  app.post("/api/mcp/servers/:id/test", async (req: FastifyRequest, reply: FastifyReply) => {
+  const testHandler = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!mcpExternalRoutesEnabled()) {
+      return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
+    }
     const id = paramId(req);
     if (!id) return reply.code(400).send({ ok: false, error: "id requis" });
     const server = getMcpExternalServer(id);
@@ -155,32 +185,32 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ ok: false, error: "server disabled" });
     }
     const result = await testServer(server);
-    if (result.ok) {
-      setMcpExternalServerStatus(server.id, server.install_status as MCPExternalInstallStatus, {
-        tools_count: result.tools_count,
-        touchLastSeen: true,
-        // Un succès efface la cause d'échec précédente (P1 #24).
-        lastError: null,
-      });
-    } else {
-      // On CONSERVE la cause : un connecteur « FAILED » sans explication ne
-      // laissait aucune prise pour le réparer (audit ticket unique
-      // 2026-08-10, P1 #24). Le statut n'est pas dégradé ici — seul le test
-      // a échoué, l'enregistrement reste ce qu'il était.
-      setMcpExternalServerStatus(server.id, server.install_status as MCPExternalInstallStatus, {
+    if (!result.ok) {
+      deleteMcpExternalServerTools(server.id);
+      setMcpExternalServerStatus(server.id, "failed", {
+        tools_count: 0,
         touchLastSeen: false,
         lastError: String(result.error ?? "échec du test, sans détail").slice(0, 500),
       });
     }
     return reply.code(result.ok ? 200 : 502).send(result);
-  });
+  };
 
-  app.delete("/api/mcp/servers/:id", async (req: FastifyRequest, reply: FastifyReply) => {
+  const deleteHandler = async (req: FastifyRequest, reply: FastifyReply) => {
     const id = paramId(req);
     if (!id) return reply.code(400).send({ ok: false, error: "id requis" });
     const deleted = deleteMcpExternalServer(id);
     return reply.code(deleted ? 200 : 404).send({ ok: deleted });
-  });
+  };
+
+  app.post("/api/mcp/external/servers", addHandler);
+  app.post("/api/mcp/external/servers/:id/refresh-tools", refreshHandler);
+  app.post("/api/mcp/external/servers/:id/test", testHandler);
+  app.delete("/api/mcp/external/servers/:id", deleteHandler);
+  app.post("/api/mcp/servers", addHandler);
+  app.post("/api/mcp/servers/:id/refresh-tools", refreshHandler);
+  app.post("/api/mcp/servers/:id/test", testHandler);
+  app.delete("/api/mcp/servers/:id", deleteHandler);
 }
 
 /**
@@ -212,6 +242,20 @@ export async function runWithBudget<T>(work: () => Promise<T>, budgetMs: number)
   }
 }
 
+/**
+ * N'autorise une mutation qu'après la victoire de la sonde sur le budget.
+ * Une promesse réseau qui se résout tard après un timeout ne peut donc plus
+ * réconcilier l'inventaire ni repasser le serveur READY en arrière-plan.
+ */
+export async function runWithBudgetThenCommit<T, R>(
+  work: () => Promise<T>,
+  commit: (value: T) => R,
+  budgetMs: number,
+): Promise<R> {
+  const value = await runWithBudget(work, budgetMs);
+  return commit(value);
+}
+
 export interface McpTestResult {
   ok: boolean;
   server_id: `mcp:${string}`;
@@ -226,6 +270,16 @@ async function testServer(
   budgetMs: number = TEST_BUDGET_MS,
 ): Promise<McpTestResult> {
   const startedAt = Date.now();
+  try {
+    assertSecureMcpExternalServerAuthTransport(server);
+  } catch (err) {
+    return {
+      ok: false,
+      server_id: `mcp:${server.id}`,
+      error: (err as Error).message,
+      elapsed_ms: Date.now() - startedAt,
+    };
+  }
   const client = new MCPExternalClient({
     transport: server.transport,
     endpoint: server.endpoint,
@@ -233,11 +287,11 @@ async function testServer(
     timeoutMs: budgetMs,
   });
   try {
-    const tools_count = await runWithBudget(async () => {
+    const tools_count = await runWithBudgetThenCommit(async () => {
       const conn = await client.connect();
       if (!conn.ok) throw new Error(conn.error ?? "connect failed");
-      return (await client.list_tools()).length;
-    }, budgetMs);
+      return client.list_tools();
+    }, (tools) => reconcileDiscoveredTools(server.id, tools).tools_count, budgetMs);
     return {
       ok: true,
       server_id: `mcp:${server.id}`,
@@ -261,11 +315,4 @@ async function testServer(
 function paramId(req: FastifyRequest): string | null {
   const id = (req.params as { id?: unknown }).id;
   return typeof id === "string" && id.length > 0 ? id : null;
-}
-
-function hasRoute(app: FastifyInstance, method: string, url: string): boolean {
-  const maybe = app as FastifyInstance & {
-    hasRoute?: (opts: { method: string; url: string }) => boolean;
-  };
-  return typeof maybe.hasRoute === "function" ? maybe.hasRoute({ method, url }) : false;
 }

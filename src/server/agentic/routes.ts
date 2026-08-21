@@ -197,6 +197,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       messages: run.messages,
       pending: run.pending,
       headDecision: decision,
+      confirm_id: run.confirm_id,
       recorder: dbRecorder(run.id),
     });
 

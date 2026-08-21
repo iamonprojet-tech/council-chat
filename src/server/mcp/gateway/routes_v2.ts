@@ -21,6 +21,7 @@ import {
   listAll,
   searchEntries,
   getEntry,
+  setInstallStatus,
   type ToolCategory,
   type ToolSource,
   type InstallStatus,
@@ -33,17 +34,22 @@ import {
   type AgentIdentity,
 } from "./policy.ts";
 import {
-  createPendingConfirm,
   decideConfirm,
-  getPendingConfirm,
-  consumeApprovedConfirm,
   listPendingForUser,
-  verifyArgsSignature,
 } from "./human_confirm.ts";
+import { enforceToolConfirmGate } from "./tool_confirm_gate.ts";
 import { listCatalog, searchCatalog, getCandidate } from "./discovery.ts";
 import { performInstall, rollbackInstall, planInstall } from "./install.ts";
-import { storeCredential, getCredentialValue } from "./credentials.ts";
+import { deleteCredential, storeCredential, getCredentialValue } from "./credentials.ts";
+import {
+  clearServiceHonesty,
+  honestyAfterToolTest,
+  listServiceHonesty,
+  markCredentialOnly,
+  markVerified,
+} from "./service_honesty.ts";
 import { testConnection } from "../../integrations/service.ts";
+import { getIntegration } from "../../integrations/catalog.ts";
 import {
   auditShadowGatewayComparison,
   callTool,
@@ -63,6 +69,18 @@ import { invokeTool as invokeIntegrationTool } from "../../integrations/service.
 // + implémenter la branche dans integrations/service.ts.
 import { LIVE_INTEGRATIONS } from "../../workflows/dispatch.ts";
 
+function setServiceToolInstallStatus(serviceName: string, status: "ready" | "pending"): void {
+  for (const entry of listAll()) {
+    if (entry.server_id === serviceName) setInstallStatus(entry.tool_id, status);
+  }
+}
+
+function userCredentialSpec(serviceName: string): ReturnType<typeof getIntegration> {
+  const spec = getIntegration(serviceName);
+  if (!spec || spec.status !== "live" || !LIVE_INTEGRATIONS.has(serviceName)) return null;
+  return spec;
+}
+
 function isMcpServerId(s: unknown): s is McpServerId {
   return (
     s === "tavily" ||
@@ -74,7 +92,10 @@ function isMcpServerId(s: unknown): s is McpServerId {
     s === "e2b_sandbox" ||
     s === "boby_local" ||
     s === "perplexity" ||
-    s === "browser_agent"
+    s === "browser_agent" ||
+    s === "git" ||
+    s === "gh" ||
+    s === "npm"
   );
 }
 
@@ -146,15 +167,25 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     "/api/tools/registry",
     async (req: FastifyRequest, reply: FastifyReply) => {
       const status = (req.query as { status?: string }).status;
+      const honesty = listServiceHonesty(userIdFromReq(req));
       const tools = listAll()
         .filter((e) => !status || e.install_status === status)
-        .map((e) => ({
-          id: e.tool_id,
-          server_id: e.server_id,
-          name: e.tool_id,
-          description: e.description,
-          status: e.install_status === "ready" ? "ready" : "pending",
-        }));
+        .map((e) => {
+          const h = honesty.get(e.server_id);
+          return {
+            id: e.tool_id,
+            server_id: e.server_id,
+            name: e.tool_id,
+            description: e.description,
+            status: e.install_status === "ready" && h?.verified === true && h.proof_fresh && !h.credential_only && !h.adapter_error
+              ? "ready"
+              : "pending",
+            credential_only: h?.credential_only === true,
+            verified: h?.verified === true,
+            proof_fresh: h?.proof_fresh === true,
+            adapter_error: h?.adapter_error ?? null,
+          };
+        });
       return reply.send({ ok: true, tools });
     },
   );
@@ -252,11 +283,18 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       return reply.code(400).send({ ok: false, error: "conversation_id requis" });
     }
     const args = b.args ?? {};
+    const identity: AgentIdentity = {
+      user_id: userIdFromReq(req),
+      agent_id: agentIdFromReq(req),
+    };
+    // Fail-closed : sans conversation réelle, Boby ne peut pas rattacher
+    // l'appel à une mission Continuity ni consommer son receipt de provenance.
+    const invocationConversationId = b.conversation_id;
 
     // Préflight continuity avant policy/rate/confirm. Flag OFF, ou conv non
     // engine : aucun lookup supplémentaire et ordre historique inchangé.
     const continuityError = continuityGatewayContextError({
-      conversationId: b.conversation_id,
+      conversationId: invocationConversationId,
       tool: b.tool_id,
       args,
     });
@@ -265,7 +303,7 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       if (continuityEntry && LIVE_INTEGRATIONS.has(continuityEntry.server_id)) {
         insertAuditEvent("continuity.dispatch.refused", "continuity", {
           mission_id: (() => {
-            const resolved = resolveContinuityMissionId({ conversation_id: b.conversation_id });
+            const resolved = resolveContinuityMissionId({ conversation_id: invocationConversationId });
             return resolved.ok ? resolved.mission_id : null;
           })(),
           run_id: null,
@@ -277,11 +315,6 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
         return reply.code(403).send({ ok: false, error: continuityError });
       }
     }
-
-    const identity: AgentIdentity = {
-      user_id: userIdFromReq(req),
-      agent_id: agentIdFromReq(req),
-    };
 
     const policy = policyVerdict(identity, b.tool_id);
     if (!policy.allow) {
@@ -305,55 +338,17 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       return reply.code(404).send({ ok: false, error: "tool not in registry" });
     }
 
-    if (policy.requires_confirm) {
-      if (!b.confirm_id) {
-        const pending = createPendingConfirm({
-          user_id: identity.user_id,
-          tool_id: b.tool_id,
-          args,
-          risk_level: entry.risk_level,
-          reason:
-            entry.capabilities.includes("monetary")
-              ? "monetary action (cost/billing impact)"
-              : entry.capabilities.includes("irreversible")
-                ? "irreversible action"
-                : "high risk tool",
-        });
-        return reply.code(202).send({
-          ok: false,
-          requires_confirm: true,
-          confirm_id: pending.id,
-          expires_at: pending.expires_at,
-          risk_level: pending.risk_level,
-          reason: pending.reason,
-        });
-      }
-      const confirm = getPendingConfirm(b.confirm_id);
-      if (!confirm) {
-        return reply.code(404).send({ ok: false, error: "confirm_id not found" });
-      }
-      if (confirm.tool_id !== b.tool_id || confirm.user_id !== identity.user_id) {
-        return reply.code(403).send({ ok: false, error: "confirm_id mismatch" });
-      }
-      if (confirm.status !== "approved") {
-        return reply.code(403).send({
-          ok: false,
-          error: `confirm status=${confirm.status}`,
-        });
-      }
-      if (!verifyArgsSignature(args, confirm.args_signature)) {
-        return reply.code(403).send({
-          ok: false,
-          error: "args mismatch with original confirm",
-        });
-      }
-      // CONSOMME le confirm AVANT le dispatch (fix audit replay) : single-use
-      // atomique (approved → used). Un rejeu du même confirm_id obtient changes=0
-      // → 403. Fail-closed : si non consommable, on ne dispatche pas.
-      const consumed = consumeApprovedConfirm(b.confirm_id, identity.user_id);
-      if (!consumed.ok) {
-        return reply.code(403).send({ ok: false, error: consumed.error });
-      }
+    const gate = enforceToolConfirmGate({
+      user_id: identity.user_id,
+      agent_id: identity.agent_id,
+      tool_id: b.tool_id,
+      server: entry.server_id as McpServerId,
+      conversationId: invocationConversationId,
+      args,
+      confirm_id: typeof b.confirm_id === "string" ? b.confirm_id : undefined,
+    });
+    if (gate.kind === "halt") {
+      return reply.code(gate.status).send(gate.body);
     }
 
     // Brief 1 v0.90.0 — route les live integrations (slack/telegram/pennylane)
@@ -361,14 +356,14 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     // intégration : service.ts gère déjà credentials + dispatch interne.
     if (LIVE_INTEGRATIONS.has(entry.server_id)) {
       const continuityCheck = consumeReceiptGuardedEngineDispatchContextCheck({
-        conversationId: b.conversation_id,
+        conversationId: invocationConversationId,
         tool: b.tool_id,
         args,
       });
       if (continuityCheck.error) {
         insertAuditEvent("continuity.dispatch.refused", "continuity", {
           mission_id: (() => {
-            const resolved = resolveContinuityMissionId({ conversation_id: b.conversation_id });
+            const resolved = resolveContinuityMissionId({ conversation_id: invocationConversationId });
             return resolved.ok ? resolved.mission_id : null;
           })(),
           run_id: null,
@@ -410,7 +405,7 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       }
     }
 
-    if (!isMcpServerId(entry.server_id)) {
+    if (!isMcpServerId(entry.server_id) && !entry.server_id.startsWith("mcp:")) {
       return reply.code(502).send({
         ok: false,
         error: `server_id "${entry.server_id}" non encore supporté par dispatch (auto-installed)`,
@@ -423,10 +418,10 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     // boby_local strict, filesystem/github strippent le préfixe, playwright
     // utilise son propre schéma `browser:*` sans préfixe server_id).
     const result = await callTool({
-      server: entry.server_id,
+      server: entry.server_id as McpServerId,
       tool: b.tool_id,
       args,
-      conversationId: b.conversation_id,
+      conversationId: invocationConversationId,
     });
     return reply.code(result.status).send(result.body);
   });
@@ -452,18 +447,84 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       if (typeof b.field_name !== "string" || !b.field_name) {
         return reply.code(400).send({ ok: false, error: "field_name requis" });
       }
-      if (typeof b.value !== "string" || b.value === "") {
+      if (typeof b.value !== "string" || b.value.trim() === "") {
         return reply.code(400).send({ ok: false, error: "value requise" });
       }
+      const spec = userCredentialSpec(b.service_name);
+      if (!spec) {
+        return reply.code(409).send({
+          ok: false,
+          error: "service non configurable par utilisateur ou non opérationnel",
+        });
+      }
+      if (!spec.fields.some((field) => field.name === b.field_name)) {
+        return reply.code(400).send({ ok: false, error: "field_name inconnu pour ce service" });
+      }
+      const uid = userIdFromReq(req);
       storeCredential({
-        user_id: userIdFromReq(req),
+        user_id: uid,
         service_name: b.service_name,
         field_name: b.field_name,
         value: b.value,
       });
+      markCredentialOnly(uid, b.service_name);
+      setServiceToolInstallStatus(b.service_name, "pending");
+      insertAuditEvent("tools.credentials.stored", "mcp.gateway", {
+        user_id: uid,
+        service_name: b.service_name,
+        field_name: b.field_name,
+      });
       // La valeur n'est jamais renvoyée ni journalisée : seul le fait qu'elle
-      // soit enregistrée l'est.
-      return reply.send({ ok: true, service_name: b.service_name, field_name: b.field_name });
+      // soit enregistrée l'est. credential_only persiste côté backend.
+      return reply.send({
+        ok: true,
+        service_name: b.service_name,
+        field_name: b.field_name,
+        credential_only: true,
+      });
+    },
+  );
+
+  /**
+   * Révocation canonique des identifiants utilisateur. Sans field_name, tous
+   * les champs autorisés du service sont supprimés. L'opération est
+   * idempotente, ne contacte aucun fournisseur et ne journalise aucun secret.
+   */
+  app.delete(
+    "/api/tools/credentials",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const b = (req.body ?? {}) as { service_name?: string; field_name?: string };
+      if (typeof b.service_name !== "string" || !b.service_name) {
+        return reply.code(400).send({ ok: false, error: "service_name requis" });
+      }
+      const spec = userCredentialSpec(b.service_name);
+      if (!spec) {
+        return reply.code(409).send({
+          ok: false,
+          error: "service non configurable par utilisateur ou non opérationnel",
+        });
+      }
+      if (b.field_name !== undefined && (
+        typeof b.field_name !== "string" ||
+        !spec.fields.some((field) => field.name === b.field_name)
+      )) {
+        return reply.code(400).send({ ok: false, error: "field_name inconnu pour ce service" });
+      }
+      const uid = userIdFromReq(req);
+      const fields = b.field_name ? [b.field_name] : spec.fields.map((field) => field.name);
+      let deleted = 0;
+      for (const fieldName of fields) {
+        if (deleteCredential(uid, b.service_name, fieldName)) deleted += 1;
+      }
+      clearServiceHonesty(uid, b.service_name);
+      setServiceToolInstallStatus(b.service_name, "pending");
+      insertAuditEvent("tools.credentials.revoked", "mcp.gateway", {
+        user_id: uid,
+        service_name: b.service_name,
+        field_names: fields,
+        deleted,
+      });
+      return reply.send({ ok: true, service_name: b.service_name, deleted });
     },
   );
 
@@ -488,8 +549,24 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
 
       if (LIVE_INTEGRATIONS.has(sid)) {
         const r = await testConnection(uid, sid);
+        const honesty = honestyAfterToolTest({ isLiveIntegration: true, probeOk: r.ok });
+        if (honesty.verified) {
+          markVerified(uid, sid);
+          setServiceToolInstallStatus(sid, "ready");
+        } else {
+          let credentialNote: string | null = null;
+          if (!r.ok) {
+            const reported = r.error;
+            credentialNote = "échec de connexion";
+            if (reported !== undefined && reported !== null) credentialNote = reported;
+          }
+          markCredentialOnly(uid, sid, credentialNote);
+          setServiceToolInstallStatus(sid, "pending");
+        }
         return reply.code(r.ok ? 200 : 400).send({
           ok: r.ok,
+          verified: honesty.verified,
+          probe_verified: honesty.probe_verified,
           detail: r.ok ? "connexion vérifiée auprès du service" : (r.error ?? "échec de connexion"),
         });
       }
@@ -509,10 +586,13 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
         });
       }
 
-      const ready = tools.filter((e) => e.install_status === "ready").length;
+      const honesty = honestyAfterToolTest({ isLiveIntegration: false, probeOk: true });
+      setServiceToolInstallStatus(sid, "pending");
       return reply.send({
         ok: true,
-        detail: `clé enregistrée et déchiffrable · ${ready}/${tools.length} outil(s) prêt(s) — connexion réseau non testée`,
+        verified: honesty.verified,
+        probe_verified: honesty.probe_verified,
+        detail: `clé enregistrée et déchiffrable · connexion réseau non testée — PENDING`,
       });
     },
   );

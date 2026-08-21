@@ -29,6 +29,18 @@ description = "Doppler service token"
 regex = '''dp\.(st|sa|ct|pt)\.[A-Za-z0-9]{40,}'''
 tags = ["doppler", "token"]
 
+# Étend la règle intégrée sans la désactiver. Le miroir runtime contient des
+# SHA-256 d'idempotence que la règle générique confond avec des API keys.
+[[rules]]
+id = "generic-api-key"
+
+  [[rules.allowlists]]
+  description = "SHA-256 d'idempotence du miroir d'audit runtime"
+  condition = "AND"
+  regexTarget = "secret"
+  paths = ['''^data/audit\.jsonl$''']
+  regexes = ['''^[a-f0-9]{64}$''']
+
 # ---- Allowlist (false positives connus) ----
 [allowlist]
 description = "Fichiers et chemins à ignorer"

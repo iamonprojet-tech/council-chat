@@ -72,16 +72,16 @@ const FORCED_DEV_TOOL_POLICY: Record<string, {
   risk_level: RiskLevel;
   capabilities: ToolCapability[];
 }> = {
-  "git.commit": { risk_level: "high", capabilities: ["irreversible"] },
+  "git.commit": { risk_level: "high", capabilities: ["irreversible", "external_write"] },
   "gh.create_pr": { risk_level: "high", capabilities: ["external_write", "credential_required"] },
-  "npm.test": { risk_level: "medium", capabilities: [] },
+  "npm.test": { risk_level: "high", capabilities: ["external_write", "irreversible"] },
   // PR-PROJECTS v0.96 — extensions gh + nouveau higgsfield
   "gh.issue": { risk_level: "high", capabilities: ["external_write", "credential_required"] },
   "gh.merge_pr": { risk_level: "high", capabilities: ["irreversible", "external_write", "credential_required"] },
   "gh.release_create": { risk_level: "high", capabilities: ["external_write", "credential_required", "irreversible"] },
   "higgsfield.generate_video": { risk_level: "medium", capabilities: ["external_write", "credential_required", "monetary"] },
   // v0.97 — Browser Agent Stagehand (ToS-safe, fresh session cloud)
-  "browser.semantic_action": { risk_level: "high", capabilities: ["external_write", "credential_required"] },
+  "browser.semantic_action": { risk_level: "high", capabilities: ["external_write", "credential_required", "monetary"] },
 };
 
 interface DbRow {

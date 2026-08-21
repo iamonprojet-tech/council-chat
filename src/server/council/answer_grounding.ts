@@ -19,7 +19,7 @@
 
 import { createHash } from "node:crypto";
 import { getSetting, insertAuditEvent } from "../db.ts";
-import { dispatchToMcpExternal } from "../mcp/external/dispatcher.ts";
+import { dispatchTool } from "../workflows/dispatch.ts";
 import {
   scanToolOutput,
   neutralizeToolOutput,
@@ -223,6 +223,7 @@ export function parseDeepSearchResult(data: unknown): ParsedDeepSearch | null {
 
 export interface GroundingContext {
   conversationId?: string;
+  userId?: string;
   signal?: AbortSignal;
 }
 
@@ -236,7 +237,11 @@ export interface GroundingResult {
 
 /** Deps injectables (tests) — défauts = comportement prod réel. */
 export interface GroundingDeps {
-  dispatch?: typeof dispatchToMcpExternal;
+  dispatch?: (
+    tool_id: string,
+    args: Record<string, unknown>,
+    options: { conversationId?: string; signal?: AbortSignal },
+  ) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
 }
 
 function sha256(s: string): string {
@@ -281,7 +286,20 @@ export async function buildSearchGroundingBlock(
   deps: GroundingDeps = {},
 ): Promise<GroundingResult | null> {
   if (ctx.signal?.aborted) return null;
-  const dispatch = deps.dispatch ?? dispatchToMcpExternal;
+  if (!deps.dispatch && !ctx.conversationId) {
+    log("event", { event: "answer.grounding.blocked", reason: "conversation_id requis" });
+    return null;
+  }
+  // Le chemin par défaut passe par la même frontière policy/rate/confirmation
+  // que les workflows et la boucle agentique. L'injection de test reste locale
+  // et ne peut pas être fournie depuis une requête utilisateur.
+  const dispatch = deps.dispatch ?? ((
+    tool_id: string,
+    args: Record<string, unknown>,
+  ) => dispatchTool(tool_id, args, {
+    user_id: ctx.userId ?? "bibi",
+    conversation_id: ctx.conversationId!,
+  }));
   // mode "fast" = ancrage borné (~6-14s : 1 locale, web only, sans routeur LLM ni
   // synthèse) → tient sous le timeout même sur une requête lourde (le mode "auto"
   // multilingue exhaustif dépassait 25s). region ciblée si CJK (Baidu/Naver natifs).

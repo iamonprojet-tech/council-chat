@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,7 +17,6 @@ import {
   covenantMountArgs,
   buildCovenantDockerArgs,
   covenantDenialEvent,
-  runUnderCovenant,
 } from "./enforce.ts";
 
 const VALID = `version: 1
@@ -109,13 +108,40 @@ test("audit: covenantDenialEvent produit l'événement covenant.deny", () => {
 
 // ---------------------------------------------------------------- E2E (Docker)
 
+function testDockerEnv(): NodeJS.ProcessEnv | null {
+  const dockerHost = process.env.BOBY_BUILD_DOCKER_HOST ??
+    process.env.DOCKER_HOST ?? "unix:///run/user/1000/docker.sock";
+  if (/^unix:\/\/.*\/boby-docker\//.test(dockerHost)) return null;
+  return {
+    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: process.env.HOME ?? "/home/ubuntu",
+    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? "/run/user/1000",
+    DOCKER_HOST: dockerHost,
+  };
+}
+
 function dockerReady(): boolean {
+  const env = testDockerEnv();
+  if (!env) return false;
   try {
-    execFileSync("docker", ["image", "inspect", "busybox"], { stdio: "ignore", timeout: 15_000 });
-    return true;
+    return spawnSync("docker", ["image", "inspect", "busybox"], {
+      stdio: "ignore", timeout: 15_000, env,
+    }).status === 0;
   } catch {
     return false;
   }
+}
+
+async function runUnderCovenantForTest(
+  cov: ReturnType<typeof parseCovenant>, workspaceAbs: string, image: string, cmd: string[],
+): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+  const env = testDockerEnv();
+  if (!env) throw new Error("daemon runtime Boby interdit au test Covenant");
+  const result = spawnSync("docker", buildCovenantDockerArgs(cov, workspaceAbs, image, cmd), {
+    encoding: "utf8", timeout: 40_000, env,
+  });
+  if (result.error) throw result.error;
+  return { exitCode: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 const SKIP_E2E = !dockerReady();
 
@@ -146,7 +172,7 @@ locks:
         `if [ -e '${lockedFile}' ]; then echo BLOCKED_RM; else echo RM_LOCKED; fi; ` +
         `if echo FREE > '${openFile}' 2>/dev/null; then echo WROTE_OPEN; fi`;
 
-      const res = await runUnderCovenant(cov, ws, "busybox", ["sh", "-c", script], { timeoutMs: 40_000 });
+      const res = await runUnderCovenantForTest(cov, ws, "busybox", ["sh", "-c", script]);
 
       // L'agent est root mais l'écriture sur le lock est refusée par le noyau.
       assert.match(res.stdout, /BLOCKED_LOCKED/, "écriture sur le lock aurait dû être refusée");

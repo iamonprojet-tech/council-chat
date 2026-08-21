@@ -3,11 +3,12 @@ import { useState } from "react";
 import type { ConnectorInfo } from "../../lib/types.ts";
 import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
 import { AILogo } from "../../components/AILogo.tsx";
+import { errorMessage } from "../../lib/api_error.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
   onKill: (id: string, killed: boolean) => void;
-  onRefresh: () => void;
+  onRefresh: () => Promise<ConnectorInfo[]>;
 }
 
 // Fournisseur (provider) par connecteur — métadonnée stable, non mesurée.
@@ -30,14 +31,27 @@ const PROVIDER: Record<string, string> = {
 
 export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
+  const [testSummary, setTestSummary] = useState<string | null>(null);
 
   // Connecteurs réellement rendus (filtrés sur les providers connus).
   const members = props.connectors.filter((c) => PROVIDER[c.id] !== undefined);
 
   const handleTestAll = async () => {
     setTestingAll(true);
+    setTestSummary(null);
     try {
-      await props.onRefresh();
+      const tested = await props.onRefresh();
+      const healthy = tested.filter((c) => {
+        if (!c.enabled || !c.health) return false;
+        return c.health.ok;
+      }).length;
+      const failed = tested.filter((c) => {
+        if (!c.enabled || !c.health) return false;
+        return c.health.ok === false;
+      }).length;
+      setTestSummary(`${healthy} opérationnel(s) · ${failed} en échec`);
+    } catch (err) {
+      setTestSummary(`Test impossible : ${errorMessage(err)}`);
     } finally {
       setTestingAll(false);
     }
@@ -68,6 +82,7 @@ export function Council(props: Props): React.ReactElement {
           Tester tous les connecteurs
         </button>
       </div>
+      {testSummary && <div className="note" role="status" aria-live="polite">Résultat du test : {testSummary}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {members.map((c) => {

@@ -3,7 +3,7 @@
 
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -170,6 +170,20 @@ describe("assertUnderProjectsRoot (anti path-traversal)", () => {
 });
 
 describe("ensureRepoExists (git init idempotent)", () => {
+  it("refuse un slug précréé comme symlink avant toute écriture hors racine", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "boby-projects-outside-"));
+    try {
+      symlinkSync(outside, projectDirFor("symlink-escape"), "dir");
+      await assert.rejects(
+        () => ensureRepoExists("symlink-escape"),
+        (err: unknown) => err instanceof PathTraversalError,
+      );
+      assert.deepEqual(readdirSync(outside), [], "aucun repo/.git ne doit être créé hors racine");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("crée dossier + git init + commit initial vide", async () => {
     const slug = "test-init";
     const repoPath = await ensureRepoExists(slug);

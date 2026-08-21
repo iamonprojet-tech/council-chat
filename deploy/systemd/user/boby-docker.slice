@@ -1,0 +1,8 @@
+[Unit]
+Description=Exclusive cgroup fence for Boby's rootless Docker daemon and containers
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+IOAccounting=yes
+TasksAccounting=yes

@@ -40,6 +40,13 @@ test("les statuts réellement émis par le serveur sont tous traduits", () => {
   }
 });
 
+test("ready à 0 outil n'est jamais un badge vert", () => {
+  const badge = mcpStatusBadge({ install_status: "ready", tools_count: 0 });
+  assert.equal(badge.label, "En attente");
+  assert.notEqual(badge.label, "Prêt");
+  assert.doesNotMatch(badge.className, /text-green/);
+});
+
 test("chaque badge porte une couleur et une infobulle", () => {
   for (const status of ["ready", "pending", "failed", "disabled"] as const) {
     const badge = mcpStatusBadge({ install_status: status, tools_count: 5 });

@@ -23,6 +23,7 @@ import {
 } from "./hash-chain.ts";
 import {
   assertTransition,
+  canTransition,
   isJobState,
   type JobState,
 } from "./state-machine.ts";
@@ -88,6 +89,13 @@ export interface JobEvent {
 
 // --- Lecture --------------------------------------------------------------
 
+/** Séquence du dernier événement ; une chaîne vide n'a pas encore de rang. */
+function lastEventSeq(events: ReadonlyArray<{ seq: number }>): number {
+  const last = events.at(-1);
+  if (last === undefined) return 0;
+  return last.seq;
+}
+
 export function getJob(id: string): Job | null {
   const row = db
     .prepare(
@@ -106,15 +114,17 @@ export function getJob(id: string): Job | null {
   return rowToJob(row);
 }
 
-export function listJobsByState(state: JobState, limit = 100): Job[] {
+export function listJobsByState(state: JobState, limit?: number, offset?: number): Job[] {
+  if (limit === undefined) limit = 100;
+  if (offset === undefined) offset = 0;
   // rowid SQLite est monotone par insertion → vrai FIFO même pour jobs
   // créés à la même ms. id (UUID) serait pseudo-random et casserait FIFO.
   // Fix audit Codex T#5 P2.
   const rows = db
     .prepare(
-      "SELECT id, intent, current_state, created_at, updated_at FROM jobs WHERE current_state = ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
+      "SELECT id, intent, current_state, created_at, updated_at FROM jobs WHERE current_state = ? ORDER BY created_at ASC, rowid ASC LIMIT ? OFFSET ?",
     )
-    .all(state, limit) as Array<{
+    .all(state, limit, offset) as Array<{
     id: string;
     intent: string;
     current_state: string;
@@ -145,6 +155,29 @@ export function listRecentJobs(limit = 10): Job[] {
 }
 
 export function listJobEvents(jobId: string): JobEvent[] {
+  const events = loadJobEvents(jobId);
+  const jobRow = db
+    .prepare("SELECT current_state FROM jobs WHERE id = ?")
+    .get(jobId) as { current_state: string } | undefined;
+  if (!jobRow) {
+    if (events.length === 0) return [];
+    throw new HashChainError(jobId, 0, "events orphelins sans job");
+  }
+  if (!isJobState(jobRow.current_state)) {
+    throw new HashChainError(
+      jobId,
+      0,
+      `état courant invalide (${jobRow.current_state})`,
+    );
+  }
+  const verified = verifyEventChain(jobId, events, jobRow.current_state);
+  if (!verified.ok) {
+    throw new HashChainError(jobId, verified.brokenAt, verified.reason);
+  }
+  return events;
+}
+
+function loadJobEvents(jobId: string): JobEvent[] {
   const rows = db
     .prepare(
       "SELECT id, job_id, seq, from_state, to_state, payload, prev_hash, hash, created_at FROM job_events WHERE job_id = ? ORDER BY seq ASC",
@@ -270,18 +303,16 @@ export function appendRunEvent(
       );
     }
     const fromState = jobRow.current_state as JobState;
-    assertTransition(fromState, toState);
-
-    const lastEvent = db
-      .prepare(
-        "SELECT seq, hash FROM job_events WHERE job_id = ? ORDER BY seq DESC LIMIT 1",
-      )
-      .get(jobId) as { seq: number; hash: string } | undefined;
-    if (!lastEvent) {
-      throw new Error(
-        `Job ${jobId} sans event genesis — état incohérent (devrait être impossible).`,
-      );
+    const events = loadJobEvents(jobId);
+    const verified = verifyEventChain(jobId, events, fromState);
+    if (!verified.ok) {
+      throw new HashChainError(jobId, verified.brokenAt, verified.reason);
     }
+    const lastEvent = events.at(-1);
+    if (!lastEvent) {
+      throw new HashChainError(jobId, 0, "event genesis absent");
+    }
+    assertTransition(fromState, toState);
 
     const seq = lastEvent.seq + 1;
     const prevHash = lastEvent.hash;
@@ -329,6 +360,26 @@ export function appendRunEvent(
   }
 }
 
+/**
+ * Reprend explicitement un job gelé par un nouveau cycle complet. Le retour à
+ * PENDING est journalisé ; les gates suivantes utilisent une nouvelle
+ * génération d'approval et ne peuvent donc pas rejouer un ancien "defer".
+ */
+export function resumeFrozenJob(jobId: string, actor: string): JobEvent {
+  if (!/^[A-Za-z0-9:_-]{1,128}$/.test(actor)) {
+    throw new Error("Acteur de reprise invalide");
+  }
+  const job = getJob(jobId);
+  if (!job) throw new JobNotFoundError(jobId);
+  if (job.currentState !== "FROZEN") {
+    throw new Error(`Job ${jobId} non gelé (${job.currentState})`);
+  }
+  return appendRunEvent(jobId, "PENDING", {
+    via: "human_resume",
+    actor,
+  });
+}
+
 // --- Vérification chaîne --------------------------------------------------
 
 /**
@@ -338,14 +389,49 @@ export function appendRunEvent(
  *
  * Utilisé par l'audit/replay et les tests.
  */
-export function verifyHashChain(jobId: string): { ok: true } | { ok: false; brokenAt: number; reason: string } {
-  const events = listJobEvents(jobId);
+export function verifyHashChain(jobId: string): ChainVerification {
+  const events = loadJobEvents(jobId);
+  const jobRow = db
+    .prepare("SELECT current_state FROM jobs WHERE id = ?")
+    .get(jobId) as { current_state: string } | undefined;
+  if (!jobRow) {
+    return events.length === 0
+      ? { ok: false, brokenAt: 0, reason: "job absent" }
+      : { ok: false, brokenAt: 0, reason: "events orphelins sans job" };
+  }
+  if (!isJobState(jobRow.current_state)) {
+    return {
+      ok: false,
+      brokenAt: 0,
+      reason: `état courant invalide (${jobRow.current_state})`,
+    };
+  }
+  return verifyEventChain(jobId, events, jobRow.current_state);
+}
+
+type ChainVerification =
+  | { ok: true }
+  | { ok: false; brokenAt: number; reason: string };
+
+function verifyEventChain(
+  jobId: string,
+  events: readonly JobEvent[],
+  currentState?: JobState,
+): ChainVerification {
   if (events.length === 0) {
     return { ok: false, brokenAt: 0, reason: "aucun event" };
   }
   let expectedPrev = GENESIS_HASH;
   let expectedSeq = 1;
+  let previousState: JobState | null = null;
   for (const ev of events) {
+    if (ev.jobId !== jobId) {
+      return {
+        ok: false,
+        brokenAt: ev.seq,
+        reason: `job_id étranger (${ev.jobId})`,
+      };
+    }
     if (ev.seq !== expectedSeq) {
       return {
         ok: false,
@@ -358,6 +444,25 @@ export function verifyHashChain(jobId: string): { ok: true } | { ok: false; brok
         ok: false,
         brokenAt: ev.seq,
         reason: `prev_hash incohérent (attendu ${expectedPrev}, trouvé ${ev.prevHash})`,
+      };
+    }
+    if (expectedSeq === 1) {
+      if (ev.fromState !== null || ev.toState !== "PENDING") {
+        return {
+          ok: false,
+          brokenAt: ev.seq,
+          reason: "event genesis invalide",
+        };
+      }
+    } else if (
+      ev.fromState !== previousState ||
+      previousState === null ||
+      !canTransition(previousState, ev.toState)
+    ) {
+      return {
+        ok: false,
+        brokenAt: ev.seq,
+        reason: `continuité d'état invalide (${String(ev.fromState)} → ${ev.toState})`,
       };
     }
     const recomputed = computeEventHash({
@@ -378,6 +483,14 @@ export function verifyHashChain(jobId: string): { ok: true } | { ok: false; brok
     }
     expectedPrev = ev.hash;
     expectedSeq += 1;
+    previousState = ev.toState;
+  }
+  if (currentState !== undefined && previousState !== currentState) {
+    return {
+      ok: false,
+      brokenAt: lastEventSeq(events),
+      reason: `jobs.current_state=${currentState} mais dernier event=${String(previousState)}`,
+    };
   }
   return { ok: true };
 }
@@ -403,6 +516,20 @@ export class ConcurrencyError extends Error {
     this.name = "ConcurrencyError";
     this.jobId = jobId;
     this.expectedFromState = expectedFromState;
+  }
+}
+
+export class HashChainError extends Error {
+  readonly jobId: string;
+  readonly brokenAt: number;
+  readonly reason: string;
+
+  constructor(jobId: string, brokenAt: number, reason: string) {
+    super(`Chaîne d'events corrompue pour ${jobId} à seq=${brokenAt}: ${reason}`);
+    this.name = "HashChainError";
+    this.jobId = jobId;
+    this.brokenAt = brokenAt;
+    this.reason = reason;
   }
 }
 

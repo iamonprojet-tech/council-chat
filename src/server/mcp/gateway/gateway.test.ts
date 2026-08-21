@@ -50,6 +50,7 @@ import {
 } from "./human_confirm.ts";
 import { _resetRateLimitForTest, checkRateLimit } from "./policy.ts";
 import { registerToolsV2Routes } from "./routes_v2.ts";
+import { markVerified } from "./service_honesty.ts";
 import { upsertEntry } from "./tools_registry.ts";
 import {
   callTool,
@@ -66,6 +67,7 @@ process.env.BOBY_CONTINUITY_MODE = "off";
 function provisionReceiptMission(
   args: Record<string, unknown>,
   toolId = "tavily.search",
+  userId = "bibi-test",
 ) {
   const suffix = `${process.pid}-${++continuitySequence}`;
   const missionId = `gateway-receipt-mission-${suffix}`;
@@ -111,28 +113,28 @@ function provisionReceiptMission(
   });
   const activation = requestMissionContractActivation({
     contract_id: draft.contract_id,
-    user_id: "bibi-test",
+    user_id: userId,
   });
-  assert.equal(decideConfirm(activation.id, "bibi-test", "approved").ok, true);
+  assert.equal(decideConfirm(activation.id, userId, "approved").ok, true);
   const contract = activateMissionContract({
     contract_id: draft.contract_id,
     confirm_id: activation.id,
-    user_id: "bibi-test",
+    user_id: userId,
   });
   const actionId = `gateway-action-${suffix}`;
   const actionData = {
     tool_id: toolId,
     args: args as unknown as JsonValue,
-    context: { user_id: "bibi-test", conversation_id: conversationId },
+    context: { user_id: userId, conversation_id: conversationId },
   };
   const actionDecision = requestContextDecision({
     mission_id: missionId,
     project_id: projectId,
     category: "next_safe_action",
     data: actionData,
-    user_id: "bibi-test",
+    user_id: userId,
   });
-  assert.equal(decideConfirm(actionDecision.id, "bibi-test", "approved").ok, true);
+  assert.equal(decideConfirm(actionDecision.id, userId, "approved").ok, true);
   const budgetData = { mission_id: missionId, context_bytes_remaining: 5_000 };
   const budgetSource = insertAuditEvent("continuity.budget.observed", "continuity", budgetData);
   const cursor = (db.prepare(
@@ -927,13 +929,25 @@ test("gateway continuity: le contexte receipté exact est one-shot et complète 
 test("gateway continuity: le live dispatch interne exige et consomme la receipt une seule fois", async () => {
   const args = { channel: "C-TEST", text: "receipted-live-effect" };
   const toolId = "slack.post_message";
-  const fixture = provisionReceiptMission(args, toolId);
+  upsertEntry({
+    tool_id: toolId,
+    server_id: "slack",
+    description: "Post a Slack message",
+    required_scopes: ["chat:write"],
+    category: "comms",
+    capabilities: [],
+    install_status: "ready",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+  const fixture = provisionReceiptMission(args, toolId, "bibi");
   storeCredential({
-    user_id: "bibi-test",
+    user_id: "bibi",
     service_name: "slack",
     field_name: "bot_token",
     value: "lab-token-placeholder",
   });
+  markVerified("bibi", "slack");
   const originalFetch = globalThis.fetch;
   let effects = 0;
   globalThis.fetch = (async () => {
@@ -947,7 +961,7 @@ test("gateway continuity: le live dispatch interne exige et consomme la receipt 
   try {
     process.env.BOBY_CONTINUITY_MODE = "enforce";
     const direct = await dispatchToServer(toolId, "slack", args, {
-      user_id: "bibi-test",
+      user_id: "bibi",
       conversation_id: fixture.conversationId,
     });
     assert.equal(direct.ok, false);
@@ -960,7 +974,7 @@ test("gateway continuity: le live dispatch interne exige et consomme la receipt 
 
     process.env.BOBY_CONTINUITY_MODE = "shadow";
     const shadowLive = await dispatchToServer(toolId, "slack", args, {
-      user_id: "bibi-test",
+      user_id: "bibi",
       conversation_id: fixture.conversationId,
     });
     assert.equal(shadowLive.ok, true, shadowLive.error);
@@ -996,8 +1010,18 @@ test("gateway continuity: le live dispatch interne exige et consomme la receipt 
     });
 
     const unsupportedTool = "slack.unsupported-shadow-tool";
+    upsertEntry({
+      tool_id: unsupportedTool,
+      server_id: "slack",
+      description: "Unsupported Slack tool used to prove shadow accounting",
+      category: "comms",
+      capabilities: [],
+      install_status: "ready",
+      risk_level: "low",
+      requires_confirm: false,
+    });
     const unsupported = await dispatchToServer(unsupportedTool, "slack", args, {
-      user_id: "bibi-test",
+      user_id: "bibi",
       conversation_id: fixture.conversationId,
     });
     assert.equal(unsupported.ok, false);
@@ -1039,7 +1063,7 @@ test("gateway continuity: le live dispatch interne exige et consomme la receipt 
       },
     });
     const receipted = await guarded(toolId, args, {
-      user_id: "bibi-test",
+      user_id: "bibi",
       conversation_id: fixture.conversationId,
     });
     assert.equal(receipted.ok, true, receipted.error);
@@ -1090,6 +1114,8 @@ test("gateway continuity: /api/tools/invoke bloque une intégration live avant r
     user_id: "bibi",
     tool_id: toolId,
     args,
+    server: "slack",
+    conversationId,
     risk_level: "high",
     reason: "route continuity proof",
   });
@@ -1208,6 +1234,17 @@ test("gateway: callTool refuse 404 pour tool inconnu sur Tavily", async () => {
 });
 
 test("gateway: getServerStatus reflète l'état conv (enabled + scopes)", () => {
+  upsertEntry({
+    tool_id: "tavily.search",
+    server_id: "tavily",
+    description: "Search the web",
+    required_scopes: ["web:read"],
+    category: "search",
+    capabilities: ["external_read"],
+    install_status: "ready",
+    risk_level: "low",
+    requires_confirm: false,
+  });
   setServerStateForConv(CONV, "tavily", { enabled: true, grantedScopes: ["web:read"] });
   const status = getServerStatus(CONV);
   const tavily = status.find((s) => s.id === "tavily");

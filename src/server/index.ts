@@ -32,17 +32,38 @@ import { getGatewayMasterKey } from "./mcp/gateway/credentials.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
 import { log } from "./logger.ts";
-import { getActiveRunCount, killAllActiveRuns, seedAllowedRootsAtBoot } from "./executor.ts";
+import {
+  awaitActiveRunsDrain,
+  closeExecutionAdmissions,
+  getActiveRunCount,
+  killAllActiveRuns,
+  seedAllowedRootsAtBoot,
+} from "./executor.ts";
 import { registerOnHalt } from "./autonomy/halt.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
 import { configureWebPush } from "./push/vapid.ts";
 import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./telegram/index.ts";
 import { setActiveRunCountProvider } from "./telegram/handlers.ts";
 import { createPipeline, type PipelineHandle } from "./jobs/pipeline.ts";
-import { sendApprovalToTelegram, sendPatchApprovalToTelegram } from "./jobs/telegram-bridge.ts";
-import { isDockerAvailable } from "./jobs/docker-sandbox.ts";
+import { reconcileJobsAtBoot } from "./jobs/boot.ts";
+import { clearPendingApprovalKeyboards } from "./jobs/approval_reconcile.ts";
+import { QUARANTINE_POLICY_PATH } from "./deploy/quarantine_policy.ts";
+import {
+  finalizeApprovedDeployReceipt,
+  sendApprovalToTelegram,
+  sendPatchApprovalToTelegram,
+} from "./jobs/telegram-bridge.ts";
+import { isDockerAvailable, isDockerRootless } from "./jobs/docker-sandbox.ts";
 import { buildAgentForJob, buildClaudeAgentSandboxed, buildCodexAgentSandboxed } from "./jobs/agent-builder.ts";
-import { gcAllGatewayOrphans, gcOrphanKeyDirs } from "./jobs/sandbox_gateway.ts";
+import {
+  awaitSandboxLifecycleDrain,
+  beginSandboxLifecycleDrain,
+  getSandboxLifecycleActiveCount,
+  initializeSandboxLifecycleRuntime,
+  probeSandboxLifecycleResidues,
+  setSandboxLifecycleTaintHandler,
+} from "./jobs/sandbox_lifecycle.ts";
+import { awaitShutdownQuiescence } from "./security_shutdown.ts";
 
 // --- Filet de dernier recours : crashs non gérés -------------------------
 // Avant ce filet, un seul rejet de promesse non géré ou une exception
@@ -50,6 +71,7 @@ import { gcAllGatewayOrphans, gcOrphanKeyDirs } from "./jobs/sandbox_gateway.ts"
 // On log de façon structurée, on trace dans l'audit (best-effort), puis on
 // sort en code 1 : systemd `Restart=on-failure` relance proprement en ~5s.
 let crashing = false;
+let coordinatedShutdown: ((reason: string, exitCode: number) => Promise<void>) | null = null;
 function handleFatal(type: "unhandledRejection" | "uncaughtException", err: unknown): void {
   if (crashing) return; // évite la double-sortie / récursion
   crashing = true;
@@ -61,7 +83,12 @@ function handleFatal(type: "unhandledRejection" | "uncaughtException", err: unkn
   } catch {
     /* l'audit peut être la source du crash — best-effort uniquement */
   }
-  setTimeout(() => process.exit(1), 200).unref();
+  if (coordinatedShutdown) {
+    void coordinatedShutdown(`fatal:${type}`, 1);
+  } else {
+    // Aucun runner ne peut exister avant l'initialisation du coordinateur.
+    setTimeout(() => process.exit(1), 200).unref();
+  }
 }
 process.on("unhandledRejection", (reason) => handleFatal("unhandledRejection", reason));
 process.on("uncaughtException", (err) => handleFatal("uncaughtException", err));
@@ -87,7 +114,149 @@ if (getSetting("audit.chain.hmac_active") === "1" && !getAuditKey()) {
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);
 
+// Le verrou kernel + la réconciliation crash précèdent tout ingress, worker,
+// MCP ou polling Telegram. Deux instances Boby ne peuvent donc jamais nettoyer
+// mutuellement un run vivant sur le même daemon/répertoire de données.
+const sandboxRequested = process.env.BOBY_ENABLE_SANDBOX === "1";
+const sandboxProfile = process.env.BOBY_SANDBOX_PROFILE ?? "saas-test";
+let sandboxActive = false;
+const sandboxDockerBin = process.env.BOBY_EXECUTOR_DOCKER_BIN?.trim() || "docker";
+const SANDBOX_GW_KEY_DIR = process.env.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
+  resolve("data", "sandbox-gw-tmp");
+const SANDBOX_RESULT_DIR = process.env.BOBY_SANDBOX_RESULT_DIR?.trim() ||
+  resolve("data", "sandbox-results");
+const SANDBOX_RUNTIME_DIR = process.env.BOBY_SANDBOX_RUNTIME_DIR?.trim() ||
+  resolve("data", "sandbox-runtime");
+
+let stopAppForShutdown: () => Promise<unknown> = async () => {};
+let stopTelegramForShutdown: () => Promise<unknown> = async () => {};
+let stopPipelineForShutdown: () => Promise<unknown> = async () => {};
+let shutdownPromise: Promise<void> | null = null;
+
+async function gracefulShutdown(sig: string, requestedExitCode?: number): Promise<void> {
+  if (requestedExitCode === undefined) requestedExitCode = 0;
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    closeExecutionAdmissions();
+    const lifecycleDrain = beginSandboxLifecycleDrain();
+    if (lifecycleDrain.cancelActive) {
+      try { killAllActiveRuns(); } catch { /* le drain sandbox reste autoritaire */ }
+    }
+    log("event", {
+      msg: "shutdown",
+      signal: sig,
+      activeRuns: getActiveRunCount(),
+      activeSandboxRuns: getSandboxLifecycleActiveCount(),
+      cancelActive: lifecycleDrain.cancelActive,
+    });
+    try {
+      insertAuditEvent("system.shutdown", "system", { signal: sig });
+    } catch {
+      /* DB peut être verrouillée pendant le shutdown */
+    }
+
+    let exitCode = requestedExitCode;
+    try {
+      await awaitShutdownQuiescence({
+        securityTaint: !lifecycleDrain.cancelActive,
+        stopTasks: [
+          stopAppForShutdown(),
+          stopTelegramForShutdown(),
+          stopPipelineForShutdown(),
+        ],
+        awaitSandboxDrain: awaitSandboxLifecycleDrain,
+        awaitExecutorDrain: awaitActiveRunsDrain,
+        activeSandboxCount: getSandboxLifecycleActiveCount,
+        activeExecutorCount: getActiveRunCount,
+        deadline: () => new Promise<never>((_resolve, reject) => {
+          setTimeout(() => reject(new Error("deadline shutdown dépassée")), 30_000).unref();
+        }),
+      });
+      const finalProbe = probeSandboxLifecycleResidues({
+        dockerBin: sandboxDockerBin,
+        journalRoot: SANDBOX_RUNTIME_DIR,
+        keyRoot: SANDBOX_GW_KEY_DIR,
+        resultRoot: SANDBOX_RESULT_DIR,
+      });
+      if (!finalProbe.clean) {
+        exitCode = 1;
+        log("error", { msg: "shutdown sandbox non prouvé", reason: finalProbe.reason });
+      }
+    } catch (error) {
+      exitCode = 1;
+      log("error", { msg: "shutdown incomplet", error: String(error) });
+    }
+    // Le flock est libéré atomiquement par la mort du processus.
+    process.exit(exitCode);
+  })();
+  return shutdownPromise;
+}
+
+coordinatedShutdown = gracefulShutdown;
+
+/**
+ * Raison d'indisponibilité de la sandbox, par ordre de précision : réconciliation
+ * du runtime, puis client Docker, puis le seul cas restant — un daemon joignable
+ * mais non rootless, que ni l'un ni l'autre ne sait nommer.
+ */
+function sandboxUnavailableReason(
+  probeReason: string | null | undefined,
+  dockerReason: string | null | undefined,
+  rootless: boolean,
+): string | null {
+  if (probeReason != null) return probeReason;
+  if (dockerReason != null) return dockerReason;
+  if (rootless) return null;
+  return "daemon Docker non rootless";
+}
+
+/** Arrêt gracieux commun aux trois signaux ; Node passe le nom du signal. */
+function handleShutdownSignal(signal: NodeJS.Signals): void {
+  void gracefulShutdown(signal);
+}
+
+process.on("SIGINT", handleShutdownSignal);
+process.on("SIGTERM", handleShutdownSignal);
+process.on("SIGHUP", handleShutdownSignal);
+
+setSandboxLifecycleTaintHandler(function handleSandboxTaint(event) {
+  log("error", {
+    msg: "transport Docker causalement inconnu — admissions fermées, drain puis arrêt code 1",
+    run_id: event.runId,
+    kind: event.kind,
+    status: event.status,
+    signal: event.signal,
+    error: event.error,
+  });
+  try {
+    insertAuditEvent("security.sandbox_transport_tainted", "system", {
+      run_id: event.runId,
+      kind: event.kind,
+      status: event.status,
+      signal: event.signal,
+      error: event.error,
+    });
+  } catch {
+    /* le journal lifecycle reste la preuve autoritaire */
+  }
+  void gracefulShutdown(`sandbox-taint:${event.kind}`, 1);
+});
+
+const lifecycleProbe = await initializeSandboxLifecycleRuntime({
+  dockerBin: sandboxDockerBin,
+  journalRoot: SANDBOX_RUNTIME_DIR,
+  keyRoot: SANDBOX_GW_KEY_DIR,
+  resultRoot: SANDBOX_RESULT_DIR,
+});
+if (!lifecycleProbe.clean) {
+  log("error", { msg: "sandbox indisponible : réconciliation automatique non prouvée", reason: lifecycleProbe.reason });
+  let degradedReason = lifecycleProbe.reason;
+  if (degradedReason === undefined || degradedReason === null) degradedReason = "unknown";
+  insertAuditEvent("security.sandbox_runtime_degraded", "system", { reason: degradedReason });
+}
+
 const { app, pruneRateBuckets } = await buildApp({ port: PORT });
+stopAppForShutdown = () => app.close();
 
 // --- Démarrage -----------------------------------------------------------
 // 1. Token d'auth (créé une fois et stocké dans le Keychain ensuite).
@@ -123,6 +292,49 @@ if (staleAttempts.length > 0) {
 const seededRoots = seedAllowedRootsAtBoot();
 if (seededRoots.length > 0) {
   log("event", { msg: "allowlist executor amorcée (elle était vide)", roots: seededRoots });
+}
+
+// P0 2026-08-20 — Réconciliation des jobs : compteurs d'avancement orphelins,
+// approvals restées ouvertes sur un job gelé (rattrapage d'un crash entre
+// l'écriture FROZEN et l'expiration), puis application de la politique de
+// bascule qui acquitte les quarantaines ATTENDUES de cette release.
+// Doit précéder `pipeline.start()` : sinon le pipeline pourrait re-quarantainer
+// pendant que les acquittements ne sont pas encore posés.
+const jobsBoot = reconcileJobsAtBoot({
+  policyPath: resolve(process.cwd(), QUARANTINE_POLICY_PATH),
+  nowIso: new Date().toISOString(),
+  nowMs: Date.now(),
+});
+log("event", {
+  msg: "jobs réconciliés au boot",
+  advance_states_pruned: jobsBoot.advanceStatesPruned,
+  approvals_expired: jobsBoot.approvalsExpired.length,
+  quarantined: jobsBoot.quarantined,
+  policy_release: jobsBoot.policy?.releaseId ?? null,
+  policy_acked: jobsBoot.policy?.applied.length ?? 0,
+  policy_revoked: jobsBoot.policy?.revoked.length ?? 0,
+  policy_expired: jobsBoot.policy?.expired ?? null,
+  policy_error: jobsBoot.policyError,
+  approvals_examined: jobsBoot.approvals.examined,
+  approvals_recovered: jobsBoot.approvals.applied.length,
+  approvals_already_applied: jobsBoot.approvals.alreadyApplied.length,
+  approvals_unresolved: jobsBoot.approvals.refused.length,
+  degraded: jobsBoot.degraded,
+});
+if (jobsBoot.approvals.refused.length > 0) {
+  // Une décision humaine enregistrée que le système ne peut pas appliquer ne
+  // doit jamais rester silencieuse : elle est dite fort, à chaque démarrage,
+  // jusqu'à ce qu'elle aboutisse ou soit annulée.
+  log("error", {
+    msg: "⚠️ décisions d'approval enregistrées et NON appliquées",
+    unresolved: jobsBoot.approvals.refused,
+  });
+}
+if (jobsBoot.degraded) {
+  insertAuditEvent("jobs.boot_degraded", "system", {
+    quarantined: jobsBoot.quarantined,
+    policy_error: jobsBoot.policyError,
+  });
 }
 
 // PR-B v0.96 — Réconciliation projets building/review au boot.
@@ -208,6 +420,22 @@ setActiveRunCountProvider(getActiveRunCount);
 let telegramHandle: TelegramBootstrapResult = { enabled: false };
 try {
   telegramHandle = await initTelegram();
+  // Claviers inline restés vivants sur des décisions déjà appliquées : le
+  // retrait est un appel réseau, il a donc pu échouer au moment du clic. On le
+  // rattrape ici — Telegram est prêt, et le pipeline n'a pas encore démarré.
+  try {
+    const keyboards = await clearPendingApprovalKeyboards();
+    if (keyboards.examined > 0) {
+      log("event", {
+        msg: "claviers d'approval rattrapés",
+        examined: keyboards.examined,
+        cleared: keyboards.cleared.length,
+        pending: keyboards.pending.length,
+      });
+    }
+  } catch (err) {
+    log("event", { msg: "rattrapage des claviers d'approval échoué", err: String(err) });
+  }
   if (telegramHandle.enabled) {
     log("event", {
       msg: "telegram bot actif",
@@ -219,6 +447,10 @@ try {
 } catch (err) {
   log("event", { msg: "telegram init failed", err: String(err) });
 }
+stopTelegramForShutdown = () => {
+  if (telegramHandle.enabled) return stopTelegram(telegramHandle);
+  return Promise.resolve();
+};
 
 // 4c. Pipeline orchestrator boby v3 — chaîne queue → worktree → runner.
 // Toujours actif ; si Telegram est inactif (pas de token), le hook
@@ -250,13 +482,10 @@ try {
 // BOBY_AGENT=stub (fail closed). Pour Bibi qui voulait sandbox + claude :
 // il verra explicitement le warning et saura qu'il faut installer Docker
 // avant de réactiver claude/codex en prod.
-const sandboxRequested = process.env.BOBY_ENABLE_SANDBOX === "1";
-const sandboxProfile = process.env.BOBY_SANDBOX_PROFILE ?? "saas-test";
-let sandboxActive = false;
-let sandboxUseSudo = false;
 if (sandboxRequested) {
-  const dockerStatus = isDockerAvailable({ noSudo: false });
-  if (!dockerStatus.available) {
+  const dockerStatus = isDockerAvailable({ noSudo: true, dockerBin: sandboxDockerBin });
+  const rootless = dockerStatus.available && isDockerRootless({ dockerBin: sandboxDockerBin });
+  if (!dockerStatus.available || !rootless || !lifecycleProbe.clean) {
     const previousAgent = process.env.BOBY_AGENT;
     if (previousAgent && previousAgent.toLowerCase() !== "stub") {
       // Fail closed : force stub. Sinon claude/codex tournerait sur l'host
@@ -265,21 +494,20 @@ if (sandboxRequested) {
       log("event", {
         msg: "⚠️ SECURITY : BOBY_ENABLE_SANDBOX=1 + Docker indispo — BOBY_AGENT forcé à 'stub' (fail closed)",
         previous_agent: previousAgent,
-        reason: dockerStatus.reason ?? null,
+        reason: sandboxUnavailableReason(lifecycleProbe.reason, dockerStatus.reason, rootless),
       });
     } else {
       log("event", {
         msg: "BOBY_ENABLE_SANDBOX=1 demandé mais Docker indispo — stub déjà actif, OK",
-        reason: dockerStatus.reason ?? null,
+        reason: sandboxUnavailableReason(lifecycleProbe.reason, dockerStatus.reason, rootless),
       });
     }
   } else {
     sandboxActive = true;
-    sandboxUseSudo = dockerStatus.useSudo;
     log("event", {
-      msg: "sandbox Docker activée pour l'agent runner",
+      msg: "cage Docker rootless activée pour l'agent runner",
       profile: sandboxProfile,
-      use_sudo: sandboxUseSudo,
+      docker_bin: sandboxDockerBin,
     });
   }
 }
@@ -288,32 +516,24 @@ if (sandboxRequested) {
 // --dangerously-bypass HORS sandbox. Le fail-closed ci-dessus ne couvre que le
 // cas `BOBY_ENABLE_SANDBOX=1 + Docker indispo`. Si la sandbox n'est PAS demandée
 // (défaut) mais que `BOBY_AGENT=claude|codex`, l'agent dangereux tournerait sur
-// l'hôte sans aucun confinement. On force `stub` sauf override EXPLICITE de Bibi.
+// l'hôte sans aucun confinement. On force `stub`; aucun override production
+// ne peut réactiver ce chemin.
 if (!sandboxActive) {
   const resolvedAgent = (process.env.BOBY_AGENT ?? "").toLowerCase();
   const isDangerousAgent = resolvedAgent === "claude" || resolvedAgent === "codex";
-  const explicitOverride = process.env.BOBY_ALLOW_UNSANDBOXED_AGENT === "1";
-  if (isDangerousAgent && !explicitOverride) {
+  if (isDangerousAgent) {
     process.env.BOBY_AGENT = "stub";
     log("event", {
-      msg: "⚠️ SECURITY : agent dangereux (--dangerously-*) hors sandbox refusé — BOBY_AGENT forcé à 'stub' (fail closed). Override assumé : BOBY_ALLOW_UNSANDBOXED_AGENT=1",
+      msg: "⚠️ SECURITY : agent hôte refusé — cage rootless obligatoire, BOBY_AGENT forcé à 'stub' inerte",
       requested_agent: resolvedAgent,
     });
     insertAuditEvent("security.unsandboxed_agent_blocked", "system", { requested_agent: resolvedAgent });
-  } else if (isDangerousAgent && explicitOverride) {
-    log("event", {
-      msg: "⚠️ SECURITY : agent dangereux hors sandbox AUTORISÉ via override explicite BOBY_ALLOW_UNSANDBOXED_AGENT=1",
-      requested_agent: resolvedAgent,
-    });
-    insertAuditEvent("security.unsandboxed_agent_allowed", "system", { requested_agent: resolvedAgent });
   }
 }
 
-// P0 brique 4 — egress souverain. Dossier daemon-visible (ReadWritePath du service)
-// pour les fichiers-clé éphémères du gateway (PrivateTmp=yes → pas /tmp).
-const SANDBOX_GW_KEY_DIR = resolve("data", "sandbox-gw-tmp");
-// Boot-GC : récupère les ressources gateway + fichiers-clé orphelins (crash dur).
-try { gcAllGatewayOrphans(); gcOrphanKeyDirs(SANDBOX_GW_KEY_DIR); } catch { /* best-effort */ }
+// P0 brique 4 — egress souverain. Le probe boot ci-dessus ne supprime jamais
+// un résidu sans identité persistante : il ferme le runtime et exige une
+// réconciliation opérateur explicite.
 
 let pipeline: PipelineHandle | null = null;
 try {
@@ -321,7 +541,13 @@ try {
     autoApprove: false, // décision humaine via Telegram obligatoire
     onAwaitingApproval: sendApprovalToTelegram,
     onPatchReady: sendPatchApprovalToTelegram,
+    onApprovedDeploy: finalizeApprovedDeployReceipt,
     agentBuilder: (job) => {
+      if (!sandboxActive && process.env.NODE_ENV === "production") {
+        // La file reste inspectable, mais aucun agent/stub n'est lancé sur
+        // l'hôte. Le job demeure WORKTREE_READY jusqu'au retour de la cage.
+        return null;
+      }
       // Sélection via env : BOBY_AGENT=claude → vrai claude CLI, sinon stub.
       // Cf src/server/jobs/agent-builder.ts pour les détails.
       const inner = buildAgentForJob(job);
@@ -340,7 +566,8 @@ try {
           ...buildClaudeAgentSandboxed(job),
           sandbox: {
             imageTag: process.env.BOBY_SANDBOX_AGENT_IMAGE ?? "boby/sandbox-agent-claude:v1",
-            noSudo: false,
+            noSudo: true,
+            dockerBin: sandboxDockerBin,
             user: process.env.BOBY_SANDBOX_USER ?? "rootless",
             egressGateway: {
               apiKey: realKey,
@@ -362,7 +589,8 @@ try {
           ...buildCodexAgentSandboxed(job),
           sandbox: {
             imageTag: process.env.BOBY_SANDBOX_AGENT_CODEX_IMAGE ?? "boby/sandbox-agent-codex:v1",
-            noSudo: false,
+            noSudo: true,
+            dockerBin: sandboxDockerBin,
             user: process.env.BOBY_SANDBOX_USER ?? "rootless",
             egressGateway: {
               apiKey: realKeyCodex,
@@ -386,17 +614,22 @@ try {
           // Laissons isDockerAvailable choisir entre direct et sudo
           // (noSudo:false). Le check au démarrage a déjà capturé useSudo
           // mais on re-détecte au moment du run au cas où la config bouge.
-          noSudo: false,
+          noSudo: true,
+          dockerBin: sandboxDockerBin,
           // --user du container. Défaut undefined → "auto" (owner worktree,
           // correct en Docker rootful). En Docker ROOTLESS (cas du VPS actuel),
           // mettre BOBY_SANDBOX_USER=rootless (→ "0:0") sinon /workspace est
           // non-écrivable (mapping userns). Prouvé live le 12-juin.
-          user: process.env.BOBY_SANDBOX_USER,
+          user: process.env.BOBY_SANDBOX_USER ?? "rootless",
         },
       };
     },
   });
-  pipeline.start();
+  // La poignée vient d'être créée dans ce bloc : la capturer évite une garde
+  // de nullité que le flux ne peut jamais franchir.
+  const startedPipeline = pipeline;
+  stopPipelineForShutdown = () => startedPipeline.stop();
+  startedPipeline.start();
   log("event", {
     msg: "boby pipeline démarré",
     agent_mode: process.env.BOBY_AGENT ?? "stub",
@@ -419,38 +652,6 @@ setInterval(() => {
     /* silencieux */
   }
 }, 5 * 60_000).unref();
-
-// 6. Shutdown propre : tue les runs actifs avant de sortir (audit Codex v0.2.1).
-let shuttingDown = false;
-function gracefulShutdown(sig: string): void {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  log("event", { msg: "shutdown", signal: sig, activeRuns: getActiveRunCount() });
-  try {
-    insertAuditEvent("system.shutdown", "system", { signal: sig });
-  } catch {
-    /* DB peut être verrouillée pendant le shutdown */
-  }
-  try {
-    killAllActiveRuns();
-  } catch {
-    /* best-effort */
-  }
-  // Stop propre du poller Telegram (sinon l'event loop reste ouvert
-  // sur le long-polling et le process ne sort jamais).
-  if (telegramHandle.enabled) {
-    stopTelegram(telegramHandle).catch(() => undefined);
-  }
-  // Stop propre du pipeline orchestrator (attend la fin du tick courant).
-  if (pipeline) {
-    pipeline.stop().catch(() => undefined);
-  }
-  // Laisse 500 ms au killTree pour se propager.
-  setTimeout(() => process.exit(0), 500).unref();
-}
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGHUP", () => gracefulShutdown("SIGHUP"));
 
 await app.listen({ port: PORT, host: "127.0.0.1" });
 log("event", { msg: "backend prêt", port: PORT });

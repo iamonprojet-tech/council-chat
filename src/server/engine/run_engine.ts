@@ -914,6 +914,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       signal: opts.signal,
       maxIterations: opts.maxAgentIterations,
       toolSpecs: opts.testMode ? undefined : buildEngineToolSpecs(),
+      confirmationExemptToolIds: MUTATING_FILESYSTEM_TOOLS,
       dispatch: effectiveDispatch ?? (opts.testMode ? mockDispatch : opts.dispatch),
       recorder: dbRecorder(agRun.id),
       onToolEvent: (e) => {
@@ -968,6 +969,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
               signal: opts.signal,
               maxIterations: opts.maxAgentIterations,
               toolSpecs: buildEngineToolSpecs(),
+              confirmationExemptToolIds: MUTATING_FILESYSTEM_TOOLS,
               dispatch: effectiveDispatch ?? opts.dispatch,
               recorder: dbRecorder(fixRun.id),
               onToolEvent: (e) => {

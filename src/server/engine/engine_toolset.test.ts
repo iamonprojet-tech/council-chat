@@ -15,8 +15,17 @@ const { buildEngineToolSpecs } = await import("./workspace_context.ts");
 
 before(() => {
   reg._resetForTest();
-  // Outil filesystem de base (le moteur en a besoin).
-  reg.upsertEntry({ tool_id: "filesystem.write_file", server_id: "filesystem", description: "write", install_status: "ready", requires_confirm: false });
+  // Configuration RÉELLE du bootstrap : l'écriture filesystem exige une
+  // confirmation globalement, mais le moteur doit l'exposer dans son clone car
+  // l'approbation humaine porte sur le patch final.
+  reg.upsertEntry({
+    tool_id: "filesystem.write_file",
+    server_id: "filesystem",
+    description: "write",
+    install_status: "ready",
+    requires_confirm: true,
+    capabilities: ["credential_required", "external_write"],
+  });
   // Gmail LECTURE : ready + non-confirm → doit apparaître dans le bundle moteur.
   reg.upsertEntry({ tool_id: "gmail.GMAIL_FETCH_EMAILS", server_id: "gmail", description: "list emails", install_status: "ready", requires_confirm: false });
   reg.upsertEntry({ tool_id: "gmail.GMAIL_GET_PROFILE", server_id: "gmail", description: "profile", install_status: "ready", requires_confirm: false });

@@ -22,9 +22,10 @@
 //    de PROD (data/council.sqlite) et la mutent. Base temp jetable par dossier.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assertBuildTestDockerEndpoint, safeDockerTestEnv, safeLiveSandboxDockerEnv } from "./test-runner-env.mjs";
 
 const ROOT = "src";
 const EXTRA_UNIT_ROOT = "tests/server";
@@ -43,6 +44,10 @@ const SERIAL_SUBSTRINGS = [
   "src/server/safety", // auth_inject
   "src/server/telegram", // spawn de fake binaries
   "src/server/engine", // run_engine _resetForTest DELETE engine_runs vs plan_approval (PR#3)
+  "src/server/jobs/live", // cages Docker réelles : un seul daemon éphémère partagé entre fichiers
+  "src/server/live", // bootstrap process réel : un seul serveur à la fois
+  "src/web/lib", // plusieurs tests chargent les mêmes modules : cartes V8 stables en série
+  "tests/server", // ces tests montent l’app et partagent le registre SQLite du dossier
 ];
 
 function discoverTestDirs() {
@@ -70,25 +75,90 @@ if (dirs.length === 0) {
   process.exit(1);
 }
 
+// Racine unique par invocation : deux agents peuvent lancer `npm test` en
+// parallèle sans supprimer les bases, logs ou coffres jetables de l'autre.
+const RUN_ROOT = mkdtempSync(join(tmpdir(), "boby-test-"));
+process.on("exit", () => {
+  try { rmSync(RUN_ROOT, { recursive: true, force: true }); } catch { /* ignore */ }
+});
+
 // Isolation des LOGS : sans ça, les tests (qui montent l'app via buildApp)
 // écrivaient dans le data/logs de PROD → polluaient l'observabilité et
 // faisaient détecter de faux "error burst" au daemon autonomie. Un dir temp
 // jetable pour toute la run, repris frais à chaque invocation.
-const LOG_DIR = join(tmpdir(), "boby-test-logs");
-try { rmSync(LOG_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
+const LOG_DIR = join(RUN_ROOT, "logs");
+mkdirSync(LOG_DIR, { recursive: true });
 
 // Isolation des ARTEFACTS d'audit/workflow/media (HIGH-06) : sans ça, les tests
 // (DB temporaires montées via buildApp) écrivaient dans les MIROIRS de PROD —
 // data/audit.jsonl (chaîne d'audit HMAC), data/workflows/audit.log.jsonl +
 // missing_tools.md, data/media/. `make test` corrompait donc des artefacts live.
 // Un dir temp jetable par run couvre les trois overrides env.
-const ARTIFACT_DIR = join(tmpdir(), "boby-test-artifacts");
-try { rmSync(ARTIFACT_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
+const ARTIFACT_DIR = join(RUN_ROOT, "artifacts");
 const WORKFLOWS_DIR = join(ARTIFACT_DIR, "workflows");
 const MEDIA_DIR = join(ARTIFACT_DIR, "media");
+const TEST_HOME_DIR = join(ARTIFACT_DIR, "home");
 mkdirSync(WORKFLOWS_DIR, { recursive: true });
 mkdirSync(MEDIA_DIR, { recursive: true });
+mkdirSync(TEST_HOME_DIR, { recursive: true });
 const AUDIT_JSONL_PATH = join(ARTIFACT_DIR, "audit.jsonl");
+const KEYCHAIN_PATH = join(ARTIFACT_DIR, "keychain.json");
+
+// Ne jamais propager aveuglément process.env aux tests : il peut contenir les
+// clés de fournisseurs, tokens SSH/CI et chemins du coffre utilisateur. Le
+// runner reconstruit un environnement minimal ; seules des variables hôte
+// non secrètes nécessaires au runtime sont allowlistées.
+const SAFE_HOST_ENV_KEYS = [
+  "PATH",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "TZ",
+  "TERM",
+  "SHELL",
+  "USER",
+  "LOGNAME",
+  "XDG_RUNTIME_DIR",
+  "NODE_V8_COVERAGE",
+  "NO_COLOR",
+  // Rapport UI de la campagne : le rendu SSR du laboratoire y verse la
+  // couverture instrumentée des composants qu'il exécute réellement.
+  "BOBY_E2E_COVERAGE_FILE",
+];
+
+function safeHostEnv() {
+  const safe = {};
+  for (const key of SAFE_HOST_ENV_KEYS) {
+    const value = process.env[key];
+    if (typeof value === "string" && value.length > 0) safe[key] = value;
+  }
+  if (!safe.PATH) safe.PATH = "/usr/local/bin:/usr/bin:/bin";
+  return safe;
+}
+
+// Le daemon de build/test n'est branché qu'après preuve runtime que l'endpoint
+// est bien le socket éphémère nommé par nonce sous boby-build-test. Un endpoint
+// lexicalement acceptable mais redirigé arrête la campagne (fail-closed).
+const DOCKER_TEST_ENV = safeDockerTestEnv(process.env);
+if (typeof DOCKER_TEST_ENV.DOCKER_HOST === "string") {
+  assertBuildTestDockerEndpoint(DOCKER_TEST_ENV.DOCKER_HOST, { lstatSync, realpathSync });
+}
+
+// Seules les preuves Continuity et le verrouillage de chemin Covenant exercent
+// ce daemon. Les suites jobs/sandbox ne peuvent pas l'utiliser : le lifecycle
+// sandbox exige un socket sous /boby-docker/ (daemon runtime Boby, gelé P0).
+// Elles restent donc sur un socket explicitement indisponible.
+const DOCKER_TEST_DIRS = [
+  "src/server/continuity",
+  "src/server/covenant",
+];
+
+// Suites LIVE jobs/sandbox : elles seules reçoivent la frontière daemon dédiée
+// (socket `<nonce>/boby-docker/docker.sock` du même daemon éphémère). Elles
+// vivent dans un dossier distinct pour que les suites historiques du même
+// domaine continuent de prouver le fail-closed « Docker indisponible ».
+const LIVE_SANDBOX_TEST_DIRS = ["src/server/jobs/live", "src/server/live"];
+const LIVE_SANDBOX_ENV = safeLiveSandboxDockerEnv(process.env, { lstatSync, realpathSync });
 
 let totalPass = 0;
 const failed = [];
@@ -96,7 +166,7 @@ const failed = [];
 for (const [dir, files] of dirs) {
   const serial = SERIAL_SUBSTRINGS.some((s) => dir.startsWith(s));
   const slug = dir.replaceAll("/", "_");
-  const dbPath = join(tmpdir(), `boby-test-${slug}.sqlite`);
+  const dbPath = join(RUN_ROOT, `${slug}.sqlite`);
   for (const ext of ["", "-wal", "-shm"]) {
     try { rmSync(dbPath + ext, { force: true }); } catch { /* ignore */ }
   }
@@ -109,15 +179,25 @@ for (const [dir, files] of dirs) {
   const r = spawnSync("node", args, {
     stdio: "inherit",
     env: {
-      ...process.env,
-      // Les preuves Continuity et le test Covenant de verrouillage de chemin
-      // exercent le vrai Docker rootless. Les autres suites historiques
-      // testent explicitement le fail-closed "Docker indisponible".
-      ...(dir.startsWith("src/server/continuity") || dir.startsWith("src/server/covenant")
-        ? {}
-        : { DOCKER_HOST: `unix://${join(ARTIFACT_DIR, "docker-unavailable.sock")}` }),
+      ...safeHostEnv(),
+      // Les suites autorisées exercent un daemon de build/test rootless
+      // distinct du runtime Boby. Les autres suites historiques testent
+      // explicitement le fail-closed "Docker indisponible".
+      ...(typeof DOCKER_TEST_ENV.DOCKER_HOST === "string" &&
+        DOCKER_TEST_DIRS.some((allowed) => dir.startsWith(allowed))
+        ? DOCKER_TEST_ENV
+        : typeof LIVE_SANDBOX_ENV.DOCKER_HOST === "string" &&
+          LIVE_SANDBOX_TEST_DIRS.some((allowed) => dir.startsWith(allowed))
+          ? LIVE_SANDBOX_ENV
+          : { DOCKER_HOST: `unix://${join(ARTIFACT_DIR, "docker-unavailable.sock")}` }),
       NODE_ENV: "test",
       NODE_NO_WARNINGS: "1",
+      HOME: TEST_HOME_DIR,
+      XDG_CONFIG_HOME: join(TEST_HOME_DIR, ".config"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      BOBY_KEYCHAIN_FILE: KEYCHAIN_PATH,
+      BOBY_GATEWAY_MASTER_KEY: "boby-test-only-master-key-never-use-prod-0001",
       BOBY_DB_PATH: dbPath,
       BOBY_LOG_DIR: LOG_DIR,
       BOBY_AUDIT_JSONL_PATH: AUDIT_JSONL_PATH,

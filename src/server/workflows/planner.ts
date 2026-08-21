@@ -10,6 +10,7 @@ import { getEntry, searchEntries } from "../mcp/gateway/tools_registry.ts";
 import type { WorkflowStepSpec, PlanInput } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
 import { randomUUID } from "node:crypto";
+import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 
 const DESTRUCTIVE_KEYWORDS = [
   "delete",
@@ -23,6 +24,28 @@ const DESTRUCTIVE_KEYWORDS = [
 ];
 
 const MONETARY_THRESHOLD_USD = 5;
+
+export class WorkflowPlanningUnavailableError extends Error {
+  readonly toolIds: string[];
+
+  constructor(toolIds: string[]) {
+    super(
+      toolIds.length > 0
+        ? `outil(s) non disponible(s) : ${toolIds.join(", ")}`
+        : "aucun outil READY ne permet de planifier cette demande",
+    );
+    this.name = "WorkflowPlanningUnavailableError";
+    this.toolIds = toolIds;
+  }
+}
+
+function requireReadyTools(toolIds: string[]): void {
+  const unavailable = toolIds.filter((toolId) => {
+    const entry = getEntry(toolId);
+    return !entry || !isToolSelectableForAgents(entry);
+  });
+  if (unavailable.length > 0) throw new WorkflowPlanningUnavailableError(unavailable);
+}
 
 function isDestructive(tool_id: string, args: Record<string, unknown>): boolean {
   const blob = `${tool_id} ${JSON.stringify(args)}`.toLowerCase();
@@ -69,6 +92,7 @@ function heuristicPlan(goal: string): WorkflowStepSpec[] {
   // maintenant un workflow simple search→post ; la synthèse texte peut être
   // proposée par un LLM cloud (Claude/Codex/Gemini) dans une étape suivante.
   if (/(trouve|find|search).*(article|article|news|articles).*(slack|envoie|send)/.test(g)) {
+    requireReadyTools(["tavily.search", "slack.post_message"]);
     const topic = goal.replace(/.*sur\s+/, "").replace(/\s+et\s+.*$/, "").trim();
     return markConfirms([
       {
@@ -90,6 +114,7 @@ function heuristicPlan(goal: string): WorkflowStepSpec[] {
 
   // Pattern : Telegram send
   if (/(envoie|send).*(telegram|tg)/.test(g)) {
+    requireReadyTools(["telegram.send_message"]);
     return markConfirms([
       {
         index: 0,
@@ -103,6 +128,7 @@ function heuristicPlan(goal: string): WorkflowStepSpec[] {
 
   // Pattern : génère image
   if (/(génère|generate|crée|create).*(image|photo|illustration)/.test(g)) {
+    requireReadyTools(["media.fal.flux-2"]);
     return markConfirms([
       {
         index: 0,
@@ -115,7 +141,15 @@ function heuristicPlan(goal: string): WorkflowStepSpec[] {
   }
 
   // Default : search
-  const scored = searchEntries({ query: goal, max_risk: "medium" });
+  const supportedSearchTools = new Set(["tavily.search", "perplexity.search"]);
+  const scored = searchEntries({
+    query: goal,
+    category: "search",
+    install_status: "ready",
+    max_risk: "medium",
+  }).filter(({ entry }) =>
+    supportedSearchTools.has(entry.tool_id) && isToolSelectableForAgents(entry)
+  );
   if (scored.length > 0) {
     return markConfirms([
       {
@@ -127,15 +161,7 @@ function heuristicPlan(goal: string): WorkflowStepSpec[] {
       },
     ]);
   }
-  return markConfirms([
-    {
-      index: 0,
-      tool_id: "tavily.search",
-      args: { query: goal },
-      depends_on: [],
-      description: `Recherche générique`,
-    },
-  ]);
+  throw new WorkflowPlanningUnavailableError([]);
 }
 
 export interface PlanResult {

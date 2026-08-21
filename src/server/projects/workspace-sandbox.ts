@@ -90,6 +90,17 @@ export class SandboxNotReadyError extends Error {
   }
 }
 
+function isExplicitTestWorkspaceSandboxWired(env?: NodeJS.ProcessEnv): boolean {
+  if (env === undefined) env = process.env;
+  const host = env.DOCKER_HOST?.trim() ?? "";
+  return env.NODE_ENV === "test" &&
+    env.BOBY_TEST_WORKSPACE_SANDBOX === "1" &&
+    env.BOBY_BUILD_DOCKER_HOST === host &&
+    /^unix:\/\/\/run\/user\/\d+\//.test(host) &&
+    !/^unix:\/\/\/run\/user\/\d+\/docker\.sock$/.test(host) &&
+    !host.includes("/boby-docker/");
+}
+
 /**
  * True si TOUS les pré-requis sandbox sont remplis (Docker rootless +
  * image + wired). Ne lit pas l'opt-in env — c'est l'affaire de
@@ -97,7 +108,8 @@ export class SandboxNotReadyError extends Error {
  */
 export function isWorkspaceSandboxReady(): boolean {
   const s = getSandboxStatus();
-  return s.dockerAvailable && s.dockerRootless && s.workspaceImageAvailable && s.realWorkspaceSandboxWired;
+  const wired = s.realWorkspaceSandboxWired || isExplicitTestWorkspaceSandboxWired();
+  return s.dockerAvailable && s.dockerRootless && s.workspaceImageAvailable && wired;
 }
 
 /** Construit les arguments `docker run` communs à toutes les invocations. */
@@ -596,6 +608,13 @@ function buildRunArgsWithCidfile(args: string[], cidPath: string): string[] {
 }
 
 // Exports pour tests.
-export const _internals = { runDocker, buildBaseRunArgs, extractEmail, buildRunArgsWithCidfile, isCageEgressEnabled };
+export const _internals = {
+  runDocker,
+  buildBaseRunArgs,
+  extractEmail,
+  buildRunArgsWithCidfile,
+  isCageEgressEnabled,
+  isExplicitTestWorkspaceSandboxWired,
+};
 // Re-export du spawn standard pour mocker en tests (DI module-level si besoin).
 export { execFileP as _execFileP };

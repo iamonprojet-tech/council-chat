@@ -14,7 +14,8 @@ beforeEach(() => {
   try {
     db.prepare(`
       INSERT OR IGNORE INTO tools_registry (tool_id, server_id, description, required_scopes, category, capabilities, tags, source, install_status, risk_level, requires_confirm, last_seen, created_at)
-      VALUES ('sandbox.run_code', 'e2b_sandbox', 'desc', '[]', 'dev', '[]', '[]', 'builtin', 'ready', 'medium', 1, 'now', 'now')
+      VALUES ('sandbox.run_code', 'e2b_sandbox', 'desc', '[]', 'dev', '[]', '[]', 'builtin', 'pending', 'medium', 1, 'now', 'now')
+      ON CONFLICT(tool_id) DO UPDATE SET install_status='pending'
     `).run();
   } catch (err) {
     // ignore
@@ -83,7 +84,7 @@ test("connect: fail when API key is missing", async () => {
   assert.match(r.error ?? "", /E2B_API_KEY missing/);
   assert.equal(a.isConnected(), false);
 
-  // Check that install_status is set to pending in DB
+  // Le registry reste fail-closed : connect() ne pilote jamais sa vérité.
   const row = db.prepare("SELECT install_status FROM tools_registry WHERE server_id = 'e2b_sandbox'").get() as { install_status: string } | undefined;
   assert.equal(row?.install_status, "pending");
 });
@@ -96,7 +97,7 @@ test("connect: ok when API key is present", async () => {
   assert.equal(a.isConnected(), true);
 
   const row = db.prepare("SELECT install_status FROM tools_registry WHERE server_id = 'e2b_sandbox'").get() as { install_status: string } | undefined;
-  assert.equal(row?.install_status, "ready");
+  assert.equal(row?.install_status, "pending");
 });
 
 test("listTools: exposes sandbox.run_code", () => {

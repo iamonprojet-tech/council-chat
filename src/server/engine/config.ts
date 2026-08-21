@@ -27,6 +27,19 @@ export function isEnginePlanApprovalEnabled(): boolean {
 }
 
 /**
+ * L'auto-audit peut produire un patch sur le propre code de Boby. Même dans un
+ * clone isolé, il ne doit jamais démarrer quand le juge humain n'est pas armé.
+ * La route consomme ce verdict avant tout provisioning ou appel IA.
+ */
+export function selfAuditGovernanceError(): string | null {
+  if (!isEngineEnabled()) return "moteur désactivé (engine.enabled=false).";
+  if (!isEnginePlanApprovalEnabled()) {
+    return "juge humain requis : active engine.plan_approval.enabled avant l’auto-audit.";
+  }
+  return null;
+}
+
+/**
  * Telegram = canal OS : un TASK classifié route vers le moteur (au lieu du
  * pipeline de jobs legacy) si ce flag est ON. Défaut OFF (legacy préservé) tant
  * que le flux Telegram→moteur n'est pas vérifié E2E depuis le tél de Bibi.

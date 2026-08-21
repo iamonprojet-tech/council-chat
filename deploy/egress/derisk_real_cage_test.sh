@@ -21,8 +21,9 @@
 # Usage : bash deploy/egress/derisk_real_cage_test.sh
 
 set -u
-export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1000/docker.sock}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOCKER_HOST="$(/bin/bash "$HERE/../docker-nonruntime-boundary.sh")" || exit 1
+export DOCKER_HOST
 CAGE_IMAGE="boby-workspace-executor:v1"   # = WORKSPACE_IMAGE_NAME (guards.ts)
 PROXY_IMAGE="boby/egress-proxy:latest"     # image proxy maison patchée
 RUNID="derisk-$$"                           # label unique de CE run (pas de Date/random ici)

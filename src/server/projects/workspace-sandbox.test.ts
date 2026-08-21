@@ -170,6 +170,22 @@ describe("isWorkspaceSandboxReady — gate runtime", () => {
     // En CI : daemon down OU rootless absent → ready=false.
     assert.equal(isWorkspaceSandboxReady(), false);
   });
+
+  it("l'exception test exige un daemon build explicite et refuse le runtime Boby", () => {
+    const host = "unix:///run/user/1000/boby-build-test/gate/docker.sock";
+    assert.equal(_internals.isExplicitTestWorkspaceSandboxWired({
+      NODE_ENV: "test",
+      DOCKER_HOST: host,
+      BOBY_BUILD_DOCKER_HOST: host,
+      BOBY_TEST_WORKSPACE_SANDBOX: "1",
+    }), true);
+    assert.equal(_internals.isExplicitTestWorkspaceSandboxWired({
+      NODE_ENV: "test",
+      DOCKER_HOST: "unix:///run/user/1000/boby-docker/runtime/docker.sock",
+      BOBY_BUILD_DOCKER_HOST: "unix:///run/user/1000/boby-docker/runtime/docker.sock",
+      BOBY_TEST_WORKSPACE_SANDBOX: "1",
+    }), false);
+  });
 });
 
 describe("PR5 fix 1 — Docker timeout via --cidfile + docker kill", () => {
@@ -196,10 +212,17 @@ describe("PR5 fix 1 — runDocker cleanup garanti (cidfile dir tmp 0700)", () =>
   it("retourne SandboxRunResult ok=false + stderr='spawn error' quand docker absent", async () => {
     // En CI sans docker dans PATH : spawn fail → on doit recevoir un
     // résultat propre + cleanup du cidfile dir.
-    const r = await _internals.runDocker(["run", "--rm", "image:tag"], 5_000);
-    assert.equal(typeof r.ok, "boolean");
-    assert.equal(typeof r.durationMs, "number");
-    // Le runner doit toujours résoudre, jamais hang/throw.
+    const previousDockerHost = process.env.DOCKER_HOST;
+    process.env.DOCKER_HOST = `unix://${join(TMP, "docker-unavailable.sock")}`;
+    try {
+      const r = await _internals.runDocker(["run", "--rm", "image:tag"], 5_000);
+      assert.equal(typeof r.ok, "boolean");
+      assert.equal(typeof r.durationMs, "number");
+      // Le runner doit toujours résoudre, jamais hang/throw.
+    } finally {
+      if (previousDockerHost === undefined) delete process.env.DOCKER_HOST;
+      else process.env.DOCKER_HOST = previousDockerHost;
+    }
   });
 });
 

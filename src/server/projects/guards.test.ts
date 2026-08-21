@@ -87,9 +87,9 @@ describe("assertWriteAllowed — write gating (PR5)", () => {
   });
 });
 
-describe("PR5 — REAL_WORKSPACE_SANDBOX_WIRED + sous-checks runtime", () => {
-  it("REAL_WORKSPACE_SANDBOX_WIRED = true en PR5 (executor câblé)", () => {
-    assert.equal(REAL_WORKSPACE_SANDBOX_WIRED, true, "PR5 — executor câblé Docker rootless");
+describe("frontière lifecycle du workspace sandbox", () => {
+  it("garde l'executor historique fermé tant que Docker n'est pas journalisé", () => {
+    assert.equal(REAL_WORKSPACE_SANDBOX_WIRED, false, "mutateurs Docker hors lifecycle interdits");
   });
 
   it("Docker rootful/sudo ne suffit pas — writeEnabled reste false", () => {
@@ -98,7 +98,7 @@ describe("PR5 — REAL_WORKSPACE_SANDBOX_WIRED + sous-checks runtime", () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     const s = getSandboxStatus();
     assert.ok(
-      !s.dockerAvailable || !s.dockerRootless || !s.workspaceImageAvailable,
+      !s.dockerAvailable || !s.dockerRootless || !s.workspaceImageAvailable || !s.realWorkspaceSandboxWired,
       `attendu au moins un sous-check false : ${JSON.stringify(s)}`,
     );
     assert.equal(s.writeEnabled, false);
@@ -202,8 +202,7 @@ describe("isWriteEnabled / getSandboxStatus (PR5 shape)", () => {
     delete process.env.BOBY_SANDBOX_ACTIVE;
     assert.equal(isWriteEnabled(), false);
     process.env.BOBY_SANDBOX_ACTIVE = "true";
-    // PR5 : wired=true mais Docker rootless / image absents en CI →
-    // writeEnabled doit RESTER false.
+    // Le verrou lifecycle reste autoritaire, même si Docker est présent.
     assert.equal(isWriteEnabled(), false, "sous-checks runtime doivent dominer");
   });
 
@@ -212,7 +211,7 @@ describe("isWriteEnabled / getSandboxStatus (PR5 shape)", () => {
     for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "writeEnabled"] as const) {
       assert.equal(typeof s[k], "boolean", `${k} doit être boolean`);
     }
-    assert.equal(s.realWorkspaceSandboxWired, true);
+    assert.equal(s.realWorkspaceSandboxWired, false);
   });
 
   it("opt-in seul ne suffit JAMAIS (audit Bibi PR5)", () => {

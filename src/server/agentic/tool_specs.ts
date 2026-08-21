@@ -14,6 +14,7 @@
 // on garde une reverse map fnName → tool_id pour redispatcher l'appel.
 
 import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
+import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 import type { OpenAITool } from "../connectors/openrouter_base.ts";
 import { curatedSchemaFor } from "./curated_tool_schemas.ts";
 
@@ -77,7 +78,7 @@ export function selectReadyTools(cap: number = DEFAULT_TOOL_CAP): ToolRegistryEn
     return [];
   }
   const ready = entries
-    .filter((e) => e.install_status === "ready")
+    .filter(isToolSelectableForAgents)
     .sort((a, b) => {
       const r = rankRisk(a.risk_level) - rankRisk(b.risk_level);
       if (r !== 0) return r;

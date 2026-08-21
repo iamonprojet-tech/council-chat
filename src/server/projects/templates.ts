@@ -111,20 +111,23 @@ const webBlog: ProjectTemplate = {
         path: `${dir}/index.html`,
         content: `<h1>${name}</h1><p>Blog sur ${niche}</p>`,
       }, [0, 1]),
-      step(3, "filesystem.write_file", "Écrit le premier article", {
+      step(3, "filesystem.create_directory", "Crée le dossier des articles", {
+        path: `${dir}/posts`,
+      }, [0]),
+      step(4, "filesystem.write_file", "Écrit le premier article", {
         path: `${dir}/posts/hello.mdx`,
         content: `---\ntitle: "Hello ${niche}"\ndate: ${new Date().toISOString().split("T")[0]}\n---\n\nPremier article sur ${niche}.`,
-      }, [0, 1]),
-      step(4, "git.commit", "Commit initial", {
+      }, [1, 3]),
+      step(5, "git.commit", "Commit initial", {
         cwd: dir,
         message: `feat: scaffold blog ${name}`,
         files: ["package.json", "index.html", "posts/hello.mdx"],
-      }, [2, 3]),
-      step(5, "gh.create_pr", "Ouvre une PR GitHub", {
+      }, [2, 4]),
+      step(6, "gh.create_pr", "Ouvre une PR GitHub", {
         cwd: dir,
         title: `feat: blog ${name}`,
         body: `Blog seed sur la niche ${niche}.`,
-      }, [4], true),
+      }, [5], true),
     ];
   },
 };
@@ -197,25 +200,28 @@ const cliNode: ProjectTemplate = {
       // exécutée par npm.test au step suivant. Solution : JSON.stringify pour
       // produire une string littérale JS bien échappée par le parser JSON,
       // sûre dans tous les contextes.
-      step(2, "filesystem.write_file", "Écrit src/cli.ts", {
+      step(2, "filesystem.create_directory", "Crée le dossier source", {
+        path: `${dir}/src`,
+      }, [0]),
+      step(3, "filesystem.write_file", "Écrit src/cli.ts", {
         path: `${dir}/src/cli.ts`,
         content: `#!/usr/bin/env node\nconsole.log(${JSON.stringify(purpose)});\n`,
-      }, [0, 1]),
-      step(3, "filesystem.write_file", "Écrit un test basique", {
+      }, [1, 2]),
+      step(4, "filesystem.write_file", "Écrit un test basique", {
         path: `${dir}/src/cli.test.ts`,
         content: `import { test } from "node:test";\nimport { strict as assert } from "node:assert";\ntest("runs", () => assert.ok(true));`,
-      }, [0, 1]),
-      step(4, "npm.test", "Lance les tests", { cwd: dir, script: "test" }, [2, 3]),
-      step(5, "git.commit", "Commit initial", {
+      }, [1, 2]),
+      step(5, "npm.test", "Lance les tests", { cwd: dir, script: "test" }, [3, 4]),
+      step(6, "git.commit", "Commit initial", {
         cwd: dir,
         message: `feat: scaffold CLI ${name}`,
         files: ["package.json", "src/cli.ts", "src/cli.test.ts"],
-      }, [4]),
-      step(6, "gh.create_pr", "Ouvre une PR GitHub", {
+      }, [5]),
+      step(7, "gh.create_pr", "Ouvre une PR GitHub", {
         cwd: dir,
         title: `feat: CLI ${name}`,
         body: purpose,
-      }, [5], true),
+      }, [6], true),
     ];
   },
 };

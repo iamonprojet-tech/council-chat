@@ -21,6 +21,9 @@ export type McpServerId =
   | "e2b_sandbox"
   | "perplexity"
   | "boby_local"
+  | "git"
+  | "gh"
+  | "npm"
   // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique)
   | "browser_agent";
 
@@ -60,6 +63,8 @@ export interface ServerStatus {
   grantedScopes: string[];
   /** Erreur de connexion / dernière. */
   lastError?: string;
+  /** Externes : activation seulement si le gateway peut réellement les appeler. */
+  call_state?: "callable" | "NOT_SUPPORTED";
 }
 
 export interface ToolAdapter {

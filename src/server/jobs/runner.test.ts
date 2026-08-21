@@ -6,28 +6,43 @@
 
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 const TMP_DIR = mkdtempSync(join(tmpdir(), "boby-runner-test-"));
 const REPO_ROOT = join(TMP_DIR, "repo");
-const WORKTREE_ROOT = join(TMP_DIR, "worktrees");
+const WORKTREE_ROOT_RAW = join(TMP_DIR, "worktrees");
+mkdirSync(WORKTREE_ROOT_RAW, { recursive: true });
+chmodSync(WORKTREE_ROOT_RAW, 0o700);
+const WORKTREE_ROOT = realpathSync(WORKTREE_ROOT_RAW);
 process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
 process.env.BOBY_REPO_ROOT = REPO_ROOT;
 process.env.BOBY_WORKTREE_DIR = WORKTREE_ROOT;
+// Les tests de commandes hôte triviales sont explicitement en mode test ;
+// l'absence de NODE_ENV reste fail-closed en production et est testée plus bas.
+process.env.NODE_ENV = "test";
 
 const { db } = await import("../db.ts");
 const { appendRunEvent, createJob, getJob } = await import("./store.ts");
 const { createJobWorktree, teardownJobWorktree } = await import("./worktree.ts");
-const { runAgent } = await import("./runner.ts");
+const { agentResultHasPatch, isUnsandboxedJobAllowed, runAgent } = await import("./runner.ts");
 
 before(() => {
   spawnSync("mkdir", ["-p", REPO_ROOT]);
   spawnSync("git", ["init", "-b", "main", REPO_ROOT]);
   spawnSync("git", ["-C", REPO_ROOT, "config", "user.email", "test@boby.local"]);
   spawnSync("git", ["-C", REPO_ROOT, "config", "user.name", "boby-test"]);
+  spawnSync("git", ["-C", REPO_ROOT, "config", "core.ignoreCase", "false"]);
+  spawnSync("git", ["-C", REPO_ROOT, "config", "core.fileMode", "true"]);
   writeFileSync(join(REPO_ROOT, "README.md"), "# test repo\n");
   spawnSync("git", ["-C", REPO_ROOT, "add", "README.md"]);
   spawnSync("git", ["-C", REPO_ROOT, "commit", "-m", "init"]);
@@ -57,6 +72,36 @@ function setupReadyJob(tag: string): { jobId: string; worktreePath: string } {
 }
 
 describe("runner.runAgent", () => {
+  it("fait de la preuve courier l'autorité même si git status est vide", () => {
+    assert.equal(agentResultHasPatch({ exitCode: 0, workspaceChanged: true }, ""), true);
+    assert.equal(agentResultHasPatch({ exitCode: 0, workspaceChanged: false }, " M hidden"), false);
+    assert.equal(agentResultHasPatch({ exitCode: 1, workspaceChanged: true }, " M hidden"), false);
+  });
+
+  it("fail-closed en production hors cage, y compris pour le stub interne", () => {
+    assert.equal(isUnsandboxedJobAllowed({}, { NODE_ENV: "production" }), false);
+    assert.equal(isUnsandboxedJobAllowed({}, {}), false);
+    assert.equal(isUnsandboxedJobAllowed({ trustedStub: true }, { NODE_ENV: "production" }), false);
+    assert.equal(isUnsandboxedJobAllowed({}, { NODE_ENV: "test" }), true);
+  });
+
+  it("refuse avant toute transition un agent hôte en production", async () => {
+    const { jobId } = setupReadyJob("host-prod-refused");
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      await assert.rejects(
+        runAgent(jobId, { command: "echo", args: ["interdit"] }),
+        /cage rootless obligatoire/,
+      );
+      assert.equal(getJob(jobId)?.currentState, "WORKTREE_READY");
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+      teardownJobWorktree(jobId);
+    }
+  });
+
   it("succès avec patch → finalState PATCH_READY", async () => {
     const { jobId, worktreePath } = setupReadyJob("ok-with-patch");
     // Agent simulé : crée un fichier dans le worktree.

@@ -78,20 +78,25 @@ const TRANSITIONS: Readonly<Record<JobState, readonly JobState[]>> = {
   // sont S5+ : Caméléon training + multi-IA review). Tant que ces
   // étapes intermédiaires n'ont pas de logique réelle, on les by-passe
   // pour livrer un E2E qui marche.
-  PATCH_READY: ["AWAITING_DEPLOY_APPROVAL", "CLASSROOM_TESTING", "CANCELLED"],
+  // FROZEN ajouté le 2026-08-20 : un gel de patch peut échouer de façon
+  // structurelle et déterministe (worktree dont l'index réel diverge de la
+  // base). Sans sortie, le job restait repiqué à chaque tick de 100 ms, chaque
+  // tentative relançant `git fsck --strict --full` — la même boucle rapide que
+  // celle déjà fermée sur AWAITING_DEPLOY_APPROVAL. La quarantaine lui donne une
+  // sortie explicite et réversible (`FROZEN → PENDING` via resumeFrozenJob).
+  PATCH_READY: ["AWAITING_DEPLOY_APPROVAL", "CLASSROOM_TESTING", "CANCELLED", "FROZEN"],
   CLASSROOM_TESTING: ["REVIEWING", "REVIEW_FAILED", "CANCELLED"],
   REVIEWING: ["READY_TO_DEPLOY", "REVIEW_FAILED", "CANCELLED"],
   // Un review qui échoue peut soit retourner à ROUTED pour retry avec
   // un autre agent, soit être gelé en attente d'arbitrage humain.
   REVIEW_FAILED: ["ROUTED", "CANCELLED", "FROZEN"],
   READY_TO_DEPLOY: ["AWAITING_DEPLOY_APPROVAL", "CANCELLED"],
-  // S3 MVP shortcut : AWAITING_DEPLOY_APPROVAL → DONE direct quand
-  // l'approval Telegram réussit + PR opened (le merge effectif est
-  // manuel via GitHub). DEPLOYING/PROD_VERIFYING restent pour le
-  // futur auto-deploy (S5+).
-  AWAITING_DEPLOY_APPROVAL: ["DEPLOYING", "DONE", "CANCELLED", "FROZEN"],
-  DEPLOYING: ["PROD_VERIFYING", "ROLLED_BACK", "CANCELLED"],
-  PROD_VERIFYING: ["DONE", "ROLLED_BACK", "CANCELLED"],
+  // Une approval deploy ne livre rien à distance : elle ne peut que geler le
+  // reçu local exact, ou annuler le job. Les états DEPLOYING/PROD_VERIFYING
+  // restent réservés à une future capacité qui devra être réautorisée.
+  AWAITING_DEPLOY_APPROVAL: ["CANCELLED", "FROZEN"],
+  DEPLOYING: ["PROD_VERIFYING", "AWAITING_DEPLOY_APPROVAL", "ROLLED_BACK", "CANCELLED"],
+  PROD_VERIFYING: ["DONE", "AWAITING_DEPLOY_APPROVAL", "ROLLED_BACK", "CANCELLED"],
   // RETRY_WAIT = backoff entre 2 tentatives. Sortie unique : ROUTED.
   RETRY_WAIT: ["ROUTED", "CANCELLED"],
   // DEGRADED_FALLBACK = agent secondaire actif. Peut produire un patch

@@ -9,6 +9,7 @@ import {
   isEnginePlanApprovalEnabled,
   isEngineReviewEnabled,
   isEngineTelegramEnabled,
+  selfAuditGovernanceError,
 } from "./config.ts";
 
 function clear(key: string): void {
@@ -42,4 +43,17 @@ test("engine.review.enabled: défaut ON non migré", () => {
   assert.equal(isEngineReviewEnabled(), true);
   setSetting("engine.review.enabled", "false");
   assert.equal(isEngineReviewEnabled(), false);
+});
+
+test("auto-audit: refuse tant que moteur et juge humain ne sont pas tous deux actifs", () => {
+  setSetting("engine.enabled", "false");
+  setSetting("engine.plan_approval.enabled", "true");
+  assert.match(selfAuditGovernanceError() ?? "", /moteur désactivé/);
+
+  setSetting("engine.enabled", "true");
+  setSetting("engine.plan_approval.enabled", "false");
+  assert.match(selfAuditGovernanceError() ?? "", /juge humain requis/);
+
+  setSetting("engine.plan_approval.enabled", "true");
+  assert.equal(selfAuditGovernanceError(), null);
 });

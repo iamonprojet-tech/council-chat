@@ -48,5 +48,5 @@ test("registry forces human confirmation for local dev tools", () => {
   assert.equal(gh.requires_confirm, true);
   assert.equal(gh.risk_level, "high");
   assert.equal(npm.requires_confirm, true);
-  assert.equal(npm.risk_level, "medium");
+  assert.equal(npm.risk_level, "high");
 });

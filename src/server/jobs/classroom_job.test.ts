@@ -9,9 +9,10 @@
 // éviter que l'un n'écrase les scripts de l'autre.
 
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { after, before, describe, it } from "node:test";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-classroom-job-"));
@@ -105,7 +106,12 @@ function buildFakeRepo(name: string, extractScript: string): string {
 }
 
 const { db } = await import("../db.ts");
-const { startClassroomRun, cancel } = await import("./classroom_job.ts");
+const {
+  startClassroomRun,
+  cancel,
+  classroomProviderEnvironment,
+  resolveClassroomProviderNames,
+} = await import("./classroom_job.ts");
 const { getRun, runSummary, listProblems, listResponses } = await import("../classroom/store.ts");
 
 after(() => {
@@ -127,6 +133,30 @@ function waitForStatus(runId: string, allowed: Array<"completed" | "failed" | "c
 }
 
 describe("classroom_job e2e (mode test)", () => {
+  it("échoue avant toute dépense si le GPU requis est injoignable", async () => {
+    const repoRoot = buildFakeRepo("pod-unreachable-repo", FAKE_EXTRACT_OK);
+    const run = startClassroomRun({
+      name: "pod unreachable",
+      config: {
+        teachers: ["fake-teacher"],
+        judges: ["fake-judge"],
+        budgetUsd: 1,
+        nProblems: 3,
+        skipTraining: false,
+        skipEval: false,
+      },
+      repoRoot,
+      pod: { ping: async () => false } as never,
+    });
+    await waitForStatus(run.id, ["failed"]);
+    const sum = runSummary(run.id)!;
+    assert.equal(sum.run.status, "failed");
+    assert.match(sum.run.error ?? "", /GPU distant indisponible/);
+    assert.equal(sum.run.costUsd, 0);
+    assert.equal(sum.counts.problems, 0);
+    assert.equal(sum.counts.responses, 0);
+  });
+
   it("startClassroomRun en mode test → completed avec problems + responses + judgments", async () => {
     const repoRoot = buildFakeRepo("ok-repo", FAKE_EXTRACT_OK);
     const run = startClassroomRun({
@@ -154,6 +184,36 @@ describe("classroom_job e2e (mode test)", () => {
     assert.ok(listResponses(run.id).length >= 1);
   });
 
+  it("échoue avant toute dépense si un juge demandé manque dans la configuration", async () => {
+    const repoRoot = buildFakeRepo("missing-judge-repo", FAKE_EXTRACT_OK);
+    writeFileSync(
+      join(repoRoot, "classroom", "configs", "providers.example.json"),
+      JSON.stringify({
+        teachers: { budget_usd: 1, providers: [{ name: "claude-opus-4.7" }] },
+        judges: { budget_usd: 1, providers: [{ name: "gemini-3.5-flash" }] },
+      }),
+    );
+    const run = startClassroomRun({
+      name: "missing judge preflight",
+      config: {
+        teachers: ["claude"],
+        judges: ["kimi"],
+        budgetUsd: 1,
+        nProblems: 3,
+        skipTraining: true,
+        skipEval: true,
+      },
+      repoRoot,
+    });
+    await waitForStatus(run.id, ["failed"]);
+    const sum = runSummary(run.id)!;
+    assert.equal(sum.run.status, "failed");
+    assert.match(sum.run.error ?? "", /providers Classroom absents.*juges=kimi-k2\.6/);
+    assert.equal(sum.run.costUsd, 0);
+    assert.equal(sum.counts.responses, 0);
+    assert.equal(sum.counts.judgments, 0);
+  });
+
   it("cancel() coupe un run en cours", async () => {
     const repoRoot = buildFakeRepo("slow-repo", FAKE_EXTRACT_SLOW);
     const run = startClassroomRun({
@@ -167,5 +227,65 @@ describe("classroom_job e2e (mode test)", () => {
     // Selon timing, peut être "cancelled" (cancel arrivé pendant extract)
     // ou "failed" (extract killed avec exit !=0 → caller le voit comme failure).
     assert.ok(r.status === "cancelled" || r.status === "failed", `status=${r.status}`);
+  });
+});
+
+describe("classroom provider boundary", () => {
+  it("utilise des identifiants OpenRouter canoniques, pas les alias d'affichage", () => {
+    const config = JSON.parse(
+      readFileSync(new URL("../../../classroom/configs/providers.example.json", import.meta.url), "utf8"),
+    ) as { teachers: { providers: Array<{ name: string; model: string }> } };
+    const models = Object.fromEntries(config.teachers.providers.map((p) => [p.name, p.model]));
+    assert.equal(models["claude-opus-4.7"], "anthropic/claude-opus-4.7");
+    assert.equal(models["gpt-5.5"], "openai/gpt-5.5");
+    assert.equal(models["gemini-3.5-flash"], "google/gemini-3.5-flash");
+    assert.equal(models["kimi-k2.6"], "moonshotai/kimi-k2.6");
+    assert.equal(models["deepseek-v3.x"], "deepseek/deepseek-v4-pro");
+  });
+
+  it("lie chaque jugement à l'identifiant stable, y compris pour une ancienne réponse sans id", () => {
+    const collect = readFileSync(
+      new URL("../../../classroom/scripts/collect_teachers.py", import.meta.url),
+      "utf8",
+    );
+    const judge = readFileSync(
+      new URL("../../../classroom/scripts/judge_filter.py", import.meta.url),
+      "utf8",
+    );
+    assert.match(collect, /"id": stable_id\(problem\["id"\], provider\.name, prefix="resp"\)/);
+    assert.match(judge, /"response_id": response_identifier\(response\)/);
+
+    const probe = spawnSync(
+      "python3",
+      [
+        "-c",
+        [
+          "import json, sys",
+          "sys.path.insert(0, 'classroom/scripts')",
+          "from judge_filter import response_identifier",
+          "print(json.dumps([response_identifier({'id':'resp-current','problem_id':'p1','teacher':'claude'}), response_identifier({'problem_id':'p1','teacher':'claude'})]))",
+        ].join("; "),
+      ],
+      { cwd: join(import.meta.dirname, "../../.."), encoding: "utf8" },
+    );
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.deepEqual(JSON.parse(probe.stdout), ["resp-current", "resp_b889c225283a16d6"]);
+  });
+
+  it("ne transmet explicitement que la clé OpenRouter nécessaire", () => {
+    const env = classroomProviderEnvironment({
+      OPENROUTER_API_KEY: "live-key",
+      TAVILY_API_KEY: "must-not-leak",
+      BOBY_GATEWAY_KEY: "must-not-leak",
+    });
+    assert.deepEqual(env, { OPENROUTER_API_KEY: "live-key" });
+  });
+
+  it("mappe les identifiants visibles de Boby vers les fournisseurs Classroom", () => {
+    assert.deepEqual(
+      resolveClassroomProviderNames(["claude", "codex", "gemini", "kimi", "deepseek"]),
+      ["claude-opus-4.7", "gpt-5.5", "gemini-3.5-flash", "kimi-k2.6", "deepseek-v3.x"],
+    );
+    assert.throws(() => resolveClassroomProviderNames(["inconnu"]), /inconnu/);
   });
 });

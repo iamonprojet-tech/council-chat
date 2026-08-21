@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitLocalAdapter } from "./git_local.ts";
+import { GitLocalAdapter, resolveAllowedCwd } from "./git_local.ts";
+
+const TEST_HOME = homedir();
 
 interface TestRoot {
   root: string;
@@ -105,4 +107,88 @@ test("git.commit rejects unknown args, control chars, and unsafe cwd/pathspecs",
   });
   assert.equal(pathspec.ok, false);
   assert.match(pathspec.error ?? "", /invalid git pathspec/);
+});
+
+test("resolveAllowedCwd accepte uniquement un repo sous BOBY_PROJECTS_ROOT", () => {
+  const root = mkdtempSync(join(tmpdir(), "boby-project-tools-root-"));
+  const repo = join(root, "project", "repo");
+  const outside = mkdtempSync(join(tmpdir(), "boby-project-tools-outside-"));
+  const originalProjectsRoot = process.env.BOBY_PROJECTS_ROOT;
+  const originalDevRoot = process.env.BOBY_DEV_TOOLS_ROOT;
+  try {
+    mkdirSync(repo, { recursive: true });
+    delete process.env.BOBY_DEV_TOOLS_ROOT;
+    process.env.BOBY_PROJECTS_ROOT = root;
+    assert.equal(resolveAllowedCwd(repo), repo);
+    const denied = resolveAllowedCwd(outside);
+    assert.notEqual(typeof denied, "string");
+    if (typeof denied !== "string") assert.match(denied.error, /escapes allowed roots/);
+  } finally {
+    if (originalProjectsRoot === undefined) delete process.env.BOBY_PROJECTS_ROOT;
+    else process.env.BOBY_PROJECTS_ROOT = originalProjectsRoot;
+    if (originalDevRoot === undefined) delete process.env.BOBY_DEV_TOOLS_ROOT;
+    else process.env.BOBY_DEV_TOOLS_ROOT = originalDevRoot;
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("resolveAllowedCwd ignore une racine optionnelle introuvable si une autre racine autorise cwd", () => {
+  const previousProjectsRoot = process.env.BOBY_PROJECTS_ROOT;
+  const previousDevRoot = process.env.BOBY_DEV_TOOLS_ROOT;
+  try {
+    process.env.BOBY_DEV_TOOLS_ROOT = process.cwd();
+    process.env.BOBY_PROJECTS_ROOT = join(tmpdir(), "boby-root-does-not-exist");
+    const result = resolveAllowedCwd(process.cwd());
+    assert.equal(result, process.cwd());
+  } finally {
+    if (previousProjectsRoot === undefined) delete process.env.BOBY_PROJECTS_ROOT;
+    else process.env.BOBY_PROJECTS_ROOT = previousProjectsRoot;
+    if (previousDevRoot === undefined) delete process.env.BOBY_DEV_TOOLS_ROOT;
+    else process.env.BOBY_DEV_TOOLS_ROOT = previousDevRoot;
+  }
+});
+
+test("resolveAllowedCwd refuse si toutes les racines configurées sont introuvables", () => {
+  const previousProjectsRoot = process.env.BOBY_PROJECTS_ROOT;
+  const previousWorkspacesRoot = process.env.BOBY_WORKSPACES_ROOT;
+  const previousDevRoot = process.env.BOBY_DEV_TOOLS_ROOT;
+  try {
+    process.env.BOBY_DEV_TOOLS_ROOT = join(tmpdir(), "boby-dev-root-does-not-exist");
+    process.env.BOBY_PROJECTS_ROOT = join(tmpdir(), "boby-project-root-does-not-exist");
+    process.env.BOBY_WORKSPACES_ROOT = join(tmpdir(), "boby-workspace-root-does-not-exist");
+    const result = resolveAllowedCwd(process.cwd());
+    assert.notEqual(typeof result, "string");
+    if (typeof result !== "string") assert.match(result.error, /all configured allowed roots are unavailable/);
+  } finally {
+    if (previousProjectsRoot === undefined) delete process.env.BOBY_PROJECTS_ROOT;
+    else process.env.BOBY_PROJECTS_ROOT = previousProjectsRoot;
+    if (previousWorkspacesRoot === undefined) delete process.env.BOBY_WORKSPACES_ROOT;
+    else process.env.BOBY_WORKSPACES_ROOT = previousWorkspacesRoot;
+    if (previousDevRoot === undefined) delete process.env.BOBY_DEV_TOOLS_ROOT;
+    else process.env.BOBY_DEV_TOOLS_ROOT = previousDevRoot;
+  }
+});
+
+test("resolveAllowedCwd refuse une racine système, home ou parent de home trop large", () => {
+  const previousProjectsRoot = process.env.BOBY_PROJECTS_ROOT;
+  const previousWorkspacesRoot = process.env.BOBY_WORKSPACES_ROOT;
+  const previousDevRoot = process.env.BOBY_DEV_TOOLS_ROOT;
+  try {
+    delete process.env.BOBY_PROJECTS_ROOT;
+    delete process.env.BOBY_WORKSPACES_ROOT;
+    for (const unsafeRoot of ["/", TEST_HOME, join(TEST_HOME, "..")]) {
+      process.env.BOBY_DEV_TOOLS_ROOT = unsafeRoot;
+      const result = resolveAllowedCwd(process.cwd());
+      assert.notEqual(typeof result, "string");
+      if (typeof result !== "string") assert.match(result.error, /too broad/);
+    }
+  } finally {
+    if (previousProjectsRoot === undefined) delete process.env.BOBY_PROJECTS_ROOT;
+    else process.env.BOBY_PROJECTS_ROOT = previousProjectsRoot;
+    if (previousWorkspacesRoot === undefined) delete process.env.BOBY_WORKSPACES_ROOT;
+    else process.env.BOBY_WORKSPACES_ROOT = previousWorkspacesRoot;
+    if (previousDevRoot === undefined) delete process.env.BOBY_DEV_TOOLS_ROOT;
+    else process.env.BOBY_DEV_TOOLS_ROOT = previousDevRoot;
+  }
 });

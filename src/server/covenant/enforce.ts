@@ -10,7 +10,6 @@
 // On COMPOSE avec les flags de durcissement déjà utilisés par boby
 // (docker-sandbox.ts) : --network=none --cap-drop=ALL --no-new-privileges.
 
-import { spawn } from "node:child_process";
 import { resolve, sep } from "node:path";
 import type { Covenant, CovenantDenialEvent, Invariant } from "./types.ts";
 
@@ -72,46 +71,6 @@ export function buildCovenantDockerArgs(
     image,
     ...cmd,
   ];
-}
-
-export interface CovenantRunResult {
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-}
-
-/**
- * Exécute `cmd` sous le covenant via `docker run`. Sert au test e2e qui prouve
- * que l'amputation tient au niveau noyau. Échoue proprement si Docker absent.
- */
-export function runUnderCovenant(
-  cov: Covenant,
-  workspaceAbs: string,
-  image: string,
-  cmd: string[],
-  opts: { dockerBin?: string; timeoutMs?: number } = {},
-): Promise<CovenantRunResult> {
-  const bin = opts.dockerBin ?? "docker";
-  const args = buildCovenantDockerArgs(cov, workspaceAbs, image, cmd);
-  return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error("runUnderCovenant: timeout"));
-    }, opts.timeoutMs ?? 60_000);
-    child.stdout.on("data", (d) => (stdout += d.toString()));
-    child.stderr.on("data", (d) => (stderr += d.toString()));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ exitCode: code, stdout, stderr });
-    });
-  });
 }
 
 /**

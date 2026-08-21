@@ -16,6 +16,9 @@
 
 set -euo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOCKER_HOST="$(/bin/bash "$HERE/../docker-nonruntime-boundary.sh")" || exit 1
+export DOCKER_HOST
 IMAGE_NAME="boby-workspace-executor:v1"
 DOCKERFILE="$(dirname "$0")/workspace-executor.Dockerfile"
 CONTEXT_DIR="$(dirname "$0")"

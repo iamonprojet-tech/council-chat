@@ -17,6 +17,7 @@ import { createWorkflow } from "./store.ts";
 import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
 import { canAutoApprove, type AutoApproveDecision } from "./auto_approve.ts";
+import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 
 export interface ProposalAttempt {
   ok: boolean;
@@ -56,11 +57,16 @@ export function tryCreateProposalFromMessage(opts: {
 
   // Validation : tous les tool_id doivent exister dans le registry.
   const missing: string[] = [];
+  const unavailable: string[] = [];
   const dag: WorkflowStepSpec[] = [];
   for (const s of proposal.steps) {
     const entry = getEntry(s.tool_id);
     if (!entry) {
       missing.push(s.tool_id);
+      continue;
+    }
+    if (!isToolSelectableForAgents(entry)) {
+      unavailable.push(`${s.tool_id} (${entry.install_status})`);
       continue;
     }
     // requires_confirm overridé par registry (B2-fix : IA ne décide pas).
@@ -77,6 +83,12 @@ export function tryCreateProposalFromMessage(opts: {
     return {
       ok: false,
       validation_error: `tool_id inconnu(s) dans le registry : ${missing.join(", ")}`,
+    };
+  }
+  if (unavailable.length > 0) {
+    return {
+      ok: false,
+      validation_error: `tool_id non READY dans le registry : ${unavailable.join(", ")}`,
     };
   }
 

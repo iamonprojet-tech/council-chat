@@ -20,12 +20,12 @@ export type NavId =
   | "settings";
 
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
-  { id: "projects", icon: "📁", label: "Projets" },
   { id: "chats", icon: "💬", label: "Chats" },
+  { id: "editor", icon: "◫", label: "Studio" },
+  { id: "projects", icon: "📁", label: "Projets" },
   { id: "proposals", icon: "🛎️", label: "Propositions" },
   { id: "agentic-runs", icon: "🤖", label: "Agentic Runs" },
-  { id: "engine-runs", icon: "🏗️", label: "Moteur" },
-  { id: "editor", icon: "🖱️", label: "Éditeur" },
+  { id: "engine-runs", icon: "🏗️", label: "Missions" },
   { id: "marketplace", icon: "🛒", label: "Marketplace" },
   { id: "connectors", icon: "🔌", label: "Connecteurs" },
   { id: "workorders", icon: "📋", label: "Work Orders" },

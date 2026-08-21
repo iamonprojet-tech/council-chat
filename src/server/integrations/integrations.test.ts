@@ -1,6 +1,7 @@
 // PR-OMEGA PR-3 — tests catalog + service (creds + status, sans HTTP réel).
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import Fastify from "fastify";
 
 process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-integ-test.sqlite";
 process.env.BOBY_GATEWAY_KEY =
@@ -8,10 +9,17 @@ process.env.BOBY_GATEWAY_KEY =
 
 const cat = await import("./catalog.ts");
 const svc = await import("./service.ts");
+const { registerIntegrationsRoutes } = await import("./routes.ts");
 const { db } = await import("../db.ts");
+const bootstrap = await import("./bootstrap.ts");
+const toolRegistry = await import("../mcp/gateway/tools_registry.ts");
+const honesty = await import("../mcp/gateway/service_honesty.ts");
 
 beforeEach(() => {
   db.exec("DELETE FROM tools_credentials");
+  db.exec("DELETE FROM service_activation");
+  bootstrap._resetBootstrapForTest();
+  toolRegistry._resetForTest();
 });
 
 test("catalog contains 3 live + several wired/planned", () => {
@@ -71,6 +79,19 @@ test("storeFields + listStatusForUser flips to configured", () => {
   assert.deepEqual(slack.fields_missing, []);
 });
 
+test("bootstrap ne promeut une intégration live qu'après une sonde fraîche", () => {
+  svc.storeFields("bibi", "slack", { bot_token: "xoxb-mock" });
+  bootstrap.bootstrapIntegrationsTools();
+  const slackTools = () => toolRegistry.listAll().filter((entry) => entry.server_id === "slack");
+  assert.ok(slackTools().length > 0);
+  assert.ok(slackTools().every((entry) => entry.install_status === "pending"));
+
+  honesty.markVerified("bibi", "slack");
+  bootstrap._resetBootstrapForTest();
+  bootstrap.bootstrapIntegrationsTools();
+  assert.ok(slackTools().every((entry) => entry.install_status === "ready"));
+});
+
 test("storeFields rejects unknown integration", () => {
   const r = svc.storeFields("bibi", "nope", { x: "y" });
   assert.equal(r.ok, false);
@@ -112,6 +133,65 @@ test("invokeTool fails fast when creds absent", async () => {
   assert.equal(r.ok, false);
   assert.match(r.error ?? "", /absent/);
   assert.equal(effects, 0);
+});
+
+test("route legacy /api/integrations/:id/invoke est retirée et produit zéro effet", async () => {
+  const app = Fastify();
+  registerIntegrationsRoutes(app);
+  const originalFetch = globalThis.fetch;
+  let effects = 0;
+  globalThis.fetch = (async () => {
+    effects += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/integrations/telegram/invoke",
+      payload: {
+        tool_name: "telegram.send_message",
+        args: { chat_id: "123", text: "ne doit jamais partir" },
+      },
+    });
+    assert.equal(response.statusCode, 410);
+    assert.match(response.json().error, /api\/tools\/invoke/);
+    assert.equal(effects, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("routes legacy credentials/test sont retirées sans credential ni sonde", async () => {
+  const app = Fastify();
+  registerIntegrationsRoutes(app);
+  const originalFetch = globalThis.fetch;
+  let effects = 0;
+  globalThis.fetch = (async () => {
+    effects += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    const create = await app.inject({
+      method: "POST",
+      url: "/api/integrations/slack/credentials",
+      payload: { fields: { bot_token: "ne-doit-pas-etre-stocke" } },
+    });
+    const remove = await app.inject({
+      method: "DELETE",
+      url: "/api/integrations/slack/credentials",
+    });
+    const probe = await app.inject({
+      method: "POST",
+      url: "/api/integrations/slack/test",
+    });
+    assert.deepEqual([create.statusCode, remove.statusCode, probe.statusCode], [410, 410, 410]);
+    assert.equal(svc.listStatusForUser("bibi").find((item) => item.spec.id === "slack")!.configured, false);
+    assert.equal(effects, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
 });
 
 test("invokeTool marque seulement le démarrage d'un appel réseau réel", async () => {

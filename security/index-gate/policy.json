@@ -1,0 +1,105 @@
+{
+  "schema_version": "boby.security-index-policy.v1",
+  "config_sha256": {
+    "gitleaks": "ae43f1288cbcbd1e2b6e85b804a5b7a012e49801066c762b76366b911a6632ed",
+    "semgrep": "8fb1647b219d1b8d29a7d7ce41b1bb9a1a2f1a53d89346782eabcbf639d52551"
+  },
+  "tools": {
+    "git": {
+      "path": "/usr/bin/git",
+      "version": "git version 2.43.0",
+      "sha256": "2a8c18fbf43da9f692d75474c72bea9dfd796c260b0f3dfe456376abc3bbd668"
+    },
+    "bubblewrap": {
+      "path": "/usr/bin/bwrap",
+      "version": "bubblewrap 0.9.0",
+      "sha256": "52231e1caf55bcbc667b269f49c63599a6f7db4767ae6a039580d0ff853db712"
+    },
+    "gitleaks": {
+      "path": "/usr/local/bin/gitleaks",
+      "version": "8.21.2",
+      "sha256": "50b742abd7daad8bbddb6301f3017efb680632d9a5b3b4d8f137b3aac250e359"
+    },
+    "trufflehog": {
+      "path": "/usr/local/bin/trufflehog",
+      "version": "3.86.1",
+      "sha256": "33858fb27acd1f893594bad2a780ea9fca0508082d174c3167a780e76535eb22"
+    },
+    "semgrep": {
+      "path": "/opt/boby-security-tools/semgrep-1.164.0/bin/semgrep",
+      "version": "1.164.0",
+      "sha256": "1a8827fbb648a00c92ea12e179a83b30a9ca6a324ac743c362c78655488f9f84",
+      "tree_root": "/opt/boby-security-tools/semgrep-1.164.0",
+      "tree_sha256": "b9a2c9009b50f53abad6e05e1b4fa0377c3f93ae07317651653c7e93908f8491"
+    }
+  },
+  "limits": {
+    "scanner_timeout_ms": 180000,
+    "max_blob_bytes": 10485760,
+    "max_total_blob_bytes": 536870912,
+    "max_entries": 20000,
+    "max_findings": 10000
+  },
+  "npm_install_scripts": [
+    { "path": "node_modules/fsevents", "version": "2.3.2" },
+    { "path": "node_modules/node-pty", "version": "1.1.0" },
+    { "path": "node_modules/vite/node_modules/fsevents", "version": "2.3.3" }
+  ],
+  "legacy_unpinned_images": [
+    { "path": "deploy/egress/Dockerfile.egress-proxy", "reference": "alpine:3" },
+    { "path": "deploy/sandbox/workspace-executor.Dockerfile", "reference": "debian:12-slim" },
+    { "path": "infra/observability/docker-compose.yml", "reference": "jaegertracing/all-in-one:1.62" },
+    { "path": "infra/sandbox/Dockerfile", "reference": "ubuntu:24.04" },
+    { "path": "infra/sandbox/docker-compose.yml", "reference": "boby/sandbox:dev" }
+  ],
+  "trufflehog_allowlist": [
+    {
+      "detector": "Github",
+      "path": ".gitleaks.toml",
+      "line": 76,
+      "raw_sha256": "e659d2db2f7f09869c539b59e103af784dcdcd3cf792170f7d2e3877372ec0c0"
+    },
+    {
+      "detector": "Github",
+      "path": "security/index-gate/gitleaks.toml",
+      "line": 33,
+      "raw_sha256": "e659d2db2f7f09869c539b59e103af784dcdcd3cf792170f7d2e3877372ec0c0"
+    },
+    {
+      "detector": "URI",
+      "path": "src/server/audit_worm_r2.test.ts",
+      "line": 95,
+      "raw_sha256": "90a81d2e9644c2f1ba5c629f900ee67be0af9146be0dafae85d9ae0e447c271c"
+    },
+    {
+      "detector": "URI",
+      "path": "src/server/mcp/gateway/adapters/boby_local.test.ts",
+      "line": 88,
+      "raw_sha256": "85f9e6b8beb6495b88d10675281dea25c55c007f2c16b1c402e8cbb820ab062a"
+    },
+    {
+      "detector": "URI",
+      "path": "src/server/mcp/gateway/adapters/composio_github.test.ts",
+      "line": 78,
+      "raw_sha256": "4c73931de07080d743b2b3b9213abe0bec82fca839d8c4ca9fe9cbf227c9fce6"
+    },
+    {
+      "detector": "URI",
+      "path": "src/server/mcp/gateway/adapters/composio_gmail.test.ts",
+      "line": 62,
+      "raw_sha256": "4c73931de07080d743b2b3b9213abe0bec82fca839d8c4ca9fe9cbf227c9fce6"
+    },
+    {
+      "detector": "Postgres",
+      "path": "src/server/mcp/marketplace/snapshot.ts",
+      "line": 1,
+      "raw_sha256": "790d615395b17ac4ce45c4873dbf617447babb189bca57a869e390dea63e3da0"
+    },
+    {
+      "detector": "Github",
+      "path": "src/server/smoke.ts",
+      "line": 126,
+      "raw_sha256": "e659d2db2f7f09869c539b59e103af784dcdcd3cf792170f7d2e3877372ec0c0"
+    }
+  ]
+}

@@ -10,7 +10,7 @@
 // d'écriture autorisée — au moment de la création du projet.
 
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { promisify } from "node:util";
 import { resolve, sep } from "node:path";
 import {
@@ -128,6 +128,16 @@ export function assertUnderProjectsRoot(canonicalPath: string): void {
   }
 }
 
+function assertRealDirectory(path: string, label: string): string {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new PathTraversalError(`${label} doit être un dossier réel, jamais un lien symbolique.`);
+  }
+  const canonical = realpathSync.native(path);
+  assertUnderProjectsRoot(canonical);
+  return canonical;
+}
+
 /**
  * Crée le dossier projet + repo + `git init` si pas déjà fait.
  * Idempotent : si tout existe déjà, no-op (cas restart serveur).
@@ -135,16 +145,16 @@ export function assertUnderProjectsRoot(canonicalPath: string): void {
  */
 export async function ensureRepoExists(slug: string): Promise<string> {
   validateSlug(slug);
+  mkdirSync(PROJECTS_ROOT, { recursive: true, mode: 0o755 });
   const projectDir = projectDirFor(slug);
   const repoPath = repoPathFor(slug);
 
-  // 1. mkdir -p (les permissions parent existent déjà — créées par sysadmin).
-  if (!existsSync(projectDir)) {
-    mkdirSync(projectDir, { recursive: true, mode: 0o755 });
-  }
-  if (!existsSync(repoPath)) {
-    mkdirSync(repoPath, { recursive: true, mode: 0o755 });
-  }
+  // 1. Vérifie chaque composant AVANT toute écriture dans le repo. Un dossier
+  // de slug précréé comme symlink ne doit jamais faire suivre git hors racine.
+  if (!existsSync(projectDir)) mkdirSync(projectDir, { recursive: false, mode: 0o755 });
+  assertRealDirectory(projectDir, "dossier projet");
+  if (!existsSync(repoPath)) mkdirSync(repoPath, { recursive: false, mode: 0o755 });
+  const canonical = assertRealDirectory(repoPath, "repo projet");
 
   // 2. git init si .git absent. On utilise execFile (pas shell) pour éviter
   // toute interpolation. `-q` pour ne pas polluer les logs.
@@ -158,8 +168,7 @@ export async function ensureRepoExists(slug: string): Promise<string> {
     await execFileP("git", ["commit", "--allow-empty", "-q", "-m", "init"], { cwd: repoPath });
   }
 
-  // 3. Vérification path-traversal post-realpath.
-  const canonical = realpathSync.native(repoPath);
+  // 3. Seconde vérification après les opérations git (défense en profondeur).
   assertUnderProjectsRoot(canonical);
   return canonical;
 }

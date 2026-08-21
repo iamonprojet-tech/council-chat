@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { upsertEntry } from "../gateway/tools_registry.ts";
-import { dispatchToMcpExternal } from "./dispatcher.ts";
+import { dispatchToMcpExternal, _setDispatchToMcpExternalForTest } from "./dispatcher.ts";
 import {
   _resetMcpExternalServersForTest,
+  setMcpExternalServerStatus,
   upsertMcpExternalServer,
 } from "./registry_table.ts";
 
@@ -35,6 +36,7 @@ test("external MCP: effect_started commence seulement à tools/call", async () =
       endpoint: "https://93.184.216.34/mcp",
       install_status: "ready",
     });
+    setMcpExternalServerStatus("effect-proof", "ready", { tools_count: 1 });
     upsertEntry({
       tool_id: "mcp:effect-proof.search_items",
       server_id: "mcp:effect-proof",
@@ -81,5 +83,19 @@ test("external MCP: effect_started commence seulement à tools/call", async () =
   } finally {
     globalThis.fetch = originalFetch;
     _resetMcpExternalServersForTest();
+  }
+});
+
+test("le mock de dispatch externe est impossible hors NODE_ENV=test", () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    assert.throws(
+      () => _setDispatchToMcpExternalForTest(() => ({ ok: true })),
+      /test-only/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
   }
 });

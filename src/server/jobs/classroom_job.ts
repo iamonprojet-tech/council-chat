@@ -22,7 +22,7 @@
 // est un suivi). Le job runner les WRAPPE en lisant leurs sorties JSONL.
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -70,6 +70,34 @@ interface PhaseCtx {
   repoRoot: string;
   signal: AbortSignal;
   pod: PodRunner;
+}
+
+const CLASSROOM_PROVIDER_ALIASES: Readonly<Record<string, string>> = {
+  claude: "claude-opus-4.7",
+  codex: "gpt-5.5",
+  gemini: "gemini-3.5-flash",
+  kimi: "kimi-k2.6",
+  deepseek: "deepseek-v3.x",
+};
+
+export function resolveClassroomProviderNames(names: string[]): string[] {
+  return names.map((raw) => {
+    const name = raw.trim().toLowerCase();
+    const resolved = CLASSROOM_PROVIDER_ALIASES[name] ??
+      (Object.values(CLASSROOM_PROVIDER_ALIASES).includes(raw) ? raw : null);
+    if (!resolved) throw new Error(`fournisseur Classroom inconnu : ${raw}`);
+    return resolved;
+  });
+}
+
+/** Seul secret explicitement nécessaire aux scripts OpenAI-compatibles. */
+export function classroomProviderEnvironment(
+  env?: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  if (env === undefined) env = process.env;
+  return env.OPENROUTER_API_KEY
+    ? { OPENROUTER_API_KEY: env.OPENROUTER_API_KEY }
+    : {};
 }
 
 function emitPhaseStart(runId: string, phase: ClassroomPhase): void {
@@ -131,7 +159,9 @@ async function runPython(
   ctx: PhaseCtx,
   scriptRelPath: string,
   args: string[],
+  extraEnv?: NodeJS.ProcessEnv,
 ): Promise<{ code: number; stdout: string }> {
+  if (extraEnv === undefined) extraEnv = {};
   const scriptAbs = join(ctx.repoRoot, scriptRelPath);
   if (!existsSync(scriptAbs)) {
     throw new Error(`script absent: ${scriptAbs}`);
@@ -145,6 +175,7 @@ async function runPython(
       // Journal de run (common.py) : hors de `classroom/`, en lecture seule
       // pour le service. Cf classroomStateDir().
       BOBY_CLASSROOM_STATE_DIR: classroomStateDir(ctx),
+      ...extraEnv,
     }),
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -177,6 +208,41 @@ async function runPython(
     throw new Error(`${scriptRelPath} : ${explainPythonFailure(bufErr, code)}`);
   }
   return { code, stdout };
+}
+
+async function scopedProviderConfig(ctx: PhaseCtx): Promise<string> {
+  const sourcePath = join(ctx.repoRoot, "classroom", "configs", "providers.example.json");
+  const raw = JSON.parse(await readFile(sourcePath, "utf8")) as {
+    teachers?: { budget_usd: number; providers: Array<{ name: string }> };
+    judges?: { budget_usd: number; providers: Array<{ name: string }> };
+  };
+  // Les faux scripts de tests historiques ignorent la config et peuvent
+  // fournir un document minimal : on conserve alors le chemin source.
+  if (!raw.teachers || !raw.judges) return sourcePath;
+  if (!Array.isArray(raw.teachers.providers) || !Array.isArray(raw.judges.providers)) {
+    throw new Error("configuration Classroom invalide : listes providers absentes");
+  }
+  const teachers = new Set(resolveClassroomProviderNames(ctx.config.teachers));
+  const judges = new Set(resolveClassroomProviderNames(ctx.config.judges));
+  const availableTeachers = new Set(raw.teachers.providers.map((provider) => provider.name));
+  const availableJudges = new Set(raw.judges.providers.map((provider) => provider.name));
+  const missingTeachers = [...teachers].filter((name) => !availableTeachers.has(name));
+  const missingJudges = [...judges].filter((name) => !availableJudges.has(name));
+  if (missingTeachers.length > 0 || missingJudges.length > 0) {
+    const details = [
+      missingTeachers.length > 0 ? `enseignants=${missingTeachers.join(",")}` : "",
+      missingJudges.length > 0 ? `juges=${missingJudges.join(",")}` : "",
+    ].filter(Boolean).join(" ; ");
+    throw new Error(`providers Classroom absents de la configuration : ${details}`);
+  }
+  raw.teachers.providers = raw.teachers.providers.filter((p) => teachers.has(p.name));
+  raw.judges.providers = raw.judges.providers.filter((p) => judges.has(p.name));
+  raw.teachers.budget_usd = Number((ctx.config.budgetUsd * 0.6).toFixed(4));
+  raw.judges.budget_usd = Number((ctx.config.budgetUsd * 0.4).toFixed(4));
+  const path = classroomStateDir(ctx, "configs", `providers_${ctx.runId}.json`);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify(raw, null, 2), { encoding: "utf8", mode: 0o600 });
+  return path;
 }
 
 async function readJsonl<T>(path: string): Promise<T[]> {
@@ -239,15 +305,15 @@ async function phaseTeachers(ctx: PhaseCtx, problemsPath: string): Promise<strin
   const outDir = classroomStateDir(ctx, "datasets", "raw");
   await mkdir(outDir, { recursive: true });
   const outPath = join(outDir, `responses_run_${ctx.runId}.jsonl`);
-  const configPath = join(ctx.repoRoot, "classroom", "configs", "providers.example.json");
+  const configPath = await scopedProviderConfig(ctx);
   await runPython(ctx, "classroom/scripts/collect_teachers.py", [
     "--problems", problemsPath,
     "--config", configPath,
     "--out", outPath,
     "--limit", String(ctx.config.nProblems),
-  ]);
+  ], classroomProviderEnvironment());
   const responses = await readJsonl<{
-    id?: string; problem_id: string; teacher: string; content: string;
+    id?: string; problem_id: string; teacher: string; content?: string; answer?: string;
     latency_ms?: number; cost_usd?: number; error?: string | null;
   }>(outPath);
   let cost = 0;
@@ -260,7 +326,7 @@ async function phaseTeachers(ctx: PhaseCtx, problemsPath: string): Promise<strin
       runId: ctx.runId,
       problemId: r.problem_id,
       teacher: r.teacher,
-      content: r.content,
+      content: r.content ?? r.answer ?? "",
       latencyMs: r.latency_ms ?? null,
       costUsd: r.cost_usd ?? null,
       error: r.error ?? null,
@@ -285,7 +351,7 @@ async function phaseJudge(ctx: PhaseCtx, problemsPath: string, responsesPath: st
   const sftPath = join(filteredDir, `sft_dataset_run_${ctx.runId}.jsonl`);
   const pairsPath = join(filteredDir, `preference_pairs_run_${ctx.runId}.jsonl`);
   const judgmentsPath = join(rawDir, `judgments_run_${ctx.runId}.jsonl`);
-  const configPath = join(ctx.repoRoot, "classroom", "configs", "providers.example.json");
+  const configPath = await scopedProviderConfig(ctx);
   await runPython(ctx, "classroom/scripts/judge_filter.py", [
     "--problems", problemsPath,
     "--responses", responsesPath,
@@ -293,7 +359,7 @@ async function phaseJudge(ctx: PhaseCtx, problemsPath: string, responsesPath: st
     "--sft-out", sftPath,
     "--pairs-out", pairsPath,
     "--judgments-out", judgmentsPath,
-  ]);
+  ], classroomProviderEnvironment());
   const judgments = await readJsonl<{
     problem_id: string; response_id: string; judge: string;
     score: number; reasons?: string; raw?: Record<string, unknown>;
@@ -348,10 +414,27 @@ async function phaseTraining(
   emitPhaseEnd(ctx.runId, phase, t0);
 }
 
+async function preflightPod(ctx: PhaseCtx): Promise<void> {
+  emitLog(ctx.runId, "Prévalidation du GPU distant…");
+  let reachable = false;
+  try {
+    reachable = await ctx.pod.ping();
+  } catch {
+    reachable = false;
+  }
+  if (!reachable) {
+    throw new Error(
+      "GPU distant indisponible : connexion SSH refusée ou cible non joignable. " +
+      "Aucun appel enseignant ou juge n’a été lancé.",
+    );
+  }
+  emitLog(ctx.runId, "GPU distant joignable — pipeline autorisé.");
+}
+
 async function phaseEval(ctx: PhaseCtx, holdoutPath: string): Promise<void> {
   emitPhaseStart(ctx.runId, "eval");
   const t0 = Date.now();
-  const reportDir = join(ctx.repoRoot, "classroom", "reports");
+  const reportDir = classroomStateDir(ctx, "reports");
   await mkdir(reportDir, { recursive: true });
   const reportPath = join(reportDir, `eval_run_${ctx.runId}.md`);
   const handle = ctx.pod.evalLocal(holdoutPath, reportPath);
@@ -416,6 +499,13 @@ export function startClassroomRun(input: StartClassroomInput): ClassroomRun {
     };
 
     try {
+      // Un run avec entraînement ou évaluation distante ne doit pas dépenser le
+      // budget des enseignants/juges avant de découvrir que le GPU est
+      // injoignable. Le ping ne lit aucun secret et échoue fermé.
+      if (!input.config.skipTraining || !input.config.skipEval) {
+        await preflightPod(ctx);
+      }
+
       const { problemsPath, holdoutPath } = await phaseExtract(ctx);
       if (ctrl.signal.aborted) throw new Error("cancelled");
 

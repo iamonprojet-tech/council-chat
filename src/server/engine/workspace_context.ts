@@ -78,6 +78,15 @@ const ENGINE_READ_ONLY_TOOL_IDS: ReadonlySet<string> = new Set([
   "filesystem.search_files",
 ]);
 
+// Ces trois outils mutent uniquement le clone isolé du run. Leur confirmation
+// humaine est le patch final (jamais chaque écriture de fichier). Le registre
+// global reste fail-closed `requires_confirm=true` pour tous les autres usages.
+const ENGINE_PATCH_GATED_FILESYSTEM_TOOLS: ReadonlySet<string> = new Set([
+  "filesystem.write_file",
+  "filesystem.create_directory",
+  "filesystem.edit_file",
+]);
+
 export type EngineWorkspaceAccessMode = "READ_ONLY" | "WRITE";
 
 /** Bundle d'outils curé pour la boucle agentique du moteur (injecté via toolSpecs). */
@@ -92,7 +101,7 @@ export function buildEngineToolSpecs(accessMode: EngineWorkspaceAccessMode = "WR
       // = l'approbation du PATCH livré (Phase 4), pas des appels d'outils. On EXCLUT
       // donc les outils requires_confirm (sinon la boucle pause et le moteur, qui ne
       // gère pas la reprise, erre). Ils restent dispo en mode Agentique (pause→Bibi).
-      !e.requires_confirm,
+      (!e.requires_confirm || ENGINE_PATCH_GATED_FILESYSTEM_TOOLS.has(e.tool_id)),
   );
   // Tri selon l'ordre de priorité ENGINE_TOOL_IDS (write_file en tête).
   ready.sort((a, b) => ENGINE_TOOL_IDS.indexOf(a.tool_id) - ENGINE_TOOL_IDS.indexOf(b.tool_id));
@@ -427,12 +436,11 @@ export function prepareAgentWorkspace(
 export function buildWorkspaceSystemPrefix(ws: EngineWorkspace): string {
   return (
     `[Workspace] Tu travailles dans le dépôt git d'un projet boby, racine : ${ws.repoPath}\n` +
-    `Pour créer ou modifier des fichiers, utilise les outils filesystem.* (write_file, ` +
-    `create_directory, read_text_file, list_directory) avec des chemins ABSOLUS situés ` +
-    `SOUS ${ws.repoPath}. Ne tente jamais d'écrire hors de ce dossier (c'est bloqué). ` +
-    `Tu peux aussi chercher sur le web (tavily.search) et LIRE des issues/repos GitHub ` +
-    `(github.GITHUB_GET_AN_ISSUE, github.GITHUB_GET_REPOSITORY_CONTENT…) pour comprendre la ` +
-    `tâche. Tu travailles de façon AUTONOME (aucun outil ne demande de confirmation ici). ` +
+    `Utilise uniquement les outils effectivement fournis pour cette mission. Si des outils ` +
+    `filesystem.* sont fournis, leurs chemins doivent rester ABSOLUS et strictement SOUS ` +
+    `${ws.repoPath}. Si un outil de recherche web ou de lecture GitHub est fourni, tu peux ` +
+    `l'utiliser pour comprendre la tâche; son absence signifie qu'il n'est pas disponible. ` +
+    `Toute action sensible reste soumise aux contrôles et confirmations affichés par Boby. ` +
     `Relis tes fichiers (read_text_file) pour vérifier ta cohérence avant de conclure. Quand ` +
     `l'objectif est atteint, conclus en texte : le council relira ton diff et un humain ` +
     `l'approuvera avant livraison.`

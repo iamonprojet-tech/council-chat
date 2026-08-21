@@ -4281,3 +4281,107 @@ les six entrées du manifeste sont verts. SHA-256 de `MANIFEST.sha256` :
 protocole. La clé E2B n'est pas présente, donc E2B live reste également
 `NOT_RUN`. Aucun commit, push, déploiement, redémarrage, mutation de production
 ou label `STABLE` / `STABLE_CANDIDATE` n'est effectué par ce chantier.
+
+---
+
+## Session 16-août — audit direct de l'interface et fondation BOBY DEV OS
+
+**État de départ vérifié** : production inchangée au commit
+`9adb94b1a8e02924f0e608af95d129114c67fe45`; candidat de travail au commit
+`17705d1a386a7cad47dc5f8c1a9d37363ffb2809`, avec le lot de stabilisation non
+encore livré. L'audit navigateur a été exécuté sur un serveur de laboratoire
+isolé, sans secret réel et sans mutation de production.
+
+### Résultat de l'audit visuel
+
+Le thème ivoire/encre/argile est cohérent, mais les fonctions de développement
+restaient fragmentées entre Éditeur, Moteur, Réglages, Connecteurs et terminal.
+À 1280×720, le composer masquait une partie de l'accueil ; l'Éditeur ressemblait
+à un panneau isolé plutôt qu'à un environnement de mission ; Réglages accumulait
+des cartes et statuts tronqués ; le terminal du laboratoire disait honnêtement
+qu'il était désactivé. Le catalogue et l'administration MCP affichent désormais
+les états vides sans fabriquer de connexion.
+
+### Tranche candidate
+
+- une spécification mesurable est ajoutée dans `docs/spec/BOBY_DEV_OS_V1.md` ;
+- la navigation introduit **Studio** et renomme le moteur en **Missions** ;
+- le Studio regroupe les surfaces live Code, Missions et Outils MCP ;
+- une bande de vérité affiche projet, temps réel, agents réellement sains et
+  maintien du juge humain ;
+- aucun nouveau pouvoir serveur, contournement de confirmation ou connecteur
+  fictif n'est introduit.
+
+### Contrôles et limites
+
+Les preuves finales de compilation, tests, sécurité, couverture du diff, revue
+croisée et smoke de production seront inscrites après leur exécution. Le pod GPU
+ayant été déconnecté, toute évaluation qui en dépend reste `NOT_RUN` et ne peut
+pas être convertie en PASS. Le dépassement de Cursor, Devin ou Hermes est un
+objectif benchmarké, pas un verdict de cette tranche.
+
+## UPDATE 2026-08-17 — CAGE EXECUTOR WORKORDER : RETRAIT DE LA RELEASE, REPORT À UN LOT FUTUR
+
+### Décision
+
+L'implémentation Docker rootless de la **cage WorkOrder** est **retirée de cette
+release** et **reportée à un lot ultérieur**. Le retrait a été explicitement
+autorisé par le propriétaire, sous condition de preuve d'absence d'usage actif et
+de conservation du contrat fail-closed. Les deux conditions sont remplies.
+
+### Preuve d'absence d'usage produit actif (audit du graphe d'appels)
+
+- `EXECUTOR_CAGE_LIFECYCLE_WIRED` valait `false` en dur : `probeExecutorCage`
+  rendait **toujours** `{ ok: false, code: "lifecycle_unwired" }`.
+- Unique porte d'entrée produit : `startExecution` (`src/server/executor.ts`),
+  qui appelle `preflightExecutorCage` pour `isolation === "sandbox"` et refuse
+  **avant** la consommation one-shot de l'approbation.
+- Conséquence prouvée : `execute()` (non exportée) n'était jamais invoquée avec
+  `isolation === "sandbox"` ; `runExecutorInCage` n'avait donc aucun appelant
+  atteignable, ni depuis l'exécution, ni depuis la contre-revue.
+- Hors `executor.ts`, les seuls références à `executor_cage.ts` étaient des
+  tests (`executor_cage.test.ts`, `docker_mutation_boundary.test.ts`).
+
+### Ce qui a été retiré
+
+- `src/server/sandbox/executor_cage.ts` : probe Docker (version / rootless /
+  images agent et gateway / runtime), `runExecutorInCage`, `captureGitPointer`,
+  `assertGitPointerUnchanged`, `assertWorktreeWithinBudget`,
+  `ExecutorCageIntegrityError`, `EXECUTOR_CAGE_IMAGES`, `reviewerFor`, et toutes
+  les dépendances vers `docker-sandbox`, `sandbox_gateway` et `agent-builder`.
+- `src/server/executor.ts` : création du worktree sandbox, exécution en cage,
+  capture/quarantaine du diff sandbox, contre-revue en cage, et le préflight Git
+  sandbox qui suivait une garde de cage toujours fermée.
+
+### Ce qui est conservé (API minimale, contrat fail-closed inchangé)
+
+- `EXECUTOR_CAGE_LIFECYCLE_WIRED = false` (marqueur de release) ;
+- `probeExecutorCage` / `preflightExecutorCage`, qui rendent inconditionnellement
+  `lifecycle_unwired` — **sans branche, sans injection, sans chemin vers Docker** ;
+- le refus de `startExecution` pour `isolation === "sandbox"`, avec l'événement
+  d'audit `security.executor_cage_blocked` et l'approbation **non consommée** ;
+- `decideSandboxRun`, `getSandboxState`, `SandboxRunState`, `verificationPath` et
+  `resolveIsolation` : le tri d'un run sandbox déjà présent en base (héritage)
+  reste servi par l'API HTTP (`src/server/app.ts`).
+
+Le drapeau ne doit **pas** être basculé à `true` : sans implémentation, le
+recâblage devra réintroduire le code *et* ses tests, sous PR humaine, une fois la
+frontière lifecycle (lease + journal causal) réellement traversée.
+
+### Preuves ajoutées
+
+- `src/server/sandbox/executor_cage.test.ts` : refus inconditionnel pour chaque
+  exécutant, absence prouvée de tout symbole retiré et de tout chemin Docker
+  résiduel (`spawn`, `child_process`, `runInSandbox`, imports docker), absence de
+  branche dans le probe, et conservation des capacités actives exportées.
+- `src/server/jobs/docker_mutation_boundary.test.ts` : la frontière statique
+  n'exige plus un ordre de lignes mais l'**absence** de runner Docker dans le
+  module et l'**absence** d'appel de cage dans le chemin produit, le refus
+  précédant la consommation de l'approbation.
+- `src/server/executor_host_paths.test.ts` : les chemins hôte réels (profil
+  claude, annulation, délai dépassé, échec de processus, admissions fermées) et
+  la décision sur un run sandbox hérité (merge prouvé, refus anti-TOCTOU,
+  nettoyage prouvé) restent couverts par des effets observables.
+
+P0 (epoch / fence / journal / taint / quiescence) et l'artefact de production
+`WEB_RELEASE_PASS` sont inchangés par ce retrait.

@@ -45,6 +45,7 @@ interface EngineRun {
   created_at: string;
   finished_at: string | null;
   identity_badge?: string;
+  plan_preview?: string | null;
 }
 
 const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: string }> = {
@@ -69,6 +70,7 @@ export function EngineRunsPanel({
   conversationId,
   refreshTick = 0,
   onStarted,
+  embedded = false,
 }: {
   onClose: () => void;
   conversationId: string | null;
@@ -76,6 +78,8 @@ export function EngineRunsPanel({
   refreshTick?: number;
   /** Appelé après lancement d'un self-audit : l'App bascule sur la conversation. */
   onStarted?: (conversationId: string) => void;
+  /** Dans le Studio, le titre principal appartient au shell de mission. */
+  embedded?: boolean;
 }): React.ReactElement {
   const [runs, setRuns] = useState<EngineRun[]>([]);
   /** Missions en cours toutes conversations confondues (P1 #20). */
@@ -267,9 +271,15 @@ export function EngineRunsPanel({
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
-        </h1>
+        {embedded ? (
+          <h2 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
+          </h2>
+        ) : (
+          <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
+          </h1>
+        )}
         <div style={{ display: "flex", gap: 6 }}>
           <button
             className="ring-primary"
@@ -419,10 +429,20 @@ export function EngineRunsPanel({
                     <PauseCircle size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
                     Plan du conseil prêt — approuve pour lancer l'exécution.
                   </div>
+                  {run.plan_preview ? (
+                    <details open className="engine-plan-preview">
+                      <summary>Plan à juger</summary>
+                      <pre>{run.plan_preview}</pre>
+                    </details>
+                  ) : (
+                    <div className="wf-banner__err" role="alert">
+                      Plan illisible — approbation bloquée. Rafraîchis ou refuse ce run.
+                    </div>
+                  )}
                   <div className="wf-banner__actions">
                     <button
                       className="wf-banner__btn-approve"
-                      disabled={busy === run.id}
+                      disabled={busy === run.id || !run.plan_preview}
                       onClick={() => void decide(run, "approved")}
                     >
                       {busy === run.id ? (

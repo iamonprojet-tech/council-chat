@@ -6,6 +6,8 @@ import {
   Settings2, Search, Eraser, FlaskConical, Coins, Bell,
   Users, Bot, Crown, Brain, FolderOpen, Square, type LucideIcon,
 } from "lucide-react";
+import { isConnectorSelectable, selectableConnectorIds } from "../lib/connector_selection.ts";
+import { AppDialog } from "./AppDialog.tsx";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -57,6 +59,7 @@ export function Composer(props: Props): React.ReactElement {
   const [menuSearch, setMenuSearch] = useState("");
   const [menuIndex, setMenuIndex] = useState(0);
   const [dragActive, setDragActive] = useState(false);
+  const [pendingCostSend, setPendingCostSend] = useState<{ text: string; description: string } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeSuggestionRef = useRef<HTMLDivElement>(null);
 
@@ -164,6 +167,7 @@ export function Composer(props: Props): React.ReactElement {
         props.onCommand(cmd, args);
       }
       setText("");
+      setMenuType(null);
       return;
     }
 
@@ -180,7 +184,8 @@ export function Composer(props: Props): React.ReactElement {
       promptChars: t.length,
       historyChars: props.historyChars ?? 0,
     });
-    if (needsCostConfirmation(estimation) && !window.confirm(describeEstimate(estimation, mode))) {
+    if (needsCostConfirmation(estimation)) {
+      setPendingCostSend({ text: t, description: describeEstimate(estimation, mode) });
       return;
     }
 
@@ -247,10 +252,12 @@ export function Composer(props: Props): React.ReactElement {
     }
   };
 
-  const allOn = connectors.length > 0 && connectors.every((c) => selected.includes(c.id));
+  const selectableIds = selectableConnectorIds(connectors);
+  const allOn = selectableIds.length > 0 && selectableIds.every((id) => selected.includes(id));
   const selectedConnectors = connectors.filter((c) => selected.includes(c.id));
 
   return (
+    <>
     <div
       className={`composer ${dragActive ? "composer--drag-active" : ""}`}
       onDragEnter={handleDrag}
@@ -307,14 +314,17 @@ export function Composer(props: Props): React.ReactElement {
         {connectors.map((c) => {
           const on = selected.includes(c.id);
           const ko = c.health ? !c.health.ok : false;
+          const selectable = isConnectorSelectable(c);
           return (
             <button
               key={c.id}
-              className={`chip ${on ? "chip--on" : ""} ${ko ? "chip--ko" : ""}`}
+              className={`chip ${on ? "chip--on" : ""} ${!selectable ? "chip--ko" : ""}`}
               title={c.health?.detail ?? "santé non vérifiée"}
               onClick={() => props.onToggle(c.id)}
+              disabled={!selectable}
+              aria-pressed={on}
             >
-              <span className="chip__dot">{ko ? "○" : "●"}</span>@{c.displayName}
+              <span className="chip__dot" aria-hidden="true">{on ? "✓" : ko ? "!" : "·"}</span>@{c.displayName}
             </button>
           );
         })}
@@ -430,5 +440,20 @@ export function Composer(props: Props): React.ReactElement {
         {selected.length === 0 && " · sélectionne au moins une IA ou lance une commande"}
       </div>
     </div>
+    <AppDialog
+      open={pendingCostSend !== null}
+      title="Confirmer le coût estimé"
+      description={pendingCostSend?.description}
+      confirmLabel="Envoyer"
+      onCancel={() => setPendingCostSend(null)}
+      onConfirm={() => {
+        const pending = pendingCostSend;
+        if (!pending) return;
+        props.onSend(pending.text);
+        setText("");
+        setPendingCostSend(null);
+      }}
+    />
+    </>
   );
 }

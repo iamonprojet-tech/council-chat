@@ -26,6 +26,7 @@ import {
   getConvServerState,
   listConvServerStates,
   setConvServerState,
+  getExistingFilesystemAdapter,
   getOrCreateFilesystemAdapter,
 } from "./state.ts";
 import { TavilyAdapter } from "./adapters/tavily.ts";
@@ -42,8 +43,10 @@ import { NpmLocalAdapter } from "./adapters/npm_local.ts";
 import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
 import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
-import { listReadyMcpExternalServerIds } from "../external/registry_table.ts";
-import { getEntry } from "./tools_registry.ts";
+import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/callable.ts";
+import { listMcpExternalServers, listReadyMcpExternalServerIds, toMcpExternalServerId } from "../external/registry_table.ts";
+import { getEntry, listAll, setInstallStatus } from "./tools_registry.ts";
+import { rawToolNameFromRegistryId } from "../external/discovery.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -54,6 +57,14 @@ import type {
 } from "./types.ts";
 
 const ADAPTERS = new Map<McpServerId, ToolAdapter>();
+
+function demoteBuiltinServer(serverId: string): void {
+  for (const entry of listAll()) {
+    if (entry.source === "builtin" && entry.server_id === serverId && entry.install_status === "ready") {
+      setInstallStatus(entry.tool_id, "pending");
+    }
+  }
+}
 
 interface ReceiptGuardedGatewayContext {
   conversationId: string;
@@ -256,8 +267,15 @@ ADAPTERS.set("e2b_sandbox" as McpServerId, new E2BSandboxAdapter());
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
  * Pour les autres servers, retourne le singleton global ADAPTERS.
  */
+function requiresPreprovisionedFilesystemAdapter(conversationId: string): boolean {
+  return conversationId.startsWith("engine:") || conversationId.startsWith("workflow:");
+}
+
 function resolveAdapter(server: McpServerId, conversationId: string): ToolAdapter | undefined {
   if (server === "filesystem") {
+    if (requiresPreprovisionedFilesystemAdapter(conversationId)) {
+      return getExistingFilesystemAdapter(conversationId);
+    }
     return getOrCreateFilesystemAdapter(conversationId);
   }
   return ADAPTERS.get(server);
@@ -281,7 +299,9 @@ export async function connectServer(
 ): Promise<{ ok: boolean; error?: string }> {
   // PR-ISO : pour filesystem, le conv_id détermine quel subprocess on adresse.
   const adapter = server === "filesystem"
-    ? getOrCreateFilesystemAdapter(conversationId)
+    ? conversationId && requiresPreprovisionedFilesystemAdapter(conversationId)
+      ? getExistingFilesystemAdapter(conversationId)
+      : getOrCreateFilesystemAdapter(conversationId)
     : ADAPTERS.get(server);
   if (!adapter) return { ok: false, error: `unknown server "${server}"` };
   return adapter.connect(config);
@@ -399,6 +419,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   if (!adapter.isConnected()) {
     const conn = await adapter.connect();
     if (!conn.ok) {
+      demoteBuiltinServer(serverName);
       const r = {
         ok: false,
         error: `connect failed: ${conn.error ?? "unknown"}`,
@@ -418,6 +439,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   } catch (err) {
     result = { ok: false, error: `adapter exception: ${(err as Error).message}` };
   }
+  if (!result.ok && !adapter.isConnected()) demoteBuiltinServer(serverName);
 
   const r = {
     ...result,
@@ -445,6 +467,18 @@ async function callExternalMcpTool(
     };
     auditComplete(req, r, Date.now() - t0);
     return { status: 404, body: r };
+  }
+
+  const allowed = allowExternalMcpDispatch(req.tool, serverName);
+  if (!allowed.ok) {
+    const r = {
+      ok: false,
+      error: allowed.error,
+      server: req.server,
+      tool: req.tool,
+    };
+    auditComplete(req, r, Date.now() - t0);
+    return { status: 403, body: r };
   }
 
   const state = getConvServerState(req.conversationId, req.server);
@@ -488,12 +522,48 @@ export function getServerStatus(conversationId: string): ServerStatus[] {
   for (const id of ADAPTERS.keys()) {
     const adapter = ADAPTERS.get(id)!;
     const conv = states[id] ?? { enabled: false, grantedScopes: [] };
+    const readyEntries = listAll().filter(
+      (entry) => entry.server_id === id && entry.install_status === "ready",
+    );
+    const tools = readyEntries.map((entry) => ({
+      name: entry.tool_id,
+      description: entry.description,
+      requiredScopes: entry.required_scopes,
+    }));
+    // Un adapter peut se déclarer connecté après un simple no-op ou la seule
+    // présence d'une clé. L'UI ne dit « callable » que si la source de vérité
+    // registry contient au moins un outil réellement promu READY.
+    const connected = adapter.isConnected() && tools.length > 0;
     out.push({
       id,
-      connected: adapter.isConnected(),
+      connected,
       enabledForConv: conv.enabled,
       grantedScopes: conv.grantedScopes,
-      tools: adapter.listTools(),
+      tools,
+      call_state: connected && tools.length > 0 ? "callable" : "NOT_SUPPORTED",
+    });
+  }
+  for (const ext of listMcpExternalServers()) {
+    const id = toMcpExternalServerId(ext.id);
+    const conv = states[id] ?? { enabled: false, grantedScopes: [] };
+    const callable = isExternalMcpCallable(ext);
+    const tools = callable
+      ? listAll()
+        .filter((e) => e.server_id === id && e.install_status === "ready")
+        .map((e) => ({
+          name: rawToolNameFromRegistryId(id, e.tool_id),
+          description: e.description,
+          requiredScopes: e.required_scopes,
+        }))
+      : [];
+    out.push({
+      id: id as McpServerId,
+      connected: callable,
+      enabledForConv: callable ? conv.enabled : false,
+      grantedScopes: conv.grantedScopes,
+      tools,
+      lastError: ext.last_error ?? undefined,
+      call_state: callable ? "callable" : "NOT_SUPPORTED",
     });
   }
   return out;

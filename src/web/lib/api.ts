@@ -19,10 +19,20 @@ async function readJson<T>(r: Response): Promise<T> {
   }
   return parsed as T;
 }
-async function jget<T>(url: string): Promise<T> {
-  return readJson<T>(await fetch(url, { credentials: "same-origin" }));
+export const WHOAMI_TIMEOUT_MS = 8_000;
+
+async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
+  const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  try {
+    return await readJson<T>(await fetch(url, { credentials: "same-origin", signal }));
+  } catch (err) {
+    if (timeoutMs && err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      return { error: `délai dépassé après ${timeoutMs} ms`, httpStatus: 504, timed_out: true } as T;
+    }
+    throw err;
+  }
 }
-async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<T> {
+async function jpost<T>(url: string, body?: unknown, idemKey?: string, timeoutMs?: number): Promise<T> {
   // Sans corps, on N'ENVOIE PAS `content-type: application/json` : Fastify
   // rejette alors la requête en 400 FST_ERR_CTP_EMPTY_JSON_BODY avant même
   // d'atteindre le handler. C'était la cause des « Test échoué » sur
@@ -31,20 +41,45 @@ async function jpost<T>(url: string, body?: unknown, idemKey?: string): Promise<
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (idemKey) headers["idempotency-key"] = idemKey;
-  return readJson<T>(
-    await fetch(url, {
-      method: "POST",
-      headers,
-      credentials: "same-origin",
-      body: body === undefined ? undefined : JSON.stringify(body),
-    }),
-  );
+  try {
+    return readJson<T>(
+      await fetch(url, {
+        method: "POST",
+        headers,
+        credentials: "same-origin",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+      }),
+    );
+  } catch (err) {
+    if (timeoutMs && err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError")) {
+      return {
+        ok: false,
+        error: `délai dépassé après ${timeoutMs} ms`,
+        httpStatus: 504,
+        timed_out: true,
+      } as T;
+    }
+    throw err;
+  }
 }
 
 async function jpatch<T>(url: string, body: unknown): Promise<T> {
   return readJson<T>(
     await fetch(url, {
       method: "PATCH",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+async function jdelete<T>(url: string, body: unknown): Promise<T> {
+  return readJson<T>(
+    await fetch(url, {
+      method: "DELETE",
       headers: { "content-type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify(body),
@@ -63,6 +98,9 @@ export interface GenerateResult {
   row?: { id: string; status: string };
   errors?: string[];
   raw?: string;
+  error?: string;
+  httpStatus?: number;
+  timed_out?: boolean;
 }
 
 export interface StartResult {
@@ -92,8 +130,26 @@ export interface Settings {
 
 export const api = {
   // --- Auth ---
-  whoami: () =>
-    jget<{ authenticated: boolean; sessionId?: string; expiresAt?: string }>("/api/auth/whoami"),
+  whoami: async () => {
+    try {
+      return await jget<{
+        authenticated: boolean;
+        sessionId?: string;
+        expiresAt?: string;
+        timed_out?: boolean;
+        network_error?: boolean;
+        error?: string;
+        httpStatus?: number;
+      }>("/api/auth/whoami", WHOAMI_TIMEOUT_MS);
+    } catch (err) {
+      return {
+        authenticated: false,
+        httpStatus: 0,
+        network_error: true,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
   login: (token: string) =>
     jpost<{ ok: boolean; error?: string; message?: string }>("/api/auth/login", { token }),
   logout: () => jpost<{ ok: boolean }>("/api/auth/logout"),
@@ -159,7 +215,7 @@ export const api = {
     executor?: string;
     connectorId?: string;
     isolation?: "host" | "sandbox";
-  }) => jpost<GenerateResult>("/api/workorder", body),
+  }) => jpost<GenerateResult>("/api/workorder", body, undefined, 120_000),
   /** Diff RÉEL produit par un run sandbox, en attente de décision. */
   sandboxResult: (runId: string) =>
     jget<{
@@ -183,13 +239,15 @@ export const api = {
   decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
     jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
   runExecutor: (workOrderId: string) =>
-    jpost<StartResult>("/api/executor/run", { workOrderId }, newIdemKey()),
+    jpost<StartResult>("/api/executor/run", { workOrderId }, newIdemKey(), 30_000),
   cancelExecutor: (runId: string) =>
     jpost<{ ok: boolean; error?: string }>("/api/executor/cancel", { runId }, newIdemKey()),
 
   settings: () => jget<Settings>("/api/settings"),
   addAllowedRoot: (path: string) =>
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
+  removeAllowedRoot: (path: string) =>
+    jdelete<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   setAutoVerify: (enabled: boolean) =>
     jpost<{ ok: boolean; autoVerify: boolean }>("/api/settings/auto-verify", { enabled }),
   saveWorkOrderDraft: (draft: WorkOrderDraft) =>
@@ -211,14 +269,11 @@ export const api = {
       }>;
     }>("/api/mcp/servers"),
 
-  // Codex MCP servers management
-  listMcpServers: () => jget<{ servers: import("./types.ts").McpServer[] }>("/api/mcp/servers"),
+  // Admin MCP externe : alias exclusif. GET /api/mcp/servers = runtime built-in.
+  listMcpServers: () =>
+    jget<import("./types.ts").McpExternalServerList>("/api/mcp/external/servers"),
   addMcpServer: (body: { name: string; transport: "http" | "stdio"; endpoint: string; auth_token?: string }) =>
-    jpost<{ ok: boolean; server: import("./types.ts").McpServer }>("/api/mcp/servers", body),
-  // Forme RÉELLE renvoyée par le serveur (cf mcp/external/routes.ts). Le type
-  // annonçait `{ health: { ok, detail } }`, un objet que le backend n'a jamais
-  // envoyé : lire `res.health.detail` levait une TypeError et le toast de
-  // succès ne s'affichait jamais (audit UI 2026-08-10, P4 #23).
+    jpost<{ ok: boolean; server: import("./types.ts").McpServer }>("/api/mcp/external/servers", body),
   testMcpServer: (id: string) =>
     jpost<{
       ok: boolean;
@@ -228,15 +283,15 @@ export const api = {
       elapsed_ms?: number;
       timed_out?: boolean;
       httpStatus?: number;
-    }>(`/api/mcp/servers/${id}/test`),
-  // Le chemin appelé était `/refresh`, la route s'appelle `/refresh-tools` :
-  // le bouton « Actualiser » partait en 404 sans rien dire.
+    }>(`/api/mcp/external/servers/${id}/test`),
   refreshMcpTools: (id: string) =>
     jpost<{ ok: boolean; error?: string; httpStatus?: number; discovery?: { count?: number } }>(
-      `/api/mcp/servers/${id}/refresh-tools`,
+      `/api/mcp/external/servers/${id}/refresh-tools`,
     ),
   deleteMcpServer: async (id: string) =>
-    readJson<{ ok: boolean }>(await fetch(`/api/mcp/servers/${id}`, { method: "DELETE", credentials: "same-origin" })),
+    readJson<{ ok: boolean }>(
+      await fetch(`/api/mcp/external/servers/${id}`, { method: "DELETE", credentials: "same-origin" }),
+    ),
 
   // Legacy API keys — fix cross-audit Codex : on liste TOUT le registry,
   // l'UI filtre par install_status pour montrer ready ET pending.
@@ -244,7 +299,15 @@ export const api = {
   listPendingTools: () => jget<{ tools: import("./types.ts").ToolRegistryItem[] }>("/api/tools/registry?status=pending"),
   setToolCredential: (service_name: string, field_name: string, value: string) =>
     jpost<{ ok: boolean }>("/api/tools/credentials", { service_name, field_name, value }),
-  testToolService: (service_name: string) => jpost<{ ok: boolean; detail?: string }>(`/api/tools/test/${service_name}`),
+  deleteToolCredentials: (service_name: string, field_name?: string) =>
+    jdelete<{ ok: boolean; deleted?: number; error?: string; httpStatus?: number }>(
+      "/api/tools/credentials",
+      field_name ? { service_name, field_name } : { service_name },
+    ),
+  testToolService: (service_name: string) =>
+    jpost<{ ok: boolean; detail?: string; verified?: boolean; probe_verified?: boolean }>(
+      `/api/tools/test/${service_name}`,
+    ),
 
   // Kimi Projects lifecycle
   listProjectTemplates: () => jget<{ templates: import("./types.ts").ProjectTemplate[] }>("/api/projects/templates"),
@@ -293,5 +356,15 @@ export const api = {
   // Connectors Marketplace
   marketplace: () => jget<{ ok: boolean; marketplace: any[] }>("/api/connectors/marketplace"),
   installMarketplaceConnector: (id: string, body: { api_key?: string; mcp_url?: string }) =>
-    jpost<{ ok: boolean; message?: string }>("/api/connectors/marketplace/install/" + id, body),
+    jpost<{
+      ok: boolean;
+      message?: string;
+      error?: string;
+      adapter_error?: string;
+      tools_installed?: number;
+      status?: string;
+    }>(
+      "/api/connectors/marketplace/install/" + id,
+      body,
+    ),
 };

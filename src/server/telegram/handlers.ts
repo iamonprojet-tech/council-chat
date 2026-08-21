@@ -4,6 +4,7 @@
 //   /start        — message de bienvenue + chat_id (debug)
 //   /status       — état système (uptime, active runs, queue)
 //   /jobs         — N derniers jobs (avec status)
+//   /resume <id>  — reprend explicitement un job FROZEN
 //   /help         — liste les commandes
 //
 // Callbacks supportés (boutons inline) :
@@ -19,9 +20,26 @@ import {
 import type { TelegramClient } from "./client.ts";
 import { isChatAllowed, isApprovalActorAllowed } from "./auth.ts";
 import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
-import { decideApproval, getApproval, listRecentApprovals } from "./approvals.ts";
-import { createJob, listJobEvents, listRecentJobs } from "../jobs/store.ts";
-import { onApprovalDecided } from "../jobs/telegram-bridge.ts";
+import { decideApproval, getApproval, listRecentApprovals, type Approval } from "./approvals.ts";
+import {
+  createJob,
+  getJob,
+  listJobEvents,
+  listRecentJobs,
+  resumeFrozenJob,
+} from "../jobs/store.ts";
+import { describeApprovalAction } from "../jobs/telegram-bridge.ts";
+import {
+  approvalReceiptKey,
+  getApplication,
+  recordApplicationIntent,
+} from "../jobs/approval_application.ts";
+import {
+  applyApprovalDecision,
+  clearApprovalKeyboard,
+} from "../jobs/approval_reconcile.ts";
+import { invalidateDegradationCache } from "../health/degradation.ts";
+import { clearAllAdvanceState, revokeQuarantineAck } from "../jobs/quarantine.ts";
 import { handleConversationalMessage } from "./conversational.ts";
 import { handleCouncilCommand } from "./council.ts";
 import { clearChatHistory } from "./history.ts";
@@ -90,6 +108,7 @@ async function handleMessage(
         "Commandes disponibles :\n" +
         "/status — état système\n" +
         "/jobs — derniers jobs en cours\n" +
+        "/resume <id> — reprendre un job FROZEN avec de nouvelles approvals\n" +
         "/approvals — approvals en attente\n" +
         "/budget — coût agent aujourd'hui vs cap\n" +
         "/council <question> — lance claude + codex en parallèle\n" +
@@ -172,6 +191,51 @@ async function handleMessage(
     return;
   }
 
+  if (text.startsWith("/resume")) {
+    const match = /^\/resume\s+([A-Za-z0-9_-]{4,128})$/.exec(text);
+    if (!match) {
+      await client.sendMessage({
+        chat_id: chatId,
+        text: "Usage : /resume <id complet ou préfixe unique>",
+      });
+      return;
+    }
+    if (
+      !msg.from ||
+      !isApprovalActorAllowed({
+        chatType: msg.chat.type,
+        userId: msg.from.id,
+        chatId,
+      })
+    ) {
+      await client.sendMessage({ chat_id: chatId, text: "Reprise non autorisée." });
+      return;
+    }
+    const token = match[1]!;
+    let job = getJob(token);
+    if (!job) {
+      const matches = listRecentJobs(200).filter((candidate) =>
+        candidate.id.startsWith(token)
+      );
+      if (matches.length !== 1) {
+        await client.sendMessage({
+          chat_id: chatId,
+          text: matches.length === 0
+            ? "Job introuvable."
+            : "Préfixe ambigu : utilise l'id complet.",
+        });
+        return;
+      }
+      job = matches[0]!;
+    }
+    resumeFrozenJob(job.id, `telegram:${msg.from.id}`);
+    await client.sendMessage({
+      chat_id: chatId,
+      text: `Job ${job.id.slice(0, 8)} repris en PENDING. Une nouvelle approval sera créée.`,
+    });
+    return;
+  }
+
   if (text.startsWith("/approvals")) {
     const pending = listRecentApprovals({ status: "pending", limit: 5 });
     if (pending.length === 0) {
@@ -248,9 +312,57 @@ async function handleCallback(
     return;
   }
   if (approval.status !== "pending") {
+    // Une approval consommée n'est PAS forcément une approval appliquée : entre
+    // `decideApproval` et la transition du job il y a deux transactions, donc
+    // une fenêtre de crash. L'état durable de réconciliation dit laquelle des
+    // deux situations on a sous les yeux — et rattrape la mauvaise, une fois.
+    await reconcileDecidedApproval(approval, parsed.decision, cb.id, client, {
+      chatId,
+      messageId: msgId,
+    });
+    return;
+  }
+
+  // PRÉ-VALIDATION, avant toute écriture. Rien n'est consommé si la décision
+  // ne peut pas s'appliquer : l'approval reste `pending`, les boutons restent
+  // en place, et l'utilisateur reçoit la raison exacte.
+  const verdict = describeApprovalAction(approval, parsed.decision);
+  if (!verdict.ok) {
+    insertAuditEvent("telegram.approval_refused", `telegram:${cb.from.id}`, {
+      approval_id: parsed.approvalId,
+      decision: parsed.decision,
+      code: verdict.code,
+      job_id: verdict.jobId,
+    });
     await client.answerCallbackQuery({
       callback_query_id: cb.id,
-      text: `Déjà décidée (${approval.status})`,
+      text: `Refusé : ${verdict.reason}`,
+      show_alert: true,
+    });
+    return;
+  }
+
+  // INTENTION DURABLE, écrite AVANT de consommer l'approval. C'est elle qui
+  // rend l'application rattrapable : sans elle, un crash — ou un simple refus —
+  // laissait une approval brûlée que plus rien ne pouvait rejouer.
+  try {
+    recordApplicationIntent({
+      approvalId: parsed.approvalId,
+      decision: parsed.decision,
+      jobId: verdict.jobId,
+      target: verdict.target,
+      receiptKey: approvalReceiptKey(approval),
+    });
+  } catch (err) {
+    insertAuditEvent("telegram.approval_refused", `telegram:${cb.from.id}`, {
+      approval_id: parsed.approvalId,
+      decision: parsed.decision,
+      code: "application_conflict",
+      job_id: verdict.jobId,
+    });
+    await client.answerCallbackQuery({
+      callback_query_id: cb.id,
+      text: `Refusé : ${(err instanceof Error ? err.message : String(err)).slice(0, 150)}`,
       show_alert: true,
     });
     return;
@@ -267,28 +379,100 @@ async function handleCallback(
     });
     return;
   }
-  // Câblage pipeline : si l'approval correspond à un job boby (subject
-  // préfixé "boby-job:"), avance le state machine.
-  try {
-    onApprovalDecided(parsed.approvalId, parsed.decision);
-  } catch (err) {
+
+  // Application. Un échec ici n'est plus avalé : ni les boutons ne sont
+  // retirés, ni « enregistré » n'est annoncé — et l'échec est DURABLE, donc
+  // rattrapable au clic suivant comme au prochain démarrage.
+  const applied = applyApprovalDecision(parsed.approvalId);
+  if (!applied.ok) {
     insertAuditEvent("telegram.bridge_failed", "system", {
       approval_id: parsed.approvalId,
-      error: err instanceof Error ? err.message : String(err),
+      job_id: verdict.jobId,
+      decision: parsed.decision,
+      code: applied.code,
+      error: applied.failure,
     });
+    await client.answerCallbackQuery({
+      callback_query_id: cb.id,
+      text: `Décision enregistrée mais NON appliquée : ${applied.failure.slice(0, 120)}`,
+      show_alert: true,
+    });
+    return;
   }
 
-  // Met à jour le message d'origine : enlève les boutons + affiche la décision.
-  await client.editMessageText({
-    chat_id: chatId,
-    message_id: msgId,
+  // Succès : le clavier est retiré, et son retrait est un FAIT DURABLE. Un
+  // échec réseau ici ne remet pas l'application en cause — mais il ne doit pas
+  // non plus laisser un clavier vivant sur une approval consommée, donc il est
+  // annoncé et retenté (clic suivant, ou rattrapage au démarrage).
+  const cleared = await clearApprovalKeyboard(parsed.approvalId, {
+    client,
+    target: { chatId, messageId: msgId },
     text:
       `Approval ${parsed.approvalId} — ${approval.subject}\n` +
       `décision: ${parsed.decision.toUpperCase()} par ${cb.from.username ?? cb.from.id}`,
   });
   await client.answerCallbackQuery({
     callback_query_id: cb.id,
-    text: `${parsed.decision} enregistré`,
+    text: cleared
+      ? `${parsed.decision} enregistré`
+      : `${parsed.decision} appliqué — clavier non retiré, nouvel essai au prochain clic`,
+    show_alert: !cleared,
+  });
+}
+
+/**
+ * Clic sur une approval DÉJÀ décidée. Quatre cas, quatre réponses distinctes —
+ * là où l'ancienne version répondait invariablement « Déjà décidée », y compris
+ * quand la décision n'avait jamais produit le moindre effet.
+ */
+async function reconcileDecidedApproval(
+  approval: Approval,
+  decision: ApprovalDecision,
+  callbackId: string,
+  client: TelegramClient,
+  target: { chatId: number; messageId: number },
+): Promise<void> {
+  const application = getApplication(approval.id);
+  if (!application) {
+    // Décision antérieure à ce registre : rien à rattraper, et surtout rien à
+    // réappliquer à l'aveugle.
+    await client.answerCallbackQuery({
+      callback_query_id: callbackId,
+      text: `Déjà décidée (${approval.status})`,
+      show_alert: true,
+    });
+    return;
+  }
+  // Une reprise n'a de sens que sur la MÊME décision et le MÊME reçu.
+  if (application.decision !== decision || application.receiptKey !== approvalReceiptKey(approval)) {
+    await client.answerCallbackQuery({
+      callback_query_id: callbackId,
+      text:
+        `Décidée (${application.decision}) — ` +
+        "ce bouton ne correspond pas à la décision enregistrée",
+      show_alert: true,
+    });
+    return;
+  }
+  const applied = applyApprovalDecision(approval.id);
+  if (!applied.ok) {
+    await client.answerCallbackQuery({
+      callback_query_id: callbackId,
+      text: `Toujours NON appliquée : ${applied.failure.slice(0, 120)}`,
+      show_alert: true,
+    });
+    return;
+  }
+  // Le clavier est encore vivant, sinon ce clic n'existerait pas : on le retire
+  // maintenant, et on retente s'il résiste.
+  const cleared = await clearApprovalKeyboard(approval.id, { client, target });
+  const wasAlready = applied.alreadyApplied && application.state === "applied";
+  await client.answerCallbackQuery({
+    callback_query_id: callbackId,
+    text: wasAlready
+      ? `Déjà appliquée (${application.decision})`
+      : `Décision ${application.decision} rattrapée et appliquée`,
+    show_alert: !cleared || wasAlready,
   });
 }
 
