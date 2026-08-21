@@ -23,7 +23,7 @@ import {
   closeTerminalSession,
   createSandboxInputGuard,
 } from "../services/terminal_pty.ts";
-import { insertAuditEvent } from "../db.ts";
+import { auditSid, insertAuditEvent } from "../db.ts";
 
 // Doit matcher SESSION_COOKIE de src/server/app.ts.
 const SESSION_COOKIE = "hermes_session";
@@ -75,7 +75,8 @@ export function registerTerminalRoutes(
   // -------------------------------------------------------------------------
   app.post("/api/terminal/sessions", async (req: FastifyRequest, reply: FastifyReply) => {
     const body = (req.body ?? {}) as { cwd?: string; cols?: number; rows?: number };
-    const actor = req.cookies?.[SESSION_COOKIE] ?? "user";
+    // Cet `actor` part dans audit_events (terminal_pty.ts) : jamais le cookie brut.
+    const actor = auditSid(req.cookies?.[SESSION_COOKIE] ?? "user");
     try {
       const sess = createTerminalSession({
         cwd: body.cwd,
@@ -117,7 +118,8 @@ export function registerTerminalRoutes(
       return;
     }
 
-    const actor = req.cookies?.[SESSION_COOKIE] ?? "user";
+    // Cet `actor` part dans audit_events (terminal_pty.ts) : jamais le cookie brut.
+    const actor = auditSid(req.cookies?.[SESSION_COOKIE] ?? "user");
     let closed = false;
     const inputGuard = createSandboxInputGuard();
 
