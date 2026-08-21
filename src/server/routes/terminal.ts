@@ -41,6 +41,12 @@ const SESSION_COOKIE = "hermes_session";
 interface TerminalRouteDeps {
   isAuthed: (req: FastifyRequest) => boolean;
   originAllowed: (origin: string | undefined) => boolean;
+  /**
+   * Enregistre la socket auprès du registre de app.ts pour qu'une révocation de
+   * session la ferme. Sans ça, /ws/terminal — dont la session n'est vérifiée
+   * qu'à l'upgrade — survivrait à la révocation comme /ws le faisait.
+   */
+  trackAuthedSocket: (socket: WebSocket, sid: string) => void;
 }
 
 export function registerTerminalRoutes(
@@ -117,7 +123,9 @@ export function registerTerminalRoutes(
       return;
     }
 
-    const actor = req.cookies?.[SESSION_COOKIE] ?? "user";
+    const sid = req.cookies?.[SESSION_COOKIE] ?? "";
+    if (sid) deps.trackAuthedSocket(socket, sid);
+    const actor = sid || "user";
     let closed = false;
     const inputGuard = createSandboxInputGuard();
 

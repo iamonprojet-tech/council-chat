@@ -1960,6 +1960,21 @@ export function getAuthSession(id: string, slideTtlSeconds = 12 * 3600): AuthSes
 }
 
 /**
+ * Validité d'une session SANS glissement du TTL. `getAuthSession` prolonge
+ * `expires_at` de 12 h à chaque appel : s'en servir pour une revérification
+ * PÉRIODIQUE (heartbeat WebSocket) maintiendrait la session vivante à l'infini
+ * — le filet censé faire respecter l'expiration l'annulerait.
+ */
+export function isAuthSessionActive(id: string): boolean {
+  const r = db
+    .prepare(
+      "SELECT 1 FROM auth_sessions WHERE id = ? AND revoked_at IS NULL AND expires_at >= ?",
+    )
+    .get(id, now());
+  return r !== undefined;
+}
+
+/**
  * AH4 : on marque `revoked_at` au lieu de DELETE pour garder une trace
  * audit. Le pruning supprimera la ligne plus tard.
  */
