@@ -34,6 +34,7 @@ import {
   getWorkOrder,
   auditSid,
   insertAuditEvent,
+  isAuthSessionActive,
   insertMessage,
   insertProjectWorkOrder,
   listActiveAuthSessions,
@@ -730,6 +731,39 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // --- Diffusion WebSocket -------------------------------------------------
   const clients = new Set<WebSocket>();
+  // Registre de TOUTE socket authentifiée -> sa session. Distinct de `clients`,
+  // qui ne sert qu'à `broadcast` et ne doit pas recevoir les sockets terminal.
+  // /ws/terminal souffre du même défaut que /ws — session vérifiée au seul
+  // upgrade — et doit donc être fermée par la même révocation.
+  const authedSockets = new Map<WebSocket, string>();
+
+  /** Enregistre une socket authentifiée et la retire d'elle-même à sa fermeture. */
+  function trackAuthedSocket(ws: WebSocket, sid: string): void {
+    authedSockets.set(ws, sid);
+    ws.on("close", () => authedSockets.delete(ws));
+  }
+
+  /**
+   * Ferme les WebSockets d'une session révoquée. `isAuthed` n'est évalué qu'à
+   * l'upgrade : sans cette fermeture active, une socket ouverte survivait à la
+   * révocation ET à la déconnexion, continuait de recevoir tout le flux de
+   * `broadcast` (qui ne filtre par aucune session) et de traiter les commandes
+   * entrantes, alors que le même cookie était refusé en HTTP (mesuré 2026-08-21).
+   * Renvoie le nombre de sockets fermées.
+   */
+  function closeSocketsForSid(sid: string): number {
+    let closed = 0;
+    for (const [ws, owner] of authedSockets) {
+      if (owner !== sid) continue;
+      try {
+        ws.close(1008, "session révoquée");
+      } catch {
+        /* socket déjà morte : purgée au close */
+      }
+      closed += 1;
+    }
+    return closed;
+  }
   function broadcast(event: ServerEvent): void {
     const data = JSON.stringify(event);
     for (const ws of clients) {
@@ -755,6 +789,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // proxies sans polluer le flux applicatif. `unref()` pour ne pas retenir le
   // process (tests, arrêt propre).
   const wsPing = setInterval(() => {
+    // Filet pour ce que la fermeture active ne couvre pas : expiration du TTL.
+    // Une lecture par socket toutes les 25 s — délibérément PAS à chaque trame
+    // reçue : le driver SQLite est synchrone, un contrôle par trame offrirait à
+    // une socket authentifiée un levier d'amplification.
+    // isAuthSessionActive et NON getAuthSession : ce dernier fait glisser
+    // expires_at de 12 h à chaque appel, donc une socket ouverte prolongerait sa
+    // session indéfiniment et ce filet annulerait l'expiration au lieu de la
+    // faire respecter.
+    for (const [ws, sid] of authedSockets) {
+      if (isAuthSessionActive(sid)) continue;
+      try { ws.close(1008, "session expirée"); } catch { /* déjà morte */ }
+    }
     for (const ws of clients) {
       try { ws.ping(); } catch { /* socket déjà morte : purgée au close */ }
     }
@@ -774,8 +820,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       socket.close(1008, "non authentifié");
       return;
     }
-    const wsSid = auditSid(req.cookies?.[SESSION_COOKIE] ?? "?");
+    const sid = req.cookies?.[SESSION_COOKIE] ?? "?";
+    // Deux valeurs distinctes, et les confondre est SILENCIEUX : le registre doit
+    // garder le sid RÉEL (c'est à lui que closeSocketsForSid compare), la clé de
+    // rate-limit et d'audit doit être l'empreinte. La fusion automatique de ces
+    // deux correctifs produit l'inverse et ferme zéro socket.
+    const wsSid = auditSid(sid);
     clients.add(socket);
+    trackAuthedSocket(socket, sid);
     socket.on("message", async (raw: Buffer) => {
       let payload: unknown;
       try {
@@ -889,6 +941,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const sid = req.cookies?.[SESSION_COOKIE];
     if (sid) {
       revokeAuthSession(sid);
+      closeSocketsForSid(sid);
       insertAuditEvent("auth.logout", auditSid(sid), {});
       insertAuditEvent("auth.session.closed", auditSid(sid), { reason: "logout" });
     }
@@ -967,6 +1020,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!target) return reply.code(404).send({ error: "session introuvable" });
     revokeAuthSession(target.id);
     const revoker = req.cookies?.[SESSION_COOKIE];
+    closeSocketsForSid(target.id);
     insertAuditEvent("auth.session.closed", auditSid(target.id), {
       reason: "manual_revoke",
       revokedBy: revoker ? auditSid(revoker) : null,
@@ -2285,7 +2339,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app, { isAuthed, originAllowed });
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.
-  registerTerminalRoutes(app, { isAuthed, originAllowed });
+  registerTerminalRoutes(app, { isAuthed, originAllowed, trackAuthedSocket });
   // PR-MEM-V2 — Mémoire massive auto-indexée (FTS5 BM25 + recency + CDC boost).
   registerMemoryV2Routes(app, { isAuthed });
 
