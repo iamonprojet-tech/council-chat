@@ -41,6 +41,12 @@ export interface PodRunnerOptions {
   env?: NodeJS.ProcessEnv;
   /** Override de la commande ssh (utile en test pour pointer vers `bash` local). */
   sshBin?: string;
+  /**
+   * Délai avant le SIGKILL de secours de `cancel()` (défaut 5 s). Couture de test :
+   * la règle maison est « unitaires < 200 ms » (AGENTS.md), inatteignable en
+   * attendant 5 s la mort d'un enfant qui ignore SIGTERM.
+   */
+  killGraceMs?: number;
 }
 
 function resolveAlias(opts: PodRunnerOptions): string {
@@ -113,7 +119,7 @@ function captureIterator(cap: EagerCapture): AsyncIterable<string> {
   };
 }
 
-function spawnAndWrap(child: ChildProcess): PodRunHandle {
+function spawnAndWrap(child: ChildProcess, killGraceMs = 5000): PodRunHandle {
   const cap = attachEagerCapture(child);
 
   // On capture le résultat dans la closure dès que 'close' fire — comme ça
@@ -131,10 +137,13 @@ function spawnAndWrap(child: ChildProcess): PodRunHandle {
     killed = true;
     try { child.kill("SIGTERM"); } catch { /* déjà mort */ }
     const t = setTimeout(() => {
-      if (!child.killed) {
+      // `child.killed` vaut true dès l'ENVOI du SIGTERM ci-dessus : le tester ici
+      // rendait ce SIGKILL de secours inatteignable (mesuré). Seuls exitCode et
+      // signalCode, tous deux nuls tant que l'enfant vit, disent la mort.
+      if (child.exitCode === null && child.signalCode === null) {
         try { child.kill("SIGKILL"); } catch { /* idem */ }
       }
-    }, 5000);
+    }, killGraceMs);
     t.unref();
   };
   const wait = (): Promise<{ code: number | null; signal: NodeJS.Signals | null }> => {
@@ -168,7 +177,7 @@ function spawnSsh(
     env: envRecord,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  return spawnAndWrap(child);
+  return spawnAndWrap(child, opts.killGraceMs);
 }
 
 // --- API publique ---------------------------------------------------------
@@ -246,6 +255,6 @@ export class PodRunner {
       env: scrubbedEnv(this.opts.env ?? {}),
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return spawnAndWrap(child);
+    return spawnAndWrap(child, this.opts.killGraceMs);
   }
 }

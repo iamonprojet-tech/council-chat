@@ -181,7 +181,8 @@ async function runPython(
   });
   ctx.signal.addEventListener("abort", () => {
     try { child.kill("SIGTERM"); } catch { /* */ }
-    setTimeout(() => { if (!child.killed) try { child.kill("SIGKILL"); } catch { /* */ } }, 5000).unref();
+    // `child.killed` vaut true dès l'ENVOI du SIGTERM : il ne dit pas la mort (mesuré).
+    setTimeout(() => { if (child.exitCode === null && child.signalCode === null) try { child.kill("SIGKILL"); } catch { /* */ } }, 5000).unref();
   }, { once: true });
 
   let stdout = "";
