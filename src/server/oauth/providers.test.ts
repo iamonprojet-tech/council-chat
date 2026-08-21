@@ -197,3 +197,77 @@ test("higgsfield provider: public PKCE client, no client_secret in exchange/refr
   assert.equal(refreshed.access_token, "hf_access_2");
   assert.equal(refreshed.refresh_token, "hf_refresh_2");
 });
+
+// Régression (audit 2026-08-21) : les deux revokeToken ignoraient le statut HTTP
+// et avalaient jusqu'aux erreurs réseau via `.catch(() => undefined)`. Ils ne
+// pouvaient donc JAMAIS échouer, et POST /api/oauth/revoke/:provider annonçait
+// `provider_revoked: true` alors que le jeton restait vivant chez le
+// fournisseur — mensonge d'autant plus grave que le jeton local est révoqué
+// dans la foulée, ce qui interdit tout réessai depuis Boby.
+
+const jetonTest = { access_token: "tok-abc", scopes: [] };
+
+test("github revokeToken échoue quand le fournisseur refuse", async () => {
+  globalThis.fetch = async () => new Response(null, { status: 404 });
+  await assert.rejects(
+    () => oauthProviders.github.revokeToken!(jetonTest),
+    /GitHub OAuth revoke failed: HTTP 404/,
+  );
+});
+
+test("github revokeToken propage une panne réseau au lieu de l'avaler", async () => {
+  globalThis.fetch = async () => {
+    throw new Error("ECONNREFUSED");
+  };
+  await assert.rejects(() => oauthProviders.github.revokeToken!(jetonTest), /ECONNREFUSED/);
+});
+
+test("github revokeToken accepte le 204 de succès", async () => {
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  await oauthProviders.github.revokeToken!(jetonTest);
+});
+
+test("slack revokeToken échoue sur { ok: false } malgré un HTTP 200", async () => {
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: false, error: "invalid_auth" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  await assert.rejects(
+    () => oauthProviders.slack.revokeToken!(jetonTest),
+    /Slack OAuth revoke failed: invalid_auth/,
+  );
+});
+
+test("slack revokeToken échoue sur { ok: true, revoked: false }", async () => {
+  // Contrat auth.revoke : `ok` dit que l'appel est valide, `revoked` dit si le
+  // jeton a réellement été révoqué. Ne lire que `ok` laisserait passer un échec.
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: true, revoked: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  await assert.rejects(
+    () => oauthProviders.slack.revokeToken!(jetonTest),
+    /Slack OAuth revoke failed: revoked=false/,
+  );
+});
+
+test("slack revokeToken accepte { ok: true, revoked: true }", async () => {
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: true, revoked: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  await oauthProviders.slack.revokeToken!(jetonTest);
+});
+
+test("slack revokeToken accepte une réponse sans champ revoked", async () => {
+  // Un fournisseur qui n'émet pas ce champ ne doit pas être traité comme un échec.
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  await oauthProviders.slack.revokeToken!(jetonTest);
+});
