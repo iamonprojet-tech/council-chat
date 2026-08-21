@@ -4,7 +4,9 @@
 //     avec une chaîne vide) ;
 //   * POST /api/workorder qui atteint réellement `generateWorkOrder` ;
 //   * DELETE /api/settings/allowed-root : corps absent, chemin non absolu, et
-//     racine allowlistée devenue illisible pendant le balayage.
+//     racine allowlistée devenue illisible pendant le balayage ;
+//   * POST /api/settings/allowed-root : validation du chemin écrit (audit
+//     2026-08-21 — le POST acceptait « / » et les chemins relatifs).
 //
 // Tout passe par `app.inject()` : aucun socket, aucun réseau.
 
@@ -89,6 +91,79 @@ describe("POST /api/workorder", () => {
     // trimée avant validation) et l'échec vient du connecteur, pas du chemin.
     assert.equal(body.ok, false);
     assert.deepEqual(body.errors, ["Connecteur connecteur-inexistant introuvable"]);
+  });
+});
+
+describe("POST /api/settings/allowed-root", () => {
+  it("refuse une requête sans corps", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/allowed-root",
+      headers: { cookie },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.json(), { error: "path requis" });
+  });
+
+  it("refuse la racine du système, y compris déguisée", async () => {
+    setSetting("executor_allowed_roots", PROJECT);
+    // "/ " et "/\t" : le contrôle lexical seul les laissait passer, puis le .trim()
+    // de parseRoots les relisait en « / ». "/proc/self/root" : lien vers la racine.
+    for (const path of ["/", "//", "/..", "/./", "/ ", "/\t", "/proc/self/root"]) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/settings/allowed-root",
+        headers: { cookie, "content-type": "application/json" },
+        payload: { path },
+      });
+      assert.equal(res.statusCode, 400, `refus attendu pour ${JSON.stringify(path)}`);
+      assert.deepEqual(res.json(), { ok: false, error: "racine du système interdite" });
+    }
+    assert.deepEqual(allowedRoots(), [PROJECT], "aucune racine ne doit avoir bougé");
+  });
+
+  it("refuse un chemin non absolu, un octet nul ou un séparateur de tokenisation", async () => {
+    setSetting("executor_allowed_roots", PROJECT);
+    // ':' et '\n' sont les séparateurs de parseRoots() : une seule valeur en
+    // injecterait deux racines, dont une jamais soumise à la validation.
+    // Les valeurs non-string non vides atteignaient resolve() et sortaient en 500.
+    for (const path of ["projet-relatif", "/tmp/avec\0nul", "/tmp/a:/etc", "/tmp/a\n/etc", {}, [], 42, true]) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/settings/allowed-root",
+        headers: { cookie, "content-type": "application/json" },
+        payload: { path },
+      });
+      assert.equal(res.statusCode, 400, `refus attendu pour ${JSON.stringify(path)}`);
+      assert.deepEqual(res.json(), { ok: false, error: "path absolu valide requis" });
+    }
+    assert.deepEqual(allowedRoots(), [PROJECT], "aucune racine ne doit avoir bougé");
+  });
+
+  it("refuse un dossier inexistant (il serait créable ensuite en lien vers la racine)", async () => {
+    setSetting("executor_allowed_roots", PROJECT);
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/allowed-root",
+      headers: { cookie, "content-type": "application/json" },
+      payload: { path: GONE },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.json(), { ok: false, error: "dossier introuvable" });
+    assert.deepEqual(allowedRoots(), [PROJECT], "aucune racine ne doit avoir bougé");
+  });
+
+  it("accepte un dossier absolu et l'ajoute à l'allowlist", async () => {
+    setSetting("executor_allowed_roots", "");
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/allowed-root",
+      headers: { cookie, "content-type": "application/json" },
+      payload: { path: PROJECT },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json(), { ok: true, allowedRoots: [PROJECT] });
+    assert.deepEqual(allowedRoots(), [PROJECT]);
   });
 });
 

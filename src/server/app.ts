@@ -2329,6 +2329,35 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/settings/allowed-root", async (req, reply) => {
     const { path } = (req.body ?? {}) as { path?: string };
     if (!path) return reply.code(400).send({ error: "path requis" });
+    // Le POST écrivait sans rien valider là où le DELETE ci-dessous valide (audit
+    // 2026-08-21). `:` et `\n` sont refusés EN PLUS du contrôle du DELETE : parseRoots()
+    // (executor.ts) re-découpe le setting dessus, donc `{"path":"/tmp/a:/etc"}` y
+    // faisait entrer `/etc` sans qu'aucune validation ne l'ait jamais vu (mesuré) —
+    // c'est là qu'était l'escalade, pas dans `/` qui n'accorde rien (isPathAllowed
+    // compare à `r + sep`, soit "//", qui ne préfixe aucun chemin). Un non-string
+    // non vide atteignait resolve() et sortait en 500 au lieu d'un refus.
+    if (typeof path !== "string" || !path.startsWith("/") || path.includes("\0") || path.includes(":") || path.includes("\n")) {
+      return reply.code(400).send({ ok: false, error: "path absolu valide requis" });
+    }
+    // Valider la valeur TELLE QUE le stockage la relira, pas telle qu'elle arrive :
+    // addAllowedRoot écrit resolve(path), et parseRoots la relit avec .trim(). Mesuré :
+    // `{"path":"/ "}` franchissait un contrôle sur resolve(path) seul puis redevenait « / ».
+    // realpath ensuite : un lien vers la racine (/proc/self/root) la vise sans y ressembler.
+    // Une racine « / » n'est pas anodine — isPathAllowed("/") est vrai, donc « / » devient
+    // un project_path valide, donc le cwd d'un agent.
+    const stored = resolve(path).trim();
+    let canonical: string;
+    try {
+      canonical = realpathSync.native(stored);
+    } catch {
+      // Refus, et non repli lexical : une racine inexistante n'accorde rien
+      // (isPathAllowed realpath la racine et échoue), mais la déclarer permet de
+      // la créer ENSUITE en lien vers « / » — mesuré, isPathAllowed("/") passe alors.
+      return reply.code(400).send({ ok: false, error: "dossier introuvable" });
+    }
+    if (stored === "/" || canonical === "/") {
+      return reply.code(400).send({ ok: false, error: "racine du système interdite" });
+    }
     addAllowedRoot(path);
     insertAuditEvent("executor.allowlist.add", "user", { path });
     return { ok: true, allowedRoots: allowedRoots() };
