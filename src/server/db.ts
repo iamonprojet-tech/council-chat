@@ -1418,6 +1418,18 @@ function isHmacActive(): boolean {
   return getSetting("audit.chain.hmac_active") === "1";
 }
 
+/**
+ * Empreinte d'un `sid` pour la journalisation. Le `sid` EST la valeur du cookie
+ * de session : l'écrire tel quel dans `audit_events` publie un secret
+ * d'authentification dans une table append-only (triggers no-update/no-delete)
+ * que `/api/audit` rediffuse. L'empreinte reste stable, donc corrélable d'une
+ * ligne à l'autre, mais ne permet plus de s'authentifier. Vit ici, à côté de
+ * `insertAuditEvent`, pour que tout émetteur d'audit y ait accès sans importer app.ts.
+ */
+export function auditSid(sid: string): string {
+  return createHash("sha256").update(sid).digest("hex").slice(0, 16);
+}
+
 export function insertAuditEvent(
   kind: string,
   actor: string,

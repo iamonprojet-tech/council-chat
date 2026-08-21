@@ -32,6 +32,7 @@ import {
   getProjectBySlug,
   getSetting,
   getWorkOrder,
+  auditSid,
   insertAuditEvent,
   insertMessage,
   insertProjectWorkOrder,
@@ -710,7 +711,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       const rkey = isLogin
         ? `login:${req.ip}`
         : authed
-          ? `sid:${req.cookies?.[SESSION_COOKIE] ?? "?"}`
+          ? `sid:${auditSid(req.cookies?.[SESSION_COOKIE] ?? "?")}`
           : `ip:${req.ip}`;
       const limit = isLogin ? RATE_MAX_LOGIN : RATE_MAX_AUTHED;
       if (!checkRate(rkey, limit)) {
@@ -767,7 +768,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       socket.close(1008, "non authentifié");
       return;
     }
-    const wsSid = req.cookies?.[SESSION_COOKIE] ?? "?";
+    const wsSid = auditSid(req.cookies?.[SESSION_COOKIE] ?? "?");
     clients.add(socket);
     socket.on("message", async (raw: Buffer) => {
       let payload: unknown;
@@ -873,8 +874,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       ...sessionCookieBaseOpts(),
       maxAge: SESSION_TTL,
     });
-    insertAuditEvent("auth.login", session.id, { ip, ua });
-    insertAuditEvent("auth.session.opened", session.id, { ip, ua });
+    insertAuditEvent("auth.login", auditSid(session.id), { ip, ua });
+    insertAuditEvent("auth.session.opened", auditSid(session.id), { ip, ua });
     return { ok: true };
   });
 
@@ -882,8 +883,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const sid = req.cookies?.[SESSION_COOKIE];
     if (sid) {
       revokeAuthSession(sid);
-      insertAuditEvent("auth.logout", sid, {});
-      insertAuditEvent("auth.session.closed", sid, { reason: "logout" });
+      insertAuditEvent("auth.logout", auditSid(sid), {});
+      insertAuditEvent("auth.session.closed", auditSid(sid), { reason: "logout" });
     }
     // Attributs identiques au setCookie — sinon clear ignoré par le navigateur.
     reply.clearCookie(SESSION_COOKIE, sessionCookieBaseOpts());
@@ -914,7 +915,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/auth/rotate", async (req, reply) => {
     const sid = req.cookies?.[SESSION_COOKIE] ?? "?";
     const newToken = rotateAuthToken();
-    insertAuditEvent("auth.token.rotated", sid, {
+    insertAuditEvent("auth.token.rotated", auditSid(sid), {
       ip: req.ip ?? null,
       ua: req.headers["user-agent"] ?? null,
     });
@@ -935,6 +936,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return {
       sessions: sessions.map((s) => ({
         idPrefix: s.id.slice(0, 8),
+        // Trait d'union entre ce panneau et le journal d'audit : celui-ci
+        // n'expose plus que l'empreinte du sid. Sans cette clé, une ligne
+        // d'audit suspecte ne serait plus rattachable à une session à révoquer.
+        auditRef: auditSid(s.id),
         createdAt: s.created_at,
         lastSeenAt: s.last_seen_at,
         expiresAt: s.expires_at,
@@ -955,9 +960,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const target = sessions.find((s) => s.id.startsWith(idPrefix));
     if (!target) return reply.code(404).send({ error: "session introuvable" });
     revokeAuthSession(target.id);
-    insertAuditEvent("auth.session.closed", target.id, {
+    const revoker = req.cookies?.[SESSION_COOKIE];
+    insertAuditEvent("auth.session.closed", auditSid(target.id), {
       reason: "manual_revoke",
-      revokedBy: req.cookies?.[SESSION_COOKIE] ?? null,
+      revokedBy: revoker ? auditSid(revoker) : null,
     });
     return { ok: true, revokedIdPrefix: target.id.slice(0, 8) };
   });
