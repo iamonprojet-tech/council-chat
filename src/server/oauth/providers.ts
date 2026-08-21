@@ -153,15 +153,24 @@ const github: OAuthProvider = {
   async revokeToken(tokens) {
     const clientId = requiredEnv("GITHUB_OAUTH_CLIENT_ID");
     const clientSecret = requiredEnv("GITHUB_OAUTH_CLIENT_SECRET");
-    await fetch(`https://api.github.com/applications/${encodeURIComponent(clientId)}/token`, {
-      method: "DELETE",
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: basicAuth(clientId, clientSecret),
-        "content-type": "application/json",
+    // Le statut était ignoré et `.catch(() => undefined)` avalait jusqu'aux
+    // erreurs réseau : revokeToken ne pouvait JAMAIS échouer, donc l'appelant
+    // annonçait `provider_revoked: true` alors que le jeton restait vivant chez
+    // le fournisseur (audit 2026-08-21). GitHub répond 204 quand la révocation
+    // aboutit.
+    const res = await fetch(
+      `https://api.github.com/applications/${encodeURIComponent(clientId)}/token`,
+      {
+        method: "DELETE",
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: basicAuth(clientId, clientSecret),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ access_token: tokens.access_token }),
       },
-      body: JSON.stringify({ access_token: tokens.access_token }),
-    }).catch(() => undefined);
+    );
+    if (!res.ok) throw new Error(`GitHub OAuth revoke failed: HTTP ${res.status}`);
   },
 };
 
@@ -208,14 +217,28 @@ const slack: OAuthProvider = {
     return tokenFromJson(json, slack.defaultScopes);
   },
   async revokeToken(tokens) {
-    await fetch("https://slack.com/api/auth.revoke", {
+    // Même contrat que refreshToken ci-dessus : Slack répond HTTP 200 avec
+    // `{ ok: false, error }` en cas d'échec. Le statut ET le champ `ok` étaient
+    // ignorés, et `.catch(() => undefined)` avalait les erreurs réseau : la
+    // révocation était annoncée réussie quoi qu'il arrive (audit 2026-08-21).
+    const res = await fetch("https://slack.com/api/auth.revoke", {
       method: "POST",
       headers: {
         authorization: `Bearer ${tokens.access_token}`,
         "content-type": "application/x-www-form-urlencoded",
       },
       body: new URLSearchParams({ test: "false" }),
-    }).catch(() => undefined);
+    });
+    const json = (await res.json().catch(() => null)) as
+      | { ok?: boolean; error?: string; revoked?: boolean }
+      | null;
+    // `revoked: false` avec `ok: true` signifie « appel valide, jeton NON révoqué ».
+    // Comparaison à `false` et non truthiness : un fournisseur qui n'émet pas ce
+    // champ ne doit pas être traité comme un échec.
+    if (!res.ok || !json || json.ok === false || json.revoked === false) {
+      const detail = json?.error ?? (json?.revoked === false ? "revoked=false" : `HTTP ${res.status}`);
+      throw new Error(`Slack OAuth revoke failed: ${detail}`);
+    }
   },
 };
 
