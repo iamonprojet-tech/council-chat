@@ -180,6 +180,40 @@ function spawnSsh(
   return spawnAndWrap(child, opts.killGraceMs);
 }
 
+/**
+ * Jeu de caractères CLOS pour un chemin d'adapter distant : lettres, chiffres,
+ * et `. _ - / +`. Tout le reste — apostrophe, guillemet, espace, `$`, backtick,
+ * `;`, `&`, `|`, saut de ligne, octet nul — est refusé. On n'échappe pas ce
+ * qu'on peut refuser.
+ */
+const CHEMIN_ADAPTER_ADMIS = /^\/[A-Za-z0-9._+\-/]*$/;
+
+/** Refuse un chemin d'adapter qui n'est pas absolu ou sort du jeu admis. */
+export function validerCheminAdapter(chemin: string): string {
+  if (!CHEMIN_ADAPTER_ADMIS.test(chemin)) {
+    throw new Error(
+      "adapterPath refusé : chemin absolu attendu, caractères admis [A-Za-z0-9._+-/]",
+    );
+  }
+  // Le SEGMENT `..`, pas la sous-chaîne : `/workspace/adapters/lora..v2` est un
+  // nom de dossier légitime et ne remonte nulle part. Un chemin qui remonte, lui,
+  // n'a aucun usage ici et sert à viser autre chose que ce qu'on croit.
+  if (chemin.split("/").includes("..")) {
+    throw new Error("adapterPath refusé : segment « .. » interdit");
+  }
+  return chemin;
+}
+
+/**
+ * Citation POSIX : la valeur est entourée d'apostrophes et chaque apostrophe
+ * interne devient `'\''`. Ceinture derrière `validerCheminAdapter` — qui refuse
+ * déjà l'apostrophe — pour que la fonction reste sûre si le jeu admis s'élargit
+ * un jour.
+ */
+export function citerPourShell(valeur: string): string {
+  return `'${valeur.replaceAll("'", "'\\''")}'`;
+}
+
 // --- API publique ---------------------------------------------------------
 
 export class PodRunner {
@@ -204,9 +238,30 @@ export class PodRunner {
     );
   }
 
-  /** Redémarre vLLM avec l'adapter LoRA fusionné (script pod_restart_vllm_lora.sh). */
+  /**
+   * Redémarre vLLM avec l'adapter LoRA fusionné (script pod_restart_vllm_lora.sh).
+   *
+   * `adapterPath` était interpolé tel quel dans la commande envoyée au shell
+   * DISTANT, entre deux apostrophes littérales. Une simple apostrophe dans le
+   * chemin fermait donc la citation : `/tmp/a'; curl … | sh; echo '` s'exécutait
+   * sur le pod. Latent et non exploitable au 2026-08-22 (aucun appelant de production :
+   * `grep -rn "restartVllm(" src/` ne renvoie que la définition et son test), mais
+   * c'est de la surface d'API armée en attente d'être rebranchée.
+   *
+   * Corrigé dans cet ordre : d'abord un refus sur la FORME — chemin absolu, jeu de
+   * caractères clos — puis une citation POSIX correcte en ceinture. La validation
+   * est la défense ; la citation ne rattrape que ce qu'on aurait mal inventorié.
+   *
+   * Pourquoi pas de « vrais arguments » : `spawnSsh` fait bien
+   * `spawn("ssh", [alias, commande])` sans shell LOCAL, mais `ssh` remet toujours
+   * sa chaîne à un shell DISTANT. Il n'existe pas d'argv distant à remplir ; la
+   * seule frontière possible est donc celle-ci.
+   */
   restartVllm(opts: { adapterPath?: string } = {}): PodRunHandle {
-    const env = opts.adapterPath ? ` BOBY_LORA_PATH='${opts.adapterPath}'` : "";
+    const env =
+      opts.adapterPath === undefined
+        ? ""
+        : ` BOBY_LORA_PATH=${citerPourShell(validerCheminAdapter(opts.adapterPath))}`;
     return spawnSsh(
       resolveAlias(this.opts),
       `${env} bash /workspace/classroom/scripts/pod_restart_vllm_lora.sh`,
