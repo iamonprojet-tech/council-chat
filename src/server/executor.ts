@@ -14,7 +14,7 @@
 //    JAMAIS de --yolo, JAMAIS de bypass de sandbox.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import {
   consumeAndCreateRun,
   finishRunAttempt,
@@ -131,10 +131,113 @@ function parseRoots(raw: string | null | undefined): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Enveloppe de CONFINEMENT des racines de l'executor.
+ *
+ * L'allowlist `executor_allowed_roots` est modifiable à chaud par
+ * `POST /api/settings/allowed-root`. Le correctif du 2026-08-21 a fermé les
+ * contournements de validation de cette route, mais rien n'empêchait encore une
+ * racine validée de désigner n'importe quel dossier de la machine : l'état sain
+ * du jour (`/home/ubuntu/council-chat`, une seule racine) ne tenait qu'à
+ * l'usage, pas à une règle.
+ *
+ * `BOBY_ALLOWED_ROOTS_CONFINEMENT` — posée dans Doppler, donc hors de portée
+ * d'une route — énumère les seuls sous-arbres à l'intérieur desquels une racine
+ * peut vivre. Toute racine, quelle que soit sa provenance (env ou réglage en
+ * base), est filtrée par cette enveloppe AVANT d'accorder quoi que ce soit.
+ *
+ * Séparateur `:` ou saut de ligne, comme `parseRoots` : une seule convention de
+ * tokenisation dans tout le fichier.
+ */
+export interface Confinement {
+  /** Sous-arbres admissibles, canoniques (symlinks résolus). */
+  racines: string[];
+  /** Entrées écartées et leur motif — c'est ce que lit le refus de démarrage. */
+  refus: { entree: string; motif: string }[];
+}
+
+export function lireConfinement(
+  brut: string | undefined = process.env.BOBY_ALLOWED_ROOTS_CONFINEMENT,
+): Confinement {
+  const racines: string[] = [];
+  const refus: { entree: string; motif: string }[] = [];
+  for (const entree of parseRoots(brut)) {
+    if (!isAbsolute(entree)) {
+      refus.push({ entree, motif: "chemin relatif" });
+      continue;
+    }
+    // Normalisation LEXICALE d'abord : `/srv/boby/` et `/srv/./boby` désignent
+    // le même dossier que `/srv/boby` sans qu'aucun lien ne soit en jeu.
+    // Comparer l'entrée brute au résultat de `realpath` les prendrait pour des
+    // liens et les refuserait — avec, en production, un refus de démarrer sur un
+    // simple slash final, et un motif trompeur pour le diagnostiquer.
+    const normalise = resolve(entree);
+    const canonique = realPath(normalise);
+    if (canonique === null) {
+      refus.push({ entree, motif: "chemin inexistant" });
+      continue;
+    }
+    if (canonique !== normalise) {
+      // L'enveloppe est relue à CHAQUE contrôle d'autorisation. Si une entrée
+      // passe par un lien symbolique, il suffit de re-pointer ce lien après le
+      // démarrage pour redéfinir l'enveloppe vers un autre sous-arbre — sans
+      // toucher à la variable protégée, donc sans que rien ne le signale.
+      // L'invariant de boot ne garantirait alors plus rien une seconde après.
+      // On exige donc que l'entrée soit DÉJÀ canonique : `realpath` résolvant
+      // toute la chaîne, cette égalité interdit aussi un lien sur un parent.
+      refus.push({ entree, motif: `lien symbolique interdit (résout vers ${canonique})` });
+      continue;
+    }
+    if (canonique === sep) {
+      // Confiner à « / », c'est ne pas confiner : autant dire que l'enveloppe
+      // est absente, mais en le disant au lieu de le laisser croire.
+      refus.push({ entree, motif: "la racine du système ne confine rien" });
+      continue;
+    }
+    if (!racines.includes(canonique)) racines.push(canonique);
+  }
+  return { racines, refus };
+}
+
+/**
+ * Vrai si `root` (résolu) est le sous-arbre confiné lui-même ou un de ses
+ * descendants. Un ANCÊTRE est refusé : confiner à `/home/ubuntu/council-chat`
+ * puis autoriser `/home/ubuntu` rendrait l'enveloppe décorative.
+ */
+export function racineConfinee(root: string, confinement: string[]): boolean {
+  const cible = realPath(root);
+  if (cible === null) return false;
+  return confinement.some((c) => cible === c || cible.startsWith(c + sep));
+}
+
+/**
+ * Vrai si l'enveloppe est DÉCLARÉE, quelle que soit la validité de son contenu.
+ *
+ * La distinction est la clé du sens de la panne. « Absente » veut dire « pas
+ * configurée » : c'est le cas des tests et du dev, où l'on garde le comportement
+ * d'avant. « Déclarée mais inexploitable » veut dire « configuration cassée » —
+ * la variable existe, donc quelqu'un a voulu confiner, mais plus rien n'est
+ * résoluble. Le second cas doit fermer, pas ouvrir : sinon il suffirait que le
+ * dossier de l'enveloppe disparaisse EN COURS D'EXÉCUTION pour que l'allowlist
+ * se rouvre en silence, alors même que l'invariant de démarrage était passé.
+ */
+function enveloppeDeclaree(): boolean {
+  return parseRoots(process.env.BOBY_ALLOWED_ROOTS_CONFINEMENT).length > 0;
+}
+
 export function allowedRoots(): string[] {
   const fromEnv = parseRoots(process.env.EXECUTOR_ALLOWED_ROOTS);
   const fromSettings = parseRoots(getSetting("executor_allowed_roots"));
-  return [...new Set([...fromEnv, ...fromSettings])];
+  const brutes = [...new Set([...fromEnv, ...fromSettings])];
+  const confinement = lireConfinement().racines;
+  if (confinement.length === 0) {
+    // Déclarée mais plus rien de résoluble : FERMÉ. `index.ts` refuse de
+    // démarrer en production dans cet état, mais l'état peut apparaître APRÈS
+    // le démarrage — un dossier d'enveloppe supprimé, un montage tombé.
+    if (enveloppeDeclaree()) return [];
+    return brutes;
+  }
+  return brutes.filter((r) => racineConfinee(r, confinement));
 }
 
 // Vérification croisée automatique après exécution (activée par défaut).
@@ -146,7 +249,29 @@ export function setAutoVerify(on: boolean): void {
   setSetting("auto_verify", on ? "1" : "0");
 }
 
+/**
+ * Motif de refus d'une racine par l'enveloppe de confinement, ou `null` si elle
+ * est admissible. Séparé d'`addAllowedRoot` pour que la route puisse REFUSER en
+ * expliquant, au lieu d'accepter une racine que `allowedRoots()` filtrerait
+ * ensuite en silence — une allowlist qui accepte puis ignore est pire qu'un
+ * refus franc.
+ */
+export function motifRefusConfinement(path: string): string | null {
+  const confinement = lireConfinement().racines;
+  if (confinement.length === 0) {
+    // Même asymétrie que dans `allowedRoots` : non déclarée = rien à refuser ;
+    // déclarée et inexploitable = tout est refusé, plutôt que tout accepté.
+    return enveloppeDeclaree()
+      ? "enveloppe de confinement déclarée mais inexploitable : aucune racine n'est admissible"
+      : null;
+  }
+  if (racineConfinee(path, confinement)) return null;
+  return `hors de l'enveloppe de confinement (${confinement.join(", ")})`;
+}
+
 export function addAllowedRoot(path: string): void {
+  const motif = motifRefusConfinement(path);
+  if (motif !== null) throw new Error(`racine refusée : ${motif}`);
   const current = parseRoots(getSetting("executor_allowed_roots"));
   const next = [...new Set([...current, resolve(path)])];
   setSetting("executor_allowed_roots", next.join("\n"));
@@ -229,6 +354,17 @@ export function seedAllowedRootsAtBoot(cwd: string = process.cwd()): string[] {
   if (allowedRoots().length > 0) return [];
   const root = realPath(cwd);
   if (!root) return [];
+  // L'amorçage est une COMMODITÉ, jamais une fatalité. `addAllowedRoot` lève
+  // désormais quand la racine sort de l'enveloppe de confinement ; appelé au
+  // boot, ce throw remonterait en `uncaughtException` et abattrait le service
+  // — mesuré le 2026-08-22 sur `index_boot_agent.test.ts`. Si le dossier
+  // d'exécution est hors enveloppe, on ne sème rien et on le DIT, plutôt que de
+  // refuser de démarrer pour une opération qui n'ouvre aucune capacité.
+  const motif = motifRefusConfinement(root);
+  if (motif !== null) {
+    insertAuditEvent("executor.allowlist.seed_refuse", "system", { motif });
+    return [];
+  }
   addAllowedRoot(root);
   insertAuditEvent("executor.allowlist.seed", "system", { path: root });
   return [root];

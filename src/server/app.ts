@@ -151,6 +151,7 @@ import { registerPushRoutes } from "./push/routes.ts";
 import { registerMCPRoutes } from "./mcp/routes.ts";
 import {
   addAllowedRoot,
+  motifRefusConfinement,
   allowedRoots,
   autoVerifyEnabled,
   cancelExecution,
@@ -2504,6 +2505,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
     if (stored === "/" || canonical === "/") {
       return reply.code(400).send({ ok: false, error: "racine du système interdite" });
+    }
+    // Enveloppe de confinement (BOBY_ALLOWED_ROOTS_CONFINEMENT, Doppler) : une
+    // racine hors enveloppe est REFUSÉE ici, avec son motif. Sans ce refus,
+    // `allowedRoots()` la filtrerait quand même — mais en silence, et l'UI
+    // afficherait une racine qui n'accorde rien : une allowlist qui accepte puis
+    // ignore est pire qu'un refus franc.
+    const motifConfinement = motifRefusConfinement(canonical);
+    if (motifConfinement !== null) {
+      return reply.code(400).send({ ok: false, error: motifConfinement });
     }
     addAllowedRoot(path);
     insertAuditEvent("executor.allowlist.add", "user", { path });
