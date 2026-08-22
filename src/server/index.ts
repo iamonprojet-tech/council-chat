@@ -38,6 +38,7 @@ import {
   closeExecutionAdmissions,
   getActiveRunCount,
   killAllActiveRuns,
+  lireConfinement,
   seedAllowedRootsAtBoot,
 } from "./executor.ts";
 import { registerOnHalt } from "./autonomy/halt.ts";
@@ -111,6 +112,26 @@ setAuditKeyResolver(getGatewayMasterKey);
 if (getSetting("audit.chain.hmac_active") === "1" && !getAuditKey()) {
   log("error", { msg: "FATAL: audit chain HMAC actif mais clé audit indisponible — refus de démarrer" });
   process.exit(1);
+}
+
+// Enveloppe de confinement de l'executor — invariant FAIL-CLOSED en production.
+// `executor_allowed_roots` est modifiable à chaud par une route ; sans enveloppe,
+// une racine validée peut désigner n'importe quel dossier de la machine, et
+// l'état sain du jour ne tient qu'à l'usage. `BOBY_ALLOWED_ROOTS_CONFINEMENT`
+// vit dans Doppler, hors de portée de toute route. Absente ou entièrement
+// invalide en production : on refuse de démarrer plutôt que de tourner sans la
+// garantie qu'on croit avoir. Hors production, l'exiger ferait tomber toute la
+// suite executor sans rien prouver de plus.
+if (process.env.NODE_ENV === "production") {
+  const confinement = lireConfinement();
+  if (confinement.racines.length === 0) {
+    log("error", {
+      msg: "FATAL: BOBY_ALLOWED_ROOTS_CONFINEMENT absente ou invalide — refus de démarrer",
+      refus: confinement.refus,
+      remede: "Poser BOBY_ALLOWED_ROOTS_CONFINEMENT dans Doppler (sous-arbres absolus, séparés par « : »).",
+    });
+    process.exit(1);
+  }
 }
 
 const PORT = Number(process.env.COUNCIL_PORT || 8787);

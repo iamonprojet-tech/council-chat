@@ -225,7 +225,17 @@ test("en production sans cage, aucun agent n'est construit et le job reste en at
   // écrit alors sous $HOME/.config/council-chat, ici la racine jetable.
   const guarded = bootRoot();
   const { BOBY_KEYCHAIN_FILE: _forbidden, ...prodEnv } = guarded.env;
-  const productionEnv = { ...prodEnv, NODE_ENV: "production" };
+  const productionEnv = {
+    ...prodEnv,
+    NODE_ENV: "production",
+    // Obligatoire dès NODE_ENV=production, comme BOBY_GATEWAY_KEY ci-dessus :
+    // l'enveloppe de confinement des racines de l'executor est un invariant
+    // FAIL-CLOSED du bootstrap. On y met le dossier d'exécution du serveur,
+    // c'est-à-dire exactement ce que `seedAllowedRootsAtBoot` amorce : le
+    // comportement observé par ce test — qui porte sur la cage, pas sur le
+    // confinement — reste donc identique à l'avant.
+    BOBY_ALLOWED_ROOTS_CONFINEMENT: process.cwd(),
+  };
   const guardedJob = seedWorktreeReadyJob(guarded, productionEnv);
 
   const guardedRun = await bootThenStop(productionEnv);
