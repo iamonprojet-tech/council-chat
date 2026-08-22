@@ -49,14 +49,43 @@ function uiRedirect(provider: OAuthProviderId, status: "success" | "error", mess
   return url.toString();
 }
 
+/**
+ * Vrai si l'hôte n'est **jamais** joignable depuis l'Internet public, donc si un
+ * fournisseur OAuth ne pourra pas rappeler `redirect_uri`.
+ *
+ * Ce n'est PAS un contrôle de sécurité : c'est une pré-vérification d'ergonomie,
+ * qui évite d'ouvrir un flux voué à échouer au rappel. Les deux erreurs possibles
+ * n'ont donc pas le même coût, et c'est ce qui tranche le cas Tailscale :
+ *   - dire « public » à tort → le flux part et échoue au rappel. Ennuyeux.
+ *   - dire « privé » à tort → une intégration correctement configurée est
+ *     REFUSÉE en 503, sans que rien n'explique pourquoi. Bien pire.
+ *
+ * `*.ts.net` était classé privé. Or un nom Tailscale servi par un **Funnel** est
+ * publiquement joignable — c'est exactement le second ingress de Boby,
+ * `https://vps-7111fde8.tail34b53c.ts.net`, avec un vrai certificat. Un nom
+ * Tailscale SANS Funnel, lui, ne l'est pas, et rien dans le nom ne les distingue.
+ * Face à cette ambiguïté, on choisit l'erreur la moins coûteuse : `.ts.net` n'est
+ * plus classé privé. La valeur vient de toute façon de `BOBY_OAUTH_REDIRECT_BASE`,
+ * une configuration protégée (Doppler) — la déclarer est déjà une intention.
+ *
+ * Ce qui reste classé privé et ne bouge pas : `localhost`, les boucles locales,
+ * `.local` (mDNS, jamais routable), et les plages d'IP privées — dont le CGNAT
+ * 100.64/10 de Tailscale : une IP de tailnet n'est pas joignable publiquement,
+ * Funnel ou non, et aucun certificat ne la couvre.
+ */
 function isLocalOrPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
+  // `URL.hostname` CONSERVE les crochets d'un littéral IPv6 (vérifié :
+  // `new URL("https://[::1]").hostname === "[::1]"`). L'ancienne comparaison
+  // `host === "::1"` ne matchait donc jamais, et la boucle locale IPv6 était
+  // classée PUBLIQUE. On dépouille une fois, en tête, et tout ce qui suit
+  // raisonne sur la même forme.
+  const brut = hostname.toLowerCase();
+  const host = brut.startsWith("[") && brut.endsWith("]") ? brut.slice(1, -1) : brut;
   if (
     host === "localhost" ||
     host === "127.0.0.1" ||
     host === "::1" ||
-    host.endsWith(".local") ||
-    host.endsWith(".ts.net")
+    host.endsWith(".local")
   ) return true;
   const parts = host.split(".").map(Number);
   if (parts.length === 4 && parts.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)) {
@@ -67,9 +96,10 @@ function isLocalOrPrivateHost(hostname: string): boolean {
     if (a === 192 && b === 168) return true;
     if (a === 169 && b === 254) return true;
   }
+  // Toute autre boucle locale IPv6 écrite en forme longue, plus les plages
+  // privées : ULA (fc00::/7) et link-local (fe80::/10).
   if (host.includes(":")) {
-    const clean = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-    return /^(fc|fd|fe8|fe9|fea|feb)/i.test(clean);
+    return /^(::1$|0*:|fc|fd|fe8|fe9|fea|feb)/i.test(host);
   }
   return false;
 }
