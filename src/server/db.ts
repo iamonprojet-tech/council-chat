@@ -190,6 +190,19 @@ try {
 // Scope idempotency-keys par route + session (audit Codex v0.2.0).
 try { db.exec("ALTER TABLE client_commands ADD COLUMN route TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE client_commands ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+// `session_id` a d'abord stocké la valeur BRUTE du cookie de session ; elle est
+// désormais une empreinte `auditSid` (16 hexa). Les lignes au format d'avant ne
+// pourraient plus égaler l'empreinte d'une session légitime : un rejeu de clé
+// d'idempotence y répondrait « conflit » (409) au lieu de rendre la réponse mise
+// en cache. Elles expirent seules en 24 h, mais on ne laisse pas 24 h de 409
+// possibles — ni le secret au repos une minute de plus — pour une table dont
+// c'est le seul rôle. Purge idempotente, strictement réductrice : ces lignes
+// n'accordent rien, elles ne servent qu'à répondre à un rejeu.
+try {
+  db.exec(
+    "DELETE FROM client_commands WHERE session_id != '' AND session_id NOT GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'",
+  );
+} catch { /* table absente au tout premier boot */ }
 try { db.exec("ALTER TABLE client_commands ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"); } catch { /* déjà là */ }
 
 // --- v0.2.X : projets persistants ------------------------------------------
@@ -1869,31 +1882,57 @@ export type ReserveResult =
  * `completeClientCommand` pour mémoriser la réponse, OU laisser
  * expirer si l'effet n'a pas eu lieu.
  */
+/**
+ * Réserve une commande idempotente.
+ *
+ * `session_id` reçoit la valeur du cookie de session, c'est-à-dire le SECRET
+ * d'authentification lui-même. Elle était stockée en clair (colonne
+ * `client_commands.session_id`, ajoutée par la migration db.ts:192) : moins grave
+ * que `audit_events` — table ordinaire, purgée par TTL, jamais rediffusée par une
+ * route — mais c'est le même secret au repos, et le même défaut.
+ *
+ * Le hachage est fait ICI, au point d'étranglement, et pas chez l'appelant :
+ * l'unique appelant de production (app.ts, garde d'idempotence) n'est pas le
+ * seul possible, et un futur appelant qui passerait le cookie brut serait alors
+ * protégé sans le savoir. Le champ ne sert qu'à une COMPARAISON d'égalité
+ * (« la même clé rejouée vient-elle de la même session ? ») : une empreinte
+ * remplit ce rôle exactement, et rend la valeur inutilisable pour s'authentifier.
+ *
+ * `auditSid` plutôt qu'un HMAC à clé : c'est déjà l'empreinte utilisée par
+ * `audit_events` pour le MÊME secret — deux empreintes différentes de la même
+ * valeur seraient une verrue — et la sous-clé HMAC (audit_key.ts) peut être
+ * absente au boot, ce qui introduirait une panne possible sur le chemin chaud de
+ * toute écriture idempotente. L'entrée est un UUID v4 (122 bits d'aléa) : une
+ * empreinte SHA-256 non clefée n'y est pas énumérable.
+ */
 export function reserveClientCommand(args: {
   idempotency_key: string;
   body_hash: string;
   route: string;
+  /** Valeur brute du cookie de session. Hachée avant écriture, jamais stockée telle quelle. */
   session_id: string;
   ttlSeconds?: number;
 }): ReserveResult {
   const expires_at = new Date(
     Date.now() + (args.ttlSeconds ?? 86_400) * 1000,
   ).toISOString();
+  const empreinteSession = auditSid(args.session_id);
   try {
     db.prepare(
       "INSERT INTO client_commands (idempotency_key, body_hash, status_code, response_json, created_at, expires_at, route, session_id, state) " +
         "VALUES (?,?,?,?,?,?,?,?, 'pending')",
-    ).run(args.idempotency_key, args.body_hash, 0, "", now(), expires_at, args.route, args.session_id);
+    ).run(args.idempotency_key, args.body_hash, 0, "", now(), expires_at, args.route, empreinteSession);
     return { kind: "fresh" };
   } catch {
     // PK conflict : la clé existe déjà.
     const existing = getClientCommand(args.idempotency_key);
     if (!existing) return { kind: "fresh" }; // expirée entre-temps
-    // Vérifie scope (route + session_id) + body identique.
+    // Vérifie scope (route + empreinte de session) + body identique. La
+    // comparaison se fait empreinte contre empreinte : le scope est préservé.
     if (
       existing.body_hash !== args.body_hash ||
       (existing as { route?: string }).route !== args.route ||
-      (existing as { session_id?: string }).session_id !== args.session_id
+      (existing as { session_id?: string }).session_id !== empreinteSession
     ) {
       return { kind: "conflict" };
     }
