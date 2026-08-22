@@ -1512,6 +1512,70 @@ export function _testAuditTriggersBlock(): boolean {
   }
 }
 
+/** Page du journal d'audit, du plus récent au plus ancien. */
+export interface PageAudit {
+  events: AuditEvent[];
+  /** Curseur à passer en `before` pour la page suivante ; null = fin du journal. */
+  next_before: string | null;
+}
+
+/**
+ * Lecture paginée du journal, pour `/api/audit`. Le curseur est l'`id` d'un
+ * événement, pas son `rowid` : le rowid est un détail de stockage qu'on ne
+ * publie pas, et un curseur inconnu doit être une erreur franche plutôt qu'un
+ * silencieux « depuis le début ».
+ *
+ * Distinct de `listAuditEvents`, gardé tel quel pour les appelants internes
+ * (smoke, bot Telegram) qui veulent les événements complets.
+ */
+export function listAuditEventsPage(limit: number, beforeId?: string): PageAudit {
+  let borne: number | null = null;
+  if (beforeId !== undefined) {
+    const curseur = db
+      .prepare("SELECT rowid FROM audit_events WHERE id = ?")
+      .get(beforeId) as { rowid: number } | undefined;
+    if (!curseur) throw new Error("curseur d'audit inconnu");
+    borne = curseur.rowid;
+  }
+  // limit + 1 : la ligne excédentaire dit s'il reste une page, sans COUNT(*).
+  const rows = (
+    borne === null
+      ? db
+          .prepare(
+            "SELECT id, ts, kind, actor, payload_json, prev_event_id FROM audit_events ORDER BY rowid DESC LIMIT ?",
+          )
+          .all(limit + 1)
+      : db
+          .prepare(
+            "SELECT id, ts, kind, actor, payload_json, prev_event_id FROM audit_events WHERE rowid < ? ORDER BY rowid DESC LIMIT ?",
+          )
+          .all(borne, limit + 1)
+  ) as unknown as {
+    id: string;
+    ts: string;
+    kind: string;
+    actor: string;
+    payload_json: string;
+    prev_event_id: string | null;
+  }[];
+  // `rows.length > limit` implique `page.length === limit >= 1` : la borne du
+  // curseur ne peut donc pas être indéfinie. Écrit ainsi plutôt qu'avec un `&&`
+  // dont le second opérande serait inatteignable.
+  const reste = rows.length > limit;
+  const page = rows.slice(0, limit);
+  return {
+    events: page.map((r) => ({
+      id: r.id,
+      ts: r.ts,
+      kind: r.kind,
+      actor: r.actor,
+      payload: safeParse(r.payload_json),
+      prev_event_id: r.prev_event_id,
+    })),
+    next_before: reste ? page[page.length - 1]!.id : null,
+  };
+}
+
 export function listAuditEvents(limit = 100): AuditEvent[] {
   const rows = db
     .prepare(

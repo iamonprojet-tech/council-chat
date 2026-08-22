@@ -38,7 +38,7 @@ import {
   insertMessage,
   insertProjectWorkOrder,
   listActiveAuthSessions,
-  listAuditEvents,
+  listAuditEventsPage,
   listConversations,
   setConversationArchived,
   listMessages,
@@ -127,6 +127,11 @@ import {
 import { createLoginFailureTracker } from "./safety/auth_guards.ts";
 import { patchConversation } from "./handlers/conversations.ts";
 import { log } from "./logger.ts";
+import {
+  AUDIT_LIMITE_DEFAUT,
+  AUDIT_LIMITE_MAX,
+  projeterEvenementAudit,
+} from "./audit_view.ts";
 import {
   allConnectorInfo,
   clearCooldown,
@@ -1227,7 +1232,66 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.send({ ok: result.success, ...result });
   });
 
-  app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
+  // Journal d'audit — projection publique uniquement.
+  //
+  // Avant : `{ events: listAuditEvents(200) }`, soit 200 `payload_json` BRUTS.
+  // Mesuré sur la base de production le 2026-08-22 : 209 clés de payload
+  // distinctes, dont `sessionId` (identifiant de session de terminal), `ip`,
+  // `ua`, `username`, `chat_id`, `user_id`, `path`, `repo_root` ; et 692
+  // événements dont la colonne `actor` contient un sid d'authentification en
+  // clair, écrit avant le correctif de hachage et INEFFAÇABLE (table append-only,
+  // triggers `no-update` et `no-delete`). L'authentification seule ne suffisait
+  // pas : ces valeurs n'ont aucune raison de quitter le serveur.
+  //
+  // Trois verrous, tous côté serveur :
+  //  1. `BOBY_AUDIT_API_ENABLED=1` requis. Boby n'a pas de rôles — il est
+  //     mono-utilisateur, tout ce qui est authentifié EST Bibi — donc « accès
+  //     administrateur explicite » se rend ici par un interrupteur explicite.
+  //     Absent = fermé. Aucun appelant : `api.audit()` est déclaré dans
+  //     src/web/lib/api.ts mais n'est appelé nulle part dans l'UI.
+  //  2. Pagination stricte, plafond bas, curseur opaque : plus de « 200 d'un
+  //     coup ».
+  //  3. `projeterEvenementAudit` applique une liste FERMÉE de champs et
+  //     pseudonymise l'acteur. Il n'existe aucun paramètre pour redemander le
+  //     payload brut : ce serait rouvrir la porte qu'on ferme.
+  app.get("/api/audit", async (req, reply) => {
+    if (process.env.BOBY_AUDIT_API_ENABLED !== "1") {
+      return reply.code(403).send({
+        error:
+          "Journal d'audit non exposé. Poser BOBY_AUDIT_API_ENABLED=1 (Doppler) pour l'ouvrir.",
+      });
+    }
+    // Fastify fournit toujours un objet ; pas de `?? {}` dont l'opérande droit
+    // serait mort et pèserait sur la couverture de diff.
+    const q = req.query as { limit?: string; before?: unknown };
+    let limit = AUDIT_LIMITE_DEFAUT;
+    if (q.limit !== undefined) {
+      const n = Number(q.limit);
+      if (!Number.isInteger(n) || n < 1 || n > AUDIT_LIMITE_MAX) {
+        return reply
+          .code(400)
+          .send({ error: `limit doit être un entier entre 1 et ${AUDIT_LIMITE_MAX}` });
+      }
+      limit = n;
+    }
+    if (q.before !== undefined && (typeof q.before !== "string" || q.before.length > 64)) {
+      // `typeof !== "string"` couvre `?before=a&before=b`, que Fastify remonte en
+      // tableau : sans ce test il partirait tel quel dans la requête SQL.
+      return reply.code(400).send({ error: "before invalide" });
+    }
+    let page: ReturnType<typeof listAuditEventsPage>;
+    try {
+      page = listAuditEventsPage(limit, q.before as string | undefined);
+    } catch {
+      // Curseur inconnu : refus franc. Repartir silencieusement du début ferait
+      // boucler un client paginant sur un journal qui a tourné.
+      return reply.code(400).send({ error: "curseur `before` inconnu" });
+    }
+    return reply.send({
+      events: page.events.map(projeterEvenementAudit),
+      next_before: page.next_before,
+    });
+  });
 
   app.get("/api/connectors", async () => ({
     // PR-CLEANUP v0.89.2 — exclut hideFromCouncil (mock) du frontend UI.
