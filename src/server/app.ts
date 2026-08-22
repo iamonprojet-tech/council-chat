@@ -507,80 +507,97 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     );
   }
 
-  // Origines autorisées : seule l'UI locale/réseau privé peut parler au backend.
-  // Bloque une page web tierce (ex: evil.com) qui tenterait d'atteindre le serveur local.
-  const ALLOWED_ORIGINS = new Set([
+  // Origines autorisées : comparaison EXACTE schéma + hôte + port, sur l'origine
+  // canonicalisée. Bloque une page web tierce (ex: evil.com) ouverte dans le
+  // navigateur de Bibi qui tenterait de piloter le cockpit authentifié — requête
+  // mutante et surtout ouverture de WebSocket cross-origin, que la politique
+  // same-origin du navigateur ne bloque pas d'elle-même.
+  //
+  // Historique du défaut corrigé : la règle précédente ne comparait exactement
+  // que dans son premier test, puis retombait sur le seul HOSTNAME — schéma et
+  // port ignorés — via des branches loopback / *.ts.net / boby*.local / RFC 1918
+  // / ULA IPv6. Mesure du 2026-08-21 (oracle tests/e2e/_audit_ws2.mjs) : 5 des
+  // 6 origines usurpées étaient ACCEPTÉES sur /ws, dont http://127.0.0.1:9999,
+  // http://192.168.1.66:8080 et https://evil.ts.net (tout tailnet d'autrui).
+  // Ces branches ne desservaient AUCUN client légitime : le serveur n'écoute que
+  // sur la boucle locale (index.ts, listen host 127.0.0.1) et les deux ingress
+  // publics sont des proxies (Cloudflare, Funnel Tailscale). Toute origine
+  // légitime supplémentaire passe désormais par BOBY_EXTRA_ORIGINS — le Funnel
+  // Tailscale COMPRIS, qui ne tenait qu'à la branche `.ts.net`.
+  //
+  // Ce que ce contrôle ne fait pas : l'en-tête Origin est déclarative. Elle n'est
+  // digne de foi que posée par un navigateur, où aucun JavaScript de page ne peut
+  // la modifier ; un client programmatique la forge librement. Ce n'est donc pas
+  // une authentification, c'est une barrière anti-CSRF.
+
+  /**
+   * Canonicalise une origine : « HTTPS://X:443/ » → « https://x ». Sans ça une
+   * valeur Doppler portant un slash final, une majuscule ou le port par défaut
+   * explicite ne correspondrait jamais à l'en-tête réellement envoyé.
+   *
+   * Renvoie null pour une origine inexploitable — donc refusée : chaîne illisible
+   * (en-têtes Origin dupliqués que Node a joints par « , », valeur vide), ou
+   * schéma non hiérarchique dont `URL.origin` vaut littéralement la chaîne
+   * "null" (file://, iframe sandbox).
+   */
+  function canonicalOrigin(value: string): string | null {
+    let canonical: string;
+    try {
+      canonical = new URL(value).origin;
+    } catch {
+      return null;
+    }
+    return canonical === "null" ? null : canonical;
+  }
+
+  const ALLOWED_ORIGINS = new Set<string>();
+  let entreesIgnorees = 0;
+  for (const raw of [
     `http://localhost:5173`,
     `http://127.0.0.1:5173`,
     `http://localhost:${PORT}`,
     `http://127.0.0.1:${PORT}`,
-  ]);
-  if (process.env.BOBY_EXTRA_ORIGINS) {
-    for (const orig of process.env.BOBY_EXTRA_ORIGINS.split(",")) {
-      const trimmed = orig.trim();
-      if (trimmed) ALLOWED_ORIGINS.add(trimmed);
+    ...(process.env.BOBY_EXTRA_ORIGINS ?? "").split(","),
+  ]) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const canonical = canonicalOrigin(trimmed);
+    if (canonical === null) {
+      // Entrée illisible : ignorée — sens restrictif — plutôt que fatale : une
+      // faute de frappe dans Doppler ne doit pas laisser le cockpit hors
+      // service. Signalée par sa LONGUEUR, jamais par son contenu : écrire la
+      // valeur brute d'une variable d'environnement mal saisie dans un journal
+      // append-only, c'est risquer d'y graver un secret collé par erreur — même
+      // classe de défaut que les sid en clair d'`audit_events`. Le redactor est
+      // à motifs (redact.ts) et ne couvre pas une chaîne quelconque. Le journal
+      // `origin.allowlist` ci-dessous dit ce qui a été RETENU : comparer les
+      // deux suffit à retrouver l'entrée fautive dans Doppler.
+      entreesIgnorees += 1;
+      log("error", { msg: "origin.allowlist.entree_illisible", longueur: trimmed.length });
+      continue;
     }
+    ALLOWED_ORIGINS.add(canonical);
   }
+  // Publié à chaque démarrage : c'est la seule façon de VOIR quelles origines
+  // sont réellement autorisées après un redémarrage. Une origine légitime
+  // absente de Doppler ne se manifeste sinon que par des 403 depuis un
+  // téléphone, symptôme muet et pénible à rattacher à sa cause.
+  log("event", {
+    msg: "origin.allowlist",
+    origines: [...ALLOWED_ORIGINS],
+    ignorees: entreesIgnorees,
+  });
 
   function originAllowed(origin: string | undefined): boolean {
-    if (!origin) return true; // Pas d'Origin = appel non-navigateur (curl, tests) → toléré en local.
-    if (ALLOWED_ORIGINS.has(origin)) return true;
-
-    try {
-      const url = new URL(origin);
-      const host = url.hostname;
-
-      // Autoriser localhost et loopbacks
-      if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
-
-      // Autoriser uniquement les domaines mDNS Tailscale (*.ts.net) et les
-      // hôtes mDNS du genre boby*.local (pas n'importe quel .local — un
-      // service malveillant pouvant publier "evil.local" sur le LAN
-      // exploiterait sinon cette permissivité).
-      if (host.endsWith(".ts.net")) return true;
-      if (/^boby[a-z0-9-]*\.local$/i.test(host)) return true;
-
-      // Autoriser les plages d'IP privées RFC 1918 et Tailscale (IPv4)
-      // 10.0.0.0 – 10.255.255.255
-      // 100.64.0.0 - 100.127.255.255 (Tailscale CGNAT)
-      // 172.16.0.0 – 172.31.255.255
-      // 192.168.0.0 – 192.168.255.255
-      const parts = host.split(".").map(Number);
-      if (
-        parts.length === 4 &&
-        parts.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)
-      ) {
-        const [a, b] = parts;
-        if (a === 10) return true;
-        if (a === 100 && b >= 64 && b <= 127) return true;
-        if (a === 172 && b >= 16 && b <= 31) return true;
-        if (a === 192 && b === 168) return true;
-      }
-
-      // Autoriser les plages d'IP privées IPv6
-      // Unique Local Addresses (fc00::/7) et Link-Local (fe80::/10)
-      // Note : URL.hostname conserve les crochets [...] pour IPv6 (vérifié
-      // empiriquement : new URL("http://[fe80::1]").hostname === "[fe80::1]")
-      // donc on les strip avant le test de préfixe.
-      if (host.includes(":")) {
-        const cleanHost =
-          host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-        const lower = cleanHost.toLowerCase();
-        if (
-          lower.startsWith("fe8") ||
-          lower.startsWith("fe9") ||
-          lower.startsWith("fea") ||
-          lower.startsWith("feb") ||
-          lower.startsWith("fc") ||
-          lower.startsWith("fd")
-        ) {
-          return true;
-        }
-      }
-    } catch {
-      // URL malformée
-    }
-    return false;
+    // Pas d'en-tête Origin : navigation de premier niveau, chargement d'asset,
+    // rappel OAuth, curl, sonde de santé, app.inject des tests. MESURÉ sur un
+    // vrai Chromium le 2026-08-21 : un navigateur n'envoie PAS d'Origin sur une
+    // navigation ni sur un GET même-origine. Refuser ici répondrait 403 au
+    // chargement du cockpit lui-même — ce hook garde AUSSI les fichiers
+    // statiques. Le durcissement de ce cas est une décision séparée.
+    if (!origin) return true;
+    const canonical = canonicalOrigin(origin);
+    return canonical !== null && ALLOWED_ORIGINS.has(canonical);
   }
 
   // --- État rate-limit (closure, audit Antigravity P1 #1) ----------------
