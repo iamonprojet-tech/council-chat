@@ -17,7 +17,6 @@ import { promisify } from "node:util";
 import { createProject, getProject, getProjectBySlug } from "../db.ts";
 import {
   assertUnderProjectsRoot,
-  ensureRepoExists,
   PROJECTS_ROOT,
   provisionProjectWorkspace,
   slugify,
@@ -146,7 +145,9 @@ export async function ensureEngineWorkspace(opts: {
     if (!p.slug) throw new Error(`projet ${opts.projectId} sans slug (repo non géré par boby)`);
     projectId = p.id;
     slug = p.slug;
-    targetRepoPath = await ensureRepoExists(p.slug);
+    // `repo_path` est la cible canonique enregistrée. Le slug sert à nommer le
+    // projet, pas à reconstruire silencieusement un autre chemin de dépôt.
+    targetRepoPath = projectRepoPath(p.id);
   } else {
     // 2. Auto-création. Slug unique dérivé du goal + suffixe aléatoire court.
     const base = slugify(opts.goal).slice(0, 24) || "tache";
@@ -247,7 +248,10 @@ export function projectRepoPath(projectId: string): string {
   const p = getProject(projectId);
   if (!p) throw new Error(`projet introuvable : ${projectId}`);
   if (!p.slug) throw new Error(`projet ${projectId} sans slug (repo non géré par boby)`);
-  return resolve(PROJECTS_ROOT, p.slug);
+  if (!p.repo_path) throw new Error(`projet ${projectId} sans repo_path canonique`);
+  const target = realpathSync.native(p.repo_path);
+  assertUnderProjectsRoot(target);
+  return target;
 }
 
 export interface WorkspaceCleanliness {
@@ -256,6 +260,27 @@ export interface WorkspaceCleanliness {
   entries: string[];
   /** Résumé prêt à afficher, vide si propre. */
   summary: string;
+}
+
+export const WORKSPACE_DIRTY_ERROR_CODE = "WORKSPACE_DIRTY";
+
+export class WorkspaceDirtyError extends Error {
+  readonly code = WORKSPACE_DIRTY_ERROR_CODE;
+  readonly state: WorkspaceCleanliness;
+
+  constructor(state: WorkspaceCleanliness) {
+    super(
+      `repo projet non propre : clone moteur refusé pour préserver les modifications existantes.\n` +
+      `${state.summary}\n` +
+      `Committe ou remise ces changements (git stash -u), puis relance.`,
+    );
+    this.name = "WorkspaceDirtyError";
+    this.state = state;
+  }
+}
+
+export function isWorkspaceDirtyErrorMessage(message: string | null | undefined): boolean {
+  return typeof message === "string" && message.startsWith("repo projet non propre :");
 }
 
 /**
@@ -283,6 +308,12 @@ export async function inspectWorkspaceCleanliness(
     entries: entries.slice(0, 200),
     summary: entries.length === 0 ? "" : summarizeDirtyStatus(stdout),
   };
+}
+
+export async function inspectProjectWorkspaceCleanliness(
+  projectId: string,
+): Promise<WorkspaceCleanliness> {
+  return inspectWorkspaceCleanliness(projectRepoPath(projectId));
 }
 
 /**
@@ -337,12 +368,8 @@ export async function cloneWorkspaceForRun(
   const target = realpathSync.native(targetRepoPath);
   assertUnderProjectsRoot(target);
 
-  const { stdout: status } = await execFileP(
-    "git",
-    ["-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all"],
-    { cwd: target, env: SAFE_GIT_ENV },
-  );
-  if (status.trim()) {
+  const state = await inspectWorkspaceCleanliness(target);
+  if (!state.clean) {
     // Le message ne disait QUE « non propre » : aucun moyen de savoir quoi
     // nettoyer, donc cul-de-sac (audit ticket unique 2026-08-10, P0 #7). On
     // liste les fichiers en cause et on donne la sortie.
@@ -351,11 +378,7 @@ export async function cloneWorkspaceForRun(
     // être basé sur un HEAD exact, sinon le diff produit est ininterprétable
     // et peut écraser du travail non commité. Le déblocage reste une décision
     // humaine explicite (stash ou commit).
-    throw new Error(
-      `repo projet non propre : clone moteur refusé pour préserver les modifications existantes.\n` +
-      `${summarizeDirtyStatus(status)}\n` +
-      `Committe ou remise ces changements (git stash -u), puis relance.`,
-    );
+    throw new WorkspaceDirtyError(state);
   }
   const { stdout: head } = await execFileP(
     "git",

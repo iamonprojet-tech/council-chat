@@ -2,12 +2,16 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { errorMessage } from "./lib/api_error.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
+import {
+  matchesConfirmedProjectBinding,
+  resolvePersistedProject,
+} from "./lib/engine_workspace_state.ts";
 import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
 import { MODE_LABEL, MODES } from "./lib/modes.ts";
 import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
 import { costsByAuthor, loadHistoricalCosts, totalSessionCost, totalTokenCount } from "./lib/pricing.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
-import { Composer } from "./components/Composer.tsx";
+import { Composer, type ComposerSendBinding } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
 import { AppDialog } from "./components/AppDialog.tsx";
@@ -164,11 +168,16 @@ export function App(): React.ReactElement {
   );
 
   const wsRef = useRef<WsClient | null>(null);
+  const conversationIdRef = useRef<string | null>(conversationId);
   // Ref vers onEvent : permet à connectWs() de toujours appeler la
   // dernière version du handler, sans avoir à reconnecter à chaque
   // render. Évite les closures stales (audit A #9).
   const onEventRef = useRef<(e: ServerEvent) => void>(() => {});
   const resyncAfterReconnectRef = useRef<() => Promise<void>>(async () => {});
+
+  // Lecture synchrone par les callbacks async : un event A ne doit jamais
+  // réappliquer le projet A après que l'utilisateur a ouvert B.
+  conversationIdRef.current = conversationId;
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
@@ -216,8 +225,14 @@ export function App(): React.ReactElement {
       if (seq !== convSelectSeqRef.current) return; // stale
       setConversationId(id);
       setMessages(res.messages ?? []);
-      const matchingConv = conversations.find((c) => c.id === id);
+      const matchingConv = res.conversation;
       if (matchingConv) {
+        setConversations((list) => {
+          const found = list.some((c) => c.id === matchingConv.id);
+          return found
+            ? list.map((c) => (c.id === matchingConv.id ? matchingConv : c))
+            : [matchingConv, ...list];
+        });
         setContextPathState(matchingConv.context_path);
         // Le mode persisté de la conversation n'était jamais relu : `mode`
         // restait sur son initialisation "direct", donc le badge du fil
@@ -225,7 +240,14 @@ export function App(): React.ReactElement {
         // conversation stockée en projet ou en agentique.
         if (matchingConv.mode) setMode(matchingConv.mode);
         if (matchingConv.project_id) {
-          const p = projects.find((x) => x.id === matchingConv.project_id);
+          let p = projects.find((x) => x.id === matchingConv.project_id);
+          if (!p) {
+            const projectResult = await api.listProjects();
+            if (seq !== convSelectSeqRef.current) return;
+            const latestProjects = projectResult.projects ?? [];
+            setProjects(latestProjects);
+            p = latestProjects.find((x) => x.id === matchingConv.project_id);
+          }
           if (p) {
             setCurrentProject(p);
             localStorage.setItem("boby.currentProjectId", p.id);
@@ -309,17 +331,18 @@ export function App(): React.ReactElement {
       const lastId =
         localStorage.getItem("boby.currentProjectId") ??
         localStorage.getItem("hermes.currentProjectId");
-      const initial = projList.find((p) => p.id === lastId) ?? projList[0] ?? null;
+      // Aucun choix implicite : sans sélection persistée valide, le mode Projet
+      // doit auto-créer une cible au lieu de réutiliser le premier vieux projet.
+      const initial = resolvePersistedProject(projList, lastId);
+      if (lastId && !initial) {
+        localStorage.removeItem("boby.currentProjectId");
+        localStorage.removeItem("hermes.currentProjectId");
+      }
       setCurrentProject(initial);
 
       // Si une conversation existe déjà pour ce projet, on charge la plus récente
       const projectConvs = convList.filter((c) => c.project_id === (initial?.id ?? null));
       let convIdToLoad = projectConvs[0]?.id ?? null;
-
-      if (!convIdToLoad && convList.length > 0 && !initial) {
-        // Fallback si pas de projet : charger la toute dernière conversation
-        convIdToLoad = convList[0].id;
-      }
 
       if (convIdToLoad) {
         setConversationId(convIdToLoad);
@@ -487,6 +510,34 @@ export function App(): React.ReactElement {
       // La sidebar suivait, mais pas le badge du fil d'ariane ni le pied du
       // composeur, qui lisent `mode` et restaient sur DIRECT.
       if (e.conversationId === conversationId) setMode(e.mode);
+    } else if (e.type === "conversation.project_bound") {
+      // L'auto-création est devenue la cible durable côté serveur. On met à
+      // jour immédiatement la conversation, puis on recharge le projet créé
+      // afin que la prochaine confirmation n'annonce jamais « nouveau projet ».
+      setConversations((list) =>
+        list.map((c) =>
+          c.id === e.conversationId ? { ...c, project_id: e.projectId } : c,
+        ),
+      );
+      const selectionSeq = convSelectSeqRef.current;
+      void (async () => {
+        const projectResult = await api.listProjects();
+        const latestProjects = projectResult.projects ?? [];
+        setProjects(latestProjects);
+        if (
+          e.conversationId === conversationIdRef.current &&
+          selectionSeq === convSelectSeqRef.current
+        ) {
+          const project = latestProjects.find((p) => p.id === e.projectId);
+          if (project) {
+            setCurrentProject(project);
+            localStorage.setItem("boby.currentProjectId", project.id);
+          }
+        }
+        await reloadConversations();
+      })().catch(() => {
+        pushAlert("Projet créé, mais la cible n'a pas pu être rafraîchie dans l'interface.");
+      });
     } else if (e.type === "round.start") {
       // Débat : sans ce retour, les longues phases entre rounds n'affichaient
       // strictement rien et donnaient l'impression d'un tour mort (P0 #4).
@@ -553,8 +604,18 @@ export function App(): React.ReactElement {
   }
 
   // --- Actions ---
-  const send = (text: string): void => {
+  const send = (text: string, binding?: ComposerSendBinding): void => {
     if (!conversationId || !wsRef.current) return;
+    if (mode === "projet") {
+      const currentProjectId = currentProject?.id ?? null;
+      if (!matchesConfirmedProjectBinding(binding, conversationId, currentProjectId)) {
+        pushAlert("La conversation ou la cible Projet a changé. Aucun appel IA lancé ; confirme de nouveau.");
+        return;
+      }
+    } else if (binding) {
+      pushAlert("Le mode a changé depuis la confirmation. Message non envoyé.");
+      return;
+    }
     const payload: Record<string, unknown> = {
       type: "send",
       conversationId,
@@ -565,6 +626,9 @@ export function App(): React.ReactElement {
     };
     if (mode === "discussion") {
       payload.maxRounds = maxRounds;
+    }
+    if (mode === "projet") {
+      payload.expectedProjectId = binding!.expectedProjectId;
     }
     // PR-UX-V2 — shareThinking n'a d'effet que pour debate/discussion côté
     // backend. On envoie quand même la pref pour rester explicite.
@@ -773,6 +837,7 @@ export function App(): React.ReactElement {
     }
   };
   const switchProject = async (p: Project): Promise<void> => {
+    ++convSelectSeqRef.current;
     setCurrentProject(p);
     localStorage.setItem("boby.currentProjectId", p.id);
 
@@ -816,6 +881,7 @@ export function App(): React.ReactElement {
   };
 
   const clearProject = async (): Promise<void> => {
+    ++convSelectSeqRef.current;
     setCurrentProject(null);
     localStorage.removeItem("boby.currentProjectId");
 
@@ -1519,6 +1585,9 @@ export function App(): React.ReactElement {
             onCommand={handleCommand}
             focusSignal={composerFocusSignal}
             historyChars={messages.reduce((n, m) => n + m.content.length, 0)}
+            projectTargetName={currentProject?.name ?? null}
+            projectTargetId={currentProject?.id ?? null}
+            conversationId={conversationId}
           />
           <AgentBar
             connectors={connectors}

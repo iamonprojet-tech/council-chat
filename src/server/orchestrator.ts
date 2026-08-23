@@ -543,6 +543,27 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       emit({ type: "turn.complete", conversationId });
       return;
     }
+    // Gate déterministe AVANT résolution du council et AVANT persistance du
+    // message : le client doit confirmer la même cible que la conversation.
+    // `null` = création automatique ; `undefined` = ancien client, refusé pour
+    // éviter de réutiliser silencieusement le dernier projet sélectionné.
+    if (
+      mode === "projet" &&
+      (input.expectedProjectId === undefined || input.expectedProjectId !== conv.project_id)
+    ) {
+      insertAuditEvent("engine.target_mismatch", "orchestrator", {
+        conversation_id: conversationId,
+        expected_project_id: input.expectedProjectId ?? null,
+        conversation_project_id: conv.project_id,
+        binding_provided: input.expectedProjectId !== undefined,
+      });
+      emit({
+        type: "error",
+        message: "Cible Projet non confirmée ou différente de la conversation. Aucun appel IA lancé.",
+      });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
     const contextPath = conv.context_path ?? undefined;
 
     // Le mode n'était écrit qu'à la CRÉATION : une conversation démarrée en

@@ -10,7 +10,7 @@ process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-plan-approval-
 process.env.BOBY_GATEWAY_KEY =
   process.env.BOBY_GATEWAY_KEY ?? "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-const { db } = await import("../db.ts");
+const { createConversation, db } = await import("../db.ts");
 const { createEngineRun, getEngineRun, updateEngineRun } = await import("./store.ts");
 const { createPlanConfirm, decidePlan, PLAN_CONFIRM_TOOL_ID } = await import("./plan_approval.ts");
 const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
@@ -18,7 +18,8 @@ const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
 let n = 0;
 function mkRun() {
   n++;
-  return createEngineRun({ conversation_id: `conv-plan-${n}`, goal: "fais X" });
+  const conversation = createConversation(`conv-plan-${n}`, "projet", null);
+  return createEngineRun({ conversation_id: conversation.id, goal: "fais X" });
 }
 
 test("createPlanConfirm : met le run en awaiting_plan_approval + pending HMAC", () => {
@@ -64,6 +65,11 @@ test("decidePlan : double décision → la 2e échoue (TOCTOU decideConfirm)", (
   assert.equal(decidePlan(snap, "bibi", "approved").ok, true);
   // 2e décision sur le même confirm (snapshot encore 'awaiting') → bloquée.
   assert.equal(decidePlan(snap, "bibi", "approved").ok, false);
+  assert.equal(
+    getEngineRun(run.id)!.status,
+    "awaiting_plan_approval",
+    "le rejet idempotent ne doit pas écraser l'état du premier appelant",
+  );
 });
 
 test("decidePlan : user mismatch → refus (le confirm appartient à bibi)", () => {
@@ -90,11 +96,24 @@ test("decidePlan : plan altéré en DB → signature HMAC invalide → refus (an
 
 test("decidePlan : confirm d'un AUTRE run (retargeté) → refus (binding HIGH-3)", () => {
   const runA = mkRun();
-  const cidA = createPlanConfirm(runA, "PLAN A", "fais A", "bibi");
+  const cidA = createPlanConfirm(runA, "PLAN A", runA.goal, "bibi");
   const runB = mkRun();
   // Attaquant pointe runB vers le confirm SIGNÉ (valide) de runA.
   updateEngineRun(runB.id, { status: "awaiting_plan_approval", confirm_id: cidA });
   const res = decidePlan(getEngineRun(runB.id)!, "bibi", "approved");
   assert.equal(res.ok, false);
   assert.match(res.error!, /ne correspond pas|run/i);
+});
+
+test("decidePlan denied : ne consomme jamais le confirm signé d'un autre run", () => {
+  const runA = mkRun();
+  const cidA = createPlanConfirm(runA, "PLAN A", runA.goal, "bibi");
+  const runB = mkRun();
+  updateEngineRun(runB.id, { status: "awaiting_plan_approval", confirm_id: cidA });
+
+  const res = decidePlan(getEngineRun(runB.id)!, "bibi", "denied");
+
+  assert.equal(res.ok, false);
+  assert.equal(getPendingConfirm(cidA)!.status, "pending");
+  assert.equal(getEngineRun(runB.id)!.status, "awaiting_plan_approval");
 });

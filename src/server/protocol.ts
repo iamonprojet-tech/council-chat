@@ -24,6 +24,8 @@ export type ServerEvent =
    * de débat s'affichait DIRECT) jusqu'au rechargement.
    */
   | { type: "conversation.mode_changed"; conversationId: string; mode: string }
+  /** Le projet auto-créé est désormais la cible durable de la conversation. */
+  | { type: "conversation.project_bound"; conversationId: string; projectId: string }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {
@@ -84,6 +86,12 @@ export interface SendCommand {
   text: string;
   participantIds: string[];
   judgeId?: string;
+  /**
+   * Liaison de cible fournie par l'UI avant un tour Projet. `null` signifie
+   * création automatique ; le serveur la compare à conversation.project_id
+   * avant tout appel IA.
+   */
+  expectedProjectId?: string | null;
   /** Nombre de tours automatiques après le premier (mode discussion uniquement, 1-10). */
   maxRounds?: number;
   /**

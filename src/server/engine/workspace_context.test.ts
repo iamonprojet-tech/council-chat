@@ -28,6 +28,8 @@ const {
   buildEngineToolSpecs,
   buildWorkspaceSystemPrefix,
   prepareAgentWorkspace,
+  projectRepoPath,
+  stashWorkspaceChanges,
 } = await import("./workspace_context.ts");
 
 after(() => {
@@ -69,6 +71,19 @@ test("ensureEngineWorkspace renvoie cible + base_ref et un clone dédié", async
   assert.match(ws.baseRef, /^[a-f0-9]{40,64}$/i);
 });
 
+test("ensureEngineWorkspace clone repo_path même si le slug pointe ailleurs", async () => {
+  const target = await ensureRepoExists("canonical-repo-path");
+  const project = createProject("Canonical target", null, "#fff", "different-slug", target);
+  const ws = await ensureEngineWorkspace({
+    projectId: project.id,
+    goal: "utiliser la cible enregistrée",
+    runId: "run-canonical-path-1",
+  });
+
+  assert.equal(ws.targetRepoPath, target);
+  assert.equal(projectRepoPath(project.id), target);
+});
+
 test("resolveExistingEngineWorkspace réutilise le clone sans le recréer", async () => {
   const target = await ensureRepoExists("project-existing");
   const project = createProject("Existing", null, "#fff", "project-existing", target);
@@ -92,6 +107,32 @@ test("cloneWorkspaceForRun refuse une cible qui contient des changements", async
     /non propre/,
   );
   assert.equal(readFileSync(join(target, "local.txt"), "utf8"), "à préserver\n");
+});
+
+test("projectRepoPath renvoie le repo canonique, pas son dossier parent", async () => {
+  const target = await ensureRepoExists("canonical-project-path");
+  const project = createProject("Canonical path", null, "#fff", "canonical-project-path", target);
+
+  assert.equal(projectRepoPath(project.id), target);
+});
+
+test("stashWorkspaceChanges est explicite, réversible et restaure aussi l'index", async () => {
+  const target = await ensureRepoExists("reversible-stash");
+  writeFileSync(join(target, "staged.txt"), "staged\n");
+  execFileSync("git", ["add", "--", "staged.txt"], { cwd: target });
+  writeFileSync(join(target, "untracked.txt"), "untracked\n");
+
+  const stashed = await stashWorkspaceChanges(target);
+  assert.equal(stashed.ok, true);
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: target, encoding: "utf8" }), "");
+
+  execFileSync("git", ["stash", "apply", "--index"], { cwd: target });
+  assert.equal(readFileSync(join(target, "staged.txt"), "utf8"), "staged\n");
+  assert.equal(readFileSync(join(target, "untracked.txt"), "utf8"), "untracked\n");
+  assert.match(
+    execFileSync("git", ["status", "--porcelain"], { cwd: target, encoding: "utf8" }),
+    /A  staged\.txt[\s\S]*\?\? untracked\.txt/,
+  );
 });
 
 test("workspace READ_ONLY n'accorde que fs:read et n'expose aucun outil mutateur", () => {

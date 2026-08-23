@@ -15,7 +15,7 @@ import { MODES, MODE_INFO, MODE_LABEL } from "../../lib/modes.ts";
 import type { NavId } from "../NavDock.tsx";
 import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { ChatThread } from "../ChatThread.tsx";
-import { Composer } from "../Composer.tsx";
+import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 
 type LucideIcon = ComponentType<LucideProps>;
@@ -76,7 +76,7 @@ export interface ClaudeShellProps {
   onSelectAllStrict: () => void;
   onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, binding?: ComposerSendBinding) => void;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
@@ -421,6 +421,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onCommand={props.onCommand}
                   focusSignal={props.composerFocusSignal}
                   historyChars={historyChars}
+                  projectTargetName={props.currentProject?.name ?? null}
+                  projectTargetId={props.currentProject?.id ?? null}
+                  conversationId={props.conversationId}
                 />
               </div>
             </div>

@@ -31,7 +31,11 @@ type ServerEvent = import("../../src/server/protocol.ts").ServerEvent;
  * dépendre d'un connecteur réseau. C'est aussi le contrat voulu — le libellé
  * doit refléter le mode choisi par Bibi même si le tour échoue derrière.
  */
-async function runTurnInMode(conversationId: string, mode: string): Promise<ServerEvent[]> {
+async function runTurnInMode(
+  conversationId: string,
+  mode: string,
+  expectedProjectId?: string | null,
+): Promise<ServerEvent[]> {
   const events: ServerEvent[] = [];
   await orchMod.runTurn(
     {
@@ -40,6 +44,7 @@ async function runTurnInMode(conversationId: string, mode: string): Promise<Serv
       mode: mode as never,
       text: "peu importe",
       participantIds: ["connecteur-inexistant"],
+      expectedProjectId,
     },
     (e) => events.push(e),
   );
@@ -81,4 +86,48 @@ test("un tour dans le mode DÉJÀ persisté n'émet aucun changement", async () 
     "pas d'événement inutile quand le mode n'a pas bougé",
   );
   assert.equal(dbMod.getConversation(conv.id)?.mode, "debate");
+});
+
+test("mode Projet sans liaison explicite → refus avant participant et sans message", async () => {
+  const project = dbMod.createProject(
+    "Projet historique",
+    null,
+    "#fff",
+    "projet-historique-binding",
+    join(temp, "projet-historique-binding", "repo"),
+  );
+  const conv = dbMod.createConversation("Projet", "direct", project.id);
+
+  const events = await runTurnInMode(conv.id, "projet");
+
+  assert.ok(events.some((event) => event.type === "error" && /Cible Projet/.test(event.message)));
+  assert.equal(dbMod.listMessages(conv.id).length, 0);
+  assert.equal(dbMod.getConversation(conv.id)?.mode, "direct");
+});
+
+test("mode Projet avec liaison identique → franchit le gate de cible", async () => {
+  const project = dbMod.createProject(
+    "Projet confirmé",
+    null,
+    "#fff",
+    "projet-confirme-binding",
+    join(temp, "projet-confirme-binding", "repo"),
+  );
+  const conv = dbMod.createConversation("Projet", "direct", project.id);
+
+  const events = await runTurnInMode(conv.id, "projet", project.id);
+
+  assert.equal(events.some((event) => event.type === "error" && /Cible Projet/.test(event.message)), false);
+  assert.ok(events.some((event) => event.type === "error" && /Aucun participant/.test(event.message)));
+  assert.equal(dbMod.getConversation(conv.id)?.mode, "projet");
+});
+
+test("mode Projet avec cible null explicitement confirmée → auto-création autorisée", async () => {
+  const conv = dbMod.createConversation("Nouveau projet", "direct", null);
+
+  const events = await runTurnInMode(conv.id, "projet", null);
+
+  assert.equal(events.some((event) => event.type === "error" && /Cible Projet/.test(event.message)), false);
+  assert.ok(events.some((event) => event.type === "error" && /Aucun participant/.test(event.message)));
+  assert.equal(dbMod.getConversation(conv.id)?.mode, "projet");
 });

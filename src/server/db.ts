@@ -958,6 +958,18 @@ export function updateConversation(
   return info.changes > 0;
 }
 
+/**
+ * Lie une conversation « nouveau projet automatique » au projet effectivement
+ * provisionné. CAS one-shot : jamais de retarget d'une conversation existante.
+ */
+export function bindConversationProjectIfUnset(id: string, projectId: string): boolean {
+  const info = db.prepare(
+    "UPDATE conversations SET project_id=?, updated_at=? WHERE id=? AND project_id IS NULL",
+  ).run(projectId, now(), id);
+  if (info.changes > 0) return true;
+  return getConversation(id)?.project_id === projectId;
+}
+
 
 // --- Projets -----------------------------------------------------------
 export function createProject(

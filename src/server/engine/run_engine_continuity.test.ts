@@ -60,6 +60,8 @@ const nextId = (prefix: string): string => `${prefix}-${process.pid}-${++seq}`;
 interface Fixture {
   missionId: string;
   conversationId: string;
+  projectId: string;
+  goal: string;
   actionId: string;
   actionPath: string;
   continuityRunId: string;
@@ -84,11 +86,12 @@ async function provisionFixture(input: {
   const project = createProject("Continuity engine", null, "#fff", slug, target);
   const conversation = createConversation("continuity", "projet", project.id);
   const missionId = nextId("engine-mission");
+  const goal = "écrire le prochain fichier autorisé";
   createEngineRun({
     id: missionId,
     conversation_id: conversation.id,
     project_id: project.id,
-    goal: "écrire le prochain fichier autorisé",
+    goal,
     test_mode: true,
   });
   updateEngineRun(missionId, {
@@ -224,6 +227,8 @@ async function provisionFixture(input: {
   return {
     missionId,
     conversationId: conversation.id,
+    projectId: project.id,
+    goal,
     actionId,
     actionPath: input.actionPathBuilder
       ? input.actionPathBuilder(workspace.repoPath)
@@ -444,8 +449,9 @@ test("continuity engine autorise la leaf in-scope et receipt l'effet une seule f
   });
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -547,8 +553,9 @@ test("continuity engine shadow reste non autoritaire avec un Contract actif", as
   const run = await (async () => {
     try {
       return await runEngine({
-      goal: "observer sans appliquer le guard",
+      goal: fixture.goal,
       conversationId: fixture.conversationId,
+      projectId: fixture.projectId,
       resumeRunId: fixture.missionId,
       approvedPlan: "",
       emit: () => undefined,
@@ -635,8 +642,9 @@ test("continuity engine bloque une next_safe_action filesystem hors contract.sco
   });
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -661,8 +669,9 @@ test("continuity engine refuse un chemin mutateur contenant '..' même s'il se n
   });
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -688,8 +697,9 @@ test("continuity engine refuse un symlink mutateur qui sort du workspace", async
   });
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -714,8 +724,9 @@ test("continuity engine bloque une lease expirée avant workspace et dispatch", 
   });
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -743,8 +754,9 @@ test("continuity engine refuse la session Recovery AWAITING_GATE avant toute éc
   assert.equal(begun.opened.run.access_mode, "READ_ONLY");
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -771,8 +783,9 @@ test("continuity engine autorise une Recovery seulement après Gate canonique + 
   assert.equal(recovered.completed.lease?.run_id, recovered.recoveryRunId);
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -807,8 +820,9 @@ test("continuity engine ne lance aucune phase workspace non receiptée après le
   let verifyCalls = 0;
   let diffCalls = 0;
   const run = await runEngine({
-    goal: "exécuter uniquement la prochaine action canonique",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -854,8 +868,9 @@ test("continuity engine bloque une Recovery dont la compréhension omet une cont
   assert.equal(recovered.completed.lease, null);
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,
@@ -890,8 +905,9 @@ test("continuity engine bloque un contract_sha Gate corrompu malgré une lease c
   }
   let rawCalls = 0;
   const run = await runEngine({
-    goal: "écrire le prochain fichier autorisé",
+    goal: fixture.goal,
     conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
     resumeRunId: fixture.missionId,
     approvedPlan: "",
     emit: () => undefined,

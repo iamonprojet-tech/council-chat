@@ -394,6 +394,13 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     maxRounds = Math.max(1, Math.min(c.maxRounds, 10));
   }
   const shareThinking = typeof c.shareThinking === "boolean" ? c.shareThinking : undefined;
+  if (
+    c.expectedProjectId !== undefined &&
+    c.expectedProjectId !== null &&
+    (typeof c.expectedProjectId !== "string" || c.expectedProjectId.length === 0)
+  ) {
+    return "expectedProjectId invalide";
+  }
   return {
     type: "send",
     conversationId: c.conversationId,
@@ -403,6 +410,7 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     judgeId: typeof c.judgeId === "string" ? c.judgeId : undefined,
     maxRounds,
     shareThinking,
+    expectedProjectId: c.expectedProjectId as string | null | undefined,
   };
 }
 

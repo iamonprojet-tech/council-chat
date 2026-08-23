@@ -202,7 +202,7 @@ export const api = {
   archiveProject: (id: string) =>
     jpost<{ ok: boolean }>(`/api/projects/${id}/archive`),
   conversation: (id: string) =>
-    jget<{ conversation: unknown; messages: Message[] }>(`/api/conversations/${id}`),
+    jget<{ conversation: Conversation; messages: Message[] }>(`/api/conversations/${id}`),
   setContext: (conversationId: string, path: string | null) =>
     jpost<{ ok: boolean; contextPath: string | null; error?: string }>(
       `/api/conversations/${conversationId}/context`,

@@ -1,5 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import type { Connector } from "../connectors/types.ts";
 
 process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-engine-run-test.sqlite";
 process.env.BOBY_LOG_DIR = "/tmp";
@@ -7,7 +8,7 @@ process.env.BOBY_LOG_DIR = "/tmp";
 const { runEngine } = await import("./run_engine.ts");
 const { getEngineContinuityMode, resolveEngineContinuityPolicy } = await import("../continuity/policy.ts");
 const { _resetForTest, getEngineRun, createEngineRun, updateEngineRun } = await import("./store.ts");
-const { createConversation, db, setSetting } = await import("../db.ts");
+const { createConversation, db, getConversation, setSetting } = await import("../db.ts");
 import type { ServerEvent } from "../protocol.ts";
 import type { EngineWorkspace } from "./workspace_context.ts";
 
@@ -24,8 +25,35 @@ const ws: EngineWorkspace = {
   created: true,
 };
 
+function wsFor(projectId: string, created = false): EngineWorkspace {
+  return {
+    ...ws,
+    projectId,
+    slug: projectId,
+    created,
+  };
+}
+
 beforeEach(() => {
   _resetForTest();
+  const ts = new Date().toISOString();
+  for (const id of [
+    "proj-x",
+    "test-mode",
+    "P",
+    "dirty-project",
+    "project-preprovisioned",
+    "project-shadow",
+    "project-a",
+    "project-b",
+    "auto-project",
+  ]) {
+    db.prepare(
+      `INSERT OR IGNORE INTO projects
+         (id,name,root_path,color,created_at,updated_at,archived_at,slug,repo_path)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+    ).run(id, id, null, "#fff", ts, ts, null, id, `/tmp/${id}`);
+  }
   delete process.env.BOBY_CONTINUITY_MODE;
   delete process.env.BOBY_CONTINUITY_CANARY_PROJECTS;
   delete process.env.BOBY_CONTINUITY_CANARY_MISSIONS;
@@ -58,10 +86,16 @@ test("runEngine P1 : exécute la boucle, persiste done + project_id", async () =
   });
   assert.equal(run.status, "done");
   assert.equal(run.project_id, "proj-x");
+  assert.equal(getConversation(conv.id)?.project_id, "proj-x");
   assert.ok(run.agentic_run_id, "agentic_run_id lié");
   assert.ok(events.some((e) => e.type === "message.created"));
   assert.ok(events.some((e) => e.type === "engine.phase" && e.phase === "execute" && e.status === "started"));
   assert.ok(events.some((e) => e.type === "message.done" && e.status === "done"));
+  assert.ok(events.some((e) =>
+    e.type === "conversation.project_bound" &&
+    e.conversationId === conv.id &&
+    e.projectId === "proj-x",
+  ));
   // Fix review #1/#3 : pas de patch (testMode) → phase 'execute', PAS 'deliver'.
   assert.equal(run.phase, "execute");
   const start = db.prepare(
@@ -72,6 +106,18 @@ test("runEngine P1 : exécute la boucle, persiste done + project_id", async () =
   const startPayload = JSON.parse(start.payload_json) as Record<string, unknown>;
   assert.equal("continuity_mode" in startPayload, false);
   assert.equal("continuity_guard" in startPayload, false);
+
+  const second = await runEngine({
+    goal: "continue dans le même projet",
+    conversationId: conv.id,
+    projectId: "proj-x",
+    emit: () => undefined,
+    testMode: true,
+    driver: mockDriver,
+    workspaceProvider: async () => wsFor("proj-x", false),
+  });
+  assert.equal(second.status, "done");
+  assert.equal(second.project_id, "proj-x", "le second tour réutilise la cible liée");
 });
 
 test("runEngine testMode SANS workspaceProvider → workspace factice (pas de git réel)", async () => {
@@ -107,7 +153,7 @@ test("runEngine : driver indisponible → error propre (pas de throw)", async ()
 });
 
 test("runEngine : garde anti-conflit sur projet ciblé", async () => {
-  const conv = createConversation("t", "projet", null);
+  const conv = createConversation("t", "projet", "P");
   // Un run déjà actif sur le projet P.
   const other = createEngineRun({ conversation_id: "c", goal: "g", project_id: "P" });
   updateEngineRun(other.id, { status: "executing" });
@@ -123,6 +169,42 @@ test("runEngine : garde anti-conflit sur projet ciblé", async () => {
   });
   assert.equal(run.status, "aborted");
   assert.match(run.error ?? "", /concurrent/);
+});
+
+test("runEngine : repo sale bloque avant tout appel du council", async () => {
+  const conv = createConversation("t", "projet", "dirty-project");
+  let participantCalls = 0;
+  const participant = {
+    id: "claude",
+    displayName: "Claude",
+    async sendMessage() {
+      participantCalls++;
+      throw new Error("le council ne doit pas être appelé");
+    },
+    async *fetchReply() {
+      yield { delta: "inatteignable" };
+    },
+  } as unknown as Connector;
+
+  const run = await runEngine({
+    goal: "construis le projet",
+    conversationId: conv.id,
+    projectId: "dirty-project",
+    participants: [participant],
+    emit: () => undefined,
+    driver: mockDriver,
+    workspaceProvider: async () => ws,
+    workspacePreflight: async () => ({
+      clean: false,
+      entries: ["A  NOTES.md"],
+      summary: "1 fichier(s) en attente :\n  A  NOTES.md",
+    }),
+    diffCollector: async () => "",
+  });
+
+  assert.equal(run.status, "error");
+  assert.match(run.error ?? "", /repo projet non propre/);
+  assert.equal(participantCalls, 0);
 });
 
 test("runEngine : workspaceProvider qui throw → error capturé", async () => {
@@ -144,7 +226,7 @@ test("runEngine : workspaceProvider qui throw → error capturé", async () => {
 
 test("runEngine : enforce ne s'applique pas à une mission sans Contract actif", async () => {
   process.env.BOBY_CONTINUITY_MODE = "enforce";
-  const conv = createConversation("t", "projet", null);
+  const conv = createConversation("t", "projet", "project-preprovisioned");
   let workspaceCalls = 0;
   const run = await runEngine({
     goal: "x",
@@ -155,7 +237,7 @@ test("runEngine : enforce ne s'applique pas à une mission sans Contract actif",
     driver: mockDriver,
     workspaceProvider: async () => {
       workspaceCalls++;
-      return ws;
+      return wsFor("project-preprovisioned");
     },
   });
   assert.equal(resolveEngineContinuityPolicy({ missionId: run.id }).enforce, false);
@@ -165,7 +247,7 @@ test("runEngine : enforce ne s'applique pas à une mission sans Contract actif",
 
 test("runEngine : shadow sans Contract actif reste sur le chemin legacy", async () => {
   process.env.BOBY_CONTINUITY_MODE = "shadow";
-  const conv = createConversation("t", "projet", null);
+  const conv = createConversation("t", "projet", "project-shadow");
   let workspaceCalls = 0;
   const run = await runEngine({
     goal: "x",
@@ -176,7 +258,7 @@ test("runEngine : shadow sans Contract actif reste sur le chemin legacy", async 
     driver: mockDriver,
     workspaceProvider: async () => {
       workspaceCalls++;
-      return ws;
+      return wsFor("project-shadow");
     },
   });
   assert.equal(run.status, "done", "la décision simulée ne peut pas interrompre la mission");
@@ -193,4 +275,112 @@ test("runEngine : shadow sans Contract actif reste sur le chemin legacy", async 
        + (SELECT COUNT(*) FROM continuity_action_receipts WHERE mission_id=?) AS n`,
   ).get(run.id, run.id) as { n: number };
   assert.equal(continuityRows.n, 0, "shadow ne crée ni checkpoint ni autorisation d'écriture");
+});
+
+test("runEngine : cible conversation différente → zéro council et zéro workspace", async () => {
+  const conv = createConversation("cible A", "projet", "project-a");
+  let councilCalls = 0;
+  let workspaceCalls = 0;
+  const participant = {
+    id: "claude",
+    displayName: "Claude",
+    async sendMessage() {
+      councilCalls++;
+      throw new Error("inatteignable");
+    },
+    async *fetchReply() {
+      yield { delta: "inatteignable" };
+    },
+  } as unknown as Connector;
+
+  const run = await runEngine({
+    goal: "ne doit pas partir",
+    conversationId: conv.id,
+    projectId: "project-b",
+    participants: [participant],
+    emit: () => undefined,
+    testMode: true,
+    driver: mockDriver,
+    workspaceProvider: async () => {
+      workspaceCalls++;
+      return wsFor("project-b");
+    },
+  });
+
+  assert.equal(run.status, "error");
+  assert.match(run.error ?? "", /cible projet incohérente/);
+  assert.equal(councilCalls, 0);
+  assert.equal(workspaceCalls, 0);
+});
+
+test("runEngine : resume retargeté → refus avant workspace et driver", async () => {
+  const conv = createConversation("resume A", "projet", "project-a");
+  const paused = createEngineRun({
+    conversation_id: conv.id,
+    goal: "objectif canonique",
+    project_id: "project-a",
+  });
+  updateEngineRun(paused.id, {
+    status: "awaiting_plan_approval",
+    phase: "plan",
+    confirm_id: "confirm-test",
+  });
+  let workspaceCalls = 0;
+
+  await assert.rejects(
+    runEngine({
+      goal: paused.goal,
+      conversationId: conv.id,
+      projectId: "project-b",
+      resumeRunId: paused.id,
+      approvedPlan: "PLAN",
+      emit: () => undefined,
+      testMode: true,
+      driver: mockDriver,
+      workspaceProvider: async () => {
+        workspaceCalls++;
+        return wsFor("project-b");
+      },
+    }),
+    /identité ou cible différente/,
+  );
+  assert.equal(workspaceCalls, 0);
+  assert.equal(getEngineRun(paused.id)?.project_id, "project-a");
+});
+
+test("runEngine : deux auto-créations simultanées → une seule est provisionnée", async () => {
+  const conv = createConversation("nouveau projet", "projet", null);
+  let releaseFirst!: () => void;
+  const firstMayContinue = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let workspaceCalls = 0;
+  const provider = async (): Promise<EngineWorkspace> => {
+    workspaceCalls++;
+    await firstMayContinue;
+    return wsFor("auto-project", true);
+  };
+
+  const firstPromise = runEngine({
+    goal: "premier",
+    conversationId: conv.id,
+    emit: () => undefined,
+    testMode: true,
+    driver: mockDriver,
+    workspaceProvider: provider,
+  });
+  const second = await runEngine({
+    goal: "second",
+    conversationId: conv.id,
+    emit: () => undefined,
+    testMode: true,
+    driver: mockDriver,
+    workspaceProvider: provider,
+  });
+  releaseFirst();
+  const first = await firstPromise;
+
+  assert.equal(first.status, "done");
+  assert.equal(second.status, "aborted");
+  assert.match(second.error ?? "", /concurrent sur la conversation/);
+  assert.equal(workspaceCalls, 1);
+  assert.equal(getConversation(conv.id)?.project_id, "auto-project");
 });

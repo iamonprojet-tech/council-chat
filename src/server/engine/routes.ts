@@ -17,12 +17,28 @@ import { runEngine } from "./run_engine.ts";
 import { withMissionIdentityBadge } from "../continuity/policy.ts";
 import { isEngineEnabled, selfAuditGovernanceError } from "./config.ts";
 import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
-import { decidePlan } from "./plan_approval.ts";
+import {
+  decidePlan,
+  getVerifiedPendingPlan,
+  isLegacyPendingPlanUpgradeAvailable,
+  isWorkspaceRetryPlanAvailable,
+  migrateLegacyPendingPlan,
+  prepareNewProjectRecoveryPlan,
+  prepareWorkspaceRetryPlan,
+} from "./plan_approval.ts";
 import { ensureSelfAuditWorkspace, releaseSelfAudit, tryAcquireSelfAudit, SELF_AUDIT_GOAL, SELF_PROJECT_SLUG } from "./self_audit.ts";
 import { getEnabledConnectors } from "../connectors/registry.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
-import { createConversation, getConversation, getProjectBySlug, insertAuditEvent } from "../db.ts";
-import { inspectWorkspaceCleanliness, projectRepoPath, stashWorkspaceChanges } from "./workspace_context.ts";
+import { createConversation, getConversation, getProject, getProjectBySlug, insertAuditEvent } from "../db.ts";
+import {
+  inspectWorkspaceCleanliness,
+  inspectProjectWorkspaceCleanliness,
+  isWorkspaceDirtyErrorMessage,
+  projectRepoPath,
+  stashWorkspaceChanges,
+  WORKSPACE_DIRTY_ERROR_CODE,
+  WorkspaceDirtyError,
+} from "./workspace_context.ts";
 import { extractEnginePlanPreview } from "./plan_preview.ts";
 import { listMessages } from "../db.ts";
 
@@ -42,12 +58,34 @@ function userIdFromReq(req: FastifyRequest): string {
   return "bibi";
 }
 
-function presentEngineRun(run: NonNullable<ReturnType<typeof getEngineRun>>) {
-  const plan_preview = [...listMessages(run.conversation_id)]
+function presentEngineRun(
+  run: NonNullable<ReturnType<typeof getEngineRun>>,
+  user_id = "bibi",
+) {
+  const project = run.project_id ? getProject(run.project_id) : null;
+  const messagePlanPreview = [...listMessages(run.conversation_id)]
     .reverse()
     .map((message) => extractEnginePlanPreview(message.content))
     .find((preview) => preview !== null) ?? null;
-  return { ...withMissionIdentityBadge(run), plan_preview };
+  // En attente, seule la copie HMAC V2 doit être affichée comme approuvable.
+  // Un vieux texte de chat ne doit pas rendre cliquable un confirm legacy.
+  const verifiedPendingPlan = run.status === "awaiting_plan_approval"
+    ? getVerifiedPendingPlan(run, user_id)
+    : null;
+  const plan_preview = run.status === "awaiting_plan_approval"
+    ? verifiedPendingPlan === ""
+      ? "Exécution directe de l'objectif (aucun plan council n'a été produit)."
+      : verifiedPendingPlan
+    : messagePlanPreview;
+  return {
+    ...withMissionIdentityBadge(run),
+    plan_preview,
+    legacy_plan_upgrade_available: isLegacyPendingPlanUpgradeAvailable(run, user_id),
+    error_code: isWorkspaceDirtyErrorMessage(run.error) ? WORKSPACE_DIRTY_ERROR_CODE : null,
+    workspace_retry_available: isWorkspaceRetryPlanAvailable(run, user_id),
+    project_name: project?.name ?? null,
+    project_slug: project?.slug ?? null,
+  };
 }
 
 // `broadcast` = l'emit WebSocket (app.ts) : approve-plan streame les phases du moteur
@@ -60,11 +98,18 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     const b = (req.body ?? {}) as {
       goal?: string;
       conversation_id?: string;
-      project_id?: string;
+      project_id?: unknown;
       test_mode?: boolean;
     };
     if (typeof b.goal !== "string" || b.goal.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "goal requis" });
+    }
+    if (
+      b.project_id !== undefined &&
+      b.project_id !== null &&
+      (typeof b.project_id !== "string" || b.project_id.length === 0)
+    ) {
+      return reply.code(400).send({ ok: false, error: "project_id invalide" });
     }
     const test_mode = b.test_mode === true;
     if (!isEngineEnabled() && !test_mode) {
@@ -77,22 +122,30 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     }
     // La conversation doit exister (insertMessage a une FK). Si l'appelant n'en
     // fournit pas une valide, on en crée une vraie (mode 'projet').
-    const provided =
-      typeof b.conversation_id === "string" && b.conversation_id.length > 0 && getConversation(b.conversation_id)
-        ? b.conversation_id
+    const providedConversation =
+      typeof b.conversation_id === "string" && b.conversation_id.length > 0
+        ? getConversation(b.conversation_id)
         : null;
+    const requestedProjectId = typeof b.project_id === "string" ? b.project_id : null;
+    if (providedConversation && "project_id" in b && requestedProjectId !== providedConversation.project_id) {
+      return reply.code(409).send({
+        ok: false,
+        error: "project_id différent de la cible persistée de la conversation",
+      });
+    }
     const conversation_id =
-      provided ??
-      createConversation(b.goal.slice(0, 60), "projet", typeof b.project_id === "string" ? b.project_id : null).id;
+      providedConversation?.id ??
+      createConversation(b.goal.slice(0, 60), "projet", requestedProjectId).id;
+    const project_id = providedConversation?.project_id ?? requestedProjectId;
     const run = await runEngine({
       goal: b.goal,
       conversationId: conversation_id,
-      projectId: typeof b.project_id === "string" ? b.project_id : null,
+      projectId: project_id,
       emit: noopEmit,
       testMode: test_mode,
       maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
     });
-    return reply.send({ ok: true, run: presentEngineRun(run) });
+    return reply.send({ ok: true, run: presentEngineRun(run, userIdFromReq(req)) });
   });
 
   // Self-audit : provisionne un CLONE ISOLÉ du dépôt live de boby, crée une
@@ -174,12 +227,20 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     // confondues : une mission longue ne doit pas devenir invisible parce que
     // Bibi a changé de conversation.
     if (q.scope === "active") {
-      return reply.send({ ok: true, runs: listActiveEngineRuns(limit).map(presentEngineRun) });
+      const user_id = userIdFromReq(req);
+      return reply.send({
+        ok: true,
+        runs: listActiveEngineRuns(limit).map((run) => presentEngineRun(run, user_id)),
+      });
     }
     if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
       return reply.code(400).send({ ok: false, error: "conversation_id requis (ou scope=active)" });
     }
-    return reply.send({ ok: true, runs: listEngineRuns(q.conversation_id, limit).map(presentEngineRun) });
+    const user_id = userIdFromReq(req);
+    return reply.send({
+      ok: true,
+      runs: listEngineRuns(q.conversation_id, limit).map((run) => presentEngineRun(run, user_id)),
+    });
   });
 
   // P0 #7 — état de propreté du repo d'un projet, en lecture seule. L'UI
@@ -203,11 +264,26 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
   // pop), auditée ici, et confirmée côté UI. Aucun « forcer » n'est exposé :
   // un patch du moteur doit rester basé sur un HEAD exact.
   app.post("/api/engine/workspace-stash", async (req: FastifyRequest, reply: FastifyReply) => {
-    const b = (req.body ?? {}) as { project_id?: string };
+    const b = (req.body ?? {}) as { project_id?: string; run_id?: string };
     if (typeof b.project_id !== "string" || b.project_id.length === 0) {
       return reply.code(400).send({ ok: false, error: "project_id requis" });
     }
     try {
+      if (typeof b.run_id === "string") {
+        const run = getEngineRun(b.run_id);
+        if (!run || run.project_id !== b.project_id) {
+          return reply.code(400).send({ ok: false, error: "run incompatible avec ce projet" });
+        }
+      }
+      const conflict = listActiveEngineRuns(500).some((run) =>
+        run.project_id === b.project_id && run.id !== b.run_id,
+      );
+      if (conflict) {
+        return reply.code(409).send({
+          ok: false,
+          error: "remisage refusé : un autre run du moteur tourne sur ce projet",
+        });
+      }
       const path = projectRepoPath(b.project_id);
       const r = await stashWorkspaceChanges(path);
       insertAuditEvent("engine.workspace.stash", userIdFromReq(req), {
@@ -222,11 +298,91 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     }
   });
 
+  // Reprise d'un run déjà payé qui a échoué uniquement sur WORKSPACE_DIRTY.
+  // Cette route ne relance aucun connector : elle recrée une confirmation à
+  // partir du plan HMAC approuvé, après preuve que le repo est désormais clean.
+  app.post(
+    "/api/engine/runs/:id/retry-workspace",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      if (!isEngineEnabled()) {
+        return reply.code(403).send({ ok: false, error: "moteur désactivé" });
+      }
+      const id = (req.params as { id?: string }).id ?? "";
+      const body = (req.body ?? {}) as { project_id?: string };
+      const run = getEngineRun(id);
+      if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
+      if (!run.project_id) {
+        return reply.code(400).send({ ok: false, error: "run sans projet ciblé" });
+      }
+      // L'ancien format HMAC ne liait pas project_id. La reprise historique est
+      // donc une confirmation explicite de la cible affichée, puis la nouvelle
+      // confirmation créée par prepareWorkspaceRetryPlan la signe.
+      if (body.project_id !== run.project_id) {
+        return reply.code(409).send({
+          ok: false,
+          error: "confirmation explicite du projet ciblé requise",
+        });
+      }
+      try {
+        const state = await inspectProjectWorkspaceCleanliness(run.project_id);
+        if (!state.clean) throw new WorkspaceDirtyError(state);
+      } catch (err) {
+        const dirty = err instanceof WorkspaceDirtyError;
+        return reply.code(dirty ? 409 : 400).send({
+          ok: false,
+          code: dirty ? WORKSPACE_DIRTY_ERROR_CODE : "WORKSPACE_PREFLIGHT_FAILED",
+          error: err instanceof Error ? err.message : String(err),
+          ...(dirty ? { entries: err.state.entries, summary: err.state.summary } : {}),
+        });
+      }
+
+      const prepared = prepareWorkspaceRetryPlan(id, userIdFromReq(req), body.project_id);
+      if (!prepared.ok) return reply.code(409).send(prepared);
+      const updated = getEngineRun(id);
+      return reply.send({
+        ok: true,
+        reused_plan: true,
+        run: updated ? presentEngineRun(updated, userIdFromReq(req)) : updated,
+      });
+    },
+  );
+
+  // Récupération sûre du plan historique quand la cible d'origine était la
+  // mauvaise : nouveau run + nouvelle conversation auto-create, même plan
+  // HMAC, zéro connector. Le projet réel n'est créé qu'après réapprobation.
+  app.post(
+    "/api/engine/runs/:id/recover-plan-new-project",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      if (!isEngineEnabled()) {
+        return reply.code(403).send({ ok: false, error: "moteur désactivé" });
+      }
+      const id = (req.params as { id?: string }).id ?? "";
+      if (!getEngineRun(id)) {
+        return reply.code(404).send({ ok: false, error: "engine run introuvable" });
+      }
+      const prepared = prepareNewProjectRecoveryPlan(id, userIdFromReq(req));
+      if (!prepared.ok || !prepared.runId || !prepared.conversationId) {
+        return reply.code(409).send(prepared);
+      }
+      const replacement = getEngineRun(prepared.runId);
+      return reply.send({
+        ok: true,
+        reused_plan: true,
+        target_kind: "auto_create",
+        conversation_id: prepared.conversationId,
+        reused_existing_recovery: prepared.reusedExisting === true,
+        run: replacement
+          ? presentEngineRun(replacement, userIdFromReq(req))
+          : replacement,
+      });
+    },
+  );
+
   app.get("/api/engine/runs/:id", async (req: FastifyRequest, reply: FastifyReply) => {
     const id = (req.params as { id?: string }).id ?? "";
     const run = getEngineRun(id);
     if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
-    return reply.send({ ok: true, run: presentEngineRun(run) });
+    return reply.send({ ok: true, run: presentEngineRun(run, userIdFromReq(req)) });
   });
 
   // PR#3 — approuve/refuse le plan council (Phase 1) d'un run en pause, puis (si
@@ -237,7 +393,10 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     "/api/engine/runs/:id/approve-plan",
     async (req: FastifyRequest, reply: FastifyReply) => {
       const id = (req.params as { id?: string }).id ?? "";
-      const b = (req.body ?? {}) as { decision?: "approved" | "denied" | "approve" | "reject" };
+      const b = (req.body ?? {}) as {
+        decision?: "approved" | "denied" | "approve" | "reject";
+        confirm_id?: string;
+      };
       const user_id = userIdFromReq(req);
       const run = getEngineRun(id);
       if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
@@ -259,12 +418,71 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         });
       }
 
+      // La décision porte sur la confirmation effectivement affichée au client,
+      // pas seulement sur le run. Cela bloque une réponse UI périmée et empêche
+      // qu'un double POST V1 approuve par accident la V2 fraîchement migrée.
+      if (
+        typeof b.confirm_id !== "string" ||
+        !run.confirm_id ||
+        b.confirm_id !== run.confirm_id
+      ) {
+        return reply.code(409).send({
+          ok: false,
+          code: "PLAN_CONFIRM_STALE",
+          error: "la confirmation affichée n'est plus la confirmation active — rafraîchis le plan",
+        });
+      }
+
+      // Une confirmation historique ne signait pas la conversation et la
+      // cible. Le premier clic la remplace transactionnellement par une V2,
+      // sans lancer le moteur ni rappeler le council. L'utilisateur doit voir
+      // cette cible signée puis cliquer une seconde fois pour l'approuver.
+      if (decision === "approved") {
+        const migration = migrateLegacyPendingPlan(run.id, user_id);
+        if (!migration.ok) {
+          return reply.code(400).send({ ok: false, error: migration.error });
+        }
+        if (migration.migrated) {
+          const migrated = getEngineRun(id);
+          return reply.code(409).send({
+            ok: false,
+            code: "PLAN_CONFIRM_UPGRADED",
+            error:
+              "Ancienne confirmation sécurisée sans nouvel appel IA. Vérifie la cible affichée puis approuve de nouveau.",
+            requires_reapproval: true,
+            run: migrated ? presentEngineRun(migrated, user_id) : migrated,
+          });
+        }
+      }
+
+      // Préflight AVANT decidePlan : si le repo est devenu sale pendant la
+      // planification, on conserve la confirmation pending. Après remisage ou
+      // commit, le même plan peut être approuvé sans repayer le council.
+      if (decision === "approved" && run.project_id && !run.test_mode) {
+        try {
+          const state = await inspectProjectWorkspaceCleanliness(run.project_id);
+          if (!state.clean) throw new WorkspaceDirtyError(state);
+        } catch (err) {
+          const dirty = err instanceof WorkspaceDirtyError;
+          return reply.code(dirty ? 409 : 400).send({
+            ok: false,
+            code: dirty ? WORKSPACE_DIRTY_ERROR_CODE : "WORKSPACE_PREFLIGHT_FAILED",
+            error: err instanceof Error ? err.message : String(err),
+            ...(dirty ? { entries: err.state.entries, summary: err.state.summary } : {}),
+          });
+        }
+      }
+
       const res = decidePlan(run, user_id, decision);
       if (!res.ok) return reply.code(400).send({ ok: false, error: res.error });
 
       if (decision === "denied") {
         const denied = getEngineRun(id);
-        return reply.send({ ok: true, decision, run: denied ? presentEngineRun(denied) : denied });
+        return reply.send({
+          ok: true,
+          decision,
+          run: denied ? presentEngineRun(denied, user_id) : denied,
+        });
       }
 
       // Approbation consommée atomiquement ci-dessus (decidePlan → decideConfirm HMAC) :
@@ -311,7 +529,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       return reply.code(202).send({
         ok: true,
         decision,
-        run: resumed ? presentEngineRun(resumed) : resumed,
+        run: resumed ? presentEngineRun(resumed, user_id) : resumed,
         resumed: true,
       });
     },

@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
   CONFIRM_ABOVE_USD,
   callsForTurn,
+  describeEngineTarget,
   describeEstimate,
   estimateTurnCost,
   needsCostConfirmation,
@@ -27,6 +28,17 @@ test("la discussion multiplie par le nombre de tours demandé", () => {
   assert.equal(callsForTurn("discussion", 7, 5), 35);
   // Un maxRounds absurde ne doit pas produire zéro appel.
   assert.equal(callsForTurn("discussion", 3, 0), 3);
+});
+
+test("le mode Projet annonce exactement les appels du planner council", () => {
+  assert.equal(callsForTurn("projet", 1, 1), 1);
+  assert.equal(callsForTurn("projet", 2, 1), 3);
+  assert.equal(callsForTurn("projet", 3, 1), 4);
+  assert.equal(callsForTurn("projet", 7, 1), 4);
+  assert.match(
+    describeEstimate({ calls: 4, usd: 0.42 }, "projet"),
+    /exécution agentique et la revue ajouteront/i,
+  );
 });
 
 test("sans participant, il n'y a rien à estimer", () => {
@@ -67,4 +79,9 @@ test("un simple bonjour en direct ne demande pas confirmation", () => {
     mode: "direct", participantIds: ["claude"], maxRounds: 1, promptChars: 20, historyChars: 0,
   });
   assert.equal(needsCostConfirmation(e), false, "le garde-fou ne doit pas gêner l'usage courant");
+});
+
+test("la confirmation Projet nomme la cible ou annonce l'auto-création", () => {
+  assert.match(describeEngineTarget("Ancien smoke test"), /projet existant.*Ancien smoke test/);
+  assert.match(describeEngineTarget(null), /nouveau projet créé automatiquement/);
 });

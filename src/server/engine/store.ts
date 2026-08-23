@@ -173,6 +173,22 @@ export function countActiveForProject(project_id: string): number {
   return row?.n ?? 0;
 }
 
+/**
+ * Nombre de runs actifs pour une conversation. Ce verrou couvre la fenêtre où
+ * un tour « nouveau projet » n'a pas encore de project_id : le verrou projet
+ * ne peut donc pas encore empêcher deux councils/provisionnements concurrents.
+ */
+export function countActiveForConversation(conversation_id: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM engine_runs
+       WHERE conversation_id=?
+         AND status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')`,
+    )
+    .get(conversation_id) as { n: number } | undefined;
+  return row?.n ?? 0;
+}
+
 // Hardening H5 — allowlist explicite des colonnes UPDATE.
 const ALLOWED_FIELDS: ReadonlySet<string> = new Set([
   "project_id", "status", "phase", "workflow_plan_id", "agentic_run_id",

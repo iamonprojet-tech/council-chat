@@ -1,13 +1,23 @@
 import { useState, useRef, useEffect } from "react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 import { useUIStore } from "../store/uiStore.ts";
-import { describeEstimate, estimateTurnCost, needsCostConfirmation } from "../lib/turn_estimate.ts";
+import {
+  describeEngineTarget,
+  describeEstimate,
+  estimateTurnCost,
+  needsCostConfirmation,
+} from "../lib/turn_estimate.ts";
 import {
   Settings2, Search, Eraser, FlaskConical, Coins, Bell,
   Users, Bot, Crown, Brain, FolderOpen, Square, type LucideIcon,
 } from "lucide-react";
 import { isConnectorSelectable, selectableConnectorIds } from "../lib/connector_selection.ts";
 import { AppDialog } from "./AppDialog.tsx";
+
+export interface ComposerSendBinding {
+  conversationId: string;
+  expectedProjectId: string | null;
+}
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -23,7 +33,7 @@ interface Props {
   /** Preset de salon partagé Claude · Codex · Kimi. */
   onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, binding?: ComposerSendBinding) => void;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext?: (path: string) => Promise<void>;
@@ -39,6 +49,10 @@ interface Props {
    * modèle : c'est lui qui fait exploser le coût d'un tour, pas le prompt.
    */
   historyChars?: number;
+  /** Nom de la cible sélectionnée ; null = création automatique d'un nouveau projet. */
+  projectTargetName?: string | null;
+  projectTargetId?: string | null;
+  conversationId?: string | null;
 }
 
 const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
@@ -59,7 +73,11 @@ export function Composer(props: Props): React.ReactElement {
   const [menuSearch, setMenuSearch] = useState("");
   const [menuIndex, setMenuIndex] = useState(0);
   const [dragActive, setDragActive] = useState(false);
-  const [pendingCostSend, setPendingCostSend] = useState<{ text: string; description: string } | null>(null);
+  const [pendingCostSend, setPendingCostSend] = useState<{
+    text: string;
+    description: string;
+    binding?: ComposerSendBinding;
+  } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeSuggestionRef = useRef<HTMLDivElement>(null);
 
@@ -184,8 +202,19 @@ export function Composer(props: Props): React.ReactElement {
       promptChars: t.length,
       historyChars: props.historyChars ?? 0,
     });
-    if (needsCostConfirmation(estimation)) {
-      setPendingCostSend({ text: t, description: describeEstimate(estimation, mode) });
+    if (needsCostConfirmation(estimation) || mode === "projet") {
+      const target = mode === "projet" ? `\n\n${describeEngineTarget(props.projectTargetName)}` : "";
+      const binding = mode === "projet" && props.conversationId
+        ? {
+            conversationId: props.conversationId,
+            expectedProjectId: props.projectTargetId ?? null,
+          }
+        : undefined;
+      setPendingCostSend({
+        text: t,
+        description: `${describeEstimate(estimation, mode)}${target}`,
+        binding,
+      });
       return;
     }
 
@@ -449,7 +478,7 @@ export function Composer(props: Props): React.ReactElement {
       onConfirm={() => {
         const pending = pendingCostSend;
         if (!pending) return;
-        props.onSend(pending.text);
+        props.onSend(pending.text, pending.binding);
         setText("");
         setPendingCostSend(null);
       }}

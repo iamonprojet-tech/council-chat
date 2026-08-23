@@ -152,6 +152,7 @@ export type ServerEvent =
   | { type: "error"; message: string }
   | { type: "conversation.renamed"; conversationId: string; title: string }
   | { type: "conversation.mode_changed"; conversationId: string; mode: Mode }
+  | { type: "conversation.project_bound"; conversationId: string; projectId: string }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {

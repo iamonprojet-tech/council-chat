@@ -18,7 +18,15 @@ import { runEnginePlan } from "./planner.ts";
 import { runAgenticLoop, type LoopDispatchFn } from "../agentic/loop.ts";
 import { createRun } from "../agentic/store.ts";
 import { dbRecorder } from "../agentic/run_recorder.ts";
-import { db, insertMessage, updateMessage, insertAuditEvent, createPatchProposal } from "../db.ts";
+import {
+  bindConversationProjectIfUnset,
+  db,
+  getConversation,
+  insertMessage,
+  updateMessage,
+  insertAuditEvent,
+  createPatchProposal,
+} from "../db.ts";
 import { dispatchTool } from "../workflows/dispatch.ts";
 import { collectWorkspaceDiffInSandbox } from "../projects/workspace-sandbox.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
@@ -37,6 +45,7 @@ import {
   createEngineRun,
   updateEngineRun,
   getEngineRun,
+  countActiveForConversation,
   countActiveForProject,
   type EngineRunRow,
   type EnginePhase,
@@ -50,6 +59,9 @@ import {
   buildEngineToolSpecs,
   engineConvId,
   type EngineWorkspace,
+  type WorkspaceCleanliness,
+  inspectProjectWorkspaceCleanliness,
+  WorkspaceDirtyError,
 } from "./workspace_context.ts";
 import { log } from "../logger.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
@@ -108,6 +120,8 @@ export interface RunEngineOptions {
     goal: string;
     runId: string;
   }) => Promise<EngineWorkspace>;
+  /** Injection tests : contrôle lecture seule exécuté avant tout appel council. */
+  workspacePreflight?: (projectId: string) => Promise<WorkspaceCleanliness>;
   /** Injection tests (4.1) : runner de vérification. Défaut runWorkspaceVerify. */
   verifyRunner?: (repoPath: string, signal?: AbortSignal) => Promise<VerifyResult>;
   /** Injection tests : collecte du diff. En production, exclusivement sandbox. */
@@ -453,6 +467,16 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       `resume refusé : run ${existing.id} n'est pas en attente d'approbation (status=${existing.status})`,
     );
   }
+  if (
+    existing &&
+    (
+      opts.conversationId !== existing.conversation_id ||
+      opts.goal !== existing.goal ||
+      (opts.projectId ?? null) !== existing.project_id
+    )
+  ) {
+    throw new Error(`resume refusé : identité ou cible différente du run ${existing.id}`);
+  }
   const run =
     existing ??
     createEngineRun({
@@ -461,6 +485,8 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       project_id: opts.projectId ?? null,
       test_mode: opts.testMode === true,
     });
+  const conversationAtStart = getConversation(run.conversation_id);
+  const targetAtStart = existing?.project_id ?? opts.projectId ?? null;
   let continuityPolicy = resolveEngineContinuityPolicy({
     missionId: run.id,
   });
@@ -543,6 +569,25 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   // convId scopé (défini dès qu'on connaît le run) — fermé en finally (anti-fuite).
   const convId = engineConvId(run.id);
   try {
+    // Invariant global, y compris REST et Boby→act : un appel interne ne peut
+    // pas retargeter une conversation vers un autre projet. Placé avant le
+    // council et avant tout workspace mutateur.
+    if (!conversationAtStart || conversationAtStart.project_id !== targetAtStart) {
+      insertAuditEvent("engine.target_mismatch", "engine", {
+        run_id: run.id,
+        conversation_id: run.conversation_id,
+        requested_project_id: targetAtStart,
+        conversation_project_id: conversationAtStart?.project_id ?? null,
+      });
+      push("⚠️ Cible Projet incohérente avec la conversation. Aucun appel IA lancé.");
+      safeUpdate({
+        status: "error",
+        error: "cible projet incohérente avec la conversation",
+        finished_at: new Date().toISOString(),
+      });
+      return finish("error");
+    }
+
     // ── SÉCURITÉ — ASI01 sur le goal (defense-in-depth, en plus de loop.ts). ──
     const goalVerdict = detectAsi01(opts.goal);
     if (goalVerdict.level === "high") {
@@ -585,13 +630,30 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     //    celui-ci comme actif (status='planning'). ──
     //    (Sur resume, ce run est déjà réservé/awaiting → on SAUTE la garde, sinon
     //    countActiveForProject se compterait lui-même et avorterait.)
-    if (opts.projectId && !opts.resumeRunId) {
+    if (!opts.resumeRunId && !opts.projectId) {
+      if (countActiveForConversation(opts.conversationId) > 0) {
+        push("⚠️ Un autre run du moteur tourne déjà dans cette conversation. Attends qu'il finisse.");
+        safeUpdate({ status: "aborted", error: "run concurrent sur la conversation", finished_at: new Date().toISOString() });
+        return finish("error");
+      }
+      // Réservation synchrone avant le premier await : couvre la cible null.
+      safeUpdate({ status: "planning" });
+    } else if (opts.projectId && !opts.resumeRunId) {
       if (countActiveForProject(opts.projectId) > 0) {
         push("⚠️ Un autre run du moteur tourne déjà sur ce projet. Attends qu'il finisse.");
         safeUpdate({ status: "aborted", error: "run concurrent sur le projet", finished_at: new Date().toISOString() });
         return finish("error");
       }
       safeUpdate({ status: "planning" }); // réserve (sync, avant le 1er await)
+    }
+
+    // Préflight déterministe AVANT le council : un repo ciblé déjà sale ne doit
+    // consommer aucun appel IA. Le clone refait le même contrôle juste avant sa
+    // création pour fermer la fenêtre TOCTOU.
+    if (opts.projectId && !opts.resumeRunId && !opts.testMode) {
+      const inspect = opts.workspacePreflight ?? inspectProjectWorkspaceCleanliness;
+      const state = await inspect(opts.projectId);
+      if (!state.clean) throw new WorkspaceDirtyError(state);
     }
 
     // ── PHASE 1 — PLAN (council, plusieurs IA). Skippée sur resume (le plan est
@@ -739,6 +801,25 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       }
       const provider = opts.workspaceProvider ?? (opts.testMode ? stubWorkspace : ensureEngineWorkspace);
       ws = await provider({ projectId: opts.projectId, goal: opts.goal, runId: run.id });
+    }
+    if (opts.projectId && ws.projectId !== opts.projectId) {
+      throw new Error("le workspace résolu ne correspond pas au projet ciblé");
+    }
+    if (opts.projectId == null) {
+      if (!bindConversationProjectIfUnset(opts.conversationId, ws.projectId)) {
+        insertAuditEvent("engine.conversation_project_bind_refused", "engine", {
+          run_id: run.id,
+          conversation_id: opts.conversationId,
+          provisioned_project_id: ws.projectId,
+          current_project_id: getConversation(opts.conversationId)?.project_id ?? null,
+        });
+        throw new Error("la cible de la conversation a changé pendant la création du projet");
+      }
+      opts.emit({
+        type: "conversation.project_bound",
+        conversationId: opts.conversationId,
+        projectId: ws.projectId,
+      });
     }
     safeUpdate({ project_id: ws.projectId, status: "executing", phase: "execute" });
     push(` ${ws.created ? "workspace créé" : "projet ciblé"} : \`${ws.slug}\`\n`);
