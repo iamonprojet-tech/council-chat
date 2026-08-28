@@ -1,7 +1,14 @@
 [Unit]
 Description=boby council-chat backend
-After=network-online.target tailscaled.service
-Wants=network-online.target
+# Ordonnancement boot (incident 2026-08-28 13:24) : sans After=user@1000.service,
+# boby.service demarrait pendant que le gestionnaire systemd --user d'uid 1000
+# etait encore en cours d'init. ExecStartPre=ensure-boby-docker.sh ne pouvait pas
+# joindre le bus utilisateur, sortait en 1, et RestartPreventExitStatus=1
+# interdisait toute reprise : backend mort jusqu'a intervention manuelle.
+# Linger=yes est actif pour ubuntu, donc user@1000.service est bien demarre au
+# boot : Wants= rend la dependance explicite, After= la rend ordonnee.
+After=network-online.target tailscaled.service user@1000.service
+Wants=network-online.target user@1000.service
 OnFailure=boby-docker-reset.service
 
 [Service]
