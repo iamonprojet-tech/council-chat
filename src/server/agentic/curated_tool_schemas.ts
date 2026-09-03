@@ -123,7 +123,7 @@ const CURATED: Record<string, ToolParametersSchema> = {
   ),
 
   "filesystem.create_directory": obj(
-    { path: str("Chemin du répertoire à créer.") },
+    { path: str("Chemin du répertoire à créer ; son parent doit déjà exister.") },
     ["path"],
   ),
 };

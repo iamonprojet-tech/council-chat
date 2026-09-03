@@ -4554,3 +4554,39 @@ Les tests ont d'abord capturé les transitions fautives, puis sont passés aprè
 correction. La campagne navigateur locale isolée passe **30/30**, dont les
 rafraîchissements santé sans POST implicite, logs Mission, archivage/restauration
 Projet et conversation, et reçu d'outil approuvé avec ses deux événements.
+
+---
+
+## Session 3-septembre — écriture HTML Projet et contrat de création des dossiers
+
+**État de départ : `FAILED`.** Le run Projet
+`af634cd1-c959-42f0-b66d-d6583f195a67`, lancé depuis l'interface Boby pour
+créer un jeu Flappy Bird, a créé ses premiers fichiers puis s'est arrêté après
+deux refus identiques de `filesystem.write_file` :
+`denied: script tag injection forbidden`. Une première tentative de
+`filesystem.create_directory` avait aussi échoué parce que le parent
+n'existait pas, malgré une description promettant sa création automatique.
+
+### Objectif et périmètre
+
+La tranche sépare les motifs propres à une exécution navigateur des motifs
+globaux du gateway MCP. Elle modifie uniquement la décision pure de sécurité,
+ses tests, la description française de `filesystem.create_directory` et son
+schéma agentique. Aucun relâchement de scope, de racine autorisée, de
+confirmation, de protection des secrets ou de chemin système n'est inclus.
+
+### Résultats candidats
+
+- `filesystem.write_file` accepte le contenu source HTML
+  `<script type="module" src="./src/main.js"></script>` dans la racine projet ;
+- `playwright` et `browser_agent` refusent toujours la même balise avec une
+  sévérité `critical` ;
+- les motifs globaux, notamment `/etc/passwd`, restent refusés sur
+  `filesystem` ;
+- l'agent apprend que le parent d'un dossier doit être créé d'abord, au lieu
+  de dépenser un appel sur une promesse inexacte.
+
+Preuves ciblées avant gate complet : tests `safety.ts` **15/15** et
+`tsc --noEmit` verts. Ces résultats restent `CANDIDATE` tant que les gates du
+dépôt, le déploiement et la reproduction du parcours réel n'ont pas été
+exécutés.

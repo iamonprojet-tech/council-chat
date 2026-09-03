@@ -10,7 +10,7 @@
 
 export const TOOL_DESCRIPTION_FR: Record<string, string> = {
   // ── filesystem (serveur MCP distant) ──────────────────────────────────
-  "filesystem.create_directory": "Crée un dossier (et ses parents si besoin) ; succès silencieux s'il existe déjà.",
+  "filesystem.create_directory": "Crée un dossier ; son dossier parent doit déjà exister. Créer les parents dans l'ordre.",
   "filesystem.directory_tree": "Renvoie l'arborescence récursive (JSON) d'un dossier.",
   "filesystem.edit_file": "Édite un fichier texte par remplacement de lignes ; renvoie un diff style git.",
   "filesystem.get_file_info": "Renvoie les métadonnées d'un fichier/dossier (taille, dates, droits, type).",
