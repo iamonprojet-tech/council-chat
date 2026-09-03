@@ -1,6 +1,7 @@
 import type React from "react";
 import { useState } from "react";
 import type { ConnectorInfo } from "../../lib/types.ts";
+import { api } from "../../lib/api.ts";
 import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
 import { AILogo } from "../../components/AILogo.tsx";
 import { errorMessage } from "../../lib/api_error.ts";
@@ -32,6 +33,8 @@ const PROVIDER: Record<string, string> = {
 export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
   const [testSummary, setTestSummary] = useState<string | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [individualResults, setIndividualResults] = useState<Record<string, ConnectorInfo>>({});
 
   // Connecteurs réellement rendus (filtrés sur les providers connus).
   const members = props.connectors.filter((c) => PROVIDER[c.id] !== undefined);
@@ -92,14 +95,15 @@ export function Council(props: Props): React.ReactElement {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {members.map((c) => {
+          const displayed = individualResults[c.id] ?? c;
           const provider = PROVIDER[c.id] ?? "Inconnu";
-          const isHealthy = c.health?.ok ?? false;
-          const statusText = c.health ? c.health.detail : "Non testé";
+          const isHealthy = displayed.health?.ok ?? false;
+          const statusText = displayed.health ? displayed.health.detail : "Non testé";
           const isFixed = ["claude", "codex", "gemini"].includes(c.id);
-          const available = c.health?.available === true;
-          const authenticated = c.health?.authenticated;
-          const inferenceTested = c.health?.inference_tested === true;
-          const failed = c.health?.failed === true;
+          const available = displayed.health?.available === true;
+          const authenticated = displayed.health?.authenticated;
+          const inferenceTested = displayed.health?.inference_tested === true;
+          const failed = displayed.health?.failed === true;
 
           return (
             <div
@@ -144,7 +148,7 @@ export function Council(props: Props): React.ReactElement {
               </div>
 
               <div className="flex items-center gap-1.5 mt-3 pt-1 text-[11px]">
-                {c.health ? (
+                {displayed.health ? (
                   isHealthy ? (
                     <CheckCircle className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                   ) : (
@@ -155,7 +159,7 @@ export function Council(props: Props): React.ReactElement {
                 )}
                 <span
                   className={`truncate ${
-                    c.health
+                    displayed.health
                       ? isHealthy
                         ? "text-emerald-500 font-medium"
                         : "text-rose-500 font-medium"
@@ -178,6 +182,22 @@ export function Council(props: Props): React.ReactElement {
                 </span>
                 {failed && <span data-health-state="failed" className="text-rose-500">failed</span>}
               </div>
+              <button
+                type="button"
+                className="btn btn--sm mt-3 inline-flex items-center gap-1.5"
+                disabled={testing === c.id}
+                onClick={() => {
+                  setTesting(c.id);
+                  setTestSummary(null);
+                  void api.connectorHealth(c.id).then((result) => {
+                    setIndividualResults((current) => ({ ...current, [c.id]: result }));
+                    setTestSummary(`${c.displayName} : ${result.health?.detail ?? "résultat reçu"}`);
+                  }).catch((error: unknown) => setTestSummary(`Test de ${c.displayName} impossible : ${errorMessage(error)}`)).finally(() => setTesting(null));
+                }}
+              >
+                {testing === c.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                {testing === c.id ? "Test en cours…" : "Tester"}
+              </button>
             </div>
           );
         })}
