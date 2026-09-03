@@ -14,6 +14,7 @@ interface Props {
   settings: Settings | null;
   onKill: (id: string, killed: boolean) => void;
   onRefresh: () => Promise<ConnectorInfo[]>;
+  onTestOne: (id: string) => Promise<ConnectorInfo>;
   onAddRoot: (path: string) => Promise<void>;
   onRemoveRoot: (path: string) => Promise<void>;
   onToggleVerify: () => void;
@@ -61,6 +62,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
           connectors={props.connectors}
           onKill={props.onKill}
           onRefresh={props.onRefresh}
+          onTestOne={props.onTestOne}
         />
 
         <div className="section-title">Serveurs MCP</div>

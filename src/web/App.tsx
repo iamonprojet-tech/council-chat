@@ -751,6 +751,15 @@ export function App(): React.ReactElement {
     setSelected((current) => keepSelectableSelection(current, r.connectors));
     return r.connectors;
   };
+  const testConnector = async (id: string): Promise<ConnectorInfo> => {
+    const result = await api.connectorHealth(id);
+    setConnectors((current) => {
+      const next = current.map((connector) => connector.id === id ? result : connector);
+      setSelected((selectedIds) => keepSelectableSelection(selectedIds, next));
+      return next;
+    });
+    return result;
+  };
   const addRoot = async (path: string): Promise<void> => {
     const r = await api.addAllowedRoot(path) as {
       ok?: boolean; allowedRoots?: unknown; error?: string; httpStatus?: number;
@@ -1315,7 +1324,7 @@ export function App(): React.ReactElement {
           <Suspense fallback={<LazyFallback />}>
             <SettingsPanel
               asPage
-              connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh}
+              connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh} onTestOne={testConnector}
               onAddRoot={addRoot} onToggleVerify={toggleVerify} onLogout={handleLogout}
               onRemoveRoot={removeRoot}
               onClose={() => setActiveNav("chats")}
@@ -1677,6 +1686,7 @@ export function App(): React.ReactElement {
                 settings={settings}
                 onKill={killSwitch}
                 onRefresh={refresh}
+                onTestOne={testConnector}
                 onAddRoot={addRoot}
                 onRemoveRoot={removeRoot}
                 onToggleVerify={toggleVerify}

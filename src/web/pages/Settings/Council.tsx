@@ -1,7 +1,6 @@
 import type React from "react";
 import { useState } from "react";
 import type { ConnectorInfo } from "../../lib/types.ts";
-import { api } from "../../lib/api.ts";
 import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
 import { AILogo } from "../../components/AILogo.tsx";
 import { errorMessage } from "../../lib/api_error.ts";
@@ -10,6 +9,7 @@ interface Props {
   connectors: ConnectorInfo[];
   onKill: (id: string, killed: boolean) => void;
   onRefresh: () => Promise<ConnectorInfo[]>;
+  onTestOne: (id: string) => Promise<ConnectorInfo>;
 }
 
 // Fournisseur (provider) par connecteur — métadonnée stable, non mesurée.
@@ -34,7 +34,6 @@ export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
   const [testSummary, setTestSummary] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
-  const [individualResults, setIndividualResults] = useState<Record<string, ConnectorInfo>>({});
 
   // Connecteurs réellement rendus (filtrés sur les providers connus).
   const members = props.connectors.filter((c) => PROVIDER[c.id] !== undefined);
@@ -95,7 +94,7 @@ export function Council(props: Props): React.ReactElement {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {members.map((c) => {
-          const displayed = individualResults[c.id] ?? c;
+          const displayed = c;
           const provider = PROVIDER[c.id] ?? "Inconnu";
           const isHealthy = displayed.health?.ok ?? false;
           const statusText = displayed.health ? displayed.health.detail : "Non testé";
@@ -189,8 +188,7 @@ export function Council(props: Props): React.ReactElement {
                 onClick={() => {
                   setTesting(c.id);
                   setTestSummary(null);
-                  void api.connectorHealth(c.id).then((result) => {
-                    setIndividualResults((current) => ({ ...current, [c.id]: result }));
+                  void props.onTestOne(c.id).then((result) => {
                     setTestSummary(`${c.displayName} : ${result.health?.detail ?? "résultat reçu"}`);
                   }).catch((error: unknown) => setTestSummary(`Test de ${c.displayName} impossible : ${errorMessage(error)}`)).finally(() => setTesting(null));
                 }}
