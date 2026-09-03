@@ -602,6 +602,16 @@ interface DetailState {
   loading: boolean;
 }
 
+type PatchRow = {
+  id: string;
+  title: string;
+  diff_text: string;
+  status: string;
+  base_ref: string | null;
+  created_at: string;
+  applied_commit_sha?: string | null;
+};
+
 /**
  * Vue détail d'un projet. Le bouton « Voir détails » était un no-op : il
  * n'existait ni route ni panneau (audit UI 2026-08-10, P0 #2). On lit le
@@ -625,6 +635,12 @@ function ProjectDetail(props: {
     error: null,
     loading: true,
   });
+  const [patches, setPatches] = useState<PatchRow[]>([]);
+  const [patchError, setPatchError] = useState<string | null>(null);
+  const [patchBusy, setPatchBusy] = useState<string | null>(null);
+  const [orphanJobId, setOrphanJobId] = useState("");
+  const [orphanBusy, setOrphanBusy] = useState(false);
+  const [orphanMessage, setOrphanMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -642,6 +658,8 @@ function ProjectDetail(props: {
         });
         return;
       }
+      const patchRes = await api.projectPatches(props.projectId);
+      if (!cancelled) setPatches(patchRes.patches ?? []);
       const workflow = res.last_workflow ?? null;
       let steps: WorkflowStep[] = [];
       if (workflow) {
@@ -711,6 +729,43 @@ function ProjectDetail(props: {
                 </dd>
               </div>
             </dl>
+          )}
+
+          {state.project && (
+            <section className="space-y-3" aria-label="Propositions de patch">
+              <h4 className="text-[10px] font-bold uppercase text-muted">Propositions de patch</h4>
+              {patchError && <div className="note note--warn" role="alert">{patchError}</div>}
+              {patches.length === 0 && <div className="text-muted text-sm">Aucune proposition.</div>}
+              {patches.map((patch) => (
+                <PatchProposalCard
+                  key={patch.id}
+                  patch={patch}
+                  busy={patchBusy === patch.id}
+                  onError={setPatchError}
+                  onBusy={(busy) => setPatchBusy(busy ? patch.id : null)}
+                  onChanged={() => setRefreshTick((n) => n + 1)}
+                />
+              ))}
+            </section>
+          )}
+
+          {state.project && (
+            <section className="space-y-3" aria-label="Quarantaine worktree">
+              <h4 className="text-[10px] font-bold uppercase text-muted">Worktree orphelin</h4>
+              <p className="text-xs text-muted">Action manuelle uniquement : le serveur vérifie qu’aucun run actif ou rattachement Git n’existe.</p>
+              <div className="flex gap-2">
+                <input className="flex-1 bg-cc-bg-deep border border-border rounded-lg p-2 text-sm" value={orphanJobId} onChange={(e) => setOrphanJobId(e.target.value)} placeholder="Identifiant du job" aria-label="Identifiant du job orphelin" />
+                <button className="btn btn--sm btn--danger" disabled={orphanBusy || !orphanJobId.trim()} onClick={() => {
+                  if (!window.confirm("Déplacer ce résidu vers la quarantaine récupérable ?")) return;
+                  setOrphanBusy(true); setOrphanMessage(null);
+                  void api.quarantineWorktree(orphanJobId.trim()).then((res) => {
+                    setOrphanMessage(res.ok ? `Quarantaine effectuée : ${res.quarantinePath ?? "emplacement protégé"}` : (res.error ?? res.reason ?? "Quarantaine refusée."));
+                    if (res.ok) setOrphanJobId("");
+                  }).catch((error: unknown) => setOrphanMessage(error instanceof Error ? error.message : String(error))).finally(() => setOrphanBusy(false));
+                }}>Mettre en quarantaine</button>
+              </div>
+              {orphanMessage && <div className="note note--warn" role="alert">{orphanMessage}</div>}
+            </section>
           )}
 
           {(state.latestMission || state.steps.some((s) => s.status === "failed" || s.error) || props.view === "logs") && (
@@ -806,5 +861,49 @@ function ProjectDetail(props: {
         </div>
       </div>
     </div>
+  );
+}
+
+function PatchProposalCard(props: {
+  patch: PatchRow;
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
+  onError: (error: string | null) => void;
+  onChanged: () => void;
+}): React.ReactElement {
+  const { patch } = props;
+  const decide = async (action: "approve" | "reject" | "apply") => {
+    if (action === "apply" && !window.confirm("Appliquer ce patch au dépôt et créer un commit ?")) return;
+    props.onBusy(true);
+    props.onError(null);
+    try {
+      const result = action === "approve"
+        ? await api.approvePatch(patch.id)
+        : action === "reject" ? await api.rejectPatch(patch.id) : await api.applyPatch(patch.id);
+      if (!result.ok) props.onError(result.error ?? "Action refusée par le serveur.");
+      else props.onChanged();
+    } catch (error) {
+      props.onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      props.onBusy(false);
+    }
+  };
+  return (
+    <article className="border border-border rounded-xl p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <strong className="text-sm break-words">{patch.title}</strong>
+        <span className="text-[10px] font-semibold uppercase shrink-0">{patch.status}</span>
+      </div>
+      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-2 text-xs">{patch.diff_text}</pre>
+      {patch.base_ref && <div className="text-[10px] text-muted">Base : <code>{patch.base_ref.slice(0, 12)}</code></div>}
+      <div className="flex flex-wrap gap-2">
+        {patch.status === "pending" && <>
+          <button className="btn btn--sm btn--primary" disabled={props.busy} onClick={() => void decide("approve")}>Approuver</button>
+          <button className="btn btn--sm btn--danger" disabled={props.busy} onClick={() => void decide("reject")}>Refuser</button>
+        </>}
+        {patch.status === "approved" && <button className="btn btn--sm btn--primary" disabled={props.busy} onClick={() => void decide("apply")}>{props.busy ? "Application…" : "Appliquer au dépôt"}</button>}
+        {patch.applied_commit_sha && <span className="text-xs text-muted self-center">Commit <code>{patch.applied_commit_sha.slice(0, 12)}</code></span>}
+      </div>
+    </article>
   );
 }

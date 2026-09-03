@@ -48,7 +48,7 @@ git(["add", "README.md"]);
 git(["commit", "-m", "init"]);
 
 const { db } = await import("../db.ts");
-const { createJobWorktree, jobWorktreePath, teardownJobWorktree, worktreeStatus } =
+const { createJobWorktree, jobWorktreePath, teardownJobWorktree, worktreeStatus, quarantineJobDecision, quarantineOrphanWorktree } =
   await import("./worktree.ts");
 
 after(() => {
@@ -62,6 +62,45 @@ const BOBY_TASK_CONTENT = "# Tâche Boby\n\nIntent d'origine, écrit par l'agent
 function makeJobId(label: string): string {
   return `job-${label}`;
 }
+
+describe("quarantaine explicite des résidus worktree", () => {
+  it("déplace un orphelin non enregistré, récupérable, et exige l'audit", () => {
+    const id = makeJobId("orphan");
+    const path = jobWorktreePath(id);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "residu.txt"), "résidu\n");
+    const events: unknown[] = [];
+    const result = quarantineOrphanWorktree(id, { worktreeRoot: WORKTREE_ROOT }, (event) => events.push(event));
+    assert.equal(result.quarantined, true);
+    assert.equal(existsSync(path), false);
+    assert.equal(events.length, 1);
+    assert.equal(existsSync(result.quarantinePath!), true);
+    rmSync(result.quarantinePath!, { recursive: true, force: true });
+  });
+
+  it("refuse et ne déplace jamais un worktree Git valide", () => {
+    const id = makeJobId("valid");
+    const valid = createJobWorktree(id, { worktreeRoot: WORKTREE_ROOT });
+    const before = realpathSync(valid.path);
+    const result = quarantineOrphanWorktree(id, { worktreeRoot: WORKTREE_ROOT }, () => {
+      throw new Error("audit interdit si le worktree est valide");
+    });
+    assert.equal(result.quarantined, false);
+    assert.match(result.reason, /enregistré/);
+    assert.equal(realpathSync(valid.path), before);
+    assert.equal(existsSync(join(valid.path, ".git")), true);
+    teardownJobWorktree(id, { worktreeRoot: WORKTREE_ROOT });
+  });
+
+  it("refuse un run actif avant toute lecture ou mutation", () => {
+    const id = makeJobId("active");
+    const result = quarantineOrphanWorktree(id, { worktreeRoot: WORKTREE_ROOT, activeJobIds: [id] }, () => {
+      throw new Error("audit interdit pour un run actif");
+    });
+    assert.deepEqual(result, { quarantined: false, path: jobWorktreePath(id), reason: "run actif rattaché" });
+  });
+
+});
 
 describe("createJobWorktree — cinq situations réelles", () => {
   it("1. worktree ABSENT : création vierge, propreté prouvée", () => {
@@ -138,6 +177,17 @@ describe("createJobWorktree — cinq situations réelles", () => {
     assert.equal(resumed.dirtyBefore, " M README.md");
     assert.equal(resumed.clean, true);
     teardownJobWorktree(jobId);
+  });
+
+  it("refuse côté décision serveur un job DB non terminal même sans activeJobIds client", () => {
+    const id = makeJobId("route-bypass");
+    const path = jobWorktreePath(id);
+    mkdirSync(path, { recursive: true });
+    const decision = quarantineJobDecision({ currentState: "RUNNING" });
+    assert.equal(decision.allowed, false);
+    assert.match(decision.error ?? "", /run encore actif/);
+    assert.equal(existsSync(path), true);
+    rmSync(path, { recursive: true, force: true });
   });
 });
 

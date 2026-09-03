@@ -19,12 +19,13 @@
 // - Multi-repo (futur) : un job peut viser un autre projet que council-chat.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import {
   assertManagedWorktreeRootIntegrity,
   assertTrustedHostGitMutationBoundary,
 } from "./sealed_workspace.ts";
+import { isTerminalState, type JobState } from "./state-machine.ts";
 
 const GIT = "/usr/bin/git";
 
@@ -49,6 +50,50 @@ export interface JobWorktree {
   recreated: boolean;
   /** Statut porcelain constaté avant recréation (diagnostic, vide sinon). */
   dirtyBefore: string;
+}
+
+export interface OrphanQuarantineResult {
+  quarantined: boolean;
+  path: string;
+  quarantinePath?: string;
+  reason: string;
+}
+
+export function quarantineJobDecision(job: { currentState: string } | null): { allowed: boolean; error?: string } {
+  if (job && !isTerminalState(job.currentState as JobState)) {
+    return { allowed: false, error: "quarantaine refusée : run encore actif" };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Déplace explicitement un résidu non rattaché vers une zone récupérable.
+ * Aucun déplacement automatique : Git et l'appelant doivent prouver
+ * l'absence d'attachement actif avant la mutation.
+ */
+export function quarantineOrphanWorktree(
+  jobId: string,
+  opts: WorktreeOptions & { activeJobIds?: readonly string[] },
+  audit: (event: { jobId: string; path: string; quarantinePath: string; reason: string }) => void,
+): OrphanQuarantineResult {
+  assertTrustedRepo(opts);
+  const root = trustedWorktreeRoot(opts);
+  const path = jobPath(jobId, opts);
+  if (opts.activeJobIds?.includes(jobId)) {
+    return { quarantined: false, path, reason: "run actif rattaché" };
+  }
+  if (!existsSync(path)) return { quarantined: false, path, reason: "cible absente" };
+  const listed = runGit(opts, ["worktree", "list", "--porcelain"]);
+  if (listed.split("\n").some((line) => line === `worktree ${path}`)) {
+    return { quarantined: false, path, reason: "worktree encore enregistré par Git" };
+  }
+  const quarantineRoot = join(root, ".quarantine");
+  mkdirSync(quarantineRoot, { recursive: true, mode: 0o700 });
+  const quarantinePath = join(quarantineRoot, `${basename(path)}-${Date.now()}`);
+  renameSync(path, quarantinePath);
+  const reason = "chemin présent, absent du registre Git et sans run actif";
+  audit({ jobId, path, quarantinePath, reason });
+  return { quarantined: true, path, quarantinePath, reason };
 }
 
 function repoRoot(opts?: WorktreeOptions): string {

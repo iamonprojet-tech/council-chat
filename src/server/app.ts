@@ -97,6 +97,8 @@ import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
+import { quarantineJobDecision, quarantineOrphanWorktree } from "./jobs/worktree.ts";
+import { getJob } from "./jobs/store.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
@@ -1598,6 +1600,24 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // --- PR3 : sandbox status (toujours accessible, info diagnostique) -----
   app.get("/api/sandbox/status", async () => getSandboxStatus());
+
+  // Action humaine explicite : aucun nettoyage automatique au démarrage.
+  app.post("/api/worktrees/:jobId/quarantine", async (req, reply) => {
+    const jobId = (req.params as { jobId?: string }).jobId ?? "";
+    const job = getJob(jobId);
+    const decision = quarantineJobDecision(job);
+    if (!decision.allowed) {
+      return reply.code(409).send({ ok: false, error: decision.error, reason: "run actif rattaché" });
+    }
+    try {
+      const result = quarantineOrphanWorktree(jobId, {}, (event) => {
+        insertAuditEvent("worktree.orphan.quarantined", "user", event);
+      });
+      return reply.code(result.quarantined ? 200 : 409).send({ ok: result.quarantined, ...result });
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
 
   // --- PR3 : commandes allowlistées dans le workspace projet -------------
   // Liste des commandes autorisées (pour l'UI).

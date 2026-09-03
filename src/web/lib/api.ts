@@ -245,6 +245,20 @@ export const api = {
     ),
   decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
     jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
+  projectPatches: (projectId: string) =>
+    jget<{ patches: Array<{ id: string; title: string; diff_text: string; status: string; base_ref: string | null; created_at: string; applied_commit_sha?: string | null }> }>(
+      `/api/projects/${projectId}/patches`,
+    ),
+  approvePatch: (patchId: string) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/patches/${patchId}/approve`, { reason: "approval UI" }, newIdemKey()),
+  applyPatch: (patchId: string) =>
+    jpost<{ ok: boolean; commitSha?: string; error?: string; detail?: unknown }>(`/api/patches/${patchId}/apply`, {}, newIdemKey(), 120_000),
+  rejectPatch: (patchId: string) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/patches/${patchId}/reject`, { reason: "rejet UI" }, newIdemKey()),
+  quarantineWorktree: (jobId: string) =>
+    jpost<{ ok: boolean; quarantined?: boolean; quarantinePath?: string; reason?: string; error?: string }>(
+      `/api/worktrees/${encodeURIComponent(jobId)}/quarantine`, {}, newIdemKey(), 30_000,
+    ),
   runExecutor: (workOrderId: string) =>
     jpost<StartResult>("/api/executor/run", { workOrderId }, newIdemKey(), 30_000),
   cancelExecutor: (runId: string) =>
