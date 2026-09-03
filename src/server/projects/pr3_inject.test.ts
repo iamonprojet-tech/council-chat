@@ -96,8 +96,10 @@ describe("PR3 — POST /api/projects/:id/commands", () => {
     assert.equal(r.statusCode, 403);
     const body = r.json() as { error: string };
     assert.ok(
-      body.error.toLowerCase().includes("wired") || body.error.toLowerCase().includes("sandbox"),
-      `attendu wired/sandbox dans error, got: ${body.error}`,
+      body.error.toLowerCase().includes("wired") ||
+      body.error.toLowerCase().includes("sandbox") ||
+      body.error.toLowerCase().includes("rootless"),
+      `attendu wired/sandbox/rootless dans error, got: ${body.error}`,
     );
   });
 
@@ -135,18 +137,20 @@ describe("PR3 — POST /api/patches/:id/apply", () => {
     assert.equal(r.statusCode, 409);
   });
 
-  it("403 si patch approved mais sandbox inactive", async () => {
+  it("409 si patch approved mais lifecycle rootless indisponible", async () => {
     const patch = createPatchProposal({
       projectId: project.id, title: "T", diffText: "x\n",
     });
     decidePatchProposal(patch.id, "approved", null);
     delete process.env.BOBY_SANDBOX_ACTIVE;
     const r = await authedPost(`/api/patches/${patch.id}/apply`, {});
-    assert.equal(r.statusCode, 403);
+    assert.equal(r.statusCode, 409);
     const body = r.json() as { error: string };
     assert.ok(
-      body.error.toLowerCase().includes("wired") || body.error.toLowerCase().includes("sandbox"),
-      `attendu wired/sandbox dans error, got: ${body.error}`,
+      body.error.toLowerCase().includes("wired") ||
+      body.error.toLowerCase().includes("sandbox") ||
+      body.error.toLowerCase().includes("rootless"),
+      `attendu wired/sandbox/rootless dans error, got: ${body.error}`,
     );
   });
 });
@@ -242,7 +246,7 @@ describe("PR5 — sandbox status endpoint (authed, shape étendue)", () => {
   });
 });
 
-describe("PR5 — opt-in + Docker manquant → 403 sur /commands et /apply", () => {
+describe("PR5 — opt-in + Docker manquant → refus sur /commands et /apply", () => {
   it("/commands renvoie 403 WriteRefusedError", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
@@ -265,7 +269,7 @@ describe("PR5 — opt-in + Docker manquant → 403 sur /commands et /apply", () 
     }
   });
 
-  it("/apply renvoie 403 WriteRefusedError", async () => {
+  it("/apply renvoie 409 PatchApplyError", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
       const patch = createPatchProposal({
@@ -273,7 +277,7 @@ describe("PR5 — opt-in + Docker manquant → 403 sur /commands et /apply", () 
       });
       decidePatchProposal(patch.id, "approved", null);
       const r = await authedPost(`/api/patches/${patch.id}/apply`, {});
-      assert.equal(r.statusCode, 403);
+      assert.equal(r.statusCode, 409);
       const body = r.json() as { error: string };
       assert.ok(
         body.error.toLowerCase().includes("docker") ||

@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { isPathAllowed } from "../executor.ts";
+import { assertUnderProjectsRoot } from "../projects/workspace.ts";
 import type { SandboxBranch } from "./types.ts";
 
 const GIT = "/usr/bin/git";
@@ -121,7 +122,12 @@ export function verifyProjectPath(projectPath: string): void {
   if (!existsSync(projectPath)) {
     throw new Error(`Project path n'existe pas : ${projectPath}`);
   }
-  if (!isPathAllowed(projectPath)) {
+  let managedProject = false;
+  try {
+    assertUnderProjectsRoot(realpathSync(projectPath));
+    managedProject = true;
+  } catch { /* hors racine Projet gérée : l'allowlist executor reste requise */ }
+  if (!managedProject && !isPathAllowed(projectPath)) {
     throw new Error(`Project path hors allowlist : ${projectPath}`);
   }
   const gitMarker = resolve(projectPath, ".git");
@@ -269,6 +275,8 @@ export function autoCommitWorktree(branch: SandboxBranch, message?: string): str
     return null;
   }
   runGit(branch.worktreePath, [
+    "-c", "user.name=boby",
+    "-c", "user.email=boby@council-chat.local",
     "commit",
     "-m", message ?? `sandbox auto-commit: ${branch.name}`,
     "--no-verify",

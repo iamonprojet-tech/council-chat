@@ -1,5 +1,9 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Connector } from "../connectors/types.ts";
 import type { ToolDriver } from "../agentic/driver.ts";
 
@@ -133,6 +137,74 @@ test("runEngine P1 : exécute la boucle, persiste done + project_id", async () =
   });
   assert.equal(second.status, "done");
   assert.equal(second.project_id, "proj-x", "le second tour réutilise la cible liée");
+});
+
+test("runEngine marque error si le diff ne peut pas être figé", async () => {
+  setSetting("engine.plan_approval.enabled", "false");
+  const conv = createConversation("diff failure", "projet", null);
+  const events: ServerEvent[] = [];
+  const run = await runEngine({
+    goal: "crée un fichier",
+    conversationId: conv.id,
+    emit: (e) => events.push(e),
+    driver: mockDriver,
+    workspaceProvider: async () => ({
+      ...ws,
+      projectId: "auto-project",
+      slug: "auto-project",
+      baseRef: "1111111111111111111111111111111111111111",
+    }),
+    diffCollector: async () => {
+      throw new Error("gel déterministe impossible");
+    },
+  });
+  assert.equal(run.status, "error");
+  assert.equal(run.phase, "execute");
+  assert.equal(run.patch_proposal_id, null);
+  assert.match(run.error ?? "", /gel déterministe impossible/);
+  assert.ok(events.some((e) => e.type === "message.done" && e.status === "error"));
+});
+
+test("runEngine fige par défaut le diff complet et livre le patch", async () => {
+  setSetting("engine.plan_approval.enabled", "false");
+  setSetting("engine.review.enabled", "false");
+  const root = mkdtempSync(join(tmpdir(), "boby-engine-default-diff-"));
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", root]);
+    execFileSync("git", ["-C", root, "config", "user.email", "test@boby.local"]);
+    execFileSync("git", ["-C", root, "config", "user.name", "boby-test"]);
+    writeFileSync(join(root, "README.md"), "base\n");
+    execFileSync("git", ["-C", root, "add", "README.md"]);
+    execFileSync("git", ["-C", root, "commit", "-qm", "base"]);
+    const baseRef = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    writeFileSync(join(root, "index.html"), "<main>jeu</main>\n");
+    const conv = createConversation("default diff", "projet", null);
+    const run = await runEngine({
+      goal: "crée le jeu",
+      conversationId: conv.id,
+      emit: () => undefined,
+      driver: mockDriver,
+      workspaceProvider: async () => ({
+        ...ws,
+        projectId: "auto-project",
+        slug: "auto-project",
+        repoPath: root,
+        targetRepoPath: root,
+        baseRef,
+      }),
+      workspacePreflight: async () => ({ clean: true, entries: [], summary: "propre" }),
+    });
+    assert.equal(run.status, "done");
+    assert.equal(run.phase, "deliver");
+    assert.ok(run.patch_proposal_id);
+    const patch = db.prepare("SELECT diff_text FROM patch_proposals WHERE id=?").get(
+      run.patch_proposal_id,
+    ) as { diff_text: string };
+    assert.match(patch.diff_text, /index\.html/);
+    assert.match(patch.diff_text, /<main>jeu<\/main>/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("runEngine Projet READ_ONLY termine sans scope ni phase mutatrice", async () => {

@@ -239,6 +239,41 @@ function temporaryTreeSnapshot(
   }
 }
 
+/**
+ * Collecte un diff complet (fichiers non suivis inclus) sans toucher à HEAD,
+ * à la branche ni à l'index réel. Ce chemin réutilise les invariants du gel
+ * de livraison, mais ne crée pas de commit détaché : il sert au moteur avant
+ * la création d'une proposition de patch.
+ */
+export function collectTrustedWorkspaceDiff(
+  worktreePath: string,
+  expectedBaseSha: string,
+): string {
+  if (!/^[0-9a-f]{40,64}$/.test(expectedBaseSha)) {
+    throw new Error("SHA de base du workspace invalide");
+  }
+  assertTrustedWorktree(worktreePath);
+  const symbolicHead = runGit(["symbolic-ref", "-q", "HEAD"], worktreePath, true).trim();
+  const prefix = "refs/heads/";
+  if (!symbolicHead.startsWith(prefix) || symbolicHead.length === prefix.length) {
+    throw new Error("Workspace moteur en HEAD détachée ou branche invalide");
+  }
+  const branch = symbolicHead.slice(prefix.length);
+  const before = freezeHostState(worktreePath, branch);
+  if (before.head !== expectedBaseSha || before.logicalBranchSha !== expectedBaseSha) {
+    throw new Error("Workspace moteur a divergé de sa base immuable");
+  }
+  const cached = runGit(["diff", "--cached", "--name-only", expectedBaseSha], worktreePath);
+  if (cached.length !== 0) throw new Error("Index réel du workspace moteur modifié");
+  const snapshot = temporaryTreeSnapshot(worktreePath, expectedBaseSha);
+  if (snapshot.diffBytes > PATCH_MAX_BYTES) {
+    throw new Error(`Taille du patch refusée : ${snapshot.diffBytes} octets`);
+  }
+  assertFreezeHostStateUnchanged(worktreePath, branch, before);
+  assertTrustedWorktree(worktreePath);
+  return snapshot.diff;
+}
+
 function createDeterministicDetachedCommit(
   worktreePath: string,
   treeSha: string,

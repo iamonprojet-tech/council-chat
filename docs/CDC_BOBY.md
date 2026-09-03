@@ -4590,3 +4590,44 @@ Preuves ciblées avant gate complet : tests `safety.ts` **15/15** et
 `tsc --noEmit` verts. Ces résultats restent `CANDIDATE` tant que les gates du
 dépôt, le déploiement et la reproduction du parcours réel n'ont pas été
 exécutés.
+
+### Incident suivant observé sur la page réelle : faux DONE sans livraison
+
+Après déploiement du correctif HTML, un nouveau parcours Projet lancé depuis
+l'interface a produit le run moteur
+`97f9e204-440b-4256-8991-b157de0433c3`. L'écriture de `index.html` contenant
+une balise `script` a cette fois réussi, ce qui valide le premier correctif en
+bout en bout. Cependant, le fichier est resté uniquement dans le workspace
+temporaire et le dépôt Projet n'a reçu aucun commit. La collecte du diff avait
+échoué sur `isWorkspaceSandboxReady=false`, tandis que le moteur persistait
+quand même `status=done`. Cet état est classé **FAILED** et non livrable.
+
+Le candidat corrige les deux causes sans activer les mutateurs historiques
+volontairement verrouillés :
+
+- la collecte réutilise le gel Git déterministe avec index temporaire, inclut
+  les fichiers non suivis et prouve que HEAD, branche et index réel sont restés
+  inchangés ;
+- une erreur de collecte rend désormais le run `error`, jamais `done` ;
+- après approbation humaine, le patch passe dans un worktree isolé, un
+  `git apply --check` puis un `git apply` dans deux cages rootless scellées,
+  avant commit et fusion contrôlée par SHA/branche/HEAD ;
+- l'identité Git du commit sandbox est locale, fixe et indépendante de la
+  configuration utilisateur.
+
+Preuves ciblées sur ce candidat : tests moteur, apply et Git sandbox
+**48/48**, tests du gel/collecteur **12/12**, `tsc --noEmit` vert. Sur le
+workspace exact du run en échec, la nouvelle collecte a rendu un diff de
+10 337 octets contenant `index.html` et sa balise `script`, tout en laissant
+le statut Git exact `?? index.html`. Le gate complet, le déploiement puis un
+nouveau parcours interface jusqu'à l'application du patch restent
+**NOT_RUN** à ce stade.
+
+La première campagne complète s'est arrêtée à **37/39** groupes : le nouveau
+test moteur héritait du réglage global d'approbation de plan d'un fichier
+précédent, et deux assertions HTTP attendaient encore l'ancien refus `403` du
+mutateur historique. Le test fixe maintenant explicitement son état initial ;
+le endpoint causal rend `409` lorsque le lifecycle rootless est indisponible.
+Après correction, les groupes complets `engine` (**141/141**) et `projects`
+(**233/233**) passent séparément. Cette correction ne constitue toujours pas
+un PASS de release tant que la campagne complète rejouée n'est pas verte.

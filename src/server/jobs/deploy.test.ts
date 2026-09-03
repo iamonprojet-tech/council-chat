@@ -15,7 +15,12 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { deflateSync } from "node:zlib";
 
-import { freezePatchForApproval, pushAndOpenPR, readJobDiff } from "./deploy.ts";
+import {
+  collectTrustedWorkspaceDiff,
+  freezePatchForApproval,
+  pushAndOpenPR,
+  readJobDiff,
+} from "./deploy.ts";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-deploy-test-"));
 const WORKTREE = join(TMP, "wt");
@@ -76,6 +81,78 @@ describe("readJobDiff", () => {
     });
     assert.match(status.stdout, /\?\? temp\.txt/);
     rmSync(join(WORKTREE, "temp.txt"));
+  });
+});
+
+describe("collectTrustedWorkspaceDiff", () => {
+  it("inclut les fichiers suivis et non suivis sans modifier HEAD ni l'index", () => {
+    const root = mkdtempSync(join(tmpdir(), "boby-engine-diff-"));
+    try {
+      spawnSync("git", ["init", "-q", "-b", "main", root]);
+      spawnSync("git", ["-C", root, "config", "user.email", "test@boby.local"]);
+      spawnSync("git", ["-C", root, "config", "user.name", "boby-test"]);
+      writeFileSync(join(root, "tracked.txt"), "base\n");
+      spawnSync("git", ["-C", root, "add", "tracked.txt"]);
+      spawnSync("git", ["-C", root, "commit", "-qm", "base"]);
+      const baseSha = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      const beforeIndex = spawnSync("git", ["-C", root, "write-tree"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      writeFileSync(join(root, "tracked.txt"), "changed\n");
+      writeFileSync(join(root, "index.html"), "<main>game</main>\n");
+
+      const diff = collectTrustedWorkspaceDiff(root, baseSha);
+      assert.match(diff, /tracked\.txt/);
+      assert.match(diff, /index\.html/);
+      assert.match(diff, /<main>game<\/main>/);
+      assert.equal(
+        spawnSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim(),
+        baseSha,
+      );
+      assert.equal(
+        spawnSync("git", ["-C", root, "write-tree"], { encoding: "utf8" }).stdout.trim(),
+        beforeIndex,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuse une base divergente", () => {
+    assert.throws(
+      () => collectTrustedWorkspaceDiff(WORKTREE, "1".repeat(40)),
+      /divergé de sa base immuable/,
+    );
+  });
+
+  it("refuse un SHA mal formé, HEAD détachée et un index réel modifié", () => {
+    assert.throws(() => collectTrustedWorkspaceDiff(WORKTREE, "bad-sha"), /SHA de base/);
+    const baseSha = spawnSync("git", ["-C", WORKTREE, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    spawnSync("git", ["-C", WORKTREE, "checkout", "--detach", "-q"]);
+    assert.throws(() => collectTrustedWorkspaceDiff(WORKTREE, baseSha), /HEAD détachée/);
+    spawnSync("git", ["-C", WORKTREE, "checkout", "main", "-q"]);
+
+    writeFileSync(join(WORKTREE, "staged.txt"), "staged\n");
+    spawnSync("git", ["-C", WORKTREE, "add", "staged.txt"]);
+    assert.throws(() => collectTrustedWorkspaceDiff(WORKTREE, baseSha), /Index réel/);
+    spawnSync("git", ["-C", WORKTREE, "reset", "-q", "HEAD", "--", "staged.txt"]);
+    rmSync(join(WORKTREE, "staged.txt"));
+  });
+
+  it("refuse un patch dépassant la limite déterministe", () => {
+    const baseSha = spawnSync("git", ["-C", WORKTREE, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    writeFileSync(join(WORKTREE, "oversized.txt"), "x".repeat(10 * 1024 * 1024 + 1024));
+    try {
+      assert.throws(() => collectTrustedWorkspaceDiff(WORKTREE, baseSha), /Taille du patch refusée/);
+    } finally {
+      rmSync(join(WORKTREE, "oversized.txt"));
+    }
   });
 });
 

@@ -28,7 +28,7 @@ import {
   createPatchProposal,
 } from "../db.ts";
 import { dispatchTool } from "../workflows/dispatch.ts";
-import { collectWorkspaceDiffInSandbox } from "../projects/workspace-sandbox.ts";
+import { collectTrustedWorkspaceDiff } from "../jobs/deploy.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
 import { resolveReviewers, getConfiguredReviewers, connectorLineage, availableReviewers } from "../jobs/council_review.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
@@ -127,7 +127,7 @@ export interface RunEngineOptions {
   /** Injection tests (4.1) : runner de vérification. Défaut runWorkspaceVerify. */
   verifyRunner?: (repoPath: string, signal?: AbortSignal) => Promise<VerifyResult>;
   /** Injection tests : collecte du diff. En production, exclusivement sandbox. */
-  diffCollector?: (repoPath: string) => Promise<string>;
+  diffCollector?: (repoPath: string, baseRef: string) => Promise<string>;
 }
 
 // Dry-run : aucun outil réel exécuté.
@@ -1102,18 +1102,21 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     // ── PHASE 3 — REVUE (council) + PHASE 4 — LIVRAISON (patch). Seulement si
     //    l'exécution a réussi. testMode = pas de diff/patch réel. ──
     let patchId: string | null = null;
+    let deliveryError: string | null = null;
     if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk) {
       let diff = "";
       let diffFailed = false;
       try {
-        const diffCollector = opts.diffCollector ?? collectWorkspaceDiffInSandbox;
-        diff = await diffCollector(ws.repoPath);
+        const diffCollector = opts.diffCollector ?? (async (repoPath: string, baseRef: string) =>
+          collectTrustedWorkspaceDiff(repoPath, baseRef));
+        diff = await diffCollector(ws.repoPath, ws.baseRef);
       } catch (e) {
-        diffFailed = true; // ex: ERR_CHILD_PROCESS_STDIO_MAXBUFFER (diff >10MB)
-        insertAuditEvent("engine.diff_error", "engine", { run_id: run.id, error: e instanceof Error ? e.message : String(e) });
+        diffFailed = true;
+        deliveryError = String(e);
+        insertAuditEvent("engine.diff_error", "engine", { run_id: run.id, error: deliveryError });
       }
       if (diffFailed) {
-        push("\n\n⚠️ Diff illisible (trop volumineux ?) — pas de livraison automatique. Inspecte le workspace manuellement.");
+        push("\n\n❌ Livraison impossible : le diff n'a pas pu être figé sans modifier le workspace. Le run est en erreur ; aucune livraison n'est annoncée.");
       } else if (diff.trim().length === 0) {
         push("\n\n📦 Aucune modification de fichier — rien à livrer.");
       } else {
@@ -1173,15 +1176,20 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
 
     // ── État final cohérent (fix review adversariale) ──
     //  - exécution KO        → error / phase=execute.
+    //  - diff non figé       → error / phase=execute (jamais de faux DONE).
     //  - OK + patch livré    → done  / phase=deliver.
     //  - OK + rien à livrer  → done  / phase=execute (pas de "deliver" trompeur).
-    const finalStatus: "done" | "error" = execOk ? "done" : "error";
-    const finalPhase: EnginePhase = !execOk ? "execute" : patchId ? "deliver" : "execute";
+    const completed = execOk && deliveryError === null;
+    const finalStatus: "done" | "error" = completed ? "done" : "error";
+    const finalPhase: EnginePhase = completed && patchId ? "deliver" : "execute";
+    let finalError: string | null = null;
+    if (deliveryError !== null) finalError = deliveryError.slice(0, 500);
+    else if (!execOk) finalError = String(result.error ?? result.status).slice(0, 500);
     safeUpdate({
       status: finalStatus,
       phase: finalPhase,
       patch_proposal_id: patchId,
-      error: execOk ? null : (result.error ?? result.status).slice(0, 500),
+      error: finalError,
       finished_at: new Date().toISOString(),
     });
     log("engine", { run_id: run.id, status: finalStatus, phase: finalPhase, patch: patchId });

@@ -76,27 +76,28 @@ export interface WriteGuardInput {
 }
 
 /**
- * Throw WriteRefusedError si une condition n'est pas remplie. Sinon
- * renvoie le `repoPathCanonical` (post-realpath) prêt à être utilisé.
+ * Valide l'identité et le confinement d'un dépôt Projet sans décider quel
+ * lifecycle d'écriture l'utilisera ensuite.
  */
-export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical: string } {
-  // 1. Projet sélectionné + repo_path
-  if (!input.project) {
+export function assertProjectRepoAllowed(
+  project: WriteGuardInput["project"],
+): { repoPathCanonical: string } {
+  if (!project) {
     throw new WriteRefusedError("aucun projet sélectionné");
   }
-  if (!input.project.repo_path) {
+  if (!project.repo_path) {
     throw new WriteRefusedError("projet sans repo_path (créé avant PR2 ?)", {
-      projectId: input.project.id,
+      projectId: project.id,
     });
   }
 
   // 2. realpath + sous PROJECTS_ROOT (anti symlink + traversal)
   let canonical: string;
   try {
-    canonical = realpathSync.native(input.project.repo_path);
+    canonical = realpathSync.native(project.repo_path);
   } catch (err) {
     throw new WriteRefusedError("repo_path inaccessible (realpath échoué)", {
-      repoPath: input.project.repo_path,
+      repoPath: project.repo_path,
       err: String(err),
     });
   }
@@ -111,6 +112,16 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
     }
     throw err;
   }
+
+  return { repoPathCanonical: canonical };
+}
+
+/**
+ * Throw WriteRefusedError si une condition n'est pas remplie. Sinon
+ * renvoie le `repoPathCanonical` (post-realpath) prêt à être utilisé.
+ */
+export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical: string } {
+  const { repoPathCanonical: canonical } = assertProjectRepoAllowed(input.project);
 
   // 3. writeEnabled — l'override TESTS bypasse l'agrégation d'un coup.
   const writeEnabled = input.writeEnabledOverride ?? isWriteEnabled();
