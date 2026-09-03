@@ -59,6 +59,16 @@ export interface HealthStatus {
   ok: boolean;
   /** Message lisible affiché dans l'écran Settings. */
   detail: string;
+  /** Binaire/endpoint/config de base présent, sans préjuger de l'inférence. */
+  available?: boolean;
+  /** Identité fournisseur confirmée, refusée, ou inconnue (`null`). */
+  authenticated?: boolean | null;
+  /** Une requête a réellement traversé sendMessage() puis fetchReply(). */
+  inference_tested?: boolean;
+  /** État terminal négatif, distinct d'un simple « non testé ». */
+  failed?: boolean;
+  /** Horodatage de la dernière vraie tentative d'inférence. */
+  tested_at?: string;
   /** Le connecteur attend un login manuel de l'utilisateur. */
   needsLogin?: boolean;
   /** Tier 2 : timestamp epoch ms jusqu'auquel le connecteur est en cooldown. */
@@ -110,7 +120,7 @@ export interface Connector {
   sendMessage(req: AskRequest): Promise<ReplyHandle>;
   /** Récupère la réponse (en streaming si supporté). */
   fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk>;
-  /** Vérifie la disponibilité réelle du connecteur. */
+  /** Vérifie les prérequis locaux ; l'inférence représentative est sondée par le registre. */
   healthCheck(): Promise<HealthStatus>;
 }
 

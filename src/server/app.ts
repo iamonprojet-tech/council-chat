@@ -16,7 +16,6 @@ import cookie from "@fastify/cookie";
 import type { WebSocket } from "ws";
 
 import {
-  archiveProject,
   completeClientCommand,
   conversationsForProject,
   createAuthSession,
@@ -41,6 +40,7 @@ import {
   listAuditEventsPage,
   listConversations,
   setConversationArchived,
+  setProjectArchived,
   listMessages,
   listPatchProposals,
   listProjectWorkOrders,
@@ -99,6 +99,7 @@ import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
+import { registerUsageRoutes } from "./routes/usage.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
@@ -110,6 +111,7 @@ import {
   getMemoryItem,
   listMemoryItems,
   MEMORY_KINDS,
+  MEMORY_SOURCE_TYPES,
   MEMORY_STATUSES,
   MemoryValidationError,
   memoryStatus,
@@ -137,6 +139,9 @@ import {
   clearCooldown,
   connectorInfo,
   getConnector,
+  listConnectors,
+  probeAllConnectorInfo,
+  probeConnectorInference,
   setKilled,
   setTier2Enabled,
   tier2Enabled,
@@ -1134,48 +1139,36 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return data;
   });
 
-  // Health agents agrégé (authed) : un seul appel pour récupérer le statut
-  // de tous les connecteurs avec leur latence. Source unique pour le donut
-  // de santé du SystemPanel V3 et pour le monitoring externe (cron, push).
-  // Cache court (5s) pour éviter de spammer les healthChecks si plusieurs
-  // tabs UI rafraîchissent en parallèle.
+  // Health agents agrégé (authed) : lecture légère du préflight et du dernier
+  // résultat d'inférence mémorisé. La vraie sonde, potentiellement payante, ne
+  // part que sur POST /api/connectors/test à la demande explicite.
   let healthAgentsCache: { ts: number; data: unknown } | null = null;
   app.get("/api/health/agents", async () => {
     const NOW = Date.now();
     if (healthAgentsCache && NOW - healthAgentsCache.ts < 5_000) {
       return healthAgentsCache.data;
     }
-    const infos = await allConnectorInfo();
-    const agents = await Promise.all(
-      infos.map(async (info) => {
-        // info.health peut être null (Tier 2 skip). On re-check pour avoir
-        // une latence mesurée par cet endpoint (utile au monitoring).
-        const t0 = Date.now();
-        const c = getConnector(info.id);
-        let ok = false;
-        let detail = "no connector";
-        if (c) {
-          try {
-            const h = await c.healthCheck();
-            ok = h.ok;
-            detail = h.detail ?? (h.ok ? "ok" : "unknown");
-          } catch (err) {
-            ok = false;
-            detail = `healthCheck threw: ${String(err)}`;
-          }
-        }
-        return {
-          id: info.id,
-          displayName: info.displayName,
-          tier: info.tier,
-          kind: info.kind,
-          enabled: info.enabled,
-          ok,
-          detail,
-          latencyMs: Date.now() - t0,
-        };
+    const measured = await Promise.all(
+      listConnectors().filter((connector) => !connector.hideFromCouncil).map(async (connector) => {
+        const started = Date.now();
+        const info = await connectorInfo(connector, connector.tier < 2);
+        return { info, latencyMs: Date.now() - started };
       }),
     );
+    const agents = measured.map(({ info, latencyMs }) => ({
+      id: info.id,
+      displayName: info.displayName,
+      tier: info.tier,
+      kind: info.kind,
+      enabled: info.enabled,
+      ok: info.health?.ok === true,
+      available: info.health?.available ?? false,
+      authenticated: info.health?.authenticated ?? null,
+      inference_tested: info.health?.inference_tested ?? false,
+      failed: info.health?.failed ?? false,
+      detail: info.health?.detail ?? "non testé",
+      latencyMs,
+    }));
     const data = {
       ok: agents.every((a) => !a.enabled || a.ok),
       ts: new Date().toISOString(),
@@ -1185,8 +1178,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return data;
   });
 
-  // PR-HEALTH-MONITOR v0.89.3 — état des 11 IAs vu par le monitor périodique.
-  // Différent de /api/health/agents (qui re-check live à chaque appel) :
+  // PR-HEALTH-MONITOR v0.89.3 — état du council vu par le monitor périodique.
+  // Différent de /api/health/agents (préflight + dernière sonde en mémoire) :
   // ici on retourne le dernier état persisté en DB par le HealthMonitor.
   // Audit Codex P2 : cache 30s rendait breaker_state stale pendant le
   // cooldown initial (30s). Réduit à 2s pour que l'UI voie le cooldown
@@ -1310,6 +1303,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     tier2Enabled: tier2Enabled(),
   }));
 
+  app.post("/api/connectors/test", async () => ({
+    connectors: (await probeAllConnectorInfo()).filter((c) => !c.hideFromCouncil),
+    tier2Enabled: tier2Enabled(),
+  }));
+
   app.get("/api/council/pool", async () => {
     // PR-CLEANUP v0.89.2 : on filtre par hideFromCouncil au lieu de la whitelist
     // figée. Permet aux nouveaux connecteurs (ex GLM) d'apparaître automatiquement
@@ -1324,6 +1322,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     const c = getConnector(id);
     if (!c) return { error: "Connecteur inconnu" };
+    await probeConnectorInference(c);
     return connectorInfo(c, true);
   });
 
@@ -1348,7 +1347,16 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return { ok: true, tier2Enabled: tier2Enabled() };
   });
 
-  app.get("/api/conversations", async () => ({ conversations: listConversations() }));
+  app.get("/api/conversations", async (req, reply) => {
+    const { scope } = { scope: "active" as unknown, ...(req.query as { scope?: unknown }) };
+    if (scope !== "active" && scope !== "archived") {
+      return reply.code(400).send({ error: "scope doit valoir active ou archived" });
+    }
+    const conversations = scope === "active"
+      ? listConversations()
+      : listConversations(true).filter((conversation) => conversation.archived_at != null);
+    return { conversations };
+  });
 
   app.post("/api/conversations", async (req) => {
     const b = (req.body ?? {}) as {
@@ -1364,7 +1372,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   });
 
   // --- Projets persistants -----------------------------------------------
-  app.get("/api/projects", async () => ({ projects: listProjects() }));
+  app.get("/api/projects", async (req, reply) => {
+    const { scope } = { scope: "active", ...(req.query as { scope?: string }) };
+    if (scope !== "active" && scope !== "archived" && scope !== "all") {
+      return reply.code(400).send({ error: "scope doit valoir active, archived ou all" });
+    }
+    return { projects: listProjects(scope) };
+  });
 
   /**
    * PR2 — création projet enrichie.
@@ -1454,9 +1468,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   app.post("/api/projects/:id/archive", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const ok = archiveProject(id);
-    if (!ok) return reply.code(404).send({ error: "Projet introuvable ou déjà archivé" });
-    insertAuditEvent("project.archive", "user", { projectId: id });
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof (body as { archived?: unknown }).archived !== "boolean") {
+      return reply.code(400).send({ error: "archived doit être un booléen" });
+    }
+    const archived = (body as { archived: boolean }).archived;
+    const ok = setProjectArchived(id, archived);
+    if (!ok) return reply.code(404).send({ error: "Projet introuvable" });
+    insertAuditEvent(archived ? "project.archive" : "project.restore", "user", { projectId: id });
     return { ok: true };
   });
 
@@ -1747,7 +1766,24 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     const p = getProject(id);
     if (!p) return reply.code(404).send({ error: "Projet introuvable" });
-    const q = (req.query ?? {}) as { kind?: string; status?: string; limit?: string };
+    const q = req.query as Record<string, unknown>;
+    if (q.kind !== undefined && (
+      typeof q.kind !== "string" || !(MEMORY_KINDS as readonly string[]).includes(q.kind)
+    )) {
+      return reply.code(400).send({ error: "filtre kind invalide" });
+    }
+    if (q.status !== undefined && (
+      typeof q.status !== "string" || (
+        q.status !== "all" && !(MEMORY_STATUSES as readonly string[]).includes(q.status)
+      )
+    )) {
+      return reply.code(400).send({ error: "filtre status invalide" });
+    }
+    if (q.source !== undefined && (
+      typeof q.source !== "string" || !(MEMORY_SOURCE_TYPES as readonly string[]).includes(q.source)
+    )) {
+      return reply.code(400).send({ error: "filtre source invalide" });
+    }
     const items = listMemoryItems({
       projectId: id,
       kind: (typeof q.kind === "string" && (MEMORY_KINDS as readonly string[]).includes(q.kind))
@@ -1755,6 +1791,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         : undefined,
       status: typeof q.status === "string" && q.status.length > 0
         ? (q.status as never)
+        : undefined,
+      sourceType: typeof q.source === "string" && q.source.length > 0
+        ? (q.source as (typeof MEMORY_SOURCE_TYPES)[number])
         : undefined,
       limit: typeof q.limit === "string" && Number.isFinite(parseInt(q.limit, 10)) ? parseInt(q.limit, 10) : undefined,
     });
@@ -1798,15 +1837,38 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     const p = getProject(id);
     if (!p) return reply.code(404).send({ error: "Projet introuvable" });
-    const q = (req.query ?? {}) as { q?: string; status?: string; limit?: string };
+    const q = req.query as Record<string, unknown>;
     if (typeof q.q !== "string" || q.q.trim().length === 0) {
       return reply.code(400).send({ error: "query parameter `q` requis" });
+    }
+    if (q.kind !== undefined && (
+      typeof q.kind !== "string" || !(MEMORY_KINDS as readonly string[]).includes(q.kind)
+    )) {
+      return reply.code(400).send({ error: "filtre kind invalide" });
+    }
+    if (q.status !== undefined && (
+      typeof q.status !== "string" || (
+        q.status !== "all" && !(MEMORY_STATUSES as readonly string[]).includes(q.status)
+      )
+    )) {
+      return reply.code(400).send({ error: "filtre status invalide" });
+    }
+    if (q.source !== undefined && (
+      typeof q.source !== "string" || !(MEMORY_SOURCE_TYPES as readonly string[]).includes(q.source)
+    )) {
+      return reply.code(400).send({ error: "filtre source invalide" });
     }
     const items = searchMemoryItems({
       projectId: id,
       query: q.q,
       status: typeof q.status === "string" && q.status.length > 0
         ? (q.status as never)
+        : undefined,
+      kind: typeof q.kind === "string" && q.kind.length > 0
+        ? (q.kind as (typeof MEMORY_KINDS)[number])
+        : undefined,
+      sourceType: typeof q.source === "string" && q.source.length > 0
+        ? (q.source as (typeof MEMORY_SOURCE_TYPES)[number])
         : undefined,
       limit: typeof q.limit === "string" && Number.isFinite(parseInt(q.limit, 10)) ? parseInt(q.limit, 10) : undefined,
     });
@@ -2014,12 +2076,19 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // P1 #21 — archivage d'une conversation (réversible, aucun message détruit).
   app.post("/api/conversations/:id/archive", async (req, reply) => {
     const id = (req.params as { id?: string }).id ?? "";
-    const b = (req.body ?? {}) as { archived?: unknown };
-    const archived = b.archived === undefined ? true : b.archived === true;
+    const body = req.body;
+    if (body != null && (typeof body !== "object" || Array.isArray(body))) {
+      return reply.code(400).send({ ok: false, error: "archived doit être un booléen" });
+    }
+    const value = (body ?? {}) as { archived?: unknown };
+    if (value.archived !== undefined && typeof value.archived !== "boolean") {
+      return reply.code(400).send({ ok: false, error: "archived doit être un booléen" });
+    }
+    const archived = value.archived ?? true;
     if (!setConversationArchived(id, archived)) {
       return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
     }
-    insertAuditEvent("conversation.archive", "user", { id, archived });
+    insertAuditEvent(archived ? "conversation.archive" : "conversation.restore", "user", { id });
     return reply.send({ ok: true, archived });
   });
 
@@ -2432,6 +2501,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerTerminalRoutes(app, { isAuthed, originAllowed, trackAuthedSocket });
   // PR-MEM-V2 — Mémoire massive auto-indexée (FTS5 BM25 + recency + CDC boost).
   registerMemoryV2Routes(app, { isAuthed });
+  // Usage estimé : agrégat persistant de toutes les conversations sur 7 jours UTC.
+  registerUsageRoutes(app, { isAuthed });
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };

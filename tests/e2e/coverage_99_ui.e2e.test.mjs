@@ -155,7 +155,7 @@ describe("gate 99 — administration Connecteurs", () => {
             return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, tools_count: 2, elapsed_ms: 150 }) });
           }
           if (url.endsWith("/refresh-tools")) {
-            return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, discovery: { count: 2 } }) });
+            return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, discovery: { tools_count: 2 } }) });
           }
           return route.continue();
         });

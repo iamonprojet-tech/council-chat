@@ -70,20 +70,51 @@ describe("MCP externe — ajout d'un serveur dont la découverte échoue", () =>
 });
 
 describe("MCP externe — rafraîchissement d'un serveur inconnu", () => {
-  it("rend un 502 sans serveur plutôt qu'un 404 muet", async () => {
+  it("rend un 404 explicite sans serveur fabriqué", async () => {
     _resetMcpExternalServersForTest();
     await withApp(async (app) => {
       const res = await app.inject({
         method: "POST",
         url: "/api/mcp/external/servers/serveur-jamais-enregistre/refresh-tools",
       });
-      assert.equal(res.statusCode, 502);
+      assert.equal(res.statusCode, 404);
       const body = res.json() as { ok: boolean; error: string; server: unknown };
       assert.equal(body.ok, false);
-      assert.match(body.error, /MCP external server not found/);
+      assert.match(body.error, /server not found/i);
       // Rien à présenter : la réponse porte explicitement `null`, jamais un
       // objet serveur fabriqué.
       assert.equal(body.server, null);
     });
+  });
+});
+
+describe("MCP externe — transport stdio refusé localement", () => {
+  it("rend l'erreur stdio explicite sans stocker ni contacter quoi que ce soit", async () => {
+    _resetMcpExternalServersForTest();
+    const previousFetch = globalThis.fetch;
+    let fetches = 0;
+    globalThis.fetch = (async () => {
+      fetches += 1;
+      throw new Error("fetch interdit");
+    }) as typeof fetch;
+    try {
+      await withApp(async (app) => {
+        const res = await app.inject({
+          method: "POST",
+          url: "/api/mcp/external/servers",
+          payload: {
+            name: "stdio local",
+            transport: "stdio",
+            endpoint: "faux-serveur --stdio",
+          },
+        });
+        assert.equal(res.statusCode, 403);
+        assert.match(String(res.json().error), /transport=stdio.*désactivé.*sandbox/i);
+        assert.equal(fetches, 0);
+        assert.equal(getMcpExternalServer("stdio-local"), null);
+      });
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
   });
 });

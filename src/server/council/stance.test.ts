@@ -25,4 +25,12 @@ describe("extractStance", () => {
     // 1 'pour' (favorable) + 1 'contre' (déconseille) → égalité non nulle.
     assert.equal(extractStance("favorable mais je déconseille"), "mitige");
   });
+  it("un verdict explicite en tête prime sur la rationale", () => {
+    assert.equal(extractStance("FAUX — pourtant je recommande cette option."), "contre");
+    assert.equal(extractStance("FALSE: favorable et judicieux en apparence."), "contre");
+    assert.equal(extractStance("FAUX. Cette proposition reste favorable en apparence."), "contre");
+    assert.equal(extractStance("VRAI — malgré un risque résiduel."), "pour");
+    assert.equal(extractStance("VRAI, même si je déconseille l'alternative."), "pour");
+    assert.equal(extractStance("TRUE: je déconseille seulement l'alternative."), "pour");
+  });
 });

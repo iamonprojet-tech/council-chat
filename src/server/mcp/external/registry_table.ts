@@ -31,6 +31,8 @@ export interface MCPExternalServerPublic {
   /** Dernier échec de test/connexion (P1 #24). */
   last_error?: string | null;
   tools_count: number;
+  /** Vrai seulement si une sonde fraîche et un outil registry READY rendent le runtime appelable. */
+  runtime_ready?: boolean;
   tools?: Array<{ name: string; description?: string }>;
 }
 
@@ -127,9 +129,12 @@ export function upsertMcpExternalServer(input: UpsertMCPExternalServerInput): MC
   const id = input.id ? normalizeMcpExternalId(input.id) : nextServerId(input.name);
   validateServerInput({ ...input, id });
   const existing = getMcpExternalServer(id);
-  const hasStaticAuth = input.auth_token === undefined
+  const normalizedAuthToken = input.auth_token === undefined
+    ? undefined
+    : input.auth_token?.trim() || null;
+  const hasStaticAuth = normalizedAuthToken === undefined
     ? Boolean(existing?.auth_token_b64)
-    : Boolean(input.auth_token);
+    : Boolean(normalizedAuthToken);
   assertSecureMcpExternalAuthTransport({
     id,
     transport: input.transport,
@@ -137,10 +142,10 @@ export function upsertMcpExternalServer(input: UpsertMCPExternalServerInput): MC
     hasStaticAuth,
   });
   const auth_token_b64 =
-    input.auth_token === undefined
+    normalizedAuthToken === undefined
       ? existing?.auth_token_b64 ?? null
-      : input.auth_token
-        ? encodeAuthToken(input.auth_token)
+      : normalizedAuthToken
+        ? encodeAuthToken(normalizedAuthToken)
         : null;
   db.prepare(
     `INSERT INTO mcp_external_servers
@@ -231,12 +236,16 @@ export function publicMcpExternalServer(server: MCPExternalServerRow): MCPExtern
     name: server.name,
     transport: server.transport,
     endpoint: server.endpoint,
-    has_auth_token: Boolean(server.auth_token_b64),
+    has_auth_token: hasUsableMcpExternalAuthToken(server),
     install_status: server.install_status,
     last_seen: server.last_seen,
     tools_count: server.tools_count,
     last_error: server.last_error ?? null,
   };
+}
+
+export function hasUsableMcpExternalAuthToken(server: MCPExternalServerRow): boolean {
+  return Boolean(decryptMcpExternalAuthToken(server)?.trim());
 }
 
 export function _resetMcpExternalServersForTest(): void {

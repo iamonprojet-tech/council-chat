@@ -79,6 +79,25 @@ test("storeFields + listStatusForUser flips to configured", () => {
   assert.deepEqual(slack.fields_missing, []);
 });
 
+test("un secret vide ou illisible ne simule jamais une configuration présente", () => {
+  const empty = svc.storeFields("bibi", "slack", { bot_token: "   " });
+  assert.equal(empty.ok, false);
+  assert.deepEqual(empty.stored, []);
+  assert.equal(
+    svc.listStatusForUser("bibi").find((item) => item.spec.id === "slack")?.configured,
+    false,
+  );
+
+  const stored = svc.storeFields("bibi", "slack", { bot_token: "xoxb-mock" });
+  assert.equal(stored.ok, true);
+  db.prepare("UPDATE tools_credentials SET ciphertext_b64='AAAA' WHERE service_name=?")
+    .run("slack");
+  const slack = svc.listStatusForUser("bibi").find((item) => item.spec.id === "slack");
+  assert.equal(slack?.configured, false);
+  assert.deepEqual(slack?.fields_present, []);
+  assert.deepEqual(slack?.fields_missing, ["bot_token"]);
+});
+
 test("bootstrap ne promeut une intégration live qu'après une sonde fraîche", () => {
   svc.storeFields("bibi", "slack", { bot_token: "xoxb-mock" });
   bootstrap.bootstrapIntegrationsTools();

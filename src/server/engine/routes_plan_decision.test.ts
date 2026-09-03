@@ -35,7 +35,7 @@ delete process.env.OPENROUTER_API_KEY;
 const { registerEngineRoutes } = await import("./routes.ts");
 const { db, createConversation, createProject, insertAuditEvent, setSetting } = await import("../db.ts");
 const { createEngineRun, getEngineRun, updateEngineRun } = await import("./store.ts");
-const { createPlanConfirm, decidePlan } = await import("./plan_approval.ts");
+const { createPlanConfirm, decidePlan, prepareNewProjectRecoveryPlan } = await import("./plan_approval.ts");
 const {
   createPendingConfirm,
   decideConfirm,
@@ -60,12 +60,17 @@ after(async () => {
 });
 
 /** Un run moteur réellement en pause d'approbation (confirm HMAC signé). */
-function seedAwaitingRun(opts: { projectId?: string; testMode?: boolean } = {}): { id: string; confirmId: string } {
+function seedAwaitingRun(opts: {
+  projectId?: string;
+  testMode?: boolean;
+  accessMode?: "READ_ONLY" | "WRITE";
+} = {}): { id: string; confirmId: string } {
   const conv = createConversation("moteur", "projet", opts.projectId ?? null);
   const run = createEngineRun({
     conversation_id: conv.id,
     goal: "ajouter un test de non-régression",
     project_id: opts.projectId ?? null,
+    access_mode: opts.accessMode ?? "WRITE",
     test_mode: opts.testMode ?? true,
   });
   const confirmId = createPlanConfirm(
@@ -106,7 +111,10 @@ function markApprovedPlanAsHistoricalDirty(id: string): void {
   });
 }
 
-function seedLegacyAwaitingRun(projectId: string | null = null): {
+function seedLegacyAwaitingRun(
+  projectId: string | null = null,
+  accessMode: "READ_ONLY" | "WRITE" = "WRITE",
+): {
   id: string;
   confirmId: string;
   plan: string;
@@ -116,6 +124,7 @@ function seedLegacyAwaitingRun(projectId: string | null = null): {
     conversation_id: conv.id,
     goal: "récupérer le plan historique",
     project_id: projectId,
+    access_mode: accessMode,
     test_mode: false,
   });
   const plan = "PLAN V1 PAYÉ: conserver exactement cet artefact";
@@ -388,6 +397,85 @@ test("confirmation V2 signée avec un autre objectif → approbation refusée", 
   assert.equal(getPendingConfirm(wrong.id)!.status, "pending");
 });
 
+test("confirmation V2 historique sans access_mode → re-confirmation READ_ONLY obligatoire", async () => {
+  setSetting("engine.enabled", "true");
+  const conversation = createConversation("frontière historique", "projet", null);
+  const run = createEngineRun({
+    conversation_id: conversation.id,
+    goal: "inspecte sans écrire",
+    access_mode: "READ_ONLY",
+    test_mode: true,
+  });
+  const historical = createPendingConfirm({
+    user_id: "bibi",
+    tool_id: "engine.plan",
+    args: {
+      schema_version: 2,
+      kind: "engine.plan",
+      run_id: run.id,
+      conversation_id: run.conversation_id,
+      goal: run.goal,
+      target: { kind: "auto_create" },
+      plan: "PLAN LECTURE",
+    },
+    risk_level: "medium",
+    reason: "ancienne confirmation sans frontière",
+  });
+  updateEngineRun(run.id, {
+    status: "awaiting_plan_approval",
+    phase: "plan",
+    confirm_id: historical.id,
+  });
+
+  const response = await post(run.id, "approved", historical.id);
+
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(response.json().code, "PLAN_CONFIRM_UPGRADED");
+  assert.equal(getPendingConfirm(historical.id)!.status, "expired");
+  const replacement = getPendingConfirm(getEngineRun(run.id)!.confirm_id!)!;
+  const args = JSON.parse(replacement.args_json);
+  assert.equal(args.access_mode, "READ_ONLY");
+  assert.equal(replacement.status, "pending");
+});
+
+test("plan V2 historique déjà approuvé reste récupérable via une nouvelle confirmation bornée", () => {
+  const conversation = createConversation("ancienne frontière", "projet", null);
+  const run = createEngineRun({ conversation_id: conversation.id, goal: "inspecte", test_mode: true });
+  const historical = createPendingConfirm({
+    user_id: "bibi",
+    tool_id: "engine.plan",
+    args: {
+      schema_version: 2,
+      kind: "engine.plan",
+      run_id: run.id,
+      conversation_id: run.conversation_id,
+      goal: run.goal,
+      target: { kind: "auto_create" },
+      plan: "PLAN HISTORIQUE",
+    },
+    risk_level: "medium",
+    reason: "ancienne confirmation approuvée",
+  });
+  assert.equal(decideConfirm(historical.id, "bibi", "approved").ok, true);
+  insertAuditEvent("engine.plan.approved", "engine", {
+    run_id: run.id,
+    confirm_id: historical.id,
+  });
+  updateEngineRun(run.id, {
+    status: "error",
+    error: "repo projet non propre : cible historique",
+    finished_at: new Date().toISOString(),
+  });
+
+  const recovered = prepareNewProjectRecoveryPlan(run.id, "bibi");
+
+  assert.equal(recovered.ok, true, recovered.error);
+  const replacement = getEngineRun(recovered.runId!)!;
+  const args = JSON.parse(getPendingConfirm(replacement.confirm_id!)!.args_json);
+  assert.equal(replacement.access_mode, "WRITE");
+  assert.equal(args.access_mode, "WRITE");
+});
+
 test("confirmation V1 pending → migration V2 sans IA puis nouvelle décision obligatoire", async () => {
   setSetting("engine.enabled", "true");
   const { id, confirmId, plan } = seedLegacyAwaitingRun();
@@ -470,7 +558,7 @@ test("plan V1 déjà payé → récupération idempotente dans un nouveau projet
     "legacy-new-project-recovery",
     repo,
   );
-  const { id, confirmId, plan } = seedLegacyAwaitingRun(project.id);
+  const { id, confirmId, plan } = seedLegacyAwaitingRun(project.id, "READ_ONLY");
   const decided = decideConfirm(confirmId, "bibi", "approved");
   assert.equal(decided.ok, true);
   insertAuditEvent("engine.plan.approved", "engine", { run_id: id, confirm_id: confirmId });
@@ -506,6 +594,7 @@ test("plan V1 déjà payé → récupération idempotente dans un nouveau projet
   assert.equal(bodyA.run.id, bodyB.run.id);
   assert.equal(bodyA.run.status, "awaiting_plan_approval");
   assert.equal(bodyA.run.project_id, null);
+  assert.equal(bodyA.run.access_mode, "READ_ONLY");
   assert.equal(bodyA.run.plan_preview, plan);
   assert.deepEqual(getEngineRun(id), sourceBefore, "le run source reste strictement inchangé");
   assert.equal(
@@ -521,10 +610,15 @@ test("plan V1 déjà payé → récupération idempotente dans un nouveau projet
     before.confirms + 1,
   );
   const replacement = getEngineRun(bodyA.run.id)!;
+  assert.equal(replacement.access_mode, "READ_ONLY");
   const pending = getPendingConfirm(replacement.confirm_id!)!;
   const args = JSON.parse(pending.args_json);
   assert.equal(args.schema_version, 2);
   assert.deepEqual(args.target, { kind: "auto_create" });
+  assert.deepEqual(args.recovery_source, {
+    run_id: sourceBefore.id,
+    access_mode: "READ_ONLY",
+  });
   const starts = db.prepare(
     `SELECT COUNT(*) AS n FROM audit_events
      WHERE kind='engine.start' AND json_extract(payload_json, '$.run_id')=?`,
@@ -552,7 +646,109 @@ test("plan V1 déjà payé → récupération idempotente dans un nouveau projet
   assert.equal(denied.ok, true);
   const afterDenial = await recover();
   assert.equal(afterDenial.statusCode, 409, afterDenial.body);
-  assert.match(afterDenial.json().error, /n'est plus en attente/);
+  assert.match(afterDenial.json().error, /frontière ou son approbation est invalide/);
+});
+
+test("récupération existante refuse un remplacement WRITE pour une source READ_ONLY", () => {
+  const { id } = seedAwaitingRun({ accessMode: "READ_ONLY" });
+  markApprovedPlanAsHistoricalDirty(id);
+  const source = getEngineRun(id)!;
+  const conversation = createConversation("remplacement incohérent", "projet", null);
+  const replacement = createEngineRun({
+    conversation_id: conversation.id,
+    goal: source.goal,
+    access_mode: "WRITE",
+    test_mode: source.test_mode,
+  });
+  createPlanConfirm(replacement, "PLAN: 1) lire 2) écrire", replacement.goal, "bibi");
+  insertAuditEvent("engine.plan.recovered_new_project", "bibi", {
+    source_run_id: source.id,
+    replacement_run_id: replacement.id,
+    replacement_conversation_id: conversation.id,
+  });
+
+  const recovered = prepareNewProjectRecoveryPlan(source.id, "bibi");
+
+  assert.equal(recovered.ok, false);
+  assert.match(recovered.error!, /frontière|access_mode|lecture/i);
+  const direct = decidePlan(getEngineRun(replacement.id)!, "bibi", "approved");
+  assert.equal(direct.ok, false);
+  assert.match(direct.error!, /frontière|récupération|access_mode/i);
+  const forgedConversation = createConversation("fausse source", "projet", null);
+  const forgedSource = createEngineRun({
+    conversation_id: forgedConversation.id,
+    goal: source.goal,
+    access_mode: "WRITE",
+  });
+  insertAuditEvent("engine.plan.recovered_new_project", "bibi", {
+    source_run_id: forgedSource.id,
+    replacement_run_id: replacement.id,
+    replacement_conversation_id: conversation.id,
+  });
+  const afterForgedClaim = decidePlan(getEngineRun(replacement.id)!, "bibi", "approved");
+  assert.equal(afterForgedClaim.ok, false);
+  assert.match(afterForgedClaim.error!, /provenance|frontière|récupération/i);
+  assert.equal(getPendingConfirm(getEngineRun(replacement.id)!.confirm_id!)!.status, "pending");
+});
+
+test("une confirmation de récupération refuse une frontière source modifiée après signature", () => {
+  const { id } = seedAwaitingRun({ accessMode: "WRITE" });
+  markApprovedPlanAsHistoricalDirty(id);
+  const recovered = prepareNewProjectRecoveryPlan(id, "bibi");
+  assert.equal(recovered.ok, true, recovered.error);
+  const replacement = getEngineRun(recovered.runId!)!;
+
+  db.prepare("UPDATE engine_runs SET access_mode=? WHERE id=?").run("READ_ONLY", id);
+  const decision = decidePlan(replacement, "bibi", "approved");
+
+  assert.equal(decision.ok, false);
+  assert.match(decision.error!, /frontière.*source/i);
+  assert.equal(getPendingConfirm(replacement.confirm_id!)!.status, "pending");
+});
+
+test("récupération existante réutilise un remplacement V2 historique de même frontière", () => {
+  const { id } = seedAwaitingRun();
+  markApprovedPlanAsHistoricalDirty(id);
+  const source = getEngineRun(id)!;
+  const conversation = createConversation("remplacement historique", "projet", null);
+  const replacement = createEngineRun({
+    conversation_id: conversation.id,
+    goal: source.goal,
+    access_mode: source.access_mode,
+    test_mode: source.test_mode,
+  });
+  const historical = createPendingConfirm({
+    user_id: "bibi",
+    tool_id: "engine.plan",
+    args: {
+      schema_version: 2,
+      kind: "engine.plan",
+      run_id: replacement.id,
+      conversation_id: conversation.id,
+      goal: replacement.goal,
+      target: { kind: "auto_create" },
+      plan: "PLAN HISTORIQUE",
+    },
+    risk_level: "medium",
+    reason: "ancienne confirmation de récupération",
+  });
+  updateEngineRun(replacement.id, {
+    status: "awaiting_plan_approval",
+    phase: "plan",
+    confirm_id: historical.id,
+  });
+  insertAuditEvent("engine.plan.recovered_new_project", "bibi", {
+    source_run_id: source.id,
+    replacement_run_id: replacement.id,
+    replacement_conversation_id: conversation.id,
+  });
+
+  const recovered = prepareNewProjectRecoveryPlan(source.id, "bibi");
+
+  assert.equal(recovered.ok, true, recovered.error);
+  assert.equal(recovered.reusedExisting, true);
+  assert.equal(recovered.runId, replacement.id);
+  assert.equal(getPendingConfirm(historical.id)!.status, "pending");
 });
 
 test("course recovery same-target/new-target → une seule capacité d'exécution", async () => {
@@ -634,6 +830,21 @@ test("POST engine/run refuse conversation A + projet B avant de créer un run", 
 
   assert.equal(response.statusCode, 409, response.body);
   assert.match(response.json().error, /cible persistée/);
+  const runsAfter = (db.prepare("SELECT COUNT(*) AS n FROM engine_runs").get() as { n: number }).n;
+  assert.equal(runsAfter, runsBefore);
+});
+
+test("POST engine/run refuse un access_mode inconnu avant de créer un run", async () => {
+  setSetting("engine.enabled", "true");
+  const runsBefore = (db.prepare("SELECT COUNT(*) AS n FROM engine_runs").get() as { n: number }).n;
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/engine/run",
+    headers: { "content-type": "application/json" },
+    payload: { goal: "inspecte", access_mode: "READ_WRITE", test_mode: true },
+  });
+  assert.equal(response.statusCode, 400, response.body);
+  assert.match(response.json().error, /access_mode invalide/);
   const runsAfter = (db.prepare("SELECT COUNT(*) AS n FROM engine_runs").get() as { n: number }).n;
   assert.equal(runsAfter, runsBefore);
 });

@@ -33,6 +33,37 @@ const KINDS: Kind[] = [
   "decision", "convention", "stack", "command", "gotcha",
   "preference", "risk", "fact", "todo", "summary",
 ];
+const SOURCE_TYPES: SourceType[] = [
+  "manual", "message", "conversation", "work_order", "patch", "audit", "system",
+];
+
+function isMemoryItem(value: unknown): value is MemoryItem {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<MemoryItem>;
+  return typeof item.id === "string" && item.id.length > 0
+    && typeof item.project_id === "string"
+    && typeof item.kind === "string" && KINDS.includes(item.kind as Kind)
+    && typeof item.title === "string"
+    && typeof item.content === "string"
+    && typeof item.source_type === "string" && SOURCE_TYPES.includes(item.source_type as SourceType)
+    && (item.source_id === null || typeof item.source_id === "string")
+    && typeof item.status === "string"
+    && ["draft", "active", "superseded", "archived"].includes(item.status)
+    && typeof item.confidence === "number" && Number.isFinite(item.confidence)
+    && item.confidence >= 0 && item.confidence <= 1
+    && (item.supersedes_id === null || typeof item.supersedes_id === "string")
+    && typeof item.created_at === "string"
+    && typeof item.updated_at === "string";
+}
+
+function parseMemoryItemsResponse(value: unknown): MemoryItem[] {
+  if (!value || typeof value !== "object") throw new Error("réponse mémoire invalide");
+  const items = (value as { items?: unknown }).items;
+  if (!Array.isArray(items) || !items.every(isMemoryItem)) {
+    throw new Error("réponse mémoire invalide");
+  }
+  return items;
+}
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, {
@@ -52,6 +83,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<Status | "all">("active");
   const [kindFilter, setKindFilter] = useState<Kind | "">("");
+  const [sourceFilter, setSourceFilter] = useState<SourceType | "">("");
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<{ kind: Kind; title: string; content: string }>({
     kind: "decision", title: "", content: "",
@@ -66,21 +98,23 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
       const params = new URLSearchParams();
       if (statusFilter !== "active") params.set("status", statusFilter);
       if (kindFilter) params.set("kind", kindFilter);
+      if (sourceFilter) params.set("source", sourceFilter);
       if (query.trim()) {
-        const body = await api<{ items: MemoryItem[] }>(
-          `/api/projects/${projectId}/memory/search?q=${encodeURIComponent(query)}${statusFilter !== "active" ? `&status=${statusFilter}` : ""}`,
+        params.set("q", query.trim());
+        const body = await api<unknown>(
+          `/api/projects/${projectId}/memory/search?${params.toString()}`,
         );
-        setItems(body.items);
+        setItems(parseMemoryItemsResponse(body));
       } else {
-        const body = await api<{ items: MemoryItem[] }>(
+        const body = await api<unknown>(
           `/api/projects/${projectId}/memory?${params.toString()}`,
         );
-        setItems(body.items);
+        setItems(parseMemoryItemsResponse(body));
       }
     } catch (e) {
       setErr(`Memory: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [projectId, query, statusFilter, kindFilter]);
+  }, [projectId, query, statusFilter, kindFilter, sourceFilter]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -91,22 +125,32 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
     setBusy("create");
     setErr(null);
     try {
-      await api(`/api/projects/${projectId}/memory`, {
+      const response = await api<unknown>(`/api/projects/${projectId}/memory`, {
         method: "POST",
         body: JSON.stringify({
           kind: form.kind, title: form.title.trim(), content: form.content.trim(),
           sourceType: "manual",
         }),
       });
+      if (!isMemoryItem(response)
+        || response.project_id !== projectId
+        || response.source_type !== "manual"
+        || response.status !== "active") {
+        throw new Error("réponse de création invalide");
+      }
+      setItems((current) => [response, ...current.filter((item) => item.id !== response.id)]);
       setCreating(false);
       setForm({ kind: "decision", title: "", content: "" });
-      await refresh();
+      setQuery("");
+      setStatusFilter("active");
+      setKindFilter("");
+      setSourceFilter("");
     } catch (e) {
       setErr(`Create: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
-  }, [projectId, form, refresh]);
+  }, [projectId, form]);
 
   const onArchive = useCallback(async (id: string) => {
     setBusy(`arch:${id}`);
@@ -209,6 +253,16 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
           <option value="">tous types</option>
           {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
         </select>
+        <select
+          aria-label="Filtrer la mémoire par source"
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value as SourceType | "")}
+          className="text-[12px] px-2 h-8 rounded-md border"
+          style={{ borderColor: "var(--border)", color: "var(--fg)", background: "transparent" }}
+        >
+          <option value="">toutes sources</option>
+          {SOURCE_TYPES.map((source) => <option key={source} value={source}>{source}</option>)}
+        </select>
         <button
           type="button"
           onClick={() => setCreating((v) => !v)}
@@ -276,7 +330,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
       )}
 
       {err && (
-        <div className="text-[12px] mb-3 p-2 rounded border" style={{ borderColor: "var(--border)", color: "#c00" }}>
+        <div role="alert" className="text-[12px] mb-3 p-2 rounded border" style={{ borderColor: "var(--border)", color: "#c00" }}>
           {err}
         </div>
       )}

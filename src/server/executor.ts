@@ -36,11 +36,23 @@ import { extractCodexAnswer } from "./connectors/codex-cli.ts";
 import { redactText } from "./redact.ts";
 import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workorder.ts";
 import {
+  autoCommitWorktree,
+  captureDiff,
+  captureDiffStats,
+  captureHeadSha,
   cleanupSandboxWorktree,
+  createSandboxWorktree,
+  listChangedFiles,
   mergeSandboxWorktree,
+  preflightSandboxProject,
 } from "./sandbox/git_sandbox.ts";
 import type { SandboxBranch } from "./sandbox/types.ts";
-import { preflightExecutorCage } from "./sandbox/executor_cage.ts";
+import {
+  preflightExecutorCage,
+  runExecutorInCage,
+  type ExecutorCagePreflight,
+  type ExecutorCageRunOptions,
+} from "./sandbox/executor_cage.ts";
 
 export { buildExecutorPrompt } from "./workorder.ts";
 
@@ -548,6 +560,15 @@ export interface StartResult {
   error?: string;
 }
 
+/** Injection interne réservée aux tests : aucune route ne relaie ces valeurs. */
+export interface ExecutorInternalDeps {
+  preflightCage?: (
+    executor: WorkOrder["executor"],
+    options: { autoReview: boolean },
+  ) => ExecutorCagePreflight | Promise<ExecutorCagePreflight>;
+  runCage?: (options: ExecutorCageRunOptions) => ReturnType<typeof runExecutorInCage>;
+}
+
 /**
  * Démarre l'exécution d'un work order approuvé. L'exécutant est celui
  * inscrit dans le work order approuvé (aucun override après approbation).
@@ -555,7 +576,11 @@ export interface StartResult {
 export async function startExecution(
   workOrderId: string,
   emit: Emit,
+  internalDeps: ExecutorInternalDeps = {},
 ): Promise<StartResult> {
+  if ((internalDeps.preflightCage || internalDeps.runCage) && process.env.NODE_ENV !== "test") {
+    throw new Error("Injection executor interne interdite hors tests.");
+  }
   if (!executionAdmissionsOpen) {
     return { ok: false, error: "Runtime en arrêt de sécurité : nouvelle exécution refusée." };
   }
@@ -613,16 +638,35 @@ export async function startExecution(
 
   const autoReview = autoVerifyEnabled();
   if (isolation === "sandbox") {
-    const cage = preflightExecutorCage(wo.executor);
-    insertAuditEvent("security.executor_cage_blocked", "system", {
-      workOrderId,
-      executor: wo.executor,
-      codes: cage.probes.map((probe) => probe.code),
-    });
-    return {
-      ok: false,
-      error: `Cage WorkOrder indisponible avant consommation de l'approbation : ${cage.error}`,
-    };
+    const cage = internalDeps.preflightCage
+      ? await internalDeps.preflightCage(wo.executor, { autoReview })
+      : await preflightExecutorCage(wo.executor, { autoReview });
+    if (!cage.ok) {
+      insertAuditEvent("security.executor_cage_blocked", "system", {
+        workOrderId,
+        executor: wo.executor,
+        codes: cage.probes.map((probe) => probe.code),
+      });
+      return {
+        ok: false,
+        error: `Cage WorkOrder indisponible avant consommation de l'approbation : ${cage.error}`,
+      };
+    }
+    try {
+      preflightSandboxProject(wo.project_path);
+    } catch (error) {
+      insertAuditEvent("security.executor_cage_blocked", "system", {
+        workOrderId,
+        executor: wo.executor,
+        codes: ["project_preflight_failed"],
+      });
+      return {
+        ok: false,
+        error:
+          "Cage WorkOrder indisponible avant consommation de l'approbation : " +
+          `préflight Git refusé (${error instanceof Error ? error.message : String(error)})`,
+      };
+    }
   }
 
   // Anti-double-exécution : un seul run par work order et par dossier réel.
@@ -658,7 +702,7 @@ export async function startExecution(
   log("executor", { run: run.id, executor: wo.executor, path: wo.project_path });
   emit({ type: "executor.status", runId: run.id, status: "queued", exitCode: null });
 
-  void execute(run, wo, emit, autoReview); // asynchrone : les logs arrivent via emit
+  void execute(run, wo, emit, autoReview, isolation, internalDeps); // asynchrone : les logs arrivent via emit
   return { ok: true, run };
 }
 
@@ -667,6 +711,8 @@ async function execute(
   wo: WorkOrder,
   emit: Emit,
   autoReview: boolean,
+  isolation: "host" | "sandbox",
+  internalDeps: ExecutorInternalDeps,
 ): Promise<void> {
   updateRun(run.id, { status: "running", started_at: now() });
   emit({ type: "executor.status", runId: run.id, status: "running", exitCode: null });
@@ -698,18 +744,50 @@ async function execute(
     logLines.push(safe);
     if (logLines.length > 240) logLines.shift();
   };
-  // `startExecution` refuse toute isolation sandbox avant consommation de
-  // l'approbation (cage WorkOrder retirée de cette release, cf executor_cage).
-  // `execute` ne voit donc que des runs hôte.
-  const cwd = wo.project_path;
 
-  emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
+  let sandbox: SandboxBranch | null = null;
+  let cwd = wo.project_path;
+  let cageController: AbortController | null = null;
+  if (isolation === "sandbox") {
+    try {
+      sandbox = createSandboxWorktree(wo.project_path, run.work_order_id);
+      cwd = sandbox.worktreePath;
+      updateRun(run.id, {
+        sandbox_json: JSON.stringify({
+          branch: sandbox,
+          headSha: null,
+          diff: "",
+          truncated: false,
+          stats: { additions: 0, deletions: 0, filesChanged: 0 },
+          files: [],
+          decidedAt: null,
+          decision: null,
+        } satisfies SandboxRunState),
+      });
+      cageController = new AbortController();
+      const controller = cageController;
+      activeRuns.set(run.id, {
+        run,
+        cancel: () => controller.abort(new Error("annulation WorkOrder")),
+      });
+    } catch (error) {
+      emitLog("sys", `Sandbox impossible : ${String(error)}`);
+      updateRun(run.id, { status: "error", finished_at: now() });
+      emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
+      return;
+    }
+  }
+
+  let activeRegistered = isolation === "sandbox";
+  try {
+    if (sandbox) emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
+    emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
 
   // Le prompt doit désigner le même cwd que le processus.
-  const prompt = buildExecutorPrompt(wo, cwd);
+  const prompt = buildExecutorPrompt(wo, isolation === "sandbox" ? "/workspace" : cwd);
   const isClaude = wo.executor === "claude-code";
   const buffers = { stdout: "", stderr: "" };
-  const pump = (stream: "stdout" | "stderr") => (data: Buffer): void => {
+  const pump = (stream: "stdout" | "stderr") => (data: Buffer | string): void => {
     buffers[stream] += data.toString();
     let nl: number;
     while ((nl = buffers[stream].indexOf("\n")) >= 0) {
@@ -725,78 +803,227 @@ async function execute(
   };
   let code: number | null = null;
   let timedOut = false;
+  let cancelled = false;
+  let cageFailed = false;
+  let attempt: ReturnType<typeof insertRunAttempt>;
 
-  let cmd: string;
-  let args: string[];
-  let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex;
-  if (isClaude) {
-    cmd = CLAUDE;
-    args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
-    envProfile = ENV_PROFILES.claude;
+  if (sandbox && cageController) {
+    attempt = insertRunAttempt(run.id, 0);
+    const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
+    heartbeat.unref();
+    let sawStdout = false;
+    let sawStderr = false;
+    try {
+      const result = await (internalDeps.runCage ?? runExecutorInCage)({
+        executor: wo.executor,
+        workOrderId: run.work_order_id,
+        worktreePath: sandbox.worktreePath,
+        intent: prompt,
+        kind: "agent",
+        timeoutMs: EXEC_TIMEOUT_MS,
+        signal: cageController.signal,
+        onStdout: (chunk) => { sawStdout = true; pump("stdout")(chunk); },
+        onStderr: (chunk) => { sawStderr = true; pump("stderr")(chunk); },
+      });
+      code = result.exitCode;
+      timedOut = result.timedOut;
+      cancelled = result.cancelled;
+      cageFailed = result.error !== null || result.signal !== null || result.transportUnknown;
+      if (!sawStdout && result.stdout) pump("stdout")(result.stdout);
+      if (!sawStderr && result.stderr) pump("stderr")(result.stderr);
+      if (result.error) emitLog("sys", `Erreur cage : ${result.error.message}`);
+    } catch (error) {
+      cageFailed = true;
+      emitLog("sys", `Échec de la cage : ${String(error)}`);
+    } finally {
+      clearInterval(heartbeat);
+    }
   } else {
-    cmd = CODEX;
-    args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
-      "--skip-git-repo-check", "-C", cwd, "--color", "never"];
-    envProfile = ENV_PROFILES.codex;
-  }
-  const execEnv = safeEnv(envProfile);
-  const spawnCommand = buildExecutorSpawnCommand(cmd, args);
-  let child: ChildProcess;
-  try {
-    child = spawn(spawnCommand.cmd, spawnCommand.args, { cwd, env: execEnv, detached: true });
-  } catch (err) {
-    emitLog("sys", `Échec du lancement : ${String(err)}`);
-    updateRun(run.id, { status: "error", finished_at: now() });
-    emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
-    return;
-  }
-  activeRuns.set(run.id, { run, cancel: () => killTree(child.pid) });
-  if (spawnCommand.sleepProtected) emitLog("sys", "Sleep protection active (caffeinate).");
-  const attempt = insertRunAttempt(run.id, child.pid ?? 0);
-  const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
-  heartbeat.unref();
-  const timer = setTimeout(() => {
-    timedOut = true;
-    emitLog("sys", `Délai dépassé (${EXEC_TIMEOUT_MS} ms) — arrêt forcé.`);
-    killTree(child.pid);
-  }, EXEC_TIMEOUT_MS);
-  child.stdout?.on("data", pump("stdout"));
-  child.stderr?.on("data", pump("stderr"));
-  child.stdin?.end(prompt);
-  code = await new Promise((res) => {
-    child.on("error", (err) => {
-      emitLog("sys", `Erreur processus : ${String(err)}`);
-      res(null);
+    let cmd: string;
+    let args: string[];
+    let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex;
+    if (isClaude) {
+      cmd = CLAUDE;
+      args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
+      envProfile = ENV_PROFILES.claude;
+    } else {
+      cmd = CODEX;
+      args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
+        "--skip-git-repo-check", "-C", cwd, "--color", "never"];
+      envProfile = ENV_PROFILES.codex;
+    }
+    const execEnv = safeEnv(envProfile);
+    const spawnCommand = buildExecutorSpawnCommand(cmd, args);
+    const child: ChildProcess = spawn(
+      spawnCommand.cmd,
+      spawnCommand.args,
+      { cwd, env: execEnv, detached: true },
+    );
+    activeRuns.set(run.id, { run, cancel: () => killTree(child.pid) });
+    activeRegistered = true;
+    if (spawnCommand.sleepProtected) emitLog("sys", "Sleep protection active (caffeinate).");
+    attempt = insertRunAttempt(run.id, child.pid ?? 0);
+    const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
+    heartbeat.unref();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      emitLog("sys", `Délai dépassé (${EXEC_TIMEOUT_MS} ms) — arrêt forcé.`);
+      killTree(child.pid);
+    }, EXEC_TIMEOUT_MS);
+    child.stdout?.on("data", pump("stdout"));
+    child.stderr?.on("data", pump("stderr"));
+    child.stdin?.end(prompt);
+    code = await new Promise((res) => {
+      child.on("error", (err) => {
+        emitLog("sys", `Erreur processus : ${String(err)}`);
+        res(null);
+      });
+      child.on("close", res);
     });
-    child.on("close", res);
-  });
-  clearTimeout(timer);
-  clearInterval(heartbeat);
-  activeRuns.delete(run.id);
+    clearTimeout(timer);
+    clearInterval(heartbeat);
+  }
+
   for (const stream of ["stdout", "stderr"] as const) {
     if (buffers[stream].trim()) emitLog(stream, buffers[stream]);
   }
-  const status: "done" | "error" = !timedOut && code === 0 ? "done" : "error";
+  let status: "done" | "error" | "review" =
+    !cageFailed && !timedOut && !cancelled && code === 0 ? "done" : "error";
+  let sandboxReviewPath: string | null = null;
 
-  finishRunAttempt(attempt.id, status, code);
-  updateRun(run.id, { status, exit_code: code, finished_at: now() });
-  emitLog("sys", `Terminé — code ${code}${timedOut ? " (timeout)" : ""}`);
-  emit({ type: "executor.status", runId: run.id, status, exitCode: code });
-  log("executor", { run: run.id, status, code });
-  insertAuditEvent("executor.run.finish", "system", {
-    runId: run.id,
-    status,
-    exitCode: code,
-    timedOut,
-  });
-
-  // Vérification croisée : l'AUTRE agent relit le résultat (lecture seule).
-  if (autoReview) {
+  if (sandbox) {
     try {
-      await verifyRun(run, wo, logLines, emit, verificationPath(wo, null));
-    } catch (err) {
-      emitLog("sys", `Vérification non aboutie : ${String(err)}`);
+      if (status === "error") {
+        const cleanup = cleanupSandboxWorktree(wo.project_path, sandbox, sandbox.baseSha);
+        if (!cleanup.cleaned) throw new Error(cleanup.error ?? "nettoyage sandbox non prouvé");
+        updateRun(run.id, { sandbox_json: null });
+        emitLog("sys", "Sandbox : résultat non fiable rejeté, worktree nettoyé.");
+      } else {
+        const headSha = autoCommitWorktree(sandbox, `sandbox: ${wo.goal}`) ??
+          captureHeadSha(sandbox.worktreePath);
+        const { diff, truncated } = captureDiff(sandbox.worktreePath, sandbox.baseSha);
+        const stats = captureDiffStats(sandbox.worktreePath, sandbox.baseSha);
+        const files = listChangedFiles(sandbox.worktreePath, sandbox.baseSha);
+        if (files.length === 0) {
+          const cleanup = cleanupSandboxWorktree(wo.project_path, sandbox, headSha ?? sandbox.baseSha);
+          if (!cleanup.cleaned) throw new Error(cleanup.error ?? "nettoyage sandbox non prouvé");
+          updateRun(run.id, { sandbox_json: null });
+          emitLog("sys", "Sandbox : aucun changement produit, worktree nettoyé.");
+        } else {
+          status = "review";
+          sandboxReviewPath = sandbox.worktreePath;
+          updateRun(run.id, {
+            sandbox_json: JSON.stringify({
+              branch: { ...sandbox, headSha },
+              headSha,
+              diff,
+              truncated,
+              stats,
+              files,
+              decidedAt: null,
+              decision: null,
+            } satisfies SandboxRunState),
+          });
+          emitLog(
+            "sys",
+            `Sandbox : ${stats.filesChanged} fichier(s), +${stats.additions}/-${stats.deletions} — ` +
+              "en attente de ta décision (appliquer ou jeter).",
+          );
+        }
+      }
+    } catch (error) {
+      const reason = redactText(error instanceof Error ? error.message : String(error));
+      const cleanup = cleanupSandboxWorktree(
+        wo.project_path,
+        sandbox,
+        sandbox.headSha ?? sandbox.baseSha,
+      );
+      updateRun(run.id, {
+        sandbox_json: cleanup.cleaned ? null : JSON.stringify({
+          branch: sandbox,
+          headSha: sandbox.headSha,
+          diff: "",
+          truncated: false,
+          stats: { additions: 0, deletions: 0, filesChanged: 0 },
+          files: [],
+          decidedAt: null,
+          decision: null,
+          quarantined: true,
+          quarantineReason: `${reason}; ${cleanup.error ?? "nettoyage non prouvé"}`,
+        } satisfies SandboxRunState),
+      });
+      emitLog("sys", `Sandbox : capture refusée — ${reason}`);
+      status = "error";
     }
+  }
+
+    // Une contre-revue sandbox ne passe jamais par un CLI hôte : elle reprend
+    // le même lifecycle, avec un mount strictement RO.
+    if (autoReview && (isolation === "host" || sandboxReviewPath !== null)) {
+      try {
+        await verifyRun(
+          run,
+          wo,
+          logLines,
+          emit,
+          verificationPath(wo, sandboxReviewPath),
+          isolation,
+          cageController?.signal,
+          internalDeps,
+        );
+      } catch (error) {
+        const reason = redactText(error instanceof Error ? error.message : String(error));
+        emitLog("sys", `Vérification non aboutie : ${reason}`);
+        if (sandbox && sandboxReviewPath !== null) {
+          const state = getSandboxState(run.id);
+          const cleanup = cleanupSandboxWorktree(
+            wo.project_path,
+            sandbox,
+            state?.headSha ?? sandbox.headSha ?? sandbox.baseSha,
+          );
+          updateRun(run.id, {
+            sandbox_json: cleanup.cleaned ? null : JSON.stringify({
+              ...(state ?? {
+                branch: sandbox,
+                headSha: sandbox.headSha,
+                diff: "",
+                truncated: false,
+                stats: { additions: 0, deletions: 0, filesChanged: 0 },
+                files: [],
+                decidedAt: null,
+                decision: null,
+              }),
+              quarantined: true,
+              quarantineReason: `${reason}; ${cleanup.error ?? "nettoyage non prouvé"}`,
+            } satisfies SandboxRunState),
+          });
+          insertAuditEvent("security.executor_reviewer_blocked", "system", {
+            runId: run.id,
+            reason,
+            cleanupProved: cleanup.cleaned,
+          });
+          status = "error";
+          sandboxReviewPath = null;
+        }
+      }
+    }
+
+    finishRunAttempt(attempt.id, status === "review" ? "done" : status, code);
+    updateRun(run.id, { status, exit_code: code, finished_at: now() });
+    emitLog(
+      "sys",
+      `Terminé — code ${code}${timedOut ? " (timeout)" : ""}${cancelled ? " (annulé)" : ""}`,
+    );
+    emit({ type: "executor.status", runId: run.id, status, exitCode: code });
+    log("executor", { run: run.id, status, code });
+    insertAuditEvent("executor.run.finish", "system", {
+      runId: run.id,
+      status,
+      exitCode: code,
+      timedOut,
+    });
+  } finally {
+    if (activeRegistered) activeRuns.delete(run.id);
   }
 }
 
@@ -811,6 +1038,9 @@ async function verifyRun(
   logLines: string[],
   emit: Emit,
   targetPath: string,
+  isolation: "host" | "sandbox",
+  signal: AbortSignal | undefined,
+  internalDeps: ExecutorInternalDeps,
 ): Promise<void> {
   const verifier = wo.executor === "claude-code" ? "codex" : "claude";
   const vName = verifier === "codex" ? "Codex" : "Claude";
@@ -836,7 +1066,29 @@ async function verifyRun(
 
   let verdict: string;
   try {
-    if (verifier === "claude") {
+    if (isolation === "sandbox") {
+      if (signal?.aborted) throw new Error("cage reviewer annulée avant démarrage");
+      const result = await (internalDeps.runCage ?? runExecutorInCage)({
+        executor: verifier === "codex" ? "codex" : "claude-code",
+        workOrderId: `${run.work_order_id}-review`,
+        worktreePath: targetPath,
+        intent: prompt,
+        kind: "reviewer",
+        timeoutMs: 240_000,
+        signal,
+      });
+      if (signal?.aborted || result.exitCode !== 0 || result.signal !== null || result.timedOut || result.cancelled ||
+          result.error || result.transportUnknown) {
+        throw new Error(
+          `cage reviewer sortie=${String(result.exitCode)}` +
+          `${result.timedOut ? " timeout" : ""}` +
+          `${result.cancelled || signal?.aborted ? " annulée" : ""}` +
+          `${result.transportUnknown ? " transport inconnu" : ""}` +
+          `${result.error ? ` erreur=${result.error.message}` : ""}`,
+        );
+      }
+      verdict = result.stdout.trim();
+    } else if (verifier === "claude") {
       const r = await runCli(CLAUDE, ["-p", "--output-format", "json"], {
         cwd: targetPath,
         input: prompt,
@@ -859,6 +1111,7 @@ async function verifyRun(
       verdict = extractCodexAnswer(r.stdout);
     }
   } catch (err) {
+    if (isolation === "sandbox") throw err;
     verdict = `Vérification indisponible via ${vName} : ${String(err)}`;
   }
 

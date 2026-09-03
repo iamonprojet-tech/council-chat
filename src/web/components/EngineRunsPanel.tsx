@@ -44,6 +44,7 @@ interface EngineRun {
   phase: string | null;
   patch_proposal_id: string | null;
   confirm_id: string | null;
+  access_mode: "READ_ONLY" | "WRITE";
   test_mode: boolean;
   error: string | null;
   error_code?: string | null;
@@ -608,6 +609,11 @@ export function EngineRunsPanel({
                     ) : (
                       <strong>nouveau projet créé automatiquement</strong>
                     )}.
+                  </div>
+                  <div className="wf-banner__summary" style={{ marginTop: 4 }}>
+                    Frontière : {run.access_mode === "READ_ONLY"
+                      ? "lecture seule"
+                      : "écriture autorisée"}
                   </div>
                   <div
                     className="wf-banner__summary"

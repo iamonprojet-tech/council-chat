@@ -9,9 +9,16 @@ export function parseCoverageSuiteArgs(argv) {
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i];
     const value = argv[i + 1];
-    if (!value || !["--ui-report", "--python-report", "--shell-report", "--home"].includes(key)) {
+    if (!value || ![
+      "--ui-report",
+      "--supplemental-report",
+      "--python-report",
+      "--shell-report",
+      "--home",
+    ].includes(key)) {
       throw new Error(
-        "usage: coverage-suite --ui-report <json> --python-report <json> --shell-report <json> --home <dir>",
+        "usage: coverage-suite --ui-report <json> --supplemental-report <json> " +
+          "--python-report <json> --shell-report <json> --home <dir>",
       );
     }
     out[key.slice(2).replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = value;
@@ -48,6 +55,7 @@ export function safeCoverageEnv({ home, uiReport }, sourceEnv) {
     "TZ",
     "DOCKER_HOST",
     "BOBY_BUILD_DOCKER_HOST",
+    "BOBY_SHELL_COVERAGE_IMAGE",
     "BOBY_SANDBOX_TEST_DOCKER_HOST",
     "BOBY_SANDBOX_TEST_DOCKER_EPOCH_FILE",
     "BOBY_SANDBOX_TEST_DOCKER_DATA_ROOT",
@@ -71,6 +79,7 @@ export function runCoverageSuite(options, overrides) {
   };
   dependencies.mkdirSync(options.home, { recursive: true, mode: 0o700 });
   dependencies.mkdirSync(dirname(options.uiReport), { recursive: true });
+  dependencies.mkdirSync(dirname(options.supplementalReport), { recursive: true });
   dependencies.mkdirSync(dirname(options.pythonReport), { recursive: true });
   dependencies.mkdirSync(dirname(options.shellReport), { recursive: true });
   const env = safeCoverageEnv(options, dependencies.sourceEnv);
@@ -78,6 +87,13 @@ export function runCoverageSuite(options, overrides) {
   run("npm", ["test"], env, dependencies);
   run(process.execPath, ["tests/live/security-index-gate-coverage.mjs"], env, dependencies);
   run("npm", ["run", "test:e2e"], env, dependencies);
+  run(process.execPath, [
+    "--import",
+    "./tests/server/istanbul-process-loader.mjs",
+    "tests/server/istanbul-process-runner.mjs",
+    "--out",
+    options.supplementalReport,
+  ], env, dependencies);
   run("python3", ["scripts/python-coverage-runner.py", "--out", options.pythonReport], env, dependencies);
   run(process.execPath, ["scripts/shell-coverage-runner.mjs", "--out", options.shellReport], env, dependencies);
 }

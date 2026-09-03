@@ -98,6 +98,7 @@ beforeEach(() => {
   resetSandboxLifecycleForTests();
   hx.setMode("ok");
   rmSync(`${hx.cfg}.n`, { force: true });
+  rmSync(`${hx.cfg}.stopped`, { force: true });
   chmodSync(hx.dockerBin, 0o755);
 });
 
@@ -221,6 +222,19 @@ describe("runInSandbox — câblage egress souverain", () => {
 });
 
 describe("runInSandbox — extinction dure de la cage", () => {
+  it("annule container-first et laisse le client Docker conclure causalement", async () => {
+    hx.setMode("cooperative");
+    const controller = new AbortController();
+    const pending = runInSandbox(cage({ signal: controller.signal, timeoutMs: 30_000 }));
+    setTimeout(() => controller.abort(new Error("arrêt contrôlé")), 200);
+    const result = await pending;
+    assert.equal(result.exitCode, 143);
+    assert.equal(result.cancelled, true);
+    assert.equal(result.transportUnknown, false);
+    assert.equal(result.transportUnknownKind, null);
+    assert.equal(getSandboxLifecycleState(), "ready");
+  });
+
   it("escalade SIGTERM puis SIGKILL au timeout et refuse tout résultat", async () => {
     hx.setMode("hang");
     const started = Date.now();

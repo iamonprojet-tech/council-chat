@@ -28,6 +28,15 @@ test("loadBobyContext returns content from file when present", () => {
   if (!HAS_REAL_FILE) unlinkSync(CONTEXT_PATH);
 });
 
+test("le préambule injecté annonce le roster 7 et le modèle Gemini configuré", () => {
+  if (!HAS_REAL_FILE) return;
+  const text = ctx.loadBobyContext();
+  assert.match(text, /CONNECTORS DU COUNCIL \(7 IAs\)/u);
+  assert.match(text, /gemini-3\.8-flash-low/u);
+  assert.match(text, /sonde d'inférence réelle le 3-septembre-2026/iu);
+  assert.doesNotMatch(text, /Gemini 3\.5 Flash|CONNECTORS DU COUNCIL \(11 IAs\)/u);
+});
+
 test("loadBobyContext returns fallback hardcoded when file absent", () => {
   // Renomme temporairement le fichier réel s'il existe
   const backup = HAS_REAL_FILE ? CONTEXT_PATH + ".bak-test" : null;

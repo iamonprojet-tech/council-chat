@@ -756,6 +756,8 @@ async function runInSandboxLeased(
       if (availability.useSudo) { execCmd = "sudo"; execArgs = ["-n", dockerBin, ...dockerArgs]; }
       const invocation = `${execCmd} ${execArgs.map(quoteArg).join(" ")}`;
 
+      let cancellationRequested = false;
+      let executionTimedOut = false;
       const observation = await lease.runDockerCommandAsync(dockerArgs, () =>
         new Promise((resolvePromise) => {
         const child = spawn(execCmd, execArgs, {
@@ -774,9 +776,9 @@ async function runInSandboxLeased(
         }
         let stdout = "";
         let stderr = "";
-        let timedOut = false;
-        let cancelled = false;
         let resolved = false;
+        let stopRequested = false;
+        const escalationTimers: NodeJS.Timeout[] = [];
 
         const killGroup = (signal: "SIGTERM" | "SIGKILL") => {
           try {
@@ -791,30 +793,32 @@ async function runInSandboxLeased(
           if (!cid) return;
           dockerRunner!("docker", ["kill", `--signal=${signal}`, cid], 3000);
         };
-        const abortRun = () => {
-          cancelled = true;
+        const stopContainerFirst = () => {
+          if (stopRequested) return;
+          stopRequested = true;
           killContainer("SIGTERM");
-          killGroup("SIGTERM");
-          setTimeout(() => {
+          escalationTimers.push(setTimeout(() => {
             if (!resolved) {
               killContainer("SIGKILL");
-              killGroup("SIGKILL");
+              // Le client Docker garde une seconde pour observer la mort et
+              // rendre un status connu. Le tuer est le dernier recours : son
+              // signal taint alors la lease, donc aucun faux succès ne sort.
+              escalationTimers.push(setTimeout(() => {
+                if (!resolved) killGroup("SIGKILL");
+              }, 1000));
             }
-          }, 1000);
+          }, 1000));
+        };
+        const abortRun = () => {
+          cancellationRequested = true;
+          stopContainerFirst();
         };
         if (effectiveOpts.signal !== undefined && effectiveOpts.signal.aborted) abortRun();
         else effectiveOpts.signal?.addEventListener("abort", abortRun, { once: true });
 
         const timer: NodeJS.Timeout = setTimeout(() => {
-          timedOut = true;
-          killContainer("SIGTERM");
-          killGroup("SIGTERM");
-          setTimeout(() => {
-            if (!resolved) {
-              killContainer("SIGKILL");
-              killGroup("SIGKILL");
-            }
-          }, 1000);
+          executionTimedOut = true;
+          stopContainerFirst();
         }, timeoutMs);
 
         const finish = (partial: {
@@ -828,13 +832,12 @@ async function runInSandboxLeased(
           if (resolved) return;
           resolved = true;
           clearTimeout(timer);
+          for (const escalationTimer of escalationTimers) clearTimeout(escalationTimer);
           effectiveOpts.signal?.removeEventListener("abort", abortRun);
           resolvePromise({
             status: partial.exitCode,
             signal: partial.signal,
             error: partial.error,
-            timedOut: partial.timedOut,
-            cancelled,
             stdout: partial.stdout,
             stderr: partial.stderr,
           });
@@ -853,10 +856,10 @@ async function runInSandboxLeased(
         });
         child.on("error", (err) => {
           stderr += `\n[docker-sandbox] spawn error: ${(err as Error).message}\n`;
-          finish({ exitCode: null, signal: null, error: err as Error, timedOut, stdout, stderr });
+          finish({ exitCode: null, signal: null, error: err as Error, timedOut: executionTimedOut, stdout, stderr });
         });
         child.on("exit", (code, signal) => {
-          finish({ exitCode: code, signal, error: null, timedOut, stdout, stderr });
+          finish({ exitCode: code, signal, error: null, timedOut: executionTimedOut, stdout, stderr });
         });
         }),
       );
@@ -865,8 +868,8 @@ async function runInSandboxLeased(
         exitCode: observation.status,
         signal: observation.signal,
         error: observation.error,
-        timedOut: observation.timedOut === true,
-        cancelled: observation.cancelled === true,
+        timedOut: executionTimedOut,
+        cancelled: cancellationRequested,
         stdout: observation.stdout,
         stderr: observation.stderr,
         invocation,

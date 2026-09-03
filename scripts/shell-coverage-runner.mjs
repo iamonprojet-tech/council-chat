@@ -106,25 +106,36 @@ function controlBlockGroups(source) {
   return groups;
 }
 
-function regexEscape(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export function parseShellTrace(trace, aliases, token, allowedPaths) {
   if (aliases === undefined) aliases = new Map();
   if (allowedPaths === undefined) allowedPaths = null;
   if (!/^[a-f0-9]{32}$/.test(token ?? "")) throw new Error("token xtrace invalide");
   const hits = new Map();
-  const marker = regexEscape(`${TRACE_PREFIX}${token}:`);
-  const pattern = new RegExp(`^\\++${marker}(.*):([1-9][0-9]*):`);
+  const marker = `${TRACE_PREFIX}${token}:`;
   for (const line of String(trace).split(/\r?\n/)) {
-    const match = line.match(pattern);
-    if (!match) continue;
-    const filename = aliases.get(match[1]) ?? resolve(match[1]);
+    let prefixEnd = 0;
+    while (line[prefixEnd] === "+") prefixEnd += 1;
+    if (prefixEnd === 0 || !line.startsWith(marker, prefixEnd)) continue;
+    const payload = line.slice(prefixEnd + marker.length);
+    let sourcePath = "";
+    let lineText = "";
+    let separator = payload.lastIndexOf(":");
+    while (separator >= 0) {
+      const previous = payload.lastIndexOf(":", separator - 1);
+      const candidate = payload.slice(previous + 1, separator);
+      if (/^[1-9][0-9]*$/.test(candidate) && previous >= 0) {
+        sourcePath = payload.slice(0, previous);
+        lineText = candidate;
+        break;
+      }
+      separator = previous;
+    }
+    if (!sourcePath || !lineText) continue;
+    const filename = aliases.get(sourcePath) ?? resolve(sourcePath);
     if (allowedPaths && !allowedPaths.has(filename)) {
       throw new Error(`trace shell hors périmètre: ${filename}`);
     }
-    const lineNumber = Number(match[2]);
+    const lineNumber = Number(lineText);
     const perFile = hits.get(filename) ?? new Map();
     perFile.set(lineNumber, (perFile.get(lineNumber) ?? 0) + 1);
     hits.set(filename, perFile);

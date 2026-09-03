@@ -7,7 +7,9 @@
 // La table est créée dans db.ts (CREATE TABLE IF NOT EXISTS engine_runs).
 
 import { randomUUID } from "node:crypto";
-import { db } from "../db.ts";
+import { db, updateProject } from "../db.ts";
+import { projectStatusForEngineStatus } from "../projects/engine_projection.ts";
+import type { EngineWorkspaceAccessMode } from "./workspace_context.ts";
 
 export type EngineRunStatus =
   | "created"
@@ -35,6 +37,7 @@ export interface EngineRunRow {
   patch_proposal_id: string | null;
   /** PR#3 — ref tools_pending_confirm quand status='awaiting_plan_approval'. */
   confirm_id: string | null;
+  access_mode: EngineWorkspaceAccessMode;
   test_mode: boolean;
   error: string | null;
   created_at: string;
@@ -53,6 +56,7 @@ interface DbEngineRun {
   agentic_run_id: string | null;
   patch_proposal_id: string | null;
   confirm_id: string | null;
+  access_mode: string;
   test_mode: number;
   error: string | null;
   created_at: string;
@@ -73,6 +77,10 @@ function asPhase(p: string | null): EnginePhase {
   return p === "plan" || p === "execute" || p === "verify" || p === "review" || p === "deliver" ? p : null;
 }
 
+function asAccessMode(value: string): EngineWorkspaceAccessMode {
+  return value === "WRITE" ? "WRITE" : "READ_ONLY";
+}
+
 function rowToRun(r: DbEngineRun): EngineRunRow {
   return {
     id: r.id,
@@ -85,6 +93,7 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     agentic_run_id: r.agentic_run_id,
     patch_proposal_id: r.patch_proposal_id,
     confirm_id: r.confirm_id ?? null,
+    access_mode: asAccessMode(r.access_mode),
     test_mode: r.test_mode === 1,
     error: r.error,
     created_at: r.created_at,
@@ -98,6 +107,7 @@ export interface CreateEngineRunInput {
   conversation_id: string;
   goal: string;
   project_id?: string | null;
+  access_mode?: EngineWorkspaceAccessMode;
   test_mode?: boolean;
 }
 
@@ -107,8 +117,8 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
   db.prepare(
     `INSERT INTO engine_runs
        (id, conversation_id, project_id, goal, status, phase, workflow_plan_id,
-        agentic_run_id, patch_proposal_id, test_mode, error, created_at, updated_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        agentic_run_id, patch_proposal_id, access_mode, test_mode, error, created_at, updated_at, finished_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.conversation_id,
@@ -119,13 +129,16 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
     null,
     null,
     null,
+    input.access_mode ?? "WRITE",
     input.test_mode ? 1 : 0,
     null,
     now,
     now,
     null,
   );
-  return getEngineRun(id)!;
+  const run = getEngineRun(id)!;
+  if (run.project_id) syncProjectStatusFromLatestEngineRun(run.project_id);
+  return run;
 }
 
 export function getEngineRun(id: string): EngineRunRow | null {
@@ -140,6 +153,22 @@ export function listEngineRuns(conversation_id: string, limit = 50): EngineRunRo
     .prepare("SELECT * FROM engine_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT ?")
     .all(conversation_id, Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
   return rows.map(rowToRun);
+}
+
+export function getLatestEngineRunForProject(project_id: string): EngineRunRow | null {
+  const row = db.prepare(`SELECT * FROM engine_runs WHERE project_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(project_id) as unknown as DbEngineRun | undefined;
+  return row ? rowToRun(row) : null;
+}
+
+export interface EngineRunLog { log: string | null; truncated: boolean }
+export function getEngineRunLog(run_id: string): EngineRunLog {
+  const row = db.prepare(`SELECT substr(content, ?) AS log, CASE WHEN length(content) > ? THEN 1 ELSE 0 END AS truncated FROM messages WHERE json_valid(meta) AND json_extract(meta, '$.engine_run_id') = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(-4000, 4000, run_id) as { log: string; truncated: number } | undefined;
+  return row ? { log: row.log, truncated: row.truncated === 1 } : { log: null, truncated: false };
+}
+
+function syncProjectStatusFromLatestEngineRun(project_id: string): void {
+  const latest = getLatestEngineRunForProject(project_id);
+  if (latest) updateProject(project_id, { status: projectStatusForEngineStatus(latest.status) });
 }
 
 /**
@@ -223,6 +252,8 @@ export function updateEngineRun(
   vals.push(new Date().toISOString());
   vals.push(id);
   db.prepare(`UPDATE engine_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+  const updated = getEngineRun(id);
+  if (updated?.project_id) syncProjectStatusFromLatestEngineRun(updated.project_id);
 }
 
 /**

@@ -23,3 +23,9 @@ test("le dialogue Boby est modal, nommé et fermable au clavier", () => {
   assert.match(source, /aria-labelledby=/);
   assert.match(source, /event\.key === "Escape"/);
 });
+
+test("le plafond Discussion annonce des prises de parole totales", () => {
+  const source = readFileSync(new URL("../components/Composer.tsx", import.meta.url), "utf8");
+  assert.match(source, /Prises de parole max\s*:/u);
+  assert.doesNotMatch(source, /Tours auto\s*:/u);
+});

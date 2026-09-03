@@ -21,7 +21,17 @@ import {
 import { resolveDriver } from "./driver.ts";
 import { enableAgenticToolServers } from "./enable_servers.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
-import { countRuns, createRun, getRun, listRuns, listEvents, updateRun, type AgenticRunRow } from "./store.ts";
+import {
+  appendApprovalReceipt,
+  countRuns,
+  createRun,
+  getLatestApprovalReceipt,
+  getRun,
+  listRuns,
+  listEvents,
+  updateRun,
+  type AgenticRunRow,
+} from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
@@ -46,6 +56,7 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
 
 /** Vue allégée pour le listing (sans messages/pending, potentiellement lourds). */
 function toSummary(r: AgenticRunRow): Record<string, unknown> {
+  const approval = getLatestApprovalReceipt(r.id);
   return {
     id: r.id,
     conversation_id: r.conversation_id,
@@ -62,6 +73,7 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
+    approval_receipt: approval ? { ...approval, status: r.status } : null,
   };
 }
 
@@ -160,7 +172,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (run.user_id !== user_id) {
       return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
     }
-    if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending) {
+    if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending || !run.pending_tool_id) {
       return reply.code(400).send({
         ok: false,
         error: `run status=${run.status} sans pause à approuver`,
@@ -189,6 +201,14 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ ok: false, error: dec.error, final: dec.final });
     }
 
+    // Le reçu est écrit avant la reprise : même si le driver échoue ensuite,
+    // l'outil visé et la décision acceptée ne disparaissent pas de la trace.
+    appendApprovalReceipt(run.id, {
+      iteration: run.iterations,
+      tool_id: run.pending_tool_id,
+      decision,
+    });
+
     // Reprend la boucle depuis l'état persisté.
     const result = await resumeAgenticLoop({
       user_id,
@@ -201,11 +221,22 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       recorder: dbRecorder(run.id),
     });
 
-    // Si la reprise n'a pas re-pausé, nettoie l'état de pause résiduel.
+    // Si la reprise n'a pas re-pausé, le recorder terminal a déjà nettoyé
+    // l'état de pause. Ce fallback couvre un recorder DB momentanément muet.
     if (result.status !== "needs_confirm") {
-      updateRun(run.id, { confirm_id: null, pending: null });
+      updateRun(run.id, { confirm_id: null, pending: null, pending_tool_id: null });
     }
 
-    return reply.send({ ...result, run_id: run.id, decision });
+    return reply.send({
+      ...result,
+      run_id: run.id,
+      decision,
+      approval_receipt: {
+        run_id: run.id,
+        tool_id: run.pending_tool_id,
+        decision,
+        status: result.status,
+      },
+    });
   });
 }

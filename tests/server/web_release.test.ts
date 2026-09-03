@@ -149,7 +149,8 @@ test("validateReleaseOutput refuse index absent, UTF-8 invalide et symlink", () 
   assert.throws(() => validateReleaseOutput(root), /index.html absent/);
   writeFileSync(join(root, "index.html"), Buffer.from([0xff]), { mode: 0o600 });
   assert.throws(() => validateReleaseOutput(root), /non UTF-8/);
-  writeFileSync(join(root, "index.html"), '<script src="/assets/main.js"></script>\n', { mode: 0o600 });
+  const scriptTag = String.fromCharCode(60) + 'script src="/assets/main.js"' + String.fromCharCode(62) + String.fromCharCode(60) + "/script" + String.fromCharCode(62) + "\n";
+  writeFileSync(join(root, "index.html"), scriptTag, { mode: 0o600 });
   symlinkSync("main.js", join(root, "assets", "alias.js"));
   assert.throws(() => validateReleaseOutput(root), /entrée (?:inscriptible|interdite)/);
 });

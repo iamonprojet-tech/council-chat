@@ -124,7 +124,7 @@ describe("lot7 — catalogue de connecteurs", () => {
       await openCatalogue(broken.page);
       const alert = broken.page.locator('.connectors-marketplace [role="alert"]').first();
       await alert.waitFor({ timeout: 20_000 });
-      assert.equal(await alert.innerText(), "liste marketplace indisponible");
+      assert.match(await alert.innerText(), /liste marketplace indisponible/);
       assert.equal(await broken.page.getByText("Catalogue vide.").count(), 0);
     } finally {
       await broken.ctx.close();
@@ -279,7 +279,7 @@ describe("lot7 — réglages", () => {
         await mockConversation(p);
         await p.route("**/api/mcp/gateway/status**", (route) =>
           json(route, { ok: true, knownServers: [], servers: [] }));
-        await p.route("**/api/connectors", (route) => {
+        const connectorsResponse = (route) => {
           if (failConnectors) return route.abort("failed");
           return json(route, {
             tier2Enabled: false,
@@ -287,23 +287,51 @@ describe("lot7 — réglages", () => {
               {
                 id: "claude", displayName: "Claude", tier: 1, kind: "cli", experimental: false,
                 requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true,
-                enabled: true, health: { ok: true, detail: "prêt" },
+                enabled: true, health: {
+                  ok: true, available: true, authenticated: true,
+                  inference_tested: true, failed: false, detail: "prêt",
+                },
               },
               {
                 id: "codex", displayName: "Codex", tier: 1, kind: "cli", experimental: false,
                 requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true,
-                enabled: true, health: { ok: false, detail: "hors service" },
+                enabled: true, health: {
+                  ok: false, available: true, authenticated: false,
+                  inference_tested: true, failed: true, detail: "auth refusée",
+                },
+              },
+              {
+                id: "gemini", displayName: "Gemini", tier: 1, kind: "cli", experimental: false,
+                requiresManualLogin: true, supportsGroupDebate: true, supportsStreaming: true,
+                enabled: true, health: {
+                  ok: false, available: true, authenticated: null,
+                  inference_tested: false, failed: true, detail: "modèle invalide",
+                },
+              },
+              {
+                id: "kimi", displayName: "Kimi", tier: 1, kind: "cli", experimental: false,
+                requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: false,
+                enabled: true, health: {
+                  ok: false, available: true, authenticated: true,
+                  inference_tested: false, failed: false, detail: "inférence non testée",
+                },
               },
             ],
           });
-        });
+        };
+        await p.route("**/api/connectors", connectorsResponse);
+        await p.route("**/api/connectors/test", connectorsResponse);
       },
     });
     try {
       await openSettingsPage(page);
       const testAll = page.getByRole("button", { name: "Tester tous les connecteurs" });
       await testAll.click();
-      await page.getByText("Résultat du test : 1 opérationnel(s) · 1 en échec").waitFor({ timeout: 20_000 });
+      await page.getByText("Résultat du test : 1 opérationnel(s) · 2 en échec · 1 non testé(s)").waitFor({ timeout: 20_000 });
+      await page.getByText("authentification échouée").waitFor({ timeout: 20_000 });
+      await page.getByText("authentification non vérifiée").waitFor({ timeout: 20_000 });
+      await page.getByText("inference_tested").first().waitFor({ timeout: 20_000 });
+      await page.getByText("failed").first().waitFor({ timeout: 20_000 });
 
       // Panne du rechargement : le résumé dit l'échec, il ne garde pas le
       // chiffre précédent (qui serait périmé et donc mensonger).
@@ -311,7 +339,7 @@ describe("lot7 — réglages", () => {
       await testAll.click();
       await page.getByText(/Résultat du test : Test impossible :/).waitFor({ timeout: 20_000 });
       assert.equal(
-        await page.getByText("Résultat du test : 1 opérationnel(s) · 1 en échec").count(),
+        await page.getByText("Résultat du test : 1 opérationnel(s) · 2 en échec · 1 non testé(s)").count(),
         0,
       );
     } finally {

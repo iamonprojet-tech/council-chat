@@ -22,6 +22,7 @@ import { persistIstanbulCoverage } from "../e2e/coverage.mjs";
 const MODULE_PATHS = [
   "/App.tsx",
   "/components/AppDialog.tsx",
+  "/components/AgenticRunsPanel.tsx",
   "/components/ChatThread.tsx",
   "/components/ClassroomPanel.tsx",
   "/components/CommandCenter.tsx",
@@ -32,12 +33,15 @@ const MODULE_PATHS = [
   "/components/EditorPanel.tsx",
   "/components/McpPanel.tsx",
   "/components/ProjectDashboard.tsx",
+  "/components/Statusbar.tsx",
+  "/components/UsageChart.tsx",
   "/components/PushNotificationsPanel.tsx",
   "/components/SettingsPanel.tsx",
   "/components/WorkflowApprovalBanner.tsx",
   "/components/claude/ClaudeShell.tsx",
   "/components/cockpit/ProjectMemoryPanel.tsx",
   "/lib/mcp_admin_honesty.ts",
+  "/lib/api.ts",
   "/lib/useDrawerFocus.ts",
   "/pages/Settings/Council.tsx",
 ];
@@ -61,6 +65,9 @@ try {
   };
 
   const renders = {
+    agenticRunsPanel: render("/components/AgenticRunsPanel.tsx", "AgenticRunsPanel", {
+      onClose: () => {},
+    }),
     devStudioPanel: render("/components/DevStudioPanel.tsx", "DevStudioPanel", {
       conversationId: null,
       currentProject: null,
@@ -87,7 +94,14 @@ try {
           supportsGroupDebate: true,
           supportsStreaming: true,
           enabled: true,
-          health: { ok: true, detail: "prêt" },
+          health: {
+            ok: true,
+            available: true,
+            authenticated: true,
+            inference_tested: true,
+            failed: false,
+            detail: "prêt",
+          },
         },
         {
           id: "agent-off",
@@ -108,6 +122,21 @@ try {
       onOpenConnectors: () => {},
     }),
     connectorsAdmin: render("/components/ConnectorsAdmin.tsx", "ConnectorsAdmin", {}),
+    projectDashboard: render("/components/ProjectDashboard.tsx", "ProjectDashboard", {}),
+    statusbarLoading: render("/components/Statusbar.tsx", "Statusbar", {
+      connectors: [],
+      selected: [],
+      sessionCost: 0,
+      dailyCost: null,
+      dailyBudget: 5,
+      historicalCosts: null,
+      wsConnected: true,
+      onSetBudget: () => {},
+    }),
+    usageChartLoading: render("/components/UsageChart.tsx", "UsageChart", {
+      costs: null,
+      budget: 5,
+    }),
     mcpPanel: render("/components/McpPanel.tsx", "McpPanel", { conversationId: null }),
     dialogClosed: render("/components/AppDialog.tsx", "AppDialog", {
       open: false,
@@ -149,6 +178,30 @@ try {
   );
   assert.equal(endpointChecks.valid, null);
 
+  // Les helpers d'administration sont également exercés dans le runtime UI
+  // instrumenté. La réponse est locale et déterministe : aucun appel réseau
+  // ne quitte le process de test.
+  const apiModule = loadedModules.get("/lib/api.ts");
+  const originalFetch = globalThis.fetch;
+  const requestedUrls = [];
+  globalThis.fetch = async (input) => {
+    requestedUrls.push(String(input));
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await apiModule.api.refreshMcpTools("mcp-ssr");
+    await apiModule.api.testToolService("service-ssr");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.deepEqual(requestedUrls, [
+    "/api/mcp/external/servers/mcp-ssr/refresh-tools",
+    "/api/tools/test/service-ssr",
+  ]);
+
   // Les deux branches de `props.currentProject === null ? … : …` doivent avoir
   // tourné : sans projet le studio affiche « Aucun projet », avec projet il
   // affiche son nom.
@@ -161,6 +214,10 @@ try {
   // connecteur.
   assert.match(renders.devStudioPanelWithProject, /1\/2 utilisables/);
   assert.match(renders.devStudioPanel, /Aucun agent détecté/);
+  assert.match(renders.agenticRunsPanel, /Runs agentiques/);
+  assert.match(renders.projectDashboard, /Chargement du tableau de bord/);
+  assert.match(renders.statusbarLoading, /Chargement/);
+  assert.match(renders.usageChartLoading, /Chargement/);
 
   // Couverture du rendu : le plugin `boby:original-source-coverage` instrumente
   // la source d'origine, donc `globalThis.__coverage__` est attribué aux mêmes

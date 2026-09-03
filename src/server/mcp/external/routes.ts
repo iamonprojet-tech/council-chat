@@ -4,10 +4,11 @@ import { discoverTools, rawToolNameFromRegistryId, reconcileDiscoveredTools } fr
 import { listAll } from "../gateway/tools_registry.ts";
 import { assertPublicHttpUrl } from "./ssrf_guard.ts";
 import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "./kill_switch.ts";
+import { isExternalMcpCallable } from "./callable.ts";
+import { resolveMcpExternalToken } from "./oauth_link.ts";
 import {
   assertSecureMcpExternalAuthTransport,
   assertSecureMcpExternalServerAuthTransport,
-  decryptMcpExternalAuthToken,
   deleteMcpExternalServer,
   deleteMcpExternalServerTools,
   getMcpExternalServer,
@@ -30,13 +31,23 @@ function publicServerWithTools(server: MCPExternalServerRow): MCPExternalServerP
   tools: Array<{ name: string; description?: string }>;
 } {
   const serverId = toMcpExternalServerId(server.id);
-  const tools = listAll()
-    .filter((e) => e.server_id === serverId)
+  const runtimeReady = isExternalMcpCallable(server);
+  const tools = runtimeReady ? listAll()
+    .filter((e) => e.server_id === serverId && e.install_status === "ready")
     .map((e) => ({
       name: rawToolNameFromRegistryId(serverId, e.tool_id),
       description: e.description,
-    }));
-  return { ...publicMcpExternalServer(server), tools };
+    })) : [];
+  const publicServer = publicMcpExternalServer(server);
+  return {
+    ...publicServer,
+    install_status: publicServer.install_status === "ready" && !runtimeReady
+      ? "pending"
+      : publicServer.install_status,
+    tools_count: runtimeReady ? tools.length : 0,
+    runtime_ready: runtimeReady,
+    tools,
+  };
 }
 
 // Admin : /api/mcp/external/servers (GET list exclusif).
@@ -88,8 +99,8 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
     // Kill switch + refus stdio fail-closed.
     const gate = isAddAllowed(b.transport);
     if (!gate.ok) return reply.code(403).send({ ok: false, error: gate.error });
-    const authToken = typeof b.auth_token === "string" && b.auth_token.length > 0
-      ? b.auth_token
+    const authToken = typeof b.auth_token === "string" && b.auth_token.trim().length > 0
+      ? b.auth_token.trim()
       : null;
     // Refus purement local AVANT résolution DNS/discovery : aucun secret ne
     // peut être envoyé ni même stocké pour un endpoint HTTP en clair.
@@ -153,21 +164,30 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
     }
     const id = paramId(req);
     if (!id) return reply.code(400).send({ ok: false, error: "id requis" });
-    try {
-      const discovery = await discoverTools(id);
+    const current = getMcpExternalServer(id);
+    if (!current) {
+      return reply.code(404).send({ ok: false, error: "server not found", server: null });
+    }
+    if (current.install_status === "disabled") {
+      return reply.code(400).send({ ok: false, error: "server disabled" });
+    }
+    const result = await testServer(current);
+    if (result.ok) {
       const server = getMcpExternalServer(id);
       return reply.send({
         ok: true,
         server: server ? publicServerWithTools(server) : null,
-        discovery,
+        discovery: result.discovery,
+        elapsed_ms: result.elapsed_ms,
       });
-    } catch (err) {
-      const message = String((err as Error).message ?? "").slice(0, 500);
+    }
+    {
+      const message = String(result.error ?? "échec du test, sans détail").slice(0, 500);
+      deleteMcpExternalServerTools(id);
       setMcpExternalServerStatus(id, "failed", { touchLastSeen: false, lastError: message });
       const server = getMcpExternalServer(id);
       return reply.code(502).send({
-        ok: false,
-        error: (err as Error).message,
+        ...result,
         server: server ? publicServerWithTools(server) : null,
       });
     }
@@ -263,6 +283,7 @@ export interface McpTestResult {
   error?: string;
   elapsed_ms: number;
   timed_out?: boolean;
+  discovery?: ReturnType<typeof reconcileDiscoveredTools>;
 }
 
 async function testServer(
@@ -270,32 +291,50 @@ async function testServer(
   budgetMs: number = TEST_BUDGET_MS,
 ): Promise<McpTestResult> {
   const startedAt = Date.now();
+  let authToken: string | null;
   try {
     assertSecureMcpExternalServerAuthTransport(server);
+    authToken = await runWithBudget(
+      () => resolveMcpExternalToken(server),
+      budgetMs,
+    );
   } catch (err) {
+    const message = (err as Error).message;
     return {
       ok: false,
       server_id: `mcp:${server.id}`,
-      error: (err as Error).message,
+      error: message,
       elapsed_ms: Date.now() - startedAt,
+      timed_out: /dépassé|timed out/i.test(message),
+    };
+  }
+  const remainingBudgetMs = budgetMs - (Date.now() - startedAt);
+  if (remainingBudgetMs <= 0) {
+    return {
+      ok: false,
+      server_id: `mcp:${server.id}`,
+      error: `health-check dépassé après ${budgetMs} ms`,
+      elapsed_ms: Date.now() - startedAt,
+      timed_out: true,
     };
   }
   const client = new MCPExternalClient({
     transport: server.transport,
     endpoint: server.endpoint,
-    authToken: decryptMcpExternalAuthToken(server),
-    timeoutMs: budgetMs,
+    authToken,
+    timeoutMs: remainingBudgetMs,
   });
   try {
-    const tools_count = await runWithBudgetThenCommit(async () => {
+    const discovery = await runWithBudgetThenCommit(async () => {
       const conn = await client.connect();
       if (!conn.ok) throw new Error(conn.error ?? "connect failed");
       return client.list_tools();
-    }, (tools) => reconcileDiscoveredTools(server.id, tools).tools_count, budgetMs);
+    }, (tools) => reconcileDiscoveredTools(server.id, tools), remainingBudgetMs);
     return {
       ok: true,
       server_id: `mcp:${server.id}`,
-      tools_count,
+      tools_count: discovery.tools_count,
+      discovery,
       elapsed_ms: Date.now() - startedAt,
     };
   } catch (err) {

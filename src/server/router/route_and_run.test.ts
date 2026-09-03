@@ -92,6 +92,24 @@ test("routeAndRun : cerveau ON, décision answer → runAnswer + event classifie
   assert.ok(events.some((e) => e.type === "routing.classified"));
 });
 
+test("routeAndRun : Boby borne une requête à une classification et un seul chemin", async () => {
+  const s = spies();
+  let classifications = 0;
+  await routeAndRun(
+    { text: "x", emit: noEmit, canAct: true, runAnswer: s.runAnswer, runAct: s.runAct },
+    {
+      ...ON,
+      routeBrain: async () => {
+        classifications++;
+        return decision()();
+      },
+    },
+  );
+  assert.equal(classifications, 1);
+  assert.equal(s.answer, 1);
+  assert.equal(s.act, 0);
+});
+
 test("routeAndRun : cerveau ON → la décision (experts) est passée à runAnswer (PR#2)", async () => {
   let received: unknown = "untouched";
   const r = await routeAndRun(

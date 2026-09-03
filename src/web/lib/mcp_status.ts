@@ -28,6 +28,7 @@ export function isNeverConfigured(server: Pick<McpServer, "install_status" | "to
 export function mcpStatusBadge(
   server: Pick<McpServer, "install_status" | "tools_count"> & {
     adapter_error?: string | null;
+    runtime_ready?: boolean;
   },
 ): McpStatusBadge {
   if (server.adapter_error) {
@@ -44,6 +45,14 @@ export function mcpStatusBadge(
       className: "bg-muted/10 text-muted border border-border",
       title: "Aucun outil n'a jamais été découvert sur ce serveur",
       hint: "Jamais joint : vérifie l'endpoint et le jeton, ou supprime l'entrée.",
+    };
+  }
+  if (server.install_status === "ready" && server.runtime_ready !== true) {
+    return {
+      label: "En attente",
+      className: "bg-amber/10 text-amber border border-amber/20",
+      title: "Aucune sonde runtime fraîche ne prouve que ce serveur est prêt",
+      hint: "Sonde runtime requise : ce n'est pas READY.",
     };
   }
   if (server.install_status === "ready" && server.tools_count === 0) {

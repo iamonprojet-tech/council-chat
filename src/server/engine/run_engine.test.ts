@@ -1,6 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { Connector } from "../connectors/types.ts";
+import type { ToolDriver } from "../agentic/driver.ts";
 
 process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-engine-run-test.sqlite";
 process.env.BOBY_LOG_DIR = "/tmp";
@@ -8,9 +9,17 @@ process.env.BOBY_LOG_DIR = "/tmp";
 const { runEngine } = await import("./run_engine.ts");
 const { getEngineContinuityMode, resolveEngineContinuityPolicy } = await import("../continuity/policy.ts");
 const { _resetForTest, getEngineRun, createEngineRun, updateEngineRun } = await import("./store.ts");
-const { createConversation, db, getConversation, setSetting } = await import("../db.ts");
+const {
+  createConversation,
+  db,
+  getConversation,
+  getProject,
+  setSetting,
+} = await import("../db.ts");
 import type { ServerEvent } from "../protocol.ts";
-import type { EngineWorkspace } from "./workspace_context.ts";
+import { engineConvId, type EngineWorkspace } from "./workspace_context.ts";
+import { getConvServerState } from "../mcp/gateway/state.ts";
+import { upsertEntry } from "../mcp/gateway/tools_registry.ts";
 
 const mockDriver = {
   model: "mock-opus",
@@ -89,6 +98,12 @@ test("runEngine P1 : exécute la boucle, persiste done + project_id", async () =
   assert.equal(getConversation(conv.id)?.project_id, "proj-x");
   assert.ok(run.agentic_run_id, "agentic_run_id lié");
   assert.ok(events.some((e) => e.type === "message.created"));
+  const createdEvent = events.find((e) => e.type === "message.created");
+  assert.equal(
+    createdEvent?.type === "message.created" ? createdEvent.message.meta.engine_run_id : null,
+    run.id,
+    "la bulle durable permet au Projet de retrouver le log exact de sa Mission",
+  );
   assert.ok(events.some((e) => e.type === "engine.phase" && e.phase === "execute" && e.status === "started"));
   assert.ok(events.some((e) => e.type === "message.done" && e.status === "done"));
   assert.ok(events.some((e) =>
@@ -118,6 +133,94 @@ test("runEngine P1 : exécute la boucle, persiste done + project_id", async () =
   });
   assert.equal(second.status, "done");
   assert.equal(second.project_id, "proj-x", "le second tour réutilise la cible liée");
+});
+
+test("runEngine Projet READ_ONLY termine sans scope ni phase mutatrice", async () => {
+  setSetting("engine.plan_approval.enabled", "false");
+  for (const tool_id of [
+    "filesystem.read_text_file",
+    "filesystem.list_directory",
+    "filesystem.search_files",
+    "filesystem.write_file",
+  ]) {
+    upsertEntry({
+      tool_id,
+      server_id: "filesystem",
+      description: tool_id,
+      required_scopes: tool_id.endsWith("write_file") ? ["fs:read", "fs:write"] : ["fs:read"],
+      install_status: "ready",
+      requires_confirm: tool_id.endsWith("write_file"),
+    });
+  }
+  const conv = createConversation("lecture seule", "projet", "proj-x");
+  let verifyCalls = 0;
+  let diffCalls = 0;
+  let exposedTools: string[] = [];
+  const driver: ToolDriver = {
+    model: "mock-read-only",
+    async complete(_messages, tools) {
+      exposedTools = tools.map((tool) => tool.function.name);
+      return { content: "inspection terminée", thinking: "", tool_calls: [], finish_reason: "stop" };
+    },
+  };
+  const run = await runEngine({
+    goal: "inspecte le projet sans le modifier",
+    conversationId: conv.id,
+    projectId: "proj-x",
+    accessMode: "READ_ONLY",
+    emit: () => undefined,
+    driver,
+    workspaceProvider: async () => wsFor("proj-x"),
+    workspacePreflight: async () => ({ clean: true, entries: [], summary: "propre" }),
+    verifyRunner: async () => {
+      verifyCalls++;
+      throw new Error("VERIFY interdit en lecture seule");
+    },
+    diffCollector: async () => {
+      diffCalls++;
+      throw new Error("diff interdit en lecture seule");
+    },
+  });
+  assert.equal(run.status, "done");
+  assert.equal(run.phase, "execute");
+  assert.equal(run.access_mode, "READ_ONLY");
+  assert.deepEqual(getConvServerState(engineConvId(run.id), "filesystem"), {
+    enabled: true,
+    grantedScopes: ["fs:read"],
+  });
+  assert.ok(exposedTools.length > 0);
+  assert.ok(exposedTools.every((name) => /read|list|search/.test(name)), exposedTools.join(","));
+  assert.equal(verifyCalls, 0);
+  assert.equal(diffCalls, 0);
+});
+
+test("runEngine refuse d'élargir un Projet READ_ONLY lors d'une reprise", async () => {
+  const conv = createConversation("lecture seule", "projet", "proj-x");
+  const persisted = createEngineRun({
+    conversation_id: conv.id,
+    project_id: "proj-x",
+    goal: "inspecte",
+    access_mode: "READ_ONLY",
+  });
+  updateEngineRun(persisted.id, {
+    status: "awaiting_plan_approval",
+    phase: "plan",
+    confirm_id: "confirm-fixture",
+  });
+  await assert.rejects(
+    runEngine({
+      goal: persisted.goal,
+      conversationId: persisted.conversation_id,
+      projectId: persisted.project_id,
+      accessMode: "WRITE",
+      resumeRunId: persisted.id,
+      testMode: true,
+      emit: () => undefined,
+      driver: mockDriver,
+    }),
+    /resume refusé : identité ou cible différente/,
+  );
+  assert.equal(getEngineRun(persisted.id)?.access_mode, "READ_ONLY");
 });
 
 test("runEngine testMode SANS workspaceProvider → workspace factice (pas de git réel)", async () => {
@@ -157,6 +260,7 @@ test("runEngine : garde anti-conflit sur projet ciblé", async () => {
   // Un run déjà actif sur le projet P.
   const other = createEngineRun({ conversation_id: "c", goal: "g", project_id: "P" });
   updateEngineRun(other.id, { status: "executing" });
+  assert.equal(getProject("P")?.status, "building");
   const events: ServerEvent[] = [];
   const run = await runEngine({
     goal: "x",
@@ -169,6 +273,10 @@ test("runEngine : garde anti-conflit sur projet ciblé", async () => {
   });
   assert.equal(run.status, "aborted");
   assert.match(run.error ?? "", /concurrent/);
+  assert.equal(run.project_id, null, "un essai rejeté n'est pas une Mission du Projet");
+  assert.equal(getProject("P")?.status, "building");
+  updateEngineRun(other.id, { status: "done" });
+  assert.equal(getProject("P")?.status, "review");
 });
 
 test("runEngine : repo sale bloque avant tout appel du council", async () => {
@@ -222,6 +330,26 @@ test("runEngine : workspaceProvider qui throw → error capturé", async () => {
   });
   assert.equal(run.status, "error");
   assert.match(run.error ?? "", /workspace boom/);
+});
+
+test("un conflit de liaison garde la Mission liée au Projet et projette failed", async () => {
+  const conv = createConversation("auto conflict", "projet", null);
+  const run = await runEngine({
+    goal: "x",
+    conversationId: conv.id,
+    emit: () => undefined,
+    testMode: true,
+    driver: mockDriver,
+    workspaceProvider: async () => {
+      db.prepare("UPDATE conversations SET project_id=? WHERE id=?").run("project-b", conv.id);
+      return wsFor("auto-project", true);
+    },
+  });
+
+  assert.equal(run.status, "error");
+  assert.equal(run.project_id, "auto-project");
+  assert.equal(getProject("auto-project")?.status, "failed");
+  assert.equal(getConversation(conv.id)?.project_id, "project-b");
 });
 
 test("runEngine : enforce ne s'applique pas à une mission sans Contract actif", async () => {

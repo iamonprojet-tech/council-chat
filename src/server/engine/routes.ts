@@ -27,7 +27,7 @@ import {
   prepareWorkspaceRetryPlan,
 } from "./plan_approval.ts";
 import { ensureSelfAuditWorkspace, releaseSelfAudit, tryAcquireSelfAudit, SELF_AUDIT_GOAL, SELF_PROJECT_SLUG } from "./self_audit.ts";
-import { getEnabledConnectors } from "../connectors/registry.ts";
+import { getOperationalConnectors } from "../connectors/registry.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { createConversation, getConversation, getProject, getProjectBySlug, insertAuditEvent } from "../db.ts";
 import {
@@ -100,6 +100,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       conversation_id?: string;
       project_id?: unknown;
       test_mode?: boolean;
+      access_mode?: unknown;
     };
     if (typeof b.goal !== "string" || b.goal.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "goal requis" });
@@ -110,6 +111,13 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       (typeof b.project_id !== "string" || b.project_id.length === 0)
     ) {
       return reply.code(400).send({ ok: false, error: "project_id invalide" });
+    }
+    if (
+      b.access_mode !== undefined &&
+      b.access_mode !== "READ_ONLY" &&
+      b.access_mode !== "WRITE"
+    ) {
+      return reply.code(400).send({ ok: false, error: "access_mode invalide" });
     }
     const test_mode = b.test_mode === true;
     if (!isEngineEnabled() && !test_mode) {
@@ -141,6 +149,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       goal: b.goal,
       conversationId: conversation_id,
       projectId: project_id,
+      accessMode: b.access_mode === "READ_ONLY" ? "READ_ONLY" : "WRITE",
       emit: noopEmit,
       testMode: test_mode,
       maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
@@ -193,7 +202,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     const conv = createConversation("Auto-audit de boby", "projet", ws.projectId);
     // Council complet pour le plan + la revue (pas de fast-pool : on veut toutes
     // les voix). mock écarté (déjà filtré par hideFromCouncil, défense en plus).
-    const participants = getEnabledConnectors().filter((c) => c.id !== "mock");
+    const participants = getOperationalConnectors();
 
     // Non bloquant : runEngine NE THROW JAMAIS (run_engine.ts) ; le seul rejet
     // possible est capturé → état DB + event WS (même robustesse qu'approve-plan).
@@ -499,6 +508,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         goal: run.goal,
         conversationId: run.conversation_id,
         projectId: run.project_id,
+        accessMode: run.access_mode,
         emit: broadcast,
         resumeRunId: run.id,
         approvedPlan: res.approvedPlan ?? "",

@@ -72,6 +72,32 @@ test("jget : un dépassement de délai devient une réponse 504 typée, pas une 
   }
 });
 
+test("usageCosts : une requête pendante est bornée et devient une erreur lisible", async () => {
+  const calls = await withFetch(
+    (_url, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }),
+    async (api) => {
+      const startedAt = Date.now();
+      let guard: NodeJS.Timeout | undefined;
+      const res = await Promise.race([
+        api.usageCosts(20),
+        new Promise<never>((_resolve, reject) => {
+          guard = setTimeout(() => reject(new Error("usageCosts non borné")), 500);
+        }),
+      ]) as { error?: string; httpStatus?: number; timed_out?: boolean };
+      if (guard) clearTimeout(guard);
+      assert.equal(res.timed_out, true);
+      assert.equal(res.httpStatus, 504);
+      assert.equal(res.error, "délai dépassé après 20 ms");
+      assert.ok(Date.now() - startedAt < 500, "le timeout Usage doit rester borné");
+    },
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/usage/costs");
+  assert.equal(calls[0].hasSignal, true);
+});
+
 test("jget : une panne réseau sans délai armé remonte en network_error", async () => {
   await withFetch(
     () => Promise.reject(new TypeError("Failed to fetch")),
@@ -167,4 +193,16 @@ test("jdelete : le champ est omis du corps quand il n'est pas fourni", async () 
   assert.equal(calls[0].method, "DELETE");
   assert.equal(calls[0].body, JSON.stringify({ service_name: "github", field_name: "token" }));
   assert.equal(calls[1].body, JSON.stringify({ service_name: "github" }));
+});
+
+test("archiveProject : omettre l'état archive par défaut à true", async () => {
+  const calls = await withFetch(
+    () => Promise.resolve(jsonResponse({ ok: true })),
+    async (api) => {
+      assert.equal((await api.archiveProject("project-default")).ok, true);
+      assert.equal((await api.archiveProject("project-restore", false)).ok, true);
+    },
+  );
+  assert.equal(calls[0].body, JSON.stringify({ archived: true }));
+  assert.equal(calls[1].body, JSON.stringify({ archived: false }));
 });

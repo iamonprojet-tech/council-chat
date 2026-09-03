@@ -52,7 +52,7 @@ export function setConvServerState(
   const current = getConvServerState(conversationId, server);
   const next = {
     enabled: state.enabled ?? current.enabled,
-    grantedScopes: state.grantedScopes ?? current.grantedScopes,
+    grantedScopes: state.grantedScopes ?? (state.enabled === undefined ? current.grantedScopes : []),
   };
   db.prepare(
     `INSERT INTO mcp_conv_state (conversation_id, server, enabled, granted_scopes, updated_at)

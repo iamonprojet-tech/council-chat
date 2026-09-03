@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal, Archive,
+  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -17,6 +17,7 @@ import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { ChatThread } from "../ChatThread.tsx";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
+import { formatEstimatedUsd } from "../../lib/pricing.ts";
 
 type LucideIcon = ComponentType<LucideProps>;
 
@@ -56,6 +57,7 @@ export interface ClaudeShellProps {
   onSelectNav: (id: NavId) => void;
   alertCount: number;
   conversations: Conversation[];
+  archivedConversations: Conversation[];
   conversationId: string | null;
   onSelectConversation: (id: string) => void;
   onCreateConversation: () => void;
@@ -87,7 +89,8 @@ export interface ClaudeShellProps {
   sessionCost: number;
   wsConnected: boolean;
   activityEvents: ActivityEvent[];
-  historicalCosts: number[];
+  historicalCosts: number[] | null;
+  usageError?: string | null;
   dailyBudget: number;
   onSetBudget: () => void;
   onOpenSearch: () => void;
@@ -105,6 +108,8 @@ export interface ClaudeShellProps {
   onRenameConversation?: (id: string, title: string) => void;
   /** Archive une conversation. Réversible : rien n'est détruit. */
   onArchiveConversation?: (id: string) => void;
+  /** Restaure une conversation archivée, sans toucher à ses messages. */
+  onRestoreConversation?: (id: string) => void;
 }
 
 interface ConvGroup { label: string; items: Conversation[]; }
@@ -141,6 +146,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     try { return localStorage.getItem("boby.claudeSys") === "1"; } catch { return false; }
   });
   const [projOpen, setProjOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {
@@ -154,9 +160,13 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     () => props.conversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
     [props.conversations, props.currentProject],
   );
+  const archivedForProject = useMemo(
+    () => props.archivedConversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
+    [props.archivedConversations, props.currentProject],
+  );
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
-  const convGroups = groupConversations(convForProject);
+  const convGroups = groupConversations(showArchived ? archivedForProject : convForProject);
 
   const currentConvTitle =
     props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
@@ -180,7 +190,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const total = props.connectors.length;
   const health = total > 0 ? okCount / total : 0;
   const recent = props.activityEvents.slice(-6).reverse();
-  const maxCost = Math.max(0.01, ...props.historicalCosts);
+  const usageCosts = props.historicalCosts ?? [];
+  const maxCost = Math.max(0.01, ...usageCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
 
   const rootClass = `bclaude${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
@@ -230,7 +241,23 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
         {props.activeNav === "chats" && (
           <div className="bclaude__recents">
-            {convGroups.length === 0 && <div className="bclaude__empty-list">Aucune conversation</div>}
+            <div style={{ padding: "6px 10px 0" }}>
+              <button
+                type="button"
+                className="btn btn--xs"
+                aria-pressed={showArchived}
+                onClick={() => setShowArchived((visible) => !visible)}
+              >
+                {showArchived
+                  ? <>Discussions actives ({convForProject.length})</>
+                  : <>Archives ({archivedForProject.length})</>}
+              </button>
+            </div>
+            {convGroups.length === 0 && (
+              <div className="bclaude__empty-list">
+                {showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
+              </div>
+            )}
             {convGroups.map((g) => (
               <div key={g.label}>
                 <div className="bclaude__group-label">{g.label}</div>
@@ -241,24 +268,46 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                     key={c.id}
                     className={`bclaude__conv-row ${props.conversationId === c.id ? "bclaude__conv-row--active" : ""}`}
                   >
-                    <button
-                      className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
-                      onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
-                      title={c.title}
-                    >
-                      <div className="bclaude__conv-title">{c.title}</div>
-                      <div className="bclaude__conv-meta">
-                        <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
-                        {/* Sans surcharge de couleur : sur une ligne active, le
-                            fond est teinté d'accent et `--fg-subtle` y tombait
-                            à 3,7:1. L'heure s'aligne sur le libellé de mode
-                            voisin (P3 #43). */}
-                        <span className="mono">
-                          {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
-                        </span>
+                    {showArchived ? (
+                      <div className="bclaude__conv" title={c.title}>
+                        <div className="bclaude__conv-title">{c.title}</div>
+                        <div className="bclaude__conv-meta">
+                          <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
+                          <span className="mono">
+                            {new Date(c.archived_at ?? c.updated_at).toLocaleDateString("fr-FR")}
+                          </span>
+                        </div>
                       </div>
-                    </button>
-                    {(props.onRenameConversation || props.onArchiveConversation) && (
+                    ) : (
+                      <button
+                        className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
+                        onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
+                        title={c.title}
+                      >
+                        <div className="bclaude__conv-title">{c.title}</div>
+                        <div className="bclaude__conv-meta">
+                          <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
+                          {/* Sans surcharge de couleur : sur une ligne active, le
+                              fond est teinté d'accent et `--fg-subtle` y tombait
+                              à 3,7:1. L'heure s'aligne sur le libellé de mode
+                              voisin (P3 #43). */}
+                          <span className="mono">
+                            {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                          </span>
+                        </div>
+                      </button>
+                    )}
+                    {showArchived && props.onRestoreConversation ? (
+                      <button
+                        type="button"
+                        className="btn btn--xs"
+                        aria-label={`Restaurer « ${c.title} »`}
+                        style={{ margin: "0 10px 8px" }}
+                        onClick={() => props.onRestoreConversation?.(c.id)}
+                      >
+                        <ArchiveRestore size={13} aria-hidden="true" /> Restaurer
+                      </button>
+                    ) : (props.onRenameConversation || props.onArchiveConversation) && (
                       <ConvMenu
                         conv={c}
                         onRename={props.onRenameConversation}
@@ -358,7 +407,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             <div className="bclaude__stat">
               <div className="bclaude__stat-k">session</div>
-              <div className="bclaude__stat-v">${props.sessionCost.toFixed(3)}</div>
+              <div className="bclaude__stat-v">{formatEstimatedUsd(props.sessionCost)}</div>
             </div>
             <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label={sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"} aria-pressed={sysOpen}>
               <BarChart3 size={17} />
@@ -485,12 +534,19 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </div>
 
           <div className="bclaude__sys-sec" style={{ borderBottom: 0 }}>
-            <div className="bclaude__sys-h"><span>Usage 7j</span><span className="serif" style={{ fontSize: 15 }}>${props.historicalCosts.reduce((a, b) => a + b, 0).toFixed(2)}</span></div>
+            <div className="bclaude__sys-h">
+              <span>Usage estimé 7j</span>
+              <span className="serif" style={{ fontSize: 15 }} title={props.usageError ?? undefined}>
+                {props.historicalCosts === null
+                  ? props.usageError ? "Indisponible" : "Chargement…"
+                  : formatEstimatedUsd(usageCosts.reduce((a, b) => a + b, 0))}
+              </span>
+            </div>
             <div className="bclaude__bars">
-              {props.historicalCosts.map((c, i) => (
+              {usageCosts.map((c, i) => (
                 <div
                   key={i}
-                  className={`bclaude__bar ${i === props.historicalCosts.length - 1 ? "bclaude__bar--today" : ""}`}
+                  className={`bclaude__bar ${i === usageCosts.length - 1 ? "bclaude__bar--today" : ""}`}
                   style={{ height: `${Math.max(4, (c / maxCost) * 100)}%` }}
                 />
               ))}

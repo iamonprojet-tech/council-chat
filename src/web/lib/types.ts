@@ -11,6 +11,7 @@ export interface Conversation {
   project_id: string | null;
   created_at: string;
   updated_at: string;
+  archived_at?: string | null;
 }
 
 export interface Project {
@@ -18,6 +19,7 @@ export interface Project {
   name: string;
   root_path: string | null;
   color: string;
+  archived_at?: string | null;
 }
 
 export interface Message {
@@ -49,6 +51,8 @@ export interface McpServer {
   // (« failed » en anglais, couleur ambre) — audit UI 2026-08-10, P2 #15.
   install_status: "ready" | "pending" | "failed" | "disabled";
   tools_count: number;
+  /** Preuve runtime calculée côté serveur ; false interdit READY et l'inventaire. */
+  runtime_ready?: boolean;
   /** Dernier contact réussi. null = jamais joint depuis l'enregistrement. */
   last_seen?: string | null;
   /** Cause du dernier échec de test/connexion (P1 #24). */
@@ -104,6 +108,11 @@ export interface ProjectV2 extends Project {
 export interface HealthStatus {
   ok: boolean;
   detail: string;
+  available: boolean;
+  authenticated: boolean | null;
+  inference_tested: boolean;
+  failed: boolean;
+  tested_at?: string;
   needsLogin?: boolean;
   cooldownUntil?: number;
 }

@@ -83,7 +83,7 @@ test("merge réussi remonte l'échec du nettoyage sans annuler le merge", () => 
     assert.equal(existsSync(join(project, "apres-review.txt")), false);
     // …et l'échec du nettoyage est remonté tel quel, jamais avalé.
     assert.match(merged.error ?? "", /Nettoyage refusé/);
-    assert.match(merged.error ?? "", new RegExp(moved!));
+    assert.ok((merged.error ?? "").includes(moved!));
     // Preuve que le refus a protégé l'état : worktree et branche intacts.
     assert.equal(existsSync(branch.worktreePath), true);
     assert.equal(git(project, ["rev-parse", `refs/heads/${branch.name}`]), moved);

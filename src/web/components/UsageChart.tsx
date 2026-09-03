@@ -1,18 +1,23 @@
+import { formatEstimatedUsd } from "../lib/pricing.ts";
+
 interface Props {
-  costs: number[];
+  costs: number[] | null;
   budget: number;
   label?: string;
+  error?: string | null;
 }
 
 export function UsageChart({
   costs,
   budget,
-  label = "Usage 7j",
+  label = "Usage estimé 7j",
+  error = null,
 }: Props): React.ReactElement {
-  const max = Math.max(...costs, budget, 0.1);
+  const safeCosts = costs ?? [];
+  const max = Math.max(...safeCosts, budget, 0.1);
   const width = 100;
   const height = 56;
-  const barWidth = width / costs.length;
+  const barWidth = width / Math.max(safeCosts.length, 1);
   const gap = 2;
 
   const labels = ["−6", "−5", "−4", "−3", "−2", "−1", "auj."];
@@ -21,8 +26,10 @@ export function UsageChart({
     <div className="cc-card cc-card--usage">
       <div className="cc-card__header">
         <span className="cc-card__title">{label}</span>
-        <span className="cc-card__count">
-          ${costs.reduce((a, b) => a + b, 0).toFixed(2)}
+        <span className="cc-card__count" title={error ?? undefined}>
+          {costs === null
+            ? error ? "Indisponible" : "Chargement…"
+            : formatEstimatedUsd(safeCosts.reduce((a, b) => a + b, 0))}
         </span>
       </div>
       <svg
@@ -40,10 +47,10 @@ export function UsageChart({
           strokeWidth="0.5"
           strokeDasharray="2 2"
         />
-        {costs.map((c, i) => {
+        {safeCosts.map((c, i) => {
           const h = (c / max) * height;
           const x = i * barWidth + gap / 2;
-          const isToday = i === costs.length - 1;
+          const isToday = i === safeCosts.length - 1;
           const isOver = c >= budget;
           return (
             <rect

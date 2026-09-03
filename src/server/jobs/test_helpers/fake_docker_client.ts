@@ -20,6 +20,7 @@ export const FAKE_CAGE_MARKER = "boby-cage-stdout-marker";
  *   - "ok"        : cage qui répond puis sort en 0 (relaie son stdin).
  *   - "big"       : cage qui dépasse le cap mémoire de capture.
  *   - "hang"      : cage qui ignore SIGTERM (seul SIGKILL la termine).
+ *   - "cooperative": `docker kill` arrête la cage et le client sort causalement.
  *   - "rootful"   : daemon qui ne prouve pas le mode rootless.
  *   - "vanish"    : client rendu inexécutable juste avant le lancement de cage.
  *   - "cleanfail" : deux premières listes d'inventaire non prouvables.
@@ -66,7 +67,10 @@ export function fakeDockerScript(cfgPath: string): string {
     '    if [ "$mode" = vanish ]; then chmod 0000 "$0"; fi',
     "    exit 0 ;;",
     "  logs) echo sidecar-logs; exit 0 ;;",
-    "  kill|rm) exit 0 ;;",
+    "  kill)",
+    '    if [ "$mode" = cooperative ]; then : > "' + cfgPath + '.stopped"; fi',
+    "    exit 0 ;;",
+    "  rm) exit 0 ;;",
     "  run)",
     // Sans cidfile : ce n'est pas la cage mais le sidecar gateway (-d).
     '    if [ -z "$cid" ]; then echo 99aa88bb77cc66dd; exit 0; fi',
@@ -81,6 +85,9 @@ export function fakeDockerScript(cfgPath: string): string {
     '        trap "" TERM; s=$SECONDS',
     '        while [ $((SECONDS-s)) -lt 20 ]; do :; done',
     "        exit 0 ;;",
+    "      cooperative)",
+    '        while [ ! -f "' + cfgPath + '.stopped" ]; do sleep 0.5; done',
+    "        exit 143 ;;",
     "      *)",
     '        echo "' + FAKE_CAGE_MARKER + '"; cat; echo cage-stderr >&2; exit 0 ;;',
     "    esac ;;",

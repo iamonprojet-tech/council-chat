@@ -45,7 +45,14 @@ function connector(id, displayName, ok, detail) {
     supportsGroupDebate: true,
     supportsStreaming: true,
     enabled: true,
-    health: ok === null ? null : { ok, detail },
+    health: ok === null ? null : {
+      ok,
+      available: true,
+      authenticated: ok,
+      inference_tested: true,
+      failed: !ok,
+      detail,
+    },
   };
 }
 
@@ -58,6 +65,7 @@ const CONNECTORS = [
 
 /** N'intercepte que /api/connectors — pas /api/connectors/marketplace ni …/killswitch. */
 const CONNECTORS_URL = /\/api\/connectors(?:\?|$)/;
+const CONNECTORS_TEST_URL = /\/api\/connectors\/test(?:\?|$)/;
 const SETTINGS_URL = /\/api\/settings(?:\?|$)/;
 const ROOT_A = "/tmp/boby-lab-root";
 const ROOT_B = "/tmp/boby-lab-root/annexe";
@@ -75,6 +83,10 @@ function settingsBody(allowedRoots) {
 async function routeConnectors(page, connectors = CONNECTORS) {
   await page.route(CONNECTORS_URL, (route) =>
     route.request().method() === "GET"
+      ? json(route, { connectors, tier2Enabled: false })
+      : route.fallback());
+  await page.route(CONNECTORS_TEST_URL, (route) =>
+    route.request().method() === "POST"
       ? json(route, { connectors, tier2Enabled: false })
       : route.fallback());
 }
@@ -505,7 +517,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       await settings.getByRole("button", { name: "Tester tous les connecteurs" }).click();
       const summary = settings.getByRole("status").first();
       await summary.waitFor({ timeout: 10_000 });
-      assert.match(await summary.innerText(), /1 opérationnel\(s\) · 1 en échec/);
+      assert.match(await summary.innerText(), /1 opérationnel\(s\) · 1 en échec · 0 non testé\(s\)/);
 
       const removeButton = settings.getByRole("button", {
         name: `Retirer ${ROOT_A} des dossiers autorisés`,

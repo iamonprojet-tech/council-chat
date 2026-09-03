@@ -118,6 +118,26 @@ export function ConnectorsAdmin(): React.ReactElement {
   const [toast, setToast] = useState<React.ReactNode>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<string | null>(null);
+  const [probingServers, setProbingServers] = useState<Set<string>>(() => new Set());
+
+  const markServerProbing = (id: string, probing: boolean) => {
+    setProbingServers((current) => {
+      const next = new Set(current);
+      if (probing) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const failClosedMcpCache = () => {
+    setMcpServers((current) => current.map((server): McpServer => ({
+      ...server,
+      install_status: server.install_status === "ready" ? "pending" : server.install_status,
+      runtime_ready: false,
+      tools_count: 0,
+      tools: [],
+    })));
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -132,11 +152,14 @@ export function ConnectorsAdmin(): React.ReactElement {
         api.listTools()
       ]);
       if (mcpRes.status === "rejected") {
+        failClosedMcpCache();
         setMcpListError(formatApiError("Liste MCP", { error: String(mcpRes.reason) }));
       } else {
         const parsed = readConnectorList(mcpRes.value, "servers", "Liste MCP");
-        if (parsed.error !== null) setMcpListError(parsed.error);
-        else {
+        if (parsed.error !== null) {
+          failClosedMcpCache();
+          setMcpListError(parsed.error);
+        } else {
           setMcpListError(null);
           setMcpServers(parsed.items);
         }
@@ -152,6 +175,7 @@ export function ConnectorsAdmin(): React.ReactElement {
         }
       }
     } catch (e) {
+      failClosedMcpCache();
       const msg = formatApiError("Chargement des connecteurs", { error: errorMessage(e) });
       setMcpListError(msg);
       setToolsListError(msg);
@@ -193,6 +217,7 @@ export function ConnectorsAdmin(): React.ReactElement {
   };
 
   const handleTestMcp = async (id: string) => {
+    markServerProbing(id, true);
     try {
       const res = await api.testMcpServer(id);
       const n = res.tools_count ?? 0;
@@ -219,7 +244,7 @@ export function ConnectorsAdmin(): React.ReactElement {
           </span>,
         );
       }
-      fetchData();
+      await fetchData();
     } catch (e) {
       setToast(
         <span className="inline-flex items-center gap-1.5">
@@ -227,10 +252,13 @@ export function ConnectorsAdmin(): React.ReactElement {
           {formatApiError(`Test du serveur ${id}`, { error: errorMessage(e) })}
         </span>,
       );
+    } finally {
+      markServerProbing(id, false);
     }
   };
 
   const handleRefreshMcp = async (id: string): Promise<boolean> => {
+    markServerProbing(id, true);
     try {
       const res = await api.refreshMcpTools(id);
       if (!isApiOk(res)) {
@@ -240,11 +268,22 @@ export function ConnectorsAdmin(): React.ReactElement {
             {formatApiError(`Actualisation de ${id}`, res)}
           </span>,
         );
-        fetchData();
+        await fetchData();
         return false;
       }
-      fetchData();
-      return true;
+      const toolsCount = res.discovery?.tools_count ?? 0;
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          {toolsCount > 0
+            ? <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+            : <XCircle size={14} style={{ color: "var(--danger)" }} />}
+          {toolsCount > 0
+            ? `Actualisation vérifiée : ${toolsCount} outil(s)`
+            : "0 outil — PENDING / NOT_SUPPORTED"}
+        </span>,
+      );
+      await fetchData();
+      return toolsCount > 0;
     } catch (e) {
       setToast(
         <span className="inline-flex items-center gap-1.5">
@@ -253,6 +292,8 @@ export function ConnectorsAdmin(): React.ReactElement {
         </span>,
       );
       return false;
+    } finally {
+      markServerProbing(id, false);
     }
   };
 
@@ -408,6 +449,8 @@ export function ConnectorsAdmin(): React.ReactElement {
           className="bg-accent/10 border border-accent/30 rounded-xl px-4 py-2 text-sm text-text cursor-pointer"
           onClick={() => setToast(null)}
           title="Cliquer pour fermer"
+          role="status"
+          aria-live="polite"
         >
           {toast}
         </div>
@@ -478,7 +521,12 @@ export function ConnectorsAdmin(): React.ReactElement {
               </button>
             </div>
           )}
-          {mcpServers.map(server => (
+          {mcpServers.map(server => {
+            const probing = probingServers.has(server.id);
+            const displayedServer = probing
+              ? { ...server, install_status: "pending" as const, tools_count: 0, runtime_ready: false }
+              : server;
+            return (
             <div key={server.id} className="mcp-admin-card bg-panel rounded-xl border border-border overflow-hidden">
               <div className="mcp-admin-card__head p-4 flex items-center justify-between">
                 <div className="mcp-admin-card__identity flex items-center gap-4">
@@ -494,7 +542,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                     <div className="flex items-center gap-2">
                       <span className="font-bold">{server.name}</span>
                       {(() => {
-                        const badge = mcpStatusBadge(server);
+                        const badge = mcpStatusBadge(displayedServer);
                         return (
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${badge.className}`}
@@ -506,8 +554,11 @@ export function ConnectorsAdmin(): React.ReactElement {
                       })()}
                     </div>
                     <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
-                    {mcpStatusBadge(server).hint && (
-                      <div className="text-xs text-muted mt-1">{mcpStatusBadge(server).hint}</div>
+                    {probing && (
+                      <div className="text-xs text-muted mt-1">Vérification en cours</div>
+                    )}
+                    {!probing && mcpStatusBadge(displayedServer).hint && (
+                      <div className="text-xs text-muted mt-1">{mcpStatusBadge(displayedServer).hint}</div>
                     )}
                     {/* La cause du dernier échec, sans quoi « FAILED » ne dit
                         rien d'exploitable (P1 #24). */}
@@ -526,14 +577,14 @@ export function ConnectorsAdmin(): React.ReactElement {
 
                 <div className="mcp-admin-card__meta flex items-center gap-6">
                   <div className="text-right">
-                    <div className="text-sm font-bold">{server.tools_count}</div>
+                    <div className="text-sm font-bold">{displayedServer.tools_count}</div>
                     <div className="text-[10px] uppercase text-muted tracking-wider">Outils</div>
                   </div>
                   <div className="mcp-admin-card__actions flex gap-2">
-                    <button className="btn btn--sm flex items-center gap-1" onClick={() => handleTestMcp(server.id)}>
+                    <button disabled={probing} className="btn btn--sm flex items-center gap-1" onClick={() => handleTestMcp(server.id)}>
                       <Play size={12} /> Test
                     </button>
-                    <button className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
+                    <button disabled={probing} className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
                       <RefreshCw size={12} /> Actualiser
                     </button>
                     {/* P1 #24 — un connecteur en panne n'offrait AUCUNE action
@@ -558,7 +609,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                 </div>
               </div>
 
-              {expandedServer === server.id && server.tools && (
+              {expandedServer === server.id && !probing && server.tools && (
                 <div className="bg-cc-bg-deep border-t border-border p-4 space-y-2">
                   <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Outils découverts</h4>
                   <div className="mcp-admin-card__tools grid grid-cols-2 gap-2">
@@ -572,7 +623,8 @@ export function ConnectorsAdmin(): React.ReactElement {
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -689,10 +741,14 @@ export function ConnectorsAdmin(): React.ReactElement {
                           </span>,
                         );
                       } else {
+                        const detail = res.error ?? res.detail ?? "test échoué";
+                        const message = typeof res.httpStatus === "number" && res.httpStatus >= 400
+                          ? formatApiError(`Test ${svc.label}`, { ...res, error: detail })
+                          : `Erreur : ${detail}`;
                         setToast(
                           <span className="inline-flex items-center gap-1.5">
                             <XCircle size={14} style={{ color: "var(--danger)" }} />
-                            Erreur : {res.detail ?? "test échoué"}
+                            {message}
                           </span>,
                         );
                       }
@@ -788,9 +844,6 @@ export function ConnectorsAdmin(): React.ReactElement {
         description="Saisis les identifiants réels du service. Les enregistrer ne le rend pas prêt avant une sonde vérifiée."
         confirmLabel="Enregistrer"
         busy={busy}
-        confirmDisabled={!showConfigLegacy || legacyCredentialFields(showConfigLegacy)
-          .filter(isLegacyFieldRequired)
-          .some((field) => !(legacyFields[field.name] ?? "").trim())}
         onCancel={() => { setShowConfigLegacy(null); setLegacyFields({}); }}
         onConfirm={() => { if (showConfigLegacy) void handleConfigLegacy(showConfigLegacy); }}
       >

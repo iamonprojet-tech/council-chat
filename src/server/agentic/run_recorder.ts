@@ -39,6 +39,9 @@ export function dbRecorder(runId: string): RunRecorder {
       updateRun(runId, {
         status: t.status,
         messages: t.messages,
+        pending: null,
+        confirm_id: null,
+        pending_tool_id: null,
         final_text: t.final_text,
         error: t.error ?? null,
         iterations: t.iterations,

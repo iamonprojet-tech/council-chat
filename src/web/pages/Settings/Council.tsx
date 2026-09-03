@@ -47,9 +47,15 @@ export function Council(props: Props): React.ReactElement {
       }).length;
       const failed = tested.filter((c) => {
         if (!c.enabled || !c.health) return false;
-        return c.health.ok === false;
+        return c.health.failed === true;
       }).length;
-      setTestSummary(`${healthy} opérationnel(s) · ${failed} en échec`);
+      const untested = tested.filter((c) => {
+        if (!c.enabled || !c.health) return false;
+        return c.health.inference_tested !== true && c.health.failed !== true;
+      }).length;
+      setTestSummary(
+        `${healthy} opérationnel(s) · ${failed} en échec · ${untested} non testé(s)`,
+      );
     } catch (err) {
       setTestSummary(`Test impossible : ${errorMessage(err)}`);
     } finally {
@@ -90,6 +96,10 @@ export function Council(props: Props): React.ReactElement {
           const isHealthy = c.health?.ok ?? false;
           const statusText = c.health ? c.health.detail : "Non testé";
           const isFixed = ["claude", "codex", "gemini"].includes(c.id);
+          const available = c.health?.available === true;
+          const authenticated = c.health?.authenticated;
+          const inferenceTested = c.health?.inference_tested === true;
+          const failed = c.health?.failed === true;
 
           return (
             <div
@@ -155,6 +165,18 @@ export function Council(props: Props): React.ReactElement {
                 >
                   {statusText}
                 </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px]" aria-label={`États de santé ${c.displayName}`}>
+                <span data-health-state="available" className={available ? "text-emerald-500" : "text-[var(--fg-muted)]"}>
+                  {available ? "disponible" : "indisponible"}
+                </span>
+                <span data-health-state="authenticated" className={authenticated === true ? "text-emerald-500" : authenticated === false ? "text-rose-500" : "text-[var(--fg-muted)]"}>
+                  {authenticated === true ? "authentifié" : authenticated === false ? "authentification échouée" : "authentification non vérifiée"}
+                </span>
+                <span data-health-state="inference_tested" className={inferenceTested ? "text-emerald-500" : "text-[var(--fg-muted)]"}>
+                  {inferenceTested ? "inference_tested" : "inférence non testée"}
+                </span>
+                {failed && <span data-health-state="failed" className="text-rose-500">failed</span>}
               </div>
             </div>
           );

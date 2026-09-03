@@ -4385,3 +4385,172 @@ frontière lifecycle (lease + journal causal) réellement traversée.
 
 P0 (epoch / fence / journal / taint / quiescence) et l'artefact de production
 `WEB_RELEASE_PASS` sont inchangés par ce retrait.
+
+---
+
+## Session 2-septembre — vérité UI mémoire, coûts et connecteurs
+
+Cette tranche corrige trois états trompeurs observés par la campagne UI, sans
+déploiement, canal externe ni secret réel. Les preuves utilisent une base
+jetable, des doubles HTTP locaux et le navigateur de test du dépôt.
+
+### Contrat mémoire
+
+- Un message global est indexable si et seulement si son statut vaut `done` et
+  son contenu, après trim, n'est pas vide. Son identité logique est
+  `conv:<conversation_id>:<message_id>` ; la reconstruction est paginée par
+  `rowid` et atomique. Une réindexation ne crée donc aucun doublon logique et
+  une erreur conserve l'index précédent.
+- La fixture exacte-match `M1NONCE6OF6`, composée de quatre messages longs et
+  deux courts, passait de 4/6 à 6/6. La frontière de pagination passait de
+  500/505 à 505/505 ; deux réindexations rendent 6 puis 6 chemins uniques.
+- Une création de mémoire projet n'est acquittée par l'UI qu'après réception
+  d'un item complet appartenant au projet, de source `manual` et de statut
+  `active`. Tout faux 2xx ou échec HTTP laisse le formulaire ouvert et produit
+  une alerte visible. Les filtres `status`, `kind` et `source_type` se combinent
+  par `AND`, avec paramètres SQL et rejet HTTP 400 des valeurs invalides.
+
+### Contrat coûts
+
+- `GET /api/usage/costs` expose `basis=persisted_messages_estimate_v1`,
+  `timezone=UTC`, exactement sept jours `YYYY-MM-DD`, leur valeur USD estimée
+  brute et le total brut. La source est la table persistée `messages`, y compris
+  les conversations archivées ; la requête et son index temporel sont bornés à
+  cette fenêtre. L'estimateur est celui du compteur Session : chaque prompt est
+  imputé uniquement aux agents observés avant le prompt utilisateur suivant,
+  donc un répondant d'un tour futur ne renchérit pas le passé.
+- L'arrondi n'existe qu'à l'affichage : zéro réel devient `$0.00`, une valeur
+  positive sous un cent conserve quatre décimales, et une valeur sous
+  0,0001 USD devient `<$0.0001`. Une réponse absente ou invalide devient
+  `Indisponible`, jamais un zéro inventé.
+- La reproduction UI fait passer 0,004 USD de l'ancien affichage `$0.00` à
+  `$0.0040`. Une fixture active + archivée passe de 0,00225 USD visibles dans
+  la seule session active, archive omise, à un agrégat persistant de
+  0,00555 USD sans perte ni arrondi dans l'API.
+
+### Contrat connecteurs
+
+- `READY` exige simultanément une sonde runtime réussie et bornée, un
+  `last_seen` frais, un transport autorisé et au moins un outil `ready` dans le
+  registre. Pendant `Actualiser`, l'UI force `PENDING`, zéro outil et masque
+  l'inventaire. Une liste vide reste `PENDING`; un échec purge l'inventaire
+  obsolète et persiste `FAILED` avec son détail.
+- Une réponse ancienne ou malformée sans `runtime_ready=true` ne peut pas
+  produire un badge vert. Le rafraîchissement conserve la résolution OAuth ;
+  son test local capture le bearer factice, réconcilie un outil puis seulement
+  publie `READY`.
+- Un secret est présent uniquement s'il est déchiffrable et non vide après
+  trim. Les formulaires vides n'écrivent rien. Les retours Telegram 401/404,
+  le refus `stdio` et les erreurs de sonde restent visibles avec leur code et
+  leur détail.
+
+### Mesures de non-régression ciblées
+
+- mémoire globale + route HTTP : 19/19 ; mémoire projet/helpers/intégration :
+  73/73 ; E2E Studio : 10/10 ;
+- agrégat et formatage coûts : 19/19 ; E2E coûts : 2/2 ;
+- les totaux connecteurs et les gates du dépôt sont consignés dans le compte
+  rendu final de la branche après exécution sur le diff complet.
+
+---
+
+## Session 2-septembre — restauration des permissions et cages d'exécution
+
+**État de départ : `FAILED / DO_NOT_DECLARE_STABLE`.** L'activation manuelle de
+Filesystem depuis OFF conservait les scopes `fs:read` et `fs:write`; le driver
+agentique dépendait d'un wrapper `sudo systemd-run` incompatible avec
+`NoNewPrivileges=yes`; la cage WorkOrder était fermée en dur par
+`EXECUTOR_CAGE_LIFECYCLE_WIRED=false`.
+
+La tranche candidate applique les contrats suivants :
+
+- activer ou désactiver une intégration sans scopes explicites révoque tous ses
+  scopes; lecture et écriture Filesystem restent accordables séparément et l'état
+  vide est persisté;
+- quand le containment egress est requis, le CLI passe par le lifecycle Docker
+  rootless commun, sans sudo ni repli hôte; une réponse terminale n'est acceptée
+  qu'après une terminaison causale propre;
+- `READ_ONLY` est persisté et lié à la confirmation HMAC du plan, à sa reprise et
+  à sa source de récupération; le moteur n'expose que `fs:read` et saute les
+  phases mutatrices;
+- un WorkOrder sandbox initialise/réconcilie le lifecycle et vérifie agent,
+  reviewer et Git avant de consommer l'approbation. Agent RW et reviewer RO passent
+  ensuite par `runInSandbox`; une annulation reviewer force `error` et interdit
+  l'application.
+
+Preuves ciblées sur le candidat : 131 tests Node verts; deux scénarios Chromium
+verts; exploit texte terminal + code 42 refusé; élargissements de frontière du
+run ou de sa source refusés. Le replay Docker rootless est consigné dans
+`/tmp/boby-live-boundary-proof-2385290-1da89cc1.json` (SHA-256
+`dbabd152e1cfe97508d07a8b3feb9c733ce63d96f9d029606dd67d809a6a0afb`) :
+Agentique sans outil `done`, Projet lecture seule avec lecture Filesystem réelle
+`done`, WorkOrder Codex approuvé + contre-revue `review → apply → done`, aucun
+résidu Docker/lifecycle.
+
+Limite : le replay exerce les vraies cages, gateways, mounts, courier et gates,
+mais remplace les commandes fournisseur par des programmes statiques dans les
+cages. Aucune clé ni requête fournisseur n'a été utilisée; leur connectivité et
+leurs réponses ne sont pas déclarées vérifiées. Le mode `READ_ONLY` est exposé
+par l'API moteur et restauré dans l'UI d'approbation, mais le composer Projet
+ordinaire ne propose pas encore ce choix et conserve son défaut `WRITE`. Aucun
+déploiement ni changement de secret n'est inclus.
+
+---
+
+## Session 2-septembre — santé agents et workflows visibles véridiques
+
+**Base exacte** : `39dee70f3640efab5e281d47879e6e0893849da6`.
+Le chantier reste limité aux deux missions issues de la campagne UI en échec.
+Aucun déploiement, aucune suppression de donnée utilisateur et aucune lecture
+de secret n'ont été effectués.
+
+### Santé et routage
+
+Le faux positif 7/7 est reproduit : le libellé humain figé
+`Gemini 3.5 Flash (High)` est refusé par la CLI. Le 3-septembre-2026, `agy
+models` a exposé les ID machine `gemini-3.8-flash-high`, `medium` et `low`.
+Une sonde réelle minimale sur `high` a échoué avant génération (0 token), puis
+la même sonde sur `gemini-3.8-flash-low` a répondu exactement `AGY_OK`
+(18 507 tokens d'entrée, 4 de sortie). La variante `low` vérifiée est donc le
+défaut configuré ; cette preuve locale ne vaut ni déploiement ni santé durable.
+
+La disponibilité locale ne vaut plus santé opérationnelle. Un connecteur n'est
+routable qu'après une inférence réelle, bornée, passée par `sendMessage` puis
+`fetchReply`, dont le témoin exact a été reçu récemment. Un échec runtime, un
+cooldown, un circuit ouvert, une preuve expirée ou une sortie partielle suivie
+d'un code non nul invalident immédiatement cette santé. Le GET reste léger ; la
+sonde potentiellement payante ne part que sur l'action explicite de test.
+
+L'interface distingue `available`, `authenticated`, `inference_tested` et
+`failed`. Direct conserve au plus les sept membres réellement sains et retombe
+de 7 à 6 dès l'échec Gemini. Boby conserve l'équipe saine héritée et borne un
+tour à une classification puis un seul chemin ; l'estimation compte huit appels
+au maximum pour sept participants.
+
+Le changement de compte Google reste une cause externe distincte : une sortie
+non sensible de `agy` ne prouve pas, à elle seule, l'identité voulue. La session
+locale a toutefois été reconnectée puis la sonde `gemini-3.8-flash-low` a réussi.
+La validation dans l'instance Boby déployée reste **NOT_RUN** tant que ce diff
+n'est pas qualifié puis déployé. Un échec générique n'est jamais requalifié
+arbitrairement en erreur d'identité.
+
+### Cohérence des workflows visibles
+
+- deux verdicts explicites `FAUX` produisent un consensus unanime contre ;
+- Discussion borne le nombre total de prises de parole et Stop persiste une
+  carte terminale visible ; une réponse vide ou un circuit ouvert ne laisse plus
+  de carte vide ;
+- chaque état Mission est projeté exhaustivement vers l'état Projet. Une
+  erreur, une interruption, une course de liaison ou un lancement concurrent
+  refusé ne peuvent plus masquer la Mission active ou laisser le Projet idle ;
+- « Voir les logs » ouvre et focalise le journal borné de la dernière Mission ;
+- une décision d'outil approuvée produit avant reprise un événement durable,
+  un reçu `run_id/tool_id/decision/status`, puis recharge le même run et ses
+  résultats ;
+- Projets et conversations exposent des vues actives/archivées et une
+  restauration réversible, sans suppression des messages ni artefacts.
+
+Les tests ont d'abord capturé les transitions fautives, puis sont passés après
+correction. La campagne navigateur locale isolée passe **30/30**, dont les
+rafraîchissements santé sans POST implicite, logs Mission, archivage/restauration
+Projet et conversation, et reçu d'outil approuvé avec ses deux événements.

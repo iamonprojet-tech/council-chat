@@ -377,7 +377,7 @@ export function Composer(props: Props): React.ReactElement {
           {/* Le libellé affichait déjà la valeur mais n'était lié à AUCUN champ :
               cliquer dessus ne faisait rien et un lecteur d'écran annonçait un
               curseur anonyme. Le `htmlFor` répare le lien (P2 #34). */}
-          <label htmlFor="composer-max-rounds">Tours auto : {maxRounds}</label>
+          <label htmlFor="composer-max-rounds">Prises de parole max : {maxRounds}</label>
           <input
             id="composer-max-rounds"
             type="range"

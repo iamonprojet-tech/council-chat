@@ -27,12 +27,15 @@ const {
 } = await import("./lifecycle.ts");
 const {
   createProject,
+  createConversation,
   getProjectWorkflows,
   getProject,
   linkProjectWorkflow,
   listProjects,
+  insertMessage,
   updateProject,
 } = await import("../db.ts");
+const { createEngineRun, updateEngineRun } = await import("../engine/store.ts");
 const { createWorkflow, getWorkflow, updateWorkflow } = await import("../workflows/store.ts");
 const { registerProjectLifecycleRoutes } = await import("./routes.ts");
 const { PROJECT_TEMPLATES } = await import("./templates.ts");
@@ -315,6 +318,41 @@ describe("lifecycle.getProjectStatus", () => {
 
   it("retourne null pour un projet inexistant", () => {
     assert.equal(getProjectStatus("nope"), null);
+  });
+
+  it("retourne la dernière Mission durable et son log borné sans inventer de workflow", () => {
+    const project = createProject(`Mission status ${crypto.randomUUID()}`, TMP);
+    const conversation = createConversation("Mission status", "projet", project.id);
+    const run = createEngineRun({
+      conversation_id: conversation.id,
+      project_id: project.id,
+      goal: "mission volontairement en erreur",
+    });
+    updateEngineRun(run.id, { status: "error", phase: "execute", error: "driver indisponible" });
+
+    const statusWithoutLog = getProjectStatus(project.id)!;
+    assert.equal(statusWithoutLog.latest_mission?.log, null);
+    assert.equal(statusWithoutLog.latest_mission?.log_truncated, false);
+
+    insertMessage({
+      conversation_id: run.conversation_id,
+      role: "assistant",
+      author_id: "engine",
+      author_name: "Moteur boby",
+      content: `${"x".repeat(5_000)}\nErreur moteur : driver indisponible`,
+      status: "error",
+      meta: { engine_run_id: run.id },
+    });
+
+    const status = getProjectStatus(project.id)!;
+    assert.equal(status.project.status, "failed");
+    assert.equal(status.last_workflow, null);
+    assert.equal(status.latest_mission?.id, run.id);
+    assert.equal(status.latest_mission?.status, "error");
+    assert.equal(status.latest_mission?.error, "driver indisponible");
+    assert.equal(status.latest_mission?.log_truncated, true);
+    assert.match(status.latest_mission?.log ?? "", /Erreur moteur : driver indisponible$/);
+    assert.ok((status.latest_mission?.log?.length ?? 0) <= 4_000);
   });
 });
 

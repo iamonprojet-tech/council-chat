@@ -203,10 +203,11 @@ export function McpPanel({ conversationId }: McpPanelProps): React.ReactElement 
   const toggleServer = async (server: string, enabled: boolean): Promise<void> => {
     if (!conversationId || mutating) return;
     const action = startPanelAction(conversationId);
-    const ok = await postState(action, { server, enabled }, "activation refusée");
+    const body = { server, enabled, grantedScopes: [] };
+    const ok = await postState(action, body, "activation refusée");
     if (!isActionLive(action)) return;
     if (ok) setRetryAction(null);
-    else setRetryAction(() => retryMutation({ server, enabled }, "activation refusée"));
+    else setRetryAction(() => retryMutation(body, "activation refusée"));
   };
 
   const toggleScope = async (server: string, scope: string, granted: boolean): Promise<void> => {

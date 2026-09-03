@@ -13,12 +13,56 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 const registry = await import(
   "./registry_table.ts"
 );
+const { db } = await import("../../db.ts");
+const { encryptValue } = await import("../gateway/credentials.ts");
 
 after(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
 
 describe("MCP externe — transport des serveurs authentifiés", () => {
+  it("ne persiste pas un jeton réduit à des espaces", () => {
+    registry._resetMcpExternalServersForTest();
+    const saved = registry.upsertMcpExternalServer({
+      id: "blank-token",
+      name: "Blank token",
+      transport: "http",
+      endpoint: "https://mcp.example.com/rpc",
+      auth_token: "   ",
+      install_status: "pending",
+    });
+    assert.equal(saved.auth_token_b64, null);
+    assert.equal(registry.publicMcpExternalServer(saved).has_auth_token, false);
+  });
+
+  it("n'annonce pas un ancien jeton chiffré vide ou illisible comme présent", () => {
+    registry._resetMcpExternalServersForTest();
+    const saved = registry.upsertMcpExternalServer({
+      id: "legacy-token",
+      name: "Legacy token",
+      transport: "http",
+      endpoint: "https://mcp.example.com/rpc",
+      auth_token: "local-test-token",
+      install_status: "pending",
+    });
+    assert.equal(registry.publicMcpExternalServer(saved).has_auth_token, true);
+
+    const blankEnvelope = Buffer.from(JSON.stringify(encryptValue("   ")), "utf8").toString("base64");
+    db.prepare("UPDATE mcp_external_servers SET auth_token_b64=? WHERE id=?")
+      .run(blankEnvelope, saved.id);
+    assert.equal(
+      registry.publicMcpExternalServer(registry.getMcpExternalServer(saved.id)!).has_auth_token,
+      false,
+    );
+
+    db.prepare("UPDATE mcp_external_servers SET auth_token_b64=? WHERE id=?")
+      .run("ciphertext-illisible", saved.id);
+    assert.equal(
+      registry.publicMcpExternalServer(registry.getMcpExternalServer(saved.id)!).has_auth_token,
+      false,
+    );
+  });
+
   it("refuse un endpoint authentifié qui n'est même pas une URL", () => {
     // Sans cette garde, un endpoint non parsable serait stocké AVEC son secret
     // et la vérification HTTPS ci-dessous ne s'appliquerait jamais.

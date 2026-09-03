@@ -72,7 +72,10 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
       );
       const readyToolCount = tools.filter(t => t.install_status === "ready").length;
       const mcpServer = mcpServers.find(s => s.id === entry.id || s.name.toLowerCase() === entry.name.toLowerCase());
-      const hasCreds = credentials.some(c => c.service_name === entry.id);
+      const hasCreds = credentials.some((credential) =>
+        credential.service_name === entry.id &&
+        Boolean(getCredentialValue(userId, credential.service_name, credential.field_name)?.trim()),
+      );
       const honesty = getServiceHonesty(userId, entry.id);
       const callableToolCount = tools.filter((t) => t.install_status === "ready").length;
       const mcpEnabled = mcpExternalRoutesEnabled();
@@ -122,12 +125,16 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
     const body = (req.body ?? {}) as { api_key?: string; mcp_url?: string };
 
     try {
-      if (entry.auth_type === "api_key" && body.api_key) {
+      if (entry.auth_type === "api_key") {
+        const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
+        if (!apiKey) {
+          return reply.code(400).send({ ok: false, error: "clé API requise" });
+        }
         storeCredential({
           user_id: userId,
           service_name: entry.id,
           field_name: "api_key",
-          value: body.api_key
+          value: apiKey
         });
         markCredentialOnly(userId, entry.id);
         const activation = await activateBuiltinAdapter(entry.id, userId);

@@ -26,14 +26,24 @@ function connector(
   };
 }
 
+const healthy = {
+  ok: true,
+  available: true,
+  authenticated: true,
+  inference_tested: true,
+  failed: false,
+  detail: "live",
+} as const;
+
 test("seuls les connecteurs activés, sains et hors cooldown sont sélectionnables", () => {
   const now = 1_000;
   const all = [
-    connector("ok", true, { ok: true, detail: "live" }),
+    connector("ok", true, healthy),
     connector("unknown", true, null),
-    connector("disabled", false, { ok: true, detail: "live" }),
-    connector("failed", true, { ok: false, detail: "down" }),
-    connector("cooldown", true, { ok: true, detail: "pause", cooldownUntil: 2_000 }),
+    connector("disabled", false, healthy),
+    connector("failed", true, { ...healthy, ok: false, failed: true, detail: "down" }),
+    connector("cooldown", true, { ...healthy, detail: "pause", cooldownUntil: 2_000 }),
+    connector("legacy-liar", true, { ...healthy, inference_tested: false }),
   ];
   assert.deepEqual(selectableConnectorIds(all, now), ["ok"]);
   assert.equal(isConnectorSelectable(all[2], now), false);

@@ -15,7 +15,15 @@ import { deriveConversationTitle } from "./conversation_title.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
-import { getConnector, getCooldown, isEnabled, setCooldown } from "./connectors/registry.ts";
+import {
+  getConnector,
+  getCooldown,
+  isConnectorOperational,
+  isEnabled,
+  markConnectorInferenceFailure,
+  markConnectorInferenceSuccess,
+  setCooldown,
+} from "./connectors/registry.ts";
 import {
   CooldownError,
   type AskRequest,
@@ -217,6 +225,7 @@ async function runConnector(
       status: "error",
       meta: { connector_error: true, circuit_open: true, cooldown_remaining_ms: breakerState.cooldownRemainingMs },
     });
+    emit({ type: "message.chunk", messageId: msg.id, delta: note });
     emit({ type: "message.done", messageId: msg.id, status: "error" });
     log("cooldown", { connector: c.id, kind: "circuit_breaker", cooldown_remaining_ms: breakerState.cooldownRemainingMs });
     return { ...msg, content: note, status: "error" };
@@ -239,6 +248,33 @@ async function runConnector(
       chunkBuffer = "";
     }
   };
+  const finishInterrupted = (): Message => {
+    flushChunks();
+    const marker = "⏹️ Réponse interrompue par l’utilisateur.";
+    const finalContent = content.trim().length > 0 ? `${content}\n\n${marker}` : marker;
+    const meta = { ...(msg.meta ?? {}), user_aborted: true };
+    updateMessage(msg.id, {
+      content: finalContent,
+      status: "error",
+      meta,
+      thinking: thinking.length > 0 ? thinking : null,
+    });
+    emit({
+      type: "message.chunk",
+      messageId: msg.id,
+      delta: content.trim().length > 0 ? `\n\n${marker}` : marker,
+    });
+    emit({ type: "message.done", messageId: msg.id, status: "error", thinking: thinking || null });
+    releaseProbeInFlight(c.id);
+    log("orchestrator", { connector: c.id, round, status: "user_aborted", chars: content.length });
+    return {
+      ...msg,
+      content: finalContent,
+      status: "error",
+      meta,
+      thinking: thinking.length > 0 ? thinking : null,
+    };
+  };
 
   try {
     const handle = await c.sendMessage(req);
@@ -259,12 +295,16 @@ async function runConnector(
     }
     flushChunks();
 
+    if (req.signal?.aborted) return finishInterrupted();
+    if (content.trim().length === 0) throw new Error("empty inference response");
+
     const finalThinking = thinking.length > 0 ? thinking : null;
     updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
     emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
     log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
     // PR-V099 Phase 2 — Circuit breaker : succès, reset compteurs.
     recordSuccess(c.id);
+    markConnectorInferenceSuccess(c);
 
     // PR-AGENCY v0.93.0 — Si le caller (mode direct ou synthèse Boss) a
     // demandé de parser une proposal, on tente l'extraction. Pas de throw
@@ -414,7 +454,14 @@ async function runConnector(
 
     return { ...msg, content, status: "done", thinking: finalThinking };
   } catch (err) {
+    const isUserAbort =
+      req.signal?.aborted === true ||
+      (err instanceof Error &&
+        /aborted by user|user.?abort/i.test(err.message));
+    if (isUserAbort) return finishInterrupted();
+
     if (err instanceof CooldownError) {
+      markConnectorInferenceFailure(c, err);
       setCooldown(err.connectorId, err.cooldownUntil);
       const note =
         `⚠️ ${c.displayName} : ${err.reason} détecté. Connecteur basculé en ` +
@@ -432,13 +479,6 @@ async function runConnector(
       log("cooldown", { connector: c.id, reason: err.reason });
       return { ...msg, content: note, status: "cooldown" };
     }
-    const emsg = `⚠️ Erreur ${c.displayName} : ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-    updateMessage(msg.id, { content: emsg, status: "error" });
-    emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
-    emit({ type: "message.done", messageId: msg.id, status: "error" });
-    log("error", { connector: c.id, error: emsg });
     // PR-V099 Phase 2 — Circuit breaker : échec, incrémente compteur.
     // Audit Codex P2 : si l'erreur vient d'un abort utilisateur (Bibi a
     // cliqué Stop), on ne doit PAS polluer le breaker. Sinon 3 stops
@@ -447,15 +487,15 @@ async function runConnector(
     // verrou probeInFlight doit être libéré sinon le connecteur reste
     // stuck à vie. releaseProbeInFlight() libère le flag sans toucher
     // au state ni aux compteurs.
-    const isUserAbort =
-      req.signal?.aborted === true ||
-      (err instanceof Error &&
-        /aborted by user|user.?abort/i.test(err.message));
-    if (isUserAbort) {
-      releaseProbeInFlight(c.id);
-    } else {
-      recordFailure(c.id, err);
-    }
+    recordFailure(c.id, err);
+    markConnectorInferenceFailure(c, err);
+    const emsg = `⚠️ Erreur ${c.displayName} : ${
+      err instanceof Error ? err.message : String(err)
+    }`;
+    updateMessage(msg.id, { content: emsg, status: "error" });
+    emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
+    emit({ type: "message.done", messageId: msg.id, status: "error" });
+    log("error", { connector: c.id, error: emsg });
     return { ...msg, content: emsg, status: "error" };
   }
 }
@@ -527,6 +567,13 @@ function resolveParticipants(ids: string[], emit: Emit): Connector[] {
       });
       continue;
     }
+    if (!isConnectorOperational(c)) {
+      emit({
+        type: "error",
+        message: `${c.displayName} n'a pas réussi la dernière sonde d'inférence — ignoré.`,
+      });
+      continue;
+    }
     out.push(c);
   }
   return out;
@@ -585,7 +632,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // Council rapide (gated `council.fast_pool.enabled`) : sous-pool de modèles
     // vifs par défaut → latence réduite. Council 8-IA complet "sur demande"
     // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
-    participants = applyFastPool(participants, text).participants;
+    participants = applyFastPool(participants, text, mode).participants;
 
     // Contexte antérieur (avant le message courant), borné selon le mode.
     const priorHistory = historyTurns(conversationId, mode);
@@ -993,7 +1040,7 @@ async function runDebate(
  * - Sinon round-robin, en sautant le dernier locuteur.
  * - Chaque IA peut répondre "PASS" si rien d'utile à ajouter.
  * - La discussion s'arrête quand toutes les IA passent 2 fois d'affilée,
- *   au Stop utilisateur, ou au plafond de messages (maxRounds × participants).
+ *   au Stop utilisateur, ou au plafond total de prises de parole (maxRounds).
  */
 export async function runDiscussion(
   input: SendCommand,
@@ -1031,7 +1078,7 @@ export async function runDiscussion(
     .join(", ");
 
   const max = Math.max(1, Math.min(maxRounds ?? 3, 10));
-  const maxTotalMessages = max * participants.length;
+  const maxTotalMessages = max;
   let messagesSpoken = 0;
   let consecutivePasses = 0;
   let lastSpeakerId: string | null = null;
@@ -1126,6 +1173,7 @@ export async function runDiscussion(
     // PR-UX-V2 — Mémoriser le message complet (pour récupérer m.thinking
     // au prochain tour). Inclus même les pass (thinking peut exister).
     spokenMessages.push(m);
+    if (signal?.aborted) break;
 
     if (m.status === "done") {
       // PR-V099 — Sanitize @mentions invalides : si une IA tague un path

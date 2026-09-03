@@ -29,7 +29,7 @@ test("un serveur qui a déjà servi puis tombe reste « Échec »", () => {
 test("les statuts réellement émis par le serveur sont tous traduits", () => {
   // La régression d'origine : un statut non couvert s'affichait tel quel.
   const cas = [
-    { install_status: "ready" as const, tools_count: 35, attendu: "Prêt" },
+    { install_status: "ready" as const, tools_count: 35, runtime_ready: true, attendu: "Prêt" },
     { install_status: "pending" as const, tools_count: 0, attendu: "En attente" },
     { install_status: "disabled" as const, tools_count: 3, attendu: "Désactivé" },
   ];
@@ -41,15 +41,33 @@ test("les statuts réellement émis par le serveur sont tous traduits", () => {
 });
 
 test("ready à 0 outil n'est jamais un badge vert", () => {
-  const badge = mcpStatusBadge({ install_status: "ready", tools_count: 0 });
+  const badge = mcpStatusBadge({ install_status: "ready", tools_count: 0, runtime_ready: true });
   assert.equal(badge.label, "En attente");
   assert.notEqual(badge.label, "Prêt");
   assert.doesNotMatch(badge.className, /text-green/);
 });
 
+test("ready sans champ de preuve runtime n'est jamais un badge vert", () => {
+  const badge = mcpStatusBadge({ install_status: "ready", tools_count: 12 });
+  assert.equal(badge.label, "En attente");
+  assert.match(badge.hint ?? "", /sonde runtime/i);
+  assert.doesNotMatch(badge.className, /text-green/);
+});
+
+test("ready avec inventaire mais sans preuve runtime n'est jamais un badge vert", () => {
+  const badge = mcpStatusBadge({
+    install_status: "ready",
+    tools_count: 12,
+    runtime_ready: false,
+  });
+  assert.equal(badge.label, "En attente");
+  assert.match(badge.hint ?? "", /sonde runtime/i);
+  assert.doesNotMatch(badge.className, /text-green/);
+});
+
 test("chaque badge porte une couleur et une infobulle", () => {
   for (const status of ["ready", "pending", "failed", "disabled"] as const) {
-    const badge = mcpStatusBadge({ install_status: status, tools_count: 5 });
+    const badge = mcpStatusBadge({ install_status: status, tools_count: 5, runtime_ready: status === "ready" });
     assert.ok(badge.className.length > 0, `className vide pour ${status}`);
     assert.ok(badge.title.length > 0, `title vide pour ${status}`);
   }

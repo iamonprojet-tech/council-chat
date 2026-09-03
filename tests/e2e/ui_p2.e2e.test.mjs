@@ -183,7 +183,7 @@ describe("#34 curseur « Tours auto »", () => {
       assert.ok(curseur.trouve, "le curseur doit être présent en mode Discussion");
       assert.equal(curseur.appearance, "none", "le contrôle natif doit être restylé");
       assert.ok(curseur.height <= 8, `piste fine attendue, mesuré ${curseur.height}px`);
-      assert.match(curseur.labelTexte, /Tours auto\s*:\s*\d+/, "le libellé lié doit porter la valeur courante");
+      assert.match(curseur.labelTexte, /Prises de parole max\s*:\s*\d+/, "le libellé lié doit porter la valeur courante");
     } finally {
       await ctx.close();
     }

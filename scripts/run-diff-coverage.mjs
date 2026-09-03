@@ -57,6 +57,9 @@ export function sanitizedCoverageGateEnv(home, sourceEnv, chromiumExecutable) {
   };
   for (const key of [
     "TMPDIR", "LANG", "LC_ALL", "TZ", "DOCKER_HOST", "BOBY_BUILD_DOCKER_HOST",
+    // Référence d'image publique (tag ou digest) nécessaire à la couverture
+    // shell. Le runner aval valide ensuite strictement sa syntaxe.
+    "BOBY_SHELL_COVERAGE_IMAGE",
     // Frontière du daemon de build/test LIVE : le runner ne la branche qu'aux
     // dossiers allowlistés après preuve runtime (cf scripts/test-runner-env.mjs).
     "BOBY_SANDBOX_TEST_DOCKER_HOST", "BOBY_SANDBOX_TEST_DOCKER_EPOCH_FILE",
@@ -123,6 +126,7 @@ export function runExactDiffCoverage(options, overrides) {
     backendDir: join(runRoot, "backend"),
     backend: join(runRoot, "backend", "coverage-final.json"),
     ui: join(runRoot, "ui-coverage-final.json"),
+    supplemental: join(runRoot, "supplemental-coverage-final.json"),
     python: join(runRoot, "python-coverage.json"),
     shell: join(runRoot, "shell-coverage.json"),
     home: join(runRoot, "home"),
@@ -169,6 +173,8 @@ export function runExactDiffCoverage(options, overrides) {
     suite,
     "--ui-report",
     paths.ui,
+    "--supplemental-report",
+    paths.supplemental,
     "--python-report",
     paths.python,
     "--shell-report",
@@ -212,9 +218,11 @@ export function runExactDiffCoverage(options, overrides) {
     // preuve. Un vieux report ne peut plus être rehaché contre un autre source.
     sealIstanbulReportSources(root, paths.backend, after);
     sealIstanbulReportSources(root, paths.ui, after);
+    sealIstanbulReportSources(root, paths.supplemental, after);
     writeRunProof(paths.proof, after, [
       { path: paths.backend, kind: "c8" },
       { path: paths.ui, kind: "istanbul" },
+      { path: paths.supplemental, kind: "istanbul" },
       { path: paths.python, kind: "python" },
       { path: paths.shell, kind: "shell" },
     ]);
@@ -229,7 +237,7 @@ export function runExactDiffCoverage(options, overrides) {
       target: options.target,
       contextPath: paths.context,
       proofPath: paths.proof,
-      istanbulPaths: [paths.backend, paths.ui],
+      istanbulPaths: [paths.backend, paths.ui, paths.supplemental],
       pythonPath: paths.python,
       shellPath: paths.shell,
       threshold: options.threshold ?? 99,

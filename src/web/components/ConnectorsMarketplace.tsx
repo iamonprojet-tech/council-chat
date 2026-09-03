@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
-import { errorMessage } from "../lib/api_error.ts";
+import { errorMessage, formatApiError } from "../lib/api_error.ts";
 import {
   Search,
   ExternalLink,
@@ -65,7 +65,10 @@ export function ConnectorsMarketplace(): React.ReactElement {
         setListError(null);
         setMarketplace(res.marketplace);
       } else {
-        setListError((res as { error?: string }).error ?? "liste marketplace indisponible");
+        setListError(formatApiError("Liste du catalogue", {
+          ...(res as { error?: string; httpStatus?: number }),
+          error: (res as { error?: string }).error ?? "liste marketplace indisponible",
+        }));
       }
     } catch (e) {
       setListError(errorMessage(e));
@@ -97,14 +100,13 @@ export function ConnectorsMarketplace(): React.ReactElement {
         fetchData();
       } else {
         const zeroTools = selected.auth_type === "mcp_url" && (toolsInstalled === 0 || status === "pending");
-        setInstallErr(
-          adapterErr
-            ?? (res as { error?: string }).error
-            ?? (res as { message?: string }).message
-            ?? (zeroTools
-              ? "0 outil découvert — le connecteur reste PENDING. Vérifie l'endpoint MCP ou réessaie."
-              : "échec de l'installation"),
-        );
+        const detail = adapterErr
+          ?? (res as { error?: string }).error
+          ?? (res as { message?: string }).message
+          ?? (zeroTools
+            ? "0 outil découvert — le connecteur reste PENDING. Vérifie l'endpoint MCP ou réessaie."
+            : "échec de l'installation");
+        setInstallErr(formatApiError(`Connexion ${selected.name}`, { ...res, error: detail }));
       }
     } catch (e) {
       setInstallErr(errorMessage(e));
@@ -282,7 +284,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
               )}
 
               {installErr && (
-                <div className="bg-red/5 border border-red/20 rounded-xl px-3 py-2 text-xs text-red flex items-center gap-2">
+                <div className="bg-red/5 border border-red/20 rounded-xl px-3 py-2 text-xs text-red flex items-center gap-2" role="alert">
                   <AlertTriangle size={14} /> {installErr}
                 </div>
               )}
@@ -331,7 +333,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     </div>
                     <button
                       onClick={handleInstall}
-                      disabled={busy || !formData.api_key}
+                      disabled={busy || !formData.api_key.trim()}
                       className="w-full btn btn--primary py-3 rounded-xl font-bold flex items-center justify-center gap-2"
                     >
                       {busy ? "Enregistrement…" : "Connecter " + selected.name}

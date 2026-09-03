@@ -60,6 +60,18 @@ test("applyFastPool — activé + requête normale ⇒ réduit au sous-pool", ()
   setSetting("council.fast_pool.enabled", "false");
 });
 
+test("applyFastPool — Direct, Boby et Projet gardent la liste autoritative", () => {
+  setSetting("council.fast_pool.enabled", "true");
+  setSetting("council.fast_pool.members", "codex,kimi");
+  for (const mode of ["direct", "boby", "projet"] as const) {
+    const result = applyFastPool(POOL, "requête normale", mode);
+    assert.equal(result.reduced, false, mode);
+    assert.deepEqual(result.participants, POOL, mode);
+  }
+  setSetting("council.fast_pool.enabled", "false");
+  setSetting("council.fast_pool.members", "");
+});
+
 test("applyFastPool — activé + 'council complet' ⇒ full (pas de réduction)", () => {
   setSetting("council.fast_pool.enabled", "true");
   const r = applyFastPool(POOL, "council complet sur cette question");

@@ -20,6 +20,56 @@ after(async () => {
   if (harness) await harness.close();
 });
 
+describe("lot8 — archivage réversible visible d'un projet", () => {
+  it("archive puis restaure la même carte depuis le tableau de bord", async () => {
+    let active = [project({ id: "proj-archive", name: "Projet Réversible" })];
+    let archived;
+    const decisions = [];
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (p) => {
+        await mockShell(p, { projects: active });
+        await p.route(/\/api\/projects(?:\?.*)?$/, (route) => {
+          if (route.request().method() !== "GET") return route.continue();
+          const scope = new URL(route.request().url()).searchParams.get("scope");
+          return json(route, scope === "archived" && archived === undefined
+            ? {}
+            : { projects: scope === "archived" ? archived : active });
+        });
+        await p.route("**/api/projects/proj-archive/archive", (route) => {
+          const body = route.request().postDataJSON();
+          decisions.push(body.archived);
+          if (body.archived) {
+            archived = active;
+            active = [];
+          } else {
+            active = archived;
+            archived = [];
+          }
+          return json(route, { ok: true });
+        });
+        await p.route("**/api/projects/templates", (route) => json(route, { templates: [] }));
+      },
+    });
+    try {
+      await openNav(page, "Projets");
+      await page.getByText("Projet Réversible", { exact: true }).waitFor({ timeout: 30_000 });
+      await page.getByRole("button", { name: "Archiver le projet Projet Réversible" }).click();
+      const confirm = page.getByRole("dialog", { name: "Confirmer l'archivage" });
+      await confirm.getByRole("button", { name: "Archiver", exact: true }).click();
+      await page.getByText("Aucun projet actif.", { exact: false }).waitFor({ timeout: 15_000 });
+
+      await page.getByRole("button", { name: /Projets archivés \(1\)/u }).click();
+      const archives = page.getByRole("region", { name: "Projets archivés" });
+      await archives.getByText("Projet Réversible", { exact: true }).waitFor({ timeout: 15_000 });
+      await archives.getByRole("button", { name: "Restaurer", exact: true }).click();
+      await page.getByText("Projet Réversible", { exact: true }).waitFor({ timeout: 15_000 });
+      assert.deepEqual(decisions, [true, false]);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
+
 function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
@@ -49,8 +99,11 @@ function project(overrides = {}) {
 }
 
 async function mockShell(p, { projects = [project()] } = {}) {
-  await p.route("**/api/projects", (route) =>
-    route.request().method() === "GET" ? json(route, { projects }) : route.continue());
+  await p.route(/\/api\/projects(?:\?.*)?$/, (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const scope = new URL(route.request().url()).searchParams.get("scope");
+    return json(route, { projects: scope === "archived" ? [] : projects });
+  });
   await p.route("**/api/conversations**", (route) => {
     const url = route.request().url();
     if (route.request().method() !== "GET") return route.continue();

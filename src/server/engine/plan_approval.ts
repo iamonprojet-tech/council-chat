@@ -44,6 +44,11 @@ interface PlanConfirmArgsV2 extends Record<string, unknown> {
   run_id: string;
   conversation_id: string;
   goal: string;
+  access_mode: EngineRunRow["access_mode"];
+  recovery_source: {
+    run_id: string;
+    access_mode: EngineRunRow["access_mode"];
+  } | null;
   target:
     | { kind: "existing"; project_id: string }
     | { kind: "auto_create" };
@@ -56,16 +61,38 @@ function planTarget(run: EngineRunRow): PlanConfirmArgsV2["target"] {
     : { kind: "auto_create" };
 }
 
-function planConfirmArgs(run: EngineRunRow, plan: string, goal: string): PlanConfirmArgsV2 {
+function planConfirmArgs(
+  run: EngineRunRow,
+  plan: string,
+  goal: string,
+  recoverySource: EngineRunRow | null,
+): PlanConfirmArgsV2 {
   return {
     schema_version: 2,
     kind: "engine.plan",
     run_id: run.id,
     conversation_id: run.conversation_id,
     goal,
+    access_mode: run.access_mode,
+    recovery_source: recoverySource
+      ? { run_id: recoverySource.id, access_mode: recoverySource.access_mode }
+      : null,
     target: planTarget(run),
     plan,
   };
+}
+
+function recoverySourceRunIds(replacementRunId: string): string[] {
+  const rows = db.prepare(
+    `SELECT json_extract(payload_json, '$.source_run_id') AS source_run_id
+       FROM audit_events
+      WHERE kind='engine.plan.recovered_new_project'
+        AND json_extract(payload_json, '$.replacement_run_id')=?
+      ORDER BY rowid ASC`,
+  ).all(replacementRunId) as { source_run_id?: string }[];
+  return [...new Set(rows
+    .map((row) => row.source_run_id)
+    .filter((id): id is string => typeof id === "string"))];
 }
 
 function v2BindingError(raw: Record<string, unknown>, run: EngineRunRow): string | null {
@@ -77,6 +104,28 @@ function v2BindingError(raw: Record<string, unknown>, run: EngineRunRow): string
     return "la confirmation ne correspond pas à la conversation";
   }
   if (raw.goal !== run.goal) return "la confirmation ne correspond pas à l'objectif";
+  if (raw.access_mode !== run.access_mode) {
+    return "la confirmation ne correspond pas à la frontière d'accès du projet";
+  }
+  const recoverySourceIds = recoverySourceRunIds(run.id);
+  const recovery = raw.recovery_source;
+  if (recoverySourceIds.length === 0) {
+    if (recovery !== null) return "provenance de récupération signée incohérente";
+  } else {
+    if (recoverySourceIds.length !== 1 || !recovery || typeof recovery !== "object" || Array.isArray(recovery)) {
+      return "provenance de récupération signée incohérente";
+    }
+    const signedSource = recovery as Record<string, unknown>;
+    const source = getEngineRun(recoverySourceIds[0]!);
+    if (
+      signedSource.run_id !== recoverySourceIds[0] ||
+      signedSource.access_mode !== run.access_mode ||
+      !source ||
+      source.access_mode !== signedSource.access_mode
+    ) {
+      return "la frontière du run de récupération ne correspond pas à sa source signée";
+    }
+  }
   if (typeof raw.plan !== "string") return "plan signé illisible";
 
   const conversation = getConversation(run.conversation_id);
@@ -107,6 +156,7 @@ export function createPlanConfirm(
   planText: string,
   goal: string,
   user_id: string,
+  recoverySource: EngineRunRow | null = null,
 ): string {
   if (goal !== run.goal) {
     throw new Error("objectif de confirmation différent de l'objectif canonique du run");
@@ -114,7 +164,7 @@ export function createPlanConfirm(
   const confirm = createPendingConfirm({
     user_id,
     tool_id: PLAN_CONFIRM_TOOL_ID,
-    args: planConfirmArgs(run, planText, goal),
+    args: planConfirmArgs(run, planText, goal, recoverySource),
     risk_level: "medium",
     reason: `Approbation du plan moteur — ${goal.slice(0, 120)}`,
   });
@@ -196,6 +246,31 @@ function legacyPlanBindingError(raw: Record<string, unknown>, run: EngineRunRow)
   return null;
 }
 
+function upgradeablePlanBindingError(
+  raw: Record<string, unknown>,
+  run: EngineRunRow,
+): string | null {
+  if (
+    raw.schema_version === 2 &&
+    (!("access_mode" in raw) || !("recovery_source" in raw))
+  ) {
+    const sourceIds = recoverySourceRunIds(run.id);
+    if (sourceIds.length > 1) return "provenance de récupération ambiguë";
+    const source = sourceIds.length === 1 ? getEngineRun(sourceIds[0]!) : null;
+    if (sourceIds.length === 1 && (!source || source.access_mode !== run.access_mode)) {
+      return "la frontière du run de récupération ne correspond pas à sa source";
+    }
+    return v2BindingError({
+      ...raw,
+      access_mode: "access_mode" in raw ? raw.access_mode : run.access_mode,
+      recovery_source: "recovery_source" in raw
+        ? raw.recovery_source
+        : source ? { run_id: source.id, access_mode: source.access_mode } : null,
+    }, run);
+  }
+  return legacyPlanBindingError(raw, run);
+}
+
 /**
  * Capacité UI minimale : confirme qu'une V1 pending est authentique et liée au
  * run actuel, sans exposer son texte comme plan directement approuvable.
@@ -219,9 +294,8 @@ export function isLegacyPendingPlanUpgradeAvailable(
     return false;
   }
   return (
-    !("schema_version" in raw) &&
     verifyArgsSignature(raw, pending.args_signature) &&
-    legacyPlanBindingError(raw, run) === null
+    upgradeablePlanBindingError(raw, run) === null
   );
 }
 
@@ -265,7 +339,11 @@ export function migrateLegacyPendingPlan(
       db.exec("ROLLBACK");
       return { ok: false, migrated: false, error: "signature HMAC invalide sur le plan" };
     }
-    if (raw.schema_version === 2) {
+    if (
+      raw.schema_version === 2 &&
+      "access_mode" in raw &&
+      "recovery_source" in raw
+    ) {
       db.exec("ROLLBACK");
       return { ok: true, migrated: false };
     }
@@ -276,10 +354,23 @@ export function migrateLegacyPendingPlan(
       db.exec("ROLLBACK");
       return { ok: true, migrated: false };
     }
-    const bindingError = legacyPlanBindingError(raw, run);
+    const bindingError = upgradeablePlanBindingError(raw, run);
     if (bindingError) {
       db.exec("ROLLBACK");
       return { ok: false, migrated: false, error: bindingError };
+    }
+    const sourceIds = recoverySourceRunIds(run.id);
+    const recoverySource = sourceIds.length === 1 ? getEngineRun(sourceIds[0]!) : null;
+    if (
+      sourceIds.length > 1 ||
+      (sourceIds.length === 1 && (
+        !recoverySource ||
+        recoverySource.access_mode !== run.access_mode ||
+        recoverApprovedWorkspacePlan(recoverySource, user_id) === null
+      ))
+    ) {
+      db.exec("ROLLBACK");
+      return { ok: false, migrated: false, error: "frontière source de récupération invalide" };
     }
 
     // La V1 est invalidée comme obsolète, sans enregistrer un faux refus de
@@ -297,7 +388,7 @@ export function migrateLegacyPendingPlan(
     }
 
     const plan = raw.plan as string;
-    const confirmId = createPlanConfirm(run, plan, run.goal, user_id);
+    const confirmId = createPlanConfirm(run, plan, run.goal, user_id, recoverySource);
     insertAuditEvent("engine.plan.legacy_superseded", user_id, {
       run_id: run.id,
       previous_confirm_id: previous.id,
@@ -365,7 +456,10 @@ function recoverApprovedWorkspacePlan(
     return null;
   }
   if (rawArgs.schema_version === 2) {
-    if (v2BindingError(rawArgs, run)) return null;
+    const bindingError = "access_mode" in rawArgs
+      ? v2BindingError(rawArgs, run)
+      : upgradeablePlanBindingError(rawArgs, run);
+    if (bindingError) return null;
   } else {
     // V1 n'est jamais exécutable directement. Il reste récupérable comme
     // artefact déjà payé, à condition que ses champs présents et la DB soient
@@ -481,14 +575,17 @@ export function prepareNewProjectRecoveryPlan(
         };
       }
       const replacement = getEngineRun(existing.run_id)!;
+      const pendingPlanValid = getVerifiedPendingPlan(replacement, user_id) !== null ||
+        isLegacyPendingPlanUpgradeAvailable(replacement, user_id);
       if (
         replacement.conversation_id !== existing.conversation_id ||
-        getVerifiedPendingPlan(replacement, user_id) === null
+        replacement.access_mode !== source.access_mode ||
+        !pendingPlanValid
       ) {
         db.exec("ROLLBACK");
         return {
           ok: false,
-          error: "une récupération existe déjà mais n'est plus en attente d'approbation",
+          error: "une récupération existe déjà mais sa frontière ou son approbation est invalide",
         };
       }
       db.exec("COMMIT");
@@ -511,9 +608,10 @@ export function prepareNewProjectRecoveryPlan(
       conversation_id: conversation.id,
       goal: source.goal,
       project_id: null,
+      access_mode: source.access_mode,
       test_mode: source.test_mode,
     });
-    const confirmId = createPlanConfirm(replacement, recovered.plan, source.goal, user_id);
+    const confirmId = createPlanConfirm(replacement, recovered.plan, source.goal, user_id, source);
     insertAuditEvent("engine.plan.recovered_new_project", user_id, {
       source_run_id: source.id,
       source_confirm_id: recovered.previousConfirmId,

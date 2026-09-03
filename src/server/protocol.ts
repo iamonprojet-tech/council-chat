@@ -92,7 +92,7 @@ export interface SendCommand {
    * avant tout appel IA.
    */
   expectedProjectId?: string | null;
-  /** Nombre de tours automatiques après le premier (mode discussion uniquement, 1-10). */
+  /** Plafond total de prises de parole (mode discussion uniquement, 1-10). */
   maxRounds?: number;
   /**
    * PR-UX-V2 — Si true, en mode débat/discussion, le système inclut le

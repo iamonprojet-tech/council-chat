@@ -145,6 +145,13 @@ test("engine routes — gates et erreurs actionnables", async () => {
   const dry = await req("POST", "/api/engine/run", { goal: "Construire", test_mode: true });
   assert.equal(dry.statusCode, 200);
   const runId = dry.json().run.id as string;
+  const readOnly = await req("POST", "/api/engine/run", {
+    goal: "Inspecter",
+    access_mode: "READ_ONLY",
+    test_mode: true,
+  });
+  assert.equal(readOnly.statusCode, 200);
+  assert.equal(readOnly.json().run.access_mode, "READ_ONLY");
 
   assert.equal((await req("GET", "/api/engine/runs")).statusCode, 400);
   assert.equal((await req("GET", "/api/engine/runs?scope=active&limit=9999")).statusCode, 200);

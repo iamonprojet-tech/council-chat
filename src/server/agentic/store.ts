@@ -73,6 +73,16 @@ export interface AgenticRunEventRow {
   created_at: string;
 }
 
+export type AgenticApprovalDecision = "approved" | "denied";
+
+export interface AgenticApprovalReceipt {
+  run_id: string;
+  tool_id: string;
+  decision: AgenticApprovalDecision;
+}
+
+const APPROVAL_EVENT_FN = "human_approval";
+
 interface DbRun {
   id: string;
   user_id: string;
@@ -368,6 +378,39 @@ export function appendEvent(run_id: string, e: AppendEventInput): void {
     e.result_preview ?? null,
     new Date().toISOString(),
   );
+}
+
+/** Trace durable d'une décision humaine, rattachée au run et à l'outil visé. */
+export function appendApprovalReceipt(
+  run_id: string,
+  input: {
+    iteration: number;
+    tool_id: string;
+    decision: AgenticApprovalDecision;
+  },
+): void {
+  appendEvent(run_id, {
+    iteration: input.iteration,
+    fn_name: APPROVAL_EVENT_FN,
+    tool_id: input.tool_id,
+    args: { decision: input.decision },
+    ok: true,
+    result_preview: `décision ${input.decision}`,
+  });
+}
+
+/** Dernier reçu valide du run, relu depuis sa trace après un refresh UI. */
+export function getLatestApprovalReceipt(run_id: string): AgenticApprovalReceipt | null {
+  const row = db.prepare(
+    `SELECT * FROM agentic_run_events
+      WHERE run_id=? AND fn_name=?
+      ORDER BY seq DESC LIMIT 1`,
+  ).get(run_id, APPROVAL_EVENT_FN) as unknown as DbEvent | undefined;
+  if (!row || typeof row.tool_id !== "string" || row.tool_id.length === 0) return null;
+  const event = rowToEvent(row);
+  const decision = event.args.decision;
+  if (decision !== "approved" && decision !== "denied") return null;
+  return { run_id, tool_id: row.tool_id, decision };
 }
 
 export function listEvents(run_id: string): AgenticRunEventRow[] {

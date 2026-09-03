@@ -71,6 +71,33 @@ test("ensureEngineWorkspace renvoie cible + base_ref et un clone dédié", async
   assert.match(ws.baseRef, /^[a-f0-9]{40,64}$/i);
 });
 
+test("une auto-création dont le clone échoue ne publie pas de Projet orphelin", async () => {
+  const before = (db.prepare("SELECT COUNT(*) AS n FROM projects").get() as { n: number }).n;
+  await assert.rejects(
+    ensureEngineWorkspace({
+      projectId: null,
+      goal: "clone impossible",
+      runId: "!run-invalide",
+    }),
+    /runId moteur invalide/u,
+  );
+  const afterCount = (db.prepare("SELECT COUNT(*) AS n FROM projects").get() as { n: number }).n;
+  assert.equal(afterCount, before);
+});
+
+test("une auto-création réussie publie le Projet après avoir créé son clone", async () => {
+  const ws = await ensureEngineWorkspace({
+    projectId: null,
+    goal: "auto projet succès",
+    runId: "run-auto-success-1",
+  });
+  assert.equal(ws.created, true);
+  assert.match(ws.projectId, /^[a-f0-9-]{36}$/u);
+  assert.match(ws.slug, /^engine-auto-projet-succes-/u);
+  assert.equal(projectRepoPath(ws.projectId), ws.targetRepoPath);
+  assert.notEqual(ws.repoPath, ws.targetRepoPath);
+});
+
 test("ensureEngineWorkspace clone repo_path même si le slug pointe ailleurs", async () => {
   const target = await ensureRepoExists("canonical-repo-path");
   const project = createProject("Canonical target", null, "#fff", "different-slug", target);

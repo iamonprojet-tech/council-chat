@@ -36,7 +36,7 @@ export function listStatusForUser(user_id: string): IntegrationStatus[] {
       .filter((f) =>
         creds.some(
           (c) => c.service_name === spec.id && c.field_name === f.name,
-        ),
+        ) && Boolean(getCredentialValue(user_id, spec.id, f.name)?.trim()),
       )
       .map((f) => f.name);
     const fields_missing = spec.fields
@@ -60,15 +60,19 @@ export function storeFields(
   if (!spec) return { ok: false, error: "unknown integration", stored: [] };
   const stored: string[] = [];
   for (const f of spec.fields) {
-    if (typeof fields[f.name] === "string" && fields[f.name].length > 0) {
+    const value = typeof fields[f.name] === "string" ? fields[f.name].trim() : "";
+    if (value.length > 0) {
       storeCredential({
         user_id,
         service_name: spec_id,
         field_name: f.name,
-        value: fields[f.name],
+        value,
       });
       stored.push(f.name);
     }
+  }
+  if (stored.length === 0) {
+    return { ok: false, error: "aucun identifiant non vide fourni", stored };
   }
   insertAuditEvent("integrations.creds.stored", "integrations", {
     user_id,

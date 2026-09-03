@@ -1,4 +1,4 @@
-// PR-A v0.85.1 — Chargement BOBY_AGENT_CONTEXT.md (préambule système 11-IAs council).
+// PR-A v0.85.1 — Chargement BOBY_AGENT_CONTEXT.md (préambule système du council).
 //
 // Lit BOBY_AGENT_CONTEXT.md à la racine du repo au premier appel et le cache
 // en mémoire. Re-load via reloadBobyContext() (exposé par /api/admin/reload-context).

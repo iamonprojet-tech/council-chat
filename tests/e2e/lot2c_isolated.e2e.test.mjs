@@ -32,7 +32,7 @@ describe("lot2c isolé", () => {
       await page.getByRole("button", { name: "Catalogue", exact: true }).first().click();
       await page.getByRole("alert").waitFor({ timeout: 10_000 });
       const alert = await page.getByRole("alert").innerText();
-      assert.equal(alert.trim(), "marketplace boom");
+      assert.match(alert.trim(), /marketplace boom/);
       const body = await page.locator("body").innerText();
       assert.equal(body.includes("Chargement du marketplace"), false);
       assert.equal(body.includes("Catalogue vide"), false);

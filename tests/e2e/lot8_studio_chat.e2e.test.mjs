@@ -73,12 +73,14 @@ describe("lot8 — missions du moteur", () => {
               {
                 id: "run-lisible", goal: "Livrer la page d'accueil", status: "awaiting_plan_approval",
                 phase: "plan", test_mode: false, plan_preview: "1. lire le dépôt\n2. écrire le test",
+                access_mode: "READ_ONLY",
                 error: null, patch_proposal_id: null, identity_badge: null,
                 created_at: "2026-08-15T12:00:00.000Z",
               },
               {
                 id: "run-illisible", goal: "Migrer la base", status: "awaiting_plan_approval",
                 phase: "plan", test_mode: false, plan_preview: "",
+                access_mode: "WRITE",
                 error: null, patch_proposal_id: null, identity_badge: null,
                 created_at: "2026-08-15T12:00:00.000Z",
               },
@@ -102,6 +104,8 @@ describe("lot8 — missions du moteur", () => {
       assert.equal(await preview.count(), 1);
       assert.match(await preview.locator("pre").textContent(), /1\. lire le dépôt/);
       assert.equal(await preview.locator("summary").textContent(), "Plan à juger");
+      await page.getByText("Frontière : lecture seule", { exact: true }).waitFor({ timeout: 10_000 });
+      await page.getByText("Frontière : écriture autorisée", { exact: true }).waitFor({ timeout: 10_000 });
 
       // Run sans plan : l'UI le dit et interdit l'approbation plutôt que de
       // faire approuver à l'aveugle.

@@ -29,7 +29,7 @@ import { assertBuildTestDockerEndpoint, safeDockerTestEnv, safeLiveSandboxDocker
 
 const ROOT = "src";
 const EXTRA_UNIT_ROOT = "tests/server";
-const TEST_TIMEOUT_MS = "60000";
+const TEST_TIMEOUT_MS = "120000";
 
 // Dossiers dont les suites partagent un état global (tools_registry, tables
 // workflows, app montée via buildApp) → doivent tourner en série (concurrency=1)

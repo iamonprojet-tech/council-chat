@@ -14,20 +14,35 @@ import {
   needsCostConfirmation,
 } from "./turn_estimate.ts";
 
-const SEPT_AGENTS = ["claude", "codex", "gemini", "kimi", "perplexity", "grok_api", "minimax"];
+const SEPT_AGENTS = ["claude", "codex", "gemini", "kimi", "deepseek_api", "grok_api", "minimax"];
 
 test("un tour direct = un appel par participant", () => {
   assert.equal(callsForTurn("direct", 7, 2), 7);
+});
+
+test("Boby compte le routeur en plus des participants", () => {
+  assert.equal(callsForTurn("boby", 7, 2), 8);
 });
 
 test("le débat multiplie par 3 et ajoute le juge", () => {
   assert.equal(callsForTurn("debate", 7, 2), 22);
 });
 
-test("la discussion multiplie par le nombre de tours demandé", () => {
-  assert.equal(callsForTurn("discussion", 7, 5), 35);
+test("la discussion borne le total de prises de parole au plafond demandé", () => {
+  assert.equal(callsForTurn("discussion", 7, 5), 5);
   // Un maxRounds absurde ne doit pas produire zéro appel.
-  assert.equal(callsForTurn("discussion", 3, 0), 3);
+  assert.equal(callsForTurn("discussion", 3, 0), 1);
+});
+
+test("la discussion chiffre les deux critiques quand Claude et Codex participent", () => {
+  const e = estimateTurnCost({
+    mode: "discussion",
+    participantIds: ["claude", "codex", "gemini"],
+    maxRounds: 5,
+    promptChars: 100,
+    historyChars: 0,
+  });
+  assert.equal(e.calls, 7);
 });
 
 test("le mode Projet annonce exactement les appels du planner council", () => {

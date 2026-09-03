@@ -121,6 +121,13 @@ export function runCli(
       env: opts.env ?? safeEnv(),
       detached: true, // groupe de processus dédié → kill de l'arbre possible
     });
+    let aborted = opts.signal?.aborted === true;
+    const abortTree = (): void => {
+      aborted = true;
+      killTree(child.pid);
+    };
+    if (opts.signal?.aborted) abortTree();
+    else opts.signal?.addEventListener("abort", abortTree, { once: true });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -140,8 +147,15 @@ export function runCli(
     });
     child.on("close", (code) => {
       if (timer) clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", abortTree);
       if (timedOut) reject(new CliTimeoutError(cmd, opts.timeoutMs ?? 0));
-      else resolvePromise({ code, stdout, stderr });
+      else if (aborted) {
+        reject(
+          opts.signal?.reason instanceof Error
+            ? opts.signal.reason
+            : new Error(`Commande annulée : ${cmd}`),
+        );
+      } else resolvePromise({ code, stdout, stderr });
     });
 
     if (opts.input !== undefined) child.stdin.end(opts.input);
@@ -156,7 +170,7 @@ export function runCli(
  * les pousse en `message.chunk.batch` vers l'UI (streaming live à l'écran).
  * stderr est collecté ; timeout via killTree de l'arbre de process.
  * Lève CliNotFoundError (ENOENT), CliTimeoutError (timeout), ou Error si le
- * process sort en code != 0 SANS avoir rien produit.
+ * process sort en code != 0, même après une sortie partielle.
  */
 export async function* runCliStream(
   cmd: string,
@@ -169,10 +183,18 @@ export async function* runCliStream(
     env: opts.env ?? safeEnv(),
     detached: true,
   });
+  const abortTree = (): void => killTree(child.pid);
+  const signal = opts.signal;
+  if (signal) {
+    if (signal.aborted) abortTree();
+    else signal.addEventListener("abort", abortTree, { once: true });
+  }
   let stderr = "";
   let timedOut = false;
-  let produced = false;
   let spawnErr: Error | null = null;
+  const closePromise = new Promise<number | null>((resolve) => {
+    child.once("close", (code) => resolve(code));
+  });
   const timer = opts.timeoutMs
     ? setTimeout(() => {
         timedOut = true;
@@ -187,30 +209,27 @@ export async function* runCliStream(
   else child.stdin.end();
   let stdoutEnded = false;
   try {
-    for await (const buf of child.stdout as AsyncIterable<Buffer>) {
-      produced = true;
-      yield buf.toString();
+    try {
+      for await (const buf of child.stdout as AsyncIterable<Buffer>) {
+        yield buf.toString();
+      }
+      stdoutEnded = true; // stdout fermé naturellement → process en fin de vie.
+    } finally {
+      // Abandon PRÉCOCE du générateur (throw du consumer, abort, .return()) : la
+      // boucle sort sans que stdout soit fermé. On tue l'arbre pour ne pas laisser
+      // de process orphelin.
+      if (!stdoutEnded) killTree(child.pid);
     }
-    stdoutEnded = true; // stdout fermé naturellement → process en fin de vie.
+    // stdout fermé : on attend le code de sortie (ou une erreur de spawn).
+    const code: number | null = child.exitCode ?? (await closePromise);
+    if (spawnErr) throw spawnErr;
+    if (timedOut) throw new CliTimeoutError(cmd, opts.timeoutMs!);
+    if (code !== 0) {
+      throw new Error(`${cmd} a échoué (code ${code}) : ${stderr.slice(0, 300)}`);
+    }
   } finally {
     if (timer) clearTimeout(timer);
-    // Abandon PRÉCOCE du générateur (throw du consumer, abort, .return()) : la
-    // boucle sort sans que stdout soit fermé → le child garde son SIGTERM perdu
-    // (le timer est clear). On tue l'arbre pour ne pas laisser de process orphelin
-    // (fix audit). En complétion normale, on laisse le handler `close` lire le code.
-    if (!stdoutEnded) killTree(child.pid);
-  }
-  // stdout fermé : on attend le code de sortie (ou une erreur de spawn).
-  const code: number | null =
-    child.exitCode ??
-    (await new Promise<number | null>((res) => {
-      child.once("close", (c) => res(c));
-      child.once("error", () => res(null)); // spawnErr déjà capturé
-    }));
-  if (spawnErr) throw spawnErr;
-  if (timedOut) throw new CliTimeoutError(cmd, opts.timeoutMs ?? 0);
-  if (code !== 0 && !produced) {
-    throw new Error(`${cmd} a échoué (code ${code}) : ${stderr.slice(0, 300)}`);
+    if (signal) signal.removeEventListener("abort", abortTree);
   }
 }
 

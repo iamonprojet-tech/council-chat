@@ -18,7 +18,7 @@ export interface TurnEstimateInput {
   mode: Mode;
   /** Ids des connecteurs qui vont répondre. */
   participantIds: string[];
-  /** Tours demandés en mode discussion. */
+  /** Plafond total de prises de parole en mode discussion. */
   maxRounds: number;
   /** Longueur du prompt saisi. */
   promptChars: number;
@@ -42,9 +42,12 @@ export function callsForTurn(mode: Mode, participants: number, maxRounds: number
     // 3 tours contradictoires, plus la synthèse du juge.
     case "debate":
       return participants * 3 + 1;
-    // Les IA se répondent en boucle : le multiplicateur est choisi par l'humain.
+    // Les IA se répondent en boucle, sous un plafond total choisi par l'humain.
     case "discussion":
-      return participants * Math.max(1, maxRounds);
+      return Math.max(1, maxRounds);
+    // Routeur Boby, puis une passe par participant hérité.
+    case "boby":
+      return participants + 1;
     // Un chef propose, les autres auditent, puis une synthèse.
     case "boss":
       return participants + 1;
@@ -60,7 +63,15 @@ export function callsForTurn(mode: Mode, participants: number, maxRounds: number
 }
 
 export function estimateTurnCost(input: TurnEstimateInput): TurnEstimate {
-  const calls = callsForTurn(input.mode, input.participantIds.length, input.maxRounds);
+  const discussionGateCalls =
+    input.mode === "discussion" &&
+    input.participantIds.includes("claude") &&
+    input.participantIds.includes("codex")
+      ? 2
+      : 0;
+  const calls =
+    callsForTurn(input.mode, input.participantIds.length, input.maxRounds) +
+    discussionGateCalls;
   if (calls === 0) return { calls: 0, usd: 0 };
 
   const inputTokens = (input.historyChars + input.promptChars) / CHARS_PER_TOKEN;

@@ -24,6 +24,7 @@ import {
   slugify as slugifyProject,
 } from "./workspace.ts";
 import { getOrCreateFilesystemAdapter } from "../mcp/gateway/state.ts";
+import { getEngineRunLog, getLatestEngineRunForProject } from "../engine/store.ts";
 
 export type ProjectStatus = "idle" | "planning" | "building" | "review" | "deployed" | "failed" | "cancelled";
 
@@ -228,6 +229,15 @@ export async function launchProject(input: LaunchProjectInput): Promise<LaunchPr
 export interface ProjectStatusResult {
   project: Project;
   last_workflow: WorkflowRow | null;
+  latest_mission: {
+    id: string;
+    status: string;
+    phase: string | null;
+    error: string | null;
+    updated_at: string;
+    log: string | null;
+    log_truncated: boolean;
+  } | null;
   steps_progress: { total: number; done: number; failed: number };
 }
 
@@ -236,6 +246,8 @@ export function getProjectStatus(project_id: string): ProjectStatusResult | null
   if (!project) return null;
 
   const lastWorkflow = project.last_workflow_id ? getWorkflow(project.last_workflow_id) : null;
+  const latestEngineRun = getLatestEngineRunForProject(project_id);
+  const missionLog = latestEngineRun ? getEngineRunLog(latestEngineRun.id) : null;
   let steps_progress = { total: 0, done: 0, failed: 0 };
   if (lastWorkflow) {
     const steps = lastWorkflow.dag;
@@ -247,7 +259,18 @@ export function getProjectStatus(project_id: string): ProjectStatusResult | null
       steps_progress.failed = 1; // approximation
     }
   }
-  return { project, last_workflow: lastWorkflow, steps_progress };
+  const latest_mission = latestEngineRun
+    ? {
+        id: latestEngineRun.id,
+        status: latestEngineRun.status,
+        phase: latestEngineRun.phase,
+        error: latestEngineRun.error,
+        updated_at: latestEngineRun.updated_at,
+        log: missionLog?.log ?? null,
+        log_truncated: missionLog?.truncated ?? false,
+      }
+    : null;
+  return { project, last_workflow: lastWorkflow, latest_mission, steps_progress };
 }
 
 export function resumeProject(project_id: string): LaunchProjectResult {

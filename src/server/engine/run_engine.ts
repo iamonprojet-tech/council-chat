@@ -59,6 +59,7 @@ import {
   buildEngineToolSpecs,
   engineConvId,
   type EngineWorkspace,
+  type EngineWorkspaceAccessMode,
   type WorkspaceCleanliness,
   inspectProjectWorkspaceCleanliness,
   WorkspaceDirtyError,
@@ -101,6 +102,7 @@ export interface RunEngineOptions {
   emit: Emit;
   signal?: AbortSignal;
   testMode?: boolean;
+  accessMode?: EngineWorkspaceAccessMode;
   maxAgentIterations?: number;
   /** PR#3 — utilisateur (pour la confirmation HMAC du plan). Défaut "bibi". */
   userId?: string;
@@ -454,6 +456,7 @@ function assertContinuityDispatchAuthorized(input: {
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   // PR#3 — resume : réutilise le run en pause (sinon en crée un neuf).
   const existing = opts.resumeRunId ? getEngineRun(opts.resumeRunId) : null;
+  const accessMode = opts.accessMode ?? existing?.access_mode ?? "WRITE";
   // Anti run-fantôme (revue H2) : un resume sur un run disparu NE doit PAS créer
   // un nouveau run silencieusement. On rejette en amont (le caller gère le 409).
   if (opts.resumeRunId && !existing) {
@@ -473,16 +476,19 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       opts.conversationId !== existing.conversation_id ||
       opts.goal !== existing.goal ||
       (opts.projectId ?? null) !== existing.project_id
+      || accessMode !== existing.access_mode
     )
   ) {
     throw new Error(`resume refusé : identité ou cible différente du run ${existing.id}`);
   }
+  const targetProjectBusyAtStart = !existing && opts.projectId != null && countActiveForProject(opts.projectId) > 0;
   const run =
     existing ??
     createEngineRun({
       conversation_id: opts.conversationId,
       goal: opts.goal,
-      project_id: opts.projectId ?? null,
+      project_id: targetProjectBusyAtStart ? null : (opts.projectId ?? null),
+      access_mode: accessMode,
       test_mode: opts.testMode === true,
     });
   const conversationAtStart = getConversation(run.conversation_id);
@@ -517,6 +523,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     tier: 1,
     round: 0,
     content: "",
+    meta: { engine_run_id: run.id },
     status: "streaming",
   });
   opts.emit({ type: "message.created", message: msg });
@@ -805,6 +812,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     if (opts.projectId && ws.projectId !== opts.projectId) {
       throw new Error("le workspace résolu ne correspond pas au projet ciblé");
     }
+    safeUpdate({ project_id: ws.projectId });
     if (opts.projectId == null) {
       if (!bindConversationProjectIfUnset(opts.conversationId, ws.projectId)) {
         insertAuditEvent("engine.conversation_project_bind_refused", "engine", {
@@ -963,7 +971,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       };
     }
 
-    prepareAgentWorkspace(convId, ws.repoPath, "WRITE");
+    prepareAgentWorkspace(convId, ws.repoPath, accessMode);
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: "started" });
     push(`\n🤖 L'agent (${driver.model}) travaille…\n`);
 
@@ -994,7 +1002,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       driver,
       signal: opts.signal,
       maxIterations: opts.maxAgentIterations,
-      toolSpecs: opts.testMode ? undefined : buildEngineToolSpecs(),
+      toolSpecs: opts.testMode ? undefined : buildEngineToolSpecs(accessMode),
       confirmationExemptToolIds: MUTATING_FILESYSTEM_TOOLS,
       dispatch: effectiveDispatch ?? (opts.testMode ? mockDispatch : opts.dispatch),
       recorder: dbRecorder(agRun.id),
@@ -1028,7 +1036,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     //    (engine.autofix.max_attempts, défaut 2). « Itère jusqu'au vert ». La
     //    livraison reste gatée par Bibi ; chaque tour de fix est borné par le
     //    kill-switch coût (6.A.1). ──
-    if (!continuityExecution && !opts.testMode && execOk && isVerifyEnabled()) {
+    if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk && isVerifyEnabled()) {
       opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "started" });
       push("\n\n🧪 Vérification (tests/build)…");
       try {
@@ -1049,7 +1057,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
               driver,
               signal: opts.signal,
               maxIterations: opts.maxAgentIterations,
-              toolSpecs: buildEngineToolSpecs(),
+              toolSpecs: buildEngineToolSpecs(accessMode),
               confirmationExemptToolIds: MUTATING_FILESYSTEM_TOOLS,
               dispatch: effectiveDispatch ?? opts.dispatch,
               recorder: dbRecorder(fixRun.id),
@@ -1094,7 +1102,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     // ── PHASE 3 — REVUE (council) + PHASE 4 — LIVRAISON (patch). Seulement si
     //    l'exécution a réussi. testMode = pas de diff/patch réel. ──
     let patchId: string | null = null;
-    if (!continuityExecution && !opts.testMode && execOk) {
+    if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk) {
       let diff = "";
       let diffFailed = false;
       try {

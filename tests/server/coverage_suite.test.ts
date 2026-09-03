@@ -28,6 +28,7 @@ function stubSuite(results: Array<{ status: number | null; signal?: string | nul
       PATH: "/usr/bin:/bin",
       TMPDIR: "/tmp/hôte",
       DOCKER_HOST: "unix:///run/user/1000/boby-build-test/nonce/docker.sock",
+      BOBY_SHELL_COVERAGE_IMAGE: "sha256:" + "3".repeat(64),
       PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: "/opt/chromium/chrome",
       OPENAI_API_KEY: "sk-interdit",
       LC_ALL: "",
@@ -39,19 +40,27 @@ function stubSuite(results: Array<{ status: number | null; signal?: string | nul
 const OPTIONS = {
   home: "/tmp/lab/home",
   uiReport: "/tmp/lab/reports/ui.json",
+  supplementalReport: "/tmp/lab/reports/supplemental.json",
   pythonReport: "/tmp/lab/reports/python.json",
   shellReport: "/tmp/lab/reports/shell.json",
 };
 
-test("parseCoverageSuiteArgs n'accepte que les quatre rapports attendus", () => {
+test("parseCoverageSuiteArgs n'accepte que les cinq sorties attendues", () => {
   assert.deepEqual(
     parseCoverageSuiteArgs([
       "--ui-report", "/tmp/ui.json",
+      "--supplemental-report", "/tmp/supplemental.json",
       "--python-report", "/tmp/py.json",
       "--shell-report", "/tmp/sh.json",
       "--home", "/tmp/home",
     ]),
-    { uiReport: "/tmp/ui.json", pythonReport: "/tmp/py.json", shellReport: "/tmp/sh.json", home: "/tmp/home" },
+    {
+      uiReport: "/tmp/ui.json",
+      supplementalReport: "/tmp/supplemental.json",
+      pythonReport: "/tmp/py.json",
+      shellReport: "/tmp/sh.json",
+      home: "/tmp/home",
+    },
   );
   assert.deepEqual(parseCoverageSuiteArgs([]), {});
   assert.throws(() => parseCoverageSuiteArgs(["--ui-report"]), /usage: coverage-suite/);
@@ -82,7 +91,7 @@ test("safeCoverageEnv reconstruit un environnement minimal sans secret hôte", (
     "/usr/local/bin:/usr/bin:/bin");
 });
 
-test("runCoverageSuite enchaîne les six campagnes dans un environnement assaini", () => {
+test("runCoverageSuite enchaîne les sept campagnes dans un environnement assaini", () => {
   const { calls, made, overrides } = stubSuite([{ status: 0 }]);
   runCoverageSuite(OPTIONS, overrides);
   assert.deepEqual(calls.map((call) => [call.command, call.args[0]]), [
@@ -90,18 +99,28 @@ test("runCoverageSuite enchaîne les six campagnes dans un environnement assaini
     ["npm", "test"],
     [process.execPath, "tests/live/security-index-gate-coverage.mjs"],
     ["npm", "run"],
+    [process.execPath, "--import"],
     ["python3", "scripts/python-coverage-runner.py"],
     [process.execPath, "scripts/shell-coverage-runner.mjs"],
   ]);
-  assert.deepEqual(calls[4].args, ["scripts/python-coverage-runner.py", "--out", OPTIONS.pythonReport]);
-  assert.deepEqual(calls[5].args, ["scripts/shell-coverage-runner.mjs", "--out", OPTIONS.shellReport]);
+  assert.deepEqual(calls[4].args, [
+    "--import",
+    "./tests/server/istanbul-process-loader.mjs",
+    "tests/server/istanbul-process-runner.mjs",
+    "--out",
+    OPTIONS.supplementalReport,
+  ]);
+  assert.deepEqual(calls[5].args, ["scripts/python-coverage-runner.py", "--out", OPTIONS.pythonReport]);
+  assert.deepEqual(calls[6].args, ["scripts/shell-coverage-runner.mjs", "--out", OPTIONS.shellReport]);
   for (const call of calls) {
     assert.equal(call.env.BOBY_E2E_COVERAGE_FILE, OPTIONS.uiReport);
     assert.equal(call.env.HOME, OPTIONS.home);
+    assert.equal(call.env.BOBY_SHELL_COVERAGE_IMAGE, "sha256:" + "3".repeat(64));
     assert.equal("OPENAI_API_KEY" in call.env, false);
   }
   assert.deepEqual(made, [
     OPTIONS.home,
+    "/tmp/lab/reports",
     "/tmp/lab/reports",
     "/tmp/lab/reports",
     "/tmp/lab/reports",

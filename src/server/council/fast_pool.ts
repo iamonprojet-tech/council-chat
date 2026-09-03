@@ -10,6 +10,7 @@
 
 import { getSetting } from "../db.ts";
 import type { Connector } from "../connectors/types.ts";
+import type { SendCommand } from "../protocol.ts";
 
 // Sous-pool par défaut = les 4 relais qui répondent vite ET de façon fiable
 // (pas de hang). grok (lent ~115s) et claude/gemini (hangs) exclus par défaut.
@@ -45,7 +46,14 @@ export interface FastPoolResult {
  * pas demandé le council complet. Filet de sécurité : si le filtre vide le pool
  * (membres absents des participants), on conserve TOUS les participants — jamais 0.
  */
-export function applyFastPool(participants: Connector[], text: string): FastPoolResult {
+export function applyFastPool(
+  participants: Connector[],
+  text: string,
+  mode?: SendCommand["mode"],
+): FastPoolResult {
+  if (mode === "direct" || mode === "boby" || mode === "projet") {
+    return { participants, reduced: false };
+  }
   if (!isFastPoolEnabled() || wantsFullCouncil(text)) {
     return { participants, reduced: false };
   }

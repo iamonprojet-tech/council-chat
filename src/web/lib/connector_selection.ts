@@ -8,6 +8,12 @@ export function isConnectorSelectable(
   if (!connector.enabled) return false;
   // `null` signifie « jamais sondé », pas « probablement sain ».
   if (connector.health?.ok !== true) return false;
+  if (
+    connector.health.available === false ||
+    connector.health.authenticated === false ||
+    connector.health.inference_tested === false ||
+    connector.health.failed === true
+  ) return false;
   if ((connector.health?.cooldownUntil ?? 0) > now) return false;
   return true;
 }

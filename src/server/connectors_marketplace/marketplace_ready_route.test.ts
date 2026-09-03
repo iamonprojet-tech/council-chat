@@ -11,6 +11,8 @@ import {
   setMcpExternalServerStatus,
   upsertMcpExternalServer,
 } from "../mcp/external/registry_table.ts";
+import { storeCredential } from "../mcp/gateway/credentials.ts";
+import { markVerified } from "../mcp/gateway/service_honesty.ts";
 import { upsertEntry } from "../mcp/gateway/tools_registry.ts";
 import { registerMarketplaceRoutes } from "./routes.ts";
 
@@ -23,6 +25,24 @@ async function getGitlabStatus(): Promise<string | undefined> {
     assert.equal(res.statusCode, 200);
     const body = res.json() as { marketplace: Array<{ id: string; status: string }> };
     return body.marketplace.find((c) => c.id === "gitlab")?.status;
+  } finally {
+    await app.close();
+  }
+}
+
+async function getMarketplaceStatus(id: string, userId = "bibi"): Promise<string | undefined> {
+  const app = Fastify({ logger: false });
+  registerMarketplaceRoutes(app);
+  await app.ready();
+  try {
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/connectors/marketplace",
+      headers: { "x-boby-user": userId },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json() as { marketplace: Array<{ id: string; status: string }> };
+    return body.marketplace.find((connector) => connector.id === id)?.status;
   } finally {
     await app.close();
   }
@@ -64,4 +84,81 @@ test("GET marketplace : mcp:gitlab tool READY + last_seen frais => carte READY ;
   setMcpExternalServerStatus("gitlab", "ready", { tools_count: 2, touchLastSeen: true });
   db.prepare("DELETE FROM tools_registry WHERE server_id=?").run("mcp:gitlab");
   assert.notEqual(await getGitlabStatus(), "ready");
+});
+
+test("POST marketplace refuse une clé vide sans créer de credential", async () => {
+  db.prepare("DELETE FROM tools_credentials WHERE user_id=? AND service_name=?")
+    .run("blank-user", "e2b_sandbox");
+  const previous = process.env.E2B_API_KEY;
+  const app = Fastify({ logger: false });
+  registerMarketplaceRoutes(app);
+  await app.ready();
+  try {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/connectors/marketplace/install/e2b_sandbox",
+      headers: { "x-boby-user": "blank-user" },
+      payload: { api_key: "   " },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json().ok, false);
+    assert.match(String(res.json().error), /clé API requise/i);
+    const count = db.prepare(
+      "SELECT COUNT(*) AS n FROM tools_credentials WHERE user_id=? AND service_name=?",
+    ).get("blank-user", "e2b_sandbox") as { n: number };
+    assert.equal(count.n, 0);
+
+    const nonString = await app.inject({
+      method: "POST",
+      url: "/api/connectors/marketplace/install/e2b_sandbox",
+      headers: { "x-boby-user": "blank-user" },
+      payload: { api_key: 123 },
+    });
+    assert.equal(nonString.statusCode, 400);
+    assert.equal(nonString.json().ok, false);
+  } finally {
+    if (previous === undefined) delete process.env.E2B_API_KEY;
+    else process.env.E2B_API_KEY = previous;
+    db.prepare("DELETE FROM tools_credentials WHERE user_id=? AND service_name=?")
+      .run("blank-user", "e2b_sandbox");
+    db.prepare("DELETE FROM service_activation WHERE user_id=? AND service_name=?")
+      .run("blank-user", "e2b_sandbox");
+    await app.close();
+  }
+});
+
+test("GET marketplace ne compte pas un credential vide ou illisible comme présent", async () => {
+  const userId = "corrupt-credential-user";
+  db.prepare("DELETE FROM tools_credentials WHERE user_id=? AND service_name=?")
+    .run(userId, "e2b_sandbox");
+  db.prepare("DELETE FROM service_activation WHERE user_id=? AND service_name=?")
+    .run(userId, "e2b_sandbox");
+  db.prepare("DELETE FROM tools_registry WHERE server_id=?").run("e2b_sandbox");
+  try {
+    storeCredential({
+      user_id: userId,
+      service_name: "e2b_sandbox",
+      field_name: "api_key",
+      value: "credential-value-for-local-test",
+    });
+    markVerified(userId, "e2b_sandbox");
+    upsertEntry({
+      tool_id: "sandbox.run_code",
+      server_id: "e2b_sandbox",
+      description: "run",
+      install_status: "ready",
+    });
+    assert.equal(await getMarketplaceStatus("e2b_sandbox", userId), "ready");
+
+    db.prepare(
+      "UPDATE tools_credentials SET ciphertext_b64='AAAA' WHERE user_id=? AND service_name=?",
+    ).run(userId, "e2b_sandbox");
+    assert.notEqual(await getMarketplaceStatus("e2b_sandbox", userId), "ready");
+  } finally {
+    db.prepare("DELETE FROM tools_credentials WHERE user_id=? AND service_name=?")
+      .run(userId, "e2b_sandbox");
+    db.prepare("DELETE FROM service_activation WHERE user_id=? AND service_name=?")
+      .run(userId, "e2b_sandbox");
+    db.prepare("DELETE FROM tools_registry WHERE server_id=?").run("e2b_sandbox");
+  }
 });

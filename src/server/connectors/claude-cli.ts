@@ -67,22 +67,19 @@ export class ClaudeCliConnector implements Connector {
           model: `${MODEL_LABEL} (Claude Max, effort ${REASONING})`,
         }),
         contextPath: req.contextPath,
+        signal: req.signal,
       },
     };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const { prompt, contextPath } = handle.internal as {
-      prompt: string;
-      contextPath?: string;
-    };
     // stream-json + include-partial-messages → events SSE Anthropic en JSONL :
     // les `content_block_delta` portent le texte token par token (et le
     // thinking). --verbose est requis par le CLI pour ce format de sortie.
     // Profil d'outils READ-ONLY pour le mode contexte projet. Allowlist
     // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
     // pas une garantie dure quand des MCP utilisateur sont chargés.
-    const args = buildClaudeCliArgs(contextPath);
+    const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath);
     let buf = "";
     let streamedText = false;
     let resultFallback = "";
@@ -111,10 +108,11 @@ export class ClaudeCliConnector implements Connector {
     };
     // Brief 1 v0.89.4 → PR-V099 : timeout 120s (prompts longs, débats multi-round).
     for await (const chunk of runCliStream(CLI, args, {
-      input: prompt,
-      cwd: contextPath,
+      input: (handle.internal as { prompt: string }).prompt,
+      cwd: (handle.internal as { contextPath?: string }).contextPath,
       timeoutMs: 120_000,
       env: safeEnv(ENV_PROFILES.claude),
+      signal: (handle.internal as { signal?: AbortSignal }).signal,
     })) {
       buf += chunk;
       let nl: number;

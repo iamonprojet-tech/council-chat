@@ -87,4 +87,16 @@ describe("Codex CLI — flux de réponse contre un binaire réel", () => {
     const handle = await connector.sendMessage(ask());
     await assert.rejects(() => collect(connector.fetchReply(handle)), /aucune réponse exploitable/);
   });
+
+  it("déclare le CLI disponible quand le statut de connexion réussit", async () => {
+    scenario("Logged in with ChatGPT\n", 0);
+    assert.deepEqual(await connector.healthCheck(), {
+      ok: true,
+      available: true,
+      authenticated: true,
+      inference_tested: false,
+      failed: false,
+      detail: `CLI \`${fakeCli}\` authentifié (participant en sandbox read-only).`,
+    });
+  });
 });

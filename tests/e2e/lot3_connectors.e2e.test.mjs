@@ -133,6 +133,134 @@ describe("lot3 — administration des connecteurs", () => {
     }
   });
 
+  it("masque READY et les outils pendant Actualiser, puis ne les restaure qu'après la sonde", async () => {
+    let releaseRefresh;
+    const refreshPending = new Promise((resolve) => { releaseRefresh = resolve; });
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (p) => {
+        await mockShell(p);
+        await p.route("**/api/mcp/external/servers", (route) =>
+          route.request().method() === "GET"
+            ? json(route, { servers: [mcpServer({
+                install_status: "ready",
+                runtime_ready: true,
+                tools_count: 1,
+                last_seen: new Date().toISOString(),
+                last_error: null,
+                adapter_error: null,
+              })] })
+            : route.continue());
+        await p.route("**/api/tools/registry**", (route) => json(route, { tools: [] }));
+        await p.route("**/api/mcp/external/servers/*/refresh-tools", async (route) => {
+          await refreshPending;
+          return json(route, { ok: true, discovery: { tools_count: 1 } });
+        });
+      },
+    });
+    try {
+      await openConnectors(page);
+      const card = page.locator(".mcp-admin-card").filter({ hasText: "Serveur Alpha" });
+      await card.getByRole("button", { name: /Afficher les outils/ }).click();
+      await card.getByText("alpha.search", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "Actualiser", exact: true }).click();
+      await card.getByText("Vérification en cours", { exact: true }).waitFor({ timeout: 5_000 });
+      assert.equal(await card.getByText("Prêt", { exact: true }).count(), 0);
+      assert.equal(await card.getByText("alpha.search", { exact: true }).count(), 0);
+      releaseRefresh();
+      await card.getByText("Prêt", { exact: true }).waitFor({ timeout: 20_000 });
+      await card.getByText("alpha.search", { exact: true }).waitFor({ timeout: 20_000 });
+    } finally {
+      releaseRefresh?.();
+      await ctx.close();
+    }
+  });
+
+  it("reste fail-closed si la réconciliation GET échoue après une sonde réussie", async () => {
+    let listCall = 0;
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (p) => {
+        await mockShell(p);
+        await p.route("**/api/mcp/external/servers", (route) => {
+          if (route.request().method() !== "GET") return route.continue();
+          listCall += 1;
+          if (listCall > 1) return route.abort("failed");
+          return json(route, { servers: [mcpServer({
+            install_status: "ready",
+            runtime_ready: true,
+            tools_count: 1,
+            last_seen: new Date().toISOString(),
+            last_error: null,
+            adapter_error: null,
+          })] });
+        });
+        await p.route("**/api/tools/registry**", (route) => json(route, { tools: [] }));
+        await p.route("**/api/mcp/external/servers/*/refresh-tools", (route) =>
+          json(route, { ok: true, discovery: { tools_count: 1 } }));
+      },
+    });
+    try {
+      await openConnectors(page);
+      const card = page.locator(".mcp-admin-card").filter({ hasText: "Serveur Alpha" });
+      await card.getByRole("button", { name: /Afficher les outils/ }).click();
+      await card.getByText("alpha.search", { exact: true }).waitFor();
+
+      await card.getByRole("button", { name: "Actualiser", exact: true }).click();
+      await page.getByRole("alert").getByText(/Liste MCP/).waitFor({ timeout: 20_000 });
+      await card.getByText("En attente", { exact: true }).waitFor({ timeout: 20_000 });
+
+      assert.equal(await card.getByText("Prêt", { exact: true }).count(), 0);
+      assert.equal(await card.getByText("alpha.search", { exact: true }).count(), 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("Telegram affiche toujours le détail 401/404 et refuse un secret vide", async () => {
+    let probeCall = 0;
+    let credentialPosts = 0;
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (p) => {
+        await mockShell(p);
+        await p.route("**/api/mcp/external/servers", (route) => json(route, { servers: [] }));
+        await p.route("**/api/tools/registry**", (route) => json(route, {
+          tools: [{
+            id: "telegram.send",
+            server_id: "telegram",
+            description: "Envoyer un message",
+            install_status: "pending",
+            verified: false,
+          }],
+        }));
+        await p.route("**/api/tools/test/telegram", (route) => {
+          probeCall += 1;
+          return probeCall === 1
+            ? json(route, { ok: false, error: "session absente" }, 401)
+            : json(route, { ok: false, error: "sonde Telegram absente" }, 404);
+        });
+        await p.route("**/api/tools/credentials", (route) => {
+          credentialPosts += 1;
+          return json(route, { ok: true });
+        });
+      },
+    });
+    try {
+      await openConnectors(page);
+      const card = page.locator(".bg-panel").filter({ hasText: "Telegram" }).last();
+      await card.getByRole("button", { name: "Tester", exact: true }).click();
+      await page.getByRole("status").getByText(/401 non authentifié.*session absente/).waitFor({ timeout: 20_000 });
+      await card.getByRole("button", { name: "Tester", exact: true }).click();
+      await page.getByRole("status").getByText(/404 introuvable.*sonde Telegram absente/).waitFor({ timeout: 20_000 });
+
+      await card.getByRole("button", { name: "Configurer", exact: true }).click();
+      await page.locator('input[data-field="bot_token"]').fill("   ");
+      await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await page.getByRole("status").getByText(/Champ requis : Bot token Telegram/).waitFor({ timeout: 20_000 });
+      assert.equal(credentialPosts, 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("reconnecte un serveur MCP quand le test puis l'actualisation réussissent", async () => {
     let testCall = 0;
     const { ctx, page } = await harness.newPage({
@@ -149,7 +277,8 @@ describe("lot3 — administration des connecteurs", () => {
             ? json(route, { ok: true })
             : json(route, { ok: true, tools_count: 4 });
         });
-        await p.route("**/api/mcp/external/servers/*/refresh-tools", (route) => json(route, { ok: true }));
+        await p.route("**/api/mcp/external/servers/*/refresh-tools", (route) =>
+          json(route, { ok: true, discovery: { tools_count: 4 } }));
       },
     });
     try {

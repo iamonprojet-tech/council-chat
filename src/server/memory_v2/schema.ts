@@ -16,7 +16,7 @@ export type ChunkSource =
   | "doc"           // docs/**/*.md, README, AGENTS, constitution
   | "git"           // commit (hash + message + body)
   | "classroom"     // classroom/reports/*.md
-  | "conversation"  // messages.content (chunk par message ≥200 chars)
+  | "conversation"  // messages.content (chunk par message `done` non vide)
   | "cdc";          // CDC_BOBY.md — priorité absolue
 
 export interface MemoryV2Chunk {

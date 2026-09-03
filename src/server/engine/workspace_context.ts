@@ -133,7 +133,7 @@ export async function ensureEngineWorkspace(opts: {
   goal: string;
   runId: string;
 }): Promise<EngineWorkspace> {
-  let projectId: string;
+  let projectId: string | null = null;
   let slug: string;
   let targetRepoPath: string;
   let created = false;
@@ -155,18 +155,20 @@ export async function ensureEngineWorkspace(opts: {
     while (getProjectBySlug(slug)) slug = `engine-${base}-${randomUUID().slice(0, 6)}`;
 
     targetRepoPath = await provisionProjectWorkspace(slug);
-    const project = createProject(
+    created = true;
+  }
+
+  const isolated = await cloneWorkspaceForRun(targetRepoPath, opts.runId);
+  if (created) {
+    projectId = createProject(
       `Engine — ${opts.goal.slice(0, 60)}`,
       null,
       "#7c9cff",
       slug,
       targetRepoPath,
-    );
-    projectId = project.id;
-    created = true;
+    ).id;
   }
-
-  const isolated = await cloneWorkspaceForRun(targetRepoPath, opts.runId);
+  if (!projectId) throw new Error("projet moteur non résolu");
   return {
     projectId,
     slug,

@@ -11,7 +11,7 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 process.env.BOBY_PROJECTS_ROOT = join(TMP, "projects");
 mkdirSync(process.env.BOBY_PROJECTS_ROOT, { recursive: true });
 
-const { db, createProject, isMemoryFtsAvailable } = await import("../db.ts");
+const { db, createProject, isMemoryFtsAvailable, _setMemoryFtsAvailableForTest } = await import("../db.ts");
 const {
   createMemoryItem,
   listMemoryItems,
@@ -190,6 +190,18 @@ describe("DB — list + project isolation", () => {
     assert.equal(items[0].kind, "decision");
   });
 
+  it("list filtre par source_type", () => {
+    const pid = mkProject("li-source");
+    createMemoryItem({ projectId: pid, kind: "fact", title: "Manual", content: "x", sourceType: "manual" });
+    createMemoryItem({
+      projectId: pid, kind: "fact", title: "Message", content: "y",
+      sourceType: "message", sourceId: "msg-source", status: "active",
+    });
+    const items = listMemoryItems({ projectId: pid, status: "all", sourceType: "message" });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].source_type, "message");
+  });
+
   it("project isolation : items de A invisibles depuis B", () => {
     const a = mkProject("a-iso");
     const b = mkProject("b-iso");
@@ -234,6 +246,28 @@ describe("Search — exact + filter status + project isolation", () => {
     assert.equal(r.length, 1);
   });
 
+  it("search combine filtres status, kind et source_type", () => {
+    const pid = mkProject("se-filters");
+    createMemoryItem({ projectId: pid, kind: "decision", title: "FILTERNONCE manual", content: "x", sourceType: "manual" });
+    createMemoryItem({
+      projectId: pid, kind: "decision", title: "FILTERNONCE message", content: "y",
+      sourceType: "message", sourceId: "msg-filter", status: "active",
+    });
+    createMemoryItem({
+      projectId: pid, kind: "fact", title: "FILTERNONCE other kind", content: "z",
+      sourceType: "message", sourceId: "msg-other", status: "active",
+    });
+    const r = searchMemoryItems({
+      projectId: pid,
+      query: "FILTERNONCE",
+      status: "active",
+      kind: "decision",
+      sourceType: "message",
+    });
+    assert.equal(r.length, 1);
+    assert.equal(r[0].title, "FILTERNONCE message");
+  });
+
   it("search project isolation (A ne voit pas B)", () => {
     const a = mkProject("sa");
     const b = mkProject("sb");
@@ -246,6 +280,39 @@ describe("Search — exact + filter status + project isolation", () => {
 
   it("FTS5 disponible (cf isMemoryFtsAvailable)", () => {
     assert.equal(isMemoryFtsAvailable(), true, "build de test doit avoir FTS5");
+  });
+
+  it("fallback LIKE échappe %/_ et combine status, kind et source", () => {
+    const pid = mkProject("se-like-fallback");
+    createMemoryItem({
+      projectId: pid,
+      kind: "decision",
+      title: "Budget 100%_safe",
+      content: "cible",
+      sourceType: "message",
+      sourceId: "msg-like",
+      status: "active",
+    });
+    createMemoryItem({
+      projectId: pid,
+      kind: "fact",
+      title: "Budget 100XXsafe",
+      content: "ne doit pas matcher",
+      sourceType: "manual",
+    });
+    _setMemoryFtsAvailableForTest(false);
+    try {
+      const matches = searchMemoryItems({
+        projectId: pid,
+        query: "100%_safe",
+        status: "active",
+        kind: "decision",
+        sourceType: "message",
+      });
+      assert.deepEqual(matches.map((item) => item.title), ["Budget 100%_safe"]);
+    } finally {
+      _setMemoryFtsAvailableForTest(true);
+    }
   });
 });
 

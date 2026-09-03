@@ -20,6 +20,7 @@ async function readJson<T>(r: Response): Promise<T> {
   return parsed as T;
 }
 export const WHOAMI_TIMEOUT_MS = 8_000;
+export const USAGE_TIMEOUT_MS = 8_000;
 
 async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
   const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
@@ -164,14 +165,16 @@ export const api = {
 
   createConversation: (title: string, mode: string, projectId?: string | null) =>
     jpost<{ id: string }>("/api/conversations", { title, mode, projectId }),
-  listConversations: () =>
-    jget<{ conversations: Conversation[] }>("/api/conversations"),
+  listConversations: (scope?: "active" | "archived") =>
+    jget<{ conversations: Conversation[] }>(scope === undefined ? "/api/conversations" : `/api/conversations?scope=${scope}`),
+  usageCosts: (timeoutMs = USAGE_TIMEOUT_MS) =>
+    jget<unknown>("/api/usage/costs", timeoutMs),
   /** Renomme une conversation (menu ⋯ de la sidebar — P1 #21). */
   renameConversation: (id: string, title: string) =>
     jpatch<{ ok: boolean; error?: string }>(`/api/conversations/${id}`, { title }),
   /** Archive une conversation : elle sort de la liste, rien n'est détruit. */
   archiveConversation: (id: string, archived = true) =>
-    jpost<{ ok: boolean; error?: string }>(`/api/conversations/${id}/archive`, { archived }),
+    jpost<{ ok: boolean; error?: string }>(`/api/conversations/${encodeURIComponent(id)}/archive`, { archived }),
 
   /** Repart d'un résumé dans une conversation neuve (#48 / #49). */
   summarizeRestart: (id: string) =>
@@ -180,7 +183,7 @@ export const api = {
       {},
     ),
 
-  listProjects: () =>
+  listProjects: (scope?: "active" | "archived" | "all") =>
     jget<{
       projects: Array<{
         id: string;
@@ -191,7 +194,7 @@ export const api = {
         updated_at: string;
         archived_at: string | null;
       }>;
-    }>("/api/projects"),
+    }>(scope === undefined ? "/api/projects" : `/api/projects?scope=${scope}`),
   createProject: (name: string, rootPath?: string | null, color?: string) =>
     jpost<{
       id: string;
@@ -199,8 +202,10 @@ export const api = {
       root_path: string | null;
       color: string;
     }>("/api/projects", { name, rootPath, color }),
-  archiveProject: (id: string) =>
-    jpost<{ ok: boolean }>(`/api/projects/${id}/archive`),
+  archiveProject: (id: string, archived?: boolean) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/projects/${id}/archive`, {
+      archived: archived ?? true,
+    }),
   conversation: (id: string) =>
     jget<{ conversation: Conversation; messages: Message[] }>(`/api/conversations/${id}`),
   setContext: (conversationId: string, path: string | null) =>
@@ -285,7 +290,7 @@ export const api = {
       httpStatus?: number;
     }>(`/api/mcp/external/servers/${id}/test`),
   refreshMcpTools: (id: string) =>
-    jpost<{ ok: boolean; error?: string; httpStatus?: number; discovery?: { count?: number } }>(
+    jpost<{ ok: boolean; error?: string; httpStatus?: number; discovery?: { tools_count?: number } }>(
       `/api/mcp/external/servers/${id}/refresh-tools`,
     ),
   deleteMcpServer: async (id: string) =>
@@ -305,7 +310,14 @@ export const api = {
       field_name ? { service_name, field_name } : { service_name },
     ),
   testToolService: (service_name: string) =>
-    jpost<{ ok: boolean; detail?: string; verified?: boolean; probe_verified?: boolean }>(
+    jpost<{
+      ok: boolean;
+      detail?: string;
+      error?: string;
+      verified?: boolean;
+      probe_verified?: boolean;
+      httpStatus?: number;
+    }>(
       `/api/tools/test/${service_name}`,
     ),
 
@@ -327,6 +339,15 @@ export const api = {
       error?: string;
       project?: import("./types.ts").ProjectV2;
       last_workflow?: { id: string; title: string; status: string; goal: string } | null;
+      latest_mission?: {
+        id: string;
+        status: string;
+        phase: string | null;
+        error: string | null;
+        updated_at: string;
+        log: string | null;
+        log_truncated: boolean;
+      } | null;
       steps_progress?: { total: number; done: number; failed: number };
     }>(`/api/projects/lifecycle/${id}`),
   getWorkflowSteps: (id: string) =>

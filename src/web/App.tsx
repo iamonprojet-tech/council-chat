@@ -9,7 +9,13 @@ import {
 import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
 import { MODE_LABEL, MODES } from "./lib/modes.ts";
 import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
-import { costsByAuthor, loadHistoricalCosts, totalSessionCost, totalTokenCount } from "./lib/pricing.ts";
+import {
+  costsByAuthor,
+  formatEstimatedUsd,
+  parseSevenDayUsage,
+  totalSessionCost,
+  totalTokenCount,
+} from "./lib/pricing.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer, type ComposerSendBinding } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
@@ -110,6 +116,7 @@ export function App(): React.ReactElement {
   const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
   const hydrateUiPrefs = useUIStore((s) => s.hydrateUiPrefs);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [newProjPath, setNewProjPath] = useState("");
@@ -163,9 +170,8 @@ export function App(): React.ReactElement {
     return saved ? parseFloat(saved) : 5.00;
   });
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
-  const [historicalCosts, setHistoricalCosts] = useState<number[]>(() =>
-    loadHistoricalCosts(localStorage.getItem("boby.historicalCosts")),
-  );
+  const [historicalCosts, setHistoricalCosts] = useState<number[] | null>(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
   const conversationIdRef = useRef<string | null>(conversationId);
@@ -174,6 +180,8 @@ export function App(): React.ReactElement {
   // render. Évite les closures stales (audit A #9).
   const onEventRef = useRef<(e: ServerEvent) => void>(() => {});
   const resyncAfterReconnectRef = useRef<() => Promise<void>>(async () => {});
+  const connectorHealthDirtyRef = useRef(false);
+  const connectorHealthRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Lecture synchrone par les callbacks async : un event A ne doit jamais
   // réappliquer le projet A après que l'utilisateur a ouvert B.
@@ -185,11 +193,49 @@ export function App(): React.ReactElement {
     setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), 6500);
   };
 
+  const reloadUsage = async (): Promise<void> => {
+    try {
+      const raw = await api.usageCosts();
+      const usage = parseSevenDayUsage(raw);
+      if (!usage) {
+        const serverError = raw && typeof raw === "object" && !Array.isArray(raw)
+          ? (raw as { error?: unknown }).error
+          : null;
+        const detail = typeof serverError === "string"
+          ? serverError
+          : "réponse serveur invalide";
+        const message = `Usage 7j indisponible : ${detail}`;
+        setHistoricalCosts(null);
+        setUsageError(message);
+        pushAlert(message);
+        return;
+      }
+      setHistoricalCosts(usage.days.map((day) => day.estimatedUsd));
+      setUsageError(null);
+    } catch (error) {
+      const message = `Usage 7j indisponible : ${errorMessage(error)}`;
+      setHistoricalCosts(null);
+      setUsageError(message);
+      pushAlert(message);
+    }
+  };
+
   const reloadConnectors = async (): Promise<ConnectorInfo[]> => {
     const r = await api.connectors();
     setConnectors(r.connectors);
     setSelected((current) => keepSelectableSelection(current, r.connectors));
     return r.connectors;
+  };
+
+  const scheduleConnectorHealthRefresh = (): void => {
+    connectorHealthDirtyRef.current = true;
+    if (connectorHealthRefreshTimerRef.current) return;
+    connectorHealthRefreshTimerRef.current = setTimeout(() => {
+      connectorHealthRefreshTimerRef.current = null;
+      if (!connectorHealthDirtyRef.current) return;
+      connectorHealthDirtyRef.current = false;
+      void reloadConnectors();
+    }, 250);
   };
 
   // --- Vérification d'auth au montage ---
@@ -209,6 +255,14 @@ export function App(): React.ReactElement {
       setConversations(res.conversations ?? []);
     } catch (e) {
       console.error("Erreur listConversations :", e);
+    }
+  };
+  const reloadArchivedConversations = async (): Promise<void> => {
+    try {
+      const res = await api.listConversations("archived");
+      setArchivedConversations(res.conversations ?? []);
+    } catch (e) {
+      console.error("Erreur listConversations archivées :", e);
     }
   };
 
@@ -309,6 +363,7 @@ export function App(): React.ReactElement {
       setJudgeId(sel[0] ?? "");
       const loadedSettings = await api.settings();
       setSettings(loadedSettings);
+      void reloadUsage();
       // P1 #23 — les préférences d'affichage font autorité côté serveur : on
       // les applique par-dessus la valeur locale lue au démarrage du store.
       if (loadedSettings.uiPrefs) hydrateUiPrefs(loadedSettings.uiPrefs);
@@ -324,6 +379,7 @@ export function App(): React.ReactElement {
         const convsRes = await api.listConversations();
         convList = convsRes.conversations ?? [];
         setConversations(convList);
+        await reloadArchivedConversations();
       } catch (err) {
         console.error("Erreur chargement convs :", err);
       }
@@ -333,7 +389,9 @@ export function App(): React.ReactElement {
         localStorage.getItem("hermes.currentProjectId");
       // Aucun choix implicite : sans sélection persistée valide, le mode Projet
       // doit auto-créer une cible au lieu de réutiliser le premier vieux projet.
-      const initial = resolvePersistedProject(projList, lastId);
+      const initial = resolvePersistedProject(projList, lastId)
+        ?? projList.find((p) => convList.some((c) => c.project_id === p.id))
+        ?? null;
       if (lastId && !initial) {
         localStorage.removeItem("boby.currentProjectId");
         localStorage.removeItem("hermes.currentProjectId");
@@ -495,6 +553,7 @@ export function App(): React.ReactElement {
             : x,
         ),
       );
+      if (e.status === "error") scheduleConnectorHealthRefresh();
     } else if (e.type === "conversation.renamed") {
       // Le serveur a dérivé le titre du 1er message : on met la sidebar à
       // jour sans recharger toute la liste.
@@ -547,10 +606,16 @@ export function App(): React.ReactElement {
       setBusy(false);
       setRoundProgress(null);
       pushActivity({ kind: "turn", text: "tour terminé" });
+      void reloadUsage();
+      if (connectorHealthDirtyRef.current) {
+        connectorHealthDirtyRef.current = false;
+        void reloadConnectors();
+      }
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
       setRoundProgress(null);
       pushActivity({ kind: "system", text: "discussion stoppée" });
+      void reloadUsage();
     } else if (e.type === "error") {
       pushAlert(e.message);
       playErrorSound();
@@ -563,6 +628,7 @@ export function App(): React.ReactElement {
         actor: e.connectorName,
         text: `cooldown (${e.reason})`,
       });
+      scheduleConnectorHealthRefresh();
     } else if (e.type === "executor.log") {
       setExec((x) =>
         x
@@ -774,12 +840,31 @@ export function App(): React.ReactElement {
       return;
     }
     setConversations((list) => list.filter((c) => c.id !== id));
+    await reloadArchivedConversations();
     pushAlert("Conversation archivée (rien n'a été supprimé).");
     // La conversation archivée était affichée : on repart sur une autre.
     if (conversationId === id) {
       const rest = conversations.filter((c) => c.id !== id);
       if (rest[0]) await handleSelectConversation(rest[0].id);
       else { setConversationId(null); setMessages([]); }
+    }
+  };
+
+  const restoreConversation = async (id: string): Promise<void> => {
+    const r = await api.archiveConversation(id, false);
+    if (!r.ok) { pushAlert(r.error ?? "Restauration refusée."); return; }
+    await reloadConversations();
+    await reloadArchivedConversations();
+    pushAlert("Conversation restaurée.");
+  };
+
+  const onProjectArchiveStateChanged = async (projectId: string, archived: boolean): Promise<void> => {
+    const result = await api.listProjects("active");
+    setProjects(result.projects ?? []);
+    if (archived && currentProject?.id === projectId) {
+      setCurrentProject(null);
+      localStorage.removeItem("boby.currentProjectId");
+      localStorage.removeItem("hermes.currentProjectId");
     }
   };
 
@@ -1062,10 +1147,10 @@ export function App(): React.ReactElement {
       const parAuteur = Object.entries(costsByAuthor(messages))
         .filter(([, c]) => c > 0)
         .sort((a, b) => b[1] - a[1])
-        .map(([id, c]) => `${id} ${c.toFixed(4)} $`)
+        .map(([id, c]) => `${id} ${formatEstimatedUsd(c)}`)
         .join(" · ");
       pushAlert(
-        `Coût de la conversation : ${total.toFixed(4)} USD · ` +
+        `Coût estimé de la conversation : ${formatEstimatedUsd(total)} · ` +
           `~${Math.round(tokens).toLocaleString("fr-FR")} tokens · ${messages.length} messages.` +
           (parAuteur ? `\nPar agent : ${parAuteur}` : ""),
       );
@@ -1118,30 +1203,7 @@ export function App(): React.ReactElement {
 
   // --- Cost calculation (mémoïsé — sinon re-tourne à chaque chunk WS) ---
   const sessionCost = useMemo(() => totalSessionCost(messages), [messages]);
-
-  // Side-effect localStorage hors setter (anti-pattern à éviter) + throttle
-  // simple : on n'écrit que quand sessionCost change vraiment, pas à chaque
-  // render. Side-effect dans le setter functional pouvait re-jouer en mode
-  // strict.
-  useEffect(() => {
-    setHistoricalCosts((prev) => {
-      const next = [...prev];
-      // Jour courant = coût de la session en cours. Pas de baseline
-      // hors-session (l'ancien baseToday=0.34 mentait au sparkline).
-      next[next.length - 1] = sessionCost;
-      return next;
-    });
-  }, [sessionCost]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("boby.historicalCosts", JSON.stringify(historicalCosts));
-    } catch {
-      /* quota dépassé : on ignore */
-    }
-  }, [historicalCosts]);
-
-  const dailyCost = historicalCosts[historicalCosts.length - 1] ?? 0;
+  const dailyCost = historicalCosts?.[historicalCosts.length - 1] ?? null;
 
   // Tokens & costs par agent — mémoïsés (sinon re-tournent à chaque chunk WS)
   const tokenCount = useMemo(() => totalTokenCount(messages), [messages]);
@@ -1215,7 +1277,7 @@ export function App(): React.ReactElement {
   if (uiClaude) {
     const legacyPanel: ReactNode | null =
       activeNav === "chats" ? null
-      : activeNav === "projects" ? <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>
+      : activeNav === "projects" ? <Suspense fallback={<LazyFallback />}><ProjectDashboard onArchiveStateChanged={onProjectArchiveStateChanged} /></Suspense>
       : activeNav === "memory" ? <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
       : activeNav === "marketplace" ? <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
       : activeNav === "connectors" ? <Suspense fallback={<LazyFallback />}><ConnectorsAdmin /></Suspense>
@@ -1267,11 +1329,13 @@ export function App(): React.ReactElement {
           onSelectNav={(id) => setActiveNav(id)}
           alertCount={alerts.length}
           conversations={conversations}
+          archivedConversations={archivedConversations}
           conversationId={conversationId}
           onSelectConversation={handleSelectConversation}
           onCreateConversation={handleCreateConversation}
           onRenameConversation={(id, t) => void renameConversation(id, t)}
           onArchiveConversation={(id) => void archiveConversation(id)}
+          onRestoreConversation={(id) => void restoreConversation(id)}
           projects={projects}
           currentProject={currentProject}
           onSwitchProject={switchProject}
@@ -1302,6 +1366,7 @@ export function App(): React.ReactElement {
           wsConnected={connected}
           activityEvents={activityEvents}
           historicalCosts={historicalCosts}
+          usageError={usageError}
           dailyBudget={dailyBudget}
           onSetBudget={promptBudget}
           onOpenSearch={() => setCommandPaletteOpen(true)}
@@ -1539,7 +1604,7 @@ export function App(): React.ReactElement {
           ) : activeNav === "memory" ? (
             <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
           ) : activeNav === "projects" ? (
-            <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>
+            <Suspense fallback={<LazyFallback />}><ProjectDashboard onArchiveStateChanged={onProjectArchiveStateChanged} /></Suspense>
           ) : activeNav === "marketplace" ? (
             <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
           ) : activeNav === "connectors" ? (
@@ -1660,7 +1725,11 @@ export function App(): React.ReactElement {
                 wsConnected={connected}
               />
               <ActivityFeed events={activityEvents} />
-              <UsageChart costs={historicalCosts} budget={dailyBudget} />
+              <UsageChart
+                costs={historicalCosts}
+                budget={dailyBudget}
+                error={usageError}
+              />
             </>
           )}
         </aside>
@@ -1675,6 +1744,7 @@ export function App(): React.ReactElement {
         dailyCost={dailyCost}
         dailyBudget={dailyBudget}
         historicalCosts={historicalCosts}
+        usageError={usageError}
         wsConnected={connected}
         onSetBudget={promptBudget}
       />

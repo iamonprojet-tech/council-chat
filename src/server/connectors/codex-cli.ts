@@ -70,9 +70,10 @@ function singleReplyChunkStream(
  * `next()`, avec les mêmes échecs typés.
  */
 async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
-  const { prompt, contextPath } = handle.internal as {
+  const { prompt, contextPath, signal } = handle.internal as {
     prompt: string;
     contextPath?: string;
+    signal?: AbortSignal;
   };
   // Avec contexte projet → -C contextPath (read-only sandbox déjà actif).
   // Sans contexte → tmpdir (chat participant pur, ne touche pas à un projet).
@@ -87,6 +88,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
       cwd,
       timeoutMs: 120_000,
       env: safeEnv(ENV_PROFILES.codex),
+      signal,
     },
   );
   const failure = extractCodexFailure(r.stdout, r.stderr);
@@ -125,6 +127,7 @@ export class CodexCliConnector implements Connector {
           model: `${CLI_MODEL} reasoning ${REASONING} (Codex CLI)`,
         }),
         contextPath: req.contextPath,
+        signal: req.signal,
       },
     };
   }
@@ -142,13 +145,25 @@ export class CodexCliConnector implements Connector {
         env: safeEnv(ENV_PROFILES.codex),
       });
       if (login.code === 0) {
-        return { ok: true, detail: `CLI \`${CLI}\` authentifié (participant en sandbox read-only).` };
+        return {
+          ok: true,
+          available: true,
+          authenticated: true,
+          inference_tested: false,
+          failed: false,
+          detail: `CLI \`${CLI}\` authentifié (participant en sandbox read-only).`,
+        };
       }
     } catch {
       // Le détail brut du CLI peut contenir une URL ou un identifiant de requête.
     }
     return {
       ok: false,
+      available: true,
+      authenticated: false,
+      inference_tested: false,
+      failed: true,
+      needsLogin: true,
       detail: "CLI Codex installé mais non authentifié côté serveur.",
     };
   }

@@ -27,11 +27,13 @@ function optionValue(args: readonly string[], option: string): string | undefine
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-test("tous les connecteurs CLI demandent le raisonnement maximal disponible", () => {
+test("les connecteurs CLI appliquent l'effort configuré sans option implicite", () => {
   assert.equal(optionValue(buildClaudeCliArgs(), "--effort"), "high");
   assert.ok(buildCodexCliArgs("/tmp").includes("model_reasoning_effort=high"));
   const geminiArgs = buildGeminiCliArgs("test");
-  assert.match(optionValue(geminiArgs, "--model") ?? "", /\(High\)$/);
+  // Gemini est volontairement borné au profil Low vérifié en réel : le profil
+  // High échoue actuellement avant toute génération et Low réduit le coût.
+  assert.equal(optionValue(geminiArgs, "--model"), "gemini-3.8-flash-low");
   assert.ok(!geminiArgs.includes("--effort"));
   assert.equal(optionValue(buildGrokCliArgs("/tmp/prompt.txt"), "--reasoning-effort"), "high");
 

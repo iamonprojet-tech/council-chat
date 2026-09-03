@@ -7,13 +7,17 @@
 //     aucune entrée dans la table de tarifs → coût 0 en silence.
 
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
   AGENT_RATES,
+  aggregateEstimatedCostsByUtcDay,
   costsByAuthor,
+  formatEstimatedUsd,
   loadHistoricalCosts,
   messageCost,
+  parseSevenDayUsage,
   promptCost,
   totalSessionCost,
   totalTokenCount,
@@ -62,6 +66,9 @@ test("le prompt est facturé une fois par agent qui répond", () => {
     coutDeux > coutUn,
     "diffuser le même prompt à 2 agents doit coûter plus qu'à 1",
   );
+
+  const juge = [prompt, msg({ id: "j", role: "judge", author_id: "codex", content: "" })];
+  assert.equal(promptCost(juge), 100 * AGENT_RATES.codex!.input);
 });
 
 test("tous les agents du conseil en production sont tarifés", () => {
@@ -136,4 +143,171 @@ test("les diagnostics d'erreur ne gonflent pas le compteur de tokens", () => {
     msg({ id: "e", role: "assistant", status: "error", content: "x".repeat(4_000) }),
   ];
   assert.equal(totalTokenCount(messages), 2);
+});
+
+test("un coût positif inférieur à un centime ne s'affiche jamais comme zéro", () => {
+  const paidCall = 0.004;
+  const microCall = 0.0004;
+
+  assert.equal(paidCall.toFixed(2), "0.00", "reproduction de l'ancien arrondi trompeur");
+  assert.equal(formatEstimatedUsd(paidCall), "$0.0040");
+  assert.notEqual(formatEstimatedUsd(microCall), "$0.000");
+  assert.equal(formatEstimatedUsd(microCall), "$0.0004");
+  assert.equal(formatEstimatedUsd(0.00001), "<$0.0001");
+  assert.equal(formatEstimatedUsd(0), "$0.00");
+  assert.equal(formatEstimatedUsd(1.234), "$1.23");
+
+  const claudeShell = readFileSync(
+    new URL("../components/claude/ClaudeShell.tsx", import.meta.url),
+    "utf8",
+  );
+  const topbar = readFileSync(new URL("../components/Topbar.tsx", import.meta.url), "utf8");
+  assert.match(claudeShell, /formatEstimatedUsd\(props\.sessionCost\)/);
+  assert.match(topbar, /formatEstimatedUsd\(sessionCost\)/);
+  assert.doesNotMatch(claudeShell, /sessionCost\.toFixed\(3\)/);
+  assert.doesNotMatch(topbar, /sessionCost\.toFixed\(3\)/);
+});
+
+test("l'agrégat 7j UTC somme toutes les conversations sans arrondir", () => {
+  const messages = [
+    msg({
+      id: "u-archivee",
+      conversation_id: "archivee",
+      role: "user",
+      author_id: "user",
+      content: "x".repeat(400),
+      created_at: "2026-09-01T23:59:59.000Z",
+    }),
+    msg({
+      id: "a-archivee",
+      conversation_id: "archivee",
+      author_id: "claude",
+      content: "y".repeat(800),
+      created_at: "2026-09-01T23:59:59.500Z",
+    }),
+    msg({
+      id: "u-active",
+      conversation_id: "active",
+      role: "user",
+      author_id: "user",
+      content: "z".repeat(400),
+      created_at: "2026-09-02T00:00:00.000Z",
+    }),
+    msg({
+      id: "a-active",
+      conversation_id: "active",
+      author_id: "codex",
+      content: "w".repeat(800),
+      created_at: "2026-09-02T00:00:01.000Z",
+    }),
+    msg({
+      id: "trop-vieux",
+      conversation_id: "ancienne",
+      author_id: "claude",
+      content: "q".repeat(8_000),
+      created_at: "2026-08-26T23:59:59.999Z",
+    }),
+  ];
+
+  const days = aggregateEstimatedCostsByUtcDay(
+    messages,
+    new Date("2026-09-02T12:00:00.000Z"),
+  );
+
+  assert.equal(days.length, 7);
+  assert.deepEqual(days.map((day) => day.date), [
+    "2026-08-27",
+    "2026-08-28",
+    "2026-08-29",
+    "2026-08-30",
+    "2026-08-31",
+    "2026-09-01",
+    "2026-09-02",
+  ]);
+  assert.equal(days[0]!.estimatedUsd, 0, "la borne basse UTC est exclusive du jour précédent");
+  assert.equal(days[5]!.estimatedUsd, totalSessionCost(messages.slice(0, 2)));
+  assert.equal(days[6]!.estimatedUsd, totalSessionCost(messages.slice(2, 4)));
+  assert.ok(days[5]!.estimatedUsd > 0);
+  assert.ok(days[6]!.estimatedUsd > 0);
+});
+
+test("un répondant d'un tour ultérieur ne renchérit pas rétroactivement un ancien prompt", () => {
+  const firstTurn = [
+    msg({
+      id: "u-1",
+      role: "user",
+      author_id: "user",
+      content: "a".repeat(400),
+      created_at: "2026-09-01T10:00:00.000Z",
+    }),
+    msg({
+      id: "a-1",
+      author_id: "claude",
+      content: "",
+      created_at: "2026-09-01T10:00:01.000Z",
+    }),
+  ];
+  const secondTurn = [
+    msg({
+      id: "u-2",
+      role: "user",
+      author_id: "user",
+      content: "c".repeat(400),
+      created_at: "2026-09-02T10:00:00.000Z",
+    }),
+    msg({
+      id: "a-2",
+      author_id: "codex",
+      content: "",
+      created_at: "2026-09-02T10:00:01.000Z",
+    }),
+  ];
+
+  const days = aggregateEstimatedCostsByUtcDay(
+    [...firstTurn, ...secondTurn],
+    new Date("2026-09-02T12:00:00.000Z"),
+  );
+
+  assert.equal(days[5]!.estimatedUsd, 100 * AGENT_RATES.claude!.input);
+  assert.equal(days[6]!.estimatedUsd, 100 * AGENT_RATES.codex!.input);
+  assert.equal(
+    days.reduce((total, day) => total + day.estimatedUsd, 0),
+    totalSessionCost([...firstTurn, ...secondTurn]),
+  );
+  assert.deepEqual(costsByAuthor([...firstTurn, ...secondTurn]), {
+    claude: 100 * AGENT_RATES.claude!.input,
+    codex: 100 * AGENT_RATES.codex!.input,
+  });
+});
+
+test("la réponse Usage 7j est validée avant affichage", () => {
+  const days = aggregateEstimatedCostsByUtcDay(
+    [],
+    new Date("2026-09-02T12:00:00.000Z"),
+  );
+  const valid = {
+    basis: "persisted_messages_estimate_v1",
+    timezone: "UTC",
+    days,
+    totalEstimatedUsd: 0,
+  };
+
+  assert.deepEqual(parseSevenDayUsage(valid), valid);
+  assert.equal(parseSevenDayUsage({ ...valid, timezone: "local" }), null);
+  assert.equal(parseSevenDayUsage({ ...valid, days: days.slice(1) }), null);
+  assert.equal(
+    parseSevenDayUsage({ ...valid, totalEstimatedUsd: 1 }),
+    null,
+    "un total divergent ne doit pas être affiché",
+  );
+  assert.equal(
+    parseSevenDayUsage({
+      ...valid,
+      days: days.map((day, index) => index === 0 ? { ...day, estimatedUsd: -1 } : day),
+    }),
+    null,
+  );
+
+  const defaultWindow = aggregateEstimatedCostsByUtcDay([]);
+  assert.equal(defaultWindow.length, 7);
 });

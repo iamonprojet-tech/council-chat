@@ -40,6 +40,7 @@ function project(overrides = {}) {
     status: "ready",
     template_id: "kimi-web",
     path: "/tmp/boby-proj-alpha",
+    root_path: "/tmp/boby-proj-alpha",
     color: "#5b8def",
     created_at: "2026-08-15T12:00:00.000Z",
     updated_at: "2026-08-15T12:00:00.000Z",
@@ -47,14 +48,19 @@ function project(overrides = {}) {
   };
 }
 
-async function mockShell(p, { projects = [project()] } = {}) {
-  await p.route("**/api/projects", (route) =>
-    route.request().method() === "GET" ? json(route, { projects }) : route.continue());
+async function mockShell(p, { projects = [project()], conversation = CONV } = {}) {
+  const routeProjects = (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const scope = new URL(route.request().url()).searchParams.get("scope");
+    return json(route, { projects: scope === "archived" ? [] : projects });
+  };
+  await p.route("**/api/projects", routeProjects);
+  await p.route("**/api/projects?*", routeProjects);
   await p.route("**/api/conversations**", (route) => {
     const url = route.request().url();
     if (route.request().method() !== "GET") return route.continue();
-    if (/\/api\/conversations\/?(\?|$)/.test(url)) return json(route, { conversations: [CONV] });
-    if (url.includes("/api/conversations/conv-a")) return json(route, { conversation: CONV, messages: [] });
+    if (/\/api\/conversations\/?(\?|$)/.test(url)) return json(route, { conversations: [conversation] });
+    if (url.includes("/api/conversations/conv-a")) return json(route, { conversation, messages: [] });
     return route.continue();
   });
 }
@@ -123,6 +129,100 @@ describe("lot4 — tableau de bord projets", () => {
       await ctx.close();
     }
   });
+
+  it("ouvre le vrai journal Mission puis archive et restaure le même Projet", async () => {
+    const failedProject = project({
+      id: "proj-mission",
+      name: "Projet Mission Réversible",
+      status: "failed",
+    });
+    let active = [failedProject];
+    let archived = [];
+    const archiveBodies = [];
+    let restoreAttempts = 0;
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (p) => {
+        await mockShell(p, { projects: active, conversation: { ...CONV, project_id: "proj-1" } });
+        await p.route("**/api/projects?*", (route) => {
+          if (route.request().method() !== "GET") return route.continue();
+          const scope = new URL(route.request().url()).searchParams.get("scope");
+          return json(route, { projects: scope === "archived" ? archived : active });
+        });
+        await p.route("**/api/projects/proj-mission/archive", async (route) => {
+          const body = route.request().postDataJSON();
+          archiveBodies.push(body);
+          if (body.archived) {
+            active = [];
+            archived = [failedProject];
+          } else {
+            restoreAttempts += 1;
+            if (restoreAttempts === 1) {
+              return json(route, { ok: false, error: "restauration refusée" }, 409);
+            }
+            active = [failedProject];
+            archived = [];
+          }
+          return json(route, { ok: true });
+        });
+        await p.route("**/api/projects/lifecycle/proj-mission", (route) =>
+          json(route, {
+            ok: true,
+            project: failedProject,
+            last_workflow: null,
+            latest_mission: {
+              id: "engine-run-visible",
+              status: "error",
+              phase: "execute",
+              error: "driver indisponible",
+              updated_at: "2026-08-15T12:00:00.000Z",
+              log: "Préparation du workspace\nErreur moteur : driver indisponible",
+              log_truncated: false,
+            },
+          }));
+      },
+    });
+    try {
+      await openNav(page, "Projets");
+      await page.getByText("Projet Mission Réversible", { exact: true }).waitFor({ timeout: 20_000 });
+
+      await page.getByRole("button", { name: "Voir les logs", exact: true }).click();
+      const journal = page.getByRole("dialog", { name: "Journal du projet" });
+      await journal.getByText("Mission liée", { exact: true }).waitFor({ timeout: 10_000 });
+      assert.equal(
+        await journal.getByRole("region", { name: "Journal d'exécution" })
+          .evaluate((element) => document.activeElement === element),
+        true,
+      );
+      await journal.getByText("driver indisponible", { exact: true }).waitFor({ timeout: 10_000 });
+      await journal.getByText("Erreur moteur : driver indisponible", { exact: false }).waitFor({ timeout: 10_000 });
+      await journal.getByRole("button", { name: "Fermer", exact: true }).click();
+
+      await page.getByRole("button", { name: "Archiver le projet Projet Mission Réversible" }).click();
+      await page.getByRole("dialog", { name: "Confirmer l'archivage" })
+        .getByRole("button", { name: "Archiver", exact: true }).click();
+      await page.locator(".bclaude__proj").click();
+      assert.equal(
+        await page.locator(".bclaude__proj-menu").getByText("Projet Mission Réversible", { exact: true }).count(),
+        0,
+        "le sélecteur global ne doit plus proposer le projet archivé",
+      );
+      await page.locator(".bclaude__proj").click();
+      await page.getByRole("button", { name: "Projets archivés (1)", exact: true }).click();
+      await page.getByRole("button", { name: "Restaurer", exact: true }).waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Restaurer", exact: true }).click();
+      await page.getByText("restauration refusée", { exact: false }).waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Restaurer", exact: true }).click();
+      await page.getByText("1 projet affiché", { exact: false }).waitFor({ timeout: 10_000 });
+      await page.locator(".bclaude__proj").click();
+      await page.locator(".bclaude__proj-menu")
+        .getByText("Projet Mission Réversible", { exact: true })
+        .waitFor({ timeout: 10_000 });
+
+      assert.deepEqual(archiveBodies, [{ archived: true }, { archived: false }, { archived: false }]);
+    } finally {
+      await ctx.close();
+    }
+  });
 });
 
 describe("lot4 — catalogue de connecteurs", () => {
@@ -160,7 +260,7 @@ describe("lot4 — mémoire projet V2", () => {
     let reindexCalls = 0;
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
-        await mockShell(p);
+        await mockShell(p, { conversation: { ...CONV, project_id: "proj-1" } });
         await p.route("**/api/memory/v2/search**", (route) => {
           searchUrls.push(route.request().url());
           return json(route, {
@@ -212,7 +312,8 @@ describe("lot4 — dev studio", () => {
     const requests = [];
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
-        await mockShell(p);
+        await mockShell(p, { conversation: { ...CONV, project_id: "proj-1" } });
+        await p.addInitScript(() => localStorage.setItem("boby.currentProjectId", "proj-1"));
         p.on("request", (r) => requests.push(`${r.method()} ${new URL(r.url()).pathname}`));
         await p.route("**/api/engine/runs**", (route) => json(route, { ok: true, runs: [] }));
         await p.route("**/api/projects/proj-1/memory**", (route) =>

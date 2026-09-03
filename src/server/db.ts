@@ -44,6 +44,7 @@ db.exec(`
     created_at      TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at, conversation_id);
 
   CREATE TABLE IF NOT EXISTS work_orders (
     id              TEXT PRIMARY KEY,
@@ -343,6 +344,11 @@ try {
 /** True si SQLite a FTS5 (et donc memory_items_fts est utilisable). */
 export function isMemoryFtsAvailable(): boolean {
   return memoryFtsAvailable;
+}
+
+/** Injection déterministe des tests du fallback LIKE (aucun appel produit). */
+export function _setMemoryFtsAvailableForTest(available: boolean): void {
+  memoryFtsAvailable = available;
 }
 
 // --- Push subscriptions (Web Push API) ------------------------------------
@@ -762,6 +768,7 @@ db.exec(`
     workflow_plan_id   TEXT,                            -- plan structuré du council (Phase1)
     agentic_run_id     TEXT,                            -- run boucle agentique (Phase2)
     patch_proposal_id  TEXT,                            -- patch livré (Phase4)
+    access_mode        TEXT NOT NULL DEFAULT 'WRITE',   -- READ_ONLY|WRITE
     test_mode          INTEGER NOT NULL DEFAULT 0,
     error              TEXT,
     created_at         TEXT NOT NULL,
@@ -776,6 +783,7 @@ db.exec(`
 // en pause d'approbation de plan (status='awaiting_plan_approval'). Migration
 // idempotente (colonne ajoutée a posteriori, pattern workflows.payload_sha256).
 try { db.exec("ALTER TABLE engine_runs ADD COLUMN confirm_id TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE engine_runs ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'WRITE'"); } catch { /* déjà là */ }
 
 // V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
 // racine mission canonique référencée par toutes les tables d'extension.
@@ -1013,10 +1021,15 @@ export function listProjectSlugs(): string[] {
   return rows.map((r) => r.slug);
 }
 
-export function listProjects(includeArchived = false): Project[] {
-  const sql = includeArchived
+export type ProjectListScope = "active" | "archived" | "all";
+
+export function listProjects(scope: ProjectListScope | boolean = "active"): Project[] {
+  const normalized = scope === true ? "all" : scope === false ? "active" : scope;
+  const sql = normalized === "all"
     ? "SELECT * FROM projects ORDER BY updated_at DESC"
-    : "SELECT * FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC";
+    : normalized === "archived"
+      ? "SELECT * FROM projects WHERE archived_at IS NOT NULL ORDER BY updated_at DESC"
+      : "SELECT * FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC";
   return db.prepare(sql).all() as unknown as Project[];
 }
 
@@ -1083,8 +1096,13 @@ export function reconcileOrphanWorkOrderConversations(): number {
 }
 
 export function archiveProject(id: string): boolean {
-  const r = db.prepare("UPDATE projects SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
-    .run(now(), id);
+  return setProjectArchived(id, true);
+}
+
+/** Archive ou restaure sans supprimer le projet ni ses artefacts. */
+export function setProjectArchived(id: string, archived: boolean): boolean {
+  const r = db.prepare("UPDATE projects SET archived_at = ?, updated_at = ? WHERE id = ?")
+    .run(archived ? now() : null, now(), id);
   return (r.changes ?? 0) === 1;
 }
 
@@ -2992,6 +3010,7 @@ export function createMemoryItemRow(input: CreateMemoryItemInput): MemoryItem {
 export interface ListMemoryItemsFilter {
   projectId: string;
   kind?: MemoryKind;
+  sourceType?: MemorySourceType;
   /** Si omis : status active seulement. "all" pour tout récupérer. */
   status?: MemoryStatus | "all";
   limit?: number;
@@ -3009,6 +3028,10 @@ export function listMemoryItemsRow(filter: ListMemoryItemsFilter): MemoryItem[] 
   if (filter.kind) {
     where.push("kind = ?");
     args.push(filter.kind);
+  }
+  if (filter.sourceType) {
+    where.push("source_type = ?");
+    args.push(filter.sourceType);
   }
   // NaN-safe (fix audit) : `NaN ?? 200` = NaN (NaN n'est ni null ni undefined) →
   // "LIMIT NaN" interpolé = SQL invalide / 500. On retombe sur le défaut si non-fini.
@@ -3064,6 +3087,8 @@ export function searchMemoryItemsRow(input: {
   projectId: string;
   query: string;
   status?: MemoryStatus | "all";
+  kind?: MemoryKind;
+  sourceType?: MemorySourceType;
   limit?: number;
 }): MemoryItem[] {
   const limit = Math.min(Math.max(Number.isFinite(input.limit) ? (input.limit as number) : 50, 1), 200);
@@ -3072,6 +3097,10 @@ export function searchMemoryItemsRow(input: {
     input.status === "all" ? "" :
     "AND mi.status = ?";
   const statusArgs = input.status && input.status !== "all" ? [input.status] : [];
+  const kindClause = input.kind ? "AND mi.kind = ?" : "";
+  const kindArgs = input.kind ? [input.kind] : [];
+  const sourceClause = input.sourceType ? "AND mi.source_type = ?" : "";
+  const sourceArgs = input.sourceType ? [input.sourceType] : [];
 
   if (isMemoryFtsAvailable()) {
     // FTS5 match : escape les caractères réservés en wrappant en quotes.
@@ -3083,10 +3112,18 @@ export function searchMemoryItemsRow(input: {
       WHERE memory_items_fts MATCH ?
         AND mi.project_id = ?
         ${statusClause}
+        ${kindClause}
+        ${sourceClause}
       ORDER BY bm25(memory_items_fts) ASC
       LIMIT ${limit}
     `;
-    return db.prepare(sql).all(ftsQuery, input.projectId, ...statusArgs as never[]) as unknown as MemoryItem[];
+    return db.prepare(sql).all(
+      ftsQuery,
+      input.projectId,
+      ...statusArgs as never[],
+      ...kindArgs as never[],
+      ...sourceArgs as never[],
+    ) as unknown as MemoryItem[];
   }
   // Fallback LIKE — pas d'ordering pertinent, juste matchage.
   const like = `%${input.query.replace(/[%_]/g, (c) => `\\${c}`)}%`;
@@ -3095,10 +3132,19 @@ export function searchMemoryItemsRow(input: {
     WHERE mi.project_id = ?
       AND (mi.title LIKE ? ESCAPE '\\' OR mi.content LIKE ? ESCAPE '\\')
       ${statusClause}
+      ${kindClause}
+      ${sourceClause}
     ORDER BY updated_at DESC
     LIMIT ${limit}
   `;
-  return db.prepare(sql).all(input.projectId, like, like, ...statusArgs as never[]) as unknown as MemoryItem[];
+  return db.prepare(sql).all(
+    input.projectId,
+    like,
+    like,
+    ...statusArgs as never[],
+    ...kindArgs as never[],
+    ...sourceArgs as never[],
+  ) as unknown as MemoryItem[];
 }
 
 /**

@@ -16,25 +16,27 @@ test("aucun helper Docker brut ne peut contourner la lease lifecycle", () => {
   assert.doesNotMatch(runner, /command:\s*["']docker["']/);
 });
 
-test("la cage executor historique n'a plus aucun runner Docker à garder", () => {
+test("la cage executor traverse uniquement le runner lifecycle commun", () => {
   const cage = source("src/server/sandbox/executor_cage.ts");
-  assert.match(cage, /EXECUTOR_CAGE_LIFECYCLE_WIRED\s*=\s*false/);
-  // L'implémentation dormante est retirée de cette release : la garde n'a plus
-  // rien à précéder, ce qui est strictement plus fort qu'un ordre de lignes.
-  assert.doesNotMatch(cage, /deps\.runCommand|runExecutorInCage|spawn(?:Sync)?\s*\(/);
-  assert.doesNotMatch(cage, /^import .*(?:docker-sandbox|sandbox_gateway|agent-builder)/m);
+  assert.match(cage, /EXECUTOR_CAGE_LIFECYCLE_WIRED\s*=\s*true/);
+  assert.match(cage, /deps\.runSandbox \?\? runInSandbox/);
+  assert.doesNotMatch(cage, /runCli\(|execFile|\bspawn\s*\(/);
+  assert.doesNotMatch(
+    cage,
+    /\[\s*["'](?:run|create|rm|kill|start|stop|restart|connect|disconnect|build|pull|push)["']/,
+  );
 });
 
-test("aucun appel produit de la cage n'existe hors de la garde preflight", () => {
+test("preflight cage+Git précède consume, puis l'exécution passe par la cage", () => {
   const executor = source("src/server/executor.ts");
-  const gate = executor.indexOf("preflightExecutorCage(");
+  const gate = executor.indexOf("const cage = internalDeps.preflightCage");
   assert.ok(gate >= 0, "la garde preflight doit exister dans le chemin produit");
-  assert.equal([...executor.matchAll(/runExecutorInCage\(/g)].length, 0,
-    "aucun runner de cage ne doit subsister dans le chemin produit");
-  const refusal = executor.indexOf("Cage WorkOrder indisponible");
-  assert.ok(refusal > gate, "la garde doit refuser sans condition");
-  assert.ok(executor.indexOf("consumeAndCreateRun(") > refusal,
-    "le refus doit précéder la consommation one-shot de l'approbation");
+  const gitGate = executor.indexOf("preflightSandboxProject(", gate);
+  const consume = executor.indexOf("consumeAndCreateRun(", gitGate);
+  const run = executor.indexOf("internalDeps.runCage ?? runExecutorInCage", consume);
+  assert.ok(gitGate > gate && consume > gitGate,
+    "les deux préflights doivent précéder la consommation one-shot");
+  assert.ok(run > consume, "la cage doit être le runner du chemin sandbox");
 });
 
 test("les probes projet hors lifecycle restent strictement read-only", () => {

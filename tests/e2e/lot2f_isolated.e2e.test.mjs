@@ -93,6 +93,90 @@ async function switchToB(page) {
 }
 
 describe("lot2f isolé", () => {
+  it("Filesystem n'accorde rien à l'activation et restaure les scopes choisis indépendamment", async () => {
+    let enabled = false;
+    let grantedScopes = ["fs:read", "fs:write"];
+    const statePosts = [];
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (p) => {
+        await mockConversations(p);
+        await p.route("**/api/mcp/gateway/status**", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ok: true,
+            knownServers: ["filesystem"],
+            servers: [{
+              id: "filesystem",
+              connected: true,
+              enabledForConv: enabled,
+              grantedScopes,
+              tools: [
+                { name: "filesystem.read_text_file", description: "Lecture", requiredScopes: ["fs:read"] },
+                { name: "filesystem.write_file", description: "Écriture", requiredScopes: ["fs:read", "fs:write"] },
+              ],
+              call_state: "callable",
+            }],
+          }),
+        }));
+        await p.route("**/api/mcp/gateway/state", (route) => {
+          if (route.request().method() !== "POST") return route.continue();
+          const body = route.request().postDataJSON();
+          statePosts.push(body);
+          if (typeof body.enabled === "boolean") enabled = body.enabled;
+          if (Array.isArray(body.grantedScopes)) grantedScopes = [...body.grantedScopes];
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ ok: true }),
+          });
+        });
+      },
+    });
+    try {
+      await openSettingsOnA(page);
+      const panel = page.locator('[data-testid="mcp-panel"]');
+      await panel.getByRole("switch", { name: "Activer Filesystem pour cette conversation" }).click();
+      await page.locator('[data-testid="mcp-panel"][data-mutating="0"]').waitFor();
+      assert.deepEqual(statePosts[0], {
+        server: "filesystem",
+        enabled: true,
+        grantedScopes: [],
+        conversationId: "conv-a",
+      });
+
+      const read = panel.getByRole("checkbox", { name: "Accorder l’autorisation fs:read à Filesystem" });
+      const write = panel.getByRole("checkbox", { name: "Accorder l’autorisation fs:write à Filesystem" });
+      await read.click();
+      await panel.getByRole("checkbox", { name: "Retirer l’autorisation fs:read à Filesystem" }).waitFor();
+      assert.deepEqual(statePosts.at(-1).grantedScopes, ["fs:read"]);
+
+      await write.click();
+      await panel.getByRole("checkbox", { name: "Retirer l’autorisation fs:write à Filesystem" }).waitFor();
+      assert.deepEqual(statePosts.at(-1).grantedScopes, ["fs:read", "fs:write"]);
+
+      await panel.getByRole("checkbox", { name: "Retirer l’autorisation fs:read à Filesystem" }).click();
+      await panel.getByRole("checkbox", { name: "Accorder l’autorisation fs:read à Filesystem" }).waitFor();
+      assert.deepEqual(statePosts.at(-1).grantedScopes, ["fs:write"]);
+
+      await panel.getByRole("checkbox", { name: "Retirer l’autorisation fs:write à Filesystem" }).click();
+      await panel.getByRole("checkbox", { name: "Accorder l’autorisation fs:write à Filesystem" }).waitFor();
+      assert.deepEqual(statePosts.at(-1).grantedScopes, []);
+
+      await panel.getByRole("checkbox", { name: "Accorder l’autorisation fs:read à Filesystem" }).click();
+      await panel.getByRole("checkbox", { name: "Retirer l’autorisation fs:read à Filesystem" }).waitFor();
+      await page.reload({ waitUntil: "networkidle" });
+      await openSettingsOnA(page);
+      await page.getByRole("checkbox", { name: "Retirer l’autorisation fs:read à Filesystem" }).waitFor();
+      assert.equal(
+        await page.getByRole("checkbox", { name: "Accorder l’autorisation fs:write à Filesystem" }).isChecked(),
+        false,
+      );
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("POST succès libère les contrôles", async () => {
     let enabled = false;
     const { ctx, page } = await harness.newPage({

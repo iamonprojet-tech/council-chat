@@ -92,13 +92,13 @@ export class GrokApiConnector implements Connector {
           name: this.displayName,
           model: `grok-build (Grok CLI xAI, reasoning ${REASONING})`,
         }),
+        signal: req.signal,
       },
     };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const { prompt } = handle.internal as { prompt: string };
-    const promptPath = await createGrokPromptFile(prompt);
+    const promptPath = await createGrokPromptFile((handle.internal as { prompt: string }).prompt);
     try {
       // cwd = tmpdir : participant de chat pur (pas d'accès projet).
       // Le prompt passe par un fichier privé éphémère : la CLI Grok 0.2.112
@@ -110,6 +110,7 @@ export class GrokApiConnector implements Connector {
           cwd: tmpdir(),
           timeoutMs: 120_000,
           env: safeEnv(ENV_PROFILES.grok),
+          signal: (handle.internal as { signal?: AbortSignal }).signal,
         },
       )) {
         if (chunk) yield { delta: chunk };

@@ -276,12 +276,14 @@ function emitFakeCoverageReports(root: string, args: string[], hits = 1): void {
   assert.ok(reportDirArg);
   const backend = join(reportDirArg.slice("--reports-dir=".length), "coverage-final.json");
   const ui = args[args.indexOf("--ui-report") + 1]!;
+  const supplemental = args[args.indexOf("--supplemental-report") + 1]!;
   const python = args[args.indexOf("--python-report") + 1]!;
   const shell = args[args.indexOf("--shell-report") + 1]!;
   const sourcePath = join(root, "src/value.ts");
   const item = istanbulItem(sourcePath, hits);
   writeJson(backend, { [sourcePath]: item });
   writeJson(ui, { [sourcePath]: item });
+  writeJson(supplemental, { [sourcePath]: item });
   const py = join(root, "classroom/scripts/value.py");
   const pythonFiles = readFileSync(py, { flag: "r" })
     ? {
@@ -1379,10 +1381,12 @@ test("CLI, arguments, environnement et rapport Python sont stricts", () => {
   assert.equal(env.NODE_ENV, "test");
   assert.equal(env.BOBY_BUILD_DOCKER_HOST, buildHost);
   assert.deepEqual(parseCoverageSuiteArgs([
-    "--ui-report", "/tmp/ui.json", "--python-report", "/tmp/py.json",
+    "--ui-report", "/tmp/ui.json", "--supplemental-report", "/tmp/supplemental.json",
+    "--python-report", "/tmp/py.json",
     "--shell-report", "/tmp/sh.json", "--home", "/tmp/home",
   ]), {
-    uiReport: "/tmp/ui.json", pythonReport: "/tmp/py.json",
+    uiReport: "/tmp/ui.json", supplementalReport: "/tmp/supplemental.json",
+    pythonReport: "/tmp/py.json",
     shellReport: "/tmp/sh.json", home: "/tmp/home",
   });
   assert.throws(() => parseCoverageSuiteArgs(["--ui-report"]), /usage/);
@@ -1398,11 +1402,13 @@ test("CLI, arguments, environnement et rapport Python sont stricts", () => {
   const gateEnv = sanitizedCoverageGateEnv("/tmp/gate-home", {
     PATH: "/bin", E2B_API_KEY: "secret", NODE_V8_COVERAGE: "/secret/coverage",
     BOBY_BUILD_DOCKER_HOST: buildHost,
+    BOBY_SHELL_COVERAGE_IMAGE: "sha256:" + "3".repeat(64),
   });
   assert.equal(gateEnv.PATH, "/bin");
   assert.equal("E2B_API_KEY" in gateEnv, false);
   assert.equal("NODE_V8_COVERAGE" in gateEnv, false);
   assert.equal(gateEnv.BOBY_BUILD_DOCKER_HOST, buildHost);
+  assert.equal(gateEnv.BOBY_SHELL_COVERAGE_IMAGE, "sha256:" + "3".repeat(64));
   const chromiumRoot = mkdtempSync(join(tmpdir(), "boby-chromium-fixture-"));
   scratch.push(chromiumRoot);
   const chromiumFixture = join(chromiumRoot, "chromium");
@@ -1448,12 +1454,13 @@ test("CLI, arguments, environnement et rapport Python sont stricts", () => {
   assert.match(success.stdout, /DIFF_COVERAGE_PASS 100\.00%/);
 });
 
-test("suite de couverture orchestre exactement les six campagnes avec environnement sûr", () => {
+test("suite de couverture orchestre exactement les sept campagnes avec environnement sûr", () => {
   const root = mkdtempSync(join(tmpdir(), "boby-suite-test-"));
   scratch.push(root);
   const calls: Array<{ command: string; args: string[]; env: NodeJS.ProcessEnv }> = [];
   runCoverageSuite({
     home: join(root, "home"), uiReport: join(root, "ui.json"),
+    supplementalReport: join(root, "supplemental.json"),
     pythonReport: join(root, "python.json"), shellReport: join(root, "shell.json"),
   }, {
     cwd: root,
@@ -1469,12 +1476,15 @@ test("suite de couverture orchestre exactement les six campagnes avec environnem
     ["npm", "test"],
     [process.execPath, "tests/live/security-index-gate-coverage.mjs"],
     ["npm", "run", "test:e2e"],
+    [process.execPath, "--import", "./tests/server/istanbul-process-loader.mjs",
+      "tests/server/istanbul-process-runner.mjs", "--out", join(root, "supplemental.json")],
     ["python3", "scripts/python-coverage-runner.py", "--out", join(root, "python.json")],
     [process.execPath, "scripts/shell-coverage-runner.mjs", "--out", join(root, "shell.json")],
   ]);
   assert.ok(calls.every((call) => !("E2B_API_KEY" in call.env)));
   assert.throws(() => runCoverageSuite({
     home: join(root, "home-2"), uiReport: join(root, "ui-2.json"),
+    supplementalReport: join(root, "supplemental-2.json"),
     pythonReport: join(root, "python-2.json"), shellReport: join(root, "shell-2.json"),
   }, {
     cwd: root,
@@ -1499,15 +1509,18 @@ test("orchestrateur exact utilise un dossier frais, lie les rapports et conserve
       const reportDirArg = args.find((arg) => arg.startsWith("--reports-dir="))!;
       const backend = join(reportDirArg.slice("--reports-dir=".length), "coverage-final.json");
       const uiIndex = args.indexOf("--ui-report");
+      const supplementalIndex = args.indexOf("--supplemental-report");
       const pythonIndex = args.indexOf("--python-report");
       const shellIndex = args.indexOf("--shell-report");
       const ui = args[uiIndex + 1]!;
+      const supplemental = args[supplementalIndex + 1]!;
       const python = args[pythonIndex + 1]!;
       const shell = args[shellIndex + 1]!;
       const sourcePath = join(root, "src/value.ts");
       const item = istanbulItem(sourcePath);
       writeJson(backend, { [sourcePath]: item });
       writeJson(ui, { [sourcePath]: item });
+      writeJson(supplemental, { [sourcePath]: item });
       const py = join(root, "classroom/scripts/value.py");
       writeJson(python, {
         version: 1,
@@ -1658,6 +1671,7 @@ test("orchestrateur exact : racine implicite, chromium résolu par env et sortie
       const sourcePath = join(root, "src/value.ts");
       writeJson(backend, { [sourcePath]: istanbulItem(sourcePath) });
       writeJson(args[args.indexOf("--ui-report") + 1]!, { [sourcePath]: istanbulItem(sourcePath) });
+      writeJson(args[args.indexOf("--supplemental-report") + 1]!, { [sourcePath]: istanbulItem(sourcePath) });
       writeJson(args[args.indexOf("--python-report") + 1]!, { version: 1, files: {} });
       writeJson(args[args.indexOf("--shell-report") + 1]!, { version: 1, files: {} });
       return { status: 0 };

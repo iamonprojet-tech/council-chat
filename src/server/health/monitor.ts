@@ -20,7 +20,7 @@ import {
   getSetting,
 } from "../db.ts";
 import { log } from "../logger.ts";
-import { listConnectors, isEnabled } from "../connectors/registry.ts";
+import { connectorInfo, listConnectors, isEnabled } from "../connectors/registry.ts";
 import type { Connector } from "../connectors/types.ts";
 import { notifyInfo, isTelegramReady } from "../telegram/notify.ts";
 import { repairConnector, getRepairAttempts } from "./repair.ts";
@@ -77,30 +77,52 @@ export function getCheckIntervalMs(): number {
   return settingSec * 1000;
 }
 
-async function checkOne(c: Connector): Promise<{
+export async function checkConnectorForMonitor(c: Connector): Promise<{
   status: "ok" | "degraded" | "down";
   latency_ms: number;
   error: string | null;
 }> {
   const t0 = Date.now();
+  let timer: NodeJS.Timeout | null = null;
   try {
     const result = await Promise.race([
-      c.healthCheck(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("healthCheck timeout")), HEALTH_TIMEOUT_MS),
-      ),
+      connectorInfo(c, true).then((info) => info.health),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("healthCheck timeout")), HEALTH_TIMEOUT_MS);
+      }),
     ]);
     const latency = Date.now() - t0;
-    if (result.ok) return { status: "ok", latency_ms: latency, error: null };
+    if (
+      result?.ok &&
+      result.available === true &&
+      result.authenticated === true &&
+      result.inference_tested === true &&
+      result.failed !== true
+    ) {
+      return { status: "ok", latency_ms: latency, error: null };
+    }
+    if (
+      result?.available === true &&
+      result.inference_tested !== true &&
+      result.failed !== true
+    ) {
+      return {
+        status: "degraded",
+        latency_ms: latency,
+        error: "disponible, inférence non testée",
+      };
+    }
     return {
       status: "down",
       latency_ms: latency,
-      error: result.detail?.slice(0, 200) ?? "down",
+      error: result?.detail?.slice(0, 200) ?? "down",
     };
   } catch (err) {
     const latency = Date.now() - t0;
     const msg = err instanceof Error ? err.message : String(err);
     return { status: "down", latency_ms: latency, error: msg.slice(0, 200) };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -127,7 +149,7 @@ async function runCycle(): Promise<void> {
   );
 
   for (const c of connectors) {
-    const r = await checkOne(c);
+    const r = await checkConnectorForMonitor(c);
     insertConnectorHealth({
       connector_id: c.id,
       status: r.status,

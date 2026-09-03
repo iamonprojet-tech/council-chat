@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,6 +10,8 @@ import {
   stripMcpPrefix,
 } from "./cli_driver.ts";
 import type { OpenAITool } from "../connectors/openrouter_base.ts";
+import { setSetting } from "../db.ts";
+import type { SandboxRunOptions, SandboxRunResult } from "../jobs/docker-sandbox.ts";
 
 test("stripMcpPrefix retire mcp__boby__ et laisse le reste intact", () => {
   assert.equal(stripMcpPrefix("mcp__boby__tavily__search"), "tavily__search");
@@ -218,4 +220,303 @@ test("ClaudeCliToolDriver : tools=[] ⇒ appel non-agentique (pas de MCP, garde 
 test("ClaudeCliToolDriver : model par défaut = opus (Max)", () => {
   const d = new ClaudeCliToolDriver({ cli: "x" });
   assert.equal(d.model, "opus");
+});
+
+function sandboxResult(overrides: Partial<SandboxRunResult> = {}): SandboxRunResult {
+  return {
+    exitCode: 0,
+    signal: null,
+    error: null,
+    timedOut: false,
+    cancelled: false,
+    transportUnknown: false,
+    transportUnknownKind: null,
+    stdout: "",
+    stderr: "",
+    invocation: "docker run [redacted]",
+    ...overrides,
+  };
+}
+
+test("containment requis : tools=[] passe par la cage rootless RO, jamais par le CLI hôte", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  let received: SandboxRunOptions | null = null;
+  let terminalResultAborted = false;
+  try {
+    const driver = new ClaudeCliToolDriver({
+      cli: "/chemin/hote/interdit",
+      sourceEnv: {
+        ANTHROPIC_API_KEY: "test-provider-key",
+        BOBY_SANDBOX_GATEWAY_KEY_DIR: "/trusted/gateway-keys",
+        BOBY_SANDBOX_GW_MAX_REQUESTS: "-1",
+      },
+      sandboxRunner: async (opts) => {
+        received = opts;
+        opts.onStdout?.('{"type":"result","result":"objectif terminé"}\n');
+        terminalResultAborted = opts.signal?.aborted === true;
+        return sandboxResult({ stdout: '{"type":"result","result":"objectif terminé"}\n' });
+      },
+    });
+    const result = await driver.complete([{ role: "user", content: "objectif" }], []);
+    assert.equal(result.content, "objectif terminé");
+    const options = received as SandboxRunOptions | null;
+    assert.ok(options);
+    assert.equal(options.command, "claude");
+    assert.equal(options.workspaceMode, "ro");
+    assert.equal(options.noSudo, true);
+    assert.equal(options.requireRootless, true);
+    assert.equal(options.user, "rootless");
+    assert.equal(options.egressGateway?.provider, "anthropic");
+    assert.equal(options.egressGateway?.apiKey, "test-provider-key");
+    assert.equal(options.egressGateway?.maxRequests, 200);
+    assert.equal(terminalResultAborted, false, "un résultat final doit laisser la cage finir naturellement");
+    assert.doesNotMatch(options.args.join(" "), /mcp-config|objectif|test-provider-key/);
+    assert.equal(existsSync(options.worktreePath), false, "workspace de transport nettoyé");
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+  }
+});
+
+test("containment requis : un résultat texte suivi d'une sortie non nulle reste un échec", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  try {
+    const driver = new ClaudeCliToolDriver({
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async (opts) => {
+        opts.onStdout?.('{"type":"result","result":"FAUX_SUCCES"}\n');
+        return sandboxResult({
+          exitCode: 42,
+          stdout: '{"type":"result","result":"FAUX_SUCCES"}\n',
+          stderr: "provider failed",
+        });
+      },
+    });
+    await assert.rejects(
+      driver.complete([{ role: "user", content: "objectif" }], []),
+      /cage CLI terminée sans succès.*code 42/,
+    );
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+  }
+});
+
+test("containment requis : tool_use est capturé puis la cage est annulée et nettoyée", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  let config: unknown = null;
+  let specs: unknown = null;
+  let serverPresent = false;
+  let internallyAborted = false;
+  let cageArgs: readonly string[] = [];
+  try {
+    const driver = new ClaudeCliToolDriver({
+      sourceEnv: {
+        ANTHROPIC_API_KEY: "test-provider-key",
+        BOBY_SANDBOX_GATEWAY_KEY_DIR: "/trusted/gateway-keys",
+      },
+      sandboxRunner: async (opts) => {
+        cageArgs = opts.args;
+        config = JSON.parse(readFileSync(join(opts.worktreePath, "mcp-config.json"), "utf8"));
+        specs = JSON.parse(readFileSync(join(opts.worktreePath, "specs.json"), "utf8"));
+        serverPresent = existsSync(join(opts.worktreePath, "mcp_tool_server.ts"));
+        opts.onStdout?.(
+          '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"mcp__boby__tavily__search","input":{"query":"boby"}}]}}\n',
+        );
+        internallyAborted = opts.signal?.aborted === true;
+        return sandboxResult({ cancelled: true, signal: "SIGTERM" });
+      },
+    });
+    const result = await driver.complete([{ role: "user", content: "cherche" }], TOOLS);
+    assert.equal(result.finish_reason, "tool_calls");
+    assert.equal(result.tool_calls[0].name, "tavily__search");
+    assert.equal(internallyAborted, true);
+    assert.equal(serverPresent, true);
+    assert.ok(cageArgs.includes("/workspace/mcp-config.json"));
+    assert.doesNotMatch(cageArgs.join(" "), /boby-agentic-cli-/);
+    assert.deepEqual(specs, [TOOLS[0].function]);
+    assert.deepEqual(config, {
+      mcpServers: {
+        boby: {
+          command: "node",
+          args: ["/workspace/mcp_tool_server.ts", "/workspace/specs.json"],
+        },
+      },
+    });
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+  }
+});
+
+test("containment requis ferme avant le runner sans clé fournisseur", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  let called = false;
+  try {
+    const driver = new ClaudeCliToolDriver({
+      sourceEnv: {},
+      sandboxRunner: async () => {
+        called = true;
+        return sandboxResult();
+      },
+    });
+    await assert.rejects(
+      driver.complete([{ role: "user", content: "objectif" }], []),
+      /egress containment requis mais non vérifié.*ANTHROPIC_API_KEY absente/,
+    );
+    assert.equal(called, false);
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+  }
+});
+
+test("containment requis ne livre pas une action si le transport Docker est inconnu", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  try {
+    const driver = new ClaudeCliToolDriver({
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async (opts) => {
+        opts.onStdout?.(
+          '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__boby__tavily__search","input":{}}]}}\n',
+        );
+        return sandboxResult({
+          cancelled: true,
+          transportUnknown: true,
+          transportUnknownKind: "docker-command-unknown",
+        });
+      },
+    });
+    await assert.rejects(
+      driver.complete([{ role: "user", content: "cherche" }], TOOLS),
+      /transport Docker non prouvé/,
+    );
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+  }
+});
+
+test("containment requis respecte le répertoire de transport configuré", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  const root = mkdtempSync(join(tmpdir(), "boby-contained-root-"));
+  let receivedWorkspace = "";
+  try {
+    const driver = new ClaudeCliToolDriver({
+      sourceEnv: {
+        ANTHROPIC_API_KEY: "test-provider-key",
+        BOBY_AGENTIC_SANDBOX_INPUT_DIR: `  ${root}  `,
+      },
+      sandboxRunner: async (opts) => {
+        receivedWorkspace = opts.worktreePath;
+        return sandboxResult({
+          stdout: '{"type":"result","result":"ok configuré"}',
+        });
+      },
+    });
+    const result = await driver.complete([{ role: "user", content: "objectif" }], []);
+    assert.equal(result.content, "ok configuré");
+    assert.equal(receivedWorkspace.startsWith(`${root}/boby-agentic-cli-`), true);
+    assert.equal(existsSync(receivedWorkspace), false, "workspace possédé nettoyé");
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("containment requis propage abort, timeout et erreur du runner", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  try {
+    const aborted = new AbortController();
+    aborted.abort();
+    const abortDriver = new ClaudeCliToolDriver({
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async () => sandboxResult(),
+    });
+    await assert.rejects(
+      abortDriver.complete([{ role: "user", content: "objectif" }], [], aborted.signal),
+      /driver CLI aborté/,
+    );
+
+    const timeoutDriver = new ClaudeCliToolDriver({
+      timeoutMs: 17,
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async () => sandboxResult({ timedOut: true }),
+    });
+    await assert.rejects(
+      timeoutDriver.complete([{ role: "user", content: "objectif" }], []),
+      /driver CLI: timeout 17ms/,
+    );
+
+    const runnerError = new Error("runner cassé");
+    const errorDriver = new ClaudeCliToolDriver({
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async () => sandboxResult({ error: runnerError }),
+    });
+    await assert.rejects(
+      errorDriver.complete([{ role: "user", content: "objectif" }], []),
+      (error: unknown) => error === runnerError,
+    );
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+  }
+});
+
+test("containment requis refuse une cage muette avec preuve causale connue", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  try {
+    const driver = new ClaudeCliToolDriver({
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async () => sandboxResult({ stderr: "aucun événement terminal" }),
+    });
+    await assert.rejects(
+      driver.complete([{ role: "user", content: "objectif" }], []),
+      /sans sortie exploitable: aucun événement terminal/,
+    );
+  } finally {
+    setSetting("sandbox.egress.enabled", "0");
+  }
+});
+
+test("containment requis normalise les sorties rares sans livrer un faux succès", async () => {
+  setSetting("sandbox.egress.enabled", "1");
+  const previousCwd = process.cwd();
+  const root = mkdtempSync(join(tmpdir(), "boby-contained-rare-"));
+  try {
+    process.chdir(root);
+    const productionDriver = new ClaudeCliToolDriver({
+      sourceEnv: { NODE_ENV: "production", ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async (opts) => {
+        opts.onStdout?.("json invalide\n");
+        return sandboxResult({
+          stdout: '{"type":"result","result":"sortie de secours"}\n',
+        });
+      },
+    });
+    assert.equal(
+      (await productionDriver.complete([{ role: "user", content: "objectif" }], [])).content,
+      "sortie de secours",
+    );
+
+    const unknownTransport = new ClaudeCliToolDriver({
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async () => sandboxResult({ transportUnknown: true }),
+    });
+    await assert.rejects(
+      unknownTransport.complete([{ role: "user", content: "objectif" }], []),
+      /transport Docker non prouvé \(inconnu\)/,
+    );
+
+    const signalled = new ClaudeCliToolDriver({
+      sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
+      sandboxRunner: async () => sandboxResult({
+        exitCode: 9,
+        signal: "SIGTERM",
+        cancelled: true,
+      }),
+    });
+    await assert.rejects(
+      signalled.complete([{ role: "user", content: "objectif" }], []),
+      /signal SIGTERM, annulée/,
+    );
+  } finally {
+    process.chdir(previousCwd);
+    setSetting("sandbox.egress.enabled", "0");
+    rmSync(root, { recursive: true, force: true });
+  }
 });

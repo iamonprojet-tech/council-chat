@@ -3,6 +3,7 @@ import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "./kill_switc
 import {
   assertSecureMcpExternalServerAuthTransport,
   getMcpExternalServer,
+  hasUsableMcpExternalAuthToken,
   toMcpExternalServerId,
   type MCPExternalServerRow,
 } from "./registry_table.ts";
@@ -26,6 +27,7 @@ export function isExternalMcpCallable(ext: MCPExternalServerRow): boolean {
   if (!mcpExternalRoutesEnabled()) return false;
   if (ext.install_status !== "ready") return false;
   if (!isMcpLastSeenFresh(ext.last_seen)) return false;
+  if (ext.auth_token_b64 !== null && !hasUsableMcpExternalAuthToken(ext)) return false;
   try {
     assertSecureMcpExternalServerAuthTransport(ext);
   } catch {

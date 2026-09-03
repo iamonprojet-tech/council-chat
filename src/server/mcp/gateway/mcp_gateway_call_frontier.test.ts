@@ -192,4 +192,3 @@ test("une confirmation approuvée dont l'échéance est illisible n'est pas cons
     assert.equal(_mcpExternalDispatchAttempts(), 0);
   });
 });
-

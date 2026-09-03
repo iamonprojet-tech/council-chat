@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
@@ -18,7 +18,8 @@ import {
   EyeOff,
   Filter,
   ArrowUpDown,
-  Archive
+  Archive,
+  RotateCcw
 } from "lucide-react";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -31,8 +32,13 @@ const STATUS_LABELS: Record<string, string> = {
   cancelled: "Annulé par le juge",
 };
 
-export function ProjectDashboard(): React.ReactElement {
+interface ProjectDashboardProps {
+  onArchiveStateChanged?: (projectId: string, archived: boolean) => void | Promise<void>;
+}
+
+export function ProjectDashboard(props: ProjectDashboardProps = {}): React.ReactElement {
   const [projects, setProjects] = useState<ProjectV2[]>([]);
+  const [archivedProjects, setArchivedProjects] = useState<ProjectV2[]>([]);
   const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [showLaunchModal, setShowLaunchModal] = useState(false);
@@ -42,7 +48,11 @@ export function ProjectDashboard(): React.ReactElement {
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showTests, setShowTests] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailRequest, setDetailRequest] = useState<{
+    id: string;
+    view: "details" | "logs";
+  } | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | ProjectV2["status"]>("all");
   const [sortBy, setSortBy] = useState<"recent" | "oldest" | "name">("recent");
   const [pendingArchive, setPendingArchive] = useState<ProjectV2 | null>(null);
@@ -76,12 +86,14 @@ export function ProjectDashboard(): React.ReactElement {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [projRes, tempRes] = await Promise.all([
-        api.listProjects(),
+      const [projRes, archivedRes, tempRes] = await Promise.all([
+        api.listProjects("active"),
+        api.listProjects("archived"),
         api.listProjectTemplates()
       ]);
       // Note: api.listProjects returns Project[], but we expect ProjectV2 features from Kimi backend
       setProjects((projRes.projects as unknown as ProjectV2[]) || []);
+      setArchivedProjects((archivedRes.projects as unknown as ProjectV2[]) || []);
       setTemplates(tempRes.templates || []);
     } catch (e) {
       console.error("Failed to fetch projects/templates:", e);
@@ -139,12 +151,24 @@ export function ProjectDashboard(): React.ReactElement {
   // patches, ni ses ordres de travail. La suppression définitive passe par
   // scripts/purge-test-projects.mjs, sous contrôle humain.
   const handleArchive = async (project: ProjectV2) => {
-    const res = await api.archiveProject(project.id);
+    const res = await api.archiveProject(project.id, true);
     if (!isApiOk(res)) {
       setLaunchError(formatApiError(`Archivage de « ${project.name} »`, res));
+    } else {
+      await props.onArchiveStateChanged?.(project.id, true);
     }
     setPendingArchive(null);
-    fetchData();
+    await fetchData();
+  };
+
+  const handleRestore = async (project: ProjectV2) => {
+    const res = await api.archiveProject(project.id, false);
+    if (!isApiOk(res)) {
+      setLaunchError(formatApiError(`Restauration de « ${project.name} »`, res));
+    } else {
+      await props.onArchiveStateChanged?.(project.id, false);
+    }
+    await fetchData();
   };
 
   const getStatusIcon = (status: ProjectV2["status"]) => {
@@ -173,7 +197,14 @@ export function ProjectDashboard(): React.ReactElement {
           </h1>
           <p className="text-muted text-sm">Gérez le cycle de vie de vos prototypes et déploiements.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            className="btn flex items-center gap-2"
+            onClick={() => setShowArchived((v) => !v)}
+            aria-pressed={showArchived}
+          >
+            <Archive size={16} /> Projets archivés ({archivedProjects.length})
+          </button>
           <button
             className="btn flex items-center gap-2"
             onClick={() => setShowTests((v) => !v)}
@@ -306,7 +337,7 @@ export function ProjectDashboard(): React.ReactElement {
                   l'app, elle n'a jamais ouvert d'onglet (audit UI #2). */}
               <button
                 className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
-                onClick={() => setDetailId(project.id)}
+                onClick={() => setDetailRequest({ id: project.id, view: "details" })}
               >
                 Voir détails <Info size={12} />
               </button>
@@ -317,7 +348,7 @@ export function ProjectDashboard(): React.ReactElement {
                       Le détail porte l'étape fautive et son message. */}
                   <button
                     className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
-                    onClick={() => setDetailId(project.id)}
+                    onClick={() => setDetailRequest({ id: project.id, view: "logs" })}
                   >
                     <AlertCircle size={12} /> Voir les logs
                   </button>
@@ -338,6 +369,34 @@ export function ProjectDashboard(): React.ReactElement {
           </div>
         ))}
       </div>
+
+      {showArchived && (
+        <section className="space-y-3" aria-label="Projets archivés">
+          <h2 className="text-lg font-semibold">Projets archivés</h2>
+          {archivedProjects.length === 0 ? (
+            <p className="text-sm text-muted">Aucun projet archivé.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {archivedProjects.map((project) => (
+                <div key={project.id} className="bg-panel border border-border rounded-xl p-4 flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-sm truncate" title={project.name}>{project.name}</div>
+                    <div className="text-xs text-muted">
+                      {getStatusLabel(project.status)} · archivé
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn--sm inline-flex items-center gap-2"
+                    onClick={() => void handleRestore(project)}
+                  >
+                    <RotateCcw size={13} /> Restaurer
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {pendingArchive && (
         <div
@@ -367,12 +426,13 @@ export function ProjectDashboard(): React.ReactElement {
         </div>
       )}
 
-      {detailId && (
+      {detailRequest && (
         <ProjectDetail
-          projectId={detailId}
+          projectId={detailRequest.id}
+          view={detailRequest.view}
           statusLabel={getStatusLabel}
           onUpdated={fetchData}
-          onClose={() => setDetailId(null)}
+          onClose={() => setDetailRequest(null)}
         />
       )}
 
@@ -528,6 +588,15 @@ interface WorkflowStep {
 interface DetailState {
   project: ProjectV2 | null;
   workflow: { id: string; title: string; status: string; goal: string } | null;
+  latestMission: {
+    id: string;
+    status: string;
+    phase: string | null;
+    error: string | null;
+    updated_at: string;
+    log: string | null;
+    log_truncated: boolean;
+  } | null;
   steps: WorkflowStep[];
   error: string | null;
   loading: boolean;
@@ -541,14 +610,17 @@ interface DetailState {
  */
 function ProjectDetail(props: {
   projectId: string;
+  view: "details" | "logs";
   statusLabel: (s: ProjectV2["status"]) => string;
   onUpdated: () => void | Promise<void>;
   onClose: () => void;
 }): React.ReactElement {
   const [refreshTick, setRefreshTick] = useState(0);
+  const logRef = useRef<HTMLElement | null>(null);
   const [state, setState] = useState<DetailState>({
     project: null,
     workflow: null,
+    latestMission: null,
     steps: [],
     error: null,
     loading: true,
@@ -563,6 +635,7 @@ function ProjectDetail(props: {
         setState({
           project: null,
           workflow: null,
+          latestMission: null,
           steps: [],
           error: res.error ?? "Projet introuvable.",
           loading: false,
@@ -576,22 +649,35 @@ function ProjectDetail(props: {
         if (cancelled) return;
         steps = stepsRes.steps ?? [];
       }
-      setState({ project: res.project, workflow, steps, error: null, loading: false });
+      setState({
+        project: res.project,
+        workflow,
+        latestMission: res.latest_mission ?? null,
+        steps,
+        error: null,
+        loading: false,
+      });
     })();
     return () => { cancelled = true; };
   }, [props.projectId, refreshTick]);
+
+  useEffect(() => {
+    if (props.view === "logs" && !state.loading) logRef.current?.focus();
+  }, [props.view, state.loading]);
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Détails du projet"
+      aria-label={props.view === "logs" ? "Journal du projet" : "Détails du projet"}
     >
       <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
         <div className="p-6 border-b border-border flex justify-between items-center gap-4">
           <h3 className="text-xl font-semibold min-w-0 truncate">
-            {state.project?.name ?? "Détails du projet"}
+            {state.project
+              ? `${props.view === "logs" ? "Logs — " : ""}${state.project.name}`
+              : "Détails du projet"}
           </h3>
           <button className="text-muted hover:text-text shrink-0" onClick={props.onClose} aria-label="Fermer">×</button>
         </div>
@@ -627,21 +713,56 @@ function ProjectDetail(props: {
             </dl>
           )}
 
-          {/* P1 #25 — l'étape fautive remonte EN TÊTE du détail : sans ça, il
-              fallait dérouler tout le workflow pour trouver la cause. */}
-          {state.steps.some((s) => s.status === "failed" || s.error) && (
-            <div className="note note--warn" role="alert">
-              <strong>Cause de l'échec</strong>
-              {state.steps
-                .filter((s) => s.status === "failed" || s.error)
-                .slice(0, 3)
-                .map((s) => (
-                  <div key={s.id} className="text-sm mt-1">
-                    Étape {s.step_index + 1} — <span className="mono">{s.tool_id}</span>
-                    {s.error && <div className="text-xs mt-0.5">{s.error}</div>}
+          {(state.latestMission || state.steps.some((s) => s.status === "failed" || s.error) || props.view === "logs") && (
+            <section
+              ref={logRef}
+              tabIndex={-1}
+              aria-label="Journal d'exécution"
+              className="space-y-3 outline-none focus:ring-2 focus:ring-accent/50 rounded-xl"
+            >
+              <h4 className="text-[10px] font-bold uppercase text-muted">Journal d'exécution</h4>
+              {state.latestMission && (
+                <div className={state.latestMission.error ? "note note--warn" : "border border-border rounded-xl p-3"}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>Mission liée</strong>
+                    <span className="text-[10px] font-semibold uppercase">
+                      {state.latestMission.status}
+                      {state.latestMission.phase ? ` · ${state.latestMission.phase}` : ""}
+                    </span>
                   </div>
-                ))}
-            </div>
+                  <div className="text-xs text-muted mono mt-1">Run {state.latestMission.id}</div>
+                  {state.latestMission.error && (
+                    <div className="text-sm text-red mt-2" role="alert">{state.latestMission.error}</div>
+                  )}
+                  {state.latestMission.log && (
+                    <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-3 text-xs">
+                      {state.latestMission.log_truncated ? "… journal tronqué aux 4 000 derniers caractères\n" : ""}
+                      {state.latestMission.log}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {/* P1 #25 — l'étape fautive remonte EN TÊTE du détail : sans ça,
+                  il fallait dérouler tout le workflow pour trouver la cause. */}
+              {state.steps.some((s) => s.status === "failed" || s.error) && (
+                <div className="note note--warn" role="alert">
+                  <strong>Cause de l'échec du workflow</strong>
+                  {state.steps
+                    .filter((s) => s.status === "failed" || s.error)
+                    .slice(0, 3)
+                    .map((s) => (
+                      <div key={s.id} className="text-sm mt-1">
+                        Étape {s.step_index + 1} — <span className="mono">{s.tool_id}</span>
+                        {s.error && <div className="text-xs mt-0.5">{s.error}</div>}
+                      </div>
+                    ))}
+                </div>
+              )}
+              {!state.latestMission && !state.steps.some((s) => s.status === "failed" || s.error) && (
+                <div className="text-muted text-sm">Aucune trace d'exécution enregistrée.</div>
+              )}
+            </section>
           )}
 
           {state.workflow && (
@@ -679,8 +800,8 @@ function ProjectDetail(props: {
             </div>
           )}
 
-          {state.project && !state.workflow && !state.loading && (
-            <div className="text-muted text-sm">Aucun workflow lié à ce projet.</div>
+          {state.project && !state.workflow && !state.latestMission && !state.loading && (
+            <div className="text-muted text-sm">Aucun workflow ni Mission lié à ce projet.</div>
           )}
         </div>
       </div>

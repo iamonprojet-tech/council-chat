@@ -167,8 +167,35 @@ describe("runAgenticDirectTurn", () => {
       assert.equal(response.json().status, "aborted");
       assert.equal(response.json().decision, "denied");
       assert.equal(response.json().run_id, paused.id);
+      assert.deepEqual(response.json().approval_receipt, {
+        run_id: paused.id,
+        tool_id: "danger.coverage_delete",
+        decision: "denied",
+        status: "aborted",
+      });
       assert.equal(getRun(paused.id)?.status, "aborted");
       assert.equal(getRun(paused.id)?.confirm_id, null);
+      assert.equal(getRun(paused.id)?.pending_tool_id, null);
+
+      // Un refresh du panneau relit le reçu depuis la trace persistée du même
+      // run terminal ; il ne dépend pas du state React créé par le POST.
+      const listing = await app.inject({
+        method: "GET",
+        url: "/api/agentic/runs",
+        headers: { "x-boby-user": "bibi" },
+      });
+      assert.equal(listing.statusCode, 200, listing.body);
+      const terminal = listing.json().runs.find((candidate: { id: string }) => candidate.id === paused.id);
+      assert.deepEqual(terminal.approval_receipt, response.json().approval_receipt);
+
+      const detail = await app.inject({
+        method: "GET",
+        url: `/api/agentic/runs/${paused.id}`,
+        headers: { "x-boby-user": "bibi" },
+      });
+      assert.equal(detail.statusCode, 200, detail.body);
+      assert.ok(detail.json().events.some((event: { fn_name: string; tool_id: string | null }) =>
+        event.fn_name === "human_approval" && event.tool_id === "danger.coverage_delete"));
     } finally {
       setAutonomyHalt(false, "coverage-test");
       await app.close();
