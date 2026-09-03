@@ -12,8 +12,52 @@ import {
   agyMeetsMinVersion,
   buildGeminiCliArgs,
   classifyAgyModelList,
+  classifyGeminiProviderError,
+  geminiChildEnv,
   parseAgyModelIds,
 } from "./gemini-cli.ts";
+
+test("Gemini proxy optionnel : absence, schémas valides et invalide", () => {
+  const previous = process.env.GEMINI_PROXY_URL;
+  try {
+    delete process.env.GEMINI_PROXY_URL;
+    assert.equal(geminiChildEnv({ PATH: "/bin" }).HTTPS_PROXY, undefined);
+    process.env.GEMINI_PROXY_URL = "socks5h://proxy.example:1080";
+    const env = geminiChildEnv({ PATH: "/bin" });
+    assert.equal(env.HTTPS_PROXY, process.env.GEMINI_PROXY_URL);
+    assert.equal(env.ALL_PROXY, process.env.GEMINI_PROXY_URL);
+    for (const scheme of ["http", "https", "socks5"]) {
+      process.env.GEMINI_PROXY_URL = `${scheme}://proxy.example:8080`;
+      assert.equal(geminiChildEnv({}).ALL_PROXY, process.env.GEMINI_PROXY_URL);
+    }
+    process.env.GEMINI_PROXY_URL = "ftp://proxy.example:21";
+    assert.throws(() => geminiChildEnv({}), /schéma autorisé/);
+  } finally {
+    if (previous === undefined) delete process.env.GEMINI_PROXY_URL;
+    else process.env.GEMINI_PROXY_URL = previous;
+  }
+});
+
+test("Gemini masque l'erreur de région fournisseur", () => {
+  assert.equal(classifyGeminiProviderError(new Error("User location is not supported: secret")), "région réseau non prise en charge");
+  assert.equal(classifyGeminiProviderError(new Error("other secret")), "erreur fournisseur Gemini");
+});
+
+test("healthCheck refuse le proxy invalide avant tout lancement agy", async () => {
+  const previousProxy = process.env.GEMINI_PROXY_URL;
+  const previousCli = process.env.GEMINI_CLI;
+  process.env.GEMINI_PROXY_URL = "ftp://proxy.example:21";
+  process.env.GEMINI_CLI = "/chemin/inexistant/agy";
+  try {
+    const { GeminiCliConnector } = await import("./gemini-cli.ts");
+    const health = await new GeminiCliConnector().healthCheck();
+    assert.equal(health.inference_tested, false);
+    assert.match(health.detail, /GEMINI_PROXY_URL invalide/);
+  } finally {
+    if (previousProxy === undefined) delete process.env.GEMINI_PROXY_URL; else process.env.GEMINI_PROXY_URL = previousProxy;
+    if (previousCli === undefined) delete process.env.GEMINI_CLI; else process.env.GEMINI_CLI = previousCli;
+  }
+});
 
 test("agyMeetsMinVersion : refuse < 1.0.6 (fail-closed), accepte >=", () => {
   // < 1.0.6 → refus (la garantie read-only de --sandbox -p n'existe pas encore).

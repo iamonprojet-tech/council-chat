@@ -41,6 +41,24 @@ const CLI_MODEL = process.env.GEMINI_CLI_MODEL || DEFAULT_AGY_MODEL;
 // sécu du membre council en dépend). Audit cross-review.
 const MIN_AGY: readonly [number, number, number] = [1, 0, 6];
 
+export function geminiChildEnv(base: NodeJS.ProcessEnv = safeEnv()): NodeJS.ProcessEnv {
+  const proxy = process.env.GEMINI_PROXY_URL;
+  if (proxy === undefined || proxy === "") return { ...base };
+  let parsed: URL;
+  try { parsed = new URL(proxy); } catch { throw new Error("GEMINI_PROXY_URL invalide : URL attendue"); }
+  if (!["http:", "https:", "socks5:", "socks5h:"].includes(parsed.protocol)) {
+    throw new Error("GEMINI_PROXY_URL invalide : schéma autorisé http, https, socks5 ou socks5h");
+  }
+  return { ...base, HTTPS_PROXY: proxy, ALL_PROXY: proxy };
+}
+
+export function classifyGeminiProviderError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return /User location is not supported/i.test(message)
+    ? "région réseau non prise en charge"
+    : "erreur fournisseur Gemini";
+}
+
 /** Vrai si la sortie `agy --version` indique une version >= MIN_AGY (sinon refus). */
 export function agyMeetsMinVersion(versionOutput: string): boolean {
   const m = versionOutput.match(/(\d+)\.(\d+)\.(\d+)/);
@@ -122,24 +140,27 @@ export class GeminiCliConnector implements Connector {
     // (~/.gemini/antigravity-cli), pas par env. On NE passe donc AUCUNE var
     // GEMINI_/GOOGLE_ — sinon un secret traînant (GOOGLE_API_KEY…) serait lisible
     // par agy et exfiltrable. safeEnv() = PATH (+ ~/.local/bin) + HOME + locale.
-    for await (const chunk of runCliStream(
-      CLI,
-      args,
-      {
-        cwd: tmpdir(),
-        timeoutMs: 120_000,
-        env: safeEnv(),
+    try {
+      for await (const chunk of runCliStream(CLI, args, {
+        cwd: tmpdir(), timeoutMs: 120_000, env: geminiChildEnv(),
         signal: (handle.internal as { signal?: AbortSignal }).signal,
-      },
-    )) {
-      if (chunk) yield { delta: chunk };
+      })) if (chunk) yield { delta: chunk };
+    } catch (error) {
+      throw new Error(classifyGeminiProviderError(error));
     }
   }
 
   async healthCheck(): Promise<HealthStatus> {
+    let childEnv: NodeJS.ProcessEnv;
+    try {
+      childEnv = geminiChildEnv();
+    } catch (error) {
+      return { ok: false, available: false, authenticated: null, inference_tested: false, failed: true,
+        detail: error instanceof Error ? error.message : "GEMINI_PROXY_URL invalide" };
+    }
     let res;
     try {
-      res = await runCli(CLI, ["--version"], { timeoutMs: 8000, env: safeEnv() });
+      res = await runCli(CLI, ["--version"], { timeoutMs: 8000, env: childEnv });
     } catch {
       return { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
     }
@@ -154,7 +175,7 @@ export class GeminiCliConnector implements Connector {
     }
     let models;
     try {
-      models = await runCli(CLI, ["models"], { timeoutMs: 8_000, env: safeEnv() });
+      models = await runCli(CLI, ["models"], { timeoutMs: 8_000, env: childEnv });
     } catch {
       return {
         ok: false,

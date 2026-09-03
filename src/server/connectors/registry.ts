@@ -180,7 +180,7 @@ function preflightHealth(result: HealthStatus): HealthStatus {
   };
 }
 
-function failedInference(preflight: HealthStatus, error: unknown, timedOut: boolean): HealthStatus {
+export function failedInference(preflight: HealthStatus, error: unknown, timedOut: boolean): HealthStatus {
   const message = error instanceof Error ? error.message : String(error);
   const authFailed = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b/iu.test(message);
   return {
@@ -191,7 +191,9 @@ function failedInference(preflight: HealthStatus, error: unknown, timedOut: bool
     failed: true,
     tested_at: new Date().toISOString(),
     needsLogin: authFailed || undefined,
-    detail: timedOut
+    detail: /User location is not supported|région réseau non prise en charge/iu.test(message)
+      ? "Inférence testée : région réseau non prise en charge."
+      : timedOut
       ? "Inférence testée : délai dépassé."
       : authFailed
         ? "Inférence testée : authentification refusée."

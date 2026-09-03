@@ -58,6 +58,16 @@ test.beforeEach(() => {
   breaker._resetAllForTest();
 });
 
+test("failedInference classe la région non supportée sans exposer la sortie fournisseur", () => {
+  const health = registry.failedInference(
+    { ok: true, detail: "préflight neutre", available: true, authenticated: null },
+    new Error("User location is not supported: secret detail"),
+    false,
+  );
+  assert.equal(health.detail, "Inférence testée : région réseau non prise en charge.");
+  assert.doesNotMatch(health.detail, /secret/u);
+});
+
 test("le GET de monitoring ne relance jamais les inférences payantes", () => {
   const source = readFileSync(new URL("../app.ts", import.meta.url), "utf8");
   const route = source.slice(
