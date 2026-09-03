@@ -40,10 +40,11 @@ interface CacheEntry {
 }
 
 let cache: CacheEntry | null = null;
+let contextPathOverride: string | null = null;
 
 function contextPath(): string {
   // Le worktree peut différer du process cwd ; on retombe sur cwd uniquement.
-  return resolve(process.cwd(), "BOBY_AGENT_CONTEXT.md");
+  return contextPathOverride ?? resolve(process.cwd(), "BOBY_AGENT_CONTEXT.md");
 }
 
 function readFromDisk(): CacheEntry {
@@ -146,6 +147,11 @@ export function withBobyContextPrefix(systemPrompt: string): string {
   if (!prefix) return systemPrompt;
   if (!systemPrompt) return prefix;
   return `${prefix}\n\n---\n\n${systemPrompt}`;
+}
+
+export function _setContextPathForTest(path: string | null): void {
+  contextPathOverride = path;
+  cache = null;
 }
 
 export function _resetCacheForTest(): void {

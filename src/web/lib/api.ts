@@ -158,6 +158,8 @@ export const api = {
 
   connectors: () =>
     jget<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors"),
+  testConnectors: () =>
+    jpost<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors/test"),
   connectorHealth: (id: string) =>
     jpost<ConnectorInfo>(`/api/connectors/${id}/health`),
   killSwitch: (id: string, killed: boolean) =>

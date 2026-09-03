@@ -166,6 +166,22 @@ test("jpost sans délai : l'exception n'est pas avalée", async () => {
   );
 });
 
+test("testConnectors : déclenche la sonde d'inférence payante par POST", async () => {
+  const calls = await withFetch(
+    () => Promise.resolve(jsonResponse({ connectors: [], tier2Enabled: false })),
+    async (api) => {
+      const res = await api.testConnectors();
+      assert.deepEqual(res.connectors, []);
+      assert.equal(res.tier2Enabled, false);
+    },
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/connectors/test");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].headers["content-type"], undefined);
+  assert.equal(calls[0].body, undefined);
+});
+
 test("jpatch : PATCH JSON avec corps sérialisé", async () => {
   const calls = await withFetch(
     () => Promise.resolve(jsonResponse({ ok: true })),

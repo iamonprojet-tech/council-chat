@@ -746,7 +746,10 @@ export function App(): React.ReactElement {
     await reloadConnectors();
   };
   const refresh = async (): Promise<ConnectorInfo[]> => {
-    return reloadConnectors();
+    const r = await api.testConnectors();
+    setConnectors(r.connectors);
+    setSelected((current) => keepSelectableSelection(current, r.connectors));
+    return r.connectors;
   };
   const addRoot = async (path: string): Promise<void> => {
     const r = await api.addAllowedRoot(path) as {

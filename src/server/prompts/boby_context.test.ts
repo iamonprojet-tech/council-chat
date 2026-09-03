@@ -1,7 +1,7 @@
 // PR-A v0.85.1 — tests boby_context loader + injection.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, unlinkSync, existsSync, renameSync } from "node:fs";
+import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-bobyctx-test.sqlite";
@@ -14,6 +14,7 @@ const HAS_REAL_FILE = existsSync(CONTEXT_PATH);
 
 beforeEach(() => {
   db.exec("DELETE FROM settings WHERE key IN ('boby_context.enabled', 'boby_context.verbosity')");
+  ctx._setContextPathForTest(null);
   ctx._resetCacheForTest();
 });
 
@@ -38,16 +39,19 @@ test("le préambule injecté annonce le roster 7 et le modèle Gemini configuré
 });
 
 test("loadBobyContext returns fallback hardcoded when file absent", () => {
-  // Renomme temporairement le fichier réel s'il existe
-  const backup = HAS_REAL_FILE ? CONTEXT_PATH + ".bak-test" : null;
-  if (backup) renameSync(CONTEXT_PATH, backup);
+  const missingContextPath = resolve(
+    process.env.TMPDIR ?? "/tmp",
+    `boby-context-does-not-exist-${process.pid}`,
+    "BOBY_AGENT_CONTEXT.md",
+  );
+  assert.equal(existsSync(missingContextPath), false);
+  ctx._setContextPathForTest(missingContextPath);
   try {
-    ctx._resetCacheForTest();
     const text = ctx.loadBobyContext();
     assert.match(text, /fallback hardcodé/i);
     assert.match(text, /Karpathy/i);
   } finally {
-    if (backup) renameSync(backup, CONTEXT_PATH);
+    ctx._setContextPathForTest(null);
   }
 });
 
