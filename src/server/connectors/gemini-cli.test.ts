@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import {
+  AGY_MODELS_TIMEOUT_MS,
   DEFAULT_AGY_MODEL,
   agyMeetsMinVersion,
   buildGeminiCliArgs,
@@ -41,6 +42,11 @@ test("Gemini proxy optionnel : absence, schémas valides et invalide", () => {
 test("Gemini masque l'erreur de région fournisseur", () => {
   assert.equal(classifyGeminiProviderError(new Error("User location is not supported: secret")), "région réseau non prise en charge");
   assert.equal(classifyGeminiProviderError(new Error("other secret")), "erreur fournisseur Gemini");
+});
+
+test("le catalogue Gemini tolère la latence du proxy tout en restant borné", () => {
+  assert.equal(AGY_MODELS_TIMEOUT_MS, 20_000);
+  assert.ok(AGY_MODELS_TIMEOUT_MS < 30_000);
 });
 
 test("healthCheck refuse le proxy invalide avant tout lancement agy", async () => {

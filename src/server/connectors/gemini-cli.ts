@@ -33,6 +33,10 @@ import { flattenPrompt } from "./prompt.ts";
 // `agy` est dans ~/.local/bin (ajouté au PATH par safeEnv). Override via GEMINI_CLI.
 const CLI = process.env.GEMINI_CLI || "agy";
 export const DEFAULT_AGY_MODEL = "gemini-3.8-flash-low";
+// La route SOCKS américaine ajoute une latence mesurée supérieure à 8 s.
+// Le contrôle reste borné, mais laisse assez de temps à `agy models` pour
+// terminer sans produire de faux négatif Telegram.
+export const AGY_MODELS_TIMEOUT_MS = 20_000;
 const CLI_MODEL = process.env.GEMINI_CLI_MODEL || DEFAULT_AGY_MODEL;
 // L'effort Low est intégré à cette variante de modèle. Aucun `--effort` séparé
 // n'est ajouté : agy expose l'effort dans l'ID machine du modèle.
@@ -175,7 +179,7 @@ export class GeminiCliConnector implements Connector {
     }
     let models;
     try {
-      models = await runCli(CLI, ["models"], { timeoutMs: 8_000, env: childEnv });
+      models = await runCli(CLI, ["models"], { timeoutMs: AGY_MODELS_TIMEOUT_MS, env: childEnv });
     } catch {
       return {
         ok: false,
