@@ -1,9 +1,9 @@
 // Exécution RÉELLE du runner scripts/test-all.mjs sur une arborescence jetable.
 //
 // Ce que la suite prouve, par des mutations externes observables :
-//   * ligne 82 — le handler `exit` supprime bien la racine `boby-test-*` créée
-//     ligne 80 : après la sortie du process, le TMPDIR jetable est vide ;
-//   * lignes 186-192 — le routage des frontières Docker : le dossier
+//   * ligne 84 — le handler `exit` supprime bien la racine `boby-test-*` créée
+//     ligne 82 : après la sortie du process, le TMPDIR jetable est vide ;
+//   * lignes 211-217 — le routage des frontières Docker : le dossier
 //     `src/server/continuity` reçoit l'env du daemon de build/test, le dossier
 //     `src/server/jobs/live` reçoit l'env de la frontière LIVE, et tous les
 //     autres reçoivent le socket explicitement indisponible. Chaque suite
@@ -22,6 +22,7 @@
 
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -52,7 +53,13 @@ const DATA_ROOT = join(FIXTURE, "docker-data");
 const UNAVAILABLE_SOCKET = "docker-unavailable.sock";
 
 mkdirSync(LIVE_DIR, { recursive: true, mode: 0o700 });
-writeFileSync(EPOCH_FILE, "{}\n", { mode: 0o600 });
+writeFileSync(EPOCH_FILE, `${JSON.stringify({
+  version: 1,
+  invocation_id: "a".repeat(32),
+  engine_id: "daemon-test-1234",
+  docker_root_dir: DATA_ROOT,
+  endpoint_sha256: createHash("sha256").update(`unix://${LIVE_SOCKET}`).digest("hex"),
+})}\n`, { mode: 0o600 });
 
 const servers: Server[] = [];
 after(() => {
@@ -67,7 +74,7 @@ function listenUnix(path: string): Promise<void> {
 }
 
 /** Suite jetable : elle enregistre l'env RÉELLEMENT reçu du runner. */
-function fixtureSuite(slug: string): string {
+function fixtureSuite(slug: string, count = 1): string {
   return [
     'import { strict as assert } from "node:assert";',
     'import { mkdirSync, writeFileSync } from "node:fs";',
@@ -88,23 +95,27 @@ function fixtureSuite(slug: string): string {
     "  }));",
     '  assert.equal(process.env.NODE_ENV, "test");',
     "});",
+    ...Array.from({ length: count - 1 }, (_value, index) =>
+      `test("suite jetable ${slug} #${index + 2}", () => {});`),
     "",
   ].join("\n");
 }
 
-// Les quatre dossiers couvrent les TROIS issues du ternaire des lignes 186-192 :
+// Les cinq dossiers couvrent les TROIS issues du ternaire des lignes 211-217 :
 // build/test (continuity), LIVE (jobs/live), et le socket indisponible.
 const SUITES: Array<{ dir: string; slug: string }> = [
   { dir: "src/demo", slug: "demo" },
   { dir: "src/server/continuity", slug: "continuity" },
   { dir: "src/server/jobs/live", slug: "joblive" },
+  { dir: "src/server/live", slug: "bootlive" },
   { dir: "tests/server", slug: "extra" },
 ];
 
 for (const { dir, slug } of SUITES) {
   const path = join(FIXTURE, dir, `${slug}_fixture.test.ts`);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, fixtureSuite(slug), { mode: 0o600 });
+  const count = slug === "joblive" ? 10 : slug === "bootlive" ? 4 : 1;
+  writeFileSync(path, fixtureSuite(slug, count), { mode: 0o600 });
 }
 
 const CHILD_TMP = join(FIXTURE, "tmp");
@@ -164,8 +175,8 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   });
   assert.equal(result.status, 0, `runner en échec: ${result.stdout}\n${result.stderr}`);
 
-  // La boucle réelle a tourné sur les quatre dossiers découverts.
-  assert.match(result.stdout, /dossiers ok\s+: 4\/4/);
+  // La boucle réelle a tourné sur les cinq dossiers découverts.
+  assert.match(result.stdout, /dossiers ok\s+: 5\/5/);
   assert.match(result.stdout, /dossiers fail : 0/);
   for (const { dir } of SUITES) {
     assert.ok(result.stdout.includes(`✓ ${dir} OK`), `dossier non exécuté: ${dir}`);
@@ -175,9 +186,9 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.ok(result.stdout.includes("=== src/server/continuity  (1 fichier(s), série) ==="));
   assert.ok(result.stdout.includes("=== src/demo  (1 fichier(s)) ==="));
 
-  // ── Ligne 82 : effet externe réel du handler `exit`. ────────────────────────
+  // ── Ligne 84 : effet externe réel du handler `exit`. ────────────────────────
   // Le TMPDIR de l'enfant ne contient plus aucune racine `boby-test-*` : la
-  // ligne 80 en a créé une, la ligne 82 l'a supprimée. Contre-épreuve connue :
+  // ligne 82 en a créé une, la ligne 84 l'a supprimée. Contre-épreuve connue :
   // sans ce handler, `mkdtempSync` laisse la racine derrière lui.
   const payload = JSON.parse(readFileSync(RESULT_PATH, "utf8")) as {
     exitCode: number;
@@ -187,18 +198,17 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.equal(payload.exitCode, 0);
   assert.deepEqual(payload.leftovers, [], "la racine jetable du runner doit être supprimée à la sortie");
 
-  // ── Lignes 186-192 : routage RÉEL des frontières Docker. ───────────────────
+  // ── Lignes 211-217 : routage RÉEL des frontières Docker. ───────────────────
   const envOf = (slug: string) =>
     JSON.parse(readFileSync(join(OUT_DIR, `env-${slug}.json`), "utf8")) as Record<string, string | null>;
-
-  // Ligne 187 vraie : `src/server/continuity` est dans DOCKER_TEST_DIRS.
+  // Ligne 212 vraie : `src/server/continuity` est dans DOCKER_TEST_DIRS.
   const continuity = envOf("continuity");
   assert.equal(continuity.DOCKER_HOST, `unix://${BUILD_SOCKET}`);
   assert.equal(continuity.BOBY_BUILD_DOCKER_HOST, `unix://${BUILD_SOCKET}`);
   assert.equal(continuity.BOBY_TEST_WORKSPACE_SANDBOX, "1");
   assert.equal(continuity.BOBY_DOCKER_REQUIRE_DEDICATED, null);
 
-  // Ligne 187 fausse puis ligne 190 vraie : `src/server/jobs/live` est dans
+  // Ligne 212 fausse puis ligne 215 vraie : `src/server/jobs/live` est dans
   // LIVE_SANDBOX_TEST_DIRS et reçoit la frontière LIVE, pas celle de build.
   const live = envOf("joblive");
   assert.equal(live.DOCKER_HOST, `unix://${LIVE_SOCKET}`);
@@ -208,7 +218,11 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.equal(live.BOBY_DOCKER_DATA_ROOT, DATA_ROOT);
   assert.equal(live.BOBY_TEST_WORKSPACE_SANDBOX, null);
 
-  // Lignes 187 ET 190 fausses : socket explicitement indisponible (fail-closed).
+  const bootLive = envOf("bootlive");
+  assert.equal(bootLive.DOCKER_HOST, `unix://${LIVE_SOCKET}`);
+  assert.equal(bootLive.BOBY_DOCKER_REQUIRE_DEDICATED, "1");
+
+  // Lignes 212 ET 215 fausses : socket explicitement indisponible (fail-closed).
   for (const slug of ["demo", "extra"]) {
     const other = envOf(slug);
     assert.ok(
@@ -229,22 +243,63 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.ok(item, "la couverture instrumentée du runner doit être attribuée à sa source d'origine");
   assert.ok(payload.coveredFiles > 0);
 
-  const exitHandler = functionHitsAt(item, 81, 83);
-  assert.equal(exitHandler.length, 1, "une seule fonction couvre les lignes 81-83");
-  assert.ok(exitHandler[0] > 0, "le handler de nettoyage (ligne 82) doit être crédité");
+  const exitHandler = functionHitsAt(item, 83, 85);
+  assert.equal(exitHandler.length, 1, "une seule fonction couvre les lignes 83-85");
+  assert.ok(exitHandler[0] > 0, "le handler de nettoyage (ligne 84) doit être crédité");
 
-  // `.some()` court-circuite : le prédicat de la ligne 187 est appelé une fois
-  // par entrée de DOCKER_TEST_DIRS jusqu'au premier `true`. Sur les quatre
+  // `.some()` court-circuite : le prédicat de la ligne 212 est appelé une fois
+  // par entrée de DOCKER_TEST_DIRS jusqu'au premier `true`. Sur les cinq
   // dossiers : 2 (src/demo) + 1 (continuity, vrai d'emblée) + 2 (jobs/live)
-  // + 2 (tests/server) = 7 appels.
-  const dockerPredicate = functionHitsAt(item, 187, 187);
-  assert.equal(dockerPredicate.length, 1, "une seule fonction sur la ligne 187");
-  assert.equal(dockerPredicate[0], 7, "prédicat DOCKER_TEST_DIRS: 2+1+2+2 appels");
+  // + 2 (server/live) + 2 (tests/server) = 9 appels.
+  const dockerPredicate = functionHitsAt(item, 212, 212);
+  assert.equal(dockerPredicate.length, 1, "une seule fonction sur la ligne 212");
+  assert.equal(dockerPredicate[0], 9, "prédicat DOCKER_TEST_DIRS: 2+1+2+2+2 appels");
 
-  // Ligne 190 : évaluée seulement quand la ligne 187 a rendu `false`, donc
+  // Ligne 215 : évaluée seulement quand la ligne 212 a rendu `false`, donc
   // jamais pour continuity. 2 (src/demo) + 1 (jobs/live, vrai d'emblée)
-  // + 2 (tests/server) = 5 appels.
-  const livePredicate = functionHitsAt(item, 190, 190);
-  assert.equal(livePredicate.length, 1, "une seule fonction sur la ligne 190");
-  assert.equal(livePredicate[0], 5, "prédicat LIVE_SANDBOX_TEST_DIRS: 2+1+2 appels");
+  // + 2 (server/live) + 2 (tests/server) = 7 appels.
+  const livePredicate = functionHitsAt(item, 215, 215);
+  assert.equal(livePredicate.length, 1, "une seule fonction sur la ligne 215");
+  assert.equal(livePredicate[0], 7, "prédicat LIVE_SANDBOX_TEST_DIRS: 2+1+2+2 appels");
+
+  const missingLiveEnv = { ...env };
+  delete missingLiveEnv.BOBY_SANDBOX_TEST_DOCKER_HOST;
+  delete missingLiveEnv.BOBY_SANDBOX_TEST_DOCKER_EPOCH_FILE;
+  delete missingLiveEnv.BOBY_SANDBOX_TEST_DOCKER_DATA_ROOT;
+  const missing = spawnSync(process.execPath, [
+    CHILD,
+    join(OUT_DIR, "missing-live-result.json"),
+    join(OUT_DIR, "missing-live-coverage.json"),
+  ], {
+    cwd: FIXTURE,
+    encoding: "utf8",
+    env: missingLiveEnv,
+    timeout: 240_000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /test:all — frontière LIVE incomplète/);
+
+  const skippedLivePath = join(FIXTURE, "src/server/jobs/live/joblive_fixture.test.ts");
+  writeFileSync(skippedLivePath, [
+    'import { test } from "node:test";',
+    'test("skip interdit", { skip: true }, () => {});',
+    "",
+  ].join("\n"), { mode: 0o600 });
+  const skipped = spawnSync(process.execPath, [
+    CHILD,
+    join(OUT_DIR, "skipped-live-result.json"),
+    join(OUT_DIR, "skipped-live-coverage.json"),
+  ], {
+    cwd: FIXTURE,
+    encoding: "utf8",
+    env,
+    timeout: 240_000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  assert.equal(skipped.status, 1);
+  assert.match(
+    `${skipped.stdout}\n${skipped.stderr}`,
+    /NO_SKIP_REPORTER_VIOLATION expected=10 completed=1 incomplete=skip interdit/,
+  );
 });

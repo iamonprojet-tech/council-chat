@@ -25,9 +25,20 @@ function fakeRuntime(scratch, { publishSocket = true, ignoreTerm = false, protec
   const mkdir = spawnSync("mkdir", ["-p", bin]);
   assert.equal(mkdir.status, 0);
   const passive = "#!/bin/sh\nexit 0\n";
-  for (const name of ["slirp4netns", "fuse-overlayfs", "newuidmap", "newgidmap", "docker"]) {
+  for (const name of ["slirp4netns", "fuse-overlayfs", "newuidmap", "newgidmap"]) {
     executable(join(bin, name), passive);
   }
+  executable(join(bin, "docker"), [
+    "#!/bin/sh",
+    "set -eu",
+    'if [ "${1-}" = "info" ]; then',
+    '  socket="${DOCKER_HOST#unix://}"',
+    '  runtime="${socket%/boby-docker/docker.sock}"',
+    '  nonce="${runtime##*/}"',
+    `  printf '"daemon-test-1234"|"/tmp/boby-rootless-build-%s-%s"|["name=rootless"]\\n' "$(id -u)" "$nonce"`,
+    "fi",
+    "exit 0",
+  ].join("\n") + "\n");
   executable(join(bin, "rootlesskit"), rootlessCleanup
     ? '#!/bin/sh\nif [ "${1-}" = "--net=host" ]; then shift; exec "$@"; fi\nexit 0\n'
     : passive);
@@ -45,16 +56,18 @@ function fakeRuntime(scratch, { publishSocket = true, ignoreTerm = false, protec
     ? [
       "#!/bin/sh",
       "set -eu",
-      'host=""',
+      'hosts=""',
       'data=""',
       'while [ "$#" -gt 0 ]; do',
-      '  if [ "$1" = "--host" ]; then host="$2"; shift 2;',
+      '  if [ "$1" = "--host" ]; then hosts="$hosts $2"; shift 2;',
       '  elif [ "$1" = "--data-root" ]; then data="$2"; shift 2;',
       '  else shift; fi',
       "done",
-      'socket="${host#unix://}"',
-      'mkdir -p "${socket%/*}"',
-      ': >"$socket"',
+      'for host in $hosts; do',
+      '  socket="${host#unix://}"',
+      '  mkdir -p "${socket%/*}"',
+      '  : >"$socket"',
+      'done',
       ...(protectData ? [
         'if [ -n "$data" ]; then mkdir -p "$data/protected"; chmod 000 "$data/protected"; fi',
       ] : []),
@@ -79,9 +92,13 @@ test("rootless build : valide les entrées avant tout lancement", async () => {
 test("rootless build : socket nonce-only et racines isolées", () => {
   const p = createIsolatedPaths(1000, "0123456789abcdef0123456789abcdef");
   assert.equal(p.socket, "/run/user/1000/boby-build-test/0123456789abcdef0123456789abcdef/docker.sock");
+  assert.equal(p.data, "/tmp/boby-rootless-build-1000-0123456789abcdef0123456789abcdef");
+  assert.equal(p.data.startsWith("/run/"), false);
   assert.notEqual(p.data, p.exec);
   assert.equal(p.pidfile, `${p.runtime}/docker.pid`);
   assert.ok(p.pidfile.startsWith(p.runtime));
+  assert.equal(p.liveSocket, `${p.runtime}/boby-docker/docker.sock`);
+  assert.equal(p.epochFile, `${p.runtime}/boby-docker/epoch.ready`);
   assertAllowedHost(`unix://${p.socket}`, 1000);
   assert.throws(() => assertAllowedHost("unix:///run/user/1000/docker.sock", 1000), /non autorisé/);
 });
@@ -108,12 +125,17 @@ test("rootless build : parent runtime absent est créé récursivement", () => {
   assert.match(source, /mkdirSync\(dirname\(paths\.runtime\), \{ recursive: true, mode: 0o700 \}\)/);
 });
 
-test("rootless build : enfant reçoit uniquement l'endpoint de build", () => {
-  const host = "unix:///run/user/1000/boby-build-test/0123456789abcdef0123456789abcdef/docker.sock";
-  const env = buildChildEnv({ PATH: "/bin", DOCKER_HOST: "unix:///run/user/1000/docker.sock", SECRET: "x" }, host);
-  assert.equal(env.BOBY_BUILD_DOCKER_HOST, host);
+test("rootless build : enfant reçoit les deux frontières nonce-only sans secret hôte", () => {
+  const nonce = "0123456789abcdef0123456789abcdef";
+  const paths = createIsolatedPaths(undefined, nonce);
+  const env = buildChildEnv({ PATH: "/bin", DOCKER_HOST: "unix:///run/user/1000/docker.sock", SECRET: "x" }, paths);
+  assert.equal(env.BOBY_BUILD_DOCKER_HOST, `unix://${paths.socket}`);
+  assert.equal(env.BOBY_SANDBOX_TEST_DOCKER_HOST, `unix://${paths.liveSocket}`);
+  assert.equal(env.BOBY_SANDBOX_TEST_DOCKER_EPOCH_FILE, paths.epochFile);
+  assert.equal(env.BOBY_SANDBOX_TEST_DOCKER_DATA_ROOT, paths.data);
   assert.equal(env.DOCKER_HOST, undefined);
   assert.equal(env.SECRET, undefined);
+  assert.throws(() => buildChildEnv({}, { ...paths, liveSocket: "/run/user/1000/docker.sock" }), /frontière live incohérente/);
 });
 
 test("rootless build : daemon PATH conserve les chemins et ajoute les sbin", () => {
@@ -212,7 +234,7 @@ test("rootless build : exécute l'enfant dans un daemon jetable puis nettoie les
     const nonce = "11111111111111111111111111111111";
     const code = await runRootlessBuildTest([
       "/bin/sh", "-c",
-      'printf "%s|%s" "$BOBY_BUILD_DOCKER_HOST" "${DOCKER_HOST-unset}" >"$1"',
+      'test -f "$BOBY_SANDBOX_TEST_DOCKER_EPOCH_FILE"; printf "%s|%s|%s|%s|%s" "$BOBY_BUILD_DOCKER_HOST" "${DOCKER_HOST-unset}" "$BOBY_SANDBOX_TEST_DOCKER_HOST" "$BOBY_SANDBOX_TEST_DOCKER_EPOCH_FILE" "$BOBY_SANDBOX_TEST_DOCKER_DATA_ROOT" >"$1"',
       "sh", output,
     ], {
       nonce,
@@ -222,9 +244,12 @@ test("rootless build : exécute l'enfant dans un daemon jetable puis nettoie les
       dockerBin: fake.docker,
     });
     assert.equal(code, 0);
-    assert.match(readFileSync(output, "utf8"), new RegExp(`/boby-build-test/${nonce}/docker\\.sock\\|unset$`));
     const paths = createIsolatedPaths(process.getuid(), nonce);
-    for (const path of [paths.socket, paths.data, paths.exec, paths.rootlesskit]) {
+    assert.equal(
+      readFileSync(output, "utf8"),
+      `unix://${paths.socket}|unset|unix://${paths.liveSocket}|${paths.epochFile}|${paths.data}`,
+    );
+    for (const path of [paths.socket, paths.liveSocket, paths.epochFile, paths.liveRuntime, paths.data, paths.exec, paths.rootlesskit]) {
       assert.equal(existsSync(path), false, `${path} doit être nettoyé`);
     }
     assert.equal(existsSync(paths.logs), true);
@@ -281,7 +306,8 @@ test("rootless build : refuse un daemon muet et un prérequis absent", { timeout
       dockerBin: fake.docker,
     }), /daemon non prêt/);
 
-    process.env.PATH = "/usr/bin:/bin";
+    executable(join(scratch, "which"), "#!/bin/sh\nexit 1\n");
+    process.env.PATH = scratch;
     await assert.rejects(
       () => runRootlessBuildTest(["/bin/true"], { nonce: "66666666666666666666666666666666" }),
       /prérequis absent \(dockerd-rootless\.sh\)/,

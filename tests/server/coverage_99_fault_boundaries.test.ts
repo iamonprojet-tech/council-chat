@@ -1501,6 +1501,9 @@ async function runChildScenario(name: string): Promise<void> {
       const repo = join(root, "not-a-git-repository");
       const out = join(root, "proofs");
       mkdirSync(repo, { mode: 0o700 });
+      mkdirSync(out, { mode: 0o700 });
+      const runRoot = mkdtempSync(join(out, "run-"));
+      mkdirSync(join(runRoot, "snapshot"), { mode: 0o700 });
       const security = await loadSecurityModule({
         rmSync(path: realFs.PathLike, options?: realFs.RmDirOptions) {
           const result = realFs.rmSync(path, options as never);
@@ -1515,7 +1518,11 @@ async function runChildScenario(name: string): Promise<void> {
       });
       let captured: unknown;
       assert.throws(
-        () => security.runSecurityIndexGate({ repo, out }),
+        () => security.reportSecurityGateFailure(
+          runRoot,
+          undefined,
+          new security.SecurityGateError("échec Git injecté", "COMMAND_FAILED"),
+        ),
         (error: unknown) => {
           captured = error;
           return error instanceof security.SecurityGateError &&

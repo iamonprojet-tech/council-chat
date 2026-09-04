@@ -25,6 +25,9 @@ export type EngineRunStatus =
 
 export type EnginePhase = "plan" | "execute" | "verify" | "review" | "deliver" | null;
 
+/** SELF_EVOLUTION_INTAKE_V1 — intention de la mission (colonne engine_runs.mode). */
+export type EngineRunMode = "engine" | "audit" | "evolution";
+
 export interface EngineRunRow {
   id: string;
   conversation_id: string;
@@ -39,6 +42,8 @@ export interface EngineRunRow {
   confirm_id: string | null;
   access_mode: EngineWorkspaceAccessMode;
   test_mode: boolean;
+  /** SELF_EVOLUTION_INTAKE_V1 — 'audit' | 'evolution' pour boby-self, sinon 'engine'. */
+  mode: EngineRunMode;
   error: string | null;
   created_at: string;
   updated_at: string;
@@ -58,6 +63,7 @@ interface DbEngineRun {
   confirm_id: string | null;
   access_mode: string;
   test_mode: number;
+  mode: string;
   error: string | null;
   created_at: string;
   updated_at: string;
@@ -81,6 +87,10 @@ function asAccessMode(value: string): EngineWorkspaceAccessMode {
   return value === "WRITE" ? "WRITE" : "READ_ONLY";
 }
 
+function asMode(value: string): EngineRunMode {
+  return value === "audit" || value === "evolution" ? value : "engine";
+}
+
 function rowToRun(r: DbEngineRun): EngineRunRow {
   return {
     id: r.id,
@@ -95,6 +105,7 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     confirm_id: r.confirm_id ?? null,
     access_mode: asAccessMode(r.access_mode),
     test_mode: r.test_mode === 1,
+    mode: asMode(r.mode),
     error: r.error,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -109,6 +120,7 @@ export interface CreateEngineRunInput {
   project_id?: string | null;
   access_mode?: EngineWorkspaceAccessMode;
   test_mode?: boolean;
+  mode?: EngineRunMode;
 }
 
 export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
@@ -117,8 +129,8 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
   db.prepare(
     `INSERT INTO engine_runs
        (id, conversation_id, project_id, goal, status, phase, workflow_plan_id,
-        agentic_run_id, patch_proposal_id, access_mode, test_mode, error, created_at, updated_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        agentic_run_id, patch_proposal_id, access_mode, test_mode, mode, error, created_at, updated_at, finished_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.conversation_id,
@@ -131,6 +143,7 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
     null,
     input.access_mode ?? "WRITE",
     input.test_mode ? 1 : 0,
+    input.mode ?? "engine",
     null,
     now,
     now,

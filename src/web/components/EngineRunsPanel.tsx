@@ -46,6 +46,8 @@ interface EngineRun {
   confirm_id: string | null;
   access_mode: "READ_ONLY" | "WRITE";
   test_mode: boolean;
+  /** SELF_EVOLUTION_INTAKE_V1 — 'audit' | 'evolution' pour boby-self, sinon 'engine'. */
+  mode?: "engine" | "audit" | "evolution";
   error: string | null;
   error_code?: string | null;
   workspace_retry_available?: boolean;
@@ -74,6 +76,16 @@ const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: 
 function statusOf(s: string): { Icon: IconComponent; label: string; color: string } {
   return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
 }
+
+// SELF_EVOLUTION_INTAKE_V1 — mêmes bornes que POST /api/engine/evolve-self, qui
+// reste seul juge : ici on évite seulement un aller-retour inutile.
+const EVOLUTION_GOAL_MIN = 20;
+const EVOLUTION_GOAL_MAX = 4000;
+
+const MODE_LABEL: Record<string, string> = {
+  audit: "auto-audit de boby",
+  evolution: "Évolution de boby",
+};
 
 export function EngineRunsPanel({
   onClose,
@@ -411,6 +423,39 @@ export function EngineRunsPanel({
     }
   }, [onStarted]);
 
+  // SELF_EVOLUTION_INTAKE_V1 — « Faire évoluer Boby » : objectif saisi par Bibi,
+  // envoyé tel quel (le serveur revalide les bornes), même verrou anti double-clic
+  // que l'auto-audit, bascule sur la conversation créée.
+  const [evolutionGoal, setEvolutionGoal] = useState("");
+  const evolutionGoalLength = evolutionGoal.trim().length;
+  const evolutionGoalValid =
+    evolutionGoalLength >= EVOLUTION_GOAL_MIN && evolutionGoalLength <= EVOLUTION_GOAL_MAX;
+  const startEvolution = useCallback(async () => {
+    if (startingRef.current || !evolutionGoalValid) return;
+    startingRef.current = true;
+    setStarting(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/engine/evolve-self", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goal: evolutionGoal }),
+      });
+      const j = (await r.json()) as { ok?: boolean; conversation_id?: string; error?: string };
+      if (!j.ok || !j.conversation_id) {
+        setErr(j.error ?? "lancement de l'évolution échoué");
+        return;
+      }
+      setEvolutionGoal("");
+      onStarted?.(j.conversation_id);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }, [evolutionGoal, evolutionGoalValid, onStarted]);
+
   return (
     <div className="cc-panel" aria-label="Runs du moteur (Mission)">
       <div
@@ -448,6 +493,41 @@ export function EngineRunsPanel({
       </div>
 
       {err && <div className="wf-banner__err">{err}</div>}
+
+      {/* SELF_EVOLUTION_INTAKE_V1 — intention distincte de l'auto-audit : un
+          objectif d'évolution, traité dans le même clone isolé, présenté à
+          l'approbation avant toute exécution. */}
+      <section className="wf-banner" aria-label="Faire évoluer Boby" style={{ marginBottom: 12 }}>
+        <strong>Faire évoluer Boby</strong>
+        <p style={{ color: "var(--fg-muted)", lineHeight: 1.5, margin: "4px 0 8px", fontSize: 13 }}>
+          L'objectif est traité dans un <strong>clone isolé</strong> du dépôt de boby — jamais
+          le code en production. Le moteur planifie, puis attend ton approbation avant d'exécuter.
+        </p>
+        <textarea
+          aria-label="Objectif d'évolution"
+          value={evolutionGoal}
+          onChange={(e) => setEvolutionGoal(e.target.value)}
+          rows={3}
+          placeholder="Ex. : ajoute un export CSV des missions du moteur, avec ses tests."
+          disabled={starting}
+          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+        />
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
+          <span className="mono" style={{ fontSize: 12, color: evolutionGoalValid ? "var(--fg-muted)" : "var(--danger)" }}>
+            {evolutionGoalLength} / {EVOLUTION_GOAL_MAX} (min {EVOLUTION_GOAL_MIN})
+          </span>
+          <button
+            className="btn"
+            onClick={() => void startEvolution()}
+            disabled={starting || !evolutionGoalValid}
+            aria-label="Lancer l'évolution"
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <Hammer size={14} aria-hidden="true" />
+            {starting ? "Lancement…" : "Lancer l'évolution"}
+          </button>
+        </div>
+      </section>
 
       {/* P0 #7 — « repo projet non propre » était un cul-de-sac. On nomme les
           fichiers qui bloquent et on propose la seule sortie sûre : le
@@ -560,6 +640,7 @@ export function EngineRunsPanel({
                 <span className="wf-banner__stats">
                   {st.label}
                   {run.phase ? ` · phase ${run.phase}` : ""}
+                  {run.mode && MODE_LABEL[run.mode] ? ` · ${MODE_LABEL[run.mode]}` : ""}
                   {run.test_mode ? " · dry-run" : ""}
                   {identity ? ` · ${identity}` : ""}
                 </span>

@@ -25,11 +25,13 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sandboxDockerDaemonBoundaryFromEnv } from "../src/server/jobs/sandbox_lifecycle.ts";
 import { assertBuildTestDockerEndpoint, safeDockerTestEnv, safeLiveSandboxDockerEnv } from "./test-runner-env.mjs";
 
 const ROOT = "src";
 const EXTRA_UNIT_ROOT = "tests/server";
 const TEST_TIMEOUT_MS = "120000";
+const LIVE_NO_SKIP_REPORTER = new URL("./no-skip-test-reporter.mjs", import.meta.url).href;
 
 // Dossiers dont les suites partagent un état global (tools_registry, tables
 // workflows, app montée via buildApp) → doivent tourner en série (concurrency=1)
@@ -157,8 +159,28 @@ const DOCKER_TEST_DIRS = [
 // (socket `<nonce>/boby-docker/docker.sock` du même daemon éphémère). Elles
 // vivent dans un dossier distinct pour que les suites historiques du même
 // domaine continuent de prouver le fail-closed « Docker indisponible ».
-const LIVE_SANDBOX_TEST_DIRS = ["src/server/jobs/live", "src/server/live"];
+const LIVE_EXPECTED_TEST_COUNTS = new Map([
+  ["src/server/jobs/live", 10],
+  ["src/server/live", 4],
+]);
+const LIVE_SANDBOX_TEST_DIRS = [...LIVE_EXPECTED_TEST_COUNTS.keys()];
 const LIVE_SANDBOX_ENV = safeLiveSandboxDockerEnv(process.env, { lstatSync, realpathSync });
+if (typeof LIVE_SANDBOX_ENV.DOCKER_HOST === "string") {
+  sandboxDockerDaemonBoundaryFromEnv(LIVE_SANDBOX_ENV).readEpoch();
+}
+
+// Toute campagne branchée sur le daemon rootless est la gate Linux complète :
+// les deux dossiers LIVE doivent exister et recevoir leur seconde frontière.
+// Sans ces preuves, arrêter avant les tests plutôt que rendre vert par skip.
+if (typeof DOCKER_TEST_ENV.DOCKER_HOST === "string") {
+  const missingLiveDirs = LIVE_SANDBOX_TEST_DIRS.filter(
+    (required) => !dirs.some(([dir]) => dir === required),
+  );
+  if (missingLiveDirs.length > 0 || typeof LIVE_SANDBOX_ENV.DOCKER_HOST !== "string") {
+    console.error(`test:all — frontière LIVE incomplète (dossiers manquants: ${missingLiveDirs.join(", ") || "aucun"})`);
+    process.exit(1);
+  }
+}
 
 let totalPass = 0;
 const failed = [];
@@ -173,6 +195,9 @@ for (const [dir, files] of dirs) {
 
   const args = ["--test", "--test-force-exit", `--test-timeout=${TEST_TIMEOUT_MS}`];
   if (serial) args.push("--test-concurrency=1");
+  const requireCompleteLiveRun = typeof DOCKER_TEST_ENV.DOCKER_HOST === "string" &&
+    LIVE_SANDBOX_TEST_DIRS.includes(dir);
+  if (requireCompleteLiveRun) args.push(`--test-reporter=${LIVE_NO_SKIP_REPORTER}`);
   args.push(...files);
 
   console.log(`\n=== ${dir}  (${files.length} fichier(s)${serial ? ", série" : ""}) ===`);
@@ -203,6 +228,9 @@ for (const [dir, files] of dirs) {
       BOBY_AUDIT_JSONL_PATH: AUDIT_JSONL_PATH,
       BOBY_WORKFLOWS_DIR: WORKFLOWS_DIR,
       BOBY_MEDIA_DIR: MEDIA_DIR,
+      ...(requireCompleteLiveRun
+        ? { BOBY_NO_SKIP_EXPECTED_TESTS: String(LIVE_EXPECTED_TEST_COUNTS.get(dir)) }
+        : {}),
     },
   });
   if (r.status === 0) {

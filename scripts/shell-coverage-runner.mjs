@@ -8,7 +8,6 @@ import {
   closeSync,
   constants,
   accessSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -361,7 +360,9 @@ exit 0
     accepted: [1],
   }, allHits);
   writeExecutable(join(mockBin, "ldd"), "#!/bin/sh\necho 'statically linked'\n");
-  // Sans shim dans PATH, le script doit exercer son fallback absolu pinné.
+  // Sans shim dans PATH, le script doit exercer son fallback natif explicite
+  // et pinné. La fixture reste sous la racine temporaire : aucune installation
+  // globale de Codex n'est requise pour mesurer cette branche hors ligne.
   const fallbackBin = join(scratch, "fallback-bin");
   mkdirSync(fallbackBin, { recursive: true });
   for (const command of [
@@ -373,11 +374,19 @@ exit 0
       : `/usr/bin/${command}`;
     symlinkSync(target, join(fallbackBin, command));
   }
-  const fallbackCodex = [
-    "/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
-    "/usr/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
-  ].find((path) => existsSync(path));
-  if (!fallbackCodex) throw new Error("fixture Codex fallback absolue absente");
+  if (readFileSync(codexScript, "utf8").includes("BOBY_CODEX_NATIVE_BIN")) {
+    traceHostScript({
+      script: codexScript,
+      cwd: root,
+      traceEnv,
+      traceToken,
+      allowedPaths,
+      env: { ...baseEnv, PATH: fallbackBin, BOBY_CODEX_NATIVE_BIN: "relative/codex" },
+      accepted: [1],
+    }, allHits);
+  }
+  const fallbackCodex = join(scratch, "codex-native-fallback");
+  writeExecutable(fallbackCodex, "#!/bin/sh\necho 'codex native fallback fixture 1.0'\n");
   traceHostScript({
     script: codexScript,
     args: ["boby/coverage-codex-fallback:test"],
@@ -385,7 +394,12 @@ exit 0
     traceEnv,
     traceToken,
     allowedPaths,
-    env: { ...baseEnv, PATH: fallbackBin, BOBY_CODEX_SHA256: sha256(readFileSync(fallbackCodex)) },
+    env: {
+      ...baseEnv,
+      PATH: fallbackBin,
+      BOBY_CODEX_NATIVE_BIN: fallbackCodex,
+      BOBY_CODEX_SHA256: sha256(readFileSync(fallbackCodex)),
+    },
     accepted: [0],
   }, allHits);
 
@@ -733,6 +747,7 @@ function dedicatedSandboxWrapper(dirs, bwrapBin, asRoot) {
     "--ro-bind", "/", "/",
     "--dev", "/dev",
     "--proc", "/proc",
+    "--tmpfs", "/run",
     "--bind", dirs.state, dirs.state,
     "--bind", dirs.epoch, "/run/user/1000/boby-docker",
     "--bind", dirs.lock, "/run/lock",

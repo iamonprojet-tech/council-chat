@@ -1,8 +1,8 @@
 // PR75 — Tests filesystem adapter.
 //
 // Mix unit (logique pure, sans spawn) + integration (vrai subprocess MCP).
-// Les tests integration sont skipés si SKIP_FS_INTEGRATION=1 (utile en CI
-// quand npx ne peut pas joindre le registry).
+// Le serveur filesystem est une dépendance exacte, vendorée par `npm ci` :
+// ces parcours n'ont aucun accès registry et ne doivent jamais être skipés.
 //
 // Run : node --test --experimental-strip-types src/server/mcp/gateway/adapters/filesystem.test.ts
 
@@ -12,8 +12,6 @@ import { mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FilesystemAdapter } from "./filesystem.ts";
-
-const SKIP_INTEGRATION = process.env.SKIP_FS_INTEGRATION === "1";
 
 // --- Unit tests : logique pure -------------------------------------------
 
@@ -53,9 +51,7 @@ test("filesystem: dispose() idempotent", async () => {
 
 // --- Integration tests : vrai subprocess MCP -----------------------------
 
-test("filesystem [integration]: connect → initialize → tools/list", {
-  skip: SKIP_INTEGRATION,
-}, async () => {
+test("filesystem [integration]: connect → initialize → tools/list", async () => {
   const root = join(tmpdir(), `boby-fs-test-${Date.now()}`);
   mkdirSync(root, { recursive: true });
   process.env.BOBY_FS_MCP_ROOTS = root;
@@ -79,9 +75,7 @@ test("filesystem [integration]: connect → initialize → tools/list", {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("filesystem [integration]: list_directory + write_file + read_text_file flow", {
-  skip: SKIP_INTEGRATION,
-}, async () => {
+test("filesystem [integration]: list_directory + write_file + read_text_file flow", async () => {
   const root = join(tmpdir(), `boby-fs-test-${Date.now()}`);
   mkdirSync(root, { recursive: true });
   process.env.BOBY_FS_MCP_ROOTS = root;
@@ -109,9 +103,7 @@ test("filesystem [integration]: list_directory + write_file + read_text_file flo
   rmSync(root, { recursive: true, force: true });
 });
 
-test("filesystem [integration]: tools/call sur path hors root → error retournée par le serveur (pas crash)", {
-  skip: SKIP_INTEGRATION,
-}, async () => {
+test("filesystem [integration]: tools/call sur path hors root → error retournée par le serveur (pas crash)", async () => {
   const root = join(tmpdir(), `boby-fs-test-${Date.now()}`);
   mkdirSync(root, { recursive: true });
   process.env.BOBY_FS_MCP_ROOTS = root;
@@ -129,9 +121,7 @@ test("filesystem [integration]: tools/call sur path hors root → error retourn�
   rmSync(root, { recursive: true, force: true });
 });
 
-test("filesystem [integration]: cleanup subprocess après dispose (pas zombie)", {
-  skip: SKIP_INTEGRATION,
-}, async () => {
+test("filesystem [integration]: cleanup subprocess après dispose (pas zombie)", async () => {
   const root = join(tmpdir(), `boby-fs-test-${Date.now()}`);
   mkdirSync(root, { recursive: true });
   process.env.BOBY_FS_MCP_ROOTS = root;

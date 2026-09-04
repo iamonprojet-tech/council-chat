@@ -153,12 +153,15 @@ test("le publisher refuse un daemon non rootless, un data-root étranger et un d
 test("le publisher tolère un environnement minimal et un client Docker par défaut", () => {
   const fixture = publisherFixture("#!/bin/sh\nexit 0\n");
   try {
-    // Sans BOBY_DOCKER_BIN, PATH ni HOME : le publisher retombe sur `docker`
-    // du PATH par défaut, absent ici, donc il ferme au lieu de deviner.
+    // Sans BOBY_DOCKER_BIN ni HOME, le publisher retombe sur `docker`. Un PATH
+    // vide mais explicite rend cette absence hermétique même sur un hôte CI qui
+    // fournit par ailleurs un client Docker rootful.
+    const emptyPath = join(fixture.root, "empty-path");
+    mkdirSync(emptyPath, { mode: 0o700 });
     const { PATH: _path, HOME: _home, BOBY_DOCKER_BIN: _bin, ...minimal } = fixture.env;
     const result = spawnSync(process.execPath, [PUBLISHER], {
       encoding: "utf8",
-      env: { ...minimal, XDG_RUNTIME_DIR: "/run/user/1000" },
+      env: { ...minimal, PATH: emptyPath, XDG_RUNTIME_DIR: "/run/user/1000" },
     });
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /docker info epoch impossible/);

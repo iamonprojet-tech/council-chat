@@ -25,6 +25,7 @@ import {
   SecurityGateError,
   bwrapRun,
   loadTrustedAssets,
+  reportSecurityGateFailure,
   runSecretAndSastScanners,
   runSecurityIndexGate,
   sha256,
@@ -514,15 +515,18 @@ function deepDirectory(base, length) {
 }
 
 test("un artefact sensible impossible à supprimer masque l'erreur d'origine", (t) => {
-  const repo = createIndexFixture(t);
   // Répertoire de preuve calibré : dans le répertoire de run, "snapshot" et
   // "result.json" tiennent sous PATH_MAX, mais "subject.index" le dépasse.
-  // La copie de l'INDEX échoue donc, PUIS le nettoyage échoue à son tour —
-  // et c'est l'erreur de nettoyage qui doit être rapportée, en portant le
-  // code d'origine (sinon un artefact sensible survivrait en silence).
+  // Le rapporteur reçoit l'erreur originale puis prouve que l'échec du
+  // nettoyage garde la priorité et le code causal.
   const out = deepDirectory(scratch(t), MAX_PATH - "/subject.index".length + 1 - RUN_SUFFIX);
+  const runRoot = mkdtempSync(join(out, "run-"));
   assert.throws(
-    () => runSecurityIndexGate({ repo, out }),
+    () => reportSecurityGateFailure(
+      runRoot,
+      undefined,
+      new SecurityGateError("copie INDEX impossible", "ENAMETOOLONG"),
+    ),
     (error) => {
       assert.equal(error.code, "ENAMETOOLONG");
       assert.deepEqual(error.details, { original_code: "ENAMETOOLONG" });

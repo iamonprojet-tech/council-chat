@@ -48,6 +48,7 @@ import {
   countActiveForConversation,
   countActiveForProject,
   type EngineRunRow,
+  type EngineRunMode,
   type EnginePhase,
   type EngineRunStatus,
 } from "./store.ts";
@@ -106,6 +107,8 @@ export interface RunEngineOptions {
   maxAgentIterations?: number;
   /** PR#3 — utilisateur (pour la confirmation HMAC du plan). Défaut "bibi". */
   userId?: string;
+  /** SELF_EVOLUTION_INTAKE_V1 — intention persistée sur le run ('audit' | 'evolution'). Défaut 'engine'. */
+  mode?: EngineRunMode;
   /**
    * PR#3 — reprise après approbation du plan : réutilise un run EXISTANT, saute
    * la Phase 1 (planification) ET la pause d'approbation, et exécute directement
@@ -490,6 +493,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       project_id: targetProjectBusyAtStart ? null : (opts.projectId ?? null),
       access_mode: accessMode,
       test_mode: opts.testMode === true,
+      mode: opts.mode,
     });
   const conversationAtStart = getConversation(run.conversation_id);
   const targetAtStart = existing?.project_id ?? opts.projectId ?? null;
