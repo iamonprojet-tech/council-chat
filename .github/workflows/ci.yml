@@ -108,10 +108,17 @@ jobs:
             "${boby_rootless_package_version}"
           command -v dockerd-rootless.sh
           command -v rootlesskit
-          docker --version | grep -Eq '^Docker version 28\.0\.4,'
-          dockerd --version | grep -Eq '^Docker version 28\.0\.4,'
+          readonly boby_docker_version="$(docker --version)"
+          readonly boby_dockerd_version="$(dockerd --version)"
+          printf '%s\n%s\n' "${boby_docker_version}" "${boby_dockerd_version}"
+          grep -Eq '^Docker version 28\.0\.4,' <<<"${boby_docker_version}"
+          grep -Eq '^Docker version 28\.0\.4,' <<<"${boby_dockerd_version}"
 
           sudo systemctl stop docker.service docker.socket
+          ! systemctl is-active --quiet docker.service
+          ! systemctl is-active --quiet docker.socket
+          ! pgrep -x dockerd >/dev/null
+          sudo rm -f -- /var/run/docker.sock /run/docker.sock
           test ! -S /var/run/docker.sock
           test ! -S /run/docker.sock
           test ! -S "/run/user/$(id -u)/docker.sock"
