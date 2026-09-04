@@ -34,7 +34,8 @@ function fakeRuntime(scratch, { publishSocket = true, ignoreTerm = false, protec
     'if [ "${1-}" = "info" ]; then',
     '  socket="${DOCKER_HOST#unix://}"',
     '  runtime="${socket%/boby-docker/docker.sock}"',
-    `  printf '"daemon-test-1234"|"%s/data"|["name=rootless"]\\n' "$runtime"`,
+    '  nonce="${runtime##*/}"',
+    `  printf '"daemon-test-1234"|"/tmp/boby-rootless-build-%s-%s"|["name=rootless"]\\n' "$(id -u)" "$nonce"`,
     "fi",
     "exit 0",
   ].join("\n") + "\n");
@@ -91,6 +92,8 @@ test("rootless build : valide les entrées avant tout lancement", async () => {
 test("rootless build : socket nonce-only et racines isolées", () => {
   const p = createIsolatedPaths(1000, "0123456789abcdef0123456789abcdef");
   assert.equal(p.socket, "/run/user/1000/boby-build-test/0123456789abcdef0123456789abcdef/docker.sock");
+  assert.equal(p.data, "/tmp/boby-rootless-build-1000-0123456789abcdef0123456789abcdef");
+  assert.equal(p.data.startsWith("/run/"), false);
   assert.notEqual(p.data, p.exec);
   assert.equal(p.pidfile, `${p.runtime}/docker.pid`);
   assert.ok(p.pidfile.startsWith(p.runtime));

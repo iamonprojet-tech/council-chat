@@ -20,7 +20,7 @@ export function createIsolatedPaths(uid = process.getuid?.() ?? 0, nonce = rando
   const runtime = `/run/user/${uid}/boby-build-test/${nonce}`;
   const liveRuntime = join(runtime, "boby-docker");
   return {
-    nonce, runtime, data: join(runtime, "data"), exec: join(runtime, "exec"),
+    nonce, runtime, data: `/tmp/boby-rootless-build-${uid}-${nonce}`, exec: join(runtime, "exec"),
     rootlesskit: join(runtime, "rootlesskit"), pidfile: join(runtime, "docker.pid"), logs: join(runtime, "logs"),
     artifacts: join(runtime, "artifacts"), socket: join(runtime, "docker.sock"), liveRuntime,
     liveSocket: join(liveRuntime, "docker.sock"), epochFile: join(liveRuntime, "epoch.ready"),
