@@ -4,7 +4,8 @@
 //
 // Flow par cycle (default 60s, override HEALTH_CHECK_INTERVAL_MS) :
 //   1. Pour chaque connector enabled (hors mock/hideFromCouncil), appel healthCheck()
-//      avec timeout dur 10s. Latence mesurée.
+//      avec timeout dur 10s, ou 25s pour Gemini derrière le proxy US.
+//      Latence mesurée.
 //   2. Persist dans connector_health_log (status ok|degraded|down).
 //   3. Détecte transitions (recovery) → telegram alert.
 //   4. Si >=2 cycles DOWN consécutifs → trigger repair.
@@ -26,7 +27,8 @@ import { notifyInfo, isTelegramReady } from "../telegram/notify.ts";
 import { repairConnector, getRepairAttempts } from "./repair.ts";
 
 const DEFAULT_INTERVAL_MS = 60_000;
-const HEALTH_TIMEOUT_MS = 10_000;
+const DEFAULT_HEALTH_TIMEOUT_MS = 10_000;
+const GEMINI_HEALTH_TIMEOUT_MS = 25_000;
 const REPAIR_THRESHOLD_CYCLES = 2;
 const ALERT_THRESHOLD_CYCLES = 5;
 const ALERT_RATE_LIMIT_MS = 30 * 60 * 1000;
@@ -77,6 +79,10 @@ export function getCheckIntervalMs(): number {
   return settingSec * 1000;
 }
 
+export function healthCheckTimeoutMsFor(c: Pick<Connector, "id">): number {
+  return c.id === "gemini" ? GEMINI_HEALTH_TIMEOUT_MS : DEFAULT_HEALTH_TIMEOUT_MS;
+}
+
 export async function checkConnectorForMonitor(c: Connector): Promise<{
   status: "ok" | "degraded" | "down";
   latency_ms: number;
@@ -88,7 +94,10 @@ export async function checkConnectorForMonitor(c: Connector): Promise<{
     const result = await Promise.race([
       connectorInfo(c, true).then((info) => info.health),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("healthCheck timeout")), HEALTH_TIMEOUT_MS);
+        timer = setTimeout(
+          () => reject(new Error("healthCheck timeout")),
+          healthCheckTimeoutMsFor(c),
+        );
       }),
     ]);
     const latency = Date.now() - t0;

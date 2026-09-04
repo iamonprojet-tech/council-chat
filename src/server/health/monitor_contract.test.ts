@@ -10,7 +10,7 @@ process.env.BOBY_LOG_DIR = join(temp, "logs");
 process.env.BOBY_AUDIT_JSONL_PATH = join(temp, "audit.jsonl");
 
 const registry = await import("../connectors/registry.ts");
-const { checkConnectorForMonitor } = await import("./monitor.ts");
+const { checkConnectorForMonitor, healthCheckTimeoutMsFor } = await import("./monitor.ts");
 type Connector = import("../connectors/types.ts").Connector;
 
 const connector: Connector = {
@@ -29,6 +29,11 @@ const connector: Connector = {
 };
 
 test.beforeEach(() => registry._resetInferenceHealthForTest());
+
+test("le monitor accorde le délai proxy seulement à Gemini", () => {
+  assert.equal(healthCheckTimeoutMsFor({ id: "gemini" }), 25_000);
+  assert.equal(healthCheckTimeoutMsFor({ id: "claude" }), 10_000);
+});
 
 test("le monitor projette préflight, succès d'inférence puis échec sans nouvelle inférence", async () => {
   const preflight = await checkConnectorForMonitor(connector);
