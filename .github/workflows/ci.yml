@@ -92,6 +92,13 @@ jobs:
           test "$(/usr/bin/npm --version)" = '10.9.8'
           test "$(stat -c '%u:%g:%a:%h' /usr/bin/node)" = '0:0:755:1'
 
+          # Ubuntu 24.04 confines unprivileged user namespaces through
+          # AppArmor. This runner is ephemeral; enable them only for this job
+          # so bwrap and rootless Docker can create their isolated namespaces.
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = '1'
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = '0'
+
           curl --fail --location --proto '=https' --tlsv1.2 \
             --output "${boby_rootless_deb}" "${boby_rootless_url}"
           printf '%s  %s\n' "${boby_rootless_sha256}" "${boby_rootless_deb}" |
@@ -147,6 +154,9 @@ jobs:
               --tag boby-workspace-executor:v1 \
               --file deploy/sandbox/workspace-executor.Dockerfile \
               deploy/sandbox && npm test'
+      - name: Restore Ubuntu user-namespace restriction
+        if: always()
+        run: sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1
 
   build:
     name: Build web (vite)
@@ -193,6 +203,13 @@ jobs:
           test "$(/usr/bin/npm --version)" = '10.9.8'
           test "$(stat -c '%u:%g:%a:%h' /usr/bin/node)" = '0:0:755:1'
 
+          # Ubuntu 24.04 confines unprivileged user namespaces through
+          # AppArmor. This runner is ephemeral; enable them only while bwrap
+          # executes the deterministic build.
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = '1'
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = '0'
+
           /usr/bin/bwrap \
             --unshare-net --unshare-pid --unshare-ipc --unshare-uts \
             --unshare-cgroup-try --die-with-parent --new-session \
@@ -207,3 +224,6 @@ jobs:
         run: npm ci
       - name: vite build
         run: npm run build
+      - name: Restore Ubuntu user-namespace restriction
+        if: always()
+        run: sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1
