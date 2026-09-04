@@ -306,7 +306,8 @@ test("rootless build : refuse un daemon muet et un prérequis absent", { timeout
       dockerBin: fake.docker,
     }), /daemon non prêt/);
 
-    process.env.PATH = "/usr/bin:/bin";
+    executable(join(scratch, "which"), "#!/bin/sh\nexit 1\n");
+    process.env.PATH = scratch;
     await assert.rejects(
       () => runRootlessBuildTest(["/bin/true"], { nonce: "66666666666666666666666666666666" }),
       /prérequis absent \(dockerd-rootless\.sh\)/,

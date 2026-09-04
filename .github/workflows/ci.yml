@@ -158,6 +158,10 @@ jobs:
             /usr/bin/node scripts/rootless-build-test.mjs -- \
             /bin/bash -euo pipefail -c \
             'docker --host "$BOBY_BUILD_DOCKER_HOST" build \
+              --tag boby/sandbox-saas-test:latest \
+              --file deploy/sandbox/Dockerfile.saas-test \
+              deploy/sandbox && \
+            docker --host "$BOBY_BUILD_DOCKER_HOST" build \
               --tag boby-workspace-executor:v1 \
               --file deploy/sandbox/workspace-executor.Dockerfile \
               deploy/sandbox && npm test'

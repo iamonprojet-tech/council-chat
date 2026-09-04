@@ -747,6 +747,7 @@ function dedicatedSandboxWrapper(dirs, bwrapBin, asRoot) {
     "--ro-bind", "/", "/",
     "--dev", "/dev",
     "--proc", "/proc",
+    "--tmpfs", "/run",
     "--bind", dirs.state, dirs.state,
     "--bind", dirs.epoch, "/run/user/1000/boby-docker",
     "--bind", dirs.lock, "/run/lock",
