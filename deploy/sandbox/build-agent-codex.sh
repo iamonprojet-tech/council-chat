@@ -22,10 +22,15 @@ if [ -n "$SHIM" ]; then
   CODEX_BIN="$(find "$PKGDIR" -path '*codex-linux-x64*/bin/codex' -type f 2>/dev/null | head -1)"
 fi
 if [ -z "$CODEX_BIN" ]; then
+  if [ -n "${BOBY_CODEX_NATIVE_BIN:-}" ] && [[ "$BOBY_CODEX_NATIVE_BIN" != /* ]]; then
+    echo "ERREUR: BOBY_CODEX_NATIVE_BIN doit être un chemin absolu." >&2
+    exit 1
+  fi
   for p in \
+    "${BOBY_CODEX_NATIVE_BIN:-}" \
     /usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex \
     /usr/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex ; do
-    [ -x "$p" ] && CODEX_BIN="$p" && break
+    [ -n "$p" ] && [ -x "$p" ] && CODEX_BIN="$p" && break
   done
 fi
 if [ -z "$CODEX_BIN" ] || [ ! -x "$CODEX_BIN" ]; then

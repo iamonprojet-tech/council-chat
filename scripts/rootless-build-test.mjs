@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Lance un daemon Docker rootless dédié aux builds/tests, puis exécute une
-// commande enfant avec son seul endpoint éphémère. Aucun socket Boby n'est
+// commande enfant avec deux endpoints éphémères du même daemon : build et LIVE.
+// Aucun socket Boby n'est
 // réutilisé et la suppression est exécutée sur sortie normale ou signal.
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
+import { publishDockerEpoch } from "../deploy/sandbox/publish-docker-epoch.mjs";
 
 const SAFE_ENV = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ", "TERM"];
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -15,10 +18,12 @@ export function createIsolatedPaths(uid = process.getuid?.() ?? 0, nonce = rando
   if (!Number.isInteger(uid) || uid < 1) throw new Error("rootless-build: uid utilisateur invalide");
   if (!/^[a-f0-9]{32}$/.test(nonce)) throw new Error("rootless-build: nonce invalide");
   const runtime = `/run/user/${uid}/boby-build-test/${nonce}`;
+  const liveRuntime = join(runtime, "boby-docker");
   return {
     nonce, runtime, data: join(runtime, "data"), exec: join(runtime, "exec"),
     rootlesskit: join(runtime, "rootlesskit"), pidfile: join(runtime, "docker.pid"), logs: join(runtime, "logs"),
-    artifacts: join(runtime, "artifacts"), socket: join(runtime, "docker.sock"),
+    artifacts: join(runtime, "artifacts"), socket: join(runtime, "docker.sock"), liveRuntime,
+    liveSocket: join(liveRuntime, "docker.sock"), epochFile: join(liveRuntime, "epoch.ready"),
   };
 }
 
@@ -36,11 +41,21 @@ function requiredBinary(name) {
   return r.stdout.trim();
 }
 
-export function buildChildEnv(source, host) {
+export function buildChildEnv(source, paths) {
+  const uid = process.getuid?.() ?? 0;
+  const expected = createIsolatedPaths(uid, paths?.nonce);
+  for (const key of ["runtime", "data", "socket", "liveRuntime", "liveSocket", "epochFile"]) {
+    if (paths?.[key] !== expected[key]) throw new Error("rootless-build: frontière live incohérente");
+  }
+  const host = `unix://${paths.socket}`;
+  const liveHost = `unix://${paths.liveSocket}`;
   assertAllowedHost(host);
   const env = {};
   for (const key of SAFE_ENV) if (typeof source?.[key] === "string") env[key] = source[key];
   env.BOBY_BUILD_DOCKER_HOST = host;
+  env.BOBY_SANDBOX_TEST_DOCKER_HOST = liveHost;
+  env.BOBY_SANDBOX_TEST_DOCKER_EPOCH_FILE = paths.epochFile;
+  env.BOBY_SANDBOX_TEST_DOCKER_DATA_ROOT = paths.data;
   delete env.DOCKER_HOST;
   return env;
 }
@@ -137,11 +152,12 @@ export async function runRootlessBuildTest(command, options = {}) {
   requiredBinary("newuidmap"); requiredBinary("newgidmap");
   const docker = options.dockerBin ?? requiredBinary("docker");
   mkdirSync(dirname(paths.runtime), { recursive: true, mode: 0o700 });
-  for (const dir of [paths.runtime, paths.data, paths.exec, paths.rootlesskit, paths.logs, paths.artifacts]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [paths.runtime, paths.data, paths.exec, paths.rootlesskit, paths.logs, paths.artifacts, paths.liveRuntime]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const host = `unix://${paths.socket}`;
+  const liveHost = `unix://${paths.liveSocket}`;
   assertAllowedHost(host, uid);
   const daemonEnv = { PATH: buildDaemonPath(process.env.PATH ?? "/usr/bin:/bin"), HOME: process.env.HOME ?? tmpdir(), XDG_RUNTIME_DIR: `/run/user/${uid}`, DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR: paths.rootlesskit };
-  const daemonArgs = ["--experimental=false", "--host", host, "--data-root", paths.data, "--exec-root", paths.exec, "--pidfile", paths.pidfile];
+  const daemonArgs = ["--experimental=false", "--host", host, "--host", liveHost, "--data-root", paths.data, "--exec-root", paths.exec, "--pidfile", paths.pidfile];
   let daemon;
   let child;
   const logFds = [];
@@ -152,7 +168,7 @@ export async function runRootlessBuildTest(command, options = {}) {
       await terminateTree(child);
       await terminateTree(daemon);
       for (const fd of logFds.splice(0)) { try { closeSync(fd); } catch {} }
-      removeTrees([paths.socket, paths.pidfile, paths.data, paths.exec, paths.rootlesskit], rootlesskit);
+      removeTrees([paths.socket, paths.liveRuntime, paths.pidfile, paths.data, paths.exec, paths.rootlesskit], rootlesskit);
     })();
     return cleanupPromise;
   };
@@ -169,7 +185,19 @@ export async function runRootlessBuildTest(command, options = {}) {
     logFds.push(stdoutFd, stderrFd);
     daemon = spawn(rootless, daemonArgs, { env: daemonEnv, stdio: ["ignore", stdoutFd, stderrFd], detached: true });
     await waitForSocket(paths.socket, timeoutMs, docker, host);
-    child = spawn(command[0], command.slice(1), { env: buildChildEnv(process.env, host), stdio: "inherit", detached: true });
+    await waitForSocket(paths.liveSocket, timeoutMs, docker, liveHost);
+    publishDockerEpoch({
+      PATH: daemonEnv.PATH,
+      HOME: daemonEnv.HOME,
+      XDG_RUNTIME_DIR: daemonEnv.XDG_RUNTIME_DIR,
+      INVOCATION_ID: paths.nonce,
+      DOCKER_HOST: liveHost,
+      BOBY_DOCKER_SOCKET_PATH: paths.liveSocket,
+      BOBY_DOCKER_DATA_ROOT: paths.data,
+      BOBY_DOCKER_EPOCH_FILE: paths.epochFile,
+      BOBY_DOCKER_BIN: docker,
+    });
+    child = spawn(command[0], command.slice(1), { env: buildChildEnv(process.env, paths), stdio: "inherit", detached: true });
     const code = await new Promise((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (c, s) => resolve(s ? 128 : (c ?? 1)));

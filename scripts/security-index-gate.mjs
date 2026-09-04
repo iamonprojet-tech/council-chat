@@ -885,6 +885,39 @@ function cleanupSensitiveArtifacts(runRoot) {
   }
 }
 
+export function reportSecurityGateFailure(runRoot, subject, error) {
+  let reportedError = error;
+  try {
+    cleanupSensitiveArtifacts(runRoot);
+  } catch (cleanupError) {
+    let originalCode = error?.code;
+    if (originalCode === undefined || originalCode === null) originalCode = "SECURITY_GATE_ERROR";
+    cleanupError.details = { original_code: originalCode };
+    reportedError = cleanupError;
+  }
+  if (reportedError === error && error?.code === "SECURITY_FINDINGS" && error?.details?.verdict === "FAIL") {
+    error.artifact_dir = runRoot;
+    throw error;
+  }
+  let failureCode = reportedError?.code;
+  if (failureCode === undefined || failureCode === null) failureCode = "SECURITY_GATE_ERROR";
+  let failureMessage = reportedError?.message;
+  if (failureMessage === undefined || failureMessage === null) failureMessage = String(reportedError);
+  let failureDetails = reportedError?.details;
+  if (failureDetails === undefined || failureDetails === null) failureDetails = null;
+  const failure = {
+    schema_version: "boby.security-index-gate.v1", verdict: "ERROR",
+    claim: SECURITY_CLAIM, release_eligible: false,
+    code: failureCode, error: failureMessage,
+    details: failureDetails,
+    subject: subject ? { index_sha256: subject.liveIndexSha256, index_manifest_sha256: subject.manifestSha256 } : null,
+    artifact_dir: runRoot,
+  };
+  writeFileSync(join(runRoot, "result.json"), `${JSON.stringify(failure, null, 2)}\n`, { mode: 0o600 });
+  if (reportedError && typeof reportedError === "object") reportedError.artifact_dir = runRoot;
+  throw reportedError;
+}
+
 export function runSecurityIndexGate(options) {
   const outRoot = resolve(options.out);
   mkdirSync(outRoot, { recursive: true, mode: 0o700 });
@@ -949,36 +982,7 @@ export function runSecurityIndexGate(options) {
     if (failed.length > 0) throw new SecurityGateError("findings sécurité non autorisés", "SECURITY_FINDINGS", proof);
     return { ...proof, artifact_dir: runRoot };
   } catch (error) {
-    let reportedError = error;
-    try {
-      cleanupSensitiveArtifacts(runRoot);
-    } catch (cleanupError) {
-      let originalCode = error?.code;
-      if (originalCode === undefined || originalCode === null) originalCode = "SECURITY_GATE_ERROR";
-      cleanupError.details = { original_code: originalCode };
-      reportedError = cleanupError;
-    }
-    if (reportedError === error && error?.code === "SECURITY_FINDINGS" && error?.details?.verdict === "FAIL") {
-      error.artifact_dir = runRoot;
-      throw error;
-    }
-    let failureCode = reportedError?.code;
-    if (failureCode === undefined || failureCode === null) failureCode = "SECURITY_GATE_ERROR";
-    let failureMessage = reportedError?.message;
-    if (failureMessage === undefined || failureMessage === null) failureMessage = String(reportedError);
-    let failureDetails = reportedError?.details;
-    if (failureDetails === undefined || failureDetails === null) failureDetails = null;
-    const failure = {
-      schema_version: "boby.security-index-gate.v1", verdict: "ERROR",
-      claim: SECURITY_CLAIM, release_eligible: false,
-      code: failureCode, error: failureMessage,
-      details: failureDetails,
-      subject: subject ? { index_sha256: subject.liveIndexSha256, index_manifest_sha256: subject.manifestSha256 } : null,
-      artifact_dir: runRoot,
-    };
-    writeFileSync(join(runRoot, "result.json"), `${JSON.stringify(failure, null, 2)}\n`, { mode: 0o600 });
-    if (reportedError && typeof reportedError === "object") reportedError.artifact_dir = runRoot;
-    throw reportedError;
+    reportSecurityGateFailure(runRoot, subject, error);
   }
 }
 

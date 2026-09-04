@@ -27,14 +27,14 @@ concurrency:
 jobs:
   check:
     name: Typecheck (tsc)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
       - name: Setup Node 22
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
         with:
-          node-version: '22'
+          node-version: '22.23.2'
           cache: 'npm'
       - name: Install deps
         run: npm ci
@@ -42,38 +42,167 @@ jobs:
         run: npm run check
 
   test:
-    name: Tests (node:test, 21 dossiers)
-    runs-on: ubuntu-latest
-    env:
-      # Les tests [integration] filesystem spawnent un vrai serveur MCP via npx
-      # (réseau registry npm) → impossible sur le runner hosted. Skip en CI ;
-      # ils tournent sur le VPS où le serveur est dispo. La logique pure
-      # (defaultHint, safety patterns, isolation pool) reste testée.
-      SKIP_FS_INTEGRATION: '1'
+    name: Tests (node:test)
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
       - name: Setup Node 22
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
         with:
-          node-version: '22'
+          node-version: '22.23.2'
           cache: 'npm'
+      - name: Provision Linux test prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          readonly boby_bwrap_package_version='0.9.0-1ubuntu0.1'
+          readonly boby_bwrap_sha256='52231e1caf55bcbc667b269f49c63599a6f7db4767ae6a039580d0ff853db712'
+          readonly boby_rootless_package_version='5:28.0.4-1~ubuntu.24.04~noble'
+          readonly boby_rootless_sha256='2abb177d60561ac77b50a42b60500ab194b70f40f4b225d837c1fdccaaab7a28'
+          readonly boby_rootless_deb='/tmp/docker-ce-rootless-extras_28.0.4_amd64.deb'
+          readonly boby_rootless_url='https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-ce-rootless-extras_28.0.4-1~ubuntu.24.04~noble_amd64.deb'
+
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            "bubblewrap=${boby_bwrap_package_version}" \
+            fuse-overlayfs slirp4netns uidmap
+
+          test "$(dpkg-query -W -f='${Version}' bubblewrap)" = \
+            "${boby_bwrap_package_version}"
+          test ! -L /usr/bin/bwrap
+          test "$(realpath /usr/bin/bwrap)" = '/usr/bin/bwrap'
+          test "$(stat -c '%u:%g:%a:%h' /usr/bin/bwrap)" = '0:0:755:1'
+          printf '%s  /usr/bin/bwrap\n' "${boby_bwrap_sha256}" |
+            sha256sum --check --strict
+          test "$(/usr/bin/bwrap --version)" = 'bubblewrap 0.9.0'
+
+          readonly boby_node_source="$(command -v node)"
+          readonly boby_npm_source="$(npm root --global)/npm"
+          test "$(node --version)" = 'v22.23.2'
+          test "$(npm --version)" = '10.9.8'
+          sudo install -o root -g root -m 0755 "${boby_node_source}" /usr/bin/node
+          sudo install -d -o root -g root -m 0755 /usr/lib/boby-ci
+          sudo cp -a "${boby_npm_source}" /usr/lib/boby-ci/npm
+          sudo chown -R root:root /usr/lib/boby-ci/npm
+          sudo chmod -R go-w /usr/lib/boby-ci/npm
+          sudo ln -sfn ../lib/boby-ci/npm/bin/npm-cli.js /usr/bin/npm
+          test "$(/usr/bin/node --version)" = 'v22.23.2'
+          test "$(/usr/bin/npm --version)" = '10.9.8'
+          test "$(stat -c '%u:%g:%a:%h' /usr/bin/node)" = '0:0:755:1'
+
+          curl --fail --location --proto '=https' --tlsv1.2 \
+            --output "${boby_rootless_deb}" "${boby_rootless_url}"
+          printf '%s  %s\n' "${boby_rootless_sha256}" "${boby_rootless_deb}" |
+            sha256sum --check --strict
+          sudo apt-get install --yes --no-install-recommends "${boby_rootless_deb}"
+          test "$(dpkg-query -W -f='${Version}' docker-ce-rootless-extras)" = \
+            "${boby_rootless_package_version}"
+          command -v dockerd-rootless.sh
+          command -v rootlesskit
+          docker --version | grep -Eq '^Docker version 28\.0\.4,'
+          dockerd --version | grep -Eq '^Docker version 28\.0\.4,'
+
+          sudo systemctl stop docker.service docker.socket
+          test ! -S /var/run/docker.sock
+          test ! -S /run/docker.sock
+          test ! -S "/run/user/$(id -u)/docker.sock"
+
+          readonly boby_runner_user="$(id -un)"
+          awk -F: -v user="${boby_runner_user}" '
+            $1 == user && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && ($3 + 0) >= 65536 { ok = 1 }
+            END { exit ok ? 0 : 1 }
+          ' /etc/subuid
+          awk -F: -v user="${boby_runner_user}" '
+            $1 == user && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && ($3 + 0) >= 65536 { ok = 1 }
+            END { exit ok ? 0 : 1 }
+          ' /etc/subgid
+
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 \
+            "/run/user/$(id -u)" /var/lib/boby/worktrees
+          test "$(stat -c '%u:%g:%a' "/run/user/$(id -u)")" = \
+            "$(id -u):$(id -g):700"
+          test "$(stat -c '%u:%g:%a' /var/lib/boby/worktrees)" = \
+            "$(id -u):$(id -g):700"
+
+          /usr/bin/bwrap \
+            --unshare-net --unshare-pid --unshare-ipc --unshare-uts \
+            --unshare-cgroup-try --die-with-parent --new-session \
+            --ro-bind /usr /usr \
+            --symlink usr/bin /bin --symlink usr/sbin /sbin \
+            --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --dev /dev --proc /proc \
+            --tmpfs /tmp --tmpfs /run --tmpfs /home \
+            --clearenv --setenv PATH /usr/bin:/bin \
+            --chdir /tmp /usr/bin/true
       - name: Install deps
         run: npm ci
       - name: npm test
-        run: npm test
+        run: |
+          /usr/bin/env PATH=/usr/bin:/bin \
+            /usr/bin/node scripts/rootless-build-test.mjs -- \
+            /bin/bash -euo pipefail -c \
+            'docker --host "$BOBY_BUILD_DOCKER_HOST" build \
+              --tag boby-workspace-executor:v1 \
+              --file deploy/sandbox/workspace-executor.Dockerfile \
+              deploy/sandbox && npm test'
 
   build:
     name: Build web (vite)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
       - name: Setup Node 22
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
         with:
-          node-version: '22'
+          node-version: '22.23.2'
           cache: 'npm'
+      - name: Provision web-build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          readonly boby_bwrap_package_version='0.9.0-1ubuntu0.1'
+          readonly boby_bwrap_sha256='52231e1caf55bcbc667b269f49c63599a6f7db4767ae6a039580d0ff853db712'
+
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            "bubblewrap=${boby_bwrap_package_version}"
+          test "$(dpkg-query -W -f='${Version}' bubblewrap)" = \
+            "${boby_bwrap_package_version}"
+          test ! -L /usr/bin/bwrap
+          test "$(realpath /usr/bin/bwrap)" = '/usr/bin/bwrap'
+          test "$(stat -c '%u:%g:%a:%h' /usr/bin/bwrap)" = '0:0:755:1'
+          printf '%s  /usr/bin/bwrap\n' "${boby_bwrap_sha256}" |
+            sha256sum --check --strict
+          test "$(/usr/bin/bwrap --version)" = 'bubblewrap 0.9.0'
+
+          readonly boby_node_source="$(command -v node)"
+          readonly boby_npm_source="$(npm root --global)/npm"
+          test "$(node --version)" = 'v22.23.2'
+          test "$(npm --version)" = '10.9.8'
+          sudo install -o root -g root -m 0755 "${boby_node_source}" /usr/bin/node
+          sudo install -d -o root -g root -m 0755 /usr/lib/boby-ci
+          sudo cp -a "${boby_npm_source}" /usr/lib/boby-ci/npm
+          sudo chown -R root:root /usr/lib/boby-ci/npm
+          sudo chmod -R go-w /usr/lib/boby-ci/npm
+          sudo ln -sfn ../lib/boby-ci/npm/bin/npm-cli.js /usr/bin/npm
+          test "$(/usr/bin/node --version)" = 'v22.23.2'
+          test "$(/usr/bin/npm --version)" = '10.9.8'
+          test "$(stat -c '%u:%g:%a:%h' /usr/bin/node)" = '0:0:755:1'
+
+          /usr/bin/bwrap \
+            --unshare-net --unshare-pid --unshare-ipc --unshare-uts \
+            --unshare-cgroup-try --die-with-parent --new-session \
+            --ro-bind /usr /usr \
+            --symlink usr/bin /bin --symlink usr/sbin /sbin \
+            --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --dev /dev --proc /proc \
+            --tmpfs /tmp --tmpfs /run --tmpfs /home \
+            --clearenv --setenv PATH /usr/bin:/bin \
+            --chdir /tmp /usr/bin/true
       - name: Install deps
         run: npm ci
       - name: vite build
