@@ -1,0 +1,327 @@
+{
+  "schema": "boby-evolution/feature-ledger/v1",
+  "updated_at": "2026-09-04T12:26:10Z",
+  "base_head": "13a690cf12062fa8d53be6a6cc06ca4dfb263c45",
+  "entries": [
+    {
+      "id": "SELF_EVOLUTION_INTAKE_V1",
+      "category": "self-evolution",
+      "user_outcome": "Depuis l'écran Moteur, saisir un objectif d'évolution ; Boby crée une mission persistante distincte d'un auto-audit, ciblant le clone isolé boby-self, et la présente à l'approbation.",
+      "acceptance_steps": [
+        "section « Faire évoluer Boby » visible dans le panneau Moteur, expliquant l'exécution en clone isolé",
+        "objectif < 20 caractères refusé (navigateur ET serveur 400)",
+        "objectif > 4000 caractères refusé (serveur 400)",
+        "POST /api/engine/evolve-self → 202 avec mode=evolution, conversation_id, project_id",
+        "moteur désactivé / juge humain désarmé / autonomie suspendue → 403 avant provisioning",
+        "mission concurrente sur boby-self → 409",
+        "conversation 'projet' créée avec un titre d'évolution reconnaissable",
+        "objectif conservé à l'identique dans engine_runs.goal",
+        "mission ciblant le clone boby-self, dépôt live inchangé (git status vide)",
+        "mission atteint awaiting_plan_approval sans appel IA payant",
+        "mission listée par GET /api/engine/runs?scope=active",
+        "après rafraîchissement de la page, mission et objectif visibles",
+        "après redémarrage de l'instance avec la même base : conversation, mission, mode, objectif retrouvés",
+        "événement d'audit engine.evolve_self créé",
+        "bouton « Auto-audit de boby » toujours fonctionnel (202, mode=audit)",
+        "Gemini ni appelé ni réactivé ; aucun déploiement production",
+        "parcours navigateur réel sur instance candidate avec captures"
+      ],
+      "priority": "P0",
+      "status": "VERIFIED",
+      "evidence": [
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/routes_evolve_self+audit_self.txt — 13/13 PASS (400/403/409/202, mode, conversation, objectif exact, clone, live intact, audit engine.evolve_self, auto-audit mode=audit)",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/evolve_self_restart.txt — mission/mode/objectif retrouvés après redémarrage (2 processus, même base)",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/evolve_self.e2e.txt — Chromium 4/4 : contrat UI (compteur, seuil 20, erreur serveur, double-clic, objectif exact) + parcours réel",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/e2e/journal.json + 01..05-*.png — URL candidate, commit, mission_id, clics, console, réseau",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/tsc.txt — tsc --noEmit exit 0",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/build1.txt + build2.txt — WEB_RELEASE_PASS identique ×2",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/gitleaks.txt, semgrep.txt, pre-commit.txt — 0 fuite, 0 finding, hooks PASS",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/engine_suite_after.txt — 148 PASS / 5 FAIL préexistants identiques à la base",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/final/db_migrate_add_column.red.txt → .txt — migration mode fail-closed : 3/4 rouge avant, 4/4 vert après",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/final/{routes_evolve_self+audit_self,evolve_self_restart,tsc,test_web,engine_suite,evolve_self.e2e,build1,build2,gitleaks,semgrep,pre-commit,git_diff_cached_check}.txt — gates finales vertes (5 échecs moteur préexistants reproduits sur 13a690cf : engine_suite_base_13a690cf.txt)",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/final/cross-review-final.json — revue indépendante du diff fonctionnel exact sha256 2d52ba1cc79b19a24589b212563b46623e5fb1543612db08185d70932d38722d",
+        "/home/ubuntu/boby-evolution/proofs-intake-v1/green/coverage_gate.txt — gate release 99 % : campagne npm test interrompue par 5 échecs préexistants de continuity/runtime.test.ts (reproduits sur 13a690cf : baseline/continuity_runtime_base.txt) ; couverture du diff NON CALCULÉE (NOT_RUN)"
+      ],
+      "blockers": [
+        "signature gitsign (OAuth Sigstore interactif) = geste humain pour créer le commit ; le diff est indexé et vérifié"
+      ],
+      "last_verified_at": "2026-09-04T12:26:10Z",
+      "next_action": "cérémonie Sigstore de Bibi : signer le commit fonctionnel (hash 2d52ba1cc79b…) puis le commit d'artefacts ; aucun déploiement"
+    },
+    {
+      "id": "SELF_EVOLUTION_PLAN_V1",
+      "category": "self-evolution",
+      "user_outcome": "L'objectif d'évolution devient un contrat de mission versionné puis un plan approuvable.",
+      "acceptance_steps": [
+        "contrat de mission persistant et versionné lié au run",
+        "plan présenté avec diff du contrat",
+        "approbation humaine requise avant exécution"
+      ],
+      "priority": "P1",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [
+        "dépend de SELF_EVOLUTION_INTAKE_V1 VERIFIED"
+      ],
+      "last_verified_at": null,
+      "next_action": "ne pas commencer avant INTAKE_V1 VERIFIED"
+    },
+    {
+      "id": "SELF_EVOLUTION_WORKSPACE_V1",
+      "category": "self-evolution",
+      "user_outcome": "L'exécution approuvée se fait dans le workspace isolé et produit un diff traçable.",
+      "acceptance_steps": [
+        "exécution uniquement dans PROJECTS_ROOT/boby-self",
+        "diff collecté et lié au run",
+        "live jamais écrit"
+      ],
+      "priority": "P1",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [
+        "dépend de SELF_EVOLUTION_PLAN_V1"
+      ],
+      "last_verified_at": null,
+      "next_action": "attendre PLAN_V1"
+    },
+    {
+      "id": "SELF_EVOLUTION_PROOF_V1",
+      "category": "proof-packs",
+      "user_outcome": "Tests, navigateur, artefacts et verdict indépendant attachés à chaque évolution.",
+      "acceptance_steps": [
+        "tests exécutés dans le clone",
+        "artefacts navigateur",
+        "verdict indépendant lisible"
+      ],
+      "priority": "P1",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [
+        "dépend de SELF_EVOLUTION_WORKSPACE_V1"
+      ],
+      "last_verified_at": null,
+      "next_action": "attendre WORKSPACE_V1"
+    },
+    {
+      "id": "MISSION_RESUME_V1",
+      "category": "mission-continuity",
+      "user_outcome": "Une mission interrompue par un redémarrage reprend sans repayer le plan.",
+      "acceptance_steps": [
+        "run awaiting_plan_approval survit au redémarrage avec son plan",
+        "reprise depuis l'UI",
+        "aucun second appel council"
+      ],
+      "priority": "P2",
+      "status": "FAILED",
+      "evidence": [
+        "src/server/engine/store.ts:263-273 — reconcileEngineRunsAtBoot() passe awaiting_plan_approval → interrupted (appelé par src/server/index.ts:376)"
+      ],
+      "blockers": [],
+      "last_verified_at": "2026-09-04",
+      "next_action": "hors cycle : consigné, ne pas corriger maintenant"
+    },
+    {
+      "id": "BACKGROUND_AGENT_V1",
+      "category": "background-agents",
+      "user_outcome": "Mission longue suivie globalement : pause, instruction complémentaire, arrêt.",
+      "acceptance_steps": [
+        "liste globale des missions",
+        "pause/reprise",
+        "arrêt propre audité"
+      ],
+      "priority": "P2",
+      "status": "UNPROVEN",
+      "evidence": [
+        "GET /api/engine/runs?scope=active existe (routes.ts:235) ; pause/instruction absentes"
+      ],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "attendre MISSION_RESUME_V1"
+    },
+    {
+      "id": "LIVE_STEERING_V1",
+      "category": "live-steering",
+      "user_outcome": "L'utilisateur infléchit une mission en cours sans la relancer.",
+      "acceptance_steps": [
+        "message de pilotage pris en compte à la prochaine frontière",
+        "audité"
+      ],
+      "priority": "P3",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "aucune dans ce cycle"
+    },
+    {
+      "id": "BROWSER_VERIFICATION_V1",
+      "category": "browser-verification",
+      "user_outcome": "Boby vérifie ses propres évolutions dans un vrai navigateur.",
+      "acceptance_steps": [
+        "harnais Playwright réutilisé par le moteur",
+        "captures attachées au run"
+      ],
+      "priority": "P2",
+      "status": "UNPROVEN",
+      "evidence": [
+        "tests/e2e/harness.mjs existe (Playwright 1.62) mais n'est pas piloté par le moteur"
+      ],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "attendre SELF_EVOLUTION_PROOF_V1"
+    },
+    {
+      "id": "TERMINAL_STREAMING_V1",
+      "category": "terminal-streaming",
+      "user_outcome": "Sortie terminal de la mission visible en direct.",
+      "acceptance_steps": [
+        "flux WS de la sortie",
+        "affichage dans le panneau"
+      ],
+      "priority": "P3",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "aucune dans ce cycle"
+    },
+    {
+      "id": "MODEL_ROUTER_V1",
+      "category": "model-routing",
+      "user_outcome": "Modèle choisi selon coût, disponibilité et performances observées.",
+      "acceptance_steps": [
+        "politique de routage explicite",
+        "fallback fournisseur défaillant",
+        "coût observé par appel"
+      ],
+      "priority": "P2",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "attendre BACKGROUND_AGENT_V1"
+    },
+    {
+      "id": "COST_GOVERNANCE_V1",
+      "category": "cost-governance",
+      "user_outcome": "Chaque mission affiche et borne son coût.",
+      "acceptance_steps": [
+        "coût par run persisté",
+        "plafond refusant le dépassement"
+      ],
+      "priority": "P2",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "aucune dans ce cycle"
+    },
+    {
+      "id": "PLAYBOOKS_V1",
+      "category": "playbooks",
+      "user_outcome": "Parcours d'évolution rejouables à partir de recettes versionnées.",
+      "acceptance_steps": [
+        "playbook déclaratif",
+        "exécution auditée"
+      ],
+      "priority": "P3",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "aucune dans ce cycle"
+    },
+    {
+      "id": "EVENT_TRIGGERS_V1",
+      "category": "event-triggers",
+      "user_outcome": "Un événement (échec PR, alerte) déclenche une mission gouvernée.",
+      "acceptance_steps": [
+        "déclencheur audité",
+        "approbation humaine conservée"
+      ],
+      "priority": "P3",
+      "status": "UNPROVEN",
+      "evidence": [
+        "démon d'autonomie existant (src/server/autonomy/) non réévalué dans ce cycle"
+      ],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "aucune dans ce cycle"
+    },
+    {
+      "id": "EVOLUTION_RADAR_V1",
+      "category": "competitive-radar",
+      "user_outcome": "Demandes, problèmes et écarts concurrents deviennent des opportunités mesurables.",
+      "acceptance_steps": [
+        "sources déclarées",
+        "opportunité → objectif d'évolution"
+      ],
+      "priority": "P3",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "aucune dans ce cycle"
+    },
+    {
+      "id": "COMPETITIVE_BENCHMARK_V1",
+      "category": "competitor-benchmark",
+      "user_outcome": "Comparaison reproductible sur quelques parcours identiques.",
+      "acceptance_steps": [
+        "parcours identiques définis",
+        "résultats reproductibles"
+      ],
+      "priority": "P3",
+      "status": "NOT_RUN",
+      "evidence": [],
+      "blockers": [],
+      "last_verified_at": null,
+      "next_action": "après vérification d'INTAKE_V1 : comparaison limitée au parcours d'intake (règle concurrents)"
+    }
+  ],
+  "problems": [
+    {
+      "id": "P2-RESUME-INTERRUPTED",
+      "priority": "P2",
+      "summary": "reconcileEngineRunsAtBoot() (index.ts:376) passe awaiting_plan_approval → interrupted à chaque redémarrage prod : une évolution en attente d'approbation doit être relancée (plan à repayer si council). Hors tranche → MISSION_RESUME_V1.",
+      "status": "FAILED"
+    },
+    {
+      "id": "P2-AUDIT-API-LAB",
+      "priority": "P2",
+      "summary": "GET /api/audit exige BOBY_AUDIT_API_ENABLED=1, absent de l'allowlist labo (e2e_lab_env.ts) : le journal d'audit n'est pas vérifiable via l'API sur une instance candidate ; vérifié en base seulement.",
+      "status": "UNPROVEN"
+    },
+    {
+      "id": "P2-ENGINE-SUITE-SANDBOX",
+      "priority": "P2",
+      "summary": "5 tests moteur (verify_step.test.ts + sandbox) échouent hors runner Docker dédié, avant comme après ; non liés à la tranche.",
+      "status": "FAILED"
+    },
+    {
+      "id": "P3-ENGINE-ENABLED-NO-API",
+      "priority": "P3",
+      "summary": "engine.enabled / engine.plan_approval.enabled n'ont pas d'API : les tests labo écrivent le setting SQLite directement.",
+      "status": "UNPROVEN"
+    },
+    {
+      "id": "P3-NODE-MODULES-SYMLINK-UNTRACKED",
+      "priority": "P3",
+      "summary": ".gitignore dit `node_modules/` : un lien symbolique node_modules apparaît non suivi et bloque scripts/cross-review.sh (précondition zéro fichier non suivi) → unlink avant revue.",
+      "status": "UNPROVEN"
+    },
+    {
+      "id": "P3-MIGRATION-CATCH-ALL",
+      "priority": "P3",
+      "summary": "cross-review n°2 (Codex, MEDIUM) : la migration `ALTER TABLE engine_runs ADD COLUMN mode` (db.ts) avale toute erreur SQLite, pas seulement « duplicate column » — même idiome que les migrations confirm_id/access_mode existantes (db.ts:785-786). CORRIGÉ en finalisation pour la colonne mode (migrateAddColumn fail-closed, test db_migrate_add_column.test.ts) ; les autres migrations catch-all préexistantes ne sont pas modifiées (hors périmètre).",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "P2-ENGINE-START-GOAL-IN-AUDIT",
+      "priority": "P2",
+      "summary": "préexistant : l'événement générique `engine.start` (run_engine.ts:505) copie `goal.slice(0,300)` dans audit_events (chaîne WORM) pour TOUT run, y compris les évolutions — même exposition que le HIGH corrigé sur engine.evolve_self. Hors tranche, non modifié.",
+      "status": "UNPROVEN"
+    }
+  ],
+  "functional_diff_sha256": "2d52ba1cc79b19a24589b212563b46623e5fb1543612db08185d70932d38722d"
+}
