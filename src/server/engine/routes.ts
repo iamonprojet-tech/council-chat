@@ -8,9 +8,13 @@
 //   GET  /api/engine/runs/:id          → un run (status + phase courante).
 //   POST /api/engine/runs/:id/approve-plan → approuve le plan council (Phase1) et
 //                                         déclenche l'exécution (Phase2). [P2]
+//   POST /api/engine/audit-self        → auto-audit de boby sur son clone isolé (mode 'audit').
+//   POST /api/engine/evolve-self       → « Faire évoluer Boby » : objectif obligatoire
+//                                         (20..4000), même clone isolé, mode 'evolution'.
 //
 // Calqué sur agentic/routes.ts. Gating par le setting `engine.enabled` (défaut OFF).
 
+import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
@@ -49,6 +53,9 @@ const noopEmit: Emit = () => {};
 // agentique générique de 8 tours coupait régulièrement l'auto-audit après son
 // dernier outil, avant la réponse finale. Le cap reste dur et borné.
 export const ENGINE_MAX_AGENT_ITERATIONS = 16;
+/** SELF_EVOLUTION_INTAKE_V1 — bornes de l'objectif d'évolution (validées côté serveur). */
+export const EVOLUTION_GOAL_MIN = 20;
+export const EVOLUTION_GOAL_MAX = 4000;
 
 // Identité de l'appelant (single-user boby : "bibi" par défaut). Même idiome que
 // agentic/routes.ts — utilisé pour le user_id de la confirmation HMAC du plan.
@@ -157,12 +164,18 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     return reply.send({ ok: true, run: presentEngineRun(run, userIdFromReq(req)) });
   });
 
-  // Self-audit : provisionne un CLONE ISOLÉ du dépôt live de boby, crée une
-  // conversation 'projet' ciblant ce clone, et lance le moteur (council plan →
-  // agent corrige → council revue → patch). Le live n'est JAMAIS touché ; la
-  // livraison reste gatée (approbation du plan puis du patch). Comme approve-plan,
-  // l'exécution part EN ARRIÈRE-PLAN (streamée par la WS) → réponse non bloquante.
-  app.post("/api/engine/audit-self", async (req: FastifyRequest, reply: FastifyReply) => {
+  // Missions sur le CLONE ISOLÉ de boby (auto-audit ET évolution) : provisionne
+  // le clone, crée une conversation 'projet' qui le cible, et lance le moteur
+  // (council plan → agent → council revue → patch). Le live n'est JAMAIS touché ;
+  // la livraison reste gatée (approbation du plan puis du patch). Comme
+  // approve-plan, l'exécution part EN ARRIÈRE-PLAN (streamée par la WS) →
+  // réponse non bloquante. Seule l'intention (mode, titre, objectif) diffère
+  // entre les deux routes : mêmes gardes, même verrou, même moteur.
+  async function launchSelfMission(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    intent: { mode: "audit" | "evolution"; title: string; goal: string },
+  ) {
     const governanceError = selfAuditGovernanceError();
     if (governanceError) {
       return reply.code(403).send({ ok: false, error: governanceError });
@@ -171,21 +184,19 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     if (isAutonomyHalted()) {
       return reply.code(403).send({ ok: false, error: "autonomie suspendue (kill-switch « autonomy.halt »)." });
     }
-    const b = (req.body ?? {}) as { goal?: string };
-    const goal = typeof b.goal === "string" && b.goal.trim().length > 0 ? b.goal.trim() : SELF_AUDIT_GOAL;
 
     // Anti-concurrence — fenêtre LONGUE : refuser si un run est déjà actif sur
     // boby-self (en attente d'approbation / exécution) — countActiveForProject.
     const selfProject = getProjectBySlug(SELF_PROJECT_SLUG);
     if (selfProject && countActiveForProject(selfProject.id) > 0) {
-      return reply.code(409).send({ ok: false, error: "un self-audit est déjà en cours sur boby-self." });
+      return reply.code(409).send({ ok: false, error: "une mission (auto-audit ou évolution) est déjà en cours sur boby-self." });
     }
     // Anti-concurrence — fenêtre COURTE (cross-review HIGH) : verrou SYNCHRONE
     // test-and-set AVANT le 1er await (provisioning), sinon 2 requêtes quasi-
     // simultanées passeraient toutes deux countActiveForProject avant qu'un run
     // soit enregistré, et racreraient sur rmSync/clone du même workspace.
     if (!tryAcquireSelfAudit()) {
-      return reply.code(409).send({ ok: false, error: "un self-audit est déjà en cours de lancement." });
+      return reply.code(409).send({ ok: false, error: "une mission boby-self est déjà en cours de lancement." });
     }
 
     let ws;
@@ -195,30 +206,61 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       releaseSelfAudit();
       return reply.code(500).send({
         ok: false,
-        error: `provision du workspace self-audit échouée : ${e instanceof Error ? e.message : String(e)}`,
+        error: `provision du workspace boby-self échouée : ${e instanceof Error ? e.message : String(e)}`,
       });
     }
 
-    const conv = createConversation("Auto-audit de boby", "projet", ws.projectId);
-    // Council complet pour le plan + la revue (pas de fast-pool : on veut toutes
-    // les voix). mock écarté (déjà filtré par hideFromCouncil, défense en plus).
-    const participants = getOperationalConnectors();
+    const userId = userIdFromReq(req);
+    let conv;
+    let participants;
+    try {
+      conv = createConversation(intent.title, "projet", ws.projectId);
+      // SELF_EVOLUTION_INTAKE_V1 — la création d'une mission d'évolution est un
+      // événement distinct (l'`engine.start` générique ne dit pas l'intention).
+      // Cross-review HIGH : l'objectif est un texte externe libre (secret/PII
+      // possibles) et la chaîne d'audit est ancrée en WORM → on n'y copie que son
+      // empreinte et sa longueur, jamais le texte.
+      if (intent.mode === "evolution") {
+        insertAuditEvent("engine.evolve_self", userId, {
+          conversation_id: conv.id,
+          project_id: ws.projectId,
+          mode: intent.mode,
+          goal_sha256: createHash("sha256").update(intent.goal).digest("hex"),
+          goal_length: intent.goal.length,
+          live_head: ws.baseRef,
+        });
+      }
+      // Council complet pour le plan + la revue (pas de fast-pool : on veut toutes
+      // les voix). mock écarté (déjà filtré par hideFromCouncil, défense en plus).
+      participants = getOperationalConnectors();
+    } catch (e) {
+      // Cross-review MEDIUM : tout échec entre l'acquisition du verrou et le
+      // transfert de propriété à runEngine (.finally ci-dessous) doit le relâcher,
+      // sinon toutes les missions boby-self suivantes répondraient 409 jusqu'au
+      // redémarrage.
+      releaseSelfAudit();
+      return reply.code(500).send({
+        ok: false,
+        error: `préparation de la mission boby-self échouée : ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
 
     // Non bloquant : runEngine NE THROW JAMAIS (run_engine.ts) ; le seul rejet
     // possible est capturé → état DB + event WS (même robustesse qu'approve-plan).
     // Le verrou court est relâché quand le run initial s'achève (à la pause
     // d'approbation pour plan_approval) → countActiveForProject prend le relais.
     void runEngine({
-      goal,
+      goal: intent.goal,
       conversationId: conv.id,
       projectId: ws.projectId,
       participants,
       emit: broadcast,
-      userId: userIdFromReq(req),
+      userId,
       maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
+      mode: intent.mode,
     }).catch((e) => {
       const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
-      broadcast({ type: "error", message: `self-audit moteur impossible : ${msg.slice(0, 200)}` });
+      broadcast({ type: "error", message: `mission boby-self impossible : ${msg.slice(0, 200)}` });
     }).finally(() => {
       releaseSelfAudit();
     });
@@ -226,7 +268,38 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     // 202 Accepted : la mission est LANCÉE (le live arrive par la WS, l'état par
     // le polling du panneau). conversation_id → l'UI bascule dessus pour suivre
     // le déroulé et approuver le plan.
-    return reply.code(202).send({ ok: true, conversation_id: conv.id, project_id: ws.projectId });
+    return reply.code(202).send({ ok: true, mode: intent.mode, conversation_id: conv.id, project_id: ws.projectId });
+  }
+
+  // Self-audit : objectif par défaut SELF_AUDIT_GOAL (surchargeable).
+  app.post("/api/engine/audit-self", async (req: FastifyRequest, reply: FastifyReply) => {
+    const b = (req.body ?? {}) as { goal?: string };
+    const goal = typeof b.goal === "string" && b.goal.trim().length > 0 ? b.goal.trim() : SELF_AUDIT_GOAL;
+    return launchSelfMission(req, reply, { mode: "audit", title: "Auto-audit de boby", goal });
+  });
+
+  // SELF_EVOLUTION_INTAKE_V1 — « Faire évoluer Boby » : objectif OBLIGATOIRE et
+  // borné, validé ICI (pas seulement dans le navigateur) AVANT les gardes de
+  // gouvernance (précédent : /api/engine/run valide le body avant engine.enabled).
+  // Le titre de la conversation rend l'évolution reconnaissable ; l'objectif est
+  // conservé tel quel (seuls les blancs de bordure sont retirés).
+  app.post("/api/engine/evolve-self", async (req: FastifyRequest, reply: FastifyReply) => {
+    const b = (req.body ?? {}) as { goal?: unknown };
+    const goal = typeof b.goal === "string" ? b.goal.trim() : "";
+    if (goal.length === 0) {
+      return reply.code(400).send({ ok: false, error: "objectif d'évolution requis." });
+    }
+    if (goal.length < EVOLUTION_GOAL_MIN) {
+      return reply.code(400).send({ ok: false, error: `objectif trop court : ${EVOLUTION_GOAL_MIN} caractères minimum.` });
+    }
+    if (goal.length > EVOLUTION_GOAL_MAX) {
+      return reply.code(400).send({ ok: false, error: `objectif trop long : ${EVOLUTION_GOAL_MAX} caractères maximum.` });
+    }
+    return launchSelfMission(req, reply, {
+      mode: "evolution",
+      title: `Évolution de boby — ${goal.replace(/\s+/g, " ").slice(0, 60)}`,
+      goal,
+    });
   });
 
   app.get("/api/engine/runs", async (req: FastifyRequest, reply: FastifyReply) => {

@@ -784,6 +784,22 @@ db.exec(`
 // idempotente (colonne ajoutée a posteriori, pattern workflows.payload_sha256).
 try { db.exec("ALTER TABLE engine_runs ADD COLUMN confirm_id TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE engine_runs ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'WRITE'"); } catch { /* déjà là */ }
+// SELF_EVOLUTION_INTAKE_V1 — mode : intention persistée de la mission, pour
+// distinguer une évolution ('evolution') d'un auto-audit ('audit') alors que
+// les deux ciblent le même clone boby-self. 'engine' = run générique (legacy).
+// FAIL-CLOSED (cross-review) : seule « colonne déjà présente » est tolérée ;
+// toute autre erreur SQLite (base verrouillée, table absente, contrainte…) est
+// relancée telle quelle et interrompt le démarrage, plutôt que de continuer
+// avec un schéma que le store va aussitôt lire/écrire.
+export function migrateAddColumn(sql: string, column: string): void {
+  try {
+    db.exec(sql);
+  } catch (e) {
+    if (e instanceof Error && e.message === `duplicate column name: ${column}`) return;
+    throw e;
+  }
+}
+migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'engine'", "mode");
 
 // V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
 // racine mission canonique référencée par toutes les tables d'extension.

@@ -152,26 +152,39 @@ export async function startHarness({ port = 8791 } = {}) {
     throw error;
   }
 
-  const server = spawn(process.execPath, [LAB_SERVER], {
-    cwd: REPO,
-    env: labSpawnEnv({
-      port,
-      dbPath,
-      keychainFile,
-      editorRoot: join(scratch, "editor-workspace"),
-      logDir: join(scratch, "logs"),
-      auditPath: join(scratch, "audit.jsonl"),
-      workflowsDir: join(scratch, "workflows"),
-      mediaDir: join(scratch, "media"),
-      projectsRoot: join(scratch, "projects"),
-      webDistDir,
-      nodeV8Coverage,
-    }),
-    stdio: ["ignore", "pipe", "pipe"],
-  });
   const logs = [];
-  server.stdout.on("data", (d) => logs.push(String(d)));
-  server.stderr.on("data", (d) => logs.push(String(d)));
+  // Relançable à l'identique (même base, même env) pour prouver la persistance
+  // à travers un vrai redémarrage de l'instance laboratoire.
+  const spawnServer = () => {
+    const child = spawn(process.execPath, [LAB_SERVER], {
+      cwd: REPO,
+      env: labSpawnEnv({
+        port,
+        dbPath,
+        keychainFile,
+        editorRoot: join(scratch, "editor-workspace"),
+        logDir: join(scratch, "logs"),
+        auditPath: join(scratch, "audit.jsonl"),
+        workflowsDir: join(scratch, "workflows"),
+        mediaDir: join(scratch, "media"),
+        projectsRoot: join(scratch, "projects"),
+        webDistDir,
+        nodeV8Coverage,
+      }),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.on("data", (d) => logs.push(String(d)));
+    child.stderr.on("data", (d) => logs.push(String(d)));
+    return child;
+  };
+  let server = spawnServer();
+  const stopServer = async () => {
+    server.kill("SIGTERM");
+    if (!(await waitForChildExit(server))) {
+      server.kill("SIGKILL");
+      await waitForChildExit(server, 2_000);
+    }
+  };
 
   try {
     await waitForHealth(baseUrl);
@@ -245,15 +258,17 @@ export async function startHarness({ port = 8791 } = {}) {
       dbPath,
       newPage,
       serverLogs: () => logs.join(""),
+      /** Arrête puis relance le serveur labo sur la MÊME base (sessions en base : cookie conservé). */
+      async restartServer() {
+        await stopServer();
+        server = spawnServer();
+        await waitForHealth(baseUrl);
+      },
       async close() {
         for (const ctx of openContexts) await collectContextCoverage(ctx);
         if (coverageFile) persistIstanbulCoverage(coverageFile, uiCoverage);
         await browser.close().catch(() => {});
-        server.kill("SIGTERM");
-        if (!(await waitForChildExit(server))) {
-          server.kill("SIGKILL");
-          await waitForChildExit(server, 2_000);
-        }
+        await stopServer();
         cleanupScratch();
       },
     };
