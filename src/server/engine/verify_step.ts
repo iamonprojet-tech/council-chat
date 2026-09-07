@@ -13,11 +13,14 @@
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
+export { workspaceContentIdentity } from "../projects/workspace_identity.ts";
+
 import { getSetting } from "../db.ts";
 import {
   isWorkspaceSandboxReady,
   runWorkspaceCommandInSandbox,
   type SandboxRunResult,
+  workspaceSandboxUnreadyReason,
 } from "../projects/workspace-sandbox.ts";
 import { PROJECTS_ROOT } from "../projects/workspace.ts";
 
@@ -42,6 +45,8 @@ export interface VerifyResult {
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
   durationMs: number | null;
+  /** Identité de l'entrée privée attestée par le runner, jamais une mesure anticipée du workspace. */
+  contentIdentity?: string | null;
 }
 
 const AUTHENTIC_VERIFY_RESULTS = new WeakSet<VerifyResult>();
@@ -149,11 +154,14 @@ function defaultCanonicalize(repoPath: string): string | null {
 export interface VerifyDeps {
   isolation?: VerifyIsolation;
   sandboxReady?: () => boolean;
+  /** Raison exacte d'indisponibilité (injectable pour les tests). */
+  sandboxUnreadyReason?: () => string | null;
   sandboxRunner?: (input: {
     repoPathCanonical: string;
     commandKey: string;
     timeoutMs?: number;
     signal?: AbortSignal;
+    verificationInput?: boolean;
   }) => Promise<SandboxRunResult>;
   canonicalize?: (repoPath: string) => string | null;
 }
@@ -181,6 +189,7 @@ function sandboxResultToVerify(
     stdoutTruncated: r.stdoutTruncated,
     stderrTruncated: r.stderrTruncated,
     durationMs: r.durationMs,
+    contentIdentity: r.contentIdentity ?? null,
   }, observedSandbox);
 }
 
@@ -254,6 +263,7 @@ export async function runWorkspaceVerify(
         commandKey,
         timeoutMs: TIMEOUT_MS,
         signal,
+        verificationInput: true,
       });
       return sandboxResultToVerify(cmd, canonical, r, observedSandbox);
     } catch (e) {
@@ -278,11 +288,15 @@ export async function runWorkspaceVerify(
     }
   }
 
+  // BOBY-AUDIT — message HONNÊTE : la cause dominante en production est un
+  // verrou de code, pas un environnement cassé. Agréger les deux envoyait
+  // l'utilisateur réparer un Docker qui fonctionnait très bien.
   const why =
     commandKey === undefined
       ? "commande hors allowlist sandbox"
       : !ready
-        ? "sandbox indisponible (Docker rootless / image manquants)"
+        ? (deps.sandboxUnreadyReason ?? workspaceSandboxUnreadyReason)() ??
+          "sandbox indisponible"
         : "chemin repo non canonique sous PROJECTS_ROOT";
   return authenticVerifyResult({
     ran: false,
@@ -302,4 +316,20 @@ export async function runWorkspaceVerify(
     stderrTruncated: false,
     durationMs: null,
   });
+}
+
+
+/** Statut de vérification d'un travail, dérivé du résultat de la boucle. */
+export type WorkVerification = "verified" | "unverified" | "failed";
+
+/**
+ * Fail-closed. `ok` seul ne suffit pas : `runWorkspaceVerify` rend
+ * `ran:false, ok:true` quand AUCUNE commande de test n'est détectée. Sans le
+ * `ran`, un projet sans tests passait pour vérifié. Une cage indisponible, une
+ * interruption ou un verify jamais lancé donnent également « non vérifié » —
+ * jamais « vérifié ».
+ */
+export function verificationFromVerify(verify: VerifyResult | null | undefined): WorkVerification {
+  if (!verify || verify.ran !== true) return "unverified";
+  return verify.ok === true ? "verified" : "failed";
 }

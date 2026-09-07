@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { labSpawnEnv } from "../e2e_lab_env.ts";
+import { configFingerprint } from "../connectors/registry.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const LAB_SERVER = join(REPO, "tests/e2e/lab-server.mjs");
@@ -111,6 +112,33 @@ test("mission d'évolution retrouvée après redémarrage sur la même base", { 
     const db = new DatabaseSync(dbPath);
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run("engine.enabled", "true");
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run("engine.plan_approval.enabled", "true");
+    // BOBY-AUDIT-0004 : une mission « council » exige au moins un participant à
+    // l'inférence validée, sinon elle est refusée en 409 au lieu d'être lancée
+    // sans plan. On arme la santé PERSISTÉE d'un connecteur, comme le ferait une
+    // sonde réussie. Aucun appel IA n'en découle : le binaire du connecteur est
+    // absent de l'environnement labo, la planification échoue proprement et le
+    // moteur bascule en exécution directe — le comportement que ce test exerce
+    // depuis toujours, désormais franchement déclaré.
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
+      "connector_inference_health",
+      JSON.stringify({
+        claude: {
+          ok: true,
+          available: true,
+          authenticated: true,
+          inference_tested: true,
+          failed: false,
+          tested_at: new Date().toISOString(),
+          detail: "santé armée par le test (aucune sonde réelle)",
+          // Le cache de disponibilité est scellé par l'empreinte de la
+          // configuration fournisseur qui l'a produit : sans elle, il n'est pas
+          // rechargeable — c'est précisément la protection contre une
+          // disponibilité mesurée sous une AUTRE configuration. Le test scelle
+          // donc son amorce avec l'empreinte de l'environnement du serveur.
+          config_fingerprint: configFingerprint(env),
+        },
+      }),
+    );
     db.close();
 
     const created = await fetch(`${BASE}/api/engine/evolve-self`, {

@@ -1,0 +1,33 @@
+[Unit]
+Description=Reconcile Boby reset transactions before runtime admission
+After=local-fs.target
+Before=user@2001.service boby-docker-ready.service boby-docker-monitor.service boby.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+RuntimeDirectory=boby-reset-boot
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+StateDirectory=boby-reset-receipts
+StateDirectoryMode=0700
+ExecStart=/usr/bin/node --jitless /usr/local/libexec/boby/reset-gate.mjs reconcile-boot
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+LimitCORE=0
+UnsetEnvironment=BOBY_RESET_GATE_TEST BOBY_RESET_GATE_ROOT BOBY_RESET_RECEIPT_ROOT BOBY_RESET_FAILURE_RECEIPT_ROOT BOBY_RESET_BOOT_ROOT BOBY_RESET_APP_UNIT BOBY_RESET_DOCKER_UNIT BOBY_RESET_UNIT BOBY_RESET_EPOCH_FILE BOBY_RESET_SOCKET_FILE BOBY_RESET_DATA_ROOT BOBY_RESET_BOOT_ID_FILE BOBY_RESET_UPTIME_FILE BOBY_RESET_SYSTEMCTL_BIN BOBY_RESET_CURL_BIN BOBY_RESET_HEALTH_URL BOBY_RESET_HEALTH_DWELL_MS BOBY_RESET_DOCKER_SCOPE BOBY_RESET_EPOCH_UID BOBY_RESET_EPOCH_GID BOBY_RESET_FAIL_AFTER_RECEIPT BOBY_RESET_FAIL_AFTER_HARDLINK
+
+[Install]
+WantedBy=multi-user.target

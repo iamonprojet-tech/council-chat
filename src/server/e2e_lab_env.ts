@@ -1,7 +1,7 @@
 // Allowlist d'environnement pour le serveur E2E laboratoire.
 // Jamais de copie de process.env : uniquement les clés listées ici.
 
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 
 export type LabSpawnEnvInput = {
   port: number;
@@ -35,6 +35,12 @@ export function labSpawnEnv(input: LabSpawnEnvInput): Record<string, string> {
     COUNCIL_PORT: String(portNum),
     COUNCIL_COOKIE_SECURE: "false",
     BOBY_DB_PATH: requireAbsolute("BOBY_DB_PATH", input.dbPath),
+    // BOBY-AUDIT-0009 : sans racine de données, le serveur de laboratoire
+    // créait `<cwd>/data` (council.sqlite, logs, media, sandboxes, workflows)
+    // dans le DÉPÔT — donc dans le répertoire de données de production quand la
+    // campagne tourne depuis le checkout live. On la dérive du répertoire de la
+    // base jetable, qui est déjà isolé par construction.
+    BOBY_DATA_ROOT: dirname(requireAbsolute("BOBY_DB_PATH", input.dbPath)),
     BOBY_KEYCHAIN_FILE: requireAbsolute("BOBY_KEYCHAIN_FILE", input.keychainFile),
     BOBY_EDITOR_ROOT: requireAbsolute("BOBY_EDITOR_ROOT", input.editorRoot),
     BOBY_LOG_DIR: requireAbsolute("BOBY_LOG_DIR", input.logDir),

@@ -166,7 +166,11 @@ export function createPlanConfirm(
     tool_id: PLAN_CONFIRM_TOOL_ID,
     args: planConfirmArgs(run, planText, goal, recoverySource),
     risk_level: "medium",
-    reason: `Approbation du plan moteur — ${goal.slice(0, 120)}`,
+    // BOBY-AUDIT-0002 : le motif est un champ LIBRE recopié dans la chaîne
+    // d'audit et reprojeté par /api/audit. Il ne porte donc plus le texte de
+    // l'objectif, mais une référence structurée : la mission est identifiée
+    // par son run_id, l'objectif reste lisible dans son stockage métier.
+    reason: `Approbation du plan moteur — mission ${run.id}`,
   });
   updateEngineRun(run.id, {
     status: "awaiting_plan_approval",
@@ -182,9 +186,193 @@ export function createPlanConfirm(
   return confirm.id;
 }
 
+/**
+ * MISSION_RESUME_V1 / BOBY-AUDIT-0003 — réémission d'une demande d'approbation
+ * dont le TTL a expiré.
+ *
+ * Le plan est stocké SIGNÉ dans `tools_pending_confirm`, avec un TTL de 15
+ * minutes hérité des confirmations d'outils. Passé ce délai — et un redémarrage
+ * suffit largement à le franchir — `decidePlan` terminalisait le run en `error`
+ * (« plan expired ») : la mission planifiée et la décision attendue étaient
+ * perdues, sans reprise possible.
+ *
+ * Ce que fait cette fonction : recréer une demande IDENTIQUE (même plan, même
+ * objectif, même cible, même frontière d'accès) à partir de l'état durable, et
+ * la journaliser. Ce qu'elle ne fait PAS : approuver quoi que ce soit. Une
+ * décision humaine explicite reste obligatoire, et le TTL continue de courir
+ * sur la nouvelle demande. On prolonge une QUESTION en attente, jamais une
+ * réponse déjà donnée — le TTL des approbations accordées est intact.
+ */
+export function reissueExpiredPlanConfirm(
+  run_id: string,
+  user_id: string,
+): WorkspaceRetryPlanResult & { reissued: boolean } {
+  beginAuditJsonlBuffering();
+  let committed = false;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const run = getEngineRun(run_id);
+    if (!run || run.status !== "awaiting_plan_approval" || !run.confirm_id) {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: "run non en attente d'approbation de plan" };
+    }
+    const previous = getPendingConfirm(run.confirm_id);
+    if (!previous) {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: "confirmation introuvable" };
+    }
+    if (previous.tool_id !== PLAN_CONFIRM_TOOL_ID || previous.user_id !== user_id) {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: "confirmation de plan incompatible" };
+    }
+    // Encore décidable : rien à faire, surtout ne pas remplacer une demande
+    // vivante (ce serait invalider un confirm_id que l'interface affiche déjà).
+    if (previous.status === "pending") {
+      db.exec("ROLLBACK");
+      return { ok: true, reissued: false, confirmId: previous.id };
+    }
+    // Seule l'EXPIRATION est rattrapable. Un `approved`, `denied` ou `used` est
+    // une décision humaine : la réémettre effacerait cette décision.
+    if (previous.status !== "expired") {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: `confirmation ${previous.status}` };
+    }
+
+    let raw: Record<string, unknown>;
+    try {
+      raw = JSON.parse(previous.args_json) as Record<string, unknown>;
+    } catch {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: "args du plan illisibles" };
+    }
+    // Le plan réémis doit être exactement celui qui a été signé : sans cette
+    // vérification, une ligne réécrite en base deviendrait exécutable via la
+    // réémission.
+    if (!verifyArgsSignature(raw, previous.args_signature)) {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: "signature HMAC invalide sur le plan" };
+    }
+    const bindingError = v2BindingError(raw, run);
+    if (bindingError) {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: bindingError };
+    }
+    const plan = raw.plan as string;
+
+    const sourceIds = recoverySourceRunIds(run.id);
+    const recoverySource = sourceIds.length === 1 ? getEngineRun(sourceIds[0]!) : null;
+    if (sourceIds.length > 1 || (sourceIds.length === 1 && !recoverySource)) {
+      db.exec("ROLLBACK");
+      return { ok: false, reissued: false, error: "frontière source de récupération invalide" };
+    }
+
+    const confirmId = createPlanConfirm(run, plan, run.goal, user_id, recoverySource);
+    insertAuditEvent("engine.plan.confirm_reissued", user_id, {
+      run_id: run.id,
+      previous_confirm_id: previous.id,
+      confirm_id: confirmId,
+      // Empreinte du plan : prouve que la demande réémise porte le MÊME plan,
+      // sans recopier son texte dans la chaîne (cf BOBY-AUDIT-0001).
+      plan_sha256: createHash("sha256").update(plan, "utf8").digest("hex"),
+    });
+    db.exec("COMMIT");
+    committed = true;
+    flushAuditJsonlBuffer();
+    return { ok: true, reissued: true, confirmId };
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch { /* transaction déjà fermée */ }
+    return {
+      ok: false,
+      reissued: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    if (!committed) discardAuditJsonlBuffer();
+  }
+}
+
+/**
+ * Vrai quand la demande d'approbation d'une mission a expiré et peut être
+ * réémise à l'identique. Sert à l'interface : la reprise doit être VISIBLE et
+ * actionnable, pas seulement automatique au démarrage.
+ */
+export function isPlanConfirmReissueAvailable(
+  run: EngineRunRow,
+  user_id: string,
+): boolean {
+  if (run.status !== "awaiting_plan_approval" || !run.confirm_id) return false;
+  const pending = getPendingConfirm(run.confirm_id);
+  if (
+    !pending || pending.tool_id !== PLAN_CONFIRM_TOOL_ID || pending.user_id !== user_id
+  ) {
+    return false;
+  }
+  return pending.status === "expired";
+}
+
+/**
+ * Reprise au DÉMARRAGE : toute mission laissée en attente d'approbation
+ * retrouve une demande décidable. Appelé une fois au boot, après
+ * `reconcileEngineRunsAtBoot()`.
+ */
+export function resumeAwaitingPlanApprovalsAtBoot(): {
+  /** Missions dont la décision est encore à prendre. */
+  scanned: number;
+  /** Demandes expirées réémises à l'identique. */
+  reissued: number;
+  /** Missions dont la décision humaine est déjà enregistrée (rien à reprendre). */
+  alreadyDecided: number;
+  failed: number;
+} {
+  const rows = db
+    .prepare(
+      `SELECT r.id AS run_id, c.user_id AS user_id, c.status AS confirm_status,
+              c.expires_at AS expires_at
+         FROM engine_runs r
+         JOIN tools_pending_confirm c ON c.id = r.confirm_id
+        WHERE r.status='awaiting_plan_approval'`,
+    )
+    .all() as {
+      run_id: string;
+      user_id: string;
+      confirm_status: string;
+      expires_at: string;
+    }[];
+  let scanned = 0;
+  let reissued = 0;
+  let alreadyDecided = 0;
+  let failed = 0;
+  const now = Date.now();
+  for (const row of rows) {
+    // `approved` / `denied` / `used` : une décision humaine existe déjà. La
+    // réémettre l'effacerait — ce n'est pas un échec, c'est un état légitime
+    // dont la reprise appartient au moteur, pas à ce balayage.
+    if (row.confirm_status !== "pending" && row.confirm_status !== "expired") {
+      alreadyDecided += 1;
+      continue;
+    }
+    scanned += 1;
+    // Encore dans son TTL : décidable telle quelle, on n'y touche pas.
+    if (row.confirm_status === "pending" && Date.parse(row.expires_at) >= now) continue;
+    const res = reissueExpiredPlanConfirm(row.run_id, row.user_id);
+    if (!res.ok) {
+      failed += 1;
+      insertAuditEvent("engine.plan.confirm_reissue_failed", "engine", {
+        run_id: row.run_id,
+        error: res.error ?? "inconnu",
+      });
+      continue;
+    }
+    if (res.reissued) reissued += 1;
+  }
+  return { scanned, reissued, alreadyDecided, failed };
+}
+
 export interface PlanDecisionResult {
   ok: boolean;
   error?: string;
+  /** Vrai quand le refus vient d'un TTL expiré : la demande est réémissible. */
+  expiredReissuable?: boolean;
   /** Présent si approuvé : le plan signé récupéré, à réinjecter pour l'exécution. */
   approvedPlan?: string;
 }
@@ -682,18 +870,18 @@ export function decidePlan(
   // terminalise encore atomiquement le même état awaiting/confirm.
   if (pending.status !== "pending") {
     if (pending.status === "expired") {
-      const finishedAt = new Date().toISOString();
-      db.prepare(
-        `UPDATE engine_runs
-            SET status='error', error=?, finished_at=?, updated_at=?
-          WHERE id=? AND status='awaiting_plan_approval' AND confirm_id=?`,
-      ).run(
-        "plan expired (approbation impossible)",
-        finishedAt,
-        finishedAt,
-        run.id,
-        run.confirm_id,
-      );
+      // BOBY-AUDIT-0003 : l'expiration du TTL ne DÉTRUIT plus la mission.
+      // Auparavant le run passait en `error` (« plan expired ») et devenait
+      // irrécupérable : un simple redémarrage suffisait à franchir les 15
+      // minutes et à perdre plan + décision en attente.
+      // La mission reste en `awaiting_plan_approval` ; la demande est
+      // réémissible à l'identique par `reissueExpiredPlanConfirm`, ce qui exige
+      // toujours une décision humaine explicite.
+      return {
+        ok: false,
+        error: "confirmation expirée — la demande d'approbation doit être réémise",
+        expiredReissuable: true,
+      };
     }
     return { ok: false, error: `confirmation ${pending.status}` };
   }

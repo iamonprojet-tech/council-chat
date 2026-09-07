@@ -33,12 +33,13 @@ test("gatewayResourceNames : déterministe + anti-collision (runId distincts →
 test("buildSidecarRunArgs : clé via FICHIER (pas -e), durci, token+quota", () => {
   const args = buildSidecarRunArgs({
     sidecar: "gw", netExternal: "ext", label: "boby-sandbox-gw=x",
-    keyPath: "/run/sgw/key", runToken: "rt", maxRequests: 50, image: "boby/sandbox-auth-gateway:v1",
+    keyPath: "/run/sgw/key", maxRequests: 50, image: "boby/sandbox-auth-gateway:v1",
   });
   const s = args.join(" ");
   assert.match(s, /-v \/run\/sgw\/key:\/run\/key:ro/);
   assert.match(s, /ANTHROPIC_API_KEY_FILE=\/run\/key/);
-  assert.match(s, /BOBY_AUTH_GATEWAY_TOKEN=rt/);
+  assert.ok(args.includes("BOBY_AUTH_GATEWAY_TOKEN"));
+  assert.doesNotMatch(s, /BOBY_AUTH_GATEWAY_TOKEN=/);
   assert.match(s, /BOBY_AUTH_GATEWAY_MAX_REQUESTS=50/);
   assert.match(s, /BOBY_AUTH_GATEWAY_HOST=0\.0\.0\.0/);
   assert.match(s, /--user 0:0/);
@@ -52,7 +53,7 @@ test("buildSidecarRunArgs : clé via FICHIER (pas -e), durci, token+quota", () =
 test("buildSidecarRunArgs : provider openai → fichier-clé OPENAI + upstream openai + schéma bearer", () => {
   const args = buildSidecarRunArgs({
     sidecar: "gw", netExternal: "ext", label: "boby-sandbox-gw=x",
-    keyPath: "/run/sgw/key", runToken: "rt", maxRequests: 50, image: "boby/sandbox-auth-gateway:v1",
+    keyPath: "/run/sgw/key", maxRequests: 50, image: "boby/sandbox-auth-gateway:v1",
     provider: "openai",
   });
   const s = args.join(" ");
@@ -68,7 +69,7 @@ test("buildSidecarRunArgs : provider openai → fichier-clé OPENAI + upstream o
 test("buildSidecarRunArgs : provider anthropic (défaut) inchangé (rétro-compat claude)", () => {
   const s = buildSidecarRunArgs({
     sidecar: "gw", netExternal: "ext", label: "l",
-    keyPath: "/run/key", runToken: "rt", maxRequests: 0, image: "boby/sandbox-auth-gateway:v1",
+    keyPath: "/run/key", maxRequests: 0, image: "boby/sandbox-auth-gateway:v1",
   }).join(" ");
   assert.match(s, /ANTHROPIC_API_KEY_FILE=\/run\/key/);
   assert.doesNotMatch(s, /BOBY_AUTH_GATEWAY_UPSTREAM_HOST/);

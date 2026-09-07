@@ -194,7 +194,8 @@ describe("runInSandbox — câblage egress souverain", () => {
     assert.equal(result.invocation.includes("sk-ant-vraie-cle"), false);
     // La cage reçoit l'URL du sidecar et un token de run factice.
     assert.match(result.invocation, /-e ANTHROPIC_BASE_URL=http:\/\/boby-sgw-[a-z0-9-]+-gw:8791/);
-    assert.match(result.invocation, /-e ANTHROPIC_API_KEY=run-[a-f0-9]{36}/);
+    assert.match(result.invocation, /-e ANTHROPIC_API_KEY /);
+    assert.doesNotMatch(result.invocation, /(?:ANTHROPIC_API_KEY|BOBY_AUTH_GATEWAY_TOKEN)=/);
     // La config non secrète est préservée, le réseau devient le réseau interne.
     assert.match(result.invocation, /-e BOBY_JOB_ID=job-42/);
     assert.match(result.invocation, / --network=boby-sgw-[a-z0-9-]+-int /);

@@ -8,12 +8,13 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
 import { getAuditKey, hmacEventHash } from "./audit_key.ts";
 import { applyContinuityMigrations } from "./continuity/migration.ts";
+import { dataPath } from "./data_root.ts";
 
 // BOBY_DB_PATH permet aux tests (et à un éventuel processus isolé) de
 // pointer une autre base SQLite sans toucher data/council.sqlite.
-const DB_PATH = process.env.BOBY_DB_PATH
+export const DB_PATH = process.env.BOBY_DB_PATH
   ? resolve(process.env.BOBY_DB_PATH)
-  : resolve(process.cwd(), "data/council.sqlite");
+  : dataPath("council.sqlite");
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
@@ -782,6 +783,10 @@ db.exec(`
 // PR#3 (cerveau) — confirm_id : ref vers tools_pending_confirm quand un run est
 // en pause d'approbation de plan (status='awaiting_plan_approval'). Migration
 // idempotente (colonne ajoutée a posteriori, pattern workflows.payload_sha256).
+// MISSION-10 : un patch exportable doit dire s'il a été TESTÉ. Sans cette
+// colonne, « testé vert » et « jamais testé » sortaient identiques de la base.
+// Défaut `unverified` : l'historique est repris comme non vérifié, ce qui est
+// la vérité — aucun patch antérieur n'a jamais été produit avec la cage armée.
 try { db.exec("ALTER TABLE engine_runs ADD COLUMN confirm_id TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE engine_runs ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'WRITE'"); } catch { /* déjà là */ }
 // SELF_EVOLUTION_INTAKE_V1 — mode : intention persistée de la mission, pour
@@ -800,6 +805,15 @@ export function migrateAddColumn(sql: string, column: string): void {
   }
 }
 migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'engine'", "mode");
+// Revue indépendante (MEDIUM `migration-fail-open`) : un `catch` nu acceptait
+// silencieusement N'IMPORTE QUEL échec d'ALTER — base en lecture seule, disque
+// plein, corruption — et laissait démarrer sur l'ancien schéma ; `createPatchProposal()`
+// échouait alors bien plus loin, sans rapport apparent. `migrateAddColumn` ne
+// tolère QUE la colonne déjà présente et relaie tout le reste.
+migrateAddColumn(
+  "ALTER TABLE patch_proposals ADD COLUMN verification TEXT NOT NULL DEFAULT 'unverified'",
+  "verification",
+);
 
 // V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
 // racine mission canonique référencée par toutes les tables d'extension.
@@ -1163,6 +1177,8 @@ export interface PatchProposal {
   base_ref: string | null;
   author: string;
   status: "pending" | "approved" | "rejected";
+  /** Le travail a-t-il été VÉRIFIÉ ? `verified` exige une exécution de test réelle et verte. */
+  verification: "verified" | "unverified" | "failed";
   created_at: string;
   decided_at: string | null;
   decision_reason: string | null;
@@ -1174,6 +1190,7 @@ export function createPatchProposal(input: {
   diffText: string;
   baseRef?: string | null;
   author?: string;
+  verification?: "verified" | "unverified" | "failed";
 }): PatchProposal {
   const row: PatchProposal = {
     id: randomUUID(),
@@ -1183,15 +1200,17 @@ export function createPatchProposal(input: {
     base_ref: input.baseRef ?? null,
     author: input.author ?? "agent",
     status: "pending",
+    // Fail-closed : sans preuve explicite de vérification, le patch est NON VÉRIFIÉ.
+    verification: input.verification ?? "unverified",
     created_at: now(),
     decided_at: null,
     decision_reason: null,
   };
   db.prepare(
-    "INSERT INTO patch_proposals (id,project_id,title,diff_text,base_ref,author,status,created_at,decided_at,decision_reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO patch_proposals (id,project_id,title,diff_text,base_ref,author,status,verification,created_at,decided_at,decision_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
   ).run(
     row.id, row.project_id, row.title, row.diff_text, row.base_ref,
-    row.author, row.status, row.created_at, row.decided_at, row.decision_reason,
+    row.author, row.status, row.verification, row.created_at, row.decided_at, row.decision_reason,
   );
   return row;
 }
@@ -1429,7 +1448,7 @@ export function consumeWorkOrder(id: string, runId: string): boolean {
 // INCHANGÉ : data/audit.jsonl relatif au cwd.
 const AUDIT_JSONL = process.env.BOBY_AUDIT_JSONL_PATH
   ? resolve(process.env.BOBY_AUDIT_JSONL_PATH)
-  : resolve(process.cwd(), "data/audit.jsonl");
+  : dataPath("audit.jsonl");
 
 // Atomicité miroir JSONL / transaction (audit Codex MED, fix 7-juin). Le miroir
 // est best-effort et la DB reste authoritative ; MAIS quand insertAuditEvent est

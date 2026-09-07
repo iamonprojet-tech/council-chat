@@ -7,7 +7,7 @@
 // La table est créée dans db.ts (CREATE TABLE IF NOT EXISTS engine_runs).
 
 import { randomUUID } from "node:crypto";
-import { db, updateProject } from "../db.ts";
+import { db, insertAuditEvent, updateProject } from "../db.ts";
 import { projectStatusForEngineStatus } from "../projects/engine_projection.ts";
 import type { EngineWorkspaceAccessMode } from "./workspace_context.ts";
 
@@ -273,16 +273,119 @@ export function updateEngineRun(
  * Au démarrage : tout run resté "actif" (crash inter-phase) est marqué
  * `interrupted` (pattern reconcileProjectsAtBoot). Renvoie le nombre réconcilié.
  */
+/**
+ * Statuts d'un run réellement ORPHELIN au démarrage : un processus était en vol
+ * et le redémarrage l'a coupé. Leur issue est INCERTAINE (un effet a pu partir
+ * sans que le résultat soit enregistré) → réconciliation explicite en
+ * `interrupted`, jamais de rejeu silencieux.
+ *
+ * `awaiting_plan_approval` N'EN FAIT PAS PARTIE (MISSION_RESUME_V1 /
+ * BOBY-AUDIT-0003) : aucun processus n'était en vol, l'état est durable et
+ * attend une DÉCISION HUMAINE. Le marquer `interrupted` détruisait à chaque
+ * redémarrage une mission planifiée et son approbation en attente.
+ */
+const STATUTS_RUN_ORPHELIN = [
+  "planning",
+  "executing",
+  "reviewing",
+  "delivering",
+] as const;
+
+export interface BootEngineReconciliation {
+  /** Runs orphelins passés à `interrupted`. */
+  interrupted: number;
+  /** Runs en attente d'approbation PRÉSERVÉS tels quels. */
+  awaitingPreserved: number;
+}
+
 export function reconcileEngineRunsAtBoot(): number {
+  return reconcileEngineRunsAtBootDetailed().interrupted;
+}
+
+export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
   const now = new Date().toISOString();
+  const placeholders = STATUTS_RUN_ORPHELIN.map(() => "?").join(",");
+
+  // Relevé AVANT mutation : l'audit doit dire ce qui a été interrompu et dans
+  // quelle phase, sinon l'opérateur ne sait pas quel effet reste incertain.
+  const orphelins = db
+    .prepare(
+      `SELECT id, status, phase, project_id FROM engine_runs WHERE status IN (${placeholders})`,
+    )
+    .all(...STATUTS_RUN_ORPHELIN) as {
+      id: string;
+      status: string;
+      phase: string | null;
+      project_id: string | null;
+    }[];
+
   const res = db
     .prepare(
       `UPDATE engine_runs SET status='interrupted', error='réconcilié au démarrage (run orphelin)',
          updated_at=?, finished_at=?
-       WHERE status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')`,
+       WHERE status IN (${placeholders})`,
     )
-    .run(now, now);
-  return Number(res.changes ?? 0);
+    .run(now, now, ...STATUTS_RUN_ORPHELIN);
+
+  for (const run of orphelins) {
+    insertAuditEvent("engine.interrupted_at_boot", "engine", {
+      run_id: run.id,
+      project_id: run.project_id,
+      previous_status: run.status,
+      phase: run.phase,
+      // L'issue de l'effet en cours n'est pas connue : c'est précisément ce que
+      // l'opérateur doit réconcilier à la main avant toute relance.
+      effect_outcome: "unknown",
+    });
+  }
+
+  // Le LEFT JOIN sert à distinguer deux situations que le seul statut confond.
+  // Revue indépendante (MEDIUM `orphaned-awaiting-run-preserved`) : préserver un
+  // run `awaiting_plan_approval` est le correctif 0003 — il ne doit plus être
+  // détruit. Mais un run dont la confirmation est absente (colonne nulle, ou
+  // ligne disparue) n'est pas seulement préservé : il est IRRÉCUPÉRABLE.
+  // `isPlanConfirmReissueAvailable()` rend `false` sans confirmation, donc
+  // l'interface n'offre ni approbation ni réémission : la mission reste en
+  // attente pour toujours, sans que rien ne le dise. On ne la répare pas ici
+  // (réémettre ou terminaliser est une décision de produit, pas de boot), mais
+  // on cesse de la laisser muette.
+  const preserves = db
+    .prepare(
+      `SELECT r.id AS id, r.confirm_id AS confirm_id, r.project_id AS project_id,
+              c.id AS confirm_present
+         FROM engine_runs r
+         LEFT JOIN tools_pending_confirm c ON c.id = r.confirm_id
+        WHERE r.status='awaiting_plan_approval'`,
+    )
+    .all() as {
+      id: string;
+      confirm_id: string | null;
+      project_id: string | null;
+      confirm_present: string | null;
+    }[];
+
+  for (const run of preserves) {
+    insertAuditEvent("engine.awaiting_approval_preserved", "engine", {
+      run_id: run.id,
+      project_id: run.project_id,
+      confirm_id: run.confirm_id,
+    });
+    if (run.confirm_present === null) {
+      insertAuditEvent("engine.awaiting_approval_unrecoverable", "engine", {
+        run_id: run.id,
+        project_id: run.project_id,
+        confirm_id: run.confirm_id,
+        reason: run.confirm_id === null
+          ? "aucune confirmation rattachée au run"
+          : "confirmation référencée absente de tools_pending_confirm",
+      });
+    }
+  }
+
+  return {
+    interrupted: Number(res.changes ?? 0),
+    awaitingPreserved: preserves.length,
+  };
 }
 
 export function _resetForTest(): void {

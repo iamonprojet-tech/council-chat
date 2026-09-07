@@ -32,6 +32,7 @@ import type {
 } from "../connectors/openrouter_base.ts";
 import { runInSandbox, type SandboxRunOptions, type SandboxRunResult } from "../jobs/docker-sandbox.ts";
 import { EgressContainmentError, isEgressEnabled } from "../sandbox/egress.ts";
+import { dataPath } from "../data_root.ts";
 
 /** Préfixe MCP imposé par le CLI : un serveur "boby" expose `mcp__boby__<tool>`. */
 const MCP_PREFIX = "mcp__boby__";
@@ -432,7 +433,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
   private makeTransportWorkspace(): string {
     const root = this.sourceEnv.BOBY_AGENTIC_SANDBOX_INPUT_DIR?.trim() ||
       (this.sourceEnv.NODE_ENV === "production"
-        ? resolve(process.cwd(), "data", "agentic-inputs")
+        ? dataPath("agentic-inputs")
         : tmpdir());
     mkdirSync(root, { recursive: true, mode: 0o700 });
     return mkdtempSync(join(root, "boby-agentic-cli-"));
@@ -495,6 +496,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
       : 200;
     try {
       const result = await this.sandboxRunner({
+        dockerBin: this.sourceEnv.BOBY_EXECUTOR_DOCKER_BIN?.trim() || "docker",
         worktreePath: workspace,
         workspaceMode: "ro",
         command: "claude",
@@ -510,7 +512,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
         egressGateway: {
           apiKey,
           keyDir: this.sourceEnv.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
-            resolve(process.cwd(), "data", "sandbox-gw-tmp"),
+            dataPath("sandbox-gw-tmp"),
           maxRequests: boundedGatewayMaxRequests,
           provider: "anthropic",
         },

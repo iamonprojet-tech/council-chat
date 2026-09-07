@@ -7,6 +7,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { db, insertAuditEvent } from "../../db.ts";
 import { getGatewayMasterKey } from "./credentials.ts";
+import { reasonFingerprint } from "../../audit_goal.ts";
 
 const TTL_MS = 15 * 60 * 1000;
 
@@ -170,12 +171,16 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     null,
     expires.toISOString(),
   );
+  // BOBY-AUDIT-0002 : `reason` est un texte LIBRE fourni par l'appelant. La
+  // chaîne d'audit étant append-only et ancrée WORM, on n'y écrit que son
+  // empreinte. Le motif complet reste lisible dans `mcp_confirms` (stockage
+  // métier), qui est la source pour l'interface de confirmation.
   insertAuditEvent("mcp.tool.confirm.request", "mcp.gateway", {
     confirm_id: id,
     user_id: input.user_id,
     tool_id: input.tool_id,
     risk_level: input.risk_level,
-    reason: input.reason,
+    ...reasonFingerprint(input.reason),
   });
   return {
     id,

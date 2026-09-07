@@ -14,9 +14,8 @@
 // Le `close` n'arrive jamais, le drain ne se termine pas, la deadline gagne la
 // course, le bootstrap journalise « shutdown incomplet » et sort en code 1.
 //
-// Le signal DOIT être SIGHUP : sur SIGTERM/SIGINT un hook concurrent
-// (`src/server/mcp/gateway/state.ts`) appelle `process.exit(0)` en ~86 ms et la
-// deadline n'est jamais atteinte. SIGHUP n'est câblé que par `gracefulShutdown`.
+// Ce scénario couvre SIGHUP. La propriété du coordinateur sur SIGTERM/SIGINT
+// est également vérifiée dans mcp/gateway/state_shutdown.test.ts.
 //
 // Aucun daemon Docker réel : le fixture docker est bénin (mêmes réponses
 // `version`/`info` que src/server/index_boot.test.ts).
@@ -157,6 +156,7 @@ async function bootRoot(): Promise<DeadlineRoot> {
       BOBY_KEYCHAIN_FILE: join(dir, "keychain.json"),
       BOBY_GATEWAY_MASTER_KEY: "boby-test-only-master-key-never-use-prod-0001",
       BOBY_DB_PATH: join(dir, "council.sqlite"),
+      BOBY_DATA_ROOT: dir,
       BOBY_LOG_DIR: join(dir, "logs"),
       BOBY_AUDIT_JSONL_PATH: join(dir, "audit.jsonl"),
       BOBY_WORKFLOWS_DIR: join(dir, "workflows"),
@@ -314,8 +314,7 @@ test(
       holderPids.push(holderPid);
       process.kill(holderPid, 0); // lève si le processus n'existe pas
 
-      // 4. SIGHUP — seul signal dont l'arrêt n'est pas court-circuité par le
-      //    hook concurrent de mcp/gateway/state.ts (exit 0 en ~86 ms).
+      // 4. SIGHUP — le coordinateur attend son drain jusqu'à la deadline.
       const t0 = Date.now();
       server.signal("SIGHUP");
       const outcome = await server.exited;

@@ -69,6 +69,14 @@ export const CHAMPS_AUDIT_AUTORISES: ReadonlySet<string> = new Set([
  */
 export const CHAMPS_AUDIT_REDIGES: ReadonlySet<string> = new Set(["error", "reason"]);
 
+/**
+ * Kinds dont le champ libre `reason` a transporté du contenu saisi par
+ * l'utilisateur (objectif de mission recopié par `createPlanConfirm`).
+ * `reason` y est masqué à la projection, y compris pour les événements
+ * historiques que la chaîne append-only interdit de corriger.
+ */
+export const KINDS_REASON_CONTENU_UTILISATEUR = /^mcp\.tool\.confirm\./;
+
 /** Longueur maximale d'un champ de texte libre. Au-delà, on tronque. */
 export const LONGUEUR_MAX_CHAMP = 200;
 
@@ -186,8 +194,17 @@ function estScalairePubliable(v: unknown): v is string | number | boolean | null
 export function projeterEvenementAudit(e: AuditEvent): EvenementAuditPublic {
   const payload: Record<string, string | number | boolean | null> = {};
   let masques = 0;
+  const reasonPorteContenuUtilisateur = KINDS_REASON_CONTENU_UTILISATEUR.test(e.kind);
   for (const [cle, valeur] of Object.entries(e.payload ?? {})) {
     if (MOTIF_CHAMP_SENSIBLE.test(cle) && !estMesureExemptee(cle, valeur)) {
+      masques += 1;
+      continue;
+    }
+    // BOBY-AUDIT-0002 : sur ces kinds, `reason` a porté l'objectif de mission en
+    // clair. L'émetteur n'y met plus qu'une empreinte, mais la chaîne est
+    // append-only : les événements DÉJÀ écrits contiennent encore le texte et
+    // ne peuvent pas être réécrits. On les masque donc à la projection.
+    if (cle === "reason" && reasonPorteContenuUtilisateur) {
       masques += 1;
       continue;
     }

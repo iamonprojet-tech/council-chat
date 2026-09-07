@@ -26,36 +26,61 @@ export function LoginScreen(props: Props): React.ReactElement {
     }
   };
 
+  // BOBY-AUDIT-0016 — accessibilité de l'écran de connexion :
+  //  · repère `main` et titre de niveau 1 (la page n'avait aucune structure) ;
+  //  · `label` réellement associé au champ (le seul intitulé était un
+  //    placeholder, invisible pour un lecteur d'écran une fois la saisie
+  //    commencée) ;
+  //  · `autocomplete` explicite, sans lequel un gestionnaire de mots de passe
+  //    ne peut ni proposer ni enregistrer le jeton ;
+  //  · `form` : la touche Entrée est gérée nativement, plus par un
+  //    `onKeyDown` que la navigation clavier ne découvre pas ;
+  //  · `role="alert"` pour que l'échec soit ANNONCÉ, pas seulement affiché.
   return (
-    <div className="login-cl">
-      <div className="login-cl__card">
-        <div className="login-cl__brand">
+    <main className="login-cl">
+      <form
+        className="login-cl__card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <h1 className="login-cl__brand">
           🐶 boby
-        </div>
-        <p className="login-cl__hint">
+        </h1>
+        <p className="login-cl__hint" id="login-cl-hint">
           Colle ton token d'accès (affiché par le backend à son premier
           démarrage).
         </p>
+        <label className="login-cl__label" htmlFor="login-cl-token">
+          Token d'accès
+        </label>
         <input
+          id="login-cl-token"
+          name="token"
           className="login-cl__input"
           type="password"
+          autoComplete="current-password"
+          aria-describedby="login-cl-hint"
+          aria-invalid={err ? true : undefined}
           placeholder="Token d'accès"
           value={token}
           onChange={(e) => setToken(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") submit();
-          }}
           autoFocus
         />
-        {err && <div className="login-cl__err">{err}</div>}
+        {err && (
+          <div className="login-cl__err" role="alert">
+            {err}
+          </div>
+        )}
         <button
+          type="submit"
           className="login-cl__btn"
           disabled={busy || !token.trim()}
-          onClick={submit}
         >
           {busy ? "…" : "Se connecter"}
         </button>
-      </div>
-    </div>
+      </form>
+    </main>
   );
 }

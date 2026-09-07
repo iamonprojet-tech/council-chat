@@ -15,6 +15,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-if (!process.env.BOBY_DB_PATH) {
-  process.env.BOBY_DB_PATH = join(mkdtempSync(join(tmpdir(), "boby-test-")), "t.sqlite");
+// BOBY-AUDIT-0009 : la base ne suffit pas. Sans racine de données jetable, les
+// modules sandbox/logs/media écrivaient dans `<cwd>/data` — donc dans le
+// répertoire de données de PROD quand la suite est lancée depuis le checkout
+// live. On force les deux ensemble, dans le même dossier temporaire.
+if (!process.env.BOBY_DB_PATH || !process.env.BOBY_DATA_ROOT) {
+  const scratch = mkdtempSync(join(tmpdir(), "boby-test-"));
+  if (!process.env.BOBY_DB_PATH) process.env.BOBY_DB_PATH = join(scratch, "t.sqlite");
+  if (!process.env.BOBY_DATA_ROOT) process.env.BOBY_DATA_ROOT = scratch;
 }

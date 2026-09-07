@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 const temp = mkdtempSync(join(tmpdir(), "boby-health-contract-"));
 process.env.BOBY_DB_PATH = join(temp, "test.sqlite");
@@ -11,9 +11,11 @@ process.env.BOBY_AUDIT_JSONL_PATH = join(temp, "audit.jsonl");
 
 const registry = await import("./registry.ts");
 const breaker = await import("../health/circuit_breaker.ts");
+const { db, getSetting, setSetting } = await import("../db.ts");
 type Connector = import("./types.ts").Connector;
 
 function connector(input: {
+  id?: string;
   preflight?: Awaited<ReturnType<Connector["healthCheck"]>>;
   reply?: string;
   error?: unknown;
@@ -22,7 +24,7 @@ function connector(input: {
   onSend?: () => void;
 } = {}): Connector {
   return {
-    id: "probe-test",
+    id: input.id ?? "probe-test",
     displayName: "Probe test",
     tier: 1,
     kind: "test",
@@ -33,7 +35,7 @@ function connector(input: {
     sendMessage: async (request) => {
       input.onSend?.();
       return {
-        connectorId: "probe-test",
+        connectorId: input.id ?? "probe-test",
         internal: request.signal,
       };
     },
@@ -56,6 +58,154 @@ function connector(input: {
 test.beforeEach(() => {
   registry._resetInferenceHealthForTest();
   breaker._resetAllForTest();
+});
+
+test("l'empreinte distingue la configuration publique et uniquement la présence des clés", () => {
+  assert.equal(registry.configFingerprint({ FIXTURE_CLI: undefined }), registry.configFingerprint({ FIXTURE_CLI: "  " }));
+  assert.equal(registry.configFingerprint({ FIXTURE_API_KEY: undefined }), registry.configFingerprint({ FIXTURE_API_KEY: "" }));
+  assert.equal(registry.configFingerprint({ FIXTURE_API_KEY: "fixture-one" }), registry.configFingerprint({ FIXTURE_API_KEY: "fixture-two" }));
+  assert.notEqual(registry.configFingerprint({ FIXTURE_API_KEY: "fixture-one" }), registry.configFingerprint({ FIXTURE_API_KEY: "" }));
+  assert.notEqual(registry.configFingerprint({ FIXTURE_CLI: "/fixture/one" }), registry.configFingerprint({ FIXTURE_CLI: "/fixture/two" }));
+});
+
+test("un cache illisible ne recharge aucun succès et une nouvelle mesure remplace son contenu invalide", () => {
+  setSetting("connector_inference_health", "invalid-json");
+  assert.equal(registry.loadPersistedInferenceHealth(), 0);
+  assert.equal(getSetting("connector_inference_health"), "invalid-json", "une lecture refusée ne réécrit pas le stockage");
+  const c = connector({ id: "claude" });
+  registry.markConnectorInferenceSuccess(c);
+  const persisted = JSON.parse(getSetting("connector_inference_health")!);
+  assert.deepEqual(Object.keys(persisted), ["claude"]);
+  assert.equal(persisted.claude.inference_tested, true);
+  assert.equal(registry.isConnectorOperational(c), true);
+});
+
+test("une panne de lecture persistée reste non vérifiée et n'empêche pas la mesure en mémoire", () => {
+  const before = getSetting("connector_inference_health");
+  const c = connector({ id: "claude" });
+  const unavailable = mock.method(db, "prepare", () => { throw new Error("fixture database read failure"); });
+  try {
+    assert.equal(registry.loadPersistedInferenceHealth(), 0);
+    assert.doesNotThrow(() => registry.markConnectorInferenceSuccess(c));
+  } finally { unavailable.mock.restore(); }
+  assert.equal(getSetting("connector_inference_health"), before);
+  assert.equal(db.isTransaction, false);
+  assert.equal(registry.isConnectorOperational(c), true);
+});
+
+test("un échec COMMIT annule l'écriture de santé sans perdre la mesure du processus", () => {
+  const before = getSetting("connector_inference_health");
+  const c = connector({ id: "claude" });
+  const exec = db.exec.bind(db);
+  const calls: string[] = [];
+  const commitFault = mock.method(db, "exec", (sql: string) => {
+    calls.push(sql);
+    if (sql === "COMMIT") throw new Error("fixture commit failure");
+    return exec(sql);
+  });
+  try { registry.markConnectorInferenceSuccess(c); }
+  finally { commitFault.mock.restore(); }
+  assert.deepEqual(calls, ["BEGIN IMMEDIATE", "COMMIT", "ROLLBACK"]);
+  assert.equal(db.isTransaction, false);
+  assert.equal(getSetting("connector_inference_health"), before);
+  assert.equal(registry.isConnectorOperational(c), true);
+});
+
+test("la persistance ne valide jamais une transaction appartenant à l'appelant", () => {
+  const c = connector({ id: "claude" });
+  const before = getSetting("connector_inference_health");
+  const exec = db.exec.bind(db);
+  const calls: string[] = [];
+  db.exec("BEGIN IMMEDIATE");
+  const recorder = mock.method(db, "exec", (sql: string) => { calls.push(sql); return exec(sql); });
+  try {
+    registry.markConnectorInferenceSuccess(c);
+    assert.deepEqual(calls, []);
+    assert.equal(db.isTransaction, true);
+    assert.equal(JSON.parse(getSetting("connector_inference_health")!).claude.ok, true);
+  }
+  finally {
+    recorder.mock.restore();
+    db.exec("ROLLBACK");
+  }
+  assert.equal(db.isTransaction, false);
+  assert.equal(getSetting("connector_inference_health"), before);
+});
+
+test("Gemini désactivé : aucun préflight au listing, même après un succès mémorisé", async () => {
+  const calls: string[] = [];
+  const c = connector({ id: "gemini" });
+  c.healthCheck = async () => { calls.push("healthCheck"); return { ok: true, detail: "fixture" }; };
+  registry.markConnectorInferenceSuccess(c);
+  registry.setKilled(c.id, true);
+  try {
+    for (const runHealth of [true, false]) {
+      const info = await registry.connectorInfo(c, runHealth);
+      assert.deepEqual(calls, []);
+      assert.equal(info.enabled, false);
+      assert.equal(info.health?.ok, false);
+      assert.equal(info.health?.inference_tested, false);
+      assert.equal(info.health?.detail, "Connecteur désactivé.");
+    }
+  } finally {
+    registry.setKilled(c.id, false);
+  }
+});
+
+test("Gemini désactivé : la sonde directe ne lance ni préflight ni inférence", async () => {
+  const calls: string[] = [];
+  const c = connector({ id: "gemini", onSend: () => { calls.push("sendMessage"); } });
+  c.healthCheck = async () => { calls.push("healthCheck"); return { ok: true, detail: "fixture" }; };
+  registry.setKilled(c.id, true);
+  try {
+    const health = await registry.probeConnectorInference(c);
+    assert.deepEqual(calls, []);
+    assert.equal(health.ok, false);
+    assert.equal(health.inference_tested, false);
+    assert.equal(health.detail, "Connecteur désactivé.");
+  } finally {
+    registry.setKilled(c.id, false);
+  }
+});
+
+test("un killswitch activé pendant le préflight empêche l'inférence suivante", async () => {
+  let sent = 0;
+  let finishPreflight!: (health: { ok: boolean; detail: string }) => void;
+  const c = connector({ id: "gemini", onSend: () => { sent += 1; } });
+  c.healthCheck = () => new Promise((resolve) => { finishPreflight = resolve; });
+  const pending = registry.probeConnectorInference(c);
+  registry.setKilled(c.id, true);
+  finishPreflight({ ok: true, detail: "fixture" });
+  try {
+    const health = await pending;
+    assert.equal(sent, 0);
+    assert.equal(health.ok, false);
+    assert.equal(health.inference_tested, false);
+  } finally {
+    registry.setKilled(c.id, false);
+  }
+});
+
+test("un killswitch activé pendant sendMessage empêche fetchReply et tout succès", async () => {
+  let sent!: () => void;
+  const started = new Promise<void>((resolve) => { sent = resolve; });
+  let finishSend!: (handle: { connectorId: string; internal: unknown }) => void;
+  let fetched = 0;
+  const c = connector({ id: "gemini" });
+  c.sendMessage = () => new Promise((resolve) => { finishSend = resolve; sent(); });
+  c.fetchReply = async function* () { fetched += 1; yield { delta: "BOBY_HEALTH_OK" }; };
+  const pending = registry.probeConnectorInference(c);
+  await started;
+  registry.setKilled(c.id, true);
+  finishSend({ connectorId: c.id, internal: null });
+  try {
+    const health = await pending;
+    assert.equal(fetched, 0);
+    assert.equal(health.ok, false);
+    assert.equal(health.inference_tested, false);
+  } finally {
+    registry.setKilled(c.id, false);
+  }
 });
 
 test("failedInference classe la région non supportée sans exposer la sortie fournisseur", () => {

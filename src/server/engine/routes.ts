@@ -25,13 +25,15 @@ import {
   decidePlan,
   getVerifiedPendingPlan,
   isLegacyPendingPlanUpgradeAvailable,
+  isPlanConfirmReissueAvailable,
+  reissueExpiredPlanConfirm,
   isWorkspaceRetryPlanAvailable,
   migrateLegacyPendingPlan,
   prepareNewProjectRecoveryPlan,
   prepareWorkspaceRetryPlan,
 } from "./plan_approval.ts";
 import { ensureSelfAuditWorkspace, releaseSelfAudit, tryAcquireSelfAudit, SELF_AUDIT_GOAL, SELF_PROJECT_SLUG } from "./self_audit.ts";
-import { getOperationalConnectors } from "../connectors/registry.ts";
+import { getEnabledConnectors, getOperationalConnectors } from "../connectors/registry.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { createConversation, getConversation, getProject, getProjectBySlug, insertAuditEvent } from "../db.ts";
 import {
@@ -45,6 +47,7 @@ import {
 } from "./workspace_context.ts";
 import { extractEnginePlanPreview } from "./plan_preview.ts";
 import { listMessages } from "../db.ts";
+import { goalFingerprint } from "../audit_goal.ts";
 
 // Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
 // approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
@@ -87,7 +90,16 @@ function presentEngineRun(
   return {
     ...withMissionIdentityBadge(run),
     plan_preview,
+    // BOBY-AUDIT-0004 : l'interface ne doit jamais présenter comme « plan du
+    // council » une exécution directe produite faute de participant. Le champ
+    // est explicite au lieu de se déduire d'une phrase.
+    planned_by_council: run.status === "awaiting_plan_approval"
+      ? typeof verifiedPendingPlan === "string" && verifiedPendingPlan.length > 0
+      : null,
     legacy_plan_upgrade_available: isLegacyPendingPlanUpgradeAvailable(run, user_id),
+    // BOBY-AUDIT-0003 : une demande d'approbation expirée est réémissible ;
+    // l'interface doit le montrer au lieu de laisser un bouton qui détruit la mission.
+    plan_confirm_reissue_available: isPlanConfirmReissueAvailable(run, user_id),
     error_code: isWorkspaceDirtyErrorMessage(run.error) ? WORKSPACE_DIRTY_ERROR_CODE : null,
     workspace_retry_available: isWorkspaceRetryPlanAvailable(run, user_id),
     project_name: project?.name ?? null,
@@ -225,8 +237,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
           conversation_id: conv.id,
           project_id: ws.projectId,
           mode: intent.mode,
-          goal_sha256: createHash("sha256").update(intent.goal).digest("hex"),
-          goal_length: intent.goal.length,
+          ...goalFingerprint(intent.goal),
           live_head: ws.baseRef,
         });
       }
@@ -242,6 +253,37 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       return reply.code(500).send({
         ok: false,
         error: `préparation de la mission boby-self échouée : ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+
+    // BOBY-AUDIT-0004 — FAIL-CLOSED : une mission boby-self est annoncée comme
+    // PLANIFIÉE PAR LE COUNCIL. Sans participant à l'inférence validée, la phase
+    // plan était silencieusement sautée et l'utilisateur se voyait proposer
+    // d'approuver une « exécution directe » qu'aucune IA n'avait planifiée.
+    // On refuse explicitement, en nommant les candidats et le chemin de
+    // validation BORNÉ (une sonde par connecteur, jamais « Tester tous » qui
+    // engloberait un connecteur sous kill switch).
+    if (participants.length === 0) {
+      releaseSelfAudit();
+      const candidats = getEnabledConnectors().map((c) => ({
+        id: c.id,
+        display_name: c.displayName,
+        validation_path: `/api/connectors/${c.id}/health`,
+      }));
+      insertAuditEvent("engine.council_unavailable", userId, {
+        mode: intent.mode,
+        candidate_count: candidats.length,
+      });
+      return reply.code(409).send({
+        ok: false,
+        code: "NO_COUNCIL_PARTICIPANTS",
+        error: candidats.length === 0
+          ? "Aucun connecteur n'est activé : la planification collective est impossible."
+          : "Aucun participant n'a d'inférence validée (l'état de santé expire après 15 minutes " +
+            "et n'est pas reconduit automatiquement). Valide au moins un connecteur avant de " +
+            "lancer une mission planifiée par le council.",
+        council_available: false,
+        candidates: candidats,
       });
     }
 
@@ -537,6 +579,27 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         }
       }
 
+      // BOBY-AUDIT-0003 : une demande expirée ne doit PAS être envoyée à
+      // `decidePlan`, qui terminaliserait la mission en `error` (« plan
+      // expired ») et la rendrait irrécupérable. On réémet la même demande et
+      // on redemande une décision explicite — exactement le patron
+      // PLAN_CONFIRM_UPGRADED ci-dessus, appliqué à l'expiration.
+      if (isPlanConfirmReissueAvailable(run, user_id)) {
+        const reprise = reissueExpiredPlanConfirm(run.id, user_id);
+        if (!reprise.ok) {
+          return reply.code(400).send({ ok: false, error: reprise.error });
+        }
+        const repris = getEngineRun(id);
+        return reply.code(409).send({
+          ok: false,
+          code: "PLAN_CONFIRM_REISSUED",
+          error:
+            "La demande d'approbation avait expiré. Le même plan a été réémis sans nouvel appel IA — vérifie-le puis approuve de nouveau.",
+          requires_reapproval: true,
+          run: repris ? presentEngineRun(repris, user_id) : repris,
+        });
+      }
+
       // Préflight AVANT decidePlan : si le repo est devenu sale pendant la
       // planification, on conserve la confirmation pending. Après remisage ou
       // commit, le même plan peut être approuvé sans repayer le council.
@@ -587,6 +650,14 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         approvedPlan: res.approvedPlan ?? "",
         testMode: run.test_mode,
         userId: user_id,
+        // MISSION-11 — sans cette ligne, la REVUE du patch n'a jamais lieu.
+        // `runEngine` lit ses reviewers dans `opts.participants` ; la reprise
+        // après approbation ne les transmettait pas, donc `conns` valait `[]` et
+        // le bloc de revue était sauté SANS TRACE. Or l'approbation humaine est
+        // le parcours NORMAL : la revue croisée annoncée n'avait donc jamais lieu
+        // en usage réel. Le council est recomposé comme à l'aller (routes.ts:246,
+        // « Council complet pour le plan + la revue »).
+        participants: getOperationalConnectors(),
         maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
       }).catch((e) => {
         const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);

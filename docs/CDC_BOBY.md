@@ -4631,3 +4631,313 @@ le endpoint causal rend `409` lorsque le lifecycle rootless est indisponible.
 Après correction, les groupes complets `engine` (**141/141**) et `projects`
 (**233/233**) passent séparément. Cette correction ne constitue toujours pas
 un PASS de release tant que la campagne complète rejouée n'est pas verte.
+
+## Session 5-septembre-2026 — reprise de qualification, déploiement bloqué
+
+Base revalidée : `07979092fb1adc0efcef4b8e6af1a5b56c7e6b52`. Le candidat
+repris avait 87 fichiers indexés et le diff SHA-256
+`5659109d9a324c5cdb6a2a4c1ce3e7d1878752fd217455c250d003256f853065`.
+Les modifications préexistantes et le CDC de production sont conservés.
+
+L'identité du workspace tenait déjà compte des modes des fichiers, mais pas
+de ceux des répertoires. Elle inclut désormais les permissions de la racine
+et des sous-répertoires. Deux tests de changement de mode échouent avant
+correction puis passent après. Le diagnostic complet compte 8 tests verts
+et 3 échecs `spawnSync git EPERM` : il ne constitue pas une gate verte.
+Le verrou de production et la porte de test restent inchangés. Les parcours
+réels en configuration de production restent à qualifier.
+
+Une interruption pendant VERIFY pouvait aussi rendre le run `done` : la
+boucle renvoyait `aborted` avec son dernier résultat vert, puis le moteur
+ignorait cette issue. Il termine maintenant `aborted`, phase `verify`, sans
+collecter ni livrer de patch et avec un événement dédié. Le test de composant
+reproduit `done` avant correction puis passe après ; son runner de vérification
+est injecté, donc ce test ne prouve pas le nettoyage d'une cage réelle.
+
+Cause exacte de `STALE_ALLOWLIST` : la fixture de `src/server/smoke.ts` a
+gardé les mêmes octets et la même empreinte, mais l'ajout d'un import l'a
+déplacée de la ligne 126 à 127. Le changement de référence d'une seule ligne
+est préparé pour maintenance indépendante ; aucune politique installée ni
+aucun vérificateur n'est modifié. Le nouveau `make security` sort avec le
+code 2 et `INVALID_RELEASE_POLICY`, `release_eligible:false` : le namespace
+d'exécution voit les fichiers root sous UID/GID 65534, refusés par le contrôle
+de propriété du paquet externe. La lecture du bus systemd est aussi refusée
+(`Operation not permitted`). Aucun accès alternatif n'est tenté.
+
+Les reçus, sorties, empreintes et le rapport de cette reprise sont conservés
+dans `/home/ubuntu/boby-release-reprise-bnccchht/`. Les preuves historiques
+de sauvegarde R2 restent distinctes d'une restauration complète de
+l'application et d'une acquisition des clés sans VPS. Aucune activation,
+signature, bascule, suppression de données ou opération Gemini n'a lieu.
+Verdict de reprise : **BLOCKED**, jamais prêt à déployer sur ces seules preuves.
+
+### 2026-09-05 — Maintenance opérateur de la référence TruffleHog
+
+Autorisation propriétaire explicite : publication de la correction exacte
+`126 → 127` dans la politique externe, après revue distincte en lecture seule,
+puis synchronisation de la copie versionnée et reprise des contrôles.
+Périmètre : une localisation de fixture inchangée ; aucun changement de
+détecteur, chemin, empreinte du contenu, seuil, vérificateur ou privilège.
+Politique avant : `17ab3372783cce0a5fb12864044e0556dda4bb7c8cfc7a216fe2d3c630326c25`.
+Politique après : `73a9f95e5e6daebcea60df6ed49201d3e26e05267aca464a6f7ddc81ddda70b7`.
+Les reçus de publication, sauvegarde, préservation et nouvelles gates sont
+conservés dans le dossier opérateur dédié sous `/home/ubuntu/` et dans
+`boby-policy-maintenance-20260905/` du projet local. La revue de cette maintenance
+ne remplace pas la revue complète du candidat. Aucun résultat historique de
+release n'est transféré au nouveau sujet ; pas de déclaration de déployabilité
+avant les gates obligatoires. Gemini reste hors périmètre.
+
+La première gate complète après maintenance a identifié une seule occurrence
+TruffleHog supplémentaire dans `verify_abort.test.ts` : la référence Git
+factice constituée de quarante chiffres `1`. Son hash calculé correspond
+exactement au finding, sans credential réel ni appel fournisseur.
+La fixture utilise désormais la référence symbolique `HEAD` ; le collecteur
+de diff reste interdit par l'assertion du test. Test ciblé : 1 passé, 0 échec,
+0 ignoré. Aucune exception supplémentaire, aucun changement applicatif.
+Cette correction et le journal font partie du nouveau candidat à qualifier.
+
+### 2026-09-05 — Qualification complète et préparation de reprise
+
+Reprise du sujet INDEX de la maintenance, sans remplacer le candidat ni le CDC
+local de production. Les contrôles de sécurité existants ont été reliés à ce
+sujet exact. Deux campagnes `make test` à seuil 99 % ont été exécutées avec des
+daemons rootless dédiés ; la seconde a passé les 39 groupes Node et 170 des
+171 tests E2E, puis s'est arrêtée avant la mesure de couverture. Les six
+échecs de la première campagne venaient du TMPDIR et de l'umask du lanceur
+opérateur, corrigés hors dépôt. Le build officiel a passé sur le sujet initial.
+
+Le dernier échec E2E est un prérequis de laboratoire manquant : le serveur
+refuse correctement l'évolution sans participant validé. Le test de
+persistance prépare désormais explicitement une santé fournisseur simulée et
+isole son listing du préflight d'un CLI absent. Un test distinct conserve le
+refus HTTP 409, son affichage et l'absence de mission active. L'API des missions
+reste réelle ; ces fixtures ne qualifient aucune inférence ni livraison réelle.
+La qualification complète et la revue prescrite restent à produire sur ce
+nouveau sujet. Aucune exception de sécurité ni garde de production modifiée.
+
+Une sonde isolée en NODE_ENV=production a constaté Docker rootless, l'image et
+le lifecycle disponibles, mais VERIFY demeure verrouillé ; aucun des six
+parcours réels n'est déclaré qualifié. Les artefacts des deux versions et le
+CDC live sont préservés avec leurs empreintes. Cela ne vaut ni restauration
+applicative complète ni répétition de bascule/rollback. L'acquisition des
+moyens de restauration depuis un poste indépendant reste à démontrer.
+Preuves et état de reprise : `/home/ubuntu/boby-release-qualification-quh0h5yh/`.
+Aucun déploiement, signature, push ou appel Gemini effectué dans cette reprise.
+
+### 2026-09-06 — Reprise exclusive : collecte et raccordement lifecycle
+
+L'arrêt attribuable de la session précédente a été confirmé avant écriture.
+Le candidat courant et les cinq tests initialement non suivis sont conservés.
+Trois défauts de collecte sont reproduits : absence V8 sous permissions Node,
+trois rapports enfants non transmis, et preuve insuffisante V8 des paramètres
+par défaut malgré leurs assertions exécutées. La collecte Istanbul supplémentaire
+conserve les permissions, les identités source et les branches jamais appelées
+à zéro ; ni dénominateur, ni exclusions, ni seuil 99 % ne changent.
+
+Le registre applique maintenant la désactivation fournisseur avant chaque
+invocation, y compris aux frontières asynchrones. Les régressions Gemini
+utilisent des dépendances simulées et des enregistreurs de commandes. Aucun
+exécutable Gemini réel n'est appelé dans cette reprise. L'incident antérieur
+sur readiness concernait l'ancienne application restaurée et reste documenté.
+
+Les tests réels sous daemon rootless dédié ont révélé une liaison daemon
+absente, puis deux commandes hors contrôle d'epoch (nettoyage et kill lors
+d'annulation). Ces chemins passent maintenant par le bail existant. Les tests
+vérifient tests verts/rouges/corrigés, patch appliqué et rejeu refusé, timeout
+avec état tainted conservé, disparition des conteneurs et nettoyage du daemon.
+Ils ne constituent pas les six parcours complets ni le raccordement production.
+Le verrou de production reste inchangé. La gate finale, la revue complète,
+la récupération indépendante, la bascule/rollback et le déploiement restent
+à qualifier. Preuves : `/home/ubuntu/boby-release-continuation-zzqzwruj/`.
+
+La première gate de cette reprise détecte onze combinaisons Dockerhub dont
+la valeur commune est l'UUID de boot factice du test readiness. L'attribution
+par empreinte est conservée ; la fixture utilise maintenant un UUID généré.
+Ses onze tests passent et le scan ciblé hors réseau ne détecte plus de valeur.
+Aucune exception ni politique externe n'est modifiée.
+
+La campagne officielle suivante a terminé : precommit et sécurité PASS,
+build PASS, couverture du diff 3521/3823 (92,10 %), encore sous les 99 %
+obligatoires. Les rapports requis sont présents. Les branches restantes sont
+traitées par des tests de comportement, sans changer le modèle de mesure.
+Deux tests ont aussi reproduit l'absence de `--user` dans les commandes du
+gate de reset : les deux constructeurs sélectionnent maintenant explicitement
+le gestionnaire utilisateur. Aucun reset réel n'a été autorisé ni exécuté.
+
+La sauvegarde planifiée du 6 septembre à 03:17 UTC a abouti ; ses objets R2,
+leur intégrité authentifiée et leur déchiffrement sont vérifiés. Une restauration
+applicative complète depuis les artefacts R2 a démarré puis été arrêtée dans
+une instance isolée. La récupération des moyens de restauration indépendamment
+du VPS reste ouverte, de même que les six missions complètes et la release.
+
+La campagne suivante a passé les 172 E2E et le build, puis la collecte
+complémentaire a expiré : la suite reset mesure 64,79 s avec V8 et Istanbul
+pour une borne de 60 s par fichier. Ses 48 scénarios et assertions sont répartis
+sans altération entre deux fichiers partageant leurs fixtures ; la borne,
+les collecteurs et le seuil restent inchangés. Un scénario supplémentaire
+déterministe vérifie la préservation du claim concurrent lors de sa publication.
+Les deux fichiers passent sous les deux collecteurs (34 et 15 tests). La gate
+officielle doit être rejouée, aucun nouveau score de couverture n'est établi.
+
+Une répétition applicative isolée a traversé ancienne version, artefacts exacts
+de l'INDEX alors figé et retour arrière, avec authentification, fichiers servis,
+arrêts normaux, données avant bascule restaurées et écritures après bascule
+conservées puis rejouées par l'API pour le seul témoin contrôlé. Sur le candidat,
+readiness respecte le killswitch Gemini : zéro appel à l'enregistreur simulé.
+Cette répétition utilise systemd utilisateur, sans les hooks root de production,
+et porte sur un INDEX non signé. Elle ne clôt pas les six missions ni la release.
+
+La gate complète suivante a passé sur son INDEX figé : 3786/3823 lignes du
+diff, soit 99,03217368558724 %, seuil 99 % inchangé. Precommit, sécurité,
+build et revue prescrite Claude + Codex ont passé ; les deux revues sont
+COMPLETED sans finding. Cela ne constitue pas un déploiement.
+
+La préparation de l’inférence contenue a ensuite reproduit une exposition
+du jeton temporaire dans les arguments Docker du relais et de la cage.
+Les valeurs passent désormais par l’environnement privé du seul client de
+lancement ; ses arguments portent uniquement les noms des variables d’auth.
+La liste de variables du client hôte n’est pas élargie aux variables de cage.
+Trois régressions d’abord rouges passent, ainsi que TypeScript, 45 tests
+ciblés et 15 tests Docker réels sans skip. Deux de ces derniers vérifient
+401 sans jeton puis 403 authentifié sur une route locale refusée, avec une
+fausse clé et aucun appel fournisseur. Conteneurs et réseaux sont vides après
+les essais, et les sept chemins du daemon dédié sont nettoyés. L’image du
+relais fait partie de la préparation CI des tests requis. La nouvelle gate
+INDEX à 99 % et la revue prescrite doivent porter sur ce contenu modifié.
+
+La gate suivante a mesuré officiellement 3804/3841 lignes du diff,
+soit 99,03670919031502 %, sur l’INDEX figé 929005c7. Precommit,
+sécurité et build ont passé. Les deux relecteurs prescrits ont réellement
+terminé : aucun HIGH/CRITICAL, deux MEDIUM et un LOW. Les deux MEDIUM
+ont ensuite été reproduits par cinq assertions rouges : cache readiness
+périmé après changement de killswitch et contrat d’ouverture des fichiers.
+Le cache tient désormais compte des binaires et killswitches courants et
+masque une sonde désactivée pendant une attente. L’identité de contenu ouvre
+les fichiers sans suivre de lien, sans attente bloquante, et refuse un type
+incohérent avant toute lecture. Les tests emploient des dépendances simulées
+ou des enregistreurs privés : aucun exécutable Gemini réel ni course de
+fichiers hôte. Après correction : 24 tests ciblés PASS, 24 sous les deux
+collecteurs PASS, TypeScript PASS. Le LOW sur la révision publique est
+conservé comme comportement de suivi du déploiement ; les données restent
+authentifiées. Nouvelle qualification officielle requise sur cet INDEX modifié.
+L’inférence Claude contenue et la répétition applicative de bascule/rollback
+ont été observées sur 929005c7, avec nettoyage et conservation des écritures
+témoins. Elles ne remplacent ni les six missions, ni la récupération des
+moyens indépendante du VPS, ni la qualification des hooks privilégiés.
+Aucune bascule de production n’a été effectuée.
+
+La gate officielle sur l’INDEX e7509130 a passé : 3811/3848 lignes du
+diff, soit 99,03846153846153 %, precommit, sécurité et build PASS.
+La revue prescrite a ensuite terminé dans les deux CLI et refusé la release
+pour un HIGH : le repli sudo du client Docker peut perdre le jeton du relais.
+Deux tests simulés reproduisent le défaut avant correction. Avec un relais,
+les deux contrôles de disponibilité exigent désormais le client direct et
+refusent avant toute création de fichiers runtime si celui-ci est indisponible.
+Aucune règle sudo ou d’isolation n’est modifiée. Les 31 tests ciblés, TypeScript
+et les 15 tests Docker LIVE passent, sans appel fournisseur dans ces essais.
+
+Les deux anciens smoke tests Docker ont aussi été exécutés réellement.
+Leur exécution a révélé une interférence avec la fixture SIGKILL, qui change
+l’identité du daemon après initialisation du lifecycle dans le même processus.
+Son bloc d’assertions et sa préparation runtime sont déplacés à l’identique
+dans un fichier de test distinct ; la protection d’identité reste intacte.
+Les 43 tests concernés passent alors sans skip, avec conteneurs et réseaux
+vides puis nettoyage des sept chemins du daemon privé. Aucun seuil, exclusion,
+modèle de dénominateur ou timeout officiel n’a été modifié. Nouvelle gate
+complète et revue prescrite requises sur le contenu final. Les deux intégrations
+cloud optionnelles Composio et E2B restent non qualifiées. La répétition isolée
+e7509130 a conservé les missions en attente, jobs gelés et écritures après
+bascule ; elle reste distincte des six missions et d’un déploiement réel.
+
+
+La gate officielle suivante a passé sur l’INDEX 20bfdbe0 : 3812/3850 lignes,
+soit 99,01298701298701 %, avec precommit, sécurité et build PASS. La revue
+prescrite a terminé dans les deux CLI et refusé la release pour un HIGH
+(identité anticipée du workspace partagé) et un MEDIUM (confirmation déjà
+persistée expired ignorée au boot). Les deux corrections sont ciblées : le
+boot reprend aussi les confirmations expired sans réutiliser une décision
+humaine ; le verify exécute une copie privée et son reçu porte l’identité de
+cette entrée. La copie conserve contenu, modes, liens et dépendances, ne suit
+aucun lien sur l’hôte et borne profondeur, entrées et volume. Elle est créée
+après liaison au daemon, sous le marqueur du bail existant, et supprimée après
+nettoyage Docker prouvé. Son résultat n’est pas importé dans le workspace.
+Le moteur compare cette identité au contenu livré et refuse une preuve absente
+ou différente. Le calcul d’identité est déplacé à l’identique dans un module
+commun, avec réexport public et collecte complémentaire conservés.
+
+Deux tests de reprise d’approbation ont d’abord échoué, puis les 29 tests
+ciblés ont passé. Trois contrats d’identité ont d’abord échoué, puis les
+78 tests ciblés ont passé ; les 17 tests du préparateur passent aussi sous
+le collecteur complémentaire. Trois tests LIVE sans skip observent les
+copies vertes, rouges puis corrigées, l’absence d’écritures de test dans la
+source, la collecte/application et le timeout avec refus honnête. Conteneurs
+et réseaux sont vides, les sept ressources du daemon jetable sont supprimées.
+Ces essais n’appellent aucun fournisseur. Nouvelle gate officielle à 99 %,
+build et revue prescrite requis sur le contenu final ; aucun résultat antérieur
+ne s’y substitue. Aucune production déployée, aucun Gemini invoqué ni verrou
+de raccordement modifié. Les dépendances de récupération indépendante et de
+raccordement autorisé restent ouvertes.
+
+
+La campagne officielle 3f9dd1fa a ensuite révélé sept échecs de continuité :
+ces fixtures appelaient le VERIFY observé sans initialiser le lifecycle.
+Le refus est conservé. Le runner transmet à Continuity la frontière LIVE
+existante du daemon éphémère, avec epoch et opt-in ; Covenant conserve son
+endpoint de build. Un helper commun aux tests et à leur worker initialise
+un lifecycle privé, exige le reçu authentique, puis prouve l’absence de
+résidus avant libération du verrou. Aucune assertion métier des tests de
+continuité n’est changée. Le contrat de routage a d’abord échoué, puis les
+5 tests passent, y compris la conservation du routage Covenant. Les93cas de
+continuité passent sur un nouveau daemon dédié, sans skip ; conteneurs et
+réseaux vides et7ressources nettoyées. Le build officiel 3f9dd1fa a passé,
+mais aucun score officiel de couverture n’a été calculé après l’échec des
+suites. La gate complète doit être rejouée sur les fixtures corrigées.
+
+
+### 2026-09-06 — finalisation : identité uniquement après lecture complète
+
+Sur INDEX précédent 0990a2ca, les gates officielles ont passé : 3902/3941 lignes du diff (99,0104 %, seuil 99), build déterministe et revue Claude + Codex réellement COMPLETED sans HIGH/CRITICAL. La répétition isolée ancien → candidat → ancien a préservé CDC, données post-bascule et dossiers en attente. Un finding MEDIUM de cette revue reste dans le périmètre de finalisation : refuser une lecture incomplète ou une taille finale différente pendant le calcul d’identité. Deux tests utilisant des observations filesystem simulées reproduisent le défaut, sans mutation concurrente réelle. La correction conserve le modèle d’identité et ses exclusions ; 62 tests ciblés passent, aucun skip. Le contenu corrigé invalide les gates précédentes : qualification officielle et revue prescrite à rejouer sur INDEX figé. Aucun déploiement ni appel Gemini ; raccordement autorisé, récupération indépendante et navigateur protégé restent ouverts.
+
+
+### Session 6 septembre 2026 — raccordement workspace, qualification privée en cours
+
+Autorisation humaine ciblée puis application acceptée par le contrôle ponctuel actuel du patch SHA2566514aa10e095e68c590c416512996f936c68be655a3ddd06b1351c66dead17fb. Le refus historique Claude reste conservé ; aucune permission générale modifiée. Le raccordement exige désormais un runtime lifecycle initialisé, son verrou détenu, un état prêt et le même endpoint/epoch. Les overrides write sont refusés hors test. Le bail, l'identité privée et le nettoyage strict restent obligatoires à l'exécution.
+
+Tests ciblés :137 assertions PASS, aucun skip ; TypeScript PASS. Les premiers diagnostics incomplets et le timeout du lancement natif API sont conservés ; le runner node:test avec fermeture officielle valide les41 tests API/VERIFY. Preuve Docker rootless privée sous NODE_ENV=production sans porte test : vert/rouge/corrigé exécutés sur copies attestées ; source inchangée ; cas sans tests non validé ; trois journaux observés et disparition des sept chemins du daemon. Reçus : /home/ubuntu/boby-release-continuation-zzqzwruj/activation-review-current et activated-production-workspace-uzzny3kb. Ces preuves ne remplacent pas les six missions complètes.
+
+Gates finales et revue indépendante à rejouer sur le sujet final ; aucune qualification de release, signature, commit, push ou bascule effectués. Production observée07979092fb1adc0efcef4b8e6af1a5b56c7e6b52/PID1770073/NRestarts0. Reçus Mac et navigateur conservés avec leurs limites. Des descendants de l'ancien build interrompu restent en attente ; aucun nouveau rédacteur identifié ni mission perturbée.
+
+Préparation des six missions : inférence réelle DeepSeek via la route OpenRouter existante PASS. Correction ciblée de availableReviewers : le kill switch est évalué avant existsSync, donc aucune sonde du binaire désactivé. Test rouge conservé puis17 tests PASS ; aucun appel Gemini. Les missions restent non qualifiées.
+
+Qualification privée du6septembre : le parcours complet a révélé une divergence entre le client Docker configuré au boot et celui transmis par ClaudeCliToolDriver. Refus lifecycle conservé, zéro outil exécuté, aucun patch livré. Le driver transmet désormais BOBY_EXECUTOR_DOCKER_BIN normalisé, avec défaut docker, au même runner ; aucun changement de comparaison d’identité ou de permission. Test reproduit rouge puis suite cli_driver verte. Deux essais antérieurs conservés : attente HTTP202 du contrôleur corrigée ; ENOSPC résolu par archivage V8 historique sans perte vérifiée, rapports officiels inchangés. Toutes ressources privées nettoyées. Six parcours et gates finales restent non qualifiés ; production inchangée.
+
+Qualification persistante rouge du6septembre : échec rejeté car AUTO-FIX a modifié une assertion pourtant exclue par la mission, puis annoncé verified. Aucun patch appliqué. Cause dans run_engine : buildFixGoal recevait seulement le préfixe workspace, perdant objectif et plan approuvé. Correctif minimal transmettant wsGoal complet ; régression rouge puis40 tests moteur/AUTO-FIX verts. Ce correctif de contexte ne constitue pas une garantie mécanique d’immutabilité des tests : les parcours réels doivent être rejoués et les assertions comparées. Anciennes preuves conservées, candidat final non qualifié, production inchangée.
+
+
+### 6 septembre 2026 — arrêt réel pendant VERIFY
+
+Le parcours Docker privé six-missions-interruption-mg13eki2 a reproduit une sortie application 0 avant persistance terminale du moteur. Le hook MCP imposait process.exit, et le drain principal ne suivait pas les promesses runEngine. Correctif : propriété de la sortie rendue au bootstrap, nettoyage MCP attendu, admissions et drain moteur explicites ; annulation uniquement pour un arrêt normal, sans annulation forcée après taint. Tests SIGTERM/SIGINT rouges avant correction ; 48 assertions ciblées vertes après correction et TypeScript sans erreur. Qualification Docker du correctif et gates finales encore requises ; aucune modification production. Les quatre parcours du sujet09e578 restent historiques et doivent être rejoués sur le nouveau contenu.
+
+
+### 6 septembre 2026 — livraison pendant clôture sécurité
+
+La perte réelle du daemon privé a conservé la taint et fermé l’application en code1, mais le moteur a encore créé une proposition unverified/pending pendant le drain. Le contrôle sans proposition reste en échec dans final-mission-daemon-loss-plan-zxlxjfh4. Correctif minimal : vérifier les admissions moteur avant et après la collecte du diff ; la clôture conduit alors au chemin de livraison impossible déjà existant. Régression reproduite rouge puis 35 tests moteur/arrêt verts. La taint ne force toujours pas l’annulation des opérations actives et aucun contrôle n’est retiré. Nouvelle qualification Docker exacte requise ; production inchangée.
+
+### 7 septembre 2026 — fermeture de la fixture workspace instrumentée
+
+Les six parcours Docker, neuf sous-cas, disposent de leurs reçus sur les sources applicatives inchangées depuis5ecf5754. La campagne officielle fe443db1 conserve un échec du collecteur complémentaire : les16 assertions workspace passent, mais la fixture oublie son serveur filesystem en vidant le pool sans le fermer. Le test attend désormais closeAllFilesystemAdapters avant ce reset et à sa clôture ; son exécution instrumentée termine en12secondes, sans modifier la borne60secondes ni les assertions. Les172 E2E de la campagne précédente passent, mais aucun score de couverture officiel n’a été validé. Gates finales et revue prescrite restent requises sur le nouveau contenu ; aucun déploiement.
+
+Le diagnostic des fixtures restantes a ensuite reproduit deux attentes analogues (routes de santé et auth inject) : le serveur filesystem global lancé au boot restait ouvert. Le loader instrumenté attend désormais la fermeture des adapters de ces fixtures si le gateway a été chargé, sans démarrer un gateway absent ni forcer process.exit. Les deux cas terminent en13secondes et les26 fichiers diagnostiqués passent avec leurs reçus de couverture. Aucun fichier safety modifié ; aucun changement du runtime livré. La campagne d27aa861 a été interrompue par le handler rootless prévu, sept chemins privés observés supprimés ; elle reste non qualifiée.
+
+
+### 7 septembre 2026 — qualification du verrou et collecte de couverture
+
+La gate a06baa16 échoue honnêtement à 3970/4014 lignes (98,9038 %, seuil99 inchangé), sans fichier de couverture manquant. Les ressources rootless sont nettoyées. Ajout de contrats unitaires : sondes Docker positives ne suffisent pas sans lifecycle, diagnostic hors porte de test, annulation de la commande de test sans bail. Les suites guards et readiness sont ajoutées au collecteur instrumenté avec leurs modules. Trois suites ciblées passent ; premier contrôleur d'annulation incomplet conservé dans les preuves locales puis signal explicitement transmis. Aucun code applicatif ni fixture de mission Docker modifié. Les neuf sous-cas réels restent liés par équivalence de contenu ; nouvelles gates officielles et revue requises avant signature ou déploiement.
+
+
+### 7 septembre 2026 — arrêt applicatif si le moniteur cesse
+
+La revue prescrite a identifié HIGH `monitor-failure-fails-open` : le reçu OnFailure ne suffisait pas à arrêter Boby. Le service du reçu entre désormais en conflit avec Boby, avec ordre après son arrêt ; OnSuccess couvre aussi la sortie normale et l’arrêt explicite du moniteur. Aucun privilège ni profil de daemon modifié. Régression reproduite avant patch sur un vrai systemd utilisateur isolé, puis cinq cas PASS (échec, SIGKILL, sortie normale, arrêt explicite, échec du reçu), avec PID applicatif disparu avant le reçu et aucun redémarrage. Preuves hors dépôt : `boby-release-continuation-zzqzwruj/monitor-stop-contract/run-pvijrpht/result.json` et `run-18xde0fa/result.json`. Ces témoins privés qualifient les dépendances systemd, pas les helpers privilégiés ni Docker. Les sources applicatives des neuf sous-cas Docker restent identiques ; nouvelles gates et revue du sujet exact requises avant release.
+### 7 septembre 2026 — identité complète de la copie vérifiée
+
+La revue prescrite a trouvé que l'identité du contenu excluait `.git` et `node_modules`, alors que la copie de vérification les conserve et que les tests peuvent les consommer. L'identité parcourt désormais ces arbres avec les mêmes bornes fail-closed que le reste du workspace ; une copie trop grande ou instable devient inconnue et ne peut pas rester `verified`. Un test couvre les mutations de HEAD et de dépendance. La gate et la revue doivent être rejouées sur ce nouveau sujet.

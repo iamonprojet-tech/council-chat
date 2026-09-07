@@ -105,6 +105,9 @@ test("isolation sandbox : frontière daemon non prouvée, approbation non consom
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(root, "executor.sqlite"),
@@ -190,6 +193,9 @@ test("isolation sandbox : exécution, revue RO et application restent derrière 
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(root, "executor.sqlite"),
@@ -279,6 +285,9 @@ test("isolation sandbox : annuler pendant la revue interdit définitivement l'ap
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(root, "executor.sqlite"),
@@ -386,6 +395,9 @@ process.stdin.on("end", () => process.stdout.write(JSON.stringify({ result: "VER
   const env: Record<string, string> = {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(root, "executor.sqlite"),
@@ -453,6 +465,9 @@ test("exécution hôte : annulation, délai et erreur de spawn ferment propremen
     const env: Record<string, string> = {
       PATH: `${bin}:/usr/bin:/bin`,
       HOME: root,
+      // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+      // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+      BOBY_DATA_ROOT: root,
       NODE_ENV: "test",
       NODE_NO_WARNINGS: "1",
       EXECUTOR_TIMEOUT_MS: "50",
@@ -531,6 +546,9 @@ test("sandbox : préflight Git refusé sans consommer l'approbation", () => {
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(root, "executor.sqlite"),
@@ -600,6 +618,9 @@ test("sandbox : nettoie les sorties vides, les erreurs agent et les revues en é
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(root, "executor.sqlite"),

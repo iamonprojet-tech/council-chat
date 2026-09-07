@@ -35,7 +35,8 @@ export class SandboxGatewayError extends Error {
 }
 
 export type CmdResult = DockerCommandResultLike;
-export type CmdRunner = (bin: string, args: string[], timeoutMs?: number) => CmdResult;
+/** Le token optionnel va dans l'environnement du seul client de lancement, jamais dans ses arguments. */
+export type CmdRunner = (bin: string, args: string[], timeoutMs?: number, gatewayToken?: string) => CmdResult;
 
 export interface KeyFile {
   path: string;
@@ -127,7 +128,6 @@ export function buildSidecarRunArgs(opts: {
   runLabel?: string;
   ownerLabel?: string;
   keyPath: string;
-  runToken: string;
   maxRequests: number;
   image: string;
   /** "anthropic" (défaut) ou "openai" : pilote l'env d'auth/upstream du gateway. */
@@ -165,7 +165,7 @@ export function buildSidecarRunArgs(opts: {
     "-v", `${opts.keyPath}:/run/key:ro`,
     ...providerEnv,
     "--env", "BOBY_AUTH_GATEWAY_HOST=0.0.0.0",
-    "--env", `BOBY_AUTH_GATEWAY_TOKEN=${opts.runToken}`,
+    "--env", "BOBY_AUTH_GATEWAY_TOKEN",
     "--env", `BOBY_AUTH_GATEWAY_MAX_REQUESTS=${opts.maxRequests}`,
     opts.image,
   ];
@@ -290,17 +290,17 @@ export function gcAllGatewayOrphans(run: CmdRunner): void {
   gcGatewayByLabel(SANDBOX_GW_LABEL_KEY, run);
 }
 
-function checkedResult(run: CmdRunner, args: string[], step: string, timeoutMs?: number) {
+function checkedResult(run: CmdRunner, args: string[], step: string, timeoutMs?: number, gatewayToken?: string) {
   if (timeoutMs === undefined) timeoutMs = 15_000;
-  const result = normalizeDockerCommandResultForArgs(args, run("docker", args, timeoutMs));
+  const result = normalizeDockerCommandResultForArgs(args, run("docker", args, timeoutMs, gatewayToken));
   if (result.transportUnknown) {
     throw new SandboxGatewayError(`${step} sans preuve causale (${result.transportUnknownKind})`);
   }
   return result;
 }
 
-function mustRun(run: CmdRunner, args: string[], step: string): void {
-  const r = checkedResult(run, args, step);
+function mustRun(run: CmdRunner, args: string[], step: string, gatewayToken?: string): void {
+  const r = checkedResult(run, args, step, undefined, gatewayToken);
   if (r.status !== 0) {
     throw new SandboxGatewayError(`${step} a échoué : ${(r.stderr || r.stdout || "status " + String(r.status)).trim()}`);
   }
@@ -373,8 +373,8 @@ export function setupSandboxGateway(opts: SandboxGatewayOptions): SandboxGateway
     ], `create ${netExternal}`);
     mustRun(run, buildSidecarRunArgs({
       sidecar, netExternal, label, runLabel, ownerLabel,
-      keyPath: key.path, runToken, maxRequests, image, provider,
-    }), `run sidecar ${sidecar}`);
+      keyPath: key.path, maxRequests, image, provider,
+    }), `run sidecar ${sidecar}`, runToken);
     mustRun(run, ["network", "connect", netInternal, sidecar], `connect ${sidecar} ${netInternal}`);
     // Readiness : le sidecar doit TOURNER (s'il a mal lu sa clé/config, il sort).
     let running = false;

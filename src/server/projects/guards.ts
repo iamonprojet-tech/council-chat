@@ -9,24 +9,25 @@
 // PR3 — verrou hardcodé `REAL_WORKSPACE_SANDBOX_WIRED = false` empêchait
 // tout write tant que l'executor n'était pas câblé.
 //
-// L'executor historique workspace-sandbox.ts appelle encore Docker hors du
-// journal lifecycle commun. Il reste donc volontairement désactivé tant que
-// la frontière causale (signal/timeout/crash) n'est pas migrée et prouvée.
-// Le verrou pourra être relevé uniquement avec les 5 sous-checks
+// L'executor workspace-sandbox.ts exige un bail et une disparition prouvée.
+// Le runtime doit aussi être initialisé, prêt et lié au même epoch dédié.
+// L'admission exige les 6 sous-checks
 // cumulatifs :
 //   1. optIn = BOBY_SANDBOX_ACTIVE === "true" (admin a explicitement opt-in)
 //   2. dockerAvailable = `docker version` répond (sans sudo)
 //   3. dockerRootless = le socket utilisé vit sous /run/user/<uid> ou ~/.docker/run/
 //   4. workspaceImageAvailable = l'image `boby-workspace-executor:v1` est présente
-//   5. realWorkspaceSandboxWired = true (constante TS hardcodée — PR5 flip)
+//   5. realWorkspaceSandboxWired = true (raccordement code)
+//   6. lifecycleReady = runtime initialisé, verrou détenu et epoch inchangé
 //
-// writeEnabled = optIn && dockerAvailable && dockerRootless && workspaceImageAvailable && wired.
+// writeEnabled = optIn && dockerAvailable && dockerRootless && workspaceImageAvailable && wired && lifecycleReady.
 //
 // Tout faux → 403 avec message diagnostique.
 
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isDockerAvailable } from "../jobs/docker-sandbox.ts";
+import { isSandboxLifecycleReady } from "../jobs/sandbox_lifecycle.ts";
 import {
   assertUnderProjectsRoot,
   PathTraversalError,
@@ -42,7 +43,7 @@ import {
  * NB : ce verrou seul ne suffit pas. Le `writeEnabled` exige aussi
  * dockerRootless=true et workspaceImageAvailable=true à runtime.
  */
-export const REAL_WORKSPACE_SANDBOX_WIRED = false;
+export const REAL_WORKSPACE_SANDBOX_WIRED = true;
 
 /** Nom de l'image Docker du workspace executor. */
 export const WORKSPACE_IMAGE_NAME = "boby-workspace-executor:v1";
@@ -123,6 +124,10 @@ export function assertProjectRepoAllowed(
 export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical: string } {
   const { repoPathCanonical: canonical } = assertProjectRepoAllowed(input.project);
 
+  if (input.writeEnabledOverride !== undefined && process.env.NODE_ENV !== "test") {
+    throw new WriteRefusedError("override write réservé aux tests");
+  }
+
   // 3. writeEnabled — l'override TESTS bypasse l'agrégation d'un coup.
   const writeEnabled = input.writeEnabledOverride ?? isWriteEnabled();
   if (!writeEnabled) {
@@ -152,6 +157,9 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
       throw new WriteRefusedError(`image workspace ${WORKSPACE_IMAGE_NAME} introuvable (build via deploy/sandbox/build-workspace-executor.sh)`, {
         imageName: WORKSPACE_IMAGE_NAME,
       });
+    }
+    if (!s.lifecycleReady) {
+      throw new WriteRefusedError("runtime lifecycle non prêt ou identité daemon modifiée");
     }
     // Cas pathologique : writeEnabled false alors que tous les sous-checks sont true.
     throw new WriteRefusedError("write disabled (état incohérent — fail-closed)");
@@ -193,8 +201,10 @@ export interface SandboxStatus {
   workspaceImageAvailable: boolean;
   /** Constante hardcodée TS. */
   realWorkspaceSandboxWired: boolean;
+  /** Runtime initialisé, verrou détenu, prêt et lié au même epoch. */
+  lifecycleReady: boolean;
   /**
-   * TRUE uniquement si TOUS les 5 sous-checks sont vrais. Seul indicateur
+   * TRUE uniquement si TOUS les 6 sous-checks sont vrais. Seul indicateur
    * fiable pour la prod. Tout endpoint write doit gater là-dessus.
    */
   writeEnabled: boolean;
@@ -206,6 +216,7 @@ export function getSandboxStatus(): SandboxStatus {
   const rootlessProbe = docker.available ? detectRootless() : { rootless: false, endpoint: undefined };
   const imageOk = docker.available && rootlessProbe.rootless ? isWorkspaceImageAvailable() : false;
   const wired = REAL_WORKSPACE_SANDBOX_WIRED;
+  const lifecycleReady = isSandboxLifecycleReady();
   return {
     optIn,
     dockerAvailable: docker.available,
@@ -214,12 +225,14 @@ export function getSandboxStatus(): SandboxStatus {
     dockerEndpoint: rootlessProbe.endpoint,
     workspaceImageAvailable: imageOk,
     realWorkspaceSandboxWired: wired,
+    lifecycleReady,
     writeEnabled:
       optIn &&
       docker.available &&
       rootlessProbe.rootless &&
       imageOk &&
-      wired,
+      wired &&
+      lifecycleReady,
   };
 }
 

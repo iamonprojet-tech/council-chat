@@ -160,6 +160,9 @@ test("buildApp réserve la racine statique alternative au laboratoire absolu", a
     PATH: "/usr/bin:/bin",
     NODE_ENV: "test",
     BOBY_DB_PATH: join(scratchDir, "test.sqlite"),
+    // BOBY-AUDIT-0009 : ce sous-processus monte l'app complète. Sans racine de
+    // données, il créait `<cwd>/data/{logs,media,workflows}` dans le DÉPÔT.
+    BOBY_DATA_ROOT: scratchDir,
     BOBY_KEYCHAIN_FILE: join(scratchDir, "keychain.json"),
   };
   if (process.env.NODE_V8_COVERAGE) env.NODE_V8_COVERAGE = process.env.NODE_V8_COVERAGE;
@@ -267,6 +270,7 @@ test("labSpawnEnv : allowlist close, chemins absolus, zéro secret parent", () =
   assert.equal(env.BOBY_KEYCHAIN_FILE.endsWith("secrets.json"), true);
   assert.deepEqual(Object.keys(env).sort(), [
     "BOBY_AUDIT_JSONL_PATH",
+    "BOBY_DATA_ROOT",
     "BOBY_DB_PATH",
     "BOBY_EDITOR_ROOT",
     "BOBY_EVAL_MODE",

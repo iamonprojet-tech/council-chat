@@ -3,12 +3,14 @@
 // sous-processus, avec un daemon Docker simulé hors-ligne et des racines
 // jetables, puis on prouve l'arrêt coordonné par signal.
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 const ENTRY = resolve(process.cwd(), "src/server/index.ts");
 const scratch: string[] = [];
@@ -83,6 +85,7 @@ function bootRoot(docker: DockerFixture = { versionStatus: 0, rootless: true }):
       BOBY_KEYCHAIN_FILE: join(dir, "keychain.json"),
       BOBY_GATEWAY_MASTER_KEY: "boby-test-only-master-key-never-use-prod-0001",
       BOBY_DB_PATH: join(dir, "council.sqlite"),
+      BOBY_DATA_ROOT: dir,
       BOBY_LOG_DIR: join(dir, "logs"),
       BOBY_AUDIT_JSONL_PATH: join(dir, "audit.jsonl"),
       BOBY_WORKFLOWS_DIR: join(dir, "workflows"),
@@ -102,6 +105,7 @@ function bootRoot(docker: DockerFixture = { versionStatus: 0, rootless: true }):
 }
 
 interface BootOutcome {
+  pid: number | undefined;
   code: number | null;
   signal: NodeJS.Signals | null;
   stdout: string;
@@ -141,7 +145,7 @@ function bootServer(env: Record<string, string>, options: {
     child.on("error", (error) => { clearTimeout(timer); rejectPromise(error); });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      resolvePromise({ code, signal, stdout, stderr });
+      resolvePromise({ pid: child.pid, code, signal, stdout, stderr });
     });
   });
 }
@@ -162,6 +166,15 @@ test("bootstrap nominal : listen, réconciliations, puis arrêt coordonné SIGTE
   const audit = readFileSync(join(dir, "audit.jsonl"), "utf8");
   assert.match(audit, /system\.shutdown/);
   assert.match(audit, /auth\.bootstrap/);
+  if (process.env.NODE_V8_COVERAGE) {
+    const reports = readdirSync(process.env.NODE_V8_COVERAGE)
+      .filter((name) => name.startsWith(`coverage-${outcome.pid}-`));
+    assert.ok(reports.length > 0, "le bootstrap fils doit remonter sa propre couverture V8");
+    const scripts = reports.flatMap((name) => JSON.parse(readFileSync(join(process.env.NODE_V8_COVERAGE!, name), "utf8")).result);
+    const entry = scripts.find((script) => script.url === pathToFileURL(ENTRY).href);
+    assert.ok(entry?.functions.some((fn: { ranges: { count: number }[] }) => fn.ranges.some((range) => range.count > 0)),
+      "la couverture remontée doit contenir l'entrée réellement exécutée");
+  }
 });
 
 test("bootstrap SIGTERM répété : un second signal ne relance pas un second arrêt", async () => {
@@ -169,6 +182,47 @@ test("bootstrap SIGTERM répété : un second signal ne relance pas un second ar
   const outcome = await bootServer(env, { signal: "SIGTERM", repeatSignal: true });
   assert.equal(outcome.code, 0, outcome.stderr);
   assert.equal(outcome.stdout.match(/"msg":"shutdown"/g)?.length, 1);
+});
+
+test("le bootstrap réémet un plan expiré sans approuver ni exécuter la mission", async () => {
+  const { dir, env } = bootRoot();
+  const seeded = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { createConversation, db } from './src/server/db.ts';
+    import { createEngineRun } from './src/server/engine/store.ts';
+    import { createPlanConfirm } from './src/server/engine/plan_approval.ts';
+    const conversation = createConversation('boot approval fixture', 'projet', null);
+    const run = createEngineRun({ conversation_id: conversation.id, goal: 'reprendre après arrêt' });
+    const confirm = createPlanConfirm(run, 'PLAN: attendre une décision explicite', run.goal, 'bibi');
+    db.prepare('UPDATE tools_pending_confirm SET expires_at=? WHERE id=?')
+      .run(new Date(Date.now() - 60000).toISOString(), confirm);
+    const previous = db.prepare('SELECT args_json FROM tools_pending_confirm WHERE id=?').get(confirm);
+    writeFileSync(join(process.env.BOBY_DATA_ROOT, 'seeded.json'), JSON.stringify({ id: run.id, confirm, args: previous.args_json }));
+    db.close();
+  `], { cwd: process.cwd(), env, encoding: "utf8", timeout: 10_000 });
+  assert.equal(seeded.status, 0, seeded.stderr);
+  const before = JSON.parse(readFileSync(join(dir, "seeded.json"), "utf8"));
+  const outcome = await bootServer(env, { signal: "SIGTERM" });
+  assert.equal(outcome.code, 0, outcome.stderr);
+  assert.match(outcome.stdout, /missions en attente d'approbation : 1 reprise\(s\), 1 confirmation\(s\) réémise\(s\)/);
+  const database = new DatabaseSync(env.BOBY_DB_PATH, { readOnly: true });
+  try {
+    const run = database.prepare("SELECT * FROM engine_runs WHERE id=?").get(before.id)!;
+    assert.equal(run.status, "awaiting_plan_approval");
+    assert.equal(run.finished_at, null);
+    assert.equal(run.agentic_run_id, null);
+    assert.equal(run.patch_proposal_id, null);
+    assert.notEqual(run.confirm_id, before.confirm);
+    const confirmation = database.prepare("SELECT * FROM tools_pending_confirm WHERE id=?").get(run.confirm_id)!;
+    assert.equal(confirmation.status, "pending");
+    assert.equal(confirmation.decided_at, null);
+    assert.equal(confirmation.args_json, before.args);
+    const kinds = database.prepare("SELECT kind FROM audit_events WHERE json_extract(payload_json, '$.run_id')=?")
+      .all(before.id).map((row) => row.kind);
+    assert.ok(kinds.includes("engine.awaiting_approval_preserved"));
+    assert.ok(kinds.includes("engine.plan.confirm_reissued"));
+  } finally { database.close(); }
 });
 
 test("bootstrap SIGHUP : arrêt coordonné identique", async () => {

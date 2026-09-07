@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { db, insertAuditEvent, verifyAuditChain } from "../db.ts";
 import { createEngineRun } from "../engine/store.ts";
 import { runWorkspaceVerify } from "../engine/verify_step.ts";
+import { runObservedVerify } from "./test_helpers/observed-verify.ts";
 import {
   consumeApprovedConfirm,
   createPendingConfirm,
@@ -296,20 +297,6 @@ function createFixture(options: {
     filePath,
     effectCountPath,
   };
-}
-
-async function runObservedVerify(workspaceRoot: string) {
-  const previousNodeEnv = process.env.NODE_ENV;
-  process.env.NODE_ENV = "test";
-  try {
-    return await runWorkspaceVerify(workspaceRoot, undefined, {
-      isolation: "sandbox",
-      canonicalize: () => workspaceRoot,
-    });
-  } finally {
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
-  }
 }
 
 function gateResponse(fixture: Fixture, capsule = fixture.capsule) {

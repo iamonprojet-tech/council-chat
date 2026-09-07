@@ -97,5 +97,15 @@ export function safeDockerTestEnv(env) {
     DOCKER_HOST: host,
     BOBY_BUILD_DOCKER_HOST: host,
     BOBY_TEST_WORKSPACE_SANDBOX: "1",
+    // L'opt-in fait PARTIE du câblage, il n'en est pas un réglage séparé.
+    // `workspaceSandboxUnreadyReason()` exige les deux : la porte de test
+    // (`BOBY_TEST_WORKSPACE_SANDBOX=1` + NODE_ENV=test + endpoint nonce) DÉBLOQUE
+    // le verrou de version, puis `optIn` (BOBY_SANDBOX_ACTIVE) est vérifié juste
+    // après. Déclarer la cage câblée sans l'opt-in produisait un refus
+    // « exécution sur l'hôte REFUSÉE (opt-in sandbox absent) » : les 7 preuves
+    // E2E de `src/server/continuity` échouaient donc à la première campagne où
+    // elles ont RÉELLEMENT tourné. Le défaut était masqué tant que ces suites
+    // n'étaient jamais exécutées.
+    BOBY_SANDBOX_ACTIVE: "true",
   };
 }

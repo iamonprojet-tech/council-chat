@@ -32,10 +32,12 @@ process.env.BOBY_AGENTIC_DRIVER = "openrouter";
 delete process.env.OPENROUTER_API_KEY;
 
 const { registerEngineRoutes } = await import("./routes.ts");
-const { setSetting, getConversation, getProjectBySlug, listAuditEvents } = await import("../db.ts");
+const { setSetting, getConversation, getProjectBySlug, listAuditEvents, db: dbEngine } =
+  await import("../db.ts");
 const { SELF_PROJECT_SLUG, releaseSelfAudit } = await import("./self_audit.ts");
 const { listEngineRuns, _resetForTest } = await import("./store.ts");
-const { listConnectors, setKilled } = await import("../connectors/registry.ts");
+const { getConnector, listConnectors, markConnectorInferenceSuccess, setKilled } =
+  await import("../connectors/registry.ts");
 const { setAutonomyHalt } = await import("../autonomy/halt.ts");
 
 const GOAL =
@@ -67,6 +69,30 @@ before(async () => {
   for (const c of listConnectors()) setKilled(c.id, true);
   await app.ready();
 });
+
+/**
+ * BOBY-AUDIT-0004 : une mission boby-self exige désormais AU MOINS un
+ * participant à l'inférence validée (sans quoi elle est refusée en 409 au lieu
+ * d'être présentée comme planifiée par le council). Pour continuer à exercer le
+ * parcours complet SANS aucun appel IA, on rend le connecteur `mock`
+ * — déterministe, hors réseau — éligible au council et on marque son inférence
+ * comme validée. Le planner l'écarte ensuite explicitement (`p.id !== "mock"`),
+ * donc le run bascule en exécution directe : c'est exactement le comportement
+ * historique de ce test, mais franchement déclaré.
+ */
+function armerParticipantSansAppelIA(): void {
+  const mock = getConnector("mock")!;
+  setKilled(mock.id, false);
+  (mock as { hideFromCouncil?: boolean }).hideFromCouncil = false;
+  markConnectorInferenceSuccess(mock);
+}
+
+/** Remet le mock hors council : état par défaut du produit. */
+function desarmerParticipant(): void {
+  const mock = getConnector("mock")!;
+  (mock as { hideFromCouncil?: boolean }).hideFromCouncil = true;
+  setKilled(mock.id, true);
+}
 
 after(async () => {
   await app.close();
@@ -163,6 +189,7 @@ test("autonomie suspendue (autonomy.halt) → 403 avant provisioning", async () 
 });
 
 test("auto-audit historique non régressé → 202, mode=audit", async () => {
+  armerParticipantSansAppelIA();
   armGovernance();
   const res = await post("/api/engine/audit-self", {});
   assert.equal(res.statusCode, 202);
@@ -177,6 +204,7 @@ test("auto-audit historique non régressé → 202, mode=audit", async () => {
 });
 
 test("objectif correct → 202, mode=evolution, mission persistée sur le clone isolé", async () => {
+  armerParticipantSansAppelIA();
   armGovernance();
   const auditBefore = listAuditEvents(500).filter((e) => e.kind === "engine.evolve_self").length;
   const res = await evolve({ goal: GOAL });
@@ -220,6 +248,7 @@ test("objectif correct → 202, mode=evolution, mission persistée sur le clone 
 });
 
 test("mission concurrente (run en attente sur boby-self) → 409", async () => {
+  armerParticipantSansAppelIA();
   armGovernance();
   const res = await evolve({ goal: GOAL });
   assert.equal(res.statusCode, 409);
@@ -228,10 +257,39 @@ test("mission concurrente (run en attente sur boby-self) → 409", async () => {
 });
 
 test("deux lancements simultanés → un seul 202, l'autre 409 (verrou court)", async () => {
+  armerParticipantSansAppelIA();
   armGovernance();
   const [a, b] = await Promise.all([evolve({ goal: GOAL }), evolve({ goal: GOAL })]);
   assert.deepEqual([a.statusCode, b.statusCode].sort(), [202, 409]);
   const ok = a.statusCode === 202 ? a : b;
   await waitForRunSettled(ok.json().conversation_id);
   resetRuns();
+});
+
+test("aucun participant à l'inférence validée → 409, jamais un plan council fantôme", async () => {
+  // BOBY-AUDIT-0004 : avant correctif, la mission partait quand même, la phase
+  // plan était silencieusement sautée et l'utilisateur se voyait proposer
+  // d'approuver une « exécution directe » présentée comme planifiée.
+  desarmerParticipant();
+  resetRuns();
+  armGovernance();
+  const res = await evolve({ goal: GOAL });
+  assert.equal(res.statusCode, 409);
+  const body = res.json() as {
+    code: string;
+    council_available: boolean;
+    candidates: { id: string; validation_path: string }[];
+  };
+  assert.equal(body.code, "NO_COUNCIL_PARTICIPANTS");
+  assert.equal(body.council_available, false);
+  // Un chemin de validation BORNÉ est proposé (une sonde par connecteur, jamais
+  // « Tester tous » qui engloberait un connecteur sous kill switch).
+  for (const candidat of body.candidates) {
+    assert.match(candidat.validation_path, /^\/api\/connectors\/[a-z0-9_-]+\/health$/);
+  }
+  // Aucune mission n'a été créée : le refus intervient AVANT tout lancement.
+  const total = dbEngine
+    .prepare("SELECT COUNT(*) AS n FROM engine_runs")
+    .get() as { n: number };
+  assert.equal(total.n, 0, "aucune mission ne doit être créée quand le council est indisponible");
 });

@@ -1,7 +1,7 @@
-import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 
 import { db } from "../../db.ts";
-import { runWorkspaceVerify } from "../../engine/verify_step.ts";
+import { runObservedVerify } from "./observed-verify.ts";
 import { canonicalJson, sha256Canonical, type JsonValue } from "../canonical.ts";
 import { compileMissionCapsule, getMissionCapsule, saveMissionCapsule } from "../capsule.ts";
 import { createAtomicCheckpoint } from "../checkpoint.ts";
@@ -143,11 +143,7 @@ const preTestCapsule = compileMissionCapsule({
 });
 saveMissionCapsule(preTestCapsule);
 
-const canonicalWorkspace = realpathSync.native(input.workspace_root);
-const verifyResult = await runWorkspaceVerify(input.workspace_root, undefined, {
-  isolation: "sandbox",
-  canonicalize: () => canonicalWorkspace,
-});
+const verifyResult = await runObservedVerify(input.workspace_root);
 if (!verifyResult.ok) throw new Error(`finalization fault worker: VERIFY échoué (${verifyResult.summary})`);
 const inputManifestSha256 = sha256Canonical(preTestCapsule.current_diff_manifest as unknown as JsonValue);
 const observation = recordTestObservation({

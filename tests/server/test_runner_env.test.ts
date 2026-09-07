@@ -23,6 +23,14 @@ test("le runner branche uniquement le daemon Docker de build/test non secret", (
     DOCKER_HOST: HOST,
     BOBY_BUILD_DOCKER_HOST: HOST,
     BOBY_TEST_WORKSPACE_SANDBOX: "1",
+    // L'opt-in fait partie du câblage, pas d'un réglage séparé.
+    // `workspaceSandboxUnreadyReason()` exige les DEUX : la porte de test lève le
+    // verrou de version, puis `optIn` est vérifié juste après. Sans lui, la cage
+    // se refusait elle-même — les 7 preuves E2E de `src/server/continuity`
+    // échouaient sur « opt-in sandbox absent » à la première campagne où elles
+    // ont réellement tourné. Ce deepEqual reste STRICT : il continue de prouver
+    // qu'aucune autre clé (ni secret, ni epoch runtime) ne fuit dans cet env.
+    BOBY_SANDBOX_ACTIVE: "true",
   });
   assert.equal(
     buildTestDockerSocket(HOST),

@@ -249,6 +249,7 @@ test("containment requis : tools=[] passe par la cage rootless RO, jamais par le
         ANTHROPIC_API_KEY: "test-provider-key",
         BOBY_SANDBOX_GATEWAY_KEY_DIR: "/trusted/gateway-keys",
         BOBY_SANDBOX_GW_MAX_REQUESTS: "-1",
+        BOBY_EXECUTOR_DOCKER_BIN: " /trusted/docker ",
       },
       sandboxRunner: async (opts) => {
         received = opts;
@@ -262,6 +263,7 @@ test("containment requis : tools=[] passe par la cage rootless RO, jamais par le
     const options = received as SandboxRunOptions | null;
     assert.ok(options);
     assert.equal(options.command, "claude");
+    assert.equal(options.dockerBin, "/trusted/docker");
     assert.equal(options.workspaceMode, "ro");
     assert.equal(options.noSudo, true);
     assert.equal(options.requireRootless, true);
@@ -283,6 +285,7 @@ test("containment requis : un résultat texte suivi d'une sortie non nulle reste
     const driver = new ClaudeCliToolDriver({
       sourceEnv: { ANTHROPIC_API_KEY: "test-provider-key" },
       sandboxRunner: async (opts) => {
+        assert.equal(opts.dockerBin, "docker");
         opts.onStdout?.('{"type":"result","result":"FAUX_SUCCES"}\n');
         return sandboxResult({
           exitCode: 42,

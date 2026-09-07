@@ -12,6 +12,7 @@ process.env.BOBY_DB_PATH = join(root, "test.sqlite");
 const { ensureRepoExists } = await import("../projects/workspace.ts");
 const { createProject, db } = await import("../db.ts");
 const {
+  closeAllFilesystemAdapters,
   getConvServerState,
   getOrCreateFilesystemAdapter,
   listFilesystemAdapterConvIds,
@@ -32,7 +33,8 @@ const {
   stashWorkspaceChanges,
 } = await import("./workspace_context.ts");
 
-after(() => {
+after(async () => {
+  await closeAllFilesystemAdapters();
   try { db.close(); } catch { /* isolation test */ }
   rmSync(root, { recursive: true, force: true });
 });
@@ -266,6 +268,7 @@ test("E2E moteur local : un outil globalement confirm écrit seulement dans le c
   assert.equal(result.status, "done", JSON.stringify(result));
   assert.equal(readFileSync(join(ws.repoPath, "hello.txt"), "utf8"), "écrit par boby\n");
   assert.throws(() => readFileSync(join(target, "hello.txt"), "utf8"), /ENOENT/);
+  await closeAllFilesystemAdapters();
   _resetFilesystemPool();
 });
 

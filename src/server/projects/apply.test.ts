@@ -58,6 +58,8 @@ function fetchPatch(id: string) {
     base_ref: row.base_ref as string | null,
     author: row.author as string,
     status: row.status as "pending" | "approved" | "rejected",
+    // MISSION-10 : le patch porte désormais son statut de vérification.
+    verification: row.verification as "verified" | "unverified" | "failed",
     created_at: row.created_at as string,
     decided_at: row.decided_at as string | null,
     decision_reason: row.decision_reason as string | null,

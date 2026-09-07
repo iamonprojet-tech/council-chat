@@ -203,22 +203,12 @@ export function _resetFilesystemPool(): void {
   inflightCreate.clear();
 }
 
-// Cleanup au SIGTERM/SIGINT/exit du process boby — évite les subprocess
-// orphelins server-filesystem en arrière-plan.
+// Le bootstrap attend closeAllFilesystemAdapters lors de l'arrêt coordonné.
+// Le hook exit reste un filet synchrone pour une sortie sans coordinateur.
 let _shutdownHookInstalled = false;
 function installShutdownHook(): void {
   if (_shutdownHookInstalled) return;
   _shutdownHookInstalled = true;
-  const handler = async (signal: string): Promise<void> => {
-    try { await closeAllFilesystemAdapters(); } catch { /* best-effort */ }
-    // On laisse le process se terminer normalement après cleanup.
-    if (signal === "SIGTERM" || signal === "SIGINT") {
-      // Re-throw signal pour les autres handlers.
-      process.exit(signal === "SIGTERM" ? 0 : 130);
-    }
-  };
-  process.once("SIGTERM", () => { void handler("SIGTERM"); });
-  process.once("SIGINT", () => { void handler("SIGINT"); });
   // 'exit' est synchrone, on ne peut pas await ici. dispose() est best-effort.
   process.once("exit", () => {
     for (const e of fsPool.values()) {

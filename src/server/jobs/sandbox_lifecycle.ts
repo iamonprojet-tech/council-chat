@@ -650,6 +650,21 @@ export function getSandboxLifecycleState(): LifecycleState {
   return state;
 }
 
+/** Lecture seule : aucune admission avant boot, après fermeture ou dérive du daemon. */
+export function isSandboxLifecycleReady(): boolean {
+  if (state !== "ready" || !runtimeInitialized || runtimeLockFd === null || !runtimeIdentity) {
+    return false;
+  }
+  if (endpointSha256(process.env.DOCKER_HOST ?? "") !== runtimeIdentity.endpointSha256) {
+    return false;
+  }
+  try {
+    return sameDaemonEpoch(runtimeIdentity.readDaemonEpoch(), runtimeIdentity.daemonEpoch);
+  } catch {
+    return false;
+  }
+}
+
 export function getSandboxLifecycleActiveCount(): number {
   return active.size;
 }

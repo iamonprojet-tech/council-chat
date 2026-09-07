@@ -126,6 +126,9 @@ else process.stdout.write("réponse locale");
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     GEMINI_CLI: fake,
@@ -180,6 +183,9 @@ if (process.argv.includes("models")) { process.stdout.write(${JSON.stringify(mod
       const env: Record<string, string> = {
         PATH: "/usr/bin:/bin",
         HOME: root,
+        // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+        // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+        BOBY_DATA_ROOT: root,
         NODE_ENV: "test",
         NODE_NO_WARNINGS: "1",
         GEMINI_CLI: fixture.cli,
@@ -223,6 +229,9 @@ if (process.argv.includes("--version")) {
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     HOME: root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     GEMINI_CLI: fake,

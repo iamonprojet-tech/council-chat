@@ -4,7 +4,7 @@
 //   * ligne 84 — le handler `exit` supprime bien la racine `boby-test-*` créée
 //     ligne 82 : après la sortie du process, le TMPDIR jetable est vide ;
 //   * lignes 211-217 — le routage des frontières Docker : le dossier
-//     `src/server/continuity` reçoit l'env du daemon de build/test, le dossier
+//     `src/server/continuity` reçoit le lifecycle du daemon de build/test, le dossier
 //     `src/server/jobs/live` reçoit l'env de la frontière LIVE, et tous les
 //     autres reçoivent le socket explicitement indisponible. Chaque suite
 //     jetable écrit l'env qu'elle a RÉELLEMENT reçu, et c'est ce fichier qui
@@ -23,7 +23,7 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -87,7 +87,9 @@ function fixtureSuite(slug: string, count = 1): string {
     `  writeFileSync(join(out, "env-${slug}.json"), JSON.stringify({`,
     "    DOCKER_HOST: process.env.DOCKER_HOST ?? null,",
     "    BOBY_TEST_WORKSPACE_SANDBOX: process.env.BOBY_TEST_WORKSPACE_SANDBOX ?? null,",
+    "    BOBY_SANDBOX_ACTIVE: process.env.BOBY_SANDBOX_ACTIVE ?? null,",
     "    BOBY_BUILD_DOCKER_HOST: process.env.BOBY_BUILD_DOCKER_HOST ?? null,",
+    "    BOBY_SANDBOX_TEST_DOCKER_HOST: process.env.BOBY_SANDBOX_TEST_DOCKER_HOST ?? null,",
     "    BOBY_DOCKER_REQUIRE_DEDICATED: process.env.BOBY_DOCKER_REQUIRE_DEDICATED ?? null,",
     "    BOBY_DOCKER_SOCKET_PATH: process.env.BOBY_DOCKER_SOCKET_PATH ?? null,",
     "    BOBY_DOCKER_EPOCH_FILE: process.env.BOBY_DOCKER_EPOCH_FILE ?? null,",
@@ -101,11 +103,12 @@ function fixtureSuite(slug: string, count = 1): string {
   ].join("\n");
 }
 
-// Les cinq dossiers couvrent les TROIS issues du ternaire des lignes 211-217 :
-// build/test (continuity), LIVE (jobs/live), et le socket indisponible.
+// Les dossiers couvrent build/test (covenant), LIVE avec opt-in (continuity),
+// LIVE sans opt-in (jobs/live) et le socket indisponible.
 const SUITES: Array<{ dir: string; slug: string }> = [
   { dir: "src/demo", slug: "demo" },
   { dir: "src/server/continuity", slug: "continuity" },
+  { dir: "src/server/covenant", slug: "covenant" },
   { dir: "src/server/jobs/live", slug: "joblive" },
   { dir: "src/server/live", slug: "bootlive" },
   { dir: "tests/server", slug: "extra" },
@@ -114,7 +117,7 @@ const SUITES: Array<{ dir: string; slug: string }> = [
 for (const { dir, slug } of SUITES) {
   const path = join(FIXTURE, dir, `${slug}_fixture.test.ts`);
   mkdirSync(dirname(path), { recursive: true });
-  const count = slug === "joblive" ? 10 : slug === "bootlive" ? 4 : 1;
+  const count = slug === "joblive" ? 15 : slug === "bootlive" ? 4 : 1;
   writeFileSync(path, fixtureSuite(slug, count), { mode: 0o600 });
 }
 
@@ -128,6 +131,7 @@ for (const dir of [CHILD_TMP, CHILD_HOME, OUT_DIR, DISCARDED_V8, DATA_ROOT]) {
 
 const RESULT_PATH = join(OUT_DIR, "result.json");
 const COVERAGE_PATH = join(OUT_DIR, "test-all-coverage.json");
+const SHARED_COVERAGE_PATH = process.env.BOBY_E2E_COVERAGE_FILE ?? join(OUT_DIR, "shared-coverage.json");
 
 interface Item {
   fnMap: Record<string, { name: string; loc: { start: { line: number; column: number }; end: { line: number; column: number } } }>;
@@ -142,6 +146,20 @@ function functionHitsAt(item: Item, startLine: number, endLine: number): number[
   return Object.entries(item.fnMap)
     .filter(([, fn]) => fn.loc.start.line === startLine && fn.loc.end.line === endLine)
     .map(([id]) => Number(item.f[id] ?? 0));
+}
+
+function assertCollectedCoverage(localPath: string): void {
+  const filename = join(REPO, "scripts/test-all.mjs");
+  const local = (JSON.parse(readFileSync(localPath, "utf8")) as Record<string, Item>)[filename];
+  const shared = (JSON.parse(readFileSync(SHARED_COVERAGE_PATH, "utf8")) as Record<string, Item>)[filename];
+  assert.ok(local);
+  assert.ok(shared);
+  for (const [id, hits] of Object.entries(local.s)) {
+    if (hits > 0) {
+      assert.ok(shared.s[id] > 0,
+        `collecte perdue pour test-all.mjs:${local.statementMap[id].start.line}`);
+    }
+  }
 }
 
 test("le runner test:all nettoie sa racine jetable et route les frontières Docker", async () => {
@@ -162,9 +180,7 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   };
   // Rapport UI de la campagne : la couverture instrumentée du runner y est
   // versée par l'enfant, comme le fait le rendu SSR du laboratoire.
-  if (process.env.BOBY_E2E_COVERAGE_FILE) {
-    env.BOBY_E2E_COVERAGE_FILE = process.env.BOBY_E2E_COVERAGE_FILE;
-  }
+  env.BOBY_E2E_COVERAGE_FILE = SHARED_COVERAGE_PATH;
 
   const result = spawnSync(process.execPath, [CHILD, RESULT_PATH, COVERAGE_PATH], {
     cwd: FIXTURE,
@@ -174,10 +190,11 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
     maxBuffer: 32 * 1024 * 1024,
   });
   assert.equal(result.status, 0, `runner en échec: ${result.stdout}\n${result.stderr}`);
+  assertCollectedCoverage(COVERAGE_PATH);
 
-  // La boucle réelle a tourné sur les cinq dossiers découverts.
-  assert.match(result.stdout, /dossiers ok\s+: 5\/5/);
-  assert.match(result.stdout, /dossiers fail : 0/);
+  // La boucle réelle a tourné sur les six dossiers découverts.
+  assert.match(result.stdout, /dossiers ok\s+: 6\/6/);
+  assert.match(result.stdout, /dossiers fail\s+: 0/);
   for (const { dir } of SUITES) {
     assert.ok(result.stdout.includes(`✓ ${dir} OK`), `dossier non exécuté: ${dir}`);
   }
@@ -201,12 +218,26 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   // ── Lignes 211-217 : routage RÉEL des frontières Docker. ───────────────────
   const envOf = (slug: string) =>
     JSON.parse(readFileSync(join(OUT_DIR, `env-${slug}.json`), "utf8")) as Record<string, string | null>;
-  // Ligne 212 vraie : `src/server/continuity` est dans DOCKER_TEST_DIRS.
+  // Continuity exige le lifecycle complet ; Covenant garde l'endpoint de build.
   const continuity = envOf("continuity");
-  assert.equal(continuity.DOCKER_HOST, `unix://${BUILD_SOCKET}`);
+  assert.equal(continuity.DOCKER_HOST, `unix://${LIVE_SOCKET}`);
   assert.equal(continuity.BOBY_BUILD_DOCKER_HOST, `unix://${BUILD_SOCKET}`);
   assert.equal(continuity.BOBY_TEST_WORKSPACE_SANDBOX, "1");
-  assert.equal(continuity.BOBY_DOCKER_REQUIRE_DEDICATED, null);
+  // Le câblage de la cage est indivisible : sans l'opt-in, `verify` refuse et les
+  // preuves E2E continuity tombent (constaté sur la première campagne réellement
+  // exécutée sous cage : 7 échecs, tous « opt-in sandbox absent »).
+  assert.equal(continuity.BOBY_SANDBOX_ACTIVE, "true");
+  assert.equal(continuity.BOBY_DOCKER_REQUIRE_DEDICATED, "1");
+  assert.equal(continuity.BOBY_SANDBOX_TEST_DOCKER_HOST, `unix://${LIVE_SOCKET}`);
+  assert.equal(continuity.BOBY_DOCKER_SOCKET_PATH, LIVE_SOCKET);
+  assert.equal(continuity.BOBY_DOCKER_EPOCH_FILE, EPOCH_FILE);
+  assert.equal(continuity.BOBY_DOCKER_DATA_ROOT, DATA_ROOT);
+  const covenant = envOf("covenant");
+  assert.equal(covenant.DOCKER_HOST, `unix://${BUILD_SOCKET}`);
+  assert.equal(covenant.BOBY_BUILD_DOCKER_HOST, `unix://${BUILD_SOCKET}`);
+  assert.equal(covenant.BOBY_TEST_WORKSPACE_SANDBOX, "1");
+  assert.equal(covenant.BOBY_SANDBOX_ACTIVE, "true");
+  assert.equal(covenant.BOBY_DOCKER_REQUIRE_DEDICATED, null);
 
   // Ligne 212 fausse puis ligne 215 vraie : `src/server/jobs/live` est dans
   // LIVE_SANDBOX_TEST_DIRS et reçoit la frontière LIVE, pas celle de build.
@@ -217,12 +248,13 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.equal(live.BOBY_DOCKER_EPOCH_FILE, EPOCH_FILE);
   assert.equal(live.BOBY_DOCKER_DATA_ROOT, DATA_ROOT);
   assert.equal(live.BOBY_TEST_WORKSPACE_SANDBOX, null);
+  assert.equal(live.BOBY_SANDBOX_ACTIVE, null, "l'opt-in ne déborde pas sur la frontière LIVE");
 
   const bootLive = envOf("bootlive");
   assert.equal(bootLive.DOCKER_HOST, `unix://${LIVE_SOCKET}`);
   assert.equal(bootLive.BOBY_DOCKER_REQUIRE_DEDICATED, "1");
 
-  // Lignes 212 ET 215 fausses : socket explicitement indisponible (fail-closed).
+  // Les deux prédicats faux : socket explicitement indisponible (fail-closed).
   for (const slug of ["demo", "extra"]) {
     const other = envOf(slug);
     assert.ok(
@@ -230,6 +262,7 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
       `${slug} ne doit recevoir aucune frontière Docker: ${other.DOCKER_HOST}`,
     );
     assert.equal(other.BOBY_TEST_WORKSPACE_SANDBOX, null);
+    assert.equal(other.BOBY_SANDBOX_ACTIVE, null, "l'opt-in reste confiné aux dossiers de cage");
     assert.equal(other.BOBY_DOCKER_REQUIRE_DEDICATED, null);
   }
 
@@ -243,23 +276,37 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.ok(item, "la couverture instrumentée du runner doit être attribuée à sa source d'origine");
   assert.ok(payload.coveredFiles > 0);
 
-  const exitHandler = functionHitsAt(item, 83, 85);
-  assert.equal(exitHandler.length, 1, "une seule fonction couvre les lignes 83-85");
-  assert.ok(exitHandler[0] > 0, "le handler de nettoyage (ligne 84) doit être crédité");
+  // Les lignes sont LOCALISÉES DANS LA SOURCE, jamais épinglées en dur : un
+  // ajout anodin en tête du runner décalait tout et faisait échouer cette garde
+  // pour une raison sans rapport avec ce qu'elle protège (constaté en
+  // corrigeant BOBY-AUDIT-0009).
+  const runnerLines = readFileSync(join(REPO, "scripts/test-all.mjs"), "utf8").split("\n");
+  const ligneDe = (motif: string): number => {
+    const index = runnerLines.findIndex((l) => l.includes(motif));
+    assert.notEqual(index, -1, `motif introuvable dans le runner : ${motif}`);
+    return index + 1;
+  };
 
-  // `.some()` court-circuite : le prédicat de la ligne 212 est appelé une fois
-  // par entrée de DOCKER_TEST_DIRS jusqu'au premier `true`. Sur les cinq
-  // dossiers : 2 (src/demo) + 1 (continuity, vrai d'emblée) + 2 (jobs/live)
-  // + 2 (server/live) + 2 (tests/server) = 9 appels.
-  const dockerPredicate = functionHitsAt(item, 212, 212);
-  assert.equal(dockerPredicate.length, 1, "une seule fonction sur la ligne 212");
-  assert.equal(dockerPredicate[0], 9, "prédicat DOCKER_TEST_DIRS: 2+1+2+2+2 appels");
+  const ligneNettoyage = ligneDe('process.on("exit"');
+  const exitHandler = functionHitsAt(item, ligneNettoyage, ligneNettoyage + 2);
+  assert.equal(exitHandler.length, 1, "une seule fonction couvre le handler de sortie");
+  assert.ok(exitHandler[0] > 0, "le handler de nettoyage doit être crédité");
 
-  // Ligne 215 : évaluée seulement quand la ligne 212 a rendu `false`, donc
-  // jamais pour continuity. 2 (src/demo) + 1 (jobs/live, vrai d'emblée)
+  // `.some()` court-circuite : le prédicat DOCKER_TEST_DIRS est appelé une fois
+  // par entrée jusqu'au premier `true`. Sur les six dossiers :
+  // 2 (src/demo) + 1 (continuity) + 2 (covenant) + 2 (jobs/live)
+  // + 2 (server/live) + 2 (tests/server) = 11 appels.
+  const ligneDocker = ligneDe("DOCKER_TEST_DIRS.some(");
+  const dockerPredicate = functionHitsAt(item, ligneDocker, ligneDocker);
+  assert.equal(dockerPredicate.length, 1, "une seule fonction sur le prédicat DOCKER_TEST_DIRS");
+  assert.equal(dockerPredicate[0], 11, "prédicat DOCKER_TEST_DIRS: 2+1+2+2+2+2 appels");
+
+  // Prédicat LIVE : évalué seulement quand le précédent a rendu `false`, donc
+  // jamais pour continuity ou covenant. 2 (src/demo) + 1 (jobs/live, vrai d'emblée)
   // + 2 (server/live) + 2 (tests/server) = 7 appels.
-  const livePredicate = functionHitsAt(item, 215, 215);
-  assert.equal(livePredicate.length, 1, "une seule fonction sur la ligne 215");
+  const ligneLive = ligneDe("LIVE_SANDBOX_TEST_DIRS.some(");
+  const livePredicate = functionHitsAt(item, ligneLive, ligneLive);
+  assert.equal(livePredicate.length, 1, "une seule fonction sur le prédicat LIVE_SANDBOX_TEST_DIRS");
   assert.equal(livePredicate[0], 7, "prédicat LIVE_SANDBOX_TEST_DIRS: 2+1+2+2 appels");
 
   const missingLiveEnv = { ...env };
@@ -300,6 +347,219 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.equal(skipped.status, 1);
   assert.match(
     `${skipped.stdout}\n${skipped.stderr}`,
-    /NO_SKIP_REPORTER_VIOLATION expected=10 completed=1 incomplete=skip interdit/,
+    /NO_SKIP_REPORTER_VIOLATION expected=15 completed=1 incomplete=skip interdit/,
   );
+});
+
+// BOBY-AUDIT-0008, second tour — la cage TOTALEMENT absente.
+//
+// Les cas déjà couverts plus haut supposent tous que le daemon de build/test
+// est là : frontière LIVE incomplète, skip interdit dans une suite LIVE. Le cas
+// qui manquait est celui du poste sans daemon du tout. Les dossiers LIVE
+// s'exécutaient alors normalement, toutes leurs suites sortaient `# SKIP`,
+// `node --test` rendait 0, et le runner les comptait « ok ». Une campagne
+// réelle a ainsi affiché « dossiers ok : 38/39 » avec DEUX dossiers à zéro test.
+//
+// Contre-épreuve : sans la déclaration des dossiers LIVE dans
+// DIRS_EXIGEANT_CAGE_DOCKER, les deux assertions `✓ … OK` ci-dessous passent et
+// ce test échoue.
+test("cage absente : les dossiers LIVE sont NON EXÉCUTÉS, jamais comptés verts", () => {
+  // On remet la suite LIVE dans son état nominal : ce qui est jugé ici n'est pas
+  // un skip écrit dans le test, mais l'absence de daemon.
+  writeFileSync(
+    join(FIXTURE, "src/server/jobs/live/joblive_fixture.test.ts"),
+    fixtureSuite("joblive", 15),
+    { mode: 0o600 },
+  );
+
+  const sansCage: NodeJS.ProcessEnv = {
+    PATH: `${dirname(process.execPath)}:${process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}`,
+    HOME: CHILD_HOME,
+    TMPDIR: CHILD_TMP,
+    NODE_V8_COVERAGE: DISCARDED_V8,
+    BOBY_E2E_COVERAGE_FILE: SHARED_COVERAGE_PATH,
+    NODE_NO_WARNINGS: "1",
+    NO_COLOR: "1",
+  };
+
+  const lancer = (slug: string, extra: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, [
+    CHILD,
+    join(OUT_DIR, `${slug}-result.json`),
+    join(OUT_DIR, `${slug}-coverage.json`),
+  ], {
+    cwd: FIXTURE,
+    encoding: "utf8",
+    env: { ...sansCage, ...extra },
+    timeout: 240_000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+
+  // (a) Profil de qualification obligatoire : la campagne ÉCHOUE.
+  const strict = lancer("sans-cage-strict");
+  const sortieStricte = `${strict.stdout}\n${strict.stderr}`;
+  assert.equal(strict.status, 1, sortieStricte);
+  assert.match(strict.stdout, /dossiers NON EXÉCUTÉS : 3/);
+  assert.match(strict.stderr, /campagne INCOMPLÈTE/);
+  assertCollectedCoverage(join(OUT_DIR, "sans-cage-strict-coverage.json"));
+  assert.ok(
+    !strict.stdout.includes("✓ src/server/jobs/live OK"),
+    "un dossier LIVE sans daemon ne doit JAMAIS être coché vert",
+  );
+  assert.ok(
+    !strict.stdout.includes("✓ src/server/live OK"),
+    "un dossier LIVE sans daemon ne doit JAMAIS être coché vert",
+  );
+
+  // (b) Campagne partielle explicitement assumée : elle peut sortir 0, mais les
+  //     dossiers LIVE restent NON EXÉCUTÉS — jamais convertis en réussite.
+  const tolerant = lancer("sans-cage-tolerant", { BOBY_TEST_ALLOW_MISSING_DOCKER: "1" });
+  const sortieTolerante = `${tolerant.stdout}\n${tolerant.stderr}`;
+  assert.equal(tolerant.status, 0, sortieTolerante);
+  assert.match(tolerant.stdout, /dossiers ok\s+: 3\/6/);
+  assert.match(tolerant.stdout, /dossiers NON EXÉCUTÉS : 3/);
+  assert.match(tolerant.stdout, /src\/server\/continuity, src\/server\/jobs\/live, src\/server\/live/);
+  assert.match(tolerant.stderr, /campagne PARTIELLE assumée/);
+  assertCollectedCoverage(join(OUT_DIR, "sans-cage-tolerant-coverage.json"));
+  assert.ok(!tolerant.stdout.includes("✓ src/server/jobs/live OK"));
+  assert.ok(!tolerant.stdout.includes("✓ src/server/live OK"));
+});
+
+// Une suite REQUISE qui disparaît de l'arborescence doit arrêter la campagne,
+// que la cage soit là ou non : sinon la supprimer suffirait à la rendre verte.
+test("suite LIVE requise absente : la campagne s'arrête, cage ou pas", () => {
+  const ecarte = join(FIXTURE, "src/server/live");
+  const refuge = join(FIXTURE, "live-mis-de-cote");
+  renameSync(ecarte, refuge);
+  try {
+    const r = spawnSync(process.execPath, [
+      CHILD,
+      join(OUT_DIR, "live-absent-result.json"),
+      join(OUT_DIR, "live-absent-coverage.json"),
+    ], {
+      cwd: FIXTURE,
+      encoding: "utf8",
+      env: {
+        PATH: `${dirname(process.execPath)}:${process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}`,
+        HOME: CHILD_HOME,
+        TMPDIR: CHILD_TMP,
+        NODE_V8_COVERAGE: DISCARDED_V8,
+        BOBY_E2E_COVERAGE_FILE: SHARED_COVERAGE_PATH,
+        NODE_NO_WARNINGS: "1",
+        NO_COLOR: "1",
+      },
+      timeout: 240_000,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stderr, /suite REQUISE absente de l'arborescence : src\/server\/live/);
+    assertCollectedCoverage(join(OUT_DIR, "live-absent-coverage.json"));
+  } finally {
+    renameSync(refuge, ecarte);
+  }
+});
+
+// Revue indépendante, MEDIUM `unsafe-recursive-cleanup`.
+//
+// La garde d'attribution supprimait `<cwd>/data` dès lors qu'il n'existait pas au
+// démarrage du runner. Se fonder là-dessus pour un `rm -rf` est trop faible :
+// l'appartenance du contenu n'est pas prouvée. Le runner met désormais en
+// QUARANTAINE sous un nom unique, par renommage atomique — il ne supprime ni
+// n'écrase jamais.
+test("pollution <cwd>/data : mise en quarantaine, jamais supprimée", () => {
+  const pollueur = join(FIXTURE, "src/demo/demo_fixture.test.ts");
+  const original = readFileSync(pollueur, "utf8");
+  writeFileSync(pollueur, [
+    'import { mkdirSync, writeFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { test } from "node:test";',
+    "",
+    'test("suite qui pollue <cwd>/data", () => {',
+    '  const data = join(process.cwd(), "data");',
+    "  mkdirSync(data, { recursive: true });",
+    '  writeFileSync(join(data, "SENTINELLE"), "contenu d\'appartenance incertaine\\n");',
+    "});",
+    "",
+  ].join("\n"), { mode: 0o600 });
+
+  try {
+    const r = spawnSync(process.execPath, [
+      CHILD,
+      join(OUT_DIR, "quarantaine-result.json"),
+      join(OUT_DIR, "quarantaine-coverage.json"),
+    ], {
+      cwd: FIXTURE,
+      encoding: "utf8",
+      env: {
+        PATH: `${dirname(process.execPath)}:${process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}`,
+        HOME: CHILD_HOME,
+        TMPDIR: CHILD_TMP,
+        NODE_V8_COVERAGE: DISCARDED_V8,
+        BOBY_E2E_COVERAGE_FILE: SHARED_COVERAGE_PATH,
+        NODE_NO_WARNINGS: "1",
+        NO_COLOR: "1",
+        BOBY_TEST_ALLOW_MISSING_DOCKER: "1",
+      },
+      timeout: 240_000,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+
+    const sortie = `${r.stdout}\n${r.stderr}`;
+    assert.equal(r.status, 1, `la pollution doit faire échouer la campagne : ${sortie}`);
+    assert.match(sortie, /src\/demo a créé .*data .*SENTINELLE.* → mis en quarantaine/);
+    assert.match(sortie, /garde-hygiene|POLLUTION/);
+    assertCollectedCoverage(join(OUT_DIR, "quarantaine-coverage.json"));
+
+    // Le contenu n'est ni supprimé ni écrasé : il est déplacé, intact.
+    assert.equal(existsSync(join(FIXTURE, "data")), false, "le répertoire pollué doit avoir été déplacé");
+    const quarantaines = readdirSync(FIXTURE).filter((n) => n.startsWith("data.pollution-"));
+    assert.equal(quarantaines.length, 1, `une quarantaine attendue, trouvé ${quarantaines.join(", ")}`);
+    assert.equal(
+      readFileSync(join(FIXTURE, quarantaines[0], "SENTINELLE"), "utf8"),
+      "contenu d'appartenance incertaine\n",
+      "le contenu mis en quarantaine doit être intact",
+    );
+    rmSync(join(FIXTURE, quarantaines[0]), { recursive: true, force: true });
+  } finally {
+    writeFileSync(pollueur, original, { mode: 0o600 });
+  }
+});
+
+test("une quarantaine occupée ou refusée ne détruit jamais les données ni les preuves précédentes", () => {
+  const pollueur = join(FIXTURE, "src/demo/demo_fixture.test.ts");
+  const original = readFileSync(pollueur, "utf8");
+  writeFileSync(pollueur, [
+    'import { mkdirSync, writeFileSync } from "node:fs";',
+    'import { test } from "node:test";',
+    'test("fixture pollution", () => { mkdirSync("data", {recursive:true}); writeFileSync("data/SENTINELLE", "fixture conservée\\n"); });',
+  ].join("\n"));
+  try {
+    for (const fault of ["collision", "refused"]) {
+      const before = new Set(readdirSync(FIXTURE));
+      const result = spawnSync(process.execPath, [CHILD,
+        join(OUT_DIR, `${fault}-result.json`), join(OUT_DIR, `${fault}-coverage.json`)], {
+        cwd: FIXTURE, encoding: "utf8", timeout: 240_000,
+        env: { PATH: `${dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+          HOME: CHILD_HOME, TMPDIR: CHILD_TMP, NODE_V8_COVERAGE: DISCARDED_V8,
+          BOBY_E2E_COVERAGE_FILE: SHARED_COVERAGE_PATH, NODE_NO_WARNINGS: "1", NO_COLOR: "1",
+          BOBY_TEST_ALLOW_MISSING_DOCKER: "1", BOBY_TESTALL_QUARANTINE_FAULT: fault },
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /POLLUTION/);
+      assertCollectedCoverage(join(OUT_DIR, `${fault}-coverage.json`));
+      if (fault === "collision") {
+        assert.equal(existsSync(join(FIXTURE, "data")), false);
+        const quarantines = readdirSync(FIXTURE).filter((name) => !before.has(name) && name.startsWith("data.pollution-"));
+        assert.equal(quarantines.length, 2);
+        const previous = quarantines.find((name) => existsSync(join(FIXTURE, name, "OLDER")))!;
+        const current = quarantines.find((name) => existsSync(join(FIXTURE, name, "SENTINELLE")))!;
+        assert.notEqual(previous, current);
+        assert.equal(readFileSync(join(FIXTURE, previous, "OLDER"), "utf8"), "ancienne preuve intacte\n");
+        assert.equal(readFileSync(join(FIXTURE, current, "SENTINELLE"), "utf8"), "fixture conservée\n");
+      } else {
+        assert.match(result.stderr, /QUARANTAINE IMPOSSIBLE/);
+        assert.match(result.stderr, /<hors dossier>/);
+        assert.equal(readFileSync(join(FIXTURE, "data", "SENTINELLE"), "utf8"), "fixture conservée\n");
+      }
+    }
+  } finally { writeFileSync(pollueur, original); }
 });

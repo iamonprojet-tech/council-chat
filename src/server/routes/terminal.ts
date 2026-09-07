@@ -72,6 +72,28 @@ export function registerTerminalRoutes(
       msg: "[terminal] terminal session routes NOT registered",
       reason: terminalDisabledReason(),
     });
+    // BOBY-AUDIT-0013 : sans cette route de repli, une connexion à
+    // /ws/terminal/:id ne rencontrait AUCUN handler et le client subissait une
+    // fermeture sans code (1005, motif vide), là où /ws et /ws/classroom
+    // répondent 1008 avec un motif. Une fonctionnalité DÉSACTIVÉE doit se
+    // déclarer comme telle, pas ressembler à une panne inexpliquée.
+    //
+    // L'ordre origine → session → motif est délibéré : un anonyme n'apprend
+    // pas l'état du drapeau d'activation, exactement comme sur les autres WS.
+    app.get("/ws/terminal/:sessionId", { websocket: true }, (
+      socket: WebSocket,
+      req: FastifyRequest,
+    ) => {
+      if (!deps.originAllowed(req.headers.origin)) {
+        socket.close(1008, "origin non autorisée");
+        return;
+      }
+      if (!deps.isAuthed(req)) {
+        socket.close(1008, "non authentifié");
+        return;
+      }
+      socket.close(1008, "terminal désactivé");
+    });
     return;
   }
   app.log.warn({ msg: "[terminal] BOBY_TERMINAL_ENABLED=1 — /api/terminal/* + /ws/terminal/:id ENABLED" });

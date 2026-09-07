@@ -164,7 +164,15 @@ jobs:
             docker --host "$BOBY_BUILD_DOCKER_HOST" build \
               --tag boby-workspace-executor:v1 \
               --file deploy/sandbox/workspace-executor.Dockerfile \
-              deploy/sandbox && npm test'
+              deploy/sandbox && \
+            gateway_context="$(mktemp -d /tmp/boby-auth-gateway-build.XXXXXX)" && \
+            mkdir -p "$gateway_context/deploy/sandbox" "$gateway_context/src/server/jobs" && \
+            cp deploy/sandbox/Dockerfile.auth-gateway deploy/sandbox/auth-gateway-launch.mjs "$gateway_context/deploy/sandbox/" && \
+            cp src/server/jobs/auth_gateway.ts "$gateway_context/src/server/jobs/" && \
+            docker --host "$BOBY_BUILD_DOCKER_HOST" build \
+              --tag boby/sandbox-auth-gateway:v1 \
+              --file "$gateway_context/deploy/sandbox/Dockerfile.auth-gateway" \
+              "$gateway_context" && npm test'
       - name: Restore Ubuntu user-namespace restriction
         if: always()
         run: sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1

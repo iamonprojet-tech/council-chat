@@ -1,16 +1,18 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Connector } from "../connectors/types.ts";
 import type { ToolDriver } from "../agentic/driver.ts";
+import type { VerifyResult } from "./verify_step.ts";
 
 process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-engine-run-test.sqlite";
 process.env.BOBY_LOG_DIR = "/tmp";
 
 const { runEngine } = await import("./run_engine.ts");
+const { workspaceContentIdentity } = await import("./verify_step.ts");
 const { getEngineContinuityMode, resolveEngineContinuityPolicy } = await import("../continuity/policy.ts");
 const { _resetForTest, getEngineRun, createEngineRun, updateEngineRun } = await import("./store.ts");
 const {
@@ -584,3 +586,112 @@ test("runEngine : deux auto-créations simultanées → une seule est provisionn
   assert.equal(workspaceCalls, 1);
   assert.equal(getConversation(conv.id)?.project_id, "auto-project");
 });
+
+// Contrats du moteur avec driver et runner injectés. Ces cas ne remplacent
+// pas la qualification de l'instance réelle avec la cage de production.
+for (const scenario of ["green", "fixed", "persistent-red", "no-tests", "unknown-identity", "reported-input-mismatch", "missing-input-proof", "changed-mode", "interrupted"] as const) {
+  test(`le statut du patch suit les preuves de vérification : ${scenario}`, async () => {
+    setSetting("engine.plan_approval.enabled", "false");
+    setSetting("engine.verify.enabled", "true");
+    setSetting("engine.review.enabled", scenario === "green" ? "true" : "false");
+    setSetting("engine.autofix.max_attempts", "2");
+    const root = mkdtempSync(join(tmpdir(), "boby-engine-verification-contract-"));
+    const artifact = join(root, "result.txt");
+    const controller = new AbortController();
+    let executions = 0;
+    let verifications = 0;
+    const identities: Array<string | null> = [];
+    const executionMessages: string[] = [];
+    const goal = "produire result.txt vert sans modifier les assertions existantes";
+    const driver = {
+      ...mockDriver,
+      complete: async (messages: Parameters<ToolDriver["complete"]>[0]) => {
+        executionMessages.push(JSON.stringify(messages));
+        executions += 1;
+        const red = scenario === "persistent-red" || (scenario === "fixed" && executions === 1);
+        writeFileSync(artifact, red ? "red\n" : "green\n");
+        chmodSync(artifact, 0o600);
+        return mockDriver.complete();
+      },
+    };
+    try {
+      if (scenario === "unknown-identity") {
+        const large = join(root, "oversized.bin");
+        writeFileSync(large, "");
+        truncateSync(large, 32 * 1024 * 1024 + 1);
+      }
+      const conv = createConversation(`verification ${scenario}`, "projet", null);
+      const run = await runEngine({
+        goal, conversationId: conv.id, emit: () => undefined,
+        driver, signal: controller.signal,
+        workspaceProvider: async () => ({ ...ws, repoPath: root, targetRepoPath: root }),
+        workspacePreflight: async () => ({ clean: true, entries: [], summary: "fixture propre" }),
+        verifyRunner: async (): Promise<VerifyResult> => {
+          verifications += 1;
+          // Le runner simulé décrit son entrée ; aucune course de fichiers réelle.
+          identities.push(scenario === "reported-input-mismatch" ? "a".repeat(64)
+            : scenario === "missing-input-proof" || scenario === "no-tests" ? null : workspaceContentIdentity(root));
+          if (scenario === "no-tests") return {
+            ran: false, ok: true, command: null, cwd: null, summary: "aucun test défini",
+            isolated: false, exitCode: null, signal: null, timedOut: false,
+            stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, durationMs: null,
+          };
+          const result = spawnSync(process.execPath, ["--input-type=module", "-e",
+            'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; assert.equal(readFileSync(process.argv[1],"utf8"),"green\\n");', artifact],
+          { encoding: "utf8", timeout: 5_000, env: { PATH: "/usr/bin:/bin" } });
+          assert.equal(result.error, undefined);
+          if (scenario === "interrupted") controller.abort();
+          return {
+            ran: true, ok: result.status === 0, command: "fixture assertion", cwd: root,
+            summary: result.status === 0 ? "fixture PASS" : "fixture assertion failed",
+            isolated: false, exitCode: result.status, signal: result.signal, timedOut: false,
+            stdout: result.stdout, stderr: result.stderr,
+            stdoutTruncated: false, stderrTruncated: false, durationMs: 1,
+            ...{ contentIdentity: identities.at(-1) },
+          };
+        },
+        diffCollector: async () => {
+          if (scenario === "changed-mode") chmodSync(artifact, 0o755);
+          const contents = readFileSync(artifact, "utf8").trimEnd();
+          return `diff --git a/result.txt b/result.txt\nnew file mode 100644\n--- /dev/null\n+++ b/result.txt\n@@ -0,0 +1 @@\n+${contents}\n`;
+        },
+      });
+      if (scenario === "interrupted") {
+        assert.equal(run.status, "aborted");
+        assert.equal(run.phase, "verify");
+        assert.equal(run.patch_proposal_id, null);
+        assert.equal(verifications, 1);
+        return;
+      }
+      assert.equal(run.status, "done", run.error ?? "");
+      assert.ok(run.patch_proposal_id);
+      const patch = db.prepare("SELECT verification,status FROM patch_proposals WHERE id=?")
+        .get(run.patch_proposal_id) as { verification: string; status: string };
+      const expected = scenario === "green" || scenario === "fixed" ? "verified"
+        : scenario === "persistent-red" ? "failed" : "unverified";
+      assert.equal(patch.verification, expected);
+      assert.equal(patch.status, "pending", "aucune application automatique du patch");
+      const expectedAttempts = scenario === "fixed" ? 1 : scenario === "persistent-red" ? 2 : 0;
+      assert.equal(verifications, expectedAttempts + 1);
+      assert.equal(executions, expectedAttempts + 1);
+      for (const messages of executionMessages) {
+        assert.ok(messages.includes(goal), "AUTO-FIX doit conserver l’objectif et ses contraintes");
+      }
+      const outcome = db.prepare("SELECT payload_json FROM audit_events WHERE kind='engine.verify_outcome' AND json_extract(payload_json,'$.run_id')=?")
+        .get(run.id) as { payload_json: string };
+      const proof = JSON.parse(outcome.payload_json);
+      assert.equal(proof.attempts, expectedAttempts);
+      assert.equal(proof.content_tree, identities.at(-1));
+      if (scenario === "fixed") assert.notEqual(identities[0], identities[1]);
+      if (scenario === "unknown-identity") assert.equal(proof.content_tree, null);
+      if (scenario === "changed-mode") {
+        const row = db.prepare("SELECT payload_json FROM audit_events WHERE kind='engine.verification_content_mismatch' AND json_extract(payload_json,'$.run_id')=?")
+          .get(run.id) as { payload_json: string };
+        const mismatch = JSON.parse(row.payload_json);
+        assert.equal(mismatch.content_tested, identities[0]);
+        assert.equal(mismatch.content_delivered, workspaceContentIdentity(root));
+        assert.notEqual(mismatch.content_tested, mismatch.content_delivered);
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+}

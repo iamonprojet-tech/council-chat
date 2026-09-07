@@ -45,6 +45,9 @@ function runWorker(
   const env: Record<string, string> = {
     PATH: `${fx.bin}:/usr/bin:/bin`,
     HOME: fx.root,
+    // BOBY-AUDIT-0009 : `cwd` = racine du dépôt et environnement fermé —
+    // sans racine explicite, cet enfant écrivait dans `<dépôt>/data`.
+    BOBY_DATA_ROOT: fx.root,
     NODE_ENV: "test",
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(fx.root, "executor.sqlite"),

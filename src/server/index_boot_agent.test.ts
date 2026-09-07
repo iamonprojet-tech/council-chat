@@ -110,6 +110,7 @@ function bootRoot(): BootRoot {
       // Obligatoire dès NODE_ENV=production : sinon le résolveur de clé sort en 1.
       BOBY_GATEWAY_KEY: `${"0".repeat(63)}1`,
       BOBY_DB_PATH: join(dir, "council.sqlite"),
+      BOBY_DATA_ROOT: dir,
       BOBY_LOG_DIR: join(dir, "logs"),
       BOBY_AUDIT_JSONL_PATH: join(dir, "audit.jsonl"),
       BOBY_WORKFLOWS_DIR: join(dir, "workflows"),

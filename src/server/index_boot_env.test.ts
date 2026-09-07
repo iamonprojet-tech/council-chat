@@ -85,6 +85,7 @@ function bootRootWithDefaults(): { dir: string; env: Record<string, string> } {
       BOBY_KEYCHAIN_FILE: join(dir, "keychain.json"),
       BOBY_GATEWAY_MASTER_KEY: "boby-test-only-master-key-never-use-prod-0001",
       BOBY_DB_PATH: join(dir, "council.sqlite"),
+      BOBY_DATA_ROOT: dir,
       BOBY_LOG_DIR: join(dir, "logs"),
       BOBY_AUDIT_JSONL_PATH: join(dir, "audit.jsonl"),
       BOBY_WORKFLOWS_DIR: join(dir, "workflows"),
@@ -144,12 +145,20 @@ test("bootstrap sans variables sandbox : docker via PATH et racines sous data/",
   assert.equal(outcome.stdout.includes("réconciliation automatique non prouvée"), false);
   assert.equal(outcome.stdout.includes("shutdown sandbox non prouvé"), false);
 
-  // La racine de journal par défaut est ancrée sous `data/` du cwd du service
-  // et créée en 0700. Les deux autres racines par défaut (`sandbox-gw-tmp`,
+  // La racine de journal par défaut est ancrée sous la RACINE DE DONNÉES et
+  // créée en 0700. Les deux autres racines par défaut (`sandbox-gw-tmp`,
   // `sandbox-results`) ne sont pas créées mais sont validées par basename : une
   // résolution par défaut erronée ferait échouer le boot puis le shutdown.
-  const journalRoot = join(cwd, "data", "sandbox-runtime");
+  //
+  // BOBY-AUDIT-0009 : cette racine vaut `<cwd>/data` en production (aucune
+  // variable posée) et `$BOBY_DATA_ROOT` quand une instance est isolée. Le
+  // contrat vérifié ici — création, mode 0700, basename — est le même dans les
+  // deux cas ; c'est la cohérence entre le calcul du boot et celui de
+  // l'exécution qui compte, et elle est verrouillée par
+  // src/server/sandbox/runtime_roots_coherence.test.ts.
+  const dataRootAttendu = env.BOBY_DATA_ROOT ?? join(cwd, "data");
+  const journalRoot = join(dataRootAttendu, "sandbox-runtime");
   const info = statSync(journalRoot);
-  assert.ok(info.isDirectory(), "data/sandbox-runtime doit être créée");
-  assert.equal(info.mode & 0o077, 0, "data/sandbox-runtime doit rester privée");
+  assert.ok(info.isDirectory(), `${journalRoot} doit être créée`);
+  assert.equal(info.mode & 0o077, 0, `${journalRoot} doit rester privée`);
 });

@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { sandboxesRoot } from "../data_root.ts";
 
 const GIT = "/usr/bin/git";
 const PATCH_LIMIT_BYTES = 32 * 1024 * 1024;
@@ -151,7 +152,7 @@ export function assertDedicatedRuntimeRoot(
   }
   const forbidden = [
     worktree,
-    canonicalProspectivePath(resolve(process.cwd(), "data", "sandboxes")),
+    canonicalProspectivePath(sandboxesRoot()),
     canonicalProspectivePath(process.env.BOBY_WORKTREE_DIR?.trim() || "/var/lib/boby/worktrees"),
   ];
   if (forbidden.some((candidate) => isWithin(canonical, candidate))) {
@@ -643,7 +644,7 @@ function captureGitIdentity(worktreePath: string, managedRootHint?: string): str
     }
     const managedRoots = [
       ...(managedRootHint ? [resolve(managedRootHint)] : []),
-      resolve(process.cwd(), "data", "sandboxes"),
+      sandboxesRoot(),
       resolve(process.env.BOBY_WORKTREE_DIR?.trim() || "/var/lib/boby/worktrees"),
     ].flatMap((root) => {
       try { return [realpathSync(root)]; } catch { return []; }
@@ -926,7 +927,7 @@ function assertCleanBase(
 function isRecoverableSandboxWorktree(worktreePath: string): boolean {
   const canonical = realpathSync(resolve(worktreePath));
   const roots = [
-    resolve(process.cwd(), "data", "sandboxes"),
+    sandboxesRoot(),
     resolve(process.env.BOBY_WORKTREE_DIR?.trim() || "/var/lib/boby/worktrees"),
   ];
   return roots.some((root) => {

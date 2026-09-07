@@ -38,7 +38,21 @@ delete process.env.OPENROUTER_API_KEY;
 const { registerEngineRoutes } = await import("./routes.ts");
 const { setSetting, getConversation, getProjectBySlug } = await import("../db.ts");
 const { SELF_PROJECT_SLUG } = await import("./self_audit.ts");
-const { listConnectors, setKilled } = await import("../connectors/registry.ts");
+const { getConnector, listConnectors, markConnectorInferenceSuccess, setKilled } =
+  await import("../connectors/registry.ts");
+
+/**
+ * BOBY-AUDIT-0004 : une mission boby-self exige au moins un participant à
+ * l'inférence validée. On arme le connecteur `mock` (déterministe, hors réseau)
+ * pour exercer le parcours complet SANS aucun appel IA — le planner l'écarte
+ * ensuite explicitement, donc le run bascule en exécution directe.
+ */
+function armerParticipantSansAppelIA(): void {
+  const mock = getConnector("mock")!;
+  setKilled(mock.id, false);
+  (mock as { hideFromCouncil?: boolean }).hideFromCouncil = false;
+  markConnectorInferenceSuccess(mock);
+}
 
 function git(...args: string[]): string {
   return execFileSync("git", args, {
@@ -106,6 +120,7 @@ test("juge humain désarmé (plan_approval OFF) → 403", async () => {
 });
 
 test("gouvernance armée → 202, clone isolé provisionné et mission lancée", async () => {
+  armerParticipantSansAppelIA();
   setSetting("engine.enabled", "true");
   setSetting("engine.plan_approval.enabled", "true");
   const res = await auditSelf({ goal: "relire le module de routage moteur" });

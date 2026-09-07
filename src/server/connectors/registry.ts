@@ -1,7 +1,9 @@
 // Registre des connecteurs : instanciation, kill switch, cooldown, état.
 // Le kill switch et l'activation globale du Tier 2 sont persistés en base
 // (table settings). Le cooldown Tier 2 est tenu en mémoire (process courant).
-import { getSetting, setSetting } from "../db.ts";
+import { createHash } from "node:crypto";
+
+import { db, getSetting, setSetting } from "../db.ts";
 import { getBreakerState, resetBreaker } from "../health/circuit_breaker.ts";
 import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
@@ -54,6 +56,215 @@ export const INFERENCE_HEALTH_TTL_MS = 15 * 60_000;
 const inferenceHealth = new Map<string, HealthStatus>();
 const inferenceProbes = new Map<string, Promise<HealthStatus>>();
 
+// --- Persistance de la santé d'inférence (BOBY-AUDIT-0004) ------------------
+// La santé d'inférence vivait UNIQUEMENT dans la Map ci-dessus : chaque
+// redémarrage la remettait à zéro. Conséquence observée en production après le
+// boot de 16:15 : `getOperationalConnectors()` renvoyait une liste VIDE, la
+// phase plan était silencieusement sautée, et l'utilisateur se voyait proposer
+// d'approuver une « exécution directe » présentée comme le résultat d'une
+// planification collective.
+//
+// La santé validée est donc écrite en base. Le TTL reste appliqué à la
+// LECTURE : une validation de plus de 15 minutes demeure périmée. Ce qui change,
+// c'est qu'une validation récente n'est plus perdue par un simple redémarrage.
+const SETTING_SANTE_INFERENCE = "connector_inference_health";
+
+/**
+ * Empreinte de la CONFIGURATION fournisseur du processus.
+ *
+ * Sépare deux choses que la persistance confondait : le cache de DISPONIBILITÉ
+ * (« une inférence a réussi il y a moins de 15 min ») et l'AUTORISATION d'appeler
+ * le fournisseur. L'autorisation reste évaluée en direct — `isEnabled()` teste le
+ * kill switch AVANT toute lecture de santé, et `getOperationalConnectors()` passe
+ * par lui. Le cache, lui, doit être invalidé quand la configuration change :
+ * une clé retirée ou un binaire CLI déplacé rendent caduque une disponibilité
+ * mesurée sous l'ancienne configuration. Le bascule tier 2 et le kill switch,
+ * eux, sont des AUTORISATIONS : ils restent évalués en direct par `isEnabled()`
+ * et n'entrent pas dans cette empreinte.
+ *
+ * SÉCURITÉ : seules les NOMS et la PRÉSENCE des variables entrent dans
+ * l'empreinte, jamais leurs valeurs — rien de secret n'est dérivé ni stocké.
+ * LIMITE ASSUMÉE : une CLÉ rotée sous le même nom ne change pas l'empreinte
+ * (seule sa présence est retenue). Un chemin ou une URL modifiés, eux, la changent.
+ * Ce cas reste borné par le TTL de 15 minutes et se solde, au pire, par un échec
+ * d'inférence réel au prochain appel.
+ */
+export function configFingerprint(env: NodeJS.ProcessEnv = process.env): string {
+  // Revue indépendante (MEDIUM `incomplete-connector-config-fingerprint`) : ne
+  // retenir que la PRÉSENCE laissait passer un changement de VALEUR — déplacer
+  // `GEMINI_CLI` vers un autre binaire, ou pointer une autre URL de base, ne
+  // changeait pas l'empreinte alors que la disponibilité mesurée devenait
+  // caduque. On distingue donc deux familles :
+  //   - chemins et URL (`_CLI`, `_BASE_URL`, `_PROXY_URL`, `_API_BASE`) : ce ne
+  //     sont pas des secrets, on hache la VALEUR ;
+  //   - clés (`_API_KEY`) : on ne retient que la présence, jamais la valeur ni
+  //     rien qui en dérive.
+  const entrees = Object.keys(env)
+    .filter((k) => /(_API_KEY|_CLI|_BASE_URL|_PROXY_URL|_API_BASE)$/.test(k))
+    .sort()
+    .map((k) => {
+      const brut = (env[k] ?? "").trim();
+      if (k.endsWith("_API_KEY")) return `${k}=${brut.length > 0 ? "1" : "0"}`;
+      const valeur = brut.length === 0
+        ? ""
+        : createHash("sha256").update(brut).digest("hex").slice(0, 16);
+      return `${k}:${valeur}`;
+    });
+  return createHash("sha256").update(entrees.join("\n")).digest("hex").slice(0, 32);
+}
+
+/**
+ * Lit l'état persisté tel quel, sans TTL ni filtrage : c'est la base sur
+ * laquelle `persistInferenceHealth()` fusionne. Le TTL appartient à la LECTURE
+ * (`loadPersistedInferenceHealth`), pas à l'écriture — une entrée périmée n'a
+ * pas à être effacée du stockage par un processus qui ne l'a jamais sondée.
+ */
+function lirePersisté(): Record<string, HealthStatus> {
+  let raw: string | null = null;
+  try {
+    raw = getSetting(SETTING_SANTE_INFERENCE);
+  } catch {
+    return {};
+  }
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const out: Record<string, HealthStatus> = {};
+  for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!byId.has(id)) continue;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const health = value as HealthStatus;
+    if (health.ok !== true || typeof health.tested_at !== "string") continue;
+    out[id] = health;
+  }
+  return out;
+}
+
+function persistInferenceHealth(): void {
+  // Revue indépendante (MEDIUM `lost-update-read-modify-write`) : lire puis
+  // écrire sans verrou laisse deux processus s'écraser — au pire, une panne
+  // CONNUE ressuscite parce que l'autre écrivain avait encore l'ancien succès en
+  // mémoire. `BEGIN IMMEDIATE` prend le verrou d'écriture SQLite dès l'entrée :
+  // la lecture et l'écriture deviennent indivisibles, y compris entre processus.
+  // C'est le motif déjà employé ailleurs dans `db.ts` pour la chaîne d'audit.
+  // `inTransaction` distingue « l'appelant a déjà ouvert une transaction » de
+  // « le verrou d'écriture est pris par quelqu'un d'autre ». Confondre les deux
+  // ferait retomber sur une écriture NON atomique précisément quand un autre
+  // écrivain est actif — le cas que ce verrou existe pour couvrir.
+  // `isTransaction` n'existe pas sur toutes les versions de `node:sqlite`
+  // (revue indépendante, LOW). Sur un runtime qui ne l'expose pas, `undefined`
+  // se lirait comme « pas de transaction » et on tenterait un BEGIN qui échoue —
+  // ce qui est le comportement SÛR (on n'écrit pas), mais autant l'assumer.
+  const propriétaire = typeof db.isTransaction === "boolean" ? !db.isTransaction : true;
+  try {
+    if (propriétaire) db.exec("BEGIN IMMEDIATE");
+    try {
+      persistInferenceHealthDansTransaction();
+      if (propriétaire) db.exec("COMMIT");
+    } catch (e) {
+      if (propriétaire) { try { db.exec("ROLLBACK"); } catch { /* rien à annuler */ } }
+      throw e;
+    }
+  } catch {
+    // Verrou indisponible ou écriture impossible. La persistance est un CONFORT
+    // (cf. `persistInferenceHealthDansTransaction`) : mieux vaut ne rien écrire
+    // que d'écrire sans atomicité. L'état en mémoire, lui, reste correct.
+  }
+}
+
+function persistInferenceHealthDansTransaction(): void {
+  // FUSION, pas réécriture. Revue indépendante (MEDIUM `persisted-health-partial-load`) :
+  // `loadPersistedInferenceHealth()` ne recharge QUE tant que la mémoire est vide.
+  // Un connecteur sondé en échec juste après le boot rendait donc la mémoire non
+  // vide alors qu'elle ne contenait qu'UNE entrée — et une réécriture complète
+  // effaçait les succès persistés de TOUS les autres. Un redémarrage suivant les
+  // aurait crus jamais sondés, et la mission se serait vue refusée en
+  // `NO_COUNCIL_PARTICIPANTS` (BOBY-AUDIT-0004) faute de participant.
+  //
+  // On repart donc de l'état PERSISTÉ et on n'y touche que les entrées connues :
+  // un succès en mémoire écrase la sienne, un échec en mémoire SUPPRIME la sienne
+  // (l'intention d'origine : un succès périmé ne doit pas ressusciter), et ce
+  // qu'on ne connaît pas reste intact.
+  const serialisable: Record<string, HealthStatus> = lirePersisté();
+  for (const id of inferenceHealth.keys()) delete serialisable[id];
+  for (const [id, health] of inferenceHealth) {
+    // Seuls les succès datés méritent d'être rechargés : un échec est
+    // re-constaté au prochain préflight, et le persister figerait un incident
+    // transitoire au-delà de sa durée réelle.
+    if (health.ok === true && typeof health.tested_at === "string") {
+      // La disponibilité mesurée n'a de sens que sous la configuration qui l'a
+      // produite : on la scelle avec son empreinte.
+      serialisable[id] = { ...health, config_fingerprint: configFingerprint() };
+    }
+  }
+  try {
+    setSetting(SETTING_SANTE_INFERENCE, JSON.stringify(serialisable));
+  } catch {
+    /* la persistance est un confort : jamais un point de panne du registre */
+  }
+}
+
+let derniereRelecture = 0;
+/** Anti-martèlement : au plus une relecture toutes les 5 s. */
+const INTERVALLE_RELECTURE_MS = 5_000;
+
+/**
+ * Recharge la santé d'inférence persistée, ENTRÉE PAR ENTRÉE.
+ *
+ * Revue indépendante (HIGH `persisted-health-partial-load`) : la lecture était
+ * tout-ou-rien — « si la mémoire contient quoi que ce soit, ne rien recharger ».
+ * Il suffisait donc qu'UN connecteur soit sondé après le redémarrage, surtout en
+ * ÉCHEC, pour que cette unique entrée bloque le rechargement des succès
+ * persistés de TOUS les autres. Le council restait vide et les missions étaient
+ * refusées en `NO_COUNCIL_PARTICIPANTS` — le défaut 0004 revenu par une autre
+ * porte.
+ *
+ * Désormais : chaque identifiant est traité pour lui-même. Une entrée déjà en
+ * mémoire n'est jamais écrasée (la mesure du processus courant fait foi) ; les
+ * autres sont rechargées si elles sont fraîches et produites sous la même
+ * configuration. Le pas de 5 s borne la fréquence de lecture.
+ */
+export function loadPersistedInferenceHealth(): number {
+  const maintenant = Date.now();
+  if (maintenant - derniereRelecture < INTERVALLE_RELECTURE_MS) return 0;
+  derniereRelecture = maintenant;
+  let raw: string | null = null;
+  try {
+    raw = getSetting(SETTING_SANTE_INFERENCE);
+  } catch {
+    return 0;
+  }
+  if (!raw) return 0;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return 0;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return 0;
+  let charges = 0;
+  for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!byId.has(id)) continue;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const health = value as HealthStatus;
+    // Le TTL s'applique au rechargement comme à la lecture : on ne ressuscite
+    // jamais une validation périmée.
+    if (health.ok !== true || !isFreshSuccessfulInference(health)) continue;
+    // Cache de disponibilité invalidé si la configuration fournisseur a changé
+    // depuis la mesure (clé retirée, CLI déplacé, bascule tier 2).
+    if (health.config_fingerprint !== configFingerprint()) continue;
+    if (inferenceHealth.has(id)) continue;
+    inferenceHealth.set(id, health);
+    charges += 1;
+  }
+  return charges;
+}
+
 // Cooldown Tier 2 : id -> timestamp epoch ms jusqu'auquel le connecteur est gelé.
 const cooldowns = new Map<string, number>();
 
@@ -100,6 +311,17 @@ export function isEnabled(c: Connector): boolean {
   return true;
 }
 
+function disabledConnectorHealth(): HealthStatus {
+  return {
+    ok: false,
+    available: false,
+    authenticated: null,
+    inference_tested: false,
+    failed: false,
+    detail: "Connecteur désactivé.",
+  };
+}
+
 export function getConnector(id: string): Connector | undefined {
   return byId.get(id);
 }
@@ -144,6 +366,7 @@ export function markConnectorInferenceSuccess(c: Connector): void {
     tested_at: new Date().toISOString(),
     detail: "Disponible, authentifié, inférence testée avec succès.",
   });
+  persistInferenceHealth();
 }
 
 export function markConnectorInferenceFailure(c: Connector, error: unknown): void {
@@ -156,6 +379,11 @@ export function markConnectorInferenceFailure(c: Connector, error: unknown): voi
     detail: "Inférence testée : échec fournisseur non catégorisé.",
   };
   inferenceHealth.set(c.id, failedInference({ ...prior, authenticated: null }, error, false));
+  // Revue indépendante (MEDIUM `stale-success-persistence`) : ne pas se contenter
+  // de ne PAS persister l'échec. Le succès précédemment écrit doit être RETIRÉ,
+  // sinon un redémarrage survenant dans les 15 minutes le rechargerait et
+  // traiterait comme opérationnel un connecteur dont la panne est connue.
+  persistInferenceHealth();
 }
 
 function preflightHealth(result: HealthStatus): HealthStatus {
@@ -212,6 +440,7 @@ export function isFreshSuccessfulInference(
 }
 
 function currentInferenceHealth(id: string): HealthStatus | undefined {
+  loadPersistedInferenceHealth();
   const health = inferenceHealth.get(id);
   if (health?.ok === true && !isFreshSuccessfulInference(health)) {
     inferenceHealth.delete(id);
@@ -234,6 +463,7 @@ async function runConnectorInferenceProbe(
   } catch {
     rawPreflight = { ok: false, detail: "Préflight du connecteur en échec." };
   }
+  if (!isEnabled(c)) return disabledConnectorHealth();
   const preflight = preflightHealth(rawPreflight);
   if (!rawPreflight.ok) {
     inferenceHealth.set(c.id, preflight);
@@ -252,6 +482,7 @@ async function runConnectorInferenceProbe(
         system: "Sonde technique bornée de disponibilité.",
         signal: controller.signal,
       });
+      if (!isEnabled(c)) return;
       let response = "";
       for await (const chunk of c.fetchReply(handle)) {
         response += chunk.delta;
@@ -269,6 +500,7 @@ async function runConnectorInferenceProbe(
         }, timeoutMs);
       }),
     ]);
+    if (!isEnabled(c)) return disabledConnectorHealth();
     resetBreaker(c.id);
     markConnectorInferenceSuccess(c);
     const health = inferenceHealth.get(c.id)!;
@@ -287,6 +519,7 @@ export function probeConnectorInference(
   c: Connector,
   options: { timeoutMs?: number } = {},
 ): Promise<HealthStatus> {
+  if (!isEnabled(c)) return Promise.resolve(disabledConnectorHealth());
   const existing = inferenceProbes.get(c.id);
   if (existing) return existing;
   const probe = runConnectorInferenceProbe(c, options).finally(() => {
@@ -309,6 +542,8 @@ export async function probeAllConnectorInfo(): Promise<ConnectorInfo[]> {
 export function _resetInferenceHealthForTest(): void {
   inferenceHealth.clear();
   inferenceProbes.clear();
+  derniereRelecture = 0;
+  try { setSetting(SETTING_SANTE_INFERENCE, "{}"); } catch { /* base absente */ }
 }
 
 // --- Vue sérialisable pour le frontend -------------------------------------
@@ -320,7 +555,9 @@ export async function connectorInfo(
 ): Promise<ConnectorInfo> {
   let health: HealthStatus | null = null;
   const tested = currentInferenceHealth(c.id);
-  if (runHealth) {
+  if (!isEnabled(c)) {
+    health = disabledConnectorHealth();
+  } else if (runHealth) {
     try {
       const rawPreflight = await c.healthCheck();
       const preflight = preflightHealth(rawPreflight);

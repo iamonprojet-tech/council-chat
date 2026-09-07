@@ -7,6 +7,9 @@ import { dirname, isAbsolute } from "node:path";
 
 const REQUIRED_ABS = [
   "BOBY_DB_PATH",
+  // BOBY-AUDIT-0009 : exigée au même titre que les autres racines, sinon le
+  // laboratoire retombe sur `<cwd>/data`, c'est-à-dire les données de production.
+  "BOBY_DATA_ROOT",
   "BOBY_KEYCHAIN_FILE",
   "BOBY_EDITOR_ROOT",
   "BOBY_LOG_DIR",

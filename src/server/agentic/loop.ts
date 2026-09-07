@@ -43,6 +43,7 @@ import { log } from "../logger.ts";
 import { scanToolOutput, neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "../security/tool_output_guard.ts";
 import { estimateCallCostUsd, getRunCostCapUsd } from "./cost.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
+import { goalFingerprint } from "../audit_goal.ts";
 
 export type AgenticStatus =
   | "done"
@@ -779,7 +780,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
   insertAuditEvent("agentic.start", "agentic", {
     user_id: opts.user_id,
     conversation_id: opts.conversation_id,
-    goal: opts.goal.slice(0, 300),
+    ...goalFingerprint(opts.goal),
     model: opts.driver.model,
     n_tools: deps.bundle.specs.length,
     test_mode: deps.test_mode,
@@ -796,7 +797,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
   };
   // Kill-switch global : refuse de démarrer un run si halt posé.
   if (isAutonomyHalted()) {
-    insertAuditEvent("agentic.halted", "agentic", { phase: "start", goal: opts.goal.slice(0, 120) });
+    insertAuditEvent("agentic.halted", "agentic", { phase: "start", ...goalFingerprint(opts.goal) });
     return terminal(deps, state, "aborted", null, {
       error: 'autonomie suspendue (kill-switch global "autonomy.halt" actif) — démarrage refusé',
     });

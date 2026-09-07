@@ -81,6 +81,7 @@ test("crash fatal avant le coordinateur d'arrêt : tracé, sans arrêt coordonn�
       BOBY_KEYCHAIN_FILE: join(dir, "keychain.json"),
       BOBY_GATEWAY_MASTER_KEY: "boby-test-only-master-key-never-use-prod-0001",
       BOBY_DB_PATH: join(dir, "council.sqlite"),
+      BOBY_DATA_ROOT: dir,
       BOBY_LOG_DIR: join(dir, "logs"),
       BOBY_AUDIT_JSONL_PATH: join(dir, "audit.jsonl"),
       BOBY_WORKFLOWS_DIR: join(dir, "workflows"),

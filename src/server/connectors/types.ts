@@ -67,6 +67,13 @@ export interface HealthStatus {
   inference_tested?: boolean;
   /** État terminal négatif, distinct d'un simple « non testé ». */
   failed?: boolean;
+  /**
+   * Empreinte de la configuration fournisseur au moment de la mesure. Sert à
+   * INVALIDER un cache de disponibilité rechargé sous une autre configuration.
+   * Absente sur les entrées écrites avant l'introduction du champ : elles sont
+   * alors traitées comme non rechargeables, ce qui est le comportement sûr.
+   */
+  config_fingerprint?: string;
   /** Horodatage de la dernière vraie tentative d'inférence. */
   tested_at?: string;
   /** Le connecteur attend un login manuel de l'utilisateur. */

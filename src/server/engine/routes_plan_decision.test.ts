@@ -173,6 +173,46 @@ test("refus du plan → 200, run présenté en erreur et persisté", async () =>
   assert.equal(getPendingConfirm(confirmId)!.status, "denied");
 });
 
+test("un clic sur un plan expiré réémet le même plan et exige une nouvelle décision", async () => {
+  setSetting("engine.enabled", "true");
+  const { id, confirmId } = seedAwaitingRun();
+  const original = getPendingConfirm(confirmId)!;
+  db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?")
+    .run("2000-01-01T00:00:00.000Z", confirmId);
+  const response = await post(id, "approved", confirmId);
+  assert.equal(response.statusCode, 409, response.body);
+  const body = response.json();
+  assert.equal(body.code, "PLAN_CONFIRM_REISSUED");
+  assert.equal(body.requires_reapproval, true);
+  assert.equal(body.run.status, "awaiting_plan_approval");
+  assert.notEqual(body.run.confirm_id, confirmId);
+  const current = getPendingConfirm(body.run.confirm_id)!;
+  assert.equal(current.status, "pending");
+  assert.equal(current.args_json, original.args_json);
+  assert.equal(getEngineRun(id)!.confirm_id, current.id);
+  const stale = await post(id, "approved", confirmId);
+  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.json().code, "PLAN_CONFIRM_STALE");
+  const declined = await post(id, "denied", current.id);
+  assert.equal(declined.statusCode, 200, declined.body);
+  assert.equal(getEngineRun(id)!.status, "error");
+});
+
+test("une réémission expirée qui échoue reste en attente sans confirmation nouvelle", async () => {
+  setSetting("engine.enabled", "true");
+  const { id, confirmId } = seedAwaitingRun();
+  db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?")
+    .run("2000-01-01T00:00:00.000Z", confirmId);
+  db.exec("CREATE TEMP TRIGGER reject_expired_route_plan BEFORE INSERT ON tools_pending_confirm BEGIN SELECT RAISE(ABORT, 'fixture reissue unavailable'); END");
+  try {
+    const response = await post(id, "approved", confirmId);
+    assert.equal(response.statusCode, 400, response.body);
+    assert.match(response.json().error, /fixture reissue unavailable/);
+    assert.equal(getEngineRun(id)!.status, "awaiting_plan_approval");
+    assert.equal(getEngineRun(id)!.confirm_id, confirmId);
+  } finally { db.exec("DROP TRIGGER reject_expired_route_plan"); }
+});
+
 test("décision UI périmée → refus avant de consommer la confirmation active", async () => {
   setSetting("engine.enabled", "true");
   const { id, confirmId } = seedAwaitingRun();
@@ -959,4 +999,35 @@ test("approbation alors que le run disparaît pendant la décision → 202 avec 
   });
   // Aucun run fantôme ressuscité par le resume lancé en arrière-plan.
   assert.equal(getEngineRun(id), null);
+});
+
+// MISSION-11 — la reprise après approbation doit transmettre le council.
+//
+// Défaut constaté sur les runs réels de l'instance isolée : `engine_runs` en
+// `done`/`deliver` avec patch, mais ZÉRO événement `engine.review` en base. La
+// cause est ici : `runEngine` lit ses reviewers dans `opts.participants`, et le
+// relancement d'approbation ne les passait pas. `conns` valait `[]`, le bloc de
+// revue était sauté, et rien ne le disait. L'approbation humaine étant le
+// parcours normal, la revue croisée annoncée n'avait jamais lieu en usage réel.
+//
+// Garde de SOURCE, comme `docker_mutation_boundary.test.ts` le fait pour
+// `REAL_WORKSPACE_SANDBOX_WIRED` : un test comportemental exigerait un council
+// opérationnel, donc un vrai run agentique avec appels fournisseur — ce que
+// cette suite interdit précisément (tous les connecteurs sont killés en
+// `before`). La preuve comportementale est fournie hors suite, par un parcours
+// de mission réel : `09-missions-10-11/`.
+test("la reprise après approbation transmet participants à runEngine", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
+
+  const appel = source.slice(source.indexOf("resumeRunId: run.id"));
+  const corps = appel.slice(0, appel.indexOf("}).catch("));
+  assert.ok(
+    /participants:\s*getOperationalConnectors\(\)/.test(corps),
+    "le relancement d'approbation doit recomposer le council, sinon la revue est sautée en silence",
+  );
+
+  // Et l'omission, quand elle a lieu pour de bon, doit laisser une trace.
+  const moteur = readFileSync(new URL("./run_engine.ts", import.meta.url), "utf8");
+  assert.match(moteur, /engine\.review_skipped/);
 });

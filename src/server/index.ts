@@ -30,7 +30,16 @@ import {
 import { getAuditKey, setAuditKeyResolver } from "./audit_key.ts";
 import { getGatewayMasterKey } from "./mcp/gateway/credentials.ts";
 import { reconcileProjectsAtBoot } from "./projects/lifecycle.ts";
+import { dataPath } from "./data_root.ts";
 import { reconcileEngineRunsAtBoot } from "./engine/store.ts";
+import { resumeAwaitingPlanApprovalsAtBoot } from "./engine/plan_approval.ts";
+import {
+  awaitEngineExecutionDrain,
+  cancelAllEngineExecutions,
+  closeEngineAdmissions,
+  getActiveEngineExecutionCount,
+} from "./engine/runtime.ts";
+import { closeAllFilesystemAdapters } from "./mcp/gateway/state.ts";
 import { reconcileRunningWorkflowsAtBoot } from "./workflows/store.ts";
 import { log } from "./logger.ts";
 import {
@@ -143,12 +152,18 @@ const sandboxRequested = process.env.BOBY_ENABLE_SANDBOX === "1";
 const sandboxProfile = process.env.BOBY_SANDBOX_PROFILE ?? "saas-test";
 let sandboxActive = false;
 const sandboxDockerBin = process.env.BOBY_EXECUTOR_DOCKER_BIN?.trim() || "docker";
+// BOBY-AUDIT-0009 : ces trois racines DOIVENT être résolues exactement comme
+// celles de `executor_cage.ts` et `docker-sandbox.ts`. Elles composent l'identité
+// runtime du lifecycle sandbox, et la moindre divergence entre le calcul du boot
+// et celui de l'exécution fait échouer tout run sur « identité runtime modifiée
+// après initialisation ». Le motif `resolve("data", …)` (relatif au cwd, sans
+// `process.cwd()` explicite) avait justement échappé au premier passage.
 const SANDBOX_GW_KEY_DIR = process.env.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
-  resolve("data", "sandbox-gw-tmp");
+  dataPath("sandbox-gw-tmp");
 const SANDBOX_RESULT_DIR = process.env.BOBY_SANDBOX_RESULT_DIR?.trim() ||
-  resolve("data", "sandbox-results");
+  dataPath("sandbox-results");
 const SANDBOX_RUNTIME_DIR = process.env.BOBY_SANDBOX_RUNTIME_DIR?.trim() ||
-  resolve("data", "sandbox-runtime");
+  dataPath("sandbox-runtime");
 
 let stopAppForShutdown: () => Promise<unknown> = async () => {};
 let stopTelegramForShutdown: () => Promise<unknown> = async () => {};
@@ -160,8 +175,10 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
   if (shutdownPromise) return shutdownPromise;
   shutdownPromise = (async () => {
     closeExecutionAdmissions();
+    closeEngineAdmissions();
     const lifecycleDrain = beginSandboxLifecycleDrain();
     if (lifecycleDrain.cancelActive) {
+      cancelAllEngineExecutions();
       try { killAllActiveRuns(); } catch { /* le drain sandbox reste autoritaire */ }
     }
     log("event", {
@@ -170,6 +187,7 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
       activeRuns: getActiveRunCount(),
       activeSandboxRuns: getSandboxLifecycleActiveCount(),
       cancelActive: lifecycleDrain.cancelActive,
+      activeEngineRuns: getActiveEngineExecutionCount(),
     });
     try {
       insertAuditEvent("system.shutdown", "system", { signal: sig });
@@ -185,11 +203,14 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
           stopAppForShutdown(),
           stopTelegramForShutdown(),
           stopPipelineForShutdown(),
+          closeAllFilesystemAdapters(),
         ],
         awaitSandboxDrain: awaitSandboxLifecycleDrain,
-        awaitExecutorDrain: awaitActiveRunsDrain,
+        awaitExecutorDrain: async () => {
+          await Promise.all([awaitActiveRunsDrain(), awaitEngineExecutionDrain()]);
+        },
         activeSandboxCount: getSandboxLifecycleActiveCount,
-        activeExecutorCount: getActiveRunCount,
+        activeExecutorCount: () => getActiveRunCount() + getActiveEngineExecutionCount(),
         deadline: () => new Promise<never>((_resolve, reject) => {
           setTimeout(() => reject(new Error("deadline shutdown dépassée")), 30_000).unref();
         }),
@@ -374,6 +395,19 @@ if (workflowsInterrompus > 0) {
 reconcileProjectsAtBoot();
 // Boby builder — réconcilie les engine_runs orphelins (crash inter-phase).
 reconcileEngineRunsAtBoot();
+// MISSION_RESUME_V1 / BOBY-AUDIT-0003 — une mission laissée en attente
+// d'approbation survit désormais au redémarrage ; sa demande de confirmation
+// est réémise si son TTL a expiré, sinon elle est décidable telle quelle.
+{
+  const reprise = resumeAwaitingPlanApprovalsAtBoot();
+  if (reprise.scanned > 0 || reprise.alreadyDecided > 0) {
+    log("event", {
+      msg: `missions en attente d'approbation : ${reprise.scanned} reprise(s), ` +
+        `${reprise.reissued} confirmation(s) réémise(s), ` +
+        `${reprise.alreadyDecided} déjà décidée(s), ${reprise.failed} en échec`,
+    });
+  }
+}
 // Applique le `ON DELETE SET NULL` que SQLite n'a pas pu jouer sur des
 // conversations supprimées hors contrainte : sans ça, la base garde des
 // violations de FK dormantes qui font échouer tout foreign_key_check global.

@@ -39,7 +39,10 @@ import { withBobyContextPrefix } from "../prompts/boby_context.ts";
 import { isEngineReviewEnabled, isEnginePlanApprovalEnabled } from "./config.ts";
 import { resolveEngineContinuityPolicy } from "../continuity/policy.ts";
 import { createPlanConfirm } from "./plan_approval.ts";
-import { runWorkspaceVerify, isVerifyEnabled, type VerifyResult } from "./verify_step.ts";
+import { runWorkspaceVerify, isVerifyEnabled, type VerifyResult,
+  verificationFromVerify,
+  workspaceContentIdentity,
+} from "./verify_step.ts";
 import { runVerifyFixLoop, getAutofixMaxAttempts, buildFixGoal } from "./autofix.ts";
 import {
   createEngineRun,
@@ -92,6 +95,8 @@ import {
   previewReceiptGuardedMissionDispatch,
 } from "../continuity/dispatch-guard.ts";
 import { assertRecordedComprehensionGate } from "../continuity/gate.ts";
+import { goalFingerprint } from "../audit_goal.ts";
+import { assertEngineAdmissionsOpen, beginEngineExecution } from "./runtime.ts";
 
 export interface RunEngineOptions {
   goal: string;
@@ -457,6 +462,15 @@ function assertContinuityDispatchAuthorized(input: {
 }
 
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
+  const execution = beginEngineExecution(opts.signal);
+  try {
+    return await runEngineInternal({ ...opts, signal: execution.signal });
+  } finally {
+    execution.release();
+  }
+}
+
+async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> {
   // PR#3 — resume : réutilise le run en pause (sinon en crée un neuf).
   const existing = opts.resumeRunId ? getEngineRun(opts.resumeRunId) : null;
   const accessMode = opts.accessMode ?? existing?.access_mode ?? "WRITE";
@@ -509,7 +523,7 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   insertAuditEvent(existing ? "engine.resume" : "engine.start", "engine", {
     run_id: run.id,
     conversation_id: opts.conversationId,
-    goal: opts.goal.slice(0, 300),
+    ...goalFingerprint(opts.goal),
     project_id: opts.projectId ?? null,
     test_mode: opts.testMode === true,
     ...(continuityPolicy.mode === "off" ? {} : {
@@ -1040,16 +1054,31 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
     //    (engine.autofix.max_attempts, défaut 2). « Itère jusqu'au vert ». La
     //    livraison reste gatée par Bibi ; chaque tour de fix est borné par le
     //    kill-switch coût (6.A.1). ──
+    // Statut de vérification du travail produit. Initialisé à « non vérifié » :
+    // tant qu'une exécution de test n'a pas RÉELLEMENT eu lieu et réussi, aucun
+    // chemin ne doit pouvoir le rendre positif. Verify désactivé, cage
+    // indisponible, aucune commande détectée, interruption : tout cela reste
+    // `unverified`. Seul un `ran === true && ok === true` le fait basculer.
+    let verification: "verified" | "unverified" | "failed" = "unverified";
+    // Identité du contenu au moment du DERNIER verify. Hissée ici pour pouvoir
+    // être recomparée au contenu réellement livré (cf. création du patch).
+    let contenuTesté: string | null = null;
     if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk && isVerifyEnabled()) {
       opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "started" });
       push("\n\n🧪 Vérification (tests/build)…");
       try {
         const verifyRunner = opts.verifyRunner ?? runWorkspaceVerify;
+        // L'identité vient de la copie privée présentée à la cage. Hacher le
+        // workspace partagé avant l'appel ne prouve pas quelle entrée a tourné.
         const fix = await runVerifyFixLoop({
           maxAttempts: getAutofixMaxAttempts(),
           signal: opts.signal,
-          verify: (sig) => verifyRunner(ws.repoPath, sig),
-          buildFixGoal: (v, n) => buildFixGoal(buildWorkspaceSystemPrefix(ws), v, n),
+          verify: async (sig) => {
+            const result = await verifyRunner(ws.repoPath, sig);
+            contenuTesté = result.contentIdentity ?? null;
+            return result;
+          },
+          buildFixGoal: (v, n) => buildFixGoal(wsGoal, v, n),
           reExecuteAgent: async (fixGoal, n) => {
             push(`\n\n🔧 Auto-fix (tentative ${n})…\n`);
             const fixRun = createRun({ user_id: "bibi", conversation_id: convId, goal: fixGoal, model: driver.model });
@@ -1085,16 +1114,59 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
             const iso = v.isolated ? "🔒 isolé" : "⚠️ hôte";
             const att = e.attempt > 0 ? ` (après fix ${e.attempt})` : "";
             push(`\n   \`${v.command}\`${att} (${iso}) → ${v.ok ? "✅ PASS" : "❌ ÉCHEC"}${tail ? `\n   \`\`\`\n${tail}\n   \`\`\`` : ""}`);
-            insertAuditEvent("engine.verify", "engine", { run_id: run.id, command: v.command, ok: v.ok, isolated: v.isolated, attempt: e.attempt });
+            insertAuditEvent("engine.verify", "engine", {
+              run_id: run.id, command: v.command, ok: v.ok, isolated: v.isolated,
+              attempt: e.attempt, exit_code: v.exitCode, timed_out: v.timedOut,
+              duration_ms: v.durationMs, content_tree: contenuTesté,
+            });
           },
         });
+        if (fix.outcome === "aborted") {
+          insertAuditEvent("engine.verify_interrupted", "engine", {
+            run_id: run.id, attempts: fix.attempts, verification: "unverified",
+          });
+          safeUpdate({ status: "aborted", phase: "verify", finished_at: new Date().toISOString() });
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "error" });
+          push("\n⏹️ Vérification interrompue. Aucun patch livré.");
+          return finish("error");
+        }
         if (fix.attempts > 0) {
           push(`\n   ↳ auto-fix : ${fix.attempts} tentative(s) → ${fix.outcome === "pass" ? "✅ vert" : "toujours rouge, livraison gatée (revue humaine)"}.`);
         }
-        // verify null (jamais lancé / aborté avant le 1er run) = PAS un succès :
-        // statut de phase "error", pas un "done" trompeur (fix audit, cosmétique —
-        // ne gate pas la livraison qui dépend d'execOk).
-        const finalOk = fix.verify?.ok ?? false;
+        // `ok` seul ne suffit PAS : `runWorkspaceVerify` rend `ran:false, ok:true`
+        // quand aucune commande de test n'est détectée. Sans le `ran`, un projet
+        // SANS TESTS était présenté comme vérifié — un faux succès. On exige donc
+        // qu'une commande ait réellement tourné ET qu'elle soit verte.
+        const aRéellementTourné = fix.verify?.ran === true;
+        verification = verificationFromVerify(fix.verify);
+        // Revue indépendante (HIGH `verification-content-binding`) : un verify
+        // vert ne suffit pas à dire « vérifié ». Encore faut-il savoir SUR QUOI
+        // il a porté. Si l'identité du contenu testé est inconnue (workspace
+        // illisible, trop de fichiers, budget dépassé), le résultat n'est lié à
+        // rien : on retombe sur « non vérifié » plutôt que d'affirmer.
+        if (verification === "verified" && contenuTesté === null) {
+          verification = "unverified";
+        }
+        const finalOk = verification === "verified";
+        insertAuditEvent("engine.verify_outcome", "engine", {
+          run_id: run.id,
+          verification,
+          autofix_outcome: fix.outcome,
+          attempts: fix.attempts,
+          ran: aRéellementTourné,
+          command: fix.verify?.command ?? null,
+          content_tree: contenuTesté,
+          reason: aRéellementTourné
+            ? (contenuTesté === null ? "identité du contenu testé inconnue" : null)
+            : (fix.verify?.summary ?? "verify jamais exécuté").slice(0, 300),
+        });
+        if (!finalOk) {
+          push(
+            `\n   ⚠️ Travail NON VALIDÉ : ${
+              aRéellementTourné ? "les tests ne passent pas" : "aucune exécution de test n'a eu lieu"
+            }.`,
+          );
+        }
         opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: finalOk ? "done" : "error" });
       } catch (err) {
         insertAuditEvent("engine.verify_error", "engine", { run_id: run.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
@@ -1111,9 +1183,11 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       let diff = "";
       let diffFailed = false;
       try {
+        assertEngineAdmissionsOpen();
         const diffCollector = opts.diffCollector ?? (async (repoPath: string, baseRef: string) =>
           collectTrustedWorkspaceDiff(repoPath, baseRef));
         diff = await diffCollector(ws.repoPath, ws.baseRef);
+        assertEngineAdmissionsOpen();
       } catch (e) {
         diffFailed = true;
         deliveryError = String(e);
@@ -1124,19 +1198,53 @@ export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
       } else if (diff.trim().length === 0) {
         push("\n\n📦 Aucune modification de fichier — rien à livrer.");
       } else {
+        // Revue indépendante (HIGH `verification-content-binding`) : le statut
+        // doit porter sur ce qui est LIVRÉ, pas seulement sur ce qui a été testé.
+        // Si le contenu a bougé entre le dernier test et la collecte du diff, le
+        // vert ne vaut plus pour ce patch.
+        const contenuLivré = workspaceContentIdentity(ws.repoPath);
+        if (verification === "verified" && (contenuLivré === null || contenuLivré !== contenuTesté)) {
+          insertAuditEvent("engine.verification_content_mismatch", "engine", {
+            run_id: run.id,
+            content_tested: contenuTesté,
+            content_delivered: contenuLivré,
+          });
+          push("\n   ⚠️ Le contenu livré ne correspond pas à celui qui a été testé — patch NON VALIDÉ.");
+          verification = "unverified";
+        }
         const patch = createPatchProposal({
           projectId: ws.projectId,
           title: opts.goal.slice(0, 120),
           diffText: diff,
           baseRef: ws.baseRef,
           author: "boby-engine",
+          // Un patch exportable doit dire s'il a été testé. Sans ce champ, rien
+          // ne distinguait « testé vert » de « jamais testé » : les deux
+          // sortaient identiques.
+          verification,
         });
         patchId = patch.id;
         safeUpdate({ patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
-        push(`\n\n📦 Patch produit (${diff.split("\n").length} lignes).`);
+        const sceau = verification === "verified"
+          ? "✅ vérifié (tests exécutés et verts)"
+          : verification === "failed"
+            ? "❌ NON VALIDÉ — tests exécutés et ROUGES"
+            : "⚠️ NON VALIDÉ — aucun test n'a été exécuté";
+        push(`\n\n📦 Patch produit (${diff.split("\n").length} lignes) — ${sceau}.`);
 
         // Revue croisée claude + codex (CLI gratuit), si activée. Non-fatale :
         // le patch est livré même si la revue échoue (verdict informatif).
+        if (!isEngineReviewEnabled() || conns.length === 0) {
+          // Une revue annoncée qui n'a pas lieu doit se voir. Elle était
+          // simplement absente du déroulé : ni ligne, ni événement, ni indice.
+          insertAuditEvent("engine.review_skipped", "engine", {
+            run_id: run.id,
+            patch_id: patch.id,
+            reason: !isEngineReviewEnabled() ? "engine.review.enabled=false" : "aucun participant council",
+          });
+          push("\n   _(revue non exécutée : " +
+            (!isEngineReviewEnabled() ? "désactivée par réglage" : "aucun participant council") + ".)_");
+        }
         if (isEngineReviewEnabled() && conns.length > 0) {
           opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started" });
           push("\n🔬 Revue croisée du council…");

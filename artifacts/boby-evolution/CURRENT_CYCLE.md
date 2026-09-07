@@ -202,9 +202,11 @@ Corrigé (corps lu une fois, `JSON.parse`) sans toucher aux critères ; relance 
 
 ## Statut de la tranche
 
-SELF_EVOLUTION_INTAKE_V1 = **VERIFIED** (toutes les conditions du completion gate de la mission sont vraies) —
-DO_NOT_DEPLOY=true : aucun déploiement dans ce cycle, gate release 99 % du dépôt non franchie sur ce VPS
-(échecs préexistants hors tranche), décision Bibi requise pour ouvrir la PR / merger / déployer.
+SELF_EVOLUTION_INTAKE_V1 = **DEPLOYED** (mis à jour le 2026-09-05, cf. « Clôture » en fin de fichier).
+
+> Historique conservé : au moment de la rédaction initiale, la tranche était VERIFIED avec
+> DO_NOT_DEPLOY=true et une décision Bibi requise. Cette phrase est datée et n'est plus l'état
+> courant — la suite a eu lieu.
 
 ## Comparaison limitée au parcours d'intake (docs officielles consultées le 2026-09-04)
 
@@ -227,6 +229,28 @@ https://hermes-agent.nousresearch.com/docs/user-guide/features/overview .
 
 ## Prochaine action unique
 
-Ouvrir une nouvelle cérémonie Sigstore (navigateur de Bibi) pour signer le premier commit
-(`feat(engine): intake « Faire évoluer Boby » sur le clone isolé boby-self`) après contrôle du hash
-`2d52ba1cc79b19a24589b212563b46623e5fb1543612db08185d70932d38722d`, puis le second commit d'artefacts. Aucun déploiement.
+~~Ouvrir une nouvelle cérémonie Sigstore…~~ **FAITE.** Voir « Clôture » ci-dessous.
+
+## Clôture du cycle — 2026-09-05 (BOBY-AUDIT-0010)
+
+L'audit externe du 2026-09-04 a relevé que ce fichier et `FEATURE_LEDGER.json` décrivaient
+encore la base `13a690cf`, une « signature à réaliser » et `DO_NOT_DEPLOY=true`, alors que la
+suite avait déjà eu lieu. Un registre qui décrit un état révolu est pire qu'un registre absent :
+il fait croire qu'une décision reste à prendre.
+
+État réel, vérifié sur les artefacts (audit externe §22) :
+
+| Fait | Valeur |
+|---|---|
+| Cérémonie de signature | FAITE — 7 commits de la PR #185 signés Sigstore/gitsign, entrée Rekor validée, claims de certificat validés |
+| Fusion | PR #185 fusionnée ; merge `07979092fb1adc0efcef4b8e6af1a5b56c7e6b52` signé PGP web-flow GitHub |
+| Déploiement | FAIT — `boby.service` sert ce commit (arbre `b4ccd15f1f14f8faaf787c8b84ea6535733ef511`) |
+| `DO_NOT_DEPLOY` | LEVÉ (obsolète) |
+| Base du registre | `07979092…` (était `13a690cf…`) |
+
+Ce que la clôture NE dit pas : que la tranche est sans défaut. L'audit externe a ouvert
+13 contrôles en échec et 16 findings sur ce même commit ; leur remédiation est un chantier
+distinct, tracé hors de ce registre. En particulier, la ligne « Persistance » du tableau
+comparatif ci-dessus — « statut passe `interrupted` en prod » — était un défaut RÉEL
+(BOBY-AUDIT-0003 / MISSION_RESUME_V1) et non une limite acceptée ; il est corrigé par la
+remédiation, pas par ce cycle.

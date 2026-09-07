@@ -98,7 +98,7 @@
     {
       "detector": "Github",
       "path": "src/server/smoke.ts",
-      "line": 126,
+      "line": 127,
       "raw_sha256": "e659d2db2f7f09869c539b59e103af784dcdcd3cf792170f7d2e3877372ec0c0"
     }
   ]

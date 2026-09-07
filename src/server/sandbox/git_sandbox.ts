@@ -16,7 +16,8 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { dirname, resolve, sep } from "node:path";
+import { sandboxesRoot } from "../data_root.ts";
 import { isPathAllowed } from "../executor.ts";
 import { assertUnderProjectsRoot } from "../projects/workspace.ts";
 import type { SandboxBranch } from "./types.ts";
@@ -187,16 +188,13 @@ export function currentBranch(projectPath: string): string {
   return runGit(projectPath, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
 }
 
-/** Base dir pour les worktrees sandbox (hors repo principal). */
-function sandboxesRoot(): string {
-  return resolve(process.cwd(), "data", "sandboxes");
-}
-
 function ensureSafeSandboxesRoot(): string {
+  // Racine surchargeable (BOBY_SANDBOXES_ROOT / BOBY_DATA_ROOT) — BOBY-AUDIT-0009.
+  // Défaut prod inchangé : <cwd>/data/sandboxes.
   const root = sandboxesRoot();
-  const data = resolve(process.cwd(), "data");
-  if (existsSync(data) && lstatSync(data).isSymbolicLink()) {
-    throw new Error(`Racine data symlink interdite : ${data}`);
+  const parent = dirname(root);
+  if (existsSync(parent) && lstatSync(parent).isSymbolicLink()) {
+    throw new Error(`Racine data symlink interdite : ${parent}`);
   }
   if (existsSync(root) && lstatSync(root).isSymbolicLink()) {
     throw new Error(`Racine sandboxes symlink interdite : ${root}`);

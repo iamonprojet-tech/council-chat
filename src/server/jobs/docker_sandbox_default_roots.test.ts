@@ -11,6 +11,13 @@
 // Ce cas est le seul qui prouve le chemin sans configuration explicite : c'est
 // celui d'une instance fraîchement déployée, où `BOBY_SANDBOX_*` n'est pas
 // encore posé et où le binaire n'est pas surchargé.
+//
+// BOBY-AUDIT-0009 : sous `node --test`, la racine de données par défaut est un
+// répertoire jetable (fail-closed, cf src/server/data_root.ts) — sans quoi une
+// suite lancée depuis le checkout de production écrirait dans ses données. Ce
+// test pose donc EXPLICITEMENT `BOBY_DATA_ROOT=<cwd>/data`, c'est-à-dire la
+// valeur que la production résout d'elle-même. La résolution `<cwd>/data` hors
+// lanceur de tests est prouvée séparément par src/server/data_root.test.ts.
 
 import { strict as assert } from "node:assert";
 import {
@@ -76,6 +83,8 @@ before(() => {
   setEnv("BOBY_DOCKER_DATA_ROOT", hx.dataRoot);
   savedCwd = process.cwd();
   process.chdir(cwd);
+  // Valeur identique à ce que la production déduit du cwd (voir en-tête).
+  setEnv("BOBY_DATA_ROOT", join(cwd, "data"));
 });
 
 after(async () => {

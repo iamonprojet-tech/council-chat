@@ -81,9 +81,10 @@ test("tous les outils Docker hors runtime refusent le daemon Boby dédié", () =
   }
 });
 
-test("le workspace Docker historique reste fermé avant tout mutateur et enferme egress", () => {
+test("le workspace Docker exige le lifecycle avant tout mutateur et enferme egress", () => {
   const guards = source("src/server/projects/guards.ts");
-  assert.match(guards, /REAL_WORKSPACE_SANDBOX_WIRED\s*=\s*false/);
+  assert.match(guards, /const lifecycleReady = isSandboxLifecycleReady\(\)/);
+  assert.match(guards, /wired &&\s+lifecycleReady/);
 
   const workspace = source("src/server/projects/workspace-sandbox.ts");
   for (const name of [
@@ -96,10 +97,40 @@ test("le workspace Docker historique reste fermé avant tout mutateur et enferme
     const next = workspace.indexOf("\nexport ", start + 1);
     const body = workspace.slice(start, next < 0 ? workspace.length : next);
     const guard = body.indexOf("if (!isWorkspaceSandboxReady())");
-    const mutations = [body.indexOf("runDocker("), body.indexOf("setupEgressNet(")]
-      .filter((index) => index >= 0);
+    // `runDockerSousBail(` est le chemin sous journal lifecycle ; `runDocker(`
+    // reste listé pour qu'un retour au chemin direct soit détecté ici.
+    const mutations = [
+      body.indexOf("runDocker("),
+      body.indexOf("runDockerSousBail("),
+      body.indexOf("setupEgressNet("),
+    ].filter((index) => index >= 0);
     assert.ok(guard >= 0 && mutations.length > 0 && guard < Math.min(...mutations),
       `${name}: garde lifecycle requise avant mutation`);
+  }
+
+  // Frontière causale (condition documentée du verrou, `guards.ts:12-14`) : le
+  // SEUL appel Docker direct qui subsiste est celui que `runDockerSousBail`
+  // exécute lui-même À L'INTÉRIEUR du cadre du bail. Tous les points d'entrée
+  // passent par le helper ; un retour au chemin direct ferait monter ce compte.
+  const appelsDirects = workspace.split("await runDocker(").length - 1;
+  assert.equal(appelsDirects, 1, `appels Docker hors bail : ${appelsDirects - 1}`);
+  const appelsSousBail = workspace.split("await runDockerSousBail(").length - 1;
+  assert.ok(appelsSousBail >= 11, `appels sous bail attendus, trouvé ${appelsSousBail}`);
+
+  // Le bail, son nettoyage prouvé et l'identité du conteneur sont en place.
+  for (const attendu of [
+    "acquireSandboxLifecycleLease",
+    "lease.runDockerCommandAsync",
+    "strictCleanupSandboxRun",
+    "lease.markClean()",
+    "`boby-sbox-${lease.runId}`",
+    // Un nettoyage non prouvé doit FAIRE ÉCHOUER l'appel, pas être avalé :
+    // sinon un run dont les ressources n'ont pas disparu pourrait être
+    // enregistré comme test « vérifié ».
+    "erreurNettoyage",
+    "disparition des ressources NON PROUVÉE",
+  ]) {
+    assert.ok(workspace.includes(attendu), `frontière causale incomplète : ${attendu} absent`);
   }
 
   const callers: string[] = [];
@@ -130,11 +161,12 @@ test("le workspace Docker historique reste fermé avant tout mutateur et enferme
     "setup egress doit refuser l'absence de runner lifecycle avant Docker");
 });
 
-test("le shutdown sécurité n'arme aucune deadline avant les deux drains", () => {
+test("le shutdown sécurité attend sandbox, exécuteur et moteur sans deadline", () => {
   const index = source("src/server/index.ts");
   assert.match(index, /securityTaint:\s*!lifecycleDrain\.cancelActive/);
   assert.match(index, /awaitSandboxDrain:\s*awaitSandboxLifecycleDrain/);
-  assert.match(index, /awaitExecutorDrain:\s*awaitActiveRunsDrain/);
+  assert.match(index, /awaitExecutorDrain:\s*async \(\) => \{\s*await Promise\.all\(\[awaitActiveRunsDrain\(\), awaitEngineExecutionDrain\(\)\]\);\s*\}/);
+  assert.match(index, /activeExecutorCount:\s*\(\) => getActiveRunCount\(\) \+ getActiveEngineExecutionCount\(\)/);
 
   const shutdown = source("src/server/security_shutdown.ts");
   const taint = shutdown.indexOf("if (options.securityTaint)");
@@ -173,9 +205,24 @@ test("les runners de couverture refusent eux aussi le socket runtime", () => {
   assert.match(runner, /typeof DOCKER_TEST_ENV\.DOCKER_HOST === "string" &&/);
   assert.match(runner, /DOCKER_HOST: `unix:\/\/\$\{join\(ARTIFACT_DIR, "docker-unavailable\.sock"\)\}`/);
 
+  // La porte de la cage de vérification. Elle refusait TOUT socket contenant
+  // `/boby-docker/`, par sous-chaîne — ce qui excluait aussi le daemon de test
+  // et rendait MISSION-10 indémontrable. Le prédicat est désormais nommé et
+  // nonce-scopé ; ce que cette garde vérifie, c'est que les protections n'ont
+  // pas disparu au passage.
   const workspace = source("src/server/projects/workspace-sandbox.ts");
-  assert.match(workspace, /env\.NODE_ENV === "test"/);
-  assert.match(workspace, /env\.BOBY_TEST_WORKSPACE_SANDBOX === "1"/);
-  assert.match(workspace, /env\.BOBY_BUILD_DOCKER_HOST === host/);
-  assert.match(workspace, /!host\.includes\("\/boby-docker\/"\)/);
+  // 1. verrou d'environnement : jamais armée hors NODE_ENV=test
+  assert.match(workspace, /env\.NODE_ENV !== "test"/);
+  // 2. opt-in explicite toujours exigé
+  assert.match(workspace, /env\.BOBY_TEST_WORKSPACE_SANDBOX !== "1"/);
+  // 3. l'endpoint doit être DÉCLARÉ par sa variable, jamais deviné
+  assert.match(workspace, /BOBY_BUILD_DOCKER_HOST\?\.trim\(\) === host/);
+  assert.match(workspace, /BOBY_SANDBOX_TEST_DOCKER_HOST\?\.trim\(\) === host/);
+  // 4. le daemon de RUNTIME Boby et les sockets partagés restent rejetés,
+  //    explicitement et pas seulement par la forme
+  assert.match(workspace, /socket\.startsWith\(`\/run\/user\/\$\{uid\}\/boby-docker\/`\)/);
+  assert.match(workspace, /socket === "\/var\/run\/docker\.sock"/);
+  assert.match(workspace, /socket === `\/run\/user\/\$\{uid\}\/docker\.sock`/);
+  // 5. les deux formes acceptées restent confinées au nonce éphémère
+  assert.match(workspace, /boby-build-test\\\/\[A-Za-z0-9\]/);
 });

@@ -51,6 +51,7 @@ import {
   setSetting,
   updateConversation,
   updateProject,
+  DB_PATH,
 } from "./db.ts";
 import {
   ensureRepoExists,
@@ -147,6 +148,7 @@ import {
   setKilled,
   setTier2Enabled,
   tier2Enabled,
+  isKilled,
 } from "./connectors/registry.ts";
 import { messagesToHistoryTurns, runTurn } from "./orchestrator.ts";
 import { summarizeTurns, windowForMode } from "./council/history_window.ts";
@@ -171,6 +173,7 @@ import {
   startExecution,
 } from "./executor.ts";
 import { cliAvailable } from "./connectors/process.ts";
+import { buildRevision } from "./build_revision.ts";
 import { degradationSnapshot, isDegraded } from "./health/degradation.ts";
 import type {
   ClientCommand,
@@ -1086,13 +1089,20 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-CLEANUP v0.89.2 : /health racine pour monitoring externe
   // (uptime monitors, healthchecks.io, etc.). Différent de /api/health/*.
   // Pas sous /api/* donc pas soumis à l'auth hook.
+  // BOBY-AUDIT-0011 : `/health` et `/api/version` annonçaient DEUX versions
+  // différentes (`0.92.0` et `0.2.1-audit-fixes`), dont aucune ne référençait
+  // le commit déployé. Une seule version fait foi, et elle porte la révision.
+  // `revision: null` est assumé : mieux vaut l'absence de réponse qu'une
+  // valeur inventée.
   app.get("/health", async () => ({
     ok: true,
     version: BOBY_VERSION,
+    revision: buildRevision(),
     uptime_s: Math.floor(process.uptime()),
   }));
   app.get("/api/version", async () => ({
-    version: "0.2.1-audit-fixes",
+    version: BOBY_VERSION,
+    revision: buildRevision(),
     build_id: BUILD_HASH,
     ts: new Date().toISOString(),
   }));
@@ -1118,26 +1128,55 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // Readiness détaillée : authed, et CLI checks cachés 30s pour éviter de
   // spawner `--version` à chaque hit.
-  let readinessCache: { ts: number; data: unknown } | null = null;
+  let readinessCache: { ts: number; configuration: string; data: unknown } | null = null;
   app.get("/api/health/readiness", async () => {
     const NOW = Date.now();
-    if (readinessCache && NOW - readinessCache.ts < 30_000) return readinessCache.data;
-    const cli: Record<string, boolean> = {};
-    await Promise.all(
-      ["claude", "codex", "gemini", "kimi", "docker", "ollama"].map(async (c) => {
-        cli[c] = await cliAvailable(c);
+    // BOBY-AUDIT-0012 : la readiness doit refléter la configuration EFFECTIVE.
+    // Elle sondait `gemini` alors que le connecteur utilise `agy`/GEMINI_CLI, et
+    // testait `<cwd>/data/council.sqlite` en ignorant BOBY_DB_PATH — deux
+    // signaux faux sur une instance isolée.
+    //
+    // Un connecteur sous KILL SWITCH n'est jamais sondé : `null` signifie
+    // « non sondé, désactivé », ce qui n'est ni `true` ni `false`. C'est aussi
+    // ce qui garantit qu'aucune commande AGY/Gemini n'est lancée tant que le
+    // kill switch est posé.
+    const cli: Record<string, boolean | null> = {};
+    const binairesConnecteurs: { id: string; bin: string }[] = [
+      { id: "claude", bin: "claude" },
+      { id: "codex", bin: "codex" },
+      { id: "gemini", bin: process.env.GEMINI_CLI || "agy" },
+      { id: "kimi", bin: "kimi" },
+    ];
+    const configuration = JSON.stringify(binairesConnecteurs.map(({ id, bin }) => [id, bin, isKilled(id)]));
+    if (readinessCache && readinessCache.configuration === configuration && NOW - readinessCache.ts < 30_000) {
+      return readinessCache.data;
+    }
+    await Promise.all([
+      ...binairesConnecteurs.map(async ({ id, bin }) => {
+        if (isKilled(id)) {
+          cli[id] = null;
+          return;
+        }
+        cli[id] = await cliAvailable(bin);
       }),
-    );
-    const dbPath = resolve(process.cwd(), "data/council.sqlite");
+      ...["docker", "ollama"].map(async (bin) => {
+        cli[bin] = await cliAvailable(bin);
+      }),
+    ]);
+    // Un killswitch peut changer pendant l'attente d'une autre sonde.
+    for (const { id } of binairesConnecteurs) {
+      if (isKilled(id)) cli[id] = null;
+    }
     const data = {
       ok: true,
       ts: new Date().toISOString(),
       uptime_sec: Math.round((NOW - BOOT_TS) / 1000),
-      db: existsSync(dbPath),
+      db: existsSync(DB_PATH),
+      db_path_source: process.env.BOBY_DB_PATH ? "BOBY_DB_PATH" : "defaut",
       cli,
       activeRuns: getActiveRunCount(),
     };
-    readinessCache = { ts: NOW, data };
+    readinessCache = { ts: NOW, configuration, data };
     return data;
   });
 

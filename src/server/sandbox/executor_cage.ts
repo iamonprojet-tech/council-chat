@@ -25,6 +25,7 @@ import {
 } from "../jobs/sandbox_lifecycle.ts";
 import { AUTH_GATEWAY_IMAGE } from "../jobs/sandbox_gateway.ts";
 import type { WorkOrder } from "../workorder.ts";
+import { dataPath } from "../data_root.ts";
 
 export type CageExecutor = WorkOrder["executor"];
 
@@ -64,11 +65,11 @@ function executorCageConfig(
       : env.BOBY_SANDBOX_AGENT_IMAGE ?? EXECUTOR_CAGE_IMAGES["claude-code"],
     gatewayImage: EXECUTOR_CAGE_IMAGES.gateway,
     keyDir: env.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
-      resolve(process.cwd(), "data", "sandbox-gw-tmp"),
+      dataPath("sandbox-gw-tmp"),
     resultDir: env.BOBY_SANDBOX_RESULT_DIR?.trim() ||
-      resolve(process.cwd(), "data", "sandbox-results"),
+      dataPath("sandbox-results"),
     journalDir: env.BOBY_SANDBOX_RUNTIME_DIR?.trim() ||
-      resolve(process.cwd(), "data", "sandbox-runtime"),
+      dataPath("sandbox-runtime"),
     dockerBin: env.BOBY_EXECUTOR_DOCKER_BIN?.trim() || "docker",
   };
 }

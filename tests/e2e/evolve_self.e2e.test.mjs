@@ -4,10 +4,12 @@
 // Deux volets :
 //   1. contrat UI avec l'endpoint SIMULÉ (page.route) : ce que le navigateur
 //      envoie, refuse, affiche, et le blocage du double-clic ;
-//   2. parcours RÉEL sans simulation : mission créée par l'interface, refus
+//   2. API et persistance réelles, disponibilité fournisseur simulée : mission
+//      créée par l'interface, refus
 //      serveur observé depuis le navigateur, persistance après rafraîchissement
 //      et après redémarrage de l'instance, auto-audit toujours accessible, live
-//      inchangé. Captures et journal dans BOBY_EVOLUTION_PROOF_DIR (ou
+//      inchangé. Aucune inférence ni exécution complète qualifiée ici.
+//      Captures et journal dans BOBY_EVOLUTION_PROOF_DIR (ou
 //      artifacts/boby-evolution/proofs/e2e).
 
 import { strict as assert } from "node:assert";
@@ -19,6 +21,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { startHarness } from "./harness.mjs";
+import { configFingerprint } from "../../src/server/connectors/registry.ts";
 
 const REPO = resolve(import.meta.dirname, "../..");
 // Captures + journal : hors du dépôt par défaut (aucun fichier non suivi créé
@@ -64,6 +67,29 @@ function armGovernance(dbPath) {
   for (const key of ["engine.enabled", "engine.plan_approval.enabled"]) {
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(key, "true");
   }
+  db.close();
+}
+
+function seedLabParticipant(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  // Fixture de persistance uniquement, comme evolve_self_restart.test.ts :
+  // labSpawnEnv ne transmet aucune configuration fournisseur ni clé. Le CLI
+  // Claude reste absent ; ceci ne prouve aucune inférence ni mission réelle.
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
+    "connector_inference_health",
+    JSON.stringify({
+      claude: {
+        ok: true,
+        available: true,
+        authenticated: true,
+        inference_tested: true,
+        failed: false,
+        tested_at: new Date().toISOString(),
+        detail: "fixture E2E de persistance, aucune sonde réelle",
+        config_fingerprint: configFingerprint({}),
+      },
+    }),
+  );
   db.close();
 }
 
@@ -191,9 +217,50 @@ describe("Faire évoluer Boby — contrat UI (endpoint simulé)", () => {
 });
 
 describe("Faire évoluer Boby — parcours réel sur l'instance candidate", () => {
-  it("crée une mission d'évolution persistante, visible après rafraîchissement et redémarrage", async () => {
-    const liveBefore = liveSnapshot();
+  it("affiche le refus sans participant validé et ne lance aucune mission", async () => {
     const { ctx, page } = await harness.newPage();
+    watchPage(page);
+    try {
+      await openMissions(page);
+      const { field, launch } = evolveControls(page);
+      await field.fill(GOAL);
+      const response = page.waitForResponse((r) =>
+        r.url().endsWith("/api/engine/evolve-self") && r.request().method() === "POST");
+      await launch.click();
+      const refused = await response;
+      const body = await refused.json();
+      assert.equal(refused.status(), 409);
+      assert.equal(body.code, "NO_COUNCIL_PARTICIPANTS");
+      await page.getByText(body.error, { exact: true }).waitFor();
+      const runs = await page.evaluate(async () =>
+        (await (await fetch("/api/engine/runs?scope=active&limit=50")).json()).runs);
+      assert.equal(runs.some((run) => run.goal === GOAL), false);
+      record("council absent : refus visible, aucune mission active", "PASS", { code: body.code });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("crée une mission d'évolution persistante, visible après rafraîchissement et redémarrage", async () => {
+    seedLabParticipant(harness.dbPath);
+    // Recharge la fixture sans attendre le délai de relecture du cache vide.
+    await harness.restartServer();
+    const liveBefore = liveSnapshot();
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (target) => {
+        // Le listing fait un préflight du CLI absent : il invaliderait la
+        // fixture de santé. Seul ce GET est simulé, jamais l'API des missions.
+        await target.route(/\/api\/connectors(?:\?|$)/, (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          return json(route, 200, { connectors: [], tier2Enabled: false });
+        });
+      },
+    });
+    record("précondition de persistance", "FIXTURE", {
+      provider_health_simulated: true,
+      mocked_routes: ["GET /api/connectors"],
+      real_inference_tested: false,
+    });
     watchPage(page);
     try {
       await openMissions(page);
@@ -216,7 +283,11 @@ describe("Faire évoluer Boby — parcours réel sur l'instance candidate", () =
 
       // Objectif valide → mission lancée depuis l'interface.
       await field.fill(GOAL);
+      const response = page.waitForResponse((r) =>
+        r.url().endsWith("/api/engine/evolve-self") && r.request().method() === "POST");
       await launch.click();
+      const launched = await response;
+      assert.equal(launched.status(), 202, await launched.text());
       const card = page.locator(".wf-banner", { hasText: GOAL.slice(0, 60) }).first();
       await card.waitFor({ timeout: 30_000 });
       await card.getByText("attente approbation du plan").waitFor({ timeout: 45_000 });

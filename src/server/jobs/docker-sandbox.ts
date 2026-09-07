@@ -65,9 +65,11 @@ import {
   SealedWorkspaceImportError,
   type SealedWorkspaceArtifact,
 } from "./sealed_workspace.ts";
+import { dataPath } from "../data_root.ts";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
 export type SandboxProfile = "saas-test" | "asset-render" | "hostile-cyber";
+const CAGE_AUTH_ENV_KEYS = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BOBY_AUTH_GATEWAY_TOKEN"]);
 
 /** Liste runtime des profils valides (pour validation des inputs externes). */
 const VALID_PROFILES: readonly SandboxProfile[] = [
@@ -469,7 +471,7 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
       if (/[\r\n\0]/.test(v)) {
         throw new Error(`buildDockerArgs: env value contient un caractère interdit pour "${k}"`);
       }
-      args.push("-e", `${k}=${v}`);
+      args.push("-e", CAGE_AUTH_ENV_KEYS.has(k) ? k : `${k}=${v}`);
     }
   }
 
@@ -575,7 +577,8 @@ export function isDockerRootless(opts?: { dockerBin?: string; sourceEnv?: NodeJS
 export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunResult> {
   const initialAvailability = isDockerAvailable({
     dockerBin: opts.dockerBin ?? "docker",
-    noSudo: opts.noSudo,
+    // Le relais exige le client direct : sudo filtre son environnement privé.
+    noSudo: opts.noSudo || Boolean(opts.egressGateway),
     sourceEnv: process.env,
   });
   if (!initialAvailability.available) {
@@ -584,11 +587,11 @@ export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunR
     throw new Error(`runInSandbox: Docker indisponible (${unavailable})`);
   }
   const trustedResultRoot = process.env.BOBY_SANDBOX_RESULT_DIR?.trim() ||
-    resolve(process.cwd(), "data", "sandbox-results");
+    dataPath("sandbox-results");
   const trustedKeyRoot = process.env.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
-    resolve(process.cwd(), "data", "sandbox-gw-tmp");
+    dataPath("sandbox-gw-tmp");
   const trustedJournalRoot = process.env.BOBY_SANDBOX_RUNTIME_DIR?.trim() ||
-    resolve(process.cwd(), "data", "sandbox-runtime");
+    dataPath("sandbox-runtime");
   const initialized = await initializeSandboxLifecycleRuntime({
     dockerBin: opts.dockerBin ?? "docker",
     journalRoot: trustedJournalRoot,
@@ -622,9 +625,9 @@ async function runInSandboxLeased(
   lease: SandboxLifecycleLease,
 ): Promise<SandboxRunResult> {
   const trustedResultRoot = process.env.BOBY_SANDBOX_RESULT_DIR?.trim() ||
-    resolve(process.cwd(), "data", "sandbox-results");
+    dataPath("sandbox-results");
   const trustedKeyRoot = process.env.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
-    resolve(process.cwd(), "data", "sandbox-gw-tmp");
+    dataPath("sandbox-gw-tmp");
   if (opts.signal?.aborted) {
     throw new Error("runInSandbox: exécution annulée avant création de ressources Docker");
   }
@@ -634,7 +637,7 @@ async function runInSandboxLeased(
   const dockerBin = opts.dockerBin ?? "docker";
   const availability = isDockerAvailable({
     dockerBin,
-    noSudo: opts.noSudo,
+    noSudo: opts.noSudo || Boolean(opts.egressGateway),
     sourceEnv: process.env,
   });
   if (!availability.available) {
@@ -669,7 +672,7 @@ async function runInSandboxLeased(
       }
       return result;
     };
-    const rawDockerRunner = (_bin: string, args: string[], timeout?: number) => {
+    const rawDockerRunner = (_bin: string, args: string[], timeout?: number, gatewayToken?: string) => {
       if (timeout === undefined) timeout = 15_000;
       let command = dockerBin;
       let commandArgs = args;
@@ -677,16 +680,16 @@ async function runInSandboxLeased(
       const commandResult = spawnSync(command, commandArgs, {
         encoding: "utf8",
         timeout,
-        env: clientEnv,
+        env: gatewayToken === undefined ? clientEnv : { ...clientEnv, BOBY_AUTH_GATEWAY_TOKEN: gatewayToken },
       });
       return normalizeSpawnSyncResult(commandResult);
     };
     lease.bindDaemon((args) => rawDockerRunner("docker", args));
-    dockerRunner = (_bin: string, args: string[], timeout?: number) => {
+    dockerRunner = (_bin: string, args: string[], timeout?: number, gatewayToken?: string) => {
       if (timeout === undefined) timeout = 15_000;
       return observeDockerCommand(lease.runDockerCommand(
         args,
-        (guardedArgs) => rawDockerRunner("docker", guardedArgs, timeout),
+        (guardedArgs) => rawDockerRunner("docker", guardedArgs, timeout, gatewayToken),
       ));
     };
     const workspaceMode = opts.workspaceMode ?? "rw";
@@ -755,6 +758,13 @@ async function runInSandboxLeased(
       let execArgs = dockerArgs;
       if (availability.useSudo) { execCmd = "sudo"; execArgs = ["-n", dockerBin, ...dockerArgs]; }
       const invocation = `${execCmd} ${execArgs.map(quoteArg).join(" ")}`;
+      // Seules ces valeurs d'auth sont transmises au client Docker. Les autres
+      // variables de cage ne doivent pas modifier l'environnement du client hôte.
+      const cageClientEnv = dockerClientEnv(process.env);
+      for (const key of CAGE_AUTH_ENV_KEYS) {
+        const value = effectiveOpts.env?.[key];
+        if (value !== undefined) cageClientEnv[key] = value;
+      }
 
       let cancellationRequested = false;
       let executionTimedOut = false;
@@ -763,7 +773,7 @@ async function runInSandboxLeased(
         const child = spawn(execCmd, execArgs, {
           stdio: [effectiveOpts.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
           detached: true,
-          env: dockerClientEnv(process.env),
+          env: cageClientEnv,
         });
         if (effectiveOpts.stdin !== undefined && child.stdin) {
           child.stdin.on("error", () => { /* EPIPE : container déjà fermé */ });

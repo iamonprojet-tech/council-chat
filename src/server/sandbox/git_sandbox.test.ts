@@ -24,6 +24,7 @@ import {
   mergeSandboxWorktree,
   preflightSandboxProject,
 } from "./git_sandbox.ts";
+import { sandboxesRoot } from "../data_root.ts";
 import type { SandboxBranch } from "./types.ts";
 
 function git(cwd: string, args: string[]): string {
@@ -31,7 +32,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 test("autoCommit refuse un filter Git avant toute exécution hôte", () => {
-  const parent = resolve(process.cwd(), "data", "sandboxes");
+  const parent = sandboxesRoot();
   mkdirSync(parent, { recursive: true });
   const worktree = mkdtempSync(join(parent, "filter-guard-"));
   const marker = join(tmpdir(), `boby-filter-marker-${process.pid}`);
@@ -376,8 +377,15 @@ test("les chemins sandbox inexistants restent refusés hors racine autorisée", 
 test("refuse une racine data ou sandboxes détournée par un symlink", () => {
   const parent = mkdtempSync(join(tmpdir(), "boby-sandbox-root-"));
   const previousCwd = process.cwd();
+  // La racine de données est désormais explicite (BOBY_DATA_ROOT) : l'attaque
+  // porte sur la racine CONFIGURÉE, plus sur le cwd. La garde symlink reste
+  // exercée à l'identique, y compris pour une instance isolée.
+  const previousDataRoot = process.env.BOBY_DATA_ROOT;
+  const previousSandboxesRoot = process.env.BOBY_SANDBOXES_ROOT;
   try {
     process.chdir(parent);
+    process.env.BOBY_DATA_ROOT = join(parent, "data");
+    delete process.env.BOBY_SANDBOXES_ROOT;
     const elsewhere = join(parent, "elsewhere");
     mkdirSync(elsewhere);
     symlinkSync(elsewhere, join(parent, "data"), "dir");
@@ -395,6 +403,10 @@ test("refuse une racine data ou sandboxes détournée par un symlink", () => {
     assert.deepEqual(readdirSync(elsewhere), []);
   } finally {
     process.chdir(previousCwd);
+    if (previousDataRoot === undefined) delete process.env.BOBY_DATA_ROOT;
+    else process.env.BOBY_DATA_ROOT = previousDataRoot;
+    if (previousSandboxesRoot === undefined) delete process.env.BOBY_SANDBOXES_ROOT;
+    else process.env.BOBY_SANDBOXES_ROOT = previousSandboxesRoot;
     rmSync(parent, { recursive: true, force: true });
   }
 });

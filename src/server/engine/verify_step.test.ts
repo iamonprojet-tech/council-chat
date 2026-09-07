@@ -90,6 +90,19 @@ test("runWorkspaceVerify : PASS quand le test sort 0", async () => {
   );
 });
 
+test("VERIFY conserve l'identité d'entrée attestée par le runner isolé", async () => {
+  const d = npmTestWs();
+  const contentIdentity = "a".repeat(64);
+  const r = await runWorkspaceVerify(d, undefined, {
+    sandboxReady: () => true,
+    canonicalize: () => d,
+    sandboxRunner: async () => ({ ...okSandboxResult(), contentIdentity }),
+  });
+  assert.equal((r as typeof r & { contentIdentity?: string }).contentIdentity, contentIdentity);
+  assert.equal(r.ok, true);
+  assert.throws(() => assertAuthenticVerifyResult(r), /sandbox runtime observée/);
+});
+
 test("runWorkspaceVerify : ÉCHEC quand le test sort 1", async () => {
   const d = tmp();
   writeFileSync(join(d, "package.json"), JSON.stringify({ name: "t", scripts: { test: "node -e \"process.exit(1)\"" } }));
@@ -164,6 +177,18 @@ test("mode sandbox + sandbox indisponible → exécution REFUSÉE (aucun exec h�
   assert.equal(r.cwd, null);
   assert.equal(r.isolated, false);
   assert.match(r.summary, /REFUS/i);
+});
+
+test("une cage refusée sans diagnostic reste non vérifiée avec un motif explicite", async () => {
+  const result = await runWorkspaceVerify(npmTestWs(), undefined, {
+    sandboxReady: () => false,
+    sandboxUnreadyReason: () => null,
+    sandboxRunner: async () => { assert.fail("une cage indisponible ne doit jamais être invoquée"); },
+  });
+  assert.equal(result.ran, false);
+  assert.equal(result.ok, false);
+  assert.equal(result.stderr, "sandbox indisponible");
+  assert.match(result.summary, /REFUSÉE/);
 });
 
 test("mode sandbox + make → exécution isolée", async () => {

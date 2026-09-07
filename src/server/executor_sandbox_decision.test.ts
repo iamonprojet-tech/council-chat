@@ -165,7 +165,15 @@ test("nettoyage sandbox impossible : le merge reste acquis, le rejet est refusé
       "const discardedBranch = seed(discarded);",
       // La racine des worktrees sandbox devient non inscriptible : Git ne peut
       // plus détacher le worktree et le repli `rm -rf` échoue aussi.
-      "const sandboxes = resolve(process.cwd(), 'data', 'sandboxes');",
+      //
+      // BOBY-AUDIT-0009 : on DEMANDE la racine au produit au lieu de la
+      // re-dériver ici. La copie manuelle de la résolution (`BOBY_SANDBOXES_ROOT
+      // ?? BOBY_DATA_ROOT ?? <cwd>/data`) a silencieusement divergé le jour où
+      // `data_root.ts` a gagné un repli jetable : le test rendait alors
+      // inscriptible un répertoire que le produit n'utilisait plus, et prouvait
+      // le contraire de ce qu'il annonçait. Une seule source de vérité.
+      `const dr = await import(${JSON.stringify(`${SERVER}/data_root.ts`)});`,
+      "const sandboxes = dr.sandboxesRoot();",
       "const proof = {};",
       "chmodSync(sandboxes, 0o500);",
       "try {",

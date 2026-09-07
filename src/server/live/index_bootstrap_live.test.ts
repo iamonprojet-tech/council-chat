@@ -71,6 +71,11 @@ function bootstrapEnv(scratch: string, port: number, extra: Record<string, strin
     COUNCIL_PORT: String(port),
     COUNCIL_COOKIE_SECURE: "false",
     BOBY_DB_PATH: join(scratch, "boot.sqlite"),
+    // BOBY-AUDIT-0009 : sans racine de données, ce VRAI serveur créait
+    // `<repo>/data` (council.sqlite, logs, media, sandboxes, workflows) —
+    // le répertoire de données de production quand la campagne tourne depuis
+    // le checkout live. Détecté par la garde d'hygiène de scripts/test-all.mjs.
+    BOBY_DATA_ROOT: scratch,
     BOBY_KEYCHAIN_FILE: join(scratch, "keychain.json"),
     BOBY_LOG_DIR: dirs.logs,
     BOBY_AUDIT_JSONL_PATH: join(scratch, "audit.jsonl"),

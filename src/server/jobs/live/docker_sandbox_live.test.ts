@@ -4,8 +4,8 @@
 // éphémère (`<nonce>/boby-docker/docker.sock` sous /run/user/<uid>/boby-build-test/).
 // Sans cette frontière prouvée, le runner injecte un socket volontairement
 // indisponible et la suite se saute : aucune exécution ne peut atteindre le
-// socket partagé ni le runtime Boby. Aucun provider, cage `--network none`,
-// images chargées localement par le harnais.
+// socket partagé ni le runtime Boby. Aucun provider : les sondes du relais
+// visent une route locale refusée. Images chargées localement par le harnais.
 
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
@@ -61,6 +61,40 @@ describe("cage Docker live — parcours nominaux", { skip: !LIVE }, () => {
     assert.equal(result.exitCode, 0, `${result.stdout}${result.stderr}`);
     assert.match(result.stdout, /secret-de-prompt-live/);
   });
+
+  for (const provider of ["anthropic", "openai"] as const) {
+    it(`authentifie la cage ${provider} par environnement sans jeton en argv`, async () => {
+      const result = await runInSandbox(cageOptions(fx!.repo, {
+        user: "rootless",
+        command: "node",
+        args: ["--input-type=module", "-e", `
+          import assert from 'node:assert/strict';
+          const token = process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY;
+          const base = process.env.ANTHROPIC_BASE_URL || process.env.OPENAI_BASE_URL;
+          assert.ok(token && base);
+          const url = base + '/boby-qualification-nonroute';
+          const denied = await fetch(url);
+          assert.equal(denied.status, 401);
+          await denied.text();
+          const authenticated = await fetch(url, { headers: { 'x-boby-gateway-token': token } });
+          assert.equal(authenticated.status, 403);
+          await authenticated.text();
+          process.stdout.write('local-auth-pass\\n');
+        `],
+        egressGateway: {
+          apiKey: "qualification-only-provider-fixture",
+          keyDir: process.env.BOBY_SANDBOX_GATEWAY_KEY_DIR!,
+          maxRequests: 1,
+          provider,
+        },
+      }));
+      assert.equal(result.exitCode, 0, `${result.stdout}${result.stderr}`);
+      assert.match(result.stdout, /local-auth-pass/);
+      assert.doesNotMatch(result.invocation, /(?:ANTHROPIC_API_KEY|OPENAI_API_KEY|BOBY_AUTH_GATEWAY_TOKEN)=/);
+      assert.doesNotMatch(result.invocation, /qualification-only-provider-fixture/);
+      assert.equal(sandboxResultMayImport(result), true);
+    });
+  }
 
   it("propage un exit code agent non nul sans autoriser l'import", async () => {
     const result = await runInSandbox(cageOptions(fx!.repo, { args: ["-c", "exit 7"] }));
