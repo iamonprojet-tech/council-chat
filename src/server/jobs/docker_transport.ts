@@ -44,7 +44,7 @@ export interface DockerCommandResultLike extends DockerCommandObservation {
 export function classifyDockerTransportUnknown(
   observation: DockerCommandObservation,
 ): DockerTransportUnknownKind | null {
-  if (observation.timedOut) return "docker-client-timeout";
+  if (observation.timedOut && observation.status === null) return "docker-client-timeout";
   if (observation.cancelled) return "docker-client-cancelled";
   if (observation.error) return "docker-client-spawn-error";
   if (observation.signal) return "docker-client-signal";

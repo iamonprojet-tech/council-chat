@@ -47,6 +47,35 @@ test("la copie conserve contenu, permissions, dépendances et liens sans partage
   } finally { f.cleanup(); }
 });
 
+test("l'identité borne aussi les répertoires et symlinks avant leur parcours", () => {
+  const f = fixture();
+  const entry = {
+    name: "link",
+    isDirectory: () => false,
+    isFile: () => false,
+    isSymbolicLink: () => true,
+  };
+  const entries = Array(20_001).fill(entry);
+  let streamed = 0;
+  let links = 0;
+  let closed = false;
+  const listing = mock.method(fs, "readdirSync", () => entries as never);
+  const opening = mock.method(fs, "opendirSync", () => ({
+    readSync: () => entries[streamed++] ?? null,
+    closeSync: () => { closed = true; },
+  }) as never);
+  const linking = mock.method(fs, "readlinkSync", () => { links++; return "source.txt"; });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(workspaceContentIdentity(f.repo), null);
+    assert.equal(links, 0, "la limite est vérifiée avant de suivre une entrée");
+    assert.equal(closed, true);
+  } finally {
+    listing.mock.restore(); opening.mock.restore(); linking.mock.restore();
+    syncBuiltinESMExports(); f.cleanup();
+  }
+});
+
 test("un résidu attribué reste intact et interdit une seconde copie", () => {
   const f = fixture();
   try {

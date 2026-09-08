@@ -71,7 +71,7 @@ export function assertAuthenticVerifyResult(result: VerifyResult): void {
 /** Mode d'isolation de l'exécution verify (2.2). */
 export type VerifyIsolation = "auto" | "sandbox" | "host";
 
-const TIMEOUT_MS = 5 * 60_000;
+const TIMEOUT_MS = 15 * 60_000;
 const MAX_OUTPUT = 6000;
 
 // Mapping commande détectée (jointe) → clé allowlistée de la sandbox Docker

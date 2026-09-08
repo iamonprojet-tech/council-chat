@@ -1,4 +1,4 @@
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync, readdirSync, readlinkSync } from "node:fs";
+import { closeSync, constants as fsConstants, type Dirent, fstatSync, lstatSync, openSync, opendirSync, readSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -24,18 +24,33 @@ export function workspaceContentIdentity(repoPath: string): string | null {
   /** Bornes mémoire : le contenu parcouru est écrit par l'agent. */
   const TAILLE_FICHIER_MAX = 32 * 1024 * 1024;
   const TOTAL_OCTETS_MAX = 512 * 1024 * 1024;
+  const ENTREES_MAX = 20_000;
   const hash = createHash("sha256");
-  let fichiers = 0;
+  let entreesTotal = 0;
   let octets = 0;
+  const lireEntreesBornees = (dir: string): Dirent[] | null => {
+    const entrees: Dirent[] = [];
+    let lecteur;
+    try {
+      lecteur = opendirSync(dir);
+      for (let entree = lecteur.readSync(); entree !== null; entree = lecteur.readSync()) {
+        if (++entreesTotal > ENTREES_MAX) return null;
+        entrees.push(entree);
+      }
+      return entrees;
+    } catch { return null; }
+    finally { try { lecteur?.closeSync(); } catch { /* rien à faire */ } }
+  };
   const parcourir = (dir: string, prefixe: string): boolean => {
     let entrees;
     try {
       const st = lstatSync(dir);
       if (!st.isDirectory()) return false;
       hash.update(`d ${prefixe} ${(st.mode & 0o7777).toString(8)}\n`);
-      entrees = readdirSync(dir, { withFileTypes: true });
+      entrees = lireEntreesBornees(dir);
+      if (entrees === null) return false;
     } catch { return false; }
-    for (const e of [...entrees].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    for (const e of entrees.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const chemin = join(dir, e.name);
       const relatif = prefixe === "" ? e.name : `${prefixe}/${e.name}`;
       if (e.isSymbolicLink()) {
@@ -95,8 +110,6 @@ export function workspaceContentIdentity(repoPath: string): string | null {
       hash.update(`f ${relatif} ${mode.toString(8)} ${contenu.length}\n`);
       hash.update(contenu);
       octets += contenu.length;
-      fichiers += 1;
-      if (fichiers > 20_000) return false; // borne : pas de parcours illimité
     }
     return true;
   };

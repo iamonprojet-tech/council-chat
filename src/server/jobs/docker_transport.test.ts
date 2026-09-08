@@ -22,6 +22,16 @@ describe("docker transport causal boundary", () => {
     assert.equal(classifyDockerTransportUnknown({ status: null }), "docker-command-unknown");
   });
 
+  it("ne taint pas un délai applicatif quand le client Docker a rendu un status", () => {
+    const observation = { status: 1, signal: null, error: null, timedOut: true };
+    assert.equal(classifyDockerTransportUnknown(observation), null);
+    assert.equal(dockerTransportUnknown(observation), false);
+    const normalized = normalizeDockerCommandResult(observation);
+    assert.equal(normalized.transportUnknown, false);
+    assert.equal(normalized.transportUnknownKind, null);
+    assert.equal(normalized.timedOut, true);
+  });
+
   it("traite les codes Docker réservés comme inconnus, sans confondre un exit agent normal", () => {
     for (const status of [125, 126, 127]) {
       assert.equal(classifyDockerTransportUnknown({ status }), "docker-client-reserved-status");

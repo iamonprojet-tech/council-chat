@@ -157,6 +157,49 @@ test("le journal est fsync avant le run puis supprimé seulement après preuve l
   }
 });
 
+test("un délai applicatif avec status Docker connu ne taint pas le runtime", async () => {
+  const fx = lifecycleFixture();
+  try {
+    const boot = await initializeSandboxLifecycleRuntime({
+      daemon: lifecycleDaemon(),
+      run: cleanDockerRun,
+      journalRoot: fx.journalRoot,
+      keyRoot: fx.keyRoot,
+      resultRoot: fx.resultRoot,
+      sleep: () => {},
+    });
+    assert.equal(boot.clean, true);
+    const lease = acquireSandboxLifecycleLease(undefined, {
+      journalRoot: fx.journalRoot,
+      keyRoot: fx.keyRoot,
+      resultRoot: fx.resultRoot,
+      worktreePath: fx.worktree,
+    });
+    lease.bindDaemon(cleanDockerRun);
+
+    const result = await lease.runDockerCommandAsync(["run", "--rm", "fixture"], async () => ({
+      status: 1,
+      signal: null,
+      error: null,
+      timedOut: true,
+      stdout: "",
+      stderr: "test timeout",
+    }));
+
+    assert.equal(result.timedOut, true);
+    assert.equal(result.transportUnknown, false);
+    assert.equal(result.transportUnknownKind, null);
+    assert.equal(lease.signal.aborted, false);
+    assert.equal(getSandboxLifecycleState(), "ready");
+    lease.markClean();
+    lease.release();
+    assert.equal(getSandboxLifecycleState(), "ready");
+  } finally {
+    await releaseSandboxLifecycleRuntimeLock();
+    rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
 test("une taint Docker conserve le journal lié et interdit toute preuve clean", async () => {
   const fx = lifecycleFixture();
   try {

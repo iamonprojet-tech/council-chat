@@ -113,14 +113,13 @@ describe("workspace lifecycle réel sur daemon dédié", { skip: !LIVE }, () => 
 
   it("arrête une commande trop longue sans abandonner sa cage ni son bail", async () => {
     writeFileSync(join(fx.repo, "check.cjs"), "setTimeout(() => {}, 30000);\n");
-    await assert.rejects(workspace.runWorkspaceCommandInSandbox({
+    const result = await workspace.runWorkspaceCommandInSandbox({
       repoPathCanonical: fx.repo, commandKey: "npm.test", timeoutMs: 1_000, verificationInput: true,
-    }), /disparition des ressources NON PROUVÉE|transport Docker inconnu/);
-    // Un timeout du client ne rouvre jamais le runtime sur une supposition.
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.exitCode, 1);
     assert.equal(getSandboxLifecycleActiveCount(), 0);
-    assert.equal(getSandboxLifecycleState(), "tainted");
-    // Observation indépendante en lecture seule du daemon jetable. Elle ne
-    // réarme pas le lifecycle ; le superviseur détruit ensuite son daemon.
-    assert.equal(docker(["ps", "-aq", "--filter", "label=boby.sandbox.managed=1"]), "");
+    cleanRuntime();
   });
 });

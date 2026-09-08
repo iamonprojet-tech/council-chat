@@ -127,9 +127,9 @@ test("getVerifyIsolation : défaut sandbox", () => {
   assert.equal(getVerifyIsolation(), "sandbox");
 });
 
-test("sandbox prête + npm → exécution ISOLÉE (conteneur), pas l'hôte", async () => {
+test("sandbox prête + npm → exécution ISOLÉE avec une borne adaptée à la suite boby", async () => {
   const d = npmTestWs();
-  let sandboxCalled: { repoPathCanonical: string; commandKey: string } | null = null;
+  let sandboxCalled: { repoPathCanonical: string; commandKey: string; timeoutMs?: number } | null = null;
   const r = await runWorkspaceVerify(d, undefined, {
     isolation: "auto",
     sandboxReady: () => true,
@@ -141,9 +141,10 @@ test("sandbox prête + npm → exécution ISOLÉE (conteneur), pas l'hôte", asy
   assert.equal(r.ok, true);
   assert.equal(r.cwd, "/canonical/repo");
   assert.ok(sandboxCalled, "le runner sandbox doit être appelé");
-  const called = sandboxCalled as unknown as { repoPathCanonical: string; commandKey: string };
+  const called = sandboxCalled as unknown as { repoPathCanonical: string; commandKey: string; timeoutMs?: number };
   assert.equal(called.commandKey, "npm.test");
   assert.equal(called.repoPathCanonical, "/canonical/repo");
+  assert.equal(called.timeoutMs, 15 * 60_000);
   assert.ok(!/HÔTE/.test(r.summary), "pas de mention hôte quand isolé");
 });
 

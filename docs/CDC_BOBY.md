@@ -4941,3 +4941,45 @@ La revue prescrite a identifié HIGH `monitor-failure-fails-open` : le reçu OnF
 ### 7 septembre 2026 — identité complète de la copie vérifiée
 
 La revue prescrite a trouvé que l'identité du contenu excluait `.git` et `node_modules`, alors que la copie de vérification les conserve et que les tests peuvent les consommer. L'identité parcourt désormais ces arbres avec les mêmes bornes fail-closed que le reste du workspace ; une copie trop grande ou instable devient inconnue et ne peut pas rester `verified`. Un test couvre les mutations de HEAD et de dépendance. La gate et la revue doivent être rejouées sur ce nouveau sujet.
+
+
+### 7 septembre 2026 — timeout VERIFY distinct d'une perte de transport Docker
+
+Le candidat signé 8aba8f23 a été basculé puis remis sur l'ancienne production
+07979092 après un parcours réel : `npm test` a atteint sa borne de cinq minutes,
+le client Docker a rendu le status 1, mais ce délai applicatif a été classé à
+tort comme transport inconnu. La fermeture fail-closed a donc arrêté Boby.
+Le rollback matériel est attesté hors dépôt ; l'ancienne production est restée
+active, sans redémarrage supplémentaire, avec base et chaîne HMAC intactes.
+
+La classification ne taint désormais un timeout que si aucun status Docker
+n'est disponible. Signal, erreur de spawn, epoch changé, status absent et codes
+Docker réservés restent fermés. La borne explicite du VERIFY est portée à quinze
+minutes pour la suite complète Boby. Les régressions du classifieur, du bail
+persisté et du runner VERIFY ont d'abord échoué puis passent ; les contrats
+workspace, cage et TypeScript passent aussi. Ce nouveau contenu invalide les
+gates et la signature précédentes : gates complètes, revue Claude + Codex,
+signature et qualification réelle restent obligatoires avant toute bascule.
+Gemini n'est pas utilisé.
+
+Le premier gate sans daemon a refusé les trois dossiers LIVE, puis la première
+cage privée a fermé sur ENOSPC. Trois anciennes traces V8 de gates PASS ont été
+archivées lossless, vérifiées et hachées avant retrait de leurs copies brutes
+temporaires. Le rejeu LIVE a ensuite révélé une assertion historique qui exigeait
+encore la taint pour tout timeout. Son oracle suit maintenant la frontière
+causale corrigée : échec timedOut avec status 1, nettoyage prouvé et runtime
+ready. Les trois scénarios workspace réels passent sur daemon rootless jetable,
+avec INDEX inchangé et toutes les ressources supprimées. Gate complète à rejouer
+sur ce contenu final.
+
+### 8 septembre 2026 — borne globale des entrées de l’identité workspace
+
+La revue Claude + Codex du sujet timeout a terminé avec un HIGH : l’identité
+workspace bornait les fichiers réguliers mais matérialisait sans limite les
+répertoires et symlinks contrôlés par l’agent. Le refus est conservé dans
+`prescribed-timeout-fix-review-caqtahl3`. L’énumération utilise désormais un
+flux borné globalement à 20 000 entrées avant tri ou lecture de cible ; fichiers,
+répertoires, liens et entrées spéciales consomment tous le même budget. Le test
+rouge reproduit l’ancienne acceptation de 20 001 symlinks puis passe en moins de
+5 ms. Ce changement invalide le sujet, les gates et la revue précédents : tous
+doivent être rejoués avant signature ou bascule. Production inchangée.
