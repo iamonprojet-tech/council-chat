@@ -216,10 +216,13 @@ make security && make test
 
 ## 7. Modèles & outils par agent
 
-- **Claude Code** : Opus 4.7 (plan), Sonnet 4.6 (exécution multi-fichiers),
+- **Claude Code** : Opus 5 (plan, council et revue), Sonnet 4.6 (exécution multi-fichiers),
   Haiku 4.5 (mécanique). Agent Teams via `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`.
   Plugins listés dans `CLAUDE.md`.
-- **Codex CLI** : `~/.codex/AGENTS.md` (symlink global vers ce fichier).
+- **Codex CLI** : GPT-6 Astra, reasoning high pour le council et les revues ;
+  `~/.codex/AGENTS.md` est le symlink global vers ce fichier.
+- **Council cloud** : Claude Opus 5, GPT-6 Astra, Gemini, Grok 4.6, Kimi K3,
+  DeepSeek V4 Pro 0813 et GLM-5.3. MiniMax reste soft-removed.
 - **Gemini CLI** : `GEMINI.md` (symlink).
 - **Cursor / Windsurf / Copilot** : lecture directe d'`AGENTS.md`.
 
@@ -284,8 +287,8 @@ que la mémoire est encore vraie dans le code actuel.
 
 ## Métadonnées
 
-- Version : 2.1
-- Date : 2026-08-14
+- Version : 2.2
+- Date : 2026-09-08
 - Maintenu par : tous les agents IA, en respectant les règles ci-dessus.
 - Versions tools de référence (au 2026-08-14) : gitleaks v8.21.2,
   trufflehog v3.86.1, gitsign v0.17.1, semgrep configs `p/default` +

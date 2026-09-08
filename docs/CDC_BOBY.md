@@ -5001,3 +5001,22 @@ commits conserve son comportement. Une régression compare l’identité complè
 avant et après collecte : rouge sur l’ancien mécanisme, verte après correction,
 avec diff suivi/non suivi, HEAD et index inchangés. Nouveau cycle intégral de
 gates, revue Claude + Codex, signature et répétition requis avant toute bascule.
+
+### 8 septembre 2026 — actualisation du conseil aux modèles frontier
+
+Bibi retient GLM-5.3, le plus fort des deux candidats évalués, à la place de
+MiniMax M3 dans le conseil ; MiniMax reste soft-removed. Les modèles actifs sont
+épinglés sur Grok 4.6, Kimi K3, DeepSeek V4 Pro 0813, GLM-5.3, Claude Opus 5 et
+GPT-6 Astra reasoning high. Les chemins Codex du conseil, de l’exécuteur, de la
+sandbox et du gate de consensus partagent désormais ce même défaut Astra ; la
+revue prescrite l’impose explicitement avec Claude Opus 5 à l’exécution.
+
+Les identifiants exacts ont été vérifiés par inférence minimale : les six modèles
+ont répondu, dont DeepSeek et GLM via OpenRouter avec retour du modèle demandé,
+et GPT-6 Astra via l’API OpenAI Platform Responses (HTTP 200, statut completed).
+L’API directe DeepSeek documente `deepseek-v4-pro` pour V4-Pro-0813 ; l’API
+directe Z.ai documente GLM-5.1, distinct du GLM-5.3 retenu via OpenRouter.
+Le test anti-dérive a d’abord échoué sur l’ancien Codex et l’absence de pin Grok,
+puis les 57 tests ciblés ont passé. Le sujet reste non signé et non déployé tant
+que les gates complètes, la revue Claude + Codex et la signature gitsign du
+contenu exact ne sont pas terminées.

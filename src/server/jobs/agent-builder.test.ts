@@ -78,13 +78,13 @@ describe("buildCodexAgentSandboxed", () => {
     assert.match(script, /\s-\s*$/);
   });
 
-  it("modèle : défaut gpt-5.6-sol, configurable via BOBY_SANDBOX_CODEX_MODEL, rejette un charset invalide", () => {
-    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.6-sol' -/);
+  it("modèle : défaut gpt-6-astra, configurable via BOBY_SANDBOX_CODEX_MODEL, rejette un charset invalide", () => {
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-6-astra' -/);
     process.env.BOBY_SANDBOX_CODEX_MODEL = "gpt-5.4-mini";
     assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.4-mini' -/);
     // Charset dangereux (espace/quote) → fallback sûr (jamais d'injection shell).
     process.env.BOBY_SANDBOX_CODEX_MODEL = "evil'; rm -rf /";
-    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.6-sol' -/);
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-6-astra' -/);
   });
 });
 
@@ -149,13 +149,13 @@ describe("contre-revues read-only", () => {
     assert.ok(!script.includes("--dangerously-bypass-approvals-and-sandbox"));
     assert.match(script, /--ignore-user-config --skip-git-repo-check/);
     assert.match(script, /model_providers\.gw\.base_url=\\"\$OPENAI_BASE_URL\/v1\\"/);
-    assert.match(script, /-m 'gpt-5\.6-sol' -$/);
+    assert.match(script, /-m 'gpt-6-astra' -$/);
     assert.equal(o.timeoutMs, 10 * 60_000);
 
     process.env.BOBY_SANDBOX_CODEX_MODEL = "evil'; rm -rf /";
     process.env.BOBY_CODEX_TIMEOUT_MS = "4321";
     const tuned = buildCodexReviewerSandboxed({ id: "j1", intent: "x" });
-    assert.match(tuned.args[1], /-m 'gpt-5\.6-sol' -$/);
+    assert.match(tuned.args[1], /-m 'gpt-6-astra' -$/);
     assert.equal(tuned.timeoutMs, 4321);
   });
 });

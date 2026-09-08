@@ -61,7 +61,7 @@ const CODEX = process.env.CODEX_CLI || "codex";
 // Même épinglage que connectors/codex-cli.ts : sans `-c model=…`, l'executor
 // suivrait ~/.codex/config.toml, et l'UI (WorkOrderPanel) annoncerait un modèle
 // qui n'est pas forcément celui qui a écrit le patch.
-const CODEX_MODEL = process.env.CODEX_CLI_MODEL || "gpt-5.6-sol";
+const CODEX_MODEL = process.env.CODEX_CLI_MODEL || "gpt-6-astra";
 const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
 const now = (): string => new Date().toISOString();
 

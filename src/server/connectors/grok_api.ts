@@ -23,6 +23,8 @@ import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts"
 import { flattenPrompt } from "./prompt.ts";
 
 const CLI = process.env.GROK_CLI || "grok";
+export const DEFAULT_GROK_MODEL = "grok-4.6";
+const CLI_MODEL = process.env.GROK_CLI_MODEL || DEFAULT_GROK_MODEL;
 // Effort de raisonnement explicite pour le council. Override possible via
 // GROK_REASONING_EFFORT si une mission exige un autre compromis.
 const REASONING = process.env.GROK_REASONING_EFFORT || "high";
@@ -30,6 +32,7 @@ const REASONING = process.env.GROK_REASONING_EFFORT || "high";
 export function buildGrokCliArgs(promptPath: string): string[] {
   return [
     "--prompt-file", promptPath,
+    "--model", CLI_MODEL,
     "--reasoning-effort", REASONING,
     "--no-alt-screen",
   ];
@@ -90,7 +93,7 @@ export class GrokApiConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `grok-build (Grok CLI xAI, reasoning ${REASONING})`,
+          model: `${CLI_MODEL} (Grok CLI xAI, reasoning ${REASONING})`,
         }),
         signal: req.signal,
       },
@@ -123,7 +126,7 @@ export class GrokApiConnector implements Connector {
   async healthCheck(): Promise<HealthStatus> {
     const ok = await cliAvailable(CLI);
     return ok
-      ? { ok: true, detail: `CLI \`${CLI}\` disponible (abonnement xAI, reasoning ${REASONING}).` }
+      ? { ok: true, detail: `CLI \`${CLI}\` disponible (${CLI_MODEL}, abonnement xAI, reasoning ${REASONING}).` }
       : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
   }
 }

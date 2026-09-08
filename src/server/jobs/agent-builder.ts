@@ -27,10 +27,10 @@ const DEFAULT_CODEX_BIN = "/usr/bin/codex";
 const DEFAULT_CLAUDE_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
 const DEFAULT_CODEX_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
 const DEFAULT_STUB_TIMEOUT_MS = 30_000;
-// Modèle codex du sandbox : plateforme OpenAI via le gateway (clé API, pas
-// l'OAuth ChatGPT). `gpt-5.6-sol` est bien exposé par l'API plateforme
-// (vérifié 2026-07-26 sur GET /v1/models, aux côtés de -luna et -terra).
-const DEFAULT_SANDBOX_MODEL = "gpt-5.6-sol";
+// Modèle Codex du sandbox : plateforme OpenAI via le gateway (clé API, pas
+// l'OAuth ChatGPT). Réponse Platform minimale vérifiée le 2026-09-08 ; le
+// transport Responses est déjà configuré ci-dessous.
+const DEFAULT_SANDBOX_MODEL = "gpt-6-astra";
 
 export interface AgentJobContext {
   id: string;
