@@ -4983,3 +4983,21 @@ répertoires, liens et entrées spéciales consomment tous le même budget. Le t
 rouge reproduit l’ancienne acceptation de 20 001 symlinks puis passe en moins de
 5 ms. Ce changement invalide le sujet, les gates et la revue précédents : tous
 doivent être rejoués avant signature ou bascule. Production inchangée.
+
+### 8 septembre 2026 — collecte du diff sans mutation de l’identité testée
+
+Le commit signé 18308ae a franchi en production le test témoin de dix minutes :
+`npm test` a terminé en 600 792 ms avec status 0, sans timeout, taint ni restart.
+La livraison a néanmoins été refusée par `engine.verification_content_mismatch`.
+La collecte utilisait bien un index Git temporaire, mais `git add -A` écrivait les
+nouveaux blobs et arbres dans le `.git/objects` réel après le test. Comme
+l’identité complète inclut `.git`, le collecteur invalidait lui-même la preuve.
+Le rollback qualifié vers 07979092 a préservé les données de la fenêtre et remis
+le service sain ; le token affiché par l’automatisation Firefox a été révoqué.
+
+Le collecteur non durable utilise désormais aussi un object directory temporaire,
+avec le magasin réel uniquement comme alternate de lecture. Le gel durable des
+commits conserve son comportement. Une régression compare l’identité complète
+avant et après collecte : rouge sur l’ancien mécanisme, verte après correction,
+avec diff suivi/non suivi, HEAD et index inchangés. Nouveau cycle intégral de
+gates, revue Claude + Codex, signature et répétition requis avant toute bascule.

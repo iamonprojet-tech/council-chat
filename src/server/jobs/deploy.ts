@@ -10,9 +10,9 @@
 //
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { assertTrustedHostGitMutationBoundary } from "./sealed_workspace.ts";
 
 export interface DeployJobInput {
@@ -219,11 +219,19 @@ function assertFreezeHostStateUnchanged(
 function temporaryTreeSnapshot(
   worktreePath: string,
   baseSha: string,
+  isolateObjectWrites: boolean,
 ): TemporaryTreeSnapshot {
   const tempRoot = mkdtempSync(join(tmpdir(), "boby-freeze-index-"));
   const indexPath = join(tempRoot, "index");
-  const indexEnv = { GIT_INDEX_FILE: indexPath };
+  const indexEnv: NodeJS.ProcessEnv = { GIT_INDEX_FILE: indexPath };
   try {
+    if (isolateObjectWrites) {
+      const objects = join(tempRoot, "objects");
+      mkdirSync(objects, { mode: 0o700 });
+      const commonDir = runGit(["rev-parse", "--git-common-dir"], worktreePath).trim();
+      indexEnv.GIT_OBJECT_DIRECTORY = objects;
+      indexEnv.GIT_ALTERNATE_OBJECT_DIRECTORIES = realpathSync(resolve(worktreePath, commonDir, "objects"));
+    }
     runGit(["read-tree", baseSha], worktreePath, false, undefined, indexEnv);
     runGit(["add", "-A"], worktreePath, false, undefined, indexEnv);
     const diff = runGit([
@@ -265,7 +273,7 @@ export function collectTrustedWorkspaceDiff(
   }
   const cached = runGit(["diff", "--cached", "--name-only", expectedBaseSha], worktreePath);
   if (cached.length !== 0) throw new Error("Index réel du workspace moteur modifié");
-  const snapshot = temporaryTreeSnapshot(worktreePath, expectedBaseSha);
+  const snapshot = temporaryTreeSnapshot(worktreePath, expectedBaseSha, true);
   if (snapshot.diffBytes > PATCH_MAX_BYTES) {
     throw new Error(`Taille du patch refusée : ${snapshot.diffBytes} octets`);
   }
@@ -332,7 +340,7 @@ export function freezePatchForApproval(input: Omit<DeployJobInput,
   void intent;
   let primaryError: unknown = null;
   try {
-    const staged = temporaryTreeSnapshot(worktreePath, baseSha);
+    const staged = temporaryTreeSnapshot(worktreePath, baseSha, false);
     if (staged.diffBytes === 0 || staged.diffBytes > PATCH_MAX_BYTES) {
       throw new Error(`Taille du patch figé refusée : ${staged.diffBytes} octets`);
     }
@@ -443,7 +451,7 @@ export function readFrozenPatch(
   // Recrée blobs/tree/commit à partir des octets approuvés. Le commit est
   // volontairement dangling pour ne jamais avancer une ref ; cette étape le
   // réhydrate de façon déterministe si un `git gc` l'a supprimé entre-temps.
-  const currentTree = temporaryTreeSnapshot(worktreePath, receipt.baseSha);
+  const currentTree = temporaryTreeSnapshot(worktreePath, receipt.baseSha, false);
   if (currentTree.treeSha !== receipt.treeSha) {
     throw new Error("Le worktree a changé après l'approbation : tree hors reçu");
   }

@@ -21,6 +21,7 @@ import {
   pushAndOpenPR,
   readJobDiff,
 } from "./deploy.ts";
+import { workspaceContentIdentity } from "../projects/workspace_identity.ts";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-deploy-test-"));
 const WORKTREE = join(TMP, "wt");
@@ -102,6 +103,8 @@ describe("collectTrustedWorkspaceDiff", () => {
       }).stdout.trim();
       writeFileSync(join(root, "tracked.txt"), "changed\n");
       writeFileSync(join(root, "index.html"), "<main>game</main>\n");
+      const beforeIdentity = workspaceContentIdentity(root);
+      assert.ok(beforeIdentity);
 
       const diff = collectTrustedWorkspaceDiff(root, baseSha);
       assert.match(diff, /tracked\.txt/);
@@ -114,6 +117,11 @@ describe("collectTrustedWorkspaceDiff", () => {
       assert.equal(
         spawnSync("git", ["-C", root, "write-tree"], { encoding: "utf8" }).stdout.trim(),
         beforeIndex,
+      );
+      assert.equal(
+        workspaceContentIdentity(root),
+        beforeIdentity,
+        "collecter le diff ne doit écrire aucun objet dans le dépôt testé",
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
