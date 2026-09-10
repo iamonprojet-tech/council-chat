@@ -1,3 +1,4 @@
+import { ProjectBuildPanel } from "./ProjectBuildPanel.tsx";
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { formatApiError, isApiOk } from "../lib/api_error.ts";
@@ -28,6 +29,7 @@ const STATUS_LABELS: Record<string, string> = {
   building: "Construction",
   review: "Revue",
   deployed: "Déployé",
+  completed: "Préparation terminée",
   failed: "Échec",
   cancelled: "Annulé par le juge",
 };
@@ -123,6 +125,8 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
     try {
       const res = await api.launchProject(selectedTemplate.id, name, formInputs);
       if (res.ok) {
+        const createdProject = res.project;
+        if (createdProject && createdProject.id) setDetailRequest({ id: createdProject.id, view: "details" });
         setShowLaunchModal(false);
         setSelectedTemplate(null);
         setFormInputs({});
@@ -177,6 +181,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
       case "planning": return <Search size={16} className="text-accent" />;
       case "building": return <Construction size={16} className="text-amber animate-pulse" />;
       case "review": return <Info size={16} className="text-accent-2" />;
+      case "completed":
       case "deployed": return <CheckCircle2 size={16} className="text-green" />;
       case "failed": return <AlertCircle size={16} className="text-red" />;
       case "cancelled": return <AlertCircle size={16} className="text-muted" />;
@@ -352,9 +357,9 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                   >
                     <AlertCircle size={12} /> Voir les logs
                   </button>
-                  <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
+                  {!(project.template_id === "web-vitrine" && !project.last_workflow_id) && <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
                     <Play size={12} /> Reprendre
-                  </button>
+                  </button>}
                 </>
               )}
               <button
@@ -532,7 +537,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                             <option value="">Sélectionner...</option>
                             {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
                           </select>
-                        ) : field.type === 'text' ? (
+                        ) : field.type === 'textarea' ? (
                           <textarea
                             id={`project-launch-${field.name}`}
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm min-h-[100px]"
@@ -680,6 +685,12 @@ function ProjectDetail(props: {
   }, [props.projectId, refreshTick]);
 
   useEffect(() => {
+    if (!state.workflow || !["planned", "running"].includes(state.workflow.status)) return;
+    const timer = setTimeout(() => setRefreshTick((n) => n + 1), 2000);
+    return () => clearTimeout(timer);
+  }, [state.workflow, refreshTick]);
+
+  useEffect(() => {
     if (props.view === "logs" && !state.loading) logRef.current?.focus();
   }, [props.view, state.loading]);
 
@@ -730,6 +741,10 @@ function ProjectDetail(props: {
               </div>
             </dl>
           )}
+
+          {state.project && state.project.template_id === "web-vitrine" && state.project.status === "failed" && !state.project.last_workflow_id && <p className="text-sm text-red" role="alert">La préparation a été interrompue ou refusée. Ses fichiers sont conservés. Utilisez « Lancer un projet » pour créer une nouvelle copie.</p>}
+          {state.project && state.project.repo_path && <ProjectBuildPanel projectId={props.projectId}
+            preparing={["planning", "building"].includes(state.project.status) || (state.project.template_id === "web-vitrine" && state.project.status !== "completed")} />}
 
           {state.project && (
             <section className="space-y-3" aria-label="Propositions de patch">

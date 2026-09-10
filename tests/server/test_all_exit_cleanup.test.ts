@@ -117,7 +117,7 @@ const SUITES: Array<{ dir: string; slug: string }> = [
 for (const { dir, slug } of SUITES) {
   const path = join(FIXTURE, dir, `${slug}_fixture.test.ts`);
   mkdirSync(dirname(path), { recursive: true });
-  const count = slug === "joblive" ? 15 : slug === "bootlive" ? 4 : 1;
+  const count = slug === "joblive" ? 17 : slug === "bootlive" ? 4 : 1;
   writeFileSync(path, fixtureSuite(slug, count), { mode: 0o600 });
 }
 
@@ -347,7 +347,7 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.equal(skipped.status, 1);
   assert.match(
     `${skipped.stdout}\n${skipped.stderr}`,
-    /NO_SKIP_REPORTER_VIOLATION expected=15 completed=1 incomplete=skip interdit/,
+    /NO_SKIP_REPORTER_VIOLATION expected=17 completed=1 incomplete=skip interdit/,
   );
 });
 
@@ -368,7 +368,7 @@ test("cage absente : les dossiers LIVE sont NON EXÉCUTÉS, jamais comptés vert
   // un skip écrit dans le test, mais l'absence de daemon.
   writeFileSync(
     join(FIXTURE, "src/server/jobs/live/joblive_fixture.test.ts"),
-    fixtureSuite("joblive", 15),
+    fixtureSuite("joblive", 17),
     { mode: 0o600 },
   );
 

@@ -88,14 +88,15 @@ export interface ProjectTemplate {
   ask_for: Array<{
     name: string;
     label: string;
-    type: "string" | "text" | "select";
+    type: "text" | "textarea" | "select" | "number";
     options?: string[];
     required: boolean;
   }>;
 }
 
 export interface ProjectV2 extends Project {
-  status: "idle" | "planning" | "building" | "review" | "deployed" | "failed" | "cancelled";
+  repo_path?: string | null;
+  status: "idle" | "planning" | "building" | "review" | "deployed" | "completed" | "failed" | "cancelled";
   template_id: string;
   last_workflow_id: string | null;
   created_at: string;

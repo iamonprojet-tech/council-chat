@@ -161,14 +161,15 @@ test("le workspace Docker exige le lifecycle avant tout mutateur et enferme egre
     "setup egress doit refuser l'absence de runner lifecycle avant Docker");
 });
 
-test("le shutdown sécurité attend sandbox, exécuteur et moteur sans deadline", () => {
+test("le shutdown sécurité attend sandbox, exécuteur, moteur et constructions sans deadline", () => {
   const index = source("src/server/index.ts");
   assert.match(index, /securityTaint:\s*!lifecycleDrain\.cancelActive/);
   assert.match(index, /awaitSandboxDrain:\s*awaitSandboxLifecycleDrain/);
-  assert.match(index, /awaitExecutorDrain:\s*async \(\) => \{\s*await Promise\.all\(\[awaitActiveRunsDrain\(\), awaitEngineExecutionDrain\(\)\]\);\s*\}/);
-  assert.match(index, /activeExecutorCount:\s*\(\) => getActiveRunCount\(\) \+ getActiveEngineExecutionCount\(\)/);
+  assert.match(index, /awaitExecutorDrain:\s*async \(\) => \{\s*await awaitAllShutdownDrains\(\[awaitActiveRunsDrain, awaitEngineExecutionDrain, async \(\) => projectBuildsForShutdown\?\.drain\(\)\]\);\s*\}/);
+  assert.match(index, /activeExecutorCount:\s*\(\) => getActiveRunCount\(\) \+ getActiveEngineExecutionCount\(\) \+ \(projectBuildsForShutdown\?\.activeCount \?\? 0\)/);
 
   const shutdown = source("src/server/security_shutdown.ts");
+  assert.match(shutdown, /await awaitAllShutdownDrains\(\[options\.awaitSandboxDrain, options\.awaitExecutorDrain\]\)/);
   const taint = shutdown.indexOf("if (options.securityTaint)");
   const awaitWork = shutdown.indexOf("await shutdownWork", taint);
   const deadline = shutdown.indexOf("options.deadline()", taint);

@@ -17,7 +17,7 @@ if (typeof mock.module !== "function") {
       encoding: "utf8", timeout: 15_000,
     });
     assert.equal(child.status, 0, child.stderr + child.stdout);
-    assert.match(child.stdout, /# pass 17\b/);
+    assert.match(child.stdout, /# pass 23\b/);
     assert.match(child.stdout, /# fail 0\b/);
     assert.match(child.stdout, /# skipped 0\b/);
   });
@@ -36,6 +36,8 @@ const lifecycle = await import("../jobs/sandbox_lifecycle.ts");
 const calls: string[] = [];
 let executeBody = false;
 let rejectKill = false;
+let abortExitZero = false;
+let outputProbe: ((child: EventEmitter) => void) | null = null;
 let controller = new AbortController();
 let acquireFailure: Error | null = null;
 let commandFailure: Error | null = null;
@@ -70,10 +72,11 @@ mock.module("node:child_process", { namedExports: {
       stdin: { write: (text: string) => inputChunks.push(text), end: () => {} },
       kill: (signal: string) => {
         calls.push(`client:${signal}`);
-        queueMicrotask(() => child.emit("close", null, signal));
+        queueMicrotask(() => child.emit("close", abortExitZero ? 0 : null, abortExitZero ? null : signal));
       },
     });
     queueMicrotask(() => {
+      outputProbe?.(child);
       if (patchFailure === null) { controller.abort(); return; }
       const gitArgs = args.slice(args.lastIndexOf("git") + 1);
       const operation = gitArgs.includes("--check") ? "check" : gitArgs.find((arg) =>
@@ -154,7 +157,7 @@ test("un epoch refusé empêche tout kill Docker mais libère toujours le client
 
 function resetScenario() {
   calls.length = commands.length = inputChunks.length = syncOptions.length = 0;
-  executeBody = true; rejectKill = false; controller = new AbortController();
+  executeBody = true; rejectKill = false; abortExitZero = false; outputProbe = null; controller = new AbortController();
   acquireFailure = commandFailure = null; bindProbe = null; patchFailure = null; resetFailure = false;
   spawnProbe = null; cleanupProbe = cleanProbe = null; cleanupFailure = null;
   syncResult = { status: 0, signal: null, stdout: "", stderr: "" };
@@ -263,7 +266,7 @@ test("le reçu identifie la copie montée et son nettoyage précède markClean",
     assert.equal(readFileSync(join(inputRoot, "verify-input", "test.txt"), "utf8"), "entrée attestée\n");
     writeFileSync(join(inputRoot, "verify-input", "generated.txt"), "sortie simulée\n");
   };
-  cleanupProbe = () => assert.equal(existsSync(inputRoot), false);
+  cleanupProbe = () => assert.equal(existsSync(inputRoot), true);
   cleanProbe = () => assert.equal(existsSync(inputRoot), false);
   const result = await runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.test", verificationInput: true });
   assert.equal(result.ok, true);
@@ -289,10 +292,11 @@ test("une liaison daemon refusée précède toute préparation d'entrée", async
   assert.equal(calls.at(-1), "release");
 });
 
-test("une cage dont le nettoyage échoue ne rend ni reçu ni copie réutilisable", async () => {
+test("une cage dont le nettoyage échoue conserve la copie privée pour réconciliation", async () => {
   resetScenario(); patchFailure = "success"; cleanupFailure = new Error("résidu Docker observé");
   await assert.rejects(runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.test", verificationInput: true }), /NON PROUVÉE.*résidu Docker/);
-  assert.equal(existsSync(inputRoot), false);
+  assert.equal(existsSync(inputRoot), true);
+  rmSync(inputRoot, { recursive: true }); // nettoyage du double de test uniquement
   assert.equal(calls.includes("clean"), false);
   assert.equal(calls.at(-1), "release");
 });
@@ -330,4 +334,71 @@ for (const failure of ["apply", "commit"]) {
     }
   });
 }
+
+test("l'annulation reste annulée même avec exit zéro", async () => {
+  resetScenario(); abortExitZero = true;
+  const result = await runWorkspaceCommandInSandbox({ repoPathCanonical: root, commandKey: "npm.build" });
+  assert.equal(result.exitCode, 0); assert.equal(result.cancelled, true); assert.equal(result.ok, false);
+});
+
+test("journal progressif UTF-8 intact et borné, observateur défaillant contenu", async () => {
+  resetScenario(); patchFailure = "success";
+  const chunks: string[] = [];
+  outputProbe = (child) => {
+    const out = (child as EventEmitter & { stdout: EventEmitter }).stdout;
+    out.emit("data", Buffer.from([0xc3])); out.emit("data", Buffer.from([0xa9]));
+    assert.deepEqual(chunks, ["é"], "journal disponible avant fermeture");
+    out.emit("data", Buffer.from("surplus"));
+  };
+  const result = await _internals.runDocker(["run", "test"], 1000, undefined, undefined, 2, undefined, { onStdout: (text) => chunks.push(text) });
+  assert.equal(result.stdout, "é"); assert.equal(result.stdoutTruncated, true);
+  outputProbe = (child) => (child as EventEmitter & { stderr: EventEmitter }).stderr.emit("data", Buffer.from("erreur"));
+  const failed = await _internals.runDocker(["run", "test"], 1000, undefined, undefined, undefined, undefined, { onStderr: () => { throw new Error("journal indisponible"); } });
+  assert.equal(failed.ok, false); assert.equal(failed.outputObserverFailed, true);
+});
+
+test("export seulement après extinction, copie supprimée avant markClean", async () => {
+  resetScenario(); patchFailure = "success";
+  mkdirSync(join(inputRepo, "dist"), { recursive: true }); writeFileSync(join(inputRepo, "dist/index.html"), "ancienne sortie");
+  spawnProbe = () => assert.equal(existsSync(join(inputRoot, "verify-input/dist")), false, "ancienne sortie exclue");
+  cleanupProbe = () => {
+    mkdirSync(join(inputRoot, "verify-input/dist"));
+    writeFileSync(join(inputRoot, "verify-input/dist/index.html"), "après extinction");
+  };
+  cleanProbe = () => assert.equal(existsSync(inputRoot), false);
+  const result = await runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.build", verificationInput: true, staticArtifact: true });
+  assert.equal(result.staticArtifact?.files[0].content.toString(), "après extinction");
+  assert.equal(readFileSync(join(inputRepo, "dist/index.html"), "utf8"), "ancienne sortie");
+});
+
+test("échec commande ou annulation tardive ne collectent aucune sortie", async () => {
+  for (const cancel of [false, true]) {
+    resetScenario(); patchFailure = cancel ? "success" : "build";
+    // Le double classe npm sans opération git comme undefined : forcer un abort pour le premier cas.
+    if (!cancel) patchFailure = null;
+    if (cancel) cleanupProbe = () => controller.abort();
+    const result = await runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.build", verificationInput: true, staticArtifact: true });
+    assert.equal(result.ok, false); assert.equal(result.staticArtifact, undefined); assert.equal(existsSync(inputRoot), false);
+  }
+});
+
+test("export refusé nettoie la copie et conserve la cause ; markClean échoué ne rend rien", async () => {
+  resetScenario(); patchFailure = "success";
+  await assert.rejects(runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.build", verificationInput: true, staticArtifact: true }), /ENOENT/);
+  assert.equal(existsSync(inputRoot), false); assert.ok(calls.includes("clean"));
+  resetScenario(); patchFailure = "success";
+  cleanupProbe = () => { mkdirSync(join(inputRoot, "verify-input/dist")); writeFileSync(join(inputRoot, "verify-input/dist/index.html"), "ok"); };
+  cleanProbe = () => { throw new Error("journal non scellé"); };
+  await assert.rejects(runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.build", verificationInput: true, staticArtifact: true }), /NON PROUVÉE.*journal non scellé/);
+  assert.equal(existsSync(inputRoot), false); assert.equal(calls.at(-1), "release");
+});
+
+test("un export sans copie, hors build ou avec egress est refusé avant ressources", async () => {
+  for (const options of [{}, { verificationInput: true, commandKey: "npm.test" }, { verificationInput: true, egress: {} }]) {
+    resetScenario();
+    await assert.rejects(runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.build", staticArtifact: true, ...options } as Parameters<typeof runWorkspaceCommandInSandbox>[0]), /privé sans egress/);
+    assert.deepEqual(calls, []);
+  }
+});
+
 }

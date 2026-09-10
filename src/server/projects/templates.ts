@@ -46,42 +46,46 @@ function slugify(name: string): string {
 // ---------------------------------------------------------------------------
 // a) web-vitrine
 // ---------------------------------------------------------------------------
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+}
+
+/** Recette native fixe ; aucune valeur utilisateur dans le script exécuté. */
+export function staticSiteFiles(inputs: Record<string, unknown>): Array<[string, string]> {
+    const name = escapeHtml(inputs.name ?? "Mon site");
+    const desc = escapeHtml(inputs.description);
+    const domain = escapeHtml(inputs.domain);
+    const dir = slugify(String(inputs.name ?? "site"));
+    const files: Array<[string, string]> = [
+      ["package.json", JSON.stringify({ name: dir, version: "0.1.0", private: true, scripts: { build: "node build.mjs" } }, null, 2)],
+      ["index.html", `<!DOCTYPE html>
+<html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${name}</title><link rel="stylesheet" href="styles.css"></head>
+<body><header><span class="brand">${name}</span><span class="tag">Bienvenue</span></header><main><p class="eyebrow">Une idée. Un projet.</p><h1>${name}</h1><p class="description">${desc}</p>${domain ? `<p class="domain">${domain}</p>` : ""}<a class="button" href="#projet">Découvrir le projet</a><section id="projet"><h2>Construisons la suite.</h2><p>Cette page est le point de départ de votre projet. Ses fichiers restent modifiables et exportables.</p></section></main><footer>${name}</footer></body></html>`],
+      ["styles.css", `:root{font-family:system-ui,sans-serif;color:#172c29;background:#f4f1e8}*{box-sizing:border-box}body{margin:0}header,main,footer{max-width:1080px;margin:auto;padding:32px}header{display:flex;justify-content:space-between;border-bottom:1px solid #d3d8cc}.brand{font-weight:750}.tag,.eyebrow{text-transform:uppercase;letter-spacing:.15em;font-size:.75rem}.tag{color:#506860}main{padding-top:100px}h1{font-size:clamp(2.8rem,8vw,6rem);line-height:1.03;letter-spacing:-.055em;overflow-wrap:anywhere;max-width:900px}p{line-height:1.7}.description{font-size:1.3rem;max-width:680px;white-space:pre-wrap;overflow-wrap:anywhere}.domain{color:#506860}.button{display:inline-block;color:white;background:#214f42;padding:16px 26px;border-radius:8px;text-decoration:none;margin:24px 0}section{margin-top:100px;padding:32px;background:#e5e8db;border-radius:16px}footer{margin-top:60px;color:#506860}@media(max-width:600px){header,main,footer{padding:24px}main{padding-top:56px}section{margin-top:56px}}`],
+      ["build.mjs", `import { mkdirSync, copyFileSync, statSync } from "node:fs";
+mkdirSync("dist", { recursive: true });
+for (const file of ["index.html", "styles.css"]) copyFileSync(file, "dist/" + file);
+if (!statSync("dist/index.html").isFile()) throw new Error("Page absente");
+process.stdout.write("Site construit : page et styles disponibles.\\n");
+`],
+    ];
+  return files;
+}
+
 const webVitrine: ProjectTemplate = {
   id: "web-vitrine",
   name: "Site web vitrine",
-  description: "Scaffold Astro/Vite static, page d'accueil, commit + PR.",
+  description: "Prépare un site statique modifiable, prêt à construire et à prévisualiser dans Boby.",
   category: "web",
   ask_for: [
-    { name: "name", label: "Nom du projet", type: "text", required: true },
     { name: "description", label: "Description / pitch", type: "textarea", required: true },
     { name: "domain", label: "Domaine visé (optionnel)", type: "text", required: false },
   ],
   generate_workflow(inputs): WorkflowStepSpec[] {
-    const name = String(inputs.name ?? "site");
-    const desc = String(inputs.description ?? "");
-    const domain = String(inputs.domain ?? "");
-    const dir = slugify(name);
-    return [
-      step(0, "filesystem.create_directory", "Crée le dossier projet", { path: dir }),
-      step(1, "filesystem.write_file", "Écrit package.json", {
-        path: `${dir}/package.json`,
-        content: JSON.stringify({ name: dir, version: "0.1.0", private: true, scripts: { build: "echo 'build placeholder'" } }, null, 2),
-      }, [0]),
-      step(2, "filesystem.write_file", "Écrit la page d'accueil", {
-        path: `${dir}/index.html`,
-        content: `<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="UTF-8">\n<title>${name}</title>\n</head>\n<body>\n<h1>${name}</h1>\n<p>${desc}</p>\n${domain ? `<p>Domaine : ${domain}</p>` : ""}\n</body>\n</html>`,
-      }, [0, 1]),
-      step(3, "git.commit", "Commit initial", {
-        cwd: dir,
-        message: `feat: scaffold ${name}`,
-        files: ["package.json", "index.html"],
-      }, [2]),
-      step(4, "gh.create_pr", "Ouvre une PR GitHub", {
-        cwd: dir,
-        title: `feat: ${name}`,
-        body: desc,
-      }, [3], true),
-    ];
+    const dir = slugify(String(inputs.name ?? "site"));
+    return [step(0, "filesystem.create_directory", "Crée le dossier projet", { path: dir }),
+      ...staticSiteFiles(inputs).map(([file, content], index) => step(index + 1, "filesystem.write_file", `Prépare ${file}`,
+        { path: `${dir}/${file}`, content }, [index]))];
   },
 };
 

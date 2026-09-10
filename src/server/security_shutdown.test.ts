@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { awaitShutdownQuiescence } from "./security_shutdown.ts";
+import { awaitShutdownQuiescence, awaitAllShutdownDrains } from "./security_shutdown.ts";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
@@ -53,6 +53,44 @@ test("le shutdown normal conserve sa deadline", async () => {
     }),
     /deadline/,
   );
+});
+
+for (const rejected of ["sandbox", "executor"]) {
+  test(`une panne ${rejected} attend aussi l'autre drain avant de propager son erreur`, async () => {
+    const pending = deferred(); let settled = false; let deadlineCalls = 0;
+    const failure = new Error(`panne ${rejected}`);
+    const shutdown = awaitShutdownQuiescence({
+      securityTaint: true, stopTasks: [],
+      awaitSandboxDrain: () => rejected === "sandbox" ? Promise.reject(failure) : pending.promise,
+      awaitExecutorDrain: () => rejected === "executor" ? Promise.reject(failure) : pending.promise,
+      activeSandboxCount: () => 0, activeExecutorCount: () => 0,
+      deadline: async () => { deadlineCalls++; throw new Error("deadline interdite"); },
+    });
+    const observed = shutdown.then(() => { settled = true; return null; }, (error) => { settled = true; return error; });
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(settled, false, "une panne n'autorise pas à quitter une autre tâche encore active");
+    } finally { pending.resolve(); }
+    const error = await observed;
+    assert.ok(error instanceof AggregateError); assert.deepEqual(error.errors, [failure]); assert.equal(deadlineCalls, 0);
+  });
+}
+
+test("les drains imbriqués conservent toutes les erreurs, y compris un lancement synchrone en échec", async () => {
+  const pending = deferred(); let settled = false; let invoked = 0;
+  const first = new Error("lancement"), second = new Error("persistance");
+  const observed = awaitAllShutdownDrains([
+    () => { throw first; },
+    () => awaitAllShutdownDrains([async () => { throw second; }, () => { invoked++; return pending.promise; }]),
+  ]).then(() => { settled = true; return null; }, (error) => { settled = true; return error; });
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false); assert.equal(invoked, 1);
+  } finally { pending.resolve(); }
+  const error = await observed;
+  assert.ok(error instanceof AggregateError); assert.equal(error.errors[0], first);
+  assert.ok(error.errors[1] instanceof AggregateError); assert.deepEqual(error.errors[1].errors, [second]);
+  assert.match(String(error), /lancement/); assert.match(String(error), /persistance/);
 });
 
 test("un compteur non nul après les drains interdit la sortie propre", async () => {

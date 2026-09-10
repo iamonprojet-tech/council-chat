@@ -23,6 +23,7 @@ import {
   createPatchProposal,
   createProject,
   decidePatchProposal,
+  db,
   decideWorkOrder,
   getAuthSession,
   getConversation,
@@ -96,6 +97,8 @@ import { normalizeApprovalDecision } from "./approval_decision.ts";
 import { registerEditorRoutes } from "./editor/routes.ts";
 import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
+import { ProjectBuildCoordinator } from "./projects/builds.ts";
+import { registerProjectBuildRoutes, STATIC_PREVIEW_CSP } from "./projects/build_routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
 import { quarantineJobDecision, quarantineOrphanWorktree } from "./jobs/worktree.ts";
@@ -503,6 +506,7 @@ export interface BuildAppOptions {
 }
 
 export interface BuiltApp {
+  projectBuilds: ProjectBuildCoordinator;
   app: FastifyInstance;
   broadcast: (event: ServerEvent) => void;
   clients: Set<WebSocket>;
@@ -693,14 +697,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     //   distante (les 41 icon_url du catalogue sont des emoji, icônes/manifest/médias
     //   sont en 'self'). 'data:' et 'blob:' conservés : ils n'émettent aucune requête.
     // - style-src 'unsafe-inline' CONSERVÉ volontairement (le retirer casserait les styles inline).
+    const staticPreview = (_req.routeOptions.config as { bobyStaticPreview?: boolean }).bobyStaticPreview === true;
     reply.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      staticPreview ? STATIC_PREVIEW_CSP : "default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
     reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
-    reply.header("X-Frame-Options", "DENY");
+    reply.header("X-Frame-Options", staticPreview ? "SAMEORIGIN" : "DENY");
     reply.header("X-Content-Type-Options", "nosniff");
-    reply.header("Referrer-Policy", "same-origin");
+    reply.header("Referrer-Policy", staticPreview ? "no-referrer" : "same-origin");
     reply.header(
       "Permissions-Policy",
       "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
@@ -1474,11 +1479,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // Provisioning workspace : mkdir + git init + realpath check.
     let repoPath: string;
     try {
-      repoPath = await ensureRepoExists(slug);
+      repoPath = await ensureRepoExists(slug, true);
     } catch (err) {
       if (err instanceof PathTraversalError) {
         return reply.code(400).send({ error: "path traversal détecté", detail: err.message });
       }
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return reply.code(409).send({ error: "Dossier de projet déjà réservé.", slug });
       return reply.code(500).send({
         error: "provisioning workspace échoué",
         detail: err instanceof Error ? err.message : String(err),
@@ -1744,6 +1750,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!patch) return reply.code(404).send({ error: "Patch introuvable" });
     const project = getProject(patch.project_id);
     if (!project) return reply.code(404).send({ error: "Projet introuvable" });
+    // Un onglet récent ne doit jamais convertir une récupération en application legacy.
+    // Les reçus de la version suivante sont opaques : leur présence ferme cet ancien moteur.
+    if (Object.hasOwn(req.body ?? {}, "reconcileOnly") || Object.hasOwn(req.body ?? {}, "expectedPreviousApplicationId") ||
+        (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='patch_applications'").get() &&
+         db.prepare("SELECT 1 FROM patch_applications LIMIT 1").get())) {
+      return reply.code(409).send({ ok: false, code: "PATCH_PROTOCOL_REQUIRES_NEWER_VERSION",
+        error: "Cette version ne peut pas appliquer les modifications conservées par la version suivante. Reprenez la version compatible." });
+    }
     const { commitMessage, allowFlaggedDiff, allowBlockedVerdict } = (req.body ?? {}) as {
       commitMessage?: string;
       allowFlaggedDiff?: boolean;
@@ -2553,6 +2567,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMarketplaceRoutes(app);
   // PR-B v0.96 — Project lifecycle + templates (Kimi)
   registerProjectLifecycleRoutes(app);
+  const projectBuilds = new ProjectBuildCoordinator();
+  registerProjectBuildRoutes(app, projectBuilds);
+  app.addHook("onClose", async () => { await projectBuilds.close(); });
   // PR-ROCKET v0.95.0 — Autonomy daemon (scan health/logs/PRs → propose workflows pending_approval)
   // Default OPT-IN : ne démarre que si setting "autonomy.daemon.enabled" = true.
   registerAutonomyRoutes(app);
@@ -2718,6 +2735,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     broadcast,
     clients,
     discussionControllers,
+    projectBuilds,
     buildHash: BUILD_HASH,
     port: PORT,
     pruneRateBuckets,

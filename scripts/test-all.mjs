@@ -160,7 +160,7 @@ const DOCKER_TEST_DIRS = [
 // vivent dans un dossier distinct pour que les suites historiques du même
 // domaine continuent de prouver le fail-closed « Docker indisponible ».
 const LIVE_EXPECTED_TEST_COUNTS = new Map([
-  ["src/server/jobs/live", 15],
+  ["src/server/jobs/live", 17],
   ["src/server/live", 4],
 ]);
 const LIVE_SANDBOX_TEST_DIRS = [...LIVE_EXPECTED_TEST_COUNTS.keys()];

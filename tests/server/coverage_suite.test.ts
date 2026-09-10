@@ -26,6 +26,7 @@ function stubSuite(results: Array<{ status: number | null; signal?: string | nul
     stdio: "ignore",
     sourceEnv: {
       PATH: "/usr/bin:/bin",
+      NODE_V8_COVERAGE: "/tmp/lab/native-v8",
       TMPDIR: "/tmp/hôte",
       DOCKER_HOST: "unix:///run/user/1000/boby-build-test/nonce/docker.sock",
       BOBY_SHELL_COVERAGE_IMAGE: "sha256:" + "3".repeat(64),
@@ -112,6 +113,9 @@ test("runCoverageSuite enchaîne les sept campagnes dans un environnement assain
   ]);
   assert.deepEqual(calls[5].args, ["scripts/python-coverage-runner.py", "--out", OPTIONS.pythonReport]);
   assert.deepEqual(calls[6].args, ["scripts/shell-coverage-runner.mjs", "--out", OPTIONS.shellReport]);
+  assert.equal(calls[4].env.NODE_V8_COVERAGE, "", "le loader instrumenté ne doit pas écrire dans le c8 natif");
+  assert.equal(calls[1].env.NODE_V8_COVERAGE, "/tmp/lab/native-v8");
+  assert.equal(calls[3].env.NODE_V8_COVERAGE, "/tmp/lab/native-v8");
   for (const call of calls) {
     assert.equal(call.env.BOBY_E2E_COVERAGE_FILE, OPTIONS.uiReport);
     assert.equal(call.env.HOME, OPTIONS.home);

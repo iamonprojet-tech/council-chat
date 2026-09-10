@@ -3,7 +3,7 @@
 
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -158,7 +158,7 @@ describe("assertUnderProjectsRoot (anti path-traversal)", () => {
     const ok = join(PROJECTS_ROOT, "valid", "repo");
     // mkdir pour que realpath fonctionne
     execFileSync("mkdir", ["-p", ok]);
-    assert.doesNotThrow(() => assertUnderProjectsRoot(ok));
+    assert.doesNotThrow(() => assertUnderProjectsRoot(realpathSync(ok)));
   });
 
   it("rejette un chemin hors root", () => {

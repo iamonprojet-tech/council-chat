@@ -332,7 +332,8 @@ export function validateIstanbulItem(item, label) {
     if (!Number.isInteger(count) || count < 0) {
       throw new DiffCoverageError(`${label}.f.${id}: compteur invalide`, "INVALID_COVERAGE_COUNTER");
     }
-    regions.push({ kind: "function", group: `function:${id}`, span: normalized, hits: count });
+    regions.push({ kind: "function", group: `function:${id}`, span: normalized, hits: count,
+      functionName: typeof functionMap[id].name === "string" ? functionMap[id].name : "" });
   }
   return regions;
 }
@@ -718,6 +719,19 @@ function tokenBetween(tokens, leftEnd, rightStart, labels) {
     (labels.includes(token.type?.label) || labels.includes(token.value)));
 }
 
+function collectStaticImportOnlyLines(ast) {
+  const imports = new Set();
+  const other = new Set();
+  for (const node of [...ast.program.directives, ...ast.program.body]) {
+    const runtimeImport = node.type === "ImportDeclaration" && node.importKind !== "type" &&
+      (node.specifiers.length === 0 || node.specifiers.some((item) => item.importKind !== "type"));
+    const target = runtimeImport ? imports : other;
+    for (let line = node.loc.start.line; line <= node.loc.end.line; line += 1) target.add(line);
+  }
+  for (const line of other) imports.delete(line);
+  return imports;
+}
+
 function collectExtraRuntimeRanges(ast) {
   const ranges = [];
   const add = (node) => {
@@ -1084,6 +1098,7 @@ function runtimeSourceModel(source, filename, seedRegions) {
   return {
     lines,
     continuationLines,
+    staticImportOnlyLines: collectStaticImportOnlyLines(ast),
     functionSpans: collectFunctionLineSpans(ast, lines),
     generatorBodyLines: collectGeneratorBodyLines(ast, lines),
     shortCircuitRules: collectShortCircuitRules(ast, ast.tokens, lines),
@@ -1216,6 +1231,13 @@ function mostSpecificRegionHit(line, regions) {
 
 function c8LineHit(line, canonicalRegions, candidateRegions) {
   const model = canonicalRegions?.runtimeModel;
+  // Un loader peut servir le code instrumenté sous l'URL du fichier original.
+  // La fonction cov_* remappée crédite alors des actions jamais exécutées.
+  // Ce candidat entier ne peut attester que le chargement d'un import statique
+  // seul sur sa ligne ; les actions exigent leur couverture source attribuée.
+  const transformed = candidateRegions.some((region) =>
+    region.kind === "function" && /^cov_[A-Za-z0-9_$]+$/.test(region.functionName));
+  if (transformed && !model?.staticImportOnlyLines?.has(line)) return 0;
   // V8/c8 crédite l'appel d'un générateur dès la création de l'itérateur,
   // même si le corps n'est jamais entré (`.next()` absent). Ce rapport ne peut
   // donc pas prouver une ligne du corps d'un générateur. Un rapport Istanbul

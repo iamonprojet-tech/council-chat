@@ -24,11 +24,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { StringDecoder } from "node:string_decoder";
 import { getSetting } from "../db.ts";
 import { WORKSPACE_IMAGE_NAME, getSandboxStatus } from "./guards.ts";
 import { makeWriteConfig, setupEgressNet, type EgressHandle, type EgressTarget } from "./egress_net.ts";
 import { dataPath } from "../data_root.ts";
 import { prepareVerificationInput } from "./verification_input.ts";
+import { collectStaticArtifact, type StaticArtifact } from "./static_artifact.ts";
 import {
   acquireSandboxLifecycleLease,
   strictCleanupSandboxRun,
@@ -78,6 +80,11 @@ const MEMORY_LIMIT = "512m";
 const CPUS_LIMIT = "1.0";
 const PIDS_LIMIT = "256";
 
+export interface WorkspaceOutputObservers {
+  onStdout?: (chunk: string) => void;
+  onStderr?: (chunk: string) => void;
+}
+
 export interface SandboxRunResult {
   ok: boolean;
   exitCode: number | null;
@@ -90,6 +97,9 @@ export interface SandboxRunResult {
   durationMs: number;
   /** Identité de la copie privée effectivement présentée à la commande de vérification. */
   contentIdentity?: string;
+  cancelled?: boolean;
+  outputObserverFailed?: boolean;
+  staticArtifact?: StaticArtifact;
 }
 
 export class SandboxNotReadyError extends Error {
@@ -233,7 +243,7 @@ function buildBaseRunArgs(repoPathCanonical: string, extraEnv: string[] = [], eg
  * avoir passé assertWriteAllowed avant (writeEnabled=true et repo
  * canonique). Si la sandbox n'est plus prête (race), throw.
  */
-export interface RunInSandboxInput {
+export interface RunInSandboxInput extends WorkspaceOutputObservers {
   repoPathCanonical: string;
   commandKey: string;
   timeoutMs?: number;
@@ -249,11 +259,16 @@ export interface RunInSandboxInput {
   runId?: string;
   /** Vérification : copie privée sous bail, sans écriture de la cage dans le workspace source. */
   verificationInput?: boolean;
+  /** Export fixe dist, uniquement npm.build dans une copie attestée. */
+  staticArtifact?: boolean;
 }
 
 export async function runWorkspaceCommandInSandbox(
   input: RunInSandboxInput,
 ): Promise<SandboxRunResult> {
+  if (input.staticArtifact && (!input.verificationInput || input.commandKey !== "npm.build" || input.egress)) {
+    throw new Error("artefact : npm.build privé sans egress requis");
+  }
   if (!isWorkspaceSandboxReady()) {
     throw new SandboxNotReadyError("isWorkspaceSandboxReady=false", { ...getSandboxStatus() });
   }
@@ -284,7 +299,7 @@ export async function runWorkspaceCommandInSandbox(
     const baseArgs = buildBaseRunArgs(input.repoPathCanonical, extraEnv, network);
     const fullArgs = [...baseArgs, ...labelArgs, WORKSPACE_IMAGE_NAME, ...argv];
     return await runDockerSousBail(input.repoPathCanonical, fullArgs, input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      undefined, input.signal, MAX_OUTPUT_BYTES, input.verificationInput ?? false);
+      undefined, input.signal, MAX_OUTPUT_BYTES, input.verificationInput ?? false, input, input.staticArtifact ?? false);
   } finally {
     handle?.teardown(); // détruit réseaux+sidecar+config même sur erreur/timeout
   }
@@ -361,6 +376,8 @@ async function runDockerSousBail(
   signal?: AbortSignal,
   maxOutputBytes = MAX_OUTPUT_BYTES,
   verificationInput = false,
+  observers: WorkspaceOutputObservers = {},
+  exportStatic = false,
 ): Promise<SandboxRunResult> {
   let lease: SandboxLifecycleLease;
   try {
@@ -376,7 +393,7 @@ async function runDockerSousBail(
         { ...getSandboxStatus() },
       );
     }
-    return runDocker(args, timeoutMs, stdinData, signal, maxOutputBytes);
+    return runDocker(args, timeoutMs, stdinData, signal, maxOutputBytes, undefined, observers);
   }
   // Porteur d'objet : l'affectation a lieu dans une closure, l'analyse de flux de
   // TypeScript ne la suit pas sur une variable simple.
@@ -386,14 +403,14 @@ async function runDockerSousBail(
   try {
     lease.bindDaemon(runDockerSync);
     if (verificationInput) {
-      input = prepareVerificationInput(worktreePath, racinesRuntime().resultRoot, lease.runId);
+      input = prepareVerificationInput(worktreePath, racinesRuntime().resultRoot, lease.runId, exportStatic);
       const sourceMount = `--mount=type=bind,source=${worktreePath},target=/workspace`;
       const inputMount = `--mount=type=bind,source=${input.path},target=/workspace`;
       args = args.map((arg) => arg === sourceMount ? inputMount : arg);
     }
     const nommes = identiteDuBail(args, lease);
     await lease.runDockerCommandAsync(nommes, async () => {
-      const r = await runDocker(nommes, timeoutMs, stdinData, lease.signal, maxOutputBytes, lease);
+      const r = await runDocker(nommes, timeoutMs, stdinData, lease.signal, maxOutputBytes, lease, observers);
       observe.valeur = input ? { ...r, contentIdentity: input.contentIdentity } : r;
       return {
         status: r.exitCode,
@@ -417,15 +434,19 @@ async function runDockerSousBail(
   // Une disparition non prouvée est désormais un ÉCHEC de l'appel.
   let erreurNettoyage: unknown = null;
   try {
-    input?.cleanup();
-    input = null;
+    // Aucune lecture/export de sortie tant que la disparition de la cage n'est pas prouvée.
     strictCleanupSandboxRun(lease.runId, lease.ownerId,
       (cleanupArgs) => lease.runDockerCommand(cleanupArgs, runDockerSync));
+    if (erreurCorps === null && observe.valeur?.ok && !lease.signal.aborted && exportStatic && input) {
+      try { observe.valeur.staticArtifact = collectStaticArtifact(input.path); }
+      catch (error) { erreurCorps = error; }
+    }
+    input?.cleanup();
+    input = null;
     lease.markClean();
   } catch (e) {
+    // Sans quiescence, conserver entrée + journal pour la réconciliation ; ne rien publier.
     erreurNettoyage = e;
-  } finally {
-    try { input?.cleanup(); } catch (e) { erreurNettoyage ??= e; }
   }
   lease.release();
 
@@ -438,7 +459,9 @@ async function runDockerSousBail(
       { ...getSandboxStatus(), runId: lease.runId },
     );
   }
-  return observe.valeur as SandboxRunResult;
+  const result = observe.valeur as SandboxRunResult;
+  if (lease.signal.aborted) return { ...result, ok: false, cancelled: true, staticArtifact: undefined };
+  return result;
 }
 
 /**
@@ -675,6 +698,7 @@ function runDocker(
   signal?: AbortSignal,
   maxOutputBytes = MAX_OUTPUT_BYTES,
   lease?: SandboxLifecycleLease,
+  observers: WorkspaceOutputObservers = {},
 ): Promise<SandboxRunResult> {
   // 1. Allouer le cidfile DANS un tmp dir 0700, fichier qui n'existe pas
   //    encore (docker --cidfile refuse un fichier existant — c'est lui qui
@@ -716,15 +740,28 @@ function runDocker(
       child.stdin.end();
     }
 
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
     let stdoutBuf = "";
     let stderrBuf = "";
     let stdoutTruncated = false;
     let stderrTruncated = false;
     let timedOut = false;
+    let cancelled = false;
+    let outputObserverFailed = false;
+    let controlFailed = false;
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let killTimer: NodeJS.Timeout | null = null;
     let resolved = false;
 
     function finish(result: SandboxRunResult): void {
+      const stdoutTail = stdoutDecoder.end();
+      const stderrTail = stderrDecoder.end();
+      if (stdoutTail) { result.stdout += stdoutTail; notify(observers.onStdout, stdoutTail); }
+      if (stderrTail) { result.stderr += stderrTail; notify(observers.onStderr, stderrTail); }
+      result.outputObserverFailed = outputObserverFailed;
+      if (outputObserverFailed) result.ok = false;
       if (resolved) return;
       resolved = true;
       try { signal?.removeEventListener("abort", onAbort); } catch { /* */ }
@@ -749,8 +786,10 @@ function runDocker(
       const kill = (commandArgs: string[]) => spawnSync("docker", commandArgs, {
         env: dockerEnv, timeout: 5_000, encoding: "utf8", stdio: "ignore",
       });
-      if (lease) lease.runDockerCommand(killArgs, kill);
-      else kill(killArgs);
+      try {
+        if (lease) lease.runDockerCommand(killArgs, kill);
+        else kill(killArgs);
+      } catch { controlFailed = true; } // Le client reste annulable ; le cleanup sous bail tranche ensuite.
     }
 
     const timer = setTimeout(() => {
@@ -769,6 +808,7 @@ function runDocker(
     // on tue le CONTAINER côté daemon, pas juste le client (sinon il survit).
     // Corrige la régression d'annulation du verify isolé (audit Codex P2).
     const onAbort = (): void => {
+      cancelled = true;
       dockerKillContainer("SIGTERM");
       try { child.kill("SIGTERM"); } catch { /* */ }
       if (!killTimer) {
@@ -783,22 +823,23 @@ function runDocker(
       else signal.addEventListener("abort", onAbort, { once: true });
     }
 
+    const notify = (observer: ((chunk: string) => void) | undefined, text: string): void => {
+      try { observer?.(text); } catch { outputObserverFailed = true; }
+    };
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdoutBuf.length >= maxOutputBytes) {
-        stdoutTruncated = true;
-        return;
-      }
-      const room = maxOutputBytes - stdoutBuf.length;
-      stdoutBuf += chunk.toString("utf8", 0, Math.min(chunk.length, room));
+      const room = Math.max(0, maxOutputBytes - stdoutBytes);
+      const text = stdoutDecoder.write(chunk.subarray(0, room));
+      stdoutBuf += text;
+      stdoutBytes += Math.min(chunk.length, room);
+      if (text) notify(observers.onStdout, text);
       if (chunk.length > room) stdoutTruncated = true;
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderrBuf.length >= maxOutputBytes) {
-        stderrTruncated = true;
-        return;
-      }
-      const room = maxOutputBytes - stderrBuf.length;
-      stderrBuf += chunk.toString("utf8", 0, Math.min(chunk.length, room));
+      const room = Math.max(0, maxOutputBytes - stderrBytes);
+      const text = stderrDecoder.write(chunk.subarray(0, room));
+      stderrBuf += text;
+      stderrBytes += Math.min(chunk.length, room);
+      if (text) notify(observers.onStderr, text);
       if (chunk.length > room) stderrTruncated = true;
     });
 
@@ -807,7 +848,9 @@ function runDocker(
       if (killTimer) clearTimeout(killTimer);
       const durationMs = Date.now() - t0;
       finish({
-        ok: code === 0 && !timedOut,
+        ok: code === 0 && signal === null && !timedOut && !cancelled && !outputObserverFailed && !controlFailed,
+        cancelled,
+        outputObserverFailed,
         exitCode: typeof code === "number" ? code : null,
         signal,
         timedOut,
@@ -829,6 +872,8 @@ function runDocker(
         timedOut: false,
         stdout: stdoutBuf,
         stderr: `docker spawn error: ${err.message}`,
+        cancelled,
+        outputObserverFailed,
         stdoutTruncated,
         stderrTruncated,
         durationMs: Date.now() - t0,

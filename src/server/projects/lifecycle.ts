@@ -1,5 +1,6 @@
 // PR-B v0.96 — Project lifecycle : launch, status, resume.
 
+import { prepareStaticProject } from "./static_project.ts";
 import { randomUUID } from "node:crypto";
 import {
   db,
@@ -26,7 +27,7 @@ import {
 import { getOrCreateFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { getEngineRunLog, getLatestEngineRunForProject } from "../engine/store.ts";
 
-export type ProjectStatus = "idle" | "planning" | "building" | "review" | "deployed" | "failed" | "cancelled";
+export type ProjectStatus = "idle" | "planning" | "building" | "review" | "deployed" | "completed" | "failed" | "cancelled";
 
 type WorkflowExecutionSummary = {
   ok: boolean;
@@ -41,8 +42,8 @@ type WorkflowExecutionSummary = {
  */
 export function projectStatusForWorkflowResult(result: WorkflowExecutionSummary): ProjectStatus {
   // `execute()` peut répondre ok=true avec status=running lors d'un second
-  // appel concurrent (no-op). Seul l'état terminal DONE prouve le déploiement.
-  if (result.workflow.status === "done") return "deployed";
+  // appel concurrent (no-op). Un workflow terminé ne prouve pas un déploiement.
+  if (result.workflow.status === "done") return "completed";
   if (
     result.needs_human ||
     result.workflow.status === "paused" ||
@@ -150,6 +151,8 @@ export async function launchProject(input: LaunchProjectInput): Promise<LaunchPr
   if (!template) {
     return { ok: false, error: `template_id inconnu : ${input.template_id}` };
   }
+
+  if (template.id === "web-vitrine") return prepareStaticProject(input);
 
   // 1. Génère le DAG
   let dag: WorkflowStepSpec[];
@@ -362,7 +365,7 @@ export function reconcileProjectsAtBoot(): void {
   purgeDanglingWorkflowRefs();
   for (const p of listProjects(false)) {
     if (!p.last_workflow_id) {
-      if (p.status === "building" || p.status === "review") {
+      if (p.status === "building" || p.status === "review" || (p.template_id === "web-vitrine" && p.status === "planning")) {
         updateProject(p.id, { status: "failed" });
       }
       continue;
@@ -375,7 +378,7 @@ export function reconcileProjectsAtBoot(): void {
       continue;
     }
     if (wf.status === "done") {
-      updateProject(p.id, { status: "deployed" });
+      updateProject(p.id, { status: "completed" });
     } else if (wf.status === "failed") {
       updateProject(p.id, { status: "failed" });
     } else if (wf.status === "cancelled" || wf.status === "expired") {

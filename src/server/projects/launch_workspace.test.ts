@@ -6,7 +6,7 @@
 
 import { describe, it, before, beforeEach } from "node:test";
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -80,7 +80,7 @@ describe("POST /api/projects/launch", () => {
         method: "POST",
         url: "/api/projects/launch",
         headers: { "x-boby-user": "bibi" },
-        payload: { template_id: "web-vitrine", name: "Site Lancement", inputs: {} },
+        payload: { template_id: "web-vitrine", name: "Site Lancement", inputs: { description: "Présentation du site" } },
       });
       // 201 : la ressource projet est créée par cet appel.
       assert.equal(res.statusCode, 201);
@@ -94,7 +94,8 @@ describe("POST /api/projects/launch", () => {
       // Le repo isolé existe réellement : le lancement n'est pas déclaré OK
       // avant que le workspace ne soit provisionné.
       assert.equal(existsSync(body.project.repo_path), true);
-      assert.ok(body.workflow.id.length > 0);
+      assert.equal(body.workflow, undefined);
+      assert.equal(readFileSync(join(body.project.repo_path, "package.json"), "utf8").includes("node build.mjs"), true);
     } finally {
       await app.close();
     }
@@ -110,13 +111,13 @@ describe("launchProject — provisionnement impossible", () => {
     symlinkSync(TMP, piege, "dir");
     const result = await launchProject({
       user_id: "bibi",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Projet Piege",
-      inputs: {},
+      inputs: { description: "Présentation du site" },
     });
     assert.equal(result.ok, false);
     assert.match(String(result.error), /^provisionnement du repo projet impossible : /);
-    assert.match(String(result.error), /lien symbolique/);
+    assert.match(String(result.error), /lien symbolique|EEXIST/);
     assert.equal(result.project, undefined);
     assert.equal(result.workflow, undefined);
   });

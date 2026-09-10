@@ -17,7 +17,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 function tempRoot(prefix: string): string {
-  const root = mkdtempSync(join(tmpdir(), prefix));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   scratch.push(root);
   return root;
 }
@@ -109,6 +109,79 @@ const CHAIN_SOURCE = [
   "",
 ].join("\n");
 const CHAIN_FILE = "src/chain.mjs";
+
+test("une fonction d'instrumentation chargée sous l'URL source ne prouve pas le handler original", () => {
+  const root = tempRoot("boby-transformed-c8-");
+  const filename = join(root, "target.mjs");
+  const source = [
+    "import assert from 'node:assert/strict';",
+    "export function handler() {",
+    "  globalThis.handlerCalls = (globalThis.handlerCalls || 0) + 1;",
+    "  assert.equal(globalThis.handlerCalls, 1);",
+    "}",
+    "export const ready = true;",
+    "",
+  ].join("\n");
+  writeFileSync(filename, source);
+  writeFileSync(join(root, "transformed.mjs"), createCanonicalJavaScriptInstrumenter(filename).instrumentSync(source, filename));
+  writeFileSync(join(root, "loader.mjs"), [
+    "import { registerHooks } from 'node:module';",
+    "import { readFileSync } from 'node:fs';",
+    "const target = new URL('./target.mjs', import.meta.url).href;",
+    "registerHooks({ load(url, context, nextLoad) {",
+    "  if (url !== target) return nextLoad(url, context);",
+    "  return { format: 'module', shortCircuit: true, source: readFileSync(new URL('./transformed.mjs', import.meta.url), 'utf8') };",
+    "} });",
+  ].join("\n"));
+  const canonical = canonicalJavaScriptRegions(source, filename);
+  for (const execute of [false, true]) {
+    const suffix = execute ? "hot" : "cold";
+    writeFileSync(join(root, "driver.mjs"), [
+      "import assert from 'node:assert/strict';",
+      "import { writeFileSync } from 'node:fs';",
+      "import { handler, ready } from './target.mjs';",
+      "assert.equal(ready, true);",
+      execute ? "handler(); assert.equal(globalThis.handlerCalls, 1);" : "assert.equal(globalThis.handlerCalls, undefined);",
+      `writeFileSync('./istanbul-${suffix}.json', JSON.stringify(globalThis.__coverage__));`,
+    ].join("\n"));
+    const run = spawnSync(process.execPath, [
+      C8_BIN, "--all", "--clean=true", "--reporter=json", `--temp-directory=./v8-${suffix}`,
+      `--reports-dir=./rep-${suffix}`, "--include=target.mjs", process.execPath,
+      "--import", "./loader.mjs", "driver.mjs",
+    ], { cwd: root, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    const raw = JSON.parse(readFileSync(join(root, `rep-${suffix}/coverage-final.json`), "utf8"))[filename];
+    assert.ok(Object.values(raw.fnMap).some((fn: any) => /^cov_[A-Za-z0-9_$]+$/.test(fn.name)), "la transformation doit être réellement observée par c8");
+    const attributed = JSON.parse(readFileSync(join(root, `istanbul-${suffix}.json`), "utf8"))[filename];
+    const c8 = { kind: "c8", regions: validateIstanbulItem(raw) };
+    const istanbul = { kind: "istanbul", regions: validateIstanbulItem(attributed) };
+    // Même quand le handler tourne, une carte V8 de code transformé ne prouve
+    // pas ses positions d'origine. Seul le rapport attribué le peut.
+    assert.equal(hitForJavaScriptLine(4, canonical, [c8]), 0, `${suffix}: aucun crédit depuis le code transformé`);
+    assert.equal(hitForJavaScriptLine(4, canonical, [c8, istanbul]) > 0, execute);
+  }
+});
+
+test("l'exception de chargement reste limitée aux lignes d'import statique runtime seules", () => {
+  const source = [
+    "import value from 'value';",                                      // 1
+    "import type { Type } from 'types';",                             // 2
+    "import { type Other } from 'types';",                            // 3
+    "import { runtime, type Shape } from 'mixed';",                    // 4
+    "import 'side-effect';",                                          // 5
+    "import './shared'; globalThis.effect = true;",                    // 6
+    "const lazy = import('./dynamic');",                               // 7
+    "import {",                                                       // 8
+    "  nested",                                                       // 9
+    "} from './multi';",                                              // 10
+  ].join("\n");
+  const model = canonicalJavaScriptRegions(source, "src/import-boundary.ts").runtimeModel;
+  assert.deepEqual([...model.staticImportOnlyLines], [1, 4, 5, 8, 9, 10]);
+  assert.ok(model.lines.has(6), "l'action partagée reste au dénominateur");
+  assert.ok(model.lines.has(7), "l'import dynamique reste au dénominateur");
+  const sharedDirective = canonicalJavaScriptRegions('"use strict"; import "./runtime";\n', "src/directive.mjs").runtimeModel;
+  assert.deepEqual([...sharedDirective.staticImportOnlyLines], [], "une directive partagée interdit l'exception de chargement");
+});
 
 test("E4-01 — une continuation `?.` jamais exécutée n'est plus créditée par le chargement du module", () => {
   const regions = canonicalJavaScriptRegions(CHAIN_SOURCE, CHAIN_FILE);

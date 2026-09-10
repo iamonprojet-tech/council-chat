@@ -5,9 +5,9 @@
 // résolu via realpath et vérifié pour rester sous PROJECTS_ROOT (protection
 // path-traversal).
 //
-// PR2 ne fait JAMAIS de write applicatif (pas d'application de patch, pas
-// d'écriture dans le repo par un agent). git init est la seule opération
-// d'écriture autorisée — au moment de la création du projet.
+// Le bootstrap initialise le dépôt. La recette native peut ensuite versionner
+// ses quatre sources fixes dans ce seul dépôt neuf ; elle n'applique aucun
+// patch d'agent aux fichiers existants de l'utilisateur.
 
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
@@ -19,6 +19,18 @@ import {
 } from "../db.ts";
 
 const execFileP = promisify(execFile);
+
+/** Git de la préparation native : configuration hôte, hooks et signature interactive exclus. */
+export function runWorkspaceBootstrapGit(repoPath: string, args: string[]) {
+  const canonical = assertRealDirectory(repoPath, "repo de préparation");
+  assertUnderProjectsRoot(canonical);
+  return execFileP("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
+    "-c", "init.templateDir=", "-c", "commit.gpgSign=false", ...args], {
+    cwd: canonical, timeout: 5_000,
+    env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent-boby-git-home", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" },
+  });
+}
 
 /**
  * Racine de tous les workspaces. Calculé une fois au module load.
@@ -143,7 +155,7 @@ function assertRealDirectory(path: string, label: string): string {
  * Idempotent : si tout existe déjà, no-op (cas restart serveur).
  * Returns le repo_path canonique (post-realpath) pour stockage DB.
  */
-export async function ensureRepoExists(slug: string): Promise<string> {
+export async function ensureRepoExists(slug: string, exclusive = false): Promise<string> {
   validateSlug(slug);
   mkdirSync(PROJECTS_ROOT, { recursive: true, mode: 0o755 });
   const projectDir = projectDirFor(slug);
@@ -151,7 +163,7 @@ export async function ensureRepoExists(slug: string): Promise<string> {
 
   // 1. Vérifie chaque composant AVANT toute écriture dans le repo. Un dossier
   // de slug précréé comme symlink ne doit jamais faire suivre git hors racine.
-  if (!existsSync(projectDir)) mkdirSync(projectDir, { recursive: false, mode: 0o755 });
+  if (exclusive || !existsSync(projectDir)) mkdirSync(projectDir, { recursive: false, mode: 0o755 });
   assertRealDirectory(projectDir, "dossier projet");
   if (!existsSync(repoPath)) mkdirSync(repoPath, { recursive: false, mode: 0o755 });
   const canonical = assertRealDirectory(repoPath, "repo projet");
@@ -160,12 +172,21 @@ export async function ensureRepoExists(slug: string): Promise<string> {
   // toute interpolation. `-q` pour ne pas polluer les logs.
   const gitDir = resolve(repoPath, ".git");
   if (!existsSync(gitDir)) {
-    await execFileP("git", ["init", "-q"], { cwd: repoPath });
-    // Premier commit vide pour avoir un HEAD valide (sinon `git diff HEAD` plante).
-    // identity locale au repo, ne pollue pas global git config.
-    await execFileP("git", ["config", "user.email", "boby@local"], { cwd: repoPath });
-    await execFileP("git", ["config", "user.name", "boby"], { cwd: repoPath });
-    await execFileP("git", ["commit", "--allow-empty", "-q", "-m", "init"], { cwd: repoPath });
+    const runGit = (args: string[]) => exclusive
+      ? runWorkspaceBootstrapGit(canonical, args)
+      : execFileP("git", args, { cwd: repoPath });
+    await runGit(["init", "-q"]);
+    if (exclusive) assertRealDirectory(gitDir, "métadonnées Git");
+    // Commit technique vide : aucun hook, signature interactive ou configuration hôte.
+    await runGit(["config", "user.email", "boby@local"]);
+    await runGit(["config", "user.name", "boby"]);
+    await runGit(["commit", "--allow-empty", "-q", "-m", "init"]);
+    if (exclusive) {
+      const { stdout } = await runGit(["rev-parse", "--show-toplevel", "HEAD"]);
+      const [top, head] = stdout.trim().split("\n");
+      if (top !== canonical || typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head)) throw new PathTraversalError("Identité du nouveau dépôt non confirmée.");
+      assertRealDirectory(gitDir, "métadonnées Git");
+    }
   }
 
   // 3. Seconde vérification après les opérations git (défense en profondeur).
@@ -207,10 +228,10 @@ export async function getRepoDiff(repoPath: string): Promise<string> {
  * - Crée le repo + git init
  * - Retourne le repo_path canonique
  */
-export async function provisionProjectWorkspace(slug: string): Promise<string> {
+export async function provisionProjectWorkspace(slug: string, exclusive = true): Promise<string> {
   validateSlug(slug);
   if (getProjectBySlug(slug)) {
     throw new SlugError(`slug déjà pris : ${slug}`);
   }
-  return ensureRepoExists(slug);
+  return ensureRepoExists(slug, exclusive);
 }

@@ -7,7 +7,7 @@ import { assertDedicatedRuntimeRoot, cleanupOrphanedSealedWorkspaceRoot } from "
 import { workspaceContentIdentity } from "./workspace_identity.ts";
 
 /** Entrée privée du verify, créée après liaison du daemon et supprimée après sa cage. */
-export function prepareVerificationInput(source: string, resultRoot: string, runId: string) {
+export function prepareVerificationInput(source: string, resultRoot: string, runId: string, discardBuildOutput = false) {
   if (!/^[a-f0-9]{32}$/.test(runId)) throw new Error("verify : runId invalide");
   if (realpathSync(source) !== resolve(source) || !lstatSync(source).isDirectory()) {
     throw new Error("verify : source non canonique");
@@ -45,6 +45,8 @@ export function prepareVerificationInput(source: string, resultRoot: string, run
         const directory = opendirSync(anchored);
         try {
           for (let entry = directory.readSync(); entry !== null; entry = directory.readSync()) {
+            // Ne jamais certifier une ancienne sortie comme résultat du nouveau build.
+            if (discardBuildOutput && depth === 0 && entry.name === "dist") continue;
             if (++entries > 50_000) throw new Error("verify : nombre d'entrées dépassé");
             const input = join(anchored, entry.name);
             const output = join(to, entry.name);

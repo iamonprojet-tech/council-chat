@@ -93,7 +93,9 @@ export function runCoverageSuite(options, overrides) {
     "tests/server/istanbul-process-runner.mjs",
     "--out",
     options.supplementalReport,
-  ], env, dependencies);
+  // Les sources réécrites par ce loader ont leur rapport Istanbul attribué.
+  // Leur carte V8 ne doit pas contaminer les mesures natives du même fichier.
+  ], { ...env, NODE_V8_COVERAGE: "" }, dependencies);
   run("python3", ["scripts/python-coverage-runner.py", "--out", options.pythonReport], env, dependencies);
   run(process.execPath, ["scripts/shell-coverage-runner.mjs", "--out", options.shellReport], env, dependencies);
 }

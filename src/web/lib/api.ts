@@ -1,3 +1,5 @@
+import type { ProjectBuild } from "../../server/projects/builds.ts";
+type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string };
 // Client REST minimal vers le backend local.
 import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts";
 import type { CodexConnectionState } from "../../server/connectors/codex_connection.ts";
@@ -135,6 +137,11 @@ export interface Settings {
 }
 
 export const api = {
+  projectBuildArtifacts: (id: string) => jget<{ ok: boolean; artifacts: Array<Pick<ProjectBuild, "id" | "created_at" | "artifact_bytes">>; error?: string }>(`/api/projects/${encodeURIComponent(id)}/builds/artifacts`),
+  latestProjectBuild: (id: string) => jget<BuildResponse>(`/api/projects/${encodeURIComponent(id)}/builds/latest`),
+  startProjectBuild: (id: string, requestKey: string) => jpost<BuildResponse>(`/api/projects/${encodeURIComponent(id)}/builds`, { requestKey }),
+  stopProjectBuild: (id: string, run: string) => jpost<BuildResponse>(`/api/projects/${encodeURIComponent(id)}/builds/${encodeURIComponent(run)}/stop`),
+  deleteProjectBuildArtifact: (id: string, run: string) => jdelete<BuildResponse>(`/api/projects/${encodeURIComponent(id)}/builds/${encodeURIComponent(run)}/artifact`, {}),
   // --- Auth ---
   whoami: async () => {
     try {

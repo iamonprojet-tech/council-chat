@@ -77,7 +77,7 @@ describe("lifecycle.launchProject", () => {
   it("crée un projet, un repo isolé, un workflow et les lie", async () => {
     const res = await launchProject({
       user_id: "u-test",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Mon Site",
       inputs: { name: "Mon Site", description: "Un site vitrine", domain: "monsite.fr" },
     });
@@ -86,7 +86,7 @@ describe("lifecycle.launchProject", () => {
     assert.ok(res.workflow, "workflow doit exister");
 
     assert.equal(res.project!.status, "building");
-    assert.equal(res.project!.template_id, "web-vitrine");
+    assert.equal(res.project!.template_id, "web-blog");
     assert.equal(res.project!.last_workflow_id, res.workflow!.id);
     assert.ok(res.project!.repo_path);
     assert.equal(res.project!.root_path, res.project!.repo_path);
@@ -104,7 +104,7 @@ describe("lifecycle.launchProject", () => {
   });
 
   it("refuse un template_id inconnu", async () => {
-    const res = await launchProject({ user_id: "u-test", template_id: "nope", name: "X", inputs: {} });
+    const res = await launchProject({ user_id: "u-test", template_id: "nope", name: "X", inputs: { description: "Présentation" } });
     assert.equal(res.ok, false);
     assert.ok(res.error?.includes("template_id inconnu"));
   });
@@ -113,21 +113,21 @@ describe("lifecycle.launchProject", () => {
     reg._resetForTest();
     // On ne seed que filesystem.create_directory, le reste est manquant
     reg.upsertEntry({ tool_id: "filesystem.create_directory", server_id: "filesystem", description: "x", category: "dev", risk_level: "low" });
-    const res = await launchProject({ user_id: "u-test", template_id: "web-vitrine", name: "X", inputs: {} });
+    const res = await launchProject({ user_id: "u-test", template_id: "web-blog", name: "X", inputs: { description: "Présentation" } });
     assert.equal(res.ok, false);
     assert.ok(res.error?.includes("tool_ids manquants"));
   });
 
   it("refuse un tool présent mais non READY avant de provisionner", async () => {
-    reg.setInstallStatus("git.commit", "pending");
+    reg.setInstallStatus("filesystem.write_file", "pending");
     const res = await launchProject({
       user_id: "u-test",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Non Ready",
       inputs: { name: "Non Ready", description: "d" },
     });
     assert.equal(res.ok, false);
-    assert.match(res.error ?? "", /tool_ids non READY : git\.commit \(pending\)/);
+    assert.match(res.error ?? "", /tool_ids non READY : filesystem\.write_file \(pending\)/);
   });
 
   it("refuse un template à racines concurrentes avant tout provisionnement", async () => {
@@ -195,7 +195,7 @@ describe("projects templates truth", () => {
         unavailable_tools: string[];
       }>;
       const marketing = templates.find((template) => template.id === "marketing-campagne")!;
-      const web = templates.find((template) => template.id === "web-vitrine")!;
+      const web = templates.find((template) => template.id === "web-blog")!;
       assert.equal(marketing.available, false);
       assert.ok(marketing.unavailable_tools.includes("media.fal.flux-2"));
       assert.equal(web.available, true);
@@ -232,7 +232,7 @@ describe("projects templates truth", () => {
       assert.deepEqual(broken.unavailable_tools, ["template_generation_error"]);
       assert.equal(broken.available, false);
       // Le catch est isolé template par template : les sains restent utilisables.
-      const healthy = templates.find((template) => template.id === "web-vitrine")!;
+      const healthy = templates.find((template) => template.id === "web-blog")!;
       assert.equal(healthy.available, true);
       assert.deepEqual(healthy.unavailable_tools, []);
     } finally {
@@ -282,7 +282,7 @@ describe("lifecycle.projectStatusForWorkflowResult", () => {
   it("distingue une réussite d'un véritable échec terminal", () => {
     assert.equal(
       projectStatusForWorkflowResult({ ok: true, workflow: { status: "done" } }),
-      "deployed",
+      "completed",
     );
     assert.equal(
       projectStatusForWorkflowResult({ ok: false, workflow: { status: "failed" }, error: "boom" }),
@@ -393,7 +393,7 @@ describe("lifecycle.reconcileProjectsAtBoot", () => {
   it("met à jour les projets building dont le workflow est done/failed", async () => {
     const launched = await launchProject({
       user_id: "u-test",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Reconcile Test",
       inputs: { name: "Reconcile Test", description: "d" },
     });
@@ -405,13 +405,13 @@ describe("lifecycle.reconcileProjectsAtBoot", () => {
 
     reconcileProjectsAtBoot();
     const p = getProject(pid);
-    assert.equal(p!.status, "deployed");
+    assert.equal(p!.status, "completed");
   });
 
   it("répare aussi un ancien faux échec dont le workflow a été annulé", async () => {
     const launched = await launchProject({
       user_id: "u-test",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Cancelled Reconcile Test",
       inputs: { name: "Cancelled Reconcile Test", description: "d" },
     });
@@ -426,7 +426,7 @@ describe("lifecycle.reconcileProjectsAtBoot", () => {
   it("échoue un projet en construction qui n'a plus aucun workflow rattaché", async () => {
     const launched = await launchProject({
       user_id: "u-test",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Sans Workflow",
       inputs: { name: "Sans Workflow", description: "d" },
     });
@@ -444,7 +444,7 @@ describe("lifecycle.reconcileProjectsAtBoot", () => {
   it("échoue un projet dont le workflow s'est terminé en erreur", async () => {
     const failed = await launchProject({
       user_id: "u-test",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Failed Reconcile",
       inputs: { name: "Failed Reconcile", description: "d" },
     });
@@ -458,7 +458,7 @@ describe("lifecycle.reconcileProjectsAtBoot", () => {
   it("laisse intact un projet dont le workflow tourne encore", async () => {
     const running = await launchProject({
       user_id: "u-test",
-      template_id: "web-vitrine",
+      template_id: "web-blog",
       name: "Running Reconcile",
       inputs: { name: "Running Reconcile", description: "d" },
     });

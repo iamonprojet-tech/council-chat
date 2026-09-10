@@ -5061,3 +5061,38 @@ contrôles avant toute modification du service actuellement utilisé.
 - Risques/limites : profil personnel existant, résultats disponibles pendant 1 heure avec quotas (purge opportuniste), masquage seulement des secrets reconnus ; provenance ne prouve pas véracité. Prochaine action : qualifier le candidat isolé, puis prouver le parcours visible réel.
 
 - Complément de revue du lot connexion : génération publique opaque ajoutée pour invalider les preuves de l’interface après reconnexion au même compte ou changement extérieur. Les refus conservateurs sur renouvellement du fichier d’authentification sont maintenus et explicités, car l’identité publique email/plan ne suffit pas à les lever sans affaiblissement.
+
+### 2026-09-10 — CANDIDAT : site natif, construction Docker et résultat conservé
+
+- Départ : commit signé da041e96, lot connexion/relecture livré et attesté par ses reçus externes. Le modèle vitrine utilisait un build factice et le runner détruisait ses sorties privées.
+- Objectif et périmètre : préparer quatre fichiers fixes dans un dossier neuf, construire dans la cage Docker existante sans réseau, suivre le journal, arrêter, consulter un aperçu HTML/CSS et télécharger les octets construits en ZIP. Le code et les fichiers source du projet restent exportables par leurs mécanismes existants ; le ZIP de ce lot est celui du résultat construit.
+- La préparation native ne demande pas cinq confirmations MCP et n'abaisse aucune permission des agents. Les créations concurrentes réservent leur dossier exclusivement ; une préparation interrompue conserve ses fichiers et reste signalée comme échouée.
+- Le résultat statique est borné, collecté après extinction vérifiée, puis publié avec son statut et son audit dans une transaction. Les sorties ambiguës, liens et fichiers spéciaux sont refusés. Rechargement sans duplication de build, historique d'exports conservé et suppression explicite.
+- Preuves préalables : Docker réel et parcours navigateur création/construction/aperçu/ZIP/rechargement réussis dans le laboratoire isolé. Les tests couvrent notamment l'arrêt avec code de sortie zéro, l'échec de l'audit, les noms Unicode, les limites d'export et les créations concurrentes. Les reçus identifient chaque patch et ne qualifient pas automatiquement les changements ultérieurs.
+- Hors périmètre : applications avec serveur, installation de dépendances sur Internet, publication Vercel, fonctionnement multi-utilisateur, reprise automatique d'une commande après crash, génération IA de tous les métiers. Le cockpit demeure l'orchestrateur, aucun autre agent autonome n'est importé.
+- État à cette entrée : CANDIDAT, non déployé. Restent la campagne finale, la couverture réelle du diff à 99 %, la revue prescrite, la signature, la répétition et la preuve après livraison. Risques résiduels : écritures du build non limitées par un quota disque de cage et scripts interdits dans l'aperçu. Prochaine action : qualifier puis promouvoir ce parcours précis.
+
+Le modèle natif versionne désormais ses quatre sources fixes dans un commit borné, vérifie l’arbre et les octets, et prouve leur présence dans le clone du moteur IA. Une modification étrangère pendant la préparation est préservée et empêche de publier un faux succès. Qualification et livraison de ce lot restent à exécuter sur son gel final.
+
+
+### 2026-09-10 — Suite de la revue du lot site natif
+
+- La revue du candidat B06 a produit deux remarques moyennes et une faible. Les tests reproduisent un aperçu/ZIP absent après une réponse de lancement perdue, et une erreur HTTP pour une extension héritée du prototype JavaScript. Le candidat corrige ces deux comportements.
+- Le signal persistant de panne SQL reste volontaire : sa simple lecture ne réconcilie pas la base. Un contrôle contradictoire a révélé une attente interrompue trop tôt lors du shutdown ; les deux agrégations attendent désormais tous les drains avant de propager les erreurs. Tests avec promesses différées dans les deux ordres et erreurs imbriquées.
+- État : CANDIDAT à requalifier. Les reçus B06 restent attachés à leur ancien patch ; ni revue ni couverture ni livraison ne sont transférées au nouveau candidat.
+
+
+### 10 septembre 2026 — site/Docker, corrections après seconde revue
+
+État de départ : candidat e8abccd317ec, qualification B07 et deux revues CLI
+terminées ; production précédente conservée. Objectif : exports portables et
+retour de version sans application involontaire. Périmètre : validation des
+préfixes Unicode/casse, diagnostic SQLite après rollback automatique, refus
+du protocole récent par l'ancien handler d'application. Hors périmètre : mode
+lecture seule global, nouveaux moteurs IA, publication externe.
+Résultats ciblés : collisions et diagnostic reproduits avant correction, puis
+29 tests passent. La panne réelle du miroir de laboratoire conserve deux
+résultats SQL et les audits suivants. Un contre-exemple de casse Unicode est
+reproduit sur le Mac. Qualification complète, revues du nouveau gel, signature
+et livraison restent à exécuter ; aucun succès antérieur ne les remplace.
+Prochaine action sûre : geler les octets, qualifier puis revoir ce même diff.

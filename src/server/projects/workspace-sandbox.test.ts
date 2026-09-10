@@ -210,16 +210,20 @@ describe("PR5 fix 1 — Docker timeout via --cidfile + docker kill", () => {
 
 describe("PR5 fix 1 — runDocker cleanup garanti (cidfile dir tmp 0700)", () => {
   it("retourne SandboxRunResult ok=false + stderr='spawn error' quand docker absent", async () => {
-    // En CI sans docker dans PATH : spawn fail → on doit recevoir un
-    // résultat propre + cleanup du cidfile dir.
+    // Une vraie erreur ENOENT au lancement, distincte d'un daemon inaccessible.
+    const previousPath = process.env.PATH;
     const previousDockerHost = process.env.DOCKER_HOST;
+    const emptyPath = mkdtempSync(join(TMP, "empty-path-"));
+    process.env.PATH = emptyPath;
     process.env.DOCKER_HOST = `unix://${join(TMP, "docker-unavailable.sock")}`;
     try {
       const r = await _internals.runDocker(["run", "--rm", "image:tag"], 5_000);
-      assert.equal(typeof r.ok, "boolean");
-      assert.equal(typeof r.durationMs, "number");
-      // Le runner doit toujours résoudre, jamais hang/throw.
+      assert.equal(r.ok, false); assert.equal(r.exitCode, null);
+      assert.equal(r.timedOut, false); assert.equal(r.cancelled, false);
+      assert.equal(r.outputObserverFailed, false); assert.match(r.stderr, /docker spawn error:.*ENOENT/);
     } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
       if (previousDockerHost === undefined) delete process.env.DOCKER_HOST;
       else process.env.DOCKER_HOST = previousDockerHost;
     }

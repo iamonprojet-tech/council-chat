@@ -9,6 +9,7 @@ import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 
 function unavailableToolsForTemplate(template: ProjectTemplate): string[] {
+  if (template.id === "web-vitrine") return [];
   try {
     return Array.from(new Set(
       template.generate_workflow({})

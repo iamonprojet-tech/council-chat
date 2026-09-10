@@ -2,7 +2,8 @@
 
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -109,3 +110,36 @@ describe("templates — les dossiers parents existent avant les écritures", () 
 
 // Cleanup final (node:test ne supporte pas afterAll natif en ESM simple, on garde process.on)
 process.on("exit", cleanup);
+
+
+it("web-vitrine produit un vrai build autonome et échappe les saisies HTML", () => {
+  const dag = getTemplate("web-vitrine")!.generate_workflow({ name: '<script>"&</script>', description: "Texte <b> & 'fin'", domain: '<img src=x onerror=alert(1)>' });
+  assert.ok(dag.every((step) => step.tool_id.startsWith("filesystem.")));
+  assert.equal(getTemplate("web-vitrine")!.ask_for.some((field) => field.name === "name"), false);
+  const directory = mkdtempSync(join(TMP, "build-"));
+  for (const step of dag.filter((step) => step.tool_id === "filesystem.write_file")) {
+    writeFileSync(join(directory, String(step.args.path).split("/").at(-1)!), String(step.args.content));
+  }
+  const html = readFileSync(join(directory, "index.html"), "utf8");
+  assert.ok(html.includes("&lt;script&gt;&quot;&amp;&lt;/script&gt;"));
+      assert.doesNotMatch(html, /<(?:script|img)(?:\s|>)/i);
+  const result = spawnSync(process.execPath, ["build.mjs"], { cwd: directory, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Site construit/);
+  assert.equal(readFileSync(join(directory, "dist/index.html"), "utf8"), html);
+  assert.equal(readFileSync(join(directory, "dist/styles.css"), "utf8"), readFileSync(join(directory, "styles.css"), "utf8"));
+});
+
+it("le helper de recette conserve ses valeurs par défaut sans nom fourni", () => {
+  const dag = getTemplate("web-vitrine")!.generate_workflow({ description: "Recette historique autonome" });
+  assert.equal(dag[0].args.path, "site");
+  const files = dag.filter((step) => step.tool_id === "filesystem.write_file");
+  assert.deepEqual(files.map((step) => step.args.path), ["site/package.json", "site/index.html", "site/styles.css", "site/build.mjs"]);
+  const directory = mkdtempSync(join(TMP, "defaults-"));
+  for (const file of files) writeFileSync(join(directory, String(file.args.path).split("/").at(-1)!), String(file.args.content));
+  assert.equal(JSON.parse(readFileSync(join(directory, "package.json"), "utf8")).name, "site");
+  assert.match(readFileSync(join(directory, "index.html"), "utf8"), /<title>Mon site<\/title>/);
+  const built = spawnSync(process.execPath, ["build.mjs"], { cwd: directory, encoding: "utf8" });
+  assert.equal(built.status, 0, built.stderr);
+  for (const file of ["index.html", "styles.css"]) assert.deepEqual(readFileSync(join(directory, "dist", file)), readFileSync(join(directory, file)));
+});

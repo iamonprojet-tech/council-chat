@@ -122,4 +122,35 @@ describe("workspace lifecycle réel sur daemon dédié", { skip: !LIVE }, () => 
     assert.equal(getSandboxLifecycleActiveCount(), 0);
     cleanRuntime();
   });
+
+  it("construit un site, conserve ses octets après extinction et préserve la source", async (t) => {
+    writeFileSync(join(fx.repo, "package.json"), JSON.stringify({ scripts: { build: "node build.cjs" } }));
+    writeFileSync(join(fx.repo, "build.cjs"), 'const fs=require("node:fs"); fs.mkdirSync("dist",{recursive:true}); fs.writeFileSync("dist/index.html","<h1>Docker réel</h1>"); process.stdout.write("BUILD_READY\\n");');
+    const identity = verify.workspaceContentIdentity(fx.repo);
+    const chunks: string[] = [];
+    const result = await workspace.runWorkspaceCommandInSandbox({ repoPathCanonical: fx.repo,
+      commandKey: "npm.build", verificationInput: true, staticArtifact: true, onStdout: (chunk) => chunks.push(chunk) });
+    assert.equal(result.ok, true, result.stderr); assert.equal(result.cancelled, false);
+    assert.equal(result.staticArtifact?.files.find((file) => file.path === "index.html")?.content.toString(), "<h1>Docker réel</h1>");
+    assert.equal(result.contentIdentity, identity); assert.equal(verify.workspaceContentIdentity(fx.repo), identity);
+    assert.equal(existsSync(join(fx.repo, "dist")), false); assert.match(chunks.join(""), /BUILD_READY/);
+    cleanRuntime();
+    t.diagnostic(JSON.stringify({ kind: "static-build", sourceIdentity: identity, artifact: result.staticArtifact?.manifestSha256,
+      exitCode: result.exitCode, sourceUnchanged: true, cleanupProven: true }));
+  });
+
+  it("annule réellement un build pendant son journal sans publier de sortie", async (t) => {
+    writeFileSync(join(fx.repo, "build.cjs"), 'process.on("SIGTERM",()=>process.exit(0)); process.stdout.write("BUILD_WAITING\\n"); setTimeout(()=>{},30000);');
+    const controller = new AbortController(); let observed = false;
+    const identity = verify.workspaceContentIdentity(fx.repo);
+    const result = await workspace.runWorkspaceCommandInSandbox({ repoPathCanonical: fx.repo,
+      commandKey: "npm.build", verificationInput: true, staticArtifact: true, signal: controller.signal,
+      onStdout: (chunk) => { if (chunk.includes("BUILD_WAITING")) { observed = true; controller.abort(); } } });
+    assert.equal(observed, true, result.stderr); assert.equal(result.cancelled, true); assert.equal(result.ok, false);
+    assert.equal(result.staticArtifact, undefined); assert.equal(verify.workspaceContentIdentity(fx.repo), identity);
+    cleanRuntime();
+    t.diagnostic(JSON.stringify({ kind: "static-build-cancel", exitCode: result.exitCode, signal: result.signal,
+      cancelled: result.cancelled, artifactPublished: false, sourceUnchanged: true, cleanupProven: true }));
+  });
+
 });

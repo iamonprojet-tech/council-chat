@@ -1,3 +1,4 @@
+import { interruptPreviousBuilds, type ProjectBuildCoordinator } from "./projects/builds.ts";
 // Serveur local boby : API REST + WebSocket temps réel.
 // Écoute uniquement sur 127.0.0.1 — outil strictement local et personnel.
 //
@@ -74,7 +75,7 @@ import {
   probeSandboxLifecycleResidues,
   setSandboxLifecycleTaintHandler,
 } from "./jobs/sandbox_lifecycle.ts";
-import { awaitShutdownQuiescence } from "./security_shutdown.ts";
+import { awaitShutdownQuiescence, awaitAllShutdownDrains } from "./security_shutdown.ts";
 
 // --- Filet de dernier recours : crashs non gérés -------------------------
 // Avant ce filet, un seul rejet de promesse non géré ou une exception
@@ -169,6 +170,7 @@ let stopAppForShutdown: () => Promise<unknown> = async () => {};
 let stopTelegramForShutdown: () => Promise<unknown> = async () => {};
 let stopPipelineForShutdown: () => Promise<unknown> = async () => {};
 let shutdownPromise: Promise<void> | null = null;
+let projectBuildsForShutdown: ProjectBuildCoordinator | undefined;
 
 async function gracefulShutdown(sig: string, requestedExitCode?: number): Promise<void> {
   if (requestedExitCode === undefined) requestedExitCode = 0;
@@ -177,6 +179,7 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
     closeExecutionAdmissions();
     closeEngineAdmissions();
     const lifecycleDrain = beginSandboxLifecycleDrain();
+    projectBuildsForShutdown?.closeAdmissions(lifecycleDrain.cancelActive);
     if (lifecycleDrain.cancelActive) {
       cancelAllEngineExecutions();
       try { killAllActiveRuns(); } catch { /* le drain sandbox reste autoritaire */ }
@@ -188,6 +191,7 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
       activeSandboxRuns: getSandboxLifecycleActiveCount(),
       cancelActive: lifecycleDrain.cancelActive,
       activeEngineRuns: getActiveEngineExecutionCount(),
+      activeProjectBuilds: projectBuildsForShutdown?.activeCount ?? 0,
     });
     try {
       insertAuditEvent("system.shutdown", "system", { signal: sig });
@@ -207,10 +211,10 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
         ],
         awaitSandboxDrain: awaitSandboxLifecycleDrain,
         awaitExecutorDrain: async () => {
-          await Promise.all([awaitActiveRunsDrain(), awaitEngineExecutionDrain()]);
+          await awaitAllShutdownDrains([awaitActiveRunsDrain, awaitEngineExecutionDrain, async () => projectBuildsForShutdown?.drain()]);
         },
         activeSandboxCount: getSandboxLifecycleActiveCount,
-        activeExecutorCount: () => getActiveRunCount() + getActiveEngineExecutionCount(),
+        activeExecutorCount: () => getActiveRunCount() + getActiveEngineExecutionCount() + (projectBuildsForShutdown?.activeCount ?? 0),
         deadline: () => new Promise<never>((_resolve, reject) => {
           setTimeout(() => reject(new Error("deadline shutdown dépassée")), 30_000).unref();
         }),
@@ -298,7 +302,9 @@ if (!lifecycleProbe.clean) {
   insertAuditEvent("security.sandbox_runtime_degraded", "system", { reason: degradedReason });
 }
 
-const { app, pruneRateBuckets } = await buildApp({ port: PORT });
+const { app, pruneRateBuckets, projectBuilds } = await buildApp({ port: PORT });
+projectBuildsForShutdown = projectBuilds;
+interruptPreviousBuilds();
 stopAppForShutdown = () => app.close();
 
 // --- Démarrage -----------------------------------------------------------
