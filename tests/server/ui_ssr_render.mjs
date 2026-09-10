@@ -23,6 +23,7 @@ const MODULE_PATHS = [
   "/App.tsx",
   "/components/AppDialog.tsx",
   "/components/AgenticRunsPanel.tsx",
+  "/components/ToolResults.tsx",
   "/components/ChatThread.tsx",
   "/components/ClassroomPanel.tsx",
   "/components/CommandCenter.tsx",
@@ -65,6 +66,7 @@ try {
   };
 
   const renders = {
+    toolResults: render("/components/ToolResults.tsx", "ToolResults", { runId: "ssr-result", revision: "0" }),
     agenticRunsPanel: render("/components/AgenticRunsPanel.tsx", "AgenticRunsPanel", {
       onClose: () => {},
     }),

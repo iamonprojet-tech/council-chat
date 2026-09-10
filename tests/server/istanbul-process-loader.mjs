@@ -10,6 +10,8 @@ const filenames = [
   "scripts/check-runtime-drift.mjs",
   "scripts/rootless-build-test.mjs",
   "src/server/agentic/cli_driver.ts",
+  "src/server/agentic/loop.ts",
+  "src/server/agentic/tool_result_store.ts",
   "src/server/app.ts",
   "src/server/billing/usage.ts",
   "src/server/connectors/claude-cli.ts",

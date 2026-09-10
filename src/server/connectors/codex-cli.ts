@@ -12,6 +12,7 @@ import type {
 } from "./types.ts";
 import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
 // La config globale ~/.codex/config.toml est en reasoning "xhigh" (lent : ~10s
@@ -26,6 +27,10 @@ const REASONING = process.env.CODEX_REASONING_EFFORT || "high";
 // `gpt-6-astra` = modèle Codex le plus capable (vérifié via le CLI avec
 // l'authentification ChatGPT le 2026-09-08). Override via CODEX_CLI_MODEL.
 const CLI_MODEL = process.env.CODEX_CLI_MODEL || "gpt-6-astra";
+
+export function codexConnectionConfig(): { model: string; effort: string } {
+  return { model: CLI_MODEL, effort: REASONING };
+}
 
 export function buildCodexCliArgs(cwd: string): string[] {
   return [
@@ -69,6 +74,8 @@ function singleReplyChunkStream(
  * `next()`, avec les mêmes échecs typés.
  */
 async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
+  const authEpoch = codexAuthEpoch();
+  const authStamp = codexAuthFileStamp();
   const { prompt, contextPath, signal } = handle.internal as {
     prompt: string;
     contextPath?: string;
@@ -91,6 +98,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
     },
   );
   const failure = extractCodexFailure(r.stdout, r.stderr);
+  if (authEpoch !== codexAuthEpoch() || authStamp !== codexAuthFileStamp()) throw new Error("État d’authentification Codex modifié pendant la réponse : renouvellement ou reconnexion possible. Vérifiez la connexion avant de relancer.");
   if (r.code !== 0 || failure) {
     throw new Error(failure ?? `Codex n'a pas pu répondre (code ${r.code ?? "inconnu"}).`);
   }

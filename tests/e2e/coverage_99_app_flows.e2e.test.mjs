@@ -495,6 +495,9 @@ describe("gate 99 — parcours applicatifs de App", () => {
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (target) => {
         await routeConnectors(target);
+        await target.route("**/api/connectors/codex/connection", (route) => json(route, {
+          ok: true, account: null, phase: "idle", machine: "Serveur Boby", model: "gpt-6-astra", effort: "high", connection_generation: "fixture-generation",
+        }));
         await target.route(SETTINGS_URL, (route) =>
           route.request().method() === "GET"
             ? json(route, settingsBody([ROOT_A, ROOT_B]))
@@ -515,7 +518,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       // « Tester tous les connecteurs » relit réellement /api/connectors et
       // résume l'état mesuré (1 sain, 1 en panne), sans l'inventer.
       await settings.getByRole("button", { name: "Tester tous les connecteurs" }).click();
-      const summary = settings.getByRole("status").first();
+      const summary = settings.getByRole("status").filter({ hasText: /opérationnel\(s\)/ });
       await summary.waitFor({ timeout: 10_000 });
       assert.match(await summary.innerText(), /1 opérationnel\(s\) · 1 en échec · 0 non testé\(s\)/);
 

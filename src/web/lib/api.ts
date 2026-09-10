@@ -1,5 +1,10 @@
 // Client REST minimal vers le backend local.
 import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts";
+import type { CodexConnectionState } from "../../server/connectors/codex_connection.ts";
+
+export type CodexConnectionResult = CodexConnectionState & {
+  ok: boolean; error?: string; machine: string; model: string; effort: string; connection_generation?: string;
+};
 
 // Lecture tolérante : ne jette jamais sur une réponse non-JSON ou une
 // erreur HTTP — renvoie un objet { error } que l'UI sait afficher.
@@ -162,6 +167,9 @@ export const api = {
     jpost<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors/test"),
   connectorHealth: (id: string) =>
     jpost<ConnectorInfo>(`/api/connectors/${id}/health`),
+  codexConnection: () => jget<CodexConnectionResult>("/api/connectors/codex/connection", 30_000),
+  startCodexConnection: (reconnect = false) => jpost<CodexConnectionResult>("/api/connectors/codex/connection/start", { reconnect }, undefined, 30_000),
+  cancelCodexConnection: () => jpost<CodexConnectionResult>("/api/connectors/codex/connection/cancel", undefined, undefined, 30_000),
   killSwitch: (id: string, killed: boolean) =>
     jpost<{ ok: boolean }>(`/api/connectors/${id}/killswitch`, { killed }),
 

@@ -7,6 +7,7 @@ import { PushNotificationsPanel } from "./PushNotificationsPanel.tsx";
 import { McpPanel } from "./McpPanel.tsx";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 import { Council } from "../pages/Settings/Council.tsx";
+import { CodexConnectionCard } from "./CodexConnectionCard.tsx";
 import { useUIStore } from "../store/uiStore.ts";
 
 interface Props {
@@ -58,6 +59,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
         </button>
       </div>
       <div className="drawer__body">
+        <CodexConnectionCard onTestOne={props.onTestOne} />
         <Council
           connectors={props.connectors}
           onKill={props.onKill}

@@ -181,6 +181,8 @@ try {
     "tests/server/runtime_drift.test.ts",
     "src/server/app_disabled_provider.test.ts",
     "src/server/agentic/cli_driver.test.ts",
+    "src/server/agentic/loop_result_access.test.ts",
+    "src/server/agentic/tool_result_store.test.ts",
     "src/server/billing/usage.test.ts",
     "src/server/connectors/cli-effort.test.ts",
     "src/server/connectors/gemini-cli.test.ts",

@@ -44,6 +44,9 @@ import { scanToolOutput, neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } fro
 import { estimateCallCostUsd, getRunCostCapUsd } from "./cost.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { goalFingerprint } from "../audit_goal.ts";
+import { renderBoundedToolResult } from "./tool_result_window.ts";
+import { redactText } from "../redact.ts";
+import type { RunToolResults } from "./tool_result_store.ts";
 
 export type AgenticStatus =
   | "done"
@@ -90,6 +93,7 @@ type Messages = Array<Record<string, unknown>>;
  * event/pause/fin est persisté en DB pour la reprise + le panneau cockpit.
  */
 export interface RunRecorder {
+  results?: RunToolResults;
   onEvent(e: AgenticToolEvent): void;
   onPause(p: {
     messages: Messages;
@@ -194,9 +198,9 @@ function driverIdentityLine(model: string): string {
 }
 
 function previewResult(obs: DispatchResult): string {
-  if (!obs.ok) return `error: ${(obs.error ?? "").slice(0, 160)}`;
+  if (!obs.ok) return `error: ${redactText(obs.error ?? "").slice(0, 160)}`;
   try {
-    return JSON.stringify(obs.data).slice(0, 160);
+    return redactText(JSON.stringify(obs.data)).slice(0, 160);
   } catch {
     return "[non sérialisable]";
   }
@@ -243,7 +247,7 @@ function toolMsg(tool_call_id: string, obs: DispatchResult): Record<string, unkn
   } catch {
     content = JSON.stringify({ ok: obs.ok, error: obs.error ?? "résultat non sérialisable" });
   }
-  return { role: "tool", tool_call_id, content: content.slice(0, TOOL_RESULT_CHAR_CAP) };
+  return { role: "tool", tool_call_id, content: redactText(content).slice(0, TOOL_RESULT_CHAR_CAP) };
 }
 
 function toPersisted(tc: { id: string; name: string; arguments: string }): PersistedToolCall {
@@ -268,6 +272,8 @@ interface DriveDeps {
   mission_id?: string;
   driver: ToolDriver;
   bundle: ToolSpecBundle;
+  results?: RunToolResults;
+  resultReaderName?: string;
   dispatch: LoopDispatchFn;
   maxIterations: number;
   maxToolCalls: number;
@@ -320,6 +326,7 @@ function failureKey(tool_id: string, error: string | undefined): string {
  */
 function pushToolObservation(
   state: LoopState,
+  deps: DriveDeps,
   tc: PersistedToolCall,
   tool_id: string,
   obs: DispatchResult,
@@ -343,12 +350,22 @@ function pushToolObservation(
     });
     log("security", { event: "tool_output_flagged", source: "agentic", tool_id, verdict: scan.verdict });
   }
-  const safe = neutralizeToolOutput(serialized, scan);
+  const safe = redactText(neutralizeToolOutput(serialized, scan));
   // Préfixe de défense structurelle (fix audit) : marque la sortie d'outil comme
   // NON FIABLE pour le LLM, comme orchestrator.ts / engine/autofix.ts / council.
   // La boucle agentique l'omettait (seuls scan+neutralize étaient appliqués).
-  const guarded = `${UNTRUSTED_TOOL_OUTPUT_GUARD}\n\n${safe}`;
-  state.messages.push({ role: "tool", tool_call_id: tc.id, content: guarded.slice(0, TOOL_RESULT_CHAR_CAP) });
+  let prefix = UNTRUSTED_TOOL_OUTPUT_GUARD;
+  if (safe.length + prefix.length + 2 > TOOL_RESULT_CHAR_CAP && tc.name !== deps.resultReaderName) {
+    let reference = null;
+    try {
+      reference = deps.results?.save(safe, { tool_call_id: tc.id, tool_id, iteration: state.iteration });
+    } catch { /* Une archive en panne ne doit jamais produire une référence fictive. */ }
+    prefix += reference
+      ? `\n\n[RÉSULTAT COMPLET ${JSON.stringify(reference)} — lire/chercher via ${deps.resultReaderName}. Les positions portent sur le texte neutralisé.]`
+      : "\n\n[RÉSULTAT COMPLET NON CONSERVÉ — la fenêtre ne suffit pas pour conclure sur le contenu omis.]";
+  }
+  state.messages.push({ role: "tool", tool_call_id: tc.id,
+    content: renderBoundedToolResult(safe, TOOL_RESULT_CHAR_CAP, prefix) });
 }
 
 /** Résolution + ASI01 + dispatch d'UN appel d'outil déjà décompté (reprise). */
@@ -389,19 +406,18 @@ async function executeApprovedCall(
   } catch (err) {
     obs = { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  pushToolObservation(state, tc, tool_id, obs);
+  pushToolObservation(state, deps, tc, tool_id, obs);
   emit(deps, {
     iteration, fn_name: tc.name, tool_id, args,
     ok: obs.ok, error: obs.ok ? undefined : obs.error, result_preview: previewResult(obs),
   });
   insertAuditEvent("agentic.tool", "agentic", {
-    iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : (obs.error ?? "").slice(0, 200),
+    iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : redactText(obs.error ?? "").slice(0, 200),
   });
   return obs.terminal === true ? (obs.error ?? "dispatch terminal refusé") : null;
 }
 
 function emit(deps: DriveDeps, e: AgenticToolEvent): void {
-  deps.tool_events.push(e);
   // Comptabilise les échecs identiques (cf REPEATED_TOOL_FAILURE_CAP). Un
   // succès remet le compteur de CE couple à zéro : seule une série
   // ininterrompue compte comme "l'outil ne marche pas".
@@ -410,13 +426,16 @@ function emit(deps: DriveDeps, e: AgenticToolEvent): void {
     if (e.ok) deps.failureStreaks.delete(key);
     else deps.failureStreaks.set(key, (deps.failureStreaks.get(key) ?? 0) + 1);
   }
+  // Garder la clé d'échec exacte en mémoire, masquer avant toute publication/persistance.
+  const safeEvent = { ...e, error: e.error === undefined ? undefined : redactText(e.error) };
+  deps.tool_events.push(safeEvent);
   try {
-    deps.onToolEvent?.(e);
+    deps.onToolEvent?.(safeEvent);
   } catch {
     /* le callback UI ne doit jamais casser la boucle */
   }
   try {
-    deps.recorder?.onEvent(e);
+    deps.recorder?.onEvent(safeEvent);
   } catch {
     /* la persistance ne doit jamais casser la boucle */
   }
@@ -477,6 +496,17 @@ async function processQueueHead(
   // clone `engine:<mission_id>` : la cible canonique reste inaccessible et le
   // patch final reste soumis à Bibi. Toute autre conversation/capability garde
   // la pause fail-closed.
+  if (tc.name === deps.resultReaderName && deps.results) {
+    let observation: DispatchResult;
+    try { observation = deps.results.read(args); }
+    catch { observation = { ok: false, error: "Lecture du résultat indisponible" }; }
+    pushToolObservation(state, deps, tc, tool_id, observation);
+    emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id, args,
+      ok: observation.ok, error: observation.ok ? undefined : observation.error,
+      result_preview: previewResult(observation) });
+    state.queue.shift();
+    return { kind: "continue" };
+  }
   const entry = getEntry(tool_id);
   const engineWorkspaceExempt = Boolean(
     entry
@@ -514,13 +544,13 @@ async function processQueueHead(
   } catch (err) {
     obs = { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  pushToolObservation(state, tc, tool_id, obs);
+  pushToolObservation(state, deps, tc, tool_id, obs);
   emit(deps, {
     iteration: state.iteration, fn_name: tc.name, tool_id, args,
     ok: obs.ok, error: obs.ok ? undefined : obs.error, result_preview: previewResult(obs),
   });
   insertAuditEvent("agentic.tool", "agentic", {
-    iteration: state.iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : (obs.error ?? "").slice(0, 200),
+    iteration: state.iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : redactText(obs.error ?? "").slice(0, 200),
   });
   state.queue.shift();
   if (obs.terminal === true) {
@@ -709,11 +739,12 @@ function terminal(
   final_text: string | null,
   extra?: { error?: string },
 ): AgenticResult {
+  const safeError = extra?.error === undefined ? undefined : redactText(extra.error);
   try {
     deps.recorder?.onTerminal({
       status,
       final_text,
-      error: extra?.error,
+      error: safeError,
       messages: state.messages,
       iterations: state.iteration,
       tool_calls: state.totalToolCalls,
@@ -728,7 +759,7 @@ function terminal(
     final_text,
     iterations: state.iteration,
     tool_events: deps.tool_events,
-    error: extra?.error,
+    error: safeError,
   };
 }
 
@@ -749,12 +780,33 @@ function buildDispatchCtx(deps: DriveDeps): DispatchCtx {
 }
 
 function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
+  let bundle = opts.toolSpecs ?? buildToolSpecs((opts as RunAgenticLoopOptions).toolCap);
+  const results = opts.recorder?.results;
+  let resultReaderName: string | undefined;
+  if (results) {
+    if (results.user_id !== opts.user_id || results.conversation_id !== opts.conversation_id) {
+      throw new Error("Capacité de résultat étrangère au run");
+    }
+    bundle = { specs: [...bundle.specs], reverseMap: new Map(bundle.reverseMap), flatFns: new Set(bundle.flatFns) };
+    resultReaderName = "boby__read_result";
+    while (bundle.reverseMap.has(resultReaderName)) resultReaderName += "_";
+    bundle.reverseMap.set(resultReaderName, "boby.read_result");
+    bundle.flatFns!.add(resultReaderName);
+    bundle.specs.push({ type: "function", function: {
+      name: resultReaderName,
+      description: "Relire une sortie complète déjà observée dans CE run. Utiliser sa result_id ; query cherche un texte littéral, offset poursuit la lecture. Un résultat omis ne permet pas de conclure sans le consulter.",
+      parameters: { type: "object", properties: {
+        result_id: { type: "string" }, offset: { type: "integer", minimum: 0 },
+        length: { type: "integer", minimum: 2, maximum: 1000 }, query: { type: "string", maxLength: 160 },
+      }, required: ["result_id"], additionalProperties: false },
+    } });
+  }
   return {
     user_id: opts.user_id,
     conversation_id: opts.conversation_id,
     mission_id: opts.mission_id,
     driver: opts.driver,
-    bundle: opts.toolSpecs ?? buildToolSpecs((opts as RunAgenticLoopOptions).toolCap),
+    bundle, results, resultReaderName,
     dispatch: opts.dispatch ?? dispatchTool,
     maxIterations: opts.maxIterations ?? DEFAULT_MAX_ITERATIONS,
     maxToolCalls: opts.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS,

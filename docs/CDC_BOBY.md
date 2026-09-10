@@ -5020,3 +5020,44 @@ Le test anti-dérive a d’abord échoué sur l’ancien Codex et l’absence de
 puis les 57 tests ciblés ont passé. Le sujet reste non signé et non déployé tant
 que les gates complètes, la revue Claude + Codex et la signature gitsign du
 contenu exact ne sont pas terminées.
+
+### 2026-09-09 — Mes IA : premier parcours Codex CLI sur le serveur
+
+Départ vérifié : 36eee0b47e7a3305a7ee17c9943c94e74a628908. Objectif autorisé
+par Bibi : simplifier les connexions IA, CLI d'abord puis API, en renforçant
+Boby nativement. Périmètre de ce candidat : carte Mes IA dans les réglages,
+compte serveur Codex, connexion officielle par code temporaire, annulation,
+expiration, test individuel par le registre existant. Hors périmètre : autres
+fournisseurs, connexion du Mac, profils API, Docker produit et multi-utilisateur.
+
+Implémentation issue de docs/spec/cli-connection-center.md. Sessions et origines
+restent contrôlées. Le compte partagé du propriétaire n'est pas déconnecté par
+l'annulation. Une nouvelle connexion ou un changement détecté du compte invalide
+la preuve de réponse ; une sonde antérieure ne valide pas la nouvelle identité.
+Les codes temporaires et sorties brutes du fournisseur ne sont pas journalisés.
+
+Preuve fonctionnelle obtenue dans un cockpit isolé, base et session jetables :
+compte ChatGPT reconnu par le vrai CLI Codex du VPS, sonde bornée réussie avec
+gpt-6-astra / high, puis réponse BOBY_CLI_COCKPIT_OK affichée dans une discussion.
+Les scénarios d'authentification, de concurrence et de refus disposent aussi
+de tests déterministes ; ils ne constituent pas un login humain effectué.
+
+Etat : CANDIDAT. La campagne complète, la couverture de diff à 99 %, la revue
+croisée avec Claude connecté, la signature et la promotion doivent être
+validées sur le contenu final. La preuve du cockpit isolé ne vaut pas
+déploiement ni validation des autres fournisseurs. Risques résiduels :
+protocole Codex expérimental, auth CLI partagée de l'instance personnelle,
+absence d'isolation multi-utilisateur. Prochaine action sûre : terminer ces
+contrôles avant toute modification du service actuellement utilisé.
+
+
+### 2026-09-09 — CANDIDAT : résultats longs consultables et traçables
+
+- Départ : base `36eee0b47e7a3305a7ee17c9943c94e74a628908` avec lot connexion CLI candidat ; la boucle perd le milieu/la fin au-delà de 8 000 unités UTF-16.
+- Objectif/périmètre : fenêtre native début/fin issue de Hermes (notice MIT), conservation éphémère bornée par run, recherche littérale/lecture d’un passage via boby.read_result et panneau de consultation du cockpit. Aucun runtime Hermes.
+- Contrôles préalables : reproduction de la perte terminale, puis boucle/stockage/API et navigateur avec fichier réel et dispatch MCP réel, décisions du modèle simulées. La revue de lecture a fait corriger le rafraîchissement du panneau, le masquage dans les événements et une fausse correspondance Unicode.
+- Hors périmètre : permissions système/safety, promotion en production, apprentissage automatique des mémoires, index vectoriel. Le lien Refine Cycle est étudié comme méthode incident→régression→correction ; son code n’est pas importé.
+- NON EXÉCUTÉ à cette entrée : qualification complète de ce nouveau lot, mission avec vrai pilote IA, revue croisée finale, signature et promotion. Les rapports de livraison externes au dépôt conserveront les résultats datés et l’empreinte exacte.
+- Risques/limites : profil personnel existant, résultats disponibles pendant 1 heure avec quotas (purge opportuniste), masquage seulement des secrets reconnus ; provenance ne prouve pas véracité. Prochaine action : qualifier le candidat isolé, puis prouver le parcours visible réel.
+
+- Complément de revue du lot connexion : génération publique opaque ajoutée pour invalider les preuves de l’interface après reconnexion au même compte ou changement extérieur. Les refus conservateurs sur renouvellement du fichier d’authentification sont maintenus et explicités, car l’identité publique email/plan ne suffit pas à les lever sans affaiblissement.

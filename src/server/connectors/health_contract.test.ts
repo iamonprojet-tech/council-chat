@@ -60,6 +60,20 @@ test.beforeEach(() => {
   breaker._resetAllForTest();
 });
 
+test("nouvelle connexion Codex : ancienne preuve persistée supprimée et ancienne sonde refusée", async () => {
+  const c = connector({ id: "codex", onSend: () => registry.invalidateCodexInference() });
+  registry.markConnectorInferenceSuccess(c);
+  assert.equal(registry.isConnectorOperational(c), true);
+  registry.invalidateCodexInference();
+  assert.equal(registry.isConnectorOperational(c), false);
+  assert.equal(JSON.parse(getSetting("connector_inference_health")!).codex, undefined);
+  const stale = await registry.probeConnectorInference(c);
+  assert.equal(stale.ok, false);
+  assert.equal(registry.isConnectorOperational(c), false);
+  const fresh = await registry.probeConnectorInference(connector({ id: "codex" }));
+  assert.equal(fresh.ok, true);
+});
+
 test("l'empreinte distingue la configuration publique et uniquement la présence des clés", () => {
   assert.equal(registry.configFingerprint({ FIXTURE_CLI: undefined }), registry.configFingerprint({ FIXTURE_CLI: "  " }));
   assert.equal(registry.configFingerprint({ FIXTURE_API_KEY: undefined }), registry.configFingerprint({ FIXTURE_API_KEY: "" }));

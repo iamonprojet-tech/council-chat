@@ -70,6 +70,8 @@ test("Vite SSR charge les modules UI modifiés et leurs dépendances réelles", 
     assert.ok(payload.exportCounts[modulePath] > 0, modulePath);
   }
 
+  assert.match(payload.renders.toolResults, /Résultats conservés/);
+  assert.match(payload.renders.toolResults, /Chargement des références/);
   assert.match(payload.renders.devStudioPanel, /Studio de mission/);
   assert.match(payload.renders.connectorsAdmin, /Chargement des connecteurs/);
   assert.match(payload.renders.mcpPanel, /mcp-panel/);

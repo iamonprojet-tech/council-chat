@@ -24,6 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { SkeletonList } from "./Skeleton.tsx";
+import { ToolResults } from "./ToolResults.tsx";
 import { approvalReceiptFromResponse, mergeApprovalReceipts, type AgenticApprovalReceipt } from "../lib/agentic_approval_receipt.ts";
 
 interface RunSummary {
@@ -450,6 +451,7 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                       );
                     })
                   )}
+                    <ToolResults key={run.id} runId={run.id} revision={`${run.status}:${run.iterations}:${run.tool_calls}:${events.length}`} />
                 </div>
               )}
             </div>

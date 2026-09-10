@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import type { AskRequest, Connector, ReplyChunk } from "./types.ts";
+import { advanceCodexAuthEpoch } from "./codex_auth_epoch.ts";
 
 const root = mkdtempSync(join(tmpdir(), "boby-codex-cli-"));
 const scenarioPath = join(root, "scenario.txt");
@@ -86,6 +87,13 @@ describe("Codex CLI — flux de réponse contre un binaire réel", () => {
     scenario("   \n", 0);
     const handle = await connector.sendMessage(ask());
     await assert.rejects(() => collect(connector.fetchReply(handle)), /aucune réponse exploitable/);
+  });
+
+  it("refuse d'attribuer une réponse commencée avant une nouvelle connexion", async () => {
+    scenario("ancienne réponse\n", 0);
+    const result = collect(connector.fetchReply(await connector.sendMessage(ask())));
+    advanceCodexAuthEpoch();
+    await assert.rejects(result, /État d’authentification Codex modifié pendant la réponse/);
   });
 
   it("déclare le CLI disponible quand le statut de connexion réussit", async () => {

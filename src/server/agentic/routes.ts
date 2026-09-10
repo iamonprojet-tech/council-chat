@@ -35,6 +35,7 @@ import {
 import { dbRecorder } from "./run_recorder.ts";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
+import { bindRunToolResults } from "./tool_result_store.ts";
 
 // Définitions déplacées dans ./enable_servers.ts — le tour agentique lancé
 // depuis le chat en a besoin sans importer ce module de routes. Ré-exporté ici
@@ -78,6 +79,27 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
 }
 
 export function registerAgenticRoutes(app: FastifyInstance): void {
+  app.get("/api/agentic/runs/:id/results", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id } = req.params as { id: string };
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "Run introuvable" });
+    if (run.user_id !== userIdFromReq(req)) return reply.code(403).send({ ok: false, error: "Accès refusé" });
+    return { ok: true, results: bindRunToolResults(run.id, run.user_id, run.conversation_id).list() };
+  });
+  app.get("/api/agentic/runs/:id/results/:resultId", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id, resultId } = req.params as { id: string; resultId: string };
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "Run introuvable" });
+    if (run.user_id !== userIdFromReq(req)) return reply.code(403).send({ ok: false, error: "Accès refusé" });
+    const query = req.query as { offset?: string; length?: string; query?: string };
+    const result = bindRunToolResults(run.id, run.user_id, run.conversation_id).read({
+      result_id: resultId, offset: query.offset === undefined ? 0 : Number(query.offset),
+      length: query.length === undefined ? 1000 : Number(query.length), query: query.query,
+    });
+    return reply.code(result.ok ? 200 : 400).send(result);
+  });
   app.post("/api/agentic/run", async (req: FastifyRequest, reply: FastifyReply) => {
     const b = (req.body ?? {}) as { goal?: string; test_mode?: boolean; max_iterations?: number };
     if (typeof b.goal !== "string" || b.goal.trim().length === 0) {

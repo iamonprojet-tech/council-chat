@@ -103,6 +103,7 @@ import { getJob } from "./jobs/store.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
+import { registerCodexConnectionRoutes } from "./connectors/codex_connection_routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
@@ -1343,6 +1344,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     connectors: (await allConnectorInfo()).filter((c) => !c.hideFromCouncil),
     tier2Enabled: tier2Enabled(),
   }));
+
+  registerCodexConnectionRoutes(app);
 
   app.post("/api/connectors/test", async () => ({
     connectors: (await probeAllConnectorInfo()).filter((c) => !c.hideFromCouncil),

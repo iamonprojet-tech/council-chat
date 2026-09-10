@@ -9,6 +9,7 @@ import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
+import { advanceCodexAuthEpoch, codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
 import { DeepSeekApiConnector } from "./deepseek_api.ts";
@@ -113,6 +114,13 @@ export function configFingerprint(env: NodeJS.ProcessEnv = process.env): string 
   return createHash("sha256").update(entrees.join("\n")).digest("hex").slice(0, 32);
 }
 
+function connectorConfigFingerprint(id: string): string {
+  const config = configFingerprint();
+  return id === "codex"
+    ? createHash("sha256").update([config, codexAuthFileStamp(), process.env.CODEX_CLI_MODEL ?? "gpt-6-astra", process.env.CODEX_REASONING_EFFORT ?? "high"].join("\n")).digest("hex").slice(0, 32)
+    : config;
+}
+
 /**
  * Lit l'état persisté tel quel, sans TTL ni filtrage : c'est la base sur
  * laquelle `persistInferenceHealth()` fusionne. Le TTL appartient à la LECTURE
@@ -199,7 +207,7 @@ function persistInferenceHealthDansTransaction(): void {
     if (health.ok === true && typeof health.tested_at === "string") {
       // La disponibilité mesurée n'a de sens que sous la configuration qui l'a
       // produite : on la scelle avec son empreinte.
-      serialisable[id] = { ...health, config_fingerprint: configFingerprint() };
+      serialisable[id] = { ...health, config_fingerprint: health.config_fingerprint ?? connectorConfigFingerprint(id) };
     }
   }
   try {
@@ -257,7 +265,7 @@ export function loadPersistedInferenceHealth(): number {
     if (health.ok !== true || !isFreshSuccessfulInference(health)) continue;
     // Cache de disponibilité invalidé si la configuration fournisseur a changé
     // depuis la mesure (clé retirée, CLI déplacé, bascule tier 2).
-    if (health.config_fingerprint !== configFingerprint()) continue;
+    if (health.config_fingerprint !== connectorConfigFingerprint(id)) continue;
     if (inferenceHealth.has(id)) continue;
     inferenceHealth.set(id, health);
     charges += 1;
@@ -358,6 +366,7 @@ export function getOperationalConnectors(): Connector[] {
 
 export function markConnectorInferenceSuccess(c: Connector): void {
   inferenceHealth.set(c.id, {
+    config_fingerprint: connectorConfigFingerprint(c.id),
     ok: true,
     available: true,
     authenticated: true,
@@ -383,6 +392,16 @@ export function markConnectorInferenceFailure(c: Connector, error: unknown): voi
   // de ne PAS persister l'échec. Le succès précédemment écrit doit être RETIRÉ,
   // sinon un redémarrage survenant dans les 15 minutes le rechargerait et
   // traiterait comme opérationnel un connecteur dont la panne est connue.
+  persistInferenceHealth();
+}
+
+/** Une nouvelle connexion ne réutilise jamais la preuve du compte précédent. */
+export function invalidateCodexInference(): void {
+  advanceCodexAuthEpoch();
+  inferenceHealth.set("codex", {
+    ok: false, available: true, authenticated: null, inference_tested: false,
+    failed: false, detail: "Connexion modifiée : réponse à vérifier.",
+  });
   persistInferenceHealth();
 }
 
@@ -442,7 +461,7 @@ export function isFreshSuccessfulInference(
 function currentInferenceHealth(id: string): HealthStatus | undefined {
   loadPersistedInferenceHealth();
   const health = inferenceHealth.get(id);
-  if (health?.ok === true && !isFreshSuccessfulInference(health)) {
+  if (health?.ok === true && (!isFreshSuccessfulInference(health) || (id === "codex" && health.config_fingerprint !== connectorConfigFingerprint(id)))) {
     inferenceHealth.delete(id);
     return undefined;
   }
@@ -457,6 +476,8 @@ async function runConnectorInferenceProbe(
   c: Connector,
   options: { timeoutMs?: number },
 ): Promise<HealthStatus> {
+  const authEpoch = codexAuthEpoch();
+  const configAtStart = connectorConfigFingerprint(c.id);
   let rawPreflight: HealthStatus;
   try {
     rawPreflight = await c.healthCheck();
@@ -501,6 +522,7 @@ async function runConnectorInferenceProbe(
       }),
     ]);
     if (!isEnabled(c)) return disabledConnectorHealth();
+    if (c.id === "codex" && (authEpoch !== codexAuthEpoch() || configAtStart !== connectorConfigFingerprint(c.id))) throw new Error("État d’authentification ou configuration Codex modifié pendant le test. Vérifiez la connexion avant de relancer.");
     resetBreaker(c.id);
     markConnectorInferenceSuccess(c);
     const health = inferenceHealth.get(c.id)!;
