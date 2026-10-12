@@ -30,7 +30,11 @@ sans polluer le fil d'origine.
 
 - **Données** : les messages copiés reçoivent de nouveaux identifiants ; l'origine
   n'est jamais modifiée. Les messages `streaming`/`pending` sont copiés avec le
-  statut `done` (une variante repart d'un état stable).
+  statut `done` (une variante repart d'un état stable) ; un message `error` reste
+  `error` (l'orchestrateur et les ordres de travail ne retiennent que les `done`,
+  une erreur ne doit pas devenir du contexte). La métadonnée `workflow_id` n'est
+  pas recopiée : elle activerait dans la variante des boutons d'approbation agissant
+  sur le workflow de la conversation source.
 - **Sécurité** : route sous l'auth session globale ; `messageId` doit appartenir à
   la conversation visée, sinon 400 ; aucune interpolation SQL.
 - **Chirurgie** : une route dans `app.ts` à côté de `summarize-restart` (même

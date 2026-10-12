@@ -64,8 +64,10 @@ function conversationGarnie(): { id: string; messageIds: string[] } {
         tier: 1,
         round: i + 1,
         content: `réponse ${i}`,
-        status: i === 2 ? "streaming" : "done",
-        meta: { k: i },
+        // i=1 en erreur (doit rester `error`), i=2 en streaming (devient `done`).
+        status: i === 2 ? "streaming" : i === 1 ? "error" : "done",
+        // i=0 porte une référence de workflow : ne doit PAS être recopiée (boutons actifs).
+        meta: i === 0 ? { k: 0, workflow_id: "wf-source", payload_sha256: "abc" } : { k: i },
         thinking: i === 0 ? "réflexion 0" : null,
       }).id,
     );
@@ -98,10 +100,11 @@ describe("POST /api/conversations/:id/fork", () => {
     assert.equal(body.copied, 4);
     assert.deepEqual(body.from, { conversationId: src.id, messageId: target });
 
-    const conv = body.conversation as { id: string; title: string; mode: string; project_id: string | null };
+    const conv = body.conversation as { id: string; title: string; mode: string; project_id: string | null; context_path: string | null };
     assert.equal(conv.title, "Archi rate-limiting — variante");
     assert.equal(conv.mode, "debate");
     assert.equal(conv.project_id, null);
+    assert.equal(conv.context_path, "/tmp/ctx.md", "la réponse reflète le contexte persisté (finding Codex)");
     assert.equal(getConversation(conv.id)?.context_path, "/tmp/ctx.md");
 
     const copied = listMessages(conv.id);
@@ -112,9 +115,13 @@ describe("POST /api/conversations/:id/fork", () => {
     );
     assert.equal(new Set(copied.map((m) => m.id)).size, 4);
     assert.ok(copied.every((m) => !src.messageIds.includes(m.id)), "nouveaux ids");
-    assert.ok(copied.every((m) => m.status === "done"));
+    assert.deepEqual(
+      copied.map((m) => m.status),
+      ["done", "done", "done", "error"],
+      "un message en erreur reste en erreur (finding Codex) ; seuls streaming/pending deviennent done",
+    );
     assert.equal(copied[1].thinking, "réflexion 0");
-    assert.deepEqual(copied[1].meta, { k: 0 });
+    assert.deepEqual(copied[1].meta, { k: 0, payload_sha256: "abc" }, "workflow_id retiré : aucun bouton actif sur le workflow source");
     assert.deepEqual(copied.map((m) => m.round), [1, 1, 2, 2]);
 
     assert.equal(listMessages(src.id).length, 6, "origine intacte");

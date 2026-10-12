@@ -1905,6 +1905,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       updateConversation(variante.id, { contextPath: conv.context_path });
     }
     for (const m of source.slice(0, cut + 1)) {
+      // Findings Codex : (1) `meta.workflow_id` garderait des boutons actifs sur le
+      // workflow de la conversation source → retiré de la copie ; (2) seuls les
+      // statuts transitoires deviennent `done`, un message `error` reste `error`
+      // (l'orchestrateur et les ordres de travail ne retiennent que les `done`).
+      const meta: Record<string, unknown> = { ...(m.meta ?? {}) };
+      delete meta.workflow_id;
       insertMessage({
         conversation_id: variante.id,
         role: m.role,
@@ -1913,8 +1919,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         tier: m.tier,
         round: m.round,
         content: m.content,
-        status: "done",
-        meta: m.meta,
+        status: m.status === "streaming" || m.status === "pending" ? "done" : m.status,
+        meta,
         thinking: m.thinking,
       });
     }
@@ -1926,7 +1932,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     });
     return reply.send({
       ok: true,
-      conversation: variante,
+      // Relue après la pose du contexte : l'objet de createConversation ne le porte pas.
+      conversation: getConversation(variante.id) ?? variante,
       copied: cut + 1,
       from: { conversationId: id, messageId },
     });
