@@ -26,6 +26,8 @@ import { handleConversationalMessage } from "./conversational.ts";
 import { handleCouncilCommand } from "./council.ts";
 import { clearChatHistory } from "./history.ts";
 import { getDailyBudgetBreakdown } from "../billing/budget.ts";
+import { listRoutines } from "../routines/store.ts";
+import { isRoutinesEnabled } from "../routines/scheduler.ts";
 
 /**
  * Compteur injectable d'active runs (rempli au boot par index.ts pour
@@ -93,6 +95,7 @@ async function handleMessage(
         "/approvals — approvals en attente\n" +
         "/budget — coût agent aujourd'hui vs cap\n" +
         "/council <question> — lance claude + codex en parallèle\n" +
+        "/routines — routines planifiées et prochains passages\n" +
         "/reset — efface l'historique conversationnel\n" +
         "/help — ce message\n\n" +
         "Sinon, écris-moi normalement : je distingue chat (réponse direct) et task (création de job avec approval).",
@@ -185,6 +188,24 @@ async function handleMessage(
         reply_markup: approvalKeyboard(a.id),
       });
     }
+    return;
+  }
+
+  // Spec 002 — routines planifiées : liste + prochain passage (heure de Paris).
+  if (text.startsWith("/routines")) {
+    const routines = listRoutines();
+    const lines: string[] = [`⏰ Routines (${isRoutinesEnabled() ? "actives" : "désactivées"})`, ""];
+    if (routines.length === 0) {
+      lines.push("(aucune routine — crée-les depuis le cockpit, panneau Routines)");
+    } else {
+      for (const r of routines) {
+        const next = r.enabled && r.nextRunAt
+          ? new Date(r.nextRunAt).toLocaleString("fr-FR", { timeZone: r.tz, dateStyle: "short", timeStyle: "short" })
+          : "suspendue";
+        lines.push(`• ${r.name} — ${r.cron} — prochain : ${next}`);
+      }
+    }
+    await client.sendMessage({ chat_id: chatId, text: lines.join("\n") });
     return;
   }
 

@@ -96,6 +96,8 @@ import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
+import { registerRoutinesRoutes } from "./routines/routes.ts";
+import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
@@ -2224,6 +2226,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Default OPT-IN : ne démarre que si setting "autonomy.daemon.enabled" = true.
   registerAutonomyRoutes(app);
   startAutonomyDaemon();
+  // Spec 002 — Routines planifiées (cron → council/notify → Telegram + push).
+  // Gate setting "routines.enabled" (défaut OFF) ; le tick tourne mais saute tant que OFF.
+  registerRoutinesRoutes(app);
+  startRoutinesScheduler();
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app, { isAuthed, originAllowed });
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.
