@@ -18,7 +18,7 @@ import {
   DEFAULT_MAX_ITERATIONS,
   type LoopDispatchFn,
 } from "./loop.ts";
-import { resolveDriver } from "./driver.ts";
+import { resolveDriver, resolvePersistedDriver, SimulationToolDriver } from "./driver.ts";
 import { enableAgenticToolServers } from "./enable_servers.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
 import {
@@ -115,7 +115,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       });
     }
 
-    const driver = resolveDriver();
+    const driver = test_mode ? new SimulationToolDriver() : resolveDriver();
     if (!driver) {
       return reply.code(503).send({
         ok: false,
@@ -133,7 +133,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (!test_mode) enableAgenticToolServers(conversation_id);
 
     // L1.3 — persiste le run (trace + reprise éventuelle).
-    const run = createRun({ user_id, conversation_id, goal: b.goal, model: driver.model, test_mode });
+    const run = createRun({ user_id, conversation_id, goal: b.goal, model: driver.model, driver_identity: driver.identity, test_mode });
 
     const result = await runAgenticLoop({
       goal: b.goal,
@@ -146,7 +146,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       recorder: dbRecorder(run.id),
     });
 
-    return reply.send({ ...result, run_id: run.id, conversation_id, model: driver.model });
+    return reply.send({ ...result, run_id: run.id, conversation_id, model: driver.model, simulation: test_mode });
   });
 
   // L1.3 — listing des runs (panneau cockpit "Agentic Runs").
@@ -211,9 +211,12 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     // d'abord puis tombait en 503 driver, le retry échouerait en "already
     // approved" et le run resterait coincé en needs_confirm. Check instantané
     // (env), aucune dépendance à l'état du run.
-    const driver = resolveDriver();
+    if (!run.driver_identity || run.driver_identity.model !== run.model) {
+      return reply.code(409).send({ ok: false, error: "Identité du moteur absente ou incohérente : reprise refusée. Créez un nouveau run." });
+    }
+    const driver = resolvePersistedDriver(run.driver_identity);
     if (!driver) {
-      return reply.code(503).send({ ok: false, error: "driver agentique indisponible (clé OpenRouter)." });
+      return reply.code(503).send({ ok: false, error: "Configuration du moteur absente ou modifiée : reprise refusée. Rétablis la configuration approuvée ou crée un nouveau run." });
     }
 
     // Consomme le pending_confirm (state machine human-confirm) — même API que

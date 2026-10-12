@@ -263,7 +263,10 @@ test("labSpawnEnv : allowlist close, chemins absolus, zéro secret parent", () =
     projectsRoot: "/tmp/boby-e2e-lab/projects",
     webDistDir: "/tmp/boby-e2e-lab/web-dist",
   });
-  assert.equal("HOME" in env, false);
+  assert.equal(env.HOME, "/tmp/boby-e2e-lab/home");
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", "import { homedir } from 'node:os'; process.stdout.write(homedir());"], { env: { ...env }, encoding: "utf8" });
+  assert.equal(child.status, 0);
+  assert.equal(child.stdout, env.HOME, "le sous-processus ne revient pas au domicile réel");
   assert.equal("TELEGRAM_BOT_TOKEN" in env, false);
   assert.equal("OPENROUTER_API_KEY" in env, false);
   assert.equal(env.NODE_ENV === "production", false);
@@ -283,6 +286,7 @@ test("labSpawnEnv : allowlist close, chemins absolus, zéro secret parent", () =
     "BOBY_WORKFLOWS_DIR",
     "COUNCIL_COOKIE_SECURE",
     "COUNCIL_PORT",
+    "HOME",
     "NODE_ENV",
     "PATH",
   ]);

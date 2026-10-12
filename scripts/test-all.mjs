@@ -16,7 +16,8 @@
 //    ne s'exécutaient JAMAIS. Désormais TOUT est ramassé.
 //  - --test-force-exit : les suites d'intégration montent l'app complète via
 //    buildApp() qui laisse des handles ouverts (MCP/ws/keep-alive) → le process
-//    ne sortait jamais (faux "hang"). force-exit termine après les tests.
+//    ne sortait jamais (faux "hang"). force-exit termine après les tests ; le preload bloque le transport
+//    des résultats avant toute émission (nodejs/node#64833).
 //  - --test-timeout : un vrai test bloqué ÉCHOUE au lieu de figer la CI.
 //  - BOBY_DB_PATH isolé par dossier : sinon les tests tournent contre la base
 //    de PROD (data/council.sqlite) et la mutent. Base temp jetable par dossier.
@@ -162,6 +163,7 @@ const DOCKER_TEST_DIRS = [
 const LIVE_EXPECTED_TEST_COUNTS = new Map([
   ["src/server/jobs/live", 17],
   ["src/server/live", 4],
+  ["src/server/projects/live", 2],
 ]);
 const LIVE_SANDBOX_TEST_DIRS = [...LIVE_EXPECTED_TEST_COUNTS.keys()];
 const LIVE_SANDBOX_ENV = safeLiveSandboxDockerEnv(process.env, { lstatSync, realpathSync });
@@ -256,11 +258,14 @@ for (const [dir, files] of dirs) {
     try { rmSync(dbPath + ext, { force: true }); } catch { /* ignore */ }
   }
 
-  const args = ["--test", "--test-force-exit", `--test-timeout=${TEST_TIMEOUT_MS}`];
+  const args = ["--test", "--test-force-exit",
+    `--import=${new URL("./test-result-transport.mjs", import.meta.url).href}`,
+    `--test-timeout=${TEST_TIMEOUT_MS}`];
   if (serial) args.push("--test-concurrency=1");
   const requireCompleteLiveRun = typeof DOCKER_TEST_ENV.DOCKER_HOST === "string" &&
     LIVE_SANDBOX_TEST_DIRS.includes(dir);
   if (requireCompleteLiveRun) args.push(`--test-reporter=${LIVE_NO_SKIP_REPORTER}`);
+  else args.push(`--test-reporter=${new URL("./test-tap-reporter.mjs", import.meta.url).href}`);
   args.push(...files);
 
   console.log(`\n=== ${dir}  (${files.length} fichier(s)${serial ? ", série" : ""}) ===`);

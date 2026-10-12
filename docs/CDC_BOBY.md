@@ -5096,3 +5096,300 @@ résultats SQL et les audits suivants. Un contre-exemple de casse Unicode est
 reproduit sur le Mac. Qualification complète, revues du nouveau gel, signature
 et livraison restent à exécuter ; aucun succès antérieur ne les remplace.
 Prochaine action sûre : geler les octets, qualifier puis revoir ce même diff.
+
+
+## Session 17 septembre — réparation technique séparée du design (candidat)
+
+Départ vérifié : production B09 a67cda4a, service actif ; requêtes Claude et
+Codex réelles réussies une fois chacune le 17 septembre. Gemini reste désactivé.
+Le cache d'inférence périmé ne prouve pas une déconnexion du compte.
+
+Candidat isolé depuis B09, sans intégration du design rejeté : admission d'une
+demande explicite après préflight non facturé, sans nouvelle sonde automatique ;
+refus connus conservés ; absence d'IA admissible conserve une sélection vide au
+lieu d'un repli caché sur mock. Une sonde d'une ancienne identité ne dégrade pas
+la nouvelle connexion. L'arrêt avec exception diffuse le dernier fragment reçu.
+Séparation des profils V8 SSR, HOME privé du labo et Hono 4.13.5 conservés comme
+prérequis de qualification déjà identifiés.
+
+Preuves de cette session : reproduction expirée rouge sur B09, quatre scénarios
+issus de la revue rouges puis corrigés ; 38 tests ciblés verts ; 11 contrôles de
+laboratoire/SSR verts ; trois nouveaux E2E d'admission verts ; neuf E2E existants
+connexion/runtime verts avant retrait du repli mock. Ces exécutions distinctes
+ne constituent pas la campagne finale de release.
+
+NON EXÉCUTÉS à ce stade : qualification complète figée, revue fournisseur du
+patch final, signature, répétition rollback, déploiement. Aucun changement de
+production par ce candidat. Prochain jalon : gel et qualification de ce diff
+technique, distinct des deux maquettes Claude Design/Kimi demandées séparément.
+
+Complément de revue bornée : refus de préflight explicite malgré failed=false testé avant envoi de sonde. Dernière campagne agrégée : 89/89 tests santé/persistance/admission/orchestration/selection/laboratoire réussis ; TypeScript local réussi. Les trois E2E admission restent une campagne distincte, pas une qualification de release.
+
+
+## 2026-10-11 — Candidat local unifié, première tranche
+
+Autorisation Bibi : appliquer le plan corrigé en local, aucun accès au VPS.
+Copie autonome `outputs/boby-unifie`, branche `feat/local-unified-foundation` ; HEAD d’origine a67cda4 conservé avec les 20 entrées déjà préparées, arbre initial 3246585dff984b4e0296df25a4babf845757b730. Aucun push, déploiement ou service distant.
+
+- B01 : historique et contexte de conversation/projet transmis à Agentique.
+- B02 : contrôleur commun à tous les modes, une conversation ne possède qu’un tour actif ; reçu après achèvement de l’arrêt. Bouton Stop dans tous les modes, état « Arrêt en cours ».
+- B03 : portée projet/conversation dans l’index mémoire, filtrage avant LIMIT en FTS/LIKE/priorité. Index ancien non scoped exclu de l’injection ; inspection propriétaire toujours possible. Réindexation explicite conserve les données sources. Ce n’est pas une preuve multi-tenant.
+- B04/B05 : fournisseur média absent refusé sans débit ; simulation média explicite avec statut simulated et coût zéro. Simulation agentique via pilote inerte, sans CLI ni fournisseur.
+- B12 : identité fournisseur/modèle/configuration persistée et réutilisée ; anciennes pauses sans identité refusées avant consommation de confirmation. Un alias modèle ne prouve pas une version immuable des poids fournisseur.
+- Studio : lecture du dépôt géré du projet courant, brouillons versionnés, proposition multi-fichier liée à la conversation et au commit de départ, hash du diff et décision de refus persistés. Aucune écriture directe du dépôt par ces nouvelles routes. Les fichiers existants sont pris en charge ; création, fusion des brouillons périmés et validation/exécution dans la cage sont à compléter.
+
+Preuves : 62/62 tests ciblés finaux ; 104/104 contrôles d’approbation/reprise/intégrité (deux cas communs aux deux campagnes). HTTP/WS réels avec fournisseur local déterministe ; absence de réseau externe imposée par macOS. Deux parcours navigateur construits, captures desktop/mobile, arrêt Direct/Discussion, refus et réouverture ; nouveau processus serveur vérifie la persistance.
+
+Statut CANDIDAT LOCAL, release NON QUALIFIÉE. `make test` bloque sur bwrap absent sur macOS ; outils pre-commit/semgrep et vérificateur sécurité externe absents. Campagne Node générale interrompue après blocage : ne constitue pas une suite verte. Échecs terminal/démarrage/allowlist retrouvés aussi sur l’arbre antérieur dans le même confinement. Revue CLI externe refusée par contrôle automatique faute d’autorisation d’envoi ; aucun diff transmis. Dossier de preuves : `outputs/implementation-2026-10-11` au niveau de la tâche parente.
+
+P1 reste partiel : identité tenant/utilisateur transversale, politique d’outils et journal d’effets commun à tous les workers encore à qualifier. P2 a une tranche interface/projet/revue ; la mission autonome avec tests dans la cage, application, crash/reprise d’effets et comparaison Hermes ne sont pas qualifiées. P3–P6 non implémentées : LibreChat, mémoire/skills/cron Hermes, éditeur avancé et fournisseurs réels restent derrière ces gates. Aucun code propriétaire Cursor incorporé.
+
+
+### 2026-10-11 — Revue externe autorisée et correction du banc de contrôles
+
+Bibi a autorisé explicitement la transmission du diff local aux CLI Claude/Codex, en lecture seule et avec une limite de deux minutes par revue. Le refus automatique antérieur reste conservé comme événement historique ; il ne décrit plus l’autorisation actuelle.
+
+Première exécution sur l’arbre 6b72b6fd1de64f05b63607cce6f2c8eb23617e26 : Codex COMPLETED avec un finding HIGH dans `local-lab/release-gates.mjs` ; Claude exit 1, aucune revue exploitable. Les modèles utilisés par défaut dans le script sont anciens par rapport au §7 d’AGENTS.md : le suivi utilise les overrides de modèles de revue, sans modifier la configuration personnelle.
+
+Défaut du banc reproduit : le processus global rendait 0 malgré un contrôle en échec. Cela ne change pas les échecs déjà consignés dans les preuves précédentes, mais un appel automatisé pouvait les interpréter à tort comme un succès. Correction : code de sortie non nul dès qu’un résultat échoue, ne démarre pas ou reçoit un signal. Tests de processus réels avec outils factices locaux : avant 1/8 réussi, après 8/8 réussis ; aucun fournisseur utilisé dans ces tests. Tous les journaux intermédiaires restent collectés.
+
+Les résultats de la revue du diff corrigé sont à lire dans le dossier de preuves externe `review-followup` et `implementation-status.json`. La release reste non qualifiée tant que tous les contrôles obligatoires ne sont pas exécutés avec succès. Aucun accès au VPS.
+
+
+### 2026-10-11 — Reconnexion, revue bornée et brouillons sans collision de version
+
+La reconnexion locale Claude est reconnue par le CLI dans le contexte réel de revue. Bibi a ensuite autorisé un seul nouvel essai de dix minutes par moteur sur le même diff, en lecture seule. Sur l’arbre 8209fb57c3daffc1af8b1d1b8f4a5f1e50d0ecb8, Claude atteint 600 s sans sortie finale (exit 124) ; Codex GPT-6 Astra / high termine et signale un défaut MEDIUM : après proposition puis recréation d’un brouillon, un ancien onglet peut réutiliser le numéro de version 1 et écraser le nouveau brouillon. La cause interne du silence de Claude reste inconnue ; sa connexion reconnue ne prouve pas une inférence réussie. Aucun essai supplémentaire lancé.
+
+Reproduction locale du défaut : HTTP 200 au lieu du conflit 409 attendu, 3 tests éditeur réussis et 1 échoué. Correction : compteur de version persistant par projet, initialisé au maximum des versions des brouillons existants ; attribution de version et sauvegarde atomiques dans la même transaction. La suppression d’un brouillon ne réinitialise plus ce compteur. Aucun changement du contrat de l’interface ni écriture directe du dépôt.
+
+Vérifications : 7/7 tests éditeur, dont onglet périmé après proposition/recréation, nouveau processus serveur, migration de brouillons existants, erreur de base et sauvegardes concurrentes. Campagne corrigée complète de cette tranche : 66/66 tests mémoire/agents/reprise/média/éditeur. Protocole de revue : 11/11 tests avec CLI factices et sans fournisseur. TypeScript : réussi. Studio ordinateur/mobile rejoué : 8/8 contrôles ; nouveau processus et refus d’application : 3/3. Bundle web réutilisé, fichiers frontend inchangés. Base de prévisualisation sauvegardée avant arrêt pour le parcours, puis service restauré sur les mêmes données ; réponse HTTP 200 vérifiée.
+
+Le dernier avis Codex porte sur l’arbre avant cette correction. Le diff de correction est testé localement, pas revu à nouveau par les modèles : l’autorisation d’un essai par moteur est consommée. La double revue et les autres contrôles de release restent non qualifiés. Preuves : `review-10m`, `editor-aba-red.log`, `editor-aba-final.log`, `unit-after-aba.log`, `unified-after-aba` dans le dossier de preuves de la tâche parente. Aucun accès au VPS.
+
+### 11 octobre 2026 — Diagnostic Claude, contrôles locaux et reprise des brouillons
+
+Périmètre : candidat local `outputs/boby-unifie`, aucun VPS. Les sondes Claude Opus 5 réussissent sur texte simple (5,202 s), schéma JSON (5,938 s), stdin fichier (5,515 s) et diff entièrement synthétique d’environ 175 Ko (24,082 s). Elles prouvent le fonctionnement actuel de l’inférence et écartent un blocage systématique de ces options ; elles ne prouvent pas la cause du timeout antérieur sur le diff réel. REA a capturé la première sonde mais son contrôle de nettoyage était incomplet ; vérification distincte : le PID signalé n’existe plus. La nouvelle revue réelle reste soumise à l’accord sur l’envoi externe, refusé par l’auto-review après consommation de l’essai antérieur.
+
+Le script de cross-review utilisait des modèles par défaut contradictoires avec AGENTS.md : alignement sur Claude Opus 5 et GPT-6 Astra, effort high explicite. Le contrôle du schéma, les deux moteurs obligatoires et le blocage sur HIGH/CRITICAL sont conservés. Les outils pre-commit/Semgrep sont provisionnés hors dépôt. La machine Linux Lima locale et sa toolchain attestée sont inspectées, sans changement des seuils ni hashes de politique.
+
+Régression reproduite : un brouillon dont la base a changé était conservé mais impossible à ouvrir (409). La lecture expose maintenant le conflit, le brouillon, son ancienne base et le fichier actuel. L’utilisateur conserve explicitement sa résolution ; version du brouillon et empreinte actuelle sont vérifiées, puis seule la base du brouillon est mise à jour. Une sauvegarde normale ne contourne pas le conflit. Deux onglets, nouvelle dérive disque, absence de brouillon et base humaine non commitée restent refusés. Aucun nouveau droit d’écriture dans le dépôt. L’écran garde le design existant et rend le cas visible sur bureau/mobile.
+
+Les preuves de cette étape sont conservées dans `outputs/unblock-2026-10-11` et les campagnes `conflict-*` du laboratoire. Les fixtures de sécurité restent synthétiques : le test d’exclusion `.env` utilise un marqueur non secret ; le seul HTTP signalé est le login loopback du banc, avec suppression Semgrep strictement locale et motivée (réseau externe interdit par Seatbelt). Aucun verdict global de release n’est déduit de ces contrôles ciblés. Aucun commit de release ni déploiement.
+
+Précision de preuve : « attestée » dans le paragraphe précédent désigne le nom historique de l’archive, pas une attestation indépendante vérifiée. La provenance observée et les hashes doivent être publiés séparément. Semgrep a renvoyé 0 mais son JSON révèle 23 expirations et une analyse partielle causée par un caractère NUL brut dans une fixture de chemins hostiles. La fixture utilise désormais l’échappement `\u0000`, de valeur identique à l’exécution. Reprise ciblée des règles expirées ; aucun PASS intégral déduit du seul code de sortie.
+
+Le rejeu réel autorisé s’est arrêté avant lancement des moteurs : `chunk_reconstruction_mismatch`. Contre-exemple reproduit : Git classe le fichier source historique comme texte (son NUL est après le préfixe de détection binaire), mais `read` dans Bash élimine cet octet. Le découpage de revue passe à une lecture binaire Python isolée (`-I`), bornée par la limite de diff existante. Reconstruction byte-for-byte, empreinte commune aux deux moteurs, refus des vrais diffs binaires et autres préconditions restent obligatoires. La reproduction rouge et le test vert contrôlent le prompt exact transmis à deux faux CLI. Aucun avis modèle n’est fabriqué et aucun essai externe n’a été consommé par ce préflight.
+
+### 11 octobre 2026 — Double revue achevée et concurrence inter-processus
+
+Nouvelle autorisation Bibi reçue : un essai réel par moteur, 600 secondes chacun. Sur l’arbre 26ab2ec1c0e80c87e8f0020b69dbf1018b3e2b85, Claude Opus 5 termine en 537,266 s et Codex GPT-6 Astra high en 115,786 s. Les deux sorties structurées sont COMPLETED, même diff SHA256 582bf027cb46ca436bc32005f12c391a7a48c81aa38fa1e35f1eb803e2cff244, 0 HIGH/CRITICAL, 3 MEDIUM et 2 LOW. Le silence de cet essai Claude provenait de l’attente de sa réponse finale ; le CLI déclare 40 298 tokens de réflexion. La cause exacte de l’ancien timeout reste non prouvée faute de trace historique interne.
+
+Contre-vérification média : réponse fournisseur locale interceptée avec URL data:, état final failed et réservation remboursée par le catch/finally déjà présent ; le finding de fuite budgétaire ne se reproduit pas. L’exclusion de la mémoire globale non attribuée reste volontaire pour éviter une nouvelle fuite de portée ; indexation des documents par projet à compléter. L’arrêt conserve son verrou jusqu’à terminaison réelle ; une libération forcée sans preuve d’arrêt créerait un chevauchement d’effets. Le collecteur historique à trois minutes reste un diagnostic borné, pas la preuve de la longue qualification : les contrôles de cette session ont été lancés séparément.
+
+Finding Codex reproduit avec un vrai second serveur SQLite : sa sauvegarde intervient entre le dernier contrôle optimiste et BEGIN IMMEDIATE ; l’ancien code crée une proposition périmée (201 au lieu de 409). Correction minimale : vérifier de nouveau les versions sous le verrou d’écriture avant de créer la proposition. Le test contrôle le refus, la conservation du nouveau brouillon, l’absence de proposition et la libération de la transaction. Ce correctif est postérieur aux deux revues externes ; leur PASS ne vaut pas revue du nouvel arbre. Les preuves et la relecture locale de ce delta sont publiées séparément. Aucun nouvel essai fournisseur sans autorisation, aucun VPS.
+
+
+## 11 octobre 2026 — reprise autorisée sur VPS, laboratoire isolé
+
+Candidat 7909 importé à l’identique dans un dépôt indépendant ; production conservée. Le compte de tests UID 2001 ne lit pas le coffre Ubuntu et ne peut pas écrire le code servi. Préflight du daemon Docker rootless éphémère réussi puis nettoyé. Vérificateur installé repris sans changement de code dans une version séparée ; bases OSV npm/PyPI actualisées réellement et empreinte bubblewrap corrigée après comparaison au paquet Ubuntu signé. Les seuils, exclusions et allowlists restent inchangés. Qualification globale et parcours d’application unifiée encore à exécuter.
+
+Le contrôle renforcé a reproduit un parsing incomplet de cross-review.sh. Une première redirection Bash n’a pas résolu le défaut et sa preuve négative est conservée. L’extraction du découpeur en scripts/split-review-diff.py permet désormais les cinq packs Semgrep sans erreur ni finding ; 3 tests Python et 13 tests du protocole passent, sans fournisseur externe.
+
+### 11 octobre 2026 — Qualification VPS, dépendances et banc de preuve
+
+- Base OSV actualisée : 41 correspondances dans le verrou Node avant correction; versions corrigées préparées sur 12 entrées du verrou, sans changer de version majeure. Hono reste épinglé; shell-quote est surchargé uniquement sous concurrently; l’alias undici8 est corrigé sous e2b. Le scan complet après correction reste obligatoire.
+- Le lancement macOS expose sa commande fixe au scanner; les arguments restent une liste sans shell, comportement identique. Le contrôle de persistance après reprise utilise Fastify inject dans un nouveau processus; le parcours navigateur indépendant conserve la preuve HTTP. L'intitulé du cas ne revendique plus le refus d'un patch approuvé non vérifié.
+
+- Premier rejeu complet : 39 groupes exécutés, 35 verts; 7 cas rouges. Le lanceur dédié utilisait TMPDIR différent de ses enfants nettoyés : retour au tmp système commun. Le test de repli worktree accepte les deux refus exacts selon la présence/propriété du répertoire service; aucune permission système changée. La passerelle Docker est copiée en lecture seule du stock existant vers le daemon jetable.
+
+- Le contexte de couverture classait 14 scripts de preuve macOS/UI comme runtime produit, alors que le collecteur ne les instrumentait pas. Déplacement de ces seules fixtures sous tests/local-lab; règles et seuils inchangés. Les empreintes de tous les fichiers src/ sont comparées à celles du candidat figé. Le rejeu de leurs parcours reste requis.
+
+- Les huit tests du lanceur de preuves rejoignent tests/server pour être découverts par npm test. Deux parcours Studio (projet réel, brouillons multi-fichier, refus et reprise; conflit humain et résolution) rejoignent la suite E2E officielle et sa collecte de couverture, sans mock des routes éditeur.
+
+
+### 11 octobre 2026 — couverture réelle du lanceur de revues
+
+Défaut de qualification reproduit : cross-review.sh est modifié et testé mais absent du rapport de couverture Bash. Ajout au périmètre déjà mesuré et exécution des treize scénarios de faux CLI sous xtrace, descripteur séparé, marqueur aléatoire et vérification du chemin. Aucune revue fournisseur exécutée par cette instrumentation ; seuil 99 % et dénominateur inchangés. Rouge/vert et trace retenus dans le laboratoire VPS.
+
+Le replay Linux a aussi reproduit l'hypothèse implicite UID=1000 dans les fixtures système. Le collecteur crée désormais un espace utilisateur privé avec UID 1000 (ou 0 pour le scénario root), sans changer le compte hôte 2001 ; la doublure systemd fournit son état running. Le garde de production ensure-boby-docker.sh reste inchangé. La syntaxe jq select(.!=...) évite une confusion du parseur Bash avec la commande source ; aucune règle du parseur n'est assouplie.
+
+### 11 octobre 2026 — régressions du socle intégrées à la qualification
+
+Les preuves WebSocket (arrêt des cinq modes, refus d'un second tour concurrent, libération du contrôleur et historique) sont inscrites dans la suite Node avec un exécutable local déterministe. Migration entre deux processus d'un ancien run sans identité et d'une mémoire sans portée : conservation des données et absence d'injection implicite. Les modules du socle et leurs tests sont raccordés à l'instrumentation Istanbul déjà utilisée, sans compteur manuel ni changement de règle. Une identité OpenRouter persistée est reconstruite avec une fausse clé et sans requête réseau.
+
+La campagne complète a passé les 39 groupes Node puis trouvé 5 échecs E2E sur 197 : trois erreurs de préflight sur le port 8888 occupé, un contrat Studio resté sur l'éditeur global et un scénario d'envoi supposant un compte fournisseur connecté. Le nouveau port est propre au laboratoire ; les mocks Studio suivent l'API du projet ; un fournisseur simulé explicite et opt-in dans le lanceur E2E permet au test d'observer une réponse et la vraie persistance du titre. Aucun service occupant le port n'est arrêté.
+
+Le diagnostic de couverture a reproduit une perte des compteurs navigateur lors de page.reload : les sauvegardes et refus réussis disparaissaient avant la collecte à la fermeture. Le harnais recueille maintenant les observations réelles avant reload/goto. Les contrôles avant/après redémarrage restent exécutés ; aucun hit n'est fabriqué.
+
+### 2026-10-11 — qualification Linux du candidat unifié
+Travail limité au laboratoire VPS sous UID 2001. Correction des cinq échecs E2E reproduits (ports et fixtures), conservation des compteurs navigateur avant navigation/rechargement, collecte réelle de la couverture de cross-review avec CLI factices, et fixtures shell exécutées dans leur espace utilisateur UID 1000. Ajout de parcours WebSocket réels avec moteur local factice, migration SQLite entre processus, limites éditeur, refus de reprise sur identité absente/incohérente, absence de mémoire implicite, remboursement média en échec et reprise de revue après erreur HTTP. Aucun appel fournisseur réel dans ces essais. Le seuil de couverture et les règles de sécurité restent inchangés. Les contrôles du candidat final et les deux revues externes restent nécessaires avant validation ; aucun déploiement.
+
+### 2026-10-11 — intégrité des preuves VPS
+
+La campagne précédente a des résultats node:test incomplets : reproduction de la perte d'événements avec --test-force-exit sur Node 22.23.2, indépendante des assertions produit. Mitigation limitée au transport des enfants de tests, stress concurrent et échec final explicite. Les comptes anciens restent des observations, pas un inventaire exhaustif. La couverture 99 % et les deux revues externes demeurent obligatoires ; aucune livraison production validée.
+
+### 2026-10-11 — revue externe et récupération des brouillons
+
+La revue autorisée du candidat 5 a produit deux constats Codex (HIGH et MEDIUM) ; Claude a expiré après 600 secondes sans sortie. Aucun verdict Claude n’est inventé et aucun nouvel appel externe n’est lancé. Les courses de dossier exposant contenu/noms extérieurs et la perte d’accès au brouillon supprimé/renommé sont reproduites sur fixtures VPS. Le candidat 6 ouvre les descendants Linux depuis des répertoires conservés, utilise O_NOFOLLOW_ANY seul sur macOS (son association avec O_NOFOLLOW est refusée par Darwin), protège aussi l’arborescence, et propose une liste persistante des brouillons conservés. Une source absente rend le texte copiable, bloque résolution/proposition, puis permet la reprise après restauration. Tests serveur, vrai navigateur avec redémarrage et contrôle macOS ; aucune écriture du dépôt utilisateur par ces routes. Les revues externes du nouveau diff et l’admission d’application fondée sur un reçu lié au contenu restent des étapes distinctes avant livraison.
+
+La campagne 6 est arrêtée après un diagnostic navigateur négatif de mesure : des accès optionnels nouvellement ajoutés sont observés fonctionnellement mais non crédités par les obligations canoniques du contrôleur. Le candidat 7 utilise un état booléen explicitement calculé, sans assouplir le contrôleur. Le paramètre readOnly est obligatoire car fourni par l’unique appelant ; le test couvre également Tab dans un brouillon récupéré non éditable. Les nouveaux tests serveur sont raccordés à la collecte instrumentée existante. Le candidat 6 reste conservé ; sa campagne incomplète n’est pas présentée comme réussie.
+
+Un contre-exemple supplémentaire, exécuté via une fixture indépendante, montre qu’une proposition sur un second fichier supprimait aussi le brouillon inchangé d’une source disparue (lecture 200 avant, 400 après). Le candidat 7 est conservé. Sa campagne avait déjà échoué spontanément avant la demande d’arrêt : le test de stress de transport a retrouvé une sortie parent tronquée. Aucun signal n’a été envoyé à un processus tiers. Le candidat 8 supprime uniquement les brouillons consommés par le diff ; un test vérifie la récupération du brouillon non consommé après réouverture du serveur, sans effet Git.
+
+Le diagnostic par PID démontre que --import est exécuté dans les enfants node:test, pas dans le parent CLI. L’ancien branchement « runner » n’était donc pas appelé à cet endroit. Les comparaisons synthétiques supplémentaires n’ont pas toutes reproduit la troncature et sont conservées comme résultats négatifs ; l’échec réel reste celui de la campagne 7. Un rapporteur TAP dédié active désormais explicitement le mode synchrone du parent, en plus du préchargement des enfants. Le rapporteur Docker sans skip reçoit le même traitement ; une sortie vers fichier régulier, déjà synchrone, est acceptée. Tests causaux : PID du parent réellement observé, consommateur lent, dernier échec conservé, handles ouverts et sortie fichier.
+
+Le candidat 8 réussit les contrôles ciblés, Docker et navigateur, mais sa campagne générale est interrompue volontairement après un nouveau contre-exemple : substitution du parent de la racine pendant son ouverture, exposant des noms extérieurs dans l’arborescence. Le candidat 9 doit ancrer également la racine Linux depuis / et vérifier chaque composant. Les fichiers témoins sont synthétiques ; aucun chemin de production n’est remplacé. La qualification du candidat 8 reste non acquise.
+
+Le candidat 9 réussit 31 tests éditeur sur Linux et macOS. La mesure ciblée montre toutefois que l’instance fraîche chargée avec une query URL échappe au loader Istanbul, bien qu’elle exécute la même source. Le candidat 10 normalise seulement query et fragment avant consultation de la liste de sources instrumentées. Les URL distinctes restent des instances distinctes pour Node ; les compteurs se rapportent au fichier réellement exécuté. Le vérificateur canonique et le seuil 99 restent inchangés. Aucun code produit n’est modifié entre 9 et 10.
+
+La campagne 10 échoue dans une fixture de course de permissions : le préchargement du transport charge la façade ESM de node:fs avant que la fixture ne remplace chmodSync côté CJS. L’ancien require ne resynchronise alors pas l’export utilisé par le module testé ; la mutation n’a pas lieu. Le candidat 11 utilise l’API publique syncBuiltinESMExports après injection et restauration. La vraie mutation 0700 → 0755 et l’absence d’écriture de clé restent exigées. Aucun code produit modifié ; le résultat négatif de la campagne 10 reste conservé.
+
+
+### 11 octobre 2026 — collecteur de couverture et modules simulés
+
+La campagne 11 a terminé les tests Node (3 684 réussis, deux intégrations externes ignorées) et navigateur (204 réussis), mais échoue ensuite sous instrumentation : le collecteur remplaçait les modules simulés de Node 22 par leur source réelle. La cause est reproduite en trois configurations et par une régression Linux dédiée. Le collecteur doit respecter la source du chargeur suivant ; une source simulée ne doit jamais créditer la couverture réelle. Correction préparée séparément du candidat 11 figé ; aucune modification de production, aucun abaissement du seuil 99 %, aucune nouvelle revue externe revendiquée.
+
+### 2026-10-11 — Qualification VPS : reporters de test
+
+- Le candidat 12 corrige l'interférence du collecteur avec les modules simulés ;
+  ses suites instrumentées passent sous Linux. Le contrôle complémentaire révèle
+  sept lignes de reporters non comptées malgré leur invocation réelle.
+- Candidat 13 : test autonome à événements réels des reporters et collecte de
+  leurs compteurs dans le dispositif complémentaire existant. Six scénarios
+  couvrent succès, dernière erreur, skip, todo, compte incomplet, attente invalide.
+- Aucun changement du produit, du seuil 99 %, du validateur ni de la production.
+  Validation complète et nouvelles revues restent à obtenir.
+
+### 2026-10-11 — Suite des revues indépendantes, candidat 13 puis correctifs isolés
+
+Les essais explicitement autorisés ont terminé sur le même diff figé (arbre 603d025) : Claude 766,718 s, Codex 275,309 s. Le validateur original retourne PASS avec deux revues COMPLETED, aucun HIGH/CRITICAL et quatre MEDIUM. Aucun changement de production ni déploiement. Le constat sur l'exécution de la sonde de reporters est contredit par le lancement autonome et les résultats Linux conservés ; le refus d'un circuit ouvert existait déjà dans la version de base.
+
+Deux parcours sont traités dans une nouvelle copie, distincte de l'objet revu : arrêt pendant le préflight de connexion (reproduit par WebSocket et SQLite réels, aucune inférence réelle), et quota saturé par vingt brouillons inchangés sans action de suppression. Le contrôle annulé ne peut plus enregistrer le message ni dégrader la demande suivante avec une réponse tardive. Le Studio refuse la sauvegarde clavier sans saisie et propose une suppression de brouillon confirmée, liée à sa version exacte, y compris sans fichier source. Le dépôt reste intact. Reproductions rouges et premières suites ciblées vertes conservées ; qualification complète de cette nouvelle version encore distincte. Les revues du candidat 13 ne sont pas des revues de ces modifications. Le reçu durable d'application des patches reste à construire.
+
+
+### 2026-10-11 — candidat 15, qualification négative conservée
+
+La campagne 14 a terminé avec 3 696 tests serveur réussis, deux essais externes ignorés et 206 parcours navigateur réussis. Verdict global FAIL : couverture canonique 656/669 = 98,056801 %, inférieure au seuil 99 %. Le nettoyage du Docker isolé et la préservation de la production sont vérifiés. Candidat 15 : ajouts de scénarios négatifs et de reprise uniquement ; aucun seuil abaissé, aucune modification du code produit ni réutilisation des revues du candidat 13 pour déclarer ce nouveau diff relu.
+
+
+### 2026-10-11 — Candidat isolé : admission des patches par preuve serveur
+
+Le socle candidat15 reste figé pendant sa revue externe. Une branche distincte ajoute un reçu durable, lié au projet, à la base Git, au diff et au contenu réellement testé dans la cage. Une simple étiquette « verified » ou un résultat JSON fourni par le client ne suffit plus à appliquer un patch. La persistance du patch, du reçu et de son événement d’audit est transactionnelle ; l’approbation est relue avant la fusion. Les preuves de régression et les résultats de qualification restent dans le laboratoire VPS, sans déploiement en production. La vérification manuelle depuis l’éditeur et la réconciliation d’une application interrompue restent à implémenter ; cette tranche ne prétend pas les valider.
+
+### 2026-10-12 — Studio : vérification des propositions manuelles (candidat18)
+
+Continuation isolée du candidat17, qui reste figé pour ses revues. Route de
+vérification sans paramètres client, application du diff dans un clone Docker,
+VERIFY réel et copie liée atomiquement au reçu. Le Studio sépare vérification,
+approbation et application. La preuve locale initiale reproduit la route absente
+(404 au lieu du refus explicite des paramètres client). Qualification du nouveau
+candidat suivie dans les preuves run18 ; aucun déploiement de production.
+
+
+### 12 octobre 2026 — correction du laboratoire après qualification18
+
+La campagne18 a refusé une fixture du lanceur qui annonçait encore un seul scénario de vérification de patch, alors que le parcours manuel en ajoute un second obligatoire. La fixture déclare maintenant deux scénarios ; le seuil du lanceur reste inchangé. Le blocage MEDIUM relevé dans le vieil outil approval.mjs est reproduit puis corrigé : un enfant déjà sorti ne fait plus attendre un événement passé. Les sources17 et18 et leurs preuves restent figées. Aucun déploiement. La nouvelle qualification est distincte ; les revues17 ne valent pas pour ces ajouts.
+
+
+### 12 octobre 2026 — contre-preuves de vérification manuelle
+
+Trois refus sont explicitement exercés : provenance éditeur absente à la création du reçu, proposition persistée corrompue refusée par Git dans Docker, et proposition devenue périmée après application de sa voisine. Les appels serveur du scénario manuel utilisent Fastify inject (pas un serveur HTTP TCP ni une preuve de connexion utilisateur) ; Docker et Git sont réels. Les assertions vérifient absence de copie vérifiée et préservation du dépôt cible. Qualification distincte20, sources19 conservées.
+
+
+### 12 octobre2026 — revue17 terminée et correctifs21
+
+Claude a terminé la revue intégrale du diff17 en1040,43secondes, avec82762jetons de sortie après relèvement du plafond à128000 ; Codex a terminé sa revue native du même prompt. Le contrôle original est PASS : deux sorties COMPLETED valides, aucun HIGH/CRITICAL. Les observations non bloquantes mémoire et transport ont été reproduites avant correction dans21. Les revues17 ne valident pas21. La production reste inchangée ; qualification et signature21 restent distinctes.
+
+
+### 2026-10-12 — candidat22, correction du contrôle mobile
+
+Les campagnes19/20 reproduisent le même ReferenceError du scénario Studio : le contrôle mobile utilisait region au lieu du locator review existant. Correction de cette variable et assertion explicite sur la présence des dimensions. Les preuves négatives sont conservées. Nouvelle campagne isolée avec contrôles de sécurité inchangés, sans déploiement ; aucune validation de99 % anticipée.
+
+
+### 2026-10-12 — Candidat23 : compléter les parcours manquants du candidat22
+
+La campagne22 conserve son verdict négatif : 840/851 lignes du diff couvertes
+(98,7074 %), seuil 99 %, sans rapport manquant. Aucun code produit ni compteur
+de couverture ne sera modifié pour franchir le seuil. Les nouveaux contrôles
+exercent l’alias de recherche mémoire, le refus d’une proposition manuelle
+sans commande de vérification, la navigation vers sa copie vérifiée et un
+échec d’approbation suivi d’une nouvelle tentative. Les assertions portent
+sur la réponse, la conservation du dépôt cible et l’absence de preuve indue.
+L’interface utilise des réponses simulées explicites ; le parcours serveur
+utilise Git et Docker isolés réels. Une mesure ciblée précède une campagne
+complète neuve. Les résultats22, même négatifs, restent scellés. Aucun
+déploiement, redémarrage ou changement de production n’est autorisé ici.
+
+### 2026-10-12 — Candidat24 : respecter les deux formats mémoire existants
+
+Le test23 comparait abusivement les objets complets de l’alias et de la route
+v2 : celle-ci rend un aperçu et arrondit les scores, l’alias rend le contenu
+complet et ses scores varient avec la récence. Le candidat24 compare les
+identifiants de source, leur multiplicité, leur filtre et leur contenu. Les
+formats existants restent inchangés. L’échec23 est conservé ; le parcours
+navigateur instrumenté avait réussi (10/10). Nouvelle campagne sur une
+source figée distincte, sans réutiliser ce résultat comme verdict complet.
+
+### 2026-10-12 — Candidat25 : contrôler le message HTTP détaillé
+
+Le serveur a bien refusé la vérification sans commande (409). Le test24
+cherchait le message dans le champ error, qui contient le libellé standard
+Conflict dans Fastify inject. Le test25 exige le message détaillé dans le
+corps complet, conserve les contrôles de statut, de preuve et de dépôt
+intact, puis relance une mesure neuve. Aucun code produit modifié.
+
+
+## 12 octobre 2026 — revue25 et candidat26 de continuité
+
+Candidat25 inchangé : sa qualification 99,1774 % porte sur les lignes modifiées.
+Codex a rendu trois observations moyennes : contagion entre demandes, perte de
+saisie au changement de surface/projet, chemins affichés non ouvrables. Les
+reproductions Linux sont conservées séparément avant correction. Candidat26
+sépare admission et identité d'une réponse en cours, conserve la session éditeur
+par projet sans sauvegarde implicite et aligne chemins affichés/ouvrables/diffs.
+La déconnexion demande de confirmer l'abandon d'une saisie locale et efface la
+mémoire de session ; une réponse tardive ne peut pas la réactiver.
+Qualification et revues de26 restent à exécuter sur son identité finale. Aucune
+production modifiée. La récupération durable d'une application interrompue et
+la préparation du déploiement demeurent des jalons distincts.
+
+
+### 2026-10-12 — Candidat27 : correction du rendu serveur du Studio
+
+La campagne26 a échoué sur le rendu SSR réel : useSyncExternalStore ne recevait pas de getServerSnapshot. Le candidat26 reste figé pour ses revues autorisées. Correction séparée : instantané initial React et sessions éphémères par rendu serveur, sans partage de brouillons entre requêtes. Le test SSR ajoute une contre-épreuve avec deux rendus portant la même clé et une mise à jour entre les deux. Qualification complète, revues du nouveau diff et signature restent à établir ; aucun déploiement.
+
+La revue Codex26 a aussi trouvé une réponse de lecture tardive écrasant une saisie après démontage/remontage. Ce défaut est reproduit sur Chromium réel avant correction, puis les lectures sont invalidées au démontage, à toute nouvelle saisie et à toute nouvelle lecture. Le test exerce les cas avec et sans changement de surface. Le défaut de scellement des preuves26 est distinct : un journal du laboratoire appartenait à root. La collecte réparée conserve tous les résultats négatifs ; les prochains journaux sont créés avec le propriétaire du compte de test.
+
+
+### 2026-10-12 — Revues26 terminées, corrections de confiance candidat28
+
+Claude Opus5 et Codex GPT6Astra ont tous deux rendu un résultat structuré COMPLETED sur le diff26 intégral, validé par le script de revue inchangé (0 CRITICAL, 0 HIGH, 5 MEDIUM dont le rendu SSR signalé deux fois, 1 LOW). Le candidat27 reproduit et corrige le rendu SSR et les lectures tardives qui écrasaient du texte ; ses 13 parcours Studio et ses contrôles statiques sont réussis. Sa campagne complète a été arrêtée avec conservation des preuves après réception des dernières observations de Claude, au profit du candidat28.
+
+Le candidat28 garde le contexte récupéré dans un message de données séparé du système. Il refuse de reprendre un exécutable retiré de la configuration serveur ou un endpoint OpenRouter non canonique, sans consommer la confirmation. Les tests ne lancent aucun fournisseur. La provenance du binaire bubblewrap épinglé est jointe et vérifiée séparément ; ni la politique ni les seuils de qualification ne sont assouplis. Les 99 % du candidat25 ne qualifient pas ces corrections. Aucune publication ou action de production.
+
+
+### 2026-10-12 — Candidat29 : reproductions de la revue28 et seuil de couverture
+
+Le candidat28 reste figé. Sa campagne complète a réussi les tests fonctionnels mais échoué au seuil 99 % (922/934). Codex28 signale deux cas moyens : application IA pendant préparation d’une proposition et brouillons masqués après perte de permission d’un dossier. Les témoins négatifs puis positifs seront conservés sur un candidat distinct. Claude28 est encore en cours. Les contrôles et la production restent inchangés ; aucune validation du candidat29 n’est présumée.
+
+
+### 2026-10-12 — Revues28 closes et candidat30 de nettoyage
+
+Les deux revues natives28 sont COMPLETED : zéro CRITICAL/HIGH, deux MEDIUM corrigés29, deux LOW de Claude. Les contrôles statiques29 et ses régressions ciblées sont verts ; ils ne valent pas campagne complète. Le candidat30 traite le nettoyage qui pouvait masquer un succès ou un refus de vérification. L’autre constat LOW est arbitré par le contrat de récupération : préserver l’accès au brouillon même quand la source présente n’est plus lisible de manière sûre. Les preuves négatives/positives et les deux avis originaux sont conservés, sans déploiement.
+
+#### Candidate30 — correction du panneau historique (12 octobre 2026)
+
+Le test réel de sauvegarde a reproduit le chevauchement de la saisie IA sur Sauver à 1440×900 ; mesure native : panneau latéral 320px, éditeur central 0px. Les sections sont empilées uniquement dans ce panneau. Capture négative, dimensions et échec conservés ; clic forcé interdit dans la contre-épreuve. Aucun changement en production.
+
+#### Candidate31 — campagne30 conservée et isolation des tests Studio (12 octobre 2026)
+
+La campagne30 est négative : 3732 tests serveur réussis, deux parcours externes non exécutés, 215/216 cas navigateur réussis, aucun verdict de couverture finale. Les preuves originales restent archivées. Le quota authentifié réel (240 requêtes par minute) est reproduit sans contournement ; les cas Studio reçoivent désormais chacun une base et une session propres. La contre-épreuve épuise un quota et exige que le cas suivant fonctionne normalement. Les tests métier existants, les redémarrages internes, les protections serveur et le seuil 99 restent inchangés.
+
+
+### 12 octobre 2026 — coût du harnais Studio
+La campagne31 conserve son résultat négatif : isolation des sessions corrigée, mais le fichier Studio dépasse 180 secondes lorsque chaque cas reconstruit Vite sous couverture V8. Correction limitée aux fixtures : réutilisation en mémoire du bundle exact dans le même processus, copie indépendante et empreinte contrôlée ; bases/sessions/serveurs neufs à chaque cas. Aucun changement produit, aucun seuil ou délai augmenté. Revue31 Codex terminée sans finding ; Claude arrêté après les 600 secondes autorisées, sans verdict. Aucun nouvel appel fournisseur.
+
+
+## 2026-10-12 — qualification native du store éditeur (candidat33)
+
+Demande : corriger le seuil99 et préparer la validation finale sans revue payante ni modification de production. Ajout prévu de tests natifs pour les sessions éditeur : isolation, modifications en attente et invalidation après déconnexion. Code produit et gates inchangés. Candidat32 conservé à 940/950 ; aucun PASS anticipé. La dérogation éventuelle aux deux revues externes exige une décision humaine explicite et restera distincte des preuves de tests.

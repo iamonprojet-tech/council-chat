@@ -137,7 +137,7 @@ describe("PR3 — POST /api/patches/:id/apply", () => {
     assert.equal(r.statusCode, 409);
   });
 
-  it("409 si patch approved mais lifecycle rootless indisponible", async () => {
+  it("409 si patch approved sans preuve, avant le contrôle du lifecycle", async () => {
     const patch = createPatchProposal({
       projectId: project.id, title: "T", diffText: "x\n",
     });
@@ -146,12 +146,19 @@ describe("PR3 — POST /api/patches/:id/apply", () => {
     const r = await authedPost(`/api/patches/${patch.id}/apply`, {});
     assert.equal(r.statusCode, 409);
     const body = r.json() as { error: string };
-    assert.ok(
-      body.error.toLowerCase().includes("wired") ||
-      body.error.toLowerCase().includes("sandbox") ||
-      body.error.toLowerCase().includes("rootless"),
-      `attendu wired/sandbox/rootless dans error, got: ${body.error}`,
-    );
+    assert.match(body.error, /preuve de vérification/);
+  });
+
+  it("un body HTTP ne peut ni fabriquer une preuve ni désactiver sa vérification", async () => {
+    const patch = createPatchProposal({ projectId: project.id, title: "forged HTTP proof", diffText: "x\n", verification: "verified" });
+    decidePatchProposal(patch.id, "approved", null);
+    const r = await authedPost(`/api/patches/${patch.id}/apply`, {
+      verification: "verified", receipt: { patchId: patch.id, verified: true },
+      skipBaseRefCheck: true, writeEnabledOverride: true, allowUnverified: true,
+    });
+    assert.equal(r.statusCode, 409);
+    assert.match(r.json().error, /preuve de vérification/);
+    assert.equal(listAuditEvents(50).some(e => e.kind === "patch.applied" && e.payload.patchId === patch.id), false);
   });
 });
 
@@ -272,7 +279,7 @@ describe("PR5 — opt-in + Docker manquant → refus sur /commands et /apply", (
     }
   });
 
-  it("/apply renvoie 409 PatchApplyError", async () => {
+  it("/apply ne transforme pas l'opt-in Docker en preuve de vérification", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
       const patch = createPatchProposal({
@@ -282,14 +289,7 @@ describe("PR5 — opt-in + Docker manquant → refus sur /commands et /apply", (
       const r = await authedPost(`/api/patches/${patch.id}/apply`, {});
       assert.equal(r.statusCode, 409);
       const body = r.json() as { error: string };
-      assert.ok(
-        body.error.toLowerCase().includes("docker") ||
-        body.error.toLowerCase().includes("rootless") ||
-        body.error.toLowerCase().includes("image") ||
-        body.error.toLowerCase().includes("sandbox") ||
-        body.error.toLowerCase().includes("wired"),
-        `attendu raison gating dans error, got: ${body.error}`,
-      );
+      assert.match(body.error, /preuve de vérification/);
     } finally {
       delete process.env.BOBY_SANDBOX_ACTIVE;
     }

@@ -55,6 +55,21 @@ test("HTTP memory v2 — recherche nonce 6/6, filtre source et réindexation ide
   assert.equal(firstResults.length, 6);
   assert.ok(firstResults.every((item) => item.source === "conversation"));
 
+  // The compatibility endpoint must preserve the same source isolation and results.
+  const alias = await app.inject({ method: "GET", url: `/api/memory/search?q=${nonce}&k=10&source=conversation` });
+  assert.equal(alias.statusCode, 200);
+  const aliasResults = alias.json().results as Array<{ source: string; source_path: string; content: string }>;
+  assert.deepEqual(aliasResults.map(item => item.source_path).sort(), firstResults.map(item => item.source_path).sort());
+  assert.ok(aliasResults.every(item => item.source === "conversation" && item.content.includes(nonce)));
+  const aliasWrongSource = await app.inject({ method: "GET", url: `/api/memory/search?q=${nonce}&k=10&source=code` });
+  assert.equal(aliasWrongSource.statusCode, 200);
+  assert.deepEqual(aliasWrongSource.json().results, []);
+  const denied = Fastify({ logger: false });
+  registerMemoryV2Routes(denied, { isAuthed: () => false });
+  try {
+    assert.equal((await denied.inject({ method: "GET", url: `/api/memory/search?q=${nonce}` })).statusCode, 401);
+  } finally { await denied.close(); }
+
   const wrongSource = await app.inject({
     method: "GET",
     url: `/api/memory/v2/search?q=${nonce}&k=10&source=code`,

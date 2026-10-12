@@ -143,5 +143,7 @@ export interface ConnectorInfo {
   supportsStreaming: boolean;
   enabled: boolean; // false si kill switch actif ou Tier 2 globalement désactivé
   hideFromCouncil: boolean;
+  /** Une demande explicite est possible ; ne certifie pas une réponse récente. */
+  request_ready?: boolean;
   health: HealthStatus | null;
 }

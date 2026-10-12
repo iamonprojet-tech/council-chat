@@ -1,0 +1,20 @@
+{
+  "status": "VERIFIED_APT_SIGNATURE_INDEX_PACKAGE_BINARY_CHAIN",
+  "checked_utc": "2026-10-12T12:39:06.249882+00:00",
+  "package": "bubblewrap",
+  "package_version": "0.9.0-1ubuntu0.3",
+  "architecture": "amd64",
+  "upstream_version_output": "bubblewrap 0.9.0",
+  "binary_sha256": "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71",
+  "package_sha256": "2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094",
+  "package_archive_path": "pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb",
+  "signed_release_file": "nova.clouds.archive.ubuntu.com_ubuntu_dists_noble-updates_InRelease",
+  "signed_release_sha256": "86a89fd6c2eb7fcd315b27db7bfdb9b14a2db97bcb857ac31a5a357a8d9d642e",
+  "ubuntu_archive_keyring_sha256": "80a36b0a6de2f69f49d2df75ef473ccde121e9e190b9ea01d20a4f63778d5c31",
+  "signature_verification": "gpgv: Signature made Mon Oct 12 02:23:10 2026 UTC\ngpgv:                using RSA key F6ECB3762474EDA9D21B7022871920D1991BC93C\ngpgv: Good signature from \"Ubuntu Archive Automatic Signing Key (2018) <ftpmaster@ubuntu.com>\"\n",
+  "package_index_path": "main/binary-amd64/Packages",
+  "package_index_sha256": "faa8753db88ea3a5e085b56f942a1e0749f0c0dedaf0ba4b566d46645fde81a9",
+  "package_index_bytes": 7433333,
+  "package_stanza": "Package: bubblewrap\nPriority: optional\nSection: admin\nInstalled-Size: 130\nMaintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>\nArchitecture: amd64\nVersion: 0.9.0-1ubuntu0.3\nRecommends: procps\nDepends: libc6 (>= 2.38), libcap2 (>= 1:2.10), libselinux1 (>= 3.1~)\nFilename: pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb\nSize: 50436\nMD5sum: cad5befad6390b09d97cccf4150e8209\nSHA1: fd31d105eaced81a52c49f937318e83e51fe9994\nSHA256: 2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094\nSHA512: 16cad315aa5a302ee8573c8ccb7e6adcdf5bd10dd29adeed0f7f061f39f7b52159d4020b2db1b1dde88fa7f7a3f54522d83037266c956a346882e234247c790b\nHomepage: https://github.com/containers/bubblewrap\nDescription: utility for unprivileged chroot and namespace manipulation\nDescription-md5: 93fea4e8ee77b240289ff794fd4777ea\nMulti-Arch: foreign\nOriginal-Maintainer: Utopia Maintenance Team <pkg-utopia-maintainers@lists.alioth.debian.org>\nOrigin: Ubuntu\nBugs: https://bugs.launchpad.net/ubuntu/+filebug\nTask: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi\n",
+  "scope": "Read-only verification of cached signed Ubuntu metadata, downloaded package and installed binary. No install, downgrade, scanner or production changes."
+}

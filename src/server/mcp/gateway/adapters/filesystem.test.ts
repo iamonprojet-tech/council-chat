@@ -332,7 +332,7 @@ test("[ISO] aucun convId ne peut sortir de la racine des workspaces", async () =
     "../data",
     "a/../../..",
     "....//....//",
-    " ..",
+    "\u0000..",
     "..\\..",
   ];
   for (const convId of hostiles) {

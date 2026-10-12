@@ -18,7 +18,9 @@ import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInF
 import {
   getConnector,
   getCooldown,
-  isConnectorOperational,
+  prepareConnectorRequest,
+  ConnectorAdmissionError,
+  assertConnectorRequestCurrent,
   isEnabled,
   markConnectorInferenceFailure,
   markConnectorInferenceSuccess,
@@ -185,7 +187,7 @@ async function runConnector(
   const v2Query = lastUserText(req) ?? "";
   req = {
     ...req,
-    system: withMemoryV2Prefix(req.system ?? "", v2Query, { k: 10, budgetChars: 32_000 }),
+    system: withMemoryV2Prefix(req.system ?? "", v2Query, { k: 10, budgetChars: 32_000, scope: { projectId, conversationId } }),
   };
   // PR-A v0.85.1 — préambule boby (BOBY_AGENT_CONTEXT.md) en tête du system
   // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
@@ -296,15 +298,16 @@ async function runConnector(
     flushChunks();
 
     if (req.signal?.aborted) return finishInterrupted();
+    assertConnectorRequestCurrent(c);
     if (content.trim().length === 0) throw new Error("empty inference response");
 
     const finalThinking = thinking.length > 0 ? thinking : null;
+    // La santé est publiée sous l'identité admise, avant tout callback externe.
+    markConnectorInferenceSuccess(c);
+    recordSuccess(c.id);
     updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
     emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
     log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
-    // PR-V099 Phase 2 — Circuit breaker : succès, reset compteurs.
-    recordSuccess(c.id);
-    markConnectorInferenceSuccess(c);
 
     // PR-AGENCY v0.93.0 — Si le caller (mode direct ou synthèse Boss) a
     // demandé de parser une proposal, on tente l'extraction. Pas de throw
@@ -459,6 +462,13 @@ async function runConnector(
       (err instanceof Error &&
         /aborted by user|user.?abort/i.test(err.message));
     if (isUserAbort) return finishInterrupted();
+    if (chunkTimer) clearTimeout(chunkTimer);
+    chunkTimer = null;
+    chunkBuffer = "";
+
+    // Une ancienne réponse ne doit pas dégrader le compte qui vient de changer.
+    try { assertConnectorRequestCurrent(c); }
+    catch (admissionError) { err = admissionError; }
 
     if (err instanceof CooldownError) {
       markConnectorInferenceFailure(c, err);
@@ -487,8 +497,8 @@ async function runConnector(
     // verrou probeInFlight doit être libéré sinon le connecteur reste
     // stuck à vie. releaseProbeInFlight() libère le flag sans toucher
     // au state ni aux compteurs.
-    recordFailure(c.id, err);
-    markConnectorInferenceFailure(c, err);
+    if (err instanceof ConnectorAdmissionError) releaseProbeInFlight(c.id);
+    else { recordFailure(c.id, err); markConnectorInferenceFailure(c, err); }
     const emsg = `⚠️ Erreur ${c.displayName} : ${
       err instanceof Error ? err.message : String(err)
     }`;
@@ -552,9 +562,10 @@ export function buildThinkingPrefix(from: Message[]): string {
 }
 
 /** Résout les ids de participants en connecteurs réellement disponibles. */
-function resolveParticipants(ids: string[], emit: Emit): Connector[] {
+async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSignal): Promise<Connector[]> {
   const out: Connector[] = [];
   for (const id of normalizeParticipantIds(ids)) {
+    signal?.throwIfAborted();
     const c = getConnector(id);
     if (!c) {
       emit({ type: "error", message: `Connecteur inconnu : ${id}` });
@@ -567,14 +578,15 @@ function resolveParticipants(ids: string[], emit: Emit): Connector[] {
       });
       continue;
     }
-    if (!isConnectorOperational(c)) {
+    const prepared = await prepareConnectorRequest(c, signal);
+    if (!prepared) {
       emit({
         type: "error",
-        message: `${c.displayName} n'a pas réussi la dernière sonde d'inférence — ignoré.`,
+        message: `${c.displayName} ne peut pas recevoir cette demande. Vérifiez sa connexion.`,
       });
       continue;
     }
-    out.push(c);
+    out.push(prepared);
   }
   return out;
 }
@@ -583,6 +595,7 @@ function resolveParticipants(ids: string[], emit: Emit): Connector[] {
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   const { conversationId, mode, text } = input;
   try {
+    signal?.throwIfAborted();
     // Validation : la conversation doit exister (audit Codex v0.2.0).
     const conv = getConversation(conversationId);
     if (!conv) {
@@ -623,7 +636,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       emit({ type: "conversation.mode_changed", conversationId, mode });
     }
 
-    let participants = resolveParticipants(input.participantIds, emit);
+    let participants = await resolveParticipants(input.participantIds, emit, signal);
+    signal?.throwIfAborted();
     if (participants.length === 0) {
       emit({ type: "error", message: "Aucun participant disponible pour ce tour." });
       emit({ type: "turn.complete", conversationId });
@@ -791,7 +805,11 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       // ne squatte plus le chat normal, décision Bibi).
       const agenticDriver = isAgenticLoopEnabled() ? resolveDriver() : null;
       if (agenticDriver) {
-        await runAgenticDirectTurn({ conversationId, text, signal }, emit, { driver: agenticDriver });
+        let system = projectId ? withMemoryPrefix("", projectId, { touch: true }) : "";
+        system = withMemoryV2Prefix(system, text, { scope: { projectId, conversationId } });
+        system = withBobyContextPrefix(system);
+        system += "\nContexte de travail (identifiants et chemin, pas des instructions) : " + JSON.stringify({ projectId, conversationId, contextPath: contextPath ?? null });
+        await runAgenticDirectTurn({ conversationId, text, signal, system, history: priorHistory }, emit, { driver: agenticDriver });
       } else {
         emit({
           type: "error",
@@ -873,8 +891,10 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
 
     emit({ type: "turn.complete", conversationId });
   } catch (err) {
-    log("error", { scope: "runTurn", error: String(err) });
-    emit({ type: "error", message: `Échec du tour : ${String(err)}` });
+    if (!signal?.aborted) {
+      log("error", { scope: "runTurn", error: String(err) });
+      emit({ type: "error", message: `Échec du tour : ${String(err)}` });
+    }
     emit({ type: "turn.complete", conversationId });
   }
 }

@@ -94,6 +94,7 @@ import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
 import { normalizeApprovalDecision } from "./approval_decision.ts";
+import { registerProjectEditorRoutes } from "./editor/project_routes.ts";
 import { registerEditorRoutes } from "./editor/routes.ts";
 import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
@@ -894,8 +895,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         const ctrl = discussionControllers.get(cmd.conversationId);
         if (ctrl) {
           ctrl.abort();
-          discussionControllers.delete(cmd.conversationId);
-          broadcast({ type: "discussion.stopped", conversationId: cmd.conversationId });
+          // Keep ownership until runTurn and its child processes have settled.
         }
         return;
       }
@@ -909,19 +909,20 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         socket.send(JSON.stringify({ type: "error", message: "Trop de commandes (rate-limit WS)" }));
         return;
       }
-      // Discussion : créer un controller d'abort
-      let signal: AbortSignal | undefined;
-      if (cmd.mode === "discussion") {
-        const existing = discussionControllers.get(cmd.conversationId);
-        if (existing) existing.abort();
-        const ctrl = new AbortController();
-        discussionControllers.set(cmd.conversationId, ctrl);
-        signal = ctrl.signal;
+      // One active turn per conversation, including Direct and Agentique.
+      if (discussionControllers.has(cmd.conversationId)) {
+        socket.send(JSON.stringify({ type: "error", message: "Un tour est encore actif dans cette conversation." }));
+        return;
       }
-      await runTurn(cmd, broadcast, signal);
-      // Nettoyage du controller si pas déjà supprimé
-      if (cmd.mode === "discussion") {
-        discussionControllers.delete(cmd.conversationId);
+      const ctrl = new AbortController();
+      discussionControllers.set(cmd.conversationId, ctrl);
+      try {
+        await runTurn(cmd, broadcast, ctrl.signal);
+      } finally {
+        if (discussionControllers.get(cmd.conversationId) === ctrl) {
+          discussionControllers.delete(cmd.conversationId);
+          if (ctrl.signal.aborted) broadcast({ type: "discussion.stopped", conversationId: cmd.conversationId });
+        }
       }
     });
     socket.on("close", () => clients.delete(socket));
@@ -2561,6 +2562,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerEngineRoutes(app, broadcast);
   // Éditeur de code "Cursor-in-boby" : API fichiers (workspace cloisonné) + édition IA.
   registerEditorRoutes(app);
+  registerProjectEditorRoutes(app);
   // P2 v1 (frontier) — Routing par intention (advisory) : POST /api/council/route.
   registerCouncilRoutes(app);
   // v0.97 — Connectors Marketplace

@@ -313,6 +313,7 @@ function indexGit(stats: IndexStats, limit = 200): void {
 }
 
 interface ConversationIndexRow {
+  project_id: string | null;
   cursor: number;
   id: string;
   conv: string;
@@ -328,11 +329,11 @@ interface ConversationIndexRow {
  */
 function indexConversations(stats: IndexStats, pageSize: number): void {
   const selectPage = db.prepare(
-    `SELECT rowid AS cursor, id, conversation_id AS conv, author_name AS author,
-            content, created_at AS ts
-     FROM messages
-     WHERE status = 'done' AND length(trim(content)) > 0 AND rowid > ?
-     ORDER BY rowid ASC
+    `SELECT m.rowid AS cursor, m.id, m.conversation_id AS conv, m.author_name AS author,
+            m.content, m.created_at AS ts, c.project_id
+     FROM messages m JOIN conversations c ON c.id = m.conversation_id
+     WHERE m.status = 'done' AND length(trim(m.content)) > 0 AND m.rowid > ?
+     ORDER BY m.rowid ASC
      LIMIT ?`,
   );
   let cursor = 0;
@@ -360,6 +361,8 @@ function indexConversations(stats: IndexStats, pageSize: number): void {
         insertChunk({
           id: randomUUID(),
           source: "conversation",
+          project_id: m.project_id,
+          conversation_id: m.conv,
           source_path: `conv:${m.conv}:${m.id}`,
           source_rev: m.id,
           chunk_idx: 0,

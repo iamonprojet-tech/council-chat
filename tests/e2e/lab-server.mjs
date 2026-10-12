@@ -3,9 +3,11 @@
 // mémoire, pipeline, ni index.ts.
 
 import { mkdirSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, isAbsolute } from "node:path";
 
 const REQUIRED_ABS = [
+  "HOME",
   "BOBY_DB_PATH",
   // BOBY-AUDIT-0009 : exigée au même titre que les autres racines, sinon le
   // laboratoire retombe sur `<cwd>/data`, c'est-à-dire les données de production.
@@ -70,6 +72,23 @@ function prepareLabFilesystem() {
 
 const port = applyLabEnv();
 prepareLabFilesystem();
+
+// Opt-in réservé à ce lanceur de test : la frontière fournisseur reste locale.
+if (process.argv.includes("--fixture-connector")) {
+  const { getConnector, setKilled } = await import("../../src/server/connectors/registry.ts");
+  const connector = getConnector("claude");
+  if (!connector) throw new Error("connecteur de fixture absent");
+  setKilled(connector.id, false);
+  connector.healthCheck = async () => ({ ok: true, available: true, authenticated: true, detail: "Fournisseur simulé E2E" });
+  connector.sendMessage = async (request) => ({ connectorId: connector.id, internal: request });
+  connector.fetchReply = async function* (handle) {
+    if (handle.internal.prompt.includes("E2E_STOP_PROBE")) {
+      yield { delta: "Génération simulée en cours." };
+      await delay(10000, undefined, { signal: handle.internal.signal });
+    }
+    yield { delta: "Réponse locale du fournisseur simulé." };
+  };
+}
 
 const { buildApp } = await import("../../src/server/app.ts");
 const { app } = await buildApp({

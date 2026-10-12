@@ -4,7 +4,7 @@
 // le câblage sans Docker installé en CI.
 
 import { strict as assert } from "node:assert";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,6 +50,15 @@ async function makeProject(slug: string) {
 
 function fetchPatch(id: string) {
   const row = db.prepare("SELECT * FROM patch_proposals WHERE id = ?").get(id) as Record<string, unknown>;
+  // These existing tests isolate sandbox/council behavior. Seed the new
+  // prerequisite explicitly; patch_admission.test.ts tests absent/forged proof.
+  if (row.status === "approved") {
+    db.prepare("UPDATE patch_proposals SET verification='verified' WHERE id=?").run(id);
+    row.verification = "verified";
+    db.prepare("INSERT OR IGNORE INTO patch_verification_receipts VALUES (?,?,?,?,?,?,?,?,1)").run(
+      id, row.project_id as string, row.base_ref as string, createHash("sha256").update(row.diff_text as string).digest("hex"),
+      "a".repeat(64), "fixture command", "fixture run", new Date().toISOString());
+  }
   return {
     id: row.id as string,
     project_id: row.project_id as string,
@@ -203,7 +212,7 @@ describe("applyPatchProposal — refus métier", () => {
     const { project, diff } = await setupRepoWithFile("apply-base-mismatch");
     const patch = createPatchProposal({
       projectId: project.id, title: "T", diffText: diff,
-      baseRef: "deadbeef0000000000000000000000000000abcd",
+      baseRef: "d".repeat(40),
     });
     decidePatchProposal(patch.id, "approved", null);
     const approved = fetchPatch(patch.id);
@@ -448,6 +457,20 @@ describe("applyPatchProposal — happy path via sandbox mock (DI)", () => {
 });
 
 describe("applyPatchProposal — lifecycle causal rootless", () => {
+  it("revérifie l'approbation après les cages et refuse la fusion si elle a été retirée", async () => {
+    const fixture = await approvedFixture("apply-revoked-during-cage");
+    const { deps, calls } = fakeCausalDeps({
+      runInSandbox: async options => {
+        if (!options.args.includes("--check")) db.prepare("UPDATE patch_proposals SET status='rejected' WHERE id=?").run(fixture.patch.id);
+        return cageResult(!options.args.includes("--check"));
+      },
+    });
+    await assert.rejects(applyPatchProposal({ ...fixture, causalDeps: deps }), /preuve de vérification/);
+    assert.equal(calls.includes("merge"), false);
+    assert.equal(calls.includes("cleanup"), true);
+    assert.equal(listAuditEvents(50).some(e => e.kind === "patch.applied" && e.payload.patchId === fixture.patch.id), false);
+  });
+
   it("enchaîne check, apply, commit et merge puis audite le runner causal", async () => {
     const fixture = await approvedFixture("apply-causal-happy");
     const { deps, calls } = fakeCausalDeps();

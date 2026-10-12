@@ -49,3 +49,13 @@ test("seuls les connecteurs activés, sains et hors cooldown sont sélectionnabl
   assert.equal(isConnectorSelectable(all[2], now), false);
   assert.deepEqual(keepSelectableSelection(all.map((c) => c.id), all, now), ["ok"]);
 });
+
+test("l'admission explicite prime sur une ancienne preuve de santé", () => {
+  const ready = { ...connector("ready", true, { ...healthy, ok: false, inference_tested: false }), request_ready: true };
+  assert.equal(isConnectorSelectable(ready), true);
+  assert.equal(isConnectorSelectable({ ...connector("refused", true, healthy), request_ready: false }), false);
+  for (const health of [null, { ...healthy, authenticated: false }, { ...healthy, needsLogin: true }, { ...healthy, failed: true }, { ...healthy, cooldownUntil: Date.now() + 60_000 }]) {
+    assert.equal(isConnectorSelectable({ ...ready, health }), false);
+  }
+  assert.equal(isConnectorSelectable({ ...ready, enabled: false }), false);
+});

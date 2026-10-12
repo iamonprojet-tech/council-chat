@@ -58,7 +58,7 @@ const ENSURE_SCRIPT = [
   "#!/bin/bash",
   "set -euo pipefail",
   'state="${BOBY_MOCK_STATE:?}"',
-  'if [ "${XDG_RUNTIME_DIR:-}" != "/run/user/1000" ]; then',
+  'if [ "$(id -u)" != 1000 ] || [ "${XDG_RUNTIME_DIR:-}" != "/run/user/1000" ]; then',
   '  echo "ensure-boby-docker: contexte ubuntu/rootless invalide" >&2',
   "  exit 1",
   "fi",

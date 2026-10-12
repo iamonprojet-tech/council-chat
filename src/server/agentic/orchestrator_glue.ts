@@ -1,7 +1,7 @@
 // P1 v1 (frontier) — Glue orchestrateur ↔ boucle agentique.
 //
-// Quand `agentic.loop.enabled` est ON, le mode `direct` route ici au lieu du
-// fan-out council + proposal regex. On crée UN message assistant, on streame
+// Quand `agentic.loop.enabled` est ON, le mode `agentique` route ici.
+// On crée UN message assistant, on streame
 // la progression (1 ligne par appel d'outil observé) puis le texte final.
 //
 // Injectable (driver + dispatch) → testable sans réseau.
@@ -21,6 +21,8 @@ export interface AgenticDirectInput {
   text: string;
   user_id?: string;
   signal?: AbortSignal;
+  system?: string;
+  history?: Array<{ role: string; content: string }>;
 }
 
 export interface AgenticDirectDeps {
@@ -59,6 +61,7 @@ export async function runAgenticDirectTurn(
     conversation_id: input.conversationId,
     goal: input.text,
     model: deps.driver.model,
+    driver_identity: deps.driver.identity,
   });
 
   // Le gate de sécurité gateway exige que le serveur soit activé POUR LA
@@ -86,6 +89,7 @@ export async function runAgenticDirectTurn(
     dispatch: deps.dispatch,
     maxIterations: deps.maxIterations,
     signal: input.signal,
+    context: { system: input.system ?? "", history: input.history ?? [] },
     recorder: dbRecorder(run.id),
     onToolEvent: (e) => {
       const label = e.tool_id ?? e.fn_name;

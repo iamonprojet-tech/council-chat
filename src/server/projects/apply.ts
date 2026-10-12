@@ -23,6 +23,7 @@ import {
 import { assertProjectRepoAllowed, assertWriteAllowed } from "./guards.ts";
 import { getRepoHead } from "./workspace.ts";
 import { scanToolOutput } from "../security/tool_output_guard.ts";
+import { assertPatchVerification } from "./patch_verification.ts";
 import type { ApplyInSandboxResult } from "./workspace-sandbox.ts";
 import { runInSandbox, type SandboxRunResult } from "../jobs/docker-sandbox.ts";
 import {
@@ -167,6 +168,12 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     });
   }
 
+  const requireVerification = () => {
+    try { assertPatchVerification(input.patch); }
+    catch { throw new PatchApplyError("preuve de vérification absente, périmée ou incompatible avec ce patch"); }
+  };
+  requireVerification();
+
   // 1bis. Scan anti-injection INDIRECTE du diff (6.A.2). Chaîne d'attaque
   //       fermée ici : email/issue piégé → l'agent écrit un diff malveillant
   //       → Bibi approuve un diff illisible à 500 lignes → appliqué. `git apply
@@ -270,6 +277,7 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
 
   if (legacyTestPath) {
     const runner = input.sandboxApplyRunner!;
+    requireVerification();
     const result = await runner({
       repoPathCanonical,
       patchText: input.patch.diff_text,
@@ -324,6 +332,7 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
         throw new PatchApplyError("aucun commit sandbox produit après apply");
       }
       cleanupExpectedSha = sandboxCommitSha;
+      requireVerification();
       const merge = causal.mergeSandboxWorktree(repoPathCanonical, branch, {
         expectedHeadSha: sandboxCommitSha,
         message: `merge: ${message}`,

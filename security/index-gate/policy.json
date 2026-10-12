@@ -13,7 +13,7 @@
     "bubblewrap": {
       "path": "/usr/bin/bwrap",
       "version": "bubblewrap 0.9.0",
-      "sha256": "52231e1caf55bcbc667b269f49c63599a6f7db4767ae6a039580d0ff853db712"
+      "sha256": "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71"
     },
     "gitleaks": {
       "path": "/usr/local/bin/gitleaks",
@@ -41,16 +41,40 @@
     "max_findings": 10000
   },
   "npm_install_scripts": [
-    { "path": "node_modules/fsevents", "version": "2.3.2" },
-    { "path": "node_modules/node-pty", "version": "1.1.0" },
-    { "path": "node_modules/vite/node_modules/fsevents", "version": "2.3.3" }
+    {
+      "path": "node_modules/fsevents",
+      "version": "2.3.2"
+    },
+    {
+      "path": "node_modules/node-pty",
+      "version": "1.1.0"
+    },
+    {
+      "path": "node_modules/vite/node_modules/fsevents",
+      "version": "2.3.3"
+    }
   ],
   "legacy_unpinned_images": [
-    { "path": "deploy/egress/Dockerfile.egress-proxy", "reference": "alpine:3" },
-    { "path": "deploy/sandbox/workspace-executor.Dockerfile", "reference": "debian:12-slim" },
-    { "path": "infra/observability/docker-compose.yml", "reference": "jaegertracing/all-in-one:1.62" },
-    { "path": "infra/sandbox/Dockerfile", "reference": "ubuntu:24.04" },
-    { "path": "infra/sandbox/docker-compose.yml", "reference": "boby/sandbox:dev" }
+    {
+      "path": "deploy/egress/Dockerfile.egress-proxy",
+      "reference": "alpine:3"
+    },
+    {
+      "path": "deploy/sandbox/workspace-executor.Dockerfile",
+      "reference": "debian:12-slim"
+    },
+    {
+      "path": "infra/observability/docker-compose.yml",
+      "reference": "jaegertracing/all-in-one:1.62"
+    },
+    {
+      "path": "infra/sandbox/Dockerfile",
+      "reference": "ubuntu:24.04"
+    },
+    {
+      "path": "infra/sandbox/docker-compose.yml",
+      "reference": "boby/sandbox:dev"
+    }
   ],
   "trufflehog_allowlist": [
     {

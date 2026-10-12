@@ -162,16 +162,16 @@ test("indexer conversations — retrouve 6/6 messages au nonce exact et reste id
   schema.purgeAllChunks();
   const stats = await indexer.runFullIndex();
   assert.equal(stats.skipped_secret, 1);
-  const first = retrieval.searchV2(nonce, { k: 10, source: "conversation" });
+  const first = retrieval.searchV2(nonce, { unscoped: true, k: 10, source: "conversation" });
   assert.equal(first.length, 6, "les deux messages courts ne doivent pas disparaître");
   assert.equal(
-    retrieval.searchV2(nonce, { k: 10, source: "code" }).length,
+    retrieval.searchV2(nonce, { unscoped: true, k: 10, source: "code" }).length,
     0,
     "le filtre source reste strict",
   );
 
   await indexer.runFullIndex();
-  const second = retrieval.searchV2(nonce, { k: 10, source: "conversation" });
+  const second = retrieval.searchV2(nonce, { unscoped: true, k: 10, source: "conversation" });
   assert.equal(second.length, 6, "une seconde réindexation ne perd aucun message");
   assert.equal(new Set(second.map((item) => item.source_path)).size, 6, "aucun doublon logique après réindexation");
 });
@@ -257,7 +257,7 @@ test("indexer conversations — une erreur reconstruit zéro fragment et conserv
 });
 
 test("indexer — skip fichier blocklisté (.env)", async () => {
-  writeFileSync(join(tmp, ".env"), "OPENAI_API_KEY=sk-abcdefghijklmnop1234567890");
+  writeFileSync(join(tmp, ".env"), "FIXTURE_ONLY=DO_NOT_INDEX");
   schema.purgeAllChunks();
   const stats = await indexer.runFullIndex();
   // Aucun chunk ne doit référencer .env
@@ -271,7 +271,7 @@ test("retrieval.searchV2 — trouve chunk par mot-clé via FTS5 BM25", async () 
   // re-indexe les fichiers déjà créés
   schema.purgeAllChunks();
   await indexer.runFullIndex();
-  const results = retrieval.searchV2("helloWorld", { k: 5 });
+  const results = retrieval.searchV2("helloWorld", { k: 5, unscoped: true });
   assert.ok(results.length >= 1, `attendu >=1 résultat (got ${results.length})`);
   // chunk pertinent doit avoir helloWorld dans le contenu
   assert.ok(results.some((r) => r.content.includes("helloWorld")), "match contenu");
@@ -299,7 +299,7 @@ test("inject.buildV2Context — CDC chunks injectés en priorité", async () => 
   schema.purgeAllChunks();
   await indexer.runFullIndex();
   settings.setMemoryV2Toggle(true);
-  const pack = inject.buildV2Context({ query: "boby" });
+  const pack = inject.buildV2Context({ scope: { includeGlobal: true }, query: "boby" });
   assert.ok(pack.text.length > 0, "text non vide");
   // CDC en premier
   if (pack.chunks.length > 1) {
@@ -315,14 +315,14 @@ test("inject.withMemoryV2Prefix — préfixe le system prompt", async () => {
   schema.purgeAllChunks();
   await indexer.runFullIndex();
   settings.setMemoryV2Toggle(true);
-  const out = inject.withMemoryV2Prefix("you are boby", "memory architecture");
+  const out = inject.withMemoryV2Prefix("you are boby", "memory architecture", { scope: { includeGlobal: true } });
   assert.ok(out.length >= "you are boby".length);
   assert.ok(out.endsWith("you are boby"), "system prompt suffix");
 });
 
 test("inject — budget cap respecté", () => {
   // On force k=1 + budget tiny, doit tronquer
-  const pack = inject.buildV2Context({ query: "boby", k: 30, budgetChars: 1500 });
+  const pack = inject.buildV2Context({ scope: { includeGlobal: true }, query: "boby", k: 30, budgetChars: 1500 });
   assert.ok(pack.text.length <= 1600, `cap budget respecté (${pack.text.length})`);
 });
 

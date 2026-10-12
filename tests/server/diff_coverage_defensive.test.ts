@@ -206,3 +206,10 @@ test("le CLI de la gate publie le dossier d'artefacts même quand le préflight 
   assert.match(result.stderr, /DIFF_COVERAGE_FAIL/);
   assert.match(result.stderr, /COVERAGE_ARTIFACT_DIR /);
 });
+
+
+test("le rapport Bash inclut le lanceur de revues sans inventer de hit", () => {
+  const report = buildShellReport(REPO_ROOT, new Map());
+  assert.ok(report.files["scripts/cross-review.sh"], "script de revue absent du rapport Bash");
+  assert.deepEqual(report.files["scripts/cross-review.sh"].hits, {});
+});

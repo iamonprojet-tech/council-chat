@@ -10,7 +10,9 @@ import { after, mock, test } from "node:test";
 if (typeof mock.module !== "function") {
   test("les contrats lifecycle passent dans leur processus de dépendances simulées", () => {
     const child = childProcess.spawnSync(process.execPath, [
-      "--experimental-test-module-mocks", "--test", "--test-force-exit", "--test-reporter=tap", import.meta.filename,
+      "--experimental-test-module-mocks", "--test", "--test-force-exit",
+      `--import=${new URL("../../../scripts/test-result-transport.mjs",import.meta.url).href}`,
+      `--test-reporter=${new URL("../../../scripts/test-tap-reporter.mjs",import.meta.url).href}`, import.meta.filename,
     ], {
       env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "test",
         NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, NODE_NO_WARNINGS: process.env.NODE_NO_WARNINGS },

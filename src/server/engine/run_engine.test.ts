@@ -175,6 +175,7 @@ test("runEngine fige par défaut le diff complet et livre le patch", async () =>
     execFileSync("git", ["init", "-q", "-b", "main", root]);
     execFileSync("git", ["-C", root, "config", "user.email", "test@boby.local"]);
     execFileSync("git", ["-C", root, "config", "user.name", "boby-test"]);
+    execFileSync("git", ["-C", root, "config", "core.ignoreCase", "false"]);
     writeFileSync(join(root, "README.md"), "base\n");
     execFileSync("git", ["-C", root, "add", "README.md"]);
     execFileSync("git", ["-C", root, "commit", "-qm", "base"]);
@@ -196,7 +197,7 @@ test("runEngine fige par défaut le diff complet et livre le patch", async () =>
       }),
       workspacePreflight: async () => ({ clean: true, entries: [], summary: "propre" }),
     });
-    assert.equal(run.status, "done");
+    assert.equal(run.status, "done", run.error ?? "");
     assert.equal(run.phase, "deliver");
     assert.ok(run.patch_proposal_id);
     const patch = db.prepare("SELECT diff_text FROM patch_proposals WHERE id=?").get(

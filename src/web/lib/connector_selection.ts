@@ -6,7 +6,12 @@ export function isConnectorSelectable(
   now = Date.now(),
 ): boolean {
   if (!connector.enabled) return false;
-  // `null` signifie « jamais sondé », pas « probablement sain ».
+  // Un refus explicite prime sur une preuve ancienne ; seul un ancien serveur
+  // dépourvu de ce champ conserve le contrat de santé historique.
+  if (connector.request_ready === false) return false;
+  if (connector.request_ready === true) return (connector.health?.cooldownUntil ?? 0) <= now &&
+    connector.health?.available === true && connector.health.authenticated !== false &&
+    connector.health.needsLogin !== true && connector.health.failed !== true;
   if (connector.health?.ok !== true) return false;
   if (
     connector.health.available === false ||

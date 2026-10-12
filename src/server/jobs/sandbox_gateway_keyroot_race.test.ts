@@ -13,17 +13,12 @@
 // l'OS via `statSync`. Aucune primitive n'est remplacée, aucune sortie n'est
 // inventée, aucune temporisation.
 //
-// DEUX contraintes de montage, vérifiées expérimentalement sur Node v22.23 :
-//   1. Les exports nommés ESM d'un builtin sont resynchronisés depuis l'objet
-//      CJS lors d'un `require()` public — mais UNIQUEMENT tant que la façade
-//      ESM n'a pas déjà été liée. Ce fichier ne fait donc AUCUN
-//      `import … from "node:fs"` : tout passe par `createRequire`.
-//   2. Le module testé doit être importé DYNAMIQUEMENT, après l'injection.
-// Contrôle négatif vérifié : avec un import statique de node:fs, ou un patch
-// posé après l'import du module, `makeWriteKey` ne refuse pas.
+// Synchroniser explicitement les exports ESM après l'injection : le transport
+// des tests peut avoir déjà chargé node:fs. L'ordre des imports ne doit jamais
+// décider si la mutation réelle atteint le code contrôlé.
 
 import { strict as assert } from "node:assert";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -47,12 +42,13 @@ fs.chmodSync = ((path: string, mode: number) => {
   }
   return result;
 }) as typeof fs.chmodSync;
-require("node:fs"); // resynchronise les exports nommés ESM sur l'objet muté
+syncBuiltinESMExports();
 
 const { makeWriteKey } = await import("./sandbox_gateway.ts");
 
 after(() => {
   fs.chmodSync = realChmod;
+  syncBuiltinESMExports();
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 

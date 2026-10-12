@@ -89,14 +89,13 @@ export function DevStudioPanel(props: Props): React.ReactElement {
             <div className="dev-studio__workspace-note" role="note">
               <FolderLock size={16} aria-hidden="true" />
               <span>
-                <strong>Workspace éditeur isolé</strong>
+                <strong>{props.currentProject ? "Éditeur du projet" : "Workspace éditeur isolé"}</strong>
                 <small>
-                  Non lié au dépôt {props.currentProject ? `du projet « ${props.currentProject.name} »` : "d’un projet"}.
-                  Les changements de projet passent par une proposition relue et approuvée.
+                  {props.currentProject ? `Fichiers du projet « ${props.currentProject.name} ». Brouillons conservés, puis proposition à relire.` : "Sélectionnez un projet pour ouvrir son dépôt."}
                 </small>
               </span>
             </div>
-            <EditorPanel embedded />
+            <EditorPanel key={(props.currentProject == null ? undefined : props.currentProject.id) ?? "personal"} embedded project={props.currentProject} conversationId={props.conversationId} />
           </div>
         )}
         {tab === "missions" && (

@@ -1,3 +1,4 @@
+import { parseDriverIdentity, type DriverIdentity } from "./identity.ts";
 // L1.3 (frontier P1.x) — Persistance SQLite des runs de la boucle agentique.
 //
 // Calqué sur workflows/store.ts (même idiomes node:sqlite + allowlist UPDATE
@@ -38,6 +39,7 @@ export interface PendingState {
 }
 
 export interface AgenticRunRow {
+  driver_identity: DriverIdentity | null;
   id: string;
   user_id: string;
   conversation_id: string;
@@ -84,6 +86,7 @@ export interface AgenticApprovalReceipt {
 const APPROVAL_EVENT_FN = "human_approval";
 
 interface DbRun {
+  driver_identity_json: string | null;
   id: string;
   user_id: string;
   conversation_id: string;
@@ -179,6 +182,7 @@ function rowToRun(r: DbRun): AgenticRunRow {
     conversation_id: r.conversation_id,
     goal: r.goal,
     model: r.model,
+    driver_identity: parseDriverIdentity(r.driver_identity_json),
     status: asStatus(r.status),
     messages: safeParseMessages(r.messages_json),
     pending: safeParsePending(r.pending_json),
@@ -213,6 +217,7 @@ function rowToEvent(r: DbEvent): AgenticRunEventRow {
 }
 
 export interface CreateRunInput {
+  driver_identity?: DriverIdentity;
   id?: string;
   user_id: string;
   conversation_id: string;
@@ -228,8 +233,8 @@ export function createRun(input: CreateRunInput): AgenticRunRow {
     `INSERT INTO agentic_runs
        (id, user_id, conversation_id, goal, model, status, messages_json, pending_json,
         confirm_id, pending_tool_id, iterations, tool_calls, test_mode, final_text, error,
-        created_at, updated_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        created_at, updated_at, finished_at, driver_identity_json)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.user_id,
@@ -249,6 +254,7 @@ export function createRun(input: CreateRunInput): AgenticRunRow {
     now,
     now,
     null,
+    input.driver_identity ? JSON.stringify(input.driver_identity) : null,
   );
   return getRun(id)!;
 }

@@ -66,6 +66,9 @@ const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon
 
 export function Composer(props: Props): React.ReactElement {
   const { connectors, selected, mode, judgeId, busy, maxRounds } = props;
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => { if (!busy) setStopping(false); }, [busy]);
+  useEffect(() => { setStopping(false); }, [props.conversationId]);
   const shareThinking = useUIStore((s) => s.shareThinking);
   const setShareThinking = useUIStore((s) => s.setShareThinking);
   const [text, setText] = useState("");
@@ -454,13 +457,14 @@ export function Composer(props: Props): React.ReactElement {
           {busy ? "…" : "Envoyer"}
         </button>
         {/* Interrompt une discussion en cours : icône + libellé (P3 #47). */}
-        {mode === "discussion" && busy && (
+        {busy && (
           <button
             className="btn btn--danger"
-            onClick={props.onStop}
+            onClick={() => { setStopping(true); props.onStop(); }}
+            disabled={stopping}
             style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
           >
-            <Square size={13} aria-hidden="true" /> Stop
+            <Square size={13} aria-hidden="true" /> {stopping ? "Arrêt en cours…" : "Stop"}
           </button>
         )}
       </div>

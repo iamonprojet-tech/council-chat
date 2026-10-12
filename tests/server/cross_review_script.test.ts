@@ -3,9 +3,11 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -167,28 +169,35 @@ function runGate(
   overrides: Record<string, string> = {},
 ) {
   const fakes = makeFakes(fixture.root);
-  const args = [SCRIPT];
+  const traceFile = process.env.BOBY_CROSS_REVIEW_TRACE_FILE;
+  const traceFd = traceFile ? openSync(traceFile, "a") : undefined;
+  const args = traceFile ? ["-x", SCRIPT] : [SCRIPT];
   if (base !== undefined) args.push("--base", base);
-  const result = spawnSync("bash", args, {
-    cwd: fixture.repo,
-    encoding: "utf8",
-    timeout: 15_000,
-    maxBuffer: 10 * 1024 * 1024,
-    env: {
-      ...process.env,
-      CROSS_REVIEW_CLAUDE_BIN: fakes.claude,
-      CROSS_REVIEW_CODEX_BIN: fakes.codex,
-      CROSS_REVIEW_CLAUDE_MODEL: "claude-test-model",
-      CROSS_REVIEW_CODEX_MODEL: "codex-test-model",
-      CROSS_REVIEW_TIMEOUT: "5s",
-      FAKE_CLAUDE_CAPTURE: fakes.claudeCapture,
-      FAKE_CODEX_CAPTURE: fakes.codexCapture,
-      FAKE_CLAUDE_OUTPUT: claudeEnvelope([]),
-      FAKE_CODEX_OUTPUT: JSON.stringify({ findings: [] }),
-      ...overrides,
-    },
-  });
-  return { result, fakes };
+  try {
+    const result = spawnSync("bash", args, {
+      cwd: fixture.repo,
+      stdio: traceFd === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", traceFd],
+      encoding: "utf8",
+      timeout: 15_000,
+      maxBuffer: 10 * 1024 * 1024,
+      env: {
+        ...process.env,
+        CROSS_REVIEW_CLAUDE_BIN: fakes.claude,
+        CROSS_REVIEW_CODEX_BIN: fakes.codex,
+        CROSS_REVIEW_CLAUDE_MODEL: "claude-test-model",
+        CROSS_REVIEW_CODEX_MODEL: "codex-test-model",
+        CROSS_REVIEW_TIMEOUT: "5s",
+        FAKE_CLAUDE_CAPTURE: fakes.claudeCapture,
+        FAKE_CODEX_CAPTURE: fakes.codexCapture,
+        FAKE_CLAUDE_OUTPUT: claudeEnvelope([]),
+        FAKE_CODEX_OUTPUT: JSON.stringify({ findings: [] }),
+        ...overrides,
+      },
+    });
+    return { result, fakes };
+  } finally {
+    if (traceFd !== undefined) closeSync(traceFd);
+  }
 }
 
 function parseReport(stdout: string) {
@@ -261,8 +270,43 @@ test("envoie le diff staged non commité et le même prompt aux deux CLIs confin
   assert.ok(codex.args.includes("--ignore-user-config"));
   assert.ok(codex.args.includes("--ignore-rules"));
   assert.ok(codex.args.includes("--output-schema"));
+  assert.equal(codex.args[codex.args.indexOf("-c") + 1], 'model_reasoning_effort="high"');
   assert.equal(codex.args.at(-1), "-");
   assert.equal(runGit(fixture.repo, ["status", "--porcelain=v1"]), statusBefore);
+});
+
+test("utilise les modèles du contrat du dépôt lorsque les overrides sont absents", () => {
+  const fixture = makeFixture();
+  const { result, fakes } = runGate(fixture, fixture.base, {
+    CROSS_REVIEW_CLAUDE_MODEL: "", CROSS_REVIEW_CODEX_MODEL: "",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const [claude] = readCaptures(fakes.claudeCapture);
+  const [codex] = readCaptures(fakes.codexCapture);
+  assert.equal(claude.args[claude.args.indexOf("--model") + 1], "claude-opus-5");
+  assert.equal(codex.args[codex.args.indexOf("--model") + 1], "gpt-6-astra");
+  assert.equal(codex.args[codex.args.indexOf("-c") + 1], 'model_reasoning_effort="high"');
+});
+
+test("préserve un NUL historique au-delà du préfixe de détection binaire Git", () => {
+  const fixture = makeFixture();
+  // Git classifies this source as text: its NUL is beyond the initial 8 KiB.
+  const padding = "// fixture padding without content\n".repeat(400);
+  writeFileSync(join(fixture.repo, "historical.ts"), padding + 'export const hostile = "\0..";\n');
+  runGit(fixture.repo, ["add", "historical.ts"]);
+  runGit(fixture.repo, ["commit", "--no-gpg-sign", "-q", "-m", "historical text fixture"]);
+  const base = runGit(fixture.repo, ["rev-parse", "HEAD"]);
+  writeFileSync(join(fixture.repo, "historical.ts"), padding + 'export const hostile = "\\u0000..";\n');
+  runGit(fixture.repo, ["add", "historical.ts"]);
+  const expected = runGitRaw(fixture.repo, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", base, "--"]);
+  assert.ok(expected.includes("\0"));
+  const { result, fakes } = runGate(fixture, base);
+  assert.equal(result.status, 0, result.stderr);
+  const [claude] = readCaptures(fakes.claudeCapture);
+  const [codex] = readCaptures(fakes.codexCapture);
+  assert.equal(extractDiffChunk(claude.input), expected);
+  assert.equal(claude.input, codex.input);
+  assert.equal(parseReport(result.stdout).diff_sha256, createHash("sha256").update(expected).digest("hex"));
 });
 
 test("bloque sur HIGH ou CRITICAL mais pas sur MEDIUM ou LOW", () => {
@@ -436,4 +480,16 @@ test("échoue si HEAD, statut ou diff tracked change pendant la review", () => {
   const report = parseReport(result.stdout);
   assert.equal(report.verdict, "NOT_RUN");
   assert.equal(report.postconditions.git_unchanged, false);
+});
+
+
+test("un découpeur en erreur interdit les deux revues", () => {
+  const fixture=makeFixture();
+  const shim=join(fixture.root,"splitter-failure-bin");mkdirSync(shim);
+  writeFileSync(join(shim,"python3"),"#!/bin/sh\nexit 73\n",{mode:0o700});
+  const {result,fakes}=runGate(fixture,fixture.base,{PATH:shim+":"+process.env.PATH});
+  assert.notEqual(result.status,0);
+  assert.equal(parseReport(result.stdout).reason,"diff_format_invalid");
+  assert.equal(existsSync(fakes.claudeCapture),false);
+  assert.equal(existsSync(fakes.codexCapture),false);
 });

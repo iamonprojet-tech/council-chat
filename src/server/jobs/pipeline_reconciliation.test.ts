@@ -270,8 +270,15 @@ describe("pipeline — notification deploy", () => {
 
     // Sans BOBY_WORKTREE_DIR, le chemin par défaut du service est utilisé tel
     // quel : la relecture échoue en nommant ce chemin, sans rien inventer.
-    assert.equal(errors.get(libre.jobId), `Worktree absent : /var/lib/boby/worktrees/${libre.jobId}`);
-    assert.equal(errors.get(attente.jobId), `Worktree absent : /var/lib/boby/worktrees/${attente.jobId}`);
+    // Sur un VPS partagé, la racine existe déjà mais appartient au service.
+    // Le refus de propriété précède alors le contrôle du job absent : il est
+    // également attendu, et ne doit jamais conduire à changer ses permissions.
+    for (const job of [libre, attente]) {
+      assert.ok([
+        `Worktree absent : /var/lib/boby/worktrees/${job.jobId}`,
+        "Racine worktrees non fiable : /var/lib/boby/worktrees",
+      ].includes(errors.get(job.jobId) ?? ""), errors.get(job.jobId));
+    }
     // Une approval déjà poussée sur Telegram n'est jamais re-notifiée.
     assert.equal(errors.has(notifie.jobId), false);
     assert.equal(notified.length, 0);

@@ -128,6 +128,8 @@ export interface ConnectorInfo {
   supportsGroupDebate: boolean;
   supportsStreaming: boolean;
   enabled: boolean;
+  /** Une demande explicite est possible ; ne certifie pas une réponse récente. */
+  request_ready?: boolean;
   health: HealthStatus | null;
 }
 

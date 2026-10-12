@@ -318,7 +318,8 @@ describe("lot4 — dev studio", () => {
         await p.route("**/api/engine/runs**", (route) => json(route, { ok: true, runs: [] }));
         await p.route("**/api/projects/proj-1/memory**", (route) =>
           json(route, { ok: true, items: [], total: 0 }));
-        await p.route("**/api/editor/tree**", (route) => json(route, { ok: true, tree: [] }));
+        await p.route("**/api/projects/proj-1/editor/tree**", (route) => json(route, { ok: true, tree: [] }));
+        await p.route("**/api/projects/proj-1/editor/proposals**", (route) => json(route, { proposals: [] }));
       },
     });
     try {
@@ -349,7 +350,7 @@ describe("lot4 — dev studio", () => {
       await tabs.filter({ hasText: "Code" }).click();
       await page.waitForTimeout(600);
       assert.equal(await surface.getAttribute("data-studio-tab"), "code");
-      assert.ok(requests.some((r) => r.includes("/api/editor/tree")), requests.join(","));
+      assert.ok(requests.some((r) => r.includes("/api/projects/proj-1/editor/tree")), requests.join(","));
     } finally {
       await ctx.close();
     }

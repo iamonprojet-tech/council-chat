@@ -201,6 +201,7 @@ export interface ClaudeCliDriverOptions {
 }
 
 export class ClaudeCliToolDriver implements ToolDriver {
+  readonly identity: import("./identity.ts").DriverIdentity;
   readonly model: string;
   private readonly cli: string;
   private readonly timeoutMs: number;
@@ -211,6 +212,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
     this.cli = opts?.cli ?? process.env.CLAUDE_CLI ?? "claude";
     // `opus` = alias "dernier Opus" du CLI = claude-opus-5 (Max, gratuit).
     this.model = opts?.model ?? process.env.CLAUDE_CLI_MODEL ?? "opus";
+    this.identity = { version: 1, provider: "cli", model: this.model, executable: this.cli };
     this.timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.sandboxRunner = opts?.sandboxRunner ?? runInSandbox;
     this.sourceEnv = opts?.sourceEnv ?? process.env;

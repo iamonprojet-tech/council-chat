@@ -46,6 +46,7 @@ const SCRIPT_PATHS = [
   ...NONRUNTIME_DOCKER_TOOL_PATHS,
   ENSURE_SCRIPT,
   RESET_SCRIPT,
+  "scripts/cross-review.sh",
 ];
 const OLD_INVOCATION = "1f2e3d4c5b6a798801234567890abcde";
 const NEW_INVOCATION = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
@@ -675,6 +676,7 @@ set -euo pipefail
 state="$BOBY_MOCK_STATE"
 printf '%s\n' "$*" >>"$state/calls.log"
 if [ "$1" = --user ]; then shift; fi
+if [ "$1" = is-system-running ]; then printf 'running\n'; exit 0; fi
 unit="$2"
 case "$1" in
   show)
@@ -757,7 +759,10 @@ function dedicatedSandboxWrapper(dirs, bwrapBin, asRoot) {
     "--unshare-net",
     "--die-with-parent",
   ];
-  if (asRoot) args.push("--unshare-user", "--uid", "0", "--gid", "0");
+  // The fixture models the production UID inside a private user namespace;
+  // the host account remains the isolated test user.
+  const uid = asRoot ? "0" : "1000";
+  args.push("--unshare-user", "--uid", uid, "--gid", uid);
   args.push("--");
   return args;
 }
@@ -839,6 +844,22 @@ function dedicatedDaemonScenarios(root, scratch, traceEnv, traceToken, allowedPa
   }
 }
 
+function crossReviewScenarios(root, scratch, traceEnv, traceToken, allowedPaths, allHits, sourceEnv) {
+  const traceFile = join(scratch, "cross-review-xtrace.log");
+  writeFileSync(traceFile, "", { mode: 0o600 });
+  run(process.execPath, ["--test", "tests/server/cross_review_script.test.ts"], {
+    cwd: root,
+    env: {
+      PATH: sourceEnv.PATH,
+      HOME: scratch,
+      NODE_ENV: "test",
+      BASH_ENV: traceEnv,
+      BOBY_CROSS_REVIEW_TRACE_FILE: traceFile,
+    },
+  });
+  mergeHits(allHits, parseShellTrace(readFileSync(traceFile, "utf8"), new Map(), traceToken, allowedPaths));
+}
+
 export function buildShellReport(root, hits, engine) {
   if (engine === undefined) engine = null;
   const files = {};
@@ -910,6 +931,7 @@ export function runShellCoverage({ out }, dependencies) {
     const engine = supervisorScenarios(
       root, scratch, traceEnv, traceToken, allowedPaths, allHits, nonRuntimeSourceEnv, image, dockerBin,
     );
+    crossReviewScenarios(root, scratch, traceEnv, traceToken, allowedPaths, allHits, nonRuntimeSourceEnv);
     const report = buildShellReport(root, allHits, engine);
     mkdirSync(dirname(resolve(out)), { recursive: true });
     writeFileSync(resolve(out), `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });

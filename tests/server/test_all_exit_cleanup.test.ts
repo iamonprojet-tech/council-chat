@@ -111,13 +111,14 @@ const SUITES: Array<{ dir: string; slug: string }> = [
   { dir: "src/server/covenant", slug: "covenant" },
   { dir: "src/server/jobs/live", slug: "joblive" },
   { dir: "src/server/live", slug: "bootlive" },
+  { dir: "src/server/projects/live", slug: "patchlive" },
   { dir: "tests/server", slug: "extra" },
 ];
 
 for (const { dir, slug } of SUITES) {
   const path = join(FIXTURE, dir, `${slug}_fixture.test.ts`);
   mkdirSync(dirname(path), { recursive: true });
-  const count = slug === "joblive" ? 17 : slug === "bootlive" ? 4 : 1;
+  const count = slug === "joblive" ? 17 : slug === "bootlive" ? 4 : slug === "patchlive" ? 2 : 1;
   writeFileSync(path, fixtureSuite(slug, count), { mode: 0o600 });
 }
 
@@ -192,8 +193,8 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.equal(result.status, 0, `runner en échec: ${result.stdout}\n${result.stderr}`);
   assertCollectedCoverage(COVERAGE_PATH);
 
-  // La boucle réelle a tourné sur les six dossiers découverts.
-  assert.match(result.stdout, /dossiers ok\s+: 6\/6/);
+  // La boucle réelle a tourné sur les sept dossiers découverts.
+  assert.match(result.stdout, /dossiers ok\s+: 7\/7/);
   assert.match(result.stdout, /dossiers fail\s+: 0/);
   for (const { dir } of SUITES) {
     assert.ok(result.stdout.includes(`✓ ${dir} OK`), `dossier non exécuté: ${dir}`);
@@ -242,6 +243,10 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   // Ligne 212 fausse puis ligne 215 vraie : `src/server/jobs/live` est dans
   // LIVE_SANDBOX_TEST_DIRS et reçoit la frontière LIVE, pas celle de build.
   const live = envOf("joblive");
+  const patchLive = envOf("patchlive");
+  assert.equal(patchLive.DOCKER_HOST, `unix://${LIVE_SOCKET}`);
+  assert.equal(patchLive.BOBY_DOCKER_EPOCH_FILE, EPOCH_FILE);
+  assert.equal(patchLive.BOBY_DOCKER_REQUIRE_DEDICATED, "1");
   assert.equal(live.DOCKER_HOST, `unix://${LIVE_SOCKET}`);
   assert.equal(live.BOBY_DOCKER_REQUIRE_DEDICATED, "1");
   assert.equal(live.BOBY_DOCKER_SOCKET_PATH, LIVE_SOCKET);
@@ -293,21 +298,21 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
   assert.ok(exitHandler[0] > 0, "le handler de nettoyage doit être crédité");
 
   // `.some()` court-circuite : le prédicat DOCKER_TEST_DIRS est appelé une fois
-  // par entrée jusqu'au premier `true`. Sur les six dossiers :
+  // par entrée jusqu'au premier `true`. Sur les sept dossiers :
   // 2 (src/demo) + 1 (continuity) + 2 (covenant) + 2 (jobs/live)
-  // + 2 (server/live) + 2 (tests/server) = 11 appels.
+  // + 2 (server/live) + 2 (projects/live) + 2 (tests/server) = 13 appels.
   const ligneDocker = ligneDe("DOCKER_TEST_DIRS.some(");
   const dockerPredicate = functionHitsAt(item, ligneDocker, ligneDocker);
   assert.equal(dockerPredicate.length, 1, "une seule fonction sur le prédicat DOCKER_TEST_DIRS");
-  assert.equal(dockerPredicate[0], 11, "prédicat DOCKER_TEST_DIRS: 2+1+2+2+2+2 appels");
+  assert.equal(dockerPredicate[0], 13, "prédicat DOCKER_TEST_DIRS: 2+1+2+2+2+2+2 appels");
 
   // Prédicat LIVE : évalué seulement quand le précédent a rendu `false`, donc
-  // jamais pour continuity ou covenant. 2 (src/demo) + 1 (jobs/live, vrai d'emblée)
-  // + 2 (server/live) + 2 (tests/server) = 7 appels.
+  // jamais pour continuity ou covenant. 3 (src/demo) + 1 (jobs/live, vrai d'emblée)
+  // + 2 (server/live) + 3 (projects/live) + 3 (tests/server) = 12 appels.
   const ligneLive = ligneDe("LIVE_SANDBOX_TEST_DIRS.some(");
   const livePredicate = functionHitsAt(item, ligneLive, ligneLive);
   assert.equal(livePredicate.length, 1, "une seule fonction sur le prédicat LIVE_SANDBOX_TEST_DIRS");
-  assert.equal(livePredicate[0], 7, "prédicat LIVE_SANDBOX_TEST_DIRS: 2+1+2+2 appels");
+  assert.equal(livePredicate[0], 12, "prédicat LIVE_SANDBOX_TEST_DIRS: 3+1+2+3+3 appels");
 
   const missingLiveEnv = { ...env };
   delete missingLiveEnv.BOBY_SANDBOX_TEST_DOCKER_HOST;
@@ -398,7 +403,8 @@ test("cage absente : les dossiers LIVE sont NON EXÉCUTÉS, jamais comptés vert
   const strict = lancer("sans-cage-strict");
   const sortieStricte = `${strict.stdout}\n${strict.stderr}`;
   assert.equal(strict.status, 1, sortieStricte);
-  assert.match(strict.stdout, /dossiers NON EXÉCUTÉS : 3/);
+  assert.match(strict.stdout, /dossiers NON EXÉCUTÉS : 4/);
+  assert.ok(!strict.stdout.includes("✓ src/server/projects/live OK"));
   assert.match(strict.stderr, /campagne INCOMPLÈTE/);
   assertCollectedCoverage(join(OUT_DIR, "sans-cage-strict-coverage.json"));
   assert.ok(
@@ -415,8 +421,9 @@ test("cage absente : les dossiers LIVE sont NON EXÉCUTÉS, jamais comptés vert
   const tolerant = lancer("sans-cage-tolerant", { BOBY_TEST_ALLOW_MISSING_DOCKER: "1" });
   const sortieTolerante = `${tolerant.stdout}\n${tolerant.stderr}`;
   assert.equal(tolerant.status, 0, sortieTolerante);
-  assert.match(tolerant.stdout, /dossiers ok\s+: 3\/6/);
-  assert.match(tolerant.stdout, /dossiers NON EXÉCUTÉS : 3/);
+  assert.match(tolerant.stdout, /dossiers ok\s+: 3\/7/);
+  assert.match(tolerant.stdout, /dossiers NON EXÉCUTÉS : 4/);
+  assert.ok(!tolerant.stdout.includes("✓ src/server/projects/live OK"));
   assert.match(tolerant.stdout, /src\/server\/continuity, src\/server\/jobs\/live, src\/server\/live/);
   assert.match(tolerant.stderr, /campagne PARTIELLE assumée/);
   assertCollectedCoverage(join(OUT_DIR, "sans-cage-tolerant-coverage.json"));

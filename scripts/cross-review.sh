@@ -46,7 +46,7 @@ emit_precondition_failure() {
   exit 2
 }
 
-for required_tool in git jq mktemp sha256sum cmp timeout awk grep sed tr wc; do
+for required_tool in git jq mktemp sha256sum cmp timeout awk grep sed tr wc python3; do
   if ! command -v "$required_tool" >/dev/null 2>&1; then
     echo "ERR: outil requis absent : $required_tool" >&2
     exit 2
@@ -128,37 +128,19 @@ if [[ "$DIFF_SIZE" -gt "$MAX_TOTAL_DIFF_BYTES" ]]; then
 fi
 DIFF_SHA256="$(sha256sum "$DIFF_BEFORE" | awk '{print $1}')"
 
-FILE_DIFF_COUNT=0
-CURRENT_FILE_DIFF=""
-FILE_DIFFS=()
-while true; do
-  LINE=""
-  if IFS= read -r LINE; then
-    LINE_HAS_NEWLINE=true
-  else
-    LINE_HAS_NEWLINE=false
-    if [[ -z "$LINE" ]]; then
-      break
-    fi
-  fi
-
-  if [[ "$LINE" == diff\ --git\ * ]]; then
-    FILE_DIFF_COUNT=$((FILE_DIFF_COUNT + 1))
-    printf -v CURRENT_FILE_DIFF '%s/file-%06d.diff' "$FILE_DIFF_DIR" "$FILE_DIFF_COUNT"
-    : > "$CURRENT_FILE_DIFF"
-    FILE_DIFFS+=("$CURRENT_FILE_DIFF")
-  elif [[ "$FILE_DIFF_COUNT" -eq 0 ]]; then
-    emit_precondition_failure "diff_format_invalid"
-  fi
-
-  printf '%s' "$LINE" >> "$CURRENT_FILE_DIFF"
-  if [[ "$LINE_HAS_NEWLINE" == true ]]; then
-    printf '\n' >> "$CURRENT_FILE_DIFF"
-  fi
-done < "$DIFF_BEFORE"
-if [[ "$FILE_DIFF_COUNT" -eq 0 ]]; then
+# Bash read drops NUL bytes even when Git classifies a historical source as
+# text. Split byte-for-byte; the reconstruction check below remains mandatory.
+if ! FILE_DIFF_COUNT="$(python3 -I "$(dirname -- "$0")/split-review-diff.py" "$DIFF_BEFORE" "$FILE_DIFF_DIR")"; then
   emit_precondition_failure "diff_format_invalid"
 fi
+if [[ ! "$FILE_DIFF_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+  emit_precondition_failure "diff_format_invalid"
+fi
+FILE_DIFFS=()
+for ((FILE_INDEX = 1; FILE_INDEX <= FILE_DIFF_COUNT; FILE_INDEX += 1)); do
+  printf -v CURRENT_FILE_DIFF '%s/file-%06d.diff' "$FILE_DIFF_DIR" "$FILE_INDEX"
+  FILE_DIFFS+=("$CURRENT_FILE_DIFF")
+done
 
 CHUNK_COUNT=0
 CURRENT_CHUNK=""
@@ -271,8 +253,7 @@ done
 valid_findings_file() {
   jq -s -e '
     length == 1
-    and (.[0] |
-      type == "object"
+    and (.[0] | type == "object"
       and ((keys | sort) == ["findings"])
       and (.findings | type == "array")
       and all(.findings[];
@@ -291,8 +272,7 @@ valid_findings_file() {
 valid_claude_envelope() {
   jq -s -e '
     length == 1
-    and (.[0] |
-      type == "object"
+    and (.[0] | type == "object"
       and .type == "result"
       and .subtype == "success"
       and .is_error == false
@@ -313,8 +293,8 @@ classify_cli_failure() {
 
 CLAUDE_BIN="${CROSS_REVIEW_CLAUDE_BIN:-claude}"
 CODEX_BIN="${CROSS_REVIEW_CODEX_BIN:-codex}"
-CLAUDE_MODEL="${CROSS_REVIEW_CLAUDE_MODEL:-claude-opus-4-7}"
-CODEX_MODEL="${CROSS_REVIEW_CODEX_MODEL:-gpt-5.6-sol}"
+CLAUDE_MODEL="${CROSS_REVIEW_CLAUDE_MODEL:-claude-opus-5}"
+CODEX_MODEL="${CROSS_REVIEW_CODEX_MODEL:-gpt-6-astra}"
 CLAUDE_PATH=""
 CODEX_PATH=""
 CLAUDE_VERSION=""
@@ -409,6 +389,7 @@ for ((CHUNK_OFFSET = 0; CHUNK_OFFSET < CHUNK_COUNT; CHUNK_OFFSET += 1)); do
       cd "$CODEX_WORK_DIR"
       timeout "$REVIEW_TIMEOUT" \
         "$CODEX_PATH" exec \
+        -c 'model_reasoning_effort="high"' \
         --model "$CODEX_MODEL" \
         --sandbox read-only \
         --ephemeral \
@@ -488,12 +469,12 @@ jq '{findings: [.[] | .reviewers.codex.findings[]]}' "$CHUNKS_JSON" > "$CODEX_AG
 jq -s '{findings: [.[].findings[]]}' "$CLAUDE_AGGREGATED" "$CODEX_AGGREGATED" > "$AGGREGATED"
 
 CLAUDE_STATUS="$(jq -r 'if all(.[]; .reviewers.claude.status == "COMPLETED") then "COMPLETED" else "NOT_RUN" end' "$CHUNKS_JSON")"
-CLAUDE_REASON="$(jq -r '[.[] | .reviewers.claude.reason | select(. != null)][0] // ""' "$CHUNKS_JSON")"
-CLAUDE_RC="$(jq '[.[] | .reviewers.claude.exit_code | select(. != 0)][0] // 0' "$CHUNKS_JSON")"
+CLAUDE_REASON="$(jq -r '[.[] | .reviewers.claude.reason | select(.!= null)][0] // ""' "$CHUNKS_JSON")"
+CLAUDE_RC="$(jq '[.[] | .reviewers.claude.exit_code | select(.!= 0)][0] // 0' "$CHUNKS_JSON")"
 CLAUDE_COMPLETED="$(jq '[.[] | select(.reviewers.claude.status == "COMPLETED")] | length' "$CHUNKS_JSON")"
 CODEX_STATUS="$(jq -r 'if all(.[]; .reviewers.codex.status == "COMPLETED") then "COMPLETED" else "NOT_RUN" end' "$CHUNKS_JSON")"
-CODEX_REASON="$(jq -r '[.[] | .reviewers.codex.reason | select(. != null)][0] // ""' "$CHUNKS_JSON")"
-CODEX_RC="$(jq '[.[] | .reviewers.codex.exit_code | select(. != 0)][0] // 0' "$CHUNKS_JSON")"
+CODEX_REASON="$(jq -r '[.[] | .reviewers.codex.reason | select(.!= null)][0] // ""' "$CHUNKS_JSON")"
+CODEX_RC="$(jq '[.[] | .reviewers.codex.exit_code | select(.!= 0)][0] // 0' "$CHUNKS_JSON")"
 CODEX_COMPLETED="$(jq '[.[] | select(.reviewers.codex.status == "COMPLETED")] | length' "$CHUNKS_JSON")"
 
 GIT_UNCHANGED=false

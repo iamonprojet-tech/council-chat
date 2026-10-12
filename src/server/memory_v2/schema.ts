@@ -20,6 +20,8 @@ export type ChunkSource =
   | "cdc";          // CDC_BOBY.md — priorité absolue
 
 export interface MemoryV2Chunk {
+  project_id?: string | null;
+  conversation_id?: string | null;
   id: string;
   source: ChunkSource;
   source_path: string;        // rel path or "git:<hash>" or "conv:<id>:<msg_id>"
@@ -59,6 +61,13 @@ db.exec(`
     ON memory_v2_chunks(priority_boost DESC, source_ts DESC);
 `);
 
+// Legacy chunks remain on disk, but are excluded from scoped injection until reindexed.
+const columns = db.prepare("PRAGMA table_info(memory_v2_chunks)").all() as Array<{ name: string }>;
+for (const name of ["project_id", "conversation_id"]) {
+  if (!columns.some(c => c.name === name)) db.exec(`ALTER TABLE memory_v2_chunks ADD COLUMN ${name} TEXT`);
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_v2_chunks_scope ON memory_v2_chunks(project_id, conversation_id)");
+
 // upsert dédupliquant par (source_path, chunk_idx) — drop chunks orphelins
 // (source disparue) via removeChunksForPath avant ré-indexation.
 
@@ -97,8 +106,8 @@ export function isV2FtsAvailable(): boolean {
 const insertChunkStmt = db.prepare(`
   INSERT INTO memory_v2_chunks
     (id, source, source_path, source_rev, chunk_idx, title, content,
-     byte_offset, byte_length, priority_boost, indexed_at, source_ts)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     byte_offset, byte_length, priority_boost, indexed_at, source_ts, project_id, conversation_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 const deleteForPathStmt = db.prepare(
@@ -114,6 +123,8 @@ const lastIndexedStmt = db.prepare(
 );
 
 export interface InsertChunkInput {
+  project_id?: string | null;
+  conversation_id?: string | null;
   id: string;
   source: ChunkSource;
   source_path: string;
@@ -142,6 +153,8 @@ export function insertChunk(c: InsertChunkInput): void {
     c.priority_boost ?? 0,
     now,
     c.source_ts ?? null,
+    c.project_id ?? null,
+    c.conversation_id ?? null,
   );
 }
 

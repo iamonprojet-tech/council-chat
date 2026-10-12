@@ -753,6 +753,11 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_agentic_run_events_run ON agentic_run_events(run_id, seq);
 `);
+// Preserve historical rows; an unpinned legacy run cannot silently resume.
+if (!(db.prepare("PRAGMA table_info(agentic_runs)").all() as Array<{ name: string }>).some(c => c.name === "driver_identity_json")) {
+  db.exec("ALTER TABLE agentic_runs ADD COLUMN driver_identity_json TEXT");
+}
+
 
 // engine_runs (boby builder) — un run du MOTEUR multi-IA générique : un objectif
 // orchestré en 4 phases (plan council → exécution agent → revue council →

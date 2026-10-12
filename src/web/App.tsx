@@ -20,6 +20,7 @@ import { ChatThread } from "./components/ChatThread.tsx";
 import { Composer, type ComposerSendBinding } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
+import { hasUnsavedEditorSessions, clearEditorSessions } from "./lib/editor_session.ts";
 import { AppDialog } from "./components/AppDialog.tsx";
 // PR-PERF v0.94.0 — lazy-load des panels lourds pour réduire le bundle initial.
 // Le chat (ChatThread + Composer) reste eager. Suspense fallback simple.
@@ -139,6 +140,7 @@ export function App(): React.ReactElement {
   const [contextPath, setContextPathState] = useState<string | null>(null);
   const [ctxBusy, setCtxBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [logoutRequested, setLogoutRequested] = useState(false);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
 
   // --- Command Center state ---
@@ -357,10 +359,9 @@ export function App(): React.ReactElement {
     if (authState !== "authed") return;
     void (async () => {
       const list = await reloadConnectors();
-      const ok = list.filter((c) => c.health?.ok).map((c) => c.id);
-      const sel = ok.length > 0 ? ok : ["mock"];
-      setSelected(sel);
-      setJudgeId(sel[0] ?? "");
+      const ok = selectableConnectorIds(list);
+      setSelected(ok);
+      setJudgeId(ok[0] ?? "");
       const loadedSettings = await api.settings();
       setSettings(loadedSettings);
       void reloadUsage();
@@ -509,14 +510,24 @@ export function App(): React.ReactElement {
     setAuthState("authed");
     return r;
   };
-  const handleLogout = async (): Promise<void> => {
+  const performLogout = async (): Promise<void> => {
     await api.logout();
+    clearEditorSessions();
+    setLogoutRequested(false);
     wsRef.current?.close();
     setAuthState("anon");
     setMessages([]);
     setConversationId(null);
     setDrawer(null);
   };
+
+  const handleLogout = async (): Promise<void> => {
+    if (hasUnsavedEditorSessions()) { setLogoutRequested(true); return; }
+    await performLogout();
+  };
+  const logoutDialog = <AppDialog open={logoutRequested} title="Quitter avec une saisie non enregistrée ?"
+    description="Une saisie ou sauvegarde de l’éditeur est encore en attente. Annule pour retourner au Studio et vérifier son enregistrement."
+    confirmLabel="Me déconnecter" onCancel={() => setLogoutRequested(false)} onConfirm={() => void performLogout()} />;
 
   // --- Événements temps réel ---
   function onEvent(e: ServerEvent): void {
@@ -754,7 +765,7 @@ export function App(): React.ReactElement {
   const testConnector = async (id: string): Promise<ConnectorInfo> => {
     const result = await api.connectorHealth(id);
     setConnectors((current) => {
-      const next = current.map((connector) => connector.id === id ? result : connector);
+      const next = current.map((connector) => connector.id === id ? { ...connector, ...result } : connector);
       setSelected((selectedIds) => keepSelectableSelection(selectedIds, next));
       return next;
     });
@@ -1414,6 +1425,7 @@ export function App(): React.ReactElement {
             </div>
           }
         />
+        {logoutDialog}
         <AppDialog
           open={budgetDraft !== null}
           title="Budget quotidien"
@@ -1729,7 +1741,7 @@ export function App(): React.ReactElement {
             </Suspense>
           ) : activeNav === "editor" ? (
             <Suspense fallback={<LazyFallback />}>
-              <EditorPanel />
+              <EditorPanel key={(currentProject == null ? undefined : currentProject.id) ?? "personal"} project={currentProject} conversationId={conversationId} />
             </Suspense>
           ) : (
             <>
@@ -1789,6 +1801,7 @@ export function App(): React.ReactElement {
         onToggleRightPanel={toggleRightPanel}
         onToggleSettings={() => toggleDrawer("settings")}
       />
+      {logoutDialog}
       <AppDialog
         open={budgetDraft !== null}
         title="Budget quotidien"

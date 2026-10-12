@@ -5,15 +5,13 @@
 // d'origine, aux mêmes positions que la couverture navigateur, et rejoint le
 // rapport UI par la même fusion que le harnais e2e.
 //
-// Sa carte V8, elle, reste approximative — Vite sert une version transformée
-// des sources sous la MÊME URL de fichier que Node. Elle est conservée parce
-// qu'elle seule prouve le chargement du module (les déclarations d'import n'ont
-// aucune région Istanbul) ; le rapport instrumenté ci-dessus rétablit
-// l'attribution exacte de tout le reste.
+// Sa carte V8 reste approximative : Vite sert une source transformée sous la
+// même URL que Node. Elle est isolée des relevés natifs afin de ne pas polluer
+// leur attribution. Le rendu contribue par sa couverture Istanbul remappée.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -41,6 +39,7 @@ after(() => {
 function rendererEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    NODE_V8_COVERAGE: join(DISCARDED_LAB, "ssr-v8"),
     VITE_COVERAGE: "true",
     // La config Vite exige une sortie jetable explicite dès que la couverture
     // est activée. Le rendu SSR n'écrit rien, mais la garde reste satisfaite.
@@ -58,6 +57,13 @@ test("Vite SSR charge les modules UI modifiés et leurs dépendances réelles", 
     maxBuffer: 32 * 1024 * 1024,
   });
   assert.equal(result.status, 0, `rendu SSR échoué: ${result.stderr}`);
+  const childPrefix = `coverage-${result.pid}-`;
+  assert.ok(readdirSync(join(DISCARDED_LAB, "ssr-v8")).some((file) => file.startsWith(childPrefix)),
+    "la carte transformée du processus SSR doit rester dans son répertoire isolé");
+  if (process.env.NODE_V8_COVERAGE) {
+    assert.equal(readdirSync(process.env.NODE_V8_COVERAGE).some((file) => file.startsWith(childPrefix)), false,
+      "le rendu SSR ne doit pas écrire dans les relevés V8 natifs");
+  }
   const payload = JSON.parse(readFileSync(reportPath, "utf8")) as {
     exportCounts: Record<string, number>;
     modulePaths: string[];

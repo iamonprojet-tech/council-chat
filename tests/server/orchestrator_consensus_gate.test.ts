@@ -398,8 +398,13 @@ test("une faute non-Error du fournisseur reste visible et normalisée", async ()
   assert.match(message?.content ?? "", /provider string failure/u);
 });
 
-test("runTurn ignore explicitement un participant sans sonde d'inférence réussie", async () => {
+test("runTurn refuse un participant dont l'authentification locale est refusée", async (t) => {
   registryMod._resetInferenceHealthForTest();
+  const connector = registryMod.getConnector("claude")!;
+  registryMod.setKilled(connector.id, false);
+  let sent = 0;
+  t.mock.method(connector, "healthCheck", async () => ({ ok: false, available: true, authenticated: false, needsLogin: true, detail: "fixture refusée" }));
+  t.mock.method(connector, "sendMessage", async () => { sent++; throw new Error("aucun envoi autorisé"); });
   const conversation = dbMod.createConversation("discussion-unhealthy", "discussion", null);
   const events: Array<Record<string, unknown>> = [];
   await orchMod.runTurn({
@@ -410,8 +415,10 @@ test("runTurn ignore explicitement un participant sans sonde d'inférence réuss
     participantIds: ["claude"],
     maxRounds: 1,
   }, (event) => events.push(event as unknown as Record<string, unknown>));
-  assert.ok(events.some((event) => event.type === "error" && /dernière sonde d'inférence/iu.test(String(event.message))));
+  assert.ok(events.some((event) => event.type === "error" && /ne peut pas recevoir cette demande/iu.test(String(event.message))));
   assert.ok(events.some((event) => event.type === "turn.complete"));
+  assert.equal(sent, 0);
+  assert.equal(dbMod.listMessages(conversation.id).filter((message) => message.role === "assistant").length, 0);
 });
 
 test("le défaut public de runDiscussion est le vrai gate de production", () => {

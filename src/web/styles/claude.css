@@ -1806,6 +1806,11 @@
 .editor-panel__ai { width: 320px; border-left: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .editor-panel__file:hover { background: var(--primary-tint) !important; }
 .editor-panel__file:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+/* Le panneau historique reste étroit même sur un grand écran. */
+.cc-right .editor-panel { flex-direction: column; height: auto; min-height: 100%; flex-shrink: 0; }
+.cc-right .editor-panel__tree { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); max-height: 28vh; flex-shrink: 0; }
+.cc-right .editor-panel__main { width: 100%; min-height: 55vh; flex-shrink: 0; }
+.cc-right .editor-panel__ai { width: 100%; min-height: 240px; border-left: 0; border-top: 1px solid var(--border); flex-shrink: 0; }
 @media (max-width: 900px) {
   .dev-studio__surface[data-studio-tab="code"] { overflow: auto; }
   .dev-studio__code { height: auto; min-height: 100%; overflow: visible; }

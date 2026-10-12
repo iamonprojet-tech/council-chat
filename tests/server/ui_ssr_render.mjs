@@ -65,7 +65,27 @@ try {
     return renderToStaticMarkup(createElement(Component, props));
   };
 
+  // Two real server renders with the same project key cannot share a draft.
+  const editorSessions = await server.ssrLoadModule("/lib/editor_session.ts");
+  let updateServerSession;
+  const SessionProbe = () => {
+    const { value, update } = editorSessions.useEditorSession("same-ssr-project");
+    updateServerSession = update;
+    return createElement("span", null, value.dirty ? value.code : "SSR initial propre");
+  };
+  assert.match(renderToStaticMarkup(createElement(SessionProbe)), /SSR initial propre/);
+  updateServerSession("code", "draft-from-another-request");
+  updateServerSession("dirty", true);
+  assert.equal(editorSessions.hasUnsavedEditorSessions(), false);
+  const secondServerRender = renderToStaticMarkup(createElement(SessionProbe));
+  assert.match(secondServerRender, /SSR initial propre/);
+  assert.doesNotMatch(secondServerRender, /draft-from-another-request/);
+
+  const EditorWithoutProps = () => loadedModules.get("/components/EditorPanel.tsx").EditorPanel();
+  const editorWithoutProps = renderToStaticMarkup(createElement(EditorWithoutProps));
+  assert.match(editorWithoutProps, /Aucun fichier ouvert/);
   const renders = {
+    editorWithoutProps,
     toolResults: render("/components/ToolResults.tsx", "ToolResults", { runId: "ssr-result", revision: "0" }),
     agenticRunsPanel: render("/components/AgenticRunsPanel.tsx", "AgenticRunsPanel", {
       onClose: () => {},

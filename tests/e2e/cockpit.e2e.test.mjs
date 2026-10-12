@@ -31,7 +31,7 @@ const NAV_SECTIONS = [
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8791 });
+  harness = await startHarness({ port: 8791, fixtureConnector: true });
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -106,7 +106,8 @@ describe("conversation", () => {
       await page.keyboard.press("Enter");
 
       // Le message utilisateur est persisté et rendu.
-      await page.waitForSelector("text=Corrige le bug de login", { timeout: 20_000 });
+      await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor({ timeout: 20_000 });
+      assert.ok(await page.getByText("Corrige le bug de login", { exact: true }).count());
 
       // Titre dérivé du 1er message (P1 #10) : la sidebar ne doit plus
       // afficher le gabarit « Conseil HH:MM ».
@@ -357,4 +358,29 @@ describe("routes réparées", () => {
       await ctx.close();
     }
   });
+});
+
+
+it("arrêt visible : une commande, accusé serveur puis nouveau tour", async () => {
+  const commands = [];
+  const {ctx, page} = await harness.newPage({beforeGoto: async p => {
+    p.on("websocket", socket => socket.on("framesent", frame => {
+      commands.push(JSON.parse(String(frame.payload)));
+    }));
+  }});
+  try {
+    await page.getByRole("button", {name: /Nouvelle conversation/}).first().click();
+    const input = page.locator(".bclaude__dock textarea").first();
+    await input.fill("E2E_STOP_PROBE");
+    await page.getByRole("button", {name: "Envoyer", exact: true}).click();
+    await page.getByText("Génération simulée en cours.", {exact: true}).waitFor();
+    await page.getByRole("button", {name: "Stop", exact: true}).click();
+    await page.getByRole("button", {name: /^(Stop|Arrêt en cours…)$/}).waitFor({state: "hidden"});
+    assert.equal(commands.filter(command => command.type === "stop").length, 1);
+    assert.equal(commands.find(command => command.type === "stop").conversationId, commands.find(command => command.type === "send").conversationId);
+    await input.fill("Un nouveau tour après arrêt");
+    await page.getByRole("button", {name: "Envoyer", exact: true}).click();
+    await page.getByText("Réponse locale du fournisseur simulé.", {exact: true}).waitFor();
+    assert.equal(commands.filter(command => command.type === "send").length, 2);
+  } finally { await ctx.close(); }
 });

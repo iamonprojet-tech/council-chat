@@ -143,6 +143,7 @@ describe("runAgenticDirectTurn", () => {
       toolCall("danger__coverage_delete", { id: "fixture" }),
     ]) as ToolDriver;
 
+    Object.defineProperty(driver, "identity", { value: { version: 1, provider: "cli", model: driver.model, executable: process.env.CLAUDE_CLI ?? "claude" } });
     await runAgenticDirectTurn({ conversationId, text: "action à confirmer" }, emit, {
       driver,
       dispatch: async () => ({ ok: true }),

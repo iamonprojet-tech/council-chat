@@ -9,7 +9,17 @@ import { createInstrumenter } from "istanbul-lib-instrument";
 const filenames = [
   "scripts/check-runtime-drift.mjs",
   "scripts/rootless-build-test.mjs",
+  "scripts/no-skip-test-reporter.mjs",
+  "scripts/test-tap-reporter.mjs",
   "src/server/agentic/cli_driver.ts",
+  "src/server/agentic/driver.ts",
+  "src/server/agentic/routes.ts",
+  "src/server/editor/project_routes.ts",
+  "src/server/media/routes.ts",
+  "src/server/media/service.ts",
+  "src/server/memory_v2/inject.ts",
+  "src/server/memory_v2/retrieval.ts",
+  "src/server/memory_v2/schema.ts",
   "src/server/agentic/loop.ts",
   "src/server/agentic/tool_result_store.ts",
   "src/server/app.ts",
@@ -65,11 +75,21 @@ const instrumenter = createInstrumenter({
 registerHooks({
   load(url, context, nextLoad) {
     if (url === gatewayUrl) gatewayLoaded = true;
-    const filename = targets.get(url);
-    if (!filename) return nextLoad(url, context);
+    const loaded = nextLoad(url, context);
+    // Fresh instances of unchanged disk source share the same coverage map.
+    // A downstream loader may still provide virtual source, checked below.
+    const sourceUrl = new URL(url);
+    sourceUrl.search = ''; sourceUrl.hash = '';
+    const filename = targets.get(sourceUrl.href);
+    if (!filename) return loaded;
     const source = readFileSync(filename, "utf8");
+    const delivered = loaded.source == null ? null : Buffer.from(loaded.source).toString("utf8");
+    // Node module mocks and other loaders can supply virtual source. Preserve
+    // their behavior, without crediting their execution to the real file.
+    if (delivered !== source) return loaded;
     const javascript = stripTypeScriptTypes(source, { mode: "strip" });
     return {
+      ...loaded,
       format: "module",
       shortCircuit: true,
       source: instrumenter.instrumentSync(javascript, filename),

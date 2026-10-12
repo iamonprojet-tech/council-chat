@@ -30,6 +30,7 @@ import {
 import { dispatchTool } from "../workflows/dispatch.ts";
 import { collectTrustedWorkspaceDiff } from "../jobs/deploy.ts";
 import { reviewPatchWithCouncil } from "../projects/review.ts";
+import { createVerifiedPatchProposal } from "../projects/patch_verification.ts";
 import { resolveReviewers, getConfiguredReviewers, connectorLineage, availableReviewers } from "../jobs/council_review.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { runInShadowGatewayContext } from "../mcp/gateway/gateway.ts";
@@ -993,7 +994,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: "started" });
     push(`\n🤖 L'agent (${driver.model}) travaille…\n`);
 
-    const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model });
+    const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model, driver_identity: driver.identity });
     safeUpdate({ agentic_run_id: agRun.id });
 
     // P4 — Contexte de Bibi : préférences/constitution (global) + mémoire du
@@ -1063,6 +1064,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
     // Identité du contenu au moment du DERNIER verify. Hissée ici pour pouvoir
     // être recomparée au contenu réellement livré (cf. création du patch).
     let contenuTesté: string | null = null;
+    let lastVerifyResult: VerifyResult | null = null;
     if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk && isVerifyEnabled()) {
       opts.emit({ type: "engine.phase", runId: run.id, phase: "verify", status: "started" });
       push("\n\n🧪 Vérification (tests/build)…");
@@ -1075,13 +1077,14 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           signal: opts.signal,
           verify: async (sig) => {
             const result = await verifyRunner(ws.repoPath, sig);
+            lastVerifyResult = result;
             contenuTesté = result.contentIdentity ?? null;
             return result;
           },
           buildFixGoal: (v, n) => buildFixGoal(wsGoal, v, n),
           reExecuteAgent: async (fixGoal, n) => {
             push(`\n\n🔧 Auto-fix (tentative ${n})…\n`);
-            const fixRun = createRun({ user_id: "bibi", conversation_id: convId, goal: fixGoal, model: driver.model });
+            const fixRun = createRun({ user_id: "bibi", conversation_id: convId, goal: fixGoal, model: driver.model, driver_identity: driver.identity });
             const r = await runAgenticLoop({
               goal: fixGoal,
               user_id: "bibi",
@@ -1212,7 +1215,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           push("\n   ⚠️ Le contenu livré ne correspond pas à celui qui a été testé — patch NON VALIDÉ.");
           verification = "unverified";
         }
-        const patch = createPatchProposal({
+        const proposal = {
           projectId: ws.projectId,
           title: opts.goal.slice(0, 120),
           diffText: diff,
@@ -1222,7 +1225,12 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           // ne distinguait « testé vert » de « jamais testé » : les deux
           // sortaient identiques.
           verification,
-        });
+        };
+        // Test injections may exercise presentation contracts, but cannot mint
+        // a runtime receipt that authorizes a later application.
+        const patch = verification === "verified" && lastVerifyResult && !opts.verifyRunner && !opts.diffCollector
+          ? createVerifiedPatchProposal({ proposal, workspacePath: ws.repoPath, engineRunId: run.id, result: lastVerifyResult })
+          : createPatchProposal(proposal);
         patchId = patch.id;
         safeUpdate({ patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
         const sceau = verification === "verified"

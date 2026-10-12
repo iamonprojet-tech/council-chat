@@ -1,7 +1,7 @@
 // Allowlist d'environnement pour le serveur E2E laboratoire.
 // Jamais de copie de process.env : uniquement les clés listées ici.
 
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 export type LabSpawnEnvInput = {
   port: number;
@@ -32,6 +32,8 @@ export function labSpawnEnv(input: LabSpawnEnvInput): Record<string, string> {
   const env: Record<string, string> = {
     PATH: "/usr/bin:/bin",
     NODE_ENV: "test",
+    // Omettre HOME ferait revenir homedir() au compte OS réel après le spawn.
+    HOME: join(dirname(requireAbsolute("BOBY_DB_PATH", input.dbPath)), "home"),
     COUNCIL_PORT: String(portNum),
     COUNCIL_COOKIE_SECURE: "false",
     BOBY_DB_PATH: requireAbsolute("BOBY_DB_PATH", input.dbPath),

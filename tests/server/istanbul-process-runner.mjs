@@ -171,6 +171,17 @@ try {
   }
 
   const testFiles = [
+    "tests/server/test_reporters_probe.mjs",
+    "src/server/agentic/identity.test.ts",
+    "src/server/agentic/routes_inject.test.ts",
+    "src/server/agentic/resume_confirm_required.test.ts",
+    "src/server/editor/project_routes.test.ts",
+    "src/server/editor/project_review_regressions.test.ts",
+    "src/server/media/media.test.ts",
+    "src/server/memory_v2/scope.test.ts",
+    "src/server/memory_v2/scope_without_fts.test.ts",
+    "tests/server/orchestrator_request_admission.test.ts",
+    "tests/server/unified_ws.test.ts",
     "tests/server/boby_docker_monitor.test.ts",
     "tests/server/boby_docker_monitor_failure.test.ts",
     "tests/server/boby_docker_ready.test.ts",
@@ -228,6 +239,7 @@ try {
     "src/web/lib/agentic_approval_receipt.test.ts",
     "src/web/lib/api_transport.test.ts",
     "src/web/lib/connector_selection.test.ts",
+    "src/server/connectors/request_admission.test.ts",
     "src/web/lib/pricing.test.ts",
     "tests/server/orchestrator_consensus_gate.test.ts",
     "tests/server/orchestrator_conversation_mode.test.ts",

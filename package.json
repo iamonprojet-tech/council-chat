@@ -2,7 +2,7 @@
   "name": "council-chat",
   "private": true,
   "version": "0.1.0",
-  "description": "Cockpit personnel local : un chat de groupe multi-IA avec mode débat et exécution Claude Code / Codex. Usage privé, non commercial.",
+  "description": "Cockpit personnel local : un chat de groupe multi-IA avec mode d\u00e9bat et ex\u00e9cution Claude Code / Codex. Usage priv\u00e9, non commercial.",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -75,8 +75,16 @@
     "vite": "^8.1.5"
   },
   "overrides": {
+    "hono": "4.13.7",
     "glob": "^13.0.6",
-    "@hono/node-server": "^2.0.12"
+    "@hono/node-server": "^2.0.12",
+    "brace-expansion": "^5.0.12",
+    "concurrently": {
+      "shell-quote": "1.11.0"
+    },
+    "e2b": {
+      "undici8": "npm:undici@8.10.2"
+    }
   },
   "allowScripts": {
     "node-pty@1.1.0": true

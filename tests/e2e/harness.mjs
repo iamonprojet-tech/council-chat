@@ -6,7 +6,7 @@
 
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, readdirSync, lstatSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
@@ -40,7 +40,21 @@ function readScratchAuthToken(keychainFile) {
   return token;
 }
 
-function ensureFreshUiBuild(coverageEnabled, outDir, nodeV8Coverage) {
+const uiBuildCaches = new WeakMap();
+function ensureFreshUiBuild(coverageEnabled, outDir, nodeV8Coverage, cacheKey) {
+  const signature = JSON.stringify([coverageEnabled, nodeV8Coverage ?? null]);
+  const cached = cacheKey ? uiBuildCaches.get(cacheKey) : undefined;
+  if (cached) {
+    if (cached.signature !== signature) throw new Error("configuration de couverture du cache UI divergente");
+    for (const entry of cached.entries) {
+      const path = join(outDir, entry.path);
+      if (entry.directory) mkdirSync(path, { recursive: true });
+      else writeFileSync(path, entry.bytes);
+      chmodSync(path, entry.mode);
+    }
+    if (snapshotTreeSha256(outDir) !== cached.sha256) throw new Error("copie du bundle UI divergente");
+    return { reused: true, sha256: cached.sha256 };
+  }
   const env = {
     PATH: "/usr/bin:/bin",
     VITE_COVERAGE: coverageEnabled ? "true" : "false",
@@ -55,6 +69,23 @@ function ensureFreshUiBuild(coverageEnabled, outDir, nodeV8Coverage) {
   if (result.status !== 0) {
     throw new Error(`build UI e2e échoué (exit ${result.status})`);
   }
+  const sha256 = snapshotTreeSha256(outDir);
+  if (cacheKey) {
+    const entries = [];
+    const capture = (directory, prefix = "") => {
+      for (const name of readdirSync(directory).sort()) {
+        const path = join(directory, name);
+        const relative = prefix ? `${prefix}/${name}` : name;
+        const info = lstatSync(path);
+        if (info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) throw new Error("entrée UI de cache interdite");
+        entries.push({ path: relative, directory: info.isDirectory(), mode: info.mode & 0o7777, bytes: info.isFile() ? readFileSync(path) : null });
+        if (info.isDirectory()) capture(path, relative);
+      }
+    };
+    capture(outDir);
+    uiBuildCaches.set(cacheKey, { signature, entries, sha256 });
+  }
+  return { reused: false, sha256 };
 }
 
 async function waitForHealth(baseUrl, timeoutMs = 60_000) {
@@ -90,7 +121,7 @@ async function waitForChildExit(child, timeoutMs = 8_000) {
  * Démarre le serveur laboratoire + le navigateur. Renvoie de quoi ouvrir des
  * pages déjà authentifiées, et un `close()` qui range tout.
  */
-export async function startHarness({ port = 8791 } = {}) {
+export async function startHarness({ port = 8791, fixtureConnector = false, uiBuildCache } = {}) {
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "boby-e2e-")));
   const deployableRoot = join(REPO, "dist", "web");
   const deployableBefore = snapshotTreeSha256(deployableRoot);
@@ -145,8 +176,9 @@ export async function startHarness({ port = 8791 } = {}) {
     /* connexion refusée = port libre, c'est ce qu'on veut */
   }
 
+  let uiBuild;
   try {
-    ensureFreshUiBuild(Boolean(coverageFile), webDistDir, nodeV8Coverage);
+    uiBuild = ensureFreshUiBuild(Boolean(coverageFile), webDistDir, nodeV8Coverage, uiBuildCache);
   } catch (error) {
     cleanupScratch();
     throw error;
@@ -156,7 +188,7 @@ export async function startHarness({ port = 8791 } = {}) {
   // Relançable à l'identique (même base, même env) pour prouver la persistance
   // à travers un vrai redémarrage de l'instance laboratoire.
   const spawnServer = () => {
-    const child = spawn(process.execPath, [LAB_SERVER], {
+    const child = spawn(process.execPath, [LAB_SERVER, ...(fixtureConnector ? ["--fixture-connector"] : [])], {
       cwd: REPO,
       env: labSpawnEnv({
         port,
@@ -218,14 +250,13 @@ export async function startHarness({ port = 8791 } = {}) {
     let uiCoverage = {};
     const openContexts = new Set();
 
-    async function collectContextCoverage(ctx) {
+    async function collectPageCoverage(page) {
       if (!coverageFile) return;
-      for (const page of ctx.pages()) {
-        const pageCoverage = await page
-          .evaluate(() => globalThis.__coverage__ ?? null)
-          .catch(() => null);
-        if (pageCoverage) uiCoverage = mergeIstanbulCoverage(uiCoverage, pageCoverage);
-      }
+      const pageCoverage = await page.evaluate(() => globalThis.__coverage__ ?? null).catch(() => null);
+      if (pageCoverage) uiCoverage = mergeIstanbulCoverage(uiCoverage, pageCoverage);
+    }
+    async function collectContextCoverage(ctx) {
+      for (const page of ctx.pages()) await collectPageCoverage(page);
     }
 
     /** Ouvre une page déjà authentifiée (cookie de session réinjecté). */
@@ -242,6 +273,15 @@ export async function startHarness({ port = 8791 } = {}) {
         { name: "hermes_session", value: sessionValue, url: baseUrl, httpOnly: true, sameSite: "Lax" },
       ]);
       const page = await ctx.newPage();
+      // A navigation replaces the JavaScript realm and its counters. Retain
+      // the actual observations before tests exercise reload persistence.
+      for (const method of ["reload", "goto"]) {
+        const navigate = page[method].bind(page);
+        page[method] = async (...args) => {
+          await collectPageCoverage(page);
+          return navigate(...args);
+        };
+      }
       if (typeof beforeGoto === "function") await beforeGoto(page);
       const dest = path.startsWith("http") ? path : `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
       await page.goto(dest, { waitUntil: "networkidle" });
@@ -256,6 +296,7 @@ export async function startHarness({ port = 8791 } = {}) {
     return {
       baseUrl,
       dbPath,
+      uiBuild,
       newPage,
       serverLogs: () => logs.join(""),
       /** Arrête puis relance le serveur labo sur la MÊME base (sessions en base : cookie conservé). */

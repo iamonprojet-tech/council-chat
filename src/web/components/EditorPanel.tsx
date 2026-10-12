@@ -7,12 +7,14 @@
 // HIGH sur une app authentifiée → remplacé par highlight.js local, langues chargées à la demande).
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, ReactNode, SetStateAction } from "react";
 import { Save, Sparkles, Check, X, File, Folder, FilePlus } from "lucide-react";
 import hljs from "highlight.js/lib/core";
 import "highlight.js/styles/github-dark.css";
 import { AppDialog } from "./AppDialog.tsx";
 import { renderSafeHighlight } from "../lib/safe_highlight.ts";
+
+import { useEditorSession } from "../lib/editor_session.ts";
 
 type TreeNode = { name: string; path: string; type: "file" | "dir"; children?: TreeNode[] };
 
@@ -73,7 +75,10 @@ function langFromPath(p: string): string {
 
 async function api(path: string, init?: RequestInit): Promise<any> {
   const res = await fetch(path, { credentials: "include", ...init });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+  if (!res.ok) {
+    const failure = await res.json().catch(() => ({}));
+    throw new Error(failure.message ?? failure.error ?? `HTTP ${res.status}`);
+  }
   return res.json();
 }
 
@@ -128,11 +133,12 @@ const EDITOR_LIGHT_CSS = `
 .boby-editor-light .hljs-strong { font-weight: 600; }
 `;
 
-function CodeEditor({ value, language, label, onChange }: {
+function CodeEditor({ value, language, label, onChange, readOnly }: {
   value: string;
   language: string;
   label: string;
   onChange: (v: string) => void;
+  readOnly: boolean;
 }) {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
@@ -191,6 +197,7 @@ function CodeEditor({ value, language, label, onChange }: {
         ref={taRef}
         aria-label={label}
         value={value}
+        readOnly={readOnly}
         onChange={(e) => onChange(e.target.value)}
         onScroll={syncScroll}
         onKeyDown={onKeyDown}
@@ -239,52 +246,90 @@ function FileTree({ nodes, openPath, onOpen, depth = 0 }: {
   );
 }
 
-export function EditorPanel(props?: { embedded?: boolean }) {
+export function EditorPanel(props?: { embedded?: boolean; project?: { id: string; name: string } | null; conversationId?: string | null }) {
+  const { project, conversationId } = props ?? {};
+  const apiBase = project ? `/api/projects/${encodeURIComponent(project.id)}/editor` : "/api/editor";
+  const { value: session, update: updateSession } = useEditorSession(apiBase);
+  const revision = session.revision;
+  const setRevision = useCallback((value: SetStateAction<Record<string, unknown>>) => updateSession("revision", value), [updateSession]);
+  const [proposals, setProposals] = useState<Array<{ id: string; title: string; status: string; verification: string; diff_text: string; verified_patch_id?: string | null }>>([]);
+  const [proposalBusy, setProposalBusy] = useState<string | null>(null);
+  const [appliedProposals, setAppliedProposals] = useState<Record<string,string>>({});
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const saving = session.saving;
+  const setSaving = useCallback((value: SetStateAction<boolean>) => updateSession("saving", value), [updateSession]);
+  const conflict = session.conflict;
+  const setConflict = useCallback((value: SetStateAction<{ original: string; current: string | null } | null>) => updateSession("conflict", value), [updateSession]);
+  const sourceUnavailable = conflict !== null && conflict.current === null;
+  const [draftPaths, setDraftPaths] = useState<string[]>([]);
+  const refreshProposals = useCallback(async () => {
+    if (!project) return;
+    const result = await api(apiBase + "/proposals");
+    setProposals(result.proposals);
+  }, [apiBase, project]);
   let embedded = false;
   if (props !== undefined && props.embedded !== undefined) embedded = props.embedded;
   const [tree, setTree] = useState<TreeNode[]>([]);
-  const [openPath, setOpenPath] = useState<string | null>(null);
-  const [code, setCode] = useState<string>("// Ouvre un fichier à gauche, ou demande une modif à l'IA à droite.");
-  const [language, setLanguage] = useState<string>("javascript");
-  const [status, setStatus] = useState<string>("Prêt");
-  const [dirty, setDirty] = useState(false);
+  const openPath = session.openPath;
+  const setOpenPath = useCallback((value: SetStateAction<string | null>) => updateSession("openPath", value), [updateSession]);
+  const code = session.code;
+  const setCode = useCallback((value: SetStateAction<string>) => updateSession("code", value), [updateSession]);
+  const language = session.language;
+  const setLanguage = useCallback((value: SetStateAction<string>) => updateSession("language", value), [updateSession]);
+  const status = session.status;
+  const setStatus = useCallback((value: SetStateAction<string>) => updateSession("status", value), [updateSession]);
+  const dirty = session.dirty;
+  const setDirty = useCallback((value: SetStateAction<boolean>) => updateSession("dirty", value), [updateSession]);
   const [aiInstruction, setAiInstruction] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiProposal, setAiProposal] = useState<string | null>(null);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newFilePath, setNewFilePath] = useState("nouveau.ts");
   const [pendingOpenPath, setPendingOpenPath] = useState<string | null>(null);
+  const [pendingDiscard, setPendingDiscard] = useState<{ path: string; version: number } | null>(null);
   const aiInstructionId = useId();
   const newFilePathId = useId();
 
   const refreshTree = useCallback(async () => {
     try {
-      const r = await api("/api/editor/tree");
+      const r = await api(apiBase + "/tree");
       setTree(r.tree ?? []);
+      setDraftPaths(r.draft_paths ?? []);
+      if (r.tree_error) setStatus(r.tree_error);
     } catch (e) { setStatus(`Arborescence KO : ${(e as Error).message}`); }
-  }, []);
+  }, [apiBase]);
 
-  useEffect(() => { refreshTree(); }, [refreshTree]);
+  useEffect(() => { refreshTree(); refreshProposals().catch(e => setStatus(e.message)); }, [refreshTree, refreshProposals]);
+
+  const fileReadVersion = useRef(0);
+  useEffect(() => () => { fileReadVersion.current++; }, [apiBase]);
 
   const openFile = useCallback(async (path: string) => {
+    const version = ++fileReadVersion.current;
     try {
-      const r = await api(`/api/editor/file?path=${encodeURIComponent(path)}`);
+      const r = await api(`${apiBase}/file?path=${encodeURIComponent(path)}`);
+      if (version !== fileReadVersion.current) return;
+      setRevision({ base_revision: r.base_revision, base_ref: r.base_ref, draft_version: r.draft_version });
       setCode(r.content ?? "");
+      setConflict(r.conflict ? { original: r.draft_original, current: r.current_content } : null);
       setLanguage(langFromPath(path));
-      setOpenPath(path); setDirty(false); setAiProposal(null); setStatus(`Ouvert : ${path}`);
-    } catch (e) { setStatus(`Ouverture KO : ${(e as Error).message}`); }
-  }, []);
+      setOpenPath(path); setDirty(false); setAiProposal(null); setStatus(r.source_unavailable ? "Source indisponible. Ton brouillon est conservé et reste copiable." : r.conflict ? "Le dépôt a changé. Compare les versions puis conserve ta résolution." : `Ouvert : ${path}`);
+    } catch (e) { if (version === fileReadVersion.current) setStatus(`Ouverture KO : ${(e as Error).message}`); }
+  }, [apiBase]);
 
-  const onChangeCode = useCallback((v: string) => { setCode(v); setDirty(true); }, []);
+  const onChangeCode = useCallback((v: string) => {
+    if (saving) return;
+    fileReadVersion.current++; setCode(v); setDirty(true);
+  }, [setCode, setDirty, saving]);
 
-  const requestOpenFile = useCallback((path: string) => {
-    if (path === openPath) return;
+  const requestOpenFile = useCallback((path: string, reload = false) => {
+    if (saving || (path === openPath && !reload)) return;
     if (dirty) {
       setPendingOpenPath(path);
       return;
     }
     void openFile(path);
-  }, [dirty, openFile, openPath]);
+  }, [dirty, openFile, openPath, saving]);
 
   const discardAndOpen = useCallback(() => {
     const path = pendingOpenPath;
@@ -325,16 +370,76 @@ export function EditorPanel(props?: { embedded?: boolean }) {
     }
   }, [newFilePath, refreshTree, openFile]);
 
-  const save = useCallback(async () => {
-    if (!openPath) return;
+  const save = useCallback(async (reconcile = false) => {
+    if (!openPath || saving || (!dirty && !reconcile)) return;
+    if (sourceUnavailable) return;
+    if (conflict && !reconcile) return;
+    setSaving(true);
     try {
-      await api("/api/editor/file", {
+      const result = await api(apiBase + (reconcile ? "/file/reconcile" : "/file"), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ path: openPath, content: code }),
+        body: JSON.stringify({ ...revision, path: openPath, content: code }),
       });
-      setDirty(false); setStatus(`Sauvé : ${openPath}`); refreshTree();
+      if (project) setRevision(r => ({ ...r, draft_version: result.draft_version }));
+      setDirty(false); setConflict(null); setStatus(`${reconcile ? "Résolution conservée dans le brouillon" : project ? "Brouillon enregistré" : "Sauvé"} : ${openPath}`); refreshTree();
     } catch (e) { setStatus(`Sauvegarde KO : ${(e as Error).message}`); }
-  }, [openPath, code, refreshTree]);
+    finally { setSaving(false); }
+  }, [openPath, code, refreshTree, apiBase, project, revision, saving, conflict, sourceUnavailable, dirty]);
+
+  const discardDraft = async () => {
+    if (!pendingDiscard || saving) return;
+    setSaving(true);
+    try {
+      await api(apiBase + "/file/discard", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: pendingDiscard.path, draft_version: pendingDiscard.version }) });
+      setPendingDiscard(null); setOpenPath(null); setRevision({}); setConflict(null);
+      setCode(""); setDirty(false); setAiProposal(null);
+      await refreshTree();
+      setStatus("Brouillon supprimé. Le fichier du dépôt reste inchangé.");
+    } catch (e) { setPendingDiscard(null); setStatus(`Suppression refusée : ${(e as Error).message}`); }
+    finally { setSaving(false); }
+  };
+
+  const propose = async () => {
+    if (!project || dirty || saving || conflict) return;
+    setSaving(true);
+    try {
+      const result = await api(apiBase + "/proposals", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Modifications de l’éditeur", conversation_id: conversationId ?? null }) });
+      setReviewId(result.patch.id);
+      await refreshProposals();
+      await refreshTree();
+      if (openPath) await openFile(openPath);
+      setStatus("Proposition conservée — tests et revue requis avant application.");
+    } catch (e) { setStatus((e as Error).message); }
+    finally { setSaving(false); }
+  };
+
+  const rejectProposal = async (id: string) => {
+    try {
+      await api(`/api/patches/${id}/reject`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "Refus depuis le Studio" }) });
+      await refreshProposals(); setStatus("Proposition refusée. Décision conservée.");
+    } catch (e) { setStatus((e as Error).message); }
+  };
+
+  const actOnProposal = async (id: string, action: "verify" | "approve" | "apply") => {
+    if (proposalBusy) return;
+    setProposalBusy(id);
+    setStatus(action === "verify" ? "Vérification dans l’espace de test…" : action === "approve" ? "Enregistrement de l’approbation…" : "Application des changements approuvés…");
+    try {
+      const url = action === "verify" ? `${apiBase}/proposals/${encodeURIComponent(id)}/verify` : `/api/patches/${encodeURIComponent(id)}/${action}`;
+      const result = await api(url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      if (action === "verify") setReviewId(result.patch.id);
+      if (action === "apply") {
+        setAppliedProposals(previous => ({ ...previous, [id]: result.commitSha }));
+        await refreshTree();
+        // Preserve any open unsaved text. Reopening explicitly exposes drift.
+      }
+      await refreshProposals();
+      setStatus(action === "verify" ? "Vérification réussie. Relis la copie vérifiée avant de l’approuver." : action === "approve" ? "Approbation conservée. Tu peux maintenant appliquer ces changements." : "Changements appliqués. Les fichiers déjà ouverts peuvent être rechargés.");
+    } catch (e) { setStatus(`${action === "verify" ? "Vérification" : action === "approve" ? "Approbation" : "Application"} refusée : ${(e as Error).message}`); }
+    finally { setProposalBusy(null); }
+  };
 
   const askAI = useCallback(async () => {
     if (!aiInstruction.trim()) return;
@@ -351,11 +456,15 @@ export function EditorPanel(props?: { embedded?: boolean }) {
 
   const applyAI = useCallback(() => {
     if (aiProposal == null) return;
-    setCode(aiProposal); setAiProposal(null); setDirty(true); setStatus("Proposition IA appliquée (non sauvée).");
-  }, [aiProposal]);
+    onChangeCode(aiProposal); setAiProposal(null); setStatus("Proposition IA appliquée (non sauvée).");
+  }, [aiProposal, onChangeCode]);
 
   return (
-    <div className="editor-panel">
+    <div className="editor-panel" onKeyDown={(event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault(); void save();
+      }
+    }}>
       {/* Arborescence */}
       <div className="editor-panel__tree">
         <div className="editor-panel__tree-head" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
@@ -365,25 +474,31 @@ export function EditorPanel(props?: { embedded?: boolean }) {
           <button
             type="button"
             onClick={createFile}
+            disabled={Boolean(project)}
             style={{ ...btn, marginLeft: "auto", padding: "3px 8px" }}
-            title="Créer un fichier (chemin imbriqué accepté)"
+            title={project ? "Cette première tranche prépare les modifications de fichiers existants." : "Créer un fichier (chemin imbriqué accepté)"}
           >
             <FilePlus size={14} /> Nouveau
           </button>
         </div>
+        {project && <p role="note">{project.name} · Brouillons à relire</p>}
         <FileTree nodes={tree} openPath={openPath} onOpen={requestOpenFile} />
+        {project && draftPaths.length > 0 && <section aria-label="Brouillons conservés">
+          <h3>Brouillons conservés</h3>
+          {draftPaths.map(path => <button key={path} type="button" style={{ ...btn, display: "block", maxWidth: "100%", overflowWrap: "anywhere" }} onClick={() => requestOpenFile(path)}>{path}</button>)}
+        </section>}
       </div>
 
       {/* Éditeur */}
       <div className="editor-panel__main">
-        <div className="editor-panel__toolbar" style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
+        <div className="editor-panel__toolbar" style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
           {/* Ce « — » se lisait comme un bouton non labellisé à gauche de
               Sauver (audit UI 2026-08-10, P2 #14). C'est le chemin du fichier
               ouvert : on nomme l'état vide au lieu d'afficher un tiret. */}
           {openPath ? (
             <span
               title={openPath}
-              style={{ color: "var(--text)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              style={{ color: "var(--text)", minWidth: 70, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
             >
               {openPath}
               {dirty ? " •" : ""}
@@ -393,21 +508,50 @@ export function EditorPanel(props?: { embedded?: boolean }) {
               Aucun fichier ouvert
             </span>
           )}
-          <button type="button" onClick={save} disabled={!openPath || !dirty} style={btn}>
-            <Save size={16} /> Sauver
+          <button type="button" onClick={() => void save()} disabled={!openPath || !dirty || saving || Boolean(conflict)} style={btn}>
+            <Save size={16} /> {project ? "Enregistrer le brouillon" : "Sauver"}
           </button>
-          <span role="status" aria-live="polite" style={{ marginLeft: "auto", color: "var(--fg-muted, #9aa1ad)", fontSize: 12, whiteSpace: "nowrap" }}>{status}</span>
+          {project && <button type="button" onClick={propose} disabled={dirty || saving || Boolean(conflict)} style={btn}>Préparer la revue</button>}
+          {project && openPath && <button type="button" onClick={() => requestOpenFile(openPath, true)} disabled={saving} style={btn}>Comparer avec le dépôt</button>}
+          {project && openPath && Number(revision.draft_version) > 0 && <button type="button" disabled={dirty || saving} style={btn}
+            onClick={() => setPendingDiscard({ path: openPath, version: Number(revision.draft_version) })}>Supprimer ce brouillon</button>}
+          <span role="status" aria-live="polite" style={{ marginLeft: "auto", flexBasis: project ? "100%" : undefined, color: "var(--fg-muted, #9aa1ad)", fontSize: 12 }}>{status}</span>
         </div>
+        {conflict && <section aria-label="Résolution du conflit" style={{ padding: 12, maxHeight: "40vh", overflow: "auto", borderBottom: "1px solid var(--border)" }}>
+          <h3>{conflict.current === null ? "Le fichier source est indisponible" : "Le fichier a changé dans le dépôt"}</h3>
+          <p>{conflict.current === null ? "Ton brouillon est conservé et copiable. Restaure le fichier source dans le dépôt, puis utilise « Comparer avec le dépôt ». La sauvegarde et la revue restent bloquées." : "Ton brouillon est conservé dans l’éditeur. Ajuste-le après comparaison, puis confirme la résolution. Le fichier du dépôt restera intact."}</p>
+          <details><summary>Base de ton brouillon</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{conflict.original}</pre></details>
+          <details open><summary>Version actuelle du dépôt</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{conflict.current ?? "Fichier absent, renommé ou accès refusé."}</pre></details>
+          <button type="button" style={btn} disabled={saving || conflict.current === null} onClick={() => void save(true)}>Conserver cette résolution</button>
+        </section>}
         <CodeEditor
           value={code}
+          readOnly={sourceUnavailable}
           language={language}
           label={openPath ? `Éditeur de code — ${openPath}` : "Éditeur de code — aucun fichier ouvert"}
-          onChange={onChangeCode}
+          onChange={sourceUnavailable ? () => {} : onChangeCode}
         />
       </div>
 
       {/* Panneau IA */}
       <div className="editor-panel__ai">
+        {project && <section aria-label="Propositions du projet">
+          <h3>Revue des changements</h3>
+          <p>Les brouillons sont conservés séparément du dépôt. L’application reste soumise aux tests et aux contrôles du projet.</p>
+          {proposals.length === 0 && <p>Aucune proposition préparée.</p>}
+          {proposals.map(p => <div key={p.id}>
+            <button style={btn} type="button" onClick={() => setReviewId(reviewId === p.id ? null : p.id)}>{p.title} · {p.status === "rejected" ? "refusée" : p.status === "pending" ? "à relire" : p.status}</button>
+            {reviewId === p.id && <><p>Vérification : {p.verification === "unverified" ? "tests non exécutés" : p.verification === "verified" ? "réussie dans l’espace de test" : p.verification}</p><pre style={{ maxHeight: 250, overflow: "auto", whiteSpace: "pre-wrap" }}>{p.diff_text}</pre>
+              {p.verified_patch_id ? <button type="button" style={btn} onClick={() => setReviewId(p.verified_patch_id!)}>Ouvrir la copie vérifiée</button> : <>
+                {p.status === "pending" && p.verification === "unverified" && <button type="button" style={btn} disabled={proposalBusy !== null} onClick={() => actOnProposal(p.id,"verify")}>{proposalBusy === p.id ? "Vérification en cours…" : "Vérifier cette proposition"}</button>}
+                {p.status === "pending" && p.verification === "verified" && <button type="button" style={btn} disabled={proposalBusy !== null} onClick={() => actOnProposal(p.id,"approve")}>Approuver ces changements</button>}
+                {p.status === "approved" && p.verification === "verified" && !appliedProposals[p.id] && <button type="button" style={btn} disabled={proposalBusy !== null} onClick={() => actOnProposal(p.id,"apply")}>Appliquer les changements approuvés</button>}
+                {p.status === "pending" && <button type="button" style={btn} disabled={proposalBusy !== null} onClick={() => rejectProposal(p.id)}>Refuser cette proposition</button>}
+              </>}
+              {appliedProposals[p.id] && <p>Application réussie · commit {appliedProposals[p.id].slice(0,12)}</p>}
+            </>}
+          </div>)}
+        </section>}
         <label htmlFor={aiInstructionId} style={{ fontWeight: 600, fontSize: 14 }}>IA boby — édite ce fichier</label>
         <textarea
           id={aiInstructionId}
@@ -423,7 +567,7 @@ export function EditorPanel(props?: { embedded?: boolean }) {
             <div style={{ color: "var(--fg-muted, #9aa1ad)" }}>Proposition (relis avant d'appliquer) :</div>
             <pre style={{ flex: 1, overflow: "auto", background: "var(--panel-2)", border: "1px solid var(--border)", borderRadius: 6, padding: 8, margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{aiProposal}</pre>
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" onClick={applyAI} style={{ ...btn, color: "var(--success, var(--green))" }}><Check size={16} /> Appliquer</button>
+              <button type="button" onClick={applyAI} disabled={saving} style={{ ...btn, color: "var(--success, var(--green))" }}><Check size={16} /> Appliquer</button>
               <button type="button" onClick={() => setAiProposal(null)} style={btn}><X size={16} /> Ignorer</button>
             </div>
           </div>
@@ -477,6 +621,16 @@ export function EditorPanel(props?: { embedded?: boolean }) {
         </div>
       )}
 
+      <AppDialog
+        open={pendingDiscard !== null}
+        title="Supprimer ce brouillon ?"
+        description={pendingDiscard ? `Le texte enregistré pour « ${pendingDiscard.path} » sera supprimé. Le fichier du dépôt reste inchangé. Copie d’abord le texte si tu veux le conserver.` : undefined}
+        confirmLabel="Supprimer le brouillon"
+        danger
+        busy={saving}
+        onConfirm={() => void discardDraft()}
+        onCancel={() => setPendingDiscard(null)}
+      />
       <AppDialog
         open={pendingOpenPath !== null}
         title="Abandonner les modifications ?"

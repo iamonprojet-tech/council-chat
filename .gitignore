@@ -69,3 +69,6 @@ scripts/sec_*.mjs
 /pour_claude.txt
 # Backups horodatés de BOBY_AGENT_CONTEXT.md (jamais committer).
 BOBY_AGENT_CONTEXT.md.backup-*
+
+# Local verification runner pointer, never a product configuration.
+/tests/local-lab/active-proof-root.txt

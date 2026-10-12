@@ -364,7 +364,65 @@ export function getOperationalConnectors(): Connector[] {
   return getEnabledConnectors().filter(isConnectorOperational);
 }
 
+/** Une admission périmée est un refus local, pas une panne du fournisseur. */
+export class ConnectorAdmissionError extends Error {}
+
+const admissionChecks = new WeakMap<Connector, () => void>();
+
+/** Contrôle aussi la continuation de l'orchestrateur après la fin du flux. */
+export function assertConnectorRequestCurrent(c: Connector): void {
+  admissionChecks.get(c)?.();
+}
+
+/** Empreinte locale déjà disponible ; le compte Codex comporte aussi son époque. */
+function requestIdentity(c: Connector): string {
+  return `${c.id === "codex" ? codexAuthEpoch() : 0}:${connectorConfigFingerprint(c.id)}`;
+}
+
+/** Prépare une demande explicite sans payer une inférence de santé supplémentaire. */
+export async function prepareConnectorRequest(c: Connector, signal?: AbortSignal): Promise<Connector | null> {
+  signal?.throwIfAborted();
+  if (!isEnabled(c)) return null;
+  if (c.hideFromCouncil === true) return c;
+  const identity = requestIdentity(c);
+  const info = await connectorInfo(c, c.tier < 2, signal);
+  signal?.throwIfAborted();
+  const current = (): boolean => {
+    const health = currentInferenceHealth(c.id);
+    return identity === requestIdentity(c) && isEnabled(c) && getCooldown(c.id) === 0 &&
+      getBreakerState(c.id).state === "closed" && health?.authenticated !== false &&
+      health?.needsLogin !== true && health?.available !== false && health?.failed !== true;
+  };
+  if (info.request_ready !== true || !current()) return null;
+  const check = (): void => {
+    if (identity !== requestIdentity(c) || !isEnabled(c)) throw new ConnectorAdmissionError("Connexion modifiée ou indisponible : vérifiez-la avant une nouvelle demande.");
+  };
+  const prepared: Connector = {
+    id: c.id, displayName: c.displayName, tier: c.tier, kind: c.kind,
+    hideFromCouncil: c.hideFromCouncil,
+    requiresManualLogin: c.requiresManualLogin.bind(c), supportsGroupDebate: c.supportsGroupDebate.bind(c),
+    supportsStreaming: c.supportsStreaming.bind(c), healthCheck: c.healthCheck.bind(c),
+    async sendMessage(req) {
+      if (!current()) throw new ConnectorAdmissionError("Connexion indisponible avant envoi.");
+      check();
+      req.signal?.throwIfAborted();
+      try { const handle = await c.sendMessage(req); check(); return handle; }
+      catch (error) { check(); throw error; }
+    },
+    async *fetchReply(handle) {
+      check();
+      try {
+        for await (const chunk of c.fetchReply(handle)) { check(); yield chunk; }
+        check();
+      } catch (error) { check(); throw error; }
+    },
+  };
+  admissionChecks.set(prepared, check);
+  return prepared;
+}
+
 export function markConnectorInferenceSuccess(c: Connector): void {
+  assertConnectorRequestCurrent(c);
   inferenceHealth.set(c.id, {
     config_fingerprint: connectorConfigFingerprint(c.id),
     ok: true,
@@ -407,7 +465,7 @@ export function invalidateCodexInference(): void {
 
 function preflightHealth(result: HealthStatus): HealthStatus {
   const available = result.available ?? result.ok;
-  if (!result.ok) {
+  if (!result.ok || result.needsLogin === true || result.authenticated === false || result.failed === true) {
     return {
       ...result,
       ok: false,
@@ -476,8 +534,9 @@ async function runConnectorInferenceProbe(
   c: Connector,
   options: { timeoutMs?: number },
 ): Promise<HealthStatus> {
-  const authEpoch = codexAuthEpoch();
-  const configAtStart = connectorConfigFingerprint(c.id);
+  const identity = requestIdentity(c);
+  const superseded = (): boolean => identity !== requestIdentity(c);
+  const latestHealth = (): HealthStatus => currentInferenceHealth(c.id) ?? preflightHealth({ ok: true, detail: "Connexion modifiée : réponse à vérifier." });
   let rawPreflight: HealthStatus;
   try {
     rawPreflight = await c.healthCheck();
@@ -485,8 +544,9 @@ async function runConnectorInferenceProbe(
     rawPreflight = { ok: false, detail: "Préflight du connecteur en échec." };
   }
   if (!isEnabled(c)) return disabledConnectorHealth();
+  if (superseded()) return latestHealth();
   const preflight = preflightHealth(rawPreflight);
-  if (!rawPreflight.ok) {
+  if (!rawPreflight.ok || preflight.failed === true || preflight.needsLogin === true || preflight.authenticated === false || preflight.available === false) {
     inferenceHealth.set(c.id, preflight);
     return preflight;
   }
@@ -522,12 +582,14 @@ async function runConnectorInferenceProbe(
       }),
     ]);
     if (!isEnabled(c)) return disabledConnectorHealth();
-    if (c.id === "codex" && (authEpoch !== codexAuthEpoch() || configAtStart !== connectorConfigFingerprint(c.id))) throw new Error("État d’authentification ou configuration Codex modifié pendant le test. Vérifiez la connexion avant de relancer.");
+    if (superseded()) return latestHealth();
     resetBreaker(c.id);
     markConnectorInferenceSuccess(c);
     const health = inferenceHealth.get(c.id)!;
     return health;
   } catch (error) {
+    if (!isEnabled(c)) return disabledConnectorHealth();
+    if (superseded()) return latestHealth();
     const health = failedInference(preflight, error, timedOut);
     inferenceHealth.set(c.id, health);
     return health;
@@ -569,27 +631,53 @@ export function _resetInferenceHealthForTest(): void {
 }
 
 // --- Vue sérialisable pour le frontend -------------------------------------
+/** Le préflight est une observation : son attente peut être annulée sans libérer une inférence active. */
+async function connectionPreflight(c: Connector, signal?: AbortSignal): Promise<HealthStatus> {
+  signal?.throwIfAborted();
+  if (!signal) return c.healthCheck();
+  let onAbort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => { signal.throwIfAborted(); return c.healthCheck(); }),
+      cancelled,
+    ]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 // runHealth = false évite de lancer un navigateur Playwright (Tier 2) à
 // chaque listing : le health check Tier 2 est déclenché à la demande.
 export async function connectorInfo(
   c: Connector,
   runHealth = true,
+  signal?: AbortSignal,
 ): Promise<ConnectorInfo> {
+  signal?.throwIfAborted();
   let health: HealthStatus | null = null;
   const tested = currentInferenceHealth(c.id);
+  const identity = requestIdentity(c);
+  let preflightReady = !runHealth && tested?.ok === true;
   if (!isEnabled(c)) {
     health = disabledConnectorHealth();
   } else if (runHealth) {
     try {
-      const rawPreflight = await c.healthCheck();
+      const rawPreflight = await connectionPreflight(c, signal);
+      signal?.throwIfAborted();
       const preflight = preflightHealth(rawPreflight);
-      if (rawPreflight.ok) {
-        health = tested ?? preflight;
+      preflightReady = rawPreflight.ok && preflight.available === true && preflight.authenticated !== false && preflight.needsLogin !== true && preflight.failed !== true;
+      if (preflightReady) {
+        health = currentInferenceHealth(c.id) ?? preflight;
       } else {
         health = preflight;
-        inferenceHealth.set(c.id, preflight);
+        if (identity === requestIdentity(c) && isEnabled(c)) inferenceHealth.set(c.id, preflight);
       }
     } catch (err) {
+      signal?.throwIfAborted();
       health = {
         ok: false,
         available: false,
@@ -598,7 +686,7 @@ export async function connectorInfo(
         failed: true,
         detail: "Préflight du connecteur en échec.",
       };
-      inferenceHealth.set(c.id, health);
+      if (identity === requestIdentity(c) && isEnabled(c)) inferenceHealth.set(c.id, health);
     }
   } else if (tested) {
     health = tested;
@@ -642,6 +730,9 @@ export async function connectorInfo(
     supportsGroupDebate: c.supportsGroupDebate(),
     supportsStreaming: c.supportsStreaming(),
     enabled: isEnabled(c),
+    request_ready: isEnabled(c) && preflightReady && identity === requestIdentity(c) &&
+      health?.available === true && health.authenticated !== false && health.needsLogin !== true &&
+      health.failed !== true && getCooldown(c.id) === 0 && getBreakerState(c.id).state === "closed",
     hideFromCouncil: c.hideFromCouncil === true,
     health,
   };
