@@ -16,6 +16,7 @@ import {
 } from "../db.ts";
 import { getPublicVapidKey } from "./vapid.ts";
 import { sendPushToAll } from "./notify.ts";
+import { isPushTriggersEnabled, setPushTriggersEnabled } from "./triggers.ts";
 
 const MAX_ENDPOINT_LEN = 1024;
 const MAX_KEY_LEN = 512;
@@ -108,6 +109,17 @@ export function registerPushRoutes(app: FastifyInstance): void {
       return { ok: true };
     },
   );
+
+  /** Spec 003 — interrupteur des notifications métier (approbations, confirmations, fins de run). */
+  app.get("/api/push/triggers", async () => ({ ok: true, enabled: isPushTriggersEnabled() }));
+  app.post("/api/push/triggers", async (req, reply) => {
+    const b = (req.body ?? {}) as { enabled?: unknown };
+    if (typeof b.enabled !== "boolean") {
+      return reply.code(400).send({ ok: false, error: "champ 'enabled' (boolean) requis" });
+    }
+    setPushTriggersEnabled(b.enabled);
+    return { ok: true, enabled: isPushTriggersEnabled() };
+  });
 
   /**
    * Test broadcast — titre/body FIXES côté serveur (audit Codex : pas

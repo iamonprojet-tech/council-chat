@@ -24,8 +24,10 @@ import {
 import {
   assertTransition,
   isJobState,
+  isTerminalState,
   type JobState,
 } from "./state-machine.ts";
+import { pushTrigger } from "../push/triggers.ts";
 
 // --- Schéma ---------------------------------------------------------------
 // Conventions :
@@ -312,6 +314,10 @@ export function appendRunEvent(
     }
 
     commit.run();
+    // Spec 003 — après COMMIT (jamais dans la transaction) : job arrivé en état terminal.
+    if (isTerminalState(toState)) {
+      pushTrigger({ title: `Job ${toState.toLowerCase()}`, body: `job ${jobId}`, tag: `job-${jobId}-${toState}` });
+    }
     return {
       id: eventId,
       jobId,
