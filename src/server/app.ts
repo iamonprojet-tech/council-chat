@@ -633,9 +633,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     reply.header("X-Frame-Options", "DENY");
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "same-origin");
+    // Spec 004 (dictée) : microphone autorisé pour la seule origine servie ; sans
+    // `(self)`, Chrome refuse la reconnaissance vocale même si l'utilisateur
+    // accepte (finding Codex P1). Tout le reste reste fermé.
     reply.header(
       "Permissions-Policy",
-      "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
+      "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(self), payment=(), usb=()",
     );
     reply.header("Cross-Origin-Opener-Policy", "same-origin");
     reply.header("Cross-Origin-Resource-Policy", "same-origin");

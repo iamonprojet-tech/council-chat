@@ -199,6 +199,13 @@ export function Composer(props: Props): React.ReactElement {
   };
 
   const send = (): void => {
+    // Spec 004 (finding Codex P2) : pas d'envoi pendant la dictée, sinon la fin
+    // de phrase arriverait dans le brouillon suivant. Entrée arrête l'écoute ;
+    // Bibi relit le texte complet puis envoie.
+    if (listening) {
+      stopDictation();
+      return;
+    }
     const t = text.trim();
     if (!t || busy) return;
 
@@ -470,7 +477,8 @@ export function Composer(props: Props): React.ReactElement {
         )}
         <button
           className="btn btn--primary"
-          disabled={busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
+          disabled={listening || busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
+          title={listening ? "Arrête la dictée pour envoyer" : undefined}
           onClick={send}
         >
           {busy ? "…" : "Envoyer"}
