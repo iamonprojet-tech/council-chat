@@ -36,35 +36,41 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
   const [deliverPush, setDeliverPush] = useState(true);
   const [preview, setPreview] = useState<string[] | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepErr = false) => {
     const r = await api.routines.list();
     if (!r.ok) {
       setErr(r.error ?? "chargement échoué");
     } else {
       setRoutines(r.routines);
       setEnabled(r.enabled);
-      setErr(null);
+      // Finding Codex P2 : un rechargement (après action ou périodique) ne doit
+      // pas effacer l'erreur d'une action qui vient d'échouer.
+      if (!keepErr) setErr(null);
     }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    void load();
-    const t = setInterval(() => void load(), 30_000);
+    void load(true);
+    const t = setInterval(() => void load(true), 30_000);
     return () => clearInterval(t);
   }, [load]);
 
+  /** Exécute une action puis recharge ; renvoie true si l'API a répondu ok. */
   const act = useCallback(
-    async (id: string, fn: () => Promise<{ ok?: boolean; error?: string }>) => {
+    async (id: string, fn: () => Promise<{ ok?: boolean; error?: string }>): Promise<boolean> => {
       setBusy(id);
+      let ok = false;
       try {
         const r = await fn();
-        if (!r.ok) setErr(r.error ?? "action échouée");
+        ok = r.ok === true;
+        if (!ok) setErr(r.error ?? "action échouée");
         else setErr(null);
       } finally {
         setBusy(null);
-        await load();
+        await load(true);
       }
+      return ok;
     },
     [load],
   );
@@ -82,9 +88,11 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
 
   const create = useCallback(async () => {
     const action: RoutineAction = kind === "notify" ? { kind, text } : { kind, prompt: text, agents };
-    await act("new", () =>
+    const ok = await act("new", () =>
       api.routines.create({ name, cron, action, deliver: { telegram: deliverTelegram, push: deliverPush } }),
     );
+    // Finding Codex P2 : sur un 400 (cron invalide…), la saisie reste et l'erreur aussi.
+    if (!ok) return;
     setName("");
     setText("");
     setPreview(null);

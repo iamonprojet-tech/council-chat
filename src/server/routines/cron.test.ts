@@ -60,6 +60,26 @@ test("cron: nextRuns enchaîne les occurrences", () => {
   assert.deepEqual(list, ["2026-10-13T06:30:00.000Z", "2026-10-13T07:00:00.000Z", "2026-10-13T07:30:00.000Z"]);
 });
 
+test("cron: le saut au jour suivant respecte un jour de 23 h (finding Codex, heure d'été 2026)", () => {
+  // Dimanche 29 mars 2026 ne dure que 23 h à Paris. `0 0 * * 1` depuis dimanche
+  // 00:00 CET doit tomber lundi 30 mars 00:00 CEST = 29 mars 22:00Z, pas le 5 avril.
+  const n = nextRun(parseCron("0 0 * * 1"), new Date("2026-03-28T23:00:00Z"), PARIS);
+  assert.equal(n?.toISOString(), "2026-03-29T22:00:00.000Z");
+});
+
+test("cron: le saut au jour suivant respecte un jour de 25 h (heure d'hiver 2026)", () => {
+  // Dimanche 25 octobre 2026 dure 25 h. Depuis dimanche 00:00 CEST → lundi 26 octobre 00:00 CET.
+  const n = nextRun(parseCron("0 0 * * 1"), new Date("2026-10-24T22:00:00Z"), PARIS);
+  assert.equal(n?.toISOString(), "2026-10-25T23:00:00.000Z");
+});
+
+test("cron: `*/n` dans les jours reste un joker pour la règle OU (finding Codex)", () => {
+  const spec = parseCron("0 8 */1 * 1-5");
+  assert.equal(spec.domAny, true);
+  assert.equal(cronMatches(spec, new Date("2026-10-17T06:00:00Z"), PARIS), false, "samedi 17 octobre exclu");
+  assert.equal(cronMatches(spec, new Date("2026-10-16T06:00:00Z"), PARIS), true, "vendredi 16 octobre inclus");
+});
+
 test("cron: isValidTimeZone", () => {
   assert.equal(isValidTimeZone(PARIS), true);
   assert.equal(isValidTimeZone("Mars/Olympus"), false);

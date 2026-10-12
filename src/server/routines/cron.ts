@@ -93,8 +93,10 @@ export function parseCron(expr: string): CronSpec {
     dom,
     month,
     dow,
-    domAny: tokens[2] === "*",
-    dowAny: tokens[4] === "*",
+    // Vixie : un champ qui COMMENCE par `*` (y compris `*/n`) garde le statut de
+    // joker pour la règle OU entre jour du mois et jour de semaine.
+    domAny: tokens[2].startsWith("*"),
+    dowAny: tokens[4].startsWith("*"),
   };
 }
 
@@ -172,13 +174,31 @@ const MINUTE_MS = 60_000;
  * début de l'heure ou du jour suivant dès qu'un champ ne colle pas : une
  * expression quotidienne se résout en quelques dizaines d'itérations.
  */
+/**
+ * Minuit (heure murale) du jour civil suivant. Un jour de changement d'heure
+ * dure 23 h ou 25 h : le saut « 24 h moins l'heure écoulée » atterrit alors à
+ * 01:00 du surlendemain ou à 23:00 du même jour ; on recale sur 00:00 exact
+ * pour ne jamais sauter un jour admissible (finding Codex P2, 25 octobre 2026).
+ */
+function startOfNextDay(t: number, tz: string): number {
+  const p = zonedParts(new Date(t), tz);
+  let n = t + (24 * 60 - (p.hour * 60 + p.minute)) * MINUTE_MS;
+  for (let i = 0; i < 4; i++) {
+    const q = zonedParts(new Date(n), tz);
+    const elapsed = q.hour * 60 + q.minute;
+    if (elapsed === 0) break;
+    n += (elapsed < 12 * 60 ? -elapsed : 24 * 60 - elapsed) * MINUTE_MS;
+  }
+  return n;
+}
+
 export function nextRun(spec: CronSpec, from: Date, tz: string): Date | null {
   let t = Math.floor(from.getTime() / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
   for (let i = 0; i < MAX_STEPS; i++) {
     const d = new Date(t);
     const p = zonedParts(d, tz);
     if (!dayMatches(spec, p)) {
-      t += (24 * 60 - (p.hour * 60 + p.minute)) * MINUTE_MS;
+      t = startOfNextDay(t, tz);
       continue;
     }
     if (!spec.hour.has(p.hour)) {

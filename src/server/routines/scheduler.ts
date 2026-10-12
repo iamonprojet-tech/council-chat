@@ -13,6 +13,7 @@ import type { PushNotificationPayload } from "../push/types.ts";
 import { parseCron, nextRun } from "./cron.ts";
 import {
   listDue,
+  getRoutine,
   setNextRun,
   startRun,
   finishRun,
@@ -81,9 +82,11 @@ export function computeNextRun(cron: string, tz: string, from: Date): string | n
 
 async function executeAction(action: RoutineAction, deps: SchedulerDeps): Promise<string> {
   if (action.kind === "notify") return action.text;
-  // Budget vérifié AVANT le spawn pour chaque agent (overcount = safe), puis
-  // comptabilisé uniquement pour les agents qui ont répondu.
-  for (const agent of action.agents) deps.assertWithinBudget(deps.estimateCost(agent));
+  // Budget vérifié AVANT le spawn sur la SOMME des estimations (un council à
+  // deux agents coûte les deux ; finding Codex P2), puis comptabilisé pour les
+  // agents qui ont répondu.
+  const estimatedTotal = action.agents.reduce((sum, agent) => sum + deps.estimateCost(agent), 0);
+  deps.assertWithinBudget(estimatedTotal);
   const result = await deps.runCouncil(action.prompt, action.agents);
   const blocks: string[] = [];
   for (const a of result.answers) {
@@ -151,7 +154,15 @@ export async function runDueRoutines(deps: SchedulerDeps = defaultDeps): Promise
   if (!isRoutinesEnabled()) return [];
   const now = deps.now();
   const ran: string[] = [];
-  for (const routine of listDue(now.toISOString())) {
+  for (const snapshot of listDue(now.toISOString())) {
+    // Finding Codex P1 : l'instantané de listDue() peut dater de plusieurs
+    // awaits (un council prend des dizaines de secondes). On relit le gate et
+    // la routine avant d'agir : désactivation globale → fin du lot ; routine
+    // supprimée, suspendue ou replanifiée entre-temps → on passe.
+    if (!isRoutinesEnabled()) break;
+    const routine = getRoutine(snapshot.id);
+    if (!routine || !routine.enabled || routine.nextRunAt !== snapshot.nextRunAt) continue;
+    if (state.running.has(routine.id)) continue;
     let next: string | null = null;
     try {
       next = computeNextRun(routine.cron, routine.tz, now);
@@ -159,7 +170,6 @@ export async function runDueRoutines(deps: SchedulerDeps = defaultDeps): Promise
       log("error", { msg: "routine.cron.invalid", routine_id: routine.id, error: String(err).slice(0, 200) });
     }
     setNextRun(routine.id, next, now.toISOString());
-    if (state.running.has(routine.id)) continue;
     await runRoutine(routine, "schedule", deps);
     ran.push(routine.id);
   }

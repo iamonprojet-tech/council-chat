@@ -206,6 +206,63 @@ test("scheduler: cron devenu invalide en base → échéance nulle, run quand m�
   assert.equal(store.getRoutine(r.id)?.nextRunAt, null, "plus d'échéance : la routine ne rejouera pas en boucle");
 });
 
+test("scheduler: budget vérifié sur la SOMME des estimations du council (finding Codex)", async () => {
+  sched.setRoutinesEnabled(true);
+  const r = notifyRoutine({ action: { kind: "council_prompt", prompt: "x", agents: ["claude", "codex"] } });
+  const asserted: number[] = [];
+  const { deps, spy } = makeDeps({
+    estimateCost: (agent) => (agent === "claude" ? 0.25 : 0.5),
+    assertWithinBudget: (usd) => {
+      asserted.push(usd);
+      if (usd > 0.6) throw new BudgetExceededError(0, 0.6, usd);
+    },
+  });
+  const run = await sched.runRoutine(r, "manual", deps);
+  assert.deepEqual(asserted, [0.75], "une seule vérification, sur le total");
+  assert.equal(run.status, "error");
+  assert.equal(spy.councilCalls, 0, "le council n'est pas lancé");
+});
+
+test("scheduler: désactivation globale pendant un lot → les routines suivantes ne démarrent pas (finding Codex P1)", async () => {
+  sched.setRoutinesEnabled(true);
+  const a = notifyRoutine({ name: "A", nextRunAt: "2026-10-14T05:59:00.000Z", action: { kind: "council_prompt", prompt: "x", agents: ["claude"] } });
+  const b = notifyRoutine({ name: "B" });
+  const { deps, spy } = makeDeps({
+    runCouncil: async (q) => {
+      sched.setRoutinesEnabled(false); // Bibi coupe pendant que A attend le council
+      return { question: q, totalDurationMs: 1, answers: [{ agent: "claude", text: "ok", durationMs: 1 }] };
+    },
+  });
+  const ran = await sched.runDueRoutines(deps);
+  assert.deepEqual(ran, [a.id]);
+  assert.equal(store.listRuns(b.id).length, 0, "B n'a pas tourné");
+  assert.equal(store.getRoutine(b.id)?.nextRunAt, "2026-10-14T06:00:00.000Z", "échéance de B intacte");
+  assert.equal(spy.telegram.length, 1);
+});
+
+test("scheduler: routine suspendue, replanifiée ou supprimée pendant un lot → ignorée (finding Codex P1)", async () => {
+  sched.setRoutinesEnabled(true);
+  const a = notifyRoutine({ name: "A", nextRunAt: "2026-10-14T05:58:00.000Z", action: { kind: "council_prompt", prompt: "x", agents: ["claude"] } });
+  const b = notifyRoutine({ name: "B", nextRunAt: "2026-10-14T05:59:00.000Z" });
+  const c = notifyRoutine({ name: "C", nextRunAt: "2026-10-14T06:00:00.000Z" });
+  const d = notifyRoutine({ name: "D", nextRunAt: "2026-10-14T06:00:01.000Z" });
+  const { deps, spy } = makeDeps({
+    runCouncil: async (q) => {
+      store.updateRoutine(b.id, { enabled: false, nextRunAt: null });
+      store.updateRoutine(c.id, { nextRunAt: "2026-10-20T06:00:00.000Z" });
+      store.deleteRoutine(d.id);
+      return { question: q, totalDurationMs: 1, answers: [{ agent: "claude", text: "ok", durationMs: 1 }] };
+    },
+  });
+  const ran = await sched.runDueRoutines(deps);
+  assert.deepEqual(ran, [a.id]);
+  assert.equal(store.listRuns(b.id).length, 0);
+  assert.equal(store.listRuns(c.id).length, 0);
+  assert.equal(store.getRoutine(c.id)?.nextRunAt, "2026-10-20T06:00:00.000Z", "replanification respectée");
+  assert.equal(store.getRoutine(d.id), null);
+  assert.equal(spy.telegram.length, 1, "seule A a livré");
+});
+
 test("scheduler: start/stop idempotents", () => {
   sched.startRoutinesScheduler();
   sched.startRoutinesScheduler();
