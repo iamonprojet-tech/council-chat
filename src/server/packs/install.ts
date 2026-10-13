@@ -26,6 +26,11 @@ export interface Conservee {
   raison: string;
 }
 
+function empreinte(name: string): string | null {
+  const local = readSkillDir(name);
+  return local ? createHash("sha256").update(local.raw).digest("hex") : null;
+}
+
 export function lireInstallation(id: string): Installation | null {
   const raw = getSetting(PREFIXE + id);
   return raw ? (JSON.parse(raw) as Installation) : null;
@@ -48,12 +53,12 @@ export function installerPack(
   const activees: string[] = [];
   const conservees: Conservee[] = [];
   for (const v of valides) {
-    const local = readSkillDir(v.name);
-    if (local && createHash("sha256").update(local.raw).digest("hex") !== v.contentSha256) {
+    const local = empreinte(v.name);
+    if (local !== null && local !== v.contentSha256) {
       conservees.push({ name: v.name, raison: "modifiée localement, non écrasée" });
       continue;
     }
-    if (!local) writeSkillFile(v.name, v.raw);
+    if (local === null) writeSkillFile(v.name, v.raw);
     upsertSkill(v, { createdBy: "user", detail: `pack:${pack.id}` });
     const dejaPack = avant?.skills[v.name]?.activee === true;
     if (getSkill(v.name)?.status !== "active") {
@@ -79,8 +84,9 @@ export function desinstallerPack(id: string): { ok: true; retirees: string[]; co
   for (const [name, { sha, activee }] of Object.entries(rec.skills)) {
     const s = getSkill(name);
     if (!activee) conservees.push({ name, raison: "active avant le pack" });
-    else if (!s || s.content_sha256 !== sha) conservees.push({ name, raison: "modifiée depuis l'installation" });
-    else if (s.status !== "active") retirees.push(name);
+    // Base ET fichier : un fichier édité n'est revu par la base qu'au prochain rescan.
+    else if (!s || s.content_sha256 !== sha || empreinte(name) !== sha) conservees.push({ name, raison: "modifiée depuis l'installation" });
+    else if (s.status === "archived") retirees.push(name);
     else {
       const r = archiveSkill(name, `pack ${id} désinstallé`, { actor: "user" });
       if (r.ok) retirees.push(name);

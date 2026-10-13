@@ -57,11 +57,15 @@ describe("installation", () => {
     assert.deepEqual(r2.activees, []);
     assert.equal(versions(), avant);
 
-    writeFileSync(join(skillsRoot(), "tdd", "SKILL.md"), readSkillDir("tdd")!.raw + "\nNote locale.\n");
+    // Fichier modifié sans rescan (tdd), après rescan (to-spec) ; skill devenue stale (pr).
+    const noter = (n: string) => writeFileSync(join(skillsRoot(), n, "SKILL.md"), readSkillDir(n)!.raw + "\nNote locale.\n");
+    noter("to-spec");
     rescanSkills();
+    noter("tdd");
+    db.prepare("UPDATE skills SET status = 'stale' WHERE name = 'pr'").run();
     const d = desinstallerPack("ingenieur");
     assert.ok(d.ok);
-    assert.deepEqual(d.conservees.map((c) => c.name), ["tdd"]);
+    assert.deepEqual(d.conservees.map((c) => c.name).sort(), ["tdd", "to-spec"]);
     assert.equal(getSkill("tdd")?.status, "active");
     assert.equal(getSkill("pr")?.status, "archived");
     assert.equal(desinstallerPack("ingenieur").ok, false);
