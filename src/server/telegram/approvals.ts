@@ -6,6 +6,7 @@
 // une décision (approve/reject/defer) cliquée sur un bouton inline.
 //
 // État : pending → approved | rejected | deferred | expired
+//        pending → answered (kind "question", spec 006 : réponse libre dans payload.answer)
 // Transition atomique (UPDATE conditionné par status='pending').
 //
 // Note : cette table est intentionnellement séparée de `work_orders` parce
@@ -22,6 +23,7 @@ export type ApprovalStatus =
   | "approved"
   | "rejected"
   | "deferred"
+  | "answered"
   | "expired";
 
 export type ApprovalDecision = "approve" | "reject" | "defer";
@@ -102,6 +104,8 @@ export interface CreateApprovalInput {
   ref_id?: string | null;
   subject: string;
   payload?: Record<string, unknown>;
+  /** Spec 006 — titre et tag push quand la ligne n'est pas une approbation (question). */
+  push?: { title: string; tag: string };
 }
 
 export function createApproval(input: CreateApprovalInput): Approval {
@@ -137,7 +141,8 @@ export function createApproval(input: CreateApprovalInput): Approval {
     ref_id: row.ref_id,
   });
   // Spec 003 — le téléphone vibre quand boby attend une décision.
-  pushTrigger({ title: "Approbation en attente", body: row.subject, tag: `approval-${row.id}` });
+  const push = input.push ?? { title: "Approbation en attente", tag: `approval-${row.id}` };
+  pushTrigger({ title: push.title, body: row.subject, tag: push.tag });
   return row;
 }
 
@@ -228,6 +233,27 @@ export function decideApproval(
 }
 
 /**
+ * Spec 006 — répond à une approval de kind "question", atomique : la réponse
+ * est écrite dans `payload.answer` et la ligne passe `pending → answered` en un
+ * seul UPDATE. Renvoie `false` si la question n'est plus `pending` (déjà
+ * répondue, expirée) : un double clic ne réécrit jamais une réponse.
+ */
+export function answerApproval(
+  id: string,
+  answer: string,
+  ctx: { actor: string },
+): boolean {
+  const r = db
+    .prepare(
+      "UPDATE approvals SET status = 'answered', decided_by = ?, decided_at = ?, " +
+        "payload_json = json_set(payload_json, '$.answer', ?) " +
+        "WHERE id = ? AND status = 'pending'",
+    )
+    .run(ctx.actor, now(), answer, id);
+  return (r.changes ?? 0) === 1;
+}
+
+/**
  * Enregistre que la demande d'approval a été envoyée sur Telegram.
  * Garde le mapping `approval_id -> (chat_id, message_id)` pour les futures
  * éditions (timeout, status update).
@@ -259,6 +285,22 @@ export function expireOldApprovals(maxAgeMs: number): number {
     )
     .run(now(), threshold);
   return Number(r.changes ?? 0);
+}
+
+/**
+ * Spec 006 — expire les approvals `pending` d'un kind donné plus vieilles que
+ * `maxAgeMs` (horloge injectable). Renvoie les identifiants expirés, pour que
+ * l'appelant journalise chaque question close.
+ */
+export function expireOldApprovalsOfKind(kind: string, maxAgeMs: number, nowMs: number = Date.now()): string[] {
+  const threshold = new Date(nowMs - maxAgeMs).toISOString();
+  const rows = db
+    .prepare(
+      "UPDATE approvals SET status = 'expired', decided_by = 'system', decided_at = ? " +
+        "WHERE kind = ? AND status = 'pending' AND created_at < ? RETURNING id",
+    )
+    .all(new Date(nowMs).toISOString(), kind, threshold) as Array<{ id: string }>;
+  return rows.map((r) => r.id);
 }
 
 /**

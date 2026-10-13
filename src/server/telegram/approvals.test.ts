@@ -11,7 +11,8 @@ const TMP_DIR = mkdtempSync(join(tmpdir(), "boby-approvals-test-"));
 process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
 
 const { db } = await import("../db.ts");
-const { createApproval, ensureApproval, getApproval } = await import("./approvals.ts");
+const { answerApproval, createApproval, ensureApproval, expireOldApprovalsOfKind, getApproval } =
+  await import("./approvals.ts");
 
 after(() => {
   try {
@@ -164,5 +165,65 @@ describe("approvals.createApproval", () => {
     assert.deepEqual(created.payload, {});
     assert.equal(created.status, "pending");
     assert.deepEqual(getApproval(created.id)?.payload, {});
+  });
+});
+
+// Spec 006 — une question est une approval de kind "question" : réponse libre
+// atomique (pending → answered une seule fois) et expiration par kind.
+describe("approvals.answerApproval (kind question)", () => {
+  it("crée une question avec son texte et ses options dans le payload", () => {
+    const q = createApproval({
+      kind: "question",
+      ref_id: "conv-q1",
+      subject: "Quel ton pour la landing ?",
+      payload: { conversation_id: "conv-q1", question: "Quel ton pour la landing ?", options: ["sobre", "punchy"] },
+      push: { title: "Question de boby", tag: "question-x" },
+    });
+    assert.equal(q.kind, "question");
+    assert.equal(q.status, "pending");
+    assert.deepEqual(getApproval(q.id)?.payload, {
+      conversation_id: "conv-q1",
+      question: "Quel ton pour la landing ?",
+      options: ["sobre", "punchy"],
+    });
+  });
+
+  it("répond une seule fois : la seconde réponse est refusée et ne réécrit rien", () => {
+    const q = createApproval({ kind: "question", subject: "Couleur ?", payload: { question: "Couleur ?" } });
+    assert.equal(answerApproval(q.id, "bleu", { actor: "telegram:1" }), true);
+    const answered = getApproval(q.id)!;
+    assert.equal(answered.status, "answered");
+    assert.equal(answered.decided_by, "telegram:1");
+    assert.ok(answered.decided_at);
+    assert.deepEqual(answered.payload, { question: "Couleur ?", answer: "bleu" });
+
+    assert.equal(answerApproval(q.id, "rouge", { actor: "cockpit" }), false);
+    assert.deepEqual(getApproval(q.id)?.payload, { question: "Couleur ?", answer: "bleu" });
+    assert.equal(getApproval(q.id)?.decided_by, "telegram:1");
+    assert.equal(answerApproval("inconnue-xyz", "x", { actor: "cockpit" }), false);
+  });
+
+  it("expire uniquement les questions pending plus vieilles que la limite, horloge injectée", () => {
+    const old = createApproval({ kind: "question", subject: "Vieille ?" });
+    const answered = createApproval({ kind: "question", subject: "Déjà répondue ?" });
+    answerApproval(answered.id, "oui", { actor: "cockpit" });
+    const otherKind = createApproval({ kind: "plan", subject: "Pas une question" });
+    const createdMs = Date.parse(old.created_at);
+    const ttl = 72 * 3600 * 1000;
+
+    assert.deepEqual(expireOldApprovalsOfKind("question", ttl, createdMs + 71 * 3600 * 1000), []);
+    assert.equal(getApproval(old.id)?.status, "pending");
+
+    const expired = expireOldApprovalsOfKind("question", ttl, createdMs + 73 * 3600 * 1000);
+    assert.ok(expired.includes(old.id));
+    assert.equal(expired.includes(answered.id), false, "une question répondue n'expire pas");
+    assert.equal(expired.includes(otherKind.id), false, "les autres kinds ne sont pas touchés");
+    const row = getApproval(old.id)!;
+    assert.equal(row.status, "expired");
+    assert.equal(row.decided_by, "system");
+    assert.equal(row.decided_at, new Date(createdMs + 73 * 3600 * 1000).toISOString());
+    assert.equal(getApproval(otherKind.id)?.status, "pending");
+    // Idempotent : plus rien à expirer au tick suivant.
+    assert.deepEqual(expireOldApprovalsOfKind("question", ttl, createdMs + 74 * 3600 * 1000), []);
   });
 });
