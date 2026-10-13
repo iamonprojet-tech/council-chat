@@ -63,6 +63,7 @@ redémarrer le serveur.
 | `agentic.loop.enabled` | Mode Agentique, runs agentiques | Base |
 | `autonomy.daemon.enabled` | Démon d'autonomie (redémarrage) | Base |
 | `council.fast_pool.enabled` | Council réduit à un sous-groupe rapide | Base |
+| `workorder.policy.enabled` | Verdict consultatif du Policy Engine à l'approbation d'un ordre de travail, écrit dans l'audit (ne bloque rien) | Base |
 | `council.chatham_house.enabled` | Débat anonymisé | Base |
 | `brain.router.enabled` | Routage par IA en mode boby | Base |
 | `answer.search_grounding.enabled` | Recherche web avant le council | Base |
@@ -92,11 +93,6 @@ redémarrer le serveur.
 | `mcp.external.routes.enabled` | Serveurs MCP externes | Base |
 | `mcp.marketplace.enabled` | Catalogue MCP (API) | Base |
 | `BOBY_COUNCIL_ENABLED` | Revue Claude + Codex des jobs | `BOBY_COUNCIL_ENABLED=0` |
-
-## Réglages sans effet aujourd'hui
-
-- `boss_mode.auto_approve_safe` : enregistré, lu par aucune logique.
-- `tier2_enabled` (`POST /api/tier2`) : aucun connecteur de ce type n'existe.
 
 ## Ce que montre l'écran Réglages
 

@@ -25,11 +25,20 @@ test("isFastPoolEnabled — défaut OFF, ON sur 'true'", () => {
 
 test("getFastPoolMembers — défaut + CSV custom + vide", () => {
   setSetting("council.fast_pool.members", "");
-  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi", "minimax", "deepseek_api"]);
-  setSetting("council.fast_pool.members", "codex, kimi ,minimax");
-  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi", "minimax"]);
+  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi", "deepseek_api"]);
+  setSetting("council.fast_pool.members", "codex, kimi ,grok_api");
+  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi", "grok_api"]);
   setSetting("council.fast_pool.members", "   ");
-  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi", "minimax", "deepseek_api"]);
+  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi", "deepseek_api"]);
+  setSetting("council.fast_pool.members", "");
+});
+
+test("getFastPoolMembers — minimax (IA retirée) ignoré dans une valeur stockée", () => {
+  setSetting("council.fast_pool.members", "codex, minimax ,kimi");
+  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi"]);
+  // Une valeur stockée qui ne contenait QUE minimax retombe sur le défaut.
+  setSetting("council.fast_pool.members", "minimax");
+  assert.deepEqual(getFastPoolMembers(), ["codex", "kimi", "deepseek_api"]);
   setSetting("council.fast_pool.members", "");
 });
 
@@ -56,7 +65,7 @@ test("applyFastPool — activé + requête normale ⇒ réduit au sous-pool", ()
   setSetting("council.fast_pool.members", "");
   const r = applyFastPool(POOL, "trouve le meilleur framework");
   assert.equal(r.reduced, true);
-  assert.deepEqual(r.participants.map((c) => c.id).sort(), ["codex", "deepseek_api", "kimi", "minimax"]);
+  assert.deepEqual(r.participants.map((c) => c.id).sort(), ["codex", "deepseek_api", "kimi"]);
   setSetting("council.fast_pool.enabled", "false");
 });
 

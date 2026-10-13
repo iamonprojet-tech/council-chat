@@ -251,6 +251,24 @@ export function formatEstimatedUsd(value: number | null | undefined): string {
   return `$${value.toFixed(2)}`;
 }
 
+/** Plafond quotidien des agents (serveur) et dépense qu'il borne, jour par jour. */
+export interface AgentBudget {
+  capUsd: number;
+  agentCostsUsd: number[];
+}
+
+const isUsd = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+/** Plafond joint à la réponse Usage 7j ; null si absent ou invalide. */
+export function parseAgentBudget(raw: unknown): AgentBudget | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { dailyBudgetUsd, agentCostsUsd } = raw as { dailyBudgetUsd?: unknown; agentCostsUsd?: unknown };
+  if (!isUsd(dailyBudgetUsd)) return null;
+  if (!Array.isArray(agentCostsUsd) || agentCostsUsd.length !== USAGE_DAYS || !agentCostsUsd.every(isUsd)) return null;
+  return { capUsd: dailyBudgetUsd, agentCostsUsd };
+}
+
 /** Valide la réponse HTTP, considérée non fiable jusqu'à ce contrôle. */
 export function parseSevenDayUsage(raw: unknown): SevenDayUsageSummary | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;

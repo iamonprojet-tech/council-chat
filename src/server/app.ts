@@ -117,6 +117,7 @@ import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerSkillsRoutes } from "./routes/skills.ts";
 import { rescanSkills } from "./skills/scan.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
+import { auditWorkOrderPolicy } from "./policy/workorder_audit.ts";
 import { registerCodexConnectionRoutes } from "./connectors/codex_connection_routes.ts";
 import { registerCliHooksRoutes } from "./cli_hooks/routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
@@ -162,8 +163,6 @@ import {
   probeAllConnectorInfo,
   probeConnectorInference,
   setKilled,
-  setTier2Enabled,
-  tier2Enabled,
   isKilled,
 } from "./connectors/registry.ts";
 import { messagesToHistoryTurns, runTurn } from "./orchestrator.ts";
@@ -1391,14 +1390,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // Cohérent avec /api/council/pool. Pour la liste complète interne, utiliser
     // listConnectors() directement côté serveur.
     connectors: (await allConnectorInfo()).filter((c) => !c.hideFromCouncil),
-    tier2Enabled: tier2Enabled(),
   }));
 
   registerCodexConnectionRoutes(app);
 
   app.post("/api/connectors/test", async () => ({
     connectors: (await probeAllConnectorInfo()).filter((c) => !c.hideFromCouncil),
-    tier2Enabled: tier2Enabled(),
   }));
 
   app.get("/api/council/pool", async () => {
@@ -1432,12 +1429,6 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     clearCooldown(id);
     return { ok: true };
-  });
-
-  app.post("/api/tier2", async (req) => {
-    const { enabled } = (req.body ?? {}) as { enabled?: boolean };
-    setTier2Enabled(enabled === true);
-    return { ok: true, tier2Enabled: tier2Enabled() };
   });
 
   app.get("/api/conversations", async (req, reply) => {
@@ -2442,6 +2433,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
       log("event", { workOrder: id, decision });
       insertAuditEvent("workorder.decision", "user", { workOrderId: id, decision });
+      // Consultatif, gate workorder.policy.enabled (OFF par défaut) : audite le
+      // verdict du Policy Engine sans jamais modifier la décision humaine.
+      if (decision === "approved") auditWorkOrderPolicy(id);
       const response = { ok: true };
       completeIdempotency(idem.key, response, 200);
       return response;
@@ -2550,7 +2544,6 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   });
 
   app.get("/api/settings", async () => ({
-    tier2Enabled: tier2Enabled(),
     allowedRoots: allowedRoots(),
     // Plafond de contexte par mode, en caractères (#48). Exposé pour que l'UI
     // puisse prévenir AVANT la saturation au lieu de la constater après.
@@ -2568,7 +2561,6 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     bossMode: {
       chefId: getSetting("boss_mode.chef_id") ?? "claude",
       auditorsLimit: Math.max(1, Math.min(8, Number(getSetting("boss_mode.auditors_limit")) || 5)),
-      autoApproveSafe: getSetting("boss_mode.auto_approve_safe") === "1",
     },
     // P1 #23 — préférences d'affichage persistées SERVEUR. Elles ne vivaient
     // que dans localStorage, contrairement à « Vérifier après chaque
@@ -2608,12 +2600,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.send({ ok: true, uiPrefs: next });
   });
 
-  // Brief 2 v0.92.0 — Settings boss_mode (chef + limite auditeurs + auto-approve)
+  // Brief 2 v0.92.0 — Settings boss_mode (chef + limite auditeurs)
   app.post("/api/settings/boss-mode", async (req, reply) => {
     const b = (req.body ?? {}) as {
       chefId?: string;
       auditorsLimit?: number;
-      autoApproveSafe?: boolean;
     };
     if (typeof b.chefId === "string" && b.chefId.length > 0) {
       setSetting("boss_mode.chef_id", b.chefId);
@@ -2622,15 +2613,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       const v = Math.max(1, Math.min(8, Math.floor(b.auditorsLimit)));
       setSetting("boss_mode.auditors_limit", String(v));
     }
-    if (typeof b.autoApproveSafe === "boolean") {
-      setSetting("boss_mode.auto_approve_safe", b.autoApproveSafe ? "1" : "0");
-    }
     return reply.send({
       ok: true,
       bossMode: {
         chefId: getSetting("boss_mode.chef_id") ?? "claude",
         auditorsLimit: Math.max(1, Math.min(8, Number(getSetting("boss_mode.auditors_limit")) || 5)),
-        autoApproveSafe: getSetting("boss_mode.auto_approve_safe") === "1",
       },
     });
   });

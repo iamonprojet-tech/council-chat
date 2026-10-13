@@ -5,6 +5,8 @@
 //   /status       — état système (uptime, active runs, queue)
 //   /jobs         — N derniers jobs (avec status)
 //   /resume <id>  — reprend explicitement un job FROZEN
+//   /halt         — pose le kill switch global d'autonomie
+//   /resume       — (sans argument, halt posé) lève le kill switch
 //   /help         — liste les commandes
 //
 // Callbacks supportés (boutons inline) :
@@ -50,6 +52,7 @@ import { clearChatHistory } from "./history.ts";
 import { getDailyBudgetBreakdown } from "../billing/budget.ts";
 import { listRoutines } from "../routines/store.ts";
 import { isRoutinesEnabled } from "../routines/scheduler.ts";
+import { isAutonomyHalted, setAutonomyHalt } from "../autonomy/halt.ts";
 import {
   QUESTION_KIND,
   answerQuestion,
@@ -68,6 +71,33 @@ export function setActiveRunCountProvider(fn: () => number): void {
 }
 
 const BOOT_TS = Date.now();
+
+/** @username du bot (getMe au démarrage) : reconnaît « /halt@<bot> » en groupe. */
+let botUsername: string | null = null;
+export function setBotUsername(username: string | null): void {
+  botUsername = username;
+}
+
+/**
+ * Commandes du kill switch (/halt, /resume sans argument) : le poller les
+ * traite sans attendre les updates précédents encore en cours (classificateur,
+ * council : jusqu'à 120 s), et entre elles dans l'ordre de réception — une
+ * reprise ancienne ne peut donc pas annuler un arrêt plus récent.
+ */
+export function isAutonomyControlUpdate(update: TelegramUpdate): boolean {
+  const command = commandForThisBot((update.message?.text ?? "").trim());
+  return command === "/halt" || command === "/resume";
+}
+
+/**
+ * Commande seule, suffixe « @<bot> » retiré s'il désigne CE bot. Une commande
+ * adressée à un autre bot est rendue telle quelle (donc non reconnue).
+ */
+function commandForThisBot(text: string): string {
+  const match = /^(\/[a-z]+)@(\w+)$/i.exec(text);
+  if (!match) return text;
+  return botUsername && match[2]!.toLowerCase() === botUsername.toLowerCase() ? match[1]! : text;
+}
 
 export async function handleUpdate(
   update: TelegramUpdate,
@@ -102,6 +132,44 @@ async function handleMessage(
     command: text.startsWith("/") ? text.split(/\s+/)[0] : null,
   });
 
+  // Kill switch global d'autonomie (autonomy/halt.ts). Décision de l'acteur :
+  // même contrôle que les approbations ; setAutonomyHalt audite la pose et la
+  // levée. « /resume » seul ne lève le halt que s'il est posé : sinon il garde
+  // son sens de reprise de job (rappel d'usage).
+  // Traité AVANT les réponses aux questions : un /halt envoyé en reply à une
+  // question doit arrêter, pas devenir la réponse.
+  const command = commandForThisBot(text);
+  const isHaltCommand = command === "/halt";
+  if (isHaltCommand || command === "/resume") {
+    // Accusés non attendus : le poller traite ces commandes hors file, un envoi
+    // Telegram lent ne doit pas retarder le kill switch suivant.
+    const ack = (body: string): void => {
+      client.sendMessage({ chat_id: chatId, text: body }).catch((err: unknown) => {
+        insertAuditEvent("telegram.send_failed", "system", {
+          chat_id: chatId,
+          kind: "autonomy.halt",
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    };
+    if (!isHaltCommand && !isAutonomyHalted()) {
+      ack("Usage : /resume <id complet ou préfixe unique>");
+      return;
+    }
+    if (
+      !msg.from ||
+      !isApprovalActorAllowed({ chatType: msg.chat.type, userId: msg.from.id, chatId })
+    ) {
+      ack("Commande non autorisée.");
+      return;
+    }
+    setAutonomyHalt(isHaltCommand, `telegram:${msg.from.id}`);
+    ack(isHaltCommand
+      ? "Autonomie suspendue : aucun nouveau run autonome ne démarre. /resume pour lever."
+      : "Autonomie rétablie.");
+    return;
+  }
+
   // Spec 006 — réponse à une question de boby : seulement en reply au message
   // de la question ; sinon le texte suit le flux conversationnel inchangé.
   if (msg.reply_to_message && (await answerQuestionFromReply(msg, text, client))) return;
@@ -126,6 +194,8 @@ async function handleMessage(
         "/status — état système\n" +
         "/jobs — derniers jobs en cours\n" +
         "/resume <id> — reprendre un job FROZEN avec de nouvelles approvals\n" +
+        "/halt — arrêt d'urgence : suspend toute l'autonomie\n" +
+        "/resume — lever l'arrêt d'urgence (sans argument)\n" +
         "/approvals — approvals en attente\n" +
         "/budget — coût agent aujourd'hui vs cap\n" +
         "/council <question> — lance claude + codex en parallèle\n" +

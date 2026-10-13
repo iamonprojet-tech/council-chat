@@ -11,11 +11,18 @@
 //  - PAS de boucle serrée si Telegram error : backoff exponentiel jusqu'à 60s.
 //
 // L'offset est persisté dans la table `settings` (clé telegram_last_offset).
+//
+// Les updates ordinaires sont traités en série dans une file que la boucle
+// n'attend pas ; /halt et /resume (sans argument) sont traités immédiatement,
+// dans leur ordre de réception. Contrepartie assumée :
+// l'offset avance à la réception, donc un update encore en file au moment
+// d'un crash est perdu (il était rejoué avant, l'offset n'avançant qu'après
+// traitement).
 
 import { getSetting, insertAuditEvent, setSetting } from "../db.ts";
 import { log } from "../logger.ts";
 import { TelegramApiError, TelegramClient } from "./client.ts";
-import { handleUpdate } from "./handlers.ts";
+import { handleUpdate, isAutonomyControlUpdate } from "./handlers.ts";
 
 const OFFSET_KEY = "telegram_last_offset";
 const MIN_BACKOFF_MS = 1_000;
@@ -34,6 +41,10 @@ export interface PollerHandle {
 export function startPoller(client: TelegramClient): PollerHandle {
   const ac = new AbortController();
   let stopped = false;
+  // File SÉRIELLE des updates ordinaires : pas de race entre 2 callbacks sur
+  // la même approval. La boucle de polling ne l'attend pas, pour qu'un /halt
+  // ou un /resume reçu pendant une commande longue soit appliqué immédiatement.
+  let queue: Promise<void> = Promise.resolve();
 
   const done = (async () => {
     let offset = readOffset();
@@ -45,10 +56,8 @@ export function startPoller(client: TelegramClient): PollerHandle {
         const updates = await client.getUpdates(offset, { signal: ac.signal });
         if (updates.length > 0) {
           for (const u of updates) {
-            // Traite séquentiellement : pas de race entre 2 callbacks sur
-            // la même approval. Si plus tard la latence devient un sujet,
-            // on pourra paralléliser par chat_id.
-            await handleUpdate(u, client);
+            if (isAutonomyControlUpdate(u)) await handleUpdate(u, client);
+            else queue = queue.then(() => handleUpdate(u, client));
             offset = Math.max(offset, u.update_id + 1);
           }
           writeOffset(offset);
@@ -83,6 +92,7 @@ export function startPoller(client: TelegramClient): PollerHandle {
       stopped = true;
       ac.abort();
       await done.catch(() => undefined);
+      await queue;
     },
     done,
   };

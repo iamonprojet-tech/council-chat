@@ -169,6 +169,9 @@
   transition: background 160ms var(--ease), color 160ms var(--ease);
 }
 .bclaude__icon-btn:hover { background: var(--surface-3); color: var(--fg); }
+.bclaude__halt-btn { color: var(--danger); }
+.bclaude__halt-btn--on { background: var(--danger); color: var(--danger-fg); }
+.bclaude__halt-btn--on:hover { background: var(--danger); color: var(--danger-fg); }
 
 .bclaude__newchat {
   display: flex; align-items: center; gap: 8px;

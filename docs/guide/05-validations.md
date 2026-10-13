@@ -41,7 +41,6 @@ conversation, expiration après 72 h. La notification push des questions est **p
 - Un workflow proposé depuis le chat et **entièrement en lecture seule** est exécuté sans
   validation.
 - `POST /api/projects/launch` lance son workflow sans validation initiale.
-- Le réglage `boss_mode.auto_approve_safe` existe mais **n'a aucun effet** aujourd'hui.
 
 Pour couper toute autonomie d'un coup, voir le kill switch dans
 [06](06-securite-et-budgets.md).

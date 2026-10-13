@@ -159,7 +159,7 @@ try {
     }),
     usageChartLoading: render("/components/UsageChart.tsx", "UsageChart", {
       costs: null,
-      budget: 5,
+      budget: { capUsd: 5, agentCostsUsd: [0, 0, 0, 0, 0, 0, 0] },
     }),
     mcpPanel: render("/components/McpPanel.tsx", "McpPanel", { conversationId: null }),
     // Spec 006 — la question vient d'un modèle : rendue en texte brut, jamais

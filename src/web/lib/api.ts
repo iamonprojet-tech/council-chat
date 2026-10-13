@@ -30,6 +30,8 @@ async function readJson<T>(r: Response): Promise<T> {
 }
 export const WHOAMI_TIMEOUT_MS = 8_000;
 export const USAGE_TIMEOUT_MS = 8_000;
+export const AUTONOMY_STATUS_TIMEOUT_MS = 3_000;
+export const AUTONOMY_HALT_TIMEOUT_MS = 8_000;
 
 async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
   const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
@@ -168,7 +170,6 @@ export interface WorkOrderDraft {
 }
 
 export interface Settings {
-  tier2Enabled: boolean;
   allowedRoots: string[];
   /** Brouillon de cible des ordres de travail, persisté serveur (P0 #10a). */
   workOrderDraft?: WorkOrderDraft;
@@ -214,9 +215,9 @@ export const api = {
   audit: () => jget<{ events: Array<{ id: string; ts: string; kind: string; actor: string; payload: Record<string, unknown> }> }>("/api/audit"),
 
   connectors: () =>
-    jget<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors"),
+    jget<{ connectors: ConnectorInfo[] }>("/api/connectors"),
   testConnectors: () =>
-    jpost<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors/test"),
+    jpost<{ connectors: ConnectorInfo[] }>("/api/connectors/test"),
   connectorHealth: (id: string) =>
     jpost<ConnectorInfo>(`/api/connectors/${id}/health`),
   codexConnection: () => jget<CodexConnectionResult>("/api/connectors/codex/connection", 30_000),
@@ -331,6 +332,17 @@ export const api = {
     jpost<{ ok: boolean; error?: string }>("/api/executor/cancel", { runId }, newIdemKey()),
 
   settings: () => jget<Settings>("/api/settings"),
+  // Kill switch global d'autonomie (autonomy/halt.ts).
+  // Délai court : une lecture bloquée ne doit jamais retenir l'arrêt d'urgence.
+  autonomyStatus: () =>
+    jget<{ ok?: boolean; halted?: boolean; error?: string }>("/api/autonomy/status", AUTONOMY_STATUS_TIMEOUT_MS),
+  setAutonomyHalt: (halt: boolean) =>
+    jpost<{ ok?: boolean; halted?: boolean; error?: string }>(
+      "/api/autonomy/halt",
+      { halt },
+      undefined,
+      AUTONOMY_HALT_TIMEOUT_MS,
+    ),
   addAllowedRoot: (path: string) =>
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   removeAllowedRoot: (path: string) =>

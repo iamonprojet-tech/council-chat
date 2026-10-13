@@ -12,6 +12,7 @@ import { loadAllowedChatIds } from "./auth.ts";
 import { TelegramClient } from "./client.ts";
 import { setTelegramClient } from "./notify.ts";
 import { startPoller, type PollerHandle } from "./poller.ts";
+import { setBotUsername } from "./handlers.ts";
 
 export interface TelegramBootstrapResult {
   enabled: boolean;
@@ -44,6 +45,7 @@ export async function initTelegram(
   try {
     const me = await client.getMe();
     botUsername = me.username;
+    setBotUsername(me.username ?? null);
     log("event", {
       msg: "telegram: bot identifié",
       bot_id: me.id,

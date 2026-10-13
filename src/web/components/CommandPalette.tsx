@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Conversation, Mode, Project } from "../lib/types.ts";
+import { MODE_INFO, MODES as SELECTOR_MODES } from "../lib/modes.ts";
 
 interface Props {
   isOpen: boolean;
@@ -43,12 +44,13 @@ interface Section {
   items: PaletteItem[];
 }
 
-const MODES: { value: Mode; label: string; hint: string }[] = [
-  { value: "direct", label: "Mode Direct", hint: "Toutes les IA choisies, en parallèle" },
-  { value: "group", label: "Mode Groupe", hint: "Toutes les IA choisies, en séquence" },
-  { value: "debate", label: "Mode Débat", hint: "Tours contradictoires" },
-  { value: "discussion", label: "Mode Discussion", hint: "Conversation libre" },
-];
+// Mêmes modes que le sélecteur (lib/modes.ts) : un mode retiré du sélecteur
+// (Groupe, Boss) ne doit pas rester atteignable par la palette.
+const MODES: { value: Mode; label: string; hint: string }[] = SELECTOR_MODES.map((m) => ({
+  value: m,
+  label: `Mode ${MODE_INFO[m].label}`,
+  hint: MODE_INFO[m].desc,
+}));
 
 // Catalogue statique des actions de la palette. Le tag `action` est résolu
 // au runtime par invokeCommand() ci-dessous avec les callbacks props.

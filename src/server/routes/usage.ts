@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
+import { getDailyBudgetUsd, getDailyCostUsd } from "../billing/budget.ts";
 import { getSevenDayUsage } from "../billing/usage.ts";
 
 export interface RegisterUsageRoutesOpts {
@@ -16,6 +17,14 @@ export function registerUsageRoutes(
     if (!(await opts.isAuthed(req))) {
       return reply.code(401).send({ error: "unauthorized" });
     }
-    return getSevenDayUsage(opts.now?.() ?? new Date());
+    // Le plafond quotidien réel (BOBY_DAILY_BUDGET_USD) accompagne l'usage, avec
+    // la dépense qu'il borne (daily_agent_calls : jobs, routines, boucle
+    // agentique), jour par jour : elle diffère de l'usage des conversations.
+    const usage = getSevenDayUsage(opts.now?.() ?? new Date());
+    return {
+      ...usage,
+      dailyBudgetUsd: getDailyBudgetUsd(),
+      agentCostsUsd: usage.days.map((day) => getDailyCostUsd(day.date)),
+    };
   });
 }

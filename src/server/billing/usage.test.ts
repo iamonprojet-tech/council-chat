@@ -184,3 +184,39 @@ test("route usage : contrat authentifié et refus 401 explicite", async () => {
   assert.equal(systemClockResponse.json().days.length, 7);
   await systemClock.close();
 });
+
+test("route usage : expose le plafond quotidien serveur (getDailyBudgetUsd)", async () => {
+  const app = Fastify();
+  registerUsageRoutes(app, { isAuthed: () => true });
+  const previous = process.env.BOBY_DAILY_BUDGET_USD;
+  try {
+    process.env.BOBY_DAILY_BUDGET_USD = "12.5";
+    const response = await app.inject({ method: "GET", url: "/api/usage/costs" });
+    assert.equal(response.json().dailyBudgetUsd, 12.5);
+    delete process.env.BOBY_DAILY_BUDGET_USD;
+    const fallback = await app.inject({ method: "GET", url: "/api/usage/costs" });
+    assert.equal(fallback.json().dailyBudgetUsd, 5);
+  } finally {
+    if (previous === undefined) delete process.env.BOBY_DAILY_BUDGET_USD;
+    else process.env.BOBY_DAILY_BUDGET_USD = previous;
+    await app.close();
+  }
+});
+
+test("route usage : la dépense des agents (périmètre du plafond) est jointe jour par jour", async () => {
+  const { recordAgentCall } = await import("./budget.ts");
+  db.prepare("DELETE FROM daily_agent_calls").run();
+  recordAgentCall("claude", "pipeline", 5);
+  const app = Fastify();
+  registerUsageRoutes(app, { isAuthed: () => true });
+  try {
+    const body = (await app.inject({ method: "GET", url: "/api/usage/costs" })).json();
+    assert.equal(body.agentCostsUsd.length, 7);
+    assert.deepEqual(body.agentCostsUsd, [0, 0, 0, 0, 0, 0, 5]);
+    // Les barres (messages de conversation) ne voient pas cet appel de job.
+    assert.equal(body.days[6].estimatedUsd, 0);
+  } finally {
+    db.prepare("DELETE FROM daily_agent_calls").run();
+    await app.close();
+  }
+});

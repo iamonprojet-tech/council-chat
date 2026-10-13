@@ -18,8 +18,10 @@ Le sélecteur propose six modes ; une conversation s'ouvre en **Direct**.
 
 Les modes **Groupe** (chaque IA répond à son tour en voyant les précédentes) et **Boss**
 (un chef propose, des auditeurs critiquent, le chef synthétise) ne sont plus dans le
-sélecteur mais restent actifs pour les conversations existantes ; Groupe reste accessible
-par la palette ⌘K.
+sélecteur ni dans la palette ⌘K, mais restent actifs pour les conversations existantes. En
+Boss, le chef est le chef configuré (Claude par défaut) s'il est sélectionné et disponible,
+sinon Claude, Codex puis Gemini, sinon le premier participant disponible ; les autres sont
+auditeurs (5 par défaut, 8 au plus).
 
 Le bouton **« Équipe Claude · Codex · Kimi »** du composer sélectionne ces trois IA et passe
 en Discussion.

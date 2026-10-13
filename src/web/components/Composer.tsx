@@ -491,9 +491,10 @@ export function Composer(props: Props): React.ReactElement {
             <Crown size={14} aria-hidden="true" /> Mode Boss
           </div>
           <div style={{ opacity: 0.85 }}>
-            Le 1er participant sélectionné est <b>chef</b> (ou le chef configuré dans Settings).
-            Les autres deviennent <b>auditeurs</b> (max 8). Le chef propose, les auditeurs critiquent,
-            puis synthèse finale. <b>Bibi seul autorise</b> les workflows.
+            <b>Chef</b> : le chef configuré côté serveur (Claude par défaut) s'il est sélectionné et
+            disponible, sinon Claude, Codex puis Gemini, sinon le premier participant disponible.
+            Les autres deviennent <b>auditeurs</b> (5 par défaut, 8 au plus). Le chef propose, les
+            auditeurs critiquent, puis synthèse finale. <b>Bibi seul autorise</b> les workflows.
           </div>
         </div>
       )}

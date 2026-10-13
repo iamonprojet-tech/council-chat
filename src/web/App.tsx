@@ -12,6 +12,8 @@ import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
 import {
   costsByAuthor,
   formatEstimatedUsd,
+  parseAgentBudget,
+  type AgentBudget,
   parseSevenDayUsage,
   totalSessionCost,
   totalTokenCount,
@@ -175,6 +177,10 @@ export function App(): React.ReactElement {
   });
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [historicalCosts, setHistoricalCosts] = useState<number[] | null>(null);
+  // Plafond quotidien réel du serveur (getDailyBudgetUsd) et dépense des agents
+  // qu'il borne, tracés sur le graphique 7j ; distincts de la limite d'alerte
+  // locale ci-dessus.
+  const [agentBudget, setAgentBudget] = useState<AgentBudget | null>(null);
   const [usageError, setUsageError] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
@@ -215,6 +221,7 @@ export function App(): React.ReactElement {
         return;
       }
       setHistoricalCosts(usage.days.map((day) => day.estimatedUsd));
+      setAgentBudget(parseAgentBudget(raw));
       setUsageError(null);
     } catch (error) {
       const message = `Usage 7j indisponible : ${errorMessage(error)}`;
@@ -1786,7 +1793,7 @@ export function App(): React.ReactElement {
               <ActivityFeed events={activityEvents} />
               <UsageChart
                 costs={historicalCosts}
-                budget={dailyBudget}
+                budget={agentBudget}
                 error={usageError}
               />
             </>

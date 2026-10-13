@@ -17,6 +17,7 @@ import {
   formatEstimatedUsd,
   loadHistoricalCosts,
   messageCost,
+  parseAgentBudget,
   parseSevenDayUsage,
   promptCost,
   totalSessionCost,
@@ -310,4 +311,18 @@ test("la réponse Usage 7j est validée avant affichage", () => {
 
   const defaultWindow = aggregateEstimatedCostsByUtcDay([]);
   assert.equal(defaultWindow.length, 7);
+});
+
+test("le plafond agents serveur et sa dépense sont validés avant d'être tracés", () => {
+  const spend = [0, 0, 0, 0, 0, 1, 6];
+  assert.deepEqual(parseAgentBudget({ dailyBudgetUsd: 5, agentCostsUsd: spend }), { capUsd: 5, agentCostsUsd: spend });
+  assert.deepEqual(parseAgentBudget({ dailyBudgetUsd: 0, agentCostsUsd: spend }), { capUsd: 0, agentCostsUsd: spend });
+  assert.equal(parseAgentBudget({ dailyBudgetUsd: -1, agentCostsUsd: spend }), null);
+  assert.equal(parseAgentBudget({ dailyBudgetUsd: "5", agentCostsUsd: spend }), null);
+  assert.equal(parseAgentBudget({ dailyBudgetUsd: Number.POSITIVE_INFINITY, agentCostsUsd: spend }), null);
+  assert.equal(parseAgentBudget({ dailyBudgetUsd: 5, agentCostsUsd: spend.slice(1) }), null);
+  assert.equal(parseAgentBudget({ dailyBudgetUsd: 5, agentCostsUsd: [...spend.slice(1), -1] }), null);
+  assert.equal(parseAgentBudget({ dailyBudgetUsd: 5 }), null);
+  assert.equal(parseAgentBudget(null), null);
+  assert.equal(parseAgentBudget([]), null);
 });

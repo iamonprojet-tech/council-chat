@@ -285,16 +285,6 @@ export function setKilled(id: string, killed: boolean): void {
   setSetting(`killswitch:${id}`, killed ? "1" : "0");
 }
 
-// --- Activation globale du Tier 2 ------------------------------------------
-export function tier2Enabled(): boolean {
-  const s = getSetting("tier2_enabled");
-  if (s !== null) return s === "1";
-  return (process.env.TIER2_ENABLED || "false") === "true";
-}
-export function setTier2Enabled(on: boolean): void {
-  setSetting("tier2_enabled", on ? "1" : "0");
-}
-
 // --- Cooldown --------------------------------------------------------------
 export function setCooldown(id: string, until: number): void {
   cooldowns.set(id, until);
@@ -312,10 +302,14 @@ export function clearCooldown(id: string): void {
 }
 
 // --- Disponibilité ---------------------------------------------------------
-/** Un connecteur est "enabled" s'il n'est pas tué et (Tier 2) globalement activé. */
+/**
+ * Un connecteur est "enabled" s'il n'est pas tué et n'est pas Tier 2. Aucun
+ * connecteur Tier 2 n'est enregistré : l'ancienne bascule `tier2_enabled`
+ * n'avait donc aucun effet et a été retirée ; le Tier 2 reste fermé.
+ */
 export function isEnabled(c: Connector): boolean {
   if (isKilled(c.id)) return false;
-  if (c.tier === 2 && !tier2Enabled()) return false;
+  if (c.tier === 2) return false;
   return true;
 }
 
