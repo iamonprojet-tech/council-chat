@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "note": "Spec 019 : catalogue déclaratif des outils. Modifiable par PR seulement. Passage de cgu.statut à « autorise » : PR de documentation citant la page CGU datée.",
+  "outils": [
+    {
+      "id": "github", "nom": "GitHub", "categorie": "dev", "famille": "adaptateur", "auth": "locale",
+      "niveaux": {"lecture": ["gh:read"], "ecriture": ["gh:write"]},
+      "outils": [
+        {"id": "gh.create_pr", "capacites": ["external_write", "credential_required"]},
+        {"id": "gh.issue", "capacites": ["external_write", "credential_required"]},
+        {"id": "gh.merge_pr", "capacites": ["irreversible", "external_write", "credential_required"]},
+        {"id": "gh.release_create", "capacites": ["external_write", "credential_required", "irreversible"]}
+      ],
+      "egress": ["api.github.com:443", "github.com:443"], "mainteneur": "boby", "alias": ["github_official"]
+    },
+    {
+      "id": "git", "nom": "git (dépôt local)", "categorie": "dev", "famille": "adaptateur", "auth": "locale",
+      "niveaux": {"lecture": [], "ecriture": []},
+      "outils": [
+        {"id": "git.commit", "capacites": ["irreversible", "external_write"]}
+      ],
+      "egress": [], "mainteneur": "boby"
+    },
+    {
+      "id": "gmail", "nom": "Gmail", "categorie": "mail", "famille": "adaptateur", "auth": "oauth",
+      "niveaux": {"lecture": ["https://www.googleapis.com/auth/gmail.readonly"], "ecriture": ["https://www.googleapis.com/auth/gmail.compose"]},
+      "outils": [],
+      "egress": ["gmail.googleapis.com:443"], "mainteneur": "boby"
+    },
+    {
+      "id": "google_calendar", "nom": "Google Calendar", "categorie": "agenda", "famille": "adaptateur", "auth": "oauth",
+      "niveaux": {"lecture": ["https://www.googleapis.com/auth/calendar.readonly"], "ecriture": ["https://www.googleapis.com/auth/calendar.events"]},
+      "outils": [],
+      "egress": ["www.googleapis.com:443"], "mainteneur": "boby", "alias": ["calendar"]
+    }
+  ]
+}
