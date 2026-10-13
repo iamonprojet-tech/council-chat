@@ -15,6 +15,11 @@
   etc. Précision de Bibi sur la version entreprise, reprise telle quelle : « ce n'est pas une IA
   pour gérer des salariés, mais un outil où l'on peut voir où en est chaque salarié dans boby, et
   pas autre chose ».
+- **Décisions de Bibi (13 octobre 2026, soir)** : les vingt questions fermées sont tranchées, avec
+  cinq décisions propres de Bibi sur le bureau (animation faite par nous ; nom, logo et job par
+  mission pour chaque IA ; événements Halloween, Noël, etc. ; bureau du chef = bureau de
+  l'utilisateur ; avatar personnalisé) ; voir la section finale « Décisions de Bibi du 13 octobre
+  2026 (soir) », qui l'emporte sur le corps en cas d'écart.
 - **Recherches lues** : `/Users/sami/boby-wip-plan-v3-20261013/research/UI_UX_2026-10-13.md`
   (P4 suivi des travaux, P9 WCAG 2.2, P10 mobile, P20 animations sobres) et
   `FUN_FIDELITE_2026-10-13.md` (P7 Conseil visible « n'afficher que les échanges réels », P9
@@ -121,14 +126,15 @@ d'« À valider » (UI_UX P3).
 
 ### A.2 Personnages et lieux
 
-**Personnages.** Un personnage par IA branchée, dessiné pour boby (A.9). Le nom affiché est le
-nom de l'IA tel que le catalogue de la spec 010 le donne (« Claude », « Codex »), en texte, sans
-logo du fournisseur dans le dessin ni imitation de sa charte (question 13). Recommandation : des
-personnages **non humains** (petits robots ou créatures), pour trois raisons : rappeler qu'il
-s'agit d'IA (AI Act art. 50(1), FUN_FIDELITE §2.2 point 3), éviter le registre affectif
-(FUN_FIDELITE §3.9), et ne jamais ressembler à un salarié réel dans la partie B. boby lui-même
-(le chien du logo, `CommandCenter.tsx`, `cc-welcome__hero-logo`) est le **chef de bureau** : il
-n'apparaît que quand boby agit sur un run (garde-fou, refus d'outil, arrêt d'urgence), jamais
+**Personnages.** Un personnage par IA branchée, dessiné et animé par nous (A.9). Chaque IA porte
+**son nom, son logo et son job** de la mission en cours (A.2 bis ; décision de Bibi, qui remplace
+la proposition « nom en texte, sans logo ») ; l'usage des logos dépend des chartes des éditeurs
+(risque « logos des éditeurs »). Les personnages restent reconnaissables comme des IA : rappeler
+qu'il s'agit d'IA (AI Act art. 50(1), FUN_FIDELITE §2.2 point 3), éviter le registre affectif
+(FUN_FIDELITE §3.9), et ne jamais ressembler à un salarié réel dans la partie B. Le chef du
+bureau est l'utilisateur (A.2 ter). boby lui-même (le chien du logo, `CommandCenter.tsx`,
+`cc-welcome__hero-logo`) apparaît quand boby agit sur un run (garde-fou, refus d'outil, arrêt
+d'urgence), jamais
 pour vendre, jamais triste (FUN_FIDELITE P9).
 
 **Lieux.** Chaque décor fournit les mêmes lieux sémantiques ; seul le dessin change.
@@ -140,9 +146,80 @@ pour vendre, jamais triste (FUN_FIDELITE P9).
 | Étagère | une skill est utilisée (spec 009) | l'IA du run qui l'utilise |
 | Tableau | plan en préparation, liste de tâches mise à jour | l'IA qui planifie |
 | Borne de recherche | recherche web, lecture d'une page | l'IA qui cherche |
-| Ton bureau | une validation ou une question t'attend | l'IA qui attend |
+| Bureau du chef (ton bureau, A.2 ter) | une validation ou une question t'attend | l'IA qui attend |
 | Machine à café | pause imposée : quota épuisé, limite du fournisseur, pause demandée | l'IA concernée |
 | Porte d'entrée | une tâche arrive d'une routine, de Telegram ou du téléphone | l'IA désignée |
+
+### A.2 bis Noms, logos et « jobs » par mission (décision de Bibi, 13 octobre 2026, soir)
+
+Chaque IA apparaît avec **son nom, son logo et son « job »**. Le nom et le logo identifient le
+fournisseur (sous réserve du risque « logos des éditeurs » plus bas) ; le **job** dit ce que
+l'IA fait **dans la tâche en cours**, et il change d'une mission à l'autre : la même IA peut être
+« rédactrice » le matin, « relectrice » sur la PR suivante et « chercheuse » sur une recherche web.
+
+- **Source du job** : le rôle réellement attribué au lancement du run, jamais deviné (règle
+  « événement réel ou rien ») : rôle du council (orateur, contradicteur, synthèse), paire de revue
+  croisée de la spec 012 (auteur, relecteur), rôle de mission du moteur (planificateur,
+  exécutant, vérificateur), rôle d'un bot de la spec 019, rôle de la petite IA de la spec 020
+  (guide, aiguilleur, masquage, tri). Sans rôle déclaré, le job affiché est le neutre
+  « en mission ».
+- **Vocabulaire** : une liste fermée de jobs en français courant (« rédige », « relit »,
+  « cherche », « planifie », « code », « vérifie », « résume », « traduit », « garde la
+  porte »…), avec l'intitulé technique dans le panneau (A.5). Pas de job inventé par l'IA elle-même.
+- **Affichage** : badge sous le personnage (nom, logo, job) ; une IA engagée dans deux runs garde
+  un seul personnage et montre le job du run prioritaire (A.4), le panneau liste les autres.
+  L'historique des jobs d'une IA sur la journée est visible dans son panneau.
+- **Données** : `agentRole` posé au lancement du run à côté de `agentId` (C.1), propagé dans
+  `bureau.update` ; test : une IA qui change de rôle entre deux runs change de job sans recharger
+  la page, et un run sans rôle affiche « en mission ».
+- **Forme des personnages** : chaque IA reste reconnaissable comme une IA (AI Act art. 50(1)) ; la
+  forme exacte (robot, créature ou autre) se fixe au prototype, avec les dessins de A.9.
+
+### A.2 ter Le bureau du chef (le bureau de l'utilisateur)
+
+Le « chef » du bureau, c'est **l'utilisateur** (décision de Bibi, qui remplace la proposition
+« le chien du logo est le chef de bureau »). Le lieu « Ton bureau » de A.2 devient **le bureau du
+chef** : un vrai bureau dans la scène, où se trouve l'avatar de l'utilisateur (A.2 quater).
+
+- Les IA qui attendent une validation ou une réponse viennent **au bureau du chef** ; le compteur
+  ◉ reste celui d'« À valider ».
+- Depuis le bureau du chef, l'utilisateur ouvre « À valider », les réglages du bureau et de son
+  avatar ; aucune approbation directe depuis la scène (A.5).
+- Partie B : chaque salarié a son propre bureau du chef dans son espace ; dans la vue entreprise,
+  son poste montre son avatar seulement s'il l'a choisi (initiales par défaut, B.2), jamais son
+  activité personnelle.
+- boby (le chien du logo) n'est plus le chef de bureau ; il continue de matérialiser les gestes de
+  protection de boby (lignes 10, 28 et 36 de A.3). Sa présence ailleurs (accueil, aide, livraison
+  réussie, comme le suggère l'avis de Codex) reste à confirmer par Bibi.
+
+### A.2 quater Avatar personnalisé de l'utilisateur
+
+Chaque utilisateur peut créer **son propre avatar personnalisé**, à la manière des Bitmoji de
+Snapchat pour l'expérience (créer un petit personnage qui lui ressemble en quelques choix), mais
+**avec nos propres assets** : aucune image, aucun nom, aucun style distinctif ni aucune interface
+de Bitmoji ou de Snap n'est copié ou imité.
+
+- **Éditeur d'avatar** : choix guidés parmi nos assets (forme du visage, teint, coiffure et
+  couleur, yeux, pilosité, lunettes, couvre-chef, tenue, accessoires de métier) ; aperçu en
+  direct ; aléatoire en un geste ; retour à l'avatar précédent.
+- **Inclusif** : large palette de teints, coiffures et tenues (dont couvre-chefs et tenues
+  religieuses ou culturelles), aides techniques visibles possibles (fauteuil, appareil auditif) ;
+  aucun choix imposé, aucun genre demandé.
+- **Pas de photo en v1** : pas de génération d'avatar à partir d'une photo du visage (évite de
+  traiter une donnée biométrique) ; une éventuelle option photo passerait par une décision de Bibi
+  et une analyse RGPD.
+- **Distinct des IA** : l'avatar de l'utilisateur ne peut pas prendre l'apparence d'un personnage
+  d'IA, et inversement, pour qu'on ne confonde jamais l'humain et l'IA.
+- **Usage** : bureau du chef (A.2 ter), en-tête de l'application, poste du salarié en partie B
+  seulement si le salarié l'a choisi ; jamais d'expression ou d'humeur déduite par boby.
+- **Données** : description de l'avatar (identifiants d'assets, pas d'image du visage) stockée
+  chez le client avec le profil ; exportable et supprimable ; aucun envoi à une IA externe.
+- **Assets** : dessinés pour boby dans le même contrat de cession que les personnages (A.9),
+  brief qui interdit toute ressemblance avec Bitmoji ; ajout aux critères d'acceptation A.11 : un
+  utilisateur crée son avatar en moins de 2 minutes, l'avatar s'affiche au bureau du chef, sa
+  suppression revient aux initiales.
+- **Livraison** : PR dédiée après A8 (dessins définitifs), avec un jeu d'assets provisoires
+  géométriques dès A4.
 
 ### A.3 Table de correspondance événement → lieu, animation, bulle
 
@@ -226,8 +303,9 @@ prioritaire et un badge « 2 tâches ».
   boucle ; bulles statiques), **aucune** (scène figée mise à jour à chaque événement). Défaut :
   **réduites** si `prefers-reduced-motion: reduce`, sinon complètes. Le bouton « ⏸ Animations »
   de la barre (critère WCAG 2.2.2) fige tout en un geste.
-- Aucun son par défaut ; un son « validation demandée » optionnel réutilise `src/web/lib/sounds.ts`
-  s'il existe un réglage son global, sinon rien.
+- Aucun son par défaut (décision D8) ; un son « validation demandée » optionnel réutilise
+  `src/web/lib/sounds.ts` s'il existe un réglage son global, sinon rien ; les alertes sonores
+  ne s'entendent qu'après activation explicite.
 
 ### A.5 Panneau détaillé d'une IA
 
@@ -277,9 +355,9 @@ un nom accessible complet (« Claude, au poste, modifie un fichier, tâche : Pro
 | DOM + CSS (planches de sprites, `transform`, `steps()`, `image-rendering: pixelated`) | 0 dépendance ; module du bureau visé ≤ 60 Ko gzip hors React | accessibilité native (boutons, focus), mouvement réduit en CSS, pas de canvas à doubler par de l'ARIA | au-delà de quelques dizaines de personnages animés, coût de mise en page à surveiller |
 | PixiJS 8.22.0 (MIT, publié sur npm le 2026-10-01 ; `@pixi/react` 8.0.5 du 2025-12-01, pair `pixi.js ^8.2.6`, `react >=19`) | mesuré : ≈ 171 Ko gzip pour l'ensemble des morceaux produits (esbuild 0.25.10, minifié, ESM avec découpage, moteurs WebGL, WebGPU et Canvas inclus), `pixi.js` 76 Mo décompressé dans `node_modules` | rendu GPU, des centaines de sprites, ce que Munder Difflin utilise (README, « Electron · React · TypeScript · Pixi.js ») | canvas opaque pour les lecteurs d'écran (couche DOM d'accessibilité à maintenir en parallèle), dépendance lourde, initialisation asynchrone (`await app.init()`) |
 
-**Décision proposée** : partie A en DOM + CSS (une instance a moins de 15 IA). PixiJS n'est
-envisagé que pour la partie B si la mesure montre que le DOM ne tient pas le budget au-delà de
-50 postes ; décision prise sur mesure, dans la PR B3, pas avant.
+**Décision (D12, position de Codex)** : HTML/CSS d'abord ; PixiJS uniquement après mesure d'un
+problème de rendu que son adoption résout, indépendamment de l'étiquette « entreprise » (partie A
+ou B).
 
 **Budgets (critères d'acceptation, A.11)** :
 
@@ -297,16 +375,19 @@ envisagé que pour la partie B si la mesure montre que le DOM ne tient pas le bu
   chargement du module sur réseau local.
 - Réseau : au plus 10 messages `bureau.update` par seconde et par client, coalescés côté serveur.
 
-### A.8 Décors par métier et thèmes saisonniers
+### A.8 Décors par métier et événements
 
-- **Décors** : trois en v1, liés aux packs de la spec 019 : **open space** (ingénieur, défaut),
-  **boutique** (commerçant : comptoir, réserve, caisse en décor seulement), **atelier** (créatif :
-  tables à dessin, présentoir). Chaque décor fournit les huit lieux de A.2 et rien de plus ; un
-  pack de la spec 019 peut proposer un décor, le client le change d'un geste.
-- **Thèmes saisonniers** : quatre saisons neutres (hiver, printemps, été, automne), purement
-  décoratifs (couleurs, quelques objets), **désactivés par défaut** et désactivables d'un geste ;
-  aucune fête religieuse ou nationale sans choix explicite (question 7) ; aucun thème n'ajoute
-  d'animation en mode réduit, ne masque une information ni ne flashe.
+- **Décors** (décision D14, position de Codex) : **un seul décor initial** (open space) ;
+  boutique et atelier viendront si les pilotes montrent que cette personnalisation améliore
+  l'usage ou l'achat. Chaque décor fournit les huit lieux de A.2 et rien de plus ; un pack de la
+  spec 019 pourra alors proposer un décor, que le client change d'un geste.
+- **Événements** (décision de Bibi, qui remplace la proposition « quatre saisons neutres, sans
+  fêtes ») : Halloween, Noël et d'autres événements du calendrier **activés**, en option
+  **désactivable d'un geste** dans les réglages du bureau (préférence `bureau.events`, défaut
+  activé, sans effet tant que `bureau.enabled` est OFF). Purement décoratifs (couleurs, objets,
+  tenues des personnages), **sans son** (décision D8), aucun n'ajoute d'animation en mode réduit,
+  ne masque une information ni ne flashe. La liste des événements et leurs dates sont fixées par
+  Bibi.
 
 ### A.9 Univers propre, droits sur les dessins et Munder Difflin
 
@@ -330,7 +411,13 @@ LimeZu ou de *The Office* dans le dépôt ; aucun personnage qui évoque la sér
 leur code est un jour cité (comme la spec 007 le fait pour `breaker.ts`), la citation porte le
 fichier et la ligne, sans copie, et la notice MIT est respectée si un extrait devait être repris.
 
-**Nos dessins.** Deux voies (question 5) :
+**Nos dessins et animations.** Décision de Bibi : **l'animation est faite par nous** (code et
+mouvements du bureau). Pour les dessins, décision D5 (position de Codex) : prototypes
+géométriques ou générés d'abord, puis illustrateur pour l'identité finale si le concept passe les
+tests ; contractualiser précisément les droits sans ériger l'absence d'IA en obligation
+technique. Décision D6 (position de Codex) : fixer budget, livrables et critères avant
+consultation, puis comparer quelques portfolios et devis pertinents ; trois devis obligatoires
+pour toute petite commande seraient une formalité inutile. Les deux voies, pour mémoire :
 
 1. **Illustrateur** (recommandé) : contrat de cession écrit au profit de l'éditeur de boby.
    L'article L131-3 du Code de la propriété intellectuelle exige que chaque droit cédé fasse
@@ -429,6 +516,11 @@ pour toute l'équipe, annoncés aux salariés avant d'entrer en vigueur (B.5) :
 | 2 | niveau 1 + titre des travaux en cours et numéro d'étape | contenus, fichiers, outils, conversations, heures |
 | 3 | niveau 2 + panneau détaillé (A.5) **d'un travail que le salarié a lui-même partagé** (« Partager avec mon responsable », retirable) | tout travail non partagé |
 
+**Décision D17 (position de Codex)** : partager les travaux d'équipe selon des rôles explicites,
+garder mémoire et brouillons personnels privés, et réserver le détail aux besoins justifiés ; le
+clic du salarié ne doit pas être l'unique fondement de l'organisation des accès. Le tableau
+ci-dessus est à réécrire en rôles explicites avant la PR B2.
+
 Les validations qui attendent le responsable (validation par un responsable, plan §4-E et §7)
 montrent l'effet résolu nécessaire pour décider (spec 011) quel que soit le niveau, et rien de
 plus que ce qui est soumis.
@@ -468,8 +560,10 @@ salariés concernés avant de prendre effet (B.5).
   mise à jour du registre des traitements. boby ne peut pas vérifier ces déclarations : il les
   enregistre, horodate et audite (`bureau.team.attestation`), et les rend visibles aux salariés.
 - **Préavis** : un nouveau niveau de détail plus large ne s'applique qu'après un délai affiché aux
-  salariés (valeur proposée 15 jours, à valider par le juriste, question 18) ; un niveau plus
-  restreint s'applique tout de suite.
+  salariés (valeur proposée 15 jours, à valider par le juriste) ; un niveau plus restreint
+  s'applique tout de suite. Décision D18 (position de Codex) : activation bloquée sans
+  attestation documentée d'information et, lorsque requis, de consultation préalable du CSE ; un
+  préavis ne remplace pas une nouvelle vérification lors d'un élargissement.
 - **Journal d'accès** : chaque ouverture de la vue entreprise et de chaque poste écrit
   `bureau.team.view { viewer, seat, level }` dans l'audit à chaîne HMAC ; le salarié le voit
   (B.3) ; la conservation suit le réglage de l'entreprise, défaut 12 mois (à valider).
@@ -640,7 +734,7 @@ réducteur client `src/web/lib/cli_hooks_view.ts` (modèle de projection pure).
 |---|---|---|
 | `bureau.enabled` | OFF | routes, événements `bureau.update` et module web absents tant qu'OFF ; s'ajoute à l'écran Fonctions (spec 021, groupe Essentiel) |
 | `bureau.animations` | suit `prefers-reduced-motion` | `full`, `reduced`, `none` ; réglage par utilisateur |
-| `bureau.seasonal.enabled` | OFF | thèmes saisonniers |
+| `bureau.events` | activé (préférence) | événements Halloween, Noël, etc. ; désactivable d'un geste ; sans effet tant que `bureau.enabled` est OFF (A.8) |
 | `bureau.stale_after_s` | 120 | délai avant « pas de nouvelles » |
 | `bureau.team.enabled` | OFF | partie B ; activable seulement en édition Équipe, après attestations (B.5) ; groupe Avancé avec confirmation |
 | `bureau.team.level` | 1 | niveau de détail |
@@ -658,7 +752,9 @@ réducteur client `src/web/lib/cli_hooks_view.ts` (modèle de projection pure).
 | A6b | `feat/bureau-pause-*` | pause coopérative boucle agentique et moteur, Reprendre, bouton grisé motivé pour les CLI | A6a | ~350 |
 | A7 | `feat/bureau-quota-*` | branchement `quota.update` (machine à café, jauges) | A4, spec 017 livrée | ~200 |
 | A8 | `feat/bureau-dessins-v1-*` | dessins définitifs, `ATTRIBUTION.md`, test d'empreintes | A4, contrat signé | dessins + ~80 |
-| A9 | `feat/bureau-decors-saisons-*` | trois décors, quatre saisons, réglages | A8 | ~300 |
+| A9 | `feat/bureau-evenements-*` | événements (Halloween, Noël…), réglage de désactivation ; décors supplémentaires seulement si les pilotes le justifient (D14) | A8 | ~300 |
+| A11 | `feat/bureau-avatar-*` | éditeur d'avatar de l'utilisateur, bureau du chef, assets propres (A.2 ter, A.2 quater) | A4 (assets provisoires), A8 | ~400 |
+| A12 | `feat/bureau-jobs-*` | `agentRole` au lancement, badge nom + logo + job, historique des jobs (A.2 bis) | A2, revue des chartes de marque | ~300 |
 | A10 | `feat/bureau-mobile-*` | liste par défaut, scène en blocs, feuille du bas | A4, A5 | ~250 |
 | A11 | `test/bureau-e2e-a11y-*` | e2e, axe-core, budgets de performance, mouvement réduit | A4 à A10 | ~350 |
 | | **Point de décision** | test utilisateur « moins de 10 s » (A.11) ; Bibi décide la mise en avant | A11 | |
@@ -680,11 +776,22 @@ réducteur client `src/web/lib/cli_hooks_view.ts` (modèle de projection pure).
   notification nouvelle, animations réduites possibles, la liste reste la vue de travail ;
   mesurer l'usage dans les pilotes (spec 018), sans optimiser le temps passé.
 - **Coût et délai des dessins.** *Parade* : dessins provisoires géométriques dès A4, produit
-  utilisable sans illustrateur ; devis comparés (question 6).
+  utilisable sans illustrateur ; budget et critères fixés avant consultation (décision D6).
 - **Ressemblance involontaire** avec Munder Difflin ou *The Office*. *Parade* : brief d'illustration
   qui l'interdit, revue de Bibi avant achat, aucun asset tiers.
-- **Marques des fournisseurs** (noms et couleurs de Claude, Codex, Gemini…). *Parade* : nom en
-  texte seulement, aucun logo dans le personnage, avis du juriste (question 13).
+- **Logos des éditeurs** (Claude, Codex, Gemini, Kimi, Grok, DeepSeek…) : Bibi veut le nom et le
+  logo de chaque IA (A.2 bis) ; or l'usage d'un logo dans un produit vendu dépend des chartes de
+  marque de chaque éditeur (Anthropic, OpenAI, Google, Moonshot, xAI, DeepSeek…), qui peuvent
+  interdire de suggérer un partenariat, de modifier le logo ou de l'utiliser dans un personnage.
+  *Parade* : (1) relever la charte officielle de chaque éditeur (URL et date de consultation
+  notées dans `src/web/public/bureau/ATTRIBUTION.md`) et la soumettre à une **revue juridique**
+  groupée avant la mise en vente ; (2) quand la charte l'autorise, utiliser **les logos fournis
+  par l'éditeur, tels que la charte les prescrit** (fichiers officiels, proportions, zone de
+  protection, sans déformation ni intégration au dessin du personnage), à côté du personnage, avec
+  la mention « marques de leurs propriétaires, sans partenariat » ; (3) si la charte refuse ou
+  reste muette, **pastille de couleur propre à boby + nom en texte**, sans imitation de la charte
+  graphique ; (4) un interrupteur par fournisseur permet de retirer un logo sans nouvelle version.
+  Aucun logo ne part en production avant le point (1).
 - **Performances sur machine modeste.** *Parade* : budgets mesurés en CI, mode réduit, arrêt hors
   écran.
 - **Fuite entre utilisateurs** (partie B) par le `broadcast` global. *Parade* : B1 bloquante,
@@ -692,53 +799,62 @@ réducteur client `src/web/lib/cli_hooks_view.ts` (modèle de projection pure).
 - **Perception de surveillance** et risque légal (partie B). *Parade* : section B.5, niveau 1 par
   défaut, miroir, journal, activation conditionnée, CGV, juriste avant la vente.
 - **Glissement vers l'évaluation** (demande client d'un « classement » ou d'un résumé par IA).
-  *Parade* : interdit par cette spec et par la question 16 ; toute demande de ce type rouvre la
+  *Parade* : interdit par cette spec et par la décision D16 ; toute demande de ce type rouvre la
   qualification AI Act et passe par Bibi.
-- **Pause trompeuse** sur un CLI qui ne sait pas s'arrêter proprement. *Parade* : bouton grisé avec
-  la raison, seul Arrêter est proposé.
+- **Pause trompeuse** sur un CLI qui ne sait pas s'arrêter proprement. *Parade* (décision D11) :
+  Pause et Arrêter affichés selon les capacités vérifiées de chaque moteur, y compris boby ;
+  « arrêt demandé » jusqu'à confirmation ; ne jamais laisser croire qu'un effet déjà réalisé est
+  annulé.
+- **Ressemblance avec Bitmoji** (avatar de l'utilisateur, A.2 quater). *Parade* : nos propres
+  assets, brief d'illustration qui interdit toute reprise d'image, de nom ou de style distinctif
+  de Bitmoji ou de Snap, revue de Bibi avant achat.
 
-## Questions fermées pour Bibi
+## Décisions de Bibi du 13 octobre 2026 (soir)
 
-Réponds par oui ou non ; la recommandation est indiquée.
+Les vingt questions fermées (D1 à D20 dans `/Users/sami/boby-wip-plan-v3-20261013/questions/QUESTIONS.md`,
+hors dépôt) ont été soumises à Claude et à Codex. Bibi a tranché le 13 octobre au soir : il valide
+les points où les deux étaient d'accord sur OUI et les positions de Codex (texte repris), et il
+prend ses **propres décisions sur le bureau**, qui l'emportent sur D1, D2, D3, D7 et D13. Ces
+décisions sont finales et l'emportent sur toute formulation contraire du corps de la spec.
+Statuts : **VALIDÉ** = recommandation adoptée ; **CODEX** = position de Codex adoptée ; **BIBI** =
+décision propre de Bibi ; **NON TRANCHÉ** = sans décision explicite.
 
-1. **Style** : des personnages en pixel art vus de dessus, mais avec nos propres couleurs, nos
-   propres personnages et nos propres décors ? *Recommandé : oui.* (Sinon : dessin plat moderne.)
-2. **Personnages** : des petits robots ou créatures plutôt que des humains, pour qu'on voie tout de
-   suite que ce sont des IA ? *Recommandé : oui.*
-3. **boby le chien** : le chien du logo devient le chef de bureau, qui n'apparaît que quand boby
-   protège un travail (refus, garde-fou, arrêt d'urgence) ? *Recommandé : oui.*
-4. **Nom** : l'écran s'appelle « Le bureau » ? *Recommandé : oui.*
-5. **Dessins** : on fait dessiner les personnages et les décors par un illustrateur, avec un
-   contrat écrit qui cède les droits à l'éditeur de boby, plutôt que par une IA ?
-   *Recommandé : oui.*
-6. **Devis** : on demande au moins trois devis d'illustrateurs et tu fixes le plafond avant de
-   signer ? *Recommandé : oui.*
-7. **Saisons** : thèmes saisonniers coupés par défaut, quatre saisons neutres seulement, sans fêtes
-   religieuses ou nationales ? *Recommandé : oui.*
-8. **Son** : aucun son par défaut ? *Recommandé : oui.*
-9. **Téléphone** : sur téléphone, la liste simple s'affiche d'abord, le bureau dessiné en option ?
-   *Recommandé : oui.*
-10. **Place** : le bureau est une vue de « Travaux », et « Ma journée » reste l'écran d'accueil ?
-    *Recommandé : oui.*
-11. **Pause** : on accepte que « Pause » ne marche que sur les tâches que boby pilote lui-même, et
-    que pour Claude Code et Codex il n'y ait que « Arrêter » au début ? *Recommandé : oui.*
-12. **Rendu** : on commence sans bibliothèque graphique (HTML et CSS), et on ne prend PixiJS que si
-    la version entreprise avec beaucoup de postes le rend nécessaire ? *Recommandé : oui.*
-13. **Noms des IA** : les personnages portent le nom de l'IA (« Claude », « Codex ») en texte, sans
-    logo, et on fait vérifier par le juriste ? *Recommandé : oui.*
-14. **Décors** : trois décors au départ (open space, boutique, atelier) ? *Recommandé : oui.*
-15. **Test** : on ne met le bureau en avant qu'après le test « qui fait quoi en moins de 10
-    secondes » réussi ? *Recommandé : oui.*
-16. **Version entreprise, pas de score** : confirmes-tu que la vue entreprise ne contiendra jamais
-    de score, de note, de classement ni de comparaison entre salariés ? *Recommandé : oui.*
-17. **Version entreprise, détail** : par défaut le responsable voit seulement l'état des travaux,
-    les quotas, les budgets et ses validations ; les titres sont une option de l'entreprise ; le
-    détail d'un travail n'est visible que si le salarié le partage lui-même ? *Recommandé : oui.*
-18. **Version entreprise, mise en route** : la vue entreprise reste bloquée tant que l'entreprise
-    n'a pas déclaré avoir informé ses salariés (et consulté son CSE si elle a 50 salariés ou
-    plus), et un niveau de détail plus large n'entre en vigueur qu'après un préavis affiché aux
-    salariés ? *Recommandé : oui.*
-19. **Juriste** : on fait valider la partie B (droit du travail, RGPD, AI Act, CGV) par un juriste
-    avant de vendre l'offre Équipe ? *Recommandé : oui.*
-20. **Ordre** : partie A d'abord, partie B seulement après la spec 014 (plusieurs sièges) et la
-    validation du juriste ? *Recommandé : oui.*
+**Décisions propres de Bibi sur le bureau**
+1. **Animation faite par nous** (A.9).
+2. **Chaque IA avec son nom, son logo et son « job »**, qui change selon la mission qu'elle a dans
+   chaque tâche (A.2 bis) ; usage des logos soumis aux chartes des éditeurs et à une revue
+   juridique (Risques, « Logos des éditeurs »).
+3. **Événements Halloween, Noël, etc. activés**, en option désactivable, sans son conformément à
+   D8 (A.8).
+4. **Un « bureau du chef » = le bureau de l'utilisateur** (A.2 ter).
+5. **Chaque utilisateur crée son propre avatar personnalisé**, à la manière des Bitmoji de
+   Snapchat, conçu avec nos propres assets, sans copier Bitmoji (A.2 quater).
+
+| # | Question | Statut | Décision |
+|---|---|---|---|
+| D1 | Pixel art vu de dessus, nos couleurs, personnages et décors | **BIBI** | Animation faite par nous, avec nos propres personnages et décors ; le style graphique exact (pixel art vu de dessus ou autre) se fixe au prototype. |
+| D2 | Petits robots ou créatures plutôt que des humains | **BIBI** | Chaque IA avec son nom, son logo et son job par mission (A.2 bis) ; les personnages restent reconnaissables comme des IA, forme fixée au prototype. |
+| D3 | Le chien du logo, chef de bureau visible seulement quand boby protège | **BIBI** | Le chef est l'utilisateur : « bureau du chef » = bureau de l'utilisateur (A.2 ter). Le chien garde les gestes de protection ; sa présence ailleurs reste à confirmer par Bibi. |
+| D4 | L'écran s'appelle « Le bureau » | **NON TRANCHÉ** | Claude laissait ce choix au goût de Bibi, Codex disait oui ; « Le bureau » reste le nom de travail. |
+| D5 | Illustrateur avec cession de droits plutôt qu'IA | **CODEX** | Prototypes géométriques ou générés d'abord, puis illustrateur pour l'identité finale si le concept passe les tests ; contractualiser précisément les droits sans ériger l'absence d'IA en obligation technique. |
+| D6 | Au moins trois devis, Bibi fixe le plafond | **CODEX** | Fixer budget, livrables et critères avant consultation, puis comparer quelques portfolios et devis pertinents ; trois devis obligatoires pour toute petite commande seraient une formalité inutile. |
+| D7 | Thèmes saisonniers coupés, saisons neutres, pas de fêtes | **BIBI** | Événements Halloween, Noël, etc. activés, désactivables d'un geste, sans son (A.8). |
+| D8 | Aucun son par défaut | **VALIDÉ** | Oui ; alertes sonores seulement après activation explicite. |
+| D9 | Sur téléphone, liste simple d'abord | **VALIDÉ** | Oui ; le bureau dessiné reste une option qui conserve la même information utile. |
+| D10 | Le bureau est une vue de « Travaux », « Ma journée » reste l'accueil | **VALIDÉ** | Oui. |
+| D11 | Pause seulement pour les tâches pilotées par boby, Arrêter pour les CLI | **CODEX** | Afficher Pause et Arrêter selon les capacités vérifiées de chaque moteur, y compris boby ; montrer « arrêt demandé » jusqu'à confirmation et ne jamais laisser croire qu'un effet déjà réalisé est annulé. |
+| D12 | HTML/CSS d'abord, PixiJS si la version entreprise l'exige | **CODEX** | HTML/CSS d'abord ; PixiJS uniquement après mesure d'un problème de rendu que son adoption résout, indépendamment de l'étiquette « entreprise ». |
+| D13 | Noms des IA en texte, sans logo, vérifiés par un juriste | **BIBI** | Nom et logo de chaque IA ; logos selon les chartes officielles des éditeurs (URL et date relevées) et revue juridique ; à défaut, pastille de couleur + nom (Risques). |
+| D14 | Trois décors au départ | **CODEX** (non) | Un seul décor initial ; boutique et atelier viendront si les pilotes montrent que cette personnalisation améliore l'usage ou l'achat. |
+| D15 | Mise en avant après le test « qui fait quoi en moins de 10 s » | **VALIDÉ** | Oui, avec aussi une comparaison avec la liste et une vérification des états bloqué, inconnu et périmé. |
+| D16 | Jamais de score, note, classement ni comparaison entre salariés | **VALIDÉ** | Oui ; limite produit assumée. |
+| D17 | Ce que voit le responsable par défaut | **CODEX** | Partager les travaux d'équipe selon des rôles explicites, garder mémoire et brouillons personnels privés, et réserver le détail aux besoins justifiés ; le clic du salarié ne doit pas être l'unique fondement de l'organisation des accès. |
+| D18 | Vue entreprise bloquée sans information des salariés (et CSE dès 50) | **CODEX** | Bloquer l'activation sans attestation documentée d'information et, lorsque requis, de consultation préalable du CSE ; un préavis ne remplace pas une nouvelle vérification lors d'un élargissement (CNIL, « contrôle de l'activité des personnes employées », notamment entreprises de 50 salariés et plus). |
+| D19 | Validation juridique de la partie B avant de vendre l'offre Équipe | **VALIDÉ** | Oui, sur le fonctionnement réel (accès, finalités, conservation), pas sur une maquette. |
+| D20 | « Mon bureau » d'abord, entreprise après la spec 014 et le juriste | **VALIDÉ** | Oui. |
+
+**Effets sur la spec** : A.2 (personnages), nouvelles sections A.2 bis (jobs par mission), A.2 ter
+(bureau du chef) et A.2 quater (avatar), A.4 (son), A.7 (rendu), A.8 (un décor, événements),
+A.9 (animation et dessins), B.5 (activation), Gates (`bureau.events`), Ordre de livraison (A9,
+A11, A12), Risques (logos des éditeurs, Bitmoji, pause). D17 : le tableau des niveaux de B.2 est
+à réécrire selon des rôles explicites avant la PR B2.

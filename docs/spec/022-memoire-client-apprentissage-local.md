@@ -8,6 +8,9 @@
 - **Supersedes** : aucune. Prolonge la mémoire projet (`src/server/memory/`, `memory_v2/`), la
   mémoire d'entreprise et le scanner de tâches répétées de la spec 019 (§5), les skills de la
   spec 009, et s'appuie sur l'IA embarquée et le masquage de la spec 020.
+- **Décisions de Bibi (13 octobre 2026, soir)** : les douze questions fermées sont tranchées ;
+  voir la section « Décisions de Bibi du 13 octobre 2026 (soir) » en fin de spec, qui l'emporte
+  sur le corps en cas d'écart.
 - **Vision de Bibi (décision finale, 13 octobre 2026)** : « la mémoire de boby doit se rappeler de
   la manière de travailler du client, de comment il parle, de ses dossiers, de tout ce qui
   concerne le client ; c'est stocké en interne sur sa machine ; grâce à l'IA locale, boby doit
@@ -63,14 +66,15 @@ qui ne quitte jamais sa machine.
   octet pour octet à aujourd'hui.
 - **Machine du client** : la mémoire vit dans `dataPath("client_memory")` (`data_root.ts:90`), sur
   l'ordinateur ou le serveur du client (profil Local de la spec 016). Son usage dans l'offre en
-  ligne hébergée par l'éditeur est une décision ouverte (question fermée 1) ; tant qu'elle n'est
-  pas prise, la gate maîtresse est refusée (409) quand le profil déclaré est « Résidence UE ».
+  ligne hébergée par l'éditeur est exclue en v1 (décision C1) : la gate maîtresse est refusée
+  (409) quand le profil déclaré est « Résidence UE ».
 - **Chiffrement au repos** : `node:sqlite` n'a pas de chiffrement de base (pas de SQLCipher,
   `db.ts:3`) et le dépôt interdit toute dépendance npm sans justification. Le contenu est donc
   chiffré **champ par champ** en AES-256-GCM (`node:crypto`, patron
   `mcp/gateway/credentials.ts`), clé de 32 octets tirée au hasard et rangée dans le trousseau
   (`keychain.ts`, macOS) ou dans le fichier de secrets 0600 (Linux) ; phrase de passe facultative
-  dérivée par `scrypt` (question fermée 11). Seules restent en clair les métadonnées sans contenu :
+  dérivée par `scrypt`, exigée selon le coffre réellement disponible et non selon le seul OS,
+  sans repli silencieux (décision C11). Seules restent en clair les métadonnées sans contenu :
   identifiant, catégorie, statut, origine, dates, tailles.
 - **Limite honnête du chiffrement** : il protège le disque, les copies et les sauvegardes volés ;
   il ne protège pas contre un programme qui tourne sous la session ouverte du client, puisque
@@ -84,7 +88,8 @@ qui ne quitte jamais sa machine.
   refusent l'écriture.
 - **Sortie vers une IA externe** : jamais en clair sans masquage (chaîne de la spec 020 §5) ou
   accord explicite du client pour cette destination (section 9). La règle vaut pour toute IA
-  externe, américaine ou européenne (question fermée 2).
+  externe, américaine ou européenne, avec minimisation, fournisseur autorisé et cadre de traitement
+  vérifié ; l'accord du client ne règle pas les droits des tiers (décision C2).
 - **Données de tiers** : les fiches de correspondants contiennent des données personnelles de
   personnes qui n'ont rien demandé. Le client est responsable de traitement ; boby lui donne les
   moyens de minimiser, consulter, exporter et oublier par personne (section 6).
@@ -114,7 +119,7 @@ qui ne quitte jamais sa machine.
 | Skills et brouillons d'agent | spec 009, `skills/store.ts:63-201` (statuts `draft`, `flagged`) | propositions de skills (étape B) |
 | Scanner de tâches répétées, fabrique | spec 019 §5 (`autonomy/scanners/repetition.ts`, à livrer) | déclencheur des propositions de l'étape B |
 | Petite IA locale, masquage, pseudonymes | spec 020 §1, §5 (`embedded_ai/`, à livrer) | extraction locale, masquage avant envoi, base de l'étape C |
-| Sauvegarde | `scripts/backup.sh:14` (copie `data/council.sqlite` seule) | la mémoire du client, fichier séparé, n'y entre pas (question fermée 5) |
+| Sauvegarde | `scripts/backup.sh:14` (copie `data/council.sqlite` seule) | la mémoire du client, fichier séparé, n'y entre pas ; elle a sa propre sauvegarde automatique chiffrée (décision C5, section 7) |
 
 ### 1. Ce que boby retient
 
@@ -128,8 +133,8 @@ dernière utilisation et une durée de conservation.
 | `maniere_de_travailler` | horaires actifs, ordre habituel des tâches (mails avant devis), outils et IA préférés par type de demande | statistiques locales sur l'audit et l'usage, sans IA ; confirmées | recalculée chaque semaine ; une habitude non revue depuis 6 mois est proposée à l'oubli |
 | `style` | tutoiement ou vouvoiement par correspondant, formules d'ouverture et de clôture, signature, longueur médiane, ponctuation, emoji | textes écrits ou dictés par le client et textes qu'il a validés ; mesures déterministes ; confirmées | idem `preference` |
 | `exemple_de_style` | 1 à 3 textes courts validés par type de message (relance, devis, réponse client) | textes validés par le client, choisis par lui | 12 mois |
-| `dossier` | fiche de dossier ou de projet du client : objet, état, échéances, pièces citées, historique daté | saisie ; extraction confirmée | 3 ans après la dernière activité, puis proposition d'oubli |
-| `correspondant` | fiche d'un client, fournisseur ou collègue du client : nom, rôle, entreprise, canal préféré, ton employé, historique daté des échanges | saisie ; extraction confirmée | 3 ans après le dernier échange (question fermée 6) |
+| `dossier` | fiche de dossier ou de projet du client : objet, état, échéances, pièces citées, historique daté | saisie ; extraction confirmée | durée par finalité, avec échéance effective, puis proposition d'oubli (décision C6) |
+| `correspondant` | fiche d'un client, fournisseur ou collègue du client : nom, rôle, entreprise, canal préféré, ton employé, historique daté des échanges | saisie ; extraction confirmée | durée par finalité et catégorie, avec échéance effective (décision C6) |
 | `glossaire` | terme du métier et sa forme préférée (« devis », pas « proposition commerciale ») ; sigles internes | saisie ; corrections répétées (étape A) confirmées | tant que le client ne l'efface pas |
 | `consigne` | indication de travail validée (« toujours mettre la comptable en copie des factures ») ; jamais une autorisation | propositions de l'étape B validées ; saisie | idem |
 | `retour` | correction (avant, après), validation, refus et son motif | capture automatique (étape A) | 12 mois ; agrégés ensuite en préférences confirmées |
@@ -186,8 +191,10 @@ préférence. Règles :
   (calcul local déterministe), `deduction_locale` (proposition de la petite IA), `externe`
   (déduit d'un mail, d'un document, d'une page, d'un résultat d'outil ou d'une réponse d'IA).
 - **Statuts** : `a_confirmer`, `active`, `remplacee`, `oubliee`. Seule l'origine `client` naît
-  `active`. **Toute autre origine naît `a_confirmer`**, sans exception (question fermée 4), et
-  n'est ni injectée ni utilisée avant le clic du client. L'écran montre la source exacte
+  `active`. **Toute autre origine naît `a_confirmer`** dès qu'elle serait promue en préférence durable,
+  consigne ou fait personnel (décision C4), et n'est ni injectée ni utilisée avant le clic du
+  client ; les résumés temporaires sourcés et les statistiques locales réversibles n'exigent pas
+  un clic par observation. L'écran montre la source exacte
   (« déduit du mail de durand@… du 12 octobre ») et le passage en cause.
 - **Contrôles à l'écriture** : `scanToolOutput` sur le contenu (`dangerous` ⇒ refus,
   `suspicious` ⇒ `a_confirmer` marqué « suspect ») ; refus si secret, donnée de carte, IBAN ou
@@ -236,7 +243,8 @@ Section de Réglages, mobile d'abord, en langage simple.
   mails.
 - **Pas de catégories particulières** extraites automatiquement ; si le client en saisit, l'écran
   l'avertit et l'élément est exclu d'office des IA externes.
-- **Conservation** : 3 ans après le dernier échange par défaut, puis proposition d'oubli ; le
+- **Conservation** : durées définies par finalité et catégorie, avec échéance effective ; les
+  trois ans de la prospection commerciale ne sont pas une règle universelle (décision C6) ; le
   client peut raccourcir.
 - **Droits de la personne** : export « Tout ce que boby sait de X » au format JSON lisible
   (aide au droit d'accès du client envers son correspondant) ; « Oublier X » purge la fiche, les
@@ -255,8 +263,11 @@ Section de Réglages, mobile d'abord, en langage simple.
 - **Suppression complète** : « Tout effacer » (confirmation à saisir) ⇒ effacement
   cryptographique (section 3), suppression des adaptateurs et des jeux d'entraînement locaux, audit
   `client_memory.wiped` sans contenu.
-- **Sauvegardes** : la mémoire n'entre pas dans `backup.sh` ni dans l'envoi hors site R2 ; le
-  client sauvegarde par l'export chiffré (question fermée 5).
+- **Sauvegardes** (décision C5) : la mémoire n'entre pas dans `backup.sh` ni dans l'envoi hors
+  site R2 de l'éditeur ; elle a sa propre **sauvegarde automatique chiffrée** vers une destination
+  choisie par le client, avec récupération et restauration testées ; l'export manuel reste
+  possible mais ne suffit pas. Une restauration ne réintroduit jamais en silence un élément oublié
+  ni un adaptateur supprimé (le journal des oublis est rejoué après restauration).
 - **Registre** : la documentation du guide décrit les catégories, durées, destinations possibles
   et le fait que l'éditeur ne reçoit rien, pour que le client remplisse son propre registre.
 
@@ -290,7 +301,9 @@ Fonction pure `clientMemoryEgress(destination, items, ctx)` appelée avant la co
 3. **Destination externe, gate ON** :
    - éléments **sans donnée personnelle** (`style` mesuré, `preference`, `consigne`, `glossaire`
      sans nom propre ; vérifiés par l'étage 1 du filtre de la spec 020 : un seul résultat les
-     reclasse « personnel ») : envoyés (question fermée 3) ;
+     reclasse « personnel ») : **pas d'envoi libre** (décision C3) ; ils sont confidentiels
+     par défaut et ne partent que si le contenu effectivement transmis est nécessaire à la
+     tâche et la destination autorisée pour ces catégories ;
    - éléments **personnels** (`correspondant`, `dossier`, `exemple_de_style`, `retour`, et tout
      élément reclassé) : envoyés **seulement** si le masquage de la spec 020 est actif et qualifié
      (`masking` dans `QUALIFIED_ROLES`), en pseudonymes (`[NOM_1]`), contrôle de sortie de
@@ -358,14 +371,16 @@ mesure), données suffisantes, banc local réussi.
 - **Jeu d'entraînement** : textes écrits ou dictés par le client, ses validations et ses
   corrections de sorties de la petite IA locale, ses décisions de tri. Les données de tiers sont
   pseudonymisées par les étages 1 et 2 du masquage avant d'entrer dans le jeu. **Exclus** : tout
-  texte produit par Claude, GPT ou Codex, même corrigé par le client (conditions des fournisseurs,
-  spec 020 Constraints ; question fermée 8), les catégories exclues de la section 6, les éléments
+  par défaut toute sortie de Claude, GPT ou Codex dont l'usage d'entraînement n'est pas établi
+  par contrat et usage, même corrigée par le client (décision C8 ; spec 020 Constraints), les catégories exclues de la section 6, les éléments
   « exclure de l'apprentissage ». Chaque exemple porte une provenance locale (`client_local`,
   élément source, date) ; un script refuse tout jeu sans provenance ou avec une source interdite.
 - **Volume minimal** : 300 exemples confirmés ; en dessous, l'option reste grisée avec le compteur.
 - **Matériel** : sonde locale, puis mesure réelle avant de proposer l'option. Seuil provisoire v1 :
   Mac Apple Silicon avec au moins 16 Go de mémoire unifiée (entraînement MLX, `mlx_lm.lora`) ;
-  pas de PC sans GPU ; Linux avec GPU NVIDIA reporté (question fermée 9). Entraînement la nuit,
+  pas de PC sans GPU ; Linux avec GPU NVIDIA reporté ; 16 Go reste un seuil candidat,
+  l'éligibilité dépend du modèle, de la mémoire disponible et d'un essai complet sur la machine
+  (décision C9). Entraînement la nuit,
   sur secteur, machine inactive, durée bornée (2 h par défaut), interrompu dès que le client
   reprend la main.
 - **Réseau** : aucun accès pendant l'entraînement (test d'egress : 0 connexion hors loopback) ;
@@ -381,8 +396,10 @@ mesure), données suffisantes, banc local réussi.
   propres exemples ») et active d'un clic ; retour à la base d'un clic ; désactivation automatique
   si l'artefact de base change (nouveau manifeste) jusqu'au réentraînement.
 - **Oubli** : un modèle ne sait pas « oublier » une donnée isolée. Si le client oublie un élément
-  ou un correspondant présent dans le jeu, l'adaptateur est **désactivé aussitôt** et réentraîné
-  sans cet élément au prochain cycle si le client l'accepte (question fermée 10).
+  ou un correspondant présent dans le jeu, l'adaptateur est **désactivé aussitôt**, puis supprimé
+  avec ses checkpoints, les exemples dérivés sont purgés, et un nouvel adaptateur est reconstruit
+  depuis la base propre si le client l'accepte ; le laisser désactivé ne vaut pas effacement
+  (décision C10).
 - **Honnêteté** : le gain attendu de l'étape C est plus faible et plus incertain que celui des
   étapes A et B ; l'écran le dit, et l'option n'est proposée qu'à qui remplit les conditions.
 
@@ -404,14 +421,15 @@ signé, distribué à tous les clients) sur des journaux clients en v1. L'étape
 
 Un point change : la spec 020 excluait de livrer un outillage d'entraînement dans le produit
 (Non-goals, « Pas de fine-tuning dans cette spec »). L'étape C le livre, en option ; cela demande
-une décision explicite de Bibi (question fermée 7), prise au point de décision après les étapes A
-et B.
+une décision explicite de Bibi : décision C7, entraînement local plus tard seulement, après échec
+mesuré des étapes A et B (mémoire, exemples, propositions), avec gain exigé sur des tâches
+réservées à l'évaluation et coût de maintenance acceptable.
 
 ### Points d'ancrage (base `9820693`)
 
 | Fichier | Point | Changement |
 |---|---|---|
-| `src/server/client_memory/config.ts` (nouveau) | | gates `client_memory.*` défaut OFF, parse strict, refus 409 en profil « Résidence UE » tant que la question 1 n'est pas tranchée |
+| `src/server/client_memory/config.ts` (nouveau) | | gates `client_memory.*` défaut OFF, parse strict, refus 409 en profil « Résidence UE » (décision C1 : v1 chez le client seulement) |
 | `src/server/client_memory/crypto.ts` (nouveau) | | clé du trousseau, AES-256-GCM par champ, `scrypt`, verrouillage, effacement cryptographique |
 | `src/server/client_memory/store.ts` (nouveau) | | fichier `memory.sqlite`, tables `cm_*`, façade de validation (patron `memory/items.ts`), bornes |
 | `src/server/client_memory/provenance.ts` (nouveau) | | origines, statuts, contrôles à l'écriture, quotas, journal et audit |
@@ -501,7 +519,7 @@ et B.
       0 connexion hors loopback pendant l'entraînement ; durée ≤ 2 h ; masquage, guide et aiguilleur
       servis par l'artefact de base (vérifié par empreinte).
 
-### Mesures chez le pilote (spec 018, cibles à confirmer, question fermée 12)
+### Mesures chez le pilote (spec 018, hypothèses de réussite, décision C12)
 
 Mesurées sur 2 semaines sans mémoire puis 4 semaines avec, chez au moins un pilote, avec les
 définitions de la spec 018 (tâche acceptée, minutes humaines de correction, coût par tâche
@@ -534,7 +552,7 @@ acceptée) :
 | 13 | `feat/client-memory-suggestions-*` | skills et consignes proposées, « Ma journée » | 11, spec 019 PR 3 et 15 | ~350 |
 | 14 | `feat/client-memory-retention-*` | conservation, propositions d'oubli, export par correspondant | 5 | ~300 |
 | 15 | `feat/client-memory-bench-*` | `evals/client_memory/` : rappel, injection, latence | 4, 8 | ~400 |
-| | **Point de décision** | mesures pilote des étapes A et B (spec 018) ; Bibi tranche les questions 7 à 10 | 1 à 15 | |
+| | **Point de décision** | mesures pilote des étapes A et B (spec 018) ; étape C ouverte seulement après échec mesuré (décisions C7 à C10) | 1 à 15 | |
 | 16 | `feat/client-memory-adapter-probe-*` | sonde matériel, consentement, jeu et provenance | décision | ~400 |
 | 17 | `feat/client-memory-adapter-train-*` | lanceur MLX local épinglé, fenêtre nocturne, coupure réseau | 16 | ~400 |
 | 18 | `feat/client-memory-adapter-bench-*` | banc local, règle d'adoption, activation, retour à la base, péremption | 17 | ~400 |
@@ -573,41 +591,32 @@ exécution d'un outillage local), règle CLAUDE.md §8.
 - **Étape C, gain faible** : *Parade* : règle d'adoption ; l'adaptateur est jeté s'il ne gagne pas ;
   les étapes A et B portent l'essentiel de l'amélioration.
 - **Offre en ligne** : l'éditeur héberge l'instance et pourrait techniquement lire la mémoire
-  déchiffrée. *Parade* : question fermée 1 ; v1 réservée à la machine du client.
+  déchiffrée. *Parade* : décision C1 ; v1 réservée à la machine du client.
 - **Existant `memory_v2`** : les conversations indexées sont déjà injectées, sans masquage, vers
   les connecteurs (`orchestrator.ts:193-197`). Hors périmètre ici ; le contrôle de sortie de la
   spec 020 les couvre quand il est branché, et l'écran le signale.
 
-## Questions fermées pour Bibi
+## Décisions de Bibi du 13 octobre 2026 (soir)
 
-1. **Où vit la mémoire en v1** : seulement sur l'ordinateur ou le serveur du client, pas dans
-   l'offre en ligne hébergée par l'éditeur ? *Recommandé : oui.*
-2. **Toutes les IA externes** : la règle « masquage ou accord du client » vaut-elle pour toute IA
-   externe, américaine ou européenne ? *Recommandé : oui.*
-3. **Ce qui peut partir sans masquage** : quand le client a activé l'envoi aux IA externes, boby
-   peut-il leur envoyer ce qui ne contient aucune donnée personnelle (style, préférences,
-   consignes, glossaire), les fiches restant soumises au masquage ou à l'accord ?
-   *Recommandé : oui.*
-4. **À confirmer** : tout ce que boby déduit seul (d'un mail, d'un document, d'une réponse d'IA ou
-   de la petite IA) reste-t-il « à confirmer » jusqu'au clic du client, sans exception ?
-   *Recommandé : oui.*
-5. **Sauvegarde** : la mémoire reste-t-elle hors de la sauvegarde automatique et de l'envoi hors
-   site, le client la sauvegardant par un export chiffré par sa phrase de passe ?
-   *Recommandé : oui.*
-6. **Correspondants** : boby propose-t-il d'oublier une fiche de correspondant 3 ans après le
-   dernier échange ? *Recommandé : oui.*
-7. **Outil d'entraînement** : accepte-t-on de livrer, en option, un outil d'entraînement local
-   (ce que la spec 020 excluait), seulement après les étapes A et B mesurées chez un pilote ?
-   *Recommandé : oui.*
-8. **Textes des grosses IA** : exclut-on de l'entraînement local tout texte écrit par Claude, GPT
-   ou Codex, même corrigé par le client ? *Recommandé : oui.*
-9. **Matériel de l'étape C** : réserve-t-on d'abord l'adaptation locale aux Mac Apple Silicon d'au
-   moins 16 Go ? *Recommandé : oui.*
-10. **Oubli et adaptateur** : quand le client oublie une donnée utilisée par l'adaptateur, boby
-    le coupe-t-il aussitôt et le réentraîne-t-il sans elle au cycle suivant, si le client
-    accepte ? *Recommandé : oui.*
-11. **Phrase de passe** : est-elle facultative sur Mac (le trousseau protège la clé) et
-    obligatoire sur Linux (le coffre y est un simple fichier protégé) ? *Recommandé : oui.*
-12. **Cibles chez le pilote** : retient-on +15 points de brouillons acceptés sans retouche et
-    -25 % de retouche comme cibles de mesure, pas comme promesses commerciales ?
-    *Recommandé : oui.*
+Les douze questions fermées (C1 à C12 dans `/Users/sami/boby-wip-plan-v3-20261013/questions/QUESTIONS.md`,
+hors dépôt) ont été soumises à Claude et à Codex. Bibi a tranché le 13 octobre au soir : il valide
+les points où les deux étaient d'accord sur OUI, les corrections communes, et les positions ou
+précisions de Codex (texte de Codex repris). Ces décisions sont finales et l'emportent sur toute
+formulation contraire du corps de la spec ; les sections touchées renvoient à la décision.
+Statuts : **VALIDÉ** = recommandation adoptée ; **CORRIGÉ** = correction commune de Claude et
+Codex ; **CODEX** = position ou précision de Codex adoptée.
+
+| # | Question | Statut | Décision |
+|---|---|---|---|
+| C1 | Mémoire en v1 seulement sur la machine ou le serveur du client | **VALIDÉ** | Oui. Pour la v1 installée, la mémoire persistante reste chez le client, jamais dans une offre hébergée par l'éditeur ; préciser que des extraits peuvent sortir vers une IA externe selon les autorisations (section 9). |
+| C2 | Règle « masquage ou accord » pour toute IA externe | **CODEX** (précision) | Même règle pour toutes les destinations : minimisation, fournisseur autorisé et cadre de traitement vérifié ; le masquage peut rester une pseudonymisation et l'accord du client ne règle pas les droits des tiers. |
+| C3 | Envoi sans masquage de ce qui ne contient aucune donnée personnelle | **CODEX** (non) | Non. « Sans donnée personnelle » ne signifie pas « librement transmissible » : glossaire, préférences et consignes peuvent être confidentiels, et un filtre négatif ne prouve pas leur innocuité. Le contrôle porte sur le contenu effectivement transmis, sa nécessité et le destinataire autorisé. |
+| C4 | Toute déduction reste « à confirmer » jusqu'au clic | **CODEX** | Confirmation avant toute déduction promue en préférence durable, consigne ou fait personnel ; permettre les résumés temporaires sourcés et les statistiques locales réversibles sans imposer un clic sur chaque observation. |
+| C5 | Mémoire hors sauvegarde automatique, export chiffré par le client | **CORRIGÉ** | Non en l'état. Sauvegarde automatique chiffrée vers une destination choisie par le client, avec récupération et restauration testées ; l'export manuel seul est insuffisant. Sauvegarde et effacement sont conçus ensemble : une restauration ne réintroduit jamais en silence des données oubliées ni un adaptateur supprimé. |
+| C6 | Proposer d'oublier un correspondant 3 ans après le dernier échange | **CODEX** | Définir les durées par finalité et catégorie, avec échéance effective ; les trois ans de la prospection commerciale ne constituent pas une règle universelle pour tous les correspondants. |
+| C7 | Entraînement local en option après mesure chez un pilote | **CORRIGÉ** | Plus tard seulement, après échec mesuré de mémoire + exemples + propositions ; exiger alors un gain sur des tâches réservées à l'évaluation et un coût de maintenance acceptable. |
+| C8 | Jamais de texte de Claude, GPT ou Codex dans l'entraînement local | **CODEX** (précision) | Exclure par défaut les sorties dont l'usage d'entraînement n'est pas établi, mais remplacer « jamais » par une règle par contrat et usage ; OpenAI prévoit certaines exceptions, et une correction humaine n'efface pas automatiquement les restrictions. |
+| C9 | Étape C réservée d'abord aux Mac Apple Silicon de 16 Go et plus | **CODEX** (précision) | Apple Silicon peut constituer le premier périmètre supporté, mais 16 Go reste un seuil candidat ; l'éligibilité dépend du modèle, de la mémoire disponible et d'un essai complet sur la machine. |
+| C10 | Couper l'adaptateur et le refaire sans la donnée oubliée | **VALIDÉ** | Oui : désactiver puis supprimer l'adaptateur concerné et ses checkpoints, purger les exemples dérivés, puis reconstruire depuis la base propre si le client accepte ; le laisser simplement désactivé ne réalise pas l'effacement. |
+| C11 | Phrase de passe facultative sur Mac, obligatoire sur Linux | **CODEX** (précision) | Décider selon le coffre réellement disponible, pas selon le seul OS : phrase de passe ou gestionnaire de clés adapté sans coffre fiable, aucun repli silencieux vers une clé insuffisamment protégée. |
+| C12 | +15 points de brouillons acceptés, -25 % de retouches | **VALIDÉ** | Oui, comme hypothèses de réussite et non comme promesses commerciales, avec référence initiale, définition des retouches et mesure des erreurs. |
