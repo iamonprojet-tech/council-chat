@@ -39,11 +39,13 @@ const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
+const MyDay = lazy(() => import("./components/MyDay.tsx").then((m) => ({ default: m.MyDay })));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { applyCliEvent, isCliEvent } from "./lib/cli_hooks_view.ts";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { NavDock, type NavId } from "./components/NavDock.tsx";
+import type { DayTarget } from "./lib/my_day.ts";
 import { SystemOverview } from "./components/SystemOverview.tsx";
 import { ActivityFeed, type ActivityEvent } from "./components/ActivityFeed.tsx";
 import { UsageChart } from "./components/UsageChart.tsx";
@@ -149,6 +151,21 @@ export function App(): React.ReactElement {
 
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
+  // Spec 019 — « Ma journée » n'apparaît que gate `day.screen.enabled` allumée ;
+  // relue en quittant Réglages, où elle se bascule.
+  const [dayEnabled, setDayEnabled] = useState(false);
+  const inSettings = activeNav === "settings";
+  useEffect(() => {
+    if (authState !== "authed" || inSettings) return;
+    void api.features.list().then((r) => {
+      if (r.ok) setDayEnabled(r.features.some((f) => f.key === "day.screen.enabled" && f.enabled));
+    }).catch(() => { /* gate illisible : l'écran reste masqué */ });
+  }, [authState, inSettings]);
+  const openDayTarget = (t: DayTarget): void => {
+    if (t.nav === "telegram") return;
+    if (t.conversation_id) void handleSelectConversation(t.conversation_id);
+    setActiveNav(t.nav);
+  };
   // Incrémenté pour redonner le focus au composer (création de conversation).
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
@@ -1359,6 +1376,7 @@ export function App(): React.ReactElement {
         )
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
       : activeNav === "workorders" ? (
@@ -1389,6 +1407,7 @@ export function App(): React.ReactElement {
       <>
         <ClaudeShell
           activeNav={activeNav}
+          showDay={dayEnabled}
           onSelectNav={(id) => setActiveNav(id)}
           alertCount={alerts.length}
           conversations={conversations}

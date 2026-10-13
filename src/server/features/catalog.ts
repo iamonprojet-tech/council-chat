@@ -1,6 +1,6 @@
 // Spec 021 — catalogue fermé des fonctions activables depuis l'écran Réglages.
 //
-// Seules ces 14 clés booléennes sont lisibles et modifiables par
+// Seules ces 15 clés booléennes sont lisibles et modifiables par
 // `/api/settings/features` : aucune écriture de clé arbitraire. L'état est lu par
 // la fonction que le code utilise vraiment, l'écriture stocke "true"/"false"
 // (accepté par tous ces lecteurs). Aucune valeur par défaut n'est changée.
@@ -123,6 +123,16 @@ const DEFS: readonly FeatureDef[] = [
     restart_required: false,
     requires: null,
     read: isWorkOrderPolicyEnabled,
+  },
+  {
+    key: "day.screen.enabled",
+    label: "Ma journée",
+    description:
+      "Ajoute l'écran « Ma journée » : ce qui attend votre validation, les travaux du jour et ceux à reprendre, lisibles en une minute. Aucune notification.",
+    group: "essentiel",
+    restart_required: false,
+    requires: null,
+    read: () => getSetting("day.screen.enabled") === "true",
   },
   {
     key: "engine.enabled",
