@@ -24,7 +24,6 @@ Liste des secrets actuellement consommés par boby :
 | `TELEGRAM_ALLOWED_CHAT_IDS`        | Recommandé  | chat_id autorisés (CSV) ; les autres chats sont ignorés | `getUpdates` après /start au bot             |
 | `TELEGRAM_ALLOWED_USER_IDS`        | Optionnel   | user_id autorisés à décider (approbations, /halt)       | `getUpdates` après /start au bot             |
 | `SLACK_BOT_TOKEN`                  | Optionnel   | Integration slack.post_message                          | api.slack.com → Apps → OAuth                 |
-| `PENNYLANE_API_KEY`                | Optionnel   | Integration pennylane.* (compta)                        | app.pennylane.com → API                      |
 | `FAL_KEY`                          | Optionnel   | Multimodal génération vidéo/image (PR-OMEGA-2)          | fal.ai/dashboard/keys                        |
 
 L'accès au cockpit ne passe par aucune variable d'environnement : le token de
