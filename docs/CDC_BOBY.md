@@ -5564,4 +5564,11 @@ production sans sauvegarde.
 
 ## Session 13-octobre (soir) : décisions sur la spec 020
 
-Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp partout si lécart
+Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp partout si l'écart avec MLX est de 2 points au plus, Windows via WSL2 d'abord, modèle téléchargé à l'activation, réponse seule désactivée par défaut, blocage si donnée personnelle détectée, vrais noms réinjectés localement, aucun journal client en v1, seuils validés, relecture juridique de la licence Gemma, bascule vers Qwen si Gemma échoue, clé de signature gardée par Bibi hors ligne).
+
+## Session 13-octobre (soir, suite) : décisions de Bibi sur les 46 questions A, B, C, D
+
+- 46 questions fermées (A environnement et interface, B logiciel à télécharger et mobile, C mémoire du client, D bureau), verdicts de Claude et de Codex. Bibi valide les 20 OUI communs, les corrections communes (vouvoiement par défaut avec tutoiement en réglage ; WSL2 pour les pilotes seulement ; sauvegarde automatique chiffrée de la mémoire vers une destination choisie par le client ; entraînement local plus tard, après échec mesuré), les positions et précisions de Codex sur A6, B7, C2-C4, C6, C8, C9, C11, D5, D6, D11, D12, D14, D17, D18.
+- Logiciel téléchargeable : Electron, installateur « serveur local + navigateur » d'abord, Node 24, comptes et certificats au nom d'une société, PWA d'abord et relais mobile plus tard (plan v3.4, §4-E, §13, §14.9).
+- Bureau (spec 023) : animation faite par nous ; chaque IA avec son nom, son logo et son job selon la mission ; événements Halloween, Noël, etc. activés et désactivables, sans son ; bureau du chef = bureau de l'utilisateur ; avatar personnalisé avec nos propres assets (sans copier Bitmoji) ; risque « logos des éditeurs » ajouté (chartes officielles, revue juridique, pastille de couleur + nom à défaut).
+- Versionnés : `docs/briefs/ETUDE_LOGICIEL_ET_MOBILE_2026-10-13.md` et `docs/briefs/research-2026-10-13/` (ENV_AGENTS, UI_UX, FUN_FIDELITE, CODEX_AVIS).
