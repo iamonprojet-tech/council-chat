@@ -1,6 +1,6 @@
 # 024 : Publication et planification sur les réseaux sociaux
 
-- **Statut** : draft (spec seule, aucun code avant revue ; publication réelle bloquée tant que le
+- **Statut** : draft, questions tranchées par Bibi le 13 octobre 2026 (spec seule, aucun code avant revue ; publication réelle bloquée tant que le
   courtier d'effets n'est pas testé et que les agréments des plateformes ne sont pas obtenus)
 - **Auteur** : mandat Bibi (session du 13 octobre 2026)
 - **Date** : 2026-10-13
@@ -45,9 +45,9 @@ acceptée, §3.2), et dit la vérité sur ce qui est en ligne.**
   mobile pilotée, ni identifiant ou mot de passe d'un réseau saisi dans boby (019 non-goals). Un
   réseau sans API de publication officielle accessible n'est pas proposé.
 - **Pas de publication publique sans accord à l'unité** (décision 019 m3, inchangée par cette
-  spec) : aucune règle permanente de publication n'est ouverte ici. La seule exception étudiée
-  (§3.6) est conditionnée à une nouvelle décision de Bibi qui modifierait m3, et ne serait de toute
-  façon pas ouverte avant GO-autonome.
+  spec) : aucune règle permanente de publication n'est ouverte ici (décision Bibi du
+  13 octobre 2026, question 2). Seule une **série finie** d'occurrences, chacune affichée et
+  approuvée explicitement, est permise dès le pilote (§2, §3.6).
 - **Pas de publicité payante** : ni création de campagne, ni « booster » une publication, ni
   dépense sur un compte publicitaire (capacité `monetary`). Les API publicitaires (Meta Marketing,
   LinkedIn Ads, TikTok Ads) restent hors périmètre.
@@ -329,6 +329,11 @@ Ce que boby fait :
 - **Récurrence** : une **série** (« chaque vendredi à 11 h 30 : le menu du jour ») est décrite par
   une expression cron à 5 champs réutilisant `routines/cron.ts` ; elle crée les occurrences en
   brouillon 14 jours à l'avance, chacune à remplir et à valider. Une série ne publie jamais seule.
+  **Série finie approuvée** (décision question 2, dès le pilote) : le client peut approuver d'avance
+  un nombre fini d'occurrences (date de fin obligatoire), chacune affichée en entier avec son média,
+  son texte et sa fenêtre, et signée par son propre objet d'approbation (§3.2) ; aucun contenu
+  variable (le texte et les médias de chaque occurrence sont fixés au moment de l'accord), aucune
+  règle permanente ; au-delà de la dernière occurrence approuvée, rien ne part.
 - **File d'attente** : par compte, des **créneaux** hebdomadaires (« mardi, jeudi, samedi
   18 h 30 ») ; « Ajouter à la file » place le contenu dans le prochain créneau libre ; réordonner la
   file redemande les accords des publications déplacées.
@@ -367,7 +372,7 @@ avec `refusee`, `expiree`, `suspendue` (arrêt d'urgence), `revoquee` (accord re
   horodatage. Expiration = fin de fenêtre.
 - **Fenêtre visible et acceptée** : l'écran de validation affiche en clair « Publication entre
   11 h 30 et 12 h 00 » (fenêtre `[T, T + 30 min]`), jamais une heure seule ; le geste de validation
-  vaut acceptation de cette fenêtre. Le calendrier, « Ma journée » et le rappel affichent la même
+  vaut acceptation de cette fenêtre. Le calendrier, « Ma journée » et le récapitulatif quotidien affichent la même
   fenêtre. Hors fenêtre, rien ne part (`expiree`).
 - **Aperçu exact** : l'approbateur voit chaque image ou la vidéo, le texte complet et l'apparence
   sur le réseau (maquette), sur téléphone (PWA) ou ordinateur. Telegram et push ne portent qu'une
@@ -377,8 +382,11 @@ avec `refusee`, `expiree`, `suspendue` (arrêt d'urgence), `revoquee` (accord re
   accord révoqué ou une gate coupée → refus, état `expiree` ou `revoquee`, notification. La
   vérification se fait **avant chaque appel** de la séquence (Instagram : création du conteneur
   puis publication).
-- **Révocation** : « Annuler » jusqu'au passage `en_vol` ; rappel push optionnel une heure avant
-  (question 9).
+- **Révocation** : « Annuler » jusqu'au passage `en_vol`.
+- **Suivi** (décision question 9) : pas de rappel systématique avant chaque publication ; un
+  **récapitulatif quotidien** des publications prévues (avec « Annuler » par publication) et des
+  **alertes d'exception** (échec, `incertaine`, `expiree`, compte déconnecté, quota saturé) ; un
+  rappel individuel avant une publication est une option que le client active.
 - **Approuver la semaine** : une liste où chaque publication est affichée en entier ; un geste
   final signe un objet distinct par publication (question 8). Aucune approbation ne couvre une
   publication non affichée.
@@ -411,13 +419,17 @@ avec `refusee`, `expiree`, `suspendue` (arrêt d'urgence), `revoquee` (accord re
 
 #### 3.4 Agréments à obtenir par l'éditeur
 
-Les API de publication exigent une application développeur. Proposition (question 3) : **une
+Les API de publication exigent une application développeur. Décision (question 3) : **une
 application par plateforme au nom de l'éditeur de boby**, et un **relais éditeur** qui (a) garde
 les secrets d'application et fait l'échange du code OAuth (un secret d'application ne peut pas
 être livré dans un logiciel installé chez le client), (b) sert, pour les plateformes qui
-téléchargent le média depuis une URL publique (Instagram, TikTok photo), une URL signée à courte
-durée (≤ 1 h) vers une copie chiffrée en transit, effacée dès la confirmation de publication.
-Le relais ne voit jamais les jetons d'accès des clients une fois l'échange fait.
+téléchargent le média depuis une URL publique (Instagram, TikTok photo), une URL signée vers une
+copie chiffrée en transit, effacée dès que la plateforme a fini de la traiter. La **durée de
+conservation** de cette copie et de l'URL suit le **traitement réel de chaque plateforme**
+(téléchargement immédiat ou différé, relecture), mesurée et documentée dans la PR de l'adaptateur,
+pas une durée fixe posée d'avance. De même, la règle « aucun jeton client conservé par le relais
+après l'échange » n'est retenue qu'une fois le **parcours de renouvellement** des jetons de chaque
+plateforme documenté (qui rafraîchit, avec quel secret).
 
 | Plateforme | Agrément | Pré-requis côté éditeur | État avant agrément | Délai |
 |---|---|---|---|---|
@@ -447,7 +459,8 @@ payant.
 
 #### 3.5 Validation par le client d'un community manager (agence)
 
-Phase tardive, gate `social.agency_review.enabled` OFF : le community manager envoie à son client
+Gate `social.agency_review.enabled` OFF ; **dès la première tranche de publication** si des
+community managers font partie du pilote (décision question 13) : le community manager envoie à son client
 un **lien de validation** (jeton aléatoire, usage unique par publication, expiration 7 jours,
 révocable) qui affiche l'aperçu exact et deux boutons « Valider » et « Demander une
 modification » (commentaire libre, UNTRUSTED). La validation du client final est enregistrée dans
@@ -475,25 +488,16 @@ chaque requête (jamais déduit du client web) :
 - **Tests** : chaque route et chaque requête du store est testée avec deux marques (aucune fuite
   en lecture, aucune écriture croisée).
 
-Si le pilote vise les agences, ce cloisonnement et l'approbation client (§3.5) sont avancés dans
-la première tranche de publication (question 13).
+Si le pilote inclut des community managers, ce cloisonnement et l'approbation client (§3.5) font
+partie de la première tranche de publication (décision question 13).
 
-#### 3.6 Règle permanente de publication (non ouverte, conditionnée à une décision de Bibi)
+#### 3.6 Règle permanente de publication : écartée
 
-La décision 019 m3 interdit toute règle permanente pour une publication publique. Le mandat de
-cette spec évoque une « règle permanente révocable après GO-autonome » : c'est une **modification
-de m3** que seul Bibi peut décider (question 2). Si elle est décidée, le périmètre maximal proposé
-est le suivant, gate `social.standing_rules.enabled` OFF, pas avant GO-autonome, après la
-vérification indépendante de 019 :
-
-- uniquement une **série récurrente** dont le gabarit, les médias (album approuvé, empreintes
-  listées) et le texte (champs de la fiche entreprise validée, comme 019 m5) sont fixés à
-  l'avance ; aucun texte libre généré, aucune image générée par IA, aucune mention de prix hors
-  grille publique, aucun lien externe ;
-- un seul compte, plafond par semaine, expiration ≤ 90 jours, révocable à tout moment ; le
-  courtier dérive une autorisation à usage unique par occurrence et journalise
-  `standing_rule.used` ;
-- notification après chaque publication avec « Supprimer » et « Révoquer la règle ».
+Décision de Bibi du 13 octobre 2026 (question 2) : **aucune règle permanente** de publication, m3
+reste inchangée. Le besoin des séries récurrentes est couvert dès le pilote par la **série finie
+d'occurrences explicitement approuvées** (§2) : chaque occurrence a son propre objet
+d'approbation (§3.2), son contenu fixé à l'accord, et la série a une date de fin. Aucun contenu
+variable, aucune génération au moment de publier, aucune reconduction automatique.
 
 ### 4. Statistiques et commentaires (lecture)
 
@@ -546,7 +550,12 @@ vérification indépendante de 019 :
 
 `dataPath("social")` : sources, rendus, vignettes, manifestes C2PA. Conservation : rendus d'une
 publication `publiee` gardés 90 jours puis supprimés (la source reste) ; brouillons abandonnés
-supprimés après 30 jours avec avertissement. Sauvegardes et export (spec 014) incluent le registre
+supprimés après 30 jours avec avertissement. **Données lues sur les plateformes** (décision
+question 11) : la durée de conservation est fixée **par plateforme et par catégorie de données**
+(commentaires et avis, données de tiers, statistiques par publication, agrégats), dans une table
+`social/retention.ts` qui cite les conditions de chaque API ; elle applique notamment les
+obligations YouTube de rafraîchissement, de suppression et de contrôle d'autorisation des données
+lues par l'API. Aucune durée uniforme n'est posée d'avance. Sauvegardes et export (spec 014) incluent le registre
 des droits. Aucun jeton dans les fichiers.
 
 #### 5.3 Quotas et coûts des API
@@ -554,9 +563,10 @@ des droits. Aucun jeton dans les fichiers.
 Module `social/quotas.ts` (pur, horloge injectée) : compteurs par compte et par application sur
 fenêtres glissantes, valeurs par réseau tirées de `formats.ts` ; refus local **avant** l'appel
 quand la limite serait dépassée ; lecture des en-têtes de quota renvoyés par les API quand ils
-existent ; 429 → attente exponentielle bornée à la fenêtre d'exécution. X : coût estimé affiché
-avant validation (0,015 $ ou 0,200 $ avec lien), plafond mensuel réglable, budget par fournisseur
-(spec 010).
+existent ; 429 → attente exponentielle bornée à la fenêtre d'exécution. X (décision question 6) :
+**option** activée selon la demande du client, **coût répercuté** sur sa facture, coût estimé
+affiché avant validation (0,015 $ ou 0,200 $ avec lien), **plafond** mensuel réglable et bloquant,
+budget par fournisseur (spec 010).
 
 #### 5.4 Erreurs, reprise et republication
 
@@ -728,7 +738,7 @@ ISC, BSD, Apache-2.0 ; MPL-2.0 en revue manuelle) et entre dans `THIRD_PARTY_NOT
 - [ ] **Anti-doublon** (`queue.test.ts`) : arrêt simulé à chaque frontière d'appel puis
       redémarrage, et deux files concurrentes sur la même base → au plus un appel de publication
       par accord ; une publication `en_vol` au redémarrage passe `incertaine`, jamais relancée.
-- [ ] **Fenêtre** : l'écran de validation, le calendrier et le rappel affichent la fenêtre
+- [ ] **Fenêtre** : l'écran de validation, le calendrier et le récapitulatif quotidien affichent la fenêtre
       `[T, T + 30 min]` (test de composant).
 - [ ] **Honnêteté** : publication TikTok d'une app non auditée → `publiee_privee` et texte « visible
       par vous seul tant que l'audit TikTok n'est pas obtenu » ; YouTube : l'état suit le
@@ -759,7 +769,6 @@ ISC, BSD, Apache-2.0 ; MPL-2.0 en revue manuelle) et entre dans `THIRD_PARTY_NOT
 | `social.insights.enabled`, `social.comments.enabled` | lectures |
 | `social.replies.enabled` | envoi de réponses approuvées |
 | `social.agency_review.enabled` | lien de validation agence |
-| `social.standing_rules.enabled` | n'existe que si Bibi modifie m3 (question 2) ; pas avant GO-autonome |
 
 ## Ordre de livraison (PR ≤ 400 lignes, tests compris, gates OFF à chaque étape)
 
@@ -777,7 +786,12 @@ commencer dès 019 PR 1).
 | 7 | `feat/social-calendar-ui` | `SocialCalendar.tsx`, `PostComposer.tsx`, widget « Ma journée » |
 | 8 | `feat/social-ai-label` | provenance IA depuis `media/`, C2PA, mention visible, journalisation |
 
-**Tranche B : publier** (après le courtier testé, 019 PR 7, et le relais éditeur).
+**Tranche B : publier** (après le courtier testé, 019 PR 7, et le relais éditeur). Ordre des
+réseaux (décision question 5) : Meta d'abord pour le pilote commerçants ; ensuite Google Business
+Profile (commerce local) ou LinkedIn (B2B) selon les clients pilotes et les accès obtenus ; les
+autres réseaux selon les pilotes. Les n° 13 à 17 ci-dessous ne fixent pas d'ordre universel. Si des
+community managers sont dans le pilote, le n° 22 entre dans cette tranche, avant la première
+publication réelle.
 
 | # | Branche | Contenu |
 |---|---|---|
@@ -789,7 +803,7 @@ commencer dès 019 PR 1).
 | 14 | `feat/social-gbp` | posts de fiche Google, avis en lecture |
 | 15 | `feat/social-tiktok` | mode photo et vidéo, interface TikTok imposée, états privés |
 | 16 | `feat/social-youtube` | Shorts, quota par projet |
-| 17 | `feat/social-pinterest` | épingles ; X ensuite seulement si la question 6 le décide |
+| 17 | `feat/social-pinterest` | épingles ; X en option selon la demande, coût répercuté et plafonné (question 6) |
 
 **Tranche C : mesurer et répondre.**
 
@@ -799,8 +813,7 @@ commencer dès 019 PR 1).
 | 19 | `feat/social-comments` | lecture, tri, brouillons de réponse, envoi à l'unité |
 | 20 | `feat/social-canva` | import par le MCP officiel Canva, puis Adobe |
 | 21 | `feat/social-bot-cm` | bot community manager (019 §3) branché sur ces outils |
-| 22 | `feat/social-agency-review` | lien de validation agence, cloisonnement par marque (§3.5 bis), revue de sécurité croisée ; avancé en tranche B si le pilote inclut des agences (question 13) |
-| 23 | `feat/social-standing-rule` | seulement si Bibi modifie m3, après GO-autonome et vérification indépendante |
+| 22 | `feat/social-agency-review` | lien de validation agence, cloisonnement par marque (§3.5 bis), revue de sécurité croisée ; en tranche B, avant la première publication réelle, si le pilote inclut des community managers (question 13) |
 
 Règles : au plus deux chantiers en parallèle (plan §5) ; revue Codex à chaque PR, croisée
 obligatoire pour OAuth, relais, approbation, lien agence et parsing des réponses d'API ; chaque
@@ -828,7 +841,7 @@ publication.
   de ses publications.
 - **Publication erronée** (mauvais compte, mauvaise heure, mauvaise image, faute) : *Parade* :
   aperçu exact par compte, empreinte vérifiée avant chaque appel, révocation jusqu'à l'envoi,
-  rappel une heure avant, suppression approuvée à l'unité, journal d'audit ; une publication n'est
+  récapitulatif quotidien et alertes d'exception, suppression approuvée à l'unité, journal d'audit ; une publication n'est
   jamais republiée automatiquement.
 - **Contenus IA** : mention oubliée, hypertrucage d'une personne réelle, média IA importé non
   déclaré, marquage effacé par le réencodage d'une plateforme. *Parade* : mention obligatoire non
@@ -843,7 +856,7 @@ publication.
   aucun jeton client conservé, revue de sécurité croisée, inscription dans la matrice des flux
   (spec 016) et dans le contrat de sous-traitance.
 - **Coûts** : X facturé à l'éditeur par publication, quotas d'application partagés. *Parade* : X en
-  dernier et seulement sur décision (question 6), plafond mensuel, compteurs globaux au relais.
+  option, coût répercuté au client et plafonné (question 6), compteurs globaux au relais.
 - **Instance éteinte** : une publication prévue ne part pas. *Parade* : exécution toujours
   disponible exigée pour toute offre qui vend la planification (prérequis en tête de spec : VPS ou
   hébergement UE, 019 m9) ; sur une instance non garantie, avertissement avant validation, état
@@ -861,25 +874,27 @@ publication.
 ## Questions pour Bibi
 
 Une ligne par question. La recommandation de Claude est celle de la spec, amendée là où l'audit
-Codex du 13 octobre 2026 a relevé une erreur factuelle vérifiée (mention « amendée »). La décision
-appartient à Bibi.
+Codex du 13 octobre 2026 a relevé une erreur factuelle vérifiée (mention « amendée »). **Décision
+de Bibi du 13 octobre 2026 : « donne raison à Codex »** sur toutes les questions ; la décision est
+l'avis de Codex, et OUI là où Claude et Codex étaient d'accord (Q1, Q7, Q8). Le corps de la spec
+est aligné sur ces décisions.
 
 | Q | Recommandation Claude | Avis Codex | Décision Bibi |
 |---|---|---|---|
-| 1. **Accord à l'unité** : garder m3 telle quelle, l'accord donné à l'avance pour une fenêtre précise comptant comme accord à l'unité | Oui | OUI : accord par publication finale, compte et horaire ; l'accord anticipé suffit, sans nouvelle confirmation au moment de publier | EN ATTENTE |
-| 2. **Exception future** : après GO-autonome, une règle permanente étroite pour les séries récurrentes à gabarit, photos et texte fixés (modifie m3) | Non pour l'instant, à rediscuter après les pilotes | AUTRE : autoriser dès le pilote une série finie d'occurrences explicitement approuvées, sans règle permanente ni contenu variable | EN ATTENTE |
-| 3. **Applications et relais** : applications développeur au nom de l'éditeur, relais qui garde les secrets et sert les images aux plateformes pendant moins d'une heure | Oui | AUTRE : oui aux applications et au relais, mais la durée de conservation doit suivre le traitement réel des plateformes ; « moins d'une heure » et « aucun jeton après échange » sont prématurés sans parcours de renouvellement documenté | EN ATTENTE |
-| 4. **Agréments tôt** | Amendée : démarches préparatoires dès la société et le site ; demandes d'accès de production seulement avec une démonstration fonctionnelle ; Google Business Profile par la fiche (plus de 60 jours) d'un client pilote géré, pas de fiche de l'éditeur sans examen d'éligibilité (§3.4) | AUTRE : préparer immédiatement, soumettre chaque dossier avec une démonstration fonctionnelle ; Google accepte la fiche d'un client géré active depuis plus de 60 jours | EN ATTENTE |
-| 5. **Ordre des réseaux** : Facebook et Instagram, puis LinkedIn, Google Business Profile, TikTok, YouTube Shorts, Pinterest | Oui | AUTRE : Meta d'abord pour le pilote commerçants ; ensuite Google Business Profile (commerce local) ou LinkedIn (B2B) selon les clients et accès obtenus ; aucun ordre universel | EN ATTENTE |
-| 6. **X** reporté après les pilotes (0,015 $ par publication, 0,20 $ avec lien, facturés à l'éditeur) | Oui | AUTRE : X optionnel selon la demande, coût répercuté et plafonné ; 30 publications avec lien = 6 $, hors lectures : insuffisant pour justifier seul un report | EN ATTENTE |
-| 7. **Musique** : rien par défaut ; bibliothèque à licence prouvée et musique du client avec attestation | Oui | OUI : en conservant la source et les conditions d'utilisation de la musique du client, car une attestation ne crée aucun droit | EN ATTENTE |
-| 8. **Approuver la semaine** d'un geste, chaque publication vue en entier et gardant son accord révocable | Oui | OUI : accord distinct par variante finale, invalidation des seules publications modifiées, choix explicites imposés par TikTok préservés | EN ATTENTE |
-| 9. **Rappel** une heure avant chaque publication, avec « Annuler » | Oui, désactivable | NON : pas de rappel systématique ; récapitulatif quotidien, alertes d'exception, rappel individuel activable | EN ATTENTE |
-| 10. **ffmpeg** | Amendée : ffmpeg préinstallé pour le pilote accompagné seulement ; avant la vente, distribution reproductible qualifiée (build complet, donc licence effective, et encodeurs) après avis du juriste sur les brevets (§5.1) | AUTRE : préinstallé pour le pilote accompagné, pas comme dépendance manuelle du produit grand public ; qualifier une distribution reproductible et ses encodeurs avant la vente | EN ATTENTE |
-| 11. **Conservation** : commentaires 90 jours, chiffres agrégés 2 ans | Oui | AUTRE : conservation par plateforme et catégorie de données, notamment face aux obligations YouTube de rafraîchissement, suppression et contrôle d'autorisation | EN ATTENTE |
-| 12. **Mentions IA** | Amendée : marquage lisible par machine jamais désactivable ; mention obligatoire (hypertrucage, mentions françaises applicables) non décochable ; mention éditoriale cochée par défaut, décochable et journalisée ; médias IA importés couverts (§1.6) | NON : une mention obligatoire ne doit pas être librement décochable ; distinguer marquage fournisseur, divulgation des hypertrucages, mentions françaises et préférence éditoriale | EN ATTENTE |
-| 13. **Agence** : lien de validation client en fin de chantier (tranche C) | Oui si le pilote vise les commerçants ; si le pilote inclut des agences, avancer l'approbation client et le cloisonnement par marque (§3.5 bis) | NON : si les community managers font partie du pilote, leur client doit pouvoir approuver dès la première tranche de publication | EN ATTENTE |
-| 14. **Postiz** | Amendée : ni copie ni intégration dans le cœur fermé ; un service séparé respectant l'AGPL reste à comparer au coût des adaptateurs maison, à condition qu'il ne publie jamais lui-même hors du courtier (§6) | AUTRE : aucun copier-coller AGPL dans le cœur fermé, mais ne pas décider de tout réécrire sur ce seul motif ; comparer un service réellement indépendant respectant l'AGPL | EN ATTENTE |
+| 1. **Accord à l'unité** : garder m3 telle quelle, l'accord donné à l'avance pour une fenêtre précise comptant comme accord à l'unité | Oui | OUI : accord par publication finale, compte et horaire ; l'accord anticipé suffit, sans nouvelle confirmation au moment de publier | OUI |
+| 2. **Exception future** : après GO-autonome, une règle permanente étroite pour les séries récurrentes à gabarit, photos et texte fixés (modifie m3) | Non pour l'instant, à rediscuter après les pilotes | AUTRE : autoriser dès le pilote une série finie d'occurrences explicitement approuvées, sans règle permanente ni contenu variable | Avis Codex : série finie d'occurrences explicitement approuvées autorisée dès le pilote ; aucune règle permanente, aucun contenu variable (§2, §3.6) |
+| 3. **Applications et relais** : applications développeur au nom de l'éditeur, relais qui garde les secrets et sert les images aux plateformes pendant moins d'une heure | Oui | AUTRE : oui aux applications et au relais, mais la durée de conservation doit suivre le traitement réel des plateformes ; « moins d'une heure » et « aucun jeton après échange » sont prématurés sans parcours de renouvellement documenté | Avis Codex : applications et relais oui ; durée de conservation du relais selon le traitement réel des plateformes ; conservation des jetons fixée avec le parcours de renouvellement documenté (§3.4) |
+| 4. **Agréments tôt** | Amendée : démarches préparatoires dès la société et le site ; demandes d'accès de production seulement avec une démonstration fonctionnelle ; Google Business Profile par la fiche (plus de 60 jours) d'un client pilote géré, pas de fiche de l'éditeur sans examen d'éligibilité (§3.4) | AUTRE : préparer immédiatement, soumettre chaque dossier avec une démonstration fonctionnelle ; Google accepte la fiche d'un client géré active depuis plus de 60 jours | Avis Codex : préparer immédiatement, soumettre chaque dossier avec une démonstration fonctionnelle ; Google par la fiche d'un client géré active depuis plus de 60 jours (§3.4) |
+| 5. **Ordre des réseaux** : Facebook et Instagram, puis LinkedIn, Google Business Profile, TikTok, YouTube Shorts, Pinterest | Oui | AUTRE : Meta d'abord pour le pilote commerçants ; ensuite Google Business Profile (commerce local) ou LinkedIn (B2B) selon les clients et accès obtenus ; aucun ordre universel | Avis Codex : Meta d'abord pour le pilote commerçants, puis Google Business Profile ou LinkedIn selon les clients et accès obtenus ; aucun ordre universel (ordre de livraison) |
+| 6. **X** reporté après les pilotes (0,015 $ par publication, 0,20 $ avec lien, facturés à l'éditeur) | Oui | AUTRE : X optionnel selon la demande, coût répercuté et plafonné ; 30 publications avec lien = 6 $, hors lectures : insuffisant pour justifier seul un report | Avis Codex : X optionnel selon la demande, coût répercuté au client et plafonné (§5.3) |
+| 7. **Musique** : rien par défaut ; bibliothèque à licence prouvée et musique du client avec attestation | Oui | OUI : en conservant la source et les conditions d'utilisation de la musique du client, car une attestation ne crée aucun droit | OUI |
+| 8. **Approuver la semaine** d'un geste, chaque publication vue en entier et gardant son accord révocable | Oui | OUI : accord distinct par variante finale, invalidation des seules publications modifiées, choix explicites imposés par TikTok préservés | OUI |
+| 9. **Rappel** une heure avant chaque publication, avec « Annuler » | Oui, désactivable | NON : pas de rappel systématique ; récapitulatif quotidien, alertes d'exception, rappel individuel activable | Avis Codex : pas de rappel systématique ; récapitulatif quotidien et alertes d'exception, rappel individuel activable en option (§3.2) |
+| 10. **ffmpeg** | Amendée : ffmpeg préinstallé pour le pilote accompagné seulement ; avant la vente, distribution reproductible qualifiée (build complet, donc licence effective, et encodeurs) après avis du juriste sur les brevets (§5.1) | AUTRE : préinstallé pour le pilote accompagné, pas comme dépendance manuelle du produit grand public ; qualifier une distribution reproductible et ses encodeurs avant la vente | Avis Codex : préinstallé pour le pilote accompagné seulement ; distribution reproductible et encodeurs qualifiés avant la vente (§5.1) |
+| 11. **Conservation** : commentaires 90 jours, chiffres agrégés 2 ans | Oui | AUTRE : conservation par plateforme et catégorie de données, notamment face aux obligations YouTube de rafraîchissement, suppression et contrôle d'autorisation | Avis Codex : conservation par plateforme et par catégorie de données, obligations YouTube comprises (§5.2) |
+| 12. **Mentions IA** | Amendée : marquage lisible par machine jamais désactivable ; mention obligatoire (hypertrucage, mentions françaises applicables) non décochable ; mention éditoriale cochée par défaut, décochable et journalisée ; médias IA importés couverts (§1.6) | NON : une mention obligatoire ne doit pas être librement décochable ; distinguer marquage fournisseur, divulgation des hypertrucages, mentions françaises et préférence éditoriale | Avis Codex : mention obligatoire non décochable ; marquage fournisseur, hypertrucages, mentions françaises et préférence éditoriale distingués (§1.6) |
+| 13. **Agence** : lien de validation client en fin de chantier (tranche C) | Oui si le pilote vise les commerçants ; si le pilote inclut des agences, avancer l'approbation client et le cloisonnement par marque (§3.5 bis) | NON : si les community managers font partie du pilote, leur client doit pouvoir approuver dès la première tranche de publication | Avis Codex : si les community managers sont dans le pilote, validation par leur client dès la première tranche de publication (§3.5) |
+| 14. **Postiz** | Amendée : ni copie ni intégration dans le cœur fermé ; un service séparé respectant l'AGPL reste à comparer au coût des adaptateurs maison, à condition qu'il ne publie jamais lui-même hors du courtier (§6) | AUTRE : aucun copier-coller AGPL dans le cœur fermé, mais ne pas décider de tout réécrire sur ce seul motif ; comparer un service réellement indépendant respectant l'AGPL | Avis Codex : aucun copier-coller AGPL dans le cœur fermé, pas de réécriture décidée sur ce seul motif ; service indépendant respectant l'AGPL à comparer (§6) |
 
 ## Audit Codex du 13 octobre 2026
 
@@ -900,6 +915,7 @@ Chaque point factuel a été revérifié par Claude sur la source officielle cit
 | 9 | FFmpeg : LGPL ou GPL selon le build complet ; préinstallé pour le pilote, pas pour le grand public ; « 0 $ » trompeur | ffmpeg.org/legal.html | Appliqué : §1.4, §5.1, §6, question 10 |
 | 10 | Trous de conception : exécution toujours disponible, anti-doublon transactionnel et tests de crash, réconciliation par identifiants réseau, fenêtre visible, tests de rendu obligatoires en qualification, flux vers les fournisseurs IA, cloisonnement par marque | revue de conception, sans source externe | Appliqué : en-tête, Goal, Constraints, §3.2, §3.5 bis, §5.4, §5.5, Acceptance, Risques |
 
-Points de Codex non traités comme corrections factuelles (décisions produit laissées à Bibi dans
-le tableau des questions) : Q2, Q3, Q5, Q6, Q9, Q11, Q13. Limite signalée par Codex et non levée
+Points de Codex non traités comme corrections factuelles (décisions produit) : Q2, Q3, Q5, Q6,
+Q9, Q11, Q13 ; tranchés par Bibi le 13 octobre 2026 en faveur de Codex et appliqués dans le corps
+(§2, §3.2, §3.4, §3.5, §3.6, §5.2, §5.3, gates, ordre de livraison, risques). Limite signalée par Codex et non levée
 ici : procédure d'agrément Meta et quota Instagram « 50 ou 100 » non revérifiés.
