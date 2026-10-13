@@ -88,6 +88,50 @@ describe("arrêt d'urgence de l'autonomie", () => {
     }
   });
 
+  it("garde l'action confirmée même si le polling voit l'état changer", async () => {
+    const bodies = [];
+    let loseResponse = true;
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (target) => {
+        await target.clock.install();
+        await target.route("**/api/autonomy/halt", async (route) => {
+          bodies.push(route.request().postDataJSON());
+          const response = await route.fetch();
+          if (loseResponse) {
+            // Arrêt appliqué côté serveur, mais réponse perdue pour le client.
+            loseResponse = false;
+            return route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "réponse perdue" }) });
+          }
+          return route.fulfill({ response });
+        });
+      },
+    });
+    try {
+      await page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" }).click();
+      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await dialog.getByRole("alert").filter({ hasText: "réponse perdue" }).waitFor();
+      assert.equal(await haltedOnServer(page), true);
+
+      // Le polling relit « halted: true » : le dialogue ouvert ne doit pas
+      // basculer en « lever l'arrêt ».
+      await page.clock.runFor(31_000);
+      await page.waitForTimeout(300);
+      assert.equal(await dialog.count(), 1);
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await dialog.waitFor({ state: "detached" });
+      assert.deepEqual(bodies, [{ halt: true }, { halt: true }]);
+      assert.equal(await haltedOnServer(page), true);
+    } finally {
+      await page.evaluate(() => fetch("/api/autonomy/halt", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ halt: false }),
+      }));
+      await ctx.close();
+    }
+  });
+
   it("affiche l'échec serveur dans le dialogue sans fermer", async () => {
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (target) => {
