@@ -10,6 +10,11 @@ export type ExecutionState =
 
 export const AUTHORIZATION_TYPES = ["individuelle", "programmee", "derivee"] as const;
 export type AuthorizationType = (typeof AUTHORIZATION_TYPES)[number];
+/** Vocabulaire unique des motifs (§3.3) : `refusal_code`, `status_reason` et audit. */
+export const REASON_CODES = ["cible_modifiee", "signature", "enveloppe", "expiree", "halt", "gate", "epoque", "compte_change",
+  "deja_fait", "deja_fait_par_un_tiers", "texte_refuse", "instance", "restauration", "arret_avant_appel", "reponse_perdue",
+  "refus_service", "quota", "bail_perdu", "simulation", "regle_invalide", "workflow_non_qualifie"] as const;
+export type ReasonCode = (typeof REASON_CODES)[number];
 
 const EFFECT_TRANSITIONS: Record<EffectStatus, readonly EffectStatus[]> = {
   proposee: ["approuvee", "refusee", "supersedee", "expiree", "perimee"],
