@@ -1,6 +1,6 @@
 // Spec 021 — catalogue fermé des fonctions activables depuis l'écran Réglages.
 //
-// Seules ces 13 clés booléennes sont lisibles et modifiables par
+// Seules ces 14 clés booléennes sont lisibles et modifiables par
 // `/api/settings/features` : aucune écriture de clé arbitraire. L'état est lu par
 // la fonction que le code utilise vraiment, l'écriture stocke "true"/"false"
 // (accepté par tous ces lecteurs). Aucune valeur par défaut n'est changée.
@@ -15,6 +15,7 @@ import { isAnswerGroundingEnabled } from "../council/answer_grounding.ts";
 import { isCliHooksEnabled, isCliHooksEnforce } from "../cli_hooks/config.ts";
 import { getGuardSettings } from "../guard/config.ts";
 import { isCyberModeEnabled } from "../prompts/cyber_context.ts";
+import { isWorkOrderPolicyEnabled } from "../policy/workorder_audit.ts";
 
 export type FeatureGroup = "essentiel" | "avance";
 
@@ -112,6 +113,16 @@ const DEFS: readonly FeatureDef[] = [
     restart_required: false,
     requires: null,
     read: isCliHooksEnabled,
+  },
+  {
+    key: "workorder.policy.enabled",
+    label: "Avis de la politique de sécurité",
+    description:
+      "Quand tu approuves un ordre de travail, boby le compare à sa politique de sécurité et note l'avis dans le journal. Ne bloque rien : ta décision reste celle qui compte.",
+    group: "essentiel",
+    restart_required: false,
+    requires: null,
+    read: isWorkOrderPolicyEnabled,
   },
   {
     key: "engine.enabled",

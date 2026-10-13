@@ -5,8 +5,8 @@ existe de quatre sortes, selon l'endroit où on la change.
 
 ## Quatre façons de changer un réglage
 
-**1. Dans l'interface.** Réglages, page Mémoire ou onglet Routines (colonne « Où » du
-tableau).
+**1. Dans l'interface.** Réglages (dont la section Fonctions), page Mémoire ou onglet
+Routines (colonne « Où » du tableau).
 
 **2. Par l'API.** Se connecter une fois, puis appeler la route :
 
@@ -53,20 +53,20 @@ redémarrer le serveur.
 | `skills.enabled` | Injection des skills dans les prompts | Page Mémoire, ou `POST /api/skills/settings` |
 | `skills.agent_write.enabled` | Les IA peuvent écrire des skills | idem |
 | `skills.auto_archive.enabled` | Archivage automatique des skills | idem |
-| `cli_hooks.enabled` | Événements du CLI Claude vers le cockpit | `POST /api/cli-hooks/settings` |
+| `cli_hooks.enabled` | Événements du CLI Claude vers le cockpit | Réglages → Fonctions, ou `POST /api/cli-hooks/settings` |
 | `cli_hooks.enforce` | Refus d'outils par les hooks | idem |
-| `guard.hard_stop` | Le garde-fou peut arrêter un run | `POST /api/settings/guard {"hard_stop": true}` |
-| `cyber_mode.enabled` | Contexte cybersécurité dans le prompt | `POST /api/settings/cyber-mode` |
-| `engine.enabled` | Mode Projet, missions | Base |
-| `engine.plan_approval.enabled` | Pause après le plan d'une mission | Base |
-| `engine.telegram.enabled` | Les tâches Telegram partent au moteur | Base |
-| `agentic.loop.enabled` | Mode Agentique, runs agentiques | Base |
-| `autonomy.daemon.enabled` | Démon d'autonomie (redémarrage) | Base |
-| `council.fast_pool.enabled` | Council réduit à un sous-groupe rapide | Base |
-| `workorder.policy.enabled` | Verdict consultatif du Policy Engine à l'approbation d'un ordre de travail, écrit dans l'audit (ne bloque rien) | Base |
-| `council.chatham_house.enabled` | Débat anonymisé | Base |
-| `brain.router.enabled` | Routage par IA en mode boby | Base |
-| `answer.search_grounding.enabled` | Recherche web avant le council | Base |
+| `guard.hard_stop` | Le garde-fou peut arrêter un run | Réglages → Fonctions, ou `POST /api/settings/guard {"hard_stop": true}` |
+| `cyber_mode.enabled` | Contexte cybersécurité dans le prompt | Réglages → Fonctions, ou `POST /api/settings/cyber-mode` |
+| `engine.enabled` | Mode Projet, missions | Réglages → Fonctions |
+| `engine.plan_approval.enabled` | Pause après le plan d'une mission | Réglages → Fonctions |
+| `engine.telegram.enabled` | Les tâches Telegram partent au moteur | Réglages → Fonctions |
+| `agentic.loop.enabled` | Mode Agentique, runs agentiques | Réglages → Fonctions |
+| `autonomy.daemon.enabled` | Démon d'autonomie (redémarrage) | Réglages → Fonctions |
+| `council.fast_pool.enabled` | Council réduit à un sous-groupe rapide | Réglages → Fonctions |
+| `workorder.policy.enabled` | « Avis de la politique de sécurité » : à l'approbation d'un ordre de travail, l'avis du Policy Engine est écrit dans le journal d'audit (ne bloque rien) | Réglages → Fonctions |
+| `council.chatham_house.enabled` | Débat anonymisé | Réglages → Fonctions |
+| `brain.router.enabled` | Routage par IA en mode boby | Réglages → Fonctions |
+| `answer.search_grounding.enabled` | Recherche web avant le council | Réglages → Fonctions |
 | `oauth.allow_localhost` | OAuth sans URL publique (débogage) | Base |
 | `TELEGRAM_BOT_TOKEN` + `TELEGRAM_ALLOWED_CHAT_IDS` | Bot Telegram | Environnement |
 | `BOBY_TERMINAL_ENABLED=1` | Terminal intégré | Environnement |
@@ -96,6 +96,7 @@ redémarrer le serveur.
 
 ## Ce que montre l'écran Réglages
 
-Mes IA (connexion Codex), Council (membres, tests, kill switch), Serveurs MCP, Questions à
-l'humain, Exécutant (dossiers autorisés), Session, Vérification croisée, Affichage des
-pensées, Notifications mobile.
+Fonctions (les 14 interrupteurs marqués « Réglages → Fonctions » ci-dessus, en deux groupes :
+Essentiel, et Avancé qui demande confirmation), Mes IA (connexion Codex), Council (membres,
+tests, kill switch), Serveurs MCP, Questions à l'humain, Exécutant (dossiers autorisés),
+Session, Vérification croisée, Affichage des pensées, Notifications mobile.
