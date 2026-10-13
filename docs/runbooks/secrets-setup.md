@@ -12,7 +12,6 @@ Liste des secrets actuellement consommés par boby :
 | Variable                           | Obligatoire | Usage                                                   | Génération                                   |
 |------------------------------------|-------------|---------------------------------------------------------|----------------------------------------------|
 | `BOBY_GATEWAY_KEY`                 | **OUI (prod)** | Master AES-256-GCM pour le coffre credentials gateway   | `openssl rand -hex 32`                       |
-| `BOBY_PASSWORD_HASH`               | OUI         | Hash bcrypt du mot de passe UI (1 user)                 | Voir docs/runbooks/auth-setup.md             |
 | `OPENROUTER_API_KEY`               | OUI         | Clé OpenRouter pour pool council (GPT/Claude/Gemini/etc.) | openrouter.ai → Keys → Create               |
 | `ANTHROPIC_API_KEY`                | Optionnel   | Override pour CLI Claude headless (sinon login CLI)     | console.anthropic.com → API Keys             |
 | `OPENAI_API_KEY`                   | Optionnel   | Override pour CLI Codex headless                        | platform.openai.com → API keys               |
@@ -22,10 +21,16 @@ Liste des secrets actuellement consommés par boby :
 | `PERPLEXITY_API_KEY`               | Recommandé  | Tool gateway adapter perplexity.search (v0.90.0+)       | perplexity.ai/settings/api                   |
 | `COMPOSIO_API_KEY`                 | Recommandé  | Tool gateway adapter composio_github                    | composio.dev                                 |
 | `TELEGRAM_BOT_TOKEN`               | Recommandé  | Notifications + integration telegram.send_message       | @BotFather sur Telegram                      |
-| `TELEGRAM_DEFAULT_CHAT_ID`         | Recommandé  | Chat ID par défaut pour notifications (Bibi)            | `getUpdates` après /start au bot             |
+| `TELEGRAM_ALLOWED_CHAT_IDS`        | Recommandé  | chat_id autorisés (CSV) ; les autres chats sont ignorés | `getUpdates` après /start au bot             |
+| `TELEGRAM_ALLOWED_USER_IDS`        | Optionnel   | user_id autorisés à décider (approbations, /halt)       | `getUpdates` après /start au bot             |
 | `SLACK_BOT_TOKEN`                  | Optionnel   | Integration slack.post_message                          | api.slack.com → Apps → OAuth                 |
 | `PENNYLANE_API_KEY`                | Optionnel   | Integration pennylane.* (compta)                        | app.pennylane.com → API                      |
 | `FAL_KEY`                          | Optionnel   | Multimodal génération vidéo/image (PR-OMEGA-2)          | fal.ai/dashboard/keys                        |
+
+L'accès au cockpit ne passe par aucune variable d'environnement : le token de
+connexion est généré au premier boot et conservé dans le Keychain (macOS) ou
+dans `~/.config/council-chat/secrets.json` (Linux, mode 0600). Pour en émettre
+un nouveau : `npm run rotate-token` sur le serveur.
 
 ## Procédure setup en prod (VPS)
 
@@ -56,7 +61,7 @@ doppler secrets set OPENROUTER_API_KEY=sk-or-v1-...   --config prd
 doppler secrets set TAVILY_API_KEY=tvly-...           --config prd
 doppler secrets set PERPLEXITY_API_KEY=pplx-...       --config prd
 doppler secrets set TELEGRAM_BOT_TOKEN=12345:AAA...   --config prd
-doppler secrets set TELEGRAM_DEFAULT_CHAT_ID=<id>     --config prd
+doppler secrets set TELEGRAM_ALLOWED_CHAT_IDS=<id>    --config prd
 # … etc.
 ```
 
