@@ -72,6 +72,10 @@ it("présence sans marqueur : preuve par l'identifiant reçu, indice sinon, abse
   assert.equal((await K.presence(p, t, at, gh({ pages: [ok([comment(5, 42)])] }).read) as { attribution: string }).attribution, "indice");
   assert.deepEqual(await K.presence(p, t, at, gh({ pages: [full, ok([])] }).read), { kind: "absence_observee" });
   assert.deepEqual(await K.presence(p, t, at, gh({ pages: [full, { status: 502, headers: {} }] }).read), { kind: "inconnu" });
+  const seen = ok([comment(5, 42), ...Array.from({ length: 99 }, (_, i) => comment(100 + i, 7))]); // indice lu, puis page illisible
+  for (const next of [{ status: 502, headers: {} }, ok([{}])]) {
+    assert.equal((await K.presence(p, t, at, gh({ pages: [seen, next] }).read) as { attribution: string }).attribution, "indice");
+  }
   for (const bad of [{}, null, { ...comment(5, 42), created_at: "bad" }, { ...comment(5, 42), user: null }, { ...comment(5, 7), body: 1 }]) {
     assert.deepEqual(await K.presence(p, t, at, gh({ pages: [ok([bad])] }).read), { kind: "inconnu" }); // illisible ≠ absent
   }

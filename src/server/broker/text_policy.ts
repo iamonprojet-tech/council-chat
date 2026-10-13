@@ -56,7 +56,7 @@ function scan(text: string, add: (level: TextFinding["level"], code: string, det
     else add("alerte", "lien", host[1].toLowerCase());
     if (host?.[1].split(".").some((part) => /^xn--/i.test(part))) add("alerte", "confusable");
   }
-  for (const m of text.matchAll(/(?:^|[^\w`@/.-])@([A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9_.-]+)?)/g)) add("alerte", "mention", `@${m[1]}`);
+  for (const m of text.matchAll(/(?<![A-Za-z0-9])@([A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9_.-]+)?)/g)) add("alerte", "mention", `@${m[1]}`);
   for (const m of text.matchAll(/(?:^|[^\w/.-])([A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+)/g)) add("alerte", "reference_externe", m[1]);
   if (CONFUSABLE.test(text)) add("alerte", "confusable");
 }

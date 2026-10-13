@@ -51,6 +51,7 @@ it("T-INJ-5 : lien dont le texte montre un autre domaine → domaine réel affic
     "lien_trompeur b.example (texte : a.example)", "lien_trompeur evil.example (texte : github.com)", "mention @bibi",
     "mention @org/team", "reference_externe o/r#12"]);
   assert.deepEqual(alerts("[x](https://xn--pple-43d.com)").map((f) => f.code), ["lien", "confusable"]);
+  assert.deepEqual(alerts("_@bibi_ et *@org/team*").map((f) => f.detail), ["@bibi", "@org/team"]); // mentions en italique
   assert.deepEqual(alerts("a".repeat(2_001)).map((f) => f.code), ["long"]);
   for (const t of ["[[github.com] ici](https://evil.example)", "[github\\.com](https://evil.example/)"]) {
     assert.ok(alerts(t).some((f) => f.detail === "evil.example (texte : github.com)"), t);
