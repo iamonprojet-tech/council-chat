@@ -4,7 +4,7 @@
   réservé de la section « Banc réservé »)
 - **Auteur** : mandat Bibi (session du 13 octobre 2026), avis Codex du même jour appliqué
 - **Date** : 2026-10-13
-- **Lien PR** : <à remplir au merge>
+- **Lien PR** : #206 (spec), décisions de Bibi inscrites par la PR suivante
 - **Supersedes** : aucune. Détaille le §4-G du plan (`docs/PLAN_ATTAQUE_BOBY_2026-2027.md`,
   v3.3, PR #204) ; réutilise le contexte d'egress de la spec 010 et les profils de la spec 016
   quand ils seront livrés.
@@ -499,7 +499,8 @@ l'objet d'une spec ou d'un avenant séparé.
 
 ## Questions fermées pour Bibi
 
-Chaque question appelle oui ou non ; la recommandation est indiquée.
+**Décision de Bibi (13 octobre 2026) : OUI aux 11 questions.** Elles valent décision ;
+les textes ci-dessous sont conservés pour mémoire.
 
 1. **Mac** : si, sur le banc réservé, llama.cpp fait au plus 2 points de moins que MLX, prend-on
    llama.cpp partout pour n'avoir qu'un seul fichier de modèle à vérifier ? *Recommandé : oui.*
