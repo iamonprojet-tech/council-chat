@@ -1,7 +1,6 @@
-// Spec 019 PR 2 — installation d'un pack : chaque skill passe le scan de la spec 009
-// AVANT toute écriture, puis est posée si absente et activée par ce geste humain.
-// Idempotent. La désinstallation archive (jamais de suppression, spec 009) ce que
-// le pack a activé et qui n'a pas été modifié depuis ; le reste est listé.
+// Spec 019 PR 2 — installation idempotente : chaque skill passe le scan de la spec 009 AVANT toute écriture,
+// est posée si absente et activée par ce geste humain. La désinstallation archive (spec 009 : jamais de
+// suppression) ce que le pack a activé et qui n'a pas bougé ; le reste est listé.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -22,10 +21,7 @@ interface Installation {
   skills: Record<string, { sha: string; activee: boolean }>;
 }
 
-export interface Conservee {
-  name: string;
-  raison: string;
-}
+export interface Conservee { name: string; raison: string }
 
 /** Empreinte du dossier installé : SKILL.md et chaque référence (nom et contenu). */
 function empreinteDossier(name: string): string | null {
@@ -54,36 +50,35 @@ export function installerPack(
     valides.push(v.skill);
   }
   const avant = lireInstallation(pack.id);
-  const rec: Installation = { version: pack.version, installe_le: new Date().toISOString(), skills: {} };
+  // Le suivi antérieur est repris, et enregistré même si une écriture échoue en cours de route :
+  // une skill activée par le pack reste attribuée au pack (et retirée à la désinstallation).
+  const rec: Installation = { version: pack.version, installe_le: new Date().toISOString(), skills: { ...avant?.skills } };
   const activees: string[] = [];
   const conservees: Conservee[] = [];
-  // Skill laissée telle quelle : son suivi antérieur est gardé pour la désinstallation.
-  const garder = (name: string, raison: string) => {
-    conservees.push({ name, raison });
-    if (avant?.skills[name]) rec.skills[name] = avant.skills[name];
-  };
-  for (const v of valides) {
-    // La bibliothèque ne livre que SKILL.md : sans référence, l'empreinte du dossier vaut celle
-    // du fichier. Tout écart (fichier ou références) est une personnalisation, jamais écrasée.
-    const local = empreinteDossier(v.name);
-    if (local !== null && local !== v.contentSha256) {
-      garder(v.name, "modifiée localement (fichier ou références), non écrasée");
-      continue;
-    }
-    if (local === null) writeSkillFile(v.name, v.raw);
-    upsertSkill(v, { createdBy: "user", detail: `pack:${pack.id}` });
-    const dejaPack = avant?.skills[v.name]?.activee === true;
-    if (getSkill(v.name)?.status !== "active") {
-      const r = activateSkill(v.name, { actor: "user" });
-      if (!r.ok) {
-        garder(v.name, r.error);
+  try {
+    for (const v of valides) {
+      // La bibliothèque ne livre que SKILL.md : sans référence, l'empreinte du dossier vaut celle
+      // du fichier. Tout écart (fichier ou références) est une personnalisation, jamais écrasée.
+      const local = empreinteDossier(v.name);
+      if (local !== null && local !== v.contentSha256) {
+        conservees.push({ name: v.name, raison: "modifiée localement (fichier ou références), non écrasée" });
         continue;
       }
-      activees.push(v.name);
+      if (local === null) writeSkillFile(v.name, v.raw);
+      upsertSkill(v, { createdBy: "user", detail: `pack:${pack.id}` });
+      if (getSkill(v.name)?.status !== "active") {
+        const r = activateSkill(v.name, { actor: "user" });
+        if (!r.ok) {
+          conservees.push({ name: v.name, raison: r.error });
+          continue;
+        }
+        activees.push(v.name);
+      }
+      rec.skills[v.name] = { sha: v.contentSha256, activee: avant?.skills[v.name]?.activee === true || activees.includes(v.name) };
     }
-    rec.skills[v.name] = { sha: v.contentSha256, activee: dejaPack || activees.includes(v.name) };
+  } finally {
+    setSetting(PREFIXE + pack.id, JSON.stringify(rec));
   }
-  setSetting(PREFIXE + pack.id, JSON.stringify(rec));
   insertAuditEvent("pack.install", "user", { id: pack.id, version: pack.version, activees, conservees });
   return { ok: true, activees, conservees };
 }
