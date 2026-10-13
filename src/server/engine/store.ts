@@ -45,6 +45,9 @@ export interface EngineRunRow {
   /** SELF_EVOLUTION_INTAKE_V1 — 'audit' | 'evolution' pour boby-self, sinon 'engine'. */
   mode: EngineRunMode;
   error: string | null;
+  /** Spec 007 — palier du garde-fou de mission (null : jamais évalué / run antérieur). */
+  guard_level: string | null;
+  guard_reason: string | null;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -65,6 +68,8 @@ interface DbEngineRun {
   test_mode: number;
   mode: string;
   error: string | null;
+  guard_level: string | null;
+  guard_reason: string | null;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -107,6 +112,8 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     test_mode: r.test_mode === 1,
     mode: asMode(r.mode),
     error: r.error,
+    guard_level: r.guard_level ?? null,
+    guard_reason: r.guard_reason ?? null,
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -235,6 +242,7 @@ export function countActiveForConversation(conversation_id: string): number {
 const ALLOWED_FIELDS: ReadonlySet<string> = new Set([
   "project_id", "status", "phase", "workflow_plan_id", "agentic_run_id",
   "patch_proposal_id", "confirm_id", "error", "finished_at",
+  "guard_level", "guard_reason",
 ]);
 
 export function updateEngineRun(
@@ -249,6 +257,8 @@ export function updateEngineRun(
     confirm_id: string | null;
     error: string | null;
     finished_at: string | null;
+    guard_level: string | null;
+    guard_reason: string | null;
   }>,
 ): void {
   const sets: string[] = [];

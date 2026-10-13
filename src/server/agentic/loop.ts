@@ -20,8 +20,9 @@
 //   - cap itérations + cap total tool_calls + AbortSignal respecté.
 //   - safety/ reste VERROUILLÉ : on ne fait que consommer detect().
 
+import { randomUUID } from "node:crypto";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
-import { getEntry } from "../mcp/gateway/tools_registry.ts";
+import { getEntry, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
 import {
   consumeApprovedConfirm,
   createPendingConfirm,
@@ -47,6 +48,9 @@ import { goalFingerprint } from "../audit_goal.ts";
 import { renderBoundedToolResult } from "./tool_result_window.ts";
 import { redactText } from "../redact.ts";
 import type { RunToolResults } from "./tool_result_store.ts";
+import { RunGuard, runCostLedger, type GuardLevel } from "../guard/run_guard.ts";
+import { getGuardSettings } from "../guard/config.ts";
+import { agentNameForModel, getDailyBudgetUsd, getDailyCostUsd, recordAgentCall } from "../billing/budget.ts";
 
 export type AgenticStatus =
   | "done"
@@ -55,7 +59,12 @@ export type AgenticStatus =
   | "aborted"
   | "error"
   // 6.A.1 — kill-switch : plafond $ du run atteint.
-  | "cost_exceeded";
+  | "cost_exceeded"
+  // Spec 007 — garde-fou gradué au palier `stopped` (opt-in `guard.hard_stop`).
+  | "guard_stopped";
+
+/** Résultat d'outil synthétique au palier `constrained` (gabarit statique). */
+export const GUARD_REFUSAL_ERROR = "garde-fou : palier constrained — outil à effet de bord refusé";
 
 export interface AgenticToolEvent {
   iteration: number;
@@ -94,7 +103,11 @@ type Messages = Array<Record<string, unknown>>;
  */
 export interface RunRecorder {
   results?: RunToolResults;
+  /** Identifiant du run persisté — repris dans l'audit `agentic.guard`. */
+  run_id?: string;
   onEvent(e: AgenticToolEvent): void;
+  /** Spec 007 — changement de palier du garde-fou (montée ou descente). */
+  onGuard?(g: { level: GuardLevel; reason: string | null }): void;
   onPause(p: {
     messages: Messages;
     pending: PendingState;
@@ -139,6 +152,8 @@ export interface RunAgenticLoopOptions {
   confirmationExemptToolIds?: readonly string[] | ReadonlySet<string>;
   /** Callback live : appelé à chaque event d'outil observé (progress UI). */
   onToolEvent?: (e: AgenticToolEvent) => void;
+  /** Callback live (spec 007) : changement de palier du garde-fou. */
+  onGuard?: (g: { level: GuardLevel; reason: string | null }) => void;
   /** Persistance DB injectable (L1.3) — absent en test. */
   recorder?: RunRecorder;
 }
@@ -164,6 +179,7 @@ export interface ResumeOptions {
   toolSpecs?: ToolSpecBundle;
   confirmationExemptToolIds?: readonly string[] | ReadonlySet<string>;
   onToolEvent?: (e: AgenticToolEvent) => void;
+  onGuard?: (g: { level: GuardLevel; reason: string | null }) => void;
   recorder?: RunRecorder;
 }
 
@@ -290,6 +306,7 @@ interface DriveDeps {
   signal?: AbortSignal;
   recorder?: RunRecorder;
   onToolEvent?: (e: AgenticToolEvent) => void;
+  onGuard?: (g: { level: GuardLevel; reason: string | null }) => void;
   tool_events: AgenticToolEvent[];
   /**
    * Compteur d'échecs IDENTIQUES par (tool_id, message d'erreur) — cf
@@ -298,6 +315,27 @@ interface DriveDeps {
    * l'historique d'un run précédent).
    */
   failureStreaks: Map<string, number>;
+  /**
+   * Spec 007 — garde-fou gradué, compteurs en mémoire par run (même règle de
+   * non-persistance que failureStreaks : une reprise repart `healthy`).
+   */
+  guard: RunGuard;
+  /** Clé de ce run dans le registre des coûts actifs (blâme budget quotidien). */
+  runKey: string;
+  /** Coût du dernier tour modèle : estimation du tour à venir pour le garde-fou. */
+  lastCallUsd: number;
+}
+
+/**
+ * Outil à effet de bord au sens du palier `constrained` : écriture workspace du
+ * moteur, capability monétaire/irréversible, ou confirmation humaine requise.
+ * La classification du registre fait foi (un connecteur mal déclaré passe).
+ */
+function isSideEffectTool(tool_id: string, entry: ToolRegistryEntry | null): boolean {
+  if (ENGINE_WORKSPACE_PATCH_TOOLS.has(tool_id)) return true;
+  if (!entry) return false;
+  return entry.capabilities.some((capability) => capability === "monetary" || capability === "irreversible")
+    || toolRequiresHumanConfirm(tool_id, entry.server_id);
 }
 
 /**
@@ -421,15 +459,19 @@ async function executeApprovedCall(
   return obs.terminal === true ? (obs.error ?? "dispatch terminal refusé") : null;
 }
 
-function emit(deps: DriveDeps, e: AgenticToolEvent): void {
+function emit(deps: DriveDeps, e: AgenticToolEvent, opts: { failureStreak?: boolean } = {}): void {
   // Comptabilise les échecs identiques (cf REPEATED_TOOL_FAILURE_CAP). Un
   // succès remet le compteur de CE couple à zéro : seule une série
-  // ininterrompue compte comme "l'outil ne marche pas".
-  if (e.tool_id) {
+  // ininterrompue compte comme "l'outil ne marche pas". Un refus synthétique du
+  // garde-fou (spec 007) n'est PAS un échec de l'outil : il ne doit pas armer ce
+  // breaker (sinon deux refus = arrêt dur déguisé).
+  if (e.tool_id && opts.failureStreak !== false) {
     const key = failureKey(e.tool_id, e.error);
     if (e.ok) deps.failureStreaks.delete(key);
     else deps.failureStreaks.set(key, (deps.failureStreaks.get(key) ?? 0) + 1);
   }
+  // Spec 007 — séries d'appels identiques / d'erreurs et horloges de progrès.
+  deps.guard.recordTool(e.tool_id ?? e.fn_name, e.args, e.ok);
   // Garder la clé d'échec exacte en mémoire, masquer avant toute publication/persistance.
   const safeEvent = { ...e, error: e.error === undefined ? undefined : redactText(e.error) };
   deps.tool_events.push(safeEvent);
@@ -512,6 +554,16 @@ async function processQueueHead(
     return { kind: "continue" };
   }
   const entry = getEntry(tool_id);
+  // Spec 007 — palier `constrained` : les outils à effet de bord sont refusés
+  // par un résultat synthétique que le modèle observe (il conclut en lecture
+  // seule). maxIterations reste intact : on retire des capacités, pas des tours.
+  if ((deps.guard.level === "constrained" || deps.guard.level === "stopped") && isSideEffectTool(tool_id, entry)) {
+    state.messages.push(toolMsg(tc.id, { ok: false, error: GUARD_REFUSAL_ERROR }));
+    emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id, args, ok: false, error: GUARD_REFUSAL_ERROR }, { failureStreak: false });
+    insertAuditEvent("agentic.guard_refused", "agentic", { iteration: state.iteration, tool_id, level: deps.guard.level });
+    state.queue.shift();
+    return { kind: "continue" };
+  }
   const engineWorkspaceExempt = Boolean(
     entry
     && deps.mission_id
@@ -609,6 +661,59 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
         });
         return terminal(deps, state, "max_iterations", null);
       }
+      // GARDE-FOU GRADUÉ (spec 007) : un battement par tour modèle, APRÈS les
+      // kill-switchs ci-dessus (halt, abort, cost_exceeded, maxIterations) qui
+      // gardent la priorité. Il redresse (message de pilotage), bride (outils à
+      // effet de bord refusés au dispatch) et n'arrête que sous `guard.hard_stop`.
+      // Les seuils sont relus à chaque battement ; les compteurs restent en mémoire.
+      const guardSettings = getGuardSettings();
+      if (guardSettings.enabled) {
+        const decision = deps.guard.beat({
+          iteration: state.iteration,
+          costUsd: state.costUsd,
+          maxCostUsd: deps.maxCostUsd,
+          dailyCostUsd: getDailyCostUsd(),
+          dailyBudgetUsd: getDailyBudgetUsd(),
+          estimatedTurnUsd: deps.lastCallUsd,
+          topSpender: runCostLedger.isTopSpender(deps.runKey),
+          nowMs: Date.now(),
+        }, guardSettings);
+        if (decision.changed) {
+          insertAuditEvent("agentic.guard", "agentic", {
+            run_id: deps.recorder?.run_id ?? null,
+            conversation_id: deps.conversation_id,
+            from: decision.from,
+            to: decision.level,
+            trigger: decision.triggers,
+            reason: decision.reason,
+            beat: decision.beat,
+          });
+          try {
+            deps.recorder?.onGuard?.({ level: decision.level, reason: decision.reason });
+          } catch {
+            /* la persistance ne doit jamais casser la boucle */
+          }
+          try {
+            deps.onGuard?.({ level: decision.level, reason: decision.reason });
+          } catch {
+            /* le callback UI ne doit jamais casser la boucle */
+          }
+        }
+        if (decision.stop) {
+          return terminal(deps, state, "guard_stopped", null, {
+            error: `garde-fou : palier stopped — ${decision.reason ?? "déclencheurs persistants"}`,
+          });
+        }
+        // Gabarit statique du serveur (jamais de texte modèle ni de sortie d'outil).
+        if (decision.steerMessage !== null) {
+          state.messages.push({ role: "user", content: decision.steerMessage });
+        }
+        // Préavis d'arrêt dur — opt-in `guard.hard_stop` UNIQUEMENT (finding Codex
+        // #193 : sans opt-in, maxIterations ne bouge jamais).
+        if (guardSettings.hard_stop && decision.escalated && decision.level === "constrained") {
+          deps.maxIterations = Math.min(deps.maxIterations, state.iteration + 2);
+        }
+      }
       state.iteration++;
       let resp;
       try {
@@ -625,9 +730,22 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
       // un NaN/Infini rendrait `costUsd >= cap` toujours faux → kill-switch
       // désactivé pour tout le run. Un coût invalide → audit cost_error + ignoré.
       try {
+        // Spec 007 — horloge de progrès (texte assistant) + vélocité de sortie.
+        deps.guard.recordTurn(
+          resp.content ?? "",
+          (resp.content?.length ?? 0) + JSON.stringify(resp.tool_calls ?? []).length,
+          Date.now(),
+        );
+      } catch { /* garde-fou best-effort */ }
+      try {
         const callUsd = deps.driver.identity?.provider === "simulation" ? 0 : estimateCallCostUsd(deps.driverModel, state.messages, resp);
         if (Number.isFinite(callUsd) && callUsd >= 0) {
           state.costUsd += callUsd;
+          deps.lastCallUsd = callUsd;
+          // Spec 007 — registre des runs actifs (blâme budget quotidien, Σ mission)
+          // et dépense enfin visible du budget quotidien (`kind: "agentic"`).
+          runCostLedger.note(deps.runKey, callUsd, deps.mission_id);
+          if (callUsd > 0) recordAgentCall(agentNameForModel(deps.driverModel), "agentic", callUsd);
           insertAuditEvent("agentic.cost", "agentic", {
             iteration: state.iteration,
             call_usd: Number(callUsd.toFixed(5)),
@@ -745,6 +863,8 @@ function terminal(
   extra?: { error?: string },
 ): AgenticResult {
   const safeError = extra?.error === undefined ? undefined : redactText(extra.error);
+  // Spec 007 — le run n'est plus actif : il sort du registre de blâme.
+  runCostLedger.forgetRun(deps.runKey);
   try {
     deps.recorder?.onTerminal({
       status,
@@ -806,6 +926,9 @@ function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
       }, required: ["result_id"], additionalProperties: false },
     } });
   }
+  // Spec 007 — enregistré d'emblée (dépense 0) : blâmable dès le premier battement.
+  const runKey = randomUUID();
+  runCostLedger.note(runKey, 0, opts.mission_id);
   return {
     user_id: opts.user_id,
     conversation_id: opts.conversation_id,
@@ -822,8 +945,12 @@ function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
     signal: opts.signal,
     recorder: opts.recorder,
     onToolEvent: opts.onToolEvent,
+    onGuard: opts.onGuard,
     tool_events: [],
     failureStreaks: new Map(),
+    guard: new RunGuard({ progressTools: ENGINE_WORKSPACE_PATCH_TOOLS }),
+    runKey,
+    lastCallUsd: 0,
   };
 }
 

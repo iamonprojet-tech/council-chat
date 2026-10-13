@@ -24,17 +24,28 @@ import { db } from "../db.ts";
 // de claude (Anthropic) + codex (OpenAI). Tous en CLI ; les estimations restent
 // conservatrices (le coût réel via CLI/Max est nul, mais on borne le budget).
 export type AgentName = "claude" | "codex" | "gemini" | "kimi";
-export type CallKind = "pipeline" | "council" | "chat";
+// Spec 007 — `agentic` : la boucle agentique enregistre son coût RÉEL estimé
+// (3e argument de recordAgentCall) ; l'estimation a priori est donc 0.
+export type CallKind = "pipeline" | "council" | "chat" | "agentic";
 
 const DEFAULT_BUDGET_USD = 5;
 
 // Estimation par (agent, kind) — conservative (overcount = safe).
 const ESTIMATES_USD: Record<AgentName, Record<CallKind, number>> = {
-  claude: { pipeline: 0.05, council: 0.03, chat: 0.01 },
-  codex:  { pipeline: 0.10, council: 0.05, chat: 0.05 },
-  gemini: { pipeline: 0.04, council: 0.02, chat: 0.01 },
-  kimi:   { pipeline: 0.04, council: 0.02, chat: 0.01 },
+  claude: { pipeline: 0.05, council: 0.03, chat: 0.01, agentic: 0 },
+  codex:  { pipeline: 0.10, council: 0.05, chat: 0.05, agentic: 0 },
+  gemini: { pipeline: 0.04, council: 0.02, chat: 0.01, agentic: 0 },
+  kimi:   { pipeline: 0.04, council: 0.02, chat: 0.01, agentic: 0 },
 };
+
+/** Lignée de facturation d'un modèle de driver agentique (inconnu → claude, le défaut Max). */
+export function agentNameForModel(model: string): AgentName {
+  const m = model.toLowerCase();
+  if (/gpt|codex|\bo[1-9]\b|openai/.test(m)) return "codex";
+  if (/gemini/.test(m)) return "gemini";
+  if (/kimi|moonshot/.test(m)) return "kimi";
+  return "claude";
+}
 
 export class BudgetExceededError extends Error {
   readonly dailyTotalUsd: number;

@@ -819,6 +819,12 @@ migrateAddColumn(
   "ALTER TABLE patch_proposals ADD COLUMN verification TEXT NOT NULL DEFAULT 'unverified'",
   "verification",
 );
+// Spec 007 — garde-fou gradué : palier et motif lisibles dans le cockpit. NULL =
+// run antérieur ou jamais évalué ; les compteurs restent en mémoire, non persistés.
+migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN guard_level TEXT", "guard_level");
+migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN guard_reason TEXT", "guard_reason");
+migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN guard_level TEXT", "guard_level");
+migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN guard_reason TEXT", "guard_reason");
 
 // V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
 // racine mission canonique référencée par toutes les tables d'extension.

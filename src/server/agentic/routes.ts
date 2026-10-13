@@ -33,6 +33,7 @@ import {
   type AgenticRunRow,
 } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
+import { getGuardSettings } from "../guard/config.ts";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
@@ -71,6 +72,9 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
     test_mode: r.test_mode,
     final_text: r.final_text,
     error: r.error,
+    // Spec 007 — badge palier + motif du garde-fou.
+    guard_level: r.guard_level,
+    guard_reason: r.guard_reason,
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -170,6 +174,8 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       offset,
       limit,
       default_max_iterations: DEFAULT_MAX_ITERATIONS,
+      // Spec 007 — réglages effectifs du garde-fou (défauts appliqués).
+      guard_defaults: getGuardSettings(),
     });
   });
 

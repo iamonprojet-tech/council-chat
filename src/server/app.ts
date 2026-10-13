@@ -92,6 +92,7 @@ import { isCyberModeEnabled, setCyberModeEnabled } from "./prompts/cyber_context
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
+import { registerGuardRoutes } from "./guard/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
 import { normalizeApprovalDecision } from "./approval_decision.ts";
 import { registerProjectEditorRoutes } from "./editor/project_routes.ts";
@@ -2621,6 +2622,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // P1 v1 (frontier) — Boucle agentique self-healing (native function-calling).
   // Gated par setting "agentic.loop.enabled" (défaut OFF) ; test_mode = dry-run.
   registerAgenticRoutes(app);
+  // Spec 007 — garde-fou gradué des runs autonomes : POST /api/settings/guard (audité).
+  registerGuardRoutes(app);
   // Boby builder — Moteur multi-IA générique (mode 'projet'). Gated engine.enabled.
   // broadcast = emit WS : approve-plan streame l'exécution post-approbation en live.
   registerEngineRoutes(app, broadcast);
