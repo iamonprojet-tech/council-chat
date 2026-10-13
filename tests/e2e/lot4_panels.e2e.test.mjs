@@ -371,7 +371,6 @@ describe("lot4 — ordres de travail", () => {
             ? json(route, {
                 tier2Enabled: false,
                 allowedRoots: ["/tmp/boby-proj-alpha"],
-                ollamaModel: "none",
                 autoVerify: true,
                 port: 8861,
               })

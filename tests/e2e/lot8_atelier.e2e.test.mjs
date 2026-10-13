@@ -199,7 +199,6 @@ describe("lot8 — ordres de travail en tiroir", () => {
           ? json(route, {
               tier2Enabled: false,
               allowedRoots: ["/tmp/boby-proj-alpha"],
-              ollamaModel: "none",
               autoVerify: true,
               port: PORT,
               workOrderDraft: { projectPath: "/tmp/boby-proj-alpha", executor: "codex" },
@@ -243,7 +242,6 @@ describe("lot8 — ordres de travail en tiroir", () => {
           ? json(route, {
               tier2Enabled: false,
               allowedRoots: ["/tmp/boby-proj-alpha"],
-              ollamaModel: "none",
               autoVerify: true,
               port: PORT,
             })

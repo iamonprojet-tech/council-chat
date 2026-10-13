@@ -175,7 +175,6 @@ export interface Settings {
   workOrderDraft?: WorkOrderDraft;
   /** Préférences d'affichage persistées serveur (P1 #23). */
   uiPrefs?: { showThinking: boolean; shareThinking: boolean };
-  ollamaModel: string;
   autoVerify: boolean;
   port: number;
   /** Plafond de contexte par mode, en caractères (#48). */

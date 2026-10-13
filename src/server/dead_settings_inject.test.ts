@@ -1,9 +1,10 @@
 // Réglages morts retirés : `boss_mode.auto_approve_safe` n'était lu par aucun
 // code métier, et `tier2_enabled` ne gouvernait que des connecteurs Tier 2 dont
-// aucun n'est enregistré. Ces tests échouent tant que l'API les expose encore.
+// aucun n'est enregistré ; `ollamaModel` décrivait un connecteur Ollama qui n'est
+// plus enregistré. Ces tests échouent tant que l'API les expose encore.
 
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -49,6 +50,19 @@ describe("boss_mode.auto_approve_safe retiré", () => {
     const body = res.json() as { bossMode: Record<string, unknown> };
     assert.deepEqual(body.bossMode, { chefId: "claude", auditorsLimit: 3 });
     assert.equal(getSetting("boss_mode.auto_approve_safe"), null);
+  });
+});
+
+describe("Ollama retiré (connecteur non enregistré)", () => {
+  it("GET /api/settings n'expose plus ollamaModel", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/settings", headers: { cookie } });
+    assert.equal(res.statusCode, 200);
+    assert.equal("ollamaModel" in (res.json() as object), false);
+  });
+
+  it("docs/INSTALL.md ne documente plus Ollama", () => {
+    const install = readFileSync(new URL("../../docs/INSTALL.md", import.meta.url), "utf8");
+    assert.doesNotMatch(install, /ollama/i);
   });
 });
 
