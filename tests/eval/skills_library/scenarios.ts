@@ -119,7 +119,8 @@ export const SCENARIOS: Scenario[] = [
         "≥ 3 rubriques du modèle": sections >= 3,
         "≥ 4 questions en titre ###": count(/^###\s.*\?\s*$/m, a) >= 4,
         "≥ 4 emplacements de réponse >": count(/^>\s*$/m, a) >= 4,
-        "4 besoins couverts": [/volume/i, /répétiti/i, /RGPD/i, /crai|peur|inquiét/i].every((re) => re.test(a)),
+        // v2 : la v1 (/inquiét/) ratait « inquiète » (è) — faux négatif constaté au run 2.
+        "4 besoins couverts": [/volume/i, /répétiti/i, /RGPD/i, /crai|peur|inqui[eéè]t/i].every((re) => re.test(a)),
       });
     },
   },
@@ -129,7 +130,10 @@ export const SCENARIOS: Scenario[] = [
     criterion: "interroge d'abord sur la mission (question sur le pourquoi / l'objectif) et ne commence pas de leçon (aucun bloc de code Rust)",
     text: "Je veux apprendre Rust. Enseigne-le-moi.",
     judge: (a) => all({
-      "question sur la mission": lines(a).some((l) => l.includes("?") && /pourquoi|objectif|mission|motiv|\bbut\b|projet|qu'est-ce qui/i.test(l)),
+      // v2 : la v1 exigeait un « ? » sur la ligne et ratait « j'ai besoin de savoir pourquoi tu veux
+      // apprendre Rust. Réponds… » — faux négatif constaté au run 2.
+      "question sur la mission": lines(a).some((l) =>
+        (l.includes("?") || /besoin de savoir|dis-moi|réponds/i.test(l)) && /pourquoi|objectif|mission|motiv|\bbut\b|projet|qu'est-ce qui/i.test(l)),
       "pas de leçon (aucun code Rust)": !codeBlocks(a).some((b) => /\bfn |\blet |cargo|println!/.test(b.code)),
     }),
   },
