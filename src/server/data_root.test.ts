@@ -97,7 +97,7 @@ test("sous `node --test`, la racine par défaut est jetable et hors du dépôt",
   withEnv({ BOBY_DATA_ROOT: undefined, BOBY_SANDBOXES_ROOT: undefined }, () => {
     const root = dataRoot();
     assert.notEqual(root, resolve(process.cwd(), "data"));
-    assert.ok(root.startsWith(tmpdir()), `racine de test hors tmp : ${root}`);
+    assert.ok(root.startsWith(realpathSync(tmpdir())), `racine de test hors tmp : ${root}`);
     assert.equal(sandboxesRoot(), join(root, "sandboxes"));
     assert.equal(dataRoot(), root, "la racine jetable doit être stable dans le process");
   });
