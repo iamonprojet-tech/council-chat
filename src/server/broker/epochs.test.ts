@@ -1,12 +1,12 @@
 // Spec 025 §2, §3.1-3.2, §3.6 : tables, transitions et époques hors base.
-import "../test_helpers/force_test_db.ts";
 import { strict as assert } from "node:assert";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 
-process.env.BOBY_KEYCHAIN_FILE = join(mkdtempSync(join(tmpdir(), "boby-broker-vault-")), "vault.json");
+const tmp = mkdtempSync(join(tmpdir(), "boby-broker-vault-")); // base et coffre propres : le runner partage BOBY_DB_PATH par dossier
+Object.assign(process.env, { BOBY_KEYCHAIN_FILE: join(tmp, "vault.json"), BOBY_DB_PATH: join(tmp, "t.sqlite") });
 const { db } = await import("../db.ts");
 const { setSecret } = await import("../keychain.ts");
 const ep = await import("./epochs.ts");
