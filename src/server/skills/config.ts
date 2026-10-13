@@ -7,6 +7,9 @@
 //   skills.auto_archive.enabled défaut OFF : stale → archived par la télémétrie.
 //   skills.stale_after_days     défaut 30 (1-365).
 //   skills.archive_after_days   défaut 90 (1-365).
+//   skills.bundled.enabled      défaut ON : au démarrage, copie la bibliothèque fournie
+//                               avec boby (src/server/skills/library/) dans data/skills ; chaque
+//                               skill y naît `draft`, rien n'est injecté avant activation.
 //
 // Override env BOBY_SKILLS_ENABLED=0|1 (tests, opérations urgentes), comme
 // BOBY_MEMORY_V2_ENABLED pour memory_v2/settings.ts.
@@ -20,6 +23,7 @@ export const SKILLS_SETTING_KEYS = {
   autoArchive: "skills.auto_archive.enabled",
   staleAfterDays: "skills.stale_after_days",
   archiveAfterDays: "skills.archive_after_days",
+  bundled: "skills.bundled.enabled",
 } as const;
 
 export const DEFAULT_STALE_AFTER_DAYS = 30;
@@ -37,6 +41,14 @@ export function isSkillsAgentWriteEnabled(): boolean {
 
 export function isSkillsAutoArchiveEnabled(): boolean {
   return readBoolSetting(getSetting(SKILLS_SETTING_KEYS.autoArchive));
+}
+
+/** Défaut ON (absence de valeur) ; override env BOBY_SKILLS_BUNDLED=0|1. Lu au démarrage. */
+export function isSkillsBundledEnabled(): boolean {
+  if (process.env.BOBY_SKILLS_BUNDLED === "0") return false;
+  if (process.env.BOBY_SKILLS_BUNDLED === "1") return true;
+  const raw = getSetting(SKILLS_SETTING_KEYS.bundled);
+  return raw === null ? true : readBoolSetting(raw);
 }
 
 function readDays(key: string, fallback: number): number {
