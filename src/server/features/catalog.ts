@@ -1,6 +1,6 @@
 // Spec 021 — catalogue fermé des fonctions activables depuis l'écran Réglages.
 //
-// Seules ces 15 clés booléennes sont lisibles et modifiables par
+// Seules ces 17 clés booléennes sont lisibles et modifiables par
 // `/api/settings/features` : aucune écriture de clé arbitraire. L'état est lu par
 // la fonction que le code utilise vraiment, l'écriture stocke "true"/"false"
 // (accepté par tous ces lecteurs). Aucune valeur par défaut n'est changée.
@@ -16,6 +16,8 @@ import { isCliHooksEnabled, isCliHooksEnforce } from "../cli_hooks/config.ts";
 import { getGuardSettings } from "../guard/config.ts";
 import { isCyberModeEnabled } from "../prompts/cyber_context.ts";
 import { isWorkOrderPolicyEnabled } from "../policy/workorder_audit.ts";
+import { isPacksEnabled } from "../packs/routes.ts";
+import { isToolsCatalogEnabled } from "../tools_catalog/routes.ts";
 
 export type FeatureGroup = "essentiel" | "avance";
 
@@ -133,6 +135,26 @@ const DEFS: readonly FeatureDef[] = [
     restart_required: false,
     requires: null,
     read: () => getSetting("day.screen.enabled") === "true",
+  },
+  {
+    key: "packs.enabled",
+    label: "Packs métier",
+    description:
+      "Ajoute l'écran « Packs » : installez d'un clic les skills d'un métier (par exemple ingénieur). Aucun outil n'est connecté et aucun bot n'est allumé sans vous.",
+    group: "essentiel",
+    restart_required: false,
+    requires: null,
+    read: isPacksEnabled,
+  },
+  {
+    key: "tools.catalog.enabled",
+    label: "Catalogue d'outils",
+    description:
+      "Rend lisible la liste des outils que boby sait utiliser, avec l'état de leurs conditions d'utilisation, pour le futur écran « Ajouter un outil ». Lecture seule : rien n'est connecté.",
+    group: "essentiel",
+    restart_required: false,
+    requires: null,
+    read: isToolsCatalogEnabled,
   },
   {
     key: "engine.enabled",

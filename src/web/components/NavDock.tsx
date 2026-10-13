@@ -19,6 +19,7 @@ export type NavId =
   | "memory"
   | "routines"
   | "day"
+  | "packs"
   | "settings";
 
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [

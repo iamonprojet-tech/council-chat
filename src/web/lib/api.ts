@@ -6,6 +6,7 @@ import type { CodexConnectionState } from "../../server/connectors/codex_connect
 import { questionsQuery, type HumanQuestion, type HumanQuestionStatus } from "./ask_human.ts";
 import type { FeatureState } from "./feature_settings.ts";
 import type { Day } from "./my_day.ts";
+import type { PackErr, PackResult, PacksList } from "./packs.ts";
 
 export type CodexConnectionResult = CodexConnectionState & {
   ok: boolean; error?: string; machine: string; model: string; effort: string; connection_generation?: string;
@@ -498,6 +499,13 @@ export const api = {
 
   // Spec 019 — « Ma journée » (lecture seule).
   day: () => jget<Day | Err>("/api/day"),
+
+  // Spec 019 — packs métier (gate packs.enabled).
+  packs: {
+    list: () => jget<PacksList | PackErr>("/api/packs"),
+    act: (id: string, action: "install" | "uninstall") =>
+      jpost<PackResult | PackErr>(`/api/packs/${encodeURIComponent(id)}/${action}`),
+  },
 
   // Spec 006 — Questions à l'humain.
   questions: {

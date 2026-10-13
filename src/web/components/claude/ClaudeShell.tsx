@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Clock, Sunrise,
+  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Clock, Sunrise, Package,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -32,6 +32,7 @@ const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
   { id: "proposals", icon: Bell, label: "Propositions" },
   { id: "marketplace", icon: ShoppingBag, label: "Catalogue" },
   { id: "connectors", icon: Plug, label: "Connecteurs" },
+  { id: "packs", icon: Package, label: "Packs" },
   { id: "workorders", icon: ClipboardList, label: "Ordres de travail" },
   { id: "classroom", icon: GraduationCap, label: "Atelier" },
   { id: "memory", icon: Brain, label: "Mémoire" },
@@ -59,6 +60,8 @@ export interface ClaudeShellProps {
   activeNav: NavId;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
+  /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
+  showPacks?: boolean;
   onSelectNav: (id: NavId) => void;
   alertCount: number;
   conversations: Conversation[];
@@ -227,7 +230,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </button>
 
         <nav className="bclaude__nav">
-          {NAV_ITEMS.filter((it) => it.id !== "day" || props.showDay).map((it) => {
+          {NAV_ITEMS.filter((it) => (it.id !== "day" || props.showDay) && (it.id !== "packs" || props.showPacks)).map((it) => {
             const Icon = it.icon;
             return (
             <button
