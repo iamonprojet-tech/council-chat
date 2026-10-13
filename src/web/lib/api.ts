@@ -4,6 +4,7 @@ type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string }
 import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts";
 import type { CodexConnectionState } from "../../server/connectors/codex_connection.ts";
 import { questionsQuery, type HumanQuestion, type HumanQuestionStatus } from "./ask_human.ts";
+import type { FeatureState } from "./feature_settings.ts";
 
 export type CodexConnectionResult = CodexConnectionState & {
   ok: boolean; error?: string; machine: string; model: string; effort: string; connection_generation?: string;
@@ -495,5 +496,12 @@ export const api = {
     settings: () => jget<Ok<{ enabled: boolean; auto_resume: boolean }> | Err>("/api/questions/settings"),
     setSettings: (patch: { enabled?: boolean; auto_resume?: boolean }) =>
       jpost<Ok<{ enabled: boolean; auto_resume: boolean }> | Err>("/api/questions/settings", patch),
+  },
+
+  // Spec 021 — écran « Fonctions » : liste fermée de réglages booléens.
+  features: {
+    list: () => jget<Ok<{ features: FeatureState[] }> | Err>("/api/settings/features"),
+    set: (key: string, value: boolean, confirm: boolean) =>
+      jpost<Ok<{ changed: boolean; feature: FeatureState }> | Err>("/api/settings/features", { key, value, confirm }),
   },
 };

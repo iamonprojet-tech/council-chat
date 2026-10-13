@@ -376,6 +376,11 @@ export function stopAutonomyDaemon(): void {
   }
 }
 
+/** Spec 021 — le démon tourne-t-il dans ce processus (setting lu au seul démarrage) ? */
+export function isDaemonRunning(): boolean {
+  return state.timer !== null || state.bootTimer !== null;
+}
+
 export function getDaemonStatus(): DaemonStatus {
   return {
     enabled: isDaemonEnabled(),
