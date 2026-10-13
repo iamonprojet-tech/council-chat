@@ -129,3 +129,68 @@ describe("graphique Usage 7j — ligne de budget", () => {
     }
   });
 });
+
+describe("modes : palette ⌘K et encart Boss alignés sur le comportement réel", () => {
+  it("la palette propose exactement les modes du sélecteur, sans Groupe", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog", { name: "Palette de commandes" });
+      await palette.waitFor({ timeout: 20_000 });
+      await palette.locator("input.cc-palette-input").fill("Mode ");
+      const labels = (await palette.locator(".cc-palette-item").allInnerTexts())
+        .map((text) => text.split("\n").find((line) => line.startsWith("Mode ")))
+        .filter(Boolean);
+      assert.deepEqual(labels, [
+        "Mode boby",
+        "Mode Direct",
+        "Mode Débat",
+        "Mode Discussion",
+        "Mode Agentique",
+        "Mode Projet",
+      ]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("l'encart Boss décrit le vrai choix du chef et des auditeurs", async () => {
+    const conversation = {
+      id: "conv-boss",
+      title: "Ancienne conversation Boss",
+      mode: "boss",
+      context_path: null,
+      project_id: null,
+      archived_at: null,
+      created_at: "2026-10-01T12:00:00.000Z",
+      updated_at: "2026-10-01T12:00:00.000Z",
+    };
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (target) => {
+        await target.route("**/api/conversations**", (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const url = new URL(route.request().url());
+          if (url.pathname === `/api/conversations/${conversation.id}`) {
+            return route.fulfill({ json: { conversation, messages: [] } });
+          }
+          if (url.pathname === "/api/conversations") {
+            return route.fulfill({ json: { conversations: url.searchParams.get("scope") === "archived" ? [] : [conversation] } });
+          }
+          return route.fallback();
+        });
+      },
+    });
+    try {
+      await page.getByText(conversation.title).first().click();
+      const encart = page.locator(".field").filter({ hasText: "Mode Boss" });
+      await encart.waitFor({ timeout: 20_000 });
+      const text = (await encart.innerText()).replace(/\s+/g, " ");
+      assert.match(text, /Chef : le chef configuré côté serveur \(Claude par défaut\) s'il est sélectionné et disponible, sinon Claude, Codex puis Gemini, sinon le premier participant disponible\./);
+      assert.match(text, /auditeurs \(5 par défaut, 8 au plus\)/);
+      assert.doesNotMatch(text, /1er participant sélectionné est chef/);
+      assert.doesNotMatch(text, /configuré dans Settings/);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
