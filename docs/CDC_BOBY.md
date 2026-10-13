@@ -5475,3 +5475,60 @@ reposent sur la CI (`security.yml`). Commits non signés.
 Décision spec 006 (relance auto ou brouillon) ; #178-#181 ; réappliquer le patch CDC du
 Codex (`boby-deploy-backups/20261013T021005Z-pre-09406db/uncommitted.patch`) ; retirer
 « non commercial » du `package.json` quand la licence est décidée.
+
+## Session 13-octobre (nuit, 04:20 → 06:40) — Vague 2, spec 006, plan d'attaque, déploiement
+
+### Mandat de la nuit
+
+Bibi (04:20) : « à mon réveil je veux que tout soit fini et fonctionnel et je veux un vrai
+plan d'attaque […] concerte-toi avec Codex, montez un groupe de travail […] tous les coups
+sont permis ». Garde-fous conservés : aucune copie de code propriétaire, aucune bascule de
+production sans sauvegarde.
+
+### Réalisé
+
+- Hygiène des PRs héritées : #178 et #180 fermées avec analyse (#180 portait un workflow
+  `contents: write` + commit bot) ; #179 et #181 annotées « extraire en PRs ≤ 300 lignes » ;
+  #173, #174, #176, #177 non traitées.
+- PR **#193** (specs 007-009, runbook, `deploy/deploy-vps.sh`, journal) → `main` `da441f5`.
+- PR **#194** (npm test lisible sur macOS : tests Linux-only déclarés sautés, dossiers
+  temporaires canoniques) → `main` `1d0717c` ; revue Codex 1 P2 + 1 échec direct corrigés.
+- **Vague 2** implémentée par trois agents en worktrees depuis la lignée prod, chacun revu par
+  Codex (`codex review --base`), findings reproduits puis corrigés avec tests :
+  - **#197** garde-fou gradué (spec 007) : échelle healthy → steering → constrained → stopped, 6 déclencheurs, cap $ mission/job, paliers d'erreurs des routines ; Codex 1 P1 + 2 P2 (plafond mission non réévalué après auto-fix, run en pause laissé dans le registre de blâme, désactivation à chaud ignorée) corrigés → `main` `3a0621d`.
+  - **#196** pont hooks CLI → cockpit (spec 008) : 10 hooks `claude --settings` par run → shim → socket Unix → cockpit (timeline, jauge, coût réel) ; Codex 3 P1 + 1 P2 (rejet de trame confondu avec une autorisation, dossier run illisible par la cage, run id réutilisé entre tentatives, coût réel jamais vu en `--print` texte) corrigés → `main` `7efb821`.
+  - **#198** bibliothèque de skills (spec 009) : SKILL.md + store + injection `$skill` + outils gateway `skills_local` + section Mémoire ; Codex 1 P1 + 3 P2 (scope `skills:write` jamais accordé au run agentique, invocation explicite perdue à la déduplication, archive contournant l'état invalide, délai non réarmé à la restauration) corrigés → `main` `3631f5a`.
+- **#195** questions à l'humain (spec 006, variante « brouillon sans relance automatique »
+  tranchée faute de décision Bibi) : outil `ask_human` borné, Telegram (boutons / reply), bannière cockpit, réglages `ask_human.enabled` et `ask_human.auto_resume` OFF ; Codex 4 P2 (bannière fuyant entre conversations, relance sans les participants d'origine, copie Telegram manquante dans les chats non attachés, `/approvals` listant les questions) corrigés ; conflit gateway avec #198 résolu par commit de merge `8624bdd` → `main` `4b5b47f`.
+- Toutes les gates nouvelles sont **OFF par défaut** (`guard.enabled`, `cli_hooks.enabled`,
+  `cli_hooks.enforce`, `skills.agent_write.enabled`, `ask_human.enabled`) : le déploiement ne
+  change aucun comportement tant que Bibi n'active rien.
+- Conflit d'intégration unique (gateway MCP : `ask_human` × `skills_local` dans `bootstrap.ts`,
+  `gateway.ts`, `types.ts`) résolu en conservant les deux adapters ; `tsc` et les 314
+  tests des quatre features rejoués sur l'arbre combiné avant fusion.
+- **Plan d'attaque** `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` (PR **#199** → `main` `d46d9b2`) :
+  5 recherches web, synthèse, audits contradictoires Codex (MODIFY, 9 P1 / 11 P2) et Gemini
+  (MODIFY, 5 P1 / 6 P2) intégrés en v2 ; Kimi non authentifié sur ce poste (`kimi login` à
+  faire par Bibi) ; 20 questions fermées (§13) soumises à Bibi.
+- **Déploiement** VPS `bd1de58 → 4b5b47f` par `deploy/deploy-vps.sh` : préconditions OK (aucun restart < 15 min, 122 Go libres, 0 modification locale),
+  sauvegarde `/home/ubuntu/boby-deploy-backups/20261013T043102Z-pre-bd1de58/` (HEAD, lock,
+  dist, `VACUUM INTO` SQLite 76 Mo), fast-forward 54 commits, `npm ci` 445 paquets, `tsc`,
+  build isolé `WEB_RELEASE_PASS f727bcb3…` installé dans `dist/web` (ancien conservé),
+  restart 06:31:39 Paris, santé locale et publique 200, bundle `index-OxuKt-5P.js` servi,
+  journal sans erreur, pont hooks CLI démarré dormant (`enabled:false, enforce:false`),
+  nouvelles routes présentes et protégées (401 sans session). Rejeu post-déploiement sur le
+  VPS (worktree temporaire, racines de données jetables, Docker indisponible) : **314/314** (un premier rejeu avec une base et une racine de
+  données UNIQUES pour les 48 fichiers donnait 309/314 : les 5 échecs, tous dans `skills/`
+  lifecycle et store, venaient du partage entre fichiers — `force_test_db` isole par processus
+  seulement quand `BOBY_DB_PATH`/`BOBY_DATA_ROOT` sont absents ; leçon versée au runbook)..
+
+### Constats honnêtes
+
+- Un test macOS de la vague 2 (`src/server/cli_hooks/server.test.ts` lancé par un agent à
+  04:42) est resté pendu 50 min sans CPU ; la CI Linux de #196 est verte. Processus orphelin
+  laissé en place (le harnais refuse le `kill`) ; à vérifier sur ce Mac.
+- `package.json` déclare toujours « usage privé, non commercial » : à retirer après la
+  décision de licence (plan d'attaque, décision n° 6 et 7).
+- Le patch CDC non commité du Codex de Bibi (sauvegardé le 13 oct. 02:10 dans
+  `/home/ubuntu/boby-deploy-backups/20261013T021005Z-pre-09406db/uncommitted.patch` et dans le
+  stash `deploy-20261013T021005Z` du checkout servi) reste à réappliquer par PR.
