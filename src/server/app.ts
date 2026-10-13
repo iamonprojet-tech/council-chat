@@ -110,6 +110,7 @@ import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerRoutinesRoutes } from "./routines/routes.ts";
 import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerQuestionsRoutes } from "./questions/routes.ts";
+import { registerDayRoutes } from "./day/routes.ts";
 import { registerToolsCatalogRoutes } from "./tools_catalog/routes.ts";
 import { registerPacksRoutes } from "./packs/routes.ts";
 import { configureQuestionsRuntime, type ResumeTurnInput } from "./questions/store.ts";
@@ -2680,6 +2681,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Spec 006 — Questions à l'humain : liste, réponse cockpit, réglages
   // (`ask_human.enabled` et `ask_human.auto_resume`, défaut OFF).
   registerQuestionsRoutes(app);
+  // Spec 019 — « Ma journée » : GET /api/day, lecture seule des sources existantes.
+  registerDayRoutes(app);
   // Spec 019 — catalogue d'outils fusionné en lecture (`tools.catalog.enabled`, défaut OFF).
   registerToolsCatalogRoutes(app);
   // Spec 019 — packs métier (`packs.enabled`, défaut OFF) : aperçu, installation, désinstallation.
