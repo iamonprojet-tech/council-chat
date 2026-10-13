@@ -9,6 +9,8 @@
 // Lancer : npm run test:e2e   (nécessite `npx playwright install chromium`)
 
 import { strict as assert } from "node:assert";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
@@ -383,4 +385,44 @@ it("arrêt visible : une commande, accusé serveur puis nouveau tour", async () 
     await page.getByText("Réponse locale du fournisseur simulé.", {exact: true}).waitFor();
     assert.equal(commands.filter(command => command.type === "send").length, 2);
   } finally { await ctx.close(); }
+});
+
+// Spec 009 — menu `$` du composer : une skill `active` semée dans le laboratoire
+// (fichier SKILL.md + rescan + activation via l'API authentifiée) apparaît en
+// suggestion et l'entrée insère `$nom `.
+describe("skills", () => {
+  it("taper $ dans le composer ouvre le menu et liste une skill active semée", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      // BOBY_DATA_ROOT du laboratoire = dossier de la base jetable (e2e_lab_env.ts).
+      const dir = join(dirname(harness.dbPath), "skills", "e2e-deploy");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "SKILL.md"),
+        "---\nname: e2e-deploy\ndescription: Déploiement de test E2E\n---\nÉtape 1. Étape 2.\n",
+      );
+      const rescan = await page.request.post(`${harness.baseUrl}/api/skills/rescan`);
+      assert.equal(rescan.status(), 200);
+      const activate = await page.request.post(`${harness.baseUrl}/api/skills/e2e-deploy/activate`);
+      assert.equal(activate.status(), 200);
+
+      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
+      await page.waitForTimeout(1000);
+      const textarea = page.locator(".bclaude__dock textarea").first();
+      await textarea.click();
+      await page.keyboard.type("$");
+      await page.locator(".composer__suggestion-name", { hasText: "$e2e-deploy" }).waitFor({ timeout: 10_000 });
+      await page.keyboard.press("Enter");
+      assert.equal(await textarea.inputValue(), "$e2e-deploy ");
+
+      // Mémoire : la section Skills liste la skill, un seul <h1> sur la page.
+      await page.getByRole("button", { name: "Mémoire", exact: true }).first().click();
+      await page.getByRole("heading", { name: /Skills/ }).waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: /\$e2e-deploy/ }).first().waitFor({ timeout: 10_000 });
+      const h1 = await page.evaluate(() => document.querySelectorAll("h1").length);
+      assert.equal(h1, 1);
+    } finally {
+      await ctx.close();
+    }
+  });
 });
