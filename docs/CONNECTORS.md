@@ -1,5 +1,7 @@
 # Connecteurs — choix et limites (document d'honnêteté)
 
+> **Document historique.** Il décrit une version antérieure de boby et ne fait plus foi pour l'usage. Version actuelle : [guide utilisateur](guide/README.md).
+
 Ce fichier dit la vérité sur chaque connecteur : ce qui est solide, ce qui ne
 l'est pas, et pourquoi certaines pistes ont été écartées.
 

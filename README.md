@@ -1,78 +1,98 @@
-# Council Chat
+# boby (council-chat)
 
-**Cockpit personnel local : un chat de groupe où plusieurs IA débattent, concluent,
-et l'on délègue la conclusion à Claude Code, Codex ou Gemini sur un vrai projet local.**
+**Un cockpit d'IA : plusieurs IA répondent, débattent et travaillent ensemble sur vos
+projets, et un humain valide tout ce qui écrit ou dépense.**
 
-> Outil **strictement personnel et non commercial**. Tourne en local sur macOS,
-> écoute uniquement sur `127.0.0.1`. Aucun secret n'est versionné.
+> Outil **strictement personnel et non commercial**. Le serveur écoute uniquement sur
+> `127.0.0.1`. Aucun secret n'est versionné.
+>
+> Licence : en cours de définition.
 
 ---
 
-## Ce que ça fait
+## Ce que fait boby
 
-- **Un fil unique** où plusieurs IA participent comme les membres d'un groupe.
-- **3 modes de conversation + 1 mode exécution** :
-  - **Direct** — tu écris, tu choisis `@une`, `@plusieurs` ou `@Tous` ; les réponses arrivent dans le fil.
-  - **Groupe** — chaque IA répond en voyant les réponses précédentes du tour.
-  - **Débat** — round 1 (réponses indépendantes) → round 2 (critiques croisées) → round 3 (synthèse d'un juge).
-  - **Work order** (panneau dédié) — le conseil produit un ordre de travail JSON structuré.
-- **Exécution réelle** — un work order validé à la main est délégué à `claude`, `codex` ou `gemini`
-  sur un dossier projet local ; les logs reviennent dans l'interface.
-- **Vérification croisée** — après exécution, l'agent opposé (Codex ↔ Claude Code) relit
-  les fichiers réels et rend un verdict PASS/FAIL par critère, directement dans le fil.
-
-## Le conseil — connecteurs
-
-Council Chat n'utilise **que des CLI officiels et des modèles locaux**. Pas de
-scraping web, pas de contournement de détection, pas de risque de bannissement.
-
-| Connecteur | Voie | Statut |
-|---|---|---|
-| **Claude** | CLI officiel `claude` (mode `-p`) | stable |
-| **Codex** | CLI officiel `codex` (mode `exec`, sandbox read-only en chat) | stable |
-| **Gemini** | CLI officiel `gemini` (`@google/gemini-cli`) | stable |
-| **Kimi** | CLI officiel `kimi` (Moonshot, mode `--print`) | stable |
-| **Ollama** | modèles locaux (Llama, Qwen, Mistral…) via `localhost:11434` | stable, local |
-| **DeepSeek** | modèle `deepseek-r1` servi en local par Ollama | stable, local |
-| **Mock** | connecteur factice déterministe | dev / tests |
-
-> Le choix « tout en CLI officiel » a remplacé une première piste de connecteurs
-> web automatisés. Le détail honnête de cette décision est dans
-> [`docs/CONNECTORS.md`](docs/CONNECTORS.md).
+- **Un fil, plusieurs IA.** Claude, Codex, Gemini, Kimi, Grok (par leur CLI officiel) et
+  DeepSeek, GLM (par API) répondent dans la même conversation.
+- **Des modes de travail.** Direct (réponses en parallèle), Débat (critiques croisées et
+  synthèse d'un juge), Discussion (les IA se passent la parole puis votent), boby (routage
+  automatique), plus Agentique et Projet derrière une gate.
+- **De l'exécution contrôlée.** Un ordre de travail validé à la main est confié à Claude
+  Code ou Codex dans une cage Docker rootless ; le diff attend votre accord ; l'IA opposée
+  vérifie le résultat critère par critère.
+- **Du travail en votre absence.** Routines planifiées, missions du moteur, jobs lancés
+  depuis Telegram, propositions du démon d'autonomie : chacun derrière sa gate et ses
+  validations.
+- **Des garde-fous.** Dossiers autorisés, garde-fou gradué des runs, budgets, coupe-circuits
+  par IA et global, journal d'audit chaîné.
+- **Partout.** Bot Telegram, notifications push sur le téléphone (PWA), dictée vocale dans
+  le composer.
 
 ## Démarrage rapide
 
+Prérequis : Node.js 22.18 ou plus, au moins un CLI d'IA installé et connecté.
+
 ```bash
-cd ~/council-chat
+git clone <url-du-dépôt> council-chat
+cd council-chat
 npm install
-npm run dev          # backend + UI ; ouvre http://localhost:5173
+npm run dev          # interface sur http://localhost:5173, serveur sur 127.0.0.1:8787
 ```
 
-Pré-requis et configuration des CLI : [`docs/INSTALL.md`](docs/INSTALL.md).
-Mode d'emploi complet (avec un exemple débat → exécution) : [`docs/USAGE.md`](docs/USAGE.md).
+Le token de connexion est créé au premier démarrage, dans le trousseau :
 
-## Sécurité
+```bash
+security find-generic-password -a auth-token -s council-chat -w    # macOS
+```
 
-- Le serveur n'écoute que sur `127.0.0.1`.
-- Les secrets éventuels passent par le **Keychain macOS** ; jamais de fichier en clair, jamais dans le repo.
-- L'**executor** ne travaille que dans les dossiers d'une **allowlist** explicite,
-  lance `claude` en `--permission-mode acceptEdits`, `codex` en sandbox
-  `workspace-write` et `gemini` en `--approval-mode auto_edit` — **jamais** de
-  contournement des permissions.
-- Aucun work order n'est exécuté sans **validation humaine**.
+Détails, mode service unique et production : [docs/guide/01-prise-en-main.md](docs/guide/01-prise-en-main.md).
+
+## Fonctions disponibles
+
+| Fonction | État par défaut | Pour l'activer |
+|---|---|---|
+| Chat multi-IA : Direct, Débat, Discussion, boby | actif | |
+| Santé des IA, disjoncteur, kill switch par IA | actif | |
+| Ordres de travail, exécution en cage, vérification croisée | actif | dossier à autoriser dans Réglages ; Docker rootless |
+| Fork « Repartir d'ici », résumer et repartir, archivage | actif | |
+| Dictée vocale (navigateur) | actif | navigateur compatible |
+| Recherche `/search` (Perplexity) | actif | clé Perplexity |
+| Mémoire v2, mémoire projet | actif | |
+| Notifications push | actif | abonner l'appareil dans Réglages |
+| Garde-fou des runs | actif (arrêt dur `guard.hard_stop` OFF) | |
+| Budget quotidien des agents (5 $) | actif | `BOBY_DAILY_BUDGET_USD` |
+| Passerelle MCP, serveurs MCP externes, catalogue | actif | outils à ouvrir par conversation ; clés des services |
+| Routines planifiées | **OFF** | onglet Routines |
+| Questions à l'humain | **OFF** | Réglages |
+| Skills (injection, écriture par les IA) | **OFF** | page Mémoire |
+| Hooks CLI Claude vers le cockpit | **OFF** | `POST /api/cli-hooks/settings` |
+| Mode Projet, missions du moteur | **OFF** | réglage `engine.enabled` |
+| Mode Agentique | **OFF** | réglage `agentic.loop.enabled` |
+| Démon d'autonomie | **OFF** | réglage `autonomy.daemon.enabled` |
+| Bot Telegram, jobs | **OFF** | `TELEGRAM_BOT_TOKEN` et `TELEGRAM_ALLOWED_CHAT_IDS` |
+| Terminal intégré | **OFF** | `BOBY_TERMINAL_ENABLED=1` |
+| Atelier (Classroom) | **OFF** | `BOBY_CLASSROOM_ENABLED=1` |
+
+Liste complète des gates et façon de les changer :
+[docs/guide/08-reglages-et-gates.md](docs/guide/08-reglages-et-gates.md).
+
+**Prévu, pas disponible** : ajout d'une IA sans code (spec 010), jauge et bascule des
+abonnements (spec 017), métriques (spec 018), packs métier (spec 019), spec 020, et la
+vague 3 de [docs/ROADMAP_FEATURES_2026-10.md](docs/ROADMAP_FEATURES_2026-10.md).
 
 ## Documentation
 
-| Fichier | Contenu |
+| Document | Contenu |
 |---|---|
-| [`docs/INSTALL.md`](docs/INSTALL.md) | Installation et configuration des CLI |
-| [`docs/USAGE.md`](docs/USAGE.md) | Mode d'emploi + exemple débat → exécution |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Couches, schéma, carte des fichiers |
-| [`docs/CONNECTORS.md`](docs/CONNECTORS.md) | Connecteurs, limites, décisions honnêtes |
-| [`docs/work_order.schema.json`](docs/work_order.schema.json) | Schéma JSON du work order |
-| [`docs/CODEX_AUDIT_REQUEST.md`](docs/CODEX_AUDIT_REQUEST.md) | Demande d'audit croisé pour Codex |
+| [docs/guide/](docs/guide/README.md) | Guide utilisateur (9 pages courtes) |
+| [docs/RUNBOOK_DEPLOIEMENT_VPS.md](docs/RUNBOOK_DEPLOIEMENT_VPS.md) | Déployer `main` sur le VPS |
+| [docs/OPS.md](docs/OPS.md) | Sauvegarde, restauration |
+| [docs/runbooks/](docs/runbooks/) | Secrets, connexion des CLI |
+| [docs/spec/](docs/spec/README.md) | Spécifications des fonctions |
+| [docs/work_order.schema.json](docs/work_order.schema.json) | Schéma de l'ordre de travail |
 
-## Statut
+## Technique
 
-MVP fonctionnel — version `0.1.0`. Stack : Node.js / TypeScript, Fastify + WebSocket,
-React + Vite, SQLite (`node:sqlite`), logs JSONL.
+Node.js et TypeScript exécuté directement, Fastify et WebSocket, React et Vite, SQLite
+(`node:sqlite`, base `data/council.sqlite`), journaux JSONL. Scripts : `npm run dev`,
+`npm start`, `npm run check`, `npm test`, `npm run smoke`, `npm run rotate-token`.
