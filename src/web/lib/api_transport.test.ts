@@ -168,11 +168,10 @@ test("jpost sans délai : l'exception n'est pas avalée", async () => {
 
 test("testConnectors : déclenche la sonde d'inférence payante par POST", async () => {
   const calls = await withFetch(
-    () => Promise.resolve(jsonResponse({ connectors: [], tier2Enabled: false })),
+    () => Promise.resolve(jsonResponse({ connectors: [] })),
     async (api) => {
       const res = await api.testConnectors();
       assert.deepEqual(res.connectors, []);
-      assert.equal(res.tier2Enabled, false);
     },
   );
   assert.equal(calls.length, 1);

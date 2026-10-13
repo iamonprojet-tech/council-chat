@@ -168,7 +168,6 @@ export interface WorkOrderDraft {
 }
 
 export interface Settings {
-  tier2Enabled: boolean;
   allowedRoots: string[];
   /** Brouillon de cible des ordres de travail, persisté serveur (P0 #10a). */
   workOrderDraft?: WorkOrderDraft;
@@ -214,9 +213,9 @@ export const api = {
   audit: () => jget<{ events: Array<{ id: string; ts: string; kind: string; actor: string; payload: Record<string, unknown> }> }>("/api/audit"),
 
   connectors: () =>
-    jget<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors"),
+    jget<{ connectors: ConnectorInfo[] }>("/api/connectors"),
   testConnectors: () =>
-    jpost<{ connectors: ConnectorInfo[]; tier2Enabled: boolean }>("/api/connectors/test"),
+    jpost<{ connectors: ConnectorInfo[] }>("/api/connectors/test"),
   connectorHealth: (id: string) =>
     jpost<ConnectorInfo>(`/api/connectors/${id}/health`),
   codexConnection: () => jget<CodexConnectionResult>("/api/connectors/codex/connection", 30_000),
