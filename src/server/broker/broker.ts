@@ -1,11 +1,12 @@
 // Spec 025 §3.2 (B1 à B3), §4.2. Aucun appelant serveur encore (worker PR 6, adaptateur PR 7, routes PR 8) : gate OFF.
 import { randomBytes } from "node:crypto";
 import { sha256Canonical } from "../continuity/canonical.ts";
-import { beginAuditJsonlBuffering, db, discardAuditJsonlBuffer, flushAuditJsonlBuffer, insertAuditEvent } from "../db.ts";
+import { beginAuditJsonlBuffering, db, discardAuditJsonlBuffer, flushAuditJsonlBuffer, getSetting, insertAuditEvent } from "../db.ts";
 import type { GuardLevel } from "../guard/run_guard.ts";
 import { getGatewayMasterKey } from "../mcp/gateway/credentials.ts";
 import { envelopeHash, type EnvelopeInput } from "./envelope.ts";
 import * as ep from "./epochs.ts";
+import { GITHUB_PR_COMMENT } from "./kinds/github_pr_comment.ts";
 import { TEST_NOOP } from "./kinds/test_noop.ts";
 import type { EffectKind, KindReadClient, Obj } from "./kinds/types.ts";
 import { signAuthorization, verifyAuthorization, type AuthorizationClaims } from "./signing.ts";
@@ -29,8 +30,22 @@ let deps: BrokerDeps = { now: () => new Date(), masterKey: getGatewayMasterKey,
   account: () => { throw new BrokerRefusal("compte_change"); }, // jeton du courtier : PR 3
   read: { get: () => Promise.reject(new BrokerRefusal("cible_modifiee")) } };
 export function _setBrokerDepsForTest(next: Partial<BrokerDeps>): void { deps = { ...deps, ...next }; }
-// Registre fermé (§4.1) ; `test.noop` n'existe que sous NODE_ENV=test.
-const KINDS = new Map<string, EffectKind>(process.env.NODE_ENV === "test" ? [[TEST_NOOP.id, TEST_NOOP as EffectKind]] : []);
+// Registre fermé (§4.1) ; `test.noop` n'existe que sous NODE_ENV=test. Un vrai type n'est utilisable que gates ON (§10).
+const KINDS = new Map<string, EffectKind>([[GITHUB_PR_COMMENT.id, GITHUB_PR_COMMENT as unknown as EffectKind],
+  ...(process.env.NODE_ENV === "test" ? [[TEST_NOOP.id, TEST_NOOP as EffectKind] as const] : [])]);
+function kindFor(id: string): EffectKind {
+  const kind = KINDS.get(id) ?? refuse("introuvable");
+  const on = (key: string): boolean => getSetting(key) === "1";
+  if (id !== TEST_NOOP.id && !(on("broker.enabled") && on(`broker.kind.${id}.enabled`))) refuse("gate");
+  return kind;
+}
+/** Schéma strict, cible résolue par le courtier, puis `text_policy` : l'agent ne reçoit que `texte_refuse`, sans détail. */
+async function prepare(kind: EffectKind, raw: unknown): Promise<{ payload: Obj; target: Obj }> {
+  const payload = kind.parsePayload(raw);
+  const resolved = await kind.resolveTarget(payload, deps.read);
+  if (kind.textChecks(payload, resolved).some((f) => f.level === "refus")) throw new BrokerRefusal("texte_refuse");
+  return { payload, target: kind.frozenTarget(resolved) };
+}
 interface EffectRow { id: string; kind: string; kind_version: number; payload_json: string; target_json: string; account_json: string;
   origin_json: string; simulation: number; render_version: number; envelope_hash: string; status: EffectStatus; expires_at: string }
 type AuthRow = Omit<AuthorizationClaims, "authorization_id" | "approver"> & {
@@ -112,9 +127,8 @@ function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origin: Obj
 /** B1 : l'agent ne peut que proposer ; il ne reçoit qu'un identifiant et un statut. */
 export async function proposeEffect(ctx: AuthoritativeContext, req: { kind: string; payload: unknown }): Promise<Result> {
   const origin = authoritativeOrigin(ctx);
-  const kind = KINDS.get(req.kind) ?? refuse("introuvable");
-  const payload = kind.parsePayload(req.payload);
-  const target = kind.frozenTarget(await kind.resolveTarget(payload, deps.read));
+  const kind = kindFor(req.kind);
+  const { payload, target } = await prepare(kind, req.payload);
   return insertProposal(kind, payload, target, origin, ctx.simulation);
 }
 
@@ -122,11 +136,10 @@ export async function proposeEffect(ctx: AuthoritativeContext, req: { kind: stri
 export async function editAndPropose(input: { effect_id: string; approver: Approver; payload: unknown }): Promise<Result> {
   const parent = loadEffect(input.effect_id);
   const parentOrigin = JSON.parse(parent.origin_json) as Obj;
-  const kind = KINDS.get(parent.kind);
-  if (parentOrigin.user_id !== input.approver.user_id || kind === undefined) throw new BrokerRefusal("introuvable");
+  if (parentOrigin.user_id !== input.approver.user_id) throw new BrokerRefusal("introuvable");
+  const kind = kindFor(parent.kind);
   if (parent.status !== "proposee") throw new BrokerRefusal("conflit");
-  const payload = kind.parsePayload(input.payload);
-  const target = kind.frozenTarget(await kind.resolveTarget(payload, deps.read));
+  const { payload, target } = await prepare(kind, input.payload);
   const origin = { kind: "human_edit", user_id: input.approver.user_id, parent_effect_id: parent.id, guard_level: parentOrigin.guard_level ?? null };
   return insertProposal(kind, payload, target, origin, parent.simulation === 1, parent);
 }

@@ -59,9 +59,14 @@ it("T-SHELL-4 : environnement construit de zéro, cwd du courtier, cible dans le
   assert.deepEqual(readFileSync(`${out}.args`, "utf8").trim().split("\n"),
     ["api", "--method", "POST", "/repos/o/r/issues/221/comments", "-i", "--input", "-"]);
   assert.equal(readFileSync(`${out}.stdin`, "utf8"), '{"body":"Bonjour"}');
-  for (const path of ["repos/o/r", "/repos/o/../x", "/repos/o/r?x=1", "/repos/o/r --hostname evil"]) {
+  for (const path of ["repos/o/r", "/repos/o/../x", "/repos/o/r?x", "/repos/o/r?x=1&y", "/repos/o/r?x=1?y=2", "/repos/o/r?x=a b",
+    "/repos/o/r?X=1", "/repos/o/r --hostname evil"]) {
     await assert.rejects(runGhApi({ ghPath: ok, token: SENTINEL, method: "GET", path }), /chemin/);
   }
+  await assert.rejects(runGhApi({ ghPath: ok, token: SENTINEL, method: "POST", path: "/repos/o/r/issues/1/comments?x=1" }), /chemin/);
+  await runGhApi({ ghPath: ok, token: SENTINEL, method: "GET", path: "/repos/o/r/issues/1/comments?since=2026-10-14T10:00:00Z&per_page=100&page=2" });
+  assert.deepEqual(readFileSync(`${out}.args`, "utf8").trim().split("\n"),
+    ["api", "--method", "GET", "/repos/o/r/issues/1/comments?since=2026-10-14T10:00:00Z&per_page=100&page=2", "-i"]);
 });
 
 it("T-LEAK-1 (transport) : le jeton n'apparaît dans aucune erreur ; délai dépassé et sortie illisible lèvent", async () => {

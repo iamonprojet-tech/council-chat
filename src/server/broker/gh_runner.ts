@@ -11,7 +11,7 @@ import type { JsonValue } from "../continuity/canonical.ts";
 import type { TransportResponse } from "./kinds/types.ts";
 
 const DEFAULT_GH = ["/opt/homebrew/bin/gh", "/usr/bin/gh"];
-const API_PATH = /^\/(?!.*\.\.)[A-Za-z0-9._~/-]+$/;
+const API_PATH = /^\/(?!.*\.\.)[A-Za-z0-9._~/-]+$/, QUERY = /^[a-z_]+=[A-Za-z0-9:._-]+(?:&[a-z_]+=[A-Za-z0-9:._-]+)*$/;
 
 const trustedOwner = (path: string): boolean => [process.getuid?.(), 0].includes(statSync(path).uid);
 
@@ -78,7 +78,10 @@ export interface GhApiRequest { ghPath: string; token: string; method: "GET" | "
  * traite comme un résultat incertain (§4.1). Le jeton n'apparaît dans aucun message d'erreur.
  */
 export function runGhApi(req: GhApiRequest): Promise<TransportResponse> {
-  if (!API_PATH.test(req.path)) return Promise.reject(new Error("courtier: chemin d'API refusé"));
+  const [path, query, extra] = req.path.split("?"); // requête permise en lecture seulement (pagination, `since`)
+  if (!API_PATH.test(path) || extra !== undefined || (query !== undefined && (req.method !== "GET" || !QUERY.test(query)))) {
+    return Promise.reject(new Error("courtier: chemin d'API refusé"));
+  }
   const home = brokerGhHome();
   const env = { GH_TOKEN: req.token, GH_HOST: "github.com", GH_CONFIG_DIR: home, HOME: home, PATH: "/usr/bin:/bin",
     GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" };
