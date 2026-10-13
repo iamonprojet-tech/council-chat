@@ -34,7 +34,21 @@ const str = (description: string): Record<string, unknown> => ({ type: "string",
 //   gh_local.ts:18,93-95     → merge_method ∈ {merge,squash,rebase} ; base ∈ {main,develop}
 //   npm_local.ts:11-12       → cwd, script ∈ {check,test:workflows,test:connectors,test:web,test:all}
 //   filesystem.ts:285-290    → read_text_file / list_directory / search_files / write_file / create_directory
+//   ask_human.ts (spec 006)  → question, options (conversation_id posé par le gateway)
 const CURATED: Record<string, ToolParametersSchema> = {
+  "ask_human": obj(
+    {
+      question: str("Question posée à Bibi, en français, ≤ 700 caractères. Seulement si l'information manque vraiment."),
+      options: {
+        type: "array",
+        items: { type: "string", maxLength: 80 },
+        maxItems: 6,
+        description: "Réponses proposées (≤ 6, ≤ 80 caractères chacune). Bibi peut aussi répondre librement.",
+      },
+    },
+    ["question"],
+  ),
+
   "tavily.search": obj(
     {
       query: str("Requête de recherche web en langage naturel."),

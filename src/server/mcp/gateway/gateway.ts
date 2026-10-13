@@ -42,6 +42,7 @@ import { GhLocalAdapter } from "./adapters/gh_local.ts";
 import { NpmLocalAdapter } from "./adapters/npm_local.ts";
 import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
 import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
+import { AskHumanAdapter } from "./adapters/ask_human.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
 import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/callable.ts";
 import { listMcpExternalServers, listReadyMcpExternalServerIds, toMcpExternalServerId } from "../external/registry_table.ts";
@@ -262,6 +263,8 @@ ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
 ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
 // v0.97 — E2B sandbox code interpreter (legacy, side-by-side avec "e2b" nuit 28).
 ADAPTERS.set("e2b_sandbox" as McpServerId, new E2BSandboxAdapter());
+// Spec 006 — questions à l'humain (gaté par le réglage ask_human.enabled).
+ADAPTERS.set("ask_human", new AskHumanAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
@@ -432,10 +435,15 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     }
   }
 
+  // Spec 006 — la question est liée à la conversation RÉELLE de l'appel : l'id
+  // vient du gateway, jamais du modèle.
+  const callArgs = req.server === "ask_human"
+    ? { ...req.args, conversation_id: req.conversationId }
+    : req.args;
   let result: ToolCallResult;
   effectStarted = true;
   try {
-    result = await adapter.call(req.tool, req.args);
+    result = await adapter.call(req.tool, callArgs);
   } catch (err) {
     result = { ok: false, error: `adapter exception: ${(err as Error).message}` };
   }

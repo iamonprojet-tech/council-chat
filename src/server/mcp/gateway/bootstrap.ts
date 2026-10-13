@@ -51,6 +51,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   git: "dev",
   gh: "dev",
   npm: "dev",
+  ask_human: "comms",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -67,6 +68,8 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   git: "high",
   gh: "high",
   npm: "medium",
+  // Spec 006 — l'outil n'agit pas ; il consomme la file d'attention de Bibi.
+  ask_human: "low",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -83,6 +86,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   git: ["git", "vcs", "commit", "local"],
   gh: ["github", "pr", "issue", "release", "merge"],
   npm: ["npm", "test", "scripts", "local"],
+  ask_human: ["human", "question", "clarification", "hitl"],
 };
 
 // Tools high-impact = requires_confirm forcé au niveau server. Couvre :
@@ -220,6 +224,8 @@ const CONNECT_PROVES_CALLABLE = new Set<McpServerId>([
   "github",
   "gmail",
   "boby_local",
+  // Spec 006 — connect() rend ok si et seulement si le réglage est ON.
+  "ask_human",
 ]);
 
 export function demoteBuiltinServerEntries(sid: McpServerId): number {
