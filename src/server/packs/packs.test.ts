@@ -55,10 +55,7 @@ describe("installation", () => {
     const r1 = installerPack(pack());
     assert.ok(r1.ok);
     assert.deepEqual(r1.activees.sort(), INGENIEUR);
-    for (const n of INGENIEUR) {
-      assert.equal(getSkill(n)?.status, "active", n);
-      assert.ok(readSkillDir(n), n);
-    }
+    for (const n of INGENIEUR) assert.ok(getSkill(n)?.status === "active" && readSkillDir(n), n);
     const avant = versions();
     const r2 = installerPack(pack());
     assert.ok(r2.ok);
@@ -108,12 +105,15 @@ describe("installation", () => {
   });
 
   it("un échec en cours d'installation garde le suivi des skills déjà activées", () => {
-    const lib = biblio("essai", { "alpha-skill": "Alpha.", "beta-skill": "Beta." });
+    const lib = biblio("essai", { "alpha-skill": "Alpha.", "beta-skill": "Beta.", "gamma-skill": "Gamma." });
     mkdirSync(join(skillsRoot(), "beta-skill", "SKILL.md"), { recursive: true }); // illisible : EISDIR
-    const p = { ...pack(), id: "essai", skills: ["alpha-skill", "beta-skill"] };
+    mkdirSync(join(skillsRoot(), "gamma-skill", "references"), { recursive: true }); // dossier sans SKILL.md
+    writeFileSync(join(skillsRoot(), "gamma-skill", "references", "bad.txt"), "x");
+    const p = { ...pack(), id: "essai", skills: ["alpha-skill", "beta-skill", "gamma-skill"] };
     assert.throws(() => installerPack(p, { libraryRoot: lib }));
     rmSync(join(skillsRoot(), "beta-skill"), { recursive: true });
-    assert.ok(installerPack(p, { libraryRoot: lib }).ok);
+    const r = installerPack(p, { libraryRoot: lib });
+    assert.deepEqual(r.ok && [r.conservees.map((c) => c.name), getSkill("gamma-skill")], [["gamma-skill"], null]);
     const d = desinstallerPack("essai");
     assert.deepEqual(d.ok && d.retirees.sort(), ["alpha-skill", "beta-skill"]);
   });

@@ -3,7 +3,7 @@
 // suppression) ce que le pack a activé et qui n'a pas bougé ; le reste est listé.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getSetting, insertAuditEvent, setSetting } from "../db.ts";
 import { listBundledSkills } from "../skills/bundled.ts";
@@ -57,10 +57,10 @@ export function installerPack(
   const conservees: Conservee[] = [];
   try {
     for (const v of valides) {
-      // La bibliothèque ne livre que SKILL.md : sans référence, l'empreinte du dossier vaut celle
-      // du fichier. Tout écart (fichier ou références) est une personnalisation, jamais écrasée.
+      // La bibliothèque ne livre que SKILL.md (empreinte du dossier = celle du fichier) : tout écart, ou
+      // un dossier présent sans SKILL.md, est une personnalisation, jamais écrasée.
       const local = empreinteDossier(v.name);
-      if (local !== null && local !== v.contentSha256) {
+      if (local === null ? existsSync(join(skillsRoot(), v.name)) : local !== v.contentSha256) {
         conservees.push({ name: v.name, raison: "modifiée localement (fichier ou références), non écrasée" });
         continue;
       }
