@@ -145,6 +145,29 @@ export function recordAgentCall(
   ).run(dayKey, agent, kind, estimatedUsd);
 }
 
+/**
+ * Spec 008 — coût RÉEL d'un call CLI (`total_cost_usd` du `result` stream-json).
+ * `usd` est le montant à AJOUTER au jour : le coût réel, ou le delta
+ * (réel − estimation) quand `alreadyCounted` dit qu'un `recordAgentCall`
+ * forfaitaire a déjà compté ce call — `count` n'est alors pas doublé.
+ */
+export function recordAgentCallCost(
+  agent: AgentName,
+  kind: CallKind,
+  usd: number,
+  alreadyCounted: boolean,
+): void {
+  if (!Number.isFinite(usd)) return;
+  const countInc = alreadyCounted ? 0 : 1;
+  db.prepare(
+    `INSERT INTO daily_agent_calls (day_key, agent, kind, count, estimated_usd)
+     VALUES (?, ?, ?, ?, MAX(0, ?))
+     ON CONFLICT (day_key, agent, kind) DO UPDATE SET
+       count = count + ?,
+       estimated_usd = MAX(0, estimated_usd + ?)`,
+  ).run(todayKey(), agent, kind, countInc, usd, countInc, usd);
+}
+
 // --- Helpers --------------------------------------------------------------
 
 function todayKey(): string {

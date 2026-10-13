@@ -74,7 +74,51 @@ export type ServerEvent =
       conversationId: string;
       sourceCount: number;
       flagged: boolean;
+    }
+  | {
+      // Spec 008 — pont hooks CLI : une frontière de hook acceptée (timeline d'outils).
+      // Redigé, ordonné par `seq`, un message par trame acceptée.
+      type: "cli.hook";
+      runId: string;
+      kind: CliRunKind;
+      seq: number;
+      ts: string;
+      event: string;
+      toolName?: string;
+      toolUseId?: string;
+      decision?: "allow" | "deny";
+      reason?: string;
+    }
+  | {
+      // Spec 008 — jauge de contexte et coût (statusLine ou `result`). Le dernier état gagne.
+      type: "cli.context";
+      runId: string;
+      usedTokens: number;
+      windowSize: number;
+      usedPct: number;
+      costUsd: number | null;
+    }
+  | {
+      // Spec 008 — état du run déduit des hooks, sans heuristique sur le texte.
+      type: "cli.state";
+      runId: string;
+      state: CliRunState;
+      sessionId?: string;
+      notificationType?: string;
     };
+
+/** Spec 008 — qui a lancé le CLI (policy lecture seule pour council/chat/reviewer). */
+export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic";
+
+/** Spec 008 — états exposés au cockpit (`registered` n'est jamais émis). */
+export type CliRunState =
+  | "started"
+  | "working"
+  | "waiting_permission"
+  | "waiting_human"
+  | "compacting"
+  | "stopped"
+  | "ended";
 
 export type Emit = (e: ServerEvent) => void;
 
