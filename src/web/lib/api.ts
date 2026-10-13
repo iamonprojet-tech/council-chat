@@ -5,6 +5,7 @@ import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts
 import type { CodexConnectionState } from "../../server/connectors/codex_connection.ts";
 import { questionsQuery, type HumanQuestion, type HumanQuestionStatus } from "./ask_human.ts";
 import type { FeatureState } from "./feature_settings.ts";
+import type { Day } from "./my_day.ts";
 
 export type CodexConnectionResult = CodexConnectionState & {
   ok: boolean; error?: string; machine: string; model: string; effort: string; connection_generation?: string;
@@ -494,6 +495,9 @@ export const api = {
     preview: (cron: string, tz?: string) => jpost<Ok<{ next: string[] }> | Err>("/api/routines/preview", { cron, tz }),
     setEnabled: (enabled: boolean) => jpost<Ok<{ enabled: boolean }> | Err>("/api/routines/enabled", { enabled }),
   },
+
+  // Spec 019 — « Ma journée » (lecture seule).
+  day: () => jget<Day | Err>("/api/day"),
 
   // Spec 006 — Questions à l'humain.
   questions: {

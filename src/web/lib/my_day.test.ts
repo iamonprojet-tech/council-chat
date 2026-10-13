@@ -1,0 +1,46 @@
+import { strict as assert } from "node:assert";
+import { describe, it } from "node:test";
+import { budgetLine, emptyMessage, formatAge, isOpenable, statusLabel, targetLabel } from "./my_day.ts";
+
+const NOW = new Date("2026-10-13T10:00:00.000Z");
+
+describe("my_day", () => {
+  it("formatAge : à l'instant, minutes, heures, jours, date invalide", () => {
+    assert.equal(formatAge("2026-10-13T09:59:40.000Z", NOW), "à l'instant");
+    assert.equal(formatAge("2026-10-13T09:55:00.000Z", NOW), "il y a 5 min");
+    assert.equal(formatAge("2026-10-13T07:00:00.000Z", NOW), "il y a 3 h");
+    assert.equal(formatAge("2026-10-11T10:00:00.000Z", NOW), "il y a 2 j");
+    assert.equal(formatAge("2026-10-13T10:00:30.000Z", NOW), "à l'instant");
+    assert.equal(formatAge("pas une date", NOW), "");
+  });
+
+  it("statusLabel : statuts connus en clair, inconnu rendu tel quel", () => {
+    assert.equal(statusLabel("needs_confirm"), "attend votre accord");
+    assert.equal(statusLabel("pending"), "en attente");
+    assert.equal(statusLabel("error"), "échec");
+    assert.equal(statusLabel("REVIEW_FAILED"), "revue échouée");
+    assert.equal(statusLabel("PATCH_READY"), "PATCH_READY");
+  });
+
+  it("targetLabel et isOpenable : un écran web s'ouvre, Telegram non", () => {
+    assert.equal(targetLabel({ nav: "chats", conversation_id: "c1" }), "Ouvrir la discussion");
+    assert.equal(targetLabel({ nav: "engine-runs", conversation_id: "c1" }), "Ouvrir la mission");
+    assert.equal(targetLabel({ nav: "proposals" }), "Ouvrir les propositions");
+    assert.equal(targetLabel({ nav: "agentic-runs" }), "Ouvrir les runs agentiques");
+    assert.equal(targetLabel({ nav: "routines" }), "Ouvrir les routines");
+    assert.equal(targetLabel({ nav: "telegram" }), "Suivi sur Telegram");
+    assert.equal(isOpenable({ nav: "routines" }), true);
+    assert.equal(isOpenable({ nav: "telegram" }), false);
+  });
+
+  it("budgetLine : montants en euros-format français, dollars", () => {
+    assert.equal(budgetLine({ spent_usd: 0.25, limit_usd: 7 }), "0,25 $ dépensés sur 7,00 $ aujourd'hui");
+    assert.equal(budgetLine({ spent_usd: 0.1 + 0.2, limit_usd: 5 }), "0,30 $ dépensés sur 5,00 $ aujourd'hui");
+  });
+
+  it("emptyMessage : un message utile par bloc", () => {
+    assert.match(emptyMessage("to_validate"), /Rien à valider/);
+    assert.match(emptyMessage("today"), /Aucun travail/);
+    assert.match(emptyMessage("todo"), /Rien à reprendre/);
+  });
+});

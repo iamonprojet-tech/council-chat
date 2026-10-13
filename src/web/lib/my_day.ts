@@ -1,0 +1,92 @@
+// Spec 019 PR 3 — « Ma journée » : logique pure de l'écran (libellés, âges,
+// budget). Contrat de GET /api/day : src/server/day/routes.ts.
+
+export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram";
+export type DayTarget = { nav: DayNav; conversation_id?: string };
+export type DayBlockId = "to_validate" | "today" | "todo";
+
+export interface DayItem {
+  id: string;
+  title: string;
+  status: string;
+  at: string;
+  target: DayTarget;
+}
+
+export interface Day {
+  ok: true;
+  generated_at: string;
+  to_validate: { items: DayItem[]; total: number };
+  today: { items: DayItem[]; total: number };
+  todo: { items: DayItem[]; total: number };
+  budget: { spent_usd: number; limit_usd: number };
+}
+
+export function formatAge(iso: string, now: Date): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const min = Math.floor((now.getTime() - t) / 60_000);
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${min} min`;
+  if (min < 48 * 60) return `il y a ${Math.floor(min / 60)} h`;
+  return `il y a ${Math.floor(min / 1440)} j`;
+}
+
+const STATUS: Record<string, string> = {
+  pending: "en attente",
+  pending_approval: "à approuver",
+  needs_confirm: "attend votre accord",
+  awaiting_plan_approval: "plan à valider",
+  running: "en cours",
+  done: "terminé",
+  ok: "terminé",
+  skipped: "sauté",
+  aborted: "arrêté",
+  error: "échec",
+  max_iterations: "trop d'étapes",
+  cost_exceeded: "budget dépassé",
+  guard_stopped: "arrêté par le garde-fou",
+  DONE: "terminé",
+  CANCELLED: "annulé",
+  FROZEN: "gelé",
+  REVIEW_FAILED: "revue échouée",
+  ROLLED_BACK: "annulé en production",
+};
+
+export function statusLabel(status: string): string {
+  return STATUS[status] ?? status;
+}
+
+const TARGET: Record<DayNav, string> = {
+  chats: "Ouvrir la discussion",
+  "engine-runs": "Ouvrir la mission",
+  "agentic-runs": "Ouvrir les runs agentiques",
+  proposals: "Ouvrir les propositions",
+  routines: "Ouvrir les routines",
+  telegram: "Suivi sur Telegram",
+};
+
+export function targetLabel(target: DayTarget): string {
+  return TARGET[target.nav];
+}
+
+/** Telegram n'a pas d'écran dans le cockpit : l'élément s'affiche sans lien. */
+export function isOpenable(target: DayTarget): boolean {
+  return target.nav !== "telegram";
+}
+
+const usd = (n: number): string => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+
+export function budgetLine(b: Day["budget"]): string {
+  return `${usd(b.spent_usd)} dépensés sur ${usd(b.limit_usd)} aujourd'hui`;
+}
+
+const EMPTY: Record<DayBlockId, string> = {
+  to_validate: "Rien à valider. Les questions et demandes d'accord de vos IA s'afficheront ici.",
+  today: "Aucun travail depuis 24 h. Lancez une mission, un run agentique ou une routine.",
+  todo: "Rien à reprendre : aucun travail n'a échoué depuis 24 h.",
+};
+
+export function emptyMessage(block: DayBlockId): string {
+  return EMPTY[block];
+}

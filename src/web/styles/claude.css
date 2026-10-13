@@ -2023,3 +2023,25 @@
   .bclaude .mcp-admin-card__actions .btn { min-height: 44px; }
   .bclaude .mcp-admin-card__tools { grid-template-columns: minmax(0, 1fr) !important; }
 }
+
+/* Spec 019 — « Ma journée » : lisible en une minute, cibles d'au moins 44 px,
+   focus de 2 px opaque, transitions seulement sans « réduire les animations ». */
+.bclaude .myday { display: flex; flex-direction: column; gap: 20px; max-width: 760px; }
+.bclaude .myday__head { display: flex; align-items: center; justify-content: space-between; }
+.bclaude .myday__refresh { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.bclaude .myday__budget { margin: 0; color: var(--fg-muted); }
+.bclaude .myday__title { display: flex; gap: 8px; align-items: baseline; margin: 0 0 8px; font-size: 1rem; }
+.bclaude .myday__count { color: var(--fg-muted); font-weight: 400; }
+.bclaude .myday__list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bclaude .myday__item {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 44px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--fg);
+  font: inherit; text-align: left;
+}
+.bclaude button.myday__item { cursor: pointer; }
+.bclaude button.myday__item:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.bclaude .myday__item-meta, .bclaude .myday__empty, .bclaude .myday__more { margin: 0; color: var(--fg-muted); font-size: 0.875rem; }
+.bclaude .myday :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .bclaude button.myday__item { transition: background-color 150ms var(--ease), border-color 150ms var(--ease); }
+}

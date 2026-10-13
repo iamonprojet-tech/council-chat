@@ -21,7 +21,7 @@ const KEYS = [
   "engine.enabled", "engine.plan_approval.enabled", "engine.telegram.enabled", "agentic.loop.enabled",
   "autonomy.daemon.enabled", "council.fast_pool.enabled", "council.chatham_house.enabled",
   "brain.router.enabled", "answer.search_grounding.enabled", "cli_hooks.enabled", "cli_hooks.enforce",
-  "guard.hard_stop", "cyber_mode.enabled", "workorder.policy.enabled",
+  "guard.hard_stop", "cyber_mode.enabled", "workorder.policy.enabled", "day.screen.enabled",
 ];
 const ADVANCED = ["autonomy.daemon.enabled", "cli_hooks.enforce", "guard.hard_stop", "cyber_mode.enabled", "engine.enabled", "agentic.loop.enabled"];
 
@@ -67,7 +67,7 @@ describe("GET /api/settings/features", () => {
     assert.equal(res.statusCode, 401);
   });
 
-  it("liste exactement les 14 réglages, tous éteints par défaut, avancés signalés", async () => {
+  it("liste exactement les 15 réglages, tous éteints par défaut, avancés signalés", async () => {
     const res = await app.inject({ method: "GET", url: "/api/settings/features", headers: { cookie } });
     assert.equal(res.statusCode, 200);
     const features = (res.json() as { features: Feature[] }).features;
