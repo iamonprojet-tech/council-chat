@@ -27,7 +27,7 @@ function scan(text: string, add: (level: TextFinding["level"], code: string, det
   if (HTML.test(text)) add("refus", "html");
   if (text.includes("![")) add("refus", "image"); // images en ligne ou par référence : le proxy de GitHub les charge
   if (/^\s*\//m.test(text)) add("refus", "commande_bot"); // §7.3, M15 : aucune ligne lue comme commande de bot en v1
-  if (/(?:^|[^\w./@-])www\./i.test(text) || /(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(text)) add("refus", "url"); // liens http, mailto
+  if (/(?:^|[^A-Za-z0-9./@-])www\./i.test(text) || /(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(text)) add("refus", "url"); // liens http, mailto
 
   const link = (target: string, label: string | null): void => { // lien_trompeur : texte du lien ≠ domaine réel
     if (target.startsWith("#")) return; // ancre dans la page
@@ -47,10 +47,11 @@ function scan(text: string, add: (level: TextFinding["level"], code: string, det
     if (target !== undefined) link(target, m[1]);
   }
   for (const m of text.matchAll(/<([a-z][a-z0-9+.-]*:[^\s<>]*)>|\b[a-z][a-z0-9+.-]*:\/\/[^\s<>()\]]*/gi)) link(m[1] ?? m[0], null);
-  // Toute autorité après `https://`, quelle que soit la lecture du Markdown : un hôte nu suivi seulement de ponctuation
-  // fermante ; sinon (`@`, `\`, `(`, `%`, Unicode) le rendu peut viser un autre hôte que celui affiché, donc refus.
-  for (const m of text.matchAll(/https:\/\/([^\s/?#]*)/gi)) {
-    const host = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::\d{1,5})?[)>\].,;:!'"*_~]*$/i.exec(m[1]);
+  // Toute autorité après `https://`, quelle que soit la lecture du Markdown : pas d'`@` (identifiants), un hôte nu, puis
+  // seulement de la ponctuation fermante ou un caractère interdit dans un hôte (`]`, `[`, `:`…) qui invaliderait l'URL ;
+  // sinon le rendu peut viser un autre hôte que celui affiché, donc refus.
+  for (const m of text.matchAll(/https:\/\/([^\s/?#\\]*)/gi)) {
+    const host = m[1].includes("@") ? null : /^([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::\d{1,5})?[).,;!'"*_~]*(?:$|[[\]<>^|:])/i.exec(m[1]);
     if (host === null) add("refus", "url");
     else add("alerte", "lien", host[1].toLowerCase());
     if (host?.[1].split(".").some((part) => /^xn--/i.test(part))) add("alerte", "confusable");

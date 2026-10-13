@@ -30,10 +30,12 @@ it("schémas autres que https, cibles relatives ou sans schéma, adresses courri
     "[github.com](https://github.com\\@evil.example/)", "[github.com](https://github.com(foo)@evil.example/x)",
     "[x](<https://a.example)@evil.example/>)", "voir https://%67ithub.com/", "[github.com][x]\n\n> [x]: https\\://evil.example/",
     "> [x]: http\\://a.example\n\n[x]", "- [y]: https\\://evil.example/", "[[[a]]](javascript:x)", "[x](https://a.example:x@evil.example/)",
-    "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example", "WWW.a.example", "(Www.a.example)"]) {
+    "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example", "WWW.a.example", "(Www.a.example)", "_www.a.example_",
+    "__www.a.example__", "[x](https://a.example_x.evil.example/)"]) {
     assert.ok(refused(t).includes("url"), t);
   }
-  assert.deepEqual(refused("[ancre](#section) et [ok](https://a.example/x), (https://a.example:8443) ou **https://b.example**."), []);
+  for (const t of ["[ancre](#section) et [ok](https://a.example/x), (https://a.example:8443) ou **https://b.example**.",
+    "[https://docs.example](https://docs.example)", "[doc](https://docs.example)[autre](https://other.example)"]) assert.deepEqual(refused(t), [], t);
   const start = Date.now();
   assert.deepEqual(checkText("a".repeat(128_000)), [{ level: "refus", code: "taille" }]); // refus immédiat, aucune autre analyse
   for (const worst of ["a".repeat(8_000), "[".repeat(8_000), "]](".repeat(2_666), "https://".repeat(1_000), "a.".repeat(4_000)]) checkText(worst);
