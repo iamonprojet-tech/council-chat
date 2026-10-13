@@ -57,6 +57,8 @@ before(() => {
   spawnSync("git", ["init", "-b", "main", REPO_ROOT]);
   spawnSync("git", ["-C", REPO_ROOT, "config", "user.email", "test@boby.local"]);
   spawnSync("git", ["-C", REPO_ROOT, "config", "user.name", "boby-test"]);
+  // macOS (FS insensible à la casse) : git init pose core.ignoreCase=true, refusé par le gel.
+  spawnSync("git", ["-C", REPO_ROOT, "config", "core.ignoreCase", "false"]);
   writeFileSync(join(REPO_ROOT, "README.md"), "# test repo\n");
   spawnSync("git", ["-C", REPO_ROOT, "add", "README.md"]);
   spawnSync("git", ["-C", REPO_ROOT, "commit", "-m", "init"]);

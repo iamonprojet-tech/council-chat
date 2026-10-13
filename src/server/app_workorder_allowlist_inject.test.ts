@@ -109,7 +109,9 @@ describe("POST /api/settings/allowed-root", () => {
     setSetting("executor_allowed_roots", PROJECT);
     // "/ " et "/\t" : le contrôle lexical seul les laissait passer, puis le .trim()
     // de parseRoots les relisait en « / ». "/proc/self/root" : lien vers la racine.
-    for (const path of ["/", "//", "/..", "/./", "/ ", "/\t", "/proc/self/root"]) {
+    // "/proc/self/root" n'existe que sous Linux (procfs) ; ailleurs il serait « introuvable ».
+    const disguised = process.platform === "linux" ? ["/proc/self/root"] : [];
+    for (const path of ["/", "//", "/..", "/./", "/ ", "/\t", ...disguised]) {
       const res = await app.inject({
         method: "POST",
         url: "/api/settings/allowed-root",

@@ -97,7 +97,7 @@ async function fixture() {
     "",
   ].join("\n"));
   writeFileSync(docker, [
-    "#!/usr/bin/env node",
+    `#!${process.execPath}`,
     `process.stdout.write(${JSON.stringify(`${JSON.stringify(ENGINE_ID)}|${JSON.stringify(dataRoot)}|${JSON.stringify(["name=rootless"])}\n`)});`,
     "",
   ].join("\n"), { mode: 0o700 });
@@ -165,7 +165,7 @@ async function fixture() {
   };
   writeFileSync(propertiesFile, `${JSON.stringify(properties)}\n`);
   writeFileSync(systemctl, [
-    "#!/usr/bin/env node",
+    `#!${process.execPath}`,
     'import { appendFileSync, readFileSync } from "node:fs";',
     `appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
     'if (process.argv[2] === "start") process.exit(0);',
@@ -415,7 +415,7 @@ test("verify refuse une fermeture FD ou une réutilisation PID pendant le smoke"
       timeout: 5_000,
     }).status, 0);
     writeFileSync(closed.docker, [
-      "#!/usr/bin/env node",
+      `#!${process.execPath}`,
       'import { rmSync } from "node:fs";',
       `rmSync(${JSON.stringify(closed.listenerFd)});`,
       `process.stdout.write(${JSON.stringify(`${JSON.stringify(ENGINE_ID)}|${JSON.stringify(closed.dataRoot)}|${JSON.stringify(["name=rootless"])}\n`)});`,
@@ -441,7 +441,7 @@ test("verify refuse une fermeture FD ou une réutilisation PID pendant le smoke"
     }).status, 0);
     const changedStat = `4242 (rootlesskit) ${["S", ...Array(18).fill("0"), "654321"].join(" ")}\n`;
     writeFileSync(reused.docker, [
-      "#!/usr/bin/env node",
+      `#!${process.execPath}`,
       'import { writeFileSync } from "node:fs";',
       `writeFileSync(${JSON.stringify(reused.mainStatPath)}, ${JSON.stringify(changedStat)});`,
       `process.stdout.write(${JSON.stringify(`${JSON.stringify(ENGINE_ID)}|${JSON.stringify(reused.dataRoot)}|${JSON.stringify(["name=rootless"])}\n`)});`,
@@ -466,7 +466,7 @@ test("verify refuse une fermeture FD ou une réutilisation PID pendant le smoke"
       timeout: 5_000,
     }).status, 0);
     writeFileSync(rotated.docker, [
-      "#!/usr/bin/env node",
+      `#!${process.execPath}`,
       'import { rmSync, writeFileSync } from "node:fs";',
       `rmSync(${JSON.stringify(rotated.socket)});`,
       `writeFileSync(${JSON.stringify(rotated.socket)}, "substituted\\n");`,
@@ -572,7 +572,7 @@ test("un échec de démarrage conserve un diagnostic borné et aucune attestatio
   const value = await fixture();
   try {
     writeFileSync(value.env.BOBY_DOCKER_READY_SYSTEMCTL_BIN,
-      '#!/usr/bin/env node\nprocess.stderr.write("failure\\n\\tprivate fixture detail"); process.exit(72);\n');
+      `#!${process.execPath}\nprocess.stderr.write("failure\\n\\tprivate fixture detail"); process.exit(72);\n`);
     const result = invokeReady(value, "start");
     assert.equal(result.status, 1);
     assert.deepEqual(JSON.parse(result.stderr).diagnostic, {
@@ -704,7 +704,7 @@ test("le client Docker doit confirmer exactement le moteur rootless attesté", a
       [`${JSON.stringify(ENGINE_ID)}|${JSON.stringify(value.dataRoot)}|[]`, "docker_client_identity_invalid"],
       [`"other-fixture-engine"|${JSON.stringify(value.dataRoot)}|["name=rootless"]`, "docker_client_epoch_mismatch"],
     ]) {
-      writeFileSync(value.docker, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(output)});\n`);
+      writeFileSync(value.docker, `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(output)});\n`);
       assert.equal(JSON.parse(invokeReady(value).stderr).reason, reason);
     }
   } finally { await new Promise<void>((done) => value.server.close(() => done())); }

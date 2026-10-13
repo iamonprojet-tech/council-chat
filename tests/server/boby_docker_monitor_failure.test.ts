@@ -40,7 +40,7 @@ function fixture(options: { monitorInvocation?: string; failDockerQuery?: boolea
   })}\n`, { mode: 0o644 });
   chmodSync(attestation, 0o644);
   writeFileSync(systemctl, [
-    "#!/usr/bin/env node",
+    `#!${process.execPath}`,
     "const unit = process.argv[3];",
     `if (${options.failDockerQuery === true} && unit === "fixture-docker.service") process.exit(72);`,
     `if (${options.dockerOutput !== undefined} && unit === "fixture-docker.service") { process.stdout.write(${JSON.stringify(options.dockerOutput ?? "")}); process.exit(0); }`,

@@ -78,7 +78,9 @@ test("copie : un symlink redirigé hors racine après l'inventaire est refusé",
   // la racine : c'est la garde de confinement qui doit trancher.
   const { error, destination } = copyWithSubstitution((entry) => {
     unlinkSync(entry);
-    symlinkSync("/etc/hostname", entry);
+    // /etc/hosts existe sur Linux comme sur macOS (/etc/hostname n'existe pas sur macOS,
+    // ce qui ferait classer le lien « pendant » au lieu d'« externe »).
+    symlinkSync("/etc/hosts", entry);
   });
   assert.equal(error.code, "INVALID_BUILD_TREE");
   assert.match(error.message, /^symlink dépendance externe: c-entry$/);

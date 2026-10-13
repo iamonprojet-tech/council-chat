@@ -82,7 +82,9 @@ function fixture(): Fixture {
   mkdirSync(failureReceiptRoot, { mode: 0o700 });
   const systemctl = join(root, "systemctl-fixture.mjs");
   writeFileSync(systemctl, [
-    "#!/usr/bin/env node",
+    // Interpréteur = le node courant : les helpers sont exercés sans PATH, et
+    // `/usr/bin/env node` n'y trouve node que sous Linux (/usr/bin/node).
+    `#!${process.execPath}`,
     'import { readFileSync, writeFileSync } from "node:fs";',
     `const state = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, "utf8"));`,
     'if (process.argv[2] === "start") process.exit(0);',

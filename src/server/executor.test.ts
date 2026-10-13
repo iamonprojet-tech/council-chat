@@ -326,7 +326,8 @@ test("exécution hôte de test : flux réel, budgets de logs et contre-revue san
   mkdirSync(bin, { mode: 0o700 });
 
   const codex = join(bin, "codex-fixture");
-  writeFileSync(codex, `#!/usr/bin/node
+  // Interpréteur = le node courant (pas `/usr/bin/node`, absent hors Linux).
+  writeFileSync(codex, `#!${process.execPath}
 const fs = require("node:fs");
 let input = "";
 process.stdin.setEncoding("utf8");
@@ -347,7 +348,7 @@ process.stdin.on("end", () => {
   chmodSync(codex, 0o700);
 
   const claude = join(bin, "claude-fixture");
-  writeFileSync(claude, `#!/usr/bin/node
+  writeFileSync(claude, `#!${process.execPath}
 process.stdin.resume();
 process.stdin.on("end", () => process.stdout.write(JSON.stringify({ result: "VERDICT: PASS" }) + "\\n"));
 `, { mode: 0o700 });
@@ -444,7 +445,7 @@ test("exécution hôte : annulation, délai et erreur de spawn ferment propremen
     mkdirSync(bin, { mode: 0o700 });
     const cli = scenario === "spawn-error" ? join(bin, "absent-cli") : join(bin, "slow-cli");
     if (scenario !== "spawn-error") {
-      writeFileSync(cli, `#!/usr/bin/node\nprocess.stdin.resume(); setInterval(() => {}, 1000);\n`, { mode: 0o700 });
+      writeFileSync(cli, `#!${process.execPath}\nprocess.stdin.resume(); setInterval(() => {}, 1000);\n`, { mode: 0o700 });
       chmodSync(cli, 0o700);
     }
     const worker = [
