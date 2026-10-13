@@ -77,8 +77,12 @@ export interface RegisterRunInput {
 }
 
 export interface CliRunInjection {
+  /** `["--settings", settingsPath]` — à ajouter en fin d'argv (le CLI accepte les options après le prompt). */
   args: string[];
+  /** BOBY_HOOK_SOCK / BOBY_HOOK_RUN / BOBY_HOOK_TOKEN, à fusionner dans l'env filtré du spawn. */
   env: Record<string, string>;
+  /** Chemin du fichier settings tel que vu par le processus `claude`. */
+  settingsPath: string;
 }
 
 export interface CliRunSnapshot {
@@ -554,10 +558,12 @@ export class HookBridgeServer {
       host: {
         args: ["--settings", hostSettings],
         env: { BOBY_HOOK_SOCK: socketPath, BOBY_HOOK_RUN: input.runId, BOBY_HOOK_TOKEN: token },
+        settingsPath: hostSettings,
       },
       cage: {
         args: ["--settings", `${CAGE_SHIM_DIR}/${SETTINGS_CAGE}`],
         env: { BOBY_HOOK_SOCK: CAGE_SOCKET_PATH, BOBY_HOOK_RUN: input.runId, BOBY_HOOK_TOKEN: token },
+        settingsPath: `${CAGE_SHIM_DIR}/${SETTINGS_CAGE}`,
         mount: { socketPath, shimDir: dir },
       },
       observeOutputLine(line) {
@@ -611,6 +617,17 @@ export class HookBridgeServer {
     if (result.usage) {
       if (result.usage.inputTokens !== null) patch.tokens_in = result.usage.inputTokens;
       if (result.usage.outputTokens !== null) patch.tokens_out = result.usage.outputTokens;
+      // La statusLine ne s'exécute pas en `-p` (vérifié live, spec §Risques) : sans trame
+      // Status, la jauge se rabat sur `result.usage` — jetons consommés, fenêtre inconnue (0).
+      if (ctx.context === null) {
+        const parts = [result.usage.inputTokens, result.usage.cacheCreationInputTokens, result.usage.cacheReadInputTokens]
+          .filter((n): n is number => n !== null);
+        if (parts.length > 0) {
+          const usedTokens = parts.reduce((a, b) => a + b, 0);
+          ctx.context = { usedTokens, windowSize: 0, usedPct: 0 };
+          patch.context_used = usedTokens;
+        }
+      }
     }
     if (result.costUsd !== null) {
       ctx.costUsd = result.costUsd;

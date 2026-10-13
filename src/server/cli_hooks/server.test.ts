@@ -275,6 +275,28 @@ test("Status : jauge émise (cli.context), aucune ligne de timeline ; result : s
   assert.equal(bridge.snapshot("jamais-vu").sessionId, null);
 });
 
+test("result sans trame Status : la jauge se rabat sur result.usage (jetons, fenêtre inconnue = 0)", () => {
+  reset();
+  const h = bridge.registerRun({ runId: "run-fallback", kind: "chat", enforce: false });
+  h.observeOutputLine(JSON.stringify({
+    type: "result", session_id: "s", total_cost_usd: 0.01,
+    usage: { input_tokens: 2, cache_creation_input_tokens: 26_467, cache_read_input_tokens: 10_584, output_tokens: 57 },
+  }));
+  assert.deepEqual(ofType("cli.context"), [{ type: "cli.context", runId: "run-fallback", usedTokens: 37_053, windowSize: 0, usedPct: 0, costUsd: 0.01 }]);
+  assert.equal(getCliHookRun("run-fallback")?.context_used, 37_053);
+  assert.equal(getCliHookRun("run-fallback")?.context_size, null);
+  h.finish(0);
+  // Une trame Status antérieure reste prioritaire : le result ne l'écrase pas.
+  const h2 = bridge.registerRun({ runId: "run-fallback-2", kind: "chat", enforce: false });
+  bridge.handleFrame(frame("run-fallback-2", h2.host.env.BOBY_HOOK_TOKEN, {
+    hook_event_name: "Status", context_window: { context_window_size: 200_000, used_percentage: 10 },
+  }));
+  h2.observeOutputLine(JSON.stringify({ type: "result", usage: { input_tokens: 999_999 } }));
+  assert.equal(ofType("cli.context").at(-1)?.windowSize, 200_000);
+  assert.equal(ofType("cli.context").at(-1)?.usedTokens, 20_000);
+  h2.finish(0);
+});
+
 test("result sans estimation préalable (executor) : coût réel compté une fois (count+1)", () => {
   reset();
   const h = bridge.registerRun({ runId: "run-bill", kind: "executor", enforce: false, billing: { agent: "claude", kind: "pipeline" } });
