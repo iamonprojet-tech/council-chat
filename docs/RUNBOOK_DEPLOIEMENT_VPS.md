@@ -48,22 +48,32 @@ ssh hermes-vps '
 ## 3. Dépendances et build (sur le VPS, Linux)
 
 ```bash
-ssh hermes-vps 'set -e; cd /home/ubuntu/council-chat && npm ci --no-audit --no-fund && npm run check && npm run build && ls -la dist/web/index.html'
+ssh hermes-vps 'set -e; cd /home/ubuntu/council-chat && node -e "const s=require(\"./package.json\").scripts.build; if(!/build-web-release/.test(s)){console.error(\"REFUS : build = \"+s+\" (pas d isolation bubblewrap sur ce commit)\");process.exit(1)}" && npm ci --no-audit --no-fund && npm run check && npm run build && ls -la dist/web/index.html'
 ```
 
-`npm run build` utilise bubblewrap ; en cas d'échec d'environnement, lire l'erreur, ne pas contourner avec
-`vite build` nu sans l'écrire dans le journal CDC.
+Ce runbook suppose la lignée issue de la PR #192 (réalignement prod → main), où `build` =
+`node scripts/build-web-release.mjs --repo .` : le bundle Vite est produit dans une cage
+bubblewrap (`/usr/bin/bwrap` épinglé, cf. `docs/security/bubblewrap-provenance-20261012.md`).
+Sur un commit où `build` vaut simplement `vite build` (anciens `main`), **il n'y a aucune
+isolation** : le garde ci-dessus refuse alors de continuer. Ne pas contourner avec `vite build`
+nu sans l'écrire dans le journal CDC et sans décision de Bibi.
 
 ## 4. Redémarrage et santé
 
 ```bash
 ssh hermes-vps '
-  set -e; sudo -n systemctl restart boby.service; sleep 8;
-  systemctl is-active boby.service;
-  echo "local: $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8787/api/health)";
-  echo "public: $(curl -s -o /dev/null -w "%{http_code}" https://myboby.org/api/health)";
+  set -e; sudo -n systemctl restart boby.service;
+  systemctl is-active --quiet boby.service || { echo "SERVICE KO"; exit 1; };
+  # Santé locale : jusqu à 12 tentatives (60 s), --fail rend les 5xx et les erreurs de transport bloquants.
+  ok=0; for i in $(seq 1 12); do curl -fsS -o /dev/null http://127.0.0.1:8787/api/health && ok=1 && break; sleep 5; done;
+  [ "$ok" = 1 ] || { echo "SANTÉ LOCALE KO après 60 s"; sudo -n journalctl -u boby.service -o short-iso --since "-3min" --no-pager | tail -20; exit 1; };
+  echo "santé locale : 200";
+  curl -fsS -o /dev/null https://myboby.org/api/health || { echo "SANTÉ PUBLIQUE KO (tunnel ou TLS)"; exit 1; };
+  echo "santé publique : 200";
   sudo -n journalctl -u boby.service -o short-iso --since "-2min" -p err --no-pager | tail -5'
 ```
+
+Si l'une des deux santés échoue, la procédure s'arrête ici : passer directement à l'étape 6.
 
 ## 5. Preuves post-déploiement
 
@@ -80,7 +90,9 @@ ssh hermes-vps '
   set -e; cd /home/ubuntu/council-chat; B=<dossier de sauvegarde de l étape 1>;
   git checkout --detach "$(cat $B/HEAD.txt)"; cp "$B/package-lock.json" .; npm ci --no-audit --no-fund;
   rm -rf dist/web && tar -xzf "$B/dist-web.tgz";
-  sudo -n systemctl restart boby.service; sleep 8; curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8787/api/health'
+  sudo -n systemctl restart boby.service;
+  ok=0; for i in $(seq 1 12); do curl -fsS -o /dev/null http://127.0.0.1:8787/api/health && ok=1 && break; sleep 5; done;
+  [ "$ok" = 1 ] && echo "rollback : santé locale 200" || { echo "ROLLBACK KO : santé locale toujours en échec"; exit 1; }'
 ```
 
 La base SQLite n'est restaurée que si une migration a échoué (copie `$B/council.sqlite`), service arrêté.

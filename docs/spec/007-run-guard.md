@@ -72,8 +72,8 @@ l'audit et le cockpit la trace lisible du pourquoi.
 |---|---|---|
 | `healthy` | aucun | — |
 | `steering` | un message `role:"user"` ≤ 600 car. poussé avant le prochain `driver.complete` : « [Garde-fou boby — pilotage] Signal : <motif>. Ne répète pas le même appel, résume ce que tu as essayé, conclus ou propose une autre voie. » | audit seulement |
-| `constrained` | message de palier + refus au dispatch des outils à effet de bord (∈ `ENGINE_WORKSPACE_PATCH_TOOLS`, `workflows/dispatch.ts:61-65` ; capability `monetary`/`irreversible` ; ou `toolRequiresHumanConfirm`) par un résultat d'outil synthétique `{ ok:false, error:"garde-fou : palier constrained — outil à effet de bord refusé" }` ; `maxIterations` ramené à `iteration + 2` | push `guard-<run_id>` |
-| `stopped` (si `guard.hard_stop`) | `terminal(deps, state, "guard_stopped", null, { error })` à la frontière d'itération, coopératif comme `cost_exceeded` (`loop.ts:595-605`) | push + Telegram `notifyInfo` |
+| `constrained` | message de palier + refus au dispatch des outils à effet de bord (∈ `ENGINE_WORKSPACE_PATCH_TOOLS`, `workflows/dispatch.ts:61-65` ; capability `monetary`/`irreversible` ; ou `toolRequiresHumanConfirm`) par un résultat d'outil synthétique `{ ok:false, error:"garde-fou : palier constrained — outil à effet de bord refusé" }`. **`maxIterations` inchangé** : sans `guard.hard_stop`, le garde-fou retire des capacités, jamais des tours (finding Codex #193 : réduire `maxIterations` ici aurait été un arrêt dur déguisé, contraire à la garantie « Gouvernance ») | push `guard-<run_id>` |
+| `stopped` (si `guard.hard_stop`) | au passage en `constrained`, préavis : `maxIterations` ramené à `iteration + 2` ; puis `terminal(deps, state, "guard_stopped", null, { error })` à la frontière d'itération, coopératif comme `cost_exceeded` (`loop.ts:595-605`) | push + Telegram `notifyInfo` |
 
 Règles d'échelle : montée d'**un seul cran par battement** quand au moins un déclencheur est
 actif, descente d'un cran par battement sain (récupération), `stopped` terminal ; l'action
@@ -215,6 +215,10 @@ identiques (relecture infinie), que rien ne voit aujourd'hui.
       `guard_stopped`, `recorder.onTerminal` appelé, audit `agentic.guard` `to:"stopped"` ;
       halt posé → `aborted` sans message de pilotage ; 2 échecs identiques → `failureKey`
       coupe toujours en premier ; 75 % du cap → `steering`, 100 % → `cost_exceeded` inchangé.
+- [ ] `agentic/loop_guard.test.ts`, sans `hard_stop` (défaut) : un run passé en `constrained`
+      poursuit **au moins trois tours supplémentaires** avec des outils de lecture, redescend à
+      `healthy` après deux battements sains et se termine par `done` ; `deps.maxIterations`
+      est identique avant et après le palier (aucun arrêt dur déguisé, finding Codex #193).
 - [ ] `billing/budget.test.ts` : `recordAgentCall("claude", "agentic", usd)` incrémente
       `daily_agent_calls` ; à 80 % du budget quotidien, seul le plus dépensier de deux runs
       simulés passe en `steering`.
