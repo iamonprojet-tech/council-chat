@@ -17,6 +17,8 @@ Principes de découpage :
 
 ## Vague 1 — ce qui manque à tous les étages et tient en une PR chacune
 
+**Statut (13 octobre 2026)** : livrée. PR #187 routines, #188 push métier, #189 dictée, #190 fork (mergées le 13 oct. ~00:30, déployées avec #192) ; #195 questions à l'humain (spec 006, variante brouillon + réglage `ask_human.auto_resume`, mergée le 13 oct. 06:40). Gates `routines.enabled` et `ask_human.enabled` OFF par défaut.
+
 | Ordre | Feature | Spec | Branche | Effort | Ce que ça change pour Bibi |
 |---|---|---|---|---|---|
 | 1 | **Routines** : exécutions planifiées (cron 5 champs, fuseau Europe/Paris), action `council_prompt` (question posée au council comme depuis Telegram) ou `notify` (texte sans LLM), livraison Telegram et push, historique des runs, `run-now`, gate `routines.enabled` OFF | 002 | `feat/routines-20261013` | M | « Chaque matin 8 h, boby me fait le point sur X » sans Mac allumé ni cron shell |
@@ -26,6 +28,8 @@ Principes de découpage :
 | 5 | **Questions à l'humain** : type d'approbation `question` avec texte libre et options, posée par les workflows et le moteur, réponse par Telegram ou UI, run `blocked` puis reprise | 006 | `feat/ask-human-20261013` | M | Les agents arrêtent de deviner : ils demandent, et attendent |
 
 ## Vague 2 — gouvernance de l'autonomie (lève des P1 de l'audit NO-GO)
+
+**Statut (13 octobre 2026)** : les trois premières lignes sont livrées — #197 garde-fou gradué (spec 007), #196 hooks CLI → cockpit (spec 008), #198 skills (spec 009), chacune revue par Codex avant fusion ; gates `guard.enabled` (ON plafonné à `constrained`, `guard.hard_stop` OFF), `cli_hooks.enabled` / `cli_hooks.enforce` OFF, `skills.agent_write.enabled` OFF. Spill et compression de contexte : non commencés.
 
 | Feature | Mécanisme (source) | Effort |
 |---|---|---|

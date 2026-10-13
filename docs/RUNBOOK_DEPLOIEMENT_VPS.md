@@ -96,3 +96,16 @@ ssh hermes-vps '
 ```
 
 La base SQLite n'est restaurée que si une migration a échoué (copie `$B/council.sqlite`), service arrêté.
+
+## Rejeu de suites après déploiement (ajout du 13 octobre)
+
+Rejouer des fichiers de test depuis le VPS se fait dans un **worktree temporaire** détaché du
+checkout servi (`git worktree add --detach /tmp/boby-replay-XXXX/src HEAD`, `node_modules` en
+lien symbolique), avec `HOME`, `TMPDIR`, `BOBY_KEYCHAIN_FILE`, `BOBY_GATEWAY_MASTER_KEY`,
+`BOBY_LOG_DIR`, `BOBY_AUDIT_JSONL_PATH`, `BOBY_WORKFLOWS_DIR`, `BOBY_MEDIA_DIR` pointés vers ce
+dossier et `DOCKER_HOST` vers un socket inexistant. **Ne pas fixer `BOBY_DB_PATH` ni
+`BOBY_DATA_ROOT`** : chaque fichier de test importe `test_helpers/force_test_db.ts`, qui crée
+une base et une racine jetables par processus uniquement quand ces variables sont absentes ;
+les fixer à une valeur commune fait partager l'état entre fichiers (constaté le 13 octobre :
+5 échecs `skills/` sur 314, 314/314 une fois les variables retirées). `scripts/test-all.mjs`
+isole, lui, par dossier.
