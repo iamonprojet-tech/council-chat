@@ -8,6 +8,7 @@ import { McpPanel } from "./McpPanel.tsx";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 import { Council } from "../pages/Settings/Council.tsx";
 import { CodexConnectionCard } from "./CodexConnectionCard.tsx";
+import { AskHumanSettings } from "./AskHumanSettings.tsx";
 import { useUIStore } from "../store/uiStore.ts";
 
 interface Props {
@@ -69,6 +70,10 @@ export function SettingsPanel(props: Props): React.ReactElement {
 
         <div className="section-title">Serveurs MCP</div>
         <McpPanel conversationId={props.conversationId} />
+
+        {/* Spec 006 — questions à l'humain (outil ask_human, relance à la réponse). */}
+        <div className="section-title">Questions à l'humain</div>
+        <AskHumanSettings />
 
         <div className="section-title">Exécutant — dossiers autorisés</div>
         <div className="note">
