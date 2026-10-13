@@ -63,10 +63,12 @@ describe("installation", () => {
     rescanSkills();
     assert.ok(installerPack(pack()).ok); // réinstallation : to-spec ignorée mais toujours suivie
     noter("tdd");
+    mkdirSync(join(skillsRoot(), "implement-spec", "references"), { recursive: true });
+    writeFileSync(join(skillsRoot(), "implement-spec", "references", "local.md"), "# Note\n");
     db.prepare("UPDATE skills SET status = 'stale' WHERE name = 'pr'").run();
     const d = desinstallerPack("ingenieur");
     assert.ok(d.ok);
-    assert.deepEqual(d.conservees.map((c) => c.name).sort(), ["tdd", "to-spec"]);
+    assert.deepEqual(d.conservees.map((c) => c.name).sort(), ["implement-spec", "tdd", "to-spec"]);
     assert.equal(getSkill("tdd")?.status, "active");
     assert.equal(getSkill("pr")?.status, "archived");
     assert.equal(desinstallerPack("ingenieur").ok, false);

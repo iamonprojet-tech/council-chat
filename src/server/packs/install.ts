@@ -5,16 +5,17 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { getSetting, insertAuditEvent, setSetting } from "../db.ts";
 import { listBundledSkills } from "../skills/bundled.ts";
-import { readSkillDir, writeSkillFile } from "../skills/fs.ts";
+import { readSkillDir, REFERENCES_DIR, skillsRoot, writeSkillFile } from "../skills/fs.ts";
 import { activateSkill, archiveSkill, getSkill, upsertSkill } from "../skills/store.ts";
 import { validateSkill, type ValidatedSkill } from "../skills/validate.ts";
 import type { Manifeste } from "./manifest.ts";
 
 const PREFIXE = "packs.installed.";
 
-/** Par skill : empreinte installée et activation faite par le pack (sinon déjà active). */
+/** Par skill : empreinte du dossier installé et activation faite par le pack (sinon déjà active). */
 interface Installation {
   version: string;
   installe_le: string;
@@ -26,9 +27,15 @@ export interface Conservee {
   raison: string;
 }
 
-function empreinte(name: string): string | null {
-  const local = readSkillDir(name);
-  return local ? createHash("sha256").update(local.raw).digest("hex") : null;
+const sha256 = (texte: string) => createHash("sha256").update(texte).digest("hex");
+
+/** Empreinte du dossier installé : SKILL.md et chaque référence (nom et contenu). */
+function empreinteDossier(name: string): string | null {
+  const snap = readSkillDir(name);
+  if (!snap) return null;
+  const h = createHash("sha256").update(snap.raw);
+  for (const r of snap.references) h.update(`\0${r.path}\0`).update(readFileSync(join(skillsRoot(), name, REFERENCES_DIR, r.path)));
+  return h.digest("hex");
 }
 
 export function lireInstallation(id: string): Installation | null {
@@ -58,14 +65,16 @@ export function installerPack(
     if (avant?.skills[name]) rec.skills[name] = avant.skills[name];
   };
   for (const v of valides) {
-    const local = empreinte(v.name);
-    if (local !== null && local !== v.contentSha256) {
+    let snap = readSkillDir(v.name);
+    if (snap && sha256(snap.raw) !== v.contentSha256) {
       garder(v.name, "modifiée localement, non écrasée");
       continue;
     }
-    if (local === null) writeSkillFile(v.name, v.raw);
+    if (!snap) {
+      writeSkillFile(v.name, v.raw);
+      snap = readSkillDir(v.name)!;
+    }
     // Dossier local complet (références comprises) revalidé avant toute (ré)activation.
-    const snap = readSkillDir(v.name)!;
     const w = validateSkill(snap.raw, { dirName: v.name, references: snap.references });
     if (!w.ok) {
       garder(v.name, w.reason);
@@ -81,7 +90,7 @@ export function installerPack(
       }
       activees.push(v.name);
     }
-    rec.skills[v.name] = { sha: v.contentSha256, activee: dejaPack || activees.includes(v.name) };
+    rec.skills[v.name] = { sha: empreinteDossier(v.name)!, activee: dejaPack || activees.includes(v.name) };
   }
   setSetting(PREFIXE + pack.id, JSON.stringify(rec));
   insertAuditEvent("pack.install", "user", { id: pack.id, version: pack.version, activees, conservees });
@@ -96,8 +105,8 @@ export function desinstallerPack(id: string): { ok: true; retirees: string[]; co
   for (const [name, { sha, activee }] of Object.entries(rec.skills)) {
     const s = getSkill(name);
     if (!activee) conservees.push({ name, raison: "active avant le pack" });
-    // Base ET fichier : un fichier édité n'est revu par la base qu'au prochain rescan.
-    else if (!s || s.content_sha256 !== sha || empreinte(name) !== sha) conservees.push({ name, raison: "modifiée depuis l'installation" });
+    // Dossier sur disque, pas la base : un fichier édité n'est revu par la base qu'au prochain rescan.
+    else if (!s || empreinteDossier(name) !== sha) conservees.push({ name, raison: "modifiée depuis l'installation" });
     else if (s.status === "archived") retirees.push(name);
     else {
       const r = archiveSkill(name, `pack ${id} désinstallé`, { actor: "user" });
