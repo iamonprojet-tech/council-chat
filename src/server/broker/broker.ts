@@ -12,9 +12,8 @@ import { signAuthorization, verifyAuthorization, type AuthorizationClaims } from
 import { LIVE_EFFECT_STATUSES, type EffectStatus, type ReasonCode } from "./types.ts";
 import "./schema.ts";
 
-const RENDER_VERSION = 1;
 const PROPOSAL_TTL_MS = 24 * 3_600_000, AUTHORIZATION_TTL_MS = 15 * 60_000, LEASE_MS = 60_000; // question 6, §2.2
-const LIVE_SQL = LIVE_EFFECT_STATUSES.map((s) => `'${s}'`).join(",");
+const RENDER_VERSION = 1, LIVE_SQL = LIVE_EFFECT_STATUSES.map((s) => `'${s}'`).join(",");
 
 export interface AuthoritativeContext { kind: "bot" | "chat"; user_id: string; run_id?: string; bot_id?: string; // construit par le serveur (§5.2)
   conversation_id?: string; simulation: boolean; guard_level: GuardLevel }

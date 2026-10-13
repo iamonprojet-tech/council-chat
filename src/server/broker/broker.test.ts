@@ -1,5 +1,4 @@
 // Spec 025 PR 2 : B1 à B3, T-REJ-1 à 6, T-DUO-1, contexte autoritaire et simulation.
-import "../test_helpers/force_test_db.ts";
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -7,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 
-process.env.BOBY_KEYCHAIN_FILE = join(mkdtempSync(join(tmpdir(), "boby-broker-core-")), "vault.json");
+const tmp = mkdtempSync(join(tmpdir(), "boby-broker-core-")); // base et coffre propres : le runner partage BOBY_DB_PATH par dossier
+Object.assign(process.env, { BOBY_KEYCHAIN_FILE: join(tmp, "vault.json"), BOBY_DB_PATH: join(tmp, "t.sqlite") });
 const { db } = await import("../db.ts");
 const { setSecret } = await import("../keychain.ts");
 const ep = await import("./epochs.ts");
@@ -127,7 +127,6 @@ it("B3 sous contention : l'heure est lue après le verrou, une autorisation éch
   await new Promise((r) => holder.stdout.once("data", r));
   b._setBrokerDepsForTest({ now: () => new Date(base + Date.now() - start) });
   assert.deepEqual(b.reserveExecution(authorization_id, "w"), { refused: "expiree" });
-  b._setBrokerDepsForTest({ now: () => new Date(clock) });
 });
 
 it("T-REJ-4 et T-REJ-3 : base copiée sur une autre instance, puis base restaurée → aucune réservation", async () => {
