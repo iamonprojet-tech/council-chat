@@ -1195,10 +1195,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // kill switch est posé.
     const cli: Record<string, boolean | null> = {};
     const binairesConnecteurs: { id: string; bin: string }[] = [
-      { id: "claude", bin: "claude" },
-      { id: "codex", bin: "codex" },
+      { id: "claude", bin: process.env.CLAUDE_CLI || "claude" },
+      { id: "codex", bin: process.env.CODEX_CLI || "codex" },
       { id: "gemini", bin: process.env.GEMINI_CLI || "agy" },
-      { id: "kimi", bin: "kimi" },
+      { id: "kimi", bin: process.env.KIMI_CLI || "kimi" },
+      { id: "grok_api", bin: process.env.GROK_CLI || "grok" },
     ];
     const configuration = JSON.stringify(binairesConnecteurs.map(({ id, bin }) => [id, bin, isKilled(id)]));
     if (readinessCache && readinessCache.configuration === configuration && NOW - readinessCache.ts < 30_000) {

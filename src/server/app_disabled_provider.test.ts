@@ -15,7 +15,7 @@ mkdirSync(bin, { mode: 0o700 });
 mkdirSync(join(root, "home"), { mode: 0o700 });
 writeFileSync(callLog, "");
 // Tous les exécutables sont des enregistreurs locaux ; aucun CLI fournisseur.
-for (const name of ["claude", "codex", "gemini-recorder", "agy", "kimi", "docker", "ollama"]) {
+for (const name of ["claude", "claude-custom", "codex", "gemini-recorder", "agy", "kimi", "grok", "docker", "ollama"]) {
   writeFileSync(join(bin, name), [
     `#!${process.execPath}`,
     'import { appendFileSync } from "node:fs";',
@@ -56,7 +56,7 @@ test("readiness et monitoring respectent le killswitch avant toute invocation Ge
     assert.equal(first.json().db, true);
     assert.equal(first.json().db_path_source, "BOBY_DB_PATH");
     const calls = readFileSync(callLog, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(calls.map((call) => call.name).sort(), ["claude", "codex", "docker", "kimi", "ollama"]);
+    assert.deepEqual(calls.map((call) => call.name).sort(), ["claude", "codex", "docker", "grok", "kimi", "ollama"]);
     assert.ok(calls.every((call) => JSON.stringify(call.args) === JSON.stringify(["--version"])));
     const cached = await app.inject({ method: "GET", url: "/api/health/readiness", headers: { cookie } });
     assert.equal(cached.statusCode, 200);
@@ -97,7 +97,7 @@ test("le binaire Gemini par défaut reste désactivé en l'absence d'override CL
     assert.equal(ready.json().db_path_source, "BOBY_DB_PATH");
     assert.equal(ready.json().cli.gemini, null);
     const calls = readFileSync(callLog, "utf8").slice(before.length).trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(calls.map((call) => call.name).sort(), ["claude", "codex", "docker", "kimi", "ollama"]);
+    assert.deepEqual(calls.map((call) => call.name).sort(), ["claude", "codex", "docker", "grok", "kimi", "ollama"]);
   } finally {
     process.env.GEMINI_CLI = savedGemini!;
     await app.close();
@@ -189,11 +189,34 @@ test("readiness recontrôle un binaire changé et conserve l'expiration de trent
     assert.equal(expired.json().cli.gemini, false);
     const freshCalls = readFileSync(callLog, "utf8").slice(before.length).trim().split("\n")
       .filter(Boolean).map((line) => JSON.parse(line).name).sort();
-    assert.deepEqual(freshCalls, ["claude", "codex", "docker", "kimi", "ollama"]);
+    assert.deepEqual(freshCalls, ["claude", "codex", "docker", "grok", "kimi", "ollama"]);
   } finally {
     clock?.mock.restore();
     process.env.GEMINI_CLI = originalCli!;
     setKilled("gemini", true);
+    await app.close();
+  }
+});
+
+test("readiness sonde Grok et le binaire réellement configuré de chaque CLI", async () => {
+  setKilled("gemini", true);
+  const saved = process.env.CLAUDE_CLI;
+  process.env.CLAUDE_CLI = join(bin, "claude-custom");
+  const before = readFileSync(callLog, "utf8");
+  const { app } = await buildApp({ port: 0, labIsolated: true });
+  try {
+    const cookie = `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}`;
+    const ready = await app.inject({ method: "GET", url: "/api/health/readiness", headers: { cookie } });
+    assert.equal(ready.statusCode, 200);
+    assert.equal(ready.json().cli.grok_api, true);
+    assert.equal(ready.json().cli.claude, true);
+    const names = readFileSync(callLog, "utf8").slice(before.length).trim().split("\n")
+      .filter(Boolean).map((line) => JSON.parse(line).name);
+    assert.ok(names.includes("claude-custom"));
+    assert.equal(names.includes("claude"), false);
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CLI;
+    else process.env.CLAUDE_CLI = saved;
     await app.close();
   }
 });
