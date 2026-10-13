@@ -4,6 +4,7 @@ import type { ConnectorInfo } from "../../lib/types.ts";
 import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
 import { AILogo } from "../../components/AILogo.tsx";
 import { errorMessage } from "../../lib/api_error.ts";
+import { CONNECTOR_PROVIDER } from "../../lib/connector_providers.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -12,23 +13,10 @@ interface Props {
   onTestOne: (id: string) => Promise<ConnectorInfo>;
 }
 
-// Fournisseur (provider) par connecteur — métadonnée stable, non mesurée.
 // Coût, latence et version de modèle ne sont PAS affichés : aucune source réelle
 // n'est branchée côté props (ConnectorInfo n'expose ni tarif ni latence ni model),
 // on ne montre donc pas de valeur fabriquée/périmée.
-const PROVIDER: Record<string, string> = {
-  claude: "Anthropic",
-  codex: "OpenAI",
-  gemini: "Google",
-  kimi: "Moonshot AI",
-  deepseek_api: "DeepSeek",
-  grok_api: "xAI",
-  minimax: "MiniMax",
-  mistral_api: "Mistral AI",
-  qwen_api: "Alibaba Cloud",
-  llama_api: "Meta",
-  "boby-local": "Local (vLLM)",
-};
+const PROVIDER = CONNECTOR_PROVIDER;
 
 export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
