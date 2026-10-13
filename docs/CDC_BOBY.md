@@ -5432,3 +5432,46 @@ Devin, LibreChat, Hermes, Munder Difflin et Claude Code ont toutes.
 `gitleaks` présent. `pre-commit`, `semgrep`, `gitsign`, `trufflehog` absents du
 Mac : les points 1 et 3 de la checklist sont « non vérifiés » localement et
 reposent sur la CI (`security.yml`). Commits non signés.
+
+## Session 13-octobre (suite, 00:30 → 04:15) — Réalignement prod ↔ GitHub, déploiement, cap commercial
+
+### Constat et décisions Bibi
+
+- La production du VPS suivait une lignée de 55 commits (787 fichiers, +142 681 lignes :
+  self-evolution, continuity, jobs, projets/studio, cockpit Codex) jamais poussée sur
+  `main`, déployée par le Codex desktop de Bibi en SSH ; `main` GitHub avait divergé
+  (vague 1). Décisions Bibi (00:50) : Codex VPS = le sien ; `main` = lignée prod +
+  vague 1 ; le VPS se déploie depuis GitHub ; nettoyage disque approuvé ; vague 2 : go.
+- Directive Bibi (04:15) : boby sera **commercialisé** ; mission = le rendre surpuissant,
+  imbattable, incontournable. Le `package.json` dit encore « usage privé, non commercial ».
+
+### Réalisé
+
+- Lignée prod sauvegardée : branche `release/prod-vps-20261012` (= 09406db).
+- PR **#192** `release/sync-prod-main-20261013` : merge de `main` dans la lignée prod,
+  7 conflits résolus en conservant les deux côtés ; CI `bubblewrap` réépinglée
+  0.9.0-1ubuntu0.3 (reçu de provenance du 12 oct.) ; revue Codex ciblée (2 P2 corrigés
+  avec tests : pas `*/n` du cron, réservation du budget avant le council) ; CI 6/6 verte ;
+  **fusionnée par commit de merge → `main` = `bd1de58`** (09406db ancêtre : fast-forward prod).
+- Trivy : les 26 CVE de `main` étaient déjà corrigées dans le lockfile prod ; vert.
+- Disque VPS : 99 % → 59 % (archive des textes de release-continuation conservée).
+- GitHub joignable depuis le VPS (`known_hosts` installé, empreintes vérifiées).
+- **Déploiement** `09406db → bd1de58` selon `docs/RUNBOOK_DEPLOIEMENT_VPS.md` et
+  `deploy/deploy-vps.sh` : sauvegarde (HEAD, lock, dist, `VACUUM INTO` SQLite, patch +
+  stash des modifications CDC non commitées du Codex), `npm ci` 445, build isolé
+  `WEB_RELEASE_PASS 3d25b2a3…`, installation de l'artefact `web-dist` dans `dist/web`
+  (étape distincte du build, apprise ce soir), restart, santé locale et publique 200,
+  bundle `index-B36R3QJF.js` servi, 66/66 tests vague 1 rejoués depuis le checkout servi
+  (bases temporaires). Les `CANCELLED « Git workspace scellé refusé »` au démarrage
+  préexistent (14 au restart de 21:26).
+- PR **#193** : specs 007 (garde-fou gradué), 008 (pont hooks CLI → cockpit), 009 (skills),
+  runbook et script de déploiement ; revue Codex : 3 P2 corrigés.
+- Analyse des refontes #178-#181 : aucune fusionnable ; recommandation FERMER #178/#180,
+  EXTRAIRE de #179/#181 ; décision produit (retraits) à Bibi.
+- Vague 2 lancée en parallèle (agents 007/008/009 en worktrees, revue Codex intégrée).
+
+### Reste
+
+Décision spec 006 (relance auto ou brouillon) ; #178-#181 ; réappliquer le patch CDC du
+Codex (`boby-deploy-backups/20261013T021005Z-pre-09406db/uncommitted.patch`) ; retirer
+« non commercial » du `package.json` quand la licence est décidée.
