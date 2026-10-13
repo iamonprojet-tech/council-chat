@@ -27,7 +27,7 @@ function scan(text: string, add: (level: TextFinding["level"], code: string, det
   if (HTML.test(text)) add("refus", "html");
   if (text.includes("![")) add("refus", "image"); // images en ligne ou par référence : le proxy de GitHub les charge
   if (/^\s*\//m.test(text)) add("refus", "commande_bot"); // §7.3, M15 : aucune ligne lue comme commande de bot en v1
-  if (/(?:^|[^\w./@-])www\./.test(text) || /(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(text)) add("refus", "url"); // liens http, mailto
+  if (/(?:^|[^\w./@-])www\./i.test(text) || /(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(text)) add("refus", "url"); // liens http, mailto
 
   const link = (target: string, label: string | null): void => { // lien_trompeur : texte du lien ≠ domaine réel
     if (target.startsWith("#")) return; // ancre dans la page

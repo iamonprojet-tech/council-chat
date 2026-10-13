@@ -30,7 +30,7 @@ it("schémas autres que https, cibles relatives ou sans schéma, adresses courri
     "[github.com](https://github.com\\@evil.example/)", "[github.com](https://github.com(foo)@evil.example/x)",
     "[x](<https://a.example)@evil.example/>)", "voir https://%67ithub.com/", "[github.com][x]\n\n> [x]: https\\://evil.example/",
     "> [x]: http\\://a.example\n\n[x]", "- [y]: https\\://evil.example/", "[[[a]]](javascript:x)", "[x](https://a.example:x@evil.example/)",
-    "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
+    "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example", "WWW.a.example", "(Www.a.example)"]) {
     assert.ok(refused(t).includes("url"), t);
   }
   assert.deepEqual(refused("[ancre](#section) et [ok](https://a.example/x), (https://a.example:8443) ou **https://b.example**."), []);
