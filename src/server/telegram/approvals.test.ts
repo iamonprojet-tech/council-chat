@@ -11,7 +11,7 @@ const TMP_DIR = mkdtempSync(join(tmpdir(), "boby-approvals-test-"));
 process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
 
 const { db } = await import("../db.ts");
-const { answerApproval, createApproval, ensureApproval, expireOldApprovalsOfKind, getApproval } =
+const { answerApproval, createApproval, ensureApproval, expireOldApprovalsOfKind, getApproval, listRecentApprovals } =
   await import("./approvals.ts");
 
 after(() => {
@@ -225,5 +225,26 @@ describe("approvals.answerApproval (kind question)", () => {
     assert.equal(getApproval(otherKind.id)?.status, "pending");
     // Idempotent : plus rien à expirer au tick suivant.
     assert.deepEqual(expireOldApprovalsOfKind("question", ttl, createdMs + 74 * 3600 * 1000), []);
+  });
+
+  it("listRecentApprovals écarte un kind AVANT la limite : les questions ne consomment pas la place des décisions", () => {
+    const decision = createApproval({ kind: "deploy", subject: "Livrer la landing" });
+    // Six questions plus récentes que tout le reste (horodatage explicite : aucune
+    // course sur la milliseconde avec les lignes des tests précédents).
+    for (let i = 0; i < 6; i++) {
+      const q = createApproval({ kind: "question", subject: `Question ${i} ?` });
+      db.prepare("UPDATE approvals SET created_at = ? WHERE id = ?").run(`2999-01-01T00:00:0${i}.000Z`, q.id);
+    }
+    const decisions = listRecentApprovals({ status: "pending", limit: 200 }).filter((a) => a.kind !== "question");
+    assert.ok(decisions.some((a) => a.id === decision.id));
+
+    const naive = listRecentApprovals({ status: "pending", limit: 5 });
+    assert.deepEqual(naive.map((a) => a.kind), ["question", "question", "question", "question", "question"],
+      "sans exclusion, la limite ne rend que des questions : la décision est masquée");
+
+    const listed = listRecentApprovals({ status: "pending", limit: decisions.length, excludeKind: "question" });
+    assert.deepEqual(listed.map((a) => a.id), decisions.map((a) => a.id), "la limite est dépensée sur les décisions seulement");
+    assert.ok(listed.some((a) => a.id === decision.id));
+    assert.ok(listRecentApprovals({ limit: 200 }).some((a) => a.kind === "question"), "sans exclusion, rien ne change");
   });
 });

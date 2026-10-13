@@ -173,7 +173,7 @@ async function handleMessage(
   if (text.startsWith("/status")) {
     const upSec = Math.round((Date.now() - BOOT_TS) / 1000);
     const runs = activeRunCount();
-    const pendingApprovals = listRecentApprovals({ status: "pending", limit: 100 }).length;
+    const pendingApprovals = listRecentApprovals({ status: "pending", limit: 100, excludeKind: QUESTION_KIND }).length;
     await client.sendMessage({
       chat_id: chatId,
       text:
@@ -256,9 +256,9 @@ async function handleMessage(
 
   if (text.startsWith("/approvals")) {
     // Spec 006 — une question n'est pas une décision approve/reject : elle se
-    // répond au message d'origine ou dans le cockpit.
-    const pending = listRecentApprovals({ status: "pending", limit: 5 })
-      .filter((a) => a.kind !== QUESTION_KIND);
+    // répond au message d'origine ou dans le cockpit. Écartée AVANT la limite :
+    // filtrée après, cinq questions récentes masquaient une vraie décision.
+    const pending = listRecentApprovals({ status: "pending", limit: 5, excludeKind: QUESTION_KIND });
     if (pending.length === 0) {
       await client.sendMessage({ chat_id: chatId, text: "Aucune approval en attente." });
       return;

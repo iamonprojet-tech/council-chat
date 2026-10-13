@@ -17,7 +17,7 @@ process.env.TELEGRAM_ALLOWED_USER_IDS = "860684596";
 
 const db = await import("../db.ts");
 const store = await import("../questions/store.ts");
-const { attachTelegramMessage } = await import("./approvals.ts");
+const { attachTelegramMessage, createApproval } = await import("./approvals.ts");
 const { answerQuestionFromReply, handleUpdate, questionKeyboard, questionMessageText } = await import("./handlers.ts");
 
 after(() => {
@@ -222,5 +222,26 @@ describe("texte en reply", () => {
     askAttached();
     await handleUpdate({ update_id: 7, message: message("/approvals") }, makeClient());
     assert.deepEqual(recorded.sent.map((s) => s.text), ["Aucune approval en attente."]);
+  });
+
+  it("/approvals et /status : six questions récentes (deux fils) ne masquent pas une décision plus ancienne", async () => {
+    const decision = createApproval({ kind: "deploy", subject: "Livrer la landing" });
+    db.db.prepare("UPDATE approvals SET created_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", decision.id);
+    // Quota = 3 par conversation : deux fils suffisent à dépasser la limite de 5 de /approvals.
+    const a = db.createConversation("a", "direct", null).id;
+    const b = db.createConversation("b", "direct", null).id;
+    for (const c of [a, a, a, b, b, b]) {
+      const r = store.askQuestion({ conversationId: c, question: "Quel ton ?" });
+      assert.equal(r.ok, true);
+    }
+    await handleUpdate({ update_id: 9, message: message("/approvals") }, makeClient());
+    assert.deepEqual(recorded.sent.map((s) => s.text), [
+      `Approval ${decision.id} — Livrer la landing\nrequested: 2020-01-01T00:00:00.000Z`,
+    ]);
+    assert.ok(recorded.sent[0]!.reply_markup, "la décision garde ses boutons approve/reject");
+
+    recorded.sent = [];
+    await handleUpdate({ update_id: 10, message: message("/status") }, makeClient());
+    assert.match(recorded.sent[0]!.text, /pending approvals: 1\n/, "les questions ouvertes ne sont pas des approvals");
   });
 });

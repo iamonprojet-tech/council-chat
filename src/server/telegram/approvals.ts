@@ -188,17 +188,32 @@ export function getApproval(id: string): Approval | null {
 export interface ListApprovalsOpts {
   status?: ApprovalStatus;
   limit?: number;
+  /**
+   * Spec 006 — kind écarté AVANT la limite (les questions ne sont pas des
+   * décisions approve/reject) : filtrer après `LIMIT` masquerait une vraie
+   * décision derrière des questions plus récentes.
+   */
+  excludeKind?: string;
 }
 
 export function listRecentApprovals(opts: ListApprovalsOpts = {}): Approval[] {
   const limit = Math.max(1, Math.min(opts.limit ?? 20, 200));
-  const rows = opts.status
-    ? db.prepare(
-        "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC LIMIT ?",
-      ).all(opts.status, limit)
-    : db.prepare(
-        "SELECT * FROM approvals ORDER BY created_at DESC LIMIT ?",
-      ).all(limit);
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  if (opts.status) {
+    where.push("status = ?");
+    params.push(opts.status);
+  }
+  if (opts.excludeKind) {
+    where.push("kind <> ?");
+    params.push(opts.excludeKind);
+  }
+  const rows = db
+    .prepare(
+      `SELECT * FROM approvals${where.length > 0 ? ` WHERE ${where.join(" AND ")}` : ""} ` +
+        "ORDER BY created_at DESC LIMIT ?",
+    )
+    .all(...params, limit);
   return (rows as unknown as RawApproval[]).map(fromRow);
 }
 
