@@ -5532,3 +5532,11 @@ production sans sauvegarde.
 - Le patch CDC non commité du Codex de Bibi (sauvegardé le 13 oct. 02:10 dans
   `/home/ubuntu/boby-deploy-backups/20261013T021005Z-pre-09406db/uncommitted.patch` et dans le
   stash `deploy-20261013T021005Z` du checkout servi) reste à réappliquer par PR.
+
+## Session 13-octobre (après-midi) — Décisions de Bibi, plan v3.1, spec 010, note CGU
+
+- Bibi a répondu aux 20 questions du plan v2 : gel commercial S1-S2, cible tout public tous métiers, licence propriétaire sans droit de modification, toutes les IA au choix du client façon Hermes, plus de Qwen local côté éditeur, nom « boby » à remplacer, offre Souveraine voulue plus tôt.
+- `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` v3.1 : décisions appliquées, audits Codex (26 findings) et Kimi (MODIFY) intégrés, §15 journal d'audit ; 17 questions fermées encore ouvertes au §13.
+- `docs/spec/010-ajout-ia-universel.md` : « Ajouter une IA en un geste », auditée par Codex (18 findings appliqués).
+- `docs/juridique/NOTE_CGU_FOURNISSEURS_2026-10-13.md` : conditions fournisseur par fournisseur, auditée par Codex (26 findings appliqués) ; 10 questions pour un juriste. N'est pas un avis juridique.
+- Incidents : crédits Fable 5.1 épuisés à 14:15 puis redémarrage du Mac ; brouillons sauvegardés et travail repris sur Opus 5.5.
