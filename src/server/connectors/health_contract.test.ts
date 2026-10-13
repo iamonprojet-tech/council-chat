@@ -586,3 +586,30 @@ test("probeAll parcourt tout le registre sans inférence si les préflights éch
     connectors.forEach((c, index) => { c.healthCheck = originals[index]!; });
   }
 });
+
+test("reconnexion : un préflight positif remplace le préflight négatif mémorisé", async () => {
+  let connecté = false;
+  const c = connector();
+  c.healthCheck = async () => connecté
+    ? { ok: true, available: true, authenticated: true, inference_tested: false, failed: false, detail: "connecté" }
+    : { ok: false, available: true, authenticated: false, inference_tested: false, failed: true, needsLogin: true, detail: "à reconnecter" };
+  const avant = await registry.connectorInfo(c, true);
+  assert.equal(avant.health?.needsLogin, true);
+  assert.equal(avant.request_ready, false);
+  connecté = true;
+  const après = await registry.connectorInfo(c, true);
+  assert.equal(après.health?.needsLogin, undefined);
+  assert.equal(après.health?.authenticated, true);
+  assert.equal(après.health?.failed, false);
+  assert.equal(après.request_ready, true);
+  assert.notEqual((await registry.connectorInfo(c, false)).health?.needsLogin, true);
+});
+
+test("un préflight positif n'efface pas un vrai échec d'inférence", async () => {
+  const c = connector();
+  registry.markConnectorInferenceFailure(c, new Error("401 unauthorized"));
+  const info = await registry.connectorInfo(c, true);
+  assert.equal(info.health?.inference_tested, true);
+  assert.equal(info.health?.failed, true);
+  assert.equal(info.request_ready, false);
+});

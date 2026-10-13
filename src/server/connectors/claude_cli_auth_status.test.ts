@@ -19,6 +19,7 @@ writeFileSync(
     '  case "$CLAUDE_FAKE_AUTH" in',
     "    in) echo '{\"loggedIn\": true}'; exit 0;;",
     "    out) echo '{\"loggedIn\": false}'; exit 1;;",
+    '    token) if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then echo \'{"loggedIn": true, "authMethod": "oauth_token"}\'; exit 0; fi; echo \'{"loggedIn": false}\'; exit 1;;',
     "    *) echo 'error: unknown command'; exit 2;;",
     "  esac",
     "fi",
@@ -55,4 +56,19 @@ test("statut illisible (ancien CLI) : connexion non vérifiée, pas déclarée p
   const h = await new ClaudeCliConnector().healthCheck();
   assert.equal(h.ok, true);
   assert.equal(h.needsLogin, undefined);
+});
+
+test("jeton `CLAUDE_CODE_OAUTH_TOKEN` : transmis à `claude auth status`, donc connecté", async () => {
+  // Doc officielle (code.claude.com/docs/en/cli-reference, lue le 13/10/2026) :
+  // `authMethod` vaut aussi `oauth_token` ou `api_key_helper` ; vérifié en local
+  // (claude 2.1.296) : jeton d'environnement et `apiKeyHelper` sortent en code 0.
+  process.env.CLAUDE_FAKE_AUTH = "token";
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = "jeton-factice";
+  try {
+    const h = await new ClaudeCliConnector().healthCheck();
+    assert.equal(h.ok, true);
+    assert.equal(h.authenticated, true);
+  } finally {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  }
 });

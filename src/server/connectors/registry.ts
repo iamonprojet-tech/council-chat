@@ -666,7 +666,15 @@ export async function connectorInfo(
       const preflight = preflightHealth(rawPreflight);
       preflightReady = rawPreflight.ok && preflight.available === true && preflight.authenticated !== false && preflight.needsLogin !== true && preflight.failed !== true;
       if (preflightReady) {
-        health = currentInferenceHealth(c.id) ?? preflight;
+        const stored = currentInferenceHealth(c.id);
+        // Un préflight négatif mémorisé (ex. Claude déconnecté puis reconnecté)
+        // est démenti par ce préflight ; un vrai échec d'inférence reste en place.
+        if (stored && stored.inference_tested !== true && stored.failed === true) {
+          health = preflight;
+          if (identity === requestIdentity(c) && isEnabled(c)) inferenceHealth.set(c.id, preflight);
+        } else {
+          health = stored ?? preflight;
+        }
       } else {
         health = preflight;
         if (identity === requestIdentity(c) && isEnabled(c)) inferenceHealth.set(c.id, preflight);
