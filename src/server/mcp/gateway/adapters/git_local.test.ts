@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitLocalAdapter, resolveAllowedCwd } from "./git_local.ts";
 
 const TEST_HOME = homedir();
+// L'adaptateur renvoie des cwd canoniques (realpath) ; sous macOS tmpdir() est un
+// alias (/var → /private/var), donc les fixtures doivent partir du chemin réel.
+const TMP = realpathSync(tmpdir());
 
 interface TestRoot {
   root: string;
@@ -17,7 +20,7 @@ interface TestRoot {
 }
 
 function makeRoot(prefix: string): TestRoot {
-  const root = mkdtempSync(join(tmpdir(), prefix));
+  const root = mkdtempSync(join(TMP, prefix));
   const repo = join(root, "repo");
   const bin = join(root, "bin");
   mkdirSync(repo);
@@ -110,9 +113,9 @@ test("git.commit rejects unknown args, control chars, and unsafe cwd/pathspecs",
 });
 
 test("resolveAllowedCwd accepte uniquement un repo sous BOBY_PROJECTS_ROOT", () => {
-  const root = mkdtempSync(join(tmpdir(), "boby-project-tools-root-"));
+  const root = mkdtempSync(join(TMP, "boby-project-tools-root-"));
   const repo = join(root, "project", "repo");
-  const outside = mkdtempSync(join(tmpdir(), "boby-project-tools-outside-"));
+  const outside = mkdtempSync(join(TMP, "boby-project-tools-outside-"));
   const originalProjectsRoot = process.env.BOBY_PROJECTS_ROOT;
   const originalDevRoot = process.env.BOBY_DEV_TOOLS_ROOT;
   try {

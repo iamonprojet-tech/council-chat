@@ -16,7 +16,7 @@
 //
 // Les valeurs sont résolues À L'APPEL (et non figées à l'import) pour qu'un
 // test puisse basculer la racine après chargement du module.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -60,7 +60,9 @@ function underTestContext(): boolean {
 
 function testScratchRoot(): string {
   if (scratchRoot === null) {
-    scratchRoot = mkdtempSync(join(tmpdir(), "boby-testdata-"));
+    // Racine CANONIQUE : les gardes sandbox refusent une racine dont le realpath
+    // diffère (macOS : /tmp et /var/folders sont des alias de /private/…).
+    scratchRoot = mkdtempSync(join(realpathSync(tmpdir()), "boby-testdata-"));
   }
   return scratchRoot;
 }

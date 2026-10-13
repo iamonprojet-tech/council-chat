@@ -143,7 +143,9 @@ test("runner unitaire : environnement allowlisté et coffre scratch obligatoire"
   assert.match(src, /SAFE_HOST_ENV_KEYS/);
   assert.match(src, /BOBY_KEYCHAIN_FILE:\s*KEYCHAIN_PATH/);
   assert.match(src, /HOME:\s*TEST_HOME_DIR/);
-  assert.match(src, /mkdtempSync\(join\(tmpdir\(\),\s*["']boby-test-["']\)\)/);
+  // Racine de campagne jetable ET canonique (realpath de tmpdir : macOS /var → /private/var).
+  assert.match(src, /const CANONICAL_TMPDIR = realpathSync\(tmpdir\(\)\)/);
+  assert.match(src, /mkdtempSync\(join\(CANONICAL_TMPDIR,\s*["']boby-test-["']\)\)/);
   assert.match(src, /const dbPath = join\(RUN_ROOT/);
   assert.doesNotMatch(src, /join\(tmpdir\(\),\s*["']boby-test-(?:logs|artifacts)["']\)/);
   assert.doesNotMatch(src, /\.\.\.process\.env/);

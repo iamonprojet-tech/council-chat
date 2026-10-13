@@ -6,13 +6,14 @@
 // BOBY_PROJECTS_ROOT tmp pour ne pas polluer la prod.
 
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
-const TMP = mkdtempSync(join(tmpdir(), "boby-projects-inject-test-"));
+// realpath : repo_path est renvoyé canonique ; sous macOS tmpdir() est un alias (/var → /private/var).
+const TMP = mkdtempSync(join(realpathSync(tmpdir()), "boby-projects-inject-test-"));
 process.env.BOBY_PROJECTS_ROOT = join(TMP, "projects");
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
