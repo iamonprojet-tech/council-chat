@@ -98,6 +98,8 @@ import {
 import { assertRecordedComprehensionGate } from "../continuity/gate.ts";
 import { goalFingerprint } from "../audit_goal.ts";
 import { assertEngineAdmissionsOpen, beginEngineExecution } from "./runtime.ts";
+import { missionCostLevel, runCostLedger, type GuardLevel } from "../guard/run_guard.ts";
+import { getGuardSettings } from "../guard/config.ts";
 
 export interface RunEngineOptions {
   goal: string;
@@ -554,7 +556,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
   // Persistance best-effort : ne JAMAIS laisser un updateEngineRun throw casser
   // le contrat "ne throw jamais".
   const safeUpdate = (
-    patch: Partial<{ status: EngineRunStatus; phase: EnginePhase; project_id: string | null; agentic_run_id: string | null; patch_proposal_id: string | null; confirm_id: string | null; error: string | null; finished_at: string | null }>,
+    patch: Partial<{ status: EngineRunStatus; phase: EnginePhase; project_id: string | null; agentic_run_id: string | null; patch_proposal_id: string | null; confirm_id: string | null; error: string | null; finished_at: string | null; guard_level: string | null; guard_reason: string | null }>,
   ): void => {
     try {
       updateEngineRun(run.id, patch);
@@ -590,6 +592,39 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
     opts.emit({ type: "message.done", messageId: msg.id, status: "done" });
     auditShadowOutcome("awaiting_plan_approval");
     return getEngineRun(run.id) ?? run;
+  };
+
+  // Spec 007 — garde-fou de MISSION : Σ coût des runs agentiques de la mission
+  // (mission_id = run.id, registre en mémoire) évalué à chaque frontière de phase
+  // et avant chaque tentative d'auto-fix. Le cap $ de mission
+  // (`guard.engine.max_usd_per_mission`) est une borne budgétaire, famille
+  // `cost_exceeded` : atteint, il arrête sans attendre `guard.hard_stop` ;
+  // à 75 % il ne fait que marquer la mission (badge `steering`).
+  const missionGuard: { level: GuardLevel } = { level: "healthy" };
+  const missionGuardBeat = (beat: string): boolean => {
+    const settings = getGuardSettings();
+    if (!settings.enabled) return false;
+    const spentUsd = runCostLedger.missionSpendUsd(run.id);
+    const capUsd = settings.engine_max_usd_per_mission;
+    const level = missionCostLevel(spentUsd, capUsd, settings.run_cost_soft_ratio);
+    if (level !== missionGuard.level) {
+      const reason = level === "healthy"
+        ? null
+        : `${Math.round((spentUsd / capUsd) * 100)} % du plafond $ de la mission (${capUsd.toFixed(2)} $) atteint`;
+      insertAuditEvent("engine.guard", "engine", {
+        run_id: run.id, from: missionGuard.level, to: level, trigger: ["mission_cost"], reason, beat,
+        spent_usd: Number(spentUsd.toFixed(4)), cap_usd: capUsd,
+      });
+      safeUpdate({ guard_level: level, guard_reason: reason });
+      opts.emit({ type: "run.guard", surface: "engine", runId: run.id, level, reason });
+      missionGuard.level = level;
+    }
+    return level === "stopped";
+  };
+  const guardStopped = (): EngineRunRow => {
+    push("\n⛔ Garde-fou : plafond $ de la mission atteint. Aucun nouvel appel IA, aucune livraison.");
+    safeUpdate({ status: "error", error: "garde-fou : plafond $ de la mission atteint", finished_at: new Date().toISOString() });
+    return finish("error");
   };
 
   // convId scopé (défini dès qu'on connaît le run) — fermé en finally (anti-fuite).
@@ -865,6 +900,8 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
       push("\n⏹️ Interrompu.");
       return finish("error");
     }
+    // Spec 007 — frontière plan→execute.
+    if (missionGuardBeat("plan→execute")) return guardStopped();
 
     const driver = opts.driver ?? resolveDriver({ timeoutMs: 240_000 });
     if (!driver) {
@@ -1030,10 +1067,14 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
         const v = e.blocked_by_safety ? "🛡️ bloqué" : e.ok ? "✓" : `✗ ${(e.error ?? "").slice(0, 80)}`;
         push(`\n  🔧 ${label} ${v}`);
       },
+      onGuard: (g) => opts.emit({ type: "run.guard", surface: "agentic", runId: agRun.id, level: g.level, reason: g.reason }),
     });
     const execOk = result.status === "done";
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: execOk ? "done" : "error" });
     if (result.final_text) push(`\n\n${result.final_text}`);
+    // Spec 007 — frontière execute→verify : plafond $ de la mission atteint ⇒
+    // aucun verify, aucun auto-fix, aucune livraison.
+    if (missionGuardBeat("execute→verify")) return guardStopped();
 
     // Sous continuity, seule la next_safe_action canonique est autorisée à
     // muter le workspace et elle vient d'être receiptée par effectiveDispatch.
@@ -1083,6 +1124,8 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           },
           buildFixGoal: (v, n) => buildFixGoal(wsGoal, v, n),
           reExecuteAgent: async (fixGoal, n) => {
+            // Spec 007 — battement avant chaque tentative : au cap, aucun nouveau run agentique.
+            if (missionGuardBeat(`autofix:${n}`)) return { status: "guard_stopped" };
             push(`\n\n🔧 Auto-fix (tentative ${n})…\n`);
             const fixRun = createRun({ user_id: "bibi", conversation_id: convId, goal: fixGoal, model: driver.model, driver_identity: driver.identity });
             const r = await runAgenticLoop({
@@ -1102,8 +1145,13 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
                 const v = e.blocked_by_safety ? "🛡️ bloqué" : e.ok ? "✓" : `✗ ${(e.error ?? "").slice(0, 80)}`;
                 push(`\n  🔧 ${label} ${v}`);
               },
+              onGuard: (g) => opts.emit({ type: "run.guard", surface: "agentic", runId: fixRun.id, level: g.level, reason: g.reason }),
             });
             insertAuditEvent("engine.autofix", "engine", { run_id: run.id, attempt: n, fix_status: r.status, agentic_run_id: fixRun.id });
+            // Spec 007 — battement AU RETOUR de la tentative (finding Codex #197) : la
+            // dépense du fix compte avant re-verify et livraison, sans dépendre du
+            // démarrage d'une tentative suivante (verify vert ou dernière tentative).
+            if (missionGuardBeat(`autofix:${n}→verify`)) return { status: "guard_stopped" };
             return { status: r.status };
           },
           onEvent: (e) => {
@@ -1124,6 +1172,8 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
             });
           },
         });
+        // Spec 007 — une tentative refusée par le garde-fou de mission termine la mission.
+        if (missionGuard.level === "stopped") return guardStopped();
         if (fix.outcome === "aborted") {
           insertAuditEvent("engine.verify_interrupted", "engine", {
             run_id: run.id, attempts: fix.attempts, verification: "unverified",
@@ -1321,6 +1371,8 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
     safeUpdate({ status: "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
     return finish("error");
   } finally {
+    // Spec 007 — la mission n'est plus active : son cumul sort du registre.
+    runCostLedger.forgetMission(run.id);
     // Anti-fuite : ferme l'adapter filesystem scopé de ce run (subprocess).
     if (!opts.testMode) {
       try { await closeFilesystemAdapter(convId); } catch { /* best-effort */ }

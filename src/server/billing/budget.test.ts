@@ -12,6 +12,7 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 const { db } = await import("../db.ts");
 const {
   BudgetExceededError,
+  agentNameForModel,
   assertWithinBudget,
   estimateCallCostUsd,
   getDailyBudgetBreakdown,
@@ -19,6 +20,8 @@ const {
   getDailyCostUsd,
   recordAgentCall,
 } = await import("./budget.ts");
+const { RunGuard, RunCostLedger } = await import("../guard/run_guard.ts");
+const { GUARD_DEFAULTS } = await import("../guard/config.ts");
 
 after(() => {
   try { db.close(); } catch { /* ignore */ }
@@ -138,6 +141,60 @@ describe("assertWithinBudget", () => {
       assert.match(e.message, /0\.05/);
       assert.match(e.message, /0\.01/);
     }
+  });
+});
+
+// Spec 007 — la boucle agentique enregistre sa dépense réelle (kind "agentic").
+describe("spec 007 — kind agentic", () => {
+  it("recordAgentCall('claude','agentic',usd) incrémente daily_agent_calls du montant réel", () => {
+    recordAgentCall("claude", "agentic", 0.123);
+    recordAgentCall("claude", "agentic", 0.2);
+    const row = db
+      .prepare("SELECT count, estimated_usd FROM daily_agent_calls WHERE agent = 'claude' AND kind = 'agentic'")
+      .get() as { count: number; estimated_usd: number };
+    assert.equal(row.count, 2);
+    assert.ok(Math.abs(row.estimated_usd - 0.323) < 1e-9);
+    assert.ok(Math.abs(getDailyCostUsd() - 0.323) < 1e-9, "la dépense agentique compte dans le budget quotidien");
+  });
+
+  it("estimation a priori agentic = 0 (le montant réel vient en 3e argument)", () => {
+    for (const agent of ["claude", "codex", "gemini", "kimi"] as const) {
+      assert.equal(estimateCallCostUsd(agent, "agentic"), 0);
+    }
+  });
+
+  it("agentNameForModel : lignée de facturation déduite du modèle, inconnu → claude", () => {
+    assert.equal(agentNameForModel("anthropic/claude-opus-5"), "claude");
+    assert.equal(agentNameForModel("opus"), "claude");
+    assert.equal(agentNameForModel("openai/gpt-5"), "codex");
+    assert.equal(agentNameForModel("codex-cli"), "codex");
+    assert.equal(agentNameForModel("google/gemini-3.5-pro"), "gemini");
+    assert.equal(agentNameForModel("moonshot/kimi-k2"), "kimi");
+    assert.equal(agentNameForModel("simulation:local"), "claude");
+  });
+
+  it("à 80 % du budget quotidien, seul le plus dépensier de deux runs simulés passe en steering", () => {
+    process.env.BOBY_DAILY_BUDGET_USD = "5";
+    recordAgentCall("claude", "agentic", 3.9); // 78 % déjà dépensés aujourd'hui
+    const ledger = new RunCostLedger();
+    ledger.note("gros", 1.2);
+    ledger.note("petit", 0.1);
+    const beatFor = (runKey: string) => ({
+      iteration: 3,
+      costUsd: ledger.isTopSpender(runKey) ? 1.2 : 0.1,
+      maxCostUsd: 2,
+      dailyCostUsd: getDailyCostUsd(),
+      dailyBudgetUsd: getDailyBudgetUsd(),
+      estimatedTurnUsd: 0.15, // 3,9 + 0,15 = 4,05 ≥ 0,8 × 5
+      topSpender: ledger.isTopSpender(runKey),
+      nowMs: 0,
+    });
+    const gros = new RunGuard().beat(beatFor("gros"), GUARD_DEFAULTS);
+    const petit = new RunGuard().beat(beatFor("petit"), GUARD_DEFAULTS);
+    assert.equal(gros.level, "steering");
+    assert.deepEqual(gros.triggers, ["daily_budget"]);
+    assert.equal(petit.level, "healthy");
+    assert.deepEqual(petit.triggers, []);
   });
 });
 

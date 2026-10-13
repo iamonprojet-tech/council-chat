@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   StopCircle,
   Shield,
+  ShieldAlert,
   Wrench,
   RefreshCw,
   X,
@@ -40,6 +41,9 @@ interface RunSummary {
   test_mode: boolean;
   final_text: string | null;
   error: string | null;
+  /** Spec 007 — dernier palier du garde-fou gradué et son motif (statique). */
+  guard_level?: string | null;
+  guard_reason?: string | null;
   created_at: string;
   finished_at: string | null;
   approval_receipt?: AgenticApprovalReceipt | null;
@@ -69,7 +73,19 @@ const STATUS_LABEL: Record<string, StatusMeta> = {
   max_iterations: { Icon: AlertTriangle, label: "plafond itérations", color: "var(--fg-muted)" },
   aborted: { Icon: StopCircle, label: "interrompu", color: "var(--fg-muted)" },
   error: { Icon: XCircle, label: "erreur", color: "var(--danger)" },
+  guard_stopped: { Icon: ShieldAlert, label: "arrêté par le garde-fou", color: "var(--danger)" },
 };
+
+/** Spec 007 — badge palier + motif ; rien tant que le run est `healthy`. */
+function GuardBadge({ level, reason }: { level?: string | null; reason?: string | null }): React.ReactElement | null {
+  if (!level || level === "healthy") return null;
+  return (
+    <div className={`guard-badge guard-badge--${level}`} title="Garde-fou gradué des runs autonomes">
+      <ShieldAlert size={12} aria-hidden="true" />
+      <span>garde-fou · {level}{reason ? ` — ${reason}` : ""}</span>
+    </div>
+  );
+}
 
 function statusOf(s: string): StatusMeta {
   return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
@@ -333,6 +349,8 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                 </span>
               </div>
 
+              <GuardBadge level={run.guard_level} reason={run.guard_reason} />
+
               {/* Un run qui meurt au plafond n'expliquait rien. */}
               {run.status === "max_iterations" && (
                 <div className="wf-banner__summary" style={{ marginTop: 6, opacity: 0.85 }}>
@@ -399,7 +417,7 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
 
               {/* Relance : disponible sur tout run terminé, quel qu'en soit
                   le motif d'arrêt (audit UI 2026-08-10, P4 #26). */}
-              {["max_iterations", "error", "aborted", "done", "cost_exceeded"].includes(run.status) && (
+              {["max_iterations", "error", "aborted", "done", "cost_exceeded", "guard_stopped"].includes(run.status) && (
                 <div className="wf-banner__actions">
                   <button
                     disabled={busy === run.id}

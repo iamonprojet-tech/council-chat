@@ -466,7 +466,7 @@ function defaultWorktreePath(jobId: string): string {
  * reconnaît pas (cas tests / agents custom), on assume "claude" par
  * défaut (le plus utilisé en prod).
  */
-function detectAgentFromCommand(command: string): AgentName {
+export function detectAgentFromCommand(command: string): AgentName {
   const lower = command.toLowerCase();
   if (lower.includes("codex")) return "codex";
   return "claude";

@@ -18,7 +18,9 @@ export type AgenticRunStatus =
   | "aborted"
   | "error"
   // 6.A.1 — kill-switch coût : plafond $ du run atteint.
-  | "cost_exceeded";
+  | "cost_exceeded"
+  // Spec 007 — garde-fou gradué au palier `stopped` (opt-in guard.hard_stop).
+  | "guard_stopped";
 
 /** Un tool_call brut (format OpenAI) restant à traiter à la reprise. */
 export interface PersistedToolCall {
@@ -55,6 +57,9 @@ export interface AgenticRunRow {
   test_mode: boolean;
   final_text: string | null;
   error: string | null;
+  /** Spec 007 — dernier palier du garde-fou (null : jamais évalué / run antérieur). */
+  guard_level: string | null;
+  guard_reason: string | null;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -102,6 +107,8 @@ interface DbRun {
   test_mode: number;
   final_text: string | null;
   error: string | null;
+  guard_level: string | null;
+  guard_reason: string | null;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -128,7 +135,8 @@ function asStatus(s: string): AgenticRunStatus {
     s === "max_iterations" ||
     s === "aborted" ||
     s === "error" ||
-    s === "cost_exceeded"
+    s === "cost_exceeded" ||
+    s === "guard_stopped"
     ? (s as AgenticRunStatus)
     : "running";
 }
@@ -193,6 +201,8 @@ function rowToRun(r: DbRun): AgenticRunRow {
     test_mode: r.test_mode === 1,
     final_text: r.final_text,
     error: r.error,
+    guard_level: r.guard_level ?? null,
+    guard_reason: r.guard_reason ?? null,
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -304,6 +314,7 @@ export function countRuns(user_id: string, status?: string): number {
 const ALLOWED_RUN_FIELDS: ReadonlySet<string> = new Set([
   "status", "messages", "pending", "confirm_id", "pending_tool_id",
   "iterations", "tool_calls", "final_text", "error", "finished_at",
+  "guard_level", "guard_reason",
 ]);
 
 export function updateRun(
@@ -319,6 +330,8 @@ export function updateRun(
     final_text: string | null;
     error: string | null;
     finished_at: string | null;
+    guard_level: string | null;
+    guard_reason: string | null;
   }>,
 ): void {
   const sets: string[] = [];
