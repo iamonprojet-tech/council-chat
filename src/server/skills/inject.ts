@@ -105,7 +105,11 @@ export function buildSkillsBlock(tokens: string[]): SkillsBlock {
     if (!s) { refused.push({ name, reason: "unknown" }); continue; }
     if (s.status !== "active" && s.status !== "stale") { refused.push({ name, reason: "status", status: s.status }); continue; }
     if (!s.user_invocable) { refused.push({ name, reason: "not_invocable" }); continue; }
-    if (always.some((a) => a.name === s.name)) continue; // déjà injectée en always
+    // Déjà retenue en alwaysApply : l'invocation explicite prime. Déplacée vers
+    // `invoked` pour garder son caractère manuel (jamais coupée en silence comme
+    // simple always ; refus explicite `budget` si elle ne tient pas ; comptée en `$`).
+    const idx = always.findIndex((a) => a.name === s.name);
+    if (idx >= 0) always.splice(idx, 1);
     invoked.push(s);
   }
 

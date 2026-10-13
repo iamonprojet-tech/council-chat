@@ -158,3 +158,41 @@ test("une injection qui échoue ne casse pas le tour : la consigne revient incha
     enabled(false);
   }
 });
+
+test("`$nom` sur une alwaysApply : l'invocation explicite est conservée (manual, comptée, refusée explicitement si le budget manque)", async () => {
+  // Nettoyage : plus aucune alwaysApply active des tests précédents.
+  for (const n of ["bud-always", "bud-pinned"]) {
+    pinSkill(n, false, { now: NOW });
+    archiveSkill(n, "test", { now: NOW });
+  }
+  seed("dd-always", { always: true, body: "a".repeat(10_000) });
+  seed("dd-m1", { body: "m".repeat(12_000) });
+  seed("dd-m2", { body: "n".repeat(12_000) });
+
+  // Sans pression de budget : une seule entrée, traitée comme un `$` (trigger manual).
+  const small = buildSkillsBlock(["dd-always"]);
+  assert.deepEqual(small.always.map((s) => s.name), []);
+  assert.deepEqual(small.invoked.map((s) => s.name), ["dd-always"]);
+  assert.equal((small.text.match(/\[skill:dd-always /g) ?? []).length, 1, "jamais injectée deux fois");
+  assert.ok(small.text.includes("[skill:dd-always v1 trigger:manual src:user]"));
+
+  // Sous pression : la skill demandée explicitement n'est jamais évincée en silence
+  // comme simple always non épinglée ; c'est le dernier `$` qui est refusé (motif budget).
+  const block = buildSkillsBlock(["dd-always", "dd-m1", "dd-m2"]);
+  assert.ok(block.text.length <= TOTAL_MAX_CHARS, String(block.text.length));
+  assert.deepEqual(block.invoked.map((s) => s.name), ["dd-always", "dd-m1"]);
+  assert.deepEqual(block.dropped, []);
+  assert.deepEqual(block.refused, [{ name: "dd-m2", reason: "budget" }]);
+  assert.ok(block.text.includes("[skill:dd-always v1 trigger:manual src:user]\n" + "a".repeat(10_000)));
+
+  // Télémétrie : l'invocation explicite d'une alwaysApply compte comme un `$`.
+  enabled(true);
+  try {
+    await runWithSkillInvocations("$dd-always", async () => { withSkillsPrefix("C", CONV); });
+    assert.equal(getSkill("dd-always")?.invoke_count, 1);
+    assert.ok(listAuditEvents(50).some((e) => e.kind === "skill.invoked" && (e.payload as { name: string }).name === "dd-always"));
+  } finally {
+    enabled(false);
+    archiveSkill("dd-always", "fin du test", { now: NOW });
+  }
+});
