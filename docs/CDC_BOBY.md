@@ -5561,3 +5561,7 @@ production sans sauvegarde.
 - Corrections appliquées : règle permanente = autorisation à usage unique dérivée par le courtier ; aucun bot n'envoie seul avant les règles permanentes ; factures émises et reçues par la plateforme agréée du client avec suivi des rejets ; mini-site hébergé en option payante ; place de marché soumise à qualification des éditeurs ; tranche 1 conditionnée à des prérequis prouvés et à un pilote identifié, GitHub/git et « Ma journée » d'abord ; ancienne formule de principe des éditions retirée.
 - Priorité : vendre d'abord le parcours ingénieur complet (PR qui demande une intervention, approbation, preuve), mesuré avant les outils natifs.
 - Plan v3.3 (§4-G) : petite IA embarquée, candidat Gemma 4 E2B (Apache 2.0), Qwen3.5-4B en concurrent, modèle remplaçable, aucune sortie Claude/GPT/Codex dans l'entraînement ; spec 020 après la mise à jour de la documentation.
+
+## Session 13-octobre (soir) : décisions sur la spec 020
+
+Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp partout si lécart
