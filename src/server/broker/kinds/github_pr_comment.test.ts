@@ -58,8 +58,7 @@ it("T-TOCTOU-1 à 5 : nouveau head_sha, PR fermée ou fusionnée, dépôt renomm
 it("effet déjà observé : commentaire identique du même auteur, même après un nouveau commit ; un autre auteur ne compte pas", async () => {
   const t = await K.resolveTarget(p, gh().read);
   const g = gh({ pages: [ok([comment(1, 7), comment(2, 42, "Autre"), comment(4, 42, "Bonjour", "2026-10-01T00:00:00Z")])] }); // ancien, modifié depuis
-  assert.equal(await K.revalidate(p, t, g.read, at), "compatible");
-  assert.ok(g.calls.includes("/repos/o/r/issues/221/comments?since=2026-10-14T10:00:00Z&per_page=100&page=1"));
+  assert.deepEqual([await K.revalidate(p, t, g.read, at), g.calls.at(-1)], ["compatible", "/repos/o/r/issues/221/comments?since=2026-10-14T10:00:00Z&per_page=100&page=1"]);
   const moved = gh({ pull: ok(pull({ head: { sha: "c".repeat(40) } })), pages: [ok([comment(3, 42)])] });
   assert.equal(await K.revalidate(p, t, moved.read, at), "effet_deja_observe");
   for (const path of [...g.calls, ...moved.calls]) assert.ok(K.reads.some((re) => re.test(path)), path);
@@ -73,11 +72,9 @@ it("présence sans marqueur : preuve par l'identifiant reçu, indice sinon, abse
   assert.deepEqual(await K.presence(p, t, at, gh({ pages: [full, ok([])] }).read), { kind: "absence_observee" });
   assert.deepEqual(await K.presence(p, t, at, gh({ pages: [full, { status: 502, headers: {} }] }).read), { kind: "inconnu" });
   const seen = ok([comment(5, 42), ...Array.from({ length: 99 }, (_, i) => comment(100 + i, 7))]); // indice lu, puis page illisible
-  for (const next of [{ status: 502, headers: {} }, ok([{}])]) {
-    assert.equal((await K.presence(p, t, at, gh({ pages: [seen, next] }).read) as { attribution: string }).attribution, "indice");
-  }
-  for (const bad of [{}, null, { ...comment(5, 42), created_at: "bad" }, { ...comment(5, 42), user: null }, { ...comment(5, 7), body: 1 }]) {
-    assert.deepEqual(await K.presence(p, t, at, gh({ pages: [ok([bad])] }).read), { kind: "inconnu" }); // illisible ≠ absent
+  for (const next of [{ status: 502, headers: {} }, ok([{}])]) assert.equal((await K.presence(p, t, at, gh({ pages: [seen, next] }).read) as any).attribution, "indice");
+  for (const bad of [{}, null, { ...comment(5, 42), created_at: "bad" }, { ...comment(5, 42), user: null }, { ...comment(5, 7), body: 1 }]) { // illisible ≠ absent
+    assert.deepEqual(await K.presence(p, t, at, gh({ pages: [ok([bad])] }).read), { kind: "inconnu" });
   }
   assert.deepEqual(await K.presence(p, t, at, gh({ pages: Array(10).fill(full) }).read), { kind: "inconnu" }); // liste non bornée
 });
