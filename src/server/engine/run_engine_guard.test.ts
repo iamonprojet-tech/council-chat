@@ -48,8 +48,12 @@ interface Scenario {
   costs: number[];
 }
 
-/** Mission « verify toujours rouge » : exécution puis jusqu'à 2 auto-fix. */
-async function redMission(): Promise<Scenario> {
+/**
+ * Mission « verify rouge » : exécution puis jusqu'à 2 auto-fix. `greenFrom` =
+ * n° d'exécution (1 = exécution initiale) à partir duquel le driver écrit
+ * « green » (le verify suivant passe) ; défaut : jamais.
+ */
+async function redMission(greenFrom = Infinity): Promise<Scenario> {
   const root = mkdtempSync(join(tmpdir(), "boby-engine-guard-ws-"));
   const artifact = join(root, "result.txt");
   const ws: EngineWorkspace = {
@@ -61,7 +65,7 @@ async function redMission(): Promise<Scenario> {
     model: "mock-opus",
     complete: async () => {
       state.executions += 1;
-      writeFileSync(artifact, "red\n");
+      writeFileSync(artifact, state.executions >= greenFrom ? "green\n" : "red\n");
       chmodSync(artifact, 0o600);
       return { content: "travail terminé.", thinking: "", tool_calls: [], finish_reason: "stop" };
     },
@@ -146,7 +150,7 @@ test("cap franchi par le 1er auto-fix → steering après l'exécution, 2e tenta
   const probe = await redMission();
   const [E, F] = probe.costs as [number, number, number];
   assert.ok(F > E, "le goal d'auto-fix (objectif + sortie de test) coûte plus que l'exécution");
-  // Cap tel que : E ≥ 75 % du cap (steering après l'exécution), E + F > cap (stopped avant le 2e fix).
+  // Cap tel que : E ≥ 75 % du cap (steering après l'exécution), E + F > cap (stopped au retour du 1er fix).
   const cap = E / 0.8;
   assert.ok(E + F > cap);
   setSetting("guard.engine.max_usd_per_mission", String(cap));
@@ -154,16 +158,63 @@ test("cap franchi par le 1er auto-fix → steering après l'exécution, 2e tenta
   assert.equal(s.run.status, "error");
   assert.equal(s.run.guard_level, "stopped");
   assert.equal(s.executions, 2, "exécution + 1 auto-fix ; la 2e tentative n'a jamais relancé la boucle");
-  assert.equal(s.verifications, 2);
+  assert.equal(s.verifications, 1, "la dépense du fix est réévaluée à son retour : aucun re-verify après le cap");
   assert.equal(s.run.patch_proposal_id, null);
   const audits = guardAudits(s.run.id);
   assert.deepEqual(audits.map((a) => [a.from, a.to, a.beat]), [
     ["healthy", "steering", "execute→verify"],
-    ["steering", "stopped", "autofix:2"],
+    ["steering", "stopped", "autofix:1→verify"],
   ]);
   assert.match(String(audits[0]!.reason), /^\d+ % du plafond \$ de la mission/);
   const levels = s.events.filter((e) => e.type === "run.guard" && e.surface === "engine").map((e) => (e as { level: string }).level);
   assert.deepEqual(levels, ["steering", "stopped"]);
+});
+
+// Finding Codex #197 [P1] : la dépense d'un auto-fix n'était réévaluée qu'au
+// DÉMARRAGE de la tentative suivante. Un fix qui franchit le cap puis passe le
+// verify (`pass`), ou la dernière tentative autorisée (`exhausted`), ne
+// rencontrait plus aucun battement : la mission filait vers la livraison.
+test("cap franchi par le 1er auto-fix puis verify VERT → stopped au retour du fix, aucune livraison (Codex #197 P1)", async () => {
+  setSetting("guard.engine.max_usd_per_mission", "100");
+  const probe = await redMission();
+  const [E, F] = probe.costs as [number, number, number];
+  const cap = E / 0.8;
+  assert.ok(E + F > cap);
+  setSetting("guard.engine.max_usd_per_mission", String(cap));
+  // Le fix (2e exécution) écrit « green » : sans réévaluation au retour, le verify
+  // passe et la mission livre malgré le plafond dépassé.
+  const s = await redMission(2);
+  assert.equal(s.run.status, "error");
+  assert.equal(s.run.guard_level, "stopped");
+  assert.match(s.run.error ?? "", /garde-fou : plafond \$ de la mission atteint/);
+  assert.equal(s.run.patch_proposal_id, null, "aucune livraison au-delà du cap, même verify vert");
+  assert.equal(s.executions, 2);
+  assert.equal(s.verifications, 1, "le verify vert n'a même pas été relancé : le cap prime");
+  const audits = guardAudits(s.run.id);
+  assert.deepEqual(audits.map((a) => [a.from, a.to, a.beat]), [
+    ["healthy", "steering", "execute→verify"],
+    ["steering", "stopped", "autofix:1→verify"],
+  ]);
+});
+
+test("la dernière tentative d'auto-fix franchit le cap (verify toujours rouge) → stopped, aucune livraison (Codex #197 P1)", async () => {
+  setSetting("guard.engine.max_usd_per_mission", "100");
+  const probe = await redMission();
+  const [E, F1, F2] = probe.costs as [number, number, number];
+  // Cap tel que : E + F1 < cap (la 2e tentative est autorisée), E + F1 + F2 > cap (franchi par la dernière).
+  const cap = E + F1 + F2 / 2;
+  setSetting("guard.engine.max_usd_per_mission", String(cap));
+  const s = await redMission();
+  assert.equal(s.run.status, "error");
+  assert.equal(s.run.guard_level, "stopped");
+  assert.equal(s.run.patch_proposal_id, null);
+  assert.equal(s.executions, 3, "exécution + 2 auto-fix (toutes autorisées au départ)");
+  assert.equal(s.verifications, 2, "aucun re-verify après le dernier fix : le cap est vu à son retour");
+  const audits = guardAudits(s.run.id);
+  const last = audits[audits.length - 1]!;
+  assert.equal(last.to, "stopped");
+  assert.equal(last.beat, "autofix:2→verify");
+  assert.equal(getEngineRun(s.run.id)?.guard_level, "stopped");
 });
 
 test("guard.enabled=false → aucun battement de mission même sous un cap minuscule", async () => {

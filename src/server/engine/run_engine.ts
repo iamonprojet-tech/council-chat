@@ -1148,6 +1148,10 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
               onGuard: (g) => opts.emit({ type: "run.guard", surface: "agentic", runId: fixRun.id, level: g.level, reason: g.reason }),
             });
             insertAuditEvent("engine.autofix", "engine", { run_id: run.id, attempt: n, fix_status: r.status, agentic_run_id: fixRun.id });
+            // Spec 007 — battement AU RETOUR de la tentative (finding Codex #197) : la
+            // dépense du fix compte avant re-verify et livraison, sans dépendre du
+            // démarrage d'une tentative suivante (verify vert ou dernière tentative).
+            if (missionGuardBeat(`autofix:${n}→verify`)) return { status: "guard_stopped" };
             return { status: r.status };
           },
           onEvent: (e) => {
