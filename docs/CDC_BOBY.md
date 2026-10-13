@@ -5572,3 +5572,8 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 - Logiciel téléchargeable : Electron, installateur « serveur local + navigateur » d'abord, Node 24, comptes et certificats au nom d'une société, PWA d'abord et relais mobile plus tard (plan v3.4, §4-E, §13, §14.9).
 - Bureau (spec 023) : animation faite par nous ; chaque IA avec son nom, son logo et son job selon la mission ; événements Halloween, Noël, etc. activés et désactivables, sans son ; bureau du chef = bureau de l'utilisateur ; avatar personnalisé avec nos propres assets (sans copier Bitmoji) ; risque « logos des éditeurs » ajouté (chartes officielles, revue juridique, pastille de couleur + nom à défaut).
 - Versionnés : `docs/briefs/ETUDE_LOGICIEL_ET_MOBILE_2026-10-13.md` et `docs/briefs/research-2026-10-13/` (ENV_AGENTS, UI_UX, FUN_FIDELITE, CODEX_AVIS).
+
+## Session 13-octobre (soir, suite) : décisions de Bibi sur la spec 024
+
+- Bibi « donne raison à Codex » sur les 14 questions de la spec 024 « réseaux sociaux » ; OUI pour Q1, Q7, Q8 (accord commun Claude et Codex). Colonne « décision Bibi » remplie.
+- Corps aligné : série finie d'occurrences approuvées dès le pilote, sans règle permanente (m3 inchangée, §3.6 écartée) ; récapitulatif quotidien et alertes d'exception, rappel individuel en option ; validation par le client du community manager dès la première tranche de publication ; Meta d'abord puis selon les pilotes ; X en option, coût répercuté et plafonné ; conservation du relais selon le traitement réel des plateformes ; conservation des données par plateforme et catégorie.
