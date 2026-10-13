@@ -666,6 +666,13 @@ export function App(): React.ReactElement {
       pushActivity({ kind: "wo", text: `${icon} moteur · ${e.phase} ${e.status}${detail}` });
       setEngineTick((t) => t + 1);
       if (e.status === "error") playErrorSound();
+    } else if (e.type === "run.guard") {
+      // Spec 007 — palier du garde-fou gradué (moteur ou boucle agentique du moteur).
+      pushActivity({
+        kind: "system",
+        text: `🛡️ garde-fou · ${e.surface} ${e.runId.slice(0, 8)} → ${e.level}${e.reason ? ` — ${e.reason.slice(0, 120)}` : ""}`,
+      });
+      setEngineTick((t) => t + 1);
     } else if (e.type === "routing.classified") {
       // Observabilité du cerveau LIVE : décision du routeur LLM.
       pushActivity({ kind: "system", text: `🧠 routing · ${e.kind}/${e.risk} (${e.mode})` });

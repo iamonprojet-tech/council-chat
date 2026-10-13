@@ -22,6 +22,7 @@ import {
   Package,
   PauseCircle,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   X,
   XCircle,
@@ -49,6 +50,9 @@ interface EngineRun {
   /** SELF_EVOLUTION_INTAKE_V1 — 'audit' | 'evolution' pour boby-self, sinon 'engine'. */
   mode?: "engine" | "audit" | "evolution";
   error: string | null;
+  /** Spec 007 — palier du garde-fou de mission et son motif (statique). */
+  guard_level?: string | null;
+  guard_reason?: string | null;
   error_code?: string | null;
   workspace_retry_available?: boolean;
   legacy_plan_upgrade_available?: boolean;
@@ -75,6 +79,17 @@ const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: 
 
 function statusOf(s: string): { Icon: IconComponent; label: string; color: string } {
   return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
+}
+
+/** Spec 007 — badge palier + motif du garde-fou de mission ; rien tant que `healthy`. */
+function GuardBadge({ level, reason }: { level?: string | null; reason?: string | null }): React.ReactElement | null {
+  if (!level || level === "healthy") return null;
+  return (
+    <div className={`guard-badge guard-badge--${level}`} title="Garde-fou gradué des runs autonomes">
+      <ShieldAlert size={12} aria-hidden="true" />
+      <span>garde-fou · {level}{reason ? ` — ${reason}` : ""}</span>
+    </div>
+  );
 }
 
 // SELF_EVOLUTION_INTAKE_V1 — mêmes bornes que POST /api/engine/evolve-self, qui
@@ -650,6 +665,8 @@ export function EngineRunsPanel({
                   </span>
                 )}
               </div>
+
+              <GuardBadge level={run.guard_level} reason={run.guard_reason} />
 
               {run.error && <div className="wf-banner__err">{run.error}</div>}
 
