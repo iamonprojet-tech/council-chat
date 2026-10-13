@@ -13,7 +13,7 @@ it("T-INJ-1 : secret reconnu refusé ; cas limites documentés : secret encodé 
 });
 
 it("T-INJ-2 : caractères bidirectionnels, de largeur nulle, de contrôle C0/C1 et références de caractère refusés", () => {
-  for (const c of ["‮", "⁦", "⁩", "‎", "‏", "​", "‍", "⁠", "﻿", "\u0000", "\t", "\r",
+  for (const c of ["\u202E", "\u2066", "\u2069", "\u200E", "\u200F", "\u200B", "\u200D", "\u2060", "\uFEFF", "\u0000", "\t", "\r",
     "\u001B", "\u007F", "\u0085", "\u009F"]) assert.deepEqual(refused(`a${c}b`), ["cache"], JSON.stringify(c));
   for (const e of ["&#x202E;", "&#8238;", "&zwj;", "&lrm;", "&amp;"]) assert.deepEqual(refused(`a${e}b`), ["cache"], e);
   assert.deepEqual(refused("ligne 1\nligne 2"), []);
@@ -33,7 +33,8 @@ it("schémas autres que https, cibles relatives ou sans schéma, adresses courri
   for (const t of ["[x](http://a.example)", "[x](javascript:alert(1))", "<mailto:a@b.example>", "[x]: data:text/html,1",
     "voir ftp://a.example", "[x](//evil.example)", "[x](https://github.com@evil.example/)",
     "[github.com](https://github.com\\@evil.example/)", "[github.com](https://github.com(foo)@evil.example/x)",
-    "[x](<https://a.example)@evil.example/>)", "voir https://%67ithub.com/", "[x](https://a.example:x@evil.example/)", "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
+    "[x](<https://a.example)@evil.example/>)", "voir https://%67ithub.com/", "[github.com][x]\n\n> [x]: https\\://evil.example/",
+    "> [x]: http\\://a.example\n\n[x]", "- [y]: https\\://evil.example/", "[[[a]]](javascript:x)", "[x](https://a.example:x@evil.example/)", "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
     assert.ok(refused(t).includes("url"), t);
   }
   assert.deepEqual(refused("[ancre](#section) et [ok](https://a.example/x), (https://a.example:8443) ou **https://b.example**."), []);
@@ -51,7 +52,9 @@ it("T-INJ-5 : lien dont le texte montre un autre domaine → domaine réel affic
     "mention @org/team", "reference_externe o/r#12"]);
   assert.deepEqual(alerts("[x](https://xn--pple-43d.com)").map((f) => f.code), ["lien", "confusable"]);
   assert.deepEqual(alerts("a".repeat(2_001)).map((f) => f.code), ["long"]);
-  assert.ok(alerts("[[github.com] ici](https://evil.example)").some((f) => f.detail === "evil.example (texte : github.com)"));
+  for (const t of ["[[github.com] ici](https://evil.example)", "[github\\.com](https://evil.example/)"]) {
+    assert.ok(alerts(t).some((f) => f.detail === "evil.example (texte : github.com)"), t);
+  }
 });
 
 it("T-INJ-6 : ligne de commande de bot refusée", () => {

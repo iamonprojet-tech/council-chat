@@ -4,9 +4,9 @@
 import { redact } from "../redact.ts";
 import type { TextFinding } from "./kinds/types.ts";
 
-const HIDDEN = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F​-‏‪-‮⁠⁦-⁩﻿]|&(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i;
+const HIDDEN = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|&(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i;
 const HTML = /<(?:!|\?|\/?[A-Za-z][A-Za-z0-9-]*(?=[\s/>]|$))/;
-const CONFUSABLE = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}！-～\u{1D400}-\u{1D7FF}]/u;
+const CONFUSABLE = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\uFF01-\uFF5E\u{1D400}-\u{1D7FF}]/u;
 const DOMAIN = /(?:[a-z0-9-]+\.)+[a-z]{2,}/gi;
 
 export function checkText(text: string): TextFinding[] {
@@ -15,6 +15,13 @@ export function checkText(text: string): TextFinding[] {
     out.set(`${level} ${code} ${detail ?? ""}`, detail === undefined ? { level, code } : { level, code, detail });
   };
   if ([...text].length > 8_000 || Buffer.byteLength(text, "utf8") > 32 * 1024) add("refus", "taille");
+  if ([...text].length > 2_000) add("alerte", "long");
+  // Chaque règle passe sur le texte brut et sur le texte aux échappements Markdown retirés (`\:` rendu `:`, `\@` rendu `@`).
+  for (const t of new Set([text, text.replace(/\\([!-/:-@[-`{-~])/g, "$1")])) scan(t, add);
+  return [...out.values()];
+}
+
+function scan(text: string, add: (level: TextFinding["level"], code: string, detail?: string) => void): void {
   if (redact(text).hits > 0) add("refus", "secret");
   if (HIDDEN.test(text)) add("refus", "cache");
   if (HTML.test(text)) add("refus", "html");
@@ -31,7 +38,9 @@ export function checkText(text: string): TextFinding[] {
     }
   };
   const defs = new Map<string, string>();
-  for (const m of text.matchAll(/^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]*)/gm)) { defs.set(m[1].toLowerCase(), m[2]); link(m[2], null); }
+  // Sur-ensemble volontaire du Markdown : définitions n'importe où (citations, listes) et toute destination `](`.
+  for (const m of text.matchAll(/\[([^\]]+)\]:\s*<?([^\s>]*)/g)) { defs.set(m[1].toLowerCase(), m[2]); link(m[2], null); }
+  for (const m of text.matchAll(/\]\(\s*<?([^\s)>]*)/g)) link(m[1], null);
   for (const m of text.matchAll(/\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*<?([^\s)>]*)/g)) link(m[2], m[1]); // libellé à crochets imbriqués
   for (const m of text.matchAll(/\[([^\]]+)\](?:\[([^\]]*)\]|(?![[(:]))/g)) { // [texte][réf], [texte][] et [réf]
     const target = defs.get((m[2] || m[1]).toLowerCase());
@@ -49,6 +58,4 @@ export function checkText(text: string): TextFinding[] {
   for (const m of text.matchAll(/(?:^|[^\w`@/.-])@([A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9_.-]+)?)/g)) add("alerte", "mention", `@${m[1]}`);
   for (const m of text.matchAll(/(?:^|[^\w/.-])([A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+)/g)) add("alerte", "reference_externe", m[1]);
   if (CONFUSABLE.test(text)) add("alerte", "confusable");
-  if ([...text].length > 2_000) add("alerte", "long");
-  return [...out.values()];
 }
