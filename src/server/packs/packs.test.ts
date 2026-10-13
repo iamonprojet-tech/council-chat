@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import Fastify from "fastify";
-import { db } from "../db.ts";
+import { db, getSetting } from "../db.ts";
+import { BUNDLED_SHA_PREFIX } from "../skills/bundled.ts";
 import { readSkillDir, skillsRoot } from "../skills/fs.ts";
 import { rescanSkills } from "../skills/scan.ts";
 import { activateSkill, getSkill } from "../skills/store.ts";
@@ -35,16 +36,13 @@ describe("manifeste", () => {
 
   it("refuse champ inconnu, outil hors catalogue, skill hors bibliothèque, widget hors liste", () => {
     const base = { ...pack() } as Record<string, unknown>;
-    const err = (over: Record<string, unknown>) => {
-      const r = validerManifeste({ ...base, ...over });
-      return r.ok ? assert.fail("manifeste accepté à tort") : r.erreur;
-    };
-    assert.match(err({ script: "rm" }), /champ inconnu/);
-    assert.match(err({ outils_recommandes: ["inconnu_xyz"] }), /outils_recommandes/);
-    assert.match(err({ skills: ["skill-absente"] }), /skills/);
-    assert.match(err({ tableau_de_bord: ["meteo"] }), /tableau_de_bord/);
-    assert.match(err({ bots_proposes: [{ id: "x" }] }), /bots_proposes/);
-    assert.match(err({ id: "Pas Bon" }), /id/);
+    const err = (over: Record<string, unknown>, re: RegExp) => assert.throws(() => validerManifeste({ ...base, ...over }), re);
+    err({ script: "rm" }, /champ inconnu/);
+    err({ outils_recommandes: ["inconnu_xyz"] }, /outils_recommandes/);
+    err({ skills: ["skill-absente"] }, /skills/);
+    err({ tableau_de_bord: ["meteo"] }, /tableau_de_bord/);
+    err({ bots_proposes: [{ id: "x" }] }, /bots_proposes/);
+    err({ id: "Pas Bon" }, /id/);
   });
 });
 
@@ -112,6 +110,8 @@ describe("installation", () => {
     rmSync(join(skillsRoot(), "beta-skill"), { recursive: true });
     const r = installerPack(p, { libraryRoot: lib });
     assert.deepEqual(r.ok && [r.conservees.map((c) => c.name), getSkill("gamma-skill")], [["gamma-skill"], null]);
+    // Fichier posé par le pack : même marqueur de copie que la bibliothèque embarquée (mises à jour gardées).
+    assert.equal(getSetting(BUNDLED_SHA_PREFIX + "alpha-skill"), getSkill("alpha-skill")?.content_sha256);
     const d = desinstallerPack("essai");
     assert.deepEqual(d.ok && d.retirees.sort(), ["alpha-skill", "beta-skill"]);
   });

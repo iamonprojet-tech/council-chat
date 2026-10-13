@@ -35,7 +35,8 @@ function liste(v: unknown, champ: string, permis: ReadonlySet<string>): string[]
   return v;
 }
 
-function valider(raw: unknown): Manifeste {
+/** Valide un manifeste ; lève une erreur explicite sinon. */
+export function validerManifeste(raw: unknown): Manifeste {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("manifeste : objet attendu");
   const o = raw as Record<string, unknown>;
   for (const k of Object.keys(o)) if (!CHAMPS.has(k)) throw new Error(`champ inconnu : ${k}`);
@@ -56,28 +57,19 @@ function valider(raw: unknown): Manifeste {
   };
 }
 
-export function validerManifeste(raw: unknown): { ok: true; manifeste: Manifeste } | { ok: false; erreur: string } {
-  try {
-    return { ok: true, manifeste: valider(raw) };
-  } catch (e) {
-    return { ok: false, erreur: (e as Error).message };
-  }
-}
-
 /** Packs livrés avec boby ; un manifeste illisible ou invalide est ignoré et journalisé. */
 export function chargerPacks(root: string = PACKS_ROOT): Manifeste[] {
   const out: Manifeste[] = [];
   for (const d of readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory())) {
     const file = join(root, d.name, "pack.json");
     if (!existsSync(file)) continue;
-    let r: ReturnType<typeof validerManifeste>;
     try {
-      r = validerManifeste(JSON.parse(readFileSync(file, "utf8")));
+      const m = validerManifeste(JSON.parse(readFileSync(file, "utf8")));
+      if (m.id !== d.name) throw new Error("id ≠ dossier");
+      out.push(m);
     } catch (e) {
-      r = { ok: false, erreur: (e as Error).message };
+      log("event", { msg: "packs.manifeste_ignore", dossier: d.name, erreur: (e as Error).message });
     }
-    if (r.ok && r.manifeste.id === d.name) out.push(r.manifeste);
-    else log("event", { msg: "packs.manifeste_ignore", dossier: d.name, erreur: r.ok ? "id ≠ dossier" : r.erreur });
   }
   return out;
 }

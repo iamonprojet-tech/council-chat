@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getSetting, insertAuditEvent, setSetting } from "../db.ts";
-import { listBundledSkills } from "../skills/bundled.ts";
+import { BUNDLED_SHA_PREFIX, listBundledSkills } from "../skills/bundled.ts";
 import { readSkillDir, REFERENCES_DIR, skillsRoot, writeSkillFile } from "../skills/fs.ts";
 import { activateSkill, archiveSkill, getSkill, upsertSkill } from "../skills/store.ts";
 import { validateSkill, type ValidatedSkill } from "../skills/validate.ts";
@@ -63,7 +63,10 @@ export function installerPack(
         conservees.push({ name: v.name, raison: "modifiée localement (fichier ou références), non écrasée" });
         continue;
       }
-      if (local === null) writeSkillFile(v.name, v.raw);
+      if (local === null) {
+        writeSkillFile(v.name, v.raw);
+        setSetting(BUNDLED_SHA_PREFIX + v.name, v.contentSha256); // marqueur de installBundledSkills : mises à jour gardées
+      }
       upsertSkill(v, { createdBy: "user", detail: `pack:${pack.id}` });
       if (getSkill(v.name)?.status !== "active") {
         const r = activateSkill(v.name, { actor: "user" });
