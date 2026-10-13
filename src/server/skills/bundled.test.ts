@@ -12,7 +12,7 @@ import { after, before, test } from "node:test";
 import { flattenPrompt } from "../connectors/prompt.ts";
 import { getSetting, listAuditEvents, setSetting } from "../db.ts";
 import { BUNDLED_SHA_PREFIX, installBundledSkills, listBundledSkills } from "./bundled.ts";
-import { SKILLS_SETTING_KEYS } from "./config.ts";
+import { SKILLS_SETTING_KEYS, isSkillsBundledEnabled } from "./config.ts";
 import { skillsRoot } from "./fs.ts";
 import { withSkillsPrefix } from "./inject.ts";
 import { runWithSkillInvocations } from "./invoke.ts";
@@ -143,11 +143,17 @@ test("installateur : un nom déjà pris par un fichier de Bibi n'est pas écras�
   }
 });
 
-test("gate skills.bundled.enabled OFF ⇒ rien n'est copié", () => {
+test("gate skills.bundled.enabled OFF ⇒ rien n'est copié ; BOBY_SKILLS_BUNDLED prime sur la base", () => {
   setSetting(SKILLS_SETTING_KEYS.bundled, "false");
   try {
     assert.equal(installBundledSkills(), null);
+    process.env.BOBY_SKILLS_BUNDLED = "1";
+    assert.equal(isSkillsBundledEnabled(), true);
+    setSetting(SKILLS_SETTING_KEYS.bundled, "true");
+    process.env.BOBY_SKILLS_BUNDLED = "0";
+    assert.equal(isSkillsBundledEnabled(), false);
   } finally {
+    delete process.env.BOBY_SKILLS_BUNDLED;
     setSetting(SKILLS_SETTING_KEYS.bundled, "true");
   }
 });

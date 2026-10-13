@@ -126,13 +126,18 @@ try {
         ws.close();
         const assistant = [...messages.values()].find((m) => m.role !== "user" && m.author !== "Vous");
         if (!assistant) reject(new Error("aucune réponse d'assistant"));
-        else resolveReply(assistant);
+        else if (assistant.status !== "done" || assistant.content.trim().length === 0) {
+          reject(new Error(`réponse non valide (statut ${assistant.status}) : ${assistant.content.slice(0, 200)}`));
+        } else resolveReply(assistant);
       }
     });
     ws.on("error", (e) => { clearTimeout(timer); reject(e); });
   });
 
   const skill = await api("GET", "/api/skills/grill-me");
+  if (skill.skill.invoke_count < 1 || skill.skill.inject_count < 1) {
+    throw new Error(`grill-me non appliquée : invoke_count ${skill.skill.invoke_count}, inject_count ${skill.skill.inject_count}`);
+  }
   const md = [
     "# Preuve de bout en bout — `$grill-me` dans boby lancé localement",
     "",
