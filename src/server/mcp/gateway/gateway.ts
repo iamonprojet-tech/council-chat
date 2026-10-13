@@ -42,6 +42,8 @@ import { GhLocalAdapter } from "./adapters/gh_local.ts";
 import { NpmLocalAdapter } from "./adapters/npm_local.ts";
 import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
 import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
+import { SkillsLocalAdapter } from "./adapters/skills_local.ts";
+import { runInGatewayCallContext } from "./call_context.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
 import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/callable.ts";
 import { listMcpExternalServers, listReadyMcpExternalServerIds, toMcpExternalServerId } from "../external/registry_table.ts";
@@ -262,6 +264,9 @@ ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
 ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
 // v0.97 — E2B sandbox code interpreter (legacy, side-by-side avec "e2b" nuit 28).
 ADAPTERS.set("e2b_sandbox" as McpServerId, new E2BSandboxAdapter());
+// Spec 009 — bibliothèque de skills : skills.list/view (lecture) + skills.create/edit
+// (gate skills.agent_write.enabled, requires_confirm, toujours en draft).
+ADAPTERS.set("skills_local", new SkillsLocalAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
@@ -435,7 +440,12 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   let result: ToolCallResult;
   effectStarted = true;
   try {
-    result = await adapter.call(req.tool, req.args);
+    // Spec 009 — le contexte d'appel (conversation) est exposé aux adapters via un
+    // AsyncLocalStorage, sans changer le contrat ToolAdapter.
+    result = await runInGatewayCallContext(
+      { conversationId: req.conversationId, server: serverName, tool: req.tool },
+      () => adapter.call(req.tool, req.args),
+    );
   } catch (err) {
     result = { ok: false, error: `adapter exception: ${(err as Error).message}` };
   }

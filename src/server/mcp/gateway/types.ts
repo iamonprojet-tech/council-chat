@@ -25,7 +25,9 @@ export type McpServerId =
   | "gh"
   | "npm"
   // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique)
-  | "browser_agent";
+  | "browser_agent"
+  // Spec 009 — bibliothèque de skills (local, lecture + écriture gatée)
+  | "skills_local";
 
 export interface ToolSpec {
   /** Identifiant du tool, ex: "tavily.search". */
