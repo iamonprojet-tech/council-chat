@@ -77,6 +77,7 @@ import {
   setSandboxLifecycleTaintHandler,
 } from "./jobs/sandbox_lifecycle.ts";
 import { awaitShutdownQuiescence, awaitAllShutdownDrains } from "./security_shutdown.ts";
+import { expireOldQuestions } from "./questions/store.ts";
 
 // --- Filet de dernier recours : crashs non gérés -------------------------
 // Avant ce filet, un seul rejet de promesse non géré ou une exception
@@ -732,6 +733,8 @@ setInterval(() => {
     pruneRateBuckets();
     // v0.2.0b : tentatives sans heartbeat depuis 60s → interrompues.
     reconcileStaleAttempts();
+    // Spec 006 : questions à l'humain sans réponse depuis 72 h → expirées.
+    expireOldQuestions();
   } catch {
     /* silencieux */
   }

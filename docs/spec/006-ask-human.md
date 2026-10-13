@@ -1,6 +1,8 @@
 # 006 — Questions à l'humain : un agent demande au lieu de deviner
 
-- **Statut** : draft (spec seule, code à venir après revue)
+- **Statut** : implémentée (branche `feat/ask-human-20261013`) — la relance du tour à la
+  réponse est un réglage, `ask_human.auto_resume`, défaut OFF (message posé, relance
+  manuelle) ; l'exposition de l'outil aux agents est gatée par `ask_human.enabled`, défaut OFF
 - **Auteur** : Claude (mandat Bibi, session du 13 octobre 2026)
 - **Date** : 2026-10-13
 - **Lien PR** : <à remplir au merge>

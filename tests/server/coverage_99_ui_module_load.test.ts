@@ -83,6 +83,17 @@ test("Vite SSR charge les modules UI modifiés et leurs dépendances réelles", 
   assert.match(payload.renders.mcpPanel, /mcp-panel/);
   assert.equal(payload.renders.dialogClosed, "");
   assert.match(payload.renders.dialogOpen, /Dialogue SSR/);
+  // Spec 006 — question UNTRUSTED rendue en texte brut : le balisage est échappé,
+  // les options deviennent des boutons, le champ libre est borné.
+  assert.match(payload.renders.questionCard, /Quel ton &lt;b&gt;pour&lt;\/b&gt; la landing \?/);
+  assert.doesNotMatch(payload.renders.questionCard, /<b>pour<\/b>/);
+  assert.match(payload.renders.questionCard, /<button type="button" class="btn btn--xs">sobre<\/button>/);
+  assert.match(payload.renders.questionCard, />punchy<\/button>/);
+  assert.match(payload.renders.questionCard, /maxLength="2000"|maxlength="2000"/i);
+  assert.match(payload.renders.questionCard, /posée il y a 45 min/);
+  assert.match(payload.renders.questionCard, /role="alert"[^>]*>réponse refusée \(SSR\)/);
+  assert.equal(payload.renders.questionBannerEmpty, "", "aucune question chargée côté SSR : rien n'est rendu");
+  assert.match(payload.renders.askHumanSettings, /outil ask_human|poser une question/);
 
   // Le rendu est instrumenté : sans cela sa couverture serait perdue, ou pire,
   // remappée depuis le module transformé.

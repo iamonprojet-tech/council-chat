@@ -3,6 +3,7 @@ type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string }
 // Client REST minimal vers le backend local.
 import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts";
 import type { CodexConnectionState } from "../../server/connectors/codex_connection.ts";
+import { questionsQuery, type HumanQuestion, type HumanQuestionStatus } from "./ask_human.ts";
 
 export type CodexConnectionResult = CodexConnectionState & {
   ok: boolean; error?: string; machine: string; model: string; effort: string; connection_generation?: string;
@@ -480,5 +481,19 @@ export const api = {
     runs: (id: string) => jget<Ok<{ runs: RoutineRun[] }> | Err>(`/api/routines/${id}/runs`),
     preview: (cron: string, tz?: string) => jpost<Ok<{ next: string[] }> | Err>("/api/routines/preview", { cron, tz }),
     setEnabled: (enabled: boolean) => jpost<Ok<{ enabled: boolean }> | Err>("/api/routines/enabled", { enabled }),
+  },
+
+  // Spec 006 — Questions à l'humain.
+  questions: {
+    list: (params: { status?: HumanQuestionStatus; conversationId?: string } = {}) =>
+      jget<Ok<{ questions: HumanQuestion[] }> | Err>(`/api/questions${questionsQuery(params)}`),
+    answer: (id: string, answer: string) =>
+      jpost<Ok<{ question: HumanQuestion; message: Message | null; resumed: boolean }> | Err>(
+        `/api/questions/${encodeURIComponent(id)}/answer`,
+        { answer },
+      ),
+    settings: () => jget<Ok<{ enabled: boolean; auto_resume: boolean }> | Err>("/api/questions/settings"),
+    setSettings: (patch: { enabled?: boolean; auto_resume?: boolean }) =>
+      jpost<Ok<{ enabled: boolean; auto_resume: boolean }> | Err>("/api/questions/settings", patch),
   },
 };

@@ -16,6 +16,7 @@ import { useThrottledValue } from "../hooks/useThrottledValue.ts";
 import { AILogo } from "./AILogo.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
+import { QuestionBanner } from "./QuestionBanner.tsx";
 import { renderSafeHighlight } from "../lib/safe_highlight.ts";
 
 // Lazy-load language grammars to keep the initial JS bundle small.
@@ -573,6 +574,18 @@ export function ChatThread({
     );
   };
 
+  // Spec 006 — questions ouvertes posées par une IA, sous le dernier message.
+  // Relue quand le fil bouge (nouveau message, fin de streaming). Clé = fil :
+  // au changement de conversation la bannière remonte vide (questions,
+  // brouillons, erreurs), rien du fil précédent ne reste visible ni répondable.
+  const questionBanner = (
+    <QuestionBanner
+      key={lastMsg!.conversation_id}
+      conversationId={lastMsg!.conversation_id}
+      refreshKey={`${messages.length}:${lastMsg!.status}`}
+    />
+  );
+
   // Rendu direct pour les threads courts (préserve Ctrl+F, évite jank streaming).
   if (!useVirt) {
     return (
@@ -580,6 +593,7 @@ export function ChatThread({
         {items.map((item) => (
           <div key={item.id}>{renderItem(item)}</div>
         ))}
+        {questionBanner}
       </div>
     );
   }
@@ -615,6 +629,7 @@ export function ChatThread({
           );
         })}
       </div>
+      {questionBanner}
     </div>
   );
 }

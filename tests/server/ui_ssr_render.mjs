@@ -39,6 +39,8 @@ const MODULE_PATHS = [
   "/components/PushNotificationsPanel.tsx",
   "/components/SettingsPanel.tsx",
   "/components/WorkflowApprovalBanner.tsx",
+  "/components/QuestionBanner.tsx",
+  "/components/AskHumanSettings.tsx",
   "/components/claude/ClaudeShell.tsx",
   "/components/cockpit/ProjectMemoryPanel.tsx",
   "/lib/mcp_admin_honesty.ts",
@@ -160,6 +162,32 @@ try {
       budget: 5,
     }),
     mcpPanel: render("/components/McpPanel.tsx", "McpPanel", { conversationId: null }),
+    // Spec 006 — la question vient d'un modèle : rendue en texte brut, jamais
+    // interprétée. Le balisage ci-dessous doit ressortir ÉCHAPPÉ.
+    questionCard: render("/components/QuestionBanner.tsx", "QuestionCard", {
+      question: {
+        id: "qSSR00001",
+        conversation_id: "conv-ssr",
+        question: "Quel ton <b>pour</b> la landing ?",
+        options: ["sobre", "punchy"],
+        status: "pending",
+        answer: null,
+        answered_by: null,
+        created_at: "2026-10-13T09:00:00.000Z",
+        answered_at: null,
+      },
+      draft: "",
+      busy: false,
+      error: "réponse refusée (SSR)",
+      onDraft: () => {},
+      onAnswer: () => {},
+      now: Date.parse("2026-10-13T09:45:00.000Z"),
+    }),
+    questionBannerEmpty: render("/components/QuestionBanner.tsx", "QuestionBanner", {
+      conversationId: "conv-ssr",
+      refreshKey: "0:done",
+    }),
+    askHumanSettings: render("/components/AskHumanSettings.tsx", "AskHumanSettings", {}),
     dialogClosed: render("/components/AppDialog.tsx", "AppDialog", {
       open: false,
       title: "Fermé",

@@ -42,6 +42,7 @@ import { GhLocalAdapter } from "./adapters/gh_local.ts";
 import { NpmLocalAdapter } from "./adapters/npm_local.ts";
 import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
 import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
+import { AskHumanAdapter } from "./adapters/ask_human.ts";
 import { SkillsLocalAdapter } from "./adapters/skills_local.ts";
 import { runInGatewayCallContext } from "./call_context.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
@@ -264,6 +265,8 @@ ADAPTERS.set("npm" as McpServerId, new NpmLocalAdapter());
 ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
 // v0.97 — E2B sandbox code interpreter (legacy, side-by-side avec "e2b" nuit 28).
 ADAPTERS.set("e2b_sandbox" as McpServerId, new E2BSandboxAdapter());
+// Spec 006 — questions à l'humain (gaté par le réglage ask_human.enabled).
+ADAPTERS.set("ask_human", new AskHumanAdapter());
 // Spec 009 — bibliothèque de skills : skills.list/view (lecture) + skills.create/edit
 // (gate skills.agent_write.enabled, requires_confirm, toujours en draft).
 ADAPTERS.set("skills_local", new SkillsLocalAdapter());
@@ -437,6 +440,11 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     }
   }
 
+  // Spec 006 — la question est liée à la conversation RÉELLE de l'appel : l'id
+  // vient du gateway, jamais du modèle.
+  const callArgs = req.server === "ask_human"
+    ? { ...req.args, conversation_id: req.conversationId }
+    : req.args;
   let result: ToolCallResult;
   effectStarted = true;
   try {
@@ -444,7 +452,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     // AsyncLocalStorage, sans changer le contrat ToolAdapter.
     result = await runInGatewayCallContext(
       { conversationId: req.conversationId, server: serverName, tool: req.tool },
-      () => adapter.call(req.tool, req.args),
+      () => adapter.call(req.tool, callArgs),
     );
   } catch (err) {
     result = { ok: false, error: `adapter exception: ${(err as Error).message}` };

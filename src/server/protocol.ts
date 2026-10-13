@@ -153,6 +153,11 @@ export interface SendCommand {
    * Le client peut forcer la valeur via cette propriété.
    */
   shareThinking?: boolean;
+  /**
+   * Spec 006 — métadonnées posées sur le message utilisateur que le tour insère
+   * (ex. `question_id`). Réservé au serveur : parseSendCommand ne le lit jamais.
+   */
+  meta?: Record<string, unknown>;
 }
 
 export interface StopCommand {

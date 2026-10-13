@@ -108,6 +108,10 @@ import { getJob } from "./jobs/store.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerRoutinesRoutes } from "./routines/routes.ts";
 import { startRoutinesScheduler } from "./routines/scheduler.ts";
+import { registerQuestionsRoutes } from "./questions/routes.ts";
+import { configureQuestionsRuntime, type ResumeTurnInput } from "./questions/store.ts";
+import { buildResumeCommand } from "./questions/resume.ts";
+import { notifyQuestion } from "./telegram/notify.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerSkillsRoutes } from "./routes/skills.ts";
 import { rescanSkills } from "./skills/scan.ts";
@@ -868,6 +872,43 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Controllers d'annulation par conversation (mode discussion).
   const discussionControllers = new Map<string, AbortController>();
 
+  /**
+   * Un seul tour actif par conversation, Direct et Agentique compris. Renvoie la
+   * promesse du tour, ou `null` si un tour est déjà en cours. Partagé entre la
+   * WebSocket et la relance serveur d'une réponse à une question (spec 006).
+   */
+  function startServerTurn(cmd: SendCommand): Promise<void> | null {
+    if (discussionControllers.has(cmd.conversationId)) return null;
+    const ctrl = new AbortController();
+    discussionControllers.set(cmd.conversationId, ctrl);
+    return runTurn(cmd, broadcast, ctrl.signal).finally(() => {
+      if (discussionControllers.get(cmd.conversationId) === ctrl) {
+        discussionControllers.delete(cmd.conversationId);
+        if (ctrl.signal.aborted) broadcast({ type: "discussion.stopped", conversationId: cmd.conversationId });
+      }
+    });
+  }
+
+  // Spec 006 — la réponse à une question est diffusée comme tout message, et
+  // relance le tour (si `ask_human.auto_resume`) avec les IA déjà présentes
+  // dans le fil ; la question part sur Telegram via le client courant.
+  configureQuestionsRuntime({
+    emit: broadcast,
+    deliver: notifyQuestion,
+    startTurn: (input: ResumeTurnInput) => {
+      const conversation = getConversation(input.conversationId);
+      if (!conversation) return null;
+      const cmd = buildResumeCommand({
+        conversation,
+        messages: listMessages(input.conversationId),
+        text: input.text,
+        meta: input.meta,
+        isKnownConnector: (id) => getConnector(id) !== undefined,
+      });
+      return cmd ? startServerTurn(cmd) : null;
+    },
+  });
+
   app.get("/ws", { websocket: true }, (socket: WebSocket, req: FastifyRequest) => {
     if (!originAllowed(req.headers.origin)) {
       socket.close(1008, "origin non autorisée");
@@ -919,20 +960,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         return;
       }
       // One active turn per conversation, including Direct and Agentique.
-      if (discussionControllers.has(cmd.conversationId)) {
+      const turn = startServerTurn(cmd);
+      if (!turn) {
         socket.send(JSON.stringify({ type: "error", message: "Un tour est encore actif dans cette conversation." }));
         return;
       }
-      const ctrl = new AbortController();
-      discussionControllers.set(cmd.conversationId, ctrl);
-      try {
-        await runTurn(cmd, broadcast, ctrl.signal);
-      } finally {
-        if (discussionControllers.get(cmd.conversationId) === ctrl) {
-          discussionControllers.delete(cmd.conversationId);
-          if (ctrl.signal.aborted) broadcast({ type: "discussion.stopped", conversationId: cmd.conversationId });
-        }
-      }
+      await turn;
     });
     socket.on("close", () => clients.delete(socket));
   });
@@ -2650,6 +2683,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Gate setting "routines.enabled" (défaut OFF) ; le tick tourne mais saute tant que OFF.
   registerRoutinesRoutes(app);
   startRoutinesScheduler();
+  // Spec 006 — Questions à l'humain : liste, réponse cockpit, réglages
+  // (`ask_human.enabled` et `ask_human.auto_resume`, défaut OFF).
+  registerQuestionsRoutes(app);
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app, { isAuthed, originAllowed });
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.

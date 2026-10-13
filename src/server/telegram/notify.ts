@@ -27,7 +27,8 @@ import {
   type CreateApprovalInput,
 } from "./approvals.ts";
 import { auditTelegramSend, type TelegramClient } from "./client.ts";
-import { approvalKeyboard } from "./handlers.ts";
+import { approvalKeyboard, questionCopyText, questionKeyboard, questionMessageText } from "./handlers.ts";
+import type { Question } from "../questions/store.ts";
 
 /** Référence vers le client courant (injectée au boot par index.ts). */
 let currentClient: TelegramClient | null = null;
@@ -204,6 +205,52 @@ export async function requestApproval(
 
   // Renvoie l'objet à jour (peut maintenant avoir tg_chat_id / tg_message_id).
   return getApproval(approval.id);
+}
+
+/**
+ * Spec 006 — livre une question à tous les chats whitelistés, sans boutons
+ * approve/reject : des boutons d'options si elles existent, sinon l'invite
+ * « réponds à ce message ». Un seul message est attaché (le premier livré) :
+ * c'est lui que Bibi cite pour répondre, et lui seul est reconnu comme cible
+ * d'un reply. Les autres chats reçoivent une copie informative, sans clavier
+ * ni invite (un reply y suivrait le flux conversationnel). Best-effort : la
+ * question existe déjà (cockpit, push) même si Telegram est absent ou en panne.
+ */
+export async function notifyQuestion(question: Question): Promise<boolean> {
+  const client = currentClient;
+  const targets = [...getAllowedChatIds()];
+  if (!client || targets.length === 0) {
+    insertAuditEvent("question.delivery_deferred", "system", {
+      question_id: question.id,
+      reason: client ? "telegram_whitelist_empty" : "telegram_client_absent",
+    });
+    return false;
+  }
+  const text = questionMessageText(question);
+  const copy = questionCopyText(question);
+  let attached = false;
+  for (const chatId of targets) {
+    try {
+      const msg = await client.sendMessage({
+        chat_id: chatId,
+        text: attached ? copy : text,
+        reply_markup: attached ? undefined : questionKeyboard(question),
+      });
+      auditTelegramSend(chatId, "question", { question_id: question.id });
+      if (!attached) {
+        attachTelegramMessage(question.id, chatId, msg.message_id);
+        attached = true;
+      }
+    } catch (err) {
+      insertAuditEvent("telegram.send_failed", "system", {
+        chat_id: chatId,
+        kind: "question",
+        question_id: question.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return attached;
 }
 
 /**
