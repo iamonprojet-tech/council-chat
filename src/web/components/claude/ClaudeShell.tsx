@@ -19,6 +19,7 @@ import { ChatThread } from "../ChatThread.tsx";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { formatEstimatedUsd } from "../../lib/pricing.ts";
+import { systemHealth } from "../../lib/system_health.ts";
 
 type LucideIcon = ComponentType<LucideProps>;
 
@@ -193,9 +194,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const remplissage = budget > 0 ? historyChars / budget : 0;
   const contexteTendu = remplissage >= 0.7;
 
-  const okCount = props.connectors.filter((c) => c.health?.ok).length;
-  const total = props.connectors.length;
-  const health = total > 0 ? okCount / total : 0;
+  const { ready: okCount, total, ratio: health } = systemHealth(props.connectors);
   const recent = props.activityEvents.slice(-6).reverse();
   const usageCosts = props.historicalCosts ?? [];
   const maxCost = Math.max(0.01, ...usageCosts);
@@ -525,7 +524,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               </div>
             </div>
             <dl style={{ marginTop: 16 }}>
-              <div className="bclaude__kv"><dt>Agents OK</dt><dd>{okCount} / {total}</dd></div>
+              <div className="bclaude__kv"><dt>IA prêtes</dt><dd>{okCount} / {total}</dd></div>
               <div className="bclaude__kv"><dt>WebSocket</dt><dd style={{ color: props.wsConnected ? "var(--success)" : "var(--danger)" }}>{props.wsConnected ? "live" : "off"}</dd></div>
             </dl>
           </div>
