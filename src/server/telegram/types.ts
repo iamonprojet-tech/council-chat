@@ -24,6 +24,8 @@ export interface TelegramMessage {
   chat: { id: number; type: string; username?: string };
   from?: { id: number; is_bot: boolean; username?: string };
   text?: string;
+  /** Spec 006 — message cité par un reply (réponse à une question posée par boby). */
+  reply_to_message?: { message_id: number };
 }
 
 /** Callback issu d'un clic sur un bouton inline. */

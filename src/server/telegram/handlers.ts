@@ -9,6 +9,10 @@
 //
 // Callbacks supportés (boutons inline) :
 //   approval:<id>:approve | reject | defer
+//   q:<id>:<index>        — spec 006 : option choisie pour une question
+//
+// Spec 006 : un texte envoyé en RÉPONSE (reply) au message d'une question
+// ouverte est la réponse de Bibi ; tout autre texte suit le flux normal.
 //
 // Tout le reste est ignoré silencieusement (audit log uniquement).
 
@@ -46,6 +50,13 @@ import { clearChatHistory } from "./history.ts";
 import { getDailyBudgetBreakdown } from "../billing/budget.ts";
 import { listRoutines } from "../routines/store.ts";
 import { isRoutinesEnabled } from "../routines/scheduler.ts";
+import {
+  QUESTION_KIND,
+  answerQuestion,
+  findQuestionByTelegramMessage,
+  getQuestion,
+  type Question,
+} from "../questions/store.ts";
 
 /**
  * Compteur injectable d'active runs (rempli au boot par index.ts pour
@@ -90,6 +101,10 @@ async function handleMessage(
     text_len: text.length,
     command: text.startsWith("/") ? text.split(/\s+/)[0] : null,
   });
+
+  // Spec 006 — réponse à une question de boby : seulement en reply au message
+  // de la question ; sinon le texte suit le flux conversationnel inchangé.
+  if (msg.reply_to_message && (await answerQuestionFromReply(msg, text, client))) return;
 
   if (text.startsWith("/start")) {
     await client.sendMessage({
@@ -240,7 +255,10 @@ async function handleMessage(
   }
 
   if (text.startsWith("/approvals")) {
-    const pending = listRecentApprovals({ status: "pending", limit: 5 });
+    // Spec 006 — une question n'est pas une décision approve/reject : elle se
+    // répond au message d'origine ou dans le cockpit.
+    const pending = listRecentApprovals({ status: "pending", limit: 5 })
+      .filter((a) => a.kind !== QUESTION_KIND);
     if (pending.length === 0) {
       await client.sendMessage({ chat_id: chatId, text: "Aucune approval en attente." });
       return;
@@ -314,6 +332,12 @@ async function handleCallback(
     return;
   }
   const data = cb.data ?? "";
+  // Spec 006 — option choisie pour une question ouverte.
+  const questionChoice = parseQuestionCallback(data);
+  if (questionChoice) {
+    await handleQuestionCallback(questionChoice, cb, client);
+    return;
+  }
   const parsed = parseApprovalCallback(data);
   if (!parsed) {
     await client.answerCallbackQuery({
@@ -495,6 +519,118 @@ async function reconcileDecidedApproval(
       : `Décision ${application.decision} rattrapée et appliquée`,
     show_alert: !cleared || wasAlready,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Spec 006 — questions à l'humain
+// ---------------------------------------------------------------------------
+
+const QUESTION_HEADER = "Question de boby";
+
+function parseQuestionCallback(data: string): { questionId: string; index: number } | null {
+  // Format : q:<id>:<index d'option>
+  const m = /^q:([A-Za-z0-9_-]{1,64}):(\d{1,2})$/.exec(data);
+  if (!m) return null;
+  return { questionId: m[1]!, index: Number(m[2]) };
+}
+
+/** Clavier d'options ; `undefined` sans option (Bibi répond au message). */
+export function questionKeyboard(question: Pick<Question, "id" | "options">) {
+  if (question.options.length === 0) return undefined;
+  return {
+    inline_keyboard: question.options.map((option, index) => [
+      { text: option, callback_data: `q:${question.id}:${index}` },
+    ]),
+  };
+}
+
+/** Texte brut du message Telegram : la question vient d'un modèle, jamais formatée. */
+export function questionMessageText(question: Pick<Question, "id" | "question" | "options">): string {
+  return (
+    `${QUESTION_HEADER} — ${question.id}\n${question.question}\n\n` +
+    (question.options.length > 0
+      ? "Choisis une option ci-dessous, ou réponds à ce message."
+      : "Réponds à ce message pour transmettre ta réponse.")
+  );
+}
+
+/** Retire le clavier et fige la réponse sur le message de la question (best-effort). */
+async function closeQuestionMessage(question: Question, answer: string, client: TelegramClient): Promise<void> {
+  if (question.tg_chat_id === null || question.tg_message_id === null) return;
+  try {
+    await client.editMessageText({
+      chat_id: question.tg_chat_id,
+      message_id: question.tg_message_id,
+      text: `${QUESTION_HEADER} — ${question.id}\n${question.question}\n\nRéponse enregistrée : ${answer}`,
+    });
+  } catch (err) {
+    insertAuditEvent("telegram.send_failed", "system", {
+      chat_id: question.tg_chat_id,
+      kind: "question_close",
+      question_id: question.id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * Texte envoyé en reply au message d'une question. Renvoie `false` si le
+ * message cité n'est pas une question de boby : l'appelant poursuit le flux
+ * conversationnel normal. Toute autre issue est traitée ici (acquittée).
+ */
+export async function answerQuestionFromReply(
+  msg: TelegramMessage,
+  text: string,
+  client: TelegramClient,
+): Promise<boolean> {
+  const quoted = msg.reply_to_message?.message_id;
+  if (quoted === undefined) return false;
+  const question = findQuestionByTelegramMessage(msg.chat.id, quoted);
+  if (!question) return false;
+  const reply = (body: string) =>
+    client.sendMessage({ chat_id: msg.chat.id, text: body, reply_to_message_id: msg.message_id });
+  if (!msg.from || !isApprovalActorAllowed({ chatType: msg.chat.type, userId: msg.from.id, chatId: msg.chat.id })) {
+    await reply("Réponse non autorisée.");
+    return true;
+  }
+  const verdict = answerQuestion(question.id, text, { actor: `telegram:${msg.from.id}` });
+  if (!verdict.ok) {
+    await reply(`Réponse refusée : ${verdict.error}`);
+    return true;
+  }
+  await closeQuestionMessage(question, verdict.question.answer ?? text, client);
+  await reply("Réponse enregistrée.");
+  return true;
+}
+
+async function handleQuestionCallback(
+  choice: { questionId: string; index: number },
+  cb: TelegramCallbackQuery,
+  client: TelegramClient,
+): Promise<void> {
+  const alert = (text: string) =>
+    client.answerCallbackQuery({ callback_query_id: cb.id, text, show_alert: true });
+  const question = getQuestion(choice.questionId);
+  if (!question) {
+    await alert("Question introuvable");
+    return;
+  }
+  if (question.status !== "pending") {
+    await alert(`Déjà close (${question.status})`);
+    return;
+  }
+  const option = question.options[choice.index];
+  if (option === undefined) {
+    await alert("Option inconnue");
+    return;
+  }
+  const verdict = answerQuestion(question.id, option, { actor: `telegram:${cb.from.id}` });
+  if (!verdict.ok) {
+    await alert(`Refusé : ${verdict.error}`);
+    return;
+  }
+  await closeQuestionMessage(question, option, client);
+  await client.answerCallbackQuery({ callback_query_id: cb.id, text: "Réponse enregistrée" });
 }
 
 // ---------------------------------------------------------------------------
