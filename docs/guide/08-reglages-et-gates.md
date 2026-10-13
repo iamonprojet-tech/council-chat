@@ -85,6 +85,7 @@ redémarrer le serveur.
 | `push.triggers.enabled` | Push sur approbations et fins de run | Réglages → Notifications mobile |
 | `boby.memory.v2.enabled` | Mémoire v2 | Page Mémoire, ou `BOBY_MEMORY_V2_ENABLED=0` |
 | `boby_context.enabled` | Injection de `BOBY_AGENT_CONTEXT.md` | `POST /api/settings/boby-context` |
+| `skills.bundled.enabled` | Copie de la bibliothèque de skills fournie au démarrage (en `draft`) | Base, ou `BOBY_SKILLS_BUNDLED=0` (lu au démarrage) |
 | `council.consensus.enabled` | Consensus en débat | Base |
 | `council.consensus_gate.enabled` | Scrutin de fin de discussion | Base |
 | `engine.review.enabled`, `engine.verify.enabled` | Revue et vérification des missions | Base |

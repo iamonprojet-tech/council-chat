@@ -115,6 +115,7 @@ import { buildResumeCommand } from "./questions/resume.ts";
 import { notifyQuestion } from "./telegram/notify.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerSkillsRoutes } from "./routes/skills.ts";
+import { installBundledSkills } from "./skills/bundled.ts";
 import { rescanSkills } from "./skills/scan.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
 import { auditWorkOrderPolicy } from "./policy/workorder_audit.ts";
@@ -2687,6 +2688,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Gate skills.enabled (défaut OFF) pour l'injection ; lecture/gestion toujours ouvertes.
   registerSkillsRoutes(app, { isAuthed });
   if (!opts.labIsolated) {
+    // Bibliothèque fournie (gate skills.bundled.enabled, défaut ON) : copiée avant le
+    // balayage, qui la fait naître `draft`. Un échec ne bloque pas le balayage.
+    try {
+      installBundledSkills();
+    } catch (err) {
+      log("error", { msg: "skills bundled install failed", err: String(err) });
+    }
     try {
       rescanSkills();
     } catch (err) {

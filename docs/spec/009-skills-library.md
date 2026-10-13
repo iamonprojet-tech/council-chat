@@ -173,3 +173,25 @@ copier-coller et sans que la procédure se perde ni soit supprimée.
   utilisée par à-coups ; réglables, et l'archivage auto reste OFF par défaut.
 - **Décision à prendre par Bibi** : `skills.enabled` ON par défaut (no-op sans skill active, comme
   `boby.memory.v2.enabled`) ou OFF strict jusqu'au premier essai ?
+
+## Addendum — bibliothèque fournie avec boby (2026-10-13)
+
+- **Quoi** : douze skills livrées dans le dépôt sous `src/server/skills/library/<pack>/<nom>/SKILL.md`
+  (`general` : grill-me, grilling, to-questionnaire, teach, handoff ; `ingenieur` : tdd,
+  diagnosing-bugs, code-review, to-spec, implement-spec, triage, pr), traduites et adaptées de
+  mattpocock/skills (MIT, `THIRD_PARTY_NOTICES.md`), provenance dans `metadata` de chaque fichier.
+- **Livraison** (`skills/bundled.ts`) : au démarrage, avant le balayage, chaque skill est copiée
+  dans `dataPath("skills")/<nom>/` ; le balayage la fait naître `draft` (règle « fichier nouveau »
+  ci-dessus) : rien n'est injecté sans activation par Bibi. Le fichier sous `data/` reste canonique.
+- **Le fichier de Bibi gagne** : jamais d'écrasement d'un fichier modifié localement ; une copie
+  intacte (empreinte `skills.bundled.sha.<nom>` dans `settings`) suit la version fournie (le
+  balayage passe la skill en version +1, statut inchangé) ; une skill dont le dossier a été retiré,
+  ou un nom déjà pris, n'est pas réinstallé. Aucune suppression, aucun réseau. Audit
+  `skills.bundled_installed`.
+- **Gate** : `skills.bundled.enabled` (défaut ON, no-op sur les prompts puisque tout naît `draft`),
+  override `BOBY_SKILLS_BUNDLED=0|1`, lu au démarrage. Non appelé en `labIsolated`.
+- **Contraintes respectées** : format et scan inchangés (aucune skill `flagged`), pas de fichier
+  annexe (les `.md` d'origine sont intégrés au corps, le script `hitl-loop.template.sh` n'est pas
+  embarqué), `alwaysApply` false partout (invocation `$nom` uniquement).
+- **Acceptance** : `skills/bundled.test.ts` ; évaluation réelle avec / sans skill et preuve de
+  bout en bout : `tests/eval/skills_library/` (hors `npm test`).
