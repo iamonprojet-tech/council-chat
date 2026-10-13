@@ -26,6 +26,8 @@ bot, il le donne dans sa réponse (si le chat est déjà autorisé), ou passer p
 | `/jobs` | Les 10 derniers jobs |
 | `/approvals` | Les 5 approbations en attente, avec boutons Approuver / Refuser |
 | `/resume <id>` | Reprend un job gelé |
+| `/halt` | Arrêt d'urgence : suspend toute l'autonomie (acteurs autorisés à décider) |
+| `/resume` | Sans argument et arrêt posé : lève l'arrêt d'urgence |
 | `/budget` | Coût du jour face au plafond |
 | `/routines` | Routines et prochain passage |
 | `/reset` | Efface l'historique de conversation du bot |
@@ -59,7 +61,7 @@ est créée, une confirmation d'outil est demandée, un workflow attend une vali
 termine, un job se termine, le garde-fou bride ou arrête un run. Les routines envoient leur
 résultat en push si l'option est cochée sur la routine, indépendamment de cette case.
 
-La notification d'une **question** posée par une IA est **prévue**, pas disponible.
+Une **question** posée par une IA envoie aussi une notification (« Question de boby »).
 
 ## Dicter depuis le téléphone
 

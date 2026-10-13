@@ -77,15 +77,18 @@ encore branché.
 
 Les coûts sont des **estimations** forfaitaires par appel, pas des factures. Sur Telegram,
 `/budget` donne le coût du jour face au plafond. Le graphique « Usage estimé 7j » de
-l'interface affiche une ligne de budget **réglée dans le navigateur** : elle ne change pas
-`BOBY_DAILY_BUDGET_USD`.
+l'interface trace le plafond réel du serveur (`BOBY_DAILY_BUDGET_USD`), sans ligne s'il est
+à 0. La limite affichée dans la barre d'état reste une alerte **réglée dans le navigateur** :
+elle ne change pas `BOBY_DAILY_BUDGET_USD`.
 
 ## Coupe-circuits
 
 - **Par IA** : interrupteur dans Réglages → Council (kill switch).
-- **Autonomie entière** : `POST /api/autonomy/halt {"halt": true}` arrête démon, boucle
-  agentique, missions, workflows et routines, et tue les processus en cours. Pas d'écran ni
-  de commande Telegram pour l'instant. `{"halt": false}` lève l'arrêt.
+- **Autonomie entière** : bouton d'arrêt d'urgence (octogone rouge) dans l'en-tête du
+  cockpit, commande Telegram `/halt`, ou `POST /api/autonomy/halt {"halt": true}`. Arrête
+  démon, boucle agentique, missions, workflows et routines, et tue les processus en cours.
+  Le même bouton, `/resume` (sans argument) ou `{"halt": false}` lèvent l'arrêt ; le bouton
+  demande toujours confirmation.
 
 ## Journal d'audit
 
