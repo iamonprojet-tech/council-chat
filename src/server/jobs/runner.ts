@@ -28,6 +28,8 @@ import {
   recordAgentCall,
   type AgentName,
 } from "../billing/budget.ts";
+import { registerCliRun } from "../cli_hooks/bridge.ts";
+import type { CliRunHandle } from "../cli_hooks/server.ts";
 
 export interface RunAgentOptions {
   /** Commande de l'agent (binaire). Ex: "claude" / "codex" / "echo" (tests). */
@@ -91,6 +93,25 @@ export interface RunAgentOptions {
       /** "anthropic" (défaut, claude) ou "openai" (codex). Cf docker-sandbox.ts. */
       provider?: "anthropic" | "openai";
     };
+    /** Spec 008 — montages du pont hooks (posés par le runner, jamais par un builder). */
+    hookBridge?: { socketPath: string; shimDir: string };
+  };
+  /**
+   * Spec 008 — l'agent est un `claude` que le pont hooks sait instrumenter : le
+   * runner ajoute `--settings` et BOBY_HOOK_* si `cli_hooks.enabled` est ON.
+   * Absent (stub, codex) → rien n'est ajouté.
+   */
+  cliHooks?: { agent: "claude" };
+}
+
+/** Spec 008 — argv/env du run complétés par le pont (variante hôte ou cage selon `sandbox`). */
+export function withCliHooks(opts: RunAgentOptions, hooks: CliRunHandle): RunAgentOptions {
+  const injection = opts.sandbox ? hooks.cage : hooks.host;
+  return {
+    ...opts,
+    args: [...opts.args, ...injection.args],
+    env: { ...(opts.env ?? {}), ...injection.env },
+    ...(opts.sandbox ? { sandbox: { ...opts.sandbox, hookBridge: hooks.cage.mount } } : {}),
   };
 }
 
@@ -163,6 +184,12 @@ export async function runAgent(
     throw err;
   }
 
+  // Spec 008 — pont hooks CLI : enregistré AVANT la transition RUNNING ; null tant
+  // que `cli_hooks.enabled` est OFF (argv et env strictement inchangés).
+  const hooks: CliRunHandle | null = opts.cliHooks?.agent === "claude"
+    ? registerCliRun({ runId: jobId, kind: "job", billing: { agent: agentName, kind: "pipeline", estimatedUsd } })
+    : null;
+
   // Verrou : on transitionne WORKTREE_READY → RUNNING. Si concurrent, on
   // laisse l'autre process gérer ce job.
   try {
@@ -173,6 +200,7 @@ export async function runAgent(
       timeout_ms: timeoutMs,
     });
   } catch (err) {
+    hooks?.finish(null);
     if (err instanceof ConcurrencyError) {
       throw new Error(
         `runAgent: contention sur ${jobId} — un autre worker traite déjà ce job`,
@@ -187,12 +215,14 @@ export async function runAgent(
   recordAgentCall(agentName, "pipeline", estimatedUsd);
 
   const start = Date.now();
+  const effective = hooks ? withCliHooks(opts, hooks) : opts;
   // Route via Docker sandbox si opts.sandbox présent. Sinon spawn nu host.
   let result: SpawnResult;
   try {
-    if (opts.sandbox) result = await runViaSandbox(opts, worktreePath, timeoutMs);
-    else result = await spawnWithTimeout(opts, worktreePath, timeoutMs);
+    if (effective.sandbox) result = await runViaSandbox(effective, worktreePath, timeoutMs);
+    else result = await spawnWithTimeout(effective, worktreePath, timeoutMs);
   } catch (error) {
+    hooks?.finish(null);
     let retryReason = String(error);
     if (error instanceof Error) retryReason = error.message;
     appendRunEvent(jobId, "RETRY_WAIT", {
@@ -202,6 +232,9 @@ export async function runAgent(
     throw error;
   }
   const durationMs = Date.now() - start;
+  // `result` stream-json éventuel (session_id, coût réel) puis fin autoritaire du run.
+  hooks?.observeOutput(result.stdout);
+  hooks?.finish(result.exitCode);
 
   const patchStat = result.exitCode === 0 ? readGitStat(worktreePath) : null;
   // Pour la cage RW, le courier scellé a déjà prouvé l'arbre physique exact.
@@ -230,6 +263,8 @@ export async function runAgent(
     stdout_tail: tailString(result.stdout, STDOUT_TAIL_CAP),
     stderr_tail: tailString(result.stderr, STDOUT_TAIL_CAP),
     reason,
+    // Spec 008 — présents seulement quand le pont a instrumenté ce run.
+    ...(hooks ? { cli_session_id: hooks.snapshot().sessionId, cost_usd: hooks.snapshot().costUsd } : {}),
   });
 
   return {
@@ -292,6 +327,7 @@ async function runViaSandbox(
     gitdirMount: sb.gitdirMount,
     user: relaxedLocalMode ? sb.user : (sb.user ?? "rootless"),
     egressGateway: sb.egressGateway,
+    hookBridge: sb.hookBridge,
   });
   return {
     exitCode: res.exitCode,

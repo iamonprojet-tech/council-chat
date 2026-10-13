@@ -8,8 +8,10 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
+import { randomUUID } from "node:crypto";
 import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { registerCliRun } from "../cli_hooks/bridge.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
 // Modèle épinglé : sans `--model`, le CLI claude prenait son défaut (Sonnet) →
@@ -26,7 +28,7 @@ const REASONING = process.env.CLAUDE_REASONING_EFFORT || "high";
 // brute — jamais une identité inventée.
 const MODEL_LABEL = CLI_MODEL === "opus" ? "claude-opus-5" : CLI_MODEL;
 
-export function buildClaudeCliArgs(contextPath?: string): string[] {
+export function buildClaudeCliArgs(contextPath?: string, settingsPath?: string): string[] {
   const args = [
     "-p",
     "--output-format", "stream-json",
@@ -39,6 +41,8 @@ export function buildClaudeCliArgs(contextPath?: string): string[] {
     args.push("--allowedTools", "Read,Glob,Grep");
     args.push("--disallowedTools", "Bash,Edit,Write,WebSearch,WebFetch");
   }
+  // Spec 008 — fichier `--settings` par run (hooks + statusLine), seulement si le pont est ON.
+  if (settingsPath) args.push("--settings", settingsPath);
   return args;
 }
 
@@ -79,7 +83,9 @@ export class ClaudeCliConnector implements Connector {
     // Profil d'outils READ-ONLY pour le mode contexte projet. Allowlist
     // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
     // pas une garantie dure quand des MCP utilisateur sont chargés.
-    const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath);
+    // Spec 008 — pont hooks (kind chat = lecture seule) ; null tant que cli_hooks.enabled est OFF.
+    const hooks = registerCliRun({ runId: `chat-${randomUUID()}`, kind: "chat" });
+    const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath, hooks?.host.settingsPath);
     let buf = "";
     let streamedText = false;
     let resultFallback = "";
@@ -102,27 +108,32 @@ export class ClaudeCliConnector implements Connector {
           yield { delta: "", thinking: d.thinking };
         }
       } else if (ev.type === "result") {
+        hooks?.observeOutputLine(t);
         if (ev.is_error) throw new Error("claude a renvoyé une erreur applicative");
         if (typeof ev.result === "string") resultFallback = ev.result;
       }
     };
-    // Brief 1 v0.89.4 → PR-V099 : timeout 120s (prompts longs, débats multi-round).
-    for await (const chunk of runCliStream(CLI, args, {
-      input: (handle.internal as { prompt: string }).prompt,
-      cwd: (handle.internal as { contextPath?: string }).contextPath,
-      timeoutMs: 120_000,
-      env: safeEnv(ENV_PROFILES.claude),
-      signal: (handle.internal as { signal?: AbortSignal }).signal,
-    })) {
-      buf += chunk;
-      let nl: number;
-      while ((nl = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        yield* handleLine(line);
+    try {
+      // Brief 1 v0.89.4 → PR-V099 : timeout 120s (prompts longs, débats multi-round).
+      for await (const chunk of runCliStream(CLI, args, {
+        input: (handle.internal as { prompt: string }).prompt,
+        cwd: (handle.internal as { contextPath?: string }).contextPath,
+        timeoutMs: 120_000,
+        env: hooks ? { ...safeEnv(ENV_PROFILES.claude), ...hooks.host.env } : safeEnv(ENV_PROFILES.claude),
+        signal: (handle.internal as { signal?: AbortSignal }).signal,
+      })) {
+        buf += chunk;
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          yield* handleLine(line);
+        }
       }
+      if (buf.trim()) yield* handleLine(buf);
+    } finally {
+      hooks?.finish(null);
     }
-    if (buf.trim()) yield* handleLine(buf);
     // Fallback : si aucun text_delta n'a streamé (vieille CLI sans partial
     // messages), on renvoie le `result` complet capté à la fin.
     if (!streamedText && resultFallback) yield { delta: resultFallback };

@@ -13,9 +13,11 @@
 // les messages réguliers — le council est explicite.
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import type { TelegramClient } from "./client.ts";
 import { appendChatMessage, getRecentChatMessages, formatHistoryForPrompt, type ChatHistoryEntry } from "./history.ts";
 import { safeEnv, ENV_PROFILES } from "../connectors/process.ts";
+import { registerCliRun } from "../cli_hooks/bridge.ts";
 
 const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
 const DEFAULT_CODEX_BIN = "/usr/bin/codex";
@@ -154,7 +156,11 @@ function runAgentBinary(agent: CouncilAgent, prompt: string): Promise<string> {
   // texte, pas d'écriture de fichiers. Les tools restent skip en --print.
   if (agent === "claude") {
     const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
-    return spawnCapture(bin, ["--print", prompt], timeoutMs, safeEnv(ENV_PROFILES.claude));
+    // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
+    const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council" });
+    const env = hooks ? { ...safeEnv(ENV_PROFILES.claude), ...hooks.host.env } : safeEnv(ENV_PROFILES.claude);
+    return spawnCapture(bin, ["--print", prompt, ...(hooks?.host.args ?? [])], timeoutMs, env)
+      .finally(() => hooks?.finish(null));
   }
   if (agent === "codex") {
     const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;

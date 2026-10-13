@@ -34,6 +34,8 @@ import type { Emit } from "./protocol.ts";
 import { ENV_PROFILES, killTree, runCli, safeEnv } from "./connectors/process.ts";
 import { extractCodexAnswer } from "./connectors/codex-cli.ts";
 import { redactText } from "./redact.ts";
+import { registerCliRun } from "./cli_hooks/bridge.ts";
+import type { CliRunHandle } from "./cli_hooks/server.ts";
 import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workorder.ts";
 import {
   autoCommitWorktree,
@@ -779,6 +781,8 @@ async function execute(
   }
 
   let activeRegistered = isolation === "sandbox";
+  // Spec 008 — pont hooks CLI : null tant que `cli_hooks.enabled` est OFF (argv/env inchangés).
+  let hooks: CliRunHandle | null = null;
   try {
     if (sandbox) emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
     emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
@@ -786,6 +790,10 @@ async function execute(
   // Le prompt doit désigner le même cwd que le processus.
   const prompt = buildExecutorPrompt(wo, isolation === "sandbox" ? "/workspace" : cwd);
   const isClaude = wo.executor === "claude-code";
+  hooks = isClaude
+    ? registerCliRun({ runId: run.id, kind: "executor", billing: { agent: "claude", kind: "pipeline" } })
+    : null;
+  if (hooks) emitLog("sys", `Hooks CLI : pont actif${hooks.enforce ? " (enforce)" : " (observation)"}.`);
   const buffers = { stdout: "", stderr: "" };
   const pump = (stream: "stdout" | "stderr") => (data: Buffer | string): void => {
     buffers[stream] += data.toString();
@@ -793,6 +801,8 @@ async function execute(
     while ((nl = buffers[stream].indexOf("\n")) >= 0) {
       const raw = buffers[stream].slice(0, nl);
       buffers[stream] = buffers[stream].slice(nl + 1);
+      // Spec 008 — `result` stream-json : session_id et coût réel vers le pont.
+      if (isClaude && stream === "stdout") hooks?.observeOutputLine(raw);
       const line = isClaude && stream === "stdout" ? formatClaudeLine(raw) : raw;
       if (line && line.trim()) emitLog(stream, line);
     }
@@ -824,6 +834,7 @@ async function execute(
         signal: cageController.signal,
         onStdout: (chunk) => { sawStdout = true; pump("stdout")(chunk); },
         onStderr: (chunk) => { sawStderr = true; pump("stderr")(chunk); },
+        ...(hooks ? { hookBridge: hooks.cage } : {}),
       });
       code = result.exitCode;
       timedOut = result.timedOut;
@@ -844,7 +855,8 @@ async function execute(
     let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex;
     if (isClaude) {
       cmd = CLAUDE;
-      args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
+      args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose",
+        ...(hooks?.host.args ?? [])];
       envProfile = ENV_PROFILES.claude;
     } else {
       cmd = CODEX;
@@ -852,7 +864,7 @@ async function execute(
         "--skip-git-repo-check", "-C", cwd, "--color", "never"];
       envProfile = ENV_PROFILES.codex;
     }
-    const execEnv = safeEnv(envProfile);
+    const execEnv = hooks ? { ...safeEnv(envProfile), ...hooks.host.env } : safeEnv(envProfile);
     const spawnCommand = buildExecutorSpawnCommand(cmd, args);
     const child: ChildProcess = spawn(
       spawnCommand.cmd,
@@ -883,6 +895,8 @@ async function execute(
     clearTimeout(timer);
     clearInterval(heartbeat);
   }
+  // `close` du processus = fin autoritaire du run côté pont (trames tardives rejetées).
+  hooks?.finish(code);
 
   for (const stream of ["stdout", "stderr"] as const) {
     if (buffers[stream].trim()) emitLog(stream, buffers[stream]);
@@ -1023,6 +1037,7 @@ async function execute(
       timedOut,
     });
   } finally {
+    hooks?.finish(null); // idempotent : couvre une sortie par exception avant la fin normale
     if (activeRegistered) activeRuns.delete(run.id);
   }
 }
@@ -1068,15 +1083,25 @@ async function verifyRun(
   try {
     if (isolation === "sandbox") {
       if (signal?.aborted) throw new Error("cage reviewer annulée avant démarrage");
-      const result = await (internalDeps.runCage ?? runExecutorInCage)({
-        executor: verifier === "codex" ? "codex" : "claude-code",
-        workOrderId: `${run.work_order_id}-review`,
-        worktreePath: targetPath,
-        intent: prompt,
-        kind: "reviewer",
-        timeoutMs: 240_000,
-        signal,
-      });
+      // Spec 008 — kind reviewer (lecture seule) ; null tant que le pont est OFF ou si le reviewer est codex.
+      const reviewHooks = verifier === "claude"
+        ? registerCliRun({ runId: `${run.id}-review`, kind: "reviewer" })
+        : null;
+      let result: Awaited<ReturnType<typeof runExecutorInCage>>;
+      try {
+        result = await (internalDeps.runCage ?? runExecutorInCage)({
+          executor: verifier === "codex" ? "codex" : "claude-code",
+          workOrderId: `${run.work_order_id}-review`,
+          worktreePath: targetPath,
+          intent: prompt,
+          kind: "reviewer",
+          timeoutMs: 240_000,
+          signal,
+          ...(reviewHooks ? { hookBridge: reviewHooks.cage } : {}),
+        });
+      } finally {
+        reviewHooks?.finish(null);
+      }
       if (signal?.aborted || result.exitCode !== 0 || result.signal !== null || result.timedOut || result.cancelled ||
           result.error || result.transportUnknown) {
         throw new Error(
@@ -1089,12 +1114,20 @@ async function verifyRun(
       }
       verdict = result.stdout.trim();
     } else if (verifier === "claude") {
-      const r = await runCli(CLAUDE, ["-p", "--output-format", "json"], {
-        cwd: targetPath,
-        input: prompt,
-        timeoutMs: 240_000,
-        env: safeEnv(ENV_PROFILES.claude),
-      });
+      // Spec 008 — kind reviewer (lecture seule) ; null tant que le pont est OFF.
+      const reviewHooks = registerCliRun({ runId: `${run.id}-review`, kind: "reviewer" });
+      let r: Awaited<ReturnType<typeof runCli>>;
+      try {
+        r = await runCli(CLAUDE, ["-p", "--output-format", "json", ...(reviewHooks?.host.args ?? [])], {
+          cwd: targetPath,
+          input: prompt,
+          timeoutMs: 240_000,
+          env: reviewHooks ? { ...safeEnv(ENV_PROFILES.claude), ...reviewHooks.host.env } : safeEnv(ENV_PROFILES.claude),
+        });
+        reviewHooks?.observeOutput(r.stdout);
+      } finally {
+        reviewHooks?.finish(null);
+      }
       try {
         verdict = (JSON.parse(r.stdout) as { result?: string }).result ?? r.stdout.trim();
       } catch {

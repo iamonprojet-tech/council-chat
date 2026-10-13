@@ -69,7 +69,9 @@ import { dataPath } from "../data_root.ts";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
 export type SandboxProfile = "saas-test" | "asset-render" | "hostile-cyber";
-const CAGE_AUTH_ENV_KEYS = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BOBY_AUTH_GATEWAY_TOKEN"]);
+// BOBY_HOOK_TOKEN (spec 008) : jeton par run du pont hooks, transmis au client Docker
+// par son env (`-e CLÉ` sans valeur) pour ne jamais figurer dans l'argv `docker run`.
+const CAGE_AUTH_ENV_KEYS = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BOBY_AUTH_GATEWAY_TOKEN", "BOBY_HOOK_TOKEN"]);
 
 /** Liste runtime des profils valides (pour validation des inputs externes). */
 const VALID_PROFILES: readonly SandboxProfile[] = [
@@ -192,6 +194,12 @@ export interface SandboxRunOptions {
      */
     provider?: "anthropic" | "openai";
   };
+  /**
+   * Spec 008 — pont hooks CLI : bind-monte le socket Unix du pont sur
+   * /run/boby/hooks.sock et le dossier run (shim + settings) sur /run/boby/shim (RO).
+   * Un socket Unix bind-monté ne dépend pas du réseau de la cage (--internal / none).
+   */
+  hookBridge?: { socketPath: string; shimDir: string };
 }
 
 export interface SandboxRunResult {
@@ -243,6 +251,9 @@ const PROFILE_IMAGES: Record<SandboxProfile, string> = {
 
 /** Workspace mount path inside container. */
 const WORKSPACE = "/workspace";
+/** Spec 008 — chemins du pont hooks vus depuis la cage (alignés sur cli_hooks/server.ts). */
+export const HOOK_BRIDGE_CAGE_SOCKET = "/run/boby/hooks.sock";
+export const HOOK_BRIDGE_CAGE_SHIM_DIR = "/run/boby/shim";
 
 /**
  * Construit la liste d'arguments Docker (sans le binaire `docker` lui-même).
@@ -457,6 +468,19 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
     // principal. Si un commit est nécessaire, il sera fait côté host
     // après review.
     args.push("-v", `${gitdirMount}:${gitdirMount}:ro`);
+  }
+
+  // Spec 008 — pont hooks CLI : socket du pont + dossier run (shim/settings) en RO.
+  if (opts.hookBridge) {
+    for (const [label, p] of [["socketPath", opts.hookBridge.socketPath], ["shimDir", opts.hookBridge.shimDir]] as const) {
+      if (!p.startsWith("/") || resolve(p) !== p || p.includes(":") || /[\r\n\0]/.test(p)) {
+        throw new Error(`buildDockerArgs: hookBridge.${label} invalide`);
+      }
+    }
+    args.push(
+      "-v", `${opts.hookBridge.socketPath}:${HOOK_BRIDGE_CAGE_SOCKET}`,
+      "-v", `${opts.hookBridge.shimDir}:${HOOK_BRIDGE_CAGE_SHIM_DIR}:ro`,
+    );
   }
 
   // Whitelist d'env vars (jamais le PATH host, jamais les secrets).

@@ -20,6 +20,7 @@
 // exécution dans le serveur MCP. Capture-and-stop = boby reste autorisateur.
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -33,6 +34,8 @@ import type {
 import { runInSandbox, type SandboxRunOptions, type SandboxRunResult } from "../jobs/docker-sandbox.ts";
 import { EgressContainmentError, isEgressEnabled } from "../sandbox/egress.ts";
 import { dataPath } from "../data_root.ts";
+import { registerCliRun } from "../cli_hooks/bridge.ts";
+import type { CliRunHandle } from "../cli_hooks/server.ts";
 
 /** Préfixe MCP imposé par le CLI : un serveur "boby" expose `mcp__boby__<tool>`. */
 const MCP_PREFIX = "mcp__boby__";
@@ -330,11 +333,19 @@ export class ClaudeCliToolDriver implements ToolDriver {
     signal?: AbortSignal,
     transportWorkspace?: string,
   ): Promise<ParsedAction> {
+    // Spec 008 — observabilité seule (capture-and-stop inchangé : PreToolUse peut ne
+    // jamais arriver) ; null tant que `cli_hooks.enabled` est OFF (argv/env inchangés).
+    const hooks = registerCliRun({ runId: `agentic-${randomUUID()}`, kind: "agentic", observeOnly: true });
     if (isEgressEnabled()) {
-      return this.runContained(args, stdinPrompt, signal, transportWorkspace);
+      return this.runContained(args, stdinPrompt, signal, transportWorkspace, hooks)
+        .finally(() => hooks?.finish(null));
     }
     return new Promise<ParsedAction>((resolvePromise, reject) => {
-      const child = spawn(this.cli, args, { detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(this.cli, hooks ? [...args, ...hooks.host.args] : args, {
+        detached: true,
+        stdio: ["pipe", "pipe", "pipe"],
+        ...(hooks ? { env: { ...process.env, ...hooks.host.env } } : {}),
+      });
       const pid = child.pid;
       let buffer = "";
       const events: Array<Record<string, unknown>> = [];
@@ -360,6 +371,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         killTree();
+        hooks?.finish(null);
         resolvePromise(action);
       };
       const fail = (err: Error) => {
@@ -368,6 +380,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         killTree();
+        hooks?.finish(null);
         reject(err);
       };
 
@@ -400,6 +413,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
             continue; // ligne non-JSON : ignore
           }
           events.push(ev);
+          hooks?.observeOutputLine(line);
           // Réduction incrémentale : dès qu'une action est prête, on s'arrête.
           const action = reduceStreamEvents(events);
           if (action.shouldStop) finish(action);
@@ -451,6 +465,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
     stdinPrompt: string,
     externalSignal?: AbortSignal,
     transportWorkspace?: string,
+    hooks: CliRunHandle | null = null,
   ): Promise<ParsedAction> {
     const apiKey = this.sourceEnv.ANTHROPIC_API_KEY?.trim();
     if (!apiKey) throw new EgressContainmentError("ANTHROPIC_API_KEY absente pour le gateway de cage");
@@ -478,6 +493,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
         } catch {
           continue;
         }
+        hooks?.observeOutputLine(line);
         const action = reduceStreamEvents(events);
         if (action.shouldStop && captured === null) {
           captured = action;
@@ -502,8 +518,9 @@ export class ClaudeCliToolDriver implements ToolDriver {
         worktreePath: workspace,
         workspaceMode: "ro",
         command: "claude",
-        args,
+        args: hooks ? [...args, ...hooks.cage.args] : args,
         stdin: stdinPrompt,
+        ...(hooks ? { env: hooks.cage.env, hookBridge: hooks.cage.mount } : {}),
         timeoutMs: this.timeoutMs,
         imageTag: this.sourceEnv.BOBY_SANDBOX_AGENT_IMAGE ?? "boby/sandbox-agent-claude:v1",
         noSudo: true,

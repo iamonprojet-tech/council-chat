@@ -178,6 +178,8 @@ export function buildClaudeAgent(job: AgentJobContext): RunAgentOptions {
       BOBY_JOB_ID: job.id,
     },
     timeoutMs,
+    // Spec 008 — le runner ajoute `--settings` + BOBY_HOOK_* si le pont est ON.
+    cliHooks: { agent: "claude" },
   };
 }
 
@@ -213,6 +215,8 @@ export function buildClaudeAgentSandboxed(job: AgentJobContext): RunAgentOptions
       BOBY_JOB_ID: job.id,
     },
     timeoutMs,
+    // Spec 008 — `--settings` en fin d'args atterrit dans "$@" ; env et montages via le runner.
+    cliHooks: { agent: "claude" },
   };
 }
 
@@ -232,6 +236,7 @@ export function buildClaudeReviewerSandboxed(job: AgentJobContext): RunAgentOpti
       BOBY_JOB_ID: job.id,
     },
     timeoutMs,
+    cliHooks: { agent: "claude" },
   };
 }
 
