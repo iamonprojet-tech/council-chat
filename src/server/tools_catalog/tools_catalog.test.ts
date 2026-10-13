@@ -46,6 +46,7 @@ describe("schéma d'une entrée", () => {
     assert.match(erreur(base({ lecture_seule_forcee: "oui" })), /lecture_seule_forcee/);
     const q = { version_api: "v1", date: "2026-10-13", test_sante: "outil_test.list" };
     assert.deepEqual((validerEntree(base({ qualification: q })) as { entree: { qualification: unknown } }).entree.qualification, q);
+    for (const t of ["outil_test.send", "outil_test.inconnu"]) assert.match(erreur(base({ qualification: { ...q, test_sante: t } })), /test_sante/);
     assert.match(erreur("pas un objet"), /objet/);
   });
 
@@ -106,6 +107,7 @@ describe("chargement et fusion", () => {
     assert.ok(!ids.includes("calendar") && !ids.includes("github_official"));
     const notion = vue.find((v) => v.id === "notion");
     assert.deepEqual([notion?.entree, notion?.cgu, notion?.qualifie], [null, "a_instruire", false]);
+    assert.ok(vue.filter((v) => v.entree && !v.entree.qualification).every((v) => !v.qualifie));
   });
 
   it("une entrée « refuse » est masquée, avec ses alias venus des anciens catalogues", () => {

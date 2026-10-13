@@ -50,9 +50,7 @@ function liste(v: unknown, champ: string, re?: RegExp): string[] {
 
 function date(v: unknown, champ: string): string {
   const d = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : null;
-  if (!d || Number.isNaN(d.getTime()) || !d.toISOString().startsWith(v as string)) {
-    throw new Error(`${champ} : date AAAA-MM-JJ attendue`);
-  }
+  if (!d || Number.isNaN(d.getTime()) || !d.toISOString().startsWith(v as string)) throw new Error(`${champ} : date AAAA-MM-JJ attendue`);
   return v as string;
 }
 
@@ -67,9 +65,7 @@ function cgu(v: unknown): EntreeCatalogue["cgu"] {
   const statut = choix(o.statut, "cgu.statut", CGU_STATUTS);
   const source = o.source === undefined ? null : texte(o.source, "cgu.source");
   const le = o.date === undefined ? null : date(o.date, "cgu.date");
-  if (statut === "autorise" && (!source?.startsWith("https://") || le === null)) {
-    throw new Error("cgu : « autorise » exige la page CGU (https) et sa date de vérification");
-  }
+  if (statut === "autorise" && (!source?.startsWith("https://") || le === null)) throw new Error("cgu : « autorise » sans page https datée");
   return { statut, source, date: le };
 }
 
@@ -92,9 +88,7 @@ function valider(raw: unknown): EntreeCatalogue {
     if (vus.has(id)) throw new Error(`outils : ${id} en double`);
     vus.add(id);
     const capacites = liste(t.capacites, `outils[${i}].capacites`).map((c) => choix(c, `outils[${i}].capacites`, CAPACITES));
-    if (capacites.some((c) => c === "monetary" || c === "irreversible") && !capacites.includes("external_write")) {
-      throw new Error(`outils : ${id} écrit (monetary/irreversible) sans external_write`);
-    }
+    if (capacites.some((c) => WRITE_CAPS.includes(c)) && !capacites.includes("external_write")) throw new Error(`outils : ${id} sans external_write`);
     return { id, capacites };
   });
   const entree: EntreeCatalogue = {
@@ -113,6 +107,8 @@ function valider(raw: unknown): EntreeCatalogue {
     remplacant_natif: o.remplacant_natif === undefined ? null : texte(o.remplacant_natif, "remplacant_natif"),
     alias: o.alias === undefined ? [] : liste(o.alias, "alias", ID_RE),
   };
+  const sante = entree.qualification && entree.outils.find((t) => t.id === entree.qualification?.test_sante);
+  if (entree.qualification && (!sante || sante.capacites.some((c) => WRITE_CAPS.includes(c)))) throw new Error("qualification.test_sante : outil de lecture attendu");
   if (LECTURE_SEULE.includes(entree.categorie) && !entree.lecture_seule_forcee) throw new Error(`${entree.categorie} : lecture_seule_forcee obligatoire`);
   if (entree.lecture_seule_forcee) {
     if (entree.niveaux.ecriture.length > 0) throw new Error("lecture seule forcée : aucun scope d'écriture");

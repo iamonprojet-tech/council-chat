@@ -46,7 +46,7 @@ export function catalogueFusionne(entrees: EntreeCatalogue[] = chargerCatalogue(
   const vues = new Map<string, VueOutil>();
   const alias = new Map<string, string>();
   for (const e of entrees) {
-    vues.set(e.id, { id: e.id, nom: e.nom, sources: ["tools.json"], cgu: e.cgu.statut, qualifie: true, entree: e });
+    vues.set(e.id, { id: e.id, nom: e.nom, sources: ["tools.json"], cgu: e.cgu.statut, qualifie: e.qualification !== null, entree: e });
     for (const a of e.alias) alias.set(a, e.id);
   }
   const anciens: [SourceCatalogue, { id: string; nom: string }[]][] = [
