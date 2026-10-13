@@ -208,4 +208,45 @@ export type ServerEvent =
       conversationId: string;
       sourceCount: number;
       flagged: boolean;
+    }
+  | {
+      // Spec 008 — pont hooks CLI : frontière de hook acceptée (timeline d'outils).
+      type: "cli.hook";
+      runId: string;
+      kind: CliRunKind;
+      seq: number;
+      ts: string;
+      event: string;
+      toolName?: string;
+      toolUseId?: string;
+      decision?: "allow" | "deny";
+      reason?: string;
+    }
+  | {
+      // Spec 008 — jauge de contexte et coût (statusLine ou `result`).
+      type: "cli.context";
+      runId: string;
+      usedTokens: number;
+      windowSize: number;
+      usedPct: number;
+      costUsd: number | null;
+    }
+  | {
+      // Spec 008 — état du run déduit des hooks.
+      type: "cli.state";
+      runId: string;
+      state: CliRunState;
+      sessionId?: string;
+      notificationType?: string;
     };
+
+export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic";
+
+export type CliRunState =
+  | "started"
+  | "working"
+  | "waiting_permission"
+  | "waiting_human"
+  | "compacting"
+  | "stopped"
+  | "ended";

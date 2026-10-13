@@ -26,6 +26,7 @@ import {
 import { AUTH_GATEWAY_IMAGE } from "../jobs/sandbox_gateway.ts";
 import type { WorkOrder } from "../workorder.ts";
 import { dataPath } from "../data_root.ts";
+import type { CliRunHandle } from "../cli_hooks/server.ts";
 
 export type CageExecutor = WorkOrder["executor"];
 
@@ -257,6 +258,11 @@ export interface ExecutorCageRunOptions {
   signal?: AbortSignal;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
+  /**
+   * Spec 008 — pont hooks CLI (variante cage : `--settings` et env vus depuis la
+   * cage, socket + shim bind-montés). Ignoré pour codex (phase 2, non câblé).
+   */
+  hookBridge?: CliRunHandle["cage"];
 }
 
 export interface ExecutorCageRunDeps {
@@ -288,13 +294,23 @@ export async function runExecutorInCage(
     ? options.kind === "agent" ? buildCodexAgentSandboxed(job) : buildCodexReviewerSandboxed(job)
     : options.kind === "agent" ? buildClaudeAgentSandboxed(job) : buildClaudeReviewerSandboxed(job);
   const runSandbox = deps.runSandbox ?? runInSandbox;
+  // Spec 008 — les hooks ne concernent que claude ; `claude "$@"` reçoit `--settings`
+  // en fin d'args, l'env du pont rejoint celui de la cage (buildCageEnv ne le strippe pas).
+  // L'agent tourne `--print` en texte : avec le pont, on impose `stream-json` (même flux que
+  // l'executor hôte, lu par formatClaudeLine/observeOutputLine) pour que le `result` — coût
+  // réel, session_id — atteigne le pont. Le reviewer garde son texte brut : c'est le verdict.
+  const hooks = options.executor === "codex" ? undefined : options.hookBridge;
+  const hookArgs = hooks
+    ? (options.kind === "agent" ? [...hooks.args, "--output-format", "stream-json", "--verbose"] : hooks.args)
+    : [];
   return runSandbox({
     worktreePath: options.worktreePath,
     workspaceMode: options.kind === "agent" ? "rw" : "ro",
     command: built.command,
-    args: built.args,
+    args: hooks ? [...built.args, ...hookArgs] : built.args,
     stdin: built.stdin,
-    env: built.env,
+    env: hooks ? { ...built.env, ...hooks.env } : built.env,
+    ...(hooks ? { hookBridge: hooks.mount } : {}),
     timeoutMs: options.timeoutMs ?? built.timeoutMs,
     imageTag: config.image,
     dockerBin: config.dockerBin,

@@ -12,6 +12,15 @@ import {
 import { api, type GenerateResult } from "../lib/api.ts";
 import type { WorkOrder } from "../lib/types.ts";
 import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
+import {
+  formatContextGauge,
+  formatCost,
+  gaugeTone,
+  isWaitingState,
+  stateLabel,
+  timelineLabel,
+  type CliRunView,
+} from "../lib/cli_hooks_view.ts";
 
 /** Où tourne l'agent : copie jetable du dépôt, ou dossier projet directement. */
 export type Isolation = "host" | "sandbox";
@@ -21,6 +30,8 @@ export interface ExecState {
   /** `review` : run sandbox terminé, diff capturé, en attente de décision. */
   status: "queued" | "running" | "done" | "error" | "review";
   logs: { stream: string; line: string }[];
+  /** Spec 008 — hooks CLI du run (timeline d'outils, jauge, état) ; absent tant que le pont est OFF. */
+  cli?: CliRunView;
 }
 
 interface Props {
@@ -483,6 +494,45 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                 {exec.status}
               </span>
             </div>
+
+            {/* Spec 008 — ce que les hooks du CLI disent du run : état sans
+                heuristique, jauge de contexte exacte, coût, timeline d'outils
+                avec les refus de la policy. N'apparaît que si le pont est ON. */}
+            {exec.cli && (
+              <div className="cli-panel" aria-label="Hooks CLI">
+                <div className="cli-panel__head">
+                  <span className={`cli-state cli-state--${exec.cli.state ?? "none"}${isWaitingState(exec.cli.state) ? " cli-state--waiting" : ""}`}>
+                    {stateLabel(exec.cli.state)}
+                  </span>
+                  <span className="cli-gauge" title="Contexte utilisé / fenêtre">
+                    <span className="cli-gauge__bar">
+                      <span
+                        className={`cli-gauge__fill cli-gauge__fill--${gaugeTone(exec.cli.context?.usedPct ?? 0)}`}
+                        style={{ width: `${Math.min(100, Math.max(0, exec.cli.context?.usedPct ?? 0))}%` }}
+                      />
+                    </span>
+                    <span className="cli-gauge__text">{formatContextGauge(exec.cli.context)}</span>
+                  </span>
+                  <span className="cli-cost">{formatCost(exec.cli.context?.costUsd)}</span>
+                  {exec.cli.deniedCount > 0 && (
+                    <span className="cli-badge cli-badge--deny">{exec.cli.deniedCount} refus</span>
+                  )}
+                </div>
+                <div className="cli-timeline" role="list" aria-label="Timeline outils">
+                  {exec.cli.hooks.length === 0 && (
+                    <div className="cli-timeline__empty">Aucune frontière de hook reçue pour l'instant.</div>
+                  )}
+                  {exec.cli.hooks.slice(-60).map((h) => (
+                    <div key={h.seq} role="listitem" className={`cli-timeline__row${h.decision === "deny" ? " cli-timeline__row--deny" : ""}`}>
+                      <span className="cli-timeline__seq">#{h.seq}</span>
+                      <span className="cli-timeline__label">{timelineLabel(h)}</span>
+                      {h.decision === "deny" && <span className="cli-badge cli-badge--deny">refusé</span>}
+                      {h.reason && <span className="cli-timeline__reason" title={h.reason}>{h.reason}</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Barre d'outils de la LogBox */}
             <div className="logbox-tools">

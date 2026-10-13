@@ -21,6 +21,7 @@ import {
   estimateCallCostUsd,
   recordAgentCall,
 } from "../billing/budget.ts";
+import { registerCliRun } from "../cli_hooks/bridge.ts";
 
 // 2.3 — pool de reviewers élargi à des lignées DISJOINTES (casse la revue
 // corrélée). Tous disponibles en CLI sur l'hôte (vérifié live) :
@@ -332,7 +333,10 @@ function spawnAgent(agent: CouncilAgent, prompt: string): Promise<string> {
     const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
     // Pas de --dangerously-skip-permissions (audit codex P1) : on veut
     // juste un verdict JSON, pas d'écriture de fichier.
-    return spawnCapture(bin, ["--print", prompt], timeoutMs);
+    // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
+    const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council" });
+    return spawnCapture(bin, ["--print", prompt, ...(hooks?.host.args ?? [])], timeoutMs, hooks?.host.env)
+      .finally(() => hooks?.finish(null));
   }
   if (agent === "codex") {
     const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
@@ -368,17 +372,23 @@ export function stripKimiTrailer(out: string): string {
 
 const STDOUT_CAP_BYTES = 64 * 1024; // 64 KB stdout max retourné
 
-function spawnCapture(bin: string, args: readonly string[], timeoutMs: number): Promise<string> {
+function spawnCapture(
+  bin: string,
+  args: readonly string[],
+  timeoutMs: number,
+  extraEnv?: Record<string, string>,
+): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     // Fix P1.1 (audit codex aprem) : env minimal pour limiter les secrets
     // accessibles à l'agent. claude/codex ont besoin de HOME (creds dans
     // ~/.claude / ~/.codex) et PATH (pour appeler git, etc.). On NE PASSE
     // PAS les secrets boby (TELEGRAM_BOT_TOKEN, DOPPLER_TOKEN, etc.) que
-    // process.env contient.
+    // process.env contient. `extraEnv` = BOBY_HOOK_* du pont (spec 008), rien d'autre.
     const minimalEnv: Record<string, string> = {
       HOME: process.env.HOME ?? "/home/ubuntu",
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
       LANG: process.env.LANG ?? "en_US.UTF-8",
+      ...(extraEnv ?? {}),
     };
     const child = spawn(bin, args as string[], {
       env: minimalEnv,

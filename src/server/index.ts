@@ -52,6 +52,7 @@ import {
   seedAllowedRootsAtBoot,
 } from "./executor.ts";
 import { registerOnHalt } from "./autonomy/halt.ts";
+import { startCliHooksBridge, stopCliHooksBridge } from "./cli_hooks/bridge.ts";
 import { bootstrapMCPServers } from "./mcp/index.ts";
 import { configureWebPush } from "./push/vapid.ts";
 import { initTelegram, stopTelegram, type TelegramBootstrapResult } from "./telegram/index.ts";
@@ -208,6 +209,7 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
           stopTelegramForShutdown(),
           stopPipelineForShutdown(),
           closeAllFilesystemAdapters(),
+          stopCliHooksBridge(),
         ],
         awaitSandboxDrain: awaitSandboxLifecycleDrain,
         awaitExecutorDrain: async () => {
@@ -302,10 +304,19 @@ if (!lifecycleProbe.clean) {
   insertAuditEvent("security.sandbox_runtime_degraded", "system", { reason: degradedReason });
 }
 
-const { app, pruneRateBuckets, projectBuilds } = await buildApp({ port: PORT });
+const { app, pruneRateBuckets, projectBuilds, broadcast } = await buildApp({ port: PORT });
 projectBuildsForShutdown = projectBuilds;
 interruptPreviousBuilds();
 stopAppForShutdown = () => app.close();
+
+// Spec 008 — pont hooks CLI → cockpit : un socket Unix 0600 sous <data>/cli-hooks,
+// dormant tant que `cli_hooks.enabled` est OFF (aucun run enregistré → toute trame
+// rejetée). Purge des dossiers run orphelins et des runs > 30 jours au passage.
+try {
+  await startCliHooksBridge(broadcast);
+} catch (err) {
+  log("error", { msg: "cli_hooks.bridge.start_failed", err: String(err).slice(0, 200) });
+}
 
 // --- Démarrage -----------------------------------------------------------
 // 1. Token d'auth (créé une fois et stocké dans le Keychain ensuite).
