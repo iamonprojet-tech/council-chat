@@ -42,8 +42,12 @@ async function presence(p: Payload, t: Target, at: Observation, read: KindReadCl
       const r = await read.get(`/repos/${t.full_name}/issues/${t.pr_number}/comments?since=${since}Z&per_page=100&page=${page}`);
       if (r.status !== 200 || !Array.isArray(r.body)) return { kind: "inconnu" };
       for (const c of r.body as Array<Record<string, any>>) {
+        const created = Date.parse(c?.created_at);
+        if (!Number.isSafeInteger(c?.id) || !Number.isSafeInteger(c.user?.id) || typeof c.body !== "string" || Number.isNaN(created)) {
+          return { kind: "inconnu" }; // élément illisible : il pourrait être le nôtre, jamais une preuve d'absence
+        }
         // `since` filtre la dernière modification : un ancien commentaire réécrit depuis n'est pas une création postérieure.
-        if (c?.user?.id !== at.actor_id || c.body !== p.body || !Number.isSafeInteger(c.id) || !(Date.parse(c.created_at) >= Date.parse(`${since}Z`))) continue;
+        if (c.user.id !== at.actor_id || c.body !== p.body || created < Date.parse(`${since}Z`)) continue;
         const ref = { comment_id: c.id, node_id: String(c.node_id), html_url: String(c.html_url) };
         if (at.ref?.comment_id === c.id) return { kind: "present_avec_preuve", ref, attribution: "notre_tentative" };
         first ??= { kind: "present_avec_preuve", ref, attribution: "indice" }; // même auteur, même texte : indice, pas preuve

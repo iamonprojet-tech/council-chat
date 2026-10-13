@@ -22,32 +22,30 @@ export function checkText(text: string): TextFinding[] {
   if (/^\s*\//m.test(text)) add("refus", "commande_bot"); // §7.3, M15 : aucune ligne lue comme commande de bot en v1
   if (/(?:^|[^\w./@-])www\./.test(text) || /[\w.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(text)) add("refus", "url"); // liens http, mailto
 
-  const link = (target: string, label: string | null): void => {
+  const link = (target: string, label: string | null): void => { // lien_trompeur : texte du lien ≠ domaine réel
     if (target.startsWith("#")) return; // ancre dans la page
-    if (target.includes("\\")) return add("refus", "url"); // échappement décodé par le rendu : `\@` devient une autre adresse
-    let url: URL | null = null;
-    try { url = /^https:\/\//i.test(target) ? new URL(target) : null; } catch { /* refus ci-dessous */ }
-    if (url === null || url.username !== "" || url.password !== "") return add("refus", "url");
-    const host = url.hostname;
-    add("alerte", "lien", host);
-    if (host.split(".").some((part) => part.startsWith("xn--"))) add("alerte", "confusable");
-    for (const shown of (label ?? "").match(DOMAIN) ?? []) {
-      const s = shown.toLowerCase();
+    const host = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::\d{1,5})?(?:[/?#]|[)>\].,;:!'"*_~]*$)/i.exec(target)?.[1].toLowerCase();
+    if (host === undefined) return add("refus", "url"); // autre schéma, relatif, identifiants, échappement : destination incertaine
+    for (const s of ((label ?? "").match(DOMAIN) ?? []).map((d) => d.toLowerCase())) {
       if (host !== s && !host.endsWith(`.${s}`)) add("alerte", "lien_trompeur", `${host} (texte : ${s})`);
     }
   };
   const defs = new Map<string, string>();
   for (const m of text.matchAll(/^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]*)/gm)) { defs.set(m[1].toLowerCase(), m[2]); link(m[2], null); }
   for (const m of text.matchAll(/\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*<?([^\s)>]*)/g)) link(m[2], m[1]); // libellé à crochets imbriqués
-  for (const m of text.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g)) {
+  for (const m of text.matchAll(/\[([^\]]+)\](?:\[([^\]]*)\]|(?![[(:]))/g)) { // [texte][réf], [texte][] et [réf]
     const target = defs.get((m[2] || m[1]).toLowerCase());
     if (target !== undefined) link(target, m[1]);
   }
-  for (const m of text.matchAll(/\[([^\]]+)\](?![[(:])/g)) {
-    const target = defs.get(m[1].toLowerCase());
-    if (target !== undefined) link(target, m[1]);
-  }
   for (const m of text.matchAll(/<([a-z][a-z0-9+.-]*:[^\s<>]*)>|\b[a-z][a-z0-9+.-]*:\/\/[^\s<>()\]]*/gi)) link(m[1] ?? m[0], null);
+  // Toute autorité après `https://`, quelle que soit la lecture du Markdown : un hôte nu suivi seulement de ponctuation
+  // fermante ; sinon (`@`, `\`, `(`, `%`, Unicode) le rendu peut viser un autre hôte que celui affiché, donc refus.
+  for (const m of text.matchAll(/https:\/\/([^\s/?#]*)/gi)) {
+    const host = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::\d{1,5})?[)>\].,;:!'"*_~]*$/i.exec(m[1]);
+    if (host === null) add("refus", "url");
+    else add("alerte", "lien", host[1].toLowerCase());
+    if (host?.[1].split(".").some((part) => /^xn--/i.test(part))) add("alerte", "confusable");
+  }
   for (const m of text.matchAll(/(?:^|[^\w`@/.-])@([A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9_.-]+)?)/g)) add("alerte", "mention", `@${m[1]}`);
   for (const m of text.matchAll(/(?:^|[^\w/.-])([A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+)/g)) add("alerte", "reference_externe", m[1]);
   if (CONFUSABLE.test(text)) add("alerte", "confusable");

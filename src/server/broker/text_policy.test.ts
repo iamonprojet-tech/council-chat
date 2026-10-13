@@ -32,10 +32,11 @@ it("T-INJ-3 : HTML brut (commentaires compris) et images en ligne ou par référ
 it("schémas autres que https, cibles relatives ou sans schéma, adresses courriel et www refusés ; taille bornée", () => {
   for (const t of ["[x](http://a.example)", "[x](javascript:alert(1))", "<mailto:a@b.example>", "[x]: data:text/html,1",
     "voir ftp://a.example", "[x](//evil.example)", "[x](https://github.com@evil.example/)",
-    "[github.com](https://github.com\\@evil.example/)", "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
+    "[github.com](https://github.com\\@evil.example/)", "[github.com](https://github.com(foo)@evil.example/x)",
+    "[x](<https://a.example)@evil.example/>)", "voir https://%67ithub.com/", "[x](https://a.example:x@evil.example/)", "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
     assert.ok(refused(t).includes("url"), t);
   }
-  assert.deepEqual(refused("[ancre](#section) et [ok](https://a.example/x)"), []);
+  assert.deepEqual(refused("[ancre](#section) et [ok](https://a.example/x), (https://a.example:8443) ou **https://b.example**."), []);
   assert.deepEqual(refused("é".repeat(8_000)), []);
   assert.deepEqual(refused("é".repeat(8_001)), ["taille"]);
   assert.deepEqual(refused("😀".repeat(8_000)), []); // 8 000 points de code, 32 000 octets

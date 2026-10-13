@@ -155,16 +155,14 @@ it("gates OFF : github.pr_comment refusé ; gates ON : texte refusé sans détai
     ? { id: 9, full_name: "o/r", visibility: "private" }
     : { node_id: "PR_1", number: 221, state: "open", locked: false, merged: false, head: { sha: "a".repeat(40) }, base: { ref: "main" } } }) as never } });
   try {
-    const before = count("broker_authorizations");
+    const before = count("broker_authorizations"); // aucun texte proposé ne crée d'accord
     for (const body of ["/deploy", "<!-- caché -->", "a\u202Eb"]) await assert.rejects(propose(body), refusal("texte_refuse"));
     const { effect_id, status } = await propose();
     assert.deepEqual([status, field(effect_id, "status"), count("broker_authorizations")], ["proposee", "proposee", before]);
-    await assert.rejects(b.editAndPropose({ effect_id, approver, payload: { ...payload, body: "![x](https://e.example/p.png)" } }),
-      refusal("texte_refuse"));
+    await assert.rejects(b.editAndPropose({ effect_id, approver, payload: { ...payload, body: "![x](https://e.example/p)" } }), refusal("texte_refuse"));
     assert.equal(field(effect_id, "status"), "proposee");
   } finally {
-    setSetting("broker.enabled", "0");
-    setSetting("broker.kind.github.pr_comment.enabled", "0");
+    for (const key of ["broker.enabled", "broker.kind.github.pr_comment.enabled"]) setSetting(key, "0");
   }
   await assert.rejects(propose(), refusal("gate"));
 });
