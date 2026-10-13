@@ -38,6 +38,7 @@ const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketpl
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
+import { applyCliEvent, isCliEvent } from "./lib/cli_hooks_view.ts";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { NavDock, type NavId } from "./components/NavDock.tsx";
@@ -678,6 +679,14 @@ export function App(): React.ReactElement {
         kind: "system",
         text: `🔎 recherche web · ${e.sourceCount} source(s) injectée(s)${e.flagged ? " ⚠️ (scan a flaggé du contenu)" : ""}`,
       });
+    } else if (isCliEvent(e)) {
+      // Spec 008 — pont hooks CLI : timeline d'outils, jauge et état du run
+      // dans le panneau d'exécution (seulement pour le run affiché) ; un refus
+      // est aussi dit dans le fil d'activité, quel que soit le run.
+      setExec((x) => (x && x.runId === e.runId ? { ...x, cli: applyCliEvent(x.cli, e) } : x));
+      if (e.type === "cli.hook" && e.decision === "deny") {
+        pushActivity({ kind: "error", text: `⛔ ${e.kind} · ${e.toolName ?? e.event} refusé — ${(e.reason ?? "").slice(0, 120)}` });
+      }
     }
   }
 

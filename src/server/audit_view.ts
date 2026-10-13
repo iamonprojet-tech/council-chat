@@ -51,6 +51,8 @@ export const CHAMPS_AUDIT_AUTORISES: ReadonlySet<string> = new Set([
   "warningsCount", "agree_count", "disagree_count", "auditor_count",
   "candidates_count", "participants_total", "assistant_messages",
   "audits_with_content", "ageDays", "maxAgeDays", "diffSize", "allowed_chats",
+  // spec 008 — pont hooks CLI : frontière, compteurs de refus/boucle/trames, gates
+  "event", "denied_count", "repeat_count", "rejected_frames", "enforce", "loop_cap",
   // coûts
   "call_usd", "cost_usd", "cost_estimate_usd", "costUsd", "cumulative_usd",
   // empreintes — déjà des condensats, pas des valeurs

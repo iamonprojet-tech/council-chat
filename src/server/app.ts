@@ -110,6 +110,7 @@ import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
 import { registerCodexConnectionRoutes } from "./connectors/codex_connection_routes.ts";
+import { registerCliHooksRoutes } from "./cli_hooks/routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
@@ -2652,6 +2653,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMemoryV2Routes(app, { isAuthed });
   // Usage estimé : agrégat persistant de toutes les conversations sur 7 jours UTC.
   registerUsageRoutes(app, { isAuthed });
+  // Spec 008 — pont hooks CLI → cockpit : status, réglages (gate cli_hooks.enabled, défaut OFF),
+  // runs et timeline. Le socket lui-même démarre dans index.ts (il a besoin de `broadcast`).
+  registerCliHooksRoutes(app);
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };
