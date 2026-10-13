@@ -101,6 +101,7 @@ test("GET /api/skills/:name : fiche + content + references + versions ; 404 inco
 test("transitions : activate 404/409, archive 409 (archivée, épinglée, reason trop long → 400), restore 409, pin 400", async () => {
   assert.equal((await post("/api/skills/nope/activate")).status, 404);
   assert.equal((await post("/api/skills/route-bad/activate")).status, 409, "invalid non activable");
+  assert.equal((await post("/api/skills/route-bad/archive")).status, 409, "invalid non archivable (archive → restore la ferait revenir)");
   assert.equal((await post("/api/skills/route-a/activate")).status, 200);
   assert.equal((await post("/api/skills/route-a/activate")).status, 409, "déjà active");
   assert.equal((await post("/api/skills/route-a/restore")).status, 409, "non archivée");

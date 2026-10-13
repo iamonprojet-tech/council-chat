@@ -155,7 +155,7 @@ export function SkillsSection(): React.ReactElement {
             {s.status === "archived" && (
               <button type="button" style={btn} onClick={() => void act(`/api/skills/${s.name}/restore`)}>Restaurer</button>
             )}
-            {s.status !== "archived" && !s.pinned && (
+            {s.status !== "archived" && s.status !== "invalid" && !s.pinned && (
               <button type="button" style={btn} onClick={() => void act(`/api/skills/${s.name}/archive`, { reason: "depuis le cockpit" })}>Archiver</button>
             )}
             <button type="button" style={btn} onClick={() => void act(`/api/skills/${s.name}/pin`, { pinned: !s.pinned })}>

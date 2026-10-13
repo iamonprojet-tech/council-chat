@@ -205,3 +205,23 @@ test("aucun DELETE sur les tables skills dans src/server/skills", () => {
     assert.equal(src.includes("DELETE FROM skill"), false, f);
   }
 });
+
+test("invalid : l'archivage ne contourne pas l'invalidité (409) ; seule une revalidation réussie en sort", () => {
+  upsertSkill(valid("inv-b"), { createdBy: "user" }, { now: NOW });
+  activateSkill("inv-b", { now: NOW });
+  const broken = markSkillInvalid("inv-b", "frontmatter non fermé (`---` final manquant)", "b".repeat(64), { now: NOW });
+  assert.equal(broken.skill.status, "invalid");
+  assert.equal(broken.skill.body, "Étape 1. Étape 2.", "l'ancien corps reste en base…");
+  const arch = archiveSkill("inv-b", "cache-moi", { now: NOW });
+  assert.equal(!arch.ok && arch.status, 409, "…mais ne redevient jamais injectable via archive → restore / activate");
+  assert.match(!arch.ok ? arch.error : "", /invalide/);
+  assert.equal(getSkill("inv-b")?.status, "invalid");
+  assert.equal(getSkill("inv-b")?.archived_at, null);
+  assert.equal(restoreSkill("inv-b", { now: NOW }).ok, false);
+  assert.equal(activateSkill("inv-b", { now: NOW }).ok, false);
+  // Fichier corrigé ⇒ draft (activation par Bibi), motif effacé ; l'archivage redevient possible.
+  const fixed = upsertSkill(valid("inv-b", "Corps corrigé."), { createdBy: "user" }, { now: NOW });
+  assert.equal(fixed.skill.status, "draft");
+  assert.equal(fixed.skill.invalid_reason, null);
+  assert.equal(archiveSkill("inv-b", null, { now: NOW }).ok, true);
+});

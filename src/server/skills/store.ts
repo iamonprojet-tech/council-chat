@@ -133,13 +133,25 @@ function notFound(name: string): TransitionResult {
   return { ok: false, status: 404, error: `skill inconnue : ${name}` };
 }
 
-function setStatus(name: string, status: SkillStatus, at: string, extra: { archivedAt?: string | null; reason?: string | null } = {}): SkillRow {
+function setStatus(
+  name: string,
+  status: SkillStatus,
+  at: string,
+  extra: { archivedAt?: string | null; reason?: string | null; lastUsedAt?: string } = {},
+): SkillRow {
+  const sets = ["status=?", "updated_at=?"];
+  const params: Array<string | null> = [status, at];
   if (extra.archivedAt !== undefined) {
-    db.prepare("UPDATE skills SET status=?, archived_at=?, archive_reason=?, updated_at=? WHERE name=?")
-      .run(status, extra.archivedAt, extra.reason ?? null, at, name);
-  } else {
-    db.prepare("UPDATE skills SET status=?, updated_at=? WHERE name=?").run(status, at, name);
+    sets.push("archived_at=?", "archive_reason=?");
+    params.push(extra.archivedAt, extra.reason ?? null);
   }
+  // Activation / restauration explicites par Bibi : nouvelle référence pour le cycle
+  // de vie, sinon une skill ancienne repasse `stale` (voire `archived`) au balayage suivant.
+  if (extra.lastUsedAt !== undefined) {
+    sets.push("last_used_at=?");
+    params.push(extra.lastUsedAt);
+  }
+  db.prepare(`UPDATE skills SET ${sets.join(", ")} WHERE name=?`).run(...params, name);
   return getSkillRow(name)!;
 }
 
@@ -149,16 +161,24 @@ export function activateSkill(name: string, opts: { now?: Date; actor?: string }
   if (!s) return notFound(name);
   if (s.status === "invalid") return { ok: false, status: 409, error: `skill invalide : ${s.invalid_reason ?? "motif inconnu"}` };
   if (s.status === "active") return { ok: false, status: 409, error: "déjà active" };
-  const skill = setStatus(name, "active", iso(opts.now), { archivedAt: null, reason: null });
+  const at = iso(opts.now);
+  const skill = setStatus(name, "active", at, { archivedAt: null, reason: null, lastUsedAt: at });
   insertAuditEvent("skill.activated", opts.actor ?? "user", auditPayload(skill, { previous_status: s.status }));
   return { ok: true, skill };
 }
 
-/** → archived. 409 si déjà archivée ou épinglée. Fichier et versions conservés. */
+/**
+ * → archived. 409 si déjà archivée, épinglée ou `invalid` : une skill `invalid` ne
+ * sort de cet état que par une revalidation réussie (fichier corrigé ⇒ `draft`),
+ * jamais par archive → restore. Fichier et versions conservés.
+ */
 export function archiveSkill(name: string, reason: string | null, opts: { now?: Date; actor?: string } = {}): TransitionResult {
   const s = getSkillRow(name);
   if (!s) return notFound(name);
   if (s.status === "archived") return { ok: false, status: 409, error: "déjà archivée" };
+  if (s.status === "invalid") {
+    return { ok: false, status: 409, error: `skill invalide : corrige le fichier puis rescanne (${s.invalid_reason ?? "motif inconnu"})` };
+  }
   if (s.pinned) return { ok: false, status: 409, error: "skill épinglée : désépingle-la avant d'archiver" };
   const at = iso(opts.now);
   const skill = setStatus(name, "archived", at, { archivedAt: at, reason });
@@ -171,7 +191,8 @@ export function restoreSkill(name: string, opts: { now?: Date; actor?: string } 
   const s = getSkillRow(name);
   if (!s) return notFound(name);
   if (s.status !== "archived") return { ok: false, status: 409, error: `statut ${s.status} : seule une skill archivée se restaure` };
-  const skill = setStatus(name, "active", iso(opts.now), { archivedAt: null, reason: null });
+  const at = iso(opts.now);
+  const skill = setStatus(name, "active", at, { archivedAt: null, reason: null, lastUsedAt: at });
   insertAuditEvent("skill.restored", opts.actor ?? "user", auditPayload(skill));
   return { ok: true, skill };
 }
