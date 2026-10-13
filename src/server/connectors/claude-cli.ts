@@ -9,7 +9,7 @@ import type {
   ReplyHandle,
 } from "./types.ts";
 import { randomUUID } from "node:crypto";
-import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
+import { cliAvailable, ENV_PROFILES, runCli, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
 import { cliMissingDetail } from "./user_messages.ts";
@@ -153,8 +153,26 @@ export class ClaudeCliConnector implements Connector {
 
   async healthCheck(): Promise<HealthStatus> {
     const ok = await cliAvailable(CLI);
-    return ok
-      ? { ok: true, detail: `CLI \`${CLI}\` disponible.` }
-      : { ok: false, detail: cliMissingDetail(this.displayName, CLI) };
+    if (!ok) return { ok: false, detail: cliMissingDetail(this.displayName, CLI) };
+    // `claude auth status` (CLI officiel ≥ 2.1.41) : code 0 si connecté, code 1
+    // et `"loggedIn": false` sinon ; aucun jeton consommé. Un statut illisible
+    // (ancien CLI, délai) laisse la connexion « non vérifiée », jamais « perdue ».
+    let loggedIn: unknown;
+    try {
+      const status = await runCli(CLI, ["auth", "status"], { timeoutMs: 8_000, env: safeEnv(ENV_PROFILES.claude) });
+      loggedIn = status.code === 0 ? true : (JSON.parse(status.stdout) as { loggedIn?: unknown }).loggedIn;
+    } catch {
+      // La sortie brute n'est jamais exposée.
+    }
+    if (loggedIn === true) {
+      return { ok: true, available: true, authenticated: true, inference_tested: false, failed: false, detail: `CLI \`${CLI}\` disponible et connecté.` };
+    }
+    if (loggedIn === false) {
+      return {
+        ok: false, available: true, authenticated: false, inference_tested: false, failed: true, needsLogin: true,
+        detail: "Claude est installé mais pas connecté à votre compte : dans un terminal, lancez `claude auth login`.",
+      };
+    }
+    return { ok: true, detail: `CLI \`${CLI}\` disponible.` };
   }
 }
