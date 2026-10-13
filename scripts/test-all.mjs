@@ -45,6 +45,7 @@ const SERIAL_SUBSTRINGS = [
   "src/server/memory", // *_inject.test.ts montent l'app
   "src/server/projects", // pr3_inject / projects_inject
   "src/server/safety", // auth_inject
+  "src/server/skills", // spec 009 : store/inject/lifecycle partagent la DB du dossier ; le balayage de lifecycle.test archive les lignes des autres fichiers
   "src/server/telegram", // spawn de fake binaries
   "src/server/engine", // run_engine _resetForTest DELETE engine_runs vs plan_approval (PR#3)
   "src/server/autonomy", // BOBY-AUDIT-0008 : halt.test.ts « database is locked » en concurrence
