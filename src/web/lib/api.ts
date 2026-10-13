@@ -30,6 +30,7 @@ async function readJson<T>(r: Response): Promise<T> {
 }
 export const WHOAMI_TIMEOUT_MS = 8_000;
 export const USAGE_TIMEOUT_MS = 8_000;
+export const AUTONOMY_STATUS_TIMEOUT_MS = 3_000;
 
 async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
   const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
@@ -331,7 +332,9 @@ export const api = {
 
   settings: () => jget<Settings>("/api/settings"),
   // Kill switch global d'autonomie (autonomy/halt.ts).
-  autonomyStatus: () => jget<{ ok?: boolean; halted?: boolean; error?: string }>("/api/autonomy/status"),
+  // Délai court : une lecture bloquée ne doit jamais retenir l'arrêt d'urgence.
+  autonomyStatus: () =>
+    jget<{ ok?: boolean; halted?: boolean; error?: string }>("/api/autonomy/status", AUTONOMY_STATUS_TIMEOUT_MS),
   setAutonomyHalt: (halt: boolean) =>
     jpost<{ ok?: boolean; halted?: boolean; error?: string }>("/api/autonomy/halt", { halt }),
   addAllowedRoot: (path: string) =>

@@ -132,6 +132,31 @@ describe("arrêt d'urgence de l'autonomie", () => {
     }
   });
 
+  it("une lecture d'état bloquée n'empêche pas l'arrêt : repli sur « Tout arrêter »", async () => {
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (target) => {
+        // La lecture d'état ne répond jamais.
+        await target.route("**/api/autonomy/status", () => new Promise(() => {}));
+      },
+    });
+    try {
+      await page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" }).click();
+      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await dialog.waitFor({ timeout: 10_000 });
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await dialog.waitFor({ state: "detached" });
+      await page.unroute("**/api/autonomy/status");
+      assert.equal(await haltedOnServer(page), true);
+    } finally {
+      await page.evaluate(() => fetch("/api/autonomy/halt", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ halt: false }),
+      }));
+      await ctx.close();
+    }
+  });
+
   it("affiche l'échec serveur dans le dialogue sans fermer", async () => {
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (target) => {

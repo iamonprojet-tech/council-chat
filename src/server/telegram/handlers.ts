@@ -79,6 +79,14 @@ export function setBotUsername(username: string | null): void {
 }
 
 /**
+ * Arrêt d'urgence (/halt) : le poller le traite sans attendre les updates
+ * précédents encore en cours (classificateur, council : jusqu'à 120 s).
+ */
+export function isEmergencyUpdate(update: TelegramUpdate): boolean {
+  return commandForThisBot((update.message?.text ?? "").trim()) === "/halt";
+}
+
+/**
  * Commande seule, suffixe « @<bot> » retiré s'il désigne CE bot. Une commande
  * adressée à un autre bot est rendue telle quelle (donc non reconnue).
  */

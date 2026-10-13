@@ -1,0 +1,74 @@
+// Le poller Telegram traitait les updates en série : un /halt envoyé pendant
+// une commande longue attendait sa fin (jusqu'à 60-120 s). L'arrêt d'urgence
+// doit passer pendant qu'un autre update est encore en cours de traitement.
+
+import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+const TMP_DIR = mkdtempSync(join(tmpdir(), "boby-poller-halt-"));
+process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
+process.env.TELEGRAM_ALLOWED_CHAT_IDS = "777";
+process.env.TELEGRAM_ALLOWED_USER_IDS = "42";
+process.env.NODE_ENV = "test";
+
+const { db } = await import("../db.ts");
+const { isAutonomyHalted, setAutonomyHalt } = await import("../autonomy/halt.ts");
+const { startPoller } = await import("./poller.ts");
+
+after(() => {
+  try { db.close(); } catch { /* ignore */ }
+  rmSync(TMP_DIR, { recursive: true, force: true });
+});
+
+function update(id: number, text: string) {
+  return {
+    update_id: id,
+    message: {
+      message_id: id,
+      date: Math.floor(Date.now() / 1000),
+      chat: { id: 777, type: "private" },
+      from: { id: 42, is_bot: false },
+      text,
+    },
+  };
+}
+
+test("/halt est appliqué pendant qu'une commande précédente est encore en cours", async () => {
+  setAutonomyHalt(false, "test");
+  let releaseSlow!: () => void;
+  const slow = new Promise<void>((resolve) => { releaseSlow = resolve; });
+  const sent: string[] = [];
+  const batches = [[update(1, "/status")], [update(2, "/halt")]];
+  const client = {
+    async getUpdates(_offset: number, opts: { signal: AbortSignal }) {
+      const next = batches.shift();
+      if (next) return next;
+      await new Promise((resolve) => opts.signal.addEventListener("abort", resolve, { once: true }));
+      throw new Error("aborted");
+    },
+    async sendMessage(input: { text: string }) {
+      sent.push(input.text);
+      // La réponse à /status reste bloquée : simule une commande longue.
+      if (input.text.startsWith("boby —")) await slow;
+      return { message_id: sent.length, chat: { id: 777 } };
+    },
+  } as never;
+
+  const poller = startPoller(client);
+  try {
+    const deadline = Date.now() + 2_000;
+    while (!isAutonomyHalted() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(isAutonomyHalted(), true, "le /halt a attendu la fin de la commande précédente");
+  } finally {
+    releaseSlow();
+    await poller.stop();
+    setAutonomyHalt(false, "test");
+  }
+  // La commande lente a bien été menée à son terme, dans l'ordre.
+  assert.ok(sent.some((text) => text.startsWith("boby —")));
+});
