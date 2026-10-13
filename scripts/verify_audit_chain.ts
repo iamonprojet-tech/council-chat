@@ -1,73 +1,38 @@
-// scripts/verify_audit_chain.ts — vérifie l'intégrité de la chaîne hash SHA-256
-// sur audit_events.
+// scripts/verify_audit_chain.ts — vérifie l'intégrité de la chaîne d'audit
+// (audit_events) telle que le serveur l'écrit : SHA-256, puis HMAC-SHA256
+// (sous-clé HKDF) à partir de `audit.chain.hmac_from_rowid`, ancrage genesis
+// compris.
 //
-// Pour chaque event, recalcule event_hash = SHA256(prev_hash + id + ts + kind +
-// actor + payload_json) et compare au stocké. Toute divergence = tampering ou
-// insert hors-séquence.
+// Délègue à verifyAuditChain() (db.ts), la vérification qu'utilisent déjà le
+// boot, continuity et l'ancrage WORM : une seule implémentation. La clé est
+// résolue comme au boot (BOBY_GATEWAY_KEY, sinon la clé de dev en base), mais le
+// script n'en crée jamais : sans clé, un segment HMAC est signalé en rupture.
 //
-// Usage : node scripts/verify_audit_chain.ts
+// Usage : node scripts/verify_audit_chain.ts   (BOBY_DB_PATH pour une autre base)
 // Exit 0 si chain ok, 1 si rupture détectée.
 
-import { createHash } from "node:crypto";
-import { db } from "../src/server/db.ts";
+import { setAuditKeyResolver } from "../src/server/audit_key.ts";
+import { getSetting, verifyAuditChain } from "../src/server/db.ts";
+import { getGatewayMasterKey } from "../src/server/mcp/gateway/credentials.ts";
 
-interface Row {
-  id: string;
-  ts: string;
-  kind: string;
-  actor: string;
-  payload_json: string;
-  prev_event_id: string | null;
-  prev_event_hash: string | null;
-  event_hash: string | null;
+// getGatewayMasterKey génère et stocke une clé neuve s'il n'en trouve aucune
+// (hors production) : on ne l'injecte donc que si une clé existe déjà.
+if (/^[0-9a-fA-F]{64}$/.test(process.env.BOBY_GATEWAY_KEY ?? "") || getSetting("gateway.master_key") !== null) {
+  setAuditKeyResolver(getGatewayMasterKey);
 }
 
-const rows = db
-  .prepare(
-    "SELECT id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash FROM audit_events ORDER BY rowid ASC",
-  )
-  .all() as Row[];
+const r = verifyAuditChain();
 
-let prevHash = "";
-let prevId: string | null = null;
-let breaks = 0;
-let unhashed = 0;
-let ok = 0;
+console.log(`=== Audit chain verification ===`);
+console.log(`Total events  : ${r.total}`);
+console.log(`Hashed ok     : ${r.hashedOk}`);
+console.log(`Unhashed      : ${r.unhashed} (legacy ou pré-genesis)`);
+console.log(`Breaks        : ${r.breaks}`);
 
-for (const r of rows) {
-  if (r.event_hash === null) {
-    // Event créé avant le hash chain (rétro-compat). On les compte mais on
-    // ne casse pas la verification — ils sont juste "non garantis".
-    unhashed++;
-    continue;
-  }
-  const expected = createHash("sha256")
-    .update(prevHash + r.id + r.ts + r.kind + r.actor + r.payload_json)
-    .digest("hex");
-  if (expected !== r.event_hash) {
-    console.log(
-      `BREAK at id=${r.id.slice(0, 8)}... (ts=${r.ts}, kind=${r.kind}). expected=${expected.slice(0, 16)}... got=${r.event_hash.slice(0, 16)}...`,
-    );
-    breaks++;
-  } else {
-    ok++;
-  }
-  if (r.prev_event_id !== prevId && prevId !== null) {
-    console.log(`PREV_ID MISMATCH at id=${r.id.slice(0, 8)}... — prev_event_id=${r.prev_event_id} but actual prev=${prevId}`);
-    breaks++;
-  }
-  prevHash = r.event_hash;
-  prevId = r.id;
-}
-
-console.log(`\n=== Audit chain verification ===`);
-console.log(`Total events  : ${rows.length}`);
-console.log(`Hashed ok     : ${ok}`);
-console.log(`Unhashed      : ${unhashed} (legacy, pre-H4 hardening)`);
-console.log(`Breaks        : ${breaks}`);
-
-if (breaks > 0) {
-  console.error(`\nFAIL: ${breaks} chain integrity violation(s) detected.`);
+if (!r.ok) {
+  const b = r.firstBreak;
+  if (b) console.error(`\nPremière rupture : id=${b.id} ts=${b.ts} kind=${b.kind} — ${b.reason}`);
+  console.error(`FAIL: ${r.breaks} chain integrity violation(s) detected.`);
   process.exit(1);
 }
 console.log(`\nOK: audit chain integrity verified.`);
