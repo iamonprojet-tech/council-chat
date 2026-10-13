@@ -122,9 +122,13 @@ function safePath(rel: string, opts: { forWrite: boolean }): string | null {
 
     // Création : plus proche ancêtre EXISTANT (oracle lstat), qui doit être un VRAI dossier.
     // Sinon "foo.ts/bar.ts" (ancêtre = fichier) ferait planter mkdir(foo.ts) en ENOTDIR.
+    // La remontée est LEXICALE (sous EDITOR_ROOT, comme `target`) : comparer `anc`
+    // à la racine réelle bloquait toute création en sous-dossier dès que
+    // EDITOR_ROOT est un alias (macOS : /var → /private/var). Le contrôle de
+    // sécurité reste le realpath de l'ancêtre trouvé, vérifié ci-dessous.
     let anc = dirname(target);
     let ast = lstatSync(anc, { throwIfNoEntry: false });
-    while (!ast && anc.startsWith(root + sep)) {
+    while (!ast && anc.startsWith(EDITOR_ROOT + sep)) {
       anc = dirname(anc);
       ast = lstatSync(anc, { throwIfNoEntry: false });
     }
