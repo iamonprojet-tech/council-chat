@@ -74,7 +74,6 @@ function settingsBody(allowedRoots) {
   return {
     tier2Enabled: false,
     allowedRoots,
-    ollamaModel: "none",
     autoVerify: true,
     port: 8850,
   };

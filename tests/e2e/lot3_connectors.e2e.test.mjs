@@ -608,7 +608,6 @@ describe("lot3 — réglages applicatifs", () => {
             ? json(route, {
                 tier2Enabled: false,
                 allowedRoots: ["/tmp/boby-root-a"],
-                ollamaModel: "none",
                 autoVerify: true,
                 port: 8801,
               })

@@ -94,7 +94,8 @@ elle ne change pas `BOBY_DAILY_BUDGET_USD`.
 ## Journal d'audit
 
 Les actions sensibles (connexions, réglages, approbations, kill switch) sont inscrites dans
-une chaîne SHA-256 en ajout seul, avec masquage des clés connues. Vérification :
-`node scripts/verify_audit_chain.ts`. Consultation par API seulement si
+une chaîne SHA-256 en ajout seul (signée en HMAC une fois ce mode activé), avec masquage
+des clés connues. Vérification : `node scripts/verify_audit_chain.ts`, qui contrôle les deux
+segments ; le segment HMAC demande la clé `BOBY_GATEWAY_KEY`. Consultation par API seulement si
 `BOBY_AUDIT_API_ENABLED=1` (`GET /api/audit`). L'ancrage externe sur R2 est OFF
 (`WORM_R2_ENABLED`, voir `docs/RUNBOOK_WORM_R2.md`).

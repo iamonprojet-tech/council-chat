@@ -43,15 +43,6 @@ kimi                          # première fois : taper /login (OAuth « Kimi Cod
 ```
 Le connecteur utilise `kimi --print --prompt …`.
 
-### Ollama (modèles locaux, dont DeepSeek)
-```bash
-brew install ollama           # si pas déjà installé
-ollama serve                  # démarre le démon (à laisser tourner)
-ollama pull llama3.2          # modèle généraliste par défaut
-ollama pull deepseek-r1       # pour le connecteur « DeepSeek (local) »
-```
-Modèles configurables via `OLLAMA_MODEL` et `DEEPSEEK_MODEL` dans `.env`.
-
 ## 4. Lancer
 
 ```bash
@@ -77,7 +68,5 @@ npm run smoke     # test end-to-end du backend (connecteur mock, sans réseau)
 | Symptôme | Cause / solution |
 |---|---|
 | Un connecteur affiche « CLI introuvable » | Le CLI n'est pas installé ou hors `PATH`. Voir §3. |
-| Ollama / DeepSeek « injoignable » | Lancer `ollama serve`. |
-| Ollama « modèle absent » | `ollama pull <modèle>`. |
 | Kimi renvoie une erreur de login | Lancer `kimi` puis `/login` une fois. |
 | Port 8787 occupé | Changer `COUNCIL_PORT` dans `.env`. |

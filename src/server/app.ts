@@ -2550,7 +2550,6 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     contextBudget: Object.fromEntries(
       MODES_CONTEXTE.map((m) => [m, windowForMode(m, getSetting("context.window")).maxChars]),
     ),
-    ollamaModel: process.env.OLLAMA_MODEL || "llama3.2",
     autoVerify: autoVerifyEnabled(),
     bobyContextEnabled: isBobyContextEnabled(),
     bobyContextVerbosity: getVerbosity(),
