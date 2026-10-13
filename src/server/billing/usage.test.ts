@@ -202,3 +202,21 @@ test("route usage : expose le plafond quotidien serveur (getDailyBudgetUsd)", as
     await app.close();
   }
 });
+
+test("route usage : la dépense des agents (périmètre du plafond) est jointe jour par jour", async () => {
+  const { recordAgentCall } = await import("./budget.ts");
+  db.prepare("DELETE FROM daily_agent_calls").run();
+  recordAgentCall("claude", "pipeline", 5);
+  const app = Fastify();
+  registerUsageRoutes(app, { isAuthed: () => true });
+  try {
+    const body = (await app.inject({ method: "GET", url: "/api/usage/costs" })).json();
+    assert.equal(body.agentCostsUsd.length, 7);
+    assert.deepEqual(body.agentCostsUsd, [0, 0, 0, 0, 0, 0, 5]);
+    // Les barres (messages de conversation) ne voient pas cet appel de job.
+    assert.equal(body.days[6].estimatedUsd, 0);
+  } finally {
+    db.prepare("DELETE FROM daily_agent_calls").run();
+    await app.close();
+  }
+});

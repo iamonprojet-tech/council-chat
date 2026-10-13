@@ -165,7 +165,10 @@ describe("graphique Usage 7j — ligne de budget", () => {
       // Ligne horizontale d'épaisseur nulle : présente mais « invisible » pour Playwright.
       await line.waitFor({ state: "attached", timeout: 20_000 });
       // Laboratoire sans BOBY_DAILY_BUDGET_USD : défaut serveur de 5 USD.
-      assert.equal(await line.locator("title").textContent(), "Plafond quotidien serveur : $5.00");
+      assert.match(
+        await line.locator("title").textContent(),
+        /^Plafond quotidien des agents \(serveur\) : \$5\.00 — dépensé aujourd'hui par les agents : /,
+      );
     } finally {
       await ctx.close();
     }
@@ -186,6 +189,7 @@ describe("graphique Usage 7j — ligne de budget", () => {
             days,
             totalEstimatedUsd: 0.5,
             dailyBudgetUsd: 0,
+            agentCostsUsd: [0, 0, 0, 0, 0, 0, 9],
           }),
         }));
       },
@@ -196,6 +200,39 @@ describe("graphique Usage 7j — ligne de budget", () => {
       assert.equal(await card.locator(".cc-usage__budget").count(), 0);
       // Sans plafond, aucune barre n'est marquée comme dépassement.
       assert.equal(await card.locator('rect[fill="rgba(248, 113, 113, 0.7)"]').count(), 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("marque le dépassement selon la dépense des agents, pas l'usage des conversations", async () => {
+    const days = Array.from({ length: 7 }, (_, i) => ({ date: `2026-10-0${i + 1}`, estimatedUsd: i === 5 ? 3 : i === 6 ? 0.5 : 0 }));
+    const { ctx, page } = await harness.newPage({
+      path: "/?ui=legacy",
+      readySelector: ".cc-shell",
+      beforeGoto: async (target) => {
+        await target.route("**/api/usage/costs", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            basis: "persisted_messages_estimate_v1",
+            timezone: "UTC",
+            days,
+            totalEstimatedUsd: 3.5,
+            dailyBudgetUsd: 2,
+            // Aujourd'hui, jobs et routines ont épuisé le plafond ; hier, non.
+            agentCostsUsd: [0, 0, 0, 0, 0, 0.1, 2.4],
+          }),
+        }));
+      },
+    });
+    try {
+      const card = page.locator(".cc-card--usage");
+      await card.getByText("$3.50", { exact: true }).waitFor({ timeout: 20_000 });
+      const fills = await card.locator("rect").evaluateAll((rects) => rects.map((r) => r.getAttribute("fill")));
+      assert.equal(fills[5], "rgba(129, 140, 248, 0.45)", "hier : usage conversation 3 $ > plafond, mais agents sous le plafond");
+      assert.equal(fills[6], "rgba(248, 113, 113, 0.7)", "aujourd'hui : plafond agents épuisé");
+      assert.match(await card.locator(".cc-usage__budget title").textContent(), /dépensé aujourd'hui par les agents : \$2\.40/);
     } finally {
       await ctx.close();
     }

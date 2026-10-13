@@ -1,9 +1,13 @@
-import { formatEstimatedUsd } from "../lib/pricing.ts";
+import { formatEstimatedUsd, type AgentBudget } from "../lib/pricing.ts";
 
 interface Props {
   costs: number[] | null;
-  /** Plafond quotidien serveur ; null (inconnu) ou 0 (désactivé) : pas de ligne. */
-  budget: number | null;
+  /**
+   * Plafond quotidien serveur des agents et dépense qu'il borne. Inconnu ou
+   * plafond à 0 (désactivé) : pas de ligne. Un jour est marqué en dépassement
+   * selon la dépense des AGENTS, pas selon l'usage des conversations tracé.
+   */
+  budget: AgentBudget | null;
   label?: string;
   error?: string | null;
 }
@@ -15,7 +19,8 @@ export function UsageChart({
   error = null,
 }: Props): React.ReactElement {
   const safeCosts = costs ?? [];
-  const cap = budget !== null && budget > 0 ? budget : null;
+  const cap = budget !== null && budget.capUsd > 0 ? budget.capUsd : null;
+  const todayAgentUsd = budget?.agentCostsUsd[budget.agentCostsUsd.length - 1] ?? 0;
   const max = Math.max(...safeCosts, cap ?? 0, 0.1);
   const width = 100;
   const height = 56;
@@ -51,14 +56,16 @@ export function UsageChart({
             strokeWidth="0.5"
             strokeDasharray="2 2"
           >
-            <title>{`Plafond quotidien serveur : ${formatEstimatedUsd(cap)}`}</title>
+            <title>
+              {`Plafond quotidien des agents (serveur) : ${formatEstimatedUsd(cap)} — dépensé aujourd'hui par les agents : ${formatEstimatedUsd(todayAgentUsd)}`}
+            </title>
           </line>
         )}
         {safeCosts.map((c, i) => {
           const h = (c / max) * height;
           const x = i * barWidth + gap / 2;
           const isToday = i === safeCosts.length - 1;
-          const isOver = cap !== null && c >= cap;
+          const isOver = cap !== null && (budget?.agentCostsUsd[i] ?? 0) >= cap;
           return (
             <rect
               key={i}
