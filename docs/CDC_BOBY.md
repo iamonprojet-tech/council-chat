@@ -5540,3 +5540,10 @@ production sans sauvegarde.
 - `docs/spec/010-ajout-ia-universel.md` : « Ajouter une IA en un geste », auditée par Codex (18 findings appliqués).
 - `docs/juridique/NOTE_CGU_FOURNISSEURS_2026-10-13.md` : conditions fournisseur par fournisseur, auditée par Codex (26 findings appliqués) ; 10 questions pour un juriste. N'est pas un avis juridique.
 - Incidents : crédits Fable 5.1 épuisés à 14:15 puis redémarrage du Mac ; brouillons sauvegardés et travail repris sur Opus 5.5.
+
+## Session 13-octobre (soir) : plan v3.2, coûts de revient, jauge
+
+- Bibi a répondu aux questions encore ouvertes du plan : séquencement technique puis tous métiers validé, règle CGU provisoire maintenue, GO-pilote en S9 ou plus tôt, Windows dans l'application packagée, spec 017 « Jauge et bascule » et spec 018 « Métriques » validées, Classroom/School mis de côté, dépôt déjà privé ; offre Souveraine remplacée par Standard + « Local sur devis » ; cinq choix délégués à Claude (relance par bouton, publication de l'évaluation, grille d'éditions, sauvegarde automatique, courtier d'effets avant les pilotes).
+- `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` passe en v3.2 (§13 et §14.6) ; prix toujours non décidés.
+- Versionnés : `docs/business/COUTS_DE_REVIENT_2026-10-13.md` (fixes ~540 €/mois, 742 € avec outillage IA ; support = coût variable dominant) et `docs/briefs/JAUGE_ABONNEMENTS_2026-10-13.md` (sources de quota par CLI et réserves CGU).
+- Question ouverte : coût mensuel du VPS de production actuel, à fournir par Bibi.
