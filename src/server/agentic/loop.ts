@@ -667,7 +667,10 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
       // effet de bord refusés au dispatch) et n'arrête que sous `guard.hard_stop`.
       // Les seuils sont relus à chaque battement ; les compteurs restent en mémoire.
       const guardSettings = getGuardSettings();
-      if (guardSettings.enabled) {
+      // Désactivation à chaud (finding Codex #197) : un run déjà à un palier reçoit
+      // UN dernier battement, qui le ramène à `healthy` (publié : audit, DB, UI) et
+      // libère le dispatch ; ensuite plus aucun battement tant que OFF.
+      if (guardSettings.enabled || deps.guard.level !== "healthy") {
         const decision = deps.guard.beat({
           iteration: state.iteration,
           costUsd: state.costUsd,
@@ -843,6 +846,9 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
         /* persistance best-effort */
       }
       log("agentic", { status: "needs_confirm", iterations: state.iteration, tool_calls: deps.tool_events.length });
+      // Spec 007 — en pause, le run n'est plus actif : il sort du registre de
+      // blâme (finding Codex #197 : l'entrée orpheline masquait les runs actifs).
+      runCostLedger.forgetRun(deps.runKey);
       return {
         ok: false,
         status: "needs_confirm",
@@ -1011,6 +1017,9 @@ export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticRes
         ? (opts.pending.cost_usd as number)
         : 0,
   };
+  // Spec 007 — le run reprend avec sa dépense passée (blâme exact du plus
+  // dépensier) ; sans mission_id : la mission l'a déjà comptée avant la pause.
+  runCostLedger.note(deps.runKey, state.costUsd);
   insertAuditEvent("agentic.resume", "agentic", {
     user_id: opts.user_id,
     conversation_id: opts.conversation_id,

@@ -11,9 +11,11 @@ const TMP = mkdtempSync(join(tmpdir(), "boby-agentic-loop-guard-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 process.env.BOBY_GATEWAY_KEY = "a".repeat(64);
 
-const { runAgenticLoop } = await import("./loop.ts");
+const { runAgenticLoop, resumeAgenticLoop } = await import("./loop.ts");
 const { db, setSetting } = await import("../db.ts");
 const { runCostLedger } = await import("../guard/run_guard.ts");
+const { upsertEntry, _resetForTest: resetToolsRegistry } = await import("../mcp/gateway/tools_registry.ts");
+const { decideConfirm } = await import("../mcp/gateway/human_confirm.ts");
 
 type Driver = Parameters<typeof runAgenticLoop>[0]["driver"];
 type Dispatch = NonNullable<Parameters<typeof runAgenticLoop>[0]["dispatch"]>;
@@ -238,6 +240,44 @@ describe("loop × garde-fou — erreurs consécutives et palier constrained", ()
     assert.match(guards[2]!.reason ?? "", /récupération/);
   });
 
+  // Finding Codex #197 [P2] : `guard.enabled=false` posé pendant un palier
+  // constrained supprimait tout battement, y compris celui qui ramène à healthy ;
+  // le dispatch, qui ne lit que `deps.guard.level`, refusait les écritures
+  // jusqu'à la fin du run malgré la désactivation explicite.
+  it("guard.enabled coupé pendant constrained → dernier battement vers healthy (publié), write_file de nouveau dispatché, plus aucun battement", async () => {
+    const driver = new MockDriver([
+      ...erroringTurns(),
+      // Tour 6 (constrained) : lecture autorisée ; son dispatch coupe le garde-fou.
+      call("filesystem__read_file", { path: "/r/1" }, "r1"),
+      // Tour 7 : l'écriture doit repartir, le garde-fou étant désactivé.
+      call("filesystem__write_file", { path: "/w/out.txt", content: "x" }, "w1"),
+      finalText("fin"),
+    ]);
+    const seen: string[] = [];
+    const dispatch: Dispatch = async (tool_id, args) => {
+      seen.push(tool_id);
+      if (tool_id === "tavily.search") return { ok: false, error: `échec ${String((args as { q: string }).q)}` };
+      if (tool_id === "filesystem.read_file") setSetting("guard.enabled", "false");
+      return { ok: true, data: { content: "ok" } };
+    };
+    const refusedWrites = (): number => (db.prepare(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE kind='agentic.guard_refused' AND json_extract(payload_json,'$.tool_id')='filesystem.write_file'",
+    ).get() as { n: number }).n;
+    const refusedBefore = refusedWrites();
+    const { recorder, guards } = fakeRecorder("run-hot-off");
+    const res = await runAgenticLoop({ ...ctx, goal: "cherche, lis, écris", conversation_id: convId(),
+      driver: driver as unknown as Driver, dispatch, toolSpecs: TOOLS, recorder, maxIterations: 12 });
+    assert.equal(res.status, "done", res.error);
+    assert.deepEqual(guards.map((g) => g.level), ["steering", "constrained", "healthy"]);
+    assert.equal(guards[2]!.reason, null);
+    assert.ok(seen.includes("filesystem.write_file"), "garde-fou désactivé : l'outil à effet de bord est dispatché");
+    assert.equal(refusedWrites(), refusedBefore, "aucun refus synthétique après la désactivation");
+    assert.deepEqual(driver.guardMessagesPerCall, [0, 0, 0, 0, 1, 2, 2, 2], "aucun nouveau message après la désactivation");
+    const audits = guardAudits("run-hot-off");
+    assert.deepEqual(audits.map((a) => [a.from, a.to]), [["healthy", "steering"], ["steering", "constrained"], ["constrained", "healthy"]]);
+    assert.deepEqual(audits[2]!.trigger, []);
+  });
+
   it("hard_stop=true → statut guard_stopped, onTerminal appelé, audit agentic.guard to:stopped", async () => {
     setSetting("guard.hard_stop", "true");
     const same = { path: "/même/fichier" };
@@ -330,5 +370,60 @@ describe("loop × garde-fou — priorité des kill-switchs existants", () => {
     assert.equal(row?.agent, "claude");
     assert.equal(row?.count, 2);
     assert.ok((row?.estimated_usd ?? 0) > 0.2);
+  });
+});
+
+describe("loop × garde-fou — registre des runs actifs (pause / reprise)", () => {
+  // Finding Codex #197 [P2] : une pause `needs_confirm` quittait la boucle sans
+  // `terminal()`, seul endroit qui retirait le run du registre de blâme ; la
+  // reprise créait une clé neuve. L'entrée orpheline, plus dépensière que les
+  // runs réellement actifs, rendait `isTopSpender` faux pour tous : le
+  // déclencheur budget quotidien ne protégeait plus personne.
+  it("needs_confirm → le run sort du registre ; la reprise restaure sa dépense (blâme exact) puis l'oublie au terminal", async () => {
+    resetToolsRegistry();
+    upsertEntry({
+      tool_id: "danger.delete", server_id: "x", description: "supprime",
+      install_status: "ready", risk_level: "high", requires_confirm: true,
+    });
+    const bundle = bundleFor({ danger__delete: "danger.delete" });
+    const conv = convId();
+    const dispatch: Dispatch = async () => ({ ok: true, data: { deleted: true } });
+
+    // Run A : un tour modèle coûteux (tarif « opus », objectif long) puis pause sur l'outil à confirmer.
+    const captured: { paused: Parameters<Recorder["onPause"]>[0] | null } = { paused: null };
+    const recA: Recorder = { run_id: "run-paused", onEvent() {}, onPause(p) { captured.paused = p; }, onTerminal() {} };
+    const driverA = new MockDriver([call("danger__delete", { id: 7 }, "c1")], "test-opus-pricing");
+    const resA = await runAgenticLoop({ ...ctx, goal: "x".repeat(4_000), conversation_id: conv,
+      driver: driverA as unknown as Driver, dispatch, toolSpecs: bundle, recorder: recA });
+    assert.equal(resA.status, "needs_confirm");
+    const paused = captured.paused;
+    assert.ok(paused, "le recorder a capturé la pause");
+    const spentA = paused.pending.cost_usd ?? 0;
+    assert.ok(spentA > 0, "le tour modèle a coûté");
+
+    // Un rival actif moins dépensier doit être le plus dépensier dès que A est en pause.
+    runCostLedger.note("rival", spentA / 2);
+    assert.equal(runCostLedger.isTopSpender("rival"), true, "le run en pause n'est plus actif : il ne masque plus le blâme");
+
+    // Reprise : budget quotidien = dépense du jour (= A) ⇒ 80 % atteints ; seul le
+    // plus dépensier est blâmé. A doit l'être (dépense passée restaurée), pas le rival.
+    process.env.BOBY_DAILY_BUDGET_USD = String(spentA);
+    try {
+      const confirmId = resA.needs_confirm!.confirm_id;
+      assert.equal(decideConfirm(confirmId, ctx.user_id, "approved").ok, true);
+      const driverB = new MockDriver([finalText("Ressource supprimée.")], "test-opus-pricing");
+      const { recorder: recB, guards } = fakeRecorder("run-resumed");
+      const resB = await resumeAgenticLoop({ ...ctx, conversation_id: conv, driver: driverB as unknown as Driver,
+        messages: paused.messages, pending: paused.pending, headDecision: "approved", confirm_id: confirmId,
+        dispatch, toolSpecs: bundle, recorder: recB });
+      assert.equal(resB.status, "done", resB.error);
+      assert.deepEqual(guards.map((g) => g.level), ["steering"]);
+      assert.match(guards[0]!.reason ?? "", /80 % du budget quotidien atteint \(run le plus dépensier\)/);
+      assert.deepEqual(driverB.guardMessagesPerCall, [1]);
+    } finally {
+      delete process.env.BOBY_DAILY_BUDGET_USD;
+    }
+    // Terminal de la reprise : A est oublié, le rival redevient seul en lice.
+    assert.equal(runCostLedger.isTopSpender("rival"), true);
   });
 });
