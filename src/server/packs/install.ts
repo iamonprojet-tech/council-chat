@@ -27,8 +27,6 @@ export interface Conservee {
   raison: string;
 }
 
-const sha256 = (texte: string) => createHash("sha256").update(texte).digest("hex");
-
 /** Empreinte du dossier installé : SKILL.md et chaque référence (nom et contenu). */
 function empreinteDossier(name: string): string | null {
   const snap = readSkillDir(name);
@@ -65,22 +63,15 @@ export function installerPack(
     if (avant?.skills[name]) rec.skills[name] = avant.skills[name];
   };
   for (const v of valides) {
-    let snap = readSkillDir(v.name);
-    if (snap && sha256(snap.raw) !== v.contentSha256) {
-      garder(v.name, "modifiée localement, non écrasée");
+    // La bibliothèque ne livre que SKILL.md : sans référence, l'empreinte du dossier vaut celle
+    // du fichier. Tout écart (fichier ou références) est une personnalisation, jamais écrasée.
+    const local = empreinteDossier(v.name);
+    if (local !== null && local !== v.contentSha256) {
+      garder(v.name, "modifiée localement (fichier ou références), non écrasée");
       continue;
     }
-    if (!snap) {
-      writeSkillFile(v.name, v.raw);
-      snap = readSkillDir(v.name)!;
-    }
-    // Dossier local complet (références comprises) revalidé avant toute (ré)activation.
-    const w = validateSkill(snap.raw, { dirName: v.name, references: snap.references });
-    if (!w.ok) {
-      garder(v.name, w.reason);
-      continue;
-    }
-    upsertSkill(w.skill, { createdBy: "user", detail: `pack:${pack.id}` });
+    if (local === null) writeSkillFile(v.name, v.raw);
+    upsertSkill(v, { createdBy: "user", detail: `pack:${pack.id}` });
     const dejaPack = avant?.skills[v.name]?.activee === true;
     if (getSkill(v.name)?.status !== "active") {
       const r = activateSkill(v.name, { actor: "user" });
@@ -90,7 +81,7 @@ export function installerPack(
       }
       activees.push(v.name);
     }
-    rec.skills[v.name] = { sha: empreinteDossier(v.name)!, activee: dejaPack || activees.includes(v.name) };
+    rec.skills[v.name] = { sha: v.contentSha256, activee: dejaPack || activees.includes(v.name) };
   }
   setSetting(PREFIXE + pack.id, JSON.stringify(rec));
   insertAuditEvent("pack.install", "user", { id: pack.id, version: pack.version, activees, conservees });

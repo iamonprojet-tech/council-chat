@@ -61,10 +61,12 @@ describe("installation", () => {
     const noter = (n: string) => writeFileSync(join(skillsRoot(), n, "SKILL.md"), readSkillDir(n)!.raw + "\nNote locale.\n");
     noter("to-spec");
     rescanSkills();
-    assert.ok(installerPack(pack()).ok); // réinstallation : to-spec ignorée mais toujours suivie
-    noter("tdd");
     mkdirSync(join(skillsRoot(), "implement-spec", "references"), { recursive: true });
     writeFileSync(join(skillsRoot(), "implement-spec", "references", "local.md"), "# Note\n");
+    // Réinstallation : to-spec et implement-spec (références) ignorées mais toujours suivies.
+    const r3 = installerPack(pack());
+    assert.deepEqual(r3.ok && r3.conservees.map((c) => c.name).sort(), ["implement-spec", "to-spec"]);
+    noter("tdd");
     db.prepare("UPDATE skills SET status = 'stale' WHERE name = 'pr'").run();
     const d = desinstallerPack("ingenieur");
     assert.ok(d.ok);
@@ -82,7 +84,7 @@ describe("installation", () => {
     writeFileSync(join(skillsRoot(), "triage", "SKILL.md"), readSkillDir("triage")!.raw + "\nAjout.\n");
     const r = installerPack(pack());
     assert.ok(r.ok);
-    assert.deepEqual(r.conservees.map((c) => c.name).sort(), ["pr", "tdd", "to-spec", "triage"]);
+    assert.deepEqual(r.conservees.map((c) => c.name).sort(), ["implement-spec", "pr", "tdd", "to-spec", "triage"]);
     assert.equal(getSkill("pr")?.status, "invalid");
     const d = desinstallerPack("ingenieur");
     assert.ok(d.ok);
