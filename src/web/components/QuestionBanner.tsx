@@ -75,14 +75,20 @@ export function QuestionBanner(props: {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const reload = useCallback(async () => {
+  // Un chargement n'est appliqué que s'il est encore le dernier demandé : au
+  // changement de fil ou de refreshKey, la réponse tardive du précédent est
+  // ignorée (sinon les questions du fil A pouvaient s'afficher sous le fil B).
+  const load = useCallback(async (stale: () => boolean = () => false) => {
     const r = await api.questions.list({ status: "pending", conversationId });
-    if (r.ok) setQuestions(r.questions.filter((q) => q.conversation_id === conversationId));
+    if (stale() || !r.ok) return;
+    setQuestions(r.questions.filter((q) => q.conversation_id === conversationId));
   }, [conversationId]);
 
   useEffect(() => {
-    reload().catch(() => { /* la bannière n'est qu'un confort : silence */ });
-  }, [reload, refreshKey]);
+    let stale = false;
+    load(() => stale).catch(() => { /* la bannière n'est qu'un confort : silence */ });
+    return () => { stale = true; };
+  }, [load, refreshKey]);
 
   const answer = useCallback(async (q: HumanQuestion, text: string) => {
     const problem = answerDraftError(text);
@@ -96,7 +102,7 @@ export function QuestionBanner(props: {
       if (!r.ok) {
         setErrors((e) => ({ ...e, [q.id]: r.error ?? "réponse refusée" }));
         // 409 : déjà répondue ailleurs (Telegram) → la bannière se rafraîchit.
-        await reload();
+        await load();
         return;
       }
       setQuestions((list) => list.filter((x) => x.id !== q.id));
@@ -107,7 +113,7 @@ export function QuestionBanner(props: {
     } finally {
       setBusyId(null);
     }
-  }, [reload]);
+  }, [load]);
 
   if (questions.length === 0) return null;
 

@@ -575,9 +575,12 @@ export function ChatThread({
   };
 
   // Spec 006 — questions ouvertes posées par une IA, sous le dernier message.
-  // Relue quand le fil bouge (nouveau message, fin de streaming).
+  // Relue quand le fil bouge (nouveau message, fin de streaming). Clé = fil :
+  // au changement de conversation la bannière remonte vide (questions,
+  // brouillons, erreurs), rien du fil précédent ne reste visible ni répondable.
   const questionBanner = (
     <QuestionBanner
+      key={lastMsg!.conversation_id}
       conversationId={lastMsg!.conversation_id}
       refreshKey={`${messages.length}:${lastMsg!.status}`}
     />
