@@ -24,6 +24,7 @@ export function checkText(text: string): TextFinding[] {
 
   const link = (target: string, label: string | null): void => {
     if (target.startsWith("#")) return; // ancre dans la page
+    if (target.includes("\\")) return add("refus", "url"); // échappement décodé par le rendu : `\@` devient une autre adresse
     let url: URL | null = null;
     try { url = /^https:\/\//i.test(target) ? new URL(target) : null; } catch { /* refus ci-dessous */ }
     if (url === null || url.username !== "" || url.password !== "") return add("refus", "url");
@@ -37,7 +38,7 @@ export function checkText(text: string): TextFinding[] {
   };
   const defs = new Map<string, string>();
   for (const m of text.matchAll(/^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]*)/gm)) { defs.set(m[1].toLowerCase(), m[2]); link(m[2], null); }
-  for (const m of text.matchAll(/\[([^\]]*)\]\(\s*<?([^\s)>]*)/g)) link(m[2], m[1]);
+  for (const m of text.matchAll(/\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*<?([^\s)>]*)/g)) link(m[2], m[1]); // libellé à crochets imbriqués
   for (const m of text.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g)) {
     const target = defs.get((m[2] || m[1]).toLowerCase());
     if (target !== undefined) link(target, m[1]);

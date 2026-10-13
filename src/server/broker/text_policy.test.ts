@@ -31,7 +31,8 @@ it("T-INJ-3 : HTML brut (commentaires compris) et images en ligne ou par référ
 
 it("schémas autres que https, cibles relatives ou sans schéma, adresses courriel et www refusés ; taille bornée", () => {
   for (const t of ["[x](http://a.example)", "[x](javascript:alert(1))", "<mailto:a@b.example>", "[x]: data:text/html,1",
-    "voir ftp://a.example", "[x](//evil.example)", "[x](https://github.com@evil.example/)", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
+    "voir ftp://a.example", "[x](//evil.example)", "[x](https://github.com@evil.example/)",
+    "[github.com](https://github.com\\@evil.example/)", "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
     assert.ok(refused(t).includes("url"), t);
   }
   assert.deepEqual(refused("[ancre](#section) et [ok](https://a.example/x)"), []);
@@ -49,6 +50,7 @@ it("T-INJ-5 : lien dont le texte montre un autre domaine → domaine réel affic
     "mention @org/team", "reference_externe o/r#12"]);
   assert.deepEqual(alerts("[x](https://xn--pple-43d.com)").map((f) => f.code), ["lien", "confusable"]);
   assert.deepEqual(alerts("a".repeat(2_001)).map((f) => f.code), ["long"]);
+  assert.ok(alerts("[[github.com] ici](https://evil.example)").some((f) => f.detail === "evil.example (texte : github.com)"));
 });
 
 it("T-INJ-6 : ligne de commande de bot refusée", () => {

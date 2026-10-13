@@ -9,7 +9,8 @@ const SHA = "a".repeat(40);
 const repo = (over: object = {}) => ({ id: 9, full_name: "o/r", visibility: "private", ...over });
 const pull = (over: object = {}) => ({ node_id: "PR_n1", number: 221, state: "open", locked: false, merged: false,
   head: { sha: SHA }, base: { ref: "main" }, ...over });
-const comment = (id: number, user: number, body = "Bonjour") => ({ id, node_id: `IC_${id}`, html_url: `https://github.com/c/${id}`, user: { id: user }, body });
+const comment = (id: number, user: number, body = "Bonjour", created_at = "2026-10-14T10:00:00Z") =>
+  ({ id, node_id: `IC_${id}`, html_url: `https://github.com/c/${id}`, user: { id: user }, body, created_at });
 const ok = (body: JsonValue): TransportResponse => ({ status: 200, headers: {}, body });
 function gh(routes: { repo?: TransportResponse; pull?: TransportResponse; pages?: TransportResponse[] } = {}) {
   const calls: string[] = [];
@@ -58,7 +59,7 @@ it("T-TOCTOU-1 à 5 : nouveau head_sha, PR fermée ou fusionnée, dépôt renomm
 
 it("effet déjà observé : commentaire identique du même auteur, même après un nouveau commit ; un autre auteur ne compte pas", async () => {
   const t = await K.resolveTarget(p, gh().read);
-  const g = gh({ pages: [ok([comment(1, 7), comment(2, 42, "Autre")])] });
+  const g = gh({ pages: [ok([comment(1, 7), comment(2, 42, "Autre"), comment(4, 42, "Bonjour", "2026-10-01T00:00:00Z")])] }); // ancien, modifié depuis
   assert.equal(await K.revalidate(p, t, g.read, at), "compatible");
   assert.ok(g.calls.includes("/repos/o/r/issues/221/comments?since=2026-10-14T10:00:00Z&per_page=100&page=1"));
   const moved = gh({ pull: ok(pull({ head: { sha: "c".repeat(40) } })), pages: [ok([comment(3, 42)])] });
