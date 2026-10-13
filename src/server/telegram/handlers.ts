@@ -5,6 +5,8 @@
 //   /status       — état système (uptime, active runs, queue)
 //   /jobs         — N derniers jobs (avec status)
 //   /resume <id>  — reprend explicitement un job FROZEN
+//   /halt         — pose le kill switch global d'autonomie
+//   /resume       — (sans argument, halt posé) lève le kill switch
 //   /help         — liste les commandes
 //
 // Callbacks supportés (boutons inline) :
@@ -50,6 +52,7 @@ import { clearChatHistory } from "./history.ts";
 import { getDailyBudgetBreakdown } from "../billing/budget.ts";
 import { listRoutines } from "../routines/store.ts";
 import { isRoutinesEnabled } from "../routines/scheduler.ts";
+import { isAutonomyHalted, setAutonomyHalt } from "../autonomy/halt.ts";
 import {
   QUESTION_KIND,
   answerQuestion,
@@ -126,6 +129,8 @@ async function handleMessage(
         "/status — état système\n" +
         "/jobs — derniers jobs en cours\n" +
         "/resume <id> — reprendre un job FROZEN avec de nouvelles approvals\n" +
+        "/halt — arrêt d'urgence : suspend toute l'autonomie\n" +
+        "/resume — lever l'arrêt d'urgence (sans argument)\n" +
         "/approvals — approvals en attente\n" +
         "/budget — coût agent aujourd'hui vs cap\n" +
         "/council <question> — lance claude + codex en parallèle\n" +
@@ -205,6 +210,30 @@ async function handleMessage(
     await client.sendMessage({
       chat_id: chatId,
       text: lines.length ? lines.join("\n") : "Aucun job trouvé.",
+    });
+    return;
+  }
+
+  // Kill switch global d'autonomie (autonomy/halt.ts). Décision de l'acteur :
+  // même contrôle que les approbations ; setAutonomyHalt audite la pose et la
+  // levée. « /resume » seul ne lève le halt que s'il est posé : sinon il garde
+  // son sens de reprise de job (rappel d'usage).
+  const isHaltCommand = text === "/halt";
+  const isResumeHalt = text === "/resume" && isAutonomyHalted();
+  if (isHaltCommand || isResumeHalt) {
+    if (
+      !msg.from ||
+      !isApprovalActorAllowed({ chatType: msg.chat.type, userId: msg.from.id, chatId })
+    ) {
+      await client.sendMessage({ chat_id: chatId, text: "Commande non autorisée." });
+      return;
+    }
+    setAutonomyHalt(isHaltCommand, `telegram:${msg.from.id}`);
+    await client.sendMessage({
+      chat_id: chatId,
+      text: isHaltCommand
+        ? "Autonomie suspendue : aucun nouveau run autonome ne démarre. /resume pour lever."
+        : "Autonomie rétablie.",
     });
     return;
   }

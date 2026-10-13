@@ -14,6 +14,7 @@ import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../
 import { MODES, MODE_INFO, MODE_LABEL } from "../../lib/modes.ts";
 import type { NavId } from "../NavDock.tsx";
 import type { ActivityEvent } from "../ActivityFeed.tsx";
+import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { ChatThread } from "../ChatThread.tsx";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
@@ -412,6 +413,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               <div className="bclaude__stat-k">session</div>
               <div className="bclaude__stat-v">{formatEstimatedUsd(props.sessionCost)}</div>
             </div>
+            <AutonomyHaltButton />
             <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label={sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"} aria-pressed={sysOpen}>
               <BarChart3 size={17} />
             </button>

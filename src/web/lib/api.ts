@@ -330,6 +330,10 @@ export const api = {
     jpost<{ ok: boolean; error?: string }>("/api/executor/cancel", { runId }, newIdemKey()),
 
   settings: () => jget<Settings>("/api/settings"),
+  // Kill switch global d'autonomie (autonomy/halt.ts).
+  autonomyStatus: () => jget<{ ok?: boolean; halted?: boolean; error?: string }>("/api/autonomy/status"),
+  setAutonomyHalt: (halt: boolean) =>
+    jpost<{ ok?: boolean; halted?: boolean; error?: string }>("/api/autonomy/halt", { halt }),
   addAllowedRoot: (path: string) =>
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   removeAllowedRoot: (path: string) =>
