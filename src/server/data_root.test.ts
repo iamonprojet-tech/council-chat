@@ -140,9 +140,9 @@ test("une variable vide ou blanche ne masque pas la résolution normale", () => 
 
 // Le coeur de l'anti-régression : effet observable sur le disque.
 test("créer un worktree sandbox n'écrit rien dans <cwd>/data", { timeout: 120_000 }, () => {
-  const cwd = mkdtempSync(join(tmpdir(), "boby-cwd-"));
-  const root = mkdtempSync(join(tmpdir(), "boby-dataroot-"));
-  const project = mkdtempSync(join(tmpdir(), "boby-project-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "boby-cwd-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boby-dataroot-")));
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "boby-project-")));
   try {
     git(project, ["init", "-q", "-b", "main"]);
     git(project, ["config", "user.name", "Isolation Test"]);
