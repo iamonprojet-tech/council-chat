@@ -3,11 +3,13 @@ import { useState } from "react";
 import type { ConnectorInfo } from "../../lib/types.ts";
 import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
 import { AILogo } from "../../components/AILogo.tsx";
+import { errorMessage } from "../../lib/api_error.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
   onKill: (id: string, killed: boolean) => void;
-  onRefresh: () => void;
+  onRefresh: () => Promise<ConnectorInfo[]>;
+  onTestOne: (id: string) => Promise<ConnectorInfo>;
 }
 
 // Fournisseur (provider) par connecteur — métadonnée stable, non mesurée.
@@ -30,14 +32,34 @@ const PROVIDER: Record<string, string> = {
 
 export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
+  const [testSummary, setTestSummary] = useState<string | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
 
   // Connecteurs réellement rendus (filtrés sur les providers connus).
   const members = props.connectors.filter((c) => PROVIDER[c.id] !== undefined);
 
   const handleTestAll = async () => {
     setTestingAll(true);
+    setTestSummary(null);
     try {
-      await props.onRefresh();
+      const tested = await props.onRefresh();
+      const healthy = tested.filter((c) => {
+        if (!c.enabled || !c.health) return false;
+        return c.health.ok;
+      }).length;
+      const failed = tested.filter((c) => {
+        if (!c.enabled || !c.health) return false;
+        return c.health.failed === true;
+      }).length;
+      const untested = tested.filter((c) => {
+        if (!c.enabled || !c.health) return false;
+        return c.health.inference_tested !== true && c.health.failed !== true;
+      }).length;
+      setTestSummary(
+        `${healthy} opérationnel(s) · ${failed} en échec · ${untested} non testé(s)`,
+      );
+    } catch (err) {
+      setTestSummary(`Test impossible : ${errorMessage(err)}`);
     } finally {
       setTestingAll(false);
     }
@@ -68,13 +90,19 @@ export function Council(props: Props): React.ReactElement {
           Tester tous les connecteurs
         </button>
       </div>
+      {testSummary && <div className="note" role="status" aria-live="polite">Résultat du test : {testSummary}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {members.map((c) => {
+          const displayed = c;
           const provider = PROVIDER[c.id] ?? "Inconnu";
-          const isHealthy = c.health?.ok ?? false;
-          const statusText = c.health ? c.health.detail : "Non testé";
+          const isHealthy = displayed.health?.ok ?? false;
+          const statusText = displayed.health ? displayed.health.detail : "Non testé";
           const isFixed = ["claude", "codex", "gemini"].includes(c.id);
+          const available = displayed.health?.available === true;
+          const authenticated = displayed.health?.authenticated;
+          const inferenceTested = displayed.health?.inference_tested === true;
+          const failed = displayed.health?.failed === true;
 
           return (
             <div
@@ -119,7 +147,7 @@ export function Council(props: Props): React.ReactElement {
               </div>
 
               <div className="flex items-center gap-1.5 mt-3 pt-1 text-[11px]">
-                {c.health ? (
+                {displayed.health ? (
                   isHealthy ? (
                     <CheckCircle className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                   ) : (
@@ -130,7 +158,7 @@ export function Council(props: Props): React.ReactElement {
                 )}
                 <span
                   className={`truncate ${
-                    c.health
+                    displayed.health
                       ? isHealthy
                         ? "text-emerald-500 font-medium"
                         : "text-rose-500 font-medium"
@@ -141,6 +169,33 @@ export function Council(props: Props): React.ReactElement {
                   {statusText}
                 </span>
               </div>
+              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px]" aria-label={`États de santé ${c.displayName}`}>
+                <span data-health-state="available" className={available ? "text-emerald-500" : "text-[var(--fg-muted)]"}>
+                  {available ? "disponible" : "indisponible"}
+                </span>
+                <span data-health-state="authenticated" className={authenticated === true ? "text-emerald-500" : authenticated === false ? "text-rose-500" : "text-[var(--fg-muted)]"}>
+                  {authenticated === true ? "authentifié" : authenticated === false ? "authentification échouée" : "authentification non vérifiée"}
+                </span>
+                <span data-health-state="inference_tested" className={inferenceTested ? "text-emerald-500" : "text-[var(--fg-muted)]"}>
+                  {inferenceTested ? "inference_tested" : "inférence non testée"}
+                </span>
+                {failed && <span data-health-state="failed" className="text-rose-500">failed</span>}
+              </div>
+              <button
+                type="button"
+                className="btn btn--sm mt-3 inline-flex items-center gap-1.5"
+                disabled={testing === c.id}
+                onClick={() => {
+                  setTesting(c.id);
+                  setTestSummary(null);
+                  void props.onTestOne(c.id).then((result) => {
+                    setTestSummary(`${c.displayName} : ${result.health?.detail ?? "résultat reçu"}`);
+                  }).catch((error: unknown) => setTestSummary(`Test de ${c.displayName} impossible : ${errorMessage(error)}`)).finally(() => setTesting(null));
+                }}
+              >
+                {testing === c.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                {testing === c.id ? "Test en cours…" : "Tester"}
+              </button>
             </div>
           );
         })}

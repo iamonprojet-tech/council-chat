@@ -93,6 +93,42 @@ describe("agentic store", () => {
     assert.equal(evts[2]!.tool_id, null);
   });
 
+  it("le reçu d'approbation survit au passage terminal et au nettoyage de la pause", () => {
+    const r = store.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "m" });
+    store.updateRun(r.id, {
+      status: "needs_confirm",
+      pending: {
+        queue: [{ id: "call-1", name: "github__create_issue", arguments: "{}" }],
+        iteration: 2,
+        total_tool_calls: 1,
+      },
+      confirm_id: "confirm-1",
+      pending_tool_id: "github.create_issue",
+    });
+
+    store.appendApprovalReceipt(r.id, {
+      iteration: 2,
+      tool_id: "github.create_issue",
+      decision: "approved",
+    });
+    store.updateRun(r.id, {
+      status: "done",
+      pending: null,
+      confirm_id: null,
+      pending_tool_id: null,
+    });
+
+    assert.deepEqual(store.getLatestApprovalReceipt(r.id), {
+      run_id: r.id,
+      tool_id: "github.create_issue",
+      decision: "approved",
+    });
+    const terminal = store.getRun(r.id)!;
+    assert.equal(terminal.pending, null);
+    assert.equal(terminal.confirm_id, null);
+    assert.equal(terminal.pending_tool_id, null);
+  });
+
   it("listRuns filtre par user_id, tri desc", () => {
     store.createRun({ user_id: "bibi", conversation_id: "c1", goal: "a", model: "m" });
     store.createRun({ user_id: "autre", conversation_id: "c2", goal: "b", model: "m" });

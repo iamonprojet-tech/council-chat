@@ -1,0 +1,43 @@
+[Unit]
+Description=Boby dedicated rootless Docker daemon (ubuntu user manager only)
+Documentation=file:/home/ubuntu/council-chat/deploy/sandbox/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=notify
+Slice=boby-docker.slice
+Environment=HOME=/home/ubuntu
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+Environment=PATH=/home/ubuntu/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=DOCKER_HOST=unix:///run/user/1000/boby-docker/docker.sock
+Environment=BOBY_DOCKER_SOCKET_PATH=/run/user/1000/boby-docker/docker.sock
+Environment=BOBY_DOCKER_DATA_ROOT=/home/ubuntu/.local/state/boby-docker/data
+Environment=BOBY_DOCKER_EPOCH_FILE=/run/user/1000/boby-docker/epoch.ready
+Environment=BOBY_DOCKER_BIN=/home/ubuntu/bin/docker
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR=/run/user/1000/boby-docker/rootlesskit
+RuntimeDirectory=boby-docker
+RuntimeDirectoryMode=0700
+StateDirectory=boby-docker
+StateDirectoryMode=0700
+ExecStartPre=/usr/bin/rm -f /run/user/1000/boby-docker/epoch.ready
+ExecStartPre=/usr/bin/rm -f /run/user/1000/boby-docker/docker.sock
+ExecStart=/home/ubuntu/bin/dockerd-rootless.sh --config-file=/home/ubuntu/council-chat/deploy/sandbox/boby-docker-daemon.json
+ExecStartPost=/usr/bin/node /home/ubuntu/council-chat/deploy/sandbox/publish-docker-epoch.mjs
+ExecStopPost=/usr/bin/rm -f /run/user/1000/boby-docker/epoch.ready
+Restart=no
+TimeoutStartSec=60s
+TimeoutStopSec=40s
+KillMode=control-group
+SendSIGKILL=yes
+FinalKillSignal=SIGKILL
+Delegate=yes
+NotifyAccess=all
+LimitNOFILE=1048576
+TasksMax=infinity
+
+[Install]
+WantedBy=default.target

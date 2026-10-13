@@ -48,6 +48,9 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   e2b: "dev",
   browser_agent: "automation",
   e2b_sandbox: "dev",
+  git: "dev",
+  gh: "dev",
+  npm: "dev",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -61,6 +64,9 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   e2b: "high",
   browser_agent: "high",
   e2b_sandbox: "high",
+  git: "high",
+  gh: "high",
+  npm: "medium",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -74,6 +80,9 @@ const SERVER_TAGS: Record<string, string[]> = {
   e2b: ["sandbox", "exec", "code", "python", "node", "bash", "firecracker"],
   browser_agent: ["browser", "stagehand", "semantic", "automation", "cloud"],
   e2b_sandbox: ["sandbox", "e2b", "execution", "python", "node", "bash"],
+  git: ["git", "vcs", "commit", "local"],
+  gh: ["github", "pr", "issue", "release", "merge"],
+  npm: ["npm", "test", "scripts", "local"],
 };
 
 // Tools high-impact = requires_confirm forcé au niveau server. Couvre :
@@ -89,10 +98,16 @@ const SERVER_TAGS: Record<string, string[]> = {
 // Granularité per-tool (gmail reads sans confirm) à raffiner en PR suivante
 // quand on aura un PER_TOOL_REQUIRES_CONFIRM map.
 const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
+  filesystem: true,
   e2b: true,
+  e2b_sandbox: true,
   gmail: true,
   github: true,
   playwright: true,
+  git: true,
+  gh: true,
+  npm: true,
+  browser_agent: true,
 };
 
 // Hardening 28-mai M4 — Per-tool override de requires_confirm. Permet de
@@ -104,6 +119,16 @@ const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
 // Stratégie : list explicit des tools 100% read-only de chaque service
 // sensible. Tout ce qui modifie/envoie reste à requires_confirm=true (default).
 const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
+  // Filesystem reads explicitement sans effet. Tout outil inconnu ou mutateur
+  // hérite du serveur fail-closed et exige le juge humain.
+  "filesystem.read_text_file": false,
+  "filesystem.read_multiple_files": false,
+  "filesystem.list_directory": false,
+  "filesystem.list_directory_with_sizes": false,
+  "filesystem.directory_tree": false,
+  "filesystem.search_files": false,
+  "filesystem.get_file_info": false,
+  "filesystem.list_allowed_directories": false,
   // Gmail reads : safe, pas de side-effect.
   "gmail.GMAIL_FETCH_EMAILS": false,
   "gmail.GMAIL_FETCH_MESSAGE_BY_ID": false,
@@ -133,10 +158,16 @@ const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
 // gmail/github n'ont PAS external_write, donc canAutoApprove peut les
 // autoriser en bypass.
 const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "monetary" | "irreversible">> = {
-  e2b: ["external_write"],
+  filesystem: ["external_write"],
+  e2b: ["external_write", "monetary"],
+  e2b_sandbox: ["external_write", "monetary"],
   gmail: ["external_write"],
   github: ["external_write"],
   playwright: ["external_write"],
+  git: ["external_write", "irreversible"],
+  gh: ["external_write"],
+  npm: ["external_write", "irreversible"],
+  browser_agent: ["external_write", "monetary"],
 };
 
 // Tools read-only explicites : on retire `external_write` même si le server
@@ -178,14 +209,53 @@ const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
 // "pending" tant que la clé n'est pas présente dans l'env. La section
 // Agency filtre sur "ready" → ces tools ne seront pas listés à l'IA si la
 // clé manque (anti-halluc : ne pas promettre ce qu'on ne peut pas tenir).
-function installStatusFor(sid: McpServerId): InstallStatus {
-  if (sid === "e2b") return process.env.E2B_API_KEY ? "ready" : "pending";
-  if (sid === "gmail") return process.env.COMPOSIO_GMAIL_MCP_URL ? "ready" : "pending";
-  // github (Composio) : "ready" seulement si l'URL MCP est fournie, sinon l'IA
-  // recevrait des outils github non-connectés qui échouent à l'appel (502) et
-  // gaspillent des itérations. cf review OS spine.
-  if (sid === "github") return process.env.COMPOSIO_GITHUB_MCP_URL ? "ready" : "pending";
-  return "ready";
+function installStatusFor(_sid: McpServerId): InstallStatus {
+  // Un hint statique n'est jamais une preuve de callability. Tous les outils
+  // démarrent PENDING puis seuls les adapters réellement sondés sont promus.
+  return "pending";
+}
+
+const CONNECT_PROVES_CALLABLE = new Set<McpServerId>([
+  "filesystem",
+  "github",
+  "gmail",
+  "boby_local",
+]);
+
+export function demoteBuiltinServerEntries(sid: McpServerId): number {
+  const result = db.prepare(
+    "UPDATE tools_registry SET install_status='pending', last_seen=? WHERE source='builtin' AND server_id=?",
+  ).run(new Date().toISOString(), sid);
+  return Number(result.changes);
+}
+
+function shouldAttemptAdapterConnect(sid: McpServerId): boolean {
+  if (sid === "tavily") return Boolean(process.env.TAVILY_API_KEY);
+  if (sid === "perplexity") return Boolean(process.env.PERPLEXITY_API_KEY);
+  if (sid === "e2b" || sid === "e2b_sandbox") return Boolean(process.env.E2B_API_KEY);
+  if (sid === "gmail") return Boolean(process.env.COMPOSIO_GMAIL_MCP_URL);
+  if (sid === "github") return Boolean(process.env.COMPOSIO_GITHUB_MCP_URL);
+  if (sid === "boby_local") return Boolean(process.env.BOBY_LOCAL_VLLM_URL);
+  if (sid === "browser_agent") {
+    return Boolean(process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_PROJECT_ID);
+  }
+  return true;
+}
+
+export function bootstrapServerPolicy(sid: McpServerId): {
+  requiresConfirm: boolean;
+  extraCapabilities: Array<"external_write" | "monetary" | "irreversible">;
+  initialInstallStatus: InstallStatus;
+  connectProvesCallable: boolean;
+  shouldAttemptConnect: boolean;
+} {
+  return {
+    requiresConfirm: SERVER_REQUIRES_CONFIRM[sid] ?? false,
+    extraCapabilities: [...(SERVER_EXTRA_CAPABILITIES[sid] ?? [])],
+    initialInstallStatus: installStatusFor(sid),
+    connectProvesCallable: CONNECT_PROVES_CALLABLE.has(sid),
+    shouldAttemptConnect: shouldAttemptAdapterConnect(sid),
+  };
 }
 
 let bootstrapped = false;
@@ -195,24 +265,22 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     return { count: 0, servers: [] };
   }
   bootstrapped = true;
-  // Hardening 28-mai — Async connect en background pour récupérer la VRAIE
-  // liste de tools (au lieu du defaultToolsHint qui est conservateur, ex.
-  // Composio Gmail = 11 hint vs 60+ live). Le connect peut prendre 1-3s par
-  // adapter ; on lance en parallèle et on re-upsert quand chacun finit.
-  // Sync upsert d'abord avec le hint (rétro-compat), puis async refresh.
-  void asyncRefreshAdaptersFromLive();
+  // Toute preuve READY d'un démarrage précédent est révoquée d'abord. Les
+  // outils live disparus du hint resteraient sinon faussement callables en DB.
   let count = 0;
   const servers: McpServerId[] = [];
   for (const sid of listKnownServers()) {
+    demoteBuiltinServerEntries(sid);
     const adapter = getAdapter(sid);
     if (!adapter) continue;
     servers.push(sid);
     const category = SERVER_CATEGORY[sid] ?? "dev";
     const risk = SERVER_RISK[sid] ?? "low";
     const tags = SERVER_TAGS[sid] ?? [];
-    const serverRequiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
-    const installStatus = installStatusFor(sid);
-    const serverExtraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
+    const policy = bootstrapServerPolicy(sid);
+    const serverRequiresConfirm = policy.requiresConfirm;
+    const installStatus = policy.initialInstallStatus;
+    const serverExtraCaps = policy.extraCapabilities;
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
@@ -244,6 +312,8 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
       count++;
     }
   }
+  // La promotion ne commence qu'après la démotion + synchronisation complète.
+  void asyncRefreshAdaptersFromLive();
   return { count, servers };
 }
 
@@ -254,21 +324,27 @@ export function _resetBootstrapForTest(): void {
 // Async refresh : pour chaque adapter qui a un install_status="ready" (creds
 // présents), connect() puis re-upsert tools_registry avec la VRAIE liste.
 // Couvre le gap defaultToolsHint vs live (ex: Composio Gmail 11 vs 60+ tools).
-// Best-effort : si un connect fail, on garde le hint.
+// Best-effort : si un connect fail, le serveur reste honnêtement PENDING.
 async function asyncRefreshAdaptersFromLive(): Promise<void> {
   for (const sid of listKnownServers()) {
     const adapter = getAdapter(sid);
     if (!adapter) continue;
-    if (installStatusFor(sid) !== "ready") continue; // skip si pas de creds
+    const policy = bootstrapServerPolicy(sid);
+    if (!policy.shouldAttemptConnect) continue;
     try {
       const c = await adapter.connect({});
       if (!c.ok) continue;
+      // Tavily/Perplexity/E2B connect() ne vérifient que la présence d'une clé :
+      // ce n'est pas une sonde fournisseur. Ils restent PENDING jusqu'à une
+      // vérification live explicite, donc ne sont pas proposés aux IA.
+      if (!policy.connectProvesCallable) continue;
       const liveTools = adapter.listTools();
+      if (liveTools.length === 0) continue;
       const category = SERVER_CATEGORY[sid] ?? "dev";
       const risk = SERVER_RISK[sid] ?? "low";
       const tags = SERVER_TAGS[sid] ?? [];
-      const serverRequiresConfirm = SERVER_REQUIRES_CONFIRM[sid] ?? false;
-      const serverExtraCaps = SERVER_EXTRA_CAPABILITIES[sid] ?? [];
+      const serverRequiresConfirm = policy.requiresConfirm;
+      const serverExtraCaps = policy.extraCapabilities;
       for (const tool of liveTools) {
         const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
         const perToolConfirm = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)

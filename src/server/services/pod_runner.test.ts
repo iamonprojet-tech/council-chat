@@ -56,3 +56,59 @@ describe("PodRunner — exécution locale via sshBin=bash", () => {
     assert.ok(code !== null || signal !== null);
   });
 });
+
+// Régression SIGKILL de secours (audit 2026-08-21).
+//
+// `cancel()` envoie SIGTERM puis, 5 s plus tard, un SIGKILL de secours. Ce
+// second envoi était gardé par `if (!child.killed)` — or `child.killed` passe à
+// true dès l'ENVOI du SIGTERM, jamais à la mort du processus. La branche était
+// donc morte : un enfant qui ignore SIGTERM survivait indéfiniment.
+//
+// Le test passe par le vrai chemin (spawnSsh -> spawnAndWrap -> cancel) grâce à
+// la couture `sshBin`, en lui donnant un faux ssh qui ignore SIGTERM.
+describe("PodRunner — SIGKILL de secours", () => {
+  it("tue un enfant qui ignore SIGTERM", async () => {
+    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+
+    const dir = mkdtempSync(join(tmpdir(), "boby-sigkill-"));
+    const fauxSsh = join(dir, "faux-ssh");
+    // Un seul processus, sans enfant : SIGTERM ignoré, seul SIGKILL le termine.
+    // Il annonce « PRET » une fois son handler posé — pas de sleep arbitraire,
+    // sinon le test dépendrait de la charge de la machine.
+    writeFileSync(
+      fauxSsh,
+      `#!${process.execPath}\n`
+        + `process.on("SIGTERM", () => {});\n`
+        + `process.stdout.write("PRET\\n");\n`
+        + `setInterval(() => {}, 1000);\n`,
+      { mode: 0o755 },
+    );
+    try {
+      // killGraceMs court : la règle maison est « unitaires < 200 ms » (AGENTS.md).
+      const runner = new PodRunner({ sshAlias: "ignored", sshBin: fauxSsh, killGraceMs: 60 });
+      const handle = runner.trainSft();
+      for await (const ligne of handle.stream()) {
+        if (ligne.includes("PRET")) break;
+      }
+      handle.cancel();
+      const issue = await Promise.race([
+        handle.wait(),
+        new Promise<{ signal: NodeJS.Signals | null }>((r) =>
+          setTimeout(() => r({ signal: null }), 3_000),
+        ),
+      ]);
+      if (issue.signal !== "SIGKILL" && handle.pid) {
+        try { process.kill(handle.pid, "SIGKILL"); } catch { /* déjà mort */ }
+      }
+      assert.equal(
+        issue.signal,
+        "SIGKILL",
+        "l'enfant a survécu au SIGTERM sans recevoir le SIGKILL de secours",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

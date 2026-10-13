@@ -1,0 +1,31 @@
+[Unit]
+Description=Durable observation of a Boby Docker monitor failure
+Conflicts=boby.service
+After=boby-docker-monitor.service boby.service
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SETGID CAP_SETUID
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_SETGID CAP_SETUID
+UMask=0077
+ExecStart=/usr/bin/node --jitless /usr/local/libexec/boby/boby-docker-monitor-failure.mjs
+StateDirectory=boby-docker-monitor-failures
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=-/run/boby-docker -/run/boby-docker-ready
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+LimitCORE=0
+UnsetEnvironment=BOBY_DOCKER_MONITOR_FAILURE_TEST BOBY_DOCKER_MONITOR_FAILURE_ROOT BOBY_DOCKER_MONITOR_FAILURE_APP_UNIT BOBY_DOCKER_MONITOR_FAILURE_DOCKER_UNIT BOBY_DOCKER_MONITOR_FAILURE_SYSTEMCTL_BIN BOBY_DOCKER_MONITOR_FAILURE_BOOT_ID_FILE BOBY_DOCKER_MONITOR_FAILURE_EPOCH_FILE BOBY_DOCKER_MONITOR_FAILURE_ATTESTATION_FILE BOBY_DOCKER_MONITOR_FAILURE_RUNTIME_UID BOBY_DOCKER_MONITOR_FAILURE_RUNTIME_GID BOBY_DOCKER_MONITOR_FAILURE_CONTROL_UID BOBY_DOCKER_MONITOR_FAILURE_CONTROL_GID

@@ -12,8 +12,10 @@ import {
   buildAgentForJob,
   buildClaudeAgent,
   buildClaudeAgentSandboxed,
+  buildClaudeReviewerSandboxed,
   buildCodexAgent,
   buildCodexAgentSandboxed,
+  buildCodexReviewerSandboxed,
   buildStubAgent,
   extractUserPrompt,
 } from "./agent-builder.ts";
@@ -76,13 +78,85 @@ describe("buildCodexAgentSandboxed", () => {
     assert.match(script, /\s-\s*$/);
   });
 
-  it("modèle : défaut gpt-5.6-sol, configurable via BOBY_SANDBOX_CODEX_MODEL, rejette un charset invalide", () => {
-    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.6-sol' -/);
+  it("modèle : défaut gpt-6-astra, configurable via BOBY_SANDBOX_CODEX_MODEL, rejette un charset invalide", () => {
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-6-astra' -/);
     process.env.BOBY_SANDBOX_CODEX_MODEL = "gpt-5.4-mini";
     assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.4-mini' -/);
     // Charset dangereux (espace/quote) → fallback sûr (jamais d'injection shell).
     process.env.BOBY_SANDBOX_CODEX_MODEL = "evil'; rm -rf /";
-    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-5\.6-sol' -/);
+    assert.match(buildCodexAgentSandboxed({ id: "j", intent: "x" }).args[1], /-m 'gpt-6-astra' -/);
+  });
+});
+
+describe("contre-revues read-only", () => {
+  const SAVED = [
+    "BOBY_SANDBOX_CODEX_MODEL",
+    "BOBY_CODEX_MODEL",
+    "BOBY_CODEX_TIMEOUT_MS",
+    "BOBY_CLAUDE_MODEL",
+    "BOBY_CLAUDE_TIMEOUT_MS",
+  ];
+  let saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    saved = {};
+    for (const k of SAVED) { saved[k] = process.env[k]; delete process.env[k]; }
+  });
+  afterEach(() => {
+    for (const k of SAVED) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  });
+
+  it("le prompt de revue impose la lecture seule et porte l'ID tronqué", () => {
+    const job = { id: "0123456789abcdef", intent: "vérifie hello.py" };
+    for (const build of [buildClaudeReviewerSandboxed, buildCodexReviewerSandboxed]) {
+      const o = build(job);
+      const prompt = o.stdin ?? "";
+      assert.match(prompt, /juge technique indépendant/);
+      assert.match(prompt, /Review ID : 01234567$/m);
+      assert.ok(!prompt.includes("0123456789abcdef"), "l'ID complet ne doit pas fuiter");
+      assert.match(prompt, /lecture seule ; ne modifie, ne crée et ne supprime aucun fichier/);
+      assert.match(prompt, /uniquement le worktree courant \/workspace/);
+      assert.match(prompt, /n'exécute aucune action réseau, publication ou déploiement\./);
+      // La mission utilisateur reste en fin de prompt, jamais en argv.
+      assert.match(prompt, /Mission de revue :\nvérifie hello\.py$/);
+      assert.ok(!o.args.some((a) => a.includes("hello.py")));
+      assert.equal(o.env?.HOME, "/tmp/agent-home");
+      assert.equal(o.env?.BOBY_JOB_ID, "0123456789abcdef");
+      assert.equal(o.command, "bash");
+    }
+  });
+
+  it("Claude revue : mode plan, jamais acceptEdits, modèle optionnel", () => {
+    const o = buildClaudeReviewerSandboxed({ id: "j1", intent: "x" });
+    assert.deepEqual(
+      [...o.args],
+      ["-c", 'mkdir -p "$HOME" && exec claude "$@"', "bash", "--print", "--permission-mode", "plan"],
+    );
+    assert.equal(o.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
+    assert.equal(o.timeoutMs, 10 * 60_000);
+
+    process.env.BOBY_CLAUDE_MODEL = "opus-review";
+    process.env.BOBY_CLAUDE_TIMEOUT_MS = "1234";
+    const tuned = buildClaudeReviewerSandboxed({ id: "j1", intent: "x" });
+    assert.deepEqual([...tuned.args].slice(-2), ["--model", "opus-review"]);
+    assert.equal(tuned.timeoutMs, 1234);
+  });
+
+  it("Codex revue : sandbox read-only côté CLI et modèle assaini", () => {
+    const o = buildCodexReviewerSandboxed({ id: "j1", intent: "x" });
+    assert.equal(o.args[0], "-c");
+    const script = o.args[1];
+    assert.match(script, /exec codex exec --sandbox read-only/);
+    assert.ok(!script.includes("--dangerously-bypass-approvals-and-sandbox"));
+    assert.match(script, /--ignore-user-config --skip-git-repo-check/);
+    assert.match(script, /model_providers\.gw\.base_url=\\"\$OPENAI_BASE_URL\/v1\\"/);
+    assert.match(script, /-m 'gpt-6-astra' -$/);
+    assert.equal(o.timeoutMs, 10 * 60_000);
+
+    process.env.BOBY_SANDBOX_CODEX_MODEL = "evil'; rm -rf /";
+    process.env.BOBY_CODEX_TIMEOUT_MS = "4321";
+    const tuned = buildCodexReviewerSandboxed({ id: "j1", intent: "x" });
+    assert.match(tuned.args[1], /-m 'gpt-6-astra' -$/);
+    assert.equal(tuned.timeoutMs, 4321);
   });
 });
 
@@ -153,6 +227,7 @@ describe("buildStubAgent", () => {
     assert.match(opts.args[1] as string, /boby-task\.md/);
     assert.equal(opts.env?.BOBY_JOB_ID, "abc-123");
     assert.equal(opts.env?.BOBY_INTENT_JSON, '"hello"');
+    assert.equal(opts.trustedStub, true);
   });
 
   it("has a finite timeout (no surprise hang)", () => {

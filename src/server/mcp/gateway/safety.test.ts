@@ -62,6 +62,46 @@ test("safety: deny pour pattern dangereux /etc/passwd", () => {
   assert.match(d.reason, /system config path/);
 });
 
+test("safety: autorise une balise script écrite dans un fichier HTML du projet", () => {
+  const d = safetyVerdict(
+    req({
+      server: "filesystem",
+      tool: "filesystem.write_file",
+      args: {
+        path: "/var/lib/boby/projects/demo/repo/index.html",
+        content: '<script type="module" src="./src/main.js"></script>',
+      },
+    }),
+    ctx({ grantedScopes: ["fs:read", "fs:write"], requiredScopes: ["fs:read", "fs:write"] }),
+  );
+  assert.equal(d.allow, true);
+});
+
+test("safety: bloque toujours une balise script sur les serveurs navigateur", () => {
+  for (const server of ["playwright", "browser_agent"] as const) {
+    const d = safetyVerdict(
+      req({
+        server,
+        tool: `${server}.act`,
+        args: { value: '<script src="https://evil.example/x.js"></script>' },
+      }),
+      ctx(),
+    );
+    assert.equal(d.allow, false, `${server} doit conserver le blocage XSS`);
+    assert.match(d.reason, /script tag injection/);
+    assert.equal(d.severity, "critical");
+  }
+});
+
+test("safety: les protections globales restent actives sur filesystem", () => {
+  const d = safetyVerdict(
+    req({ server: "filesystem", tool: "filesystem.write_file", args: { path: "/etc/passwd", content: "x" } }),
+    ctx({ grantedScopes: ["fs:read", "fs:write"], requiredScopes: ["fs:read", "fs:write"] }),
+  );
+  assert.equal(d.allow, false);
+  assert.match(d.reason, /system config path/);
+});
+
 test("safety: deny pour path traversal", () => {
   const d = safetyVerdict(req({ args: { file: "../../../etc/shadow" } }), ctx());
   assert.equal(d.allow, false);

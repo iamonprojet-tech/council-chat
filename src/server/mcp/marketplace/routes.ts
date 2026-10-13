@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { listSnapshotEntries, findSnapshotEntry } from "./snapshot.ts";
 import { installFromSnapshot } from "./install.ts";
 import { getSetting } from "../../db.ts";
+import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "../external/kill_switch.ts";
 
 function isMarketplaceEnabled(): boolean {
   const s = getSetting("mcp.marketplace.enabled");
@@ -46,6 +47,9 @@ export function registerMcpMarketplaceRoutes(app: FastifyInstance): void {
     async (req: FastifyRequest, reply: FastifyReply) => {
       if (!isMarketplaceEnabled()) {
         return reply.code(503).send({ ok: false, error: "mcp marketplace désactivé" });
+      }
+      if (!mcpExternalRoutesEnabled()) {
+        return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
       }
       const id = (req.params as { id?: string }).id ?? "";
       const body = (req.body ?? {}) as { args?: Record<string, string> };

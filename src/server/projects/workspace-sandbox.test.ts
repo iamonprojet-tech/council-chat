@@ -170,6 +170,22 @@ describe("isWorkspaceSandboxReady — gate runtime", () => {
     // En CI : daemon down OU rootless absent → ready=false.
     assert.equal(isWorkspaceSandboxReady(), false);
   });
+
+  it("l'exception test exige un daemon build explicite et refuse le runtime Boby", () => {
+    const host = "unix:///run/user/1000/boby-build-test/gate/docker.sock";
+    assert.equal(_internals.isExplicitTestWorkspaceSandboxWired({
+      NODE_ENV: "test",
+      DOCKER_HOST: host,
+      BOBY_BUILD_DOCKER_HOST: host,
+      BOBY_TEST_WORKSPACE_SANDBOX: "1",
+    }), true);
+    assert.equal(_internals.isExplicitTestWorkspaceSandboxWired({
+      NODE_ENV: "test",
+      DOCKER_HOST: "unix:///run/user/1000/boby-docker/runtime/docker.sock",
+      BOBY_BUILD_DOCKER_HOST: "unix:///run/user/1000/boby-docker/runtime/docker.sock",
+      BOBY_TEST_WORKSPACE_SANDBOX: "1",
+    }), false);
+  });
 });
 
 describe("PR5 fix 1 — Docker timeout via --cidfile + docker kill", () => {
@@ -194,12 +210,23 @@ describe("PR5 fix 1 — Docker timeout via --cidfile + docker kill", () => {
 
 describe("PR5 fix 1 — runDocker cleanup garanti (cidfile dir tmp 0700)", () => {
   it("retourne SandboxRunResult ok=false + stderr='spawn error' quand docker absent", async () => {
-    // En CI sans docker dans PATH : spawn fail → on doit recevoir un
-    // résultat propre + cleanup du cidfile dir.
-    const r = await _internals.runDocker(["run", "--rm", "image:tag"], 5_000);
-    assert.equal(typeof r.ok, "boolean");
-    assert.equal(typeof r.durationMs, "number");
-    // Le runner doit toujours résoudre, jamais hang/throw.
+    // Une vraie erreur ENOENT au lancement, distincte d'un daemon inaccessible.
+    const previousPath = process.env.PATH;
+    const previousDockerHost = process.env.DOCKER_HOST;
+    const emptyPath = mkdtempSync(join(TMP, "empty-path-"));
+    process.env.PATH = emptyPath;
+    process.env.DOCKER_HOST = `unix://${join(TMP, "docker-unavailable.sock")}`;
+    try {
+      const r = await _internals.runDocker(["run", "--rm", "image:tag"], 5_000);
+      assert.equal(r.ok, false); assert.equal(r.exitCode, null);
+      assert.equal(r.timedOut, false); assert.equal(r.cancelled, false);
+      assert.equal(r.outputObserverFailed, false); assert.match(r.stderr, /docker spawn error:.*ENOENT/);
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      if (previousDockerHost === undefined) delete process.env.DOCKER_HOST;
+      else process.env.DOCKER_HOST = previousDockerHost;
+    }
   });
 });
 
@@ -276,5 +303,76 @@ describe("PR6 — image non-root par défaut + override rootless explicite", () 
     assert.ok(args.includes("--security-opt=no-new-privileges"));
     assert.ok(args.includes("--read-only"));
     assert.ok(args.includes("--network=none"));
+  });
+});
+
+// MISSION-10 — la porte de la cage de vérification.
+//
+// Elle refusait TOUT socket contenant `/boby-docker/`, par simple sous-chaîne.
+// Or `sandbox_lifecycle` EXIGE ce segment : les deux gardes s'excluaient, et
+// aucun serveur Boby ne pouvait armer à la fois la frontière du cycle de vie et
+// la cage. Le prédicat est désormais aligné sur celui, déjà éprouvé, que
+// `scripts/test-runner-env.mjs` utilise pour ses suites LIVE : forme complète,
+// nonce obligatoire, runtime et sockets partagés rejetés explicitement.
+describe("MISSION-10 — porte de la cage de vérification", () => {
+  const UID = process.getuid?.() ?? 1000;
+  const NONCE = "a".repeat(32);
+  const BUILD = `unix:///run/user/${UID}/boby-build-test/${NONCE}/docker.sock`;
+  const LIVE = `unix:///run/user/${UID}/boby-build-test/${NONCE}/boby-docker/docker.sock`;
+
+  it("reconnaît les deux endpoints éphémères, et EUX SEULS", async () => {
+    const { _internals } = await import("./workspace-sandbox.ts");
+    const f = _internals.endpointTestEphemere;
+    assert.equal(f(BUILD), "build");
+    assert.equal(f(LIVE), "live", "le socket LIVE du daemon éphémère doit être accepté");
+
+    // Tout ce qui n'est pas un endpoint éphémère nommé par nonce est refusé.
+    for (const refuse of [
+      `unix:///run/user/${UID}/boby-docker/docker.sock`, // daemon de RUNTIME Boby
+      `unix:///run/user/${UID}/docker.sock`,             // socket utilisateur partagé
+      "unix:///var/run/docker.sock",                     // socket système
+      "unix:///run/docker.sock",
+      `unix:///run/user/${UID}/boby-build-test/docker.sock`,        // sans nonce
+      `unix:///run/user/${UID}/boby-build-test/${NONCE}/autre.sock`, // mauvais nom
+      "tcp://127.0.0.1:2375",
+      "",
+    ]) {
+      assert.equal(f(refuse), null, `endpoint accepté à tort : ${refuse}`);
+    }
+  });
+
+  it("exige que l'endpoint soit DÉCLARÉ par la variable qui lui correspond", async () => {
+    const { _internals } = await import("./workspace-sandbox.ts");
+    const g = _internals.isExplicitTestWorkspaceSandboxWired;
+    const base = { NODE_ENV: "test", BOBY_TEST_WORKSPACE_SANDBOX: "1" };
+
+    assert.equal(g({ ...base, DOCKER_HOST: LIVE, BOBY_SANDBOX_TEST_DOCKER_HOST: LIVE }), true);
+    assert.equal(g({ ...base, DOCKER_HOST: BUILD, BOBY_BUILD_DOCKER_HOST: BUILD }), true);
+
+    // Bonne forme mais non déclarée : refusé. On n'arme jamais la cage sur un
+    // DOCKER_HOST qui se trouverait ressembler à un endpoint de test.
+    assert.equal(g({ ...base, DOCKER_HOST: LIVE }), false);
+    assert.equal(g({ ...base, DOCKER_HOST: LIVE, BOBY_BUILD_DOCKER_HOST: LIVE }), false,
+      "le socket LIVE doit être déclaré par SA variable, pas par celle du build");
+
+    // Le verrou NODE_ENV reste entier : la production n'est jamais concernée.
+    assert.equal(
+      g({ NODE_ENV: "production", BOBY_TEST_WORKSPACE_SANDBOX: "1", DOCKER_HOST: LIVE, BOBY_SANDBOX_TEST_DOCKER_HOST: LIVE }),
+      false,
+      "NODE_ENV=production ne doit JAMAIS armer la cage de test",
+    );
+    assert.equal(g({ NODE_ENV: "test", DOCKER_HOST: LIVE, BOBY_SANDBOX_TEST_DOCKER_HOST: LIVE }), false,
+      "sans opt-in explicite BOBY_TEST_WORKSPACE_SANDBOX, la cage reste fermée");
+  });
+
+  it("un patch est NON VÉRIFIÉ par défaut : le silence ne vaut pas validation", async () => {
+    const { createPatchProposal, createProject } = await import("../db.ts");
+    const projet = createProject("verif-defaut", join(TMP, "projects", "verif-defaut"));
+    const sans = createPatchProposal({ projectId: projet.id, title: "sans", diffText: "d" });
+    assert.equal(sans.verification, "unverified");
+    const vert = createPatchProposal({
+      projectId: projet.id, title: "vert", diffText: "d", verification: "verified",
+    });
+    assert.equal(vert.verification, "verified");
   });
 });

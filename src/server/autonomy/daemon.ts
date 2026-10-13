@@ -23,6 +23,7 @@ import { scanHealth } from "./scanners/health.ts";
 import { scanLogs } from "./scanners/logs.ts";
 import { scanPrs } from "./scanners/prs.ts";
 import type { CycleReport, DaemonStatus, Signal, SuggestedStep } from "./types.ts";
+import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 
 const DEFAULT_INTERVAL_S = 300;
 const NOTIF_RATE_LIMIT_MS = 60 * 60 * 1000;
@@ -78,7 +79,16 @@ function notRateLimited(dedupKey: string): boolean {
   return Date.now() - last >= NOTIF_RATE_LIMIT_MS;
 }
 
-async function createProposalFromSignal(signal: Signal): Promise<string | null> {
+export function unavailableToolsForSignal(signal: Signal): string[] {
+  return signal.suggested_workflow.steps.flatMap((step) => {
+    const entry = getEntry(step.tool_id);
+    return entry && isToolSelectableForAgents(entry)
+      ? []
+      : [`${step.tool_id} (${entry?.install_status ?? "absent"})`];
+  });
+}
+
+export async function createProposalFromSignal(signal: Signal): Promise<string | null> {
   // Garde-fou : un signal SANS step exécutable ne doit pas créer un workflow
   // vide (no-op) — ça polluait le panneau Propositions avec des cartes inactionnables.
   if (signal.suggested_workflow.steps.length === 0) {
@@ -86,13 +96,10 @@ async function createProposalFromSignal(signal: Signal): Promise<string | null> 
     return null;
   }
 
-  // Validation : tous les tool_id existent.
-  const missing: string[] = [];
-  for (const s of signal.suggested_workflow.steps) {
-    if (!getEntry(s.tool_id)) missing.push(s.tool_id);
-  }
-  if (missing.length > 0) {
-    log("event", { msg: "autonomy.proposal.missing_tools", dedup: signal.dedupKey, missing });
+  // Validation fail-closed : un tool seulement catalogué ne suffit pas.
+  const unavailable = unavailableToolsForSignal(signal);
+  if (unavailable.length > 0) {
+    log("event", { msg: "autonomy.proposal.unavailable_tools", dedup: signal.dedupKey, unavailable });
     return null;
   }
 

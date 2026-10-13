@@ -7,12 +7,14 @@ import { dirname, resolve } from "node:path";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { redactDeep } from "./redact.ts";
 import { getAuditKey, hmacEventHash } from "./audit_key.ts";
+import { applyContinuityMigrations } from "./continuity/migration.ts";
+import { dataPath } from "./data_root.ts";
 
 // BOBY_DB_PATH permet aux tests (et à un éventuel processus isolé) de
 // pointer une autre base SQLite sans toucher data/council.sqlite.
-const DB_PATH = process.env.BOBY_DB_PATH
+export const DB_PATH = process.env.BOBY_DB_PATH
   ? resolve(process.env.BOBY_DB_PATH)
-  : resolve(process.cwd(), "data/council.sqlite");
+  : dataPath("council.sqlite");
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
@@ -43,6 +45,7 @@ db.exec(`
     created_at      TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at, conversation_id);
 
   CREATE TABLE IF NOT EXISTS work_orders (
     id              TEXT PRIMARY KEY,
@@ -189,6 +192,19 @@ try {
 // Scope idempotency-keys par route + session (audit Codex v0.2.0).
 try { db.exec("ALTER TABLE client_commands ADD COLUMN route TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE client_commands ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"); } catch { /* déjà là */ }
+// `session_id` a d'abord stocké la valeur BRUTE du cookie de session ; elle est
+// désormais une empreinte `auditSid` (16 hexa). Les lignes au format d'avant ne
+// pourraient plus égaler l'empreinte d'une session légitime : un rejeu de clé
+// d'idempotence y répondrait « conflit » (409) au lieu de rendre la réponse mise
+// en cache. Elles expirent seules en 24 h, mais on ne laisse pas 24 h de 409
+// possibles — ni le secret au repos une minute de plus — pour une table dont
+// c'est le seul rôle. Purge idempotente, strictement réductrice : ces lignes
+// n'accordent rien, elles ne servent qu'à répondre à un rejeu.
+try {
+  db.exec(
+    "DELETE FROM client_commands WHERE session_id != '' AND session_id NOT GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'",
+  );
+} catch { /* table absente au tout premier boot */ }
 try { db.exec("ALTER TABLE client_commands ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'"); } catch { /* déjà là */ }
 
 // --- v0.2.X : projets persistants ------------------------------------------
@@ -329,6 +345,11 @@ try {
 /** True si SQLite a FTS5 (et donc memory_items_fts est utilisable). */
 export function isMemoryFtsAvailable(): boolean {
   return memoryFtsAvailable;
+}
+
+/** Injection déterministe des tests du fallback LIKE (aucun appel produit). */
+export function _setMemoryFtsAvailableForTest(available: boolean): void {
+  memoryFtsAvailable = available;
 }
 
 // --- Push subscriptions (Web Push API) ------------------------------------
@@ -732,6 +753,11 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_agentic_run_events_run ON agentic_run_events(run_id, seq);
 `);
+// Preserve historical rows; an unpinned legacy run cannot silently resume.
+if (!(db.prepare("PRAGMA table_info(agentic_runs)").all() as Array<{ name: string }>).some(c => c.name === "driver_identity_json")) {
+  db.exec("ALTER TABLE agentic_runs ADD COLUMN driver_identity_json TEXT");
+}
+
 
 // engine_runs (boby builder) — un run du MOTEUR multi-IA générique : un objectif
 // orchestré en 4 phases (plan council → exécution agent → revue council →
@@ -748,6 +774,7 @@ db.exec(`
     workflow_plan_id   TEXT,                            -- plan structuré du council (Phase1)
     agentic_run_id     TEXT,                            -- run boucle agentique (Phase2)
     patch_proposal_id  TEXT,                            -- patch livré (Phase4)
+    access_mode        TEXT NOT NULL DEFAULT 'WRITE',   -- READ_ONLY|WRITE
     test_mode          INTEGER NOT NULL DEFAULT 0,
     error              TEXT,
     created_at         TEXT NOT NULL,
@@ -761,7 +788,41 @@ db.exec(`
 // PR#3 (cerveau) — confirm_id : ref vers tools_pending_confirm quand un run est
 // en pause d'approbation de plan (status='awaiting_plan_approval'). Migration
 // idempotente (colonne ajoutée a posteriori, pattern workflows.payload_sha256).
+// MISSION-10 : un patch exportable doit dire s'il a été TESTÉ. Sans cette
+// colonne, « testé vert » et « jamais testé » sortaient identiques de la base.
+// Défaut `unverified` : l'historique est repris comme non vérifié, ce qui est
+// la vérité — aucun patch antérieur n'a jamais été produit avec la cage armée.
 try { db.exec("ALTER TABLE engine_runs ADD COLUMN confirm_id TEXT"); } catch { /* déjà là */ }
+try { db.exec("ALTER TABLE engine_runs ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'WRITE'"); } catch { /* déjà là */ }
+// SELF_EVOLUTION_INTAKE_V1 — mode : intention persistée de la mission, pour
+// distinguer une évolution ('evolution') d'un auto-audit ('audit') alors que
+// les deux ciblent le même clone boby-self. 'engine' = run générique (legacy).
+// FAIL-CLOSED (cross-review) : seule « colonne déjà présente » est tolérée ;
+// toute autre erreur SQLite (base verrouillée, table absente, contrainte…) est
+// relancée telle quelle et interrompt le démarrage, plutôt que de continuer
+// avec un schéma que le store va aussitôt lire/écrire.
+export function migrateAddColumn(sql: string, column: string): void {
+  try {
+    db.exec(sql);
+  } catch (e) {
+    if (e instanceof Error && e.message === `duplicate column name: ${column}`) return;
+    throw e;
+  }
+}
+migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'engine'", "mode");
+// Revue indépendante (MEDIUM `migration-fail-open`) : un `catch` nu acceptait
+// silencieusement N'IMPORTE QUEL échec d'ALTER — base en lecture seule, disque
+// plein, corruption — et laissait démarrer sur l'ancien schéma ; `createPatchProposal()`
+// échouait alors bien plus loin, sans rapport apparent. `migrateAddColumn` ne
+// tolère QUE la colonne déjà présente et relaie tout le reste.
+migrateAddColumn(
+  "ALTER TABLE patch_proposals ADD COLUMN verification TEXT NOT NULL DEFAULT 'unverified'",
+  "verification",
+);
+
+// V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
+// racine mission canonique référencée par toutes les tables d'extension.
+applyContinuityMigrations(db);
 
 // ---------------------------------------------------------------------------
 // Types du modèle
@@ -940,6 +1001,18 @@ export function updateConversation(
   return info.changes > 0;
 }
 
+/**
+ * Lie une conversation « nouveau projet automatique » au projet effectivement
+ * provisionné. CAS one-shot : jamais de retarget d'une conversation existante.
+ */
+export function bindConversationProjectIfUnset(id: string, projectId: string): boolean {
+  const info = db.prepare(
+    "UPDATE conversations SET project_id=?, updated_at=? WHERE id=? AND project_id IS NULL",
+  ).run(projectId, now(), id);
+  if (info.changes > 0) return true;
+  return getConversation(id)?.project_id === projectId;
+}
+
 
 // --- Projets -----------------------------------------------------------
 export function createProject(
@@ -983,10 +1056,15 @@ export function listProjectSlugs(): string[] {
   return rows.map((r) => r.slug);
 }
 
-export function listProjects(includeArchived = false): Project[] {
-  const sql = includeArchived
+export type ProjectListScope = "active" | "archived" | "all";
+
+export function listProjects(scope: ProjectListScope | boolean = "active"): Project[] {
+  const normalized = scope === true ? "all" : scope === false ? "active" : scope;
+  const sql = normalized === "all"
     ? "SELECT * FROM projects ORDER BY updated_at DESC"
-    : "SELECT * FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC";
+    : normalized === "archived"
+      ? "SELECT * FROM projects WHERE archived_at IS NOT NULL ORDER BY updated_at DESC"
+      : "SELECT * FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC";
   return db.prepare(sql).all() as unknown as Project[];
 }
 
@@ -1053,8 +1131,13 @@ export function reconcileOrphanWorkOrderConversations(): number {
 }
 
 export function archiveProject(id: string): boolean {
-  const r = db.prepare("UPDATE projects SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
-    .run(now(), id);
+  return setProjectArchived(id, true);
+}
+
+/** Archive ou restaure sans supprimer le projet ni ses artefacts. */
+export function setProjectArchived(id: string, archived: boolean): boolean {
+  const r = db.prepare("UPDATE projects SET archived_at = ?, updated_at = ? WHERE id = ?")
+    .run(archived ? now() : null, now(), id);
   return (r.changes ?? 0) === 1;
 }
 
@@ -1099,6 +1182,8 @@ export interface PatchProposal {
   base_ref: string | null;
   author: string;
   status: "pending" | "approved" | "rejected";
+  /** Le travail a-t-il été VÉRIFIÉ ? `verified` exige une exécution de test réelle et verte. */
+  verification: "verified" | "unverified" | "failed";
   created_at: string;
   decided_at: string | null;
   decision_reason: string | null;
@@ -1110,6 +1195,7 @@ export function createPatchProposal(input: {
   diffText: string;
   baseRef?: string | null;
   author?: string;
+  verification?: "verified" | "unverified" | "failed";
 }): PatchProposal {
   const row: PatchProposal = {
     id: randomUUID(),
@@ -1119,15 +1205,17 @@ export function createPatchProposal(input: {
     base_ref: input.baseRef ?? null,
     author: input.author ?? "agent",
     status: "pending",
+    // Fail-closed : sans preuve explicite de vérification, le patch est NON VÉRIFIÉ.
+    verification: input.verification ?? "unverified",
     created_at: now(),
     decided_at: null,
     decision_reason: null,
   };
   db.prepare(
-    "INSERT INTO patch_proposals (id,project_id,title,diff_text,base_ref,author,status,created_at,decided_at,decision_reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO patch_proposals (id,project_id,title,diff_text,base_ref,author,status,verification,created_at,decided_at,decision_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
   ).run(
     row.id, row.project_id, row.title, row.diff_text, row.base_ref,
-    row.author, row.status, row.created_at, row.decided_at, row.decision_reason,
+    row.author, row.status, row.verification, row.created_at, row.decided_at, row.decision_reason,
   );
   return row;
 }
@@ -1365,7 +1453,7 @@ export function consumeWorkOrder(id: string, runId: string): boolean {
 // INCHANGÉ : data/audit.jsonl relatif au cwd.
 const AUDIT_JSONL = process.env.BOBY_AUDIT_JSONL_PATH
   ? resolve(process.env.BOBY_AUDIT_JSONL_PATH)
-  : resolve(process.cwd(), "data/audit.jsonl");
+  : dataPath("audit.jsonl");
 
 // Atomicité miroir JSONL / transaction (audit Codex MED, fix 7-juin). Le miroir
 // est best-effort et la DB reste authoritative ; MAIS quand insertAuditEvent est
@@ -1413,43 +1501,66 @@ function isHmacActive(): boolean {
   return getSetting("audit.chain.hmac_active") === "1";
 }
 
+/**
+ * Empreinte d'un `sid` pour la journalisation. Le `sid` EST la valeur du cookie
+ * de session : l'écrire tel quel dans `audit_events` publie un secret
+ * d'authentification dans une table append-only (triggers no-update/no-delete)
+ * que `/api/audit` rediffuse. L'empreinte reste stable, donc corrélable d'une
+ * ligne à l'autre, mais ne permet plus de s'authentifier. Vit ici, à côté de
+ * `insertAuditEvent`, pour que tout émetteur d'audit y ait accès sans importer app.ts.
+ */
+export function auditSid(sid: string): string {
+  return createHash("sha256").update(sid).digest("hex").slice(0, 16);
+}
+
 export function insertAuditEvent(
   kind: string,
   actor: string,
   payload: Record<string, unknown>,
 ): AuditEvent {
-  const prevRow = db
-    .prepare("SELECT id, event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1")
-    .get() as { id: string; event_hash: string | null } | undefined;
-  // Redaction systématique du payload avant persistance (audit Codex v0.2.0).
-  const safePayload = redactDeep(payload);
-  const row: AuditEvent = {
-    id: randomUUID(),
-    ts: now(),
-    kind,
-    actor,
-    payload: safePayload,
-    prev_event_id: prevRow?.id ?? null,
-  };
-  // Hardening 28-mai H4 — Hash chain. Le hash inclut le hash précédent → tout
-  // insert/modify dans la chaîne casse les hashes des events postérieurs.
-  // Item 3 (audit Codex 6-juin) : si la chaîne est passée en mode HMAC-keyed
-  // (`audit.chain.hmac_active=1`), les NOUVEAUX events sont signés en
-  // HMAC-SHA256(sous-clé HKDF) — infalsifiables sans la master key (qui n'est
-  // plus en DB après purge). Sinon SHA-256 (comportement historique). Le mode
-  // HMAC est FAIL-CLOSED : si actif et clé absente, `hmacEventHash` throw (jamais
-  // de fallback SHA-256 silencieux qui rouvrirait la faille de forge). Le boot
-  // invariant (index.ts) garantit clé présente ⟺ hmac actif, donc ce throw est
-  // inatteignable en prod servie.
-  const prevHash = prevRow?.event_hash ?? "";
-  const payloadJson = JSON.stringify(row.payload);
-  const message = prevHash + row.id + row.ts + row.kind + row.actor + payloadJson;
-  const eventHash = isHmacActive()
-    ? hmacEventHash(message)
-    : createHash("sha256").update(message).digest("hex");
-  db.prepare(
-    "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash) VALUES (?,?,?,?,?,?,?,?)",
-  ).run(row.id, row.ts, row.kind, row.actor, payloadJson, row.prev_event_id, prevHash || null, eventHash);
+  const ownsTransaction = !db.isTransaction;
+  if (ownsTransaction) db.exec("BEGIN IMMEDIATE");
+  let row: AuditEvent;
+  try {
+    const prevRow = db
+      .prepare("SELECT id, event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1")
+      .get() as { id: string; event_hash: string | null } | undefined;
+    // Redaction systématique du payload avant persistance (audit Codex v0.2.0).
+    const safePayload = redactDeep(payload);
+    row = {
+      id: randomUUID(),
+      ts: now(),
+      kind,
+      actor,
+      payload: safePayload,
+      prev_event_id: prevRow?.id ?? null,
+    };
+    // Hardening 28-mai H4 — Hash chain. Le hash inclut le hash précédent → tout
+    // insert/modify dans la chaîne casse les hashes des events postérieurs.
+    // Item 3 (audit Codex 6-juin) : si la chaîne est passée en mode HMAC-keyed
+    // (`audit.chain.hmac_active=1`), les NOUVEAUX events sont signés en
+    // HMAC-SHA256(sous-clé HKDF) — infalsifiables sans la master key (qui n'est
+    // plus en DB après purge). Sinon SHA-256 (comportement historique). Le mode
+    // HMAC est FAIL-CLOSED : si actif et clé absente, `hmacEventHash` throw (jamais
+    // de fallback SHA-256 silencieux qui rouvrirait la faille de forge). Le boot
+    // invariant (index.ts) garantit clé présente ⟺ hmac actif, donc ce throw est
+    // inatteignable en prod servie.
+    const prevHash = prevRow?.event_hash ?? "";
+    const payloadJson = JSON.stringify(row.payload);
+    const message = prevHash + row.id + row.ts + row.kind + row.actor + payloadJson;
+    const eventHash = isHmacActive()
+      ? hmacEventHash(message)
+      : createHash("sha256").update(message).digest("hex");
+    db.prepare(
+      "INSERT INTO audit_events (id, ts, kind, actor, payload_json, prev_event_id, prev_event_hash, event_hash) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(row.id, row.ts, row.kind, row.actor, payloadJson, row.prev_event_id, prevHash || null, eventHash);
+    if (ownsTransaction) db.exec("COMMIT");
+  } catch (error) {
+    if (ownsTransaction) {
+      try { db.exec("ROLLBACK"); } catch { /* transaction déjà fermée */ }
+    }
+    throw error;
+  }
   // Miroir append-only sur disque (best-effort, ne fait jamais planter). Si un
   // appelant transactionnel a ouvert un buffer, on DIFFÈRE l'écriture jusqu'au
   // flush post-COMMIT (atomicité miroir/DB, audit Codex MED).
@@ -1482,6 +1593,70 @@ export function _testAuditTriggersBlock(): boolean {
   } catch {
     return true;
   }
+}
+
+/** Page du journal d'audit, du plus récent au plus ancien. */
+export interface PageAudit {
+  events: AuditEvent[];
+  /** Curseur à passer en `before` pour la page suivante ; null = fin du journal. */
+  next_before: string | null;
+}
+
+/**
+ * Lecture paginée du journal, pour `/api/audit`. Le curseur est l'`id` d'un
+ * événement, pas son `rowid` : le rowid est un détail de stockage qu'on ne
+ * publie pas, et un curseur inconnu doit être une erreur franche plutôt qu'un
+ * silencieux « depuis le début ».
+ *
+ * Distinct de `listAuditEvents`, gardé tel quel pour les appelants internes
+ * (smoke, bot Telegram) qui veulent les événements complets.
+ */
+export function listAuditEventsPage(limit: number, beforeId?: string): PageAudit {
+  let borne: number | null = null;
+  if (beforeId !== undefined) {
+    const curseur = db
+      .prepare("SELECT rowid FROM audit_events WHERE id = ?")
+      .get(beforeId) as { rowid: number } | undefined;
+    if (!curseur) throw new Error("curseur d'audit inconnu");
+    borne = curseur.rowid;
+  }
+  // limit + 1 : la ligne excédentaire dit s'il reste une page, sans COUNT(*).
+  const rows = (
+    borne === null
+      ? db
+          .prepare(
+            "SELECT id, ts, kind, actor, payload_json, prev_event_id FROM audit_events ORDER BY rowid DESC LIMIT ?",
+          )
+          .all(limit + 1)
+      : db
+          .prepare(
+            "SELECT id, ts, kind, actor, payload_json, prev_event_id FROM audit_events WHERE rowid < ? ORDER BY rowid DESC LIMIT ?",
+          )
+          .all(borne, limit + 1)
+  ) as unknown as {
+    id: string;
+    ts: string;
+    kind: string;
+    actor: string;
+    payload_json: string;
+    prev_event_id: string | null;
+  }[];
+  // `rows.length > limit` implique `page.length === limit >= 1` : la borne du
+  // curseur ne peut donc pas être indéfinie. Écrit ainsi plutôt qu'avec un `&&`
+  // dont le second opérande serait inatteignable.
+  const reste = rows.length > limit;
+  const page = rows.slice(0, limit);
+  return {
+    events: page.map((r) => ({
+      id: r.id,
+      ts: r.ts,
+      kind: r.kind,
+      actor: r.actor,
+      payload: safeParse(r.payload_json),
+      prev_event_id: r.prev_event_id,
+    })),
+    next_before: reste ? page[page.length - 1]!.id : null,
+  };
 }
 
 export function listAuditEvents(limit = 100): AuditEvent[] {
@@ -1841,31 +2016,57 @@ export type ReserveResult =
  * `completeClientCommand` pour mémoriser la réponse, OU laisser
  * expirer si l'effet n'a pas eu lieu.
  */
+/**
+ * Réserve une commande idempotente.
+ *
+ * `session_id` reçoit la valeur du cookie de session, c'est-à-dire le SECRET
+ * d'authentification lui-même. Elle était stockée en clair (colonne
+ * `client_commands.session_id`, ajoutée par la migration db.ts:192) : moins grave
+ * que `audit_events` — table ordinaire, purgée par TTL, jamais rediffusée par une
+ * route — mais c'est le même secret au repos, et le même défaut.
+ *
+ * Le hachage est fait ICI, au point d'étranglement, et pas chez l'appelant :
+ * l'unique appelant de production (app.ts, garde d'idempotence) n'est pas le
+ * seul possible, et un futur appelant qui passerait le cookie brut serait alors
+ * protégé sans le savoir. Le champ ne sert qu'à une COMPARAISON d'égalité
+ * (« la même clé rejouée vient-elle de la même session ? ») : une empreinte
+ * remplit ce rôle exactement, et rend la valeur inutilisable pour s'authentifier.
+ *
+ * `auditSid` plutôt qu'un HMAC à clé : c'est déjà l'empreinte utilisée par
+ * `audit_events` pour le MÊME secret — deux empreintes différentes de la même
+ * valeur seraient une verrue — et la sous-clé HMAC (audit_key.ts) peut être
+ * absente au boot, ce qui introduirait une panne possible sur le chemin chaud de
+ * toute écriture idempotente. L'entrée est un UUID v4 (122 bits d'aléa) : une
+ * empreinte SHA-256 non clefée n'y est pas énumérable.
+ */
 export function reserveClientCommand(args: {
   idempotency_key: string;
   body_hash: string;
   route: string;
+  /** Valeur brute du cookie de session. Hachée avant écriture, jamais stockée telle quelle. */
   session_id: string;
   ttlSeconds?: number;
 }): ReserveResult {
   const expires_at = new Date(
     Date.now() + (args.ttlSeconds ?? 86_400) * 1000,
   ).toISOString();
+  const empreinteSession = auditSid(args.session_id);
   try {
     db.prepare(
       "INSERT INTO client_commands (idempotency_key, body_hash, status_code, response_json, created_at, expires_at, route, session_id, state) " +
         "VALUES (?,?,?,?,?,?,?,?, 'pending')",
-    ).run(args.idempotency_key, args.body_hash, 0, "", now(), expires_at, args.route, args.session_id);
+    ).run(args.idempotency_key, args.body_hash, 0, "", now(), expires_at, args.route, empreinteSession);
     return { kind: "fresh" };
   } catch {
     // PK conflict : la clé existe déjà.
     const existing = getClientCommand(args.idempotency_key);
     if (!existing) return { kind: "fresh" }; // expirée entre-temps
-    // Vérifie scope (route + session_id) + body identique.
+    // Vérifie scope (route + empreinte de session) + body identique. La
+    // comparaison se fait empreinte contre empreinte : le scope est préservé.
     if (
       existing.body_hash !== args.body_hash ||
       (existing as { route?: string }).route !== args.route ||
-      (existing as { session_id?: string }).session_id !== args.session_id
+      (existing as { session_id?: string }).session_id !== empreinteSession
     ) {
       return { kind: "conflict" };
     }
@@ -1941,6 +2142,21 @@ export function getAuthSession(id: string, slideTtlSeconds = 12 * 3600): AuthSes
     "UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?",
   ).run(seen, expires, id);
   return { ...r, last_seen_at: seen, expires_at: expires };
+}
+
+/**
+ * Validité d'une session SANS glissement du TTL. `getAuthSession` prolonge
+ * `expires_at` de 12 h à chaque appel : s'en servir pour une revérification
+ * PÉRIODIQUE (heartbeat WebSocket) maintiendrait la session vivante à l'infini
+ * — le filet censé faire respecter l'expiration l'annulerait.
+ */
+export function isAuthSessionActive(id: string): boolean {
+  const r = db
+    .prepare(
+      "SELECT 1 FROM auth_sessions WHERE id = ? AND revoked_at IS NULL AND expires_at >= ?",
+    )
+    .get(id, now());
+  return r !== undefined;
 }
 
 /**
@@ -2834,6 +3050,7 @@ export function createMemoryItemRow(input: CreateMemoryItemInput): MemoryItem {
 export interface ListMemoryItemsFilter {
   projectId: string;
   kind?: MemoryKind;
+  sourceType?: MemorySourceType;
   /** Si omis : status active seulement. "all" pour tout récupérer. */
   status?: MemoryStatus | "all";
   limit?: number;
@@ -2851,6 +3068,10 @@ export function listMemoryItemsRow(filter: ListMemoryItemsFilter): MemoryItem[] 
   if (filter.kind) {
     where.push("kind = ?");
     args.push(filter.kind);
+  }
+  if (filter.sourceType) {
+    where.push("source_type = ?");
+    args.push(filter.sourceType);
   }
   // NaN-safe (fix audit) : `NaN ?? 200` = NaN (NaN n'est ni null ni undefined) →
   // "LIMIT NaN" interpolé = SQL invalide / 500. On retombe sur le défaut si non-fini.
@@ -2906,6 +3127,8 @@ export function searchMemoryItemsRow(input: {
   projectId: string;
   query: string;
   status?: MemoryStatus | "all";
+  kind?: MemoryKind;
+  sourceType?: MemorySourceType;
   limit?: number;
 }): MemoryItem[] {
   const limit = Math.min(Math.max(Number.isFinite(input.limit) ? (input.limit as number) : 50, 1), 200);
@@ -2914,6 +3137,10 @@ export function searchMemoryItemsRow(input: {
     input.status === "all" ? "" :
     "AND mi.status = ?";
   const statusArgs = input.status && input.status !== "all" ? [input.status] : [];
+  const kindClause = input.kind ? "AND mi.kind = ?" : "";
+  const kindArgs = input.kind ? [input.kind] : [];
+  const sourceClause = input.sourceType ? "AND mi.source_type = ?" : "";
+  const sourceArgs = input.sourceType ? [input.sourceType] : [];
 
   if (isMemoryFtsAvailable()) {
     // FTS5 match : escape les caractères réservés en wrappant en quotes.
@@ -2925,10 +3152,18 @@ export function searchMemoryItemsRow(input: {
       WHERE memory_items_fts MATCH ?
         AND mi.project_id = ?
         ${statusClause}
+        ${kindClause}
+        ${sourceClause}
       ORDER BY bm25(memory_items_fts) ASC
       LIMIT ${limit}
     `;
-    return db.prepare(sql).all(ftsQuery, input.projectId, ...statusArgs as never[]) as unknown as MemoryItem[];
+    return db.prepare(sql).all(
+      ftsQuery,
+      input.projectId,
+      ...statusArgs as never[],
+      ...kindArgs as never[],
+      ...sourceArgs as never[],
+    ) as unknown as MemoryItem[];
   }
   // Fallback LIKE — pas d'ordering pertinent, juste matchage.
   const like = `%${input.query.replace(/[%_]/g, (c) => `\\${c}`)}%`;
@@ -2937,10 +3172,19 @@ export function searchMemoryItemsRow(input: {
     WHERE mi.project_id = ?
       AND (mi.title LIKE ? ESCAPE '\\' OR mi.content LIKE ? ESCAPE '\\')
       ${statusClause}
+      ${kindClause}
+      ${sourceClause}
     ORDER BY updated_at DESC
     LIMIT ${limit}
   `;
-  return db.prepare(sql).all(input.projectId, like, like, ...statusArgs as never[]) as unknown as MemoryItem[];
+  return db.prepare(sql).all(
+    input.projectId,
+    like,
+    like,
+    ...statusArgs as never[],
+    ...kindArgs as never[],
+    ...sourceArgs as never[],
+  ) as unknown as MemoryItem[];
 }
 
 /**

@@ -17,6 +17,7 @@ process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
 const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("../app.ts");
 const { createAuthSession, listAuditEvents } = await import("../db.ts");
+const { getConnector, listConnectors } = await import("../connectors/registry.ts");
 const { AUTH_GUARDS_CONFIG } = await import("./auth_guards.ts");
 
 let app: Awaited<ReturnType<typeof buildApp>>["app"];
@@ -192,5 +193,54 @@ describe("/api/health/agents (endpoint agrégé)", () => {
       assert.equal(typeof a.ok, "boolean");
       assert.ok(typeof a.latencyMs === "number" && a.latencyMs >= 0);
     }
+  });
+
+  it("réutilise le cache agrégé lors d'une seconde lecture immédiate", async () => {
+    const session = createAuthSession(SESSION_TTL);
+    const headers = { cookie: `${SESSION_COOKIE}=${session.id}` };
+    const first = await app.inject({ method: "GET", url: "/api/health/agents", headers });
+    const second = await app.inject({ method: "GET", url: "/api/health/agents", headers });
+    assert.equal(first.statusCode, 200, first.body);
+    assert.equal(second.statusCode, 200, second.body);
+    assert.deepEqual(second.json(), first.json());
+  });
+
+  it("teste le connecteur mock par le vrai endpoint sans fournisseur", async () => {
+    const session = createAuthSession(SESSION_TTL);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/connectors/mock/health",
+      headers: { cookie: `${SESSION_COOKIE}=${session.id}` },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const body = response.json();
+    assert.equal(body.id, "mock");
+    assert.equal(body.health.inference_tested, true);
+    assert.equal(body.health.ok, false, "le mock bavard ne doit pas imiter le témoin exact");
+  });
+
+  it("teste tout le registre avec des préflights fermés et zéro inférence", async () => {
+    const connectors = listConnectors();
+    const originals = connectors.map((connector) => connector.healthCheck);
+    try {
+      for (const connector of connectors) {
+        connector.healthCheck = async () => ({ ok: false, detail: "préflight fixture fermé" });
+      }
+      const session = createAuthSession(SESSION_TTL);
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/connectors/test",
+        headers: { cookie: `${SESSION_COOKIE}=${session.id}` },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      const body = response.json();
+      assert.ok(Array.isArray(body.connectors));
+      assert.equal(body.connectors.some((connector: { id: string }) => connector.id === "mock"), false);
+      assert.ok(body.connectors.every((connector: { health?: { inference_tested?: boolean } }) =>
+        connector.health?.inference_tested === false));
+    } finally {
+      connectors.forEach((connector, index) => { connector.healthCheck = originals[index]!; });
+    }
+    assert.ok(getConnector("mock"));
   });
 });

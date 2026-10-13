@@ -6,7 +6,8 @@
 // BOBY_PROJECTS_ROOT tmp pour ne pas polluer la prod.
 
 import { strict as assert } from "node:assert";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -16,7 +17,8 @@ process.env.BOBY_PROJECTS_ROOT = join(TMP, "projects");
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
 const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("../app.ts");
-const { createAuthSession } = await import("../db.ts");
+const { createAuthSession, db, getProjectBySlug } = await import("../db.ts");
+const { artifactDigest } = await import("./static_artifact.ts");
 
 let app: Awaited<ReturnType<typeof buildApp>>["app"];
 let sessionCookie: string;
@@ -108,6 +110,18 @@ describe("POST /api/projects — création", () => {
     assert.equal(r.statusCode, 409);
   });
 
+  it("un dossier sans projet SQL reste réservé et ses fichiers sont conservés", async () => {
+    const slug = "dossier-manuel-reserve";
+    const directory = join(process.env.BOBY_PROJECTS_ROOT!, slug);
+    mkdirSync(directory); writeFileSync(join(directory, "manuel.txt"), "travail du propriétaire\n");
+    assert.equal(getProjectBySlug(slug), null);
+    const r = await authedPost("/api/projects", { name: "Création concurrente", slug });
+    assert.equal(r.statusCode, 409); assert.match(r.json().error, /déjà réservé/);
+    assert.equal(getProjectBySlug(slug), null);
+    assert.equal(readFileSync(join(directory, "manuel.txt"), "utf8"), "travail du propriétaire\n");
+    assert.equal(existsSync(join(directory, "repo")), false);
+  });
+
   it("slug dangereux → 400 invalide", async () => {
     // NB : `slug: ""` est traité comme "pas de slug fourni" → fallback auto,
     // pas un slug invalide. Cohérent avec `if (typeof b.slug === "string" && b.slug.length > 0)`.
@@ -126,6 +140,31 @@ describe("POST /api/projects — création", () => {
     assert.equal(r.statusCode, 200);
     const p = r.json() as { repo_path: string };
     assert.ok(p.repo_path.startsWith(process.env.BOBY_PROJECTS_ROOT!));
+  });
+});
+
+describe("aperçu statique à travers les protections de l'application complète", () => {
+  it("sert la fixture authentifiée avec scripts interdits et conserve les protections des autres routes", async () => {
+    const created = await authedPost("/api/projects", { name: "Aperçu protégé", slug: "apercu-protege" });
+    assert.equal(created.statusCode, 200);
+    const projectId = created.json().id; const buildId = randomUUID();
+    const content = Buffer.from("<h1>Aperçu protégé</h1><script>parent.changed=true</script>");
+    const file = { path: "index.html", content, sha256: createHash("sha256").update(content).digest("hex") };
+    // Fixture de lecture : aucune construction Docker n'est revendiquée ici.
+    db.prepare("INSERT INTO project_builds(id,project_id,request_key,status,created_at,manifest_sha256,artifact_bytes) VALUES(?,?,?,'succeeded',?,?,?)")
+      .run(buildId, projectId, randomUUID(), new Date().toISOString(), artifactDigest([file]), content.length);
+    db.prepare("INSERT INTO project_build_files(build_id,path,sha256,content) VALUES(?,?,?,?)").run(buildId, file.path, file.sha256, content);
+    const url = `/api/projects/${projectId}/builds/${buildId}/preview/`;
+    assert.equal((await app.inject(url)).statusCode, 401);
+    const preview = await authedGet(url);
+    assert.equal(preview.statusCode, 200); assert.equal(preview.body, content.toString());
+    assert.match(String(preview.headers["content-security-policy"]), /sandbox allow-same-origin/);
+    assert.match(String(preview.headers["content-security-policy"]), /script-src 'none'/);
+    assert.equal(preview.headers["x-frame-options"], "SAMEORIGIN");
+    assert.equal(preview.headers["referrer-policy"], "no-referrer");
+    const normal = await authedGet("/api/health");
+    assert.equal(normal.statusCode, 200); assert.equal(normal.headers["x-frame-options"], "DENY");
+    assert.equal(normal.headers["referrer-policy"], "same-origin");
   });
 });
 

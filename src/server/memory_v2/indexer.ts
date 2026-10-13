@@ -6,7 +6,7 @@
 //   - cdc : docs/CDC_BOBY.md → priority_boost 1.0 (priorité absolue)
 //   - git : git log --all (200 derniers commits) → 1 chunk = 1 commit
 //   - classroom : classroom/reports/*.md
-//   - conversation : messages table (≥ 200 chars, lazy lookup)
+//   - conversation : tous les messages `done` non vides, paginés par rowid
 //
 // Garde-fous (BLOCKLIST, audit log strict) :
 //   - JAMAIS : .env*, .ssh/**, **/secrets/**, **/*.key, **/*.pem,
@@ -312,51 +312,80 @@ function indexGit(stats: IndexStats, limit = 200): void {
   }
 }
 
-/** Index conversations : top-N messages ≥ 200 chars depuis SQLite. */
-function indexConversations(stats: IndexStats, limit = 500): void {
-  let rows: { id: string; conv: string; author: string; content: string; ts: string }[];
+interface ConversationIndexRow {
+  project_id: string | null;
+  cursor: number;
+  id: string;
+  conv: string;
+  author: string;
+  content: string;
+  ts: string;
+}
+
+/**
+ * Indexe tous les messages terminés, par pages stables de rowid.
+ * La reconstruction de la source est transactionnelle : une erreur conserve
+ * l'index précédent au lieu de laisser une source partiellement reconstruite.
+ */
+function indexConversations(stats: IndexStats, pageSize: number): void {
+  const selectPage = db.prepare(
+    `SELECT m.rowid AS cursor, m.id, m.conversation_id AS conv, m.author_name AS author,
+            m.content, m.created_at AS ts, c.project_id
+     FROM messages m JOIN conversations c ON c.id = m.conversation_id
+     WHERE m.status = 'done' AND length(trim(m.content)) > 0 AND m.rowid > ?
+     ORDER BY m.rowid ASC
+     LIMIT ?`,
+  );
+  let cursor = 0;
+  let indexed = 0;
+  let skippedSecret = 0;
   try {
-    rows = db.prepare(
-      `SELECT id, conversation_id AS conv, author_name AS author,
-              content, created_at AS ts
-       FROM messages
-       WHERE status = 'done' AND length(content) >= 200
-       ORDER BY created_at DESC
-       LIMIT ?`,
-    ).all(limit) as { id: string; conv: string; author: string; content: string; ts: string }[];
+    db.exec("BEGIN IMMEDIATE");
+    db.exec(`DELETE FROM memory_v2_chunks WHERE source = 'conversation'`);
+    while (true) {
+      const rows = selectPage.all(cursor, pageSize) as unknown as ConversationIndexRow[];
+      if (rows.length === 0) break;
+      for (const m of rows) {
+        cursor = Number(m.cursor);
+        if (containsSecretHeuristic(m.content)) {
+          skippedSecret += 1;
+          continue;
+        }
+        const c = chunkMessage({
+          conv_id: m.conv,
+          msg_id: m.id,
+          author: m.author,
+          content: m.content,
+        });
+        if (!c) continue;
+        insertChunk({
+          id: randomUUID(),
+          source: "conversation",
+          project_id: m.project_id,
+          conversation_id: m.conv,
+          source_path: `conv:${m.conv}:${m.id}`,
+          source_rev: m.id,
+          chunk_idx: 0,
+          title: c.title,
+          content: c.content,
+          byte_length: c.byte_length,
+          priority_boost: 0,
+          source_ts: m.ts,
+        });
+        indexed += 1;
+      }
+      if (rows.length < pageSize) break;
+    }
+    db.exec("COMMIT");
   } catch {
+    try { db.exec("ROLLBACK"); } catch { /* aucune transaction ouverte */ }
     stats.errors += 1;
     return;
   }
-  db.exec(`DELETE FROM memory_v2_chunks WHERE source = 'conversation'`);
-  for (const m of rows) {
-    if (containsSecretHeuristic(m.content)) {
-      stats.skipped_secret += 1;
-      continue;
-    }
-    const c = chunkMessage({
-      conv_id: m.conv,
-      msg_id: m.id,
-      author: m.author,
-      content: m.content,
-    });
-    if (!c) continue;
-    insertChunk({
-      id: randomUUID(),
-      source: "conversation",
-      source_path: `conv:${m.conv}:${m.id}`,
-      source_rev: m.id,
-      chunk_idx: 0,
-      title: c.title,
-      content: c.content,
-      byte_length: c.byte_length,
-      priority_boost: 0,
-      source_ts: m.ts,
-    });
-    stats.scanned += 1;
-    stats.indexed += 1;
-    stats.by_source.conversation = (stats.by_source.conversation ?? 0) + 1;
-  }
+  stats.scanned += indexed;
+  stats.indexed += indexed;
+  stats.skipped_secret += skippedSecret;
+  stats.by_source.conversation = (stats.by_source.conversation ?? 0) + indexed;
 }
 
 let _isIndexing = false;

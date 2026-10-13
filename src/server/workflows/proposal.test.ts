@@ -191,6 +191,30 @@ test("tryCreateProposalFromMessage: tool inconnu → validation_error, pas de wo
   assert.ok((r.validation_error ?? "").includes("doesnotexist.foo"));
 });
 
+test("tryCreateProposalFromMessage: tool PENDING → validation_error, pas de workflow créé", () => {
+  _resetForTest();
+  upsertEntry({
+    tool_id: "test.pending.tool",
+    server_id: "test",
+    description: "pending",
+    risk_level: "low",
+    install_status: "pending",
+  });
+  const content = "```workflow\n" + JSON.stringify({
+    goal: "x", summary: "y",
+    steps: [{ step: 1, tool_id: "test.pending.tool", args: {}, depends_on: [] }],
+  }) + "\n```";
+  const r = tryCreateProposalFromMessage({
+    user_id: "bibi",
+    content,
+    message_id: "m-pending",
+    conversation_id: "c1",
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.validation_error ?? "", /test\.pending\.tool \(pending\)/);
+  db.prepare("DELETE FROM tools_registry WHERE tool_id = ?").run("test.pending.tool");
+});
+
 test("tryCreateProposalFromMessage: requires_confirm overridé par registry (B2)", () => {
   _resetForTest();
   // Tool marqué requires_confirm=true en DB ; même si l'IA omet le flag,

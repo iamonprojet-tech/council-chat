@@ -101,6 +101,13 @@ function happyResolve(args: string[]): CmdResult {
 }
 
 describe("setupEgressNet — séquence docker correcte + handle", () => {
+  it("fail-closed sans runner lifecycle injecté", () => {
+    assert.throws(
+      () => setupEgressNet({ host: "api.example.com" }, "no-run", {}),
+      /runner Docker lifecycle obligatoire/,
+    );
+  });
+
   it("happy path : retourne le réseau interne + l'env proxy, et émet les bons docker run", () => {
     const { run, calls } = mkRunner(happyResolve);
     const n = egressResourceNames("run1");

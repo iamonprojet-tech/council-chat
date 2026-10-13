@@ -1,0 +1,36 @@
+[Unit]
+Description=Continuously fence Boby to its attested UID 2001 Docker daemon
+Requires=boby-docker-ready.service user@2001.service
+After=boby-docker-ready.service user@2001.service
+BindsTo=user@2001.service
+Before=boby.service
+OnFailure=boby-docker-monitor-failure.service
+OnSuccess=boby-docker-monitor-failure.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+User=root
+Group=root
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SETGID CAP_SETUID CAP_SYS_PTRACE
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_SETGID CAP_SETUID CAP_SYS_PTRACE
+ExecStart=/usr/bin/node --jitless /usr/local/libexec/boby/boby-docker-monitor.mjs run
+Restart=no
+TimeoutStartSec=40s
+TimeoutStopSec=10s
+WatchdogSec=45s
+KillMode=control-group
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+LimitCORE=0
+UnsetEnvironment=BOBY_DOCKER_MONITOR_TEST BOBY_DOCKER_MONITOR_UNIT BOBY_DOCKER_MONITOR_SYSTEMCTL_BIN BOBY_DOCKER_MONITOR_NODE_BIN BOBY_DOCKER_MONITOR_READY_HELPER BOBY_DOCKER_MONITOR_NOTIFY_BIN BOBY_DOCKER_MONITOR_INTERVAL_MS BOBY_DOCKER_MONITOR_FULL_VERIFY_EVERY BOBY_DOCKER_MONITOR_MAX_CYCLES

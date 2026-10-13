@@ -17,7 +17,9 @@
 #         RUN_CLAUDE_E2E=1 bash deploy/egress/proto_egress_test.sh
 
 set -u
-export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/1000/docker.sock}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOCKER_HOST="$(/bin/bash "$HERE/../docker-nonruntime-boundary.sh")" || exit 1
+export DOCKER_HOST
 NET_INT="boby-egress-int"
 NET_EXT="boby-egress-ext"
 PROXY="boby-egress-proxy"

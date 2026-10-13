@@ -1,5 +1,6 @@
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 import { MODE_LABEL } from "../lib/modes.ts";
+import { formatEstimatedUsd } from "../lib/pricing.ts";
 import { AILogo } from "./AILogo.tsx";
 
 interface Props {
@@ -62,7 +63,7 @@ export function Topbar({
         <div className="cc-topbar__metric" title="Coût session courante">
           <span className="cc-topbar__metric-label">SESSION</span>
           <span className="cc-topbar__metric-value">
-            ${sessionCost.toFixed(3)}
+            {formatEstimatedUsd(sessionCost)}
           </span>
         </div>
       </div>

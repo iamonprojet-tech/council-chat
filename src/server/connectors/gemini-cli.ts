@@ -5,7 +5,7 @@
 // 2026-06-24 (Bibi) : MIGRÉ de `gemini` → `agy`. Google a déprécié Gemini CLI
 // pour les comptes individuels le 18-juin-2026 (IneligibleTierError /
 // UNSUPPORTED_CLIENT) → transition officielle vers Antigravity CLI (`agy`).
-// `agy` donne accès à Gemini 3.5 Flash / 3.1 Pro via l'abo Antigravity.
+// `agy` donne accès aux modèles listés par `agy models` via l'abo Antigravity.
 //
 // Sécurité (membre de council = ne doit PAS agir) :
 //   - `--sandbox` : mode READ-ONLY EFFECTIF. Vérifié infalsifiable (fichier témoin) :
@@ -18,9 +18,7 @@
 //     le relais en cas de lenteur.
 //   - Vérifié sous le sandbox systemd réel (ProtectHome=ro/PrivateTmp/ProtectSystem=strict).
 //
-// Modèle par défaut : « Gemini 3.5 Flash (High) » (récent + quota-friendly sous la
-// charge du council). « Gemini 3.1 Pro (High) » meilleur mais plus gourmand → dispo
-// via GEMINI_CLI_MODEL. `agy models` liste les modèles disponibles sur l'abo.
+// Le modèle est un ID machine issu de `agy models`, jamais son libellé humain.
 import { tmpdir } from "node:os";
 import type {
   AskRequest,
@@ -34,14 +32,36 @@ import { flattenPrompt } from "./prompt.ts";
 
 // `agy` est dans ~/.local/bin (ajouté au PATH par safeEnv). Override via GEMINI_CLI.
 const CLI = process.env.GEMINI_CLI || "agy";
-const CLI_MODEL = process.env.GEMINI_CLI_MODEL || "Gemini 3.5 Flash (High)";
-// L'effort High est intégré à cette variante de modèle. `agy --effort high`
-// est volontairement omis : la CLI le refuse avec un modèle déjà suffixé
-// "(High)" (vérifié en appel réel).
+export const DEFAULT_AGY_MODEL = "gemini-3.8-flash-low";
+// La route SOCKS américaine ajoute une latence mesurée supérieure à 8 s.
+// Le contrôle reste borné, mais laisse assez de temps à `agy models` pour
+// terminer sans produire de faux négatif Telegram.
+export const AGY_MODELS_TIMEOUT_MS = 20_000;
+const CLI_MODEL = process.env.GEMINI_CLI_MODEL || DEFAULT_AGY_MODEL;
+// L'effort Low est intégré à cette variante de modèle. Aucun `--effort` séparé
+// n'est ajouté : agy expose l'effort dans l'ID machine du modèle.
 // `--sandbox` en mode `-p` (read-only effectif) n'est fiable qu'à partir d'agy 1.0.6
 // (changelog Antigravity). En-dessous, la garantie read-only saute → on refuse (la
 // sécu du membre council en dépend). Audit cross-review.
 const MIN_AGY: readonly [number, number, number] = [1, 0, 6];
+
+export function geminiChildEnv(base: NodeJS.ProcessEnv = safeEnv()): NodeJS.ProcessEnv {
+  const proxy = process.env.GEMINI_PROXY_URL;
+  if (proxy === undefined || proxy === "") return { ...base };
+  let parsed: URL;
+  try { parsed = new URL(proxy); } catch { throw new Error("GEMINI_PROXY_URL invalide : URL attendue"); }
+  if (!["http:", "https:", "socks5:", "socks5h:"].includes(parsed.protocol)) {
+    throw new Error("GEMINI_PROXY_URL invalide : schéma autorisé http, https, socks5 ou socks5h");
+  }
+  return { ...base, HTTPS_PROXY: proxy, ALL_PROXY: proxy };
+}
+
+export function classifyGeminiProviderError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return /User location is not supported/i.test(message)
+    ? "région réseau non prise en charge"
+    : "erreur fournisseur Gemini";
+}
 
 /** Vrai si la sortie `agy --version` indique une version >= MIN_AGY (sinon refus). */
 export function agyMeetsMinVersion(versionOutput: string): boolean {
@@ -53,6 +73,25 @@ export function agyMeetsMinVersion(versionOutput: string): boolean {
     if (v[i] < MIN_AGY[i]) return false;
   }
   return true; // exactement égal
+}
+
+export function parseAgyModelIds(output: string): Set<string> {
+  const ids = new Set<string>();
+  for (const line of output.split("\n")) {
+    const match = line.match(/^([a-z0-9][a-z0-9.-]*)\t/u);
+    if (match) ids.add(match[1]);
+  }
+  return ids;
+}
+
+export function classifyAgyModelList(
+  result: { code: number | null; stdout: string },
+  configuredModel: string,
+): "valid" | "invalid_model" | "unavailable" {
+  if (result.code !== 0) return "unavailable";
+  const ids = parseAgyModelIds(result.stdout);
+  if (ids.size === 0) return "unavailable";
+  return ids.has(configuredModel) ? "valid" : "invalid_model";
 }
 
 export function buildGeminiCliArgs(prompt: string): string[] {
@@ -73,7 +112,7 @@ export class GeminiCliConnector implements Connector {
   readonly kind = "cli";
 
   requiresManualLogin(): boolean {
-    return false; // auth gérée par l'abo Antigravity (OAuth ~/.gemini/antigravity-cli)
+    return true; // changement de compte/reconnexion OAuth uniquement via `agy` interactif
   }
   supportsGroupDebate(): boolean {
     return true;
@@ -88,36 +127,44 @@ export class GeminiCliConnector implements Connector {
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${CLI_MODEL} (Antigravity CLI, effort High intégré)`,
+          model: `${CLI_MODEL} (Antigravity CLI, effort Low intégré)`,
         }),
+        signal: req.signal,
       },
     };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const { prompt } = handle.internal as { prompt: string };
     // cwd = tmpdir : participant de chat pur — n'agit sur aucun projet.
     // --sandbox : READ-ONLY (aucune écriture/exécution d'effet de bord — vérifié).
     // -p : print non-interactif (prompt → réponse sur stdout). --print-timeout borné
     // juste sous le timeout 120s de runCliStream (qui kill l'arbre si dépassé).
-    const args = buildGeminiCliArgs(prompt);
+    const args = buildGeminiCliArgs((handle.internal as { prompt: string }).prompt);
     // Env MINIMAL (audit cross-review) : agy s'authentifie par FICHIER OAuth
     // (~/.gemini/antigravity-cli), pas par env. On NE passe donc AUCUNE var
     // GEMINI_/GOOGLE_ — sinon un secret traînant (GOOGLE_API_KEY…) serait lisible
     // par agy et exfiltrable. safeEnv() = PATH (+ ~/.local/bin) + HOME + locale.
-    for await (const chunk of runCliStream(
-      CLI,
-      args,
-      { cwd: tmpdir(), timeoutMs: 120_000, env: safeEnv() },
-    )) {
-      if (chunk) yield { delta: chunk };
+    try {
+      for await (const chunk of runCliStream(CLI, args, {
+        cwd: tmpdir(), timeoutMs: 120_000, env: geminiChildEnv(),
+        signal: (handle.internal as { signal?: AbortSignal }).signal,
+      })) if (chunk) yield { delta: chunk };
+    } catch (error) {
+      throw new Error(classifyGeminiProviderError(error));
     }
   }
 
   async healthCheck(): Promise<HealthStatus> {
+    let childEnv: NodeJS.ProcessEnv;
+    try {
+      childEnv = geminiChildEnv();
+    } catch (error) {
+      return { ok: false, available: false, authenticated: null, inference_tested: false, failed: true,
+        detail: error instanceof Error ? error.message : "GEMINI_PROXY_URL invalide" };
+    }
     let res;
     try {
-      res = await runCli(CLI, ["--version"], { timeoutMs: 8000, env: safeEnv() });
+      res = await runCli(CLI, ["--version"], { timeoutMs: 8000, env: childEnv });
     } catch {
       return { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
     }
@@ -130,6 +177,47 @@ export class GeminiCliConnector implements Connector {
         detail: `\`${CLI}\` ${res.stdout.trim().slice(0, 20)} < ${MIN_AGY.join(".")} : --sandbox -p non fiable (read-only). Faire \`agy update\`.`,
       };
     }
-    return { ok: true, detail: `CLI \`${CLI}\` ${res.stdout.trim().slice(0, 20)} dispo (modèle ${CLI_MODEL}, abo Antigravity, --sandbox read-only).` };
+    let models;
+    try {
+      models = await runCli(CLI, ["models"], { timeoutMs: AGY_MODELS_TIMEOUT_MS, env: childEnv });
+    } catch {
+      return {
+        ok: false,
+        available: true,
+        authenticated: null,
+        inference_tested: false,
+        failed: true,
+        detail: "CLI disponible, liste des modèles inaccessible.",
+      };
+    }
+    const modelState = classifyAgyModelList(models, CLI_MODEL);
+    if (modelState === "unavailable") {
+      return {
+        ok: false,
+        available: true,
+        authenticated: null,
+        inference_tested: false,
+        failed: true,
+        detail: "CLI disponible, liste des modèles inaccessible.",
+      };
+    }
+    if (modelState === "invalid_model") {
+      return {
+        ok: false,
+        available: true,
+        authenticated: null,
+        inference_tested: false,
+        failed: true,
+        detail: `Modèle Gemini configuré absent de \`agy models\` : ${CLI_MODEL}.`,
+      };
+    }
+    return {
+      ok: true,
+      available: true,
+      authenticated: null,
+      inference_tested: false,
+      failed: false,
+      detail: `CLI \`${CLI}\` disponible, modèle ${CLI_MODEL} reconnu.`,
+    };
   }
 }

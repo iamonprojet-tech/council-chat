@@ -275,7 +275,10 @@ function spawnClaudeCapture(
       try {
         child.kill("SIGTERM");
         setTimeout(() => {
-          if (!resolved) {
+          // `resolved` passe à true synchroniquement plus bas dans CE callback :
+          // le tester ici rendait le SIGKILL de secours inatteignable (mesuré).
+          // C'est la mort de l'enfant qu'il faut tester, pas l'état de la promesse.
+          if (child.exitCode === null && child.signalCode === null) {
             try { child.kill("SIGKILL"); } catch { /* ignore */ }
           }
         }, 1000);

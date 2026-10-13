@@ -5,7 +5,7 @@
 //
 // PR #21, mai 2026 — frontend de PR #18 backend.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Trash2 } from "lucide-react";
 
 interface PushSubscriptionInfo {
@@ -81,6 +81,7 @@ async function jdelete<T>(url: string): Promise<T> {
 }
 
 export function PushNotificationsPanel(): React.ReactElement {
+  const deviceLabelId = useId();
   const [state, setState] = useState<State>({
     status: "loading",
     error: null,
@@ -266,8 +267,9 @@ export function PushNotificationsPanel(): React.ReactElement {
       {(state.status === "off" || state.status === "on") && (
         <>
           <div className="field">
-            <label>Étiquette de cet appareil</label>
+            <label htmlFor={deviceLabelId}>Étiquette de cet appareil</label>
             <input
+              id={deviceLabelId}
               value={state.myDeviceLabel}
               onChange={(e) =>
                 setState((s) => ({ ...s, myDeviceLabel: e.target.value }))

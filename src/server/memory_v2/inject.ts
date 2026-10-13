@@ -15,7 +15,7 @@
 //   </project_memory>
 
 import { getMemoryV2Toggle } from "./settings.ts";
-import { searchV2, type SearchResult } from "./retrieval.ts";
+import { searchV2, type MemoryScope, type SearchResult } from "./retrieval.ts";
 
 const DEFAULT_K = 10;
 const DEFAULT_BUDGET_CHARS = 32_000;       // ~ 8K tokens
@@ -23,6 +23,7 @@ const MAX_BUDGET_CHARS = 60_000;            // ~ 15K tokens (brief)
 const CHUNK_PREVIEW_CHARS = 1_200;
 
 export interface BuildV2ContextOpts {
+  scope?: MemoryScope;
   query: string;
   k?: number;
   budgetChars?: number;
@@ -47,7 +48,7 @@ export function buildV2Context(opts: BuildV2ContextOpts): V2ContextPack {
     1_000,
     Math.min(opts.budgetChars ?? DEFAULT_BUDGET_CHARS, MAX_BUDGET_CHARS),
   );
-  const all = searchV2(opts.query, { k: k * 2 }); // marge pour CDC sort
+  const all = searchV2(opts.query, { k: k * 2, scope: opts.scope ?? {} }); // marge pour CDC sort
 
   // CDC d'abord, puis le reste par score
   const cdcs = all.filter((c) => c.source === "cdc");
@@ -103,7 +104,7 @@ export function buildV2Context(opts: BuildV2ContextOpts): V2ContextPack {
 export function withMemoryV2Prefix(
   systemPrompt: string,
   query: string,
-  opts: { k?: number; budgetChars?: number } = {},
+  opts: { k?: number; budgetChars?: number; scope?: MemoryScope } = {},
 ): string {
   const pack = buildV2Context({ query, ...opts });
   if (pack.text.length === 0) return systemPrompt;

@@ -21,6 +21,9 @@ export type McpServerId =
   | "e2b_sandbox"
   | "perplexity"
   | "boby_local"
+  | "git"
+  | "gh"
+  | "npm"
   // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique)
   | "browser_agent";
 
@@ -39,6 +42,8 @@ export interface ToolCallRequest {
   args: Record<string, unknown>;
   /** Identifiant de la conversation (pour scope lookup). */
   conversationId: string;
+  /** Identité Continuity typée. Absente → résolution legacy `engine:`. */
+  mission_id?: string;
 }
 
 export interface ToolCallResult {
@@ -58,6 +63,8 @@ export interface ServerStatus {
   grantedScopes: string[];
   /** Erreur de connexion / dernière. */
   lastError?: string;
+  /** Externes : activation seulement si le gateway peut réellement les appeler. */
+  call_state?: "callable" | "NOT_SUPPORTED";
 }
 
 export interface ToolAdapter {

@@ -1,14 +1,27 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
+import { errorMessage } from "./lib/api_error.ts";
 import { connectWs, type WsClient } from "./lib/ws.ts";
+import {
+  matchesConfirmedProjectBinding,
+  resolvePersistedProject,
+} from "./lib/engine_workspace_state.ts";
 import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
 import { MODE_LABEL, MODES } from "./lib/modes.ts";
 import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
-import { costsByAuthor, totalSessionCost, totalTokenCount } from "./lib/pricing.ts";
+import {
+  costsByAuthor,
+  formatEstimatedUsd,
+  parseSevenDayUsage,
+  totalSessionCost,
+  totalTokenCount,
+} from "./lib/pricing.ts";
 import { ChatThread } from "./components/ChatThread.tsx";
-import { Composer } from "./components/Composer.tsx";
+import { Composer, type ComposerSendBinding } from "./components/Composer.tsx";
 import { ContextBar } from "./components/ContextBar.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
+import { hasUnsavedEditorSessions, clearEditorSessions } from "./lib/editor_session.ts";
+import { AppDialog } from "./components/AppDialog.tsx";
 // PR-PERF v0.94.0 — lazy-load des panels lourds pour réduire le bundle initial.
 // Le chat (ChatThread + Composer) reste eager. Suspense fallback simple.
 const SettingsPanel = lazy(() => import("./components/SettingsPanel.tsx").then((m) => ({ default: m.SettingsPanel })));
@@ -18,12 +31,12 @@ const AutonomyProposalsPanel = lazy(() => import("./components/AutonomyProposals
 const AgenticRunsPanel = lazy(() => import("./components/AgenticRunsPanel.tsx").then((m) => ({ default: m.AgenticRunsPanel })));
 const EngineRunsPanel = lazy(() => import("./components/EngineRunsPanel.tsx").then((m) => ({ default: m.EngineRunsPanel })));
 const EditorPanel = lazy(() => import("./components/EditorPanel.tsx").then((m) => ({ default: m.EditorPanel })));
+const DevStudioPanel = lazy(() => import("./components/DevStudioPanel.tsx").then((m) => ({ default: m.DevStudioPanel })));
 const MemoryPage = lazy(() => import("./pages/Memory.tsx").then((m) => ({ default: m.MemoryPage })));
 const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").then((m) => ({ default: m.ProjectDashboard })));
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
-const BobyClaudeThemeV3Monolith = lazy(() => import("./components/cockpit/BobyClaudeThemeV3Monolith.tsx"));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
@@ -36,8 +49,13 @@ import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
-import { CockpitShell } from "./components/cockpit/CockpitShell.tsx";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
+import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
+import {
+  isConnectorSelectable,
+  keepSelectableSelection,
+  selectableConnectorIds,
+} from "./lib/connector_selection.ts";
 import type { ReactNode } from "react";
 
 const LazyFallback = (): React.ReactElement => (
@@ -64,7 +82,6 @@ export function App(): React.ReactElement {
     if (v === "monolith") return "monolith";
     return "";
   }, []);
-  const isV3 = v3Flag === "1";
 
   // Refonte UI « style claude.ai » — DÉFAUT depuis 9-juin (validée). Échappatoire
   // vers l'ancienne UI via ?ui=legacy. Les flags ?v3 / ?classroom restent prioritaires.
@@ -80,9 +97,7 @@ export function App(): React.ReactElement {
     if (typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("classroom") === "1";
   }, []);
-  if (classroomFlag) return <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>;
-
-  const [authState, setAuthState] = useState<"checking" | "anon" | "authed">("checking");
+  const [authState, setAuthState] = useState<"checking" | "anon" | "authed" | "error">("checking");
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
   const [connected, setConnected] = useState(false);
   const [mode, setMode] = useState<Mode>("direct");
@@ -103,6 +118,7 @@ export function App(): React.ReactElement {
   const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
   const hydrateUiPrefs = useUIStore((s) => s.hydrateUiPrefs);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [newProjPath, setNewProjPath] = useState("");
@@ -125,6 +141,7 @@ export function App(): React.ReactElement {
   const [contextPath, setContextPathState] = useState<string | null>(null);
   const [ctxBusy, setCtxBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [logoutRequested, setLogoutRequested] = useState(false);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
 
   // --- Command Center state ---
@@ -155,23 +172,23 @@ export function App(): React.ReactElement {
     const saved = localStorage.getItem("boby.dailyBudget");
     return saved ? parseFloat(saved) : 5.00;
   });
-  const [historicalCosts, setHistoricalCosts] = useState<number[]>(() => {
-    const saved = localStorage.getItem("boby.historicalCosts");
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length === 7) return parsed;
-      } catch {}
-    }
-    return [0.12, 0.45, 0.88, 0.35, 1.22, 0.64, 0.00];
-  });
+  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
+  const [historicalCosts, setHistoricalCosts] = useState<number[] | null>(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
+  const conversationIdRef = useRef<string | null>(conversationId);
   // Ref vers onEvent : permet à connectWs() de toujours appeler la
   // dernière version du handler, sans avoir à reconnecter à chaque
   // render. Évite les closures stales (audit A #9).
   const onEventRef = useRef<(e: ServerEvent) => void>(() => {});
   const resyncAfterReconnectRef = useRef<() => Promise<void>>(async () => {});
+  const connectorHealthDirtyRef = useRef(false);
+  const connectorHealthRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Lecture synchrone par les callbacks async : un event A ne doit jamais
+  // réappliquer le projet A après que l'utilisateur a ouvert B.
+  conversationIdRef.current = conversationId;
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
@@ -179,18 +196,60 @@ export function App(): React.ReactElement {
     setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), 6500);
   };
 
+  const reloadUsage = async (): Promise<void> => {
+    try {
+      const raw = await api.usageCosts();
+      const usage = parseSevenDayUsage(raw);
+      if (!usage) {
+        const serverError = raw && typeof raw === "object" && !Array.isArray(raw)
+          ? (raw as { error?: unknown }).error
+          : null;
+        const detail = typeof serverError === "string"
+          ? serverError
+          : "réponse serveur invalide";
+        const message = `Usage 7j indisponible : ${detail}`;
+        setHistoricalCosts(null);
+        setUsageError(message);
+        pushAlert(message);
+        return;
+      }
+      setHistoricalCosts(usage.days.map((day) => day.estimatedUsd));
+      setUsageError(null);
+    } catch (error) {
+      const message = `Usage 7j indisponible : ${errorMessage(error)}`;
+      setHistoricalCosts(null);
+      setUsageError(message);
+      pushAlert(message);
+    }
+  };
+
   const reloadConnectors = async (): Promise<ConnectorInfo[]> => {
     const r = await api.connectors();
     setConnectors(r.connectors);
+    setSelected((current) => keepSelectableSelection(current, r.connectors));
     return r.connectors;
   };
 
+  const scheduleConnectorHealthRefresh = (): void => {
+    connectorHealthDirtyRef.current = true;
+    if (connectorHealthRefreshTimerRef.current) return;
+    connectorHealthRefreshTimerRef.current = setTimeout(() => {
+      connectorHealthRefreshTimerRef.current = null;
+      if (!connectorHealthDirtyRef.current) return;
+      connectorHealthDirtyRef.current = false;
+      void reloadConnectors();
+    }, 250);
+  };
+
   // --- Vérification d'auth au montage ---
+  const refreshAuth = async (): Promise<void> => {
+    setAuthState("checking");
+    const me = await api.whoami();
+    setAuthState(classifyWhoami(me));
+  };
+
   useEffect(() => {
-    void (async () => {
-      const me = await api.whoami();
-      setAuthState(me.authenticated ? "authed" : "anon");
-    })();
+    void refreshAuth();
   }, []);
 
   const reloadConversations = async (): Promise<void> => {
@@ -199,6 +258,14 @@ export function App(): React.ReactElement {
       setConversations(res.conversations ?? []);
     } catch (e) {
       console.error("Erreur listConversations :", e);
+    }
+  };
+  const reloadArchivedConversations = async (): Promise<void> => {
+    try {
+      const res = await api.listConversations("archived");
+      setArchivedConversations(res.conversations ?? []);
+    } catch (e) {
+      console.error("Erreur listConversations archivées :", e);
     }
   };
 
@@ -215,8 +282,14 @@ export function App(): React.ReactElement {
       if (seq !== convSelectSeqRef.current) return; // stale
       setConversationId(id);
       setMessages(res.messages ?? []);
-      const matchingConv = conversations.find((c) => c.id === id);
+      const matchingConv = res.conversation;
       if (matchingConv) {
+        setConversations((list) => {
+          const found = list.some((c) => c.id === matchingConv.id);
+          return found
+            ? list.map((c) => (c.id === matchingConv.id ? matchingConv : c))
+            : [matchingConv, ...list];
+        });
         setContextPathState(matchingConv.context_path);
         // Le mode persisté de la conversation n'était jamais relu : `mode`
         // restait sur son initialisation "direct", donc le badge du fil
@@ -224,7 +297,14 @@ export function App(): React.ReactElement {
         // conversation stockée en projet ou en agentique.
         if (matchingConv.mode) setMode(matchingConv.mode);
         if (matchingConv.project_id) {
-          const p = projects.find((x) => x.id === matchingConv.project_id);
+          let p = projects.find((x) => x.id === matchingConv.project_id);
+          if (!p) {
+            const projectResult = await api.listProjects();
+            if (seq !== convSelectSeqRef.current) return;
+            const latestProjects = projectResult.projects ?? [];
+            setProjects(latestProjects);
+            p = latestProjects.find((x) => x.id === matchingConv.project_id);
+          }
           if (p) {
             setCurrentProject(p);
             localStorage.setItem("boby.currentProjectId", p.id);
@@ -280,12 +360,12 @@ export function App(): React.ReactElement {
     if (authState !== "authed") return;
     void (async () => {
       const list = await reloadConnectors();
-      const ok = list.filter((c) => c.health?.ok).map((c) => c.id);
-      const sel = ok.length > 0 ? ok : ["mock"];
-      setSelected(sel);
-      setJudgeId(sel[0] ?? "");
+      const ok = selectableConnectorIds(list);
+      setSelected(ok);
+      setJudgeId(ok[0] ?? "");
       const loadedSettings = await api.settings();
       setSettings(loadedSettings);
+      void reloadUsage();
       // P1 #23 — les préférences d'affichage font autorité côté serveur : on
       // les applique par-dessus la valeur locale lue au démarrage du store.
       if (loadedSettings.uiPrefs) hydrateUiPrefs(loadedSettings.uiPrefs);
@@ -301,6 +381,7 @@ export function App(): React.ReactElement {
         const convsRes = await api.listConversations();
         convList = convsRes.conversations ?? [];
         setConversations(convList);
+        await reloadArchivedConversations();
       } catch (err) {
         console.error("Erreur chargement convs :", err);
       }
@@ -308,17 +389,20 @@ export function App(): React.ReactElement {
       const lastId =
         localStorage.getItem("boby.currentProjectId") ??
         localStorage.getItem("hermes.currentProjectId");
-      const initial = projList.find((p) => p.id === lastId) ?? projList[0] ?? null;
+      // Aucun choix implicite : sans sélection persistée valide, le mode Projet
+      // doit auto-créer une cible au lieu de réutiliser le premier vieux projet.
+      const initial = resolvePersistedProject(projList, lastId)
+        ?? projList.find((p) => convList.some((c) => c.project_id === p.id))
+        ?? null;
+      if (lastId && !initial) {
+        localStorage.removeItem("boby.currentProjectId");
+        localStorage.removeItem("hermes.currentProjectId");
+      }
       setCurrentProject(initial);
 
       // Si une conversation existe déjà pour ce projet, on charge la plus récente
       const projectConvs = convList.filter((c) => c.project_id === (initial?.id ?? null));
       let convIdToLoad = projectConvs[0]?.id ?? null;
-
-      if (!convIdToLoad && convList.length > 0 && !initial) {
-        // Fallback si pas de projet : charger la toute dernière conversation
-        convIdToLoad = convList[0].id;
-      }
 
       if (convIdToLoad) {
         setConversationId(convIdToLoad);
@@ -416,7 +500,7 @@ export function App(): React.ReactElement {
     // Cookie Secure + page en HTTP : le navigateur peut ignorer Set-Cookie.
     // Sans ce contrôle l'UI passait en "authed" puis 401 en rafale.
     const me = await api.whoami();
-    if (!me.authenticated) {
+    if (classifyWhoami(me) !== "authed") {
       return {
         ok: false,
         error: "session_not_stored",
@@ -427,14 +511,24 @@ export function App(): React.ReactElement {
     setAuthState("authed");
     return r;
   };
-  const handleLogout = async (): Promise<void> => {
+  const performLogout = async (): Promise<void> => {
     await api.logout();
+    clearEditorSessions();
+    setLogoutRequested(false);
     wsRef.current?.close();
     setAuthState("anon");
     setMessages([]);
     setConversationId(null);
     setDrawer(null);
   };
+
+  const handleLogout = async (): Promise<void> => {
+    if (hasUnsavedEditorSessions()) { setLogoutRequested(true); return; }
+    await performLogout();
+  };
+  const logoutDialog = <AppDialog open={logoutRequested} title="Quitter avec une saisie non enregistrée ?"
+    description="Une saisie ou sauvegarde de l’éditeur est encore en attente. Annule pour retourner au Studio et vérifier son enregistrement."
+    confirmLabel="Me déconnecter" onCancel={() => setLogoutRequested(false)} onConfirm={() => void performLogout()} />;
 
   // --- Événements temps réel ---
   function onEvent(e: ServerEvent): void {
@@ -471,6 +565,7 @@ export function App(): React.ReactElement {
             : x,
         ),
       );
+      if (e.status === "error") scheduleConnectorHealthRefresh();
     } else if (e.type === "conversation.renamed") {
       // Le serveur a dérivé le titre du 1er message : on met la sidebar à
       // jour sans recharger toute la liste.
@@ -486,6 +581,34 @@ export function App(): React.ReactElement {
       // La sidebar suivait, mais pas le badge du fil d'ariane ni le pied du
       // composeur, qui lisent `mode` et restaient sur DIRECT.
       if (e.conversationId === conversationId) setMode(e.mode);
+    } else if (e.type === "conversation.project_bound") {
+      // L'auto-création est devenue la cible durable côté serveur. On met à
+      // jour immédiatement la conversation, puis on recharge le projet créé
+      // afin que la prochaine confirmation n'annonce jamais « nouveau projet ».
+      setConversations((list) =>
+        list.map((c) =>
+          c.id === e.conversationId ? { ...c, project_id: e.projectId } : c,
+        ),
+      );
+      const selectionSeq = convSelectSeqRef.current;
+      void (async () => {
+        const projectResult = await api.listProjects();
+        const latestProjects = projectResult.projects ?? [];
+        setProjects(latestProjects);
+        if (
+          e.conversationId === conversationIdRef.current &&
+          selectionSeq === convSelectSeqRef.current
+        ) {
+          const project = latestProjects.find((p) => p.id === e.projectId);
+          if (project) {
+            setCurrentProject(project);
+            localStorage.setItem("boby.currentProjectId", project.id);
+          }
+        }
+        await reloadConversations();
+      })().catch(() => {
+        pushAlert("Projet créé, mais la cible n'a pas pu être rafraîchie dans l'interface.");
+      });
     } else if (e.type === "round.start") {
       // Débat : sans ce retour, les longues phases entre rounds n'affichaient
       // strictement rien et donnaient l'impression d'un tour mort (P0 #4).
@@ -495,10 +618,16 @@ export function App(): React.ReactElement {
       setBusy(false);
       setRoundProgress(null);
       pushActivity({ kind: "turn", text: "tour terminé" });
+      void reloadUsage();
+      if (connectorHealthDirtyRef.current) {
+        connectorHealthDirtyRef.current = false;
+        void reloadConnectors();
+      }
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
       setRoundProgress(null);
       pushActivity({ kind: "system", text: "discussion stoppée" });
+      void reloadUsage();
     } else if (e.type === "error") {
       pushAlert(e.message);
       playErrorSound();
@@ -511,16 +640,17 @@ export function App(): React.ReactElement {
         actor: e.connectorName,
         text: `cooldown (${e.reason})`,
       });
+      scheduleConnectorHealthRefresh();
     } else if (e.type === "executor.log") {
       setExec((x) =>
         x
-          ? { ...x, logs: [...x.logs, { stream: e.stream, line: e.line }] }
+          ? { ...x, runId: x.runId || e.runId, logs: [...x.logs, { stream: e.stream, line: e.line }] }
           : { runId: e.runId, status: "running", logs: [{ stream: e.stream, line: e.line }] },
       );
     } else if (e.type === "executor.status") {
       setExec((x) =>
         x
-          ? { ...x, status: e.status }
+          ? { ...x, runId: x.runId || e.runId, status: e.status }
           : { runId: e.runId, status: e.status, logs: [] },
       );
       if (e.status === "done") {
@@ -552,8 +682,18 @@ export function App(): React.ReactElement {
   }
 
   // --- Actions ---
-  const send = (text: string): void => {
+  const send = (text: string, binding?: ComposerSendBinding): void => {
     if (!conversationId || !wsRef.current) return;
+    if (mode === "projet") {
+      const currentProjectId = currentProject?.id ?? null;
+      if (!matchesConfirmedProjectBinding(binding, conversationId, currentProjectId)) {
+        pushAlert("La conversation ou la cible Projet a changé. Aucun appel IA lancé ; confirme de nouveau.");
+        return;
+      }
+    } else if (binding) {
+      pushAlert("Le mode a changé depuis la confirmation. Message non envoyé.");
+      return;
+    }
     const payload: Record<string, unknown> = {
       type: "send",
       conversationId,
@@ -564,6 +704,9 @@ export function App(): React.ReactElement {
     };
     if (mode === "discussion") {
       payload.maxRounds = maxRounds;
+    }
+    if (mode === "projet") {
+      payload.expectedProjectId = binding!.expectedProjectId;
     }
     // PR-UX-V2 — shareThinking n'a d'effet que pour debate/discussion côté
     // backend. On envoie quand même la pref pour rester explicite.
@@ -580,11 +723,15 @@ export function App(): React.ReactElement {
   };
 
   const toggle = (id: string): void => {
+    const connector = connectors.find((c) => c.id === id);
+    if (!connector || !isConnectorSelectable(connector)) {
+      pushAlert(`${connector?.displayName ?? id} est indisponible et ne peut pas participer.`);
+      return;
+    }
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   };
   const selectAll = (): void => {
-    // Ne sélectionne que les connecteurs réellement activés (audit Codex).
-    const all = connectors.filter((c) => c.enabled).map((c) => c.id);
+    const all = selectableConnectorIds(connectors);
     const allSelected = all.length > 0 && all.every((id) => selected.includes(id));
     setSelected(allSelected ? [] : all);
   };
@@ -592,7 +739,7 @@ export function App(): React.ReactElement {
   // doit toujours sélectionner, jamais désélectionner (l'envoi devenait
   // silencieusement impossible quand tout était déjà sélectionné).
   const selectAllStrict = (): void => {
-    setSelected(connectors.filter((c) => c.enabled).map((c) => c.id));
+    setSelected(selectableConnectorIds(connectors));
   };
   const selectCoreCouncil = (): void => {
     const core = resolveCoreCouncilIds(connectors);
@@ -610,12 +757,41 @@ export function App(): React.ReactElement {
     await api.killSwitch(id, killed);
     await reloadConnectors();
   };
-  const refresh = async (): Promise<void> => {
-    await reloadConnectors();
+  const refresh = async (): Promise<ConnectorInfo[]> => {
+    const r = await api.testConnectors();
+    setConnectors(r.connectors);
+    setSelected((current) => keepSelectableSelection(current, r.connectors));
+    return r.connectors;
+  };
+  const testConnector = async (id: string): Promise<ConnectorInfo> => {
+    const result = await api.connectorHealth(id);
+    setConnectors((current) => {
+      const next = current.map((connector) => connector.id === id ? { ...connector, ...result } : connector);
+      setSelected((selectedIds) => keepSelectableSelection(selectedIds, next));
+      return next;
+    });
+    return result;
   };
   const addRoot = async (path: string): Promise<void> => {
-    const r = await api.addAllowedRoot(path);
-    setSettings((s) => (s ? { ...s, allowedRoots: r.allowedRoots } : s));
+    const r = await api.addAllowedRoot(path) as {
+      ok?: boolean; allowedRoots?: unknown; error?: string; httpStatus?: number;
+    };
+    if (r.ok !== true || !Array.isArray(r.allowedRoots) ||
+        !r.allowedRoots.every((root) => typeof root === "string")) {
+      throw new Error(r.error ?? `Ajout refusé${r.httpStatus ? ` (HTTP ${r.httpStatus})` : ""}`);
+    }
+    setSettings((s) => (s ? { ...s, allowedRoots: r.allowedRoots as string[] } : s));
+  };
+  const removeRoot = async (path: string): Promise<void> => {
+    const r = await api.removeAllowedRoot(path) as {
+      ok?: boolean; allowedRoots?: unknown; error?: string; httpStatus?: number;
+    };
+    if (r.ok !== true || !Array.isArray(r.allowedRoots) ||
+        !r.allowedRoots.every((root) => typeof root === "string")) {
+      throw new Error(r.error ?? `Retrait refusé${r.httpStatus ? ` (HTTP ${r.httpStatus})` : ""}`);
+    }
+    setSettings((s) => (s ? { ...s, allowedRoots: r.allowedRoots as string[] } : s));
+    pushAlert(`Dossier retiré de l'allowlist : ${path}`);
   };
   const toggleVerify = async (): Promise<void> => {
     const r = await api.setAutoVerify(!(settings?.autoVerify ?? true));
@@ -628,11 +804,35 @@ export function App(): React.ReactElement {
     isolation: Isolation = "sandbox",
   ): Promise<void> => {
     if (!conversationId) return;
+    if (!projectPath.trim()) {
+      const result: GenerateResult = {
+        ok: false,
+        errors: ["Dossier projet cible requis avant de générer."],
+      };
+      setWo({ generating: false, result, status: "" });
+      pushAlert(result.errors![0]!);
+      return;
+    }
     setWo({ generating: true, result: null, status: "" });
     setExec(null);
-    const result = await api.generateWorkOrder({ conversationId, projectPath, executor, isolation });
-    setWo({ generating: false, result, status: result.ok ? "draft" : "" });
-    if (!result.ok) pushAlert("Work order non généré — voir le panneau.");
+    try {
+      const response = await api.generateWorkOrder({ conversationId, projectPath, executor, isolation });
+      const result = response.ok ? response : {
+        ...response,
+        errors: response.errors ?? [response.error ?? "Échec réseau pendant la génération."],
+      };
+      setWo({ generating: false, result, status: result.ok ? "draft" : "" });
+      if (!result.ok) {
+        const firstError = Array.isArray(result.errors) && result.errors.length > 0
+          ? result.errors[0]
+          : "Work order non généré — voir le panneau.";
+        pushAlert(firstError);
+      }
+    } catch (error) {
+      const message = `Génération indisponible : ${errorMessage(error)}`;
+      setWo({ generating: false, result: { ok: false, errors: [message] }, status: "" });
+      pushAlert(message);
+    }
   };
   const decideWO = async (d: "approved" | "rejected"): Promise<void> => {
     const id = wo.result?.row?.id;
@@ -664,12 +864,31 @@ export function App(): React.ReactElement {
       return;
     }
     setConversations((list) => list.filter((c) => c.id !== id));
+    await reloadArchivedConversations();
     pushAlert("Conversation archivée (rien n'a été supprimé).");
     // La conversation archivée était affichée : on repart sur une autre.
     if (conversationId === id) {
       const rest = conversations.filter((c) => c.id !== id);
       if (rest[0]) await handleSelectConversation(rest[0].id);
       else { setConversationId(null); setMessages([]); }
+    }
+  };
+
+  const restoreConversation = async (id: string): Promise<void> => {
+    const r = await api.archiveConversation(id, false);
+    if (!r.ok) { pushAlert(r.error ?? "Restauration refusée."); return; }
+    await reloadConversations();
+    await reloadArchivedConversations();
+    pushAlert("Conversation restaurée.");
+  };
+
+  const onProjectArchiveStateChanged = async (projectId: string, archived: boolean): Promise<void> => {
+    const result = await api.listProjects("active");
+    setProjects(result.projects ?? []);
+    if (archived && currentProject?.id === projectId) {
+      setCurrentProject(null);
+      localStorage.removeItem("boby.currentProjectId");
+      localStorage.removeItem("hermes.currentProjectId");
     }
   };
 
@@ -719,26 +938,30 @@ export function App(): React.ReactElement {
     setRunError(null);
     setRunPending(true);
     setExec({ runId: "", status: "queued", logs: [] });
-    let r: Awaited<ReturnType<typeof api.runExecutor>>;
     try {
-      r = await api.runExecutor(id);
-    } finally {
-      setRunPending(false);
-    }
-    if (!r.ok) {
-      // Le message du serveur est la seule information utile ici (allowlist,
-      // work order non approuvé, executor hôte refusé). Il était jeté : toast
-      // ET détail persistant dans le panneau (audit P0 #6).
-      const detail = r.error ?? "Échec du lancement de l'executor.";
+      const r = await api.runExecutor(id);
+      if (!r.ok) {
+        const detail = r.error ?? "Échec du lancement de l'executor.";
+        setRunError(detail);
+        pushAlert(detail);
+        setExec(null);
+      } else if (r.run) {
+        const runId = r.run.id;
+        setExec((x) => (x ? { ...x, runId } : { runId, status: "queued", logs: [] }));
+      } else {
+        throw new Error("Réponse de lancement incomplète");
+      }
+    } catch (error) {
+      const detail = `Lancement indisponible : ${errorMessage(error)}`;
       setRunError(detail);
       pushAlert(detail);
       setExec(null);
-    } else if (r.run) {
-      const runId = r.run.id;
-      setExec((x) => (x ? { ...x, runId } : { runId, status: "queued", logs: [] }));
+    } finally {
+      setRunPending(false);
     }
   };
   const switchProject = async (p: Project): Promise<void> => {
+    ++convSelectSeqRef.current;
     setCurrentProject(p);
     localStorage.setItem("boby.currentProjectId", p.id);
 
@@ -782,6 +1005,7 @@ export function App(): React.ReactElement {
   };
 
   const clearProject = async (): Promise<void> => {
+    ++convSelectSeqRef.current;
     setCurrentProject(null);
     localStorage.removeItem("boby.currentProjectId");
 
@@ -933,7 +1157,7 @@ export function App(): React.ReactElement {
       setRightPanelOpen(true);
       setDrawer(null);
       const projectPath = currentProject?.root_path || contextPath || "";
-      const executor = args && ["claude-code", "codex", "gemini"].includes(args.trim())
+      const executor = args && ["claude-code", "codex"].includes(args.trim())
         ? args.trim()
         : "claude-code";
       await generateWO(projectPath, executor);
@@ -962,10 +1186,10 @@ export function App(): React.ReactElement {
       const parAuteur = Object.entries(costsByAuthor(messages))
         .filter(([, c]) => c > 0)
         .sort((a, b) => b[1] - a[1])
-        .map(([id, c]) => `${id} ${c.toFixed(4)} $`)
+        .map(([id, c]) => `${id} ${formatEstimatedUsd(c)}`)
         .join(" · ");
       pushAlert(
-        `Coût de la conversation : ${total.toFixed(4)} USD · ` +
+        `Coût estimé de la conversation : ${formatEstimatedUsd(total)} · ` +
           `~${Math.round(tokens).toLocaleString("fr-FR")} tokens · ${messages.length} messages.` +
           (parAuteur ? `\nPar agent : ${parAuteur}` : ""),
       );
@@ -1018,65 +1242,73 @@ export function App(): React.ReactElement {
 
   // --- Cost calculation (mémoïsé — sinon re-tourne à chaque chunk WS) ---
   const sessionCost = useMemo(() => totalSessionCost(messages), [messages]);
-
-  // Side-effect localStorage hors setter (anti-pattern à éviter) + throttle
-  // simple : on n'écrit que quand sessionCost change vraiment, pas à chaque
-  // render. Side-effect dans le setter functional pouvait re-jouer en mode
-  // strict.
-  useEffect(() => {
-    setHistoricalCosts((prev) => {
-      const next = [...prev];
-      // Jour courant = coût de la session en cours. Pas de baseline
-      // hors-session (l'ancien baseToday=0.34 mentait au sparkline).
-      next[next.length - 1] = sessionCost;
-      return next;
-    });
-  }, [sessionCost]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("boby.historicalCosts", JSON.stringify(historicalCosts));
-    } catch {
-      /* quota dépassé : on ignore */
-    }
-  }, [historicalCosts]);
-
-  const dailyCost = historicalCosts[historicalCosts.length - 1] ?? 0;
+  const dailyCost = historicalCosts?.[historicalCosts.length - 1] ?? null;
 
   // Tokens & costs par agent — mémoïsés (sinon re-tournent à chaque chunk WS)
   const tokenCount = useMemo(() => totalTokenCount(messages), [messages]);
   const costsByAgent = useMemo(() => costsByAuthor(messages), [messages]);
 
   const promptBudget = (): void => {
-    const val = prompt(
-      "Définir la limite de budget quotidien (USD) :",
-      String(dailyBudget),
-    );
-    if (val) {
-      const parsed = parseFloat(val);
-      if (!isNaN(parsed) && parsed > 0) {
-        setDailyBudget(parsed);
-        localStorage.setItem("boby.dailyBudget", String(parsed));
-      }
+    setBudgetDraft(String(dailyBudget));
+  };
+
+  const saveBudget = (): void => {
+    const parsed = Number(budgetDraft);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      setDailyBudget(parsed);
+      localStorage.setItem("boby.dailyBudget", String(parsed));
+      setBudgetDraft(null);
     }
   };
 
-  // V3 feature flag : si ?v3=1, on bypass le legacy et on rend le CockpitShell.
-  // ?v3=monolith → BobyClaudeThemeV3Monolith (diagnostic, maquette inline).
-  // Tous les hooks au-dessus ont été appelés normalement (ordre des hooks
-  // préservé entre les renders), seul le JSX legacy ne s'exécute pas.
-  if (v3Flag === "monolith") {
-    return <Suspense fallback={<LazyFallback />}><BobyClaudeThemeV3Monolith /></Suspense>;
-  }
-  if (isV3) {
-    return <CockpitShell />;
+  // Classroom garde la priorité historique sur les previews V3, tout en
+  // passant par le même whoami fail-closed.
+  if (classroomFlag) {
+    const classGate = resolveClassroomAuthGate(authState);
+    if (classGate === "checking") {
+      return <div className="login__busy">Vérification de la session…</div>;
+    }
+    if (classGate === "auth_error") {
+      return (
+        <div className="login__busy" role="alert">
+          Erreur d'authentification — whoami a échoué (réseau, timeout ou 5xx).
+          <button type="button" onClick={() => void refreshAuth()}>Réessayer</button>
+        </div>
+      );
+    }
+    if (classGate === "login") {
+      return <LoginScreen onLogin={handleLogin} />;
+    }
+    return <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>;
   }
 
-  if (authState === "checking") {
+  // V3 : whoami d'abord. ?v3=1 / ?v3=monolith ne rendent le cockpit
+  // qu'une fois authentifié — sinon Login, comme la route normale.
+  const authGate = resolveV3AuthGate(authState, v3Flag);
+  if (authGate === "checking") {
     return <div className="login__busy">Vérification de la session…</div>;
   }
-  if (authState === "anon") {
+  if (authGate === "auth_error") {
+    return (
+      <div className="login__busy" role="alert">
+        Erreur d'authentification — whoami a échoué (réseau, timeout ou 5xx).
+        <button type="button" onClick={() => void refreshAuth()}>Réessayer</button>
+      </div>
+    );
+  }
+  if (authGate === "login") {
     return <LoginScreen onLogin={handleLogin} />;
+  }
+  if (authGate === "preview") {
+    return (
+      <div
+        data-testid="v3-monolith-preview"
+        role="status"
+        {...{ inert: true }}
+      >
+        Preview non interactive — aucun état live, aucun contrôle de juge.
+      </div>
+    );
   }
 
   // Refonte claude.ai (?ui=claude) : shell clair branché aux vraies données.
@@ -1084,18 +1316,31 @@ export function App(): React.ReactElement {
   if (uiClaude) {
     const legacyPanel: ReactNode | null =
       activeNav === "chats" ? null
-      : activeNav === "projects" ? <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>
+      : activeNav === "projects" ? <Suspense fallback={<LazyFallback />}><ProjectDashboard onArchiveStateChanged={onProjectArchiveStateChanged} /></Suspense>
       : activeNav === "memory" ? <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
       : activeNav === "marketplace" ? <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
       : activeNav === "connectors" ? <Suspense fallback={<LazyFallback />}><ConnectorsAdmin /></Suspense>
       : activeNav === "classroom" ? <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>
-      : activeNav === "editor" ? <Suspense fallback={<LazyFallback />}><EditorPanel /></Suspense>
+      : activeNav === "editor" ? (
+          <Suspense fallback={<LazyFallback />}>
+            <DevStudioPanel
+              conversationId={conversationId}
+              currentProject={currentProject}
+              connectors={connectors}
+              wsConnected={connected}
+              refreshTick={engineTick}
+              onStarted={(cid) => void handleSelectConversation(cid)}
+              onOpenConnectors={() => setActiveNav("connectors")}
+            />
+          </Suspense>
+        )
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
       : activeNav === "workorders" ? (
           <WorkOrderPanel
+            asPage
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
             allowedRoots={settings?.allowedRoots ?? []} runError={runError} runPending={runPending}
             savedDraft={settings?.workOrderDraft} onSaveDraft={saveWorkOrderDraft}
@@ -1106,9 +1351,12 @@ export function App(): React.ReactElement {
       : activeNav === "settings" ? (
           <Suspense fallback={<LazyFallback />}>
             <SettingsPanel
-              connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh}
+              asPage
+              connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh} onTestOne={testConnector}
               onAddRoot={addRoot} onToggleVerify={toggleVerify} onLogout={handleLogout}
+              onRemoveRoot={removeRoot}
               onClose={() => setActiveNav("chats")}
+              conversationId={conversationId}
             />
           </Suspense>
         )
@@ -1121,11 +1369,13 @@ export function App(): React.ReactElement {
           onSelectNav={(id) => setActiveNav(id)}
           alertCount={alerts.length}
           conversations={conversations}
+          archivedConversations={archivedConversations}
           conversationId={conversationId}
           onSelectConversation={handleSelectConversation}
           onCreateConversation={handleCreateConversation}
           onRenameConversation={(id, t) => void renameConversation(id, t)}
           onArchiveConversation={(id) => void archiveConversation(id)}
+          onRestoreConversation={(id) => void restoreConversation(id)}
           projects={projects}
           currentProject={currentProject}
           onSwitchProject={switchProject}
@@ -1157,7 +1407,9 @@ export function App(): React.ReactElement {
           wsConnected={connected}
           activityEvents={activityEvents}
           historicalCosts={historicalCosts}
+          usageError={usageError}
           dailyBudget={dailyBudget}
+          onSetBudget={promptBudget}
           onOpenSearch={() => setCommandPaletteOpen(true)}
           legacyPanel={legacyPanel}
           terminalSlot={<Suspense fallback={null}><TerminalPanel /></Suspense>}
@@ -1191,6 +1443,28 @@ export function App(): React.ReactElement {
             </div>
           }
         />
+        {logoutDialog}
+        <AppDialog
+          open={budgetDraft !== null}
+          title="Budget quotidien"
+          description="Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule."
+          confirmLabel="Enregistrer"
+          confirmDisabled={!Number.isFinite(Number(budgetDraft)) || Number(budgetDraft) <= 0}
+          onCancel={() => setBudgetDraft(null)}
+          onConfirm={saveBudget}
+        >
+          <label>
+            Limite (USD)
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputMode="decimal"
+              value={budgetDraft ?? ""}
+              onChange={(event) => setBudgetDraft(event.target.value)}
+            />
+          </label>
+        </AppDialog>
       </>
     );
   }
@@ -1372,7 +1646,7 @@ export function App(): React.ReactElement {
           ) : activeNav === "memory" ? (
             <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
           ) : activeNav === "projects" ? (
-            <Suspense fallback={<LazyFallback />}><ProjectDashboard /></Suspense>
+            <Suspense fallback={<LazyFallback />}><ProjectDashboard onArchiveStateChanged={onProjectArchiveStateChanged} /></Suspense>
           ) : activeNav === "marketplace" ? (
             <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
           ) : activeNav === "connectors" ? (
@@ -1418,6 +1692,9 @@ export function App(): React.ReactElement {
             onCommand={handleCommand}
             focusSignal={composerFocusSignal}
             historyChars={messages.reduce((n, m) => n + m.content.length, 0)}
+            projectTargetName={currentProject?.name ?? null}
+            projectTargetId={currentProject?.id ?? null}
+            conversationId={conversationId}
           />
           <AgentBar
             connectors={connectors}
@@ -1439,9 +1716,12 @@ export function App(): React.ReactElement {
                 settings={settings}
                 onKill={killSwitch}
                 onRefresh={refresh}
+                onTestOne={testConnector}
                 onAddRoot={addRoot}
+                onRemoveRoot={removeRoot}
                 onToggleVerify={toggleVerify}
                 onLogout={handleLogout}
+                conversationId={conversationId}
                 onClose={() => {
                   setDrawer(null);
                   setActiveNav("chats");
@@ -1479,7 +1759,7 @@ export function App(): React.ReactElement {
             </Suspense>
           ) : activeNav === "editor" ? (
             <Suspense fallback={<LazyFallback />}>
-              <EditorPanel />
+              <EditorPanel key={(currentProject == null ? undefined : currentProject.id) ?? "personal"} project={currentProject} conversationId={conversationId} />
             </Suspense>
           ) : (
             <>
@@ -1488,7 +1768,11 @@ export function App(): React.ReactElement {
                 wsConnected={connected}
               />
               <ActivityFeed events={activityEvents} />
-              <UsageChart costs={historicalCosts} budget={dailyBudget} />
+              <UsageChart
+                costs={historicalCosts}
+                budget={dailyBudget}
+                error={usageError}
+              />
             </>
           )}
         </aside>
@@ -1503,6 +1787,7 @@ export function App(): React.ReactElement {
         dailyCost={dailyCost}
         dailyBudget={dailyBudget}
         historicalCosts={historicalCosts}
+        usageError={usageError}
         wsConnected={connected}
         onSetBudget={promptBudget}
       />
@@ -1534,6 +1819,28 @@ export function App(): React.ReactElement {
         onToggleRightPanel={toggleRightPanel}
         onToggleSettings={() => toggleDrawer("settings")}
       />
+      {logoutDialog}
+      <AppDialog
+        open={budgetDraft !== null}
+        title="Budget quotidien"
+        description="Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule."
+        confirmLabel="Enregistrer"
+        confirmDisabled={!Number.isFinite(Number(budgetDraft)) || Number(budgetDraft) <= 0}
+        onCancel={() => setBudgetDraft(null)}
+        onConfirm={saveBudget}
+      >
+        <label>
+          Limite (USD)
+          <input
+            type="number"
+            min="0.01"
+            step="0.01"
+            inputMode="decimal"
+            value={budgetDraft ?? ""}
+            onChange={(event) => setBudgetDraft(event.target.value)}
+          />
+        </label>
+      </AppDialog>
     </div>
   );
 }

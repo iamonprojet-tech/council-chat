@@ -42,6 +42,6 @@ describe("readWorkOrderDraft", () => {
 
   it("ignore un projectPath non-string", () => {
     setSetting("workorder.draft", JSON.stringify({ projectPath: 42, executor: "gemini" }));
-    assert.deepEqual(readWorkOrderDraft(), { projectPath: "", executor: "gemini" });
+    assert.deepEqual(readWorkOrderDraft(), { projectPath: "", executor: "claude-code" });
   });
 });

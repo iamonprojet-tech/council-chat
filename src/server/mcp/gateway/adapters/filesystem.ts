@@ -169,6 +169,18 @@ export class FilesystemAdapter implements ToolAdapter {
       : null;
   }
 
+  /**
+   * Prouve que l'instance a été créée avec exactement ces racines explicites.
+   * Une conversation moteur ne doit jamais réutiliser un adapter construit
+   * auparavant avec la racine implicite `data/workspaces/<convId>`.
+   */
+  hasExactExplicitRoots(roots: readonly string[]): boolean {
+    if (!this.explicitRoots || this.explicitRoots.length !== roots.length) return false;
+    return this.explicitRoots.every((root, index) =>
+      resolvePath(root) === resolvePath(roots[index]!),
+    );
+  }
+
   private resolveAllowedRoots(): string[] {
     if (this.explicitRoots) return this.explicitRoots;
     // Backward-compat : pour "global" + env var legacy → on garde l'ancien chemin.

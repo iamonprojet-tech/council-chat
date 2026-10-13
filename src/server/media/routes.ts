@@ -85,7 +85,7 @@ export function registerMediaRoutes(app: FastifyInstance): void {
       return reply.send({ ok: true, generation: row });
     } catch (err) {
       const msg = (err as Error).message ?? "unknown";
-      const code = msg.startsWith("budget:") ? 402 : msg.startsWith("unknown model") ? 404 : 500;
+      const code = msg.startsWith("provider unavailable:") ? 503 : msg.startsWith("budget:") ? 402 : msg.startsWith("unknown model") ? 404 : 500;
       return reply.code(code).send({ ok: false, error: msg });
     }
   });

@@ -7,6 +7,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { db, insertAuditEvent } from "../../db.ts";
 import { getGatewayMasterKey } from "./credentials.ts";
+import { reasonFingerprint } from "../../audit_goal.ts";
 import { pushTrigger } from "../../push/triggers.ts";
 
 const TTL_MS = 15 * 60 * 1000;
@@ -22,6 +23,8 @@ export interface PendingConfirm {
   tool_id: string;
   args_json: string;
   args_signature: string;
+  server?: string;
+  conversationId?: string;
   risk_level: "low" | "medium" | "high";
   reason: string;
   estimated_cost: string | null;
@@ -31,32 +34,99 @@ export interface PendingConfirm {
   expires_at: string;
 }
 
+/**
+ * Capacité éphémère, non sérialisable et utilisable une seule fois entre la
+ * consommation SQL d'une approbation et la frontière d'effet interne.
+ * L'objet ne peut être émis que par ce module (marque WeakSet privée).
+ */
+export interface ApprovedDispatchReceipt {
+  readonly confirm_id: string;
+  readonly user_id: string;
+  readonly tool_id: string;
+  readonly args_signature: string;
+  readonly server?: string;
+  readonly conversationId?: string;
+}
+
+let issuedDispatchReceipts = new WeakSet<object>();
+let spentDispatchReceipts = new WeakSet<object>();
+
+export interface ConfirmContext {
+  args: Record<string, unknown>;
+  server?: string;
+  conversationId?: string;
+}
+
 interface ArgsEnvelope {
   args: Record<string, unknown>;
   sig: string;
+  server?: string;
+  conversationId?: string;
 }
 
-function signArgs(args: Record<string, unknown>): string {
-  const payload = JSON.stringify(args);
+/** JSON canonique : l'ordre d'insertion des clés ne change jamais le HMAC. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+    .join(",")}}`;
+}
+
+function confirmPayload(input: ConfirmContext): string {
+  return canonicalJson({
+    args: input.args,
+    server: input.server ?? "",
+    conversationId: input.conversationId ?? "",
+  });
+}
+
+function signConfirmContext(input: ConfirmContext): string {
   // Clé via le résolveur canonique (env-first, prod refuse le fallback DB) —
   // partagé avec le chiffrement des credentials (audit Codex HIGH-2). Plus de
   // lecture settings-d'abord locale qui laissait une clé DB primer sur l'env.
   const h = createHmac("sha256", getGatewayMasterKey());
-  h.update(payload);
+  h.update(confirmPayload(input));
   return h.digest("hex");
 }
 
-export function verifyArgsSignature(
-  args: Record<string, unknown>,
-  signature: string,
-): boolean {
-  const expected = signArgs(args);
+/** Compatibilité du format contextuel transitoire émis avant la canonicalisation. */
+function signLegacyConfirmContext(input: ConfirmContext): string {
+  const h = createHmac("sha256", getGatewayMasterKey());
+  h.update(JSON.stringify({
+    args: input.args,
+    server: input.server ?? "",
+    conversationId: input.conversationId ?? "",
+  }));
+  return h.digest("hex");
+}
+
+function signaturesEqual(expected: string, signature: string): boolean {
   if (expected.length !== signature.length) return false;
   try {
     return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(signature, "hex"));
   } catch {
     return false;
   }
+}
+
+export function verifyConfirmContext(input: ConfirmContext, signature: string): boolean {
+  if (signaturesEqual(signConfirmContext(input), signature)) return true;
+  return signaturesEqual(signLegacyConfirmContext(input), signature);
+}
+
+export function verifyArgsSignature(
+  args: Record<string, unknown>,
+  signature: string,
+): boolean {
+  return verifyConfirmContext({ args }, signature);
 }
 
 export interface CreateConfirmInput {
@@ -66,13 +136,25 @@ export interface CreateConfirmInput {
   risk_level: "low" | "medium" | "high";
   reason: string;
   estimated_cost?: string;
+  server?: string;
+  conversationId?: string;
 }
 
 export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm {
   const id = randomUUID();
   const now = new Date();
   const expires = new Date(now.getTime() + TTL_MS);
-  const args_signature = signArgs(input.args);
+  const args_signature = signConfirmContext({
+    args: input.args,
+    server: input.server,
+    conversationId: input.conversationId,
+  });
+  const envelope: ArgsEnvelope = {
+    args: input.args,
+    sig: args_signature,
+  };
+  if (input.server) envelope.server = input.server;
+  if (input.conversationId) envelope.conversationId = input.conversationId;
   db.prepare(
     `INSERT INTO tools_pending_confirm
        (id, user_id, tool_id, args_json, risk_level, reason, estimated_cost, status, created_at, decided_at, expires_at)
@@ -81,7 +163,7 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     id,
     input.user_id,
     input.tool_id,
-    JSON.stringify({ args: input.args, sig: args_signature } satisfies ArgsEnvelope),
+    JSON.stringify(envelope),
     input.risk_level,
     input.reason,
     input.estimated_cost ?? null,
@@ -90,12 +172,16 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     null,
     expires.toISOString(),
   );
+  // BOBY-AUDIT-0002 : `reason` est un texte LIBRE fourni par l'appelant. La
+  // chaîne d'audit étant append-only et ancrée WORM, on n'y écrit que son
+  // empreinte. Le motif complet reste lisible dans `mcp_confirms` (stockage
+  // métier), qui est la source pour l'interface de confirmation.
   insertAuditEvent("mcp.tool.confirm.request", "mcp.gateway", {
     confirm_id: id,
     user_id: input.user_id,
     tool_id: input.tool_id,
     risk_level: input.risk_level,
-    reason: input.reason,
+    ...reasonFingerprint(input.reason),
   });
   // Spec 003 — confirmation humaine demandée (checkpoint workflow, plan moteur, outil à risque).
   pushTrigger({ title: "Confirmation demandée", body: input.reason, tag: `confirm-${id}` });
@@ -105,6 +191,8 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     tool_id: input.tool_id,
     args_json: JSON.stringify(input.args),
     args_signature,
+    server: input.server,
+    conversationId: input.conversationId,
     risk_level: input.risk_level,
     reason: input.reason,
     estimated_cost: input.estimated_cost ?? null,
@@ -137,20 +225,39 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
 
   let args_json = "{}";
   let args_signature = "";
+  let server: string | undefined;
+  let conversationId: string | undefined;
   try {
     const env = JSON.parse(row.args_json) as ArgsEnvelope;
     args_json = JSON.stringify(env.args ?? {});
     args_signature = typeof env.sig === "string" ? env.sig : "";
+    if (typeof env.server === "string" && env.server.length > 0) server = env.server;
+    if (typeof env.conversationId === "string" && env.conversationId.length > 0) {
+      conversationId = env.conversationId;
+    }
   } catch {
     /* corrupted row */
   }
 
   let status = row.status as ConfirmStatus;
-  if (status === "pending" && Date.parse(row.expires_at) < Date.now()) {
-    db.prepare(
-      "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=?",
-    ).run("expired", new Date().toISOString(), id);
-    status = "expired";
+  if ((status === "pending" || status === "approved") && Date.parse(row.expires_at) < Date.now()) {
+    const expiredAt = new Date().toISOString();
+    const expired = db.prepare(
+      "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=? AND status=?",
+    ).run("expired", expiredAt, id, status);
+    if (expired.changes > 0) {
+      insertAuditEvent("mcp.tool.confirm.expire", "mcp.gateway", {
+        confirm_id: id,
+        user_id: row.user_id,
+        tool_id: row.tool_id,
+        previous_status: status,
+      });
+      status = "expired";
+    } else {
+      const latest = db.prepare("SELECT status FROM tools_pending_confirm WHERE id=?")
+        .get(id) as { status?: ConfirmStatus } | undefined;
+      status = latest?.status ?? "expired";
+    }
   }
 
   const risk_level: "low" | "medium" | "high" =
@@ -164,6 +271,8 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
     tool_id: row.tool_id,
     args_json,
     args_signature,
+    server,
+    conversationId,
     risk_level,
     reason: row.reason,
     estimated_cost: row.estimated_cost,
@@ -224,18 +333,69 @@ export function decideConfirm(
 export function consumeApprovedConfirm(
   id: string,
   user_id: string,
-): { ok: boolean; error?: string } {
+): { ok: boolean; error?: string; receipt?: ApprovedDispatchReceipt } {
+  const current = getPendingConfirm(id);
+  if (!current || current.user_id !== user_id || current.status !== "approved") {
+    return {
+      ok: false,
+      error: `confirm non consommable (status=${current?.status ?? "introuvable"})`,
+    };
+  }
+  const now = new Date().toISOString();
   const res = db
     .prepare(
-      "UPDATE tools_pending_confirm SET status='used' WHERE id=? AND user_id=? AND status='approved'",
+      "UPDATE tools_pending_confirm SET status='used' WHERE id=? AND user_id=? AND status='approved' AND expires_at>=?",
     )
-    .run(id, user_id);
+    .run(id, user_id, now);
   if (res.changes === 0) {
     const latest = getPendingConfirm(id);
     return { ok: false, error: `confirm non consommable (status=${latest?.status ?? "introuvable"})` };
   }
+  const receipt: ApprovedDispatchReceipt = Object.freeze({
+    confirm_id: current.id,
+    user_id: current.user_id,
+    tool_id: current.tool_id,
+    args_signature: current.args_signature,
+    server: current.server,
+    conversationId: current.conversationId,
+  });
+  issuedDispatchReceipts.add(receipt);
   insertAuditEvent("mcp.tool.confirm.consume", "mcp.gateway", { confirm_id: id, user_id });
-  return { ok: true };
+  return { ok: true, receipt };
+}
+
+/**
+ * Brûle la capacité éphémère et vérifie qu'elle est liée à l'appel exact.
+ * Toute tentative, même invalide, rend l'objet inutilisable afin d'éviter un
+ * oracle de validation ou un second effet dans le même processus.
+ */
+export function useApprovedDispatchReceipt(
+  receipt: ApprovedDispatchReceipt | undefined,
+  input: {
+    user_id: string;
+    tool_id: string;
+    args: Record<string, unknown>;
+    server: string;
+    conversationId: string;
+  },
+): boolean {
+  if (!receipt || !issuedDispatchReceipts.has(receipt) || spentDispatchReceipts.has(receipt)) {
+    return false;
+  }
+  spentDispatchReceipts.add(receipt);
+  if (
+    receipt.user_id !== input.user_id
+    || receipt.tool_id !== input.tool_id
+    || receipt.server !== input.server
+    || receipt.conversationId !== input.conversationId
+  ) {
+    return false;
+  }
+  return verifyConfirmContext({
+    args: input.args,
+    server: input.server,
+    conversationId: input.conversationId,
+  }, receipt.args_signature);
 }
 
 export function listPendingForUser(user_id: string): PendingConfirm[] {
@@ -250,5 +410,13 @@ export function listPendingForUser(user_id: string): PendingConfirm[] {
 }
 
 export function _resetForTest(): void {
-  db.exec("DELETE FROM tools_pending_confirm");
+  issuedDispatchReceipts = new WeakSet<object>();
+  spentDispatchReceipts = new WeakSet<object>();
+  db.exec(`DELETE FROM tools_pending_confirm
+    WHERE id NOT IN (
+      SELECT activation_confirm_id FROM continuity_contracts
+      WHERE activation_confirm_id IS NOT NULL
+      UNION
+      SELECT confirmation_id FROM continuity_memory_qualifications
+    )`);
 }

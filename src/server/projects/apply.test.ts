@@ -4,12 +4,14 @@
 // le câblage sans Docker installé en CI.
 
 import { strict as assert } from "node:assert";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
+import type { SandboxRunResult } from "../jobs/docker-sandbox.ts";
+import type { ApplyInput } from "./apply.ts";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-apply-test-"));
 process.env.BOBY_PROJECTS_ROOT = join(TMP, "projects");
@@ -48,6 +50,15 @@ async function makeProject(slug: string) {
 
 function fetchPatch(id: string) {
   const row = db.prepare("SELECT * FROM patch_proposals WHERE id = ?").get(id) as Record<string, unknown>;
+  // These existing tests isolate sandbox/council behavior. Seed the new
+  // prerequisite explicitly; patch_admission.test.ts tests absent/forged proof.
+  if (row.status === "approved") {
+    db.prepare("UPDATE patch_proposals SET verification='verified' WHERE id=?").run(id);
+    row.verification = "verified";
+    db.prepare("INSERT OR IGNORE INTO patch_verification_receipts VALUES (?,?,?,?,?,?,?,?,1)").run(
+      id, row.project_id as string, row.base_ref as string, createHash("sha256").update(row.diff_text as string).digest("hex"),
+      "a".repeat(64), "fixture command", "fixture run", new Date().toISOString());
+  }
   return {
     id: row.id as string,
     project_id: row.project_id as string,
@@ -56,6 +67,8 @@ function fetchPatch(id: string) {
     base_ref: row.base_ref as string | null,
     author: row.author as string,
     status: row.status as "pending" | "approved" | "rejected",
+    // MISSION-10 : le patch porte désormais son statut de vérification.
+    verification: row.verification as "verified" | "unverified" | "failed",
     created_at: row.created_at as string,
     decided_at: row.decided_at as string | null,
     decision_reason: row.decision_reason as string | null,
@@ -92,6 +105,59 @@ function fakeApplyRunner(opts: { ok?: boolean; commitSha?: string; rollbackAttem
     };
   };
   return { runner, captured };
+}
+
+function cageResult(workspaceChanged: boolean, overrides: Partial<SandboxRunResult> = {}): SandboxRunResult {
+  return {
+    exitCode: 0,
+    signal: null,
+    error: null,
+    timedOut: false,
+    cancelled: false,
+    transportUnknown: false,
+    transportUnknownKind: null,
+    stdout: "",
+    stderr: "",
+    invocation: "fake-rootless",
+    workspaceChanged,
+    ...overrides,
+  };
+}
+
+function fakeCausalDeps(overrides: NonNullable<ApplyInput["causalDeps"]> = {}) {
+  const calls: string[] = [];
+  const deps: NonNullable<ApplyInput["causalDeps"]> = {
+    preflightSandboxProject: () => { calls.push("preflight"); },
+    createSandboxWorktree: (_repo, _id, baseSha) => {
+      calls.push("create");
+      return {
+        name: "sandbox/test-1",
+        worktreePath: join(TMP, "fake-causal-worktree"),
+        baseSha: baseSha!,
+        headSha: null,
+        originalBranch: "main",
+        createdAt: new Date(0).toISOString(),
+      };
+    },
+    runInSandbox: async (options) => {
+      const check = options.args.includes("--check");
+      calls.push(check ? "check" : "apply");
+      return cageResult(!check);
+    },
+    autoCommitWorktree: () => { calls.push("commit"); return "2".repeat(40); },
+    mergeSandboxWorktree: () => { calls.push("merge"); return { merged: true, error: "cleanup déjà effectué" }; },
+    cleanupSandboxWorktree: () => { calls.push("cleanup"); return { cleaned: true }; },
+    currentSha: () => { calls.push("sha"); return "3".repeat(40); },
+    ...overrides,
+  };
+  return { deps, calls };
+}
+
+async function approvedFixture(slug: string) {
+  const { project, baseRef, diff } = await setupRepoWithFile(slug);
+  const patch = createPatchProposal({ projectId: project.id, title: "causal", diffText: diff, baseRef });
+  decidePatchProposal(patch.id, "approved", null);
+  return { project, patch: fetchPatch(patch.id) };
 }
 
 // Seed un verdict council TERMINÉ pour un patch (job_id = patch.id).
@@ -146,7 +212,7 @@ describe("applyPatchProposal — refus métier", () => {
     const { project, diff } = await setupRepoWithFile("apply-base-mismatch");
     const patch = createPatchProposal({
       projectId: project.id, title: "T", diffText: diff,
-      baseRef: "deadbeef0000000000000000000000000000abcd",
+      baseRef: "d".repeat(40),
     });
     decidePatchProposal(patch.id, "approved", null);
     const approved = fetchPatch(patch.id);
@@ -168,7 +234,7 @@ describe("applyPatchProposal — refus gate (writeEnabled=false en prod)", () =>
     const approved = fetchPatch(patch.id);
     delete process.env.BOBY_SANDBOX_ACTIVE;
     await assert.rejects(
-      applyPatchProposal({ project, patch: approved }),
+      applyPatchProposal({ project, patch: approved, writeEnabledOverride: false }),
       (e: unknown) => e instanceof WriteRefusedError,
     );
   });
@@ -182,7 +248,7 @@ describe("applyPatchProposal — refus gate (writeEnabled=false en prod)", () =>
     const approved = fetchPatch(patch.id);
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     await assert.rejects(
-      applyPatchProposal({ project, patch: approved }),
+      applyPatchProposal({ project, patch: approved, writeEnabledOverride: false }),
       (e: unknown) => e instanceof WriteRefusedError,
     );
   });
@@ -386,6 +452,124 @@ describe("applyPatchProposal — happy path via sandbox mock (DI)", () => {
         sandboxApplyRunner: runner,
       }),
       (e: unknown) => e instanceof PatchApplyError && e.reason.includes("sandbox a échoué"),
+    );
+  });
+});
+
+describe("applyPatchProposal — lifecycle causal rootless", () => {
+  it("revérifie l'approbation après les cages et refuse la fusion si elle a été retirée", async () => {
+    const fixture = await approvedFixture("apply-revoked-during-cage");
+    const { deps, calls } = fakeCausalDeps({
+      runInSandbox: async options => {
+        if (!options.args.includes("--check")) db.prepare("UPDATE patch_proposals SET status='rejected' WHERE id=?").run(fixture.patch.id);
+        return cageResult(!options.args.includes("--check"));
+      },
+    });
+    await assert.rejects(applyPatchProposal({ ...fixture, causalDeps: deps }), /preuve de vérification/);
+    assert.equal(calls.includes("merge"), false);
+    assert.equal(calls.includes("cleanup"), true);
+    assert.equal(listAuditEvents(50).some(e => e.kind === "patch.applied" && e.payload.patchId === fixture.patch.id), false);
+  });
+
+  it("enchaîne check, apply, commit et merge puis audite le runner causal", async () => {
+    const fixture = await approvedFixture("apply-causal-happy");
+    const { deps, calls } = fakeCausalDeps();
+    const result = await applyPatchProposal({ ...fixture, causalDeps: deps });
+    assert.equal(result.commitSha, "3".repeat(40));
+    assert.deepEqual(calls, ["preflight", "create", "check", "apply", "commit", "merge", "sha"]);
+    const applied = listAuditEvents(50).find((event) => event.kind === "patch.applied");
+    const warning = listAuditEvents(50).find((event) => event.kind === "patch.sandbox_cleanup_warning");
+    assert.equal(applied?.payload.runner, "causal-rootless-worktree");
+    assert.equal(warning?.payload.error, "cleanup déjà effectué");
+  });
+
+  it("convertit les erreurs de préflight et de création en refus explicites", async () => {
+    const first = await approvedFixture("apply-causal-preflight");
+    const preflight = fakeCausalDeps({ preflightSandboxProject: () => { throw "preflight-string"; } });
+    await assert.rejects(
+      applyPatchProposal({ ...first, causalDeps: preflight.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("préflight"),
+    );
+
+    const second = await approvedFixture("apply-causal-create");
+    const create = fakeCausalDeps({ createSandboxWorktree: () => { throw "create-string"; } });
+    await assert.rejects(
+      applyPatchProposal({ ...second, causalDeps: create.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("création"),
+    );
+  });
+
+  it("refuse un check en échec et prouve le nettoyage", async () => {
+    const fixture = await approvedFixture("apply-causal-check-fail");
+    const { deps, calls } = fakeCausalDeps({
+      runInSandbox: async () => cageResult(false, {
+        exitCode: 1,
+        signal: "SIGTERM",
+        error: new Error("docker fail"),
+        timedOut: true,
+        cancelled: true,
+        transportUnknown: true,
+        stderr: "check stderr",
+      }),
+    });
+    await assert.rejects(
+      applyPatchProposal({ ...fixture, causalDeps: deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("--check"),
+    );
+    assert.ok(calls.includes("cleanup"));
+  });
+
+  it("refuse tout effet du check et tout apply sans modification", async () => {
+    const checkFixture = await approvedFixture("apply-causal-check-mutates");
+    const check = fakeCausalDeps({ runInSandbox: async () => cageResult(true) });
+    await assert.rejects(
+      applyPatchProposal({ ...checkFixture, causalDeps: check.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("check a modifié"),
+    );
+
+    const applyFixture = await approvedFixture("apply-causal-apply-empty");
+    let invocation = 0;
+    const apply = fakeCausalDeps({
+      runInSandbox: async () => cageResult(invocation++ === 0 ? false : false),
+    });
+    await assert.rejects(
+      applyPatchProposal({ ...applyFixture, causalDeps: apply.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("aucune modification"),
+    );
+  });
+
+  it("refuse l'absence de commit, la fusion refusée et un nettoyage non prouvé", async () => {
+    const noCommitFixture = await approvedFixture("apply-causal-no-commit");
+    const noCommit = fakeCausalDeps({ autoCommitWorktree: () => null });
+    await assert.rejects(
+      applyPatchProposal({ ...noCommitFixture, causalDeps: noCommit.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("aucun commit"),
+    );
+
+    const noMergeFixture = await approvedFixture("apply-causal-no-merge");
+    const noMerge = fakeCausalDeps({ mergeSandboxWorktree: () => ({ merged: false, error: "HEAD divergent" }) });
+    await assert.rejects(
+      applyPatchProposal({ ...noMergeFixture, causalDeps: noMerge.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("fusion"),
+    );
+
+    const dirtyFixture = await approvedFixture("apply-causal-cleanup-fail");
+    const dirty = fakeCausalDeps({
+      autoCommitWorktree: () => { throw "commit-string"; },
+      cleanupSandboxWorktree: () => ({ cleaned: false, error: "branche encore présente" }),
+    });
+    await assert.rejects(
+      applyPatchProposal({ ...dirtyFixture, causalDeps: dirty.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("nettoyage sandbox non prouvé"),
+    );
+  });
+
+  it("convertit une exception causale inattendue après nettoyage", async () => {
+    const fixture = await approvedFixture("apply-causal-unexpected");
+    const unexpected = fakeCausalDeps({ autoCommitWorktree: () => { throw "commit-string"; } });
+    await assert.rejects(
+      applyPatchProposal({ ...fixture, causalDeps: unexpected.deps }),
+      (error: unknown) => error instanceof PatchApplyError && error.reason.includes("causal rootless"),
     );
   });
 });

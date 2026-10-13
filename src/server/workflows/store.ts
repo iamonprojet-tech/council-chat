@@ -327,3 +327,27 @@ export function expireOldProposals(now = new Date()): number {
   }
   return rows.length;
 }
+
+/**
+ * Clôt au démarrage les workflows restés « running ». Un workflow « running »
+ * appartient au processus qui l'exécutait — execute() ne rend la main qu'à la
+ * fin — et rien ne le reprend. Après un redémarrage ce processus est mort, mais
+ * la garde anti-double-dispatch d'execute() (status === "running" → no-op
+ * ok:true) refuse tout nouvel appel : le workflow devient inexécutable À VIE, et
+ * le projet lié reste « building » pour toujours (lifecycle.ts laisse intact un
+ * projet dont le workflow tourne encore).
+ *
+ * Clôture en « failed », jamais de relance : un step à capacité external_write
+ * ou monetary a pu aboutir chez le fournisseur avant la coupure, et le rejouer
+ * le dupliquerait — c'est déjà la règle de NON_REPLAYABLE_CAPABILITIES.
+ * Renvoie le nombre de workflows clos.
+ */
+export function reconcileRunningWorkflowsAtBoot(): number {
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      "UPDATE workflows SET status='failed', error='interrompu par un redémarrage du service', finished_at=? WHERE status='running'",
+    )
+    .run(now);
+  return Number(res.changes ?? 0);
+}

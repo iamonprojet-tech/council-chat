@@ -12,6 +12,9 @@ process.env.BOBY_AUDIT_JSONL_PATH = join(temp, "audit.jsonl");
 const dbMod = await import("../../src/server/db.ts");
 const orchMod = await import("../../src/server/orchestrator.ts");
 const gateMod = await import("../../src/server/council/discussion_consensus_gate.ts");
+const breakerMod = await import("../../src/server/health/circuit_breaker.ts");
+const registryMod = await import("../../src/server/connectors/registry.ts");
+const { CooldownError } = await import("../../src/server/connectors/types.ts");
 type Message = import("../../src/server/db.ts").Message;
 type Connector = import("../../src/server/connectors/types.ts").Connector;
 
@@ -105,7 +108,7 @@ function fakeConnector(id: "claude" | "codex"): Connector {
   };
 }
 
-test("runDiscussion câble le gate exactement une fois avec les messages du tour", async () => {
+test("runDiscussion borne maxRounds au total de prises de parole", async () => {
   const conversation = dbMod.createConversation("gate-wiring", "discussion", null);
   const gateCalls: Array<Record<string, unknown>> = [];
   await orchMod.runDiscussion(
@@ -133,11 +136,289 @@ test("runDiscussion câble le gate exactement une fois avec les messages du tour
   assert.equal(gateCalls.length, 1);
   assert.equal(gateCalls[0]?.question, "Question de câblage");
   const messages = gateCalls[0]?.messages as Message[];
-  assert.equal(messages.length, 2);
-  assert.deepEqual(
-    messages.map((m) => m.author_id).sort(),
-    ["claude", "codex"],
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages.map((m) => m.author_id), ["claude"]);
+});
+
+test("Stop pendant fetch persiste et émet une carte terminale visible sans enregistrer un succès", async () => {
+  const connectorId = "discussion-abort";
+  breakerMod.resetBreaker(connectorId);
+  breakerMod.recordFailure(connectorId, new Error("incident-1"));
+  breakerMod.recordFailure(connectorId, new Error("incident-2"));
+
+  const controller = new AbortController();
+  const connector: Connector = {
+    id: connectorId,
+    displayName: "Agent interrompu",
+    tier: 1,
+    kind: "cli",
+    requiresManualLogin: () => false,
+    supportsGroupDebate: () => true,
+    supportsStreaming: () => true,
+    sendMessage: async (request) => {
+      assert.equal(request.signal, controller.signal);
+      return { connectorId, internal: null };
+    },
+    async *fetchReply() {
+      controller.abort();
+      yield { delta: "ce fragment ne doit pas transformer l'arrêt en succès" };
+    },
+    healthCheck: async () => ({ ok: true, detail: "test" }),
+  };
+  const conversation = dbMod.createConversation("discussion-stop", "discussion", null);
+  const events: Array<Record<string, unknown>> = [];
+  let gateCalls = 0;
+
+  await orchMod.runDiscussion(
+    {
+      type: "send",
+      conversationId: conversation.id,
+      mode: "discussion",
+      text: "Question interrompue",
+      participantIds: [connectorId],
+      maxRounds: 3,
+    },
+    [connector],
+    [],
+    (event) => events.push(event as unknown as Record<string, unknown>),
+    undefined,
+    controller.signal,
+    null,
+    {
+      consensusGate: async () => {
+        gateCalls++;
+        return null;
+      },
+    },
   );
+
+  const [message] = dbMod.listMessages(conversation.id);
+  assert.equal(message?.status, "error");
+  assert.match(message?.content ?? "", /interrompu/iu);
+  assert.ok(
+    events.some((event) => event.type === "message.done" && event.status === "error"),
+    "la carte doit recevoir un événement terminal error",
+  );
+  assert.ok(
+    events.some((event) => event.type === "message.chunk" && /interrompu/iu.test(String(event.delta))),
+    "le texte terminal doit être visible sans rechargement",
+  );
+  assert.equal(breakerMod.getBreakerState(connectorId).consecutiveFailures, 2);
+  assert.equal(gateCalls, 0, "Stop ne doit pas lancer une synthèse supplémentaire");
+});
+
+test("une réponse fournisseur vide devient une carte d'erreur visible", async () => {
+  const connectorId = "discussion-empty";
+  breakerMod.resetBreaker(connectorId);
+  const connector: Connector = {
+    id: connectorId,
+    displayName: "Agent vide",
+    tier: 1,
+    kind: "cli",
+    requiresManualLogin: () => false,
+    supportsGroupDebate: () => true,
+    supportsStreaming: () => true,
+    sendMessage: async () => ({ connectorId, internal: null }),
+    async *fetchReply() {},
+    healthCheck: async () => ({ ok: true, detail: "test" }),
+  };
+  const conversation = dbMod.createConversation("discussion-empty", "discussion", null);
+  const events: Array<Record<string, unknown>> = [];
+
+  await orchMod.runDiscussion(
+    {
+      type: "send",
+      conversationId: conversation.id,
+      mode: "discussion",
+      text: "Question sans réponse",
+      participantIds: [connectorId],
+      maxRounds: 1,
+    },
+    [connector],
+    [],
+    (event) => events.push(event as unknown as Record<string, unknown>),
+    undefined,
+    undefined,
+    null,
+    { consensusGate: async () => null },
+  );
+
+  const [message] = dbMod.listMessages(conversation.id);
+  assert.equal(message?.status, "error");
+  assert.match(message?.content ?? "", /erreur/iu);
+  assert.ok(events.some((event) => event.type === "message.done" && event.status === "error"));
+  assert.equal(breakerMod.getBreakerState(connectorId).consecutiveFailures, 1);
+});
+
+test("un circuit déjà ouvert remplit la carte avant son événement terminal", async () => {
+  const connectorId = "discussion-breaker";
+  breakerMod.resetBreaker(connectorId);
+  breakerMod.recordFailure(connectorId, new Error("incident-1"));
+  breakerMod.recordFailure(connectorId, new Error("incident-2"));
+  breakerMod.recordFailure(connectorId, new Error("incident-3"));
+  const connector: Connector = {
+    id: connectorId,
+    displayName: "Agent breaker",
+    tier: 1,
+    kind: "cli",
+    requiresManualLogin: () => false,
+    supportsGroupDebate: () => true,
+    supportsStreaming: () => true,
+    sendMessage: async () => {
+      throw new Error("le fournisseur ne doit pas être appelé");
+    },
+    async *fetchReply() {},
+    healthCheck: async () => ({ ok: true, detail: "test" }),
+  };
+  const conversation = dbMod.createConversation("discussion-breaker", "discussion", null);
+  const events: Array<Record<string, unknown>> = [];
+
+  await orchMod.runDiscussion(
+    {
+      type: "send",
+      conversationId: conversation.id,
+      mode: "discussion",
+      text: "Question breaker",
+      participantIds: [connectorId],
+      maxRounds: 1,
+    },
+    [connector],
+    [],
+    (event) => events.push(event as unknown as Record<string, unknown>),
+    undefined,
+    undefined,
+    null,
+    { consensusGate: async () => null },
+  );
+
+  const [message] = dbMod.listMessages(conversation.id);
+  assert.equal(message?.status, "error");
+  assert.ok(message?.content);
+  assert.ok(events.some((event) => event.type === "message.chunk" && /cooldown auto/iu.test(String(event.delta))));
+  assert.ok(events.some((event) => event.type === "message.done" && event.status === "error"));
+});
+
+test("Stop après un fragment conserve contenu et thinking avec le marqueur terminal", async () => {
+  const controller = new AbortController();
+  const connector: Connector = {
+    id: "discussion-partial-abort",
+    displayName: "Agent partiel",
+    tier: 1,
+    kind: "cli",
+    requiresManualLogin: () => false,
+    supportsGroupDebate: () => true,
+    supportsStreaming: () => true,
+    sendMessage: async () => ({ connectorId: "discussion-partial-abort", internal: null }),
+    async *fetchReply() {
+      yield { delta: "fragment utile", thinking: "raisonnement conservé" };
+      controller.abort();
+      yield { delta: "fragment interdit" };
+    },
+    healthCheck: async () => ({ ok: true, detail: "test" }),
+  };
+  const conversation = dbMod.createConversation("discussion-partial-abort", "discussion", null);
+  const events: Array<Record<string, unknown>> = [];
+  await orchMod.runDiscussion(
+    {
+      type: "send",
+      conversationId: conversation.id,
+      mode: "discussion",
+      text: "Question partielle",
+      participantIds: [connector.id],
+      maxRounds: 1,
+    },
+    [connector],
+    [],
+    (event) => events.push(event as unknown as Record<string, unknown>),
+    undefined,
+    controller.signal,
+    null,
+    { consensusGate: async () => null },
+  );
+  const [message] = dbMod.listMessages(conversation.id);
+  assert.match(message?.content ?? "", /^fragment utile[\s\S]*interrompue/iu);
+  assert.doesNotMatch(message?.content ?? "", /fragment interdit/u);
+  assert.equal(message?.thinking, "raisonnement conservé");
+  assert.ok(events.some((event) => event.type === "message.chunk" && /interrompue/iu.test(String(event.delta))));
+});
+
+test("CooldownError rend une carte cooldown et diffuse l'alerte dédiée", async () => {
+  const connectorId = "discussion-cooldown-error";
+  const until = Date.now() + 30_000;
+  const connector: Connector = {
+    id: connectorId,
+    displayName: "Agent cooldown",
+    tier: 1,
+    kind: "web",
+    requiresManualLogin: () => false,
+    supportsGroupDebate: () => true,
+    supportsStreaming: () => false,
+    sendMessage: async () => { throw new CooldownError(connectorId, "rate-limit", until); },
+    async *fetchReply() {},
+    healthCheck: async () => ({ ok: true, detail: "test" }),
+  };
+  const conversation = dbMod.createConversation("discussion-cooldown-error", "discussion", null);
+  const events: Array<Record<string, unknown>> = [];
+  try {
+    await orchMod.runDiscussion(
+      { type: "send", conversationId: conversation.id, mode: "discussion", text: "Question", participantIds: [connectorId], maxRounds: 1 },
+      [connector], [], (event) => events.push(event as unknown as Record<string, unknown>),
+      undefined, undefined, null, { consensusGate: async () => null },
+    );
+    const [message] = dbMod.listMessages(conversation.id);
+    assert.match(message?.content ?? "", /rate-limit.*cooldown/iu);
+    assert.ok(events.some((event) => event.type === "message.done" && event.status === "cooldown"));
+    assert.ok(events.some((event) => event.type === "cooldown" && event.connectorId === connectorId));
+  } finally {
+    registryMod.clearCooldown(connectorId);
+  }
+});
+
+test("une faute non-Error du fournisseur reste visible et normalisée", async () => {
+  const connectorId = "discussion-string-error";
+  const connector: Connector = {
+    id: connectorId,
+    displayName: "Agent string",
+    tier: 1,
+    kind: "cli",
+    requiresManualLogin: () => false,
+    supportsGroupDebate: () => true,
+    supportsStreaming: () => false,
+    sendMessage: async () => { throw "provider string failure"; },
+    async *fetchReply() {},
+    healthCheck: async () => ({ ok: true, detail: "test" }),
+  };
+  const conversation = dbMod.createConversation("discussion-string-error", "discussion", null);
+  await orchMod.runDiscussion(
+    { type: "send", conversationId: conversation.id, mode: "discussion", text: "Question", participantIds: [connectorId], maxRounds: 1 },
+    [connector], [], () => undefined, undefined, undefined, null, { consensusGate: async () => null },
+  );
+  const [message] = dbMod.listMessages(conversation.id);
+  assert.equal(message?.status, "error");
+  assert.match(message?.content ?? "", /provider string failure/u);
+});
+
+test("runTurn refuse un participant dont l'authentification locale est refusée", async (t) => {
+  registryMod._resetInferenceHealthForTest();
+  const connector = registryMod.getConnector("claude")!;
+  registryMod.setKilled(connector.id, false);
+  let sent = 0;
+  t.mock.method(connector, "healthCheck", async () => ({ ok: false, available: true, authenticated: false, needsLogin: true, detail: "fixture refusée" }));
+  t.mock.method(connector, "sendMessage", async () => { sent++; throw new Error("aucun envoi autorisé"); });
+  const conversation = dbMod.createConversation("discussion-unhealthy", "discussion", null);
+  const events: Array<Record<string, unknown>> = [];
+  await orchMod.runTurn({
+    type: "send",
+    conversationId: conversation.id,
+    mode: "discussion",
+    text: "Question sans participant sain",
+    participantIds: ["claude"],
+    maxRounds: 1,
+  }, (event) => events.push(event as unknown as Record<string, unknown>));
+  assert.ok(events.some((event) => event.type === "error" && /ne peut pas recevoir cette demande/iu.test(String(event.message))));
+  assert.ok(events.some((event) => event.type === "turn.complete"));
+  assert.equal(sent, 0);
+  assert.equal(dbMod.listMessages(conversation.id).filter((message) => message.role === "assistant").length, 0);
 });
 
 test("le défaut public de runDiscussion est le vrai gate de production", () => {

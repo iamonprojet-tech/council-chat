@@ -106,6 +106,12 @@ describe("PR4 — create memory item (POST /api/projects/:id/memory)", () => {
     const it = r.json() as { id: string; status: string; project_id: string };
     assert.equal(it.status, "active");
     assert.equal(it.project_id, projectA.id);
+    const persisted = await authedGet(`/api/projects/${projectA.id}/memory?source=manual`);
+    assert.equal(persisted.statusCode, 200);
+    assert.ok(
+      (persisted.json() as { items: Array<{ id: string }> }).items.some((item) => item.id === it.id),
+      "la création doit être relisible depuis la source persistée",
+    );
   });
 
   it("audit memory.created produit", async () => {
@@ -141,6 +147,32 @@ describe("PR4 — GET /api/projects/:id/memory + filtres", () => {
     assert.ok(body.items.every((i) => i.kind === "convention"));
   });
 
+  it("filtre par status, kind et source=message", async () => {
+    await authedPost(`/api/projects/${projectA.id}/memory/from-message`, {
+      messageId: "msg-filter-api",
+      kind: "gotcha",
+      title: "API FILTER NONCE",
+      content: "source message",
+      status: "draft",
+    });
+    const r = await authedGet(
+      `/api/projects/${projectA.id}/memory?status=draft&kind=gotcha&source=message`,
+    );
+    assert.equal(r.statusCode, 200);
+    const body = r.json() as { items: Array<{ status: string; kind: string; source_type: string }> };
+    assert.ok(body.items.length >= 1);
+    assert.ok(body.items.every((item) =>
+      item.status === "draft" && item.kind === "gotcha" && item.source_type === "message"));
+  });
+
+  for (const query of ["status=unknown", "kind=unknown", "source=unknown"]) {
+    it(`rejette explicitement le filtre invalide ${query}`, async () => {
+      const r = await authedGet(`/api/projects/${projectA.id}/memory?${query}`);
+      assert.equal(r.statusCode, 400);
+      assert.match((r.json() as { error: string }).error, /filtre .* invalide/);
+    });
+  }
+
   it("project isolation : projetB ne voit pas les items de projetA", async () => {
     const r = await authedGet(`/api/projects/${projectB.id}/memory`);
     const body = r.json() as { items: unknown[] };
@@ -161,6 +193,34 @@ describe("PR4 — GET /memory/search", () => {
     assert.ok(body.items.length >= 1);
     assert.ok(body.items.some((i) => i.title.includes("Tailscale")));
   });
+
+  it("applique aussi les filtres kind et source pendant une recherche", async () => {
+    await authedPost(`/api/projects/${projectA.id}/memory`, {
+      kind: "decision", title: "SEARCHFILTERAPI manual", content: "manual", sourceType: "manual",
+    });
+    await authedPost(`/api/projects/${projectA.id}/memory/from-message`, {
+      messageId: "msg-search-filter",
+      kind: "fact",
+      title: "SEARCHFILTERAPI message",
+      content: "message",
+      status: "active",
+    });
+    const r = await authedGet(
+      `/api/projects/${projectA.id}/memory/search?q=SEARCHFILTERAPI&status=active&kind=fact&source=message`,
+    );
+    assert.equal(r.statusCode, 200);
+    const body = r.json() as { items: Array<{ title: string; kind: string; source_type: string }> };
+    assert.equal(body.items.length, 1);
+    assert.equal(body.items[0].title, "SEARCHFILTERAPI message");
+  });
+
+  for (const filter of ["status=unknown", "kind=unknown", "source=unknown"]) {
+    it(`rejette explicitement le filtre de recherche invalide ${filter}`, async () => {
+      const r = await authedGet(`/api/projects/${projectA.id}/memory/search?q=Tailscale&${filter}`);
+      assert.equal(r.statusCode, 400);
+      assert.match((r.json() as { error: string }).error, /filtre .* invalide/);
+    });
+  }
 
   it("project isolation", async () => {
     const r = await authedGet(`/api/projects/${projectB.id}/memory/search?q=Tailscale`);

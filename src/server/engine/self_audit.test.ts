@@ -98,6 +98,14 @@ test("verrou self-audit : test-and-set atomique acquire/release", () => {
   mod.releaseSelfAudit();
 });
 
+test("objectif self-audit : livraison locale seulement, aucune publication", () => {
+  assert.match(mod.SELF_AUDIT_GOAL, /uniquement dans le workspace isolé déjà fourni/);
+  assert.match(mod.SELF_AUDIT_GOAL, /aucun commit/);
+  assert.match(mod.SELF_AUDIT_GOAL, /aucun push/);
+  assert.match(mod.SELF_AUDIT_GOAL, /aucune pull request/);
+  assert.match(mod.SELF_AUDIT_GOAL, /DIFF LOCAL/);
+});
+
 test("repo live non-git → erreur claire", async () => {
   const notGit = resolve(TMP, "notgit");
   mkdirSync(notGit, { recursive: true });

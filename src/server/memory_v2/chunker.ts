@@ -231,14 +231,14 @@ export function chunkCommit(args: {
   };
 }
 
-/** Message conv — un chunk = un message (si ≥ 200 chars). */
+/** Message conv — un chunk = un message non vide. */
 export function chunkMessage(args: {
   conv_id: string;
   msg_id: string;
   author: string;
   content: string;
 }): Chunk | null {
-  if (args.content.trim().length < 200) return null;
+  if (args.content.trim().length === 0) return null;
   const truncated = args.content.length > MAX_CHARS
     ? args.content.slice(0, MAX_CHARS)
     : args.content;

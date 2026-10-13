@@ -7,10 +7,11 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { insertAuditEvent } from "../db.ts";
 import type { AuditEntry } from "./types.ts";
+import { dataPath } from "../data_root.ts";
 
 const AUDIT_DIR = process.env.BOBY_WORKFLOWS_DIR
   ? resolve(process.env.BOBY_WORKFLOWS_DIR)
-  : resolve(process.cwd(), "data/workflows");
+  : dataPath("workflows");
 
 mkdirSync(AUDIT_DIR, { recursive: true });
 

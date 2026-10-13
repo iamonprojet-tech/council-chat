@@ -168,6 +168,7 @@ export function listMemoryItems(filter: {
   projectId: string;
   kind?: MemoryKind;
   status?: MemoryStatus | "all";
+  sourceType?: MemorySourceType;
   limit?: number;
 }): MemoryItem[] {
   return listMemoryItemsRow(filter);
@@ -215,6 +216,8 @@ export function searchMemoryItems(input: {
   projectId: string;
   query: string;
   status?: MemoryStatus | "all";
+  kind?: MemoryKind;
+  sourceType?: MemorySourceType;
   limit?: number;
 }): MemoryItem[] {
   return searchMemoryItemsRow(input);

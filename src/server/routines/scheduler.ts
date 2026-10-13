@@ -87,11 +87,16 @@ async function executeAction(action: RoutineAction, deps: SchedulerDeps): Promis
   // agents qui ont répondu.
   const estimatedTotal = action.agents.reduce((sum, agent) => sum + deps.estimateCost(agent), 0);
   deps.assertWithinBudget(estimatedTotal);
+  // Réservation : le coût estimé est comptabilisé AVANT le premier await. JavaScript
+  // est mono-thread : aucune autre routine (planifiée ou manuelle) ne peut passer son
+  // propre contrôle entre la vérification et la réservation. Surcompte si un agent
+  // échoue ensuite (overcount = safe, même philosophie que billing/budget.ts).
+  // Finding Codex #192 : avant, deux routines concurrentes lisaient le même solde.
+  for (const agent of action.agents) deps.recordAgentCall(agent, deps.estimateCost(agent));
   const result = await deps.runCouncil(action.prompt, action.agents);
   const blocks: string[] = [];
   for (const a of result.answers) {
     if (a.error) continue;
-    deps.recordAgentCall(a.agent, deps.estimateCost(a.agent));
     blocks.push(`🧠 ${a.agent.toUpperCase()} (${(a.durationMs / 1000).toFixed(1)}s)\n\n${a.text}`);
   }
   if (blocks.length === 0) {

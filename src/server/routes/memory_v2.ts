@@ -73,7 +73,7 @@ export function registerMemoryV2Routes(
     const source = req.query.source && req.query.source.trim() !== ""
       ? req.query.source
       : undefined;
-    const results = searchV2(q, { k, source });
+    const results = searchV2(q, { k, source, unscoped: true });
     return {
       query: q,
       k,
@@ -201,7 +201,7 @@ export function registerMemoryV2Routes(
       const source = req.query.source && req.query.source.trim() !== ""
         ? req.query.source
         : undefined;
-      const results = searchV2(q, { k, source });
+      const results = searchV2(q, { k, source, unscoped: true });
       return { query: q, results };
     },
   );

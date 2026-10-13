@@ -17,12 +17,14 @@ process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
 const { db } = await import("../db.ts");
 const {
   ConcurrencyError,
+  HashChainError,
   JobNotFoundError,
   appendRunEvent,
   createJob,
   getJob,
   listJobEvents,
   listJobsByState,
+  resumeFrozenJob,
   verifyHashChain,
 } = await import("./store.ts");
 const { IllegalTransitionError } = await import("./state-machine.ts");
@@ -162,5 +164,178 @@ describe("store.listJobsByState", () => {
       ids.indexOf(a.id) < ids.indexOf(b.id),
       "a (plus ancien) doit précéder b",
     );
+  });
+});
+
+function freeze(jobId: string): void {
+  appendRunEvent(jobId, "PARSED");
+  appendRunEvent(jobId, "PREFLIGHT_ESTIMATED");
+  appendRunEvent(jobId, "PLAN_READY");
+  appendRunEvent(jobId, "AWAITING_APPROVAL");
+  appendRunEvent(jobId, "FROZEN");
+}
+
+/** Détache les events de leur job sans passer par le CASCADE de la FK. */
+function orphanEvents(jobId: string): void {
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    db.prepare("DELETE FROM jobs WHERE id = ?").run(jobId);
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
+describe("store.verifyHashChain — états de rupture", () => {
+  it("distingue un job absent d'events orphelins sans job", () => {
+    assert.deepEqual(verifyHashChain("00000000-0000-0000-0000-0000000000ff"), {
+      ok: false,
+      brokenAt: 0,
+      reason: "job absent",
+    });
+
+    const { job } = createJob({});
+    appendRunEvent(job.id, "PARSED");
+    orphanEvents(job.id);
+    assert.deepEqual(verifyHashChain(job.id), {
+      ok: false,
+      brokenAt: 0,
+      reason: "events orphelins sans job",
+    });
+  });
+
+  it("refuse un current_state hors machine à états", () => {
+    const { job } = createJob({});
+    db.prepare("UPDATE jobs SET current_state = ? WHERE id = ?").run("HACKED", job.id);
+    const res = verifyHashChain(job.id);
+    assert.equal(res.ok, false);
+    if (res.ok === false) {
+      assert.equal(res.brokenAt, 0);
+      assert.equal(res.reason, "état courant invalide (HACKED)");
+    }
+  });
+
+  it("refuse un event genesis qui ne part pas de null vers PENDING", () => {
+    const { job } = createJob({});
+    db.prepare("UPDATE job_events SET to_state = ? WHERE job_id = ? AND seq = 1")
+      .run("PARSED", job.id);
+    const res = verifyHashChain(job.id);
+    assert.equal(res.ok, false);
+    if (res.ok === false) {
+      assert.equal(res.brokenAt, 1);
+      assert.equal(res.reason, "event genesis invalide");
+    }
+  });
+
+  it("refuse une continuité d'état rompue entre deux events consécutifs", () => {
+    const { job } = createJob({});
+    appendRunEvent(job.id, "PARSED");
+    db.prepare("UPDATE job_events SET from_state = ? WHERE job_id = ? AND seq = 2")
+      .run("ROUTED", job.id);
+    const res = verifyHashChain(job.id);
+    assert.equal(res.ok, false);
+    if (res.ok === false) {
+      assert.equal(res.brokenAt, 2);
+      assert.equal(res.reason, "continuité d'état invalide (ROUTED → PARSED)");
+    }
+  });
+
+  it("refuse une dénormalisation jobs.current_state divergente du dernier event", () => {
+    const { job } = createJob({});
+    appendRunEvent(job.id, "PARSED");
+    db.prepare("UPDATE jobs SET current_state = ? WHERE id = ?").run("CANCELLED", job.id);
+    const res = verifyHashChain(job.id);
+    assert.equal(res.ok, false);
+    if (res.ok === false) {
+      assert.equal(res.brokenAt, 2);
+      assert.equal(res.reason, "jobs.current_state=CANCELLED mais dernier event=PARSED");
+    }
+  });
+});
+
+describe("store.listJobEvents — refus de lecture sur chaîne rompue", () => {
+  it("retourne [] pour un job inconnu sans event, et lève sur events orphelins", () => {
+    assert.deepEqual(listJobEvents("00000000-0000-0000-0000-0000000000fe"), []);
+
+    const { job } = createJob({});
+    appendRunEvent(job.id, "PARSED");
+    orphanEvents(job.id);
+    assert.throws(
+      () => listJobEvents(job.id),
+      (err: unknown) => err instanceof HashChainError &&
+        /events orphelins sans job/.test(err.message),
+    );
+  });
+
+  it("lève sur un current_state hors machine à états", () => {
+    const { job } = createJob({});
+    db.prepare("UPDATE jobs SET current_state = ? WHERE id = ?").run("HACKED", job.id);
+    assert.throws(
+      () => listJobEvents(job.id),
+      (err: unknown) => err instanceof HashChainError &&
+        /état courant invalide \(HACKED\)/.test(err.message),
+    );
+  });
+
+  it("refuse d'étendre une chaîne corrompue depuis appendRunEvent", () => {
+    const { job } = createJob({});
+    appendRunEvent(job.id, "PARSED");
+    db.prepare("UPDATE job_events SET payload = ? WHERE job_id = ? AND seq = 2")
+      .run('{"tampered":true}', job.id);
+    assert.throws(
+      () => appendRunEvent(job.id, "PREFLIGHT_ESTIMATED"),
+      (err: unknown) => err instanceof HashChainError && /hash recalculé/.test(err.message),
+    );
+    // Aucun event n'a été ajouté par-dessus la rupture.
+    assert.equal(
+      (db.prepare("SELECT COUNT(*) AS n FROM job_events WHERE job_id = ?")
+        .get(job.id) as { n: number }).n,
+      2,
+    );
+    assert.equal(getJob(job.id)?.currentState, "PARSED");
+  });
+
+  it("lève sur une chaîne corrompue plutôt que de servir des events", () => {
+    const { job } = createJob({});
+    appendRunEvent(job.id, "PARSED");
+    db.prepare("UPDATE job_events SET payload = ? WHERE job_id = ? AND seq = 2")
+      .run('{"tampered":true}', job.id);
+    assert.throws(
+      () => listJobEvents(job.id),
+      (err: unknown) => err instanceof HashChainError && /hash recalculé/.test(err.message),
+    );
+  });
+});
+
+describe("store.resumeFrozenJob", () => {
+  it("relance un job gelé vers PENDING en journalisant l'acteur humain", () => {
+    const { job } = createJob({});
+    freeze(job.id);
+    assert.equal(getJob(job.id)?.currentState, "FROZEN");
+    const event = resumeFrozenJob(job.id, "bibi");
+    assert.equal(event.fromState, "FROZEN");
+    assert.equal(event.toState, "PENDING");
+    assert.deepEqual(event.payload, { via: "human_resume", actor: "bibi" });
+    assert.equal(getJob(job.id)?.currentState, "PENDING");
+    assert.deepEqual(verifyHashChain(job.id), { ok: true });
+  });
+
+  it("refuse un acteur non conforme sans écrire d'event", () => {
+    const { job } = createJob({});
+    freeze(job.id);
+    const before = listJobEvents(job.id).length;
+    assert.throws(() => resumeFrozenJob(job.id, "bibi robert"), /Acteur de reprise invalide/);
+    assert.throws(() => resumeFrozenJob(job.id, ""), /Acteur de reprise invalide/);
+    assert.equal(listJobEvents(job.id).length, before);
+    assert.equal(getJob(job.id)?.currentState, "FROZEN");
+  });
+
+  it("refuse un job absent ou non gelé", () => {
+    assert.throws(
+      () => resumeFrozenJob("00000000-0000-0000-0000-0000000000fd", "bibi"),
+      (err: unknown) => err instanceof JobNotFoundError,
+    );
+    const { job } = createJob({});
+    assert.throws(() => resumeFrozenJob(job.id, "bibi"), /non gelé \(PENDING\)/);
+    assert.equal(getJob(job.id)?.currentState, "PENDING");
   });
 });

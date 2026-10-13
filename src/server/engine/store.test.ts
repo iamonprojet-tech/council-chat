@@ -57,6 +57,15 @@ test("countActiveForProject : compte les runs non terminaux", () => {
   assert.equal(store.countActiveForProject("autre"), 0);
 });
 
+test("countActiveForConversation : protège aussi les runs sans projet", () => {
+  const active = store.createEngineRun({ conversation_id: "conv-null", goal: "g1" });
+  store.updateEngineRun(active.id, { status: "planning" });
+  const done = store.createEngineRun({ conversation_id: "conv-null", goal: "g2" });
+  store.updateEngineRun(done.id, { status: "done" });
+  assert.equal(store.countActiveForConversation("conv-null"), 1);
+  assert.equal(store.countActiveForConversation("autre"), 0);
+});
+
 test("reconcileEngineRunsAtBoot : marque les runs actifs orphelins interrupted", () => {
   const r1 = store.createEngineRun({ conversation_id: "c", goal: "g1" });
   store.updateEngineRun(r1.id, { status: "executing" });

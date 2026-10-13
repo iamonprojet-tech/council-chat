@@ -18,6 +18,7 @@ import { assertWriteAllowed, WriteRefusedError } from "./guards.ts";
 import {
   runWorkspaceCommandInSandbox,
   type SandboxRunResult,
+  type RunInSandboxInput,
 } from "./workspace-sandbox.ts";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -45,6 +46,11 @@ export interface RunCommandInput {
   commandKey: string;
   timeoutMs?: number;
   actor?: string;
+  signal?: AbortSignal;
+  onStdout?: (chunk: string) => void;
+  onStderr?: (chunk: string) => void;
+  verificationInput?: boolean;
+  staticArtifact?: boolean;
   /**
    * TESTS UNIQUEMENT : simule writeEnabled=true. Bypasse l'agrégation
    * mais NE remplace pas le runner — utiliser `sandboxRunner` pour
@@ -56,25 +62,10 @@ export interface RunCommandInput {
    * Permet de prouver le câblage (commands → sandbox runner) sans
    * Docker installé en CI.
    */
-  sandboxRunner?: (args: {
-    repoPathCanonical: string;
-    commandKey: string;
-    timeoutMs: number;
-  }) => Promise<SandboxRunResult>;
+  sandboxRunner?: (args: RunInSandboxInput) => Promise<SandboxRunResult>;
 }
 
-export interface RunCommandResult {
-  ok: boolean;
-  commandKey: string;
-  exitCode: number | null;
-  signal: NodeJS.Signals | null;
-  timedOut: boolean;
-  stdout: string;
-  stderr: string;
-  stdoutTruncated: boolean;
-  stderrTruncated: boolean;
-  durationMs: number;
-}
+export interface RunCommandResult extends SandboxRunResult { commandKey: string }
 
 export async function runProjectCommand(input: RunCommandInput): Promise<RunCommandResult> {
   // 1. Gate write : check toutes les conditions PR3+PR5.
@@ -101,6 +92,11 @@ export async function runProjectCommand(input: RunCommandInput): Promise<RunComm
     repoPathCanonical,
     commandKey: input.commandKey,
     timeoutMs,
+    ...(input.signal ? { signal: input.signal } : {}),
+    ...(input.onStdout ? { onStdout: input.onStdout } : {}),
+    ...(input.onStderr ? { onStderr: input.onStderr } : {}),
+    ...(input.verificationInput ? { verificationInput: true } : {}),
+    ...(input.staticArtifact ? { staticArtifact: true } : {}),
   });
 
   const durationMs = Date.now() - t0;
@@ -114,6 +110,7 @@ export async function runProjectCommand(input: RunCommandInput): Promise<RunComm
     exitCode: result.exitCode,
     signal: result.signal,
     timedOut: result.timedOut,
+    cancelled: result.cancelled ?? false,
     durationMs,
     stdoutSize: result.stdout.length,
     stderrSize: result.stderr.length,
@@ -123,6 +120,7 @@ export async function runProjectCommand(input: RunCommandInput): Promise<RunComm
   });
 
   return {
+    ...result,
     ok: result.ok,
     commandKey: input.commandKey,
     exitCode: result.exitCode,

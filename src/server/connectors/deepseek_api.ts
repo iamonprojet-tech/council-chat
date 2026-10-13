@@ -1,9 +1,9 @@
 // DeepSeek connector — route auto :
 //   1. DEEPSEEK_API_KEY (clé directe DeepSeek)        → api.deepseek.com
-//   2. OPENROUTER_API_KEY                              → deepseek/deepseek-v3.2
+//   2. OPENROUTER_API_KEY                              → deepseek/deepseek-v4-pro-0813
 //   3. aucune                                          → mock
 //
-// Thinking : DeepSeek expose `reasoning_content` natif (V3.2), capturé via
+// Thinking : DeepSeek expose `reasoning_content` natif, capturé via
 // le client OpenAI-compat partagé.
 
 import type {
@@ -22,10 +22,12 @@ import {
 
 const DIRECT_KEY = process.env.DEEPSEEK_API_KEY || "";
 const DIRECT_BASE = "https://api.deepseek.com/v1";
-const DIRECT_MODEL = "deepseek-chat";
-// Refresh 2026-05-29 : v4-pro = flagship DeepSeek v4 (le plus fort, vérifié live).
-// Alternative vitesse : deepseek/deepseek-v4-flash. Override via env.
-const OR_MODEL = process.env.DEEPSEEK_OPENROUTER_MODEL || "deepseek/deepseek-v4-pro";
+export const DEFAULT_DEEPSEEK_DIRECT_MODEL = "deepseek-v4-pro";
+const DIRECT_MODEL = DEFAULT_DEEPSEEK_DIRECT_MODEL;
+// Refresh 2026-09-08 : V4 Pro 0813 est le dernier flagship DeepSeek disponible.
+// Override OpenRouter via env.
+export const DEFAULT_DEEPSEEK_OPENROUTER_MODEL = "deepseek/deepseek-v4-pro-0813";
+const OR_MODEL = process.env.DEEPSEEK_OPENROUTER_MODEL || DEFAULT_DEEPSEEK_OPENROUTER_MODEL;
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();

@@ -18,13 +18,24 @@ import {
   DEFAULT_MAX_ITERATIONS,
   type LoopDispatchFn,
 } from "./loop.ts";
-import { resolveDriver } from "./driver.ts";
+import { resolveDriver, resolvePersistedDriver, SimulationToolDriver } from "./driver.ts";
 import { enableAgenticToolServers } from "./enable_servers.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
-import { countRuns, createRun, getRun, listRuns, listEvents, updateRun, type AgenticRunRow } from "./store.ts";
+import {
+  appendApprovalReceipt,
+  countRuns,
+  createRun,
+  getLatestApprovalReceipt,
+  getRun,
+  listRuns,
+  listEvents,
+  updateRun,
+  type AgenticRunRow,
+} from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
+import { bindRunToolResults } from "./tool_result_store.ts";
 
 // Définitions déplacées dans ./enable_servers.ts — le tour agentique lancé
 // depuis le chat en a besoin sans importer ce module de routes. Ré-exporté ici
@@ -46,6 +57,7 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
 
 /** Vue allégée pour le listing (sans messages/pending, potentiellement lourds). */
 function toSummary(r: AgenticRunRow): Record<string, unknown> {
+  const approval = getLatestApprovalReceipt(r.id);
   return {
     id: r.id,
     conversation_id: r.conversation_id,
@@ -62,10 +74,32 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
+    approval_receipt: approval ? { ...approval, status: r.status } : null,
   };
 }
 
 export function registerAgenticRoutes(app: FastifyInstance): void {
+  app.get("/api/agentic/runs/:id/results", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id } = req.params as { id: string };
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "Run introuvable" });
+    if (run.user_id !== userIdFromReq(req)) return reply.code(403).send({ ok: false, error: "Accès refusé" });
+    return { ok: true, results: bindRunToolResults(run.id, run.user_id, run.conversation_id).list() };
+  });
+  app.get("/api/agentic/runs/:id/results/:resultId", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id, resultId } = req.params as { id: string; resultId: string };
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "Run introuvable" });
+    if (run.user_id !== userIdFromReq(req)) return reply.code(403).send({ ok: false, error: "Accès refusé" });
+    const query = req.query as { offset?: string; length?: string; query?: string };
+    const result = bindRunToolResults(run.id, run.user_id, run.conversation_id).read({
+      result_id: resultId, offset: query.offset === undefined ? 0 : Number(query.offset),
+      length: query.length === undefined ? 1000 : Number(query.length), query: query.query,
+    });
+    return reply.code(result.ok ? 200 : 400).send(result);
+  });
   app.post("/api/agentic/run", async (req: FastifyRequest, reply: FastifyReply) => {
     const b = (req.body ?? {}) as { goal?: string; test_mode?: boolean; max_iterations?: number };
     if (typeof b.goal !== "string" || b.goal.trim().length === 0) {
@@ -81,7 +115,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       });
     }
 
-    const driver = resolveDriver();
+    const driver = test_mode ? new SimulationToolDriver() : resolveDriver();
     if (!driver) {
       return reply.code(503).send({
         ok: false,
@@ -99,7 +133,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (!test_mode) enableAgenticToolServers(conversation_id);
 
     // L1.3 — persiste le run (trace + reprise éventuelle).
-    const run = createRun({ user_id, conversation_id, goal: b.goal, model: driver.model, test_mode });
+    const run = createRun({ user_id, conversation_id, goal: b.goal, model: driver.model, driver_identity: driver.identity, test_mode });
 
     const result = await runAgenticLoop({
       goal: b.goal,
@@ -112,7 +146,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       recorder: dbRecorder(run.id),
     });
 
-    return reply.send({ ...result, run_id: run.id, conversation_id, model: driver.model });
+    return reply.send({ ...result, run_id: run.id, conversation_id, model: driver.model, simulation: test_mode });
   });
 
   // L1.3 — listing des runs (panneau cockpit "Agentic Runs").
@@ -160,7 +194,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (run.user_id !== user_id) {
       return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
     }
-    if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending) {
+    if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending || !run.pending_tool_id) {
       return reply.code(400).send({
         ok: false,
         error: `run status=${run.status} sans pause à approuver`,
@@ -177,9 +211,12 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     // d'abord puis tombait en 503 driver, le retry échouerait en "already
     // approved" et le run resterait coincé en needs_confirm. Check instantané
     // (env), aucune dépendance à l'état du run.
-    const driver = resolveDriver();
+    if (!run.driver_identity || run.driver_identity.model !== run.model) {
+      return reply.code(409).send({ ok: false, error: "Identité du moteur absente ou incohérente : reprise refusée. Créez un nouveau run." });
+    }
+    const driver = resolvePersistedDriver(run.driver_identity);
     if (!driver) {
-      return reply.code(503).send({ ok: false, error: "driver agentique indisponible (clé OpenRouter)." });
+      return reply.code(503).send({ ok: false, error: "Configuration du moteur absente ou modifiée : reprise refusée. Rétablis la configuration approuvée ou crée un nouveau run." });
     }
 
     // Consomme le pending_confirm (state machine human-confirm) — même API que
@@ -189,6 +226,14 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ ok: false, error: dec.error, final: dec.final });
     }
 
+    // Le reçu est écrit avant la reprise : même si le driver échoue ensuite,
+    // l'outil visé et la décision acceptée ne disparaissent pas de la trace.
+    appendApprovalReceipt(run.id, {
+      iteration: run.iterations,
+      tool_id: run.pending_tool_id,
+      decision,
+    });
+
     // Reprend la boucle depuis l'état persisté.
     const result = await resumeAgenticLoop({
       user_id,
@@ -197,14 +242,26 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       messages: run.messages,
       pending: run.pending,
       headDecision: decision,
+      confirm_id: run.confirm_id,
       recorder: dbRecorder(run.id),
     });
 
-    // Si la reprise n'a pas re-pausé, nettoie l'état de pause résiduel.
+    // Si la reprise n'a pas re-pausé, le recorder terminal a déjà nettoyé
+    // l'état de pause. Ce fallback couvre un recorder DB momentanément muet.
     if (result.status !== "needs_confirm") {
-      updateRun(run.id, { confirm_id: null, pending: null });
+      updateRun(run.id, { confirm_id: null, pending: null, pending_tool_id: null });
     }
 
-    return reply.send({ ...result, run_id: run.id, decision });
+    return reply.send({
+      ...result,
+      run_id: run.id,
+      decision,
+      approval_receipt: {
+        run_id: run.id,
+        tool_id: run.pending_tool_id,
+        decision,
+        status: result.status,
+      },
+    });
   });
 }

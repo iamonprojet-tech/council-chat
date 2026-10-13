@@ -17,6 +17,12 @@ export interface ApiErrorShape {
   errors?: string[];
 }
 
+/** Rend toute valeur rejetée lisible sans perdre le message natif des Error. */
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
 /** Libellé court d'un code HTTP, pour ne pas afficher un nombre nu. */
 function httpLabel(status: number): string {
   if (status === 400) return "400 requête invalide";

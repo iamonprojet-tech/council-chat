@@ -1,0 +1,60 @@
+// Parcours isolés Marketplace / Connecteurs / MCP / erreurs. Aucun provider externe.
+
+import { strict as assert } from "node:assert";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+
+before(async () => {
+  harness = await startHarness({ port: 8793 });
+}, { timeout: 180_000 });
+
+after(async () => {
+  if (harness) await harness.close();
+});
+
+describe("lot2b isolé", () => {
+  it("Catalogue : états visibles, pas de READY inventé", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await page.getByRole("button", { name: "Catalogue", exact: true }).first().click();
+      await page.getByRole("heading", { name: "Catalogue de connecteurs" }).waitFor({ timeout: 10_000 });
+      const body = await page.locator("body").innerText();
+      assert.equal(body.includes("Catalogue de connecteurs"), true);
+      assert.equal(body.includes("GitHub"), true);
+      assert.equal(body.includes("Chargement du marketplace"), false);
+      assert.equal(body.includes("PR77"), false);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("Connecteurs : erreurs HTTP visibles, pas stdio", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
+      await page.waitForTimeout(400);
+      const body = await page.locator("body").innerText();
+      assert.match(body, /Administration des connecteurs|Serveurs MCP|Clés API/);
+      assert.doesNotMatch(body, /Stdio/);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("Réglages : McpPanel état explicite sans conversation ou sans activation externe", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await page.waitForTimeout(400);
+      const body = await page.locator("body").innerText();
+      assert.match(body, /SERVEURS MCP|Outils MCP de cette conversation/);
+      assert.match(body, /Disponible|Indisponible|Non pris en charge|Aucune conversation/);
+      assert.doesNotMatch(body, /PR77/);
+    } finally {
+      await ctx.close();
+    }
+  });
+});

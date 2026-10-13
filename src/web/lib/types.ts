@@ -11,6 +11,7 @@ export interface Conversation {
   project_id: string | null;
   created_at: string;
   updated_at: string;
+  archived_at?: string | null;
 }
 
 export interface Project {
@@ -18,6 +19,7 @@ export interface Project {
   name: string;
   root_path: string | null;
   color: string;
+  archived_at?: string | null;
 }
 
 export interface Message {
@@ -38,20 +40,31 @@ export interface Message {
 
 export interface McpServer {
   id: string;
+  server_id?: `mcp:${string}`;
   name: string;
   transport: "http" | "stdio";
   endpoint: string;
+  has_auth_token?: boolean;
   // Union RÉELLE du serveur (cf server/mcp/external/registry_table.ts). Le type
   // déclarait "pending | installed | error", trois valeurs que le backend
   // n'émet jamais : le badge de statut retombait donc sur la valeur brute
   // (« failed » en anglais, couleur ambre) — audit UI 2026-08-10, P2 #15.
   install_status: "ready" | "pending" | "failed" | "disabled";
   tools_count: number;
+  /** Preuve runtime calculée côté serveur ; false interdit READY et l'inventaire. */
+  runtime_ready?: boolean;
   /** Dernier contact réussi. null = jamais joint depuis l'enregistrement. */
   last_seen?: string | null;
   /** Cause du dernier échec de test/connexion (P1 #24). */
   last_error?: string | null;
+  /** Échec d'activation adapter : interdit d'afficher READY. */
+  adapter_error?: string | null;
   tools?: Array<{ name: string; description?: string }>;
+}
+
+export interface McpExternalServerList {
+  ok: true;
+  servers: McpServer[];
 }
 
 export interface ToolRegistryItem {
@@ -60,6 +73,9 @@ export interface ToolRegistryItem {
   name: string;
   description: string;
   status: "ready" | "pending";
+  adapter_error?: string | null;
+  credential_only?: boolean;
+  verified?: boolean;
 }
 
 export interface ProjectTemplate {
@@ -67,17 +83,20 @@ export interface ProjectTemplate {
   name: string;
   description: string;
   category: string;
+  available: boolean;
+  unavailable_tools: string[];
   ask_for: Array<{
     name: string;
     label: string;
-    type: "string" | "text" | "select";
+    type: "text" | "textarea" | "select" | "number";
     options?: string[];
     required: boolean;
   }>;
 }
 
 export interface ProjectV2 extends Project {
-  status: "idle" | "planning" | "building" | "review" | "deployed" | "failed";
+  repo_path?: string | null;
+  status: "idle" | "planning" | "building" | "review" | "deployed" | "completed" | "failed" | "cancelled";
   template_id: string;
   last_workflow_id: string | null;
   created_at: string;
@@ -90,6 +109,11 @@ export interface ProjectV2 extends Project {
 export interface HealthStatus {
   ok: boolean;
   detail: string;
+  available: boolean;
+  authenticated: boolean | null;
+  inference_tested: boolean;
+  failed: boolean;
+  tested_at?: string;
   needsLogin?: boolean;
   cooldownUntil?: number;
 }
@@ -104,6 +128,8 @@ export interface ConnectorInfo {
   supportsGroupDebate: boolean;
   supportsStreaming: boolean;
   enabled: boolean;
+  /** Une demande explicite est possible ; ne certifie pas une réponse récente. */
+  request_ready?: boolean;
   health: HealthStatus | null;
 }
 
@@ -111,7 +137,7 @@ export interface WorkOrder {
   project_name: string;
   project_path: string;
   goal: string;
-  executor: "claude-code" | "codex" | "gemini";
+  executor: "claude-code" | "codex";
   tasks: string[];
   constraints: string[];
   files_to_create: string[];
@@ -138,6 +164,7 @@ export type ServerEvent =
   | { type: "error"; message: string }
   | { type: "conversation.renamed"; conversationId: string; title: string }
   | { type: "conversation.mode_changed"; conversationId: string; mode: Mode }
+  | { type: "conversation.project_bound"; conversationId: string; projectId: string }
   | { type: "turn.complete"; conversationId: string }
   | { type: "discussion.stopped"; conversationId: string }
   | {

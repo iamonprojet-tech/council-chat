@@ -19,7 +19,10 @@ import {
 } from "../connectors/openrouter_base.ts";
 import { ClaudeCliToolDriver } from "./cli_driver.ts";
 
+import type { DriverIdentity } from "./identity.ts";
+
 export interface ToolDriver {
+  readonly identity?: DriverIdentity;
   /** Modèle utilisé (pour audit/logs). */
   readonly model: string;
   /**
@@ -40,6 +43,7 @@ const DEFAULT_DRIVER_MODEL =
   process.env.BOBY_AGENTIC_DRIVER_MODEL || "anthropic/claude-opus-5";
 
 export class OpenRouterToolDriver implements ToolDriver {
+  readonly identity: DriverIdentity;
   readonly model: string;
   private readonly apiKey: string;
   private readonly baseUrl: string;
@@ -48,6 +52,7 @@ export class OpenRouterToolDriver implements ToolDriver {
     this.apiKey = opts.apiKey;
     this.baseUrl = opts.baseUrl ?? openRouterBaseUrl();
     this.model = opts.model ?? DEFAULT_DRIVER_MODEL;
+    this.identity = { version: 1, provider: "openrouter", model: this.model, endpoint: this.baseUrl };
   }
 
   complete(
@@ -91,4 +96,27 @@ export function resolveDriver(opts?: { model?: string; timeoutMs?: number }): To
 
 export function defaultDriverModel(): string {
   return DEFAULT_DRIVER_MODEL;
+}
+
+/** A dry run never invokes a CLI, provider or tool dispatcher. */
+export class SimulationToolDriver implements ToolDriver {
+  readonly model = "simulation:local";
+  readonly identity = { version: 1, provider: "simulation", model: this.model } as const;
+  async complete(): Promise<ChatWithToolsResult> {
+    return { content: "Simulation locale : aucun modèle ni outil externe appelé.", thinking: "", tool_calls: [], finish_reason: "stop" };
+  }
+}
+
+export function resolvePersistedDriver(identity: DriverIdentity | null): ToolDriver | null {
+  if (!identity) return null;
+  if (identity.provider === "simulation") return new SimulationToolDriver();
+  // Persisted destinations are not an authority to spawn or send credentials.
+  // Configuration drift refuses the resume instead of selecting another engine.
+  if (identity.provider === "cli") {
+    if (identity.executable !== (process.env.CLAUDE_CLI ?? "claude")) return null;
+    return new ClaudeCliToolDriver({ model: identity.model, cli: identity.executable });
+  }
+  if (identity.endpoint !== openRouterBaseUrl()) return null;
+  const key = openRouterKey();
+  return key ? new OpenRouterToolDriver({ apiKey: key, model: identity.model, baseUrl: identity.endpoint }) : null;
 }

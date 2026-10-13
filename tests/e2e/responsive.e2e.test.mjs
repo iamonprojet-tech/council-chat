@@ -112,7 +112,7 @@ describe("#41 mobile 420 px", () => {
 
 describe("#41/#42 les 12 sections tiennent dans l'écran", () => {
   const SECTIONS = [
-    "Discussions", "Projets", "Moteur", "Éditeur", "Runs agentiques", "Propositions",
+    "Discussions", "Studio", "Projets", "Missions", "Runs agentiques", "Propositions",
     "Catalogue", "Connecteurs", "Ordres de travail", "Atelier", "Mémoire", "Réglages",
   ];
 
@@ -157,16 +157,15 @@ describe("#42 la mise en page ne doit pas se dégrader en s'élargissant", () =>
     }
   }
 
-  it("aucune largeur ne lit moins confortablement qu'une tablette de 900px", async () => {
-    // Le défaut mesuré : à 900px le panneau système est masqué et laisse 607px
-    // de lecture ; à 1024px la grille desktop reprenait une 3e colonne et n'en
-    // laissait que 412. Une tablette PLUS GRANDE lisait donc moins bien.
-    //
-    // La référence est 900px, pas la monotonie stricte : au-delà de 1200px le
-    // panneau redevient une colonne (il ne recouvre plus rien), ce qui reprend
-    // légitimement de la largeur — tant qu'on reste au-dessus de la référence.
-    const reference = await colonneAvecPanneauSysteme(900);
-    const mesures = [{ w: 900, col: reference }];
+  it("aucune largeur ne réduit la colonne sous la référence lisible tablette", async () => {
+    // Le défaut historique était 412px à 1024px, contre environ 607px de
+    // lecture utile à 900px. Depuis que la navigation 900px est off-canvas,
+    // `.bclaude__main` mesure tout le viewport (900px) : comparer ce conteneur
+    // brut à un desktop avec sidebar serait une comparaison de structures
+    // différentes. On fige donc la vraie exigence UX issue de la mesure :
+    // conserver au moins 600px de colonne avec le panneau système ouvert.
+    const reference = 600;
+    const mesures = [{ w: 900, col: await colonneAvecPanneauSysteme(900) }];
     for (const w of [1024, 1100, 1280]) {
       mesures.push({ w, col: await colonneAvecPanneauSysteme(w) });
     }

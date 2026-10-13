@@ -9,22 +9,25 @@
 // PR3 — verrou hardcodé `REAL_WORKSPACE_SANDBOX_WIRED = false` empêchait
 // tout write tant que l'executor n'était pas câblé.
 //
-// PR5 — l'executor RÉEL est désormais câblé (workspace-sandbox.ts qui
-// utilise Docker rootless). Le verrou est levé MAIS gated par 5 sous-checks
+// L'executor workspace-sandbox.ts exige un bail et une disparition prouvée.
+// Le runtime doit aussi être initialisé, prêt et lié au même epoch dédié.
+// L'admission exige les 6 sous-checks
 // cumulatifs :
 //   1. optIn = BOBY_SANDBOX_ACTIVE === "true" (admin a explicitement opt-in)
 //   2. dockerAvailable = `docker version` répond (sans sudo)
 //   3. dockerRootless = le socket utilisé vit sous /run/user/<uid> ou ~/.docker/run/
 //   4. workspaceImageAvailable = l'image `boby-workspace-executor:v1` est présente
-//   5. realWorkspaceSandboxWired = true (constante TS hardcodée — PR5 flip)
+//   5. realWorkspaceSandboxWired = true (raccordement code)
+//   6. lifecycleReady = runtime initialisé, verrou détenu et epoch inchangé
 //
-// writeEnabled = optIn && dockerAvailable && dockerRootless && workspaceImageAvailable && wired.
+// writeEnabled = optIn && dockerAvailable && dockerRootless && workspaceImageAvailable && wired && lifecycleReady.
 //
 // Tout faux → 403 avec message diagnostique.
 
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isDockerAvailable } from "../jobs/docker-sandbox.ts";
+import { isSandboxLifecycleReady } from "../jobs/sandbox_lifecycle.ts";
 import {
   assertUnderProjectsRoot,
   PathTraversalError,
@@ -74,27 +77,28 @@ export interface WriteGuardInput {
 }
 
 /**
- * Throw WriteRefusedError si une condition n'est pas remplie. Sinon
- * renvoie le `repoPathCanonical` (post-realpath) prêt à être utilisé.
+ * Valide l'identité et le confinement d'un dépôt Projet sans décider quel
+ * lifecycle d'écriture l'utilisera ensuite.
  */
-export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical: string } {
-  // 1. Projet sélectionné + repo_path
-  if (!input.project) {
+export function assertProjectRepoAllowed(
+  project: WriteGuardInput["project"],
+): { repoPathCanonical: string } {
+  if (!project) {
     throw new WriteRefusedError("aucun projet sélectionné");
   }
-  if (!input.project.repo_path) {
+  if (!project.repo_path) {
     throw new WriteRefusedError("projet sans repo_path (créé avant PR2 ?)", {
-      projectId: input.project.id,
+      projectId: project.id,
     });
   }
 
   // 2. realpath + sous PROJECTS_ROOT (anti symlink + traversal)
   let canonical: string;
   try {
-    canonical = realpathSync.native(input.project.repo_path);
+    canonical = realpathSync.native(project.repo_path);
   } catch (err) {
     throw new WriteRefusedError("repo_path inaccessible (realpath échoué)", {
-      repoPath: input.project.repo_path,
+      repoPath: project.repo_path,
       err: String(err),
     });
   }
@@ -108,6 +112,20 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
       });
     }
     throw err;
+  }
+
+  return { repoPathCanonical: canonical };
+}
+
+/**
+ * Throw WriteRefusedError si une condition n'est pas remplie. Sinon
+ * renvoie le `repoPathCanonical` (post-realpath) prêt à être utilisé.
+ */
+export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical: string } {
+  const { repoPathCanonical: canonical } = assertProjectRepoAllowed(input.project);
+
+  if (input.writeEnabledOverride !== undefined && process.env.NODE_ENV !== "test") {
+    throw new WriteRefusedError("override write réservé aux tests");
   }
 
   // 3. writeEnabled — l'override TESTS bypasse l'agrégation d'un coup.
@@ -139,6 +157,9 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
       throw new WriteRefusedError(`image workspace ${WORKSPACE_IMAGE_NAME} introuvable (build via deploy/sandbox/build-workspace-executor.sh)`, {
         imageName: WORKSPACE_IMAGE_NAME,
       });
+    }
+    if (!s.lifecycleReady) {
+      throw new WriteRefusedError("runtime lifecycle non prêt ou identité daemon modifiée");
     }
     // Cas pathologique : writeEnabled false alors que tous les sous-checks sont true.
     throw new WriteRefusedError("write disabled (état incohérent — fail-closed)");
@@ -180,8 +201,10 @@ export interface SandboxStatus {
   workspaceImageAvailable: boolean;
   /** Constante hardcodée TS. */
   realWorkspaceSandboxWired: boolean;
+  /** Runtime initialisé, verrou détenu, prêt et lié au même epoch. */
+  lifecycleReady: boolean;
   /**
-   * TRUE uniquement si TOUS les 5 sous-checks sont vrais. Seul indicateur
+   * TRUE uniquement si TOUS les 6 sous-checks sont vrais. Seul indicateur
    * fiable pour la prod. Tout endpoint write doit gater là-dessus.
    */
   writeEnabled: boolean;
@@ -193,6 +216,7 @@ export function getSandboxStatus(): SandboxStatus {
   const rootlessProbe = docker.available ? detectRootless() : { rootless: false, endpoint: undefined };
   const imageOk = docker.available && rootlessProbe.rootless ? isWorkspaceImageAvailable() : false;
   const wired = REAL_WORKSPACE_SANDBOX_WIRED;
+  const lifecycleReady = isSandboxLifecycleReady();
   return {
     optIn,
     dockerAvailable: docker.available,
@@ -201,12 +225,14 @@ export function getSandboxStatus(): SandboxStatus {
     dockerEndpoint: rootlessProbe.endpoint,
     workspaceImageAvailable: imageOk,
     realWorkspaceSandboxWired: wired,
+    lifecycleReady,
     writeEnabled:
       optIn &&
       docker.available &&
       rootlessProbe.rootless &&
       imageOk &&
-      wired,
+      wired &&
+      lifecycleReady,
   };
 }
 

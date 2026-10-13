@@ -9,7 +9,7 @@ import {
 } from "./git_local.ts";
 
 const NPM_TEST_ARGS = new Set(["cwd", "script"]);
-const ALLOWED_SCRIPTS = new Set(["check", "test:workflows", "test:connectors", "test:web", "test:all"]);
+const ALLOWED_SCRIPTS = new Set(["check", "test", "test:workflows", "test:connectors", "test:web", "test:all"]);
 
 export class NpmLocalAdapter implements ToolAdapter {
   readonly id = "npm" as McpServerId;

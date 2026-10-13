@@ -89,6 +89,16 @@ export function buildKimiCliArgs(workDir = tmpdir()): string[] {
   ];
 }
 
+export function assertKimiCommandSucceeded(result: {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}): void {
+  if (result.code !== 0) {
+    throw new Error(`kimi CLI a échoué (code ${result.code}).`);
+  }
+}
+
 export class KimiCliConnector implements Connector {
   readonly id = "kimi";
   readonly displayName = "Kimi";
@@ -108,15 +118,17 @@ export class KimiCliConnector implements Connector {
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
     return {
       connectorId: this.id,
-      internal: flattenPrompt(req, {
-        name: this.displayName,
-        model: `${MODEL_LABEL} (CLI Kimi Code — thinking activé)`,
-      }),
+      internal: {
+        prompt: flattenPrompt(req, {
+          name: this.displayName,
+          model: `${MODEL_LABEL} (CLI Kimi Code — thinking activé)`,
+        }),
+        signal: req.signal,
+      },
     };
   }
 
   async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const prompt = handle.internal as string;
     // Les plugins Kimi sont chargés hors de la liste `tools` du fichier agent.
     // Refus explicite avant le spawn : une installation future ne doit jamais
     // réactiver silencieusement des outils dans le salon.
@@ -136,9 +148,10 @@ export class KimiCliConnector implements Connector {
         // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
         // (vu en live, "Délai dépassé 60000 ms pour kimi").
         {
-          input: prompt,
+          input: (handle.internal as { prompt: string }).prompt,
           timeoutMs: 120_000,
           env: buildKimiCliEnv(),
+          signal: (handle.internal as { signal?: AbortSignal }).signal,
         },
       );
     } finally {
@@ -150,12 +163,8 @@ export class KimiCliConnector implements Connector {
           "(OAuth « Kimi Code ») une fois.",
       );
     }
+    assertKimiCommandSucceeded(r);
     const { answer, thinking } = extractKimiAnswerAndThinking(r.stdout);
-    if (!answer && r.code !== 0) {
-      throw new Error(
-        `kimi CLI a échoué (code ${r.code}) : ${(r.stderr || r.stdout).slice(0, 300)}`,
-      );
-    }
     yield { delta: answer, thinking: thinking || undefined };
   }
 

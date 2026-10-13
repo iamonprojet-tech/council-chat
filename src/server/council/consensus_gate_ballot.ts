@@ -58,7 +58,7 @@ export function buildCodexGateArgs(cwd: string): string[] {
   return [
     "exec",
     "-c",
-    "model=gpt-5.6-sol",
+    "model=gpt-6-astra",
     "-c",
     "model_reasoning_effort=high",
     "--ignore-user-config",

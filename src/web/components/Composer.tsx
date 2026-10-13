@@ -1,12 +1,24 @@
 import { useState, useRef, useEffect } from "react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 import { useUIStore } from "../store/uiStore.ts";
-import { describeEstimate, estimateTurnCost, needsCostConfirmation } from "../lib/turn_estimate.ts";
+import {
+  describeEngineTarget,
+  describeEstimate,
+  estimateTurnCost,
+  needsCostConfirmation,
+} from "../lib/turn_estimate.ts";
 import { isDictationSupported, startDictation, dictationLang, type DictationSession } from "../lib/dictation.ts";
 import {
   Settings2, Search, Eraser, FlaskConical, Coins, Bell,
   Users, Bot, Crown, Brain, FolderOpen, Square, Mic, MicOff, type LucideIcon,
 } from "lucide-react";
+import { isConnectorSelectable, selectableConnectorIds } from "../lib/connector_selection.ts";
+import { AppDialog } from "./AppDialog.tsx";
+
+export interface ComposerSendBinding {
+  conversationId: string;
+  expectedProjectId: string | null;
+}
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -22,7 +34,7 @@ interface Props {
   /** Preset de salon partagé Claude · Codex · Kimi. */
   onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, binding?: ComposerSendBinding) => void;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext?: (path: string) => Promise<void>;
@@ -38,6 +50,10 @@ interface Props {
    * modèle : c'est lui qui fait exploser le coût d'un tour, pas le prompt.
    */
   historyChars?: number;
+  /** Nom de la cible sélectionnée ; null = création automatique d'un nouveau projet. */
+  projectTargetName?: string | null;
+  projectTargetId?: string | null;
+  conversationId?: string | null;
 }
 
 const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
@@ -51,6 +67,9 @@ const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon
 
 export function Composer(props: Props): React.ReactElement {
   const { connectors, selected, mode, judgeId, busy, maxRounds } = props;
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => { if (!busy) setStopping(false); }, [busy]);
+  useEffect(() => { setStopping(false); }, [props.conversationId]);
   const shareThinking = useUIStore((s) => s.shareThinking);
   const setShareThinking = useUIStore((s) => s.setShareThinking);
   const [text, setText] = useState("");
@@ -58,6 +77,11 @@ export function Composer(props: Props): React.ReactElement {
   const [menuSearch, setMenuSearch] = useState("");
   const [menuIndex, setMenuIndex] = useState(0);
   const [dragActive, setDragActive] = useState(false);
+  const [pendingCostSend, setPendingCostSend] = useState<{
+    text: string;
+    description: string;
+    binding?: ComposerSendBinding;
+  } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeSuggestionRef = useRef<HTMLDivElement>(null);
 
@@ -217,6 +241,7 @@ export function Composer(props: Props): React.ReactElement {
         props.onCommand(cmd, args);
       }
       setText("");
+      setMenuType(null);
       return;
     }
 
@@ -233,7 +258,19 @@ export function Composer(props: Props): React.ReactElement {
       promptChars: t.length,
       historyChars: props.historyChars ?? 0,
     });
-    if (needsCostConfirmation(estimation) && !window.confirm(describeEstimate(estimation, mode))) {
+    if (needsCostConfirmation(estimation) || mode === "projet") {
+      const target = mode === "projet" ? `\n\n${describeEngineTarget(props.projectTargetName)}` : "";
+      const binding = mode === "projet" && props.conversationId
+        ? {
+            conversationId: props.conversationId,
+            expectedProjectId: props.projectTargetId ?? null,
+          }
+        : undefined;
+      setPendingCostSend({
+        text: t,
+        description: `${describeEstimate(estimation, mode)}${target}`,
+        binding,
+      });
       return;
     }
 
@@ -300,10 +337,12 @@ export function Composer(props: Props): React.ReactElement {
     }
   };
 
-  const allOn = connectors.length > 0 && connectors.every((c) => selected.includes(c.id));
+  const selectableIds = selectableConnectorIds(connectors);
+  const allOn = selectableIds.length > 0 && selectableIds.every((id) => selected.includes(id));
   const selectedConnectors = connectors.filter((c) => selected.includes(c.id));
 
   return (
+    <>
     <div
       className={`composer ${dragActive ? "composer--drag-active" : ""}`}
       onDragEnter={handleDrag}
@@ -360,14 +399,17 @@ export function Composer(props: Props): React.ReactElement {
         {connectors.map((c) => {
           const on = selected.includes(c.id);
           const ko = c.health ? !c.health.ok : false;
+          const selectable = isConnectorSelectable(c);
           return (
             <button
               key={c.id}
-              className={`chip ${on ? "chip--on" : ""} ${ko ? "chip--ko" : ""}`}
+              className={`chip ${on ? "chip--on" : ""} ${!selectable ? "chip--ko" : ""}`}
               title={c.health?.detail ?? "santé non vérifiée"}
               onClick={() => props.onToggle(c.id)}
+              disabled={!selectable}
+              aria-pressed={on}
             >
-              <span className="chip__dot">{ko ? "○" : "●"}</span>@{c.displayName}
+              <span className="chip__dot" aria-hidden="true">{on ? "✓" : ko ? "!" : "·"}</span>@{c.displayName}
             </button>
           );
         })}
@@ -391,7 +433,7 @@ export function Composer(props: Props): React.ReactElement {
           {/* Le libellé affichait déjà la valeur mais n'était lié à AUCUN champ :
               cliquer dessus ne faisait rien et un lecteur d'écran annonçait un
               curseur anonyme. Le `htmlFor` répare le lien (P2 #34). */}
-          <label htmlFor="composer-max-rounds">Tours auto : {maxRounds}</label>
+          <label htmlFor="composer-max-rounds">Prises de parole max : {maxRounds}</label>
           <input
             id="composer-max-rounds"
             type="range"
@@ -484,13 +526,14 @@ export function Composer(props: Props): React.ReactElement {
           {busy ? "…" : "Envoyer"}
         </button>
         {/* Interrompt une discussion en cours : icône + libellé (P3 #47). */}
-        {mode === "discussion" && busy && (
+        {busy && (
           <button
             className="btn btn--danger"
-            onClick={props.onStop}
+            onClick={() => { setStopping(true); props.onStop(); }}
+            disabled={stopping}
             style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
           >
-            <Square size={13} aria-hidden="true" /> Stop
+            <Square size={13} aria-hidden="true" /> {stopping ? "Arrêt en cours…" : "Stop"}
           </button>
         )}
       </div>
@@ -509,5 +552,20 @@ export function Composer(props: Props): React.ReactElement {
         </div>
       )}
     </div>
+    <AppDialog
+      open={pendingCostSend !== null}
+      title="Confirmer le coût estimé"
+      description={pendingCostSend?.description}
+      confirmLabel="Envoyer"
+      onCancel={() => setPendingCostSend(null)}
+      onConfirm={() => {
+        const pending = pendingCostSend;
+        if (!pending) return;
+        props.onSend(pending.text, pending.binding);
+        setText("");
+        setPendingCostSend(null);
+      }}
+    />
+    </>
   );
 }

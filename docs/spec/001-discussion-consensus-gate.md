@@ -75,7 +75,7 @@ accord que les deux reviewers n'ont pas validé indépendamment.
   --ephemeral --disable shell_tool --disable unified_exec --disable code_mode
   --disable apps --disable browser_use --disable in_app_browser --disable
   computer_use --sandbox read-only --skip-git-repo-check -C <tmp> --json -`,
-  avec `model=gpt-5.6-sol`, `model_reasoning_effort=high`, et désactive
+  avec `model=gpt-6-astra`, `model_reasoning_effort=high`, et désactive
   `shell_tool`, `unified_exec`, `code_mode`, `apps`, `browser_use`,
   `in_app_browser` et `computer_use`. Tout event JSONL d'exécution, tool call
   ou patch invalide le ballot.

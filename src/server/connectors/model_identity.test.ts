@@ -9,7 +9,14 @@ import { test } from "node:test";
 
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
+import {
+  DEFAULT_DEEPSEEK_DIRECT_MODEL,
+  DEFAULT_DEEPSEEK_OPENROUTER_MODEL,
+} from "./deepseek_api.ts";
+import { DEFAULT_GLM_DIRECT_MODEL, DEFAULT_GLM_OPENROUTER_MODEL } from "./glm_api.ts";
+import { buildGrokCliArgs, DEFAULT_GROK_MODEL, GrokApiConnector } from "./grok_api.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
+import { listConnectors } from "./registry.ts";
 
 const req = { prompt: "ping", history: [] };
 
@@ -21,8 +28,25 @@ async function identityOf(connector: {
   return typeof internal === "string" ? internal : internal.prompt;
 }
 
-test("l'identité annoncée = le modèle réellement épinglé (défauts 2026-07-26)", async () => {
+test("le conseil utilise uniquement les modèles frontier retenus le 2026-09-08", async () => {
   assert.match(await identityOf(new ClaudeCliConnector()), /claude-opus-5/);
-  assert.match(await identityOf(new CodexCliConnector()), /gpt-5\.6-sol/);
+  assert.match(await identityOf(new CodexCliConnector()), /gpt-6-astra/);
   assert.match(await identityOf(new KimiCliConnector()), /Kimi K3/);
+  assert.match(await identityOf(new GrokApiConnector()), /grok-4\.6/);
+  assert.equal(DEFAULT_DEEPSEEK_DIRECT_MODEL, "deepseek-v4-pro");
+  assert.equal(DEFAULT_DEEPSEEK_OPENROUTER_MODEL, "deepseek/deepseek-v4-pro-0813");
+  assert.equal(DEFAULT_GLM_DIRECT_MODEL, "glm-5.1");
+  assert.equal(DEFAULT_GLM_OPENROUTER_MODEL, "z-ai/glm-5.3");
+
+  const ids = listConnectors().map((connector) => connector.id);
+  assert.ok(ids.includes("glm_api"));
+  assert.ok(!ids.includes("minimax"));
+});
+
+test("Grok 4.6 est le défaut épinglé et argv respecte l'override documenté", () => {
+  const args = buildGrokCliArgs("/tmp/prompt.txt");
+  const modelIndex = args.indexOf("--model");
+  assert.ok(modelIndex >= 0);
+  assert.equal(DEFAULT_GROK_MODEL, "grok-4.6");
+  assert.equal(args[modelIndex + 1], process.env.GROK_CLI_MODEL || DEFAULT_GROK_MODEL);
 });

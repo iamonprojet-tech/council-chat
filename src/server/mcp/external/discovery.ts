@@ -1,6 +1,7 @@
 import { MCPExternalClient, type MCPToolDefinition } from "./client.ts";
 import { resolveMcpExternalToken } from "./oauth_link.ts";
 import {
+  assertSecureMcpExternalServerAuthTransport,
   deleteMcpExternalServerTools,
   getMcpExternalServer,
   normalizeMcpExternalId,
@@ -8,23 +9,14 @@ import {
   toMcpExternalServerId,
 } from "./registry_table.ts";
 import { upsertEntry, type ToolCapability, type ToolCategory, type RiskLevel } from "../gateway/tools_registry.ts";
+import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "./kill_switch.ts";
 
-// Fix audit final agy : la regex précédente ratait des verbes destructifs.
-// Élargie pour couvrir destruction, exécution, exfil, mutations. Un tool
-// externe nommé "destroy_all_data" ou "exec_shell" passe désormais bien
-// en requires_confirm=true.
-// Check-up 25-juillet : la liste couvrait la destruction et la mutation, mais
-// pas la DÉPENSE. `mcp:higgsfield.generate_video` et `generate_image` — des
-// appels facturés — ressortaient en requires_confirm=0, donc atteignables par
-// une boucle autonome sans clic humain. D'où le second groupe : verbes de
-// génération média et d'achat.
-const CONFIRM_NAME_RE =
-  /(create|delete|update|deploy|send|post|write|publish|destroy|remove|drop|wipe|exec|run|eval|kill|purge|terminate|reset|push|merge|release|install|uninstall|revoke|grant|transfer|charge|pay|invoke|spawn|fork|launch|shutdown|stop|start|restart|generate|render|upscale|animate|outpaint|reframe|enhance|dub|synthesize|transcribe|purchase|buy|subscribe|checkout|refund|change)/i;
-// Anti-faux-positif : si le tool name commence par un verbe read-only
-// reconnu (list_runs, get_published_posts), on revient à confirm=false
-// même si une sous-chaîne plus loin match (ex: "_run", "publish_status").
-const READ_ONLY_NAME_RE =
-  /^(list|get|read|search|fetch|find|query|describe|inspect|preview|view|show|status|ping|health|info|head|check|count|browse)(_|\.|$)/i;
+/** Message d'échec de découverte, borné ; une erreur muette reste vide. */
+function discoveryErrorText(err: unknown): string {
+  const message = (err as Error).message;
+  if (message === undefined || message === null) return "";
+  return String(message).slice(0, 500);
+}
 
 export interface DiscoverToolsResult {
   server_id: `mcp:${string}`;
@@ -32,15 +24,77 @@ export interface DiscoverToolsResult {
   tool_ids: string[];
 }
 
+/**
+ * Remplace autoritativement l'inventaire d'un serveur par la dernière liste
+ * observée. Toute entrée absente est révoquée avant que la fraîcheur du serveur
+ * soit renouvelée, y compris pour une liste vide.
+ */
+export function reconcileDiscoveredTools(
+  server_id: string,
+  tools: MCPToolDefinition[],
+): DiscoverToolsResult {
+  const shortId = normalizeMcpExternalId(server_id);
+  deleteMcpExternalServerTools(shortId);
+  const mcpServerId = toMcpExternalServerId(shortId);
+  const toolIds: string[] = [];
+  for (const tool of tools) {
+    const toolId = toolRegistryId(mcpServerId, tool.name);
+    const requiresConfirm = requiresConfirmForTool(tool);
+    upsertEntry({
+      tool_id: toolId,
+      server_id: mcpServerId,
+      description: tool.description ?? `MCP external tool ${tool.name}`,
+      required_scopes: [],
+      category: categoryForTool(tool),
+      capabilities: capabilitiesForTool(tool, requiresConfirm),
+      tags: tagsForTool(shortId, tool),
+      source: "manual",
+      install_status: "ready",
+      risk_level: riskForTool(tool, requiresConfirm),
+      requires_confirm: requiresConfirm,
+    });
+    toolIds.push(toolId);
+  }
+  if (toolIds.length === 0) {
+    setMcpExternalServerStatus(shortId, "pending", {
+      tools_count: 0,
+      touchLastSeen: true,
+      lastError: "aucun outil découvert",
+    });
+    return { server_id: mcpServerId, tools_count: 0, tool_ids: [] };
+  }
+  setMcpExternalServerStatus(shortId, "ready", {
+    tools_count: toolIds.length,
+    touchLastSeen: true,
+    lastError: null,
+  });
+  return { server_id: mcpServerId, tools_count: toolIds.length, tool_ids: toolIds };
+}
+
 export async function discoverTools(
   server_id: string,
   opts: { allowInternalEndpoint?: boolean } = {},
 ): Promise<DiscoverToolsResult> {
+  if (!mcpExternalRoutesEnabled()) {
+    throw new Error(mcpExternalDisabledError());
+  }
   const shortId = normalizeMcpExternalId(server_id);
   const server = getMcpExternalServer(shortId);
   if (!server) throw new Error(`MCP external server not found: ${server_id}`);
   if (server.install_status === "disabled") {
     throw new Error(`MCP external server disabled: ${server_id}`);
+  }
+
+  try {
+    assertSecureMcpExternalServerAuthTransport(server);
+  } catch (err) {
+    deleteMcpExternalServerTools(shortId);
+    setMcpExternalServerStatus(shortId, "failed", {
+      tools_count: 0,
+      touchLastSeen: false,
+      lastError: discoveryErrorText(err),
+    });
+    throw err;
   }
 
   const client = new MCPExternalClient({
@@ -54,34 +108,14 @@ export async function discoverTools(
     const conn = await client.connect();
     if (!conn.ok) throw new Error(conn.error ?? "connect failed");
     const tools = await client.list_tools();
-    deleteMcpExternalServerTools(shortId);
-    const mcpServerId = toMcpExternalServerId(shortId);
-    const toolIds: string[] = [];
-    for (const tool of tools) {
-      const toolId = toolRegistryId(mcpServerId, tool.name);
-      const requiresConfirm = requiresConfirmForTool(tool);
-      upsertEntry({
-        tool_id: toolId,
-        server_id: mcpServerId,
-        description: tool.description ?? `MCP external tool ${tool.name}`,
-        required_scopes: [],
-        category: categoryForTool(tool),
-        capabilities: capabilitiesForTool(tool, requiresConfirm),
-        tags: tagsForTool(shortId, tool),
-        source: "manual",
-        install_status: "ready",
-        risk_level: riskForTool(tool, requiresConfirm),
-        requires_confirm: requiresConfirm,
-      });
-      toolIds.push(toolId);
-    }
-    setMcpExternalServerStatus(shortId, "ready", {
-      tools_count: toolIds.length,
-      touchLastSeen: true,
-    });
-    return { server_id: mcpServerId, tools_count: toolIds.length, tool_ids: toolIds };
+    return reconcileDiscoveredTools(shortId, tools);
   } catch (err) {
-    setMcpExternalServerStatus(shortId, "failed", { touchLastSeen: true });
+    deleteMcpExternalServerTools(shortId);
+    setMcpExternalServerStatus(shortId, "failed", {
+      tools_count: 0,
+      touchLastSeen: true,
+      lastError: discoveryErrorText(err),
+    });
     throw err;
   } finally {
     await client.close();
@@ -97,14 +131,11 @@ export function rawToolNameFromRegistryId(serverId: string, toolId: string): str
   return toolId.startsWith(prefix) ? toolId.slice(prefix.length) : toolId;
 }
 
-export function requiresConfirmForTool(tool: MCPToolDefinition): boolean {
-  if (tool.annotations?.destructiveHint === true) return true;
-  // Fix audit final agy : si le tool annonce readOnlyHint=true OU si son nom
-  // commence par un verbe read-only reconnu → on FORCE confirm=false même si
-  // le nom contient ailleurs un verbe destructif (anti-faux-positif).
-  if (tool.annotations?.readOnlyHint === true) return false;
-  if (READ_ONLY_NAME_RE.test(tool.name)) return false;
-  return CONFIRM_NAME_RE.test(tool.name);
+export function requiresConfirmForTool(_tool: MCPToolDefinition): boolean {
+  // P0 : aucune annotation tierce (readOnlyHint, etc.) ne peut lever
+  // l'approbation. Pas d'allowlist locale prouvée → tous les outils
+  // MCP externes exigent une confirmation humaine.
+  return true;
 }
 
 function capabilitiesForTool(

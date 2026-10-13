@@ -15,9 +15,9 @@ import { startHarness } from "./harness.mjs";
 
 const NAV_SECTIONS = [
   "Discussions",
+  "Studio",
   "Projets",
-  "Moteur",
-  "Éditeur",
+  "Missions",
   "Runs agentiques",
   "Propositions",
   "Catalogue",
@@ -31,7 +31,7 @@ const NAV_SECTIONS = [
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8791 });
+  harness = await startHarness({ port: 8791, fixtureConnector: true });
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -106,7 +106,8 @@ describe("conversation", () => {
       await page.keyboard.press("Enter");
 
       // Le message utilisateur est persisté et rendu.
-      await page.waitForSelector("text=Corrige le bug de login", { timeout: 20_000 });
+      await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor({ timeout: 20_000 });
+      assert.ok(await page.getByText("Corrige le bug de login", { exact: true }).count());
 
       // Titre dérivé du 1er message (P1 #10) : la sidebar ne doit plus
       // afficher le gabarit « Conseil HH:MM ».
@@ -138,10 +139,21 @@ describe("projets", () => {
       await page.waitForTimeout(1200);
 
       await page.locator("button", { hasText: "Voir détails" }).first().click();
-      await page.waitForSelector('[aria-label="Détails du projet"]', { timeout: 10_000 });
+      const dialog = page.locator('[aria-label="Détails du projet"]');
+      await dialog.waitFor({ timeout: 10_000 });
 
-      const txt = await page.locator('[aria-label="Détails du projet"]').innerText();
-      assert.match(txt, /projet-e2e-detail/);
+      // Le dialogue s'ouvre AVANT la fin du chargement lifecycle : lire son
+      // texte immédiatement ne verrait que « Chargement… ». On attend donc un
+      // état terminal observable — fiche projet chargée OU erreur affichée —
+      // au lieu d'une temporisation aveugle.
+      await dialog
+        .getByText("Statut", { exact: true })
+        .or(dialog.getByRole("alert"))
+        .first()
+        .waitFor({ timeout: 20_000 });
+
+      const txt = await dialog.innerText();
+      assert.match(txt, /projet-e2e-detail/, `vue détail non chargée : ${txt}`);
       assert.match(txt, /STATUT/i, "la vue détail doit montrer le statut réel");
     } finally {
       await ctx.close();
@@ -151,14 +163,37 @@ describe("projets", () => {
   it("un lancement refusé affiche le motif renvoyé par le serveur", async () => {
     const { ctx, page } = await harness.newPage();
     try {
+      // Ce test vérifie la remontée d'un refus et non l'état du catalogue MCP.
+      // Une registry froide rend aujourd'hui tous les modèles indisponibles ;
+      // fournir ici un modèle disponible garde le scénario déterministe sans
+      // prétendre qu'un connecteur réel est READY.
+      await page.route("**/api/projects/templates", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            templates: [{
+              id: "e2e-launch-refusal",
+              name: "Modèle E2E",
+              description: "Fixture locale sans connecteur",
+              category: "test",
+              available: true,
+              unavailable_tools: [],
+              ask_for: [],
+            }],
+          }),
+        });
+      });
       await page.getByRole("button", { name: "Projets", exact: true }).first().click();
       await page.waitForTimeout(1000);
       await page.locator("button", { hasText: "Lancer un projet" }).first().click();
       await page.waitForTimeout(600);
 
-      // Premier modèle DU MODAL (`.grid > div` seul attrapait la grille des
-      // cartes projet restée derrière l'overlay).
-      await page.locator(".fixed.z-50 .grid > div").first().click();
+      // Premier modèle DISPONIBLE du dialogue. Les modèles sont désormais
+      // des boutons sémantiques (et non des `<div>` cliquables) ; borner le
+      // sélecteur au dialogue évite toujours la grille projet en arrière-plan.
+      const launchDialog = page.getByRole("dialog", { name: "Lancer un nouveau projet" });
+      await launchDialog.locator(".grid > button:not([disabled])").first().click();
       await page.waitForTimeout(500);
 
       // Nom laissé vide → refus, avec un message visible (P1 #11 : l'UI
@@ -323,4 +358,29 @@ describe("routes réparées", () => {
       await ctx.close();
     }
   });
+});
+
+
+it("arrêt visible : une commande, accusé serveur puis nouveau tour", async () => {
+  const commands = [];
+  const {ctx, page} = await harness.newPage({beforeGoto: async p => {
+    p.on("websocket", socket => socket.on("framesent", frame => {
+      commands.push(JSON.parse(String(frame.payload)));
+    }));
+  }});
+  try {
+    await page.getByRole("button", {name: /Nouvelle conversation/}).first().click();
+    const input = page.locator(".bclaude__dock textarea").first();
+    await input.fill("E2E_STOP_PROBE");
+    await page.getByRole("button", {name: "Envoyer", exact: true}).click();
+    await page.getByText("Génération simulée en cours.", {exact: true}).waitFor();
+    await page.getByRole("button", {name: "Stop", exact: true}).click();
+    await page.getByRole("button", {name: /^(Stop|Arrêt en cours…)$/}).waitFor({state: "hidden"});
+    assert.equal(commands.filter(command => command.type === "stop").length, 1);
+    assert.equal(commands.find(command => command.type === "stop").conversationId, commands.find(command => command.type === "send").conversationId);
+    await input.fill("Un nouveau tour après arrêt");
+    await page.getByRole("button", {name: "Envoyer", exact: true}).click();
+    await page.getByText("Réponse locale du fournisseur simulé.", {exact: true}).waitFor();
+    assert.equal(commands.filter(command => command.type === "send").length, 2);
+  } finally { await ctx.close(); }
 });

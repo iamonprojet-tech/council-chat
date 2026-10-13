@@ -7,11 +7,15 @@
 // try/catch) — un échec DB ne casse jamais la boucle.
 
 import type { RunRecorder } from "./loop.ts";
-import { appendEvent, updateRun } from "./store.ts";
+import { appendEvent, getRun, updateRun } from "./store.ts";
+import { bindRunToolResults } from "./tool_result_store.ts";
 
 /** Recorder qui persiste events/pause/fin du run `runId` en DB. */
 export function dbRecorder(runId: string): RunRecorder {
+  const run = getRun(runId);
+  if (!run) throw new Error("Run introuvable pour le recorder");
   return {
+    results: bindRunToolResults(run.id, run.user_id, run.conversation_id),
     onEvent(e) {
       appendEvent(runId, {
         iteration: e.iteration,
@@ -39,6 +43,9 @@ export function dbRecorder(runId: string): RunRecorder {
       updateRun(runId, {
         status: t.status,
         messages: t.messages,
+        pending: null,
+        confirm_id: null,
+        pending_tool_id: null,
         final_text: t.final_text,
         error: t.error ?? null,
         iterations: t.iterations,

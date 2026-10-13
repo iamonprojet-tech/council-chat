@@ -121,7 +121,7 @@ test("scheduler: council_prompt → budget comptabilisé par agent répondant, s
   });
   const run = await sched.runRoutine(r, "manual", deps);
   assert.equal(run.status, "ok");
-  assert.deepEqual(spy.recorded, ["claude"], "codex en erreur n'est pas facturé");
+  assert.deepEqual(spy.recorded, ["claude", "codex"], "réservés avant le spawn : surcompte si un agent échoue (overcount = safe)");
   assert.match(run.output ?? "", /🧠 CLAUDE \(1\.5s\)\n\nça avance/);
   assert.equal(spy.push.length, 0, "push désactivé sur cette routine");
   assert.equal(spy.telegram.length, 1);
@@ -260,6 +260,40 @@ test("scheduler: routine suspendue, replanifiée ou supprimée pendant un lot �
   assert.equal(store.listRuns(c.id).length, 0);
   assert.equal(store.getRoutine(c.id)?.nextRunAt, "2026-10-20T06:00:00.000Z", "replanification respectée");
   assert.equal(store.getRoutine(d.id), null);
+  assert.equal(spy.telegram.length, 1, "seule A a livré");
+});
+
+test("scheduler: deux routines concurrentes ne dépassent pas ensemble le plafond (finding Codex #192)", async () => {
+  sched.setRoutinesEnabled(true);
+  const a = notifyRoutine({ name: "A", action: { kind: "council_prompt", prompt: "a", agents: ["claude"] } });
+  const b = notifyRoutine({ name: "B", action: { kind: "council_prompt", prompt: "b", agents: ["claude"] } });
+  // Grand livre partagé : plafond 0.05, chaque council estimé 0.03 → un seul passe.
+  let ledger = 0;
+  const CAP = 0.05;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((res) => {
+    release = res;
+  });
+  const { deps, spy } = makeDeps({
+    estimateCost: () => 0.03,
+    assertWithinBudget: (usd) => {
+      if (ledger + usd > CAP) throw new BudgetExceededError(ledger, CAP, usd);
+    },
+    recordAgentCall: (_agent, usd) => {
+      ledger += usd;
+    },
+    runCouncil: async (q) => {
+      await gate;
+      return { question: q, totalDurationMs: 1, answers: [{ agent: "claude", text: "ok", durationMs: 1 }] };
+    },
+  });
+  const runA = sched.runRoutine(a, "manual", deps); // réserve 0.03 avant d'attendre le council
+  const runB = await sched.runRoutine(b, "manual", deps); // 0.03 + 0.03 > 0.05 → refusé immédiatement
+  assert.equal(runB.status, "error");
+  assert.match(runB.error ?? "", /Budget quotidien dépassé/);
+  release();
+  assert.equal((await runA).status, "ok");
+  assert.equal(ledger, 0.03, "une seule réservation enregistrée");
   assert.equal(spy.telegram.length, 1, "seule A a livré");
 });
 

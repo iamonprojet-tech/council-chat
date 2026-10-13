@@ -19,11 +19,10 @@
 // MCP utilisateur), denylist explicite des outils natifs (Bash/Write/…), aucune
 // exécution dans le serveur MCP. Capture-and-stop = boby reste autorisateur.
 
-import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ToolDriver } from "./driver.ts";
 import type {
@@ -31,13 +30,9 @@ import type {
   OpenAITool,
   ToolCall,
 } from "../connectors/openrouter_base.ts";
-import {
-  isEgressEnabled,
-  assertEgressInfraUp,
-  agentScopeName,
-  buildContainedSpawn,
-  buildStopCommand,
-} from "../sandbox/egress.ts";
+import { runInSandbox, type SandboxRunOptions, type SandboxRunResult } from "../jobs/docker-sandbox.ts";
+import { EgressContainmentError, isEgressEnabled } from "../sandbox/egress.ts";
+import { dataPath } from "../data_root.ts";
 
 /** Préfixe MCP imposé par le CLI : un serveur "boby" expose `mcp__boby__<tool>`. */
 const MCP_PREFIX = "mcp__boby__";
@@ -200,18 +195,27 @@ export interface ClaudeCliDriverOptions {
   /** Modèle (défaut `opus` = dernier Opus du Max). */
   model?: string;
   timeoutMs?: number;
+  /** Dépendances injectables pour tests; les appels produit gardent les défauts sûrs. */
+  sandboxRunner?: (opts: SandboxRunOptions) => Promise<SandboxRunResult>;
+  sourceEnv?: NodeJS.ProcessEnv;
 }
 
 export class ClaudeCliToolDriver implements ToolDriver {
+  readonly identity: import("./identity.ts").DriverIdentity;
   readonly model: string;
   private readonly cli: string;
   private readonly timeoutMs: number;
+  private readonly sandboxRunner: (opts: SandboxRunOptions) => Promise<SandboxRunResult>;
+  private readonly sourceEnv: NodeJS.ProcessEnv;
 
   constructor(opts?: ClaudeCliDriverOptions) {
     this.cli = opts?.cli ?? process.env.CLAUDE_CLI ?? "claude";
     // `opus` = alias "dernier Opus" du CLI = claude-opus-5 (Max, gratuit).
     this.model = opts?.model ?? process.env.CLAUDE_CLI_MODEL ?? "opus";
+    this.identity = { version: 1, provider: "cli", model: this.model, executable: this.cli };
     this.timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.sandboxRunner = opts?.sandboxRunner ?? runInSandbox;
+    this.sourceEnv = opts?.sourceEnv ?? process.env;
   }
 
   async complete(
@@ -255,7 +259,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
       };
     }
 
-    const dir = mkdtempSync(join(tmpdir(), "boby-agentic-cli-"));
+    const dir = this.makeTransportWorkspace();
     const specsPath = join(dir, "specs.json");
     const mcpConfigPath = join(dir, "mcp-config.json");
     try {
@@ -266,23 +270,28 @@ export class ClaudeCliToolDriver implements ToolDriver {
         parameters: t.function.parameters,
       }));
       writeFileSync(specsPath, JSON.stringify(specs));
+      const contained = isEgressEnabled();
+      if (contained) copyFileSync(MCP_SERVER_PATH, join(dir, "mcp_tool_server.ts"));
       writeFileSync(
         mcpConfigPath,
         JSON.stringify({
           mcpServers: {
-            boby: { command: process.execPath, args: [MCP_SERVER_PATH, specsPath] },
+            boby: contained
+              ? { command: "node", args: ["/workspace/mcp_tool_server.ts", "/workspace/specs.json"] }
+              : { command: process.execPath, args: [MCP_SERVER_PATH, specsPath] },
           },
         }),
       );
 
       const { systemPrompt, userPrompt } = flattenMessagesForCli(messages);
+      const cliMcpConfigPath = contained ? "/workspace/mcp-config.json" : mcpConfigPath;
       const args = [
         "-p",
         "--model",
         this.model,
         "--strict-mcp-config",
         "--mcp-config",
-        mcpConfigPath,
+        cliMcpConfigPath,
         "--allowedTools",
         `${MCP_PREFIX}*`,
         "--disallowedTools",
@@ -295,7 +304,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
       ];
       if (systemPrompt) args.push("--append-system-prompt", systemPrompt);
 
-      const action = await this.spawnAndCapture(args, userPrompt, signal);
+      const action = await this.spawnAndCapture(args, userPrompt, signal, dir);
       return {
         content: action.content,
         thinking: action.thinking,
@@ -319,38 +328,13 @@ export class ClaudeCliToolDriver implements ToolDriver {
     args: string[],
     stdinPrompt: string,
     signal?: AbortSignal,
+    transportWorkspace?: string,
   ): Promise<ParsedAction> {
+    if (isEgressEnabled()) {
+      return this.runContained(args, stdinPrompt, signal, transportWorkspace);
+    }
     return new Promise<ParsedAction>((resolvePromise, reject) => {
-      // Boby v1 étape 7 — containment egress (gated OFF par défaut, chokepoint
-      // unique des 2 call sites). Si activé : refuse de spawn tant que le drop-in
-      // systemd host-level n'est pas vérifié (FAIL-CLOSED) plutôt que laisser
-      // l'agent sortir en egress plein. Le flag = observabilité ; l'enforcement
-      // réseau RÉEL = le drop-in cgroup (deploy/egress/). Voir sandbox/egress.ts.
-      // Flag OFF (défaut) = un `getSetting` (négligeable, db déjà chargée), aucune
-      // vérif/throw → impact quasi nul sur le chemin live (pas strictement 0).
-      // Containment egress (refonte 7-juin, audit Codex). Défaut OFF → spawn direct
-      // detached (comportement live inchangé). Activé → FAIL-CLOSED si l'infra
-      // (slice+wrapper+self-test) n'est pas vérifiée, puis spawn le claude DANS
-      // boby-agent.slice via le wrapper sudo (scope nommé, PAS detached : le scope
-      // systemd gère le cycle de vie). boby.service garde ses connecteurs.
-      let spawnCmd = this.cli;
-      let spawnArgs = args;
-      let detached = true;
-      let stopScope: string | null = null;
-      if (isEgressEnabled()) {
-        try {
-          assertEgressInfraUp(this.cli);
-        } catch (e) {
-          reject(e);
-          return;
-        }
-        stopScope = agentScopeName(randomUUID());
-        const contained = buildContainedSpawn(this.cli, args, stopScope);
-        spawnCmd = contained.cmd;
-        spawnArgs = contained.argv;
-        detached = false;
-      }
-      const child = spawn(spawnCmd, spawnArgs, { detached, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(this.cli, args, { detached: true, stdio: ["pipe", "pipe", "pipe"] });
       const pid = child.pid;
       let buffer = "";
       const events: Array<Record<string, unknown>> = [];
@@ -358,16 +342,9 @@ export class ClaudeCliToolDriver implements ToolDriver {
       let stderr = "";
 
       const killTree = () => {
-        // Egress contenu : le claude est dans un scope systemd (hors notre groupe de
-        // process) → tuer le SCOPE via le wrapper root (systemctl kill+stop), puis le
-        // sudo local. OFF : groupe detached classique (-pid).
-        if (stopScope) {
-          const stop = buildStopCommand(stopScope);
-          try { spawnSync(stop.cmd, stop.argv, { timeout: 5000, stdio: "ignore" }); } catch { /* best-effort */ }
-        }
         if (pid === undefined) return;
         try {
-          process.kill(detached ? -pid : pid, "SIGKILL");
+          process.kill(-pid, "SIGKILL");
         } catch {
           try {
             child.kill("SIGKILL");
@@ -453,9 +430,130 @@ export class ClaudeCliToolDriver implements ToolDriver {
       }
     });
   }
+
+  /** Racine visible du daemon en production (PrivateTmp), jetable ailleurs. */
+  private makeTransportWorkspace(): string {
+    const root = this.sourceEnv.BOBY_AGENTIC_SANDBOX_INPUT_DIR?.trim() ||
+      (this.sourceEnv.NODE_ENV === "production"
+        ? dataPath("agentic-inputs")
+        : tmpdir());
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    return mkdtempSync(join(root, "boby-agentic-cli-"));
+  }
+
+  /**
+   * Transport egress contenu. `runInSandbox` ne rend qu'après extinction de la
+   * cage, teardown du gateway et journal lifecycle propre; aucune action n'est
+   * livrée avant cette preuve.
+   */
+  private async runContained(
+    args: string[],
+    stdinPrompt: string,
+    externalSignal?: AbortSignal,
+    transportWorkspace?: string,
+  ): Promise<ParsedAction> {
+    const apiKey = this.sourceEnv.ANTHROPIC_API_KEY?.trim();
+    if (!apiKey) throw new EgressContainmentError("ANTHROPIC_API_KEY absente pour le gateway de cage");
+
+    const ownedWorkspace = transportWorkspace === undefined;
+    const workspace = transportWorkspace ?? this.makeTransportWorkspace();
+    const internalStop = new AbortController();
+    const signal = externalSignal
+      ? AbortSignal.any([externalSignal, internalStop.signal])
+      : internalStop.signal;
+    const events: Array<Record<string, unknown>> = [];
+    let buffer = "";
+    let captured: ParsedAction | null = null;
+    let sandboxCompleted = false;
+    let toolStopRequested = false;
+    const consume = (chunk: string): void => {
+      buffer += chunk;
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        try {
+          events.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          continue;
+        }
+        const action = reduceStreamEvents(events);
+        if (action.shouldStop && captured === null) {
+          captured = action;
+          // Un event `result` est déjà terminal : le CLI doit finir
+          // naturellement pour que Docker rende une issue causale connue.
+          // Seul un tool_use exige capture-and-stop avant toute exécution MCP.
+          if (action.tool_calls.length > 0 && !sandboxCompleted) {
+            toolStopRequested = true;
+            internalStop.abort();
+          }
+        }
+      }
+    };
+
+    const gatewayMaxRequests = Number(this.sourceEnv.BOBY_SANDBOX_GW_MAX_REQUESTS || 200);
+    const boundedGatewayMaxRequests = Number.isSafeInteger(gatewayMaxRequests) && gatewayMaxRequests > 0
+      ? gatewayMaxRequests
+      : 200;
+    try {
+      const result = await this.sandboxRunner({
+        dockerBin: this.sourceEnv.BOBY_EXECUTOR_DOCKER_BIN?.trim() || "docker",
+        worktreePath: workspace,
+        workspaceMode: "ro",
+        command: "claude",
+        args,
+        stdin: stdinPrompt,
+        timeoutMs: this.timeoutMs,
+        imageTag: this.sourceEnv.BOBY_SANDBOX_AGENT_IMAGE ?? "boby/sandbox-agent-claude:v1",
+        noSudo: true,
+        requireRootless: true,
+        user: "rootless",
+        signal,
+        onStdout: consume,
+        egressGateway: {
+          apiKey,
+          keyDir: this.sourceEnv.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
+            dataPath("sandbox-gw-tmp"),
+          maxRequests: boundedGatewayMaxRequests,
+          provider: "anthropic",
+        },
+      });
+      sandboxCompleted = true;
+      if (result.transportUnknown) {
+        throw new EgressContainmentError(
+          `transport Docker non prouvé (${result.transportUnknownKind ?? "inconnu"})`,
+        );
+      }
+      if (externalSignal?.aborted) throw new Error("driver CLI aborté");
+      if (result.timedOut) throw new Error(`driver CLI: timeout ${this.timeoutMs}ms`);
+      if (result.error) throw result.error;
+      if (!captured) consume(result.stdout.endsWith("\n") ? result.stdout : `${result.stdout}\n`);
+      const action = captured as ParsedAction | null;
+      const intentionalToolStop = toolStopRequested && action !== null && action.tool_calls.length > 0;
+      if (
+        !intentionalToolStop &&
+        (result.exitCode !== 0 || result.signal !== null || result.cancelled)
+      ) {
+        throw new Error(
+          `cage CLI terminée sans succès (code ${String(result.exitCode)}` +
+          `${result.signal ? `, signal ${result.signal}` : ""}` +
+          `${result.cancelled ? ", annulée" : ""})`,
+        );
+      }
+      if (action) return action;
+      const reduced = reduceStreamEvents(events);
+      if (reduced.content.length > 0 || reduced.tool_calls.length > 0) return reduced;
+      throw new Error(
+        `claude CLI a fini (code ${result.exitCode}) sans sortie exploitable: ${result.stderr.slice(0, 300)}`,
+      );
+    } finally {
+      if (ownedWorkspace) rmSync(workspace, { recursive: true, force: true });
+    }
+  }
 }
 
-/** Fabrique : renvoie un driver CLI/Max (toujours dispo, pas de clé requise). */
+/** Fabrique le driver CLI; si le containment est requis, la clé gateway est vérifiée au run. */
 export function resolveCliDriver(opts?: ClaudeCliDriverOptions): ClaudeCliToolDriver {
   return new ClaudeCliToolDriver(opts);
 }

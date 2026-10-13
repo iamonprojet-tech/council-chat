@@ -7,9 +7,10 @@
 import { existsSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Signal } from "../types.ts";
+import { dataPath } from "../../data_root.ts";
 
 // Défaut = data/logs (là où logger.ts écrit). Override BOBY_LOG_DIR pour les tests.
-const LOG_DIR = process.env.BOBY_LOG_DIR || resolve(process.cwd(), "data", "logs");
+const LOG_DIR = process.env.BOBY_LOG_DIR || dataPath("logs");
 const PATTERN_THRESHOLD = 3;
 const WINDOW_MS = 60 * 60 * 1000;
 const TAIL_LINES = 1000;

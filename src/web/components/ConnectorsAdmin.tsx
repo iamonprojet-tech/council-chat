@@ -2,7 +2,15 @@ import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
 import { mcpStatusBadge } from "../lib/mcp_status.ts";
-import { formatApiError, isApiOk } from "../lib/api_error.ts";
+import { errorMessage, formatApiError, isApiOk } from "../lib/api_error.ts";
+import {
+  mcpEndpointRejectedReason,
+  mcpTransportAllowed,
+  readConnectorList,
+  serviceReadyForDisplay,
+} from "../lib/mcp_admin_honesty.ts";
+import { isLegacyFieldRequired, legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_credential_fields.ts";
+import { AppDialog } from "./AppDialog.tsx";
 import {
   Plus,
   RefreshCw,
@@ -84,7 +92,10 @@ function groupByService(tools: ToolRegistryItem[]): ServiceGroup[] {
       id,
       label: serviceLabel(id),
       tools: list,
-      allReady: list.every((t) => t.status === "ready"),
+      allReady: serviceReadyForDisplay(list, {
+        credentialOnly: list.some((t) => t.credential_only),
+        verified: list.every((t) => t.verified === true),
+      }),
     }))
     .sort((a, b) => a.label.localeCompare(b.label, "fr"));
 }
@@ -92,16 +103,41 @@ function groupByService(tools: ToolRegistryItem[]): ServiceGroup[] {
 export function ConnectorsAdmin(): React.ReactElement {
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [legacyTools, setLegacyTools] = useState<ToolRegistryItem[]>([]);
+  const [mcpListError, setMcpListError] = useState<string | null>(null);
+  const [toolsListError, setToolsListError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showAddMcp, setShowAddMcp] = useState(false);
   const [showConfigLegacy, setShowConfigLegacy] = useState<string | null>(null);
   const [expandedServer, setExpandedServer] = useState<string | null>(null);
 
-  // Form states
-  const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as "http" | "stdio", endpoint: "", auth_token: "" });
-  const [legacyValue, setLegacyValue] = useState("");
+  // Form states — HTTP only : le serveur refuse stdio en production.
+  const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as const, endpoint: "", auth_token: "" });
+  const [addMcpError, setAddMcpError] = useState<string | null>(null);
+  const [legacyFields, setLegacyFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<React.ReactNode>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<string | null>(null);
+  const [probingServers, setProbingServers] = useState<Set<string>>(() => new Set());
+
+  const markServerProbing = (id: string, probing: boolean) => {
+    setProbingServers((current) => {
+      const next = new Set(current);
+      if (probing) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const failClosedMcpCache = () => {
+    setMcpServers((current) => current.map((server): McpServer => ({
+      ...server,
+      install_status: server.install_status === "ready" ? "pending" : server.install_status,
+      runtime_ready: false,
+      tools_count: 0,
+      tools: [],
+    })));
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -115,12 +151,34 @@ export function ConnectorsAdmin(): React.ReactElement {
         api.listMcpServers(),
         api.listTools()
       ]);
-      if (mcpRes.status === "fulfilled") setMcpServers(mcpRes.value.servers || []);
-      else console.error("Échec fetch serveurs MCP:", mcpRes.reason);
-      if (allRes.status === "fulfilled") setLegacyTools(allRes.value.tools || []);
-      else console.error("Échec fetch tools registry:", allRes.reason);
+      if (mcpRes.status === "rejected") {
+        failClosedMcpCache();
+        setMcpListError(formatApiError("Liste MCP", { error: String(mcpRes.reason) }));
+      } else {
+        const parsed = readConnectorList(mcpRes.value, "servers", "Liste MCP");
+        if (parsed.error !== null) {
+          failClosedMcpCache();
+          setMcpListError(parsed.error);
+        } else {
+          setMcpListError(null);
+          setMcpServers(parsed.items);
+        }
+      }
+      if (allRes.status === "rejected") {
+        setToolsListError(formatApiError("Liste des clés API", { error: String(allRes.reason) }));
+      } else {
+        const parsed = readConnectorList(allRes.value, "tools", "Liste des clés API");
+        if (parsed.error !== null) setToolsListError(parsed.error);
+        else {
+          setToolsListError(null);
+          setLegacyTools(parsed.items);
+        }
+      }
     } catch (e) {
-      console.error("Failed to fetch connectors:", e);
+      failClosedMcpCache();
+      const msg = formatApiError("Chargement des connecteurs", { error: errorMessage(e) });
+      setMcpListError(msg);
+      setToolsListError(msg);
     } finally {
       setLoading(false);
     }
@@ -130,92 +188,253 @@ export function ConnectorsAdmin(): React.ReactElement {
     fetchData();
   }, []);
 
-  const handleAddMcp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAddMcp = async () => {
+    setAddMcpError(null);
+    if (!mcpTransportAllowed(newMcp.transport)) {
+      setAddMcpError("transport stdio refusé (le serveur le refuse en production)");
+      return;
+    }
+    const rejected = mcpEndpointRejectedReason(newMcp.endpoint);
+    if (rejected) {
+      setAddMcpError(rejected);
+      return;
+    }
     setBusy(true);
     try {
-      const res = await api.addMcpServer(newMcp);
-      if (res.ok) {
-        setShowAddMcp(false);
-        setNewMcp({ name: "", transport: "http", endpoint: "", auth_token: "" });
-        fetchData();
+      const res = await api.addMcpServer({ ...newMcp, transport: "http" });
+      if (!isApiOk(res)) {
+        setAddMcpError(formatApiError("Ajout du serveur MCP", res));
+        return;
       }
+      setShowAddMcp(false);
+      setNewMcp({ name: "", transport: "http", endpoint: "", auth_token: "" });
+      fetchData();
+    } catch (e) {
+      setAddMcpError(formatApiError("Ajout du serveur MCP", { error: errorMessage(e) }));
     } finally {
       setBusy(false);
     }
   };
 
   const handleTestMcp = async (id: string) => {
-    const res = await api.testMcpServer(id);
-    setToast(
-      res.ok ? (
-        <span className="inline-flex items-center gap-1.5">
-          <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
-          Test réussi : {res.tools_count ?? 0} outil(s)
-          {typeof res.elapsed_ms === "number" ? ` en ${(res.elapsed_ms / 1000).toFixed(1)} s` : ""}
-        </span>
-      ) : (
-        <span className="inline-flex items-center gap-1.5">
-          <XCircle size={14} style={{ color: "var(--danger)" }} />
-          {formatApiError(`Test du serveur ${id}`, res)}
-        </span>
-      )
-    );
-    fetchData();
-  };
-
-  const handleRefreshMcp = async (id: string) => {
-    const res = await api.refreshMcpTools(id);
-    if (!isApiOk(res)) {
+    markServerProbing(id, true);
+    try {
+      const res = await api.testMcpServer(id);
+      const n = res.tools_count ?? 0;
+      if (res.ok && n > 0) {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+            Test réussi : {n} outil(s)
+            {typeof res.elapsed_ms === "number" ? ` en ${(res.elapsed_ms / 1000).toFixed(1)} s` : ""}
+          </span>,
+        );
+      } else if (res.ok) {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <XCircle size={14} style={{ color: "var(--danger)" }} />
+            0 outil — PENDING / NOT_SUPPORTED
+          </span>,
+        );
+      } else {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <XCircle size={14} style={{ color: "var(--danger)" }} />
+            {formatApiError(`Test du serveur ${id}`, res)}
+          </span>,
+        );
+      }
+      await fetchData();
+    } catch (e) {
       setToast(
         <span className="inline-flex items-center gap-1.5">
           <XCircle size={14} style={{ color: "var(--danger)" }} />
-          {formatApiError(`Actualisation de ${id}`, res)}
+          {formatApiError(`Test du serveur ${id}`, { error: errorMessage(e) })}
         </span>,
       );
+    } finally {
+      markServerProbing(id, false);
     }
-    fetchData();
+  };
+
+  const handleRefreshMcp = async (id: string): Promise<boolean> => {
+    markServerProbing(id, true);
+    try {
+      const res = await api.refreshMcpTools(id);
+      if (!isApiOk(res)) {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <XCircle size={14} style={{ color: "var(--danger)" }} />
+            {formatApiError(`Actualisation de ${id}`, res)}
+          </span>,
+        );
+        await fetchData();
+        return false;
+      }
+      const toolsCount = res.discovery?.tools_count ?? 0;
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          {toolsCount > 0
+            ? <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+            : <XCircle size={14} style={{ color: "var(--danger)" }} />}
+          {toolsCount > 0
+            ? `Actualisation vérifiée : ${toolsCount} outil(s)`
+            : "0 outil — PENDING / NOT_SUPPORTED"}
+        </span>,
+      );
+      await fetchData();
+      return toolsCount > 0;
+    } catch (e) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Actualisation de ${id}`, { error: errorMessage(e) })}
+        </span>,
+      );
+      return false;
+    } finally {
+      markServerProbing(id, false);
+    }
   };
 
   // P1 #24 — remédiation en un clic : on teste, et si le serveur répond on
   // redécouvre ses outils dans la foulée. Sans ça, un serveur en échec restait
   // affiché « FAILED » sans issue.
   const handleReconnectMcp = async (id: string) => {
-    const res = await api.testMcpServer(id);
-    if (!res.ok) {
+    try {
+      const res = await api.testMcpServer(id);
+      if (!res.ok || (res.tools_count ?? 0) === 0) {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <XCircle size={14} style={{ color: "var(--danger)" }} />
+            {!res.ok
+              ? formatApiError(`Reconnexion de ${id}`, res)
+              : "0 outil — PENDING / NOT_SUPPORTED"}
+          </span>,
+        );
+        fetchData();
+        return;
+      }
+      const refreshed = await handleRefreshMcp(id);
+      if (!refreshed) return;
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+          {id} reconnecté : {res.tools_count} outil(s)
+        </span>,
+      );
+    } catch (e) {
       setToast(
         <span className="inline-flex items-center gap-1.5">
           <XCircle size={14} style={{ color: "var(--danger)" }} />
-          {formatApiError(`Reconnexion de ${id}`, res)}
+          {formatApiError(`Reconnexion de ${id}`, { error: errorMessage(e) })}
         </span>,
       );
-      fetchData();
-      return;
     }
-    await handleRefreshMcp(id);
-    setToast(
-      <span className="inline-flex items-center gap-1.5">
-        <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
-        {id} reconnecté : {res.tools_count ?? 0} outil(s)
-      </span>,
-    );
   };
 
   const handleDeleteMcp = async (id: string) => {
-    if (!confirm("Supprimer ce serveur MCP ?")) return;
-    const res = await api.deleteMcpServer(id);
-    if (res.ok) fetchData();
+    try {
+      const res = await api.deleteMcpServer(id);
+      if (!isApiOk(res)) {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <XCircle size={14} style={{ color: "var(--danger)" }} />
+            {formatApiError(`Suppression de ${id}`, res)}
+          </span>,
+        );
+        return;
+      }
+      setDeleteTarget(null);
+      fetchData();
+    } catch (e) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Suppression de ${id}`, { error: errorMessage(e) })}
+        </span>,
+      );
+    }
   };
 
   const handleConfigLegacy = async (serviceName: string) => {
+    const fields = legacyCredentialFields(serviceName);
+    for (const field of fields) {
+      if (isLegacyFieldRequired(field) && !(legacyFields[field.name] ?? "").trim()) {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <XCircle size={14} style={{ color: "var(--danger)" }} />
+            Champ requis : {field.label}
+          </span>,
+        );
+        return;
+      }
+    }
     setBusy(true);
     try {
-      const res = await api.setToolCredential(serviceName, "api_key", legacyValue);
-      if (res.ok) {
-        setShowConfigLegacy(null);
-        setLegacyValue("");
-        fetchData();
+      for (const field of fields) {
+        const value = (legacyFields[field.name] ?? "").trim();
+        if (!value) continue;
+        const res = await api.setToolCredential(serviceName, field.name, value);
+        if (!isApiOk(res)) {
+          setToast(
+            <span className="inline-flex items-center gap-1.5">
+              <XCircle size={14} style={{ color: "var(--danger)" }} />
+              {formatApiError(`Enregistrement de ${field.name} (${serviceName})`, res)}
+            </span>,
+          );
+          return;
+        }
       }
+      setShowConfigLegacy(null);
+      setLegacyFields({});
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <CheckCircle2 size={14} style={{ color: "var(--fg-muted)" }} />
+          Identifiants enregistrés. Le service n'est pas prêt : le stockage ne suffit pas.
+        </span>,
+      );
+      fetchData();
+    } catch (e) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Enregistrement ${serviceName}`, { error: errorMessage(e) })}
+        </span>,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokeCredentials = async (serviceName: string) => {
+    setBusy(true);
+    try {
+      const res = await api.deleteToolCredentials(serviceName);
+      if (!isApiOk(res)) {
+        setToast(
+          <span className="inline-flex items-center gap-1.5">
+            <XCircle size={14} style={{ color: "var(--danger)" }} />
+            {formatApiError(`Révocation ${serviceName}`, res)}
+          </span>,
+        );
+        return;
+      }
+      setRevokeTarget(null);
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <CheckCircle2 size={14} style={{ color: "var(--fg-muted)" }} />
+          Identifiants révoqués. Le service est maintenant PENDING.
+        </span>,
+      );
+      await fetchData();
+    } catch (e) {
+      setToast(
+        <span className="inline-flex items-center gap-1.5">
+          <XCircle size={14} style={{ color: "var(--danger)" }} />
+          {formatApiError(`Révocation ${serviceName}`, { error: errorMessage(e) })}
+        </span>,
+      );
     } finally {
       setBusy(false);
     }
@@ -230,6 +449,8 @@ export function ConnectorsAdmin(): React.ReactElement {
           className="bg-accent/10 border border-accent/30 rounded-xl px-4 py-2 text-sm text-text cursor-pointer"
           onClick={() => setToast(null)}
           title="Cliquer pour fermer"
+          role="status"
+          aria-live="polite"
         >
           {toast}
         </div>
@@ -252,14 +473,23 @@ export function ConnectorsAdmin(): React.ReactElement {
           </div>
           <button
             className="btn btn--primary flex items-center gap-2"
-            onClick={() => setShowAddMcp(true)}
+            onClick={() => { setAddMcpError(null); setShowAddMcp(true); }}
           >
             <Plus size={16} /> Ajouter un serveur MCP
           </button>
         </div>
 
         <div className="grid gap-4">
-          {mcpServers.length === 0 && (
+          {mcpListError && (
+            <div
+              className="border rounded-xl px-4 py-3 text-sm"
+              style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+              role="alert"
+            >
+              {mcpListError}
+            </div>
+          )}
+          {!mcpListError && mcpServers.length === 0 && (
             <div
               className="border border-dashed border-border rounded-xl"
               style={{
@@ -285,27 +515,34 @@ export function ConnectorsAdmin(): React.ReactElement {
               <button
                 className="btn btn--primary flex items-center gap-2"
                 style={{ marginTop: "2px" }}
-                onClick={() => setShowAddMcp(true)}
+                onClick={() => { setAddMcpError(null); setShowAddMcp(true); }}
               >
-                <Plus size={16} /> Ajouter un serveur MCP
+                <Plus size={16} /> Configurer votre premier serveur MCP
               </button>
             </div>
           )}
-          {mcpServers.map(server => (
-            <div key={server.id} className="bg-panel rounded-xl border border-border overflow-hidden">
-              <div className="p-4 flex items-center justify-between">
-                <div className="flex items-center gap-4">
+          {mcpServers.map(server => {
+            const probing = probingServers.has(server.id);
+            const displayedServer = probing
+              ? { ...server, install_status: "pending" as const, tools_count: 0, runtime_ready: false }
+              : server;
+            return (
+            <div key={server.id} className="mcp-admin-card bg-panel rounded-xl border border-border overflow-hidden">
+              <div className="mcp-admin-card__head p-4 flex items-center justify-between">
+                <div className="mcp-admin-card__identity flex items-center gap-4">
                   <button
                     onClick={() => setExpandedServer(expandedServer === server.id ? null : server.id)}
                     className="text-muted hover:text-text"
+                    aria-label={`${expandedServer === server.id ? "Masquer" : "Afficher"} les outils de ${server.name}`}
+                    aria-expanded={expandedServer === server.id}
                   >
                     {expandedServer === server.id ? <ChevronDown size={20} /> : <ChevronRight size={20} />}
                   </button>
-                  <div>
+                  <div className="mcp-admin-card__summary">
                     <div className="flex items-center gap-2">
                       <span className="font-bold">{server.name}</span>
                       {(() => {
-                        const badge = mcpStatusBadge(server);
+                        const badge = mcpStatusBadge(displayedServer);
                         return (
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${badge.className}`}
@@ -317,8 +554,11 @@ export function ConnectorsAdmin(): React.ReactElement {
                       })()}
                     </div>
                     <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
-                    {mcpStatusBadge(server).hint && (
-                      <div className="text-xs text-muted mt-1">{mcpStatusBadge(server).hint}</div>
+                    {probing && (
+                      <div className="text-xs text-muted mt-1">Vérification en cours</div>
+                    )}
+                    {!probing && mcpStatusBadge(displayedServer).hint && (
+                      <div className="text-xs text-muted mt-1">{mcpStatusBadge(displayedServer).hint}</div>
                     )}
                     {/* La cause du dernier échec, sans quoi « FAILED » ne dit
                         rien d'exploitable (P1 #24). */}
@@ -327,19 +567,24 @@ export function ConnectorsAdmin(): React.ReactElement {
                         Dernière erreur : {server.last_error}
                       </div>
                     )}
+                    {server.adapter_error && (
+                      <div className="text-xs mt-1" style={{ color: "var(--danger)" }}>
+                        Adapter : {server.adapter_error}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-6">
+                <div className="mcp-admin-card__meta flex items-center gap-6">
                   <div className="text-right">
-                    <div className="text-sm font-bold">{server.tools_count}</div>
+                    <div className="text-sm font-bold">{displayedServer.tools_count}</div>
                     <div className="text-[10px] uppercase text-muted tracking-wider">Outils</div>
                   </div>
-                  <div className="flex gap-2">
-                    <button className="btn btn--sm flex items-center gap-1" onClick={() => handleTestMcp(server.id)}>
+                  <div className="mcp-admin-card__actions flex gap-2">
+                    <button disabled={probing} className="btn btn--sm flex items-center gap-1" onClick={() => handleTestMcp(server.id)}>
                       <Play size={12} /> Test
                     </button>
-                    <button className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
+                    <button disabled={probing} className="btn btn--sm flex items-center gap-1" onClick={() => handleRefreshMcp(server.id)}>
                       <RefreshCw size={12} /> Actualiser
                     </button>
                     {/* P1 #24 — un connecteur en panne n'offrait AUCUNE action
@@ -353,17 +598,21 @@ export function ConnectorsAdmin(): React.ReactElement {
                         <RefreshCw size={12} /> Reconnecter
                       </button>
                     )}
-                    <button className="btn btn--sm btn--ghost text-red hover:bg-red/10" onClick={() => handleDeleteMcp(server.id)}>
+                    <button
+                      className="btn btn--sm btn--ghost text-red hover:bg-red/10"
+                      onClick={() => setDeleteTarget(server.id)}
+                      aria-label={`Supprimer le serveur ${server.name}`}
+                    >
                       <Trash2 size={12} />
                     </button>
                   </div>
                 </div>
               </div>
 
-              {expandedServer === server.id && server.tools && (
+              {expandedServer === server.id && !probing && server.tools && (
                 <div className="bg-cc-bg-deep border-t border-border p-4 space-y-2">
                   <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Outils découverts</h4>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="mcp-admin-card__tools grid grid-cols-2 gap-2">
                     {server.tools.map(tool => (
                       <div key={tool.name} className="p-2 bg-panel-2 rounded border border-border-soft">
                         <div className="font-bold text-xs">{tool.name}</div>
@@ -374,7 +623,8 @@ export function ConnectorsAdmin(): React.ReactElement {
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -386,7 +636,16 @@ export function ConnectorsAdmin(): React.ReactElement {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {legacyTools.length === 0 && (
+          {toolsListError && (
+            <div
+              className="col-span-full border rounded-xl px-4 py-3 text-sm"
+              style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+              role="alert"
+            >
+              {toolsListError}
+            </div>
+          )}
+          {!toolsListError && legacyTools.length === 0 && (
             <div
               className="col-span-full border border-dashed border-border rounded-xl"
               style={{
@@ -412,7 +671,9 @@ export function ConnectorsAdmin(): React.ReactElement {
             </div>
           )}
           {/* B6 : une carte par SERVICE (groupé par server_id), pas une par outil. */}
-          {groupByService(legacyTools).map(svc => (
+          {groupByService(legacyTools).map(svc => {
+            const serverManagedNote = serverManagedServiceNote(svc.id);
+            return (
             <div key={svc.id} className="bg-panel p-4 rounded-xl border border-border flex flex-col justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex justify-between items-start gap-2">
@@ -436,55 +697,104 @@ export function ConnectorsAdmin(): React.ReactElement {
                     <li className="text-xs text-muted-dim">+{svc.tools.length - 5} autres outils…</li>
                   )}
                 </ul>
+                {serverManagedNote && (
+                  <div className="mt-3 rounded-lg border border-border-soft bg-panel-2 px-3 py-2 text-xs text-muted" role="note">
+                    <strong className="text-text">Configuration administrateur</strong><br />
+                    {serverManagedNote}
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-2">
                 <button
                   className="btn btn--sm flex-1 flex items-center justify-center gap-2"
-                  onClick={() => setShowConfigLegacy(svc.id)}
+                  disabled={serverManagedNote !== null}
+                  title={serverManagedNote ?? "Configurer les identifiants de ce service"}
+                  onClick={() => {
+                    if (serverManagedNote) return;
+                    setShowConfigLegacy(svc.id);
+                    setLegacyFields(Object.fromEntries(legacyCredentialFields(svc.id).map((f) => [f.name, ""])));
+                  }}
                 >
-                  <Settings size={14} /> Configurer
+                  <Settings size={14} /> {serverManagedNote ? "Géré par le serveur" : "Configurer"}
                 </button>
                 <button
                   className="btn btn--sm btn--ghost"
+                  disabled={serverManagedNote !== null}
+                  title={serverManagedNote ?? "Tester la connexion auprès du fournisseur"}
                   onClick={async () => {
-                    const res = await api.testToolService(svc.id);
-                    setToast(
-                      res.ok ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
-                          {/* On affiche CE QUI a été vérifié : hors intégration live, le
-                              test ne prouve que la présence d'une clé lisible, pas que le
-                              service répond. « Service opérationnel » était trompeur. */}
-                          {res.detail ?? "Service opérationnel"}
-                        </span>
-                      ) : (
+                    if (serverManagedNote) return;
+                    try {
+                      const res = await api.testToolService(svc.id);
+                      if (res.ok && res.verified === true) {
+                        setToast(
+                          <span className="inline-flex items-center gap-1.5">
+                            <CheckCircle2 size={14} style={{ color: "var(--success)" }} />
+                            {res.detail ?? "Sonde fournisseur vérifiée"}
+                          </span>,
+                        );
+                      } else if (res.ok) {
+                        setToast(
+                          <span className="inline-flex items-center gap-1.5">
+                            <XCircle size={14} style={{ color: "var(--danger)" }} />
+                            PENDING — {res.detail ?? "clé seule, pas de sonde"}
+                          </span>,
+                        );
+                      } else {
+                        const detail = res.error ?? res.detail ?? "test échoué";
+                        const message = typeof res.httpStatus === "number" && res.httpStatus >= 400
+                          ? formatApiError(`Test ${svc.label}`, { ...res, error: detail })
+                          : `Erreur : ${detail}`;
+                        setToast(
+                          <span className="inline-flex items-center gap-1.5">
+                            <XCircle size={14} style={{ color: "var(--danger)" }} />
+                            {message}
+                          </span>,
+                        );
+                      }
+                    } catch (e) {
+                      setToast(
                         <span className="inline-flex items-center gap-1.5">
                           <XCircle size={14} style={{ color: "var(--danger)" }} />
-                          Erreur : {res.detail}
-                        </span>
-                      )
-                    );
+                          {formatApiError(`Test ${svc.id}`, { error: errorMessage(e) })}
+                        </span>,
+                      );
+                    }
                   }}
                 >
                   Tester
                 </button>
+                {!serverManagedNote && legacyCredentialFields(svc.id).length > 0 && (
+                  <button
+                    className="btn btn--sm btn--ghost text-red"
+                    title="Révoquer tous les identifiants enregistrés pour ce service"
+                    onClick={() => setRevokeTarget(svc.id)}
+                  >
+                    <Trash2 size={14} />
+                    <span className="sr-only">Révoquer {svc.label}</span>
+                  </button>
+                )}
               </div>
             </div>
-          ))}
+          );})}
         </div>
       </section>
 
-      {/* MODAL: ADD MCP */}
-      {showAddMcp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
-          <div className="bg-panel border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <form onSubmit={handleAddMcp} className="p-6 space-y-4">
-              <h3 className="text-lg font-bold">Ajouter un serveur MCP</h3>
-
+      <AppDialog
+        open={showAddMcp}
+        title="Ajouter un serveur MCP"
+        description="Ajoute un endpoint HTTP public. Boby vérifiera réellement les outils avant de le déclarer prêt."
+        confirmLabel="Ajouter"
+        busy={busy}
+        confirmDisabled={!newMcp.name.trim() || !newMcp.endpoint.trim()}
+        onCancel={() => { setShowAddMcp(false); setAddMcpError(null); }}
+        onConfirm={() => { void handleAddMcp(); }}
+      >
+        <div className="space-y-4">
               <div className="space-y-1">
                 <label className="text-xs font-bold text-muted uppercase">Nom</label>
                 <input
+                  data-dialog-autofocus
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
                   value={newMcp.name}
                   onChange={e => setNewMcp({...newMcp, name: e.target.value})}
@@ -495,23 +805,16 @@ export function ConnectorsAdmin(): React.ReactElement {
 
               <div className="space-y-1">
                 <label className="text-xs font-bold text-muted uppercase">Transport</label>
-                <select
-                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
-                  value={newMcp.transport}
-                  onChange={e => setNewMcp({...newMcp, transport: e.target.value as "http" | "stdio"})}
-                >
-                  <option value="http">HTTP</option>
-                  <option value="stdio">Stdio</option>
-                </select>
+                <p className="text-sm text-muted">HTTP uniquement — stdio et localhost sont refusés en production.</p>
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Endpoint / Commande</label>
+                <label className="text-xs font-bold text-muted uppercase">Endpoint HTTP public</label>
                 <input
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
                   value={newMcp.endpoint}
                   onChange={e => setNewMcp({...newMcp, endpoint: e.target.value})}
-                  placeholder="http://localhost:3000/mcp ou npx @modelcontextprotocol/server-memory"
+                  placeholder="https://mcp.example.com/mcp"
                   required
                 />
               </div>
@@ -527,51 +830,63 @@ export function ConnectorsAdmin(): React.ReactElement {
                 />
               </div>
 
-              <div className="flex gap-3 pt-2">
-                <button type="button" className="btn flex-1" onClick={() => setShowAddMcp(false)}>Annuler</button>
-                <button type="submit" className="btn btn--primary flex-1" disabled={busy}>
-                  {busy ? "Ajout…" : "Ajouter"}
-                </button>
-              </div>
-            </form>
-          </div>
+              {addMcpError && (
+                <div className="text-sm" style={{ color: "var(--danger)" }} role="alert">
+                  {addMcpError}
+                </div>
+              )}
         </div>
-      )}
+      </AppDialog>
 
-      {/* MODAL: CONFIG LEGACY */}
-      {showConfigLegacy && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
-          <div className="bg-panel border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="p-6 space-y-4">
-              <h3 className="text-lg font-bold">Configurer {showConfigLegacy}</h3>
-              <p className="text-sm text-muted">Saisissez votre clé d'API pour activer ce service.</p>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Clé d'API / Token</label>
-                <input
-                  type="password"
-                  autoFocus
-                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
-                  value={legacyValue}
-                  onChange={e => setLegacyValue(e.target.value)}
-                  placeholder="sk-..."
-                />
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <button className="btn flex-1" onClick={() => setShowConfigLegacy(null)}>Annuler</button>
-                <button
-                  className="btn btn--primary flex-1"
-                  onClick={() => handleConfigLegacy(showConfigLegacy)}
-                  disabled={busy || !legacyValue.trim()}
-                >
-                  {busy ? "Enregistrement..." : "Enregistrer"}
-                </button>
-              </div>
-            </div>
-          </div>
+      <AppDialog
+        open={showConfigLegacy !== null}
+        title={`Configurer ${showConfigLegacy ? serviceLabel(showConfigLegacy) : "le service"}`}
+        description="Saisis les identifiants réels du service. Les enregistrer ne le rend pas prêt avant une sonde vérifiée."
+        confirmLabel="Enregistrer"
+        busy={busy}
+        onCancel={() => { setShowConfigLegacy(null); setLegacyFields({}); }}
+        onConfirm={() => { if (showConfigLegacy) void handleConfigLegacy(showConfigLegacy); }}
+      >
+        <div className="space-y-4">
+              {showConfigLegacy && legacyCredentialFields(showConfigLegacy).map((field, idx) => (
+                <div key={field.name} className="space-y-1">
+                  <label className="text-xs font-bold text-muted uppercase">{field.label}</label>
+                  <input
+                    type="password"
+                    data-dialog-autofocus={idx === 0 ? "true" : undefined}
+                    className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                    value={legacyFields[field.name] ?? ""}
+                    onChange={e => setLegacyFields({ ...legacyFields, [field.name]: e.target.value })}
+                    placeholder={field.placeholder}
+                    data-field={field.name}
+                  />
+                </div>
+              ))}
         </div>
-      )}
+      </AppDialog>
+
+      <AppDialog
+        open={deleteTarget !== null}
+        title="Supprimer ce serveur MCP ?"
+        description={deleteTarget ? `${serviceLabel(deleteTarget)} sera retiré de Boby. Cette action ne contacte aucun service externe.` : undefined}
+        confirmLabel="Supprimer"
+        danger
+        busy={busy}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => { if (deleteTarget) void handleDeleteMcp(deleteTarget); }}
+      />
+      <AppDialog
+        open={revokeTarget !== null}
+        title="Révoquer ces identifiants ?"
+        description={revokeTarget
+          ? `Les identifiants ${serviceLabel(revokeTarget)} seront supprimés localement et le service repassera PENDING. Aucun fournisseur ne sera contacté.`
+          : undefined}
+        confirmLabel="Révoquer"
+        danger
+        busy={busy}
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={() => { if (revokeTarget) void handleRevokeCredentials(revokeTarget); }}
+      />
     </div>
   );
 }

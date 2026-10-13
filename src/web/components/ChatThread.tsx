@@ -16,6 +16,7 @@ import { useThrottledValue } from "../hooks/useThrottledValue.ts";
 import { AILogo } from "./AILogo.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
+import { renderSafeHighlight } from "../lib/safe_highlight.ts";
 
 // Lazy-load language grammars to keep the initial JS bundle small.
 // highlight.js/lib/common pulls ~35 langs (~170KB minified); lib/core ships none.
@@ -100,21 +101,6 @@ function ensureLanguage(raw: string): Promise<boolean> {
   return p;
 }
 
-// Escape complet : couvre les 5 chars OWASP pour HTML body + attribute
-// (avant on manquait ' et /, qui sont des vecteurs XSS dans certains
-// contextes d'attribut). Audit B #10.
-const HTML_ESCAPE_MAP: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-  "/": "&#x2F;",
-};
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"'/]/g, (c) => HTML_ESCAPE_MAP[c] ?? c);
-}
-
 const ROUND_LABELS: Record<number, string> = {
   1: "Round 1 — réponses indépendantes",
   2: "Round 2 — critiques croisées",
@@ -194,13 +180,13 @@ function CodeBlock({
     try {
       const resolved = lang ? resolveLang(lang) : "";
       if (resolved && hljs.getLanguage(resolved)) {
-        return hljs.highlight(code, { language: resolved, ignoreIllegals: true }).value;
+        return renderSafeHighlight(hljs.highlight(code, { language: resolved, ignoreIllegals: true }), code);
       }
       // No grammar (yet) → plain escaped text. Avoids highlightAuto which
       // would otherwise need every language registered.
-      return escapeHtml(code);
+      return code;
     } catch {
-      return escapeHtml(code);
+      return code;
     }
     // langReady participates in the dep list so we re-run once the async
     // grammar finishes registering.
@@ -215,13 +201,7 @@ function CodeBlock({
         </button>
       </div>
       <pre className="codeblock__pre">
-        {/* `highlighted` = sortie de hljs.highlight() (HTML échappé par
-            highlight.js) ou fallback escapeHtml(code) ; jamais de HTML brut
-            non échappé → pas de XSS. nosemgrep sur la ligne de l'attribut. */}
-        <code
-          className={`hljs ${lang ? `language-${lang}` : ""}`}
-          dangerouslySetInnerHTML={{ __html: highlighted }} // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml
-        />
+        <code className={`hljs ${lang ? `language-${lang}` : ""}`}>{highlighted}</code>
       </pre>
     </div>
   );
@@ -353,14 +333,13 @@ function MessageBubbleComponent({
                   if (
                     child &&
                     typeof child === "object" &&
-                    "props" in child &&
-                    (child.props as { className?: string }).className
+                    "props" in child
                   ) {
                     const props = child.props as {
                       className?: string;
                       children?: ReactNode;
                     };
-                    const cls = props.className ?? "";
+                    const cls = typeof props.className === "string" ? props.className : "";
                     const lang = cls.replace("language-", "");
                     const code = String(props.children ?? "").replace(/\n$/, "");
                     return <CodeBlock lang={lang} code={code} />;

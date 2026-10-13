@@ -16,6 +16,7 @@ const { runAgenticLoop, resumeAgenticLoop } = await import("./loop.ts");
 const { upsertEntry, _resetForTest } = await import("../mcp/gateway/tools_registry.ts");
 const { _setPatternsForTest, _resetPatterns } = await import("../safety/asi01_detector.ts");
 const { listAuditEvents, setSetting } = await import("../db.ts");
+const { decideConfirm, getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
 
 type Result = Awaited<ReturnType<typeof runAgenticLoop>>;
 type Driver = Parameters<typeof runAgenticLoop>[0]["driver"];
@@ -104,6 +105,31 @@ describe("runAgenticLoop — self-healing", () => {
     assert.equal(res.tool_events.length, 2);
     assert.equal(res.tool_events[0]!.ok, false);
     assert.equal(res.tool_events[1]!.ok, true);
+  });
+
+  it("arrête immédiatement la boucle sur un refus terminal de continuité", async () => {
+    const mock = new MockDriver([
+      toolCall("filesystem__write_file", { path: "/workspace/a.txt", content: "x" }, "c1"),
+      finalText("ne doit jamais être atteint"),
+    ]);
+    const driver = mock as unknown as Driver;
+    let dispatched = 0;
+    const dispatch: Dispatch = async () => {
+      dispatched++;
+      return { ok: false, terminal: true, error: "continuity: write lease required" };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "écris le fichier",
+      conversation_id: "agentic:continuity-terminal",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ filesystem__write_file: "filesystem.write_file" }),
+    });
+    assert.equal(res.status, "error");
+    assert.match(res.error ?? "", /write lease required/);
+    assert.equal(mock.calls, 1, "aucun nouveau tour modèle après le refus terminal");
+    assert.equal(dispatched, 1, "aucun retry après le refus terminal");
   });
 });
 
@@ -206,6 +232,96 @@ describe("runAgenticLoop — garde-fous", () => {
     assert.ok(res.needs_confirm?.confirm_id, "doit produire un confirm_id");
     assert.equal(res.needs_confirm?.tool_id, "danger.delete");
     assert.equal(dispatched, false, "pas d'exécution avant approbation Bibi");
+  });
+
+  it("autorise seulement l'écriture filesystem du workspace engine patch-gaté", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "filesystem.write_file",
+      server_id: "filesystem",
+      description: "écrit dans le clone moteur",
+      install_status: "ready",
+      risk_level: "medium",
+      requires_confirm: true,
+      capabilities: ["credential_required", "external_write"],
+    });
+    const driver = new MockDriver([
+      flatToolCall("filesystem__write_file", { path: "/workspace/a.txt", content: "ok" }, "c1"),
+      finalText("Fichier écrit."),
+    ]) as unknown as Driver;
+    let dispatched = false;
+    const dispatch: Dispatch = async () => {
+      dispatched = true;
+      return { ok: true, data: {} };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "écris le fichier",
+      conversation_id: "engine:mission-write-1",
+      mission_id: "mission-write-1",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ filesystem__write_file: "filesystem.write_file" }),
+      confirmationExemptToolIds: new Set(["filesystem.write_file"]),
+      test_mode: false,
+    });
+    assert.equal(res.status, "done");
+    assert.equal(dispatched, true, "l'écriture du clone moteur doit être dispatchée");
+  });
+
+  it("refuse la même dispense hors de l'identité engine:<mission_id>", async () => {
+    const driver = new MockDriver([
+      flatToolCall("filesystem__write_file", { path: "/workspace/a.txt", content: "non" }, "c1"),
+    ]) as unknown as Driver;
+    let dispatched = false;
+    const dispatch: Dispatch = async () => {
+      dispatched = true;
+      return { ok: true, data: {} };
+    };
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "écris ailleurs",
+      conversation_id: "agentic:not-engine",
+      mission_id: "mission-write-1",
+      driver,
+      dispatch,
+      toolSpecs: bundleFor({ filesystem__write_file: "filesystem.write_file" }),
+      confirmationExemptToolIds: new Set(["filesystem.write_file"]),
+      test_mode: false,
+    });
+    assert.equal(res.status, "needs_confirm");
+    assert.equal(dispatched, false, "aucun bypass hors workspace moteur");
+  });
+
+  it("refuse un quatrième outil filesystem absent de l'allowlist moteur", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "filesystem.move_file",
+      server_id: "filesystem",
+      description: "déplace un fichier",
+      install_status: "ready",
+      risk_level: "medium",
+      requires_confirm: true,
+    });
+    let dispatched = false;
+    const res: Result = await runAgenticLoop({
+      ...ctx,
+      goal: "déplace le fichier",
+      conversation_id: "engine:mission-move-1",
+      mission_id: "mission-move-1",
+      driver: new MockDriver([
+        flatToolCall("filesystem__move_file", { source: "/workspace/a", destination: "/workspace/b" }, "c1"),
+      ]) as unknown as Driver,
+      dispatch: async () => {
+        dispatched = true;
+        return { ok: true, data: {} };
+      },
+      toolSpecs: bundleFor({ filesystem__move_file: "filesystem.move_file" }),
+      confirmationExemptToolIds: new Set(["filesystem.move_file"]),
+      test_mode: false,
+    });
+    assert.equal(res.status, "needs_confirm");
+    assert.equal(dispatched, false);
   });
 
   it("test_mode bypasse le confirm et exécute l'outil", async () => {
@@ -475,6 +591,8 @@ describe("runAgenticLoop — reprise après approbation (L1.2)", () => {
 
     // Reprise : approbation → dispatch + tour final.
     const driver2 = new MockDriver([finalText("Ressource supprimée.")]) as unknown as Driver;
+    const confirmId = res1.needs_confirm!.confirm_id;
+    assert.equal(decideConfirm(confirmId, ctx.user_id, "approved").ok, true);
     const res2: Result = await resumeAgenticLoop({
       ...ctx,
       conversation_id: "agentic:resume1",
@@ -482,12 +600,29 @@ describe("runAgenticLoop — reprise après approbation (L1.2)", () => {
       messages: cap.pause!.messages,
       pending: cap.pause!.pending,
       headDecision: "approved",
+      confirm_id: confirmId,
       dispatch,
       toolSpecs: bundle,
     });
     assert.equal(res2.status, "done");
     assert.equal(res2.final_text, "Ressource supprimée.");
     assert.equal(dispatched, true, "l'outil approuvé doit être dispatché à la reprise");
+    assert.equal(getPendingConfirm(confirmId)?.status, "used");
+
+    dispatched = false;
+    const replay = await resumeAgenticLoop({
+      ...ctx,
+      conversation_id: "agentic:resume1",
+      driver: new MockDriver([finalText("jamais")]) as unknown as Driver,
+      messages: cap.pause!.messages,
+      pending: cap.pause!.pending,
+      headDecision: "approved",
+      confirm_id: confirmId,
+      dispatch,
+      toolSpecs: bundle,
+    });
+    assert.equal(replay.status, "error");
+    assert.equal(dispatched, false, "rejeu d'une approbation consommée : zéro effet");
   });
 
   it("resume(denied) NE dispatche PAS et laisse le modèle conclure", async () => {
@@ -532,6 +667,52 @@ describe("runAgenticLoop — reprise après approbation (L1.2)", () => {
     });
     assert.equal(res2.status, "done");
     assert.equal(dispatched, false, "un refus ne doit jamais dispatcher l'outil");
+  });
+
+  it("resume(approved) arrête aussi sur un refus terminal de continuité", async () => {
+    _resetForTest();
+    upsertEntry({
+      tool_id: "danger.write",
+      server_id: "x",
+      description: "write",
+      install_status: "ready",
+      risk_level: "high",
+      requires_confirm: true,
+    });
+    const bundle = bundleFor({ danger__write: "danger.write" });
+    const cap = capturingRecorder();
+    const first = await runAgenticLoop({
+      ...ctx,
+      goal: "écris",
+      conversation_id: "agentic:resume-continuity-terminal",
+      driver: new MockDriver([toolCall("danger__write", { id: 1 }, "c1")]) as unknown as Driver,
+      dispatch: async () => ({ ok: true }),
+      toolSpecs: bundle,
+      recorder: cap.rec,
+    });
+    assert.equal(first.status, "needs_confirm");
+    assert.ok(cap.pause);
+    const confirmId = first.needs_confirm!.confirm_id;
+    assert.equal(decideConfirm(confirmId, ctx.user_id, "approved").ok, true);
+    const resumedDriver = new MockDriver([finalText("ne doit jamais être atteint")]);
+    const resumed = await resumeAgenticLoop({
+      ...ctx,
+      conversation_id: "agentic:resume-continuity-terminal",
+      driver: resumedDriver as unknown as Driver,
+      messages: cap.pause!.messages,
+      pending: cap.pause!.pending,
+      headDecision: "approved",
+      confirm_id: confirmId,
+      dispatch: async () => ({
+        ok: false,
+        terminal: true,
+        error: "continuity: fence invalid",
+      }),
+      toolSpecs: bundle,
+    });
+    assert.equal(resumed.status, "error");
+    assert.match(resumed.error ?? "", /fence invalid/);
+    assert.equal(resumedDriver.calls, 0);
   });
 });
 

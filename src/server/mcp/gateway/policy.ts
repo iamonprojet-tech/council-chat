@@ -34,17 +34,20 @@ export function filterVisibleTools(
   return entries.filter((e) => isVisibleForIdentity(identity, e));
 }
 
+/**
+ * Frontière unique « visible ET appelable ».
+ *
+ * Elle porte à elle seule la garantie que l'outil est réellement installé : un
+ * statut autre que `ready` — y compris une valeur future encore inconnue — est
+ * refusé ici (fail-closed). Les appelants qui franchissent cette frontière n'ont
+ * donc plus à revérifier le statut d'installation en aval.
+ */
 export function isVisibleForIdentity(
   identity: AgentIdentity,
   entry: ToolRegistryEntry,
 ): boolean {
-  if (entry.install_status === "disabled") return false;
-  if (entry.install_status === "failed") return false;
-  if (identity.user_id === "bibi") {
-    if (entry.install_status === "pending") return false;
-    return true;
-  }
-  return false;
+  if (entry.install_status !== "ready") return false;
+  return identity.user_id === "bibi";
 }
 
 export function policyVerdict(

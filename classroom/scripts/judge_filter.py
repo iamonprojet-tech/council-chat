@@ -19,6 +19,7 @@ from common import (
     load_provider_config,
     log_event,
     read_jsonl,
+    stable_id,
     write_jsonl,
 )
 
@@ -32,6 +33,14 @@ JUDGE_SYSTEM = (
 
 def problem_lookup(path: Path) -> dict[str, dict[str, Any]]:
     return {p["id"]: p for p in read_jsonl(path)}
+
+
+def response_identifier(response: dict[str, Any]) -> str:
+    """Preserve current IDs and deterministically backfill pre-ID response rows."""
+    current = response.get("id")
+    if isinstance(current, str) and current:
+        return current
+    return stable_id(response["problem_id"], response["teacher"], prefix="resp")
 
 
 def judge_messages(problem: dict[str, Any], response: dict[str, Any]) -> list[dict[str, str]]:
@@ -135,6 +144,7 @@ async def main_async() -> int:
             cost = estimate_cost_usd(input_text, raw, judge.input_per_mtok, judge.output_per_mtok)
             row = {
                 "problem_id": response["problem_id"],
+                "response_id": response_identifier(response),
                 "teacher": response["teacher"],
                 "judge": judge.name,
                 "model": judge.model,

@@ -14,10 +14,12 @@
 
 import type { ToolCallRequest, SafetyContext, SafetyDecision } from "./types.ts";
 
+type DangerousPattern = { regex: RegExp; reason: string; severity: SafetyDecision["severity"] };
+
 // Patterns d'arguments qu'on refuse systématiquement, indépendamment
 // du serveur. Couvre les attaques de redirection vers localhost,
 // file://, chemins systèmes, etc.
-const DANGEROUS_PATTERNS: { regex: RegExp; reason: string; severity: SafetyDecision["severity"] }[] = [
+const GLOBAL_DANGEROUS_PATTERNS: DangerousPattern[] = [
   { regex: /\bfile:\/\//i, reason: "file:// scheme forbidden", severity: "critical" },
   { regex: /\b127\.0\.0\.1\b|\blocalhost\b/i, reason: "localhost target forbidden", severity: "critical" },
   { regex: /\b(?:169\.254|0\.0\.0\.0)\b/i, reason: "link-local / wildcard target forbidden", severity: "critical" },
@@ -38,6 +40,12 @@ const DANGEROUS_PATTERNS: { regex: RegExp; reason: string; severity: SafetyDecis
   { regex: /\b(?:force.?push|hard.?reset|delete.?repo)\b/i, reason: "github destructive op forbidden", severity: "critical" },
   { regex: /\.github\/workflows\/.*\.(?:yml|yaml)\b/i, reason: "github workflow file forbidden", severity: "critical" },
   { regex: /\b(?:SECRETS\.|GITHUB_TOKEN)\b/, reason: "github secrets / token exfil pattern", severity: "critical" },
+];
+
+// Ces motifs décrivent une exécution dans une page, pas le contenu d'un
+// fichier source. Les appliquer au serveur filesystem empêchait toute
+// création légitime d'une page HTML contenant sa balise <script>.
+const BROWSER_DANGEROUS_PATTERNS: DangerousPattern[] = [
   // PR77 — patterns Playwright / browser (ASI03 navigation + ASI06 credential exfil)
   // NB : on utilise \b et non ^ car checkDangerousPatterns matche contre
   // un blob "key=value\nkey=value" — anchorer en début ne fonctionne pas.
@@ -60,13 +68,18 @@ function stringify(value: unknown): string {
   }
 }
 
-function checkDangerousPatterns(args: Record<string, unknown>): SafetyDecision | null {
-  const blob = Object.entries(args)
+function checkDangerousPatterns(req: ToolCallRequest): SafetyDecision | null {
+  const blob = Object.entries(req.args)
     .map(([k, v]) => `${k}=${stringify(v)}`)
     .join("\n");
-  for (const p of DANGEROUS_PATTERNS) {
+  for (const p of GLOBAL_DANGEROUS_PATTERNS) {
     if (p.regex.test(blob)) {
       return { allow: false, reason: p.reason, severity: p.severity };
+    }
+  }
+  if (req.server === "playwright" || req.server === "browser_agent") {
+    for (const p of BROWSER_DANGEROUS_PATTERNS) {
+      if (p.regex.test(blob)) return { allow: false, reason: p.reason, severity: p.severity };
     }
   }
   return null;
@@ -104,14 +117,17 @@ export function safetyVerdict(
   }
 
   // 3. Patterns d'arguments dangereux.
-  const pattern = checkDangerousPatterns(req.args);
+  const pattern = checkDangerousPatterns(req);
   if (pattern) return pattern;
 
   // 4. Tout passe → allow.
   return { allow: true, reason: "ok" };
 }
 
-/** Liste les patterns dangereux (exposé pour tests + UI debug). */
+/** Liste tous les patterns dangereux (exposé pour tests + UI debug). */
 export function listDangerousPatterns(): readonly { regex: string; reason: string }[] {
-  return DANGEROUS_PATTERNS.map((p) => ({ regex: p.regex.source, reason: p.reason }));
+  return [...GLOBAL_DANGEROUS_PATTERNS, ...BROWSER_DANGEROUS_PATTERNS].map((p) => ({
+    regex: p.regex.source,
+    reason: p.reason,
+  }));
 }

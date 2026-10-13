@@ -19,7 +19,9 @@ delete process.env.BOBY_WORKFLOWS_MOCK;
 
 const store = await import("./store.ts");
 const exec = await import("./executor.ts");
+const sharedDispatch = await import("./dispatch.ts");
 const reg = await import("../mcp/gateway/tools_registry.ts");
+const gateway = await import("../mcp/gateway/gateway.ts");
 const hc = await import("../mcp/gateway/human_confirm.ts");
 
 interface DispatchCall {
@@ -126,6 +128,11 @@ test("live: multi-step depends_on → step 2 reçoit le résultat de step 1 via 
     ],
     test_mode: false,
   });
+  const paused = await exec.execute(wf.id);
+  assert.equal(paused.ok, false, JSON.stringify(paused));
+  assert.ok(paused.needs_human, "l'écriture Telegram doit attendre le juge humain");
+  assert.equal(calls.length, 1, "seule la recherche non destructive a été exécutée");
+  assert.equal(hc.decideConfirm(paused.needs_human!.confirm_id, "bibi", "approved").ok, true);
   const r = await exec.execute(wf.id);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.workflow.status, "done");
@@ -152,6 +159,75 @@ test("live: dispatcher renvoie ok=false → workflow.failed avec error propagée
   assert.equal(r.ok, false);
   assert.equal(r.workflow.status, "failed");
   assert.match(r.workflow.error ?? "", /HTTP 401/);
+});
+
+test("live: revalidation false→true juste avant effet bloque le workflow", async () => {
+  seedTavily();
+  const adapter = gateway.getAdapter("tavily");
+  assert.ok(adapter);
+  const originalCall = adapter.call;
+  let effects = 0;
+  adapter.call = async () => { effects += 1; return { ok: true }; };
+  exec._setDispatchForTest(async (tool_id, server_id, args, ctx) => {
+    reg.upsertEntry({
+      tool_id,
+      server_id,
+      description: "policy changed",
+      category: "search",
+      capabilities: [],
+      risk_level: "high",
+      requires_confirm: true,
+      install_status: "ready",
+    });
+    return sharedDispatch.dispatchToServer(tool_id, server_id, args, ctx);
+  });
+  try {
+    const wf = store.createWorkflow({
+      id: "wf-live-confirm-race",
+      user_id: "bibi",
+      title: "confirm race",
+      goal: "no effect without current approval",
+      dag: [
+        { index: 0, tool_id: "tavily.search", args: { query: "x" }, depends_on: [], description: "search", requires_confirm: false },
+      ],
+      test_mode: false,
+    });
+    const result = await exec.execute(wf.id);
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /confirmation humaine/);
+    assert.equal(effects, 0);
+  } finally {
+    adapter.call = originalCall;
+  }
+});
+
+test("live: une écriture externe approuvée en HTTP 500 n'est jamais rejouée", async () => {
+  seedTelegram();
+  nextResponse = { ok: false, error: "HTTP 500 après effet fournisseur" };
+  const wf = store.createWorkflow({
+    id: "wf-live-no-retry-write",
+    user_id: "bibi",
+    title: "no retry write",
+    goal: "send once",
+    dag: [
+      {
+        index: 0,
+        tool_id: "telegram.send_message",
+        args: { chat_id: 1, text: "une fois" },
+        depends_on: [],
+        description: "send",
+        requires_confirm: false,
+      },
+    ],
+    test_mode: false,
+  });
+  const paused = await exec.execute(wf.id);
+  assert.ok(paused.needs_human, "external_write doit créer un checkpoint même si le catalogue dit false");
+  assert.equal(calls.length, 0);
+  assert.equal(hc.decideConfirm(paused.needs_human!.confirm_id, "bibi", "approved").ok, true);
+  const result = await exec.execute(wf.id);
+  assert.equal(result.ok, false);
+  assert.equal(calls.length, 1, "HTTP 500 après écriture : effet tenté exactement une fois");
 });
 
 test("live: resume après /approve → 2e execute() consomme confirm, ne recrée pas", async () => {
@@ -234,4 +310,109 @@ test("live: confirm denied → workflow.cancelled", async () => {
   assert.equal(r2.ok, false);
   assert.equal(r2.workflow.status, "cancelled");
   assert.equal(calls.length, 0, "dispatcher NE doit PAS être invoqué après denied");
+});
+
+test("live: deux écritures parallèles reçoivent chacune une approbation et un seul effet", async () => {
+  for (const tool_id of ["telegram.send_one", "telegram.send_two"]) {
+    reg.upsertEntry({
+      tool_id,
+      server_id: "telegram",
+      description: tool_id,
+      category: "comms",
+      capabilities: ["external_write"],
+      risk_level: "high",
+      requires_confirm: true,
+    });
+  }
+  const wf = store.createWorkflow({
+    id: "wf-live-two-confirms",
+    user_id: "bibi",
+    title: "two confirms",
+    goal: "two writes",
+    dag: [
+      { index: 0, tool_id: "telegram.send_one", args: { text: "one" }, depends_on: [], description: "one", requires_confirm: true },
+      { index: 1, tool_id: "telegram.send_two", args: { text: "two" }, depends_on: [], description: "two", requires_confirm: true },
+    ],
+    test_mode: false,
+  });
+
+  const firstPause = await exec.execute(wf.id);
+  assert.ok(firstPause.needs_human);
+  const firstConfirm = firstPause.needs_human!.confirm_id;
+  assert.equal(hc.decideConfirm(firstConfirm, "bibi", "approved").ok, true);
+
+  const secondPause = await exec.execute(wf.id);
+  assert.ok(secondPause.needs_human, JSON.stringify(secondPause));
+  const secondConfirm = secondPause.needs_human!.confirm_id;
+  assert.notEqual(secondConfirm, firstConfirm);
+  assert.equal(calls.length, 1);
+  assert.equal(hc.getPendingConfirm(firstConfirm)?.status, "used");
+  assert.equal(hc.decideConfirm(secondConfirm, "bibi", "approved").ok, true);
+
+  const done = await exec.execute(wf.id);
+  assert.equal(done.ok, true, JSON.stringify(done));
+  assert.equal(calls.length, 2);
+  assert.equal(hc.getPendingConfirm(secondConfirm)?.status, "used");
+});
+
+// Frontiere d'autorite du checkpoint : `isDecided()` ne regarde QUE le statut du
+// confirm, pas son proprietaire, alors que `consumeApprovedConfirm()` refuse un
+// confirm appartenant a un autre principal. Un workflow de `bibi` dont le
+// confirm_id pointe vers une approbation de `mallory` doit donc echouer a la
+// consommation — sans dispatcher l'outil, et SANS bruler l'approbation d'autrui.
+test("live: un confirm approuvé par un AUTRE user n'est ni consommé ni brûlé", async () => {
+  reg.upsertEntry({
+    tool_id: "telegram.send_message",
+    server_id: "telegram",
+    description: "send",
+    category: "comms",
+    capabilities: [],
+    risk_level: "low",
+    requires_confirm: true,
+    install_status: "ready",
+  });
+
+  // Approbation ETRANGERE, creee et decidee par les vraies primitives.
+  const foreign = hc.createPendingConfirm({
+    user_id: "mallory",
+    tool_id: "telegram.send_message",
+    args: { chat_id: 1, text: "x" },
+    server: "telegram",
+    conversationId: "workflow:wf-cross-user",
+    risk_level: "high",
+    reason: "probe",
+  });
+  assert.equal(hc.decideConfirm(foreign.id, "mallory", "approved").ok, true);
+  assert.equal(hc.getPendingConfirm(foreign.id)?.status, "approved");
+
+  const wf = store.createWorkflow({
+    id: "wf-cross-user",
+    user_id: "bibi",
+    title: "cross user",
+    goal: "x",
+    test_mode: false,
+    dag: [
+      {
+        index: 0,
+        tool_id: "telegram.send_message",
+        args: { chat_id: 1, text: "x" },
+        depends_on: [],
+        description: "send",
+        requires_confirm: true,
+      },
+    ],
+  });
+  // current_step vaut deja 0 : la garde de resume (confirm_id + step courant)
+  // est satisfaite, le flux entre dans la branche "approved".
+  store.updateWorkflow(wf.id, { status: "paused", confirm_id: foreign.id });
+
+  const r = await exec.execute(wf.id);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.match(String(r.error), /non consommable/);
+  assert.match(String(r.error), /status=approved/);
+  assert.equal(calls.length, 0, "aucun dispatch sur une approbation d'autrui");
+  // L'approbation de mallory n'a PAS ete transitionnee vers "used".
+  assert.equal(hc.getPendingConfirm(foreign.id)?.status, "approved");
+  // Et le confirm_id du workflow n'a pas ete efface (pas de resume silencieux).
+  assert.equal(store.getWorkflow(wf.id)?.confirm_id, foreign.id);
 });

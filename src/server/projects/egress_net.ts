@@ -22,7 +22,6 @@
 // --internal exact ; nft sortant sur le réseau ext du proxy droppant l'IMDS (169.254.169.254)
 // + RFC1918 sauf la cible ; IPv6 explicitement coupé. Suivis séparés.
 
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -166,7 +165,7 @@ export interface ConfigFiles {
 }
 
 export interface EgressDeps {
-  /** Lance une commande (défaut : docker via spawnSync, honore DOCKER_HOST). */
+  /** Runner lifecycle obligatoire : aucun client Docker brut n'existe dans ce module. */
   run?: CmdRunner;
   /** Écrit conf+allowlist (défaut : mkdtemp + chmod 644). Injectable pour PrivateTmp / tests. */
   writeConfig?: (conf: string, allowlist: string) => ConfigFiles;
@@ -188,20 +187,6 @@ export interface EgressHandle {
   label: string;
   /** Détruit TOUTES les ressources du run (idempotent, best-effort). */
   teardown: () => void;
-}
-
-function realRunner(bin: string, args: string[], timeoutMs = 15_000): CmdResult {
-  const r = spawnSync(bin, args, {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    env: {
-      PATH: process.env.PATH ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-      HOME: process.env.HOME ?? "/home/ubuntu",
-      ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
-      ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
-    },
-  });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
 /**
@@ -240,7 +225,7 @@ function busyWait(ms: number): void {
 }
 
 /** GC : détruit conteneurs + réseaux portant `label` (idempotent, best-effort). */
-export function gcEgressByLabel(label: string, run: CmdRunner = realRunner): void {
+export function gcEgressByLabel(label: string, run: CmdRunner): void {
   const ps = run("docker", ["ps", "-aq", "--filter", `label=${label}`], 8000);
   const ids = ps.stdout.split(/\s+/).filter(Boolean);
   if (ids.length) run("docker", ["rm", "-f", ...ids], 15000);
@@ -250,7 +235,7 @@ export function gcEgressByLabel(label: string, run: CmdRunner = realRunner): voi
 }
 
 /** GC global : récupère TOUS les orphelins egress (au boot, après un crash). */
-export function gcAllEgressOrphans(run: CmdRunner = realRunner): void {
+export function gcAllEgressOrphans(run: CmdRunner): void {
   gcEgressByLabel(EGRESS_LABEL_KEY, run); // matche label=boby-egress-run (toute valeur)
 }
 
@@ -259,8 +244,11 @@ export function gcAllEgressOrphans(run: CmdRunner = realRunner): void {
  * teardown complet + throw EgressSetupError (jamais de cage à moitié ouverte). Retourne un
  * handle { internalNetwork, proxyEnv, teardown }.
  */
-export function setupEgressNet(target: EgressTarget, runId: string, deps: EgressDeps = {}): EgressHandle {
-  const run = deps.run ?? realRunner;
+export function setupEgressNet(target: EgressTarget, runId: string, deps: EgressDeps): EgressHandle {
+  const run = deps.run;
+  if (!run) {
+    throw new EgressSetupError("runner Docker lifecycle obligatoire");
+  }
   const writeConfig = deps.writeConfig ?? realWriteConfig;
   const sleep = deps.sleep ?? busyWait;
 

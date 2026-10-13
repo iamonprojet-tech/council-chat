@@ -14,12 +14,13 @@ import { resolve } from "node:path";
 import { searchCatalog, type McpCandidate } from "../mcp/gateway/discovery.ts";
 import { listAll } from "../mcp/gateway/tools_registry.ts";
 import { appendAudit } from "./audit_log.ts";
+import { dataPath } from "../data_root.ts";
 
 // Fix 2026-05-25 : systemd ProtectSystem=strict bloque écriture dans docs/.
 // On déplace vers data/workflows/ qui est dans ReadWritePaths.
 const DOCS_DIR = process.env.BOBY_WORKFLOWS_DIR
   ? resolve(process.env.BOBY_WORKFLOWS_DIR, "missing_tools.md")
-  : resolve(process.cwd(), "data/workflows/missing_tools.md");
+  : dataPath("workflows", "missing_tools.md");
 
 try {
   mkdirSync(resolve(DOCS_DIR, ".."), { recursive: true });

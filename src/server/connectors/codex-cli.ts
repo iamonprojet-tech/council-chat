@@ -12,6 +12,7 @@ import type {
 } from "./types.ts";
 import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
 // La config globale ~/.codex/config.toml est en reasoning "xhigh" (lent : ~10s
@@ -23,10 +24,13 @@ const REASONING = process.env.CODEX_REASONING_EFFORT || "high";
 // Modèle épinglé PAR APPEL (même raison que l'effort) : sans `-c model=…`, le
 // membre Codex du council suit ~/.codex/config.toml, qui peut changer au gré de
 // l'usage direct de codex par Bibi — boby annoncerait alors un modèle faux.
-// `gpt-5.6-sol` = la variante GPT-5.6 servie au compte ChatGPT (vérifié
-// 2026-07-26 : `gpt-5.6` nu est refusé — "not supported when using Codex with a
-// ChatGPT account"). Override via CODEX_CLI_MODEL.
-const CLI_MODEL = process.env.CODEX_CLI_MODEL || "gpt-5.6-sol";
+// `gpt-6-astra` = modèle Codex le plus capable (vérifié via le CLI avec
+// l'authentification ChatGPT le 2026-09-08). Override via CODEX_CLI_MODEL.
+const CLI_MODEL = process.env.CODEX_CLI_MODEL || "gpt-6-astra";
+
+export function codexConnectionConfig(): { model: string; effort: string } {
+  return { model: CLI_MODEL, effort: REASONING };
+}
 
 export function buildCodexCliArgs(cwd: string): string[] {
   return [
@@ -40,6 +44,69 @@ export function buildCodexCliArgs(cwd: string): string[] {
     "--json",
     "-", // prompt lu depuis stdin : aucun contenu non fiable dans argv
   ];
+}
+
+/**
+ * Flux à un seul chunk, sans générateur. La production reste PARESSEUSE :
+ * `produce()` n'est appelé qu'au premier `next()`, exactement comme le corps
+ * d'un `async *`, et l'itérateur reste épuisé ensuite (y compris après un
+ * rejet). Le même objet itérateur est rendu à chaque `[Symbol.asyncIterator]`,
+ * comme le fait un générateur qui retourne `this`.
+ */
+function singleReplyChunkStream(
+  produce: () => Promise<ReplyChunk>,
+): AsyncIterable<ReplyChunk> {
+  let consumed = false;
+  const iterator: AsyncIterator<ReplyChunk> = {
+    async next(): Promise<IteratorResult<ReplyChunk>> {
+      if (consumed) return { done: true, value: undefined };
+      consumed = true;
+      return { done: false, value: await produce() };
+    },
+  };
+  return { [Symbol.asyncIterator]: () => iterator };
+}
+
+/**
+ * Corps de `fetchReply` sorti du générateur : V8/c8 crédite l'appel d'un
+ * générateur dès la création de l'itérateur et ne peut donc rien prouver de
+ * son corps. Le déroulé reste identique — un unique chunk, produit au premier
+ * `next()`, avec les mêmes échecs typés.
+ */
+async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
+  const authEpoch = codexAuthEpoch();
+  const authStamp = codexAuthFileStamp();
+  const { prompt, contextPath, signal } = handle.internal as {
+    prompt: string;
+    contextPath?: string;
+    signal?: AbortSignal;
+  };
+  // Avec contexte projet → -C contextPath (read-only sandbox déjà actif).
+  // Sans contexte → tmpdir (chat participant pur, ne touche pas à un projet).
+  const cwd = contextPath ?? tmpdir();
+  const r = await runCli(
+    CLI,
+    buildCodexCliArgs(cwd),
+    // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
+    // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
+    {
+      input: prompt,
+      cwd,
+      timeoutMs: 120_000,
+      env: safeEnv(ENV_PROFILES.codex),
+      signal,
+    },
+  );
+  const failure = extractCodexFailure(r.stdout, r.stderr);
+  if (authEpoch !== codexAuthEpoch() || authStamp !== codexAuthFileStamp()) throw new Error("État d’authentification Codex modifié pendant la réponse : renouvellement ou reconnexion possible. Vérifiez la connexion avant de relancer.");
+  if (r.code !== 0 || failure) {
+    throw new Error(failure ?? `Codex n'a pas pu répondre (code ${r.code ?? "inconnu"}).`);
+  }
+  const { answer, reasoning } = extractCodexAnswerAndReasoning(r.stdout);
+  if (!answer.trim()) {
+    throw new Error("Codex n'a renvoyé aucune réponse exploitable.");
+  }
+  return { delta: answer, thinking: reasoning || undefined };
 }
 
 export class CodexCliConnector implements Connector {
@@ -67,43 +134,78 @@ export class CodexCliConnector implements Connector {
           model: `${CLI_MODEL} reasoning ${REASONING} (Codex CLI)`,
         }),
         contextPath: req.contextPath,
+        signal: req.signal,
       },
     };
   }
 
-  async *fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
-    const { prompt, contextPath } = handle.internal as {
-      prompt: string;
-      contextPath?: string;
-    };
-    // Avec contexte projet → -C contextPath (read-only sandbox déjà actif).
-    // Sans contexte → tmpdir (chat participant pur, ne touche pas à un projet).
-    const cwd = contextPath ?? tmpdir();
-    const r = await runCli(
-      CLI,
-      buildCodexCliArgs(cwd),
-      // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
-      // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
-      {
-        input: prompt,
-        cwd,
-        timeoutMs: 120_000,
-        env: safeEnv(ENV_PROFILES.codex),
-      },
-    );
-    if (r.code !== 0 && !r.stdout.trim()) {
-      throw new Error(`codex CLI a échoué (code ${r.code}) : ${r.stderr.slice(0, 300)}`);
-    }
-    const { answer, reasoning } = extractCodexAnswerAndReasoning(r.stdout);
-    yield { delta: answer, thinking: reasoning || undefined };
+  fetchReply(handle: ReplyHandle): AsyncIterable<ReplyChunk> {
+    return singleReplyChunkStream(() => runCodexReply(handle));
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    const ok = await cliAvailable(CLI);
-    return ok
-      ? { ok: true, detail: `CLI \`${CLI}\` disponible (participant en sandbox read-only).` }
-      : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+    const installed = await cliAvailable(CLI);
+    if (!installed) return { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+    try {
+      const login = await runCli(CLI, ["login", "status"], {
+        timeoutMs: 8_000,
+        env: safeEnv(ENV_PROFILES.codex),
+      });
+      if (login.code === 0) {
+        return {
+          ok: true,
+          available: true,
+          authenticated: true,
+          inference_tested: false,
+          failed: false,
+          detail: `CLI \`${CLI}\` authentifié (participant en sandbox read-only).`,
+        };
+      }
+    } catch {
+      // Le détail brut du CLI peut contenir une URL ou un identifiant de requête.
+    }
+    return {
+      ok: false,
+      available: true,
+      authenticated: false,
+      inference_tested: false,
+      failed: true,
+      needsLogin: true,
+      detail: "CLI Codex installé mais non authentifié côté serveur.",
+    };
   }
+}
+
+/**
+ * Convertit les erreurs JSONL du CLI en message produit court. Les sorties
+ * provider brutes (URL, request id, tentatives) ne doivent jamais devenir une
+ * fausse réponse d'assistant dans le chat.
+ */
+export function extractCodexFailure(stdout: string, stderr?: string): string | null {
+  if (stderr === undefined) stderr = "";
+  let failed = false;
+  let authFailure = /\b(?:401|unauthori[sz]ed|not logged in|missing bearer)\b/i.test(stderr);
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const ev = JSON.parse(trimmed) as Record<string, unknown>;
+      if (ev.type === "turn.failed") failed = true;
+      const direct = typeof ev.message === "string" ? ev.message : "";
+      const nested = ev.error as Record<string, unknown> | undefined;
+      const nestedMessage = typeof nested?.message === "string" ? nested.message : "";
+      if (/\b(?:401|unauthori[sz]ed|not logged in|missing bearer)\b/i.test(`${direct} ${nestedMessage}`)) {
+        authFailure = true;
+      }
+    } catch {
+      // Une ligne non JSON n'est pas une preuve de succès ou d'échec.
+    }
+  }
+  if (authFailure) {
+    return "Codex n'est pas authentifié côté serveur. Connecte le CLI Codex dans Réglages, puis reteste le connecteur.";
+  }
+  if (failed) return "Codex n'a pas pu répondre. Reteste le connecteur dans Réglages.";
+  return null;
 }
 
 /**
@@ -152,7 +254,7 @@ export function extractCodexAnswerAndReasoning(stdout: string): { answer: string
     }
   }
   return {
-    answer: answer.trim() || stdout.trim(),
+    answer: answer.trim() || (stdout.trim().startsWith("{") ? "" : stdout.trim()),
     reasoning: reasoningParts.join("\n").trim(),
   };
 }

@@ -288,7 +288,9 @@ export class MCPExternalClient {
       child.once("exit", done);
       child.kill("SIGTERM");
       setTimeout(() => {
-        if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+        // `!child.killed` est faux dès l'envoi du SIGTERM ci-dessus : la conjonction
+        // annulait ce SIGKILL de secours (mesuré). signalCode complète exitCode.
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
         resolve();
       }, 500).unref();
     });

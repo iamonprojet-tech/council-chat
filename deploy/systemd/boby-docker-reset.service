@@ -1,0 +1,14 @@
+[Unit]
+Description=Fail-closed reset of Boby's dedicated Docker epoch
+After=boby.service boby-docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/home/ubuntu/council-chat/deploy/sandbox/reset-boby-docker.sh
+TimeoutStartSec=120s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/run/lock /run/user/1000/boby-docker /home/ubuntu/.local/state/boby-docker

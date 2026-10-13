@@ -12,8 +12,16 @@ const { runVerifyFixLoop, buildFixGoal, getAutofixMaxAttempts } = await import("
 const { setSetting } = await import("../db.ts");
 
 type V = import("./verify_step.ts").VerifyResult;
-const ran = (ok: boolean, summary = ""): V => ({ ran: true, ok, command: "npm test --silent", summary, isolated: true });
-const skip = (): V => ({ ran: false, ok: true, command: null, summary: "aucun test", isolated: false });
+const ran = (ok: boolean, summary = ""): V => ({
+  ran: true, ok, command: "npm test --silent", cwd: "/workspace", summary, isolated: true,
+  exitCode: ok ? 0 : 1, signal: null, timedOut: false,
+  stdout: summary, stderr: "", stdoutTruncated: false, stderrTruncated: false, durationMs: 1,
+});
+const skip = (): V => ({
+  ran: false, ok: true, command: null, cwd: null, summary: "aucun test", isolated: false,
+  exitCode: null, signal: null, timedOut: false,
+  stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, durationMs: null,
+});
 
 function deps(opts: {
   verifies: V[];

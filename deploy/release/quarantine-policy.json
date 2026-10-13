@@ -1,0 +1,45 @@
+{
+  "schema_version": "boby.quarantine-policy.v1",
+  "release_id": "p0fix2-20260820",
+  "acked_by": "release:p0fix2-20260820",
+  "expires_at": "2026-09-30T23:59:59Z",
+  "rationale": "Cinq jobs deposes par une version anterieure portent un event AWAITING_DEPLOY_APPROVAL sans recu deploy v2. Le pipeline les gele en quarantaine reversible des le premier boot : c'est le comportement voulu, aucun recu n'est fabrique. Ces cinq gels sont donc ATTENDUS et ne doivent pas faire echouer la gate de bascule. Toute autre quarantaine, ou l'un de ces cinq jobs gele pour un motif different, reste degradant. Les acquittements expirent : passe expires_at, ces cinq jobs redeviennent degradants s'ils n'ont pas ete traites par un operateur (reprise via /resume, ou annulation).",
+  "operator_action": "Avant expires_at : pour chacun des cinq jobs, decider soit /resume (nouveau cycle complet, worktree recree propre, nouvelle approval) soit annulation explicite. Les payloads observes sont conserves ci-dessous pour retrouver la decision d'origine.",
+  "expected": [
+    {
+      "job_id": "1e0e2151-1adb-4509-82ea-c69580c7f46f",
+      "reason": "deploy_receipt_v2_absent",
+      "observed_diff_bytes": 600,
+      "observed_council_run": false,
+      "observed_worktree_status": "?? boby-task.md"
+    },
+    {
+      "job_id": "34f2e8a0-b461-4c87-837b-9324dcd58734",
+      "reason": "deploy_receipt_v2_absent",
+      "observed_diff_bytes": 601,
+      "observed_council_run": false,
+      "observed_worktree_status": "?? boby-task.md"
+    },
+    {
+      "job_id": "774d1f0f-7fef-4af1-bde7-594927933813",
+      "reason": "deploy_receipt_v2_absent",
+      "observed_diff_bytes": 508,
+      "observed_council_run": true,
+      "observed_worktree_status": "A  boby-task.md"
+    },
+    {
+      "job_id": "dd234f2e-e33f-4e93-9f9e-220f05a0af88",
+      "reason": "deploy_receipt_v2_absent",
+      "observed_diff_bytes": 364,
+      "observed_council_run": true,
+      "observed_worktree_status": "A  boby-task.md"
+    },
+    {
+      "job_id": "e67e5645-77ad-498e-82ba-b23348efada0",
+      "reason": "deploy_receipt_v2_absent",
+      "observed_diff_bytes": 371,
+      "observed_council_run": true,
+      "observed_worktree_status": "A  boby-task.md"
+    }
+  ]
+}

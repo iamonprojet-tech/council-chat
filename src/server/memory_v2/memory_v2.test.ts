@@ -24,6 +24,7 @@ const retrieval = await import("./retrieval.ts");
 const indexer = await import("./indexer.ts");
 const inject = await import("./inject.ts");
 const settings = await import("./settings.ts");
+const database = await import("../db.ts");
 
 test("chunker.markdown — split par heading, titre détecté", () => {
   const text = [
@@ -67,11 +68,16 @@ test("chunker.commit — content contient hash + subject", () => {
   assert.match(c.content, /feat: do the thing/);
 });
 
-test("chunker.message — skip si < 200 chars", () => {
+test("chunker.message — indexe tout message non vide, même court", () => {
   const c1 = chunker.chunkMessage({
     conv_id: "c", msg_id: "m", author: "Bibi", content: "short",
   });
-  assert.equal(c1, null);
+  assert.ok(c1);
+  assert.equal(c1.content, "short");
+  const empty = chunker.chunkMessage({
+    conv_id: "c", msg_id: "m-empty", author: "Bibi", content: "   ",
+  });
+  assert.equal(empty, null);
   const c2 = chunker.chunkMessage({
     conv_id: "c", msg_id: "m", author: "Bibi", content: "a".repeat(250),
   });
@@ -128,8 +134,130 @@ test("indexer.runFullIndex — indexe code+docs+cdc+git d'un mini-repo", async (
   assert.equal(stats.skipped_secret, 0);
 });
 
+test("indexer conversations — retrouve 6/6 messages au nonce exact et reste idempotent", async () => {
+  database.db.prepare("DELETE FROM messages").run();
+  database.db.prepare("DELETE FROM conversations").run();
+  const conversation = database.createConversation("nonce exact", "direct");
+  const nonce = "M1NONCE6OF6";
+  for (let i = 0; i < 6; i++) {
+    const prefix = `message-${i + 1} ${nonce}`;
+    database.insertMessage({
+      conversation_id: conversation.id,
+      role: i % 2 === 0 ? "user" : "assistant",
+      author_id: i % 2 === 0 ? "user" : `agent-${i}`,
+      author_name: i % 2 === 0 ? "Bibi" : `Agent ${i}`,
+      content: i < 4 ? `${prefix} ${"contenu long ".repeat(20)}` : prefix,
+      status: "done",
+    });
+  }
+  database.insertMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    author_id: "fixture-secret",
+    author_name: "Fixture secret",
+    content: `ne jamais indexer sk-${"a".repeat(32)} ${nonce}`,
+    status: "done",
+  });
+
+  schema.purgeAllChunks();
+  const stats = await indexer.runFullIndex();
+  assert.equal(stats.skipped_secret, 1);
+  const first = retrieval.searchV2(nonce, { unscoped: true, k: 10, source: "conversation" });
+  assert.equal(first.length, 6, "les deux messages courts ne doivent pas disparaître");
+  assert.equal(
+    retrieval.searchV2(nonce, { unscoped: true, k: 10, source: "code" }).length,
+    0,
+    "le filtre source reste strict",
+  );
+
+  await indexer.runFullIndex();
+  const second = retrieval.searchV2(nonce, { unscoped: true, k: 10, source: "conversation" });
+  assert.equal(second.length, 6, "une seconde réindexation ne perd aucun message");
+  assert.equal(new Set(second.map((item) => item.source_path)).size, 6, "aucun doublon logique après réindexation");
+});
+
+test("indexer conversations — pagine au-delà de 500 sans indexer les statuts incomplets", async () => {
+  database.db.prepare("DELETE FROM messages").run();
+  database.db.prepare("DELETE FROM conversations").run();
+  const conversation = database.createConversation("pagination", "direct");
+  for (let i = 0; i < 505; i++) {
+    database.insertMessage({
+      conversation_id: conversation.id,
+      role: "assistant",
+      author_id: "fixture",
+      author_name: "Fixture",
+      content: `PAGINATIONMEMORY ${i} ${"x".repeat(220)}`,
+      status: "done",
+    });
+  }
+  database.insertMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    author_id: "fixture",
+    author_name: "Fixture",
+    content: `PAGINATIONMEMORY erreur ${"x".repeat(220)}`,
+    status: "error",
+  });
+
+  schema.purgeAllChunks();
+  await indexer.runFullIndex();
+  const chunks = schema.listChunksBySource("conversation", 1000, 0);
+  assert.equal(chunks.length, 505, "tous les messages done doivent traverser les pages");
+  assert.equal(chunks.some((item) => item.content.includes("erreur")), false);
+  assert.equal(new Set(chunks.map((item) => item.source_path)).size, chunks.length);
+  database.db.prepare("DELETE FROM messages").run();
+  database.db.prepare("DELETE FROM conversations").run();
+});
+
+test("indexer conversations — une erreur reconstruit zéro fragment et conserve l'index précédent", async () => {
+  database.db.prepare("DELETE FROM messages").run();
+  database.db.prepare("DELETE FROM conversations").run();
+  const conversation = database.createConversation("rollback", "direct");
+  database.insertMessage({
+    conversation_id: conversation.id,
+    role: "user",
+    author_id: "user",
+    author_name: "Bibi",
+    content: "ROLLBACKMEMORY état initial",
+    status: "done",
+  });
+  schema.purgeAllChunks();
+  await indexer.runFullIndex();
+  const before = schema.listChunksBySource("conversation", 10, 0);
+  assert.equal(before.length, 1);
+
+  database.insertMessage({
+    conversation_id: conversation.id,
+    role: "assistant",
+    author_id: "fixture",
+    author_name: "Fixture",
+    content: "ROLLBACKFAIL force la transaction de test",
+    status: "done",
+  });
+  database.db.exec(`
+    CREATE TRIGGER memory_v2_fixture_abort
+    BEFORE INSERT ON memory_v2_chunks
+    WHEN new.source = 'conversation' AND new.content LIKE '%ROLLBACKFAIL%'
+    BEGIN SELECT RAISE(ABORT, 'fixture abort'); END;
+  `);
+  try {
+    const stats = await indexer.runFullIndex();
+    assert.ok(stats.errors >= 1);
+    const afterFailure = schema.listChunksBySource("conversation", 10, 0);
+    assert.deepEqual(
+      afterFailure.map((item) => ({ id: item.id, source_path: item.source_path })),
+      before.map((item) => ({ id: item.id, source_path: item.source_path })),
+      "le rollback doit restaurer exactement l'index précédent",
+    );
+  } finally {
+    database.db.exec("DROP TRIGGER IF EXISTS memory_v2_fixture_abort");
+    database.db.prepare("DELETE FROM messages").run();
+    database.db.prepare("DELETE FROM conversations").run();
+  }
+});
+
 test("indexer — skip fichier blocklisté (.env)", async () => {
-  writeFileSync(join(tmp, ".env"), "OPENAI_API_KEY=sk-abcdefghijklmnop1234567890");
+  writeFileSync(join(tmp, ".env"), "FIXTURE_ONLY=DO_NOT_INDEX");
   schema.purgeAllChunks();
   const stats = await indexer.runFullIndex();
   // Aucun chunk ne doit référencer .env
@@ -143,7 +271,7 @@ test("retrieval.searchV2 — trouve chunk par mot-clé via FTS5 BM25", async () 
   // re-indexe les fichiers déjà créés
   schema.purgeAllChunks();
   await indexer.runFullIndex();
-  const results = retrieval.searchV2("helloWorld", { k: 5 });
+  const results = retrieval.searchV2("helloWorld", { k: 5, unscoped: true });
   assert.ok(results.length >= 1, `attendu >=1 résultat (got ${results.length})`);
   // chunk pertinent doit avoir helloWorld dans le contenu
   assert.ok(results.some((r) => r.content.includes("helloWorld")), "match contenu");
@@ -171,7 +299,7 @@ test("inject.buildV2Context — CDC chunks injectés en priorité", async () => 
   schema.purgeAllChunks();
   await indexer.runFullIndex();
   settings.setMemoryV2Toggle(true);
-  const pack = inject.buildV2Context({ query: "boby" });
+  const pack = inject.buildV2Context({ scope: { includeGlobal: true }, query: "boby" });
   assert.ok(pack.text.length > 0, "text non vide");
   // CDC en premier
   if (pack.chunks.length > 1) {
@@ -187,14 +315,14 @@ test("inject.withMemoryV2Prefix — préfixe le system prompt", async () => {
   schema.purgeAllChunks();
   await indexer.runFullIndex();
   settings.setMemoryV2Toggle(true);
-  const out = inject.withMemoryV2Prefix("you are boby", "memory architecture");
+  const out = inject.withMemoryV2Prefix("you are boby", "memory architecture", { scope: { includeGlobal: true } });
   assert.ok(out.length >= "you are boby".length);
   assert.ok(out.endsWith("you are boby"), "system prompt suffix");
 });
 
 test("inject — budget cap respecté", () => {
   // On force k=1 + budget tiny, doit tronquer
-  const pack = inject.buildV2Context({ query: "boby", k: 30, budgetChars: 1500 });
+  const pack = inject.buildV2Context({ scope: { includeGlobal: true }, query: "boby", k: 30, budgetChars: 1500 });
   assert.ok(pack.text.length <= 1600, `cap budget respecté (${pack.text.length})`);
 });
 

@@ -17,7 +17,6 @@ import { promisify } from "node:util";
 import { createProject, getProject, getProjectBySlug } from "../db.ts";
 import {
   assertUnderProjectsRoot,
-  ensureRepoExists,
   PROJECTS_ROOT,
   provisionProjectWorkspace,
   slugify,
@@ -72,18 +71,36 @@ const ENGINE_TOOL_IDS: readonly string[] = [
   "npm.test",
 ];
 
+const ENGINE_READ_ONLY_TOOL_IDS: ReadonlySet<string> = new Set([
+  "filesystem.read_text_file",
+  "filesystem.list_directory",
+  "filesystem.search_files",
+]);
+
+// Ces trois outils mutent uniquement le clone isolé du run. Leur confirmation
+// humaine est le patch final (jamais chaque écriture de fichier). Le registre
+// global reste fail-closed `requires_confirm=true` pour tous les autres usages.
+const ENGINE_PATCH_GATED_FILESYSTEM_TOOLS: ReadonlySet<string> = new Set([
+  "filesystem.write_file",
+  "filesystem.create_directory",
+  "filesystem.edit_file",
+]);
+
+export type EngineWorkspaceAccessMode = "READ_ONLY" | "WRITE";
+
 /** Bundle d'outils curé pour la boucle agentique du moteur (injecté via toolSpecs). */
-export function buildEngineToolSpecs(): ToolSpecBundle {
+export function buildEngineToolSpecs(accessMode: EngineWorkspaceAccessMode = "WRITE"): ToolSpecBundle {
   const want = new Set(ENGINE_TOOL_IDS);
   const ready = listAll().filter(
     (e) =>
       want.has(e.tool_id) &&
+      (accessMode === "WRITE" || ENGINE_READ_ONLY_TOOL_IDS.has(e.tool_id)) &&
       e.install_status === "ready" &&
       // Robustesse : le moteur est AUTONOME sur les outils safe ; la pause humaine
       // = l'approbation du PATCH livré (Phase 4), pas des appels d'outils. On EXCLUT
       // donc les outils requires_confirm (sinon la boucle pause et le moteur, qui ne
       // gère pas la reprise, erre). Ils restent dispo en mode Agentique (pause→Bibi).
-      !e.requires_confirm,
+      (!e.requires_confirm || ENGINE_PATCH_GATED_FILESYSTEM_TOOLS.has(e.tool_id)),
   );
   // Tri selon l'ordre de priorité ENGINE_TOOL_IDS (write_file en tête).
   ready.sort((a, b) => ENGINE_TOOL_IDS.indexOf(a.tool_id) - ENGINE_TOOL_IDS.indexOf(b.tool_id));
@@ -116,7 +133,7 @@ export async function ensureEngineWorkspace(opts: {
   goal: string;
   runId: string;
 }): Promise<EngineWorkspace> {
-  let projectId: string;
+  let projectId: string | null = null;
   let slug: string;
   let targetRepoPath: string;
   let created = false;
@@ -128,7 +145,9 @@ export async function ensureEngineWorkspace(opts: {
     if (!p.slug) throw new Error(`projet ${opts.projectId} sans slug (repo non géré par boby)`);
     projectId = p.id;
     slug = p.slug;
-    targetRepoPath = await ensureRepoExists(p.slug);
+    // `repo_path` est la cible canonique enregistrée. Le slug sert à nommer le
+    // projet, pas à reconstruire silencieusement un autre chemin de dépôt.
+    targetRepoPath = projectRepoPath(p.id);
   } else {
     // 2. Auto-création. Slug unique dérivé du goal + suffixe aléatoire court.
     const base = slugify(opts.goal).slice(0, 24) || "tache";
@@ -136,18 +155,20 @@ export async function ensureEngineWorkspace(opts: {
     while (getProjectBySlug(slug)) slug = `engine-${base}-${randomUUID().slice(0, 6)}`;
 
     targetRepoPath = await provisionProjectWorkspace(slug);
-    const project = createProject(
+    created = true;
+  }
+
+  const isolated = await cloneWorkspaceForRun(targetRepoPath, opts.runId);
+  if (created) {
+    projectId = createProject(
       `Engine — ${opts.goal.slice(0, 60)}`,
       null,
       "#7c9cff",
       slug,
       targetRepoPath,
-    );
-    projectId = project.id;
-    created = true;
+    ).id;
   }
-
-  const isolated = await cloneWorkspaceForRun(targetRepoPath, opts.runId);
+  if (!projectId) throw new Error("projet moteur non résolu");
   return {
     projectId,
     slug,
@@ -155,6 +176,54 @@ export async function ensureEngineWorkspace(opts: {
     targetRepoPath,
     baseRef: isolated.baseRef,
     created,
+  };
+}
+
+/**
+ * Rouvre en lecture seule le clone déterministe d'une mission déjà provisionnée.
+ * Contrairement à ensureEngineWorkspace, cette fonction ne crée ni projet, ni
+ * dossier, ni clone : toute absence ou divergence de HEAD est terminale.
+ */
+export async function resolveExistingEngineWorkspace(opts: {
+  projectId: string;
+  runId: string;
+}): Promise<EngineWorkspace> {
+  if (!ENGINE_RUN_ID_RE.test(opts.runId)) throw new Error("runId moteur invalide");
+  const project = getProject(opts.projectId);
+  if (!project) throw new Error(`projet ciblé introuvable : ${opts.projectId}`);
+  if (!project.slug) throw new Error(`projet ${opts.projectId} sans slug (repo non géré par boby)`);
+  if (!project.repo_path) throw new Error(`projet ${opts.projectId} sans repo_path canonique`);
+
+  const targetRepoPath = realpathSync.native(project.repo_path);
+  const expectedRepoPath = resolve(PROJECTS_ROOT, ".engine-runs", opts.runId, "repo");
+  if (!existsSync(expectedRepoPath)) {
+    throw new Error(`workspace moteur préexistant requis pour le run ${opts.runId}`);
+  }
+  const repoPath = realpathSync.native(expectedRepoPath);
+  assertUnderProjectsRoot(targetRepoPath);
+  assertUnderProjectsRoot(repoPath);
+
+  const [{ stdout: workspaceHead }, { stdout: targetHead }] = await Promise.all([
+    execFileP("git", ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"], {
+      cwd: repoPath,
+      env: SAFE_GIT_ENV,
+    }),
+    execFileP("git", ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"], {
+      cwd: targetRepoPath,
+      env: SAFE_GIT_ENV,
+    }),
+  ]);
+  const baseRef = workspaceHead.trim();
+  if (!/^[a-f0-9]{40,64}$/i.test(baseRef) || targetHead.trim() !== baseRef) {
+    throw new Error("workspace moteur préexistant divergent de la cible canonique");
+  }
+  return {
+    projectId: project.id,
+    slug: project.slug,
+    repoPath,
+    targetRepoPath,
+    baseRef,
+    created: false,
   };
 }
 
@@ -181,7 +250,10 @@ export function projectRepoPath(projectId: string): string {
   const p = getProject(projectId);
   if (!p) throw new Error(`projet introuvable : ${projectId}`);
   if (!p.slug) throw new Error(`projet ${projectId} sans slug (repo non géré par boby)`);
-  return resolve(PROJECTS_ROOT, p.slug);
+  if (!p.repo_path) throw new Error(`projet ${projectId} sans repo_path canonique`);
+  const target = realpathSync.native(p.repo_path);
+  assertUnderProjectsRoot(target);
+  return target;
 }
 
 export interface WorkspaceCleanliness {
@@ -190,6 +262,27 @@ export interface WorkspaceCleanliness {
   entries: string[];
   /** Résumé prêt à afficher, vide si propre. */
   summary: string;
+}
+
+export const WORKSPACE_DIRTY_ERROR_CODE = "WORKSPACE_DIRTY";
+
+export class WorkspaceDirtyError extends Error {
+  readonly code = WORKSPACE_DIRTY_ERROR_CODE;
+  readonly state: WorkspaceCleanliness;
+
+  constructor(state: WorkspaceCleanliness) {
+    super(
+      `repo projet non propre : clone moteur refusé pour préserver les modifications existantes.\n` +
+      `${state.summary}\n` +
+      `Committe ou remise ces changements (git stash -u), puis relance.`,
+    );
+    this.name = "WorkspaceDirtyError";
+    this.state = state;
+  }
+}
+
+export function isWorkspaceDirtyErrorMessage(message: string | null | undefined): boolean {
+  return typeof message === "string" && message.startsWith("repo projet non propre :");
 }
 
 /**
@@ -217,6 +310,12 @@ export async function inspectWorkspaceCleanliness(
     entries: entries.slice(0, 200),
     summary: entries.length === 0 ? "" : summarizeDirtyStatus(stdout),
   };
+}
+
+export async function inspectProjectWorkspaceCleanliness(
+  projectId: string,
+): Promise<WorkspaceCleanliness> {
+  return inspectWorkspaceCleanliness(projectRepoPath(projectId));
 }
 
 /**
@@ -271,12 +370,8 @@ export async function cloneWorkspaceForRun(
   const target = realpathSync.native(targetRepoPath);
   assertUnderProjectsRoot(target);
 
-  const { stdout: status } = await execFileP(
-    "git",
-    ["-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all"],
-    { cwd: target, env: SAFE_GIT_ENV },
-  );
-  if (status.trim()) {
+  const state = await inspectWorkspaceCleanliness(target);
+  if (!state.clean) {
     // Le message ne disait QUE « non propre » : aucun moyen de savoir quoi
     // nettoyer, donc cul-de-sac (audit ticket unique 2026-08-10, P0 #7). On
     // liste les fichiers en cause et on donne la sortie.
@@ -285,11 +380,7 @@ export async function cloneWorkspaceForRun(
     // être basé sur un HEAD exact, sinon le diff produit est ininterprétable
     // et peut écraser du travail non commité. Le déblocage reste une décision
     // humaine explicite (stash ou commit).
-    throw new Error(
-      `repo projet non propre : clone moteur refusé pour préserver les modifications existantes.\n` +
-      `${summarizeDirtyStatus(status)}\n` +
-      `Committe ou remise ces changements (git stash -u), puis relance.`,
-    );
+    throw new WorkspaceDirtyError(state);
   }
   const { stdout: head } = await execFileP(
     "git",
@@ -327,12 +418,16 @@ export async function cloneWorkspaceForRun(
  *  - active filesystem (fs:read/fs:write) + les autres servers ready pour la conv
  *    (single-user boby : on accorde les scopes requis, comme le workflow executor).
  */
-export function prepareAgentWorkspace(convId: string, repoPath: string): void {
+export function prepareAgentWorkspace(
+  convId: string,
+  repoPath: string,
+  accessMode: EngineWorkspaceAccessMode = "WRITE",
+): void {
   // Adapter filesystem scopé au repo (idempotent : pré-création dans le pool).
   getOrCreateFilesystemAdapter(convId, [repoPath]);
   setConvServerState(convId, "filesystem" as McpServerId, {
     enabled: true,
-    grantedScopes: ["fs:read", "fs:write"],
+    grantedScopes: accessMode === "WRITE" ? ["fs:read", "fs:write"] : ["fs:read"],
   });
 
   // Active les autres servers des outils ready (tavily/gh/git/npm/sandbox…) avec
@@ -344,6 +439,15 @@ export function prepareAgentWorkspace(convId: string, repoPath: string): void {
     const set = scopesByServer.get(e.server_id) ?? new Set<string>();
     for (const s of e.required_scopes) set.add(s);
     scopesByServer.set(e.server_id, set);
+  }
+  if (accessMode === "READ_ONLY") {
+    for (const server of scopesByServer.keys()) {
+      setConvServerState(convId, server as McpServerId, {
+        enabled: false,
+        grantedScopes: [],
+      });
+    }
+    return;
   }
   for (const [server, scopes] of scopesByServer) {
     setConvServerState(convId, server as McpServerId, {
@@ -357,12 +461,11 @@ export function prepareAgentWorkspace(convId: string, repoPath: string): void {
 export function buildWorkspaceSystemPrefix(ws: EngineWorkspace): string {
   return (
     `[Workspace] Tu travailles dans le dépôt git d'un projet boby, racine : ${ws.repoPath}\n` +
-    `Pour créer ou modifier des fichiers, utilise les outils filesystem.* (write_file, ` +
-    `create_directory, read_text_file, list_directory) avec des chemins ABSOLUS situés ` +
-    `SOUS ${ws.repoPath}. Ne tente jamais d'écrire hors de ce dossier (c'est bloqué). ` +
-    `Tu peux aussi chercher sur le web (tavily.search) et LIRE des issues/repos GitHub ` +
-    `(github.GITHUB_GET_AN_ISSUE, github.GITHUB_GET_REPOSITORY_CONTENT…) pour comprendre la ` +
-    `tâche. Tu travailles de façon AUTONOME (aucun outil ne demande de confirmation ici). ` +
+    `Utilise uniquement les outils effectivement fournis pour cette mission. Si des outils ` +
+    `filesystem.* sont fournis, leurs chemins doivent rester ABSOLUS et strictement SOUS ` +
+    `${ws.repoPath}. Si un outil de recherche web ou de lecture GitHub est fourni, tu peux ` +
+    `l'utiliser pour comprendre la tâche; son absence signifie qu'il n'est pas disponible. ` +
+    `Toute action sensible reste soumise aux contrôles et confirmations affichés par Boby. ` +
     `Relis tes fichiers (read_text_file) pour vérifier ta cohérence avant de conclure. Quand ` +
     `l'objectif est atteint, conclus en texte : le council relira ton diff et un humain ` +
     `l'approuvera avant livraison.`

@@ -155,9 +155,11 @@ function dayMatches(spec: CronSpec, p: ZonedParts): boolean {
   if (!spec.month.has(p.month)) return false;
   const domOk = spec.dom.has(p.dom);
   const dowOk = spec.dow.has(p.dow);
-  if (spec.domAny && spec.dowAny) return true;
-  if (spec.domAny) return dowOk;
-  if (spec.dowAny) return domOk;
+  // Vixie : le drapeau « commence par * » ne dispense JAMAIS de vérifier l'ensemble
+  // (`*/2` ne couvre que les jours impairs). Il choisit seulement la combinaison :
+  // au moins un joker → les deux contraintes s'appliquent (ET) ; deux champs
+  // restreints → l'un OU l'autre suffit (finding Codex, 13 octobre).
+  if (spec.domAny || spec.dowAny) return domOk && dowOk;
   return domOk || dowOk;
 }
 
