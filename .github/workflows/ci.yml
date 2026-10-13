@@ -57,8 +57,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          readonly boby_bwrap_package_version='0.9.0-1ubuntu0.1'
-          readonly boby_bwrap_sha256='52231e1caf55bcbc667b269f49c63599a6f7db4767ae6a039580d0ff853db712'
+          readonly boby_bwrap_package_version='0.9.0-1ubuntu0.3'
+          readonly boby_bwrap_sha256='e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71'
           readonly boby_rootless_package_version='5:28.0.4-1~ubuntu.24.04~noble'
           readonly boby_rootless_sha256='2abb177d60561ac77b50a42b60500ab194b70f40f4b225d837c1fdccaaab7a28'
           readonly boby_rootless_deb='/tmp/docker-ce-rootless-extras_28.0.4_amd64.deb'
@@ -193,8 +193,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          readonly boby_bwrap_package_version='0.9.0-1ubuntu0.1'
-          readonly boby_bwrap_sha256='52231e1caf55bcbc667b269f49c63599a6f7db4767ae6a039580d0ff853db712'
+          readonly boby_bwrap_package_version='0.9.0-1ubuntu0.3'
+          readonly boby_bwrap_sha256='e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71'
 
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
