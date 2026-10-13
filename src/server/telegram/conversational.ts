@@ -18,7 +18,7 @@
 import { spawn } from "node:child_process";
 import { createJob } from "../jobs/store.ts";
 import { safeEnv, ENV_PROFILES } from "../connectors/process.ts";
-import { isEngineTelegramEnabled } from "../engine/config.ts";
+import { isEngineEnabled, isEngineTelegramEnabled } from "../engine/config.ts";
 import { runEngineFromTelegram } from "./engine_bridge.ts";
 import type { TelegramClient } from "./client.ts";
 import {
@@ -157,8 +157,9 @@ export async function handleConversationalMessage(
       : result.text;
     // P2 OS — Telegram = canal OS : si activé, le moteur multi-IA traite la tâche
     // (au lieu du pipeline de jobs legacy). Lancé en arrière-plan (ne bloque pas le
-    // poller), rapport de synthèse à la fin.
-    if (isEngineTelegramEnabled()) {
+    // poller), rapport de synthèse à la fin. Spec 021 : jamais sans `engine.enabled`,
+    // comme toutes les autres entrées du moteur.
+    if (isEngineTelegramEnabled() && isEngineEnabled()) {
       await client.sendMessage({
         chat_id: chatId,
         text: `🏗️ Je m'en occupe (moteur multi-IA) : «${preview}». Je te rapporte à la fin.`,

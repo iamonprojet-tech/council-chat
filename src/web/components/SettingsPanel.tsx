@@ -9,6 +9,7 @@ import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 import { Council } from "../pages/Settings/Council.tsx";
 import { CodexConnectionCard } from "./CodexConnectionCard.tsx";
 import { AskHumanSettings } from "./AskHumanSettings.tsx";
+import { FeatureSettings } from "./FeatureSettings.tsx";
 import { useUIStore } from "../store/uiStore.ts";
 
 interface Props {
@@ -67,6 +68,10 @@ export function SettingsPanel(props: Props): React.ReactElement {
           onRefresh={props.onRefresh}
           onTestOne={props.onTestOne}
         />
+
+        {/* Spec 021 — fonctions activables (réglages jusqu'ici en base ou par API). */}
+        <div className="section-title">Fonctions</div>
+        <FeatureSettings />
 
         <div className="section-title">Serveurs MCP</div>
         <McpPanel conversationId={props.conversationId} />

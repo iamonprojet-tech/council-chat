@@ -64,6 +64,9 @@ export function useDrawerFocus(
     }
 
     const handleKey = (e: KeyboardEvent): void => {
+      // Spec 021 : une modale ouverte DANS le tiroir (AppDialog de confirmation)
+      // gère seule Échap et Tab ; sinon Échap fermait tout le tiroir.
+      if (root.querySelector("[aria-modal='true']")) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

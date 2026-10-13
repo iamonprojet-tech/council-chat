@@ -93,6 +93,7 @@ import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
 import { registerGuardRoutes } from "./guard/routes.ts";
+import { registerFeatureSettingsRoutes } from "./features/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
 import { normalizeApprovalDecision } from "./approval_decision.ts";
 import { registerProjectEditorRoutes } from "./editor/project_routes.ts";
@@ -2660,6 +2661,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerAgenticRoutes(app);
   // Spec 007 — garde-fou gradué des runs autonomes : POST /api/settings/guard (audité).
   registerGuardRoutes(app);
+  // Spec 021 — écran « Fonctions » : liste fermée de réglages booléens, auditée.
+  registerFeatureSettingsRoutes(app, {
+    sessionFingerprint: (req) => auditSid(req.cookies?.[SESSION_COOKIE] ?? "?"),
+  });
   // Boby builder — Moteur multi-IA générique (mode 'projet'). Gated engine.enabled.
   // broadcast = emit WS : approve-plan streame l'exécution post-approbation en live.
   registerEngineRoutes(app, broadcast);

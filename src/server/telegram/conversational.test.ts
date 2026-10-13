@@ -164,6 +164,21 @@ describe("handleConversationalMessage", () => {
     assert.match(sent[0]!.text, /hello\.py/);
   });
 
+  it("TASK avec engine.telegram ON mais Mode Projet éteint → pipeline legacy, jamais le moteur (spec 021)", async () => {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('engine.telegram.enabled', 'true')").run();
+    db.prepare("DELETE FROM settings WHERE key = 'engine.enabled'").run();
+    try {
+      process.env.BOBY_CLAUDE_BIN = makeFakeClaude("<TASK>Crée hello.py qui dit hello</TASK>");
+      const { client, sent } = makeMockClient();
+      await handleConversationalMessage("fais hello.py", 42, client as never);
+      assert.equal(sent.length, 1);
+      assert.match(sent[0]!.text, /Job .* créé/);
+      assert.doesNotMatch(sent[0]!.text, /moteur multi-IA/);
+    } finally {
+      db.prepare("DELETE FROM settings WHERE key = 'engine.telegram.enabled'").run();
+    }
+  });
+
   it("fallback : si claude crash → crée un job par défaut, ne perd pas le message", async () => {
     process.env.BOBY_CLAUDE_BIN = "/nonexistent/claude";
     const { client, sent } = makeMockClient();
