@@ -117,6 +117,7 @@ import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerSkillsRoutes } from "./routes/skills.ts";
 import { rescanSkills } from "./skills/scan.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
+import { auditWorkOrderPolicy } from "./policy/workorder_audit.ts";
 import { registerCodexConnectionRoutes } from "./connectors/codex_connection_routes.ts";
 import { registerCliHooksRoutes } from "./cli_hooks/routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
@@ -2432,6 +2433,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
       log("event", { workOrder: id, decision });
       insertAuditEvent("workorder.decision", "user", { workOrderId: id, decision });
+      // Consultatif, gate workorder.policy.enabled (OFF par défaut) : audite le
+      // verdict du Policy Engine sans jamais modifier la décision humaine.
+      if (decision === "approved") auditWorkOrderPolicy(id);
       const response = { ok: true };
       completeIdempotency(idem.key, response, 200);
       return response;
