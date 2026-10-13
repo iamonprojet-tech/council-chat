@@ -27,7 +27,9 @@ export type McpServerId =
   // v0.97 — Browser Agent (Stagehand + Browserbase, sémantique)
   | "browser_agent"
   // Spec 006 — questions à l'humain (aucun effet externe : Telegram + cockpit)
-  | "ask_human";
+  | "ask_human"
+  // Spec 009 — bibliothèque de skills (local, lecture + écriture gatée)
+  | "skills_local";
 
 export interface ToolSpec {
   /** Identifiant du tool, ex: "tavily.search". */

@@ -43,6 +43,8 @@ import { NpmLocalAdapter } from "./adapters/npm_local.ts";
 import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
 import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
 import { AskHumanAdapter } from "./adapters/ask_human.ts";
+import { SkillsLocalAdapter } from "./adapters/skills_local.ts";
+import { runInGatewayCallContext } from "./call_context.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
 import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/callable.ts";
 import { listMcpExternalServers, listReadyMcpExternalServerIds, toMcpExternalServerId } from "../external/registry_table.ts";
@@ -265,6 +267,9 @@ ADAPTERS.set("browser_agent" as McpServerId, new BrowserAgentAdapter());
 ADAPTERS.set("e2b_sandbox" as McpServerId, new E2BSandboxAdapter());
 // Spec 006 — questions à l'humain (gaté par le réglage ask_human.enabled).
 ADAPTERS.set("ask_human", new AskHumanAdapter());
+// Spec 009 — bibliothèque de skills : skills.list/view (lecture) + skills.create/edit
+// (gate skills.agent_write.enabled, requires_confirm, toujours en draft).
+ADAPTERS.set("skills_local", new SkillsLocalAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
@@ -443,7 +448,12 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   let result: ToolCallResult;
   effectStarted = true;
   try {
-    result = await adapter.call(req.tool, callArgs);
+    // Spec 009 — le contexte d'appel (conversation) est exposé aux adapters via un
+    // AsyncLocalStorage, sans changer le contrat ToolAdapter.
+    result = await runInGatewayCallContext(
+      { conversationId: req.conversationId, server: serverName, tool: req.tool },
+      () => adapter.call(req.tool, callArgs),
+    );
   } catch (err) {
     result = { ok: false, error: `adapter exception: ${(err as Error).message}` };
   }
