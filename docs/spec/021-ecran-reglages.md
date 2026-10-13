@@ -41,6 +41,10 @@ une phrase d'explication, son état, et une confirmation pour celles qui sont à
 - **Chirurgie** : un module serveur `src/server/features/` (catalogue + route), une
   fonction `isDaemonRunning()` dans `autonomy/daemon.ts`, un composant web
   `FeatureSettings.tsx` monté dans `SettingsPanel`, une lib pure `web/lib/feature_settings.ts`.
+- **Dépendances réelles** (revue Codex) : « Projets depuis Telegram » lançait le moteur sans
+  vérifier `engine.enabled` ; `telegram/conversational.ts` exige désormais les deux, comme
+  l'écran l'annonce. `useDrawerFocus` laisse Échap et Tab à une modale ouverte dans le tiroir
+  (sinon Échap sur la confirmation fermait tout le tiroir).
 
 ## Réglages exposés
 
@@ -84,6 +88,9 @@ une phrase d'explication, son état, et une confirmation pour celles qui sont à
       POST sans changement → `changed:false`, pas d'audit ; démon : `restart_pending`.
 - [ ] `web/lib/feature_settings.test.ts` : regroupement, besoin de confirmation, message de
       dépendance et de redémarrage.
+- [ ] `telegram/conversational.test.ts` : `engine.telegram` ON et `engine.enabled` absent →
+      pipeline legacy, jamais le moteur.
+- [ ] e2e tiroir historique : Échap sur la confirmation ne ferme que la confirmation.
 - [ ] e2e : la section Fonctions s'affiche, un interrupteur essentiel bascule, un avancé
       demande confirmation (Annuler n'écrit rien, Confirmer écrit).
 - [ ] `npm run check` vert ; couverture des lignes ajoutées ≥ 80 % ;

@@ -61,4 +61,28 @@ describe("Réglages — Fonctions", () => {
       await ctx.close();
     }
   });
+
+  it("tiroir historique : Échap ferme la confirmation, pas le tiroir (finding Codex P2)", async () => {
+    const { ctx, page } = await harness.newPage({ path: "/?ui=legacy", readySelector: ".cc-shell" });
+    try {
+      await page.getByRole("button", { name: "Paramètres", exact: true }).click();
+      const drawer = page.getByRole("dialog", { name: "Réglages" });
+      await drawer.waitFor({ timeout: 20_000 });
+      await drawer.getByRole("switch", { name: "Mode cyber", exact: true }).click();
+      const confirm = page.getByRole("dialog", { name: "Allumer « Mode cyber » ?" });
+      await confirm.getByRole("button", { name: "Annuler" }).waitFor();
+      await page.waitForFunction(() => document.activeElement?.closest(".boby-dialog") !== null);
+      await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(() => document.activeElement?.closest(".boby-dialog") !== null), true,
+        "Tab reste dans la confirmation");
+      await page.keyboard.press("Escape");
+      assert.equal(await confirm.count(), 0);
+      assert.equal(await drawer.count(), 1, "le tiroir reste ouvert");
+      assert.equal(await serverState(page, "cyber_mode.enabled"), false);
+      await page.keyboard.press("Escape");
+      assert.equal(await drawer.count(), 0, "un second Échap ferme le tiroir");
+    } finally {
+      await ctx.close();
+    }
+  });
 });
