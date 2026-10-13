@@ -5554,3 +5554,10 @@ production sans sauvegarde.
 - `docs/spec/019-packs-metier-bots-outils.md` : catalogue d'outils unique et « ajouter un outil en un geste » (lecture d'abord), packs métier (ingénieur, commerçant, créatif), six bots sous courtier d'effets, fabrique de bots avec simulation sans effet, « Ma journée », tâches répétées, mémoire d'entreprise, outils boby natifs ; ordre de livraison en trois tranches ; 13 questions fermées (m1 à m13).
 - `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` : vision au §0 et §1, bloc 4-F et rang de la 019 (après 015, courtier d'effets et 010), jalons §5, risque §12, questions §13, journal §14.7.
 - Constat code : trois catalogues d'outils concurrents à fusionner ; `test_mode` de la boucle agentique saute les confirmations, donc inutilisable pour simuler un bot.
+
+## Session 13-octobre (nuit, suite) : décisions de Bibi sur la spec 019, petite IA embarquée
+
+- Avis Codex sur les 13 questions de la spec 019 (4 OUI, 9 MODIFIER) ; Bibi valide toutes les corrections (« go »). OUI tels quels : banque et caisse en lecture seule, aucune donnée de carte même dans les messages et journaux, signature par prestataire avec dossier de preuve, voix en dernier.
+- Corrections appliquées : règle permanente = autorisation à usage unique dérivée par le courtier ; aucun bot n'envoie seul avant les règles permanentes ; factures émises et reçues par la plateforme agréée du client avec suivi des rejets ; mini-site hébergé en option payante ; place de marché soumise à qualification des éditeurs ; tranche 1 conditionnée à des prérequis prouvés et à un pilote identifié, GitHub/git et « Ma journée » d'abord ; ancienne formule de principe des éditions retirée.
+- Priorité : vendre d'abord le parcours ingénieur complet (PR qui demande une intervention, approbation, preuve), mesuré avant les outils natifs.
+- Plan v3.3 (§4-G) : petite IA embarquée, candidat Gemma 4 E2B (Apache 2.0), Qwen3.5-4B en concurrent, modèle remplaçable, aucune sortie Claude/GPT/Codex dans l'entraînement ; spec 020 après la mise à jour de la documentation.
