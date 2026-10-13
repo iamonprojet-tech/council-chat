@@ -58,6 +58,10 @@ test("401 sans session sur toutes les routes", async () => {
 });
 
 test("rescan crée les nouveaux fichiers en draft (created_by user) et GET liste avec settings", async () => {
+  // Le dossier de skills est partagé par les fichiers de test du même dossier : la
+  // bibliothèque fournie (bundled.ts) peut déjà y avoir été copiée par un démarrage
+  // d'app. Un premier balayage absorbe l'existant pour ne compter que nos fichiers.
+  await post("/api/skills/rescan");
   seedFile("route-a", "---\nname: route-a\ndescription: A\nalwaysApply: true\n---\nCorps A\n");
   seedFile("route-bad", "---\nname: route-bad\n---\nsans description\n");
   const scan = await post("/api/skills/rescan");
