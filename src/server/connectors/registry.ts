@@ -7,6 +7,7 @@ import { db, getSetting, setSetting } from "../db.ts";
 import { getBreakerState, resetBreaker } from "../health/circuit_breaker.ts";
 import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
+import { AUTH_FAILURE_RE } from "./user_messages.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { advanceCodexAuthEpoch, codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
@@ -481,7 +482,7 @@ function preflightHealth(result: HealthStatus): HealthStatus {
 
 export function failedInference(preflight: HealthStatus, error: unknown, timedOut: boolean): HealthStatus {
   const message = error instanceof Error ? error.message : String(error);
-  const authFailed = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b/iu.test(message);
+  const authFailed = AUTH_FAILURE_RE.test(message);
   return {
     ok: false,
     available: preflight.available !== false,

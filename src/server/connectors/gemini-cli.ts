@@ -29,6 +29,7 @@ import type {
 } from "./types.ts";
 import { runCli, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { cliMissingDetail } from "./user_messages.ts";
 
 // `agy` est dans ~/.local/bin (ajouté au PATH par safeEnv). Override via GEMINI_CLI.
 const CLI = process.env.GEMINI_CLI || "agy";
@@ -166,7 +167,7 @@ export class GeminiCliConnector implements Connector {
     try {
       res = await runCli(CLI, ["--version"], { timeoutMs: 8000, env: childEnv });
     } catch {
-      return { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+      return { ok: false, detail: cliMissingDetail(this.displayName, CLI) };
     }
     if (res.code !== 0) {
       return { ok: false, detail: `CLI \`${CLI}\` introuvable ou en erreur.` };

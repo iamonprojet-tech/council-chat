@@ -21,6 +21,7 @@ import type {
 } from "./types.ts";
 import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { cliMissingDetail } from "./user_messages.ts";
 
 const CLI = process.env.GROK_CLI || "grok";
 export const DEFAULT_GROK_MODEL = "grok-4.6";
@@ -127,6 +128,6 @@ export class GrokApiConnector implements Connector {
     const ok = await cliAvailable(CLI);
     return ok
       ? { ok: true, detail: `CLI \`${CLI}\` disponible (${CLI_MODEL}, abonnement xAI, reasoning ${REASONING}).` }
-      : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+      : { ok: false, detail: cliMissingDetail(this.displayName, CLI) };
   }
 }

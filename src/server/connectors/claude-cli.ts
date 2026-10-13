@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
+import { cliMissingDetail } from "./user_messages.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
 // Modèle épinglé : sans `--model`, le CLI claude prenait son défaut (Sonnet) →
@@ -44,6 +45,17 @@ export function buildClaudeCliArgs(contextPath?: string, settingsPath?: string):
   // Spec 008 — fichier `--settings` par run (hooks + statusLine), seulement si le pont est ON.
   if (settingsPath) args.push("--settings", settingsPath);
   return args;
+}
+
+/**
+ * Erreur d'un événement `result` en échec. Seule la déconnexion est conservée
+ * (« Not logged in · Please run /login ») pour que la santé la reconnaisse ;
+ * tout autre texte du fournisseur reste hors du message.
+ */
+export function claudeResultError(ev: { result?: unknown }): Error {
+  return typeof ev.result === "string" && /not logged in/iu.test(ev.result)
+    ? new Error("claude: not logged in")
+    : new Error("claude a renvoyé une erreur applicative");
 }
 
 export class ClaudeCliConnector implements Connector {
@@ -109,7 +121,7 @@ export class ClaudeCliConnector implements Connector {
         }
       } else if (ev.type === "result") {
         hooks?.observeOutputLine(t);
-        if (ev.is_error) throw new Error("claude a renvoyé une erreur applicative");
+        if (ev.is_error) throw claudeResultError(ev);
         if (typeof ev.result === "string") resultFallback = ev.result;
       }
     };
@@ -143,6 +155,6 @@ export class ClaudeCliConnector implements Connector {
     const ok = await cliAvailable(CLI);
     return ok
       ? { ok: true, detail: `CLI \`${CLI}\` disponible.` }
-      : { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+      : { ok: false, detail: cliMissingDetail(this.displayName, CLI) };
   }
 }

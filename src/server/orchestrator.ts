@@ -26,6 +26,7 @@ import {
   markConnectorInferenceSuccess,
   setCooldown,
 } from "./connectors/registry.ts";
+import { explainConnectorError } from "./connectors/user_messages.ts";
 import {
   CooldownError,
   type AskRequest,
@@ -505,13 +506,13 @@ async function runConnector(
     // au state ni aux compteurs.
     if (err instanceof ConnectorAdmissionError) releaseProbeInFlight(c.id);
     else { recordFailure(c.id, err); markConnectorInferenceFailure(c, err); }
-    const emsg = `⚠️ Erreur ${c.displayName} : ${
-      err instanceof Error ? err.message : String(err)
-    }`;
+    // L'utilisateur lit quoi faire ; la cause brute ne va qu'au journal.
+    const raw = err instanceof Error ? err.message : String(err);
+    const emsg = `⚠️ ${err instanceof ConnectorAdmissionError ? `Erreur ${c.displayName} : ${raw}` : explainConnectorError(c, err)}`;
     updateMessage(msg.id, { content: emsg, status: "error" });
     emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
     emit({ type: "message.done", messageId: msg.id, status: "error" });
-    log("error", { connector: c.id, error: emsg });
+    log("error", { connector: c.id, error: `⚠️ Erreur ${c.displayName} : ${raw}` });
     return { ...msg, content: emsg, status: "error" };
   }
 }
