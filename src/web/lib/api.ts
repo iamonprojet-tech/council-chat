@@ -166,6 +166,12 @@ export const api = {
       `/api/conversations/${id}/summarize-restart`,
       {},
     ),
+  /** Spec 005 — « Repartir d'ici » : copie le fil jusqu'au message inclus dans une conversation neuve. */
+  forkConversation: (id: string, messageId: string) =>
+    jpost<{ ok: boolean; error?: string; conversation?: Conversation; copied?: number }>(
+      `/api/conversations/${id}/fork`,
+      { messageId },
+    ),
 
   listProjects: () =>
     jget<{

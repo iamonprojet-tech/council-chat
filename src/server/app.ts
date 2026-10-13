@@ -1885,6 +1885,65 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.send({ ok: true, conversation: suite, message: amorce });
   });
 
+  // Spec 005 — « Repartir d'ici » : nouvelle conversation qui reprend le fil
+  // jusqu'au message visé (inclus). Copie, pas d'arbre : l'origine reste intacte.
+  app.post("/api/conversations/:id/fork", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const conv = getConversation(id);
+    if (!conv) return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+    const { messageId } = (req.body ?? {}) as { messageId?: unknown };
+    if (typeof messageId !== "string" || messageId.length === 0) {
+      return reply.code(400).send({ ok: false, error: "messageId requis" });
+    }
+    const source = listMessages(id);
+    const cut = source.findIndex((m) => m.id === messageId);
+    if (cut < 0) {
+      return reply.code(400).send({ ok: false, error: "Ce message n'appartient pas à la conversation" });
+    }
+
+    const variante = createConversation(
+      `${conv.title} — variante`,
+      conv.mode as "direct" | "group" | "debate" | "discussion",
+      conv.project_id ?? null,
+    );
+    if (conv.context_path) {
+      updateConversation(variante.id, { contextPath: conv.context_path });
+    }
+    for (const m of source.slice(0, cut + 1)) {
+      // Findings Codex : (1) `meta.workflow_id` garderait des boutons actifs sur le
+      // workflow de la conversation source → retiré de la copie ; (2) seuls les
+      // statuts transitoires deviennent `done`, un message `error` reste `error`
+      // (l'orchestrateur et les ordres de travail ne retiennent que les `done`).
+      const meta: Record<string, unknown> = { ...(m.meta ?? {}) };
+      delete meta.workflow_id;
+      insertMessage({
+        conversation_id: variante.id,
+        role: m.role,
+        author_id: m.author_id,
+        author_name: m.author_name,
+        tier: m.tier,
+        round: m.round,
+        content: m.content,
+        status: m.status === "streaming" || m.status === "pending" ? "done" : m.status,
+        meta,
+        thinking: m.thinking,
+      });
+    }
+    insertAuditEvent("conversation.fork", "user", {
+      from: id,
+      to: variante.id,
+      message_id: messageId,
+      copied: cut + 1,
+    });
+    return reply.send({
+      ok: true,
+      // Relue après la pose du contexte : l'objet de createConversation ne le porte pas.
+      conversation: getConversation(variante.id) ?? variante,
+      copied: cut + 1,
+      from: { conversationId: id, messageId },
+    });
+  });
+
   app.get("/api/conversations/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const conv = getConversation(id);

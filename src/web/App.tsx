@@ -692,6 +692,21 @@ export function App(): React.ReactElement {
     pushAlert("Nouvelle conversation démarrée à partir du résumé de la précédente.");
   };
 
+  // Spec 005 — « Repartir d'ici » : variante qui reprend le fil jusqu'au message choisi.
+  const forkFromMessage = async (messageId: string): Promise<void> => {
+    if (!conversationId) return;
+    const r = await api.forkConversation(conversationId, messageId);
+    if (!r.ok || !r.conversation) {
+      pushAlert(r.error ?? "Impossible de repartir d'ici.");
+      return;
+    }
+    await reloadConversations();
+    await handleSelectConversation(r.conversation.id);
+    setActiveNav("chats");
+    setComposerFocusSignal((n) => n + 1);
+    pushAlert(`Variante ouverte : ${r.copied ?? 0} message(s) repris, l'original est intact.`);
+  };
+
   // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
   // Best-effort : un brouillon non sauvé ne doit jamais casser la saisie.
   const saveWorkOrderDraft = (draft: { projectPath: string; executor: string }): void => {
@@ -1137,6 +1152,7 @@ export function App(): React.ReactElement {
           tokenCount={tokenCount}
           contextBudgetChars={settings?.contextBudget?.[mode]}
           onSummarizeRestart={() => void summarizeAndRestart()}
+          onForkMessage={(id) => void forkFromMessage(id)}
           sessionCost={sessionCost}
           wsConnected={connected}
           activityEvents={activityEvents}
