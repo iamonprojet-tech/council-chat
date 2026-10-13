@@ -15,7 +15,10 @@ process.env.NODE_ENV = "test";
 
 const { db, listAuditEvents } = await import("../db.ts");
 const { isAutonomyHalted, setAutonomyHalt } = await import("../autonomy/halt.ts");
-const { handleUpdate } = await import("./handlers.ts");
+const { handleUpdate, setBotUsername } = await import("./handlers.ts");
+const { createConversation } = await import("../db.ts");
+const { askQuestion, getQuestion } = await import("../questions/store.ts");
+const { attachTelegramMessage } = await import("./approvals.ts");
 
 const sent: string[] = [];
 const client = {
@@ -95,6 +98,39 @@ describe("Telegram /halt et /resume", () => {
     await handleUpdate(textUpdate("/resume", 42), client);
     assert.equal(isAutonomyHalted(), false);
     assert.equal(sent.at(-1), "Usage : /resume <id complet ou préfixe unique>");
+  });
+
+  it("/halt envoyé en réponse à une question pose le halt, sans répondre à la question", async () => {
+    const conversation = createConversation("halt-reply", "direct");
+    const asked = askQuestion({ conversationId: conversation.id, question: "On continue ?" });
+    assert.ok(asked.ok);
+    attachTelegramMessage(asked.question.id, 777, 4242);
+    const update = textUpdate("/halt", 42);
+    (update.message as Record<string, unknown>).reply_to_message = {
+      message_id: 4242,
+      date: Math.floor(Date.now() / 1000),
+      chat: { id: 777, type: "private" },
+      text: "Question de boby",
+    };
+    await handleUpdate(update, client);
+    assert.equal(isAutonomyHalted(), true);
+    assert.equal(getQuestion(asked.question.id)?.status, "pending");
+  });
+
+  it("accepte la forme adressée à ce bot, ignore celle d'un autre bot", async () => {
+    setBotUsername("boby_bot");
+    try {
+      await handleUpdate(textUpdate("/halt@other_bot", 42), client);
+      assert.equal(isAutonomyHalted(), false);
+
+      await handleUpdate(textUpdate("/halt@Boby_Bot", 42), client);
+      assert.equal(isAutonomyHalted(), true);
+
+      await handleUpdate(textUpdate("/resume@boby_bot", 42), client);
+      assert.equal(isAutonomyHalted(), false);
+    } finally {
+      setBotUsername(null);
+    }
   });
 
   it("liste /halt et /resume dans l'aide", async () => {

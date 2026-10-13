@@ -18,11 +18,17 @@ export function AutonomyHaltButton(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
+  // L'état peut changer ailleurs (Telegram, autre onglet) : relu au montage,
+  // toutes les 30 s et juste avant d'ouvrir la confirmation.
+  const refresh = (): Promise<void> => api.autonomyStatus().then(
+    (r) => { if (typeof r.halted === "boolean") setHalted(r.halted); },
+    () => undefined,
+  );
+
   useEffect(() => {
-    void api.autonomyStatus().then(
-      (r) => { if (typeof r.halted === "boolean") setHalted(r.halted); },
-      () => undefined,
-    );
+    void refresh();
+    const timer = setInterval(() => { void refresh(); }, 30_000);
+    return () => clearInterval(timer);
   }, []);
 
   const confirm = async (): Promise<void> => {
@@ -47,7 +53,7 @@ export function AutonomyHaltButton(): React.ReactElement {
         ref={buttonRef}
         type="button"
         className={`bclaude__icon-btn bclaude__halt-btn${halted ? " bclaude__halt-btn--on" : ""}`}
-        onClick={() => { setError(null); setConfirming(true); }}
+        onClick={() => { setError(null); void refresh().then(() => setConfirming(true)); }}
         title={label}
         aria-label={label}
         aria-pressed={halted === true}

@@ -72,6 +72,22 @@ export function setActiveRunCountProvider(fn: () => number): void {
 
 const BOOT_TS = Date.now();
 
+/** @username du bot (getMe au démarrage) : reconnaît « /halt@<bot> » en groupe. */
+let botUsername: string | null = null;
+export function setBotUsername(username: string | null): void {
+  botUsername = username;
+}
+
+/**
+ * Commande seule, suffixe « @<bot> » retiré s'il désigne CE bot. Une commande
+ * adressée à un autre bot est rendue telle quelle (donc non reconnue).
+ */
+function commandForThisBot(text: string): string {
+  const match = /^(\/[a-z]+)@(\w+)$/i.exec(text);
+  if (!match) return text;
+  return botUsername && match[2]!.toLowerCase() === botUsername.toLowerCase() ? match[1]! : text;
+}
+
 export async function handleUpdate(
   update: TelegramUpdate,
   client: TelegramClient,
@@ -104,6 +120,33 @@ async function handleMessage(
     text_len: text.length,
     command: text.startsWith("/") ? text.split(/\s+/)[0] : null,
   });
+
+  // Kill switch global d'autonomie (autonomy/halt.ts). Décision de l'acteur :
+  // même contrôle que les approbations ; setAutonomyHalt audite la pose et la
+  // levée. « /resume » seul ne lève le halt que s'il est posé : sinon il garde
+  // son sens de reprise de job (rappel d'usage).
+  // Traité AVANT les réponses aux questions : un /halt envoyé en reply à une
+  // question doit arrêter, pas devenir la réponse.
+  const command = commandForThisBot(text);
+  const isHaltCommand = command === "/halt";
+  const isResumeHalt = command === "/resume" && isAutonomyHalted();
+  if (isHaltCommand || isResumeHalt) {
+    if (
+      !msg.from ||
+      !isApprovalActorAllowed({ chatType: msg.chat.type, userId: msg.from.id, chatId })
+    ) {
+      await client.sendMessage({ chat_id: chatId, text: "Commande non autorisée." });
+      return;
+    }
+    setAutonomyHalt(isHaltCommand, `telegram:${msg.from.id}`);
+    await client.sendMessage({
+      chat_id: chatId,
+      text: isHaltCommand
+        ? "Autonomie suspendue : aucun nouveau run autonome ne démarre. /resume pour lever."
+        : "Autonomie rétablie.",
+    });
+    return;
+  }
 
   // Spec 006 — réponse à une question de boby : seulement en reply au message
   // de la question ; sinon le texte suit le flux conversationnel inchangé.
@@ -210,30 +253,6 @@ async function handleMessage(
     await client.sendMessage({
       chat_id: chatId,
       text: lines.length ? lines.join("\n") : "Aucun job trouvé.",
-    });
-    return;
-  }
-
-  // Kill switch global d'autonomie (autonomy/halt.ts). Décision de l'acteur :
-  // même contrôle que les approbations ; setAutonomyHalt audite la pose et la
-  // levée. « /resume » seul ne lève le halt que s'il est posé : sinon il garde
-  // son sens de reprise de job (rappel d'usage).
-  const isHaltCommand = text === "/halt";
-  const isResumeHalt = text === "/resume" && isAutonomyHalted();
-  if (isHaltCommand || isResumeHalt) {
-    if (
-      !msg.from ||
-      !isApprovalActorAllowed({ chatType: msg.chat.type, userId: msg.from.id, chatId })
-    ) {
-      await client.sendMessage({ chat_id: chatId, text: "Commande non autorisée." });
-      return;
-    }
-    setAutonomyHalt(isHaltCommand, `telegram:${msg.from.id}`);
-    await client.sendMessage({
-      chat_id: chatId,
-      text: isHaltCommand
-        ? "Autonomie suspendue : aucun nouveau run autonome ne démarre. /resume pour lever."
-        : "Autonomie rétablie.",
     });
     return;
   }

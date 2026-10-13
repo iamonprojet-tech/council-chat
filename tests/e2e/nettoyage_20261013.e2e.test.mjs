@@ -60,6 +60,34 @@ describe("arrêt d'urgence de l'autonomie", () => {
     }
   });
 
+  it("se resynchronise sur l'état serveur modifié ailleurs (Telegram, autre onglet)", async () => {
+    const { ctx, page } = await harness.newPage();
+    const setHalt = (halt) => page.evaluate(async (value) => {
+      await fetch("/api/autonomy/halt", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ halt: value }),
+      });
+    }, halt);
+    try {
+      const stop = page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" });
+      await stop.waitFor({ timeout: 20_000 });
+      // Posé ailleurs : le clic relit l'état et propose de LEVER l'arrêt.
+      await setHalt(true);
+      await stop.click();
+      const lift = page.getByRole("dialog", { name: "Lever l'arrêt d'urgence ?" });
+      await lift.waitFor({ timeout: 10_000 });
+      await lift.getByRole("button", { name: "Annuler" }).click();
+      // Levé ailleurs : le clic relit l'état et propose de nouveau l'arrêt.
+      await setHalt(false);
+      await page.getByRole("button", { name: "Autonomie suspendue — lever l'arrêt d'urgence" }).click();
+      await page.getByRole("dialog", { name: "Arrêt d'urgence ?" }).waitFor({ timeout: 10_000 });
+    } finally {
+      await setHalt(false);
+      await ctx.close();
+    }
+  });
+
   it("affiche l'échec serveur dans le dialogue sans fermer", async () => {
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (target) => {
