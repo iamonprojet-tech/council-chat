@@ -12,6 +12,7 @@ import type {
 } from "./types.ts";
 import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { cliMissingDetail } from "./user_messages.ts";
 import { codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
@@ -145,7 +146,7 @@ export class CodexCliConnector implements Connector {
 
   async healthCheck(): Promise<HealthStatus> {
     const installed = await cliAvailable(CLI);
-    if (!installed) return { ok: false, detail: `CLI \`${CLI}\` introuvable dans le PATH.` };
+    if (!installed) return { ok: false, detail: cliMissingDetail(this.displayName, CLI) };
     try {
       const login = await runCli(CLI, ["login", "status"], {
         timeoutMs: 8_000,

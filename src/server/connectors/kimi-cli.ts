@@ -18,6 +18,7 @@ import type {
 } from "./types.ts";
 import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { cliMissingDetail } from "./user_messages.ts";
 
 const CLI = process.env.KIMI_CLI || "kimi";
 // Modèle épinglé : sans `-m`, kimi suit `default_model` de ~/.kimi/config.toml
@@ -177,7 +178,7 @@ export class KimiCliConnector implements Connector {
         }
       : {
           ok: false,
-          detail: `CLI \`${CLI}\` introuvable. Installer : uv tool install kimi-cli`,
+          detail: cliMissingDetail(this.displayName, CLI),
         };
   }
 }
