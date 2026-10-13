@@ -105,6 +105,20 @@ de l'époque ; ce tableau-ci les rejuge tous avec les critères finaux.
 - `tdd`, run 2 SANS : le modèle a écrit le test avant le code sans la skill. C'est la skill
   dont l'apport mesuré est le plus faible sur ce scénario (2/3 contre 1/3).
 
+### Run 5 (après la revue Codex)
+
+La revue Codex a demandé deux corrections de procédure : `code-review` couvre aussi le travail
+non commité (merge-base contre répertoire de travail, fichiers non suivis), et `implement-spec`
+/ `triage` ne proposent plus au modèle un `$nom` qu'il ne peut pas déclencher (un `$` n'est lu
+que dans le message de l'utilisateur). Les trois skills modifiées ont été réévaluées
+(`--only code-review,implement-spec,triage`, dossier `2026-10-13-haiku-run5-apres-revue`) :
+
+| Skill | Avec skill | Sans skill |
+|---|---|---|
+| `code-review` | réussi | échec |
+| `implement-spec` | réussi | échec |
+| `triage` | réussi | échec |
+
 ## 3. Bout en bout dans boby lancé localement
 
 ```bash

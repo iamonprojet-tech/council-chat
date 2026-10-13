@@ -10,7 +10,7 @@ metadata:
   author: Matt Pocock
   copyright: Copyright (c) 2026 Matt Pocock
   license: MIT (voir THIRD_PARTY_NOTICES.md)
-  adaptation: "traduction française ; AGENT-BRIEF.md et OUT-OF-SCOPE.md intégrés en fin de skill, exemples longs omis (boby n'injecte pas les fichiers annexes) ; outil Skill remplacé par la skill boby grilling (domain-modeling et /setup-matt-pocock-skills non importées) ; noms canoniques des rôles conservés en anglais (ce sont des labels)"
+  adaptation: "traduction française ; AGENT-BRIEF.md et OUT-OF-SCOPE.md intégrés en fin de skill, exemples longs omis (boby n'injecte pas les fichiers annexes) ; outil Skill remplacé par la skill boby grilling (domain-modeling et /setup-matt-pocock-skills non importées) ; noms canoniques des rôles conservés en anglais (ce sont des labels) ; sans skills.view, l'utilisateur joint $grilling lui-même (revue Codex)"
 ---
 
 # Triage
@@ -77,7 +77,7 @@ Montre les comptes et un résumé d'une ligne par élément. Laisse le mainteneu
 
 3. **Vérifier l'affirmation.** Avant tout interrogatoire, vérifie que l'affirmation tient. Pour un bug, reproduis-le à partir des étapes du rapporteur. Pour une PR, confirme que le diff fait ce qu'il prétend : récupère-la, lance les tests ou commandes pertinents. Rapporte ce qui s'est passé : confirmé (avec le chemin de code), échoué, ou détails insuffisants (signal fort de `needs-info`). Une vérification confirmée rend le brief d'agent bien plus solide.
 
-4. **Interroger (si besoin).** Si la demande doit être étoffée, applique la skill boby `grilling` (outil `skills.view` avec `{"name": "grilling"}`, ou invocation `$grilling`) et mets la demande en forme un tour de questions à la fois, en affinant les termes métier et en mettant à jour `GLOSSARY.md` et les ADR au fil des décisions.
+4. **Interroger (si besoin).** Si la demande doit être étoffée, applique la skill boby `grilling` (lue par l'outil `skills.view` avec `{"name": "grilling"}`, ou présente dans tes procédures si l'utilisateur a tapé `$grilling` ; sinon, demande-lui de répondre avec `$grilling` en tête de message, un `$` n'étant lu que dans son message) et mets la demande en forme un tour de questions à la fois, en affinant les termes métier et en mettant à jour `GLOSSARY.md` et les ADR au fil des décisions.
 
 5. **Appliquer l'issue :**
    - `ready-for-agent` : publie un commentaire de brief d'agent (voir « Brief d'agent »).

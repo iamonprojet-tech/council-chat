@@ -10,7 +10,7 @@ metadata:
   author: Matt Pocock
   copyright: Copyright (c) 2026 Matt Pocock
   license: MIT (voir THIRD_PARTY_NOTICES.md)
-  adaptation: "traduction française ; /setup-matt-pocock-skills (non importée) remplacé par une demande à l'utilisateur ; repli séquentiel sans sous-agents ; AGENTS.md ajouté aux sources de standards ; un diff collé dans le message fait foi (salon sans git)"
+  adaptation: "traduction française ; /setup-matt-pocock-skills (non importée) remplacé par une demande à l'utilisateur ; repli séquentiel sans sous-agents ; AGENTS.md ajouté aux sources de standards ; un diff collé dans le message fait foi (salon sans git) ; travail non commité : merge-base contre répertoire de travail + fichiers non suivis (revue Codex)"
 ---
 
 Revue à deux axes du diff entre `HEAD` et un point fixe fourni par l'utilisateur :
@@ -28,7 +28,7 @@ Le tracker d'issues du projet devrait t'avoir été indiqué (contexte du projet
 
 Le point fixe est ce que l'utilisateur a désigné (un SHA de commit, un nom de branche, un tag, `main`, `HEAD~5`, etc.). S'il n'en a pas donné, demande-le.
 
-Fixe une fois pour toutes la commande de diff : `git diff <point-fixe>...HEAD` (trois points, pour comparer à la merge-base). Note aussi la liste des commits via `git log <point-fixe>..HEAD --oneline`.
+Fixe une fois pour toutes la commande de diff : `git diff <point-fixe>...HEAD` (trois points, pour comparer à la merge-base). Note aussi la liste des commits via `git log <point-fixe>..HEAD --oneline`. Pour un travail en cours non commité, ce diff l'ignore : compare alors la merge-base au répertoire de travail, `git diff $(git merge-base <point-fixe> HEAD)` (modifications indexées et non indexées), et ajoute les fichiers non suivis listés par `git status --porcelain`.
 
 Avant d'aller plus loin, vérifie que le point fixe se résout (`git rev-parse <point-fixe>`) et que le diff n'est pas vide. Une mauvaise référence ou un diff vide doit échouer ici, pas dans deux sous-agents parallèles. Si l'utilisateur a collé le diff directement dans son message, c'est ce diff qui fait foi.
 
