@@ -1,6 +1,8 @@
 # 019 : Packs métier, bots et outils boby
 
-- **Statut** : draft (spec seule, code à venir après revue et après les prérequis ci-dessous)
+- **Statut** : draft (spec seule, code à venir après revue et après les prérequis ci-dessous) ;
+  décisions de Bibi du 13 octobre 2026 sur les 13 questions appliquées, avec les corrections
+  de l'avis Codex du même jour (dernière section)
 - **Auteur** : mandat Bibi (vision du 13 octobre 2026, soir : « boby, logiciel de base pour
   travailler, pour tous les métiers »)
 - **Date** : 2026-10-13
@@ -30,15 +32,23 @@ tout se pilote du même écran, avec la même interface pour les bots.**
 
 - Pas de place de marché de partenaires dans cette spec (point 7 de la vision) : repoussée
   après GO-autonome, avec une spec dédiée ; seule la forme déclarative des packs la prépare.
+  Un pack sans code peut tout de même injecter des instructions dangereuses (texte de skill,
+  modèle de document) : la spec dédiée devra définir la qualification des éditeurs, les
+  versions signées, la révocation d'un pack publié, les permissions demandées par un pack et
+  le contrôle de ses instructions avant installation (décision m12).
 - Pas de code dans un pack : un pack est un manifeste déclaratif plus des fichiers texte
   (skills, modèles de documents). Aucun script, aucun paquet npm, aucun serveur MCP local
   lancé par un pack (l'auto-install npm de la gateway reste coupé,
   `BOBY_GATEWAY_AUTO_INSTALL_ENABLED`, `mcp/gateway/install.ts:224`).
 - Pas d'écriture bancaire ni d'écriture de caisse : aucun virement, prélèvement, remboursement
-  ou annulation de vente initié par boby. Lecture seule, sans exception, jusqu'à une décision
-  ultérieure de Bibi postérieure au GO-autonome.
+  ou annulation de vente initié par boby. Lecture seule, sans exception. Le GO-autonome
+  n'autorise jamais l'écriture automatiquement : toute écriture bancaire ou de caisse exigerait
+  une nouvelle décision spécifique de Bibi (décision m2).
 - boby ne détient jamais de fonds ni de données de carte : les paiements passent par le lien ou
-  le module du prestataire du client (Stripe, SumUp, etc.).
+  le module du prestataire du client (Stripe, SumUp, etc.). L'exclusion des données de carte
+  vaut aussi pour les conversations, les pièces jointes et les journaux, pas seulement pour le
+  formulaire de paiement : une donnée de carte reçue dans un message ou un fichier n'est ni
+  conservée, ni journalisée, ni transmise à une IA (décision m7).
 - boby ne devient ni plateforme agréée de facturation électronique, ni établissement de
   paiement, ni prestataire de services d'information sur les comptes, ni prestataire de
   services de confiance (signature) : il se branche sur des prestataires qui le sont.
@@ -48,7 +58,9 @@ tout se pilote du même écran, avec la même interface pour les bots.**
 - Pas de prospection sortante non sollicitée : ni appels téléphoniques sortants de prospection,
   ni courriels de prospection vers des particuliers sans consentement.
 - Pas d'assistant généraliste sur WhatsApp : seuls des usages accessoires à l'activité du
-  client (réponses clients, rendez-vous, suivi de commande), conformément à la politique Meta.
+  client (réponses clients, rendez-vous, suivi de commande), uniquement par l'API officielle de
+  Meta (WhatsApp Business Platform, Cloud API). C'est une limite produit, maintenue même là où
+  les conditions Meta prévoient des exceptions géographiques (§Risques, décision m6).
 - Pas de multi-entreprise : une instance boby sert une entreprise ; les sièges relèvent de la
   spec 014.
 - Pas de réécriture des catalogues existants dans la tranche 1 : ils sont lus et fusionnés
@@ -69,6 +81,27 @@ tout se pilote du même écran, avec la même interface pour les bots.**
   liée aux arguments signés HMAC, TTL 15 min, à usage unique
   (`mcp/gateway/human_confirm.ts`). Cette spec n'ajoute aucune exception à ce chemin : les
   « règles permanentes » (ci-dessous) sont un objet d'approbation borné, jamais un contournement.
+- **Écritures externes, sans exception de vocabulaire** : une réponse envoyée automatiquement,
+  un brouillon déposé chez l'éditeur (brouillon Gmail, facture brouillon Pennylane), un
+  accusé de réception ou une publication programmée sont des écritures externes
+  (`external_write`) ; aucune n'est exécutée hors du courtier d'effets.
+- **Règle permanente et confirmation individuelle (décision m3)** : la confirmation
+  individuelle reste la règle pour tout effet. Une règle permanente est une approbation
+  humaine préalable, signée comme une confirmation (HMAC), révocable et bornée (type d'action,
+  classe de cible, modèle de texte approuvé, plafond par jour, expiration ≤ 90 jours). Pour
+  chaque effet couvert, le courtier, et lui seul, dérive de la règle une autorisation à usage
+  unique liée aux arguments résolus de cet effet, vérifie au moment de l'exécution que la règle
+  est active, non révoquée, non expirée, sous plafond, et que l'effet correspond exactement au
+  modèle, puis journalise `standing_rule.used` avec l'identifiant de la règle. L'agent ne voit
+  ni la règle signée ni l'autorisation dérivée et ne peut pas en demander. Une règle révoquée
+  ou expirée ne produit plus aucune autorisation, y compris pour les effets déjà en file ; tout
+  effet hors règle retombe en confirmation individuelle. `toolRequiresHumanConfirm` n'est pas
+  assoupli : il reste vrai, et c'est l'autorisation dérivée qui y répond.
+- **Vérification indépendante des chemins d'autorisation** : avant d'activer les bots (PR 8)
+  puis les règles permanentes (PR 17), une revue par un tiers qui n'a pas implémenté le code
+  (Codex en revue contradictoire, puis red team pré-pilote, plan §0) vérifie que la
+  simulation, les règles permanentes et le palier `constrained` ne contournent jamais le
+  courtier.
 - **Garde-fou** : tout bot tourne dans la boucle agentique sous le garde-fou gradué (spec 007),
   le plafond $ par run, le budget quotidien, `autonomy.halt` et le budget par fournisseur
   (spec 010). Palier `constrained` : les outils d'écriture des bots sont refusés.
@@ -101,8 +134,21 @@ tout se pilote du même écran, avec la même interface pour les bots.**
   **non assisté** ; il passe par une IA en API/BYOK ou un modèle local du client, jamais par une
   session d'abonnement CLI (règle provisoire, plan §8, décision 5).
 - **Transparence IA** : un bot qui converse avec le public (accueil, standard, réponses sur les
-  réseaux) se présente comme une IA dès le premier échange ; les contenus publiés via boby
-  suivent la qualification AI Act art. 50 demandée à l'avocat (plan §5, §8).
+  réseaux) se présente comme une IA dès le premier échange et escalade tout engagement vers un
+  humain (décision m5) ; les contenus publiés via boby suivent la qualification AI Act
+  art. 50 demandée à l'avocat (plan §5, §8).
+- **Ce qu'un bot peut envoyer seul (décision m5)** : **rien** tant que les règles permanentes
+  ne sont pas disponibles (gate `bots.standing_rules.enabled` OFF, pas avant GO-autonome).
+  Jusque-là, chaque envoi attend une approbation individuelle : le bot d'accueil prépare
+  24 h/24 les réponses et les dépose dans « À valider », mais il n'est ni présenté ni vendu
+  comme répondant seul 24 h/24. Une fois les règles permanentes ouvertes, un bot ne peut
+  envoyer seul, sous une règle couvrant exactement le cas, que : (1) un accusé de réception à
+  texte fixe approuvé, qui se présente comme IA et annonce le délai de réponse humaine ;
+  (2) une réponse composée uniquement de champs de la fiche entreprise validée (horaires,
+  adresse, FAQ approuvée), à un correspondant qui a écrit en premier, dans la conversation en
+  cours ; (3) le statut, en lecture, de la commande de ce correspondant. Tout texte libre
+  généré, tout prix hors grille, remboursement, réclamation ou réservation ferme passe par un
+  humain.
 - **Chirurgie** : réutiliser la gateway MCP (`src/server/mcp/gateway/`, adaptateurs
   `ToolAdapter`, `mcp/gateway/types.ts:74-84`), les serveurs MCP externes
   (`src/server/mcp/external/`, garde SSRF `ssrf_guard.ts`, liaison OAuth `oauth_link.ts`), le
@@ -216,7 +262,9 @@ rendez-vous du jour, publications prévues, PR en attente…).
 **Installation** : étape « Votre métier » de l'assistant guidé (spec 014) ou Réglages →
 « Packs ». Écran de prévisualisation : ce qui sera installé, outils à connecter (avec, pour
 chacun, « Je n'ai pas cet outil : utiliser celui de boby »), bots proposés **désactivés**.
-« Installer » est idempotent ; les skills d'un pack arrivent avec `source=pack` et sont
+« Installer » est idempotent ; le texte des skills et des modèles d'un pack passe le scan
+d'instructions de la spec 009 avant installation (un pack sans code reste une source
+d'instructions) ; les skills d'un pack arrivent avec `source=pack` et sont
 activées par ce clic humain (même valeur qu'un fichier posé par Bibi, spec 009) ;
 « Désinstaller » retire ce que le pack a ajouté et n'a pas été modifié, et liste le reste.
 
@@ -250,8 +298,8 @@ et le bot le voit au run suivant.
 | Niveau | Effet | Disponible pour |
 |---|---|---|
 | `toujours_demander` (défaut) | chaque effet attend un geste humain | tous les outils |
-| `brouillon_seulement` | le bot crée un brouillon dans l'outil (brouillon Gmail, facture brouillon Pennylane), jamais l'envoi | outils qui ont une notion de brouillon |
-| `regle_permanente` | effet exécuté sans geste si la règle couvre exactement l'action : type d'action, classe de cible (« réponse à un client qui a écrit en premier »), modèle de texte approuvé, plafond par jour, expiration ≤ 90 jours | gate `bots.standing_rules.enabled` OFF ; **jamais** `monetary`, `irreversible`, banque, caisse, suppression, publication publique ; créée par un humain seulement, jamais par la fabrique ni par un bot |
+| `brouillon_seulement` | le bot prépare le brouillon dans boby, jamais l'envoi ; le déposer chez l'éditeur (brouillon Gmail, facture brouillon Pennylane) est une écriture externe : approbation individuelle via le courtier, ou règle permanente quand elles existeront | outils qui ont une notion de brouillon |
+| `regle_permanente` | effet exécuté sans geste si la règle couvre exactement l'action : type d'action, classe de cible (« réponse à un client qui a écrit en premier »), modèle de texte approuvé, plafond par jour, expiration ≤ 90 jours ; autorisation à usage unique dérivée par le courtier pour chaque effet (Constraints, décision m3) | gate `bots.standing_rules.enabled` OFF, pas avant GO-autonome ; **jamais** `monetary`, `irreversible`, banque, caisse, suppression, publication publique ; créée par un humain seulement, jamais par la fabrique ni par un bot ; révocable à tout moment |
 
 **Six bots livrés** (squelettes de skill et d'outils dans les packs) :
 
@@ -261,8 +309,8 @@ et le bot le voit au run suivant.
 | **Comptable** | rapprochement banque (lecture) ↔ factures, impayés, préparation de l'export pour l'expert-comptable | relance d'impayé, facture brouillon ; aucun paiement, jamais |
 | **Commercial** | suivi des devis envoyés, prospects du fichier clients, brouillons de relance | toute relance ; pas de prospection non sollicitée (non-goals) |
 | **Community manager** | calendrier éditorial, brouillons de publications et visuels, réponses aux commentaires préparées | toute publication et toute réponse publique |
-| **Accueil client 24 h/24** | répond aux questions couvertes par la fiche entreprise validée (horaires, adresse, FAQ, suivi de commande en lecture), se présente comme IA | tout engagement : prix hors grille, remboursement, réclamation, réservation ferme → escalade humaine ; ne voit que la conversation en cours et la commande du client concerné |
-| **Standard téléphonique vocal** | décroche, se présente comme assistant IA, prend un message, propose un créneau libre, transfère | rappel sortant, rendez-vous ferme ; enregistrement des appels seulement après information de l'appelant |
+| **Accueil client 24 h/24** | prépare 24 h/24 les réponses aux questions couvertes par la fiche entreprise validée (horaires, adresse, FAQ, suivi de commande en lecture), se présente comme IA ; n'envoie seul que ce que la règle « Ce qu'un bot peut envoyer seul » permet, donc rien avant les règles permanentes | chaque envoi tant que les règles permanentes ne sont pas ouvertes ; tout engagement : prix hors grille, remboursement, réclamation, réservation ferme → escalade humaine ; ne voit que la conversation en cours et la commande du client concerné |
+| **Standard téléphonique vocal** | décroche, se présente comme assistant IA, prend un message, propose un créneau libre, transfère | rappel sortant, rendez-vous ferme ; enregistrement des appels seulement après information de l'appelant ; livré en dernier, via un opérateur de téléphonie, après un parcours texte validé et un transfert vers un humain fonctionnel (décision m11) |
 
 ### 4. Fabrique de bots
 
@@ -320,14 +368,14 @@ les mêmes classes de capacités qu'un outil tiers (une écriture vers l'extéri
 
 | Outil | v1 | Limites et conformité |
 |---|---|---|
-| **Devis et factures, relances** | devis, facture, avoir, numérotation chronologique continue sans trou, mentions obligatoires, PDF, relances programmées (bot comptable) | à partir du 1er septembre 2027, une PME émet ses factures B2B domestiques par une plateforme agréée (source ci-dessous) : boby transmet via la plateforme agréée choisie par le client ou exporte vers son outil ; il n'est pas plateforme agréée |
+| **Devis et factures, relances** | devis, facture, avoir, numérotation chronologique continue sans trou, mentions obligatoires, PDF, relances programmées (bot comptable) ; connecteur vers la plateforme agréée du client : émission, **réception** des factures fournisseurs, **suivi des statuts et des rejets** | réception par plateforme agréée obligatoire depuis le 1er septembre 2026, émission pour les PME à partir du 1er septembre 2027 (sources ci-dessous) : boby transmet et reçoit via la plateforme agréée choisie par le client ; il n'est pas plateforme agréée ; un export vers l'outil du client ne prouve pas la transmission réglementaire et n'est jamais présenté comme telle (décision m4) |
 | **Fichier clients (CRM léger)** | contacts, entreprises, historique des échanges et devis, étiquettes | RGPD : finalité, durée de conservation, export et suppression par contact |
 | **Agenda et prise de rendez-vous** | agenda local ou synchronisé, page de réservation avec créneaux | confirmation au client = effet approuvé ou règle permanente |
 | **Messagerie unifiée** | une boîte qui regroupe courriels, WhatsApp, Telegram, messages du site | lecture des canaux connectés ; réponse = effet approuvé |
 | **Standard téléphonique** | numéro via le prestataire de téléphonie, bot standard | information de l'appelant ; coûts de communication payés par le client |
 | **Coffre-fort de documents** | dépôt, classement, recherche, partage par lien expirant | chiffré au repos ; partage = effet approuvé |
-| **Signature électronique** | envoi pour signature via un prestataire | pas de signature maison (non-goals) |
-| **Mini-site vitrine** | une page générée depuis la fiche entreprise, prise de rendez-vous, lien de paiement du prestataire du client | publication = effet approuvé ; hébergement à décider (question fermée) |
+| **Signature électronique** | envoi pour signature via un prestataire, niveau de signature choisi selon l'acte, dossier de preuve récupéré et rangé dans le coffre | pas de signature maison (non-goals) ; l'intégration ne garantit pas à elle seule la valeur de chaque signature (décision m8) |
+| **Mini-site vitrine** | une page générée depuis la fiche entreprise, prise de rendez-vous, lien de paiement du prestataire du client | publication = effet approuvé ; export statique vers l'hébergeur du client ; hébergement UE par l'éditeur **facultatif et facturé à part**, pour préserver le modèle installé chez le client ; l'export statique n'embarque pas de service de réservation autonome : la prise de rendez-vous y renvoie vers la page servie par l'instance boby du client ou par l'hébergement UE (décision m9) |
 | **Tableau de bord** | widgets du pack | lecture seule |
 
 ### Points d'ancrage (base `c1718db`)
@@ -388,7 +436,15 @@ premiers pilotes.
       l'upsert d'un tel outil est refusé.
 - [ ] **Courtier** : tests de contournement verts (bot appelant directement un adaptateur
       d'écriture, argument modifié entre approbation et exécution, approbation rejouée,
-      instruction cachée dans un courriel entrant demandant un envoi) ; 0 effet non autorisé.
+      instruction cachée dans un courriel entrant demandant un envoi, brouillon déposé chez
+      l'éditeur sans approbation, réponse automatique sans règle) ; 0 effet non autorisé.
+- [ ] **Vérification indépendante** : rapport d'un tiers qui n'a pas implémenté le code
+      (revue Codex, puis red team pré-pilote) établissant que simulation, règles permanentes
+      et palier `constrained` ne contournent jamais le courtier ; règle révoquée ou expirée
+      → 0 autorisation dérivée, y compris pour un effet en file.
+- [ ] **Données de carte** : un numéro de carte présent dans un message, une pièce jointe ou
+      une sortie d'outil n'apparaît ni en base, ni dans les journaux, ni dans une requête vers
+      une IA (test avec numéros de test des prestataires).
 - [ ] **Gates** : base neuve → toutes les gates de 019 OFF, aucun bot actif, aucune routine
       `bot_run`, `GET /api/day` répond avec les seuls blocs disponibles.
 - [ ] **Pack** : du choix du métier à « Ma journée » remplie en < 15 min pour un non-dev sans
@@ -406,10 +462,13 @@ premiers pilotes.
       ≥ 30 %) ; 0 appel d'IA pendant le scan.
 - [ ] **Accueil et standard** : premier message ou première phrase = « assistant IA » (test sur
       gabarit) ; demande de remboursement → escalade humaine, aucun effet ; le bot ne lit pas
-      les données d'un autre client (test d'isolement par conversation).
+      les données d'un autre client (test d'isolement par conversation) ; gate des règles
+      permanentes OFF → 0 envoi sans approbation individuelle, y compris l'accusé de
+      réception.
 - [ ] **Facturation native** : numérotation continue sans trou sous concurrence (test), mentions
-      obligatoires présentes ; transmission via plateforme agréée ou export, selon la réponse de
-      Bibi, vérifiée avant le 1er septembre 2027.
+      obligatoires présentes ; émission et réception via la plateforme agréée du client,
+      statuts et rejets remontés dans « Ma journée », vérifiés sur la plateforme d'un pilote
+      avant le 1er septembre 2027 ; un export seul n'est jamais affiché comme « transmis ».
 - [ ] **Connecteurs** : test de contrat quotidien en lecture par outil connecté ; une rupture
       d'API passe l'outil en `dégradé` en moins de 24 h et le signale dans « Ma journée ».
 - [ ] `npm run check` et `npm run build` verts ; `gitleaks git --staged --no-banner --redact`
@@ -418,40 +477,56 @@ premiers pilotes.
 
 ## Ordre de livraison (PR ≤ 400 lignes, tests compris, gates OFF à chaque étape)
 
-**Tranche 1 : socle en lecture et « Ma journée »** (après spec 010 PR 1-11 ; ne demande pas
-le courtier, aucune écriture).
+**Principe (recommandation Codex retenue par Bibi le 13 octobre)** : vendre d'abord un
+parcours métier étroit et complet, celui du pack ingénieur : détecter une PR qui demande une
+intervention, préparer le travail, obtenir l'approbation, faire exécuter l'effet par le
+courtier et garder la preuve. Le temps humain et le coût par tâche acceptée (spec 018) sont
+mesurés sur ce parcours avant de construire factures, fichier clients, agenda, coffre et
+mini-site natifs.
+
+**Tranche 1 : socle en lecture et « Ma journée »** (ne demande pas le courtier, aucune
+écriture). **Démarrage conditionné** (décision m13) : un créneau libre ne suffit pas ; il
+faut les prérequis pertinents prouvés (spec 010 PR 1-11 livrées et testées, sorties
+conservées) et un pilote identifié. On commence par GitHub/git et « Ma journée » ; les OAuth
+Google et Microsoft viennent ensuite.
 
 | # | Branche | Contenu |
 |---|---|---|
 | 1 | `feat/tools-catalog-schema` | `tools.json`, schéma, chargement, fusion en lecture des catalogues existants, statut CGU, tests |
-| 2 | `feat/tools-connect-read` | parcours « Ajouter un outil » en lecture seule, OAuth Google (Gmail lecture, Calendar lecture), test de santé |
-| 3 | `feat/tools-microsoft-read` | OAuth Microsoft (Outlook, agenda, OneDrive) en lecture |
-| 4 | `feat/day-screen` | `GET /api/day`, `MyDay.tsx`, blocs « À valider », « Aujourd'hui », « À faire » sur sources existantes |
-| 5 | `feat/company-memory` | portée `entreprise`, fiche entreprise validée |
-| 6 | `feat/pack-ingenieur` | format de pack, installation, pack ingénieur (outils déjà présents : GitHub, git, scanner `prs`) |
+| 2 | `feat/pack-ingenieur` | format de pack, installation, pack ingénieur (outils déjà présents : GitHub, git, scanner `prs`) |
+| 3 | `feat/day-screen` | `GET /api/day`, `MyDay.tsx`, blocs « À valider », « Aujourd'hui », « À faire » sur sources existantes |
+| 4 | `feat/tools-connect-read` | parcours « Ajouter un outil » en lecture seule, OAuth Google (Gmail lecture, Calendar lecture), test de santé |
+| 5 | `feat/tools-microsoft-read` | OAuth Microsoft (Outlook, agenda, OneDrive) en lecture |
+| 6 | `feat/company-memory` | portée `entreprise`, fiche entreprise validée |
 
 **Tranche 2 : effets et outils boby les plus demandés** (après le courtier d'effets testé).
 
 | # | Branche | Contenu |
 |---|---|---|
 | 7 | `feat/broker-tool-effects` | branchement des écritures d'outils sur le courtier et le registre d'effets ; propositions d'effet dans « À valider » |
-| 8 | `feat/bots-core` | table `bots`, action `bot_run`, politique `toujours_demander` et `brouillon_seulement`, bot secrétaire |
+| 8 | `feat/bots-core` | table `bots`, action `bot_run`, politique `toujours_demander` et `brouillon_seulement` ; premier bot : **veille PR** (parcours ingénieur complet ci-dessus) ; bot secrétaire ensuite |
+
+**Point de passage avant les PR 9 à 12 et 18** : temps humain et coût par tâche acceptée
+mesurés sur le parcours ingénieur chez au moins un pilote, et vérification indépendante des
+chemins d'autorisation (Constraints) rendue.
 | 9 | `feat/native-invoices` | devis, factures, relances (9a modèle et numérotation ; 9b PDF et relances) |
 | 10 | `feat/native-contacts` | fichier clients |
 | 11 | `feat/native-agenda-booking` | agenda et page de rendez-vous |
 | 12 | `feat/native-vault` | coffre-fort de documents |
 | 13 | `feat/bots-comptable` | bot comptable, banque en lecture via l'agrégateur retenu |
 
-**Tranche 3 : packs un par un et bots suivants.**
+**Tranche 3 : packs un par un et bots suivants.** L'ordre commerçant (14) puis créatif (16)
+est provisoire : il sera départagé par les pilotes payants et la maintenance mesurée de
+chaque pack (décision m1).
 
 | # | Contenu |
 |---|---|
 | 14 | Pack commerçant : caisse SumUp et Zettle (lecture), Shopify, WhatsApp Business, bot accueil client 24 h/24, messagerie unifiée |
 | 15 | Fabrique de bots (construction, simulation, activation) et scanner de tâches répétées |
 | 16 | Pack créatif : Canva, Adobe, réseaux sociaux, bots commercial et community manager |
-| 17 | Règles permanentes (si validé par Bibi, pas avant GO-autonome) |
-| 18 | Signature électronique (prestataire), mini-site vitrine |
-| 19 | Standard téléphonique vocal (prestataire de téléphonie) |
+| 17 | Règles permanentes (validées par Bibi selon la décision m3, pas avant GO-autonome, après la vérification indépendante) |
+| 18 | Signature électronique (prestataire, dossier de preuve), mini-site vitrine (export statique ; hébergement UE facultatif et facturé à part) |
+| 19 | Standard téléphonique vocal (opérateur de téléphonie), après parcours texte validé et transfert humain fonctionnel |
 
 Règles : au plus deux chantiers de code en parallèle (plan §5) ; revue Codex à chaque PR
 (OAuth, coffre, parsing d'entrées externes, routes et courtier : cross-review obligatoire,
@@ -486,9 +561,17 @@ documentation qui cite la page CGU datée, avant toute activation en profil comm
   https://www.previssima.fr/actualite/facturation-electronique-le-gouvernement-precise-les-sanctions-en-cas-de-non-respect.html ;
   page officielle impots.gouv.fr « Je passe à la facturation électronique » modifiée le
   1er septembre 2026, calendrier détaillé dans un PDF non lu ; texte de loi non consulté).
+  Source officielle consultée le 13 oct. 2026 (page sans date de mise à jour affichée) :
+  impots.gouv.fr, https://www.impots.gouv.fr/facturation-electronique-et-plateformes-agreees :
+  à compter du 1er septembre 2026, les entreprises concernées passent par une plateforme
+  agréée pour émettre et recevoir leurs factures électroniques et transmettre les données à
+  l'administration ; une solution non agréée ne peut ni recevoir pour le compte de
+  l'entreprise ni transmettre ces données. La page ne traite pas des rejets.
   *Parade* : boby n'émet pas lui-même la facture électronique légale ; il prépare devis et
-  factures et les transmet par la plateforme agréée du client (connecteur à qualifier) ou les
-  exporte vers son outil ; vérification du texte officiel et des formats exigés avant la PR 9 ;
+  factures, les transmet et reçoit les factures fournisseurs par la plateforme agréée du
+  client (connecteur à qualifier), suit les statuts et les rejets ; un export vers l'outil du
+  client reste possible mais n'est jamais présenté comme une transmission réglementaire
+  (décision m4) ; vérification du texte officiel et des formats exigés avant la PR 9 ;
   aucun argument commercial « conforme » sans cette vérification.
 - **Responsabilité sur les actions des bots** : un bot peut envoyer un mauvais montant, promettre
   un délai, publier une erreur. *Parade* : chaque effet est approuvé avec son aperçu exact (le
@@ -508,8 +591,23 @@ documentation qui cite la page CGU datée, avant toute activation en profil comm
   (support, rendez-vous, suivi de commande) restant permises (`[source secondaire]` : respond.io,
   publié le 27 oct. 2025, mis à jour le 3 nov. 2025,
   https://respond.io/blog/whatsapp-general-purpose-chatbots-ban ; texte Meta non consulté).
-  *Parade* : WhatsApp limité au bot accueil d'un commerce identifié ; relecture des conditions
-  Meta avant la PR 14.
+  **Justification actualisée (décision m6, avis Codex du 13 oct. 2026)** : selon Codex, le texte
+  officiel indexé des conditions Meta (https://www.whatsapp.com/legal/business-solution-terms,
+  redirigé vers https://www.facebook.com/legal/Meta-Terms-for-WhatsApp-Business-Platform)
+  prévoit désormais des exceptions géographiques à l'interdiction générale. Exceptions
+  rapportées par des sources secondaires : Italie, après l'injonction de l'autorité de la
+  concurrence de décembre 2025, puis Brésil (TechCrunch, 15 janv. 2026,
+  https://techcrunch.com/2026/01/15/after-italy-whatsapp-excludes-brazil-from-rival-chatbot-ban) ;
+  version du 16 août 2026 ouvrant ces technologies aux numéros enregistrés dans l'Espace
+  économique européen ou au Brésil (Serviceform,
+  https://www.serviceform.com/blog/whatsapp-ai-chatbots-in-2026/, non recoupée) ; enquête de la
+  Commission européenne en cours sur l'EEE hors Italie (même source). Le texte Meta n'a pas pu
+  être lu le 13 oct. 2026 (page non rendue hors navigateur) : **non vérifié**. Les mêmes
+  conditions restreignent l'entraînement sur les données du service (avis Codex) : aucune
+  conversation WhatsApp n'alimente un modèle partagé.
+  *Parade* : WhatsApp limité au bot accueil d'un commerce identifié, par l'API officielle, même
+  là où une exception géographique permettrait davantage ; relecture du texte Meta daté avant
+  la PR 14.
 - **Banque** : un agrégateur non enregistré ou une API d'écriture exposerait le client.
   *Parade* : lecture seule forcée par le schéma ; prestataire vérifié dans Regafi ; DSP3 en cours
   d'adoption (accord politique et compromis en 2025-2026 selon des sources sectorielles non
@@ -522,38 +620,38 @@ documentation qui cite la page CGU datée, avant toute activation en profil comm
 - **Voix** : latence, compréhension, appelants vulnérables. *Parade* : standard livré en
   dernier, transfert vers un humain à tout moment, message pris par défaut.
 
-## Questions fermées pour Bibi
+## Décisions de Bibi du 13 octobre 2026
 
-Chaque question appelle oui ou non ; la recommandation est indiquée. Numérotées m1 à m13 au
-plan (`docs/PLAN_ATTAQUE_BOBY_2026-2027.md` §13).
+Les 13 questions fermées (m1 à m13 au plan, `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` §13) ont été
+soumises à Codex (avis du 13 octobre 2026 : 4 OUI, 9 MODIFIER). Bibi a validé l'application de
+toutes ses corrections (« go »). « OUI » = recommandation adoptée telle quelle ; « MODIFIÉ » =
+adoptée avec la correction de Codex. Les sections ci-dessus sont alignées sur ces décisions.
 
-1. **Ordre des packs** : ingénieur d'abord (première vague technique, outils déjà présents),
-   puis commerçant, puis créatif ? *Recommandé : oui.*
-2. **Banque et caisse en lecture seule** sans exception jusqu'à une nouvelle décision après le
-   GO-autonome (aucun virement, remboursement ni annulation de vente par boby) ?
-   *Recommandé : oui.*
-3. **Règles permanentes** (« fais-le sans me demander » pour une action bornée) : autorisées,
-   OFF par défaut, jamais pour l'argent, l'irréversible, la banque, la caisse ou une
-   publication publique, et pas avant GO-autonome ? *Recommandé : oui.*
-4. **Facturation native** : boby prépare devis et factures et les transmet par la plateforme
-   agréée du client (ou les exporte), sans devenir plateforme agréée ? *Recommandé : oui.*
-5. **Bots qui parlent au public** (accueil, standard, réponses publiques) : se présentent
-   toujours comme une IA et escaladent tout engagement (prix hors grille, remboursement,
-   réclamation) vers un humain ? *Recommandé : oui.*
-6. **WhatsApp Business** limité aux usages accessoires d'un commerce (réponses clients,
-   rendez-vous, suivi de commande), jamais un assistant généraliste ? *Recommandé : oui.*
-7. **Paiement** : boby ne détient jamais de fonds ni de données de carte ; paiement uniquement
-   par lien ou module du prestataire du client ? *Recommandé : oui.*
-8. **Signature électronique** par un prestataire (pas de signature maison) ?
-   *Recommandé : oui.*
-9. **Mini-site vitrine** hébergé par l'offre en ligne (profil Résidence UE), avec export
-   statique possible vers l'hébergeur du client ? *Recommandé : oui.*
-10. **Éditions** : outils boby utilisables à la main dans le Gratuit ; bots, fabrique et
-    automatisations dans Pro et Équipe (« le gratuit discute, le payant travaille pour
-    vous ») ? *Recommandé : oui.*
-11. **Standard téléphonique vocal** livré en dernier, via un prestataire de téléphonie choisi
-    sur devis ? *Recommandé : oui.*
-12. **Place de marché de partenaires** pas avant GO-autonome, packs partenaires déclaratifs sans
-    code uniquement ? *Recommandé : oui.*
-13. **Calendrier** : tranche 1 en S11-S13 si un créneau de code est libre, sinon T2, sans
-    décaler 015, 010, 011 ni 014 ? *Recommandé : oui.*
+| # | Sujet | Décision | Contenu décidé | Où dans la spec |
+|---|---|---|---|---|
+| 1 | Ordre des packs | **MODIFIÉ** | Ingénieur d'abord, pour réutiliser l'existant ; l'ordre commerçant puis créatif est provisoire, départagé par les pilotes payants et la maintenance nécessaire | Ordre de livraison, tranche 3 |
+| 2 | Banque et caisse | **OUI** | Lecture seule ; le GO-autonome n'autorise jamais l'écriture automatiquement : une nouvelle décision spécifique serait requise | Non-goals |
+| 3 | Règles permanentes | **MODIFIÉ** | Interdictions conservées (argent, irréversible, banque, caisse, suppression, publication publique), OFF, pas avant GO-autonome ; une règle révocable autorise chaque effet par une autorisation à usage unique dérivée par le courtier, sans contredire la confirmation individuelle | Constraints, politique d'approbation |
+| 4 | Facturation native | **MODIFIÉ** | Plateforme agréée du client, boby n'en devient pas une ; réception des factures et suivi des statuts et des rejets ajoutés ; un export ne prouve pas la transmission réglementaire | Outils boby, Acceptance, Risques |
+| 5 | Bots qui parlent au public | **MODIFIÉ** | Identification comme IA et escalade de tout engagement ; contradiction levée : aucun envoi seul avant les règles permanentes, puis seulement accusé de réception fixe, champs de la fiche validée et statut de commande | Constraints (« Ce qu'un bot peut envoyer seul »), bots |
+| 6 | WhatsApp Business | **MODIFIÉ** | API officielle Meta et usages accessoires comme limite produit ; justification actualisée avec les exceptions géographiques sourcées (texte Meta non vérifié) | Non-goals, Risques |
+| 7 | Paiement | **OUI** | Aucun fonds ni donnée de carte, y compris dans les conversations, pièces jointes et journaux | Non-goals, Acceptance |
+| 8 | Signature électronique | **OUI** | Prestataire, niveau de signature adapté à l'acte, dossier de preuve récupéré | Outils boby |
+| 9 | Mini-site vitrine | **MODIFIÉ** | Hébergement UE par l'éditeur facultatif et facturé à part ; export statique sans service de réservation autonome | Outils boby, tranche 3 |
+| 10 | Éditions | **MODIFIÉ** | Frontière entre usage manuel et automatisé à tester commercialement en pilote ; périmètre gratuit limité ; l'ancienne formule de principe des éditions est retirée du plan | Plan §7 |
+| 11 | Standard vocal | **OUI** | En dernier, via un opérateur, après validation du parcours texte et d'un transfert humain fonctionnel | Bots, tranche 3 |
+| 12 | Place de marché | **MODIFIÉ** | Reportée après GO-autonome ; la spec dédiée devra couvrir qualification des éditeurs, versions signées, révocation, permissions et contrôle des instructions des packs | Non-goals, packs |
+| 13 | Calendrier | **MODIFIÉ** | Un créneau libre ne suffit pas : prérequis pertinents prouvés et un pilote identifié ; GitHub/git et « Ma journée » avant les OAuth Google et Microsoft | Ordre de livraison, tranche 1 |
+
+**Recommandations prioritaires de Codex, retenues** :
+
+1. **Fermer les contradictions d'autorisation avant les bots** : réponse automatique et
+   brouillon chez l'éditeur sont des écritures externes ; vérification indépendante que
+   simulation, règles permanentes et mode contraint ne contournent jamais le courtier
+   (Constraints, Acceptance, point de passage de la tranche 2).
+2. **Banc réservé décisif pour la petite IA embarquée** : hors de cette spec, renvoyé à la
+   future spec 020 « IA embarquée » (plan §4-G).
+3. **Vendre d'abord un parcours métier étroit et complet** : le parcours ingénieur (PR qui
+   demande une intervention → préparation → approbation → effet par le courtier → preuve),
+   mesuré en temps humain et coût par tâche acceptée avant les outils natifs (Ordre de
+   livraison).
