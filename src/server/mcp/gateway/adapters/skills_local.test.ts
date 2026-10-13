@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { enableAgenticToolServers } from "../../../agentic/enable_servers.ts";
 import { createRun } from "../../../agentic/store.ts";
 import { listAuditEvents, setSetting } from "../../../db.ts";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "../../../security/tool_output_guard.ts";
@@ -174,6 +175,38 @@ test("bootstrapToolsRegistry : skills.create exige la confirmation humaine, les 
     assert.equal(getEntry("skills.edit")?.install_status, "disabled");
   } finally {
     for (const fn of restore) fn();
+    gate(false);
+  }
+});
+
+test("parcours agentique réel : enableAgenticToolServers accorde skills:write si la gate est ON au démarrage du run, jamais sinon", async () => {
+  // Gate OFF au démarrage : lecture possible, aucun scope d'écriture accordé.
+  gate(false);
+  const convOff = "agentic:skills-off-" + Math.random().toString(36).slice(2, 8);
+  enableAgenticToolServers(convOff);
+  const list = await callTool({ server: "skills_local", tool: "skills.list", args: {}, conversationId: convOff });
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  gate(true);
+  try {
+    // Gate ouverte APRÈS le démarrage : le scope manque toujours (grant au démarrage du run seulement).
+    const late = await callTool({ server: "skills_local", tool: "skills.create", args: { name: "ag-late", content: skillMd("ag-late") }, conversationId: convOff });
+    assert.equal(late.status, 403, JSON.stringify(late.body));
+    assert.match(String((late.body as { error?: string }).error), /skills:write/);
+    assert.equal(getSkill("ag-late"), null);
+
+    // Gate ON au démarrage : le run peut proposer une skill via la gateway (draft, provenance, confirmation conservée).
+    const convOn = "agentic:skills-on-" + Math.random().toString(36).slice(2, 8);
+    enableAgenticToolServers(convOn);
+    const r = await callTool({ server: "skills_local", tool: "skills.create", args: { name: "ag-real", content: skillMd("ag-real") }, conversationId: convOn });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(getSkill("ag-real")?.status, "draft");
+    assert.equal(getSkill("ag-real")?.created_by, "agent");
+    assert.equal(getSkill("ag-real")?.conversation_id, convOn);
+    assert.equal(toolRequiresHumanConfirm("skills.create"), true);
+    const edit = await callTool({ server: "skills_local", tool: "skills.edit", args: { name: "ag-real", content: skillMd("ag-real", "v2"), expected_version: 1 }, conversationId: convOn });
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    assert.equal(getSkill("ag-real")?.version, 2);
+  } finally {
     gate(false);
   }
 });
