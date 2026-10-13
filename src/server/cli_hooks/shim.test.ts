@@ -90,9 +90,9 @@ const PRE_TOOL = {
   tool_input: { file_path: "/tmp/x", content: "hello" },
 };
 
-test("writeShim : fichier shim.cjs en 0500, source CommonJS autonome", () => {
+test("writeShim : fichier shim.cjs en 0555 (lisible par l'agent 65532 de la cage), source CommonJS autonome", () => {
   assert.equal(shimPath, join(ROOT, SHIM_FILENAME));
-  assert.equal(statSync(shimPath).mode & 0o777, 0o500);
+  assert.equal(statSync(shimPath).mode & 0o777, 0o555);
   const src = readFileSync(shimPath, "utf8");
   assert.match(src, /require\("node:net"\)/);
   assert.doesNotMatch(src, /\bimport\s/, "pas d'ESM : le shim doit tourner partout en .cjs");
@@ -148,6 +148,25 @@ test("shim : serveur muet → délai borné puis stdout vide (observe) ou deny (
   assert.equal(enforce.status, 0);
   assert.match(enforce.stdout, /"permissionDecision":"deny"/);
   assert.match(enforce.stdout, /délai/);
+});
+
+test("shim : réponse de REJET du pont → deny motivé en enforce PreToolUse, stdout vide sinon (jamais relayée au CLI)", async () => {
+  // Revue Codex PR #196 (P1) : un rejet protocolaire (trame trop grosse, run inconnu, erreur
+  // interne) ne doit jamais valoir « allow » en enforce.
+  bridge.respond = (_f, socket) => socket.end('{"boby_rejected":true,"reason":"tool_input > 64 Kio"}\n');
+  const enforce = await runShim(PRE_TOOL, { args: ["--enforce"] });
+  assert.equal(enforce.status, 0);
+  const out = JSON.parse(enforce.stdout) as { hookSpecificOutput: Record<string, string> };
+  assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /pont boby : tool_input > 64 Kio/);
+  const observe = await runShim(PRE_TOOL);
+  assert.equal(observe.status, 0);
+  assert.equal(observe.stdout, "", "observabilité : fail-open, rien sur stdout");
+  const stop = await runShim({ hook_event_name: "Stop" }, { args: ["--enforce"] });
+  assert.equal(stop.stdout, "", "le deny ne vaut que PreToolUse");
+  // Sans motif lisible, un motif générique.
+  bridge.respond = (_f, socket) => socket.end('{"boby_rejected":true}\n');
+  assert.match((await runShim(PRE_TOOL, { args: ["--enforce"] })).stdout, /trame rejetée/);
 });
 
 test("shim : serveur qui ferme sans répondre → deny en enforce, vide en observe", async () => {

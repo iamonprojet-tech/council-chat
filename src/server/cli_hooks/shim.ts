@@ -7,9 +7,10 @@
 // toujours en 0.
 //
 // Robustesse (spec §Constraints) :
-//   - observabilité = fail-open : pont absent/muet → stdout vide (= « allow »
-//     pour le CLI), exit 0 ;
-//   - `--enforce` = fail-closed sur PreToolUse uniquement : pont injoignable →
+//   - observabilité = fail-open : pont absent/muet/qui rejette la trame → stdout
+//     vide (= « allow » pour le CLI), exit 0 ;
+//   - `--enforce` = fail-closed sur PreToolUse uniquement : pont injoignable OU
+//     trame rejetée (`{ boby_rejected: true, reason }`, jamais relayée au CLI) →
 //     `permissionDecision: "deny"` motivé ; les autres événements restent muets ;
 //   - 5 s max par hook ; `--status` (statusLine) imprime `ctx NNk/NNNk (P %)`
 //     immédiatement puis envoie la trame sans attendre (1,5 s max).
@@ -63,6 +64,16 @@ function denyIfEnforce(hook, reason) {
       permissionDecisionReason: reason,
     },
   }) + "\n");
+}
+// Réponse de REJET du pont (trame invalide, run inconnu, erreur interne) : motif ou null.
+function rejectedBy(line) {
+  try {
+    var r = JSON.parse(line);
+    if (!r || typeof r !== "object" || r.boby_rejected !== true) return null;
+    return typeof r.reason === "string" && r.reason ? r.reason : "trame rejetée";
+  } catch (e) {
+    return null;
+  }
 }
 function kilo(n) { return String(Math.round(n / 1000)); }
 function formatStatus(hook) {
@@ -146,7 +157,10 @@ readStdin(function (raw) {
     buf += d;
     var nl = buf.indexOf("\n");
     if (nl === -1) return;
-    out(buf.slice(0, nl + 1));
+    var line = buf.slice(0, nl + 1);
+    var rejected = rejectedBy(line);
+    if (rejected !== null) return fail("pont boby : " + rejected);
+    out(line);
     finish();
   });
   client.on("error", function () { fail("pont boby injoignable"); });
@@ -154,10 +168,13 @@ readStdin(function (raw) {
 });
 `;
 
-/** Écrit `shim.cjs` (0500) dans `dir` et renvoie son chemin. */
+/**
+ * Écrit `shim.cjs` (0555) dans `dir` et renvoie son chemin. Lisible par tous : il ne
+ * contient aucun secret et l'agent UID 65532 de la cage RW doit pouvoir l'exécuter.
+ */
 export function writeShim(dir: string): string {
   const path = join(dir, SHIM_FILENAME);
-  writeFileSync(path, SHIM_SOURCE, { mode: 0o500 });
-  chmodSync(path, 0o500);
+  writeFileSync(path, SHIM_SOURCE, { mode: 0o555 });
+  chmodSync(path, 0o555);
   return path;
 }

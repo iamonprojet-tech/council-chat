@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-hb-"));
@@ -52,18 +52,33 @@ after(async () => {
 function frame(runId: string, token: string, hook: Record<string, unknown>): string {
   return JSON.stringify({ v: 1, run_id: runId, token, hook });
 }
+/** Une trame REJETÉE reçoit une réponse distincte de `{}` (= allow) : le shim la convertit en deny (enforce, PreToolUse). */
+function rejectedReason(response: string): string {
+  const parsed = JSON.parse(response) as { boby_rejected?: unknown; reason?: unknown };
+  assert.equal(parsed.boby_rejected, true, `réponse de rejet attendue, reçu ${response}`);
+  assert.equal("hookSpecificOutput" in parsed, false);
+  return String(parsed.reason);
+}
 function reset(): void { emitted.length = 0; audits.length = 0; pushes.length = 0; costs.length = 0; }
 function ofType<T extends ServerEvent["type"]>(type: T): Array<Extract<ServerEvent, { type: T }>> {
   return emitted.filter((e) => e.type === type) as Array<Extract<ServerEvent, { type: T }>>;
 }
 
-test("registerRun : dossier 0700, shim 0500, settings hôte + cage 0600, jeton haché en base, poignée complète", () => {
+test("registerRun : dossier run lisible par l'agent 65532 de la cage (0755, shim 0555, settings 0444) sous runs/ 0700, jeton haché en base, poignée complète", () => {
   const h = bridge.registerRun({ runId: "run-reg", kind: "executor", enforce: false });
   const dir = join(RUNS, "run-reg");
-  assert.equal(statSync(dir).mode & 0o777, 0o700);
-  assert.equal(statSync(join(dir, "shim.cjs")).mode & 0o777, 0o500);
-  assert.equal(statSync(join(dir, "settings.json")).mode & 0o777, 0o600);
-  assert.equal(statSync(join(dir, "settings.cage.json")).mode & 0o777, 0o600);
+  // Cage RW : workspace-supervisor.sh lance l'agent en UID 65532 (setpriv), pas en root du userns.
+  // Le dossier run est bind-monté tel quel : ses bits « autres » doivent permettre lecture +
+  // traversée. Aucun secret dedans (le jeton ne voyage qu'en env) ; l'isolation hôte tient
+  // par le parent runs/ qui reste 0700.
+  assert.equal(statSync(RUNS).mode & 0o777, 0o700, "runs/ reste 0700 côté hôte");
+  assert.equal(statSync(dir).mode & 0o777, 0o755);
+  assert.equal(statSync(join(dir, "shim.cjs")).mode & 0o777, 0o555);
+  assert.equal(statSync(join(dir, "settings.json")).mode & 0o777, 0o444);
+  assert.equal(statSync(join(dir, "settings.cage.json")).mode & 0o777, 0o444);
+  for (const f of ["shim.cjs", "settings.json", "settings.cage.json"]) {
+    assert.equal(readFileSync(join(dir, f), "utf8").includes(h.host.env.BOBY_HOOK_TOKEN), false, `${f} ne contient pas le jeton`);
+  }
   const host = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
   assert.equal(host.hooks.SessionStart[0].hooks[0].command, `/usr/bin/node ${join(dir, "shim.cjs")}`);
   const cage = JSON.parse(readFileSync(join(dir, "settings.cage.json"), "utf8")) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
@@ -89,20 +104,41 @@ test("registerRun : dossier 0700, shim 0500, settings hôte + cage 0600, jeton h
   assert.equal(existsSync(dir), false, "dossier run supprimé à la fin");
 });
 
-test("trames : jeton faux, run inconnu, run terminé → ignorées, rejected_frames++, aucun WS, réponse {}", () => {
+test("trames : jeton faux, run inconnu, run terminé → ignorées, rejected_frames++, aucun WS, réponse de REJET (jamais {})", () => {
   reset();
   const before = bridge.rejectedFrames;
   const h = bridge.registerRun({ runId: "run-rej", kind: "job", enforce: true });
-  assert.equal(bridge.handleFrame(frame("run-rej", "mauvais-jeton", { hook_event_name: "SessionStart" })), "{}");
-  assert.equal(bridge.handleFrame(frame("run-inconnu", h.host.env.BOBY_HOOK_TOKEN, { hook_event_name: "SessionStart" })), "{}");
-  assert.equal(bridge.handleFrame("pas du json"), "{}");
-  assert.equal(bridge.handleFrame(frame("run-rej", h.host.env.BOBY_HOOK_TOKEN, { hook_event_name: "Inconnu" })), "{}");
+  assert.match(rejectedReason(bridge.handleFrame(frame("run-rej", "mauvais-jeton", { hook_event_name: "SessionStart" }))), /run ou jeton/);
+  assert.match(rejectedReason(bridge.handleFrame(frame("run-inconnu", h.host.env.BOBY_HOOK_TOKEN, { hook_event_name: "SessionStart" }))), /run ou jeton/);
+  assert.match(rejectedReason(bridge.handleFrame("pas du json")), /JSON invalide/);
+  assert.match(rejectedReason(bridge.handleFrame(frame("run-rej", h.host.env.BOBY_HOOK_TOKEN, { hook_event_name: "Inconnu" }))), /hook_event_name/);
   h.finish(0);
   reset();
-  assert.equal(bridge.handleFrame(frame("run-rej", h.host.env.BOBY_HOOK_TOKEN, { hook_event_name: "PreToolUse", tool_name: "Bash" })), "{}");
+  assert.match(rejectedReason(bridge.handleFrame(frame("run-rej", h.host.env.BOBY_HOOK_TOKEN, { hook_event_name: "PreToolUse", tool_name: "Bash" }))), /run ou jeton/);
   assert.equal(bridge.rejectedFrames, before + 5);
   assert.deepEqual(ofType("cli.hook"), []);
   assert.equal(getCliHookRun("run-rej")?.event_count, 0);
+});
+
+test("enforce : un PreToolUse dont tool_input > 64 Kio ne reçoit pas {} (= allow) mais un REJET que le shim convertit en deny", () => {
+  // Revue Codex PR #196 (P1) : avec `{}`, une grosse édition contournait le kill-switch,
+  // la lecture seule (council/chat/reviewer) et le détecteur ASI01, même en enforce.
+  reset();
+  const before = bridge.rejectedFrames;
+  const h = bridge.registerRun({ runId: "run-big", kind: "council", enforce: true });
+  const tok = h.host.env.BOBY_HOOK_TOKEN;
+  const small = JSON.parse(bridge.handleFrame(frame("run-big", tok, {
+    hook_event_name: "PreToolUse", session_id: "s", tool_name: "Write", tool_input: { file_path: "a", content: "x" },
+  }))) as { hookSpecificOutput: Record<string, string> };
+  assert.equal(small.hookSpecificOutput.permissionDecision, "deny", "petit Write : policy lecture seule");
+  const big = bridge.handleFrame(frame("run-big", tok, {
+    hook_event_name: "PreToolUse", session_id: "s", tool_name: "Write", tool_input: { file_path: "a", content: "x".repeat(65_537) },
+  }));
+  assert.notEqual(big, "{}", "gros Write : jamais une autorisation implicite");
+  assert.match(rejectedReason(big), /tool_input > 64 Kio/);
+  assert.equal(bridge.rejectedFrames, before + 1);
+  assert.equal(ofType("cli.hook").length, 1, "la trame rejetée n'entre pas dans la timeline");
+  h.finish(0);
 });
 
 test("trames : seq strictement croissant, décision allow sur PreToolUse, états émis, push unique en attente", () => {
@@ -331,9 +367,12 @@ test("dropped : la 2 001e trame n'est ni stockée ni diffusée, mais reste déci
   h.finish(0);
 });
 
-test("socket : aller-retour réel sur le socket Unix (0600), une trame par connexion", async () => {
+test("socket : aller-retour réel sur le socket Unix (0666 sous un dossier 0700), une trame par connexion", async () => {
   reset();
-  assert.equal(statSync(SOCK).mode & 0o777, 0o600);
+  // connect() exige le droit d'écriture sur le socket : l'agent 65532 de la cage RW l'atteint
+  // par bind-mount direct ; côté hôte, le dossier parent 0700 reste la barrière.
+  assert.equal(statSync(SOCK).mode & 0o777, 0o666);
+  assert.equal(statSync(dirname(SOCK)).mode & 0o777, 0o700);
   assert.equal(bridge.listening, true);
   assert.equal(bridge.socketPath, SOCK);
   const h = bridge.registerRun({ runId: "run-sock", kind: "executor", enforce: false });
@@ -351,7 +390,7 @@ test("socket : aller-retour réel sur le socket Unix (0600), une trame par conne
   h.finish(0);
 });
 
-test("socket : trame > 256 Kio sans retour ligne → rejetée côté serveur, réponse {}", async () => {
+test("socket : trame > 256 Kio sans retour ligne → rejetée côté serveur, réponse de REJET (pas {})", async () => {
   const before = bridge.rejectedFrames;
   const reply = await new Promise<string>((resolve, reject) => {
     const client = connect(SOCK);
@@ -362,8 +401,29 @@ test("socket : trame > 256 Kio sans retour ligne → rejetée côté serveur, r�
     client.on("close", () => resolve(buf));
     client.on("error", reject);
   });
-  assert.equal(reply, "{}\n");
+  assert.ok(reply.endsWith("\n"));
+  assert.match(rejectedReason(reply), /256 Kio/);
   assert.equal(bridge.rejectedFrames, before + 1);
+});
+
+test("socket : erreur interne pendant le traitement → réponse de REJET (fail-closed en enforce), jamais {} ni exception", async () => {
+  const faulty = new HookBridgeServer({ emit: () => {}, runsRoot: join(TMP, "runs-err"), policy });
+  const sock = join(TMP, "e.sock");
+  await faulty.start(sock);
+  (faulty as unknown as { handleFrame: () => string }).handleFrame = () => { throw new Error("db fermée"); };
+  const before = faulty.rejectedFrames;
+  const reply = await new Promise<string>((resolve, reject) => {
+    const client = connect(sock);
+    let buf = "";
+    client.setEncoding("utf8");
+    client.on("connect", () => client.write(`${frame("run-x", "t", { hook_event_name: "PreToolUse", tool_name: "Write" })}\n`));
+    client.on("data", (d: string) => { buf += d; });
+    client.on("close", () => resolve(buf));
+    client.on("error", reject);
+  });
+  assert.match(rejectedReason(reply), /erreur interne du pont/);
+  assert.equal(faulty.rejectedFrames, before + 1);
+  await faulty.stop();
 });
 
 test("start : chemin de socket > 100 octets refusé ; second start refusé ; gc des dossiers orphelins", async () => {

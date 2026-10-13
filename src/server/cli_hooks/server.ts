@@ -1,8 +1,11 @@
 // Spec 008 — HookBridgeServer : un seul socket Unix pour tous les runs CLI.
 //
 // Cycle d'un run :
-//   registerRun()  → dossier run 0700 (shim 0500 + settings 0600), jeton 32 octets
-//                    (stocké haché), ligne cli_hook_runs, poignée pour le site de spawn ;
+//   registerRun()  → dossier run 0755 (shim 0555 + settings 0444 : aucun secret dedans, le
+//                    jeton ne voyage qu'en env ; lisible par l'agent UID 65532 de la cage RW,
+//                    cf. deploy/sandbox/workspace-supervisor.sh — l'isolation hôte tient par
+//                    runs/ 0700), jeton 32 octets (stocké haché), ligne cli_hook_runs,
+//                    poignée pour le site de spawn ;
 //   trames         → validation (frame.ts), jeton en temps constant, décision
 //                    (policy.ts), machine d'état (state.ts), persistance redigée,
 //                    événements WS cli.hook / cli.state / cli.context, réponse au shim ;
@@ -10,10 +13,13 @@
 //   finishRun()    → `close` du processus (autoritaire) : état ended, dossier supprimé,
 //                    trames tardives rejetées et comptées.
 //
-// Robustesse : observabilité = fail-open côté shim ; ici une trame invalide ne
-// reçoit jamais autre chose que `{}` ; ≤ 2 000 événements stockés par run puis
-// `dropped` (les DÉCISIONS continuent, seule la timeline est coupée) ; trame
-// > 256 Kio rejetée ; décision synchrone (< 50 ms : quelques SELECT + regex).
+// Robustesse : observabilité = fail-open côté shim ; une trame invalide (JSON,
+// bornes, run inconnu, jeton, erreur interne) reçoit une réponse de REJET
+// `{ boby_rejected: true, reason }` — jamais `{}`, qui vaudrait « allow » : le shim
+// la convertit en deny motivé (enforce, PreToolUse) ou en silence (observe) ;
+// ≤ 2 000 événements stockés par run puis `dropped` (les DÉCISIONS continuent,
+// seule la timeline est coupée) ; trame > 256 Kio rejetée ; décision synchrone
+// (< 50 ms : quelques SELECT + regex).
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -153,6 +159,15 @@ function sha256(input: string): Buffer {
   return createHash("sha256").update(input).digest();
 }
 
+/**
+ * Réponse à une trame REJETÉE. Distincte de `{}` (= allow pour le CLI) : le shim ne la
+ * relaie jamais telle quelle, il la convertit en `permissionDecision: "deny"` motivé en
+ * enforce sur PreToolUse, et en sortie vide sinon (fail-open en observabilité).
+ */
+export function rejectedResponse(reason: string): string {
+  return JSON.stringify({ boby_rejected: true, reason });
+}
+
 export function defaultSocketPath(): string {
   return dataPath("cli-hooks", "bridge.sock");
 }
@@ -231,7 +246,11 @@ export class HookBridgeServer {
     return ctx !== undefined && !ctx.ended;
   }
 
-  /** Ouvre le socket Unix (répertoire 0700, socket 0600). Un socket orphelin est remplacé. */
+  /**
+   * Ouvre le socket Unix : répertoire 0700 (barrière côté hôte), socket 0666 — connect()
+   * exige le droit d'écriture sur l'inode et l'agent UID 65532 de la cage RW l'atteint par
+   * bind-mount direct, sans traverser le répertoire. Un socket orphelin est remplacé.
+   */
   async start(socketPath: string): Promise<void> {
     if (this.server) throw new Error("HookBridgeServer déjà démarré");
     if (Buffer.byteLength(socketPath, "utf8") > SOCKET_PATH_MAX_BYTES) {
@@ -251,7 +270,7 @@ export class HookBridgeServer {
         resolve();
       });
     });
-    chmodSync(socketPath, 0o600);
+    chmodSync(socketPath, 0o666);
     this.server = server;
     this.path = socketPath;
   }
@@ -279,21 +298,21 @@ export class HookBridgeServer {
       const nl = buffer.indexOf("\n");
       if (nl < 0) {
         if (Buffer.byteLength(buffer, "utf8") > FRAME_MAX_BYTES) {
-          this.rejected += 1;
           done = true;
-          socket.end("{}\n");
+          socket.end(`${this.reject(`trame > ${FRAME_MAX_BYTES / 1024} Kio`)}\n`);
         }
         return;
       }
       done = true;
       const line = buffer.slice(0, nl);
       buffer = "";
-      let response = "{}";
+      let response: string;
       try {
         response = this.handleFrame(line);
       } catch (error) {
-        // Jamais d'exception vers le shim : `{}` = allow (observabilité fail-open).
-        this.rejected += 1;
+        // Jamais d'exception vers le shim : rejet explicite (deny en enforce PreToolUse,
+        // silence en observabilité) — pas `{}`, qui vaudrait allow.
+        response = this.reject("erreur interne du pont");
         log("error", { msg: "cli_hooks.bridge.frame_error", error: String(error).slice(0, 200) });
       }
       socket.end(`${response}\n`);
@@ -303,11 +322,12 @@ export class HookBridgeServer {
   /** Traite UNE trame NDJSON et renvoie la ligne de réponse (sans `\n`). Synchrone. */
   handleFrame(line: string): string {
     const parsed = parseFrame(line);
-    if (!parsed.ok) return this.reject();
+    if (!parsed.ok) return this.reject(parsed.error);
     const ctx = this.runs.get(parsed.runId);
-    if (!ctx || ctx.ended) return this.reject();
+    // Un seul motif pour run inconnu / terminé / jeton faux : rien à apprendre côté client.
+    if (!ctx || ctx.ended) return this.reject("trame refusée (run ou jeton)");
     const given = sha256(parsed.token);
-    if (!timingSafeEqual(given, ctx.tokenHash)) return this.reject();
+    if (!timingSafeEqual(given, ctx.tokenHash)) return this.reject("trame refusée (run ou jeton)");
     const hook = parsed.hook;
     if (hook.event === "Status") {
       this.onStatus(ctx, hook);
@@ -316,9 +336,9 @@ export class HookBridgeServer {
     return this.onHook(ctx, hook);
   }
 
-  private reject(): string {
+  private reject(reason: string): string {
     this.rejected += 1;
-    return "{}";
+    return rejectedResponse(reason);
   }
 
   private onStatus(ctx: RunContext, hook: HookPayload): void {
@@ -487,7 +507,12 @@ export class HookBridgeServer {
     }
   }
 
-  /** Enregistre un run : dossier 0700, shim 0500, settings 0600, jeton haché en base. */
+  /**
+   * Enregistre un run : dossier 0755, shim 0555, settings 0444, jeton haché en base.
+   * Ces fichiers ne contiennent aucun secret (le jeton ne voyage qu'en env) ; leurs bits
+   * « autres » servent à l'agent UID 65532 de la cage RW (workspace-supervisor.sh →
+   * setpriv), qui voit le dossier par bind-mount. Côté hôte, runs/ reste 0700.
+   */
   registerRun(input: RegisterRunInput): CliRunHandle {
     if (!RUN_ID_PATTERN.test(input.runId)) throw new Error(`runId invalide : ${input.runId}`);
     if (!CLI_RUN_KINDS.includes(input.kind)) throw new Error(`kind invalide : ${String(input.kind)}`);
@@ -498,15 +523,16 @@ export class HookBridgeServer {
     const token = randomBytes(32).toString("hex");
     const dir = join(this.deps.runsRoot, input.runId);
     rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    chmodSync(dir, 0o700);
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    chmodSync(dir, 0o755);
     const shimPath = writeShim(dir);
     const hostSettings = join(dir, SETTINGS_HOST);
     writeFileSync(
       hostSettings,
       JSON.stringify(buildClaudeHookSettings({ nodePath: this.deps.nodePath, shimPath, enforce: input.enforce }), null, 2),
-      { mode: 0o600 },
+      { mode: 0o444 },
     );
+    chmodSync(hostSettings, 0o444);
     const cageSettings = join(dir, SETTINGS_CAGE);
     writeFileSync(
       cageSettings,
@@ -515,8 +541,9 @@ export class HookBridgeServer {
         shimPath: `${CAGE_SHIM_DIR}/${SHIM_FILENAME}`,
         enforce: input.enforce,
       }), null, 2),
-      { mode: 0o600 },
+      { mode: 0o444 },
     );
+    chmodSync(cageSettings, 0o444);
     const startedAt = this.deps.now().toISOString();
     const tokenHash = sha256(token);
     insertCliHookRun({
