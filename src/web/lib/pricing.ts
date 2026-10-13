@@ -251,6 +251,13 @@ export function formatEstimatedUsd(value: number | null | undefined): string {
   return `$${value.toFixed(2)}`;
 }
 
+/** Plafond quotidien serveur joint à la réponse Usage 7j ; null si absent ou invalide. */
+export function parseDailyBudgetUsd(raw: unknown): number | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = (raw as { dailyBudgetUsd?: unknown }).dailyBudgetUsd;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 /** Valide la réponse HTTP, considérée non fiable jusqu'à ce contrôle. */
 export function parseSevenDayUsage(raw: unknown): SevenDayUsageSummary | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;

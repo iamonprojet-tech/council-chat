@@ -78,3 +78,54 @@ describe("arrêt d'urgence de l'autonomie", () => {
     }
   });
 });
+
+describe("graphique Usage 7j — ligne de budget", () => {
+  it("trace le plafond quotidien serveur, pas la limite d'alerte locale", async () => {
+    const { ctx, page } = await harness.newPage({
+      path: "/?ui=legacy",
+      readySelector: ".cc-shell",
+      beforeGoto: async (target) => {
+        await target.addInitScript(() => localStorage.setItem("boby.dailyBudget", "9.75"));
+      },
+    });
+    try {
+      const line = page.locator(".cc-card--usage .cc-usage__budget");
+      // Ligne horizontale d'épaisseur nulle : présente mais « invisible » pour Playwright.
+      await line.waitFor({ state: "attached", timeout: 20_000 });
+      // Laboratoire sans BOBY_DAILY_BUDGET_USD : défaut serveur de 5 USD.
+      assert.equal(await line.locator("title").textContent(), "Plafond quotidien serveur : $5.00");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("ne trace aucune ligne quand le plafond serveur est désactivé (0)", async () => {
+    const days = Array.from({ length: 7 }, (_, i) => ({ date: `2026-10-0${i + 1}`, estimatedUsd: i === 6 ? 0.5 : 0 }));
+    const { ctx, page } = await harness.newPage({
+      path: "/?ui=legacy",
+      readySelector: ".cc-shell",
+      beforeGoto: async (target) => {
+        await target.route("**/api/usage/costs", (route) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            basis: "persisted_messages_estimate_v1",
+            timezone: "UTC",
+            days,
+            totalEstimatedUsd: 0.5,
+            dailyBudgetUsd: 0,
+          }),
+        }));
+      },
+    });
+    try {
+      const card = page.locator(".cc-card--usage");
+      await card.getByText("$0.50", { exact: true }).waitFor({ timeout: 20_000 });
+      assert.equal(await card.locator(".cc-usage__budget").count(), 0);
+      // Sans plafond, aucune barre n'est marquée comme dépassement.
+      assert.equal(await card.locator('rect[fill="rgba(248, 113, 113, 0.7)"]').count(), 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+});

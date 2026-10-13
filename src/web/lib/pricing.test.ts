@@ -17,6 +17,7 @@ import {
   formatEstimatedUsd,
   loadHistoricalCosts,
   messageCost,
+  parseDailyBudgetUsd,
   parseSevenDayUsage,
   promptCost,
   totalSessionCost,
@@ -310,4 +311,15 @@ test("la réponse Usage 7j est validée avant affichage", () => {
 
   const defaultWindow = aggregateEstimatedCostsByUtcDay([]);
   assert.equal(defaultWindow.length, 7);
+});
+
+test("le plafond quotidien serveur est validé avant d'être tracé", () => {
+  assert.equal(parseDailyBudgetUsd({ dailyBudgetUsd: 7.5 }), 7.5);
+  assert.equal(parseDailyBudgetUsd({ dailyBudgetUsd: 0 }), 0);
+  assert.equal(parseDailyBudgetUsd({ dailyBudgetUsd: -1 }), null);
+  assert.equal(parseDailyBudgetUsd({ dailyBudgetUsd: "5" }), null);
+  assert.equal(parseDailyBudgetUsd({ dailyBudgetUsd: Number.POSITIVE_INFINITY }), null);
+  assert.equal(parseDailyBudgetUsd({}), null);
+  assert.equal(parseDailyBudgetUsd(null), null);
+  assert.equal(parseDailyBudgetUsd([]), null);
 });

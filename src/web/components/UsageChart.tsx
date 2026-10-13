@@ -2,7 +2,8 @@ import { formatEstimatedUsd } from "../lib/pricing.ts";
 
 interface Props {
   costs: number[] | null;
-  budget: number;
+  /** Plafond quotidien serveur ; null (inconnu) ou 0 (désactivé) : pas de ligne. */
+  budget: number | null;
   label?: string;
   error?: string | null;
 }
@@ -14,7 +15,8 @@ export function UsageChart({
   error = null,
 }: Props): React.ReactElement {
   const safeCosts = costs ?? [];
-  const max = Math.max(...safeCosts, budget, 0.1);
+  const cap = budget !== null && budget > 0 ? budget : null;
+  const max = Math.max(...safeCosts, cap ?? 0, 0.1);
   const width = 100;
   const height = 56;
   const barWidth = width / Math.max(safeCosts.length, 1);
@@ -37,21 +39,26 @@ export function UsageChart({
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="none"
       >
-        {/* Budget line */}
-        <line
-          x1="0"
-          y1={height - (budget / max) * height}
-          x2={width}
-          y2={height - (budget / max) * height}
-          stroke="rgba(248, 113, 113, 0.35)"
-          strokeWidth="0.5"
-          strokeDasharray="2 2"
-        />
+        {/* Budget line : plafond quotidien serveur */}
+        {cap !== null && (
+          <line
+            className="cc-usage__budget"
+            x1="0"
+            y1={height - (cap / max) * height}
+            x2={width}
+            y2={height - (cap / max) * height}
+            stroke="rgba(248, 113, 113, 0.35)"
+            strokeWidth="0.5"
+            strokeDasharray="2 2"
+          >
+            <title>{`Plafond quotidien serveur : ${formatEstimatedUsd(cap)}`}</title>
+          </line>
+        )}
         {safeCosts.map((c, i) => {
           const h = (c / max) * height;
           const x = i * barWidth + gap / 2;
           const isToday = i === safeCosts.length - 1;
-          const isOver = c >= budget;
+          const isOver = cap !== null && c >= cap;
           return (
             <rect
               key={i}

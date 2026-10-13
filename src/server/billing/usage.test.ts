@@ -184,3 +184,21 @@ test("route usage : contrat authentifié et refus 401 explicite", async () => {
   assert.equal(systemClockResponse.json().days.length, 7);
   await systemClock.close();
 });
+
+test("route usage : expose le plafond quotidien serveur (getDailyBudgetUsd)", async () => {
+  const app = Fastify();
+  registerUsageRoutes(app, { isAuthed: () => true });
+  const previous = process.env.BOBY_DAILY_BUDGET_USD;
+  try {
+    process.env.BOBY_DAILY_BUDGET_USD = "12.5";
+    const response = await app.inject({ method: "GET", url: "/api/usage/costs" });
+    assert.equal(response.json().dailyBudgetUsd, 12.5);
+    delete process.env.BOBY_DAILY_BUDGET_USD;
+    const fallback = await app.inject({ method: "GET", url: "/api/usage/costs" });
+    assert.equal(fallback.json().dailyBudgetUsd, 5);
+  } finally {
+    if (previous === undefined) delete process.env.BOBY_DAILY_BUDGET_USD;
+    else process.env.BOBY_DAILY_BUDGET_USD = previous;
+    await app.close();
+  }
+});
