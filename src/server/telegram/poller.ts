@@ -13,7 +13,8 @@
 // L'offset est persisté dans la table `settings` (clé telegram_last_offset).
 //
 // Les updates ordinaires sont traités en série dans une file que la boucle
-// n'attend pas ; seul /halt est traité immédiatement. Contrepartie assumée :
+// n'attend pas ; /halt et /resume (sans argument) sont traités immédiatement,
+// dans leur ordre de réception. Contrepartie assumée :
 // l'offset avance à la réception, donc un update encore en file au moment
 // d'un crash est perdu (il était rejoué avant, l'offset n'avançant qu'après
 // traitement).
@@ -21,7 +22,7 @@
 import { getSetting, insertAuditEvent, setSetting } from "../db.ts";
 import { log } from "../logger.ts";
 import { TelegramApiError, TelegramClient } from "./client.ts";
-import { handleUpdate, isEmergencyUpdate } from "./handlers.ts";
+import { handleUpdate, isAutonomyControlUpdate } from "./handlers.ts";
 
 const OFFSET_KEY = "telegram_last_offset";
 const MIN_BACKOFF_MS = 1_000;
@@ -42,7 +43,7 @@ export function startPoller(client: TelegramClient): PollerHandle {
   let stopped = false;
   // File SÉRIELLE des updates ordinaires : pas de race entre 2 callbacks sur
   // la même approval. La boucle de polling ne l'attend pas, pour qu'un /halt
-  // reçu pendant une commande longue soit appliqué immédiatement.
+  // ou un /resume reçu pendant une commande longue soit appliqué immédiatement.
   let queue: Promise<void> = Promise.resolve();
 
   const done = (async () => {
@@ -55,7 +56,7 @@ export function startPoller(client: TelegramClient): PollerHandle {
         const updates = await client.getUpdates(offset, { signal: ac.signal });
         if (updates.length > 0) {
           for (const u of updates) {
-            if (isEmergencyUpdate(u)) await handleUpdate(u, client);
+            if (isAutonomyControlUpdate(u)) await handleUpdate(u, client);
             else queue = queue.then(() => handleUpdate(u, client));
             offset = Math.max(offset, u.update_id + 1);
           }

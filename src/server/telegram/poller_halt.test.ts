@@ -72,3 +72,36 @@ test("/halt est appliqué pendant qu'une commande précédente est encore en cou
   // La commande lente a bien été menée à son terme, dans l'ordre.
   assert.ok(sent.some((text) => text.startsWith("boby —")));
 });
+
+test("un /resume antérieur, resté derrière une commande longue, n'annule pas un /halt plus récent", async () => {
+  setAutonomyHalt(true, "test");
+  let releaseSlow!: () => void;
+  const slow = new Promise<void>((resolve) => { releaseSlow = resolve; });
+  const batches = [[update(10, "/status"), update(11, "/resume")], [update(12, "/halt")]];
+  let served = 0;
+  const client = {
+    async getUpdates(_offset: number, opts: { signal: AbortSignal }) {
+      const next = batches.shift();
+      if (next) { served += 1; return next; }
+      await new Promise((resolve) => opts.signal.addEventListener("abort", resolve, { once: true }));
+      throw new Error("aborted");
+    },
+    async sendMessage(input: { text: string }) {
+      if (input.text.startsWith("boby —")) await slow;
+      return { message_id: 1, chat: { id: 777 } };
+    },
+  } as never;
+
+  const poller = startPoller(client);
+  try {
+    const deadline = Date.now() + 2_000;
+    while (served < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    releaseSlow();
+    await poller.stop();
+  }
+  // Ordre réel : /resume (11) puis /halt (12) → l'arrêt le plus récent gagne.
+  assert.equal(isAutonomyHalted(), true);
+  setAutonomyHalt(false, "test");
+});

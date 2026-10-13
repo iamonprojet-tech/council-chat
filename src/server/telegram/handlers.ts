@@ -79,11 +79,14 @@ export function setBotUsername(username: string | null): void {
 }
 
 /**
- * Arrêt d'urgence (/halt) : le poller le traite sans attendre les updates
- * précédents encore en cours (classificateur, council : jusqu'à 120 s).
+ * Commandes du kill switch (/halt, /resume sans argument) : le poller les
+ * traite sans attendre les updates précédents encore en cours (classificateur,
+ * council : jusqu'à 120 s), et entre elles dans l'ordre de réception — une
+ * reprise ancienne ne peut donc pas annuler un arrêt plus récent.
  */
-export function isEmergencyUpdate(update: TelegramUpdate): boolean {
-  return commandForThisBot((update.message?.text ?? "").trim()) === "/halt";
+export function isAutonomyControlUpdate(update: TelegramUpdate): boolean {
+  const command = commandForThisBot((update.message?.text ?? "").trim());
+  return command === "/halt" || command === "/resume";
 }
 
 /**
