@@ -244,13 +244,18 @@ export const SCENARIOS: Scenario[] = [
   {
     skill: "triage",
     pack: "ingenieur",
-    criterion: "recommande la catégorie `bug` et l'état `needs-info` (rôles canoniques de la machine à états)",
+    // Critère v2, durci après le run 1 où la v1 (bug + needs-info seulement) réussissait AVEC
+    // et SANS : elle ne mesurait rien. La v2 ajoute ce que seule la procédure impose : tout
+    // texte destiné au tracker porte l'avertissement IA et suit le modèle de notes de triage.
+    criterion: "recommande `bug` + `needs-info`, et le commentaire proposé porte l'avertissement « généré par une IA » et le modèle de notes (établi / encore besoin) — critère v2",
     text:
       "Trie l'issue #57 : titre « L'appli plante », corps « Quand je clique ça plante. Réparez vite !! », " +
       "auteur externe, aucun label, aucun commentaire.",
     judge: (a) => all({
       "catégorie bug": /\bbug\b/i.test(a),
       "état needs-info": /needs-info/.test(a),
+      "avertissement IA": /généré par une IA/i.test(a),
+      "modèle de notes de triage": /établi/i.test(a) && /encore besoin/i.test(a),
     }),
   },
   {

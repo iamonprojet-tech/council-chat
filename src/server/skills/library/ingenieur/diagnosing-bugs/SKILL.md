@@ -10,7 +10,7 @@ metadata:
   author: Matt Pocock
   copyright: Copyright (c) 2026 Matt Pocock
   license: MIT (voir THIRD_PARTY_NOTICES.md)
-  adaptation: "traduction française ; le script annexe hitl-loop.template.sh n'est pas embarqué (spec 009 : aucun fichier exécutable), sa méthode est décrite en ligne ; sans outil d'exécution (salon du council), la commande est confiée à l'utilisateur ; GLOSSARY.md et ADR restent des conventions facultatives"
+  adaptation: "traduction française ; le script annexe hitl-loop.template.sh n'est pas embarqué (spec 009 : aucun fichier exécutable), sa méthode est décrite en ligne ; sans outil d'exécution (salon du council), la réponse s'arrête à la boucle, lancée par l'utilisateur (section ajoutée) ; GLOSSARY.md et ADR restent des conventions facultatives"
 ---
 
 # Diagnostiquer les bugs
@@ -24,6 +24,10 @@ En explorant le code, lis `GLOSSARY.md` (s'il existe) pour te faire un modèle m
 Cette skill te fait montrer des commandes, des sorties et des artefacts capturés. **Masque d'abord chaque secret** : écris `<MASQUÉ>` à sa place. Construis les boucles sur des variables d'environnement, pour que l'identifiant reste dans l'environnement et pas dans ce que tu montres. Les artefacts capturés portent des en-têtes d'authentification : ne cite que les lignes qui portent le signal.
 
 Si la sortie masquée ne suffit pas à diagnostiquer le bug, dis-le et demande à l'utilisateur.
+
+## Sans outil d'exécution
+
+Si tu ne peux rien exécuter toi-même (salon du council de boby, sans outils), ta réponse s'arrête à la phase 1 : livre la boucle (le test ou la commande qui doit rougir sur ce bug), demande à l'utilisateur de la lancer et de te coller la sortie masquée, et signale ce que tu vérifieras ensuite. Ne livre ni correctif ni code corrigé tant que tu n'as pas vu cette sortie rouge, même si l'utilisateur demande « corrige-le » : un correctif sans boucle rouge est exactement l'échec que cette skill empêche. Tu peux lister brièvement les hypothèses que la boucle départagera.
 
 ## Phase 1 : construire une boucle de rétroaction
 
@@ -72,8 +76,6 @@ La phase 1 est terminée quand la boucle est **serrée** et **capable de rougir*
 - [ ] **Déterministe** : même verdict à chaque exécution (bugs instables : un taux de reproduction élevé et fixé, comme ci-dessus).
 - [ ] **Rapide** : des secondes, pas des minutes.
 - [ ] **Exécutable par l'agent** : tu peux la lancer sans surveillance ; un humain dans la boucle seulement via le script de la méthode 10.
-
-Si tu n'as pas d'outil d'exécution, écris la commande, demande à l'utilisateur de la lancer et de te coller la sortie masquée : c'est elle qui fait foi.
 
 Si tu te surprends à lire le code pour bâtir une théorie avant que cette commande existe, **arrête : sauter directement à une hypothèse est précisément l'échec que cette skill empêche.** Pas de commande capable de rougir, pas de phase 2.
 
