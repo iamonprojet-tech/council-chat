@@ -12,9 +12,13 @@ import { getSetting } from "../db.ts";
 import type { Connector } from "../connectors/types.ts";
 import type { SendCommand } from "../protocol.ts";
 
-// Sous-pool par défaut = les 4 relais qui répondent vite ET de façon fiable
+// Sous-pool par défaut = les relais qui répondent vite ET de façon fiable
 // (pas de hang). grok (lent ~115s) et claude/gemini (hangs) exclus par défaut.
-const DEFAULT_MEMBERS = ["codex", "kimi", "minimax", "deepseek_api"];
+const DEFAULT_MEMBERS = ["codex", "kimi", "deepseek_api"];
+
+// IA retirées du roster (soft-removed le 2026-09-08) : ignorées si une valeur
+// stockée les cite encore, sans réécrire le réglage (migration douce).
+const RETIRED_MEMBERS = new Set(["minimax"]);
 
 // Marqueurs « je veux TOUT le council » → on désactive le sous-pool pour ce tour.
 const FULL_COUNCIL_RE =
@@ -27,7 +31,7 @@ export function isFastPoolEnabled(): boolean {
 export function getFastPoolMembers(): string[] {
   const raw = getSetting("council.fast_pool.members");
   if (!raw) return DEFAULT_MEMBERS;
-  const ids = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  const ids = raw.split(",").map((s) => s.trim()).filter((id) => id && !RETIRED_MEMBERS.has(id));
   return ids.length > 0 ? ids : DEFAULT_MEMBERS;
 }
 
