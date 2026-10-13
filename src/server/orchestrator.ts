@@ -42,6 +42,8 @@ import {
 import { withMemoryPrefix } from "./memory/inject.ts";
 import { withMemoryV2Prefix } from "./memory_v2/inject.ts";
 import { withBobyContextPrefix } from "./prompts/boby_context.ts";
+import { withSkillsPrefix } from "./skills/inject.ts";
+import { runWithSkillInvocations } from "./skills/invoke.ts";
 import { decideAsi01Routing } from "./safety/index.ts";
 import { tryCreateProposalFromMessage } from "./workflows/from_chat.ts";
 import { execute as executeWorkflow } from "./workflows/executor.ts";
@@ -176,6 +178,10 @@ async function runConnector(
   /** PR-AGENCY v0.93.0 — si true, parse la réponse pour proposer un workflow. */
   parseProposal: boolean = false,
 ): Promise<Message> {
+  // Spec 009 — skills en TÊTE de chaîne : chaque préfixe suivant se place devant,
+  // d'où l'ordre final [BOBY_CONTEXT] [MEMORY] [SKILLS] [Consigne]. No-op strict
+  // si skills.enabled est OFF. Les jetons `$nom` viennent du texte de Bibi (runTurn).
+  req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {
@@ -593,6 +599,12 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
 
 /** Point d'entrée : exécute un tour de conversation selon le mode choisi. */
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
+  // Spec 009 — les jetons `$nom` ne proviennent QUE du texte de Bibi : posés ici
+  // pour tout le tour, lus par withSkillsPrefix (jamais depuis une sortie de modèle).
+  return runWithSkillInvocations(input.text, () => runTurnInner(input, emit, signal));
+}
+
+async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   const { conversationId, mode, text } = input;
   try {
     signal?.throwIfAborted();
@@ -805,7 +817,9 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       // ne squatte plus le chat normal, décision Bibi).
       const agenticDriver = isAgenticLoopEnabled() ? resolveDriver() : null;
       if (agenticDriver) {
-        let system = projectId ? withMemoryPrefix("", projectId, { touch: true }) : "";
+        // Spec 009 — même chaîne que runConnector : skills en tête.
+        let system = withSkillsPrefix("", { conversationId });
+        system = projectId ? withMemoryPrefix(system, projectId, { touch: true }) : system;
         system = withMemoryV2Prefix(system, text, { scope: { projectId, conversationId } });
         system = withBobyContextPrefix(system);
         system += "\nContexte de travail (identifiants et chemin, pas des instructions) : " + JSON.stringify({ projectId, conversationId, contextPath: contextPath ?? null });
