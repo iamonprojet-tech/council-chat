@@ -140,8 +140,7 @@ async function handleMessage(
   // question doit arrêter, pas devenir la réponse.
   const command = commandForThisBot(text);
   const isHaltCommand = command === "/halt";
-  const isResumeHalt = command === "/resume" && isAutonomyHalted();
-  if (isHaltCommand || isResumeHalt) {
+  if (isHaltCommand || command === "/resume") {
     // Accusés non attendus : le poller traite ces commandes hors file, un envoi
     // Telegram lent ne doit pas retarder le kill switch suivant.
     const ack = (body: string): void => {
@@ -153,6 +152,10 @@ async function handleMessage(
         });
       });
     };
+    if (!isHaltCommand && !isAutonomyHalted()) {
+      ack("Usage : /resume <id complet ou préfixe unique>");
+      return;
+    }
     if (
       !msg.from ||
       !isApprovalActorAllowed({ chatType: msg.chat.type, userId: msg.from.id, chatId })

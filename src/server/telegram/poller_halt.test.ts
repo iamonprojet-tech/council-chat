@@ -140,3 +140,37 @@ test("un accusé Telegram lent ne retarde pas l'arrêt suivant", async () => {
   }
   assert.equal(haltedWhileAckBlocked, true, "le /halt a attendu l'accusé du /resume");
 });
+
+test("un /resume hors arrêt (rappel d'usage lent) ne retarde pas l'arrêt suivant", async () => {
+  setAutonomyHalt(false, "test");
+  let releaseAck!: () => void;
+  const ackBlocked = new Promise<void>((resolve) => { releaseAck = resolve; });
+  const batches = [[update(30, "/resume")], [update(31, "/halt")]];
+  const client = {
+    async getUpdates(_offset: number, opts: { signal: AbortSignal }) {
+      const next = batches.shift();
+      if (next) return next;
+      await new Promise((resolve) => opts.signal.addEventListener("abort", resolve, { once: true }));
+      throw new Error("aborted");
+    },
+    async sendMessage(input: { text: string }) {
+      if (input.text.startsWith("Usage : /resume")) await ackBlocked;
+      return { message_id: 1, chat: { id: 777 } };
+    },
+  } as never;
+
+  const poller = startPoller(client);
+  let haltedWhileAckBlocked = false;
+  try {
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (isAutonomyHalted()) { haltedWhileAckBlocked = true; break; }
+    }
+  } finally {
+    releaseAck();
+    await poller.stop();
+    setAutonomyHalt(false, "test");
+  }
+  assert.equal(haltedWhileAckBlocked, true, "le /halt a attendu le rappel d'usage de /resume");
+});
