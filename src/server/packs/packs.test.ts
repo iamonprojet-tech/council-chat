@@ -29,10 +29,8 @@ const versions = () => (db.prepare("SELECT COUNT(*) AS n FROM skill_versions").g
 describe("manifeste", () => {
   it("le pack ingénieur livré est valide : outils du catalogue, skills de la bibliothèque, bot désactivé", () => {
     const p = pack();
-    assert.deepEqual(p.outils_recommandes, ["github", "git"]);
-    assert.deepEqual(p.skills, INGENIEUR);
-    assert.deepEqual(p.tableau_de_bord, ["ci_en_echec"]);
-    assert.equal(p.bots_proposes[0].id, "veille_pr");
+    assert.deepEqual([p.outils_recommandes, p.skills, p.tableau_de_bord, p.bots_proposes.map((b) => b.id)],
+      [["github", "git"], INGENIEUR, ["ci_en_echec"], ["veille_pr"]]);
   });
 
   it("refuse champ inconnu, outil hors catalogue, skill hors bibliothèque, widget hors liste", () => {
@@ -137,6 +135,9 @@ describe("routes /api/packs", () => {
     assert.equal((await app.inject({ method: "POST", url: "/api/packs/ingenieur/install" })).statusCode, 200);
     assert.equal((await app.inject({ method: "POST", url: "/api/packs/ingenieur/uninstall" })).statusCode, 200);
     assert.equal((await app.inject({ method: "POST", url: "/api/packs/ingenieur/uninstall" })).statusCode, 409);
+    // Manifeste plus livré : la désinstallation passe par le suivi enregistré.
+    installerPack({ ...pack(), id: "fantome", skills: ["alpha-skill"] }, { libraryRoot: biblio("fantome", { "alpha-skill": "Alpha." }) });
+    assert.equal((await app.inject({ method: "POST", url: "/api/packs/fantome/uninstall" })).statusCode, 200);
     await app.close();
   });
 });

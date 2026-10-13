@@ -50,8 +50,7 @@ export function installerPack(
     valides.push(v.skill);
   }
   const avant = lireInstallation(pack.id);
-  // Le suivi antérieur est repris, et enregistré même si une écriture échoue en cours de route :
-  // une skill activée par le pack reste attribuée au pack (et retirée à la désinstallation).
+  // Suivi antérieur repris, et enregistré même après un échec en cours de route (attribution gardée).
   const rec: Installation = { version: pack.version, installe_le: new Date().toISOString(), skills: { ...avant?.skills } };
   const activees: string[] = [];
   const conservees: Conservee[] = [];

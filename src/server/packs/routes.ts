@@ -1,5 +1,4 @@
-// Spec 019 PR 2 — routes des packs métier sous la gate `packs.enabled` (OFF par défaut).
-// Aperçu : outils recommandés (statut CGU du catalogue), skills, bots proposés désactivés.
+// Spec 019 PR 2 — routes des packs métier, gate `packs.enabled` (OFF par défaut) ; aperçu avec statut CGU des outils.
 
 import type { FastifyInstance } from "fastify";
 import { getSetting, insertAuditEvent, setSetting } from "../db.ts";
@@ -46,9 +45,10 @@ export function registerPacksRoutes(app: FastifyInstance): void {
     const { id, action } = req.params;
     if (action !== "install" && action !== "uninstall") return reply.code(404).send({ ok: false, error: "action inconnue" });
     if (!isPacksEnabled()) return reply.code(403).send({ ok: false, error: "packs désactivés (packs.enabled)" });
-    const pack = chargerPacks().find((p) => p.id === id);
-    if (!pack) return reply.code(404).send({ ok: false, error: "pack inconnu" });
-    const r = action === "install" ? installerPack(pack) : desinstallerPack(id);
-    return r.ok ? r : reply.code(action === "install" ? 422 : 409).send(r);
+    // Désinstallation depuis le suivi enregistré : un manifeste retiré ou devenu invalide ne la bloque pas.
+    const pack = action === "install" ? chargerPacks().find((p) => p.id === id) : null;
+    if (action === "install" && !pack) return reply.code(404).send({ ok: false, error: "pack inconnu" });
+    const r = pack ? installerPack(pack) : desinstallerPack(id);
+    return r.ok ? r : reply.code(pack ? 422 : 409).send(r);
   });
 }
