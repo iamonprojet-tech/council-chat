@@ -35,6 +35,8 @@ import {
   runBoundedSourceArchive,
   type SealedWorkspaceArtifact,
 } from "./sealed_workspace.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_PRLIMIT = linuxOnly("prlimit(1) util-linux — plafond fsize à l'import du workspace scellé");
 
 const GIT = "/usr/bin/git";
 
@@ -145,7 +147,7 @@ describe("workspace scellé — courier borné", () => {
     assert.ok(projectedSealedArchiveBytes(entries) > 112 * 1024 * 1024);
   });
 
-  it("importe exactement un patch texte/binaire/mode sans exposer le worktree en RW", () => {
+  it("importe exactement un patch texte/binaire/mode sans exposer le worktree en RW", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -352,7 +354,7 @@ describe("workspace scellé — courier borné", () => {
     }
   });
 
-  it("refuse les transformations checkout Git avant la cage et dans le résultat", () => {
+  it("refuse les transformations checkout Git avant la cage et dans le résultat", LINUX_PRLIMIT, () => {
     const baseline = fixture();
     const literal = fixture();
     const result = fixture();
@@ -392,7 +394,7 @@ describe("workspace scellé — courier borné", () => {
     }
   });
 
-  it("refuse les attributs de base même s'ils sont supprimés par le patch", () => {
+  it("refuse les attributs de base même s'ils sont supprimés par le patch", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -451,7 +453,7 @@ describe("workspace scellé — courier borné", () => {
     }
   });
 
-  it("archive seulement les fichiers Git suivis et conserve un symlink interne sûr", () => {
+  it("archive seulement les fichiers Git suivis et conserve un symlink interne sûr", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -791,7 +793,7 @@ describe("workspace scellé — courier borné", () => {
     }
   });
 
-  it("rollback intégralement un git apply partiel avant de rendre l'erreur", () => {
+  it("rollback intégralement un git apply partiel avant de rendre l'erreur", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     const blockedDir = join(fx.repo, "zz");
@@ -999,7 +1001,7 @@ describe("workspace scellé — arbre source et arbre résultat", () => {
     }
   });
 
-  it("importe un patch en préservant un symlink suivi non touché par le patch", () => {
+  it("importe un patch en préservant un symlink suivi non touché par le patch", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -1022,7 +1024,7 @@ describe("workspace scellé — arbre source et arbre résultat", () => {
     }
   });
 
-  it("refuse un résultat dont les métriques diffèrent du manifeste trusted", () => {
+  it("refuse un résultat dont les métriques diffèrent du manifeste trusted", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {

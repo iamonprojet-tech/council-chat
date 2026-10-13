@@ -11,6 +11,8 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { linuxOnly } from "./test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime sandbox pris au boot");
 
 const ENTRY = resolve(process.cwd(), "src/server/index.ts");
 const scratch: string[] = [];
@@ -150,7 +152,7 @@ function bootServer(env: Record<string, string>, options: {
   });
 }
 
-test("bootstrap nominal : listen, réconciliations, puis arrêt coordonné SIGTERM", async () => {
+test("bootstrap nominal : listen, réconciliations, puis arrêt coordonné SIGTERM", LINUX_FLOCK, async () => {
   const { dir, env } = bootRoot();
   const outcome = await bootServer(env, { signal: "SIGTERM" });
   assert.equal(outcome.code, 0, outcome.stderr);
@@ -177,14 +179,14 @@ test("bootstrap nominal : listen, réconciliations, puis arrêt coordonné SIGTE
   }
 });
 
-test("bootstrap SIGTERM répété : un second signal ne relance pas un second arrêt", async () => {
+test("bootstrap SIGTERM répété : un second signal ne relance pas un second arrêt", LINUX_FLOCK, async () => {
   const { env } = bootRoot();
   const outcome = await bootServer(env, { signal: "SIGTERM", repeatSignal: true });
   assert.equal(outcome.code, 0, outcome.stderr);
   assert.equal(outcome.stdout.match(/"msg":"shutdown"/g)?.length, 1);
 });
 
-test("le bootstrap réémet un plan expiré sans approuver ni exécuter la mission", async () => {
+test("le bootstrap réémet un plan expiré sans approuver ni exécuter la mission", LINUX_FLOCK, async () => {
   const { dir, env } = bootRoot();
   const seeded = spawnSync(process.execPath, ["--input-type=module", "--eval", `
     import { writeFileSync } from 'node:fs';
@@ -225,14 +227,14 @@ test("le bootstrap réémet un plan expiré sans approuver ni exécuter la missi
   } finally { database.close(); }
 });
 
-test("bootstrap SIGHUP : arrêt coordonné identique", async () => {
+test("bootstrap SIGHUP : arrêt coordonné identique", LINUX_FLOCK, async () => {
   const { env } = bootRoot();
   const outcome = await bootServer(env, { signal: "SIGHUP" });
   assert.equal(outcome.code, 0, outcome.stderr);
   assert.match(outcome.stdout, /"msg":"shutdown","signal":"SIGHUP"/);
 });
 
-test("sandbox demandée + daemon non rootless : agent dangereux forcé à stub", async () => {
+test("sandbox demandée + daemon non rootless : agent dangereux forcé à stub", LINUX_FLOCK, async () => {
   const { env } = bootRoot({ versionStatus: 0, rootless: false });
   const outcome = await bootServer(
     { ...env, BOBY_ENABLE_SANDBOX: "1", BOBY_AGENT: "claude" },
@@ -245,7 +247,7 @@ test("sandbox demandée + daemon non rootless : agent dangereux forcé à stub",
   assert.match(outcome.stdout, /"sandbox_active":false/);
 });
 
-test("sandbox demandée, Docker injoignable, agent déjà stub : aucun forçage bruyant", async () => {
+test("sandbox demandée, Docker injoignable, agent déjà stub : aucun forçage bruyant", LINUX_FLOCK, async () => {
   const { env } = bootRoot({ versionStatus: 1, rootless: true });
   const outcome = await bootServer(
     { ...env, BOBY_ENABLE_SANDBOX: "1", BOBY_AGENT: "stub" },
@@ -256,7 +258,7 @@ test("sandbox demandée, Docker injoignable, agent déjà stub : aucun forçage 
   assert.equal(outcome.stdout.includes("fail closed"), false);
 });
 
-test("sandbox demandée et prouvée rootless : cage activée pour le runner", async () => {
+test("sandbox demandée et prouvée rootless : cage activée pour le runner", LINUX_FLOCK, async () => {
   const { env } = bootRoot();
   const outcome = await bootServer(
     { ...env, BOBY_ENABLE_SANDBOX: "1", BOBY_SANDBOX_PROFILE: "asset-render" },
@@ -267,7 +269,7 @@ test("sandbox demandée et prouvée rootless : cage activée pour le runner", as
   assert.match(outcome.stdout, /"sandbox_active":true,"sandbox_profile":"asset-render"/);
 });
 
-test("agent hôte sans cage : BOBY_AGENT=codex refusé et audité", async () => {
+test("agent hôte sans cage : BOBY_AGENT=codex refusé et audité", LINUX_FLOCK, async () => {
   const { dir, env } = bootRoot();
   const outcome = await bootServer({ ...env, BOBY_AGENT: "codex" }, { signal: "SIGTERM" });
   assert.equal(outcome.code, 0, outcome.stderr);
@@ -279,7 +281,7 @@ test("agent hôte sans cage : BOBY_AGENT=codex refusé et audité", async () => 
   );
 });
 
-test("résidu sandbox au boot : runtime dégradé audité, le service reste inspectable", async () => {
+test("résidu sandbox au boot : runtime dégradé audité, le service reste inspectable", LINUX_FLOCK, async () => {
   const { dir, env } = bootRoot();
   const journalRoot = join(dir, "sandbox-runtime");
   mkdirSync(journalRoot, { recursive: true, mode: 0o700 });

@@ -26,6 +26,8 @@ import {
   runBoundedSourceArchive,
   type SealedWorkspaceArtifact,
 } from "./sealed_workspace.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_PRLIMIT = linuxOnly("prlimit(1) util-linux — plafond fsize à l'import du workspace scellé");
 
 const GIT = "/usr/bin/git";
 const scratch: string[] = [];
@@ -72,7 +74,7 @@ function repository(prefix: string): { root: string; repo: string; artifacts: st
 }
 
 describe("workspace scellé — manifeste qui ne décrit pas le patch livré", () => {
-  it("refuse un patch dont le hash annoncé n'est pas le sien", () => {
+  it("refuse un patch dont le hash annoncé n'est pas le sien", LINUX_PRLIMIT, () => {
     const { root, repo, artifacts } = repository("boby-sealed-forged-hash-");
     const clone = join(root, "clone");
     git(root, ["clone", "-q", "--no-hardlinks", repo, clone]);

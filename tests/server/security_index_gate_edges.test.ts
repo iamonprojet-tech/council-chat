@@ -34,6 +34,8 @@ import {
   validateNodeLock,
   validatePolicy,
 } from "../../scripts/security-index-gate.mjs";
+import { linuxOnly } from "../../src/server/test_helpers/linux_only.ts";
+const LINUX_SECURITY_GATE = linuxOnly("procfs (/proc/<pid>/syscall), bubblewrap et PATH_MAX 4096 — gate sécurité Linux");
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -151,7 +153,7 @@ test("un échec Git binaire est haché tel quel, sans conversion de texte", (t) 
   );
 });
 
-test("un INDEX dont la copie diffère de la lecture vive est refusé", (t) => {
+test("un INDEX dont la copie diffère de la lecture vive est refusé", LINUX_SECURITY_GATE, (t) => {
   const repo = createIndexFixture(t);
   const tools = scratch(t);
   // `/proc/<pid>/syscall` est un fichier régulier (nlink 1, non lien) que la
@@ -181,7 +183,7 @@ test("un INDEX dont la copie diffère de la lecture vive est refusé", (t) => {
   expectCode(() => snapshotIndex(repo, scratch(t), process.env, doubled), "SUBJECT_CHANGED");
 });
 
-test("un scanner qui dépasse son budget est classé SCANNER_TIMEOUT", (t) => {
+test("un scanner qui dépasse son budget est classé SCANNER_TIMEOUT", LINUX_SECURITY_GATE, (t) => {
   const root = scratch(t);
   const snapshot = join(root, "snapshot");
   const trusted = join(root, "trusted");
@@ -514,7 +516,7 @@ function deepDirectory(base, length) {
   return current;
 }
 
-test("un artefact sensible impossible à supprimer masque l'erreur d'origine", (t) => {
+test("un artefact sensible impossible à supprimer masque l'erreur d'origine", LINUX_SECURITY_GATE, (t) => {
   // Répertoire de preuve calibré : dans le répertoire de run, "snapshot" et
   // "result.json" tiennent sous PATH_MAX, mais "subject.index" le dépasse.
   // Le rapporteur reçoit l'erreur originale puis prouve que l'échec du

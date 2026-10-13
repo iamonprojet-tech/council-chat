@@ -20,6 +20,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { linuxOnly } from "./test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime sandbox pris au boot");
 
 const ENTRY = resolve(process.cwd(), "src/server/index.ts");
 const STORE_URL = pathToFileURL(resolve(process.cwd(), "src/server/jobs/store.ts")).href;
@@ -167,7 +169,7 @@ function bootUntilExit(env: Record<string, string>): Promise<BootOutcome> {
   });
 }
 
-test("transport Docker inconnu pendant un run : admissions fermées, audit, arrêt code 1", async () => {
+test("transport Docker inconnu pendant un run : admissions fermées, audit, arrêt code 1", LINUX_FLOCK, async () => {
   const root = bootRoot();
   const jobId = seedWorktreeReadyJob(root, root.env);
   const outcome = await bootUntilExit(root.env);

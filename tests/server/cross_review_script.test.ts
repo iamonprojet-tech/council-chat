@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "node:test";
+import { linuxOnly } from "../../src/server/test_helpers/linux_only.ts";
+const LINUX_TIMEOUT = linuxOnly("timeout(1) GNU coreutils, exigé par scripts/cross-review.sh");
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(ROOT, "scripts/cross-review.sh");
@@ -236,7 +238,7 @@ test("exige une base SHA40 explicite", () => {
   assert.equal(existsSync(symbolic.fakes.codexCapture), false);
 });
 
-test("envoie le diff staged non commité et le même prompt aux deux CLIs confinées", () => {
+test("envoie le diff staged non commité et le même prompt aux deux CLIs confinées", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   const statusBefore = runGit(fixture.repo, ["status", "--porcelain=v1"]);
   const { result, fakes } = runGate(fixture, fixture.base);
@@ -275,7 +277,7 @@ test("envoie le diff staged non commité et le même prompt aux deux CLIs confin
   assert.equal(runGit(fixture.repo, ["status", "--porcelain=v1"]), statusBefore);
 });
 
-test("utilise les modèles du contrat du dépôt lorsque les overrides sont absents", () => {
+test("utilise les modèles du contrat du dépôt lorsque les overrides sont absents", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   const { result, fakes } = runGate(fixture, fixture.base, {
     CROSS_REVIEW_CLAUDE_MODEL: "", CROSS_REVIEW_CODEX_MODEL: "",
@@ -288,7 +290,7 @@ test("utilise les modèles du contrat du dépôt lorsque les overrides sont abse
   assert.equal(codex.args[codex.args.indexOf("-c") + 1], 'model_reasoning_effort="high"');
 });
 
-test("préserve un NUL historique au-delà du préfixe de détection binaire Git", () => {
+test("préserve un NUL historique au-delà du préfixe de détection binaire Git", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   // Git classifies this source as text: its NUL is beyond the initial 8 KiB.
   const padding = "// fixture padding without content\n".repeat(400);
@@ -309,7 +311,7 @@ test("préserve un NUL historique au-delà du préfixe de détection binaire Git
   assert.equal(parseReport(result.stdout).diff_sha256, createHash("sha256").update(expected).digest("hex"));
 });
 
-test("bloque sur HIGH ou CRITICAL mais pas sur MEDIUM ou LOW", () => {
+test("bloque sur HIGH ou CRITICAL mais pas sur MEDIUM ou LOW", LINUX_TIMEOUT, () => {
   const highFixture = makeFixture();
   const high = runGate(highFixture, highFixture.base, {
     FAKE_CLAUDE_OUTPUT: claudeEnvelope([finding("HIGH"), finding("CRITICAL")]),
@@ -330,7 +332,7 @@ test("bloque sur HIGH ou CRITICAL mais pas sur MEDIUM ou LOW", () => {
   assert.equal(parseReport(medium.result.stdout).verdict, "PASS");
 });
 
-test("marque NOT_RUN sur erreur ou JSON invalide et exécute quand même l'autre CLI", () => {
+test("marque NOT_RUN sur erreur ou JSON invalide et exécute quand même l'autre CLI", LINUX_TIMEOUT, () => {
   const failedFixture = makeFixture();
   const failed = runGate(failedFixture, failedFixture.base, {
     FAKE_CLAUDE_EXIT: "42",
@@ -376,7 +378,7 @@ test("refuse les fichiers non suivis avant de lancer les reviewers", () => {
   assert.equal(existsSync(fakes.codexCapture), false);
 });
 
-test("refuse un diff binaire avant de lancer les reviewers", () => {
+test("refuse un diff binaire avant de lancer les reviewers", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   writeFileSync(join(fixture.repo, "binary.dat"), Buffer.from([0x00, 0x01, 0x02, 0xff]));
   runGit(fixture.repo, ["add", "--", "binary.dat"]);
@@ -387,7 +389,7 @@ test("refuse un diff binaire avant de lancer les reviewers", () => {
   assert.equal(existsSync(fakes.codexCapture), false);
 });
 
-test("reviewe intégralement un diff supérieur à 1 MiB via des chunks prompt-safe", () => {
+test("reviewe intégralement un diff supérieur à 1 MiB via des chunks prompt-safe", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   stageLargeMultiFileDiff(fixture);
   const { result, fakes } = runGate(fixture, fixture.base);
@@ -426,7 +428,7 @@ test("reviewe intégralement un diff supérieur à 1 MiB via des chunks prompt-s
   assert.equal(report.reconstruction_sha256, report.diff_sha256);
 });
 
-test("exécute les deux CLIs sur tous les chunks malgré l'échec d'un chunk", () => {
+test("exécute les deux CLIs sur tous les chunks malgré l'échec d'un chunk", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   stageLargeMultiFileDiff(fixture);
   const { result, fakes } = runGate(fixture, fixture.base, {
@@ -444,7 +446,7 @@ test("exécute les deux CLIs sur tous les chunks malgré l'échec d'un chunk", (
   assert.equal(report.reviewers.codex.reason, "input_too_large");
 });
 
-test("refuse un diff de fichier individuel supérieur à la capacité d'un chunk", () => {
+test("refuse un diff de fichier individuel supérieur à la capacité d'un chunk", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   const line = `${"x".repeat(999)}\n`;
   writeFileSync(join(fixture.repo, "app.ts"), line.repeat(900));
@@ -456,7 +458,7 @@ test("refuse un diff de fichier individuel supérieur à la capacité d'un chunk
   assert.equal(existsSync(fakes.codexCapture), false);
 });
 
-test("marque NOT_RUN si la version d'un CLI ne peut pas être attestée", () => {
+test("marque NOT_RUN si la version d'un CLI ne peut pas être attestée", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   const { result, fakes } = runGate(fixture, fixture.base, {
     FAKE_CLAUDE_VERSION_EXIT: "7",
@@ -470,7 +472,7 @@ test("marque NOT_RUN si la version d'un CLI ne peut pas être attestée", () => 
   assert.equal(report.reviewers.codex.status, "COMPLETED");
 });
 
-test("échoue si HEAD, statut ou diff tracked change pendant la review", () => {
+test("échoue si HEAD, statut ou diff tracked change pendant la review", LINUX_TIMEOUT, () => {
   const fixture = makeFixture();
   const { result, fakes } = runGate(fixture, fixture.base, {
     FAKE_MUTATE_REPO: join(fixture.repo, "app.ts"),
@@ -483,7 +485,7 @@ test("échoue si HEAD, statut ou diff tracked change pendant la review", () => {
 });
 
 
-test("un découpeur en erreur interdit les deux revues", () => {
+test("un découpeur en erreur interdit les deux revues", LINUX_TIMEOUT, () => {
   const fixture=makeFixture();
   const shim=join(fixture.root,"splitter-failure-bin");mkdirSync(shim);
   writeFileSync(join(shim,"python3"),"#!/bin/sh\nexit 73\n",{mode:0o700});

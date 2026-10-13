@@ -32,6 +32,8 @@ import {
   fakeDockerScript,
   type FakeDockerBoundary,
 } from "./test_helpers/fake_docker_client.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 const hx: FakeDockerBoundary = createFakeDockerBoundary("boby-runner-cage-");
 
@@ -160,7 +162,7 @@ after(async () => {
 });
 
 describe("runner : résultat rapporté par une cage qui a réellement tourné", () => {
-  it("remonte le code de sortie DE LA CAGE (et rien de l'hôte) jusqu'à l'event final", async () => {
+  it("remonte le code de sortie DE LA CAGE (et rien de l'hôte) jusqu'à l'event final", LINUX_FLOCK, async () => {
     resetSandboxLifecycleForTests();
     hx.setMode("exit7");
     const repo = makeRepo("repo-exit7");
@@ -200,7 +202,7 @@ describe("runner : résultat rapporté par une cage qui a réellement tourné", 
     assert.equal(getSandboxLifecycleState(), "ready");
   });
 
-  it("laisse le courier scellé décider « patch produit », alors que git status reste muet", async () => {
+  it("laisse le courier scellé décider « patch produit », alors que git status reste muet", LINUX_FLOCK, async () => {
     resetSandboxLifecycleForTests();
     const repo = makeRepo("repo-courier");
     const baseSha = git(repo, ["rev-parse", "HEAD"]).trim();

@@ -21,6 +21,8 @@ import {
   releaseSandboxLifecycleRuntimeLock,
   resetSandboxLifecycleForTests,
 } from "./sandbox_lifecycle.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 const ENGINE_ID = "boby-lease-test-engine-01";
 const INVOCATION = "0123456789abcdef0123456789abcdef";
@@ -116,7 +118,7 @@ async function bootedLease(fx: Fixture, runner = okRunner()) {
   });
 }
 
-test("un bail lié au daemon exécute des commandes Docker prouvées puis se libère proprement", async () => {
+test("un bail lié au daemon exécute des commandes Docker prouvées puis se libère proprement", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -162,7 +164,7 @@ test("un bail lié au daemon exécute des commandes Docker prouvées puis se lib
   }
 });
 
-test("une liaison daemon sans epoch lisible taint le runtime et refuse le bail", async () => {
+test("une liaison daemon sans epoch lisible taint le runtime et refuse le bail", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -175,7 +177,7 @@ test("une liaison daemon sans epoch lisible taint le runtime et refuse le bail",
   }
 });
 
-test("un epoch modifié avant la liaison ferme le runtime", async () => {
+test("un epoch modifié avant la liaison ferme le runtime", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -188,7 +190,7 @@ test("un epoch modifié avant la liaison ferme le runtime", async () => {
   }
 });
 
-test("un epoch qui disparaît pendant la liaison refuse la preuve finale", async () => {
+test("un epoch qui disparaît pendant la liaison refuse la preuve finale", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -207,7 +209,7 @@ test("un epoch qui disparaît pendant la liaison refuse la preuve finale", async
   }
 });
 
-test("un epoch qui change pendant la liaison refuse la liaison", async () => {
+test("un epoch qui change pendant la liaison refuse la liaison", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -226,7 +228,7 @@ test("un epoch qui change pendant la liaison refuse la liaison", async () => {
   }
 });
 
-test("aucune commande Docker n'est admise avant la liaison du daemon", async () => {
+test("aucune commande Docker n'est admise avant la liaison du daemon", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -245,7 +247,7 @@ test("aucune commande Docker n'est admise avant la liaison du daemon", async () 
   }
 });
 
-test("un epoch illisible ou changé avant une commande rend le transport inconnu", async () => {
+test("un epoch illisible ou changé avant une commande rend le transport inconnu", LINUX_FLOCK, async () => {
   for (const mutate of ["drop", "rotate"] as const) {
     const fx = fixture();
     try {
@@ -275,7 +277,7 @@ test("un epoch illisible ou changé avant une commande rend le transport inconnu
   }
 });
 
-test("un epoch illisible ou changé avant une commande async rend le transport inconnu", async () => {
+test("un epoch illisible ou changé avant une commande async rend le transport inconnu", LINUX_FLOCK, async () => {
   for (const mutate of ["drop", "rotate"] as const) {
     const fx = fixture();
     try {
@@ -303,7 +305,7 @@ test("un epoch illisible ou changé avant une commande async rend le transport i
   }
 });
 
-test("une commande Docker qui lève est normalisée en transport inconnu et taint la lease", async () => {
+test("une commande Docker qui lève est normalisée en transport inconnu et taint la lease", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -320,7 +322,7 @@ test("une commande Docker qui lève est normalisée en transport inconnu et tain
   }
 });
 
-test("une commande Docker async qui rejette est normalisée en transport inconnu", async () => {
+test("une commande Docker async qui rejette est normalisée en transport inconnu", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -336,7 +338,7 @@ test("une commande Docker async qui rejette est normalisée en transport inconnu
   }
 });
 
-test("un epoch perdu APRÈS la commande invalide quand même le résultat", async () => {
+test("un epoch perdu APRÈS la commande invalide quand même le résultat", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -354,7 +356,7 @@ test("un epoch perdu APRÈS la commande invalide quand même le résultat", asyn
   }
 });
 
-test("le bail refuse une persistance qui ne correspond pas au runtime initialisé", async () => {
+test("le bail refuse une persistance qui ne correspond pas au runtime initialisé", LINUX_FLOCK, async () => {
   const fx = fixture();
   const other = fixture();
   try {
@@ -391,7 +393,7 @@ test("le bail refuse une persistance qui ne correspond pas au runtime initialis�
   }
 });
 
-test("le bail refuse une racine runtime imbriquée dans le worktree du run", async () => {
+test("le bail refuse une racine runtime imbriquée dans le worktree du run", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     await initializeSandboxLifecycleRuntime({
@@ -416,7 +418,7 @@ test("le bail refuse une racine runtime imbriquée dans le worktree du run", asy
   }
 });
 
-test("un signal déjà annulé interdit l'ouverture d'un bail", async () => {
+test("un signal déjà annulé interdit l'ouverture d'un bail", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     await initializeSandboxLifecycleRuntime({
@@ -438,7 +440,7 @@ test("un signal déjà annulé interdit l'ouverture d'un bail", async () => {
   }
 });
 
-test("une annulation externe propage l'abort au signal du bail", async () => {
+test("une annulation externe propage l'abort au signal du bail", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const controller = new AbortController();
@@ -465,7 +467,7 @@ test("une annulation externe propage l'abort au signal du bail", async () => {
   }
 });
 
-test("une identité runtime différente est refusée après initialisation", async () => {
+test("une identité runtime différente est refusée après initialisation", LINUX_FLOCK, async () => {
   const fx = fixture();
   const other = fixture();
   try {
@@ -494,7 +496,7 @@ test("une identité runtime différente est refusée après initialisation", asy
   }
 });
 
-test("une seconde initialisation identique réutilise le rapport du boot", async () => {
+test("une seconde initialisation identique réutilise le rapport du boot", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const first = await initializeSandboxLifecycleRuntime({
@@ -539,7 +541,7 @@ test("un engine courant différent de l'epoch publié refuse le boot", async () 
   }
 });
 
-test("une seconde liaison au MÊME daemon repasse la garde d'identité sans dériver", async () => {
+test("une seconde liaison au MÊME daemon repasse la garde d'identité sans dériver", LINUX_FLOCK, async () => {
   // La garde « daemon changé pendant le run » compare le daemon_id DÉJÀ
   // journalisé à celui du runner. À la première liaison, le journal porte
   // encore `daemon_id: null` : la comparaison d'identité n'est jamais

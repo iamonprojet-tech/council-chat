@@ -16,6 +16,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { linuxOnly } from "./test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime sandbox pris au boot");
 
 const ENTRY = resolve(import.meta.dirname, "index.ts");
 const scratch: string[] = [];
@@ -132,7 +134,7 @@ function bootServer(cwd: string, env: Record<string, string>): Promise<{
   });
 }
 
-test("bootstrap sans variables sandbox : docker via PATH et racines sous data/", async () => {
+test("bootstrap sans variables sandbox : docker via PATH et racines sous data/", LINUX_FLOCK, async () => {
   const { dir, env } = bootRootWithDefaults();
   const cwd = join(dir, "cwd");
   const outcome = await bootServer(cwd, env);

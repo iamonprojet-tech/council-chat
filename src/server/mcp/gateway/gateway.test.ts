@@ -59,6 +59,8 @@ import {
   listKnownServers,
   setServerStateForConv,
 } from "./gateway.ts";
+import { linuxOnly } from "../../test_helpers/linux_only.ts";
+const LINUX_PROC_STAT = linuxOnly("/proc/<pid>/stat — identité de processus du bail continuity");
 
 const CONV = "test-conv-gateway-" + Math.random().toString(36).slice(2, 8);
 let continuitySequence = 0;
@@ -244,7 +246,7 @@ test("gateway: listKnownServers inclut tavily (PR74)", () => {
   assert.ok(servers.includes("tavily"));
 });
 
-test("shadow preview: le receipt guard est évalué sans aucune écriture", () => {
+test("shadow preview: le receipt guard est évalué sans aucune écriture", LINUX_PROC_STAT, () => {
   const args = { query: "shadow receipt preview" };
   const fixture = provisionReceiptMission(args);
   const context = { user_id: "bibi-test", conversation_id: fixture.conversationId };
@@ -292,7 +294,7 @@ test("shadow preview: le receipt guard est évalué sans aucune écriture", () =
   assert.deepEqual({ ...countRows() }, beforeDenied);
 });
 
-test("shadow preview: un retry REJECTED sûr est autorisé sans mutation", () => {
+test("shadow preview: un retry REJECTED sûr est autorisé sans mutation", LINUX_PROC_STAT, () => {
   for (const decision of [
     "NO_EFFECT_STARTED",
     "AUTO_REPLAY_ALLOWED",
@@ -338,7 +340,7 @@ test("shadow preview: un retry REJECTED sûr est autorisé sans mutation", () =>
   }
 });
 
-test("shadow preview: couvre les refus pré-effet et le replay sans dispatch", () => {
+test("shadow preview: couvre les refus pré-effet et le replay sans dispatch", LINUX_PROC_STAT, () => {
   const mismatchArgs = { query: "shadow mismatch" };
   const mismatch = provisionReceiptMission(mismatchArgs);
   assert.match(previewReceiptGuardedMissionDispatch({
@@ -391,7 +393,7 @@ test("shadow preview: couvre les refus pré-effet et le replay sans dispatch", (
   });
 });
 
-test("shadow preview: refuse les receipts terminaux et opérations non démarrables", () => {
+test("shadow preview: refuse les receipts terminaux et opérations non démarrables", LINUX_PROC_STAT, () => {
   for (const receiptStatus of ["FAILED", "UNKNOWN"] as const) {
     const args = { query: `shadow ${receiptStatus}` };
     const fixture = provisionReceiptMission(args);
@@ -477,7 +479,7 @@ test("shadow preview: refuse les receipts terminaux et opérations non démarrab
   assert.match(startedPreview.reason, /operation STARTED/);
 });
 
-test("shadow preview: refuse les conflits operation/receipt sans mutation", () => {
+test("shadow preview: refuse les conflits operation/receipt sans mutation", LINUX_PROC_STAT, () => {
   const ownedArgs = { query: "shadow ownership" };
   const owned = provisionReceiptMission(ownedArgs);
   preparePreviewOperation(owned, "tavily.search", ownedArgs, false);
@@ -554,7 +556,7 @@ test("shadow preview: refuse les conflits operation/receipt sans mutation", () =
   assert.match(receiptPreview.reason, /action receipt: conflit d'idempotence/);
 });
 
-test("shadow preview: refuse un replay incohérent STARTED ou DESTRUCTIVE", () => {
+test("shadow preview: refuse un replay incohérent STARTED ou DESTRUCTIVE", LINUX_PROC_STAT, () => {
   const startedArgs = { query: "shadow started replay" };
   const started = provisionReceiptMission(startedArgs);
   const startedAttempt = preparePreviewOperation(started, "tavily.search", startedArgs, true);
@@ -621,7 +623,7 @@ test("shadow preview: refuse un replay incohérent STARTED ou DESTRUCTIVE", () =
   assert.match(destructivePreview.reason, /DESTRUCTIVE/);
 });
 
-test("gateway continuity: enforce/canary refusent, shadow observe et off reste inchangé", async () => {
+test("gateway continuity: enforce/canary refusent, shadow observe et off reste inchangé", LINUX_PROC_STAT, async () => {
   const args = { query: "continuity gateway proof" };
   const fixture = provisionReceiptMission(args);
   const { missionId, conversationId, projectId } = fixture;
@@ -852,7 +854,7 @@ test("gateway continuity: identités typée et legacy divergentes refusent avant
   }
 });
 
-test("gateway continuity: le contexte receipté exact est one-shot et complète une seule receipt", async () => {
+test("gateway continuity: le contexte receipté exact est one-shot et complète une seule receipt", LINUX_PROC_STAT, async () => {
   const args = { query: "receipt one-shot" };
   const fixture = provisionReceiptMission(args);
   const adapter = getAdapter("tavily");
@@ -926,7 +928,7 @@ test("gateway continuity: le contexte receipté exact est one-shot et complète 
   }
 });
 
-test("gateway continuity: le live dispatch interne exige et consomme la receipt une seule fois", async () => {
+test("gateway continuity: le live dispatch interne exige et consomme la receipt une seule fois", LINUX_PROC_STAT, async () => {
   const args = { channel: "C-TEST", text: "receipted-live-effect" };
   const toolId = "slack.post_message";
   upsertEntry({
@@ -1086,7 +1088,7 @@ test("gateway continuity: le live dispatch interne exige et consomme la receipt 
   }
 });
 
-test("gateway continuity: /api/tools/invoke bloque une intégration live avant rate/confirm/effet", async () => {
+test("gateway continuity: /api/tools/invoke bloque une intégration live avant rate/confirm/effet", LINUX_PROC_STAT, async () => {
   const Fastify = (await import("fastify")).default;
   const app = Fastify({ logger: false });
   const suffix = `${process.pid}-${++continuitySequence}`;

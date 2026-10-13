@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { readJobDiff } from "./deploy.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_PATH_MAX = linuxOnly("PATH_MAX 4096 et ARG_MAX Linux (macOS : PATH_MAX 1024)");
 
 const GIT = "/usr/bin/git";
 
@@ -54,7 +56,7 @@ function effectiveArgMax(): number {
 }
 
 describe("readJobDiff — argv untracked au-delà d'ARG_MAX", () => {
-  it("reste fail-open borné quand l'intent-to-add ne peut pas être lancé", () => {
+  it("reste fail-open borné quand l'intent-to-add ne peut pas être lancé", LINUX_PATH_MAX, () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "boby-deploy-argv-")));
     try {
       mkdirSync(root, { recursive: true });

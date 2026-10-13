@@ -22,6 +22,8 @@ import {
   SealedWorkspaceImportError,
   type SealedWorkspaceArtifact,
 } from "./sealed_workspace.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_PRLIMIT = linuxOnly("prlimit(1) util-linux — plafond fsize à l'import du workspace scellé");
 
 const GIT = "/usr/bin/git";
 const RUN_ID = "0123456789abcdef0123456789abcdef";
@@ -127,7 +129,7 @@ function captureImportError(
 }
 
 describe("workspace scellé — résultat qui écrase un répertoire suivi", () => {
-  it("refuse et annule un résultat qui remplace un répertoire par un fichier", () => {
+  it("refuse et annule un résultat qui remplace un répertoire par un fichier", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -148,7 +150,7 @@ describe("workspace scellé — résultat qui écrase un répertoire suivi", () 
     }
   });
 
-  it("signale un rollback non prouvé quand le dépôt hôte refuse le reset", () => {
+  it("signale un rollback non prouvé quand le dépôt hôte refuse le reset", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     const gitDir = join(fx.repo, ".git");
@@ -202,7 +204,7 @@ describe("workspace scellé — chemins de patch interdits", () => {
 });
 
 describe("workspace scellé — bornes de l'arbre résultat", () => {
-  it("refuse un résultat au-delà de 12000 entrées avant tout blob", () => {
+  it("refuse un résultat au-delà de 12000 entrées avant tout blob", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -229,7 +231,7 @@ describe("workspace scellé — bornes de l'arbre résultat", () => {
     }
   });
 
-  it("refuse un résultat logique au-delà de 96 Mio", () => {
+  it("refuse un résultat logique au-delà de 96 Mio", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -262,7 +264,7 @@ describe("workspace scellé — bornes de l'arbre résultat", () => {
 });
 
 describe("workspace scellé — clôture ré-archivable du résultat", () => {
-  it("refuse un résultat que l'archive source du tour suivant ne pourrait pas porter", () => {
+  it("refuse un résultat que l'archive source du tour suivant ne pourrait pas porter", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {

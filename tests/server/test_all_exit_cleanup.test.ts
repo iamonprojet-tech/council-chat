@@ -29,6 +29,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { linuxOnly } from "../../src/server/test_helpers/linux_only.ts";
+const LINUX_RUN_USER = linuxOnly("/run/user/<uid>/boby-build-test (XDG_RUNTIME_DIR systemd-logind) — frontières Docker du runner");
 
 const CHILD = fileURLToPath(new URL("./test_all_exit_child.mjs", import.meta.url));
 const REPO = realpathSync.native(fileURLToPath(new URL("../..", import.meta.url)));
@@ -41,8 +43,12 @@ after(() => rmSync(FIXTURE, { recursive: true, force: true }));
 // Aucun daemon n'est nécessaire ici — les suites jetables n'appellent pas
 // Docker ; seule la preuve runtime realpath+lstat du runner est exercée.
 const RUNTIME_ROOT = `/run/user/${process.getuid?.() ?? 1000}/boby-build-test`;
-mkdirSync(RUNTIME_ROOT, { recursive: true });
-const NONCE_DIR = realpathSync.native(mkdtempSync(join(realpathSync.native(RUNTIME_ROOT), "bobytestall")));
+// Hors Linux, /run/user n'existe pas : la fixture reste sous FIXTURE et les tests
+// ci-dessous sont sautés (LINUX_RUN_USER), jamais rendus verts par omission.
+if (LINUX_RUN_USER.skip === false) mkdirSync(RUNTIME_ROOT, { recursive: true });
+const NONCE_DIR = LINUX_RUN_USER.skip === false
+  ? realpathSync.native(mkdtempSync(join(realpathSync.native(RUNTIME_ROOT), "bobytestall")))
+  : join(FIXTURE, "no-runtime-root");
 after(() => rmSync(NONCE_DIR, { recursive: true, force: true }));
 
 const BUILD_SOCKET = join(NONCE_DIR, "docker.sock");
@@ -163,7 +169,7 @@ function assertCollectedCoverage(localPath: string): void {
   }
 }
 
-test("le runner test:all nettoie sa racine jetable et route les frontières Docker", async () => {
+test("le runner test:all nettoie sa racine jetable et route les frontières Docker", LINUX_RUN_USER, async () => {
   await listenUnix(BUILD_SOCKET);
   await listenUnix(LIVE_SOCKET);
 
@@ -368,7 +374,7 @@ test("le runner test:all nettoie sa racine jetable et route les frontières Dock
 // Contre-épreuve : sans la déclaration des dossiers LIVE dans
 // DIRS_EXIGEANT_CAGE_DOCKER, les deux assertions `✓ … OK` ci-dessous passent et
 // ce test échoue.
-test("cage absente : les dossiers LIVE sont NON EXÉCUTÉS, jamais comptés verts", () => {
+test("cage absente : les dossiers LIVE sont NON EXÉCUTÉS, jamais comptés verts", LINUX_RUN_USER, () => {
   // On remet la suite LIVE dans son état nominal : ce qui est jugé ici n'est pas
   // un skip écrit dans le test, mais l'absence de daemon.
   writeFileSync(
@@ -433,7 +439,7 @@ test("cage absente : les dossiers LIVE sont NON EXÉCUTÉS, jamais comptés vert
 
 // Une suite REQUISE qui disparaît de l'arborescence doit arrêter la campagne,
 // que la cage soit là ou non : sinon la supprimer suffirait à la rendre verte.
-test("suite LIVE requise absente : la campagne s'arrête, cage ou pas", () => {
+test("suite LIVE requise absente : la campagne s'arrête, cage ou pas", LINUX_RUN_USER, () => {
   const ecarte = join(FIXTURE, "src/server/live");
   const refuge = join(FIXTURE, "live-mis-de-cote");
   renameSync(ecarte, refuge);
@@ -472,7 +478,7 @@ test("suite LIVE requise absente : la campagne s'arrête, cage ou pas", () => {
 // l'appartenance du contenu n'est pas prouvée. Le runner met désormais en
 // QUARANTAINE sous un nom unique, par renommage atomique — il ne supprime ni
 // n'écrase jamais.
-test("pollution <cwd>/data : mise en quarantaine, jamais supprimée", () => {
+test("pollution <cwd>/data : mise en quarantaine, jamais supprimée", LINUX_RUN_USER, () => {
   const pollueur = join(FIXTURE, "src/demo/demo_fixture.test.ts");
   const original = readFileSync(pollueur, "utf8");
   writeFileSync(pollueur, [
@@ -531,7 +537,7 @@ test("pollution <cwd>/data : mise en quarantaine, jamais supprimée", () => {
   }
 });
 
-test("une quarantaine occupée ou refusée ne détruit jamais les données ni les preuves précédentes", () => {
+test("une quarantaine occupée ou refusée ne détruit jamais les données ni les preuves précédentes", LINUX_RUN_USER, () => {
   const pollueur = join(FIXTURE, "src/demo/demo_fixture.test.ts");
   const original = readFileSync(pollueur, "utf8");
   writeFileSync(pollueur, [

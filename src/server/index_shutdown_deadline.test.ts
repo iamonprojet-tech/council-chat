@@ -37,6 +37,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { linuxOnly } from "./test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime sandbox pris au boot");
 
 const ENTRY = resolve(process.cwd(), "src/server/index.ts");
 const DB_URL = pathToFileURL(resolve(process.cwd(), "src/server/db.ts")).href;
@@ -264,7 +266,7 @@ async function waitFile(path: string, timeoutMs: number): Promise<string> {
 
 test(
   "run executor non drainable : la deadline de 30 s expire, « shutdown incomplet » et sortie code 1",
-  { timeout: 90_000 },
+  { ...LINUX_FLOCK, timeout: 90_000 },
   async () => {
     const root = await bootRoot();
     const workOrderId = seedApprovedWorkOrder(root);
