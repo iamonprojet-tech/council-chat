@@ -12,10 +12,15 @@ function conv(mode: Conversation["mode"], projectId: string | null = null): Conv
   };
 }
 
-function msg(role: Message["role"], author: string, status: Message["status"] = "done"): Message {
+function msg(
+  role: Message["role"],
+  author: string,
+  status: Message["status"] = "done",
+  meta: Record<string, unknown> = {},
+): Message {
   return {
     id: `${role}-${author}-${Math.random()}`, conversation_id: "conv-1", role, author_id: author,
-    author_name: author, tier: 1, round: 0, content: "x", status, meta: {}, thinking: null,
+    author_name: author, tier: 1, round: 0, content: "x", status, meta, thinking: null,
     created_at: "2026-10-13T00:00:00.000Z",
   };
 }
@@ -72,5 +77,57 @@ describe("buildResumeCommand", () => {
     });
     assert.equal(projet?.mode, "projet");
     assert.equal(projet?.expectedProjectId, "proj-9");
+  });
+
+  it("reprend les participants et le juge enregistrés par le dernier tour : seule trace des modes servis par un agent", () => {
+    // Agentique : le fil ne nomme que « agent » (auteur du tour), mais le message
+    // utilisateur porte les participants et le juge posés par runTurn.
+    const agentique = buildResumeCommand({
+      conversation: conv("agentique"),
+      messages: [
+        msg("user", "user", "done", { participant_ids: ["codex", "inconnu", 42], judge_id: "codex" }),
+        msg("assistant", "agent"),
+      ],
+      text: "t", meta: { question_id: "q2" }, isKnownConnector: known,
+    });
+    assert.deepEqual(agentique, {
+      type: "send", conversationId: "conv-1", mode: "agentique", text: "t",
+      participantIds: ["codex"], judgeId: "codex", meta: { question_id: "q2" },
+    });
+
+    // Projet (auteur « engine ») : le dernier tour enregistré gagne sur les IA
+    // ayant parlé avant ; une réponse posée sans participants est ignorée ; un
+    // juge inconnu retombe sur le premier participant.
+    const projet = buildResumeCommand({
+      conversation: conv("projet", "proj-1"),
+      messages: [
+        msg("user", "user", "done", { participant_ids: ["claude"], judge_id: "claude" }),
+        msg("assistant", "claude"),
+        msg("user", "user", "done", { participant_ids: ["kimi", "codex"], judge_id: "parti" }),
+        msg("assistant", "engine"),
+        msg("user", "user", "done", { question_id: "q0" }),
+      ],
+      text: "t", meta: {}, isKnownConnector: known,
+    });
+    assert.deepEqual(projet?.participantIds, ["kimi", "codex"]);
+    assert.equal(projet?.judgeId, "kimi");
+    assert.equal(projet?.expectedProjectId, "proj-1");
+
+    // Participants enregistrés tous inconnus (connecteur retiré) : repli sur les IA ayant parlé.
+    const fallback = buildResumeCommand({
+      conversation: conv("direct"),
+      messages: [msg("user", "user", "done", { participant_ids: ["retire"] }), msg("assistant", "claude")],
+      text: "t", meta: {}, isKnownConnector: known,
+    });
+    assert.deepEqual(fallback?.participantIds, ["claude"]);
+  });
+
+  it("fil agentique ou moteur antérieur à l'enregistrement des participants : rien à relancer (message posé)", () => {
+    for (const [mode, author] of [["agentique", "agent"], ["projet", "engine"], ["boby", "engine"]] as const) {
+      assert.equal(buildResumeCommand({
+        conversation: conv(mode), messages: [msg("user", "user"), msg("assistant", author)],
+        text: "t", meta: {}, isKnownConnector: known,
+      }), null, mode);
+    }
   });
 });

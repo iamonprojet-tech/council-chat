@@ -655,7 +655,15 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // d'insérer : aucun message utilisateur antérieur = premier tour.
     const isFirstUserTurn = !listMessages(conversationId).some((m) => m.role === "user");
 
-    // Message utilisateur.
+    // Message utilisateur. Spec 006 — les participants et le juge du tour sont
+    // posés dans `meta` : la relance d'une réponse à une question les reprend
+    // tels quels (les modes servis par un agent — agentique, projet, boby —
+    // n'écrivent aucun connecteur en auteur de message).
+    const userMeta: Record<string, unknown> = {
+      ...input.meta,
+      participant_ids: normalizeParticipantIds(input.participantIds),
+    };
+    if (input.judgeId) userMeta.judge_id = input.judgeId;
     const userMsg = insertMessage({
       conversation_id: conversationId,
       role: "user",
@@ -664,7 +672,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       tier: 1,
       content: text,
       status: "done",
-      meta: input.meta,
+      meta: userMeta,
     });
     emit({ type: "message.created", message: userMsg });
 

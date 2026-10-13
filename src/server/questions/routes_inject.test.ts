@@ -11,7 +11,7 @@ const TMP = mkdtempSync(join(tmpdir(), "boby-questions-routes-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
 const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("../app.ts");
-const { createAuthSession, createConversation, insertMessage, listMessages, setSetting } = await import("../db.ts");
+const { createAuthSession, createConversation, db, insertMessage, listMessages, setSetting } = await import("../db.ts");
 const store = await import("./store.ts");
 const registry = await import("../mcp/gateway/tools_registry.ts");
 
@@ -43,6 +43,11 @@ function ask(conversationId: string, question = "Quel ton ?"): string {
   const r = store.askQuestion({ conversationId, question, options: ["sobre", "punchy"] });
   if (!r.ok) throw new Error(r.error);
   return r.question.id;
+}
+
+function auditCount(kind: string, needle: string): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE kind = ? AND payload_json LIKE ?")
+    .get(kind, `%${needle}%`) as { n: number }).n;
 }
 
 describe("GET /api/questions", () => {
@@ -145,6 +150,42 @@ describe("POST /api/questions/:id/answer avec ask_human.auto_resume", () => {
       assert.equal(replies.length, 2, "le mock a répondu au tour relancé");
       assert.equal(replies[1]!.status, "done");
       assert.ok(msgs.indexOf(posted[0]!) < msgs.indexOf(replies[1]!), "la réponse de Bibi précède celle de l'IA");
+    } finally {
+      setSetting("ask_human.auto_resume", "false");
+    }
+  });
+
+  it("fil agentique (auteur « agent ») : le tour relancé reprend les participants enregistrés par le tour d'origine", async () => {
+    setSetting("ask_human.auto_resume", "true");
+    try {
+      const conv = createConversation("agent", "agentique", null);
+      // Ce que runTurn a laissé : le message utilisateur porte les participants du
+      // tour, l'agent répond sous l'auteur « agent » (pas un connecteur).
+      insertMessage({
+        conversation_id: conv.id, role: "user", author_id: "user", author_name: "Vous", content: "Range le dépôt",
+        meta: { participant_ids: ["mock"], judge_id: "mock" },
+      });
+      insertMessage({ conversation_id: conv.id, role: "assistant", author_id: "agent", author_name: "Agent (mock)", content: "Quel dossier ?" });
+      const id = ask(conv.id, "Quel dossier ?");
+
+      const res = await call("POST", `/api/questions/${id}/answer`, { answer: "docs/" });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(res.json().resumed, true, "le tour agentique est relancé : pas de repli « message posé »");
+      assert.equal(res.json().message, null);
+
+      // La boucle agentique est OFF dans cette base : le tour pose le message puis
+      // s'arrête sur sa gate. Aucun réseau, aucun spawn.
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline && !listMessages(conv.id).some((m) => m.meta.question_id === id)) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const posted = listMessages(conv.id).filter((m) => m.meta.question_id === id);
+      assert.equal(posted.length, 1, "un seul message par question, posé par le tour");
+      assert.equal(posted[0]!.role, "user");
+      assert.deepEqual(posted[0]!.meta, { question_id: id, participant_ids: ["mock"], judge_id: "mock" },
+        "le tour relancé enregistre à son tour ses participants");
+      assert.equal(auditCount("question.resume_fallback", id), 0);
     } finally {
       setSetting("ask_human.auto_resume", "false");
     }
