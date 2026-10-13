@@ -110,6 +110,7 @@ import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerRoutinesRoutes } from "./routines/routes.ts";
 import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerQuestionsRoutes } from "./questions/routes.ts";
+import { registerToolsCatalogRoutes } from "./tools_catalog/routes.ts";
 import { configureQuestionsRuntime, type ResumeTurnInput } from "./questions/store.ts";
 import { buildResumeCommand } from "./questions/resume.ts";
 import { notifyQuestion } from "./telegram/notify.ts";
@@ -2678,6 +2679,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Spec 006 — Questions à l'humain : liste, réponse cockpit, réglages
   // (`ask_human.enabled` et `ask_human.auto_resume`, défaut OFF).
   registerQuestionsRoutes(app);
+  // Spec 019 — catalogue d'outils fusionné en lecture (`tools.catalog.enabled`, défaut OFF).
+  registerToolsCatalogRoutes(app);
   // PR-CLASS-INTEGRATION — distillation pipeline, gated par BOBY_CLASSROOM_ENABLED=1.
   registerClassroomRoutes(app, { isAuthed, originAllowed });
   // PR-UX-V2 — Terminal intégré (xterm.js + node-pty), gated par BOBY_TERMINAL_ENABLED=1.
