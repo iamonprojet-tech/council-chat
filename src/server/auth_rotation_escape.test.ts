@@ -14,7 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 const REPO = resolve(import.meta.dirname, "..", "..");
 
@@ -61,10 +61,13 @@ test("le message d'expiration ne renvoie pas vers une voie inatteignable", () =>
 });
 
 test("scripts/rotate-token.ts tourne et produit un token, sans toucher la prod", () => {
+  // HOME et coffre jetables : le backend fichier est forcé (BOBY_KEYCHAIN_FILE,
+  // NODE_ENV=test), donc ni le coffre réel ni le Keychain macOS (/usr/bin/security,
+  // qui ouvrait une boîte d'autorisation puis échouait) ne sont jamais touchés.
+  const home = execFileSync("mktemp", ["-d"], { encoding: "utf8" }).trim();
   const out = execFileSync("node", [resolve(REPO, "scripts/rotate-token.ts")], {
     encoding: "utf8",
-    // HOME jetable : le store Linux vit sous $HOME/.config/council-chat.
-    env: { ...process.env, HOME: execFileSync("mktemp", ["-d"], { encoding: "utf8" }).trim() },
+    env: { ...process.env, HOME: home, NODE_ENV: "test", BOBY_KEYCHAIN_FILE: join(home, "keychain.json") },
   });
 
   assert.match(out, /Nouveau token/, "le script doit annoncer le nouveau token");

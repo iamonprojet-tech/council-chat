@@ -23,6 +23,13 @@ const DEFAULT_DIR = join(SCRATCH_HOME, ".config", "council-chat");
 const DEFAULT_FILE = join(DEFAULT_DIR, "secrets.json");
 const LAB_VALUE = "lab-value-not-a-real-secret";
 
+// Le backend implicite n'est un fichier QUE sous Linux. Sur macOS, sans override,
+// keychain.ts parle au vrai Keychain via /usr/bin/security : ces trois tests y
+// écriraient un secret réel (et déclenchent une boîte d'autorisation). Linux-only.
+const LINUX_FILE_BACKEND = process.platform === "linux"
+  ? {}
+  : { skip: "backend fichier implicite : Linux uniquement (ailleurs = Keychain réel)" };
+
 function withEnv(overrides: Record<string, string | undefined>, fn: () => void): void {
   const previous = Object.fromEntries(
     Object.keys(overrides).map((key) => [key, process.env[key]]),
@@ -41,7 +48,7 @@ function withEnv(overrides: Record<string, string | undefined>, fn: () => void):
   }
 }
 
-test("sans override hors test : backend fichier implicite sous $HOME/.config", () => {
+test("sans override hors test : backend fichier implicite sous $HOME/.config", LINUX_FILE_BACKEND, () => {
   withEnv({ NODE_ENV: "development", BOBY_KEYCHAIN_FILE: undefined }, () => {
     assert.equal(keychain.keychainUsesFileBackend(), false);
     assert.equal(existsSync(DEFAULT_DIR), false);
@@ -57,7 +64,7 @@ test("sans override hors test : backend fichier implicite sous $HOME/.config", (
   });
 });
 
-test("sans override hors test : deleteSecret retire la clé du coffre implicite", () => {
+test("sans override hors test : deleteSecret retire la clé du coffre implicite", LINUX_FILE_BACKEND, () => {
   withEnv({ NODE_ENV: "development", BOBY_KEYCHAIN_FILE: undefined }, () => {
     keychain.setSecret("lab-account-b", LAB_VALUE);
     assert.equal(keychain.getSecret("lab-account-b"), LAB_VALUE);
@@ -70,7 +77,7 @@ test("sans override hors test : deleteSecret retire la clé du coffre implicite"
   });
 });
 
-test("sans override hors test : keychainAvailable vrai et service arbitraire lisible", () => {
+test("sans override hors test : keychainAvailable vrai et service arbitraire lisible", LINUX_FILE_BACKEND, () => {
   withEnv({ NODE_ENV: "development", BOBY_KEYCHAIN_FILE: undefined }, () => {
     assert.equal(keychain.keychainAvailable(), true);
     assert.equal(keychain.getSecretFromService("lab-account", "council-chat"), LAB_VALUE);
