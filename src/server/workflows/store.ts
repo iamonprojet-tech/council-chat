@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
+import { pushTrigger } from "../push/triggers.ts";
 import type {
   WorkflowRow,
   WorkflowStatus,
@@ -192,6 +193,10 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
       null,
     );
   }
+  // Spec 003 — proposition (chat ou daemon autonomie) qui attend Bibi.
+  if ((input.initial_status ?? "planned") === "pending_approval") {
+    pushTrigger({ title: "Proposition à approuver", body: input.title, tag: `wf-pending-${id}` });
+  }
   return getWorkflow(id)!;
 }
 
@@ -257,6 +262,15 @@ export function updateWorkflow(
   if (sets.length === 0) return;
   vals.push(id);
   db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+  // Spec 003 — fin de workflow : une notification, titre lu en base.
+  if (patch.status === "done" || patch.status === "failed") {
+    const wf = getWorkflow(id);
+    pushTrigger({
+      title: patch.status === "done" ? "Workflow terminé" : "Workflow en échec",
+      body: wf ? wf.title : id,
+      tag: `wf-${patch.status}-${id}`,
+    });
+  }
 }
 
 export function updateStep(

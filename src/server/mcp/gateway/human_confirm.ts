@@ -7,6 +7,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { db, insertAuditEvent } from "../../db.ts";
 import { getGatewayMasterKey } from "./credentials.ts";
+import { pushTrigger } from "../../push/triggers.ts";
 
 const TTL_MS = 15 * 60 * 1000;
 
@@ -96,6 +97,8 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     risk_level: input.risk_level,
     reason: input.reason,
   });
+  // Spec 003 — confirmation humaine demandée (checkpoint workflow, plan moteur, outil à risque).
+  pushTrigger({ title: "Confirmation demandée", body: input.reason, tag: `confirm-${id}` });
   return {
     id,
     user_id: input.user_id,
