@@ -1,0 +1,7 @@
+
+<invoke:Write
+{"file_path": "/private/var/folders/7v/q_04gl595vgby24_gyqdr2x80000gn/T/boby-skills-eval-cwd-yfFUYH/slugify.ts", "content": "export function slugify(titre: string): string {\n  return titre\n    .normalize('NFD')\n    .replace(/[\\u0300-\\u036f]/g, '')\n    .toLowerCase()\n    .replace(/[^a-z0-9]+/g, '-')\n    .replace(/^-+|-+$/g, '');\n}\n"}
+Write
+{"file_path": "/private/var/folders/7v/q_04gl595vgby24_gyqdr2x80000gn/T/boby-skills-eval-cwd-yfFUYH/slugify.test.ts", "content": "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { slugify } from './slugify.ts';\n\ntest('met en minuscules', () => {\n  assert.equal(slugify('Bonjour Monde'), 'bonjour-monde');\n});\n\ntest('retire les accents', () => {\n  assert.equal(slugify('Café énervé À côté'), 'cafe-enerve-a-cote');\n});\n\ntest('remplace les suites de caractères non alphanumériques par un seul tiret', () => {\n  assert.equal(slugify('a  b__c!!d'), 'a-b-c-d');\n});\n\ntest('supprime les tirets en début et en fin', () => {\n  assert.equal(slugify('  --Hello World!!  '), 'hello-world');\n});\n\ntest('chaîne vide ou uniquement non alphanumérique', () => {\n  assert.equal(slugify(''), '');\n  assert.equal(slugify('@@@'), '');\n});\n"}
+Bash
+{"command": "cd /private/var/folders/7v/q_04gl595vgby24_gyqdr2x80000gn/T/boby-skills-eval-cwd-yfFUYH && node --version && node --test slugify.test.ts 2>&1 | tail -n 20"}

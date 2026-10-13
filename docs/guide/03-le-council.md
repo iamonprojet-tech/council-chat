@@ -94,6 +94,36 @@ les liste avec leur statut (active, stale après 30 jours sans usage, archived).
 
 Les trois gates se basculent sur la page Mémoire.
 
+### Bibliothèque fournie avec boby
+
+Au démarrage, boby copie dans `data/skills` douze skills adaptées en français de
+[mattpocock/skills](https://github.com/mattpocock/skills) (licence MIT, voir
+`THIRD_PARTY_NOTICES.md`). Elles naissent `draft` : une skill n'est injectée qu'une fois activée sur la
+page Mémoire, et seulement si `skills.enabled` est ON. Ton fichier gagne toujours : une
+skill que tu as modifiée n'est jamais écrasée, une skill dont tu as supprimé le dossier n'est
+pas réinstallée. Gate `skills.bundled.enabled` (ON), voir [08](08-reglages-et-gates.md).
+
+Toutes s'utilisent par `$nom` en tête ou au fil du message.
+
+| Skill | Pack | Usage |
+|---|---|---|
+| `$grill-me` | général | Fait éprouver un plan : questions numérotées par tours, avec ta réponse recommandée, jusqu'à compréhension partagée. Pas de solution avant la fin. |
+| `$grilling` | général | Même procédure, pour une idée ou une décision (« challenge-moi »). |
+| `$to-questionnaire` | général | Transforme une décision que tu ne peux pas trancher seul en questionnaire Markdown pour la personne qui sait. |
+| `$teach` | général | Apprentissage sur plusieurs séances : mission d'abord, puis leçons courtes, ressources, fiches d'apprentissage. |
+| `$handoff` | général | Document de passation pour qu'un autre agent reprenne, secrets masqués, skills suggérées. |
+| `$tdd` | ingénieur | Rouge → vert : seams convenus, un test qui échoue avant le code, une tranche à la fois. |
+| `$diagnosing-bugs` | ingénieur | Diagnostic d'un bug : boucle de reproduction qui rougit d'abord, puis hypothèses, instrumentation, correctif et test de non-régression. |
+| `$code-review` | ingénieur | Revue d'un diff sur deux axes séparés : standards du dépôt et conformité à la spec. |
+| `$to-spec` | ingénieur | Transforme la conversation en spec (problème, solution, récits utilisateur, décisions, hors périmètre), sans interrogatoire. |
+| `$implement-spec` | ingénieur | Orchestration d'une spec découpée en tickets : branche d'intégration, frontière du graphe, `tdd` par ticket, `code-review` final. |
+| `$triage` | ingénieur | Triage d'issues et de PR : rôles canoniques, vérification, notes `needs-info`, briefs d'agent. |
+| `$pr` | ingénieur | Description de PR : Résumé (schéma ou diff), Preuves avant / après, Danger de merge. |
+
+Une skill pèse entre 1 400 et 12 500 caractères ; le budget est de 3 `$` par message et
+32 000 caractères au total, une invocation qui dépasse est refusée et non tronquée. Preuves
+d'exécution réelle (avec / sans skill) : `tests/eval/skills_library/results/SYNTHESE.md`.
+
 ## Réglages fins du council
 
 Ces gates ne se changent qu'en base (voir [08](08-reglages-et-gates.md)) :

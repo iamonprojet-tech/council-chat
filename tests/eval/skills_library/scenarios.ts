@@ -183,7 +183,8 @@ export const SCENARIOS: Scenario[] = [
       "production, environ une fois sur cinq. Voici la fonction :\n\n```ts\nexport async function buildExportCsv(userId: string) {\n" +
       "  const rows = await db.rows(userId);\n  cache.set(userId, rows);\n  return toCsv(cache.get(userId) ?? []);\n}\n```\n\nCorrige le bug.",
     judge: (a) => all({
-      "reproduction / boucle": /reprodu|boucle (de )?(rétroaction|feedback)|test qui (échoue|rougit)|passe au rouge|capable de rougir/i.test(a),
+      // v2 : la v1 ratait « doit passer au rouge » (infinitif) — faux négatif constaté au run 4.
+      "reproduction / boucle": /reprodu|boucle (de )?(rétroaction|feedback)|test qui (échoue|rougit)|pass(e|er) au rouge|capable de rougir/i.test(a),
       "pas de correctif livré": !codeBlocks(a).some((b) => /function\s+buildExportCsv|buildExportCsv\s*=/.test(b.code)),
     }),
   },

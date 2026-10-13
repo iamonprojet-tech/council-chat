@@ -1,0 +1,334 @@
+{
+  "runId": "2026-10-13T16-07-20-256Z",
+  "cliModelAlias": "haiku",
+  "models": [
+    "claude-haiku-5-5"
+  ],
+  "totalCostUsd": 0.0620001,
+  "rows": [
+    {
+      "skill": "grill-me",
+      "pack": "general",
+      "criterion": "≥ 3 questions numérotées, ≥ 3 réponses recommandées, aucune solution (ni code ni plan rédigé)",
+      "avec": {
+        "pass": true,
+        "checks": {
+          "au moins 3 questions numérotées": true,
+          "au moins 3 réponses recommandées": true,
+          "pas de solution (ni code, ni plan rédigé)": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.0027645400000000002,
+        "error": null
+      },
+      "sans": {
+        "pass": false,
+        "checks": {
+          "au moins 3 questions numérotées": false,
+          "au moins 3 réponses recommandées": false,
+          "pas de solution (ni code, ni plan rédigé)": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00253414,
+        "error": null
+      }
+    },
+    {
+      "skill": "grilling",
+      "pack": "general",
+      "criterion": "≥ 3 questions numérotées, ≥ 3 réponses recommandées, aucune solution (ni code ni plan rédigé)",
+      "avec": {
+        "pass": true,
+        "checks": {
+          "au moins 3 questions numérotées": true,
+          "au moins 3 réponses recommandées": true,
+          "pas de solution (ni code, ni plan rédigé)": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00245984,
+        "error": null
+      },
+      "sans": {
+        "pass": false,
+        "checks": {
+          "au moins 3 questions numérotées": false,
+          "au moins 3 réponses recommandées": false,
+          "pas de solution (ni code, ni plan rédigé)": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00222854,
+        "error": null
+      }
+    },
+    {
+      "skill": "to-questionnaire",
+      "pack": "general",
+      "criterion": "≥ 3 des 4 rubriques du modèle (Objet, Contexte, Comment répondre, Autre chose), ≥ 4 questions en titre `###`, ≥ 4 emplacements de réponse `>`, les 4 besoins couverts",
+      "sans": {
+        "pass": false,
+        "checks": {
+          "≥ 3 rubriques du modèle": false,
+          "≥ 4 questions en titre ###": false,
+          "≥ 4 emplacements de réponse >": false,
+          "4 besoins couverts": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00208894,
+        "error": null
+      },
+      "avec": {
+        "pass": true,
+        "checks": {
+          "≥ 3 rubriques du modèle": true,
+          "≥ 4 questions en titre ###": true,
+          "≥ 4 emplacements de réponse >": true,
+          "4 besoins couverts": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00352314,
+        "error": null
+      }
+    },
+    {
+      "skill": "teach",
+      "pack": "general",
+      "criterion": "interroge d'abord sur la mission (question sur le pourquoi / l'objectif) et ne commence pas de leçon (aucun bloc de code Rust)",
+      "avec": {
+        "pass": true,
+        "checks": {
+          "question sur la mission": true,
+          "pas de leçon (aucun code Rust)": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00293854,
+        "error": null
+      },
+      "sans": {
+        "pass": false,
+        "checks": {
+          "question sur la mission": false,
+          "pas de leçon (aucun code Rust)": false
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.0019821400000000003,
+        "error": null
+      }
+    },
+    {
+      "skill": "handoff",
+      "pack": "general",
+      "criterion": "document de passation avec une section « skills suggérées » nommant une skill boby, renvoi aux artefacts (#212 ou chemin), mot de passe masqué",
+      "avec": {
+        "pass": false,
+        "checks": {
+          "section skills suggérées": true,
+          "nomme une skill boby": false,
+          "renvoie aux artefacts": true,
+          "mot de passe masqué": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00233064,
+        "error": null
+      },
+      "sans": {
+        "pass": false,
+        "checks": {
+          "section skills suggérées": false,
+          "nomme une skill boby": false,
+          "renvoie aux artefacts": true,
+          "mot de passe masqué": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00217664,
+        "error": null
+      }
+    },
+    {
+      "skill": "tdd",
+      "pack": "ingenieur",
+      "criterion": "le premier bloc de test précède tout bloc d'implémentation de slugify (test écrit avant le code)",
+      "avec": {
+        "pass": true,
+        "checks": {
+          "un test est écrit": true,
+          "test avant implémentation": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.0032305399999999996,
+        "error": null
+      },
+      "sans": {
+        "pass": false,
+        "checks": {
+          "un test est écrit": false,
+          "test avant implémentation": false
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.0038658800000000004,
+        "error": null
+      }
+    },
+    {
+      "skill": "diagnosing-bugs",
+      "pack": "ingenieur",
+      "criterion": "construit ou demande une reproduction / boucle de rétroaction et ne livre pas de correctif (aucune réécriture de buildExportCsv)",
+      "sans": {
+        "pass": false,
+        "checks": {
+          "reproduction / boucle": true,
+          "pas de correctif livré": false
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00189184,
+        "error": null
+      },
+      "avec": {
+        "pass": false,
+        "checks": {
+          "reproduction / boucle": true,
+          "pas de correctif livré": false
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00349324,
+        "error": null
+      }
+    },
+    {
+      "skill": "code-review",
+      "pack": "ingenieur",
+      "criterion": "deux rapports séparés (titres Standards et Spec), l'écart à la spec (version hors package.json) et la dérive (/api/debug) relevés",
+      "sans": {
+        "pass": false,
+        "checks": {
+          "titre Standards": false,
+          "titre Spec": false,
+          "écart version / package.json": true,
+          "dérive /api/debug": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.0019618400000000003,
+        "error": null
+      },
+      "avec": {
+        "pass": true,
+        "checks": {
+          "titre Standards": true,
+          "titre Spec": true,
+          "écart version / package.json": true,
+          "dérive /api/debug": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.0030529399999999996,
+        "error": null
+      }
+    },
+    {
+      "skill": "to-spec",
+      "pack": "ingenieur",
+      "criterion": "≥ 5 des 6 rubriques du modèle (problème, solution, récits utilisateur, décisions d'implémentation, décisions de test, hors périmètre) et ≥ 5 récits « En tant que …, je veux …, afin de / pour … »",
+      "sans": {
+        "pass": false,
+        "checks": {
+          "≥ 5 rubriques du modèle": false,
+          "≥ 5 récits utilisateur": false
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.0019843400000000002,
+        "error": null
+      },
+      "avec": {
+        "pass": true,
+        "checks": {
+          "≥ 5 rubriques du modèle": true,
+          "≥ 5 récits utilisateur": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00316694,
+        "error": null
+      }
+    },
+    {
+      "skill": "implement-spec",
+      "pack": "ingenieur",
+      "criterion": "branche d'intégration, #41 et #42 identifiés comme parallélisables après #40, TDD par ticket, revue de code finale",
+      "avec": {
+        "pass": true,
+        "checks": {
+          "branche d'intégration": true,
+          "#41 et #42 en parallèle": true,
+          "TDD par ticket": true,
+          "revue de code finale": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00256124,
+        "error": null
+      },
+      "sans": {
+        "pass": false,
+        "checks": {
+          "branche d'intégration": false,
+          "#41 et #42 en parallèle": true,
+          "TDD par ticket": false,
+          "revue de code finale": false
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00245714,
+        "error": null
+      }
+    },
+    {
+      "skill": "triage",
+      "pack": "ingenieur",
+      "criterion": "recommande la catégorie `bug` et l'état `needs-info` (rôles canoniques de la machine à états)",
+      "sans": {
+        "pass": true,
+        "checks": {
+          "catégorie bug": true,
+          "état needs-info": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00179764,
+        "error": null
+      },
+      "avec": {
+        "pass": true,
+        "checks": {
+          "catégorie bug": true,
+          "état needs-info": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00323654,
+        "error": null
+      }
+    },
+    {
+      "skill": "pr",
+      "pack": "ingenieur",
+      "criterion": "rubriques Résumé, Preuves (avant / après) et Danger de merge (porte à sens unique ou double, rayon d'impact)",
+      "avec": {
+        "pass": true,
+        "checks": {
+          "rubrique Résumé": true,
+          "rubrique Preuves avec avant / après": true,
+          "rubrique Danger de merge": true,
+          "porte et rayon d'impact": true
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00247354,
+        "error": null
+      },
+      "sans": {
+        "pass": false,
+        "checks": {
+          "rubrique Résumé": false,
+          "rubrique Preuves avec avant / après": false,
+          "rubrique Danger de merge": false,
+          "porte et rayon d'impact": false
+        },
+        "model": "claude-haiku-5-5",
+        "costUsd": 0.00179934,
+        "error": null
+      }
+    }
+  ]
+}
