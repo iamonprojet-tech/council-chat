@@ -1,0 +1,12 @@
+{
+  "id": "ingenieur",
+  "nom": "Ingénieur",
+  "metier": "Développement logiciel",
+  "version": "1.0.0",
+  "outils_recommandes": ["github", "git"],
+  "skills": ["code-review", "diagnosing-bugs", "implement-spec", "pr", "tdd", "to-spec", "triage"],
+  "bots_proposes": [
+    { "id": "veille_pr", "nom": "Veille PR", "description": "Signale les PR dont la CI échoue, via le scanner prs existant." }
+  ],
+  "tableau_de_bord": ["ci_en_echec"]
+}
