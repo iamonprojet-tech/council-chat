@@ -825,6 +825,8 @@ migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN guard_level TEXT", "guard_
 migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN guard_reason TEXT", "guard_reason");
 migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN guard_level TEXT", "guard_level");
 migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN guard_reason TEXT", "guard_reason");
+// Spec 025 §6.1 : version du credential, incrémentée à chaque remplacement (rotation détectée par le courtier).
+migrateAddColumn("ALTER TABLE tools_credentials ADD COLUMN version INTEGER NOT NULL DEFAULT 1", "version");
 
 // V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
 // racine mission canonique référencée par toutes les tables d'extension.

@@ -152,7 +152,7 @@ export function storeCredential(input: StoreCredentialInput): CredentialRow {
   if (existing) {
     db.prepare(
       `UPDATE tools_credentials
-       SET ciphertext_b64=?, iv_b64=?, auth_tag_b64=?, scopes=?, updated_at=?, expires_at=?
+       SET ciphertext_b64=?, iv_b64=?, auth_tag_b64=?, scopes=?, updated_at=?, expires_at=?, version=version+1
        WHERE id=?`,
     ).run(
       enc.ciphertext_b64,
@@ -212,16 +212,58 @@ export function getCredentialValue(
 ): string | null {
   const row = db
     .prepare(
-      `SELECT ciphertext_b64, iv_b64, auth_tag_b64
+      `SELECT ciphertext_b64, iv_b64, auth_tag_b64, scopes
        FROM tools_credentials
        WHERE user_id=? AND service_name=? AND field_name=?`,
     )
     .get(user_id, service_name, field_name) as
-      | { ciphertext_b64: string; iv_b64: string; auth_tag_b64: string }
+      | { ciphertext_b64: string; iv_b64: string; auth_tag_b64: string; scopes: string }
       | undefined;
-  if (!row) return null;
+  if (!row || isBrokerScoped(row.scopes)) return null;
   try {
     return decryptValue(row);
+  } catch {
+    return null;
+  }
+}
+
+// Spec 025 §6.1 : une portée `broker:*` ne sort que par la capacité privée du courtier (patron WeakSet de
+// human_confirm.ts), émise une seule fois à `broker/secrets.ts`. Ce contrôle évite une erreur de code ; il ne
+// protège pas d'un code qui tourne dans le processus avec la clé maître (§6.3).
+const brokerCapabilities = new WeakSet<object>();
+let brokerCapabilityIssued = false;
+
+function isBrokerScoped(scopesJson: string): boolean {
+  try {
+    const scopes = JSON.parse(scopesJson) as unknown;
+    return !Array.isArray(scopes) || scopes.some((s) => typeof s !== "string" || s.startsWith("broker:"));
+  } catch {
+    return true; // portées illisibles : refus
+  }
+}
+
+export function claimBrokerCredentialCapability(): object {
+  if (brokerCapabilityIssued) throw new Error("capacité du courtier déjà émise");
+  brokerCapabilityIssued = true;
+  const capability = Object.freeze({});
+  brokerCapabilities.add(capability);
+  return capability;
+}
+
+export interface BrokerCredential { value: string; credential_id: string; version: number }
+
+export function getBrokerCredential(capability: object, user_id: string, service_name: string, field_name: string,
+  scope: string): BrokerCredential | null {
+  if (!brokerCapabilities.has(capability)) throw new Error("capacité du courtier invalide");
+  const row = db.prepare(
+    `SELECT id, version, scopes, ciphertext_b64, iv_b64, auth_tag_b64 FROM tools_credentials
+     WHERE user_id=? AND service_name=? AND field_name=?`,
+  ).get(user_id, service_name, field_name) as
+    | { id: string; version: number; scopes: string; ciphertext_b64: string; iv_b64: string; auth_tag_b64: string }
+    | undefined;
+  if (!row || !(JSON.parse(row.scopes) as unknown[]).includes(scope)) return null;
+  try {
+    return { value: decryptValue(row), credential_id: row.id, version: Number(row.version) };
   } catch {
     return null;
   }
