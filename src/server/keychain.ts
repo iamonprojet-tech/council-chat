@@ -126,6 +126,25 @@ export function getSecret(account: string): string | null {
   return store[storeKey(SERVICE, account)] ?? null;
 }
 
+/** Comme `getSecret`, mais un coffre illisible lève au lieu de passer pour une absence. */
+export function getSecretStrict(account: string): string | null {
+  if (keychainUsesFileBackend() || !IS_DARWIN) {
+    const { file } = fileBackendPaths();
+    if (!existsSync(file)) return null;
+    const store = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    if (store === null || typeof store !== "object" || Array.isArray(store)) throw new Error("coffre illisible");
+    const value = (store as Record<string, unknown>)[storeKey(SERVICE, account)];
+    if (value !== undefined && typeof value !== "string") throw new Error("coffre illisible");
+    return value ?? null;
+  }
+  try {
+    return execFileSync(SECURITY, ["find-generic-password", "-a", account, "-s", SERVICE, "-w"], { encoding: "utf8" }).trim();
+  } catch (error) {
+    if ((error as { status?: number }).status === 44) return null; // errSecItemNotFound
+    throw error;
+  }
+}
+
 export function deleteSecret(account: string): void {
   if (keychainUsesFileBackend()) {
     const store = readStore();
