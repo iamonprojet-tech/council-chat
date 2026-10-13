@@ -15,6 +15,7 @@
 
 import { randomBytes } from "node:crypto";
 import { db, insertAuditEvent } from "../db.ts";
+import { pushTrigger } from "../push/triggers.ts";
 
 export type ApprovalStatus =
   | "pending"
@@ -135,6 +136,8 @@ export function createApproval(input: CreateApprovalInput): Approval {
     kind: row.kind,
     ref_id: row.ref_id,
   });
+  // Spec 003 — le téléphone vibre quand boby attend une décision.
+  pushTrigger({ title: "Approbation en attente", body: row.subject, tag: `approval-${row.id}` });
   return row;
 }
 

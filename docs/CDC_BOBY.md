@@ -5393,3 +5393,42 @@ La campagne31 conserve son résultat négatif : isolation des sessions corrigée
 ## 2026-10-12 — qualification native du store éditeur (candidat33)
 
 Demande : corriger le seuil99 et préparer la validation finale sans revue payante ni modification de production. Ajout prévu de tests natifs pour les sessions éditeur : isolation, modifications en attente et invalidation après déconnexion. Code produit et gates inchangés. Candidat32 conservé à 940/950 ; aucun PASS anticipé. La dérogation éventuelle aux deux revues externes exige une décision humaine explicite et restera distincte des preuves de tests.
+
+## Session 13-octobre — Veille features 2026 et roadmap de rattrapage
+
+### Mandat
+
+Bibi : « analyse les meilleures features de Hermes, Cursor, Devin, LibreChat,
+Munder Difflin et ajoute-les à boby ». Travail mené dans un worktree séparé
+(`~/council-chat-intel`) depuis `origin/main` `9adb94b`, jamais dans le checkout
+servi.
+
+### Méthode et preuves
+
+- Artefacts livrés analysés avec REA : Cursor 3.24.12 (13 922 fichiers, puis
+  `extensions/` 1 171 fichiers), Antigravity 2.22.0 (`app.asar`, 560 modules).
+- Lecture de source : Hermes Agent v0.13.0, LibreChat v0.8.8, Munder Difflin 0.4.6
+  (tous MIT). Docs officielles pour Devin et Devin Desktop (ex-Windsurf, Cascade
+  retiré le 8 septembre 2026).
+- Aucune ligne de code tierce copiée : seuls les mécanismes sont repris.
+
+### Résultat
+
+- `docs/briefs/VEILLE-FEATURES-2026-10-13.md` : 22 patrons croisés, meilleur
+  acteur par patron, état boby, verdict P0 à P3.
+- `docs/ROADMAP_FEATURES_2026-10.md` : trois vagues. Vague 1 = cinq PR
+  indépendantes, une spec chacune (002 à 006) : routines planifiées,
+  notifications push métier, dictée dans le composer, fork de conversation,
+  questions à l'humain.
+
+### Constat honnête
+
+boby est déjà au niveau des leaders sur la gouvernance (council, gates, budgets,
+audit WORM, worktrees). Il lui manque les cinq capacités de la vague 1, que
+Devin, LibreChat, Hermes, Munder Difflin et Claude Code ont toutes.
+
+### Outillage de la checklist sur ce poste
+
+`gitleaks` présent. `pre-commit`, `semgrep`, `gitsign`, `trufflehog` absents du
+Mac : les points 1 et 3 de la checklist sont « non vérifiés » localement et
+reposent sur la CI (`security.yml`). Commits non signés.

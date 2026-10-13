@@ -7,9 +7,10 @@ import {
   estimateTurnCost,
   needsCostConfirmation,
 } from "../lib/turn_estimate.ts";
+import { isDictationSupported, startDictation, dictationLang, type DictationSession } from "../lib/dictation.ts";
 import {
   Settings2, Search, Eraser, FlaskConical, Coins, Bell,
-  Users, Bot, Crown, Brain, FolderOpen, Square, type LucideIcon,
+  Users, Bot, Crown, Brain, FolderOpen, Square, Mic, MicOff, type LucideIcon,
 } from "lucide-react";
 import { isConnectorSelectable, selectableConnectorIds } from "../lib/connector_selection.ts";
 import { AppDialog } from "./AppDialog.tsx";
@@ -83,6 +84,51 @@ export function Composer(props: Props): React.ReactElement {
   } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeSuggestionRef = useRef<HTMLDivElement>(null);
+
+  // Spec 004 — dictée : le transcript final rejoint le brouillon, jamais le fil.
+  const dictationSupported = isDictationSupported();
+  const [listening, setListening] = useState(false);
+  const [interim, setInterim] = useState("");
+  const [dictationError, setDictationError] = useState<string | null>(null);
+  const dictationRef = useRef<DictationSession | null>(null);
+  const stopDictation = (): void => {
+    dictationRef.current?.stop();
+    dictationRef.current = null;
+  };
+  const toggleDictation = (): void => {
+    if (listening) {
+      stopDictation();
+      return;
+    }
+    setDictationError(null);
+    const session = startDictation(
+      {
+        onInterim: setInterim,
+        onFinal: (t) => setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")} ${t}` : t)),
+        onEnd: (err) => {
+          dictationRef.current = null;
+          setListening(false);
+          setInterim("");
+          if (err) setDictationError(err);
+        },
+      },
+      dictationLang(typeof navigator === "undefined" ? undefined : navigator.language),
+    );
+    if (!session) return;
+    dictationRef.current = session;
+    setListening(true);
+  };
+  useEffect(() => {
+    // Arrêt quand l'onglet passe en arrière-plan ou que le composer disparaît.
+    const onHide = (): void => {
+      if (document.hidden) stopDictation();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      stopDictation();
+    };
+  }, []);
 
   // Garde l'entrée surlignée dans le cadre du menu, qui défile désormais.
   useEffect(() => {
@@ -177,6 +223,13 @@ export function Composer(props: Props): React.ReactElement {
   };
 
   const send = (): void => {
+    // Spec 004 (finding Codex P2) : pas d'envoi pendant la dictée, sinon la fin
+    // de phrase arriverait dans le brouillon suivant. Entrée arrête l'écoute ;
+    // Bibi relit le texte complet puis envoie.
+    if (listening) {
+      stopDictation();
+      return;
+    }
     const t = text.trim();
     if (!t || busy) return;
 
@@ -449,9 +502,25 @@ export function Composer(props: Props): React.ReactElement {
           onChange={handleChange}
           onKeyDown={handleKeyDown}
         />
+        {/* Spec 004 — dictée : absent si le navigateur n'a pas l'API Web Speech. */}
+        {dictationSupported && (
+          <button
+            type="button"
+            className={listening ? "btn btn--danger" : "btn"}
+            aria-label={listening ? "Arrêter la dictée" : "Dicter"}
+            aria-pressed={listening}
+            title={listening ? "Arrêter la dictée" : "Dicter (le texte rejoint le brouillon)"}
+            onClick={toggleDictation}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            {listening ? <MicOff size={14} aria-hidden="true" /> : <Mic size={14} aria-hidden="true" />}
+            {listening ? "Écoute…" : null}
+          </button>
+        )}
         <button
           className="btn btn--primary"
-          disabled={busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
+          disabled={listening || busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
+          title={listening ? "Arrête la dictée pour envoyer" : undefined}
           onClick={send}
         >
           {busy ? "…" : "Envoyer"}
@@ -472,6 +541,16 @@ export function Composer(props: Props): React.ReactElement {
         {selected.length} participant(s) · mode {mode}
         {selected.length === 0 && " · sélectionne au moins une IA ou lance une commande"}
       </div>
+      {listening && interim && (
+        <div className="composer__hint" aria-live="polite" style={{ fontStyle: "italic" }}>
+          {interim}
+        </div>
+      )}
+      {dictationError && (
+        <div className="composer__hint" role="alert">
+          {dictationError}
+        </div>
+      )}
     </div>
     <AppDialog
       open={pendingCostSend !== null}

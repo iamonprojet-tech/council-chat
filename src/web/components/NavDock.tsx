@@ -17,6 +17,7 @@ export type NavId =
   | "workorders"
   | "classroom"
   | "memory"
+  | "routines"
   | "settings";
 
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
@@ -31,6 +32,7 @@ const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [
   { id: "workorders", icon: "📋", label: "Work Orders" },
   { id: "classroom", icon: "🎓", label: "Classroom" },
   { id: "memory", icon: "🧠", label: "Mémoire" },
+  { id: "routines", icon: "⏰", label: "Routines" },
   { id: "settings", icon: "⚙️", label: "Paramètres" },
 ];
 

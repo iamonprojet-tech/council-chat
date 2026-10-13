@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore,
+  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Clock,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -33,6 +33,7 @@ const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
   { id: "workorders", icon: ClipboardList, label: "Ordres de travail" },
   { id: "classroom", icon: GraduationCap, label: "Atelier" },
   { id: "memory", icon: Brain, label: "Mémoire" },
+  { id: "routines", icon: Clock, label: "Routines" },
   { id: "settings", icon: Settings, label: "Réglages" },
 ];
 
@@ -104,6 +105,8 @@ export interface ClaudeShellProps {
   contextBudgetChars?: number;
   /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
   onSummarizeRestart?: () => void;
+  /** Spec 005 — « Repartir d'ici » : variante qui reprend le fil jusqu'au message. */
+  onForkMessage?: (messageId: string) => void;
   /** Renomme une conversation (menu ⋯ de la sidebar — audit P1 #21). */
   onRenameConversation?: (id: string, title: string) => void;
   /** Archive une conversation. Réversible : rien n'est détruit. */
@@ -444,7 +447,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         rien du tout (P2 #26). Le titre est déjà visible dans le
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
-                    <ChatThread messages={props.messages} />
+                    <ChatThread messages={props.messages} onFork={props.onForkMessage} />
                   </>
                 )}
               </div>

@@ -88,6 +88,22 @@ export function PushNotificationsPanel(): React.ReactElement {
     myDeviceLabel: DEFAULT_LABEL,
     subscriptions: [],
   });
+  // Spec 003 — interrupteur des notifications métier (approbations, confirmations, fins de run).
+  const [triggersEnabled, setTriggersEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetch("/api/push/triggers", { credentials: "include" })
+      .then((r) => r.json() as Promise<{ enabled?: boolean }>)
+      .then((j) => setTriggersEnabled(j.enabled ?? null))
+      .catch(() => setTriggersEnabled(null));
+  }, []);
+  async function toggleTriggers(enabled: boolean): Promise<void> {
+    try {
+      const j = (await jpost<{ enabled: boolean }>("/api/push/triggers", { enabled }));
+      setTriggersEnabled(j.enabled);
+    } catch (err) {
+      setState((s) => ({ ...s, status: "error", error: err instanceof Error ? err.message : String(err) }));
+    }
+  }
 
   async function refreshState(): Promise<void> {
     // 1. Support browser
@@ -322,6 +338,17 @@ export function PushNotificationsPanel(): React.ReactElement {
             ))}
           </ul>
         </>
+      )}
+
+      {triggersEnabled !== null && (
+        <label className="field" style={{ marginTop: 16, display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="checkbox"
+            checked={triggersEnabled}
+            onChange={(e) => void toggleTriggers(e.target.checked)}
+          />
+          Notifier les approbations, confirmations et fins de run
+        </label>
       )}
     </div>
   );

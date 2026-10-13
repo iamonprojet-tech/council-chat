@@ -32,6 +32,7 @@ const NAV_SECTIONS = [
   "Ordres de travail",
   "Atelier",
   "Mémoire",
+  "Routines",
   "Réglages",
 ];
 

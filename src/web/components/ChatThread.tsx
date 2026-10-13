@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -251,7 +251,16 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean 
   );
 }
 
-function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking: boolean }): React.ReactElement {
+function MessageBubbleComponent({
+  m,
+  showThinking,
+  onFork,
+}: {
+  m: Message;
+  showThinking: boolean;
+  /** Spec 005 — « Repartir d'ici » ; absent = pas de bouton. */
+  onFork?: (messageId: string) => void;
+}): React.ReactElement {
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -359,6 +368,18 @@ function MessageBubbleComponent({ m, showThinking }: { m: Message; showThinking:
           )}
           {m.status === "streaming" && <span className="msg__cursor">▍</span>}
         </div>
+        {/* Spec 005 — variante qui reprend le fil jusqu'ici ; jamais sur un message en cours. */}
+        {onFork && m.status === "done" && (
+          <button
+            type="button"
+            className="btn btn--xs"
+            onClick={() => onFork(m.id)}
+            title="Nouvelle conversation reprenant le fil jusqu'à ce message"
+            style={{ marginTop: 6 }}
+          >
+            Repartir d'ici
+          </button>
+        )}
       </div>
     </div>
   );
@@ -372,7 +393,8 @@ const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
     prev.m.content === next.m.content &&
     prev.m.status === next.m.status &&
     prev.m.thinking === next.m.thinking &&
-    prev.showThinking === next.showThinking
+    prev.showThinking === next.showThinking &&
+    prev.onFork === next.onFork
   );
 });
 
@@ -425,9 +447,22 @@ interface ThreadItem {
   round?: number;
 }
 
-export function ChatThread({ messages }: { messages: Message[] }): React.ReactElement {
+export function ChatThread({
+  messages,
+  onFork,
+}: {
+  messages: Message[];
+  /** Spec 005 — « Repartir d'ici » sur chaque message terminé. */
+  onFork?: (messageId: string) => void;
+}): React.ReactElement {
   const parentRef = useRef<HTMLDivElement>(null);
   const showThinking = useUIStore((s) => s.showThinking);
+  // Référence stable pour ne pas casser la mémoïsation des bulles quand le
+  // parent re-rend avec une nouvelle closure.
+  const onForkRef = useRef(onFork);
+  onForkRef.current = onFork;
+  const stableFork = useCallback((id: string) => onForkRef.current?.(id), []);
+  const forkHandler = onFork ? stableFork : undefined;
 
   // P2.1 — Virtualisation : on aplatit messages + séparateurs.
   const items = useMemo(() => {
@@ -528,7 +563,7 @@ export function ChatThread({ messages }: { messages: Message[] }): React.ReactEl
             </div>
           )}
         >
-          <MessageBubble m={item.message} showThinking={showThinking} />
+          <MessageBubble m={item.message} showThinking={showThinking} onFork={forkHandler} />
         </ErrorBoundary>
       )}
       {item.type === "round-sep" && item.round && (

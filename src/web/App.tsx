@@ -36,6 +36,7 @@ const MemoryPage = lazy(() => import("./pages/Memory.tsx").then((m) => ({ defaul
 const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").then((m) => ({ default: m.ProjectDashboard })));
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
+const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
@@ -910,6 +911,21 @@ export function App(): React.ReactElement {
     pushAlert("Nouvelle conversation démarrée à partir du résumé de la précédente.");
   };
 
+  // Spec 005 — « Repartir d'ici » : variante qui reprend le fil jusqu'au message choisi.
+  const forkFromMessage = async (messageId: string): Promise<void> => {
+    if (!conversationId) return;
+    const r = await api.forkConversation(conversationId, messageId);
+    if (!r.ok || !r.conversation) {
+      pushAlert(r.error ?? "Impossible de repartir d'ici.");
+      return;
+    }
+    await reloadConversations();
+    await handleSelectConversation(r.conversation.id);
+    setActiveNav("chats");
+    setComposerFocusSignal((n) => n + 1);
+    pushAlert(`Variante ouverte : ${r.copied ?? 0} message(s) repris, l'original est intact.`);
+  };
+
   // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
   // Best-effort : un brouillon non sauvé ne doit jamais casser la saisie.
   const saveWorkOrderDraft = (draft: { projectPath: string; executor: string }): void => {
@@ -1319,6 +1335,7 @@ export function App(): React.ReactElement {
           </Suspense>
         )
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
       : activeNav === "workorders" ? (
@@ -1385,6 +1402,7 @@ export function App(): React.ReactElement {
           tokenCount={tokenCount}
           contextBudgetChars={settings?.contextBudget?.[mode]}
           onSummarizeRestart={() => void summarizeAndRestart()}
+          onForkMessage={(id) => void forkFromMessage(id)}
           sessionCost={sessionCost}
           wsConnected={connected}
           activityEvents={activityEvents}
