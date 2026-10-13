@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { runLoginAttempt, type LoginResponse } from "../lib/login_attempt.ts";
+import { LOGIN_TOKEN_HINT } from "../lib/login_hint.ts";
 import "../styles/login.css";
 
 interface Props {
@@ -49,8 +50,7 @@ export function LoginScreen(props: Props): React.ReactElement {
           🐶 boby
         </h1>
         <p className="login-cl__hint" id="login-cl-hint">
-          Colle ton token d'accès (affiché par le backend à son premier
-          démarrage).
+          {LOGIN_TOKEN_HINT}
         </p>
         <label className="login-cl__label" htmlFor="login-cl-token">
           Token d'accès
