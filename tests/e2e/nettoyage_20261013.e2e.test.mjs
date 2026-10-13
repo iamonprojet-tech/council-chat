@@ -157,6 +157,25 @@ describe("arrêt d'urgence de l'autonomie", () => {
     }
   });
 
+  it("un POST d'arrêt bloqué rend la main avec un arrêt non confirmé", async () => {
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: async (target) => {
+        await target.route("**/api/autonomy/halt", () => new Promise(() => {}));
+      },
+    });
+    try {
+      await page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" }).click();
+      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await dialog.getByRole("alert").filter({ hasText: "arrêt non confirmé" }).waitFor({ timeout: 15_000 });
+      // Le dialogue redevient utilisable : réessayer ou annuler.
+      assert.equal(await dialog.getByRole("button", { name: "Tout arrêter" }).isDisabled(), false);
+      assert.equal(await dialog.getByRole("button", { name: "Annuler" }).isDisabled(), false);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("affiche l'échec serveur dans le dialogue sans fermer", async () => {
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (target) => {

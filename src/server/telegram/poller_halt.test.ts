@@ -105,3 +105,38 @@ test("un /resume antérieur, resté derrière une commande longue, n'annule pas 
   assert.equal(isAutonomyHalted(), true);
   setAutonomyHalt(false, "test");
 });
+
+test("un accusé Telegram lent ne retarde pas l'arrêt suivant", async () => {
+  setAutonomyHalt(true, "test");
+  let releaseAck!: () => void;
+  const ackBlocked = new Promise<void>((resolve) => { releaseAck = resolve; });
+  const batches = [[update(20, "/resume")], [update(21, "/halt")]];
+  const client = {
+    async getUpdates(_offset: number, opts: { signal: AbortSignal }) {
+      const next = batches.shift();
+      if (next) return next;
+      await new Promise((resolve) => opts.signal.addEventListener("abort", resolve, { once: true }));
+      throw new Error("aborted");
+    },
+    async sendMessage(input: { text: string }) {
+      // L'accusé de /resume reste bloqué (réseau lent).
+      if (input.text === "Autonomie rétablie.") await ackBlocked;
+      return { message_id: 1, chat: { id: 777 } };
+    },
+  } as never;
+
+  const poller = startPoller(client);
+  let haltedWhileAckBlocked = false;
+  try {
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (batches.length === 0 && isAutonomyHalted()) { haltedWhileAckBlocked = true; break; }
+    }
+  } finally {
+    releaseAck();
+    await poller.stop();
+    setAutonomyHalt(false, "test");
+  }
+  assert.equal(haltedWhileAckBlocked, true, "le /halt a attendu l'accusé du /resume");
+});

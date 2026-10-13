@@ -42,7 +42,9 @@ export function AutonomyHaltButton(): React.ReactElement {
     setError(null);
     try {
       const r = await api.setAutonomyHalt(halt);
-      if (typeof r.halted !== "boolean") throw new Error(r.error ?? "réponse serveur invalide");
+      if (typeof r.halted !== "boolean") {
+        throw new Error(`${r.error ?? "réponse serveur invalide"} — ${halt ? "arrêt" : "levée"} non confirmé${halt ? "" : "e"}`);
+      }
       setHalted(r.halted);
       setTarget(null);
     } catch (err) {

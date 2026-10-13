@@ -142,20 +142,28 @@ async function handleMessage(
   const isHaltCommand = command === "/halt";
   const isResumeHalt = command === "/resume" && isAutonomyHalted();
   if (isHaltCommand || isResumeHalt) {
+    // Accusés non attendus : le poller traite ces commandes hors file, un envoi
+    // Telegram lent ne doit pas retarder le kill switch suivant.
+    const ack = (body: string): void => {
+      client.sendMessage({ chat_id: chatId, text: body }).catch((err: unknown) => {
+        insertAuditEvent("telegram.send_failed", "system", {
+          chat_id: chatId,
+          kind: "autonomy.halt",
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    };
     if (
       !msg.from ||
       !isApprovalActorAllowed({ chatType: msg.chat.type, userId: msg.from.id, chatId })
     ) {
-      await client.sendMessage({ chat_id: chatId, text: "Commande non autorisée." });
+      ack("Commande non autorisée.");
       return;
     }
     setAutonomyHalt(isHaltCommand, `telegram:${msg.from.id}`);
-    await client.sendMessage({
-      chat_id: chatId,
-      text: isHaltCommand
-        ? "Autonomie suspendue : aucun nouveau run autonome ne démarre. /resume pour lever."
-        : "Autonomie rétablie.",
-    });
+    ack(isHaltCommand
+      ? "Autonomie suspendue : aucun nouveau run autonome ne démarre. /resume pour lever."
+      : "Autonomie rétablie.");
     return;
   }
 

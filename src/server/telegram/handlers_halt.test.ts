@@ -133,6 +133,19 @@ describe("Telegram /halt et /resume", () => {
     }
   });
 
+  it("un accusé en échec est audité sans annuler l'arrêt", async () => {
+    const failing = {
+      async sendMessage() {
+        throw new Error("réseau coupé");
+      },
+    } as never;
+    await handleUpdate(textUpdate("/halt", 42), failing);
+    assert.equal(isAutonomyHalted(), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    const failure = listAuditEvents(50).find((e) => e.kind === "telegram.send_failed");
+    assert.equal((failure?.payload as { kind?: string } | undefined)?.kind, "autonomy.halt");
+  });
+
   it("liste /halt et /resume dans l'aide", async () => {
     await handleUpdate(textUpdate("/help", 42), client);
     assert.match(sent.at(-1) ?? "", /\/halt — /);
