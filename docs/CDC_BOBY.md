@@ -5547,3 +5547,10 @@ production sans sauvegarde.
 - `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` passe en v3.2 (§13 et §14.6) ; prix toujours non décidés.
 - Versionnés : `docs/business/COUTS_DE_REVIENT_2026-10-13.md` (fixes ~540 €/mois, 742 € avec outillage IA ; support = coût variable dominant) et `docs/briefs/JAUGE_ABONNEMENTS_2026-10-13.md` (sources de quota par CLI et réserves CGU).
 - Question ouverte : coût mensuel du VPS de production actuel, à fournir par Bibi.
+
+## Session 13-octobre (nuit) : vision « logiciel de base pour tous les métiers », spec 019
+
+- Vision de Bibi : boby devient le logiciel de base pour travailler, pour tous les métiers ; il se connecte aux outils de chaque métier et a ses propres outils pour qui n'a rien ; tout se pilote d'un seul écran.
+- `docs/spec/019-packs-metier-bots-outils.md` : catalogue d'outils unique et « ajouter un outil en un geste » (lecture d'abord), packs métier (ingénieur, commerçant, créatif), six bots sous courtier d'effets, fabrique de bots avec simulation sans effet, « Ma journée », tâches répétées, mémoire d'entreprise, outils boby natifs ; ordre de livraison en trois tranches ; 13 questions fermées (m1 à m13).
+- `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` : vision au §0 et §1, bloc 4-F et rang de la 019 (après 015, courtier d'effets et 010), jalons §5, risque §12, questions §13, journal §14.7.
+- Constat code : trois catalogues d'outils concurrents à fusionner ; `test_mode` de la boucle agentique saute les confirmations, donc inutilisable pour simuler un bot.
