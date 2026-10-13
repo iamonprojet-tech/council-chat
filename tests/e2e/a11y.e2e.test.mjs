@@ -22,9 +22,9 @@ import { startHarness } from "./harness.mjs";
 
 const NAV_SECTIONS = [
   "Discussions",
+  "Studio",
   "Projets",
-  "Moteur",
-  "Éditeur",
+  "Missions",
   "Runs agentiques",
   "Propositions",
   "Catalogue",

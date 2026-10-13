@@ -7,10 +7,11 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { assertPublicHttpUrl } from "../mcp/external/ssrf_guard.ts";
+import { dataPath } from "../data_root.ts";
 
 const MEDIA_DIR = process.env.BOBY_MEDIA_DIR
   ? resolve(process.env.BOBY_MEDIA_DIR)
-  : resolve(process.cwd(), "data/media");
+  : dataPath("media");
 
 /** Borne dure anti-OOM sur un download média (256 MiB). */
 const MAX_MEDIA_BYTES = 256 * 1024 * 1024;

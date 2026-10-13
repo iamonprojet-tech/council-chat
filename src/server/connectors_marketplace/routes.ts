@@ -6,7 +6,10 @@ import { discoverTools } from "../mcp/external/discovery.ts";
 import { listCredentialsForUser, storeCredential, getCredentialValue } from "../mcp/gateway/credentials.ts";
 import { getAdapter } from "../mcp/gateway/gateway.ts";
 import { _invalidateAgencyCache } from "../connectors/prompt.ts";
-import { getSetting, db } from "../db.ts";
+import { marketplaceCardStatus, marketplaceRegistryToolsForCard } from "./marketplace_status.ts";
+import { getServiceHonesty, markActivationOk, markCredentialOnly } from "../mcp/gateway/service_honesty.ts";
+import { isMcpLastSeenFresh } from "../mcp/external/callable.ts";
+import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "../mcp/external/kill_switch.ts";
 
 // Mapping service_name (marketplace id) → env var name attendue par
 // l'adapter built-in. Permet d'activer l'adapter live après install via
@@ -29,7 +32,7 @@ const ADAPTER_ENV_VAR: Record<string, string> = {
  */
 async function activateBuiltinAdapter(serviceName: string, userId: string): Promise<{ ok: boolean; error?: string }> {
   const envVar = ADAPTER_ENV_VAR[serviceName];
-  if (!envVar) return { ok: true }; // pas un adapter built-in concerné, no-op
+  if (!envVar) return { ok: false, error: "adapter non raccordé" };
   const key = getCredentialValue(userId, serviceName, "api_key");
   if (!key) return { ok: false, error: "credential not found after store" };
   process.env[envVar] = key;
@@ -37,23 +40,13 @@ async function activateBuiltinAdapter(serviceName: string, userId: string): Prom
   if (!adapter) return { ok: false, error: `no adapter registered for ${serviceName}` };
   const res = await adapter.connect({ [envVar]: key });
   if (!res.ok) return { ok: false, error: res.error ?? "adapter connect failed" };
-  // L'adapter met lui-même tools_registry à "ready" dans son connect() pour
-  // les tools partageant ce server_id. Belt-and-suspenders : on force ici aussi.
-  try {
-    db.prepare("UPDATE tools_registry SET install_status = 'ready' WHERE server_id = ?").run(serviceName);
-  } catch { /* ignore */ }
+  // connect() ≠ sonde fournisseur : on n'écrit pas install_status=ready ici.
   _invalidateAgencyCache();
   return { ok: true };
 }
 
 // Fix cross-audit Codex : marketplace contournait le gate stdio v0.96 et
 // marquait install_status="ready" sans discovery. Helpers ré-injectés ici.
-function settingBool(key: string, def: boolean): boolean {
-  const s = getSetting(key);
-  if (s === null) return def;
-  return s === "1" || s === "true";
-}
-
 // Helper to get userId from request
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -72,28 +65,38 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
 
     const marketplaceWithStatus = MARKETPLACE.map(entry => {
       // Check if installed via tools_registry
-      const tools = allTools.filter(t => t.server_id === entry.id || t.tool_id.startsWith(entry.id + "."));
-      const isInstalled = tools.some(t => t.install_status === "ready");
-
-      // Check if MCP server exists
+      const tools = marketplaceRegistryToolsForCard(
+        allTools,
+        entry.id,
+        entry.auth_type === "mcp_url" ? "mcp" : "builtin",
+      );
+      const readyToolCount = tools.filter(t => t.install_status === "ready").length;
       const mcpServer = mcpServers.find(s => s.id === entry.id || s.name.toLowerCase() === entry.name.toLowerCase());
-      const mcpStatus = mcpServer?.install_status || "not_installed";
-
-      // Check if credentials exist
-      const hasCreds = credentials.some(c => c.service_name === entry.id);
-
-      // v0.97.2 PR-MARKETPLACE-TRUTH : le flag status_already_native ne bypass
-      // plus le check. tools_registry (alimenté par les 2 bootstraps avec vérif
-      // creds réelle) est la seule source de vérité. Une carte "ready" implique
-      // un tool concrètement appelable, pas juste un slot vide dans le catalog.
-      let status: "ready" | "pending" | "not_installed" | "disabled" = "not_installed";
-      if (entry.coming_soon) {
-        status = "disabled";
-      } else if (isInstalled || mcpStatus === "ready" || (entry.auth_type === "api_key" && hasCreds)) {
-        status = "ready";
-      } else if (mcpStatus === "pending") {
-        status = "pending";
-      }
+      const hasCreds = credentials.some((credential) =>
+        credential.service_name === entry.id &&
+        Boolean(getCredentialValue(userId, credential.service_name, credential.field_name)?.trim()),
+      );
+      const honesty = getServiceHonesty(userId, entry.id);
+      const callableToolCount = tools.filter((t) => t.install_status === "ready").length;
+      const mcpEnabled = mcpExternalRoutesEnabled();
+      const status = marketplaceCardStatus({
+        coming_soon: entry.coming_soon,
+        auth_type: entry.auth_type,
+        readyToolCount,
+        mcpReady: mcpEnabled && mcpServer?.install_status === "ready",
+        mcpToolsCount: mcpServer?.tools_count ?? 0,
+        mcpStatus: mcpServer?.install_status,
+        hasCreds,
+        adapter_error: honesty.adapter_error,
+        adapterMapped: Object.prototype.hasOwnProperty.call(ADAPTER_ENV_VAR, entry.id),
+        nativeWired: false,
+        credential_only: honesty.credential_only,
+        verified: honesty.verified,
+        proofFresh: honesty.proof_fresh,
+        callableToolCount,
+        lastSeenFresh: mcpEnabled && isMcpLastSeenFresh(mcpServer?.last_seen),
+        mcpExternalEnabled: mcpEnabled,
+      });
 
       return {
         ...entry,
@@ -122,24 +125,33 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
     const body = (req.body ?? {}) as { api_key?: string; mcp_url?: string };
 
     try {
-      if (entry.auth_type === "api_key" && body.api_key) {
+      if (entry.auth_type === "api_key") {
+        const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
+        if (!apiKey) {
+          return reply.code(400).send({ ok: false, error: "clé API requise" });
+        }
         storeCredential({
           user_id: userId,
           service_name: entry.id,
           field_name: "api_key",
-          value: body.api_key
+          value: apiKey
         });
+        markCredentialOnly(userId, entry.id);
         const activation = await activateBuiltinAdapter(entry.id, userId);
         if (!activation.ok) {
-          // Cred est stockée, mais l'adapter n'a pas pu valider. Le tool
-          // reste pending. On informe le user au lieu de prétendre que
-          // tout marche.
+          let activationError = activation.error;
+          if (activationError === undefined || activationError === null) {
+            activationError = "adapter activation failed";
+          }
+          markCredentialOnly(userId, entry.id, activationError);
           return reply.send({
-            ok: true,
-            message: "Credentials saved, adapter activation failed",
+            ok: false,
+            error: activationError,
             adapter_error: activation.error,
+            message: "Credentials saved, adapter activation failed",
           });
         }
+        markActivationOk(userId, entry.id);
         return reply.send({ ok: true, message: "Credentials saved and adapter activated" });
       }
 
@@ -158,8 +170,8 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
             error: "transport=stdio désactivé : exécution hôte interdite, sandbox MCP requise",
           });
         }
-        if (!settingBool("mcp.external.routes.enabled", true)) {
-          return reply.code(503).send({ ok: false, error: "mcp.external.routes.enabled=false" });
+        if (!mcpExternalRoutesEnabled()) {
+          return reply.code(503).send({ ok: false, error: mcpExternalDisabledError() });
         }
 
         const server = upsertMcpExternalServer({
@@ -171,10 +183,16 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
         });
         try {
           const discovery = await discoverTools(server.id as `mcp:${string}`);
+          let tools_installed = discovery.tools_count;
+          if (tools_installed === undefined || tools_installed === null) tools_installed = 0;
+          const status = tools_installed > 0 ? "ready" : "pending";
           return reply.send({
-            ok: true,
-            message: "MCP server installed",
-            tools_installed: discovery.tools_count,
+            ok: tools_installed > 0,
+            message: tools_installed > 0
+              ? "MCP server installed"
+              : "0 outil découvert — le connecteur reste PENDING. Vérifie l'endpoint MCP ou réessaie.",
+            tools_installed,
+            status,
           });
         } catch (err) {
           setMcpExternalServerStatus(server.id as `mcp:${string}`, "failed", { touchLastSeen: true });
@@ -185,6 +203,8 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
             ok: false,
             error: `discovery failed: ${(err as Error).message}`,
             server_id: server.id,
+            tools_installed: 0,
+            status: "failed",
           });
         }
       }

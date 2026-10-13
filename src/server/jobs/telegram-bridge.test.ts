@@ -8,6 +8,7 @@
 // - onApprovalDecided() ignore les approvals non-job.
 
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,11 +26,13 @@ process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
 process.env.TELEGRAM_ALLOWED_CHAT_IDS = "999999";
 
 const { db } = await import("../db.ts");
-const { appendRunEvent, createJob, getJob } = await import("./store.ts");
-const { createApproval, getApproval } = await import("../telegram/approvals.ts");
+const { appendRunEvent, createJob, getJob, listJobEvents } = await import("./store.ts");
+const { createApproval, decideApproval, getApproval } = await import("../telegram/approvals.ts");
+const { deployApprovalId } = await import("./deploy.ts");
 const { setTelegramClient } = await import("../telegram/notify.ts");
 const {
   onApprovalDecided,
+  planApprovalId,
   sendApprovalToTelegram,
   sendPatchApprovalToTelegram,
 } = await import("./telegram-bridge.ts");
@@ -73,6 +76,26 @@ function setupJobAtPlanReady(intent: unknown): string {
   return job.id;
 }
 
+function summarizeTestIntent(intent: unknown): string {
+  const raw = typeof intent === "string" ? intent : JSON.stringify(intent);
+  return raw.length > 500 ? `${raw.slice(0, 497)}...` : raw;
+}
+
+function createExactPlanApproval(jobId: string) {
+  const job = getJob(jobId);
+  assert.ok(job);
+  return createApproval({
+    id: planApprovalId(jobId),
+    kind: "boby.job.gate",
+    ref_id: jobId,
+    subject: `boby-job:${jobId}`,
+    payload: {
+      job_id: jobId,
+      intent_summary: summarizeTestIntent(job.intent),
+    },
+  });
+}
+
 describe("telegram-bridge.sendApprovalToTelegram", () => {
   it("crée une approval pending avec subject préfixé boby-job:", async () => {
     const jobId = setupJobAtPlanReady({ intent: "create a thing" });
@@ -93,25 +116,19 @@ describe("telegram-bridge.onApprovalDecided", () => {
   it("approve → ROUTED", async () => {
     const jobId = setupJobAtPlanReady({});
     appendRunEvent(jobId, "AWAITING_APPROVAL");
-    const approval = createApproval({
-      kind: "boby.job.gate",
-      ref_id: jobId,
-      subject: `boby-job:${jobId}`,
-      payload: { job_id: jobId },
-    });
+    const approval = createExactPlanApproval(jobId);
+    assert.equal(decideApproval(approval.id, "approve"), true);
     const handled = onApprovalDecided(approval.id, "approve");
-    assert.equal(handled, true);
+    assert.equal(handled.transitioned, true);
+    assert.equal(handled.alreadyApplied, false);
     assert.equal(getJob(jobId)?.currentState, "ROUTED");
   });
 
   it("reject → CANCELLED", () => {
     const jobId = setupJobAtPlanReady({});
     appendRunEvent(jobId, "AWAITING_APPROVAL");
-    const approval = createApproval({
-      kind: "boby.job.gate",
-      ref_id: jobId,
-      subject: `boby-job:${jobId}`,
-    });
+    const approval = createExactPlanApproval(jobId);
+    assert.equal(decideApproval(approval.id, "reject"), true);
     onApprovalDecided(approval.id, "reject");
     assert.equal(getJob(jobId)?.currentState, "CANCELLED");
   });
@@ -119,43 +136,86 @@ describe("telegram-bridge.onApprovalDecided", () => {
   it("defer → FROZEN", () => {
     const jobId = setupJobAtPlanReady({});
     appendRunEvent(jobId, "AWAITING_APPROVAL");
-    const approval = createApproval({
-      kind: "boby.job.gate",
-      ref_id: jobId,
-      subject: `boby-job:${jobId}`,
-    });
+    const approval = createExactPlanApproval(jobId);
+    assert.equal(decideApproval(approval.id, "defer"), true);
     onApprovalDecided(approval.id, "defer");
     assert.equal(getJob(jobId)?.currentState, "FROZEN");
   });
 
-  it("ignore les approvals non-job (subject sans préfixe boby-job:)", () => {
+  it("LÈVE sur une approval non-job : plus de `false` ignorable", () => {
     const approval = createApproval({
       kind: "other",
       subject: "Une autre approval",
     });
-    const handled = onApprovalDecided(approval.id, "approve");
-    assert.equal(handled, false);
+    // L'ancienne signature rendait `false`, que l'appelant ne regardait pas :
+    // le message annonçait « enregistré » sans que rien n'ait été appliqué.
+    assert.throws(
+      () => onApprovalDecided(approval.id, "approve"),
+      /n'est pas liée à un job pipeline/,
+    );
   });
 
   it("idempotent : 2e appel après décision n'erreur pas", () => {
     const jobId = setupJobAtPlanReady({});
     appendRunEvent(jobId, "AWAITING_APPROVAL");
-    const approval = createApproval({
-      kind: "boby.job.gate",
-      ref_id: jobId,
-      subject: `boby-job:${jobId}`,
-    });
+    const approval = createExactPlanApproval(jobId);
+    assert.equal(decideApproval(approval.id, "approve"), true);
     onApprovalDecided(approval.id, "approve");
-    // 2e appel : le job est déjà en ROUTED, la transition ROUTED→ROUTED
-    // est refusée par state-machine → bridge log warn et retourne true
-    // (handled, mais transition tombée).
-    assert.doesNotThrow(() => onApprovalDecided(approval.id, "approve"));
+    // 2e appel : le job est DÉJÀ en ROUTED, posé par CETTE approval. C'est le
+    // seul cas où une transition illégale vaut succès — et il est PROUVÉ sur
+    // l'`approval_id` de l'event, pas supposé depuis la classe de l'erreur.
+    const again = onApprovalDecided(approval.id, "approve");
+    assert.equal(again.transitioned, false);
+    assert.equal(again.alreadyApplied, true);
     assert.equal(getJob(jobId)?.currentState, "ROUTED");
   });
 
-  it("approval id inconnu → false", () => {
-    const handled = onApprovalDecided("nope", "approve");
-    assert.equal(handled, false);
+  it("LÈVE sur un approval id inconnu", () => {
+    assert.throws(() => onApprovalDecided("nope", "approve"), /introuvable/);
+  });
+
+  it("LÈVE quand la transition est refusée et que le job ne la porte PAS", () => {
+    const jobId = setupJobAtPlanReady({});
+    appendRunEvent(jobId, "AWAITING_APPROVAL");
+    const approval = createExactPlanApproval(jobId);
+    assert.equal(decideApproval(approval.id, "approve"), true);
+    // Le job part ailleurs par une autre voie : `approve` devient illégal, et
+    // ce n'est PAS « déjà appliqué ».
+    appendRunEvent(jobId, "CANCELLED", { via: "autre-voie" });
+    assert.throws(
+      () => onApprovalDecided(approval.id, "approve"),
+      /CANCELLED/,
+    );
+    assert.equal(getJob(jobId)?.currentState, "CANCELLED");
+  });
+
+  it("refuse d'avancer tant que la décision n'est pas persistée", () => {
+    const jobId = setupJobAtPlanReady({ pending: true });
+    appendRunEvent(jobId, "AWAITING_APPROVAL");
+    const approval = createExactPlanApproval(jobId);
+    assert.throws(
+      () => onApprovalDecided(approval.id, "approve"),
+      /Décision approve non persistée/,
+    );
+    assert.equal(getJob(jobId)?.currentState, "AWAITING_APPROVAL");
+  });
+
+  it("refuse une identité plan étrangère même avec le bon subject", () => {
+    const jobId = setupJobAtPlanReady({ guarded: true });
+    appendRunEvent(jobId, "AWAITING_APPROVAL");
+    const approval = createApproval({
+      id: planApprovalId(jobId),
+      kind: "boby.job.gate",
+      ref_id: jobId,
+      subject: `boby-job:${jobId}`,
+      payload: { job_id: jobId, intent_summary: "substitué" },
+    });
+    assert.equal(decideApproval(approval.id, "approve"), true);
+    assert.throws(
+      () => onApprovalDecided(approval.id, "approve"),
+      /Identité de l'approval plan incohérente/,
+    );
+    assert.equal(getJob(jobId)?.currentState, "AWAITING_APPROVAL");
   });
 
   // Utiliser getApproval pour vérifier que l'API marche (linter-friendly).
@@ -166,7 +226,10 @@ describe("telegram-bridge.onApprovalDecided", () => {
 });
 
 /** Setup: crée un job et l'amène jusqu'à AWAITING_DEPLOY_APPROVAL. */
-function setupJobAtAwaitingDeploy(intent: unknown): string {
+function setupJobAtAwaitingDeploy(
+  intent: unknown,
+  receiptPayload: Record<string, unknown> = {},
+): string {
   const { job } = createJob(intent);
   appendRunEvent(job.id, "PARSED");
   appendRunEvent(job.id, "PREFLIGHT_ESTIMATED");
@@ -176,14 +239,70 @@ function setupJobAtAwaitingDeploy(intent: unknown): string {
   appendRunEvent(job.id, "WORKTREE_READY");
   appendRunEvent(job.id, "RUNNING");
   appendRunEvent(job.id, "PATCH_READY");
-  appendRunEvent(job.id, "AWAITING_DEPLOY_APPROVAL");
+  appendRunEvent(job.id, "AWAITING_DEPLOY_APPROVAL", {
+    receipt_version: 2,
+    base_sha: "a".repeat(40),
+    commit_sha: "b".repeat(40),
+    tree_sha: "c".repeat(40),
+    diff_sha256: "d".repeat(64),
+    diff_bytes: 12,
+    branch: `feat/job-${job.id}`,
+    agent_summary: "",
+    ...receiptPayload,
+  });
   return job.id;
+}
+
+function createExactDeployApproval(jobId: string) {
+  const job = getJob(jobId);
+  assert.ok(job);
+  const event = [...listJobEvents(jobId)].reverse()
+    .find((candidate) => candidate.toState === "AWAITING_DEPLOY_APPROVAL");
+  const payload = event?.payload as Record<string, unknown>;
+  const receipt = {
+    baseSha: String(payload.base_sha),
+    commitSha: String(payload.commit_sha),
+    treeSha: String(payload.tree_sha),
+    diffSha256: String(payload.diff_sha256),
+    diffBytes: Number(payload.diff_bytes),
+  };
+  const agentSummary = typeof payload.agent_summary === "string"
+    ? payload.agent_summary
+    : "";
+  return createApproval({
+    id: deployApprovalId(jobId, receipt),
+    kind: "boby.deploy.gate",
+    ref_id: jobId,
+    subject: `boby-deploy:${jobId}`,
+    payload: {
+      job_id: jobId,
+      intent_summary: summarizeTestIntent(job.intent),
+      diff_bytes: receipt.diffBytes,
+      diff_complete: true,
+      diff_sha256: receipt.diffSha256,
+      commit_sha: receipt.commitSha,
+      base_sha: receipt.baseSha,
+      tree_sha: receipt.treeSha,
+      receipt_version: 2,
+      branch: `feat/job-${jobId}`,
+      agent_summary_bytes: Buffer.byteLength(agentSummary, "utf8"),
+    },
+  });
 }
 
 describe("telegram-bridge.sendPatchApprovalToTelegram (2e approval)", () => {
   it("crée une approval avec subject préfixé boby-deploy:", async () => {
     const jobId = setupJobAtAwaitingDeploy({ intent: "patch v2" });
-    await sendPatchApprovalToTelegram(jobId, { intent: "patch v2" }, "diff content");
+    const diff = "diff content";
+    await sendPatchApprovalToTelegram(jobId, { intent: "patch v2" }, diff, "", {
+      receiptVersion: 2,
+      baseSha: "b".repeat(40),
+      commitSha: "a".repeat(40),
+      treeSha: "c".repeat(40),
+      diffSha256: createHash("sha256").update(diff).digest("hex"),
+      diffBytes: Buffer.byteLength(diff),
+      diff,
+    });
     const rows = db
       .prepare(
         "SELECT id, subject FROM approvals WHERE subject = ? ORDER BY created_at DESC LIMIT 1",
@@ -192,28 +311,45 @@ describe("telegram-bridge.sendPatchApprovalToTelegram (2e approval)", () => {
     assert.equal(rows.length, 1);
     assert.match(rows[0]!.subject, new RegExp(`boby-deploy:${jobId}$`));
   });
+
+  it("refuse les contrôles invisibles ou séparateurs dans le diff humain", async () => {
+    for (const unsafe of ["\u202e", "\u2028", "\u2029", "\ufeff", "\u00ad", "\u200b", "\u001b"]) {
+      const jobId = setupJobAtAwaitingDeploy({ intent: "safe" });
+      const diff = `diff --git a/x b/x\n+safe${unsafe}evil\n`;
+      await assert.rejects(
+        sendPatchApprovalToTelegram(jobId, { intent: "safe" }, diff, "", {
+          receiptVersion: 2,
+          baseSha: "b".repeat(40),
+          commitSha: "a".repeat(40),
+          treeSha: "c".repeat(40),
+          diffSha256: createHash("sha256").update(diff).digest("hex"),
+          diffBytes: Buffer.byteLength(diff),
+          diff,
+        }),
+        /contrôles Unicode\/terminal ambigus/,
+      );
+      const count = db.prepare(
+        "SELECT COUNT(*) AS count FROM approvals WHERE subject = ?",
+      ).get(`boby-deploy:${jobId}`) as { count: number };
+      assert.equal(count.count, 0);
+    }
+  });
 });
 
 describe("telegram-bridge.onApprovalDecided (2e approval / deploy gate)", () => {
   it("deploy reject → CANCELLED", () => {
     const jobId = setupJobAtAwaitingDeploy({});
-    const approval = createApproval({
-      kind: "boby.deploy.gate",
-      ref_id: jobId,
-      subject: `boby-deploy:${jobId}`,
-    });
+    const approval = createExactDeployApproval(jobId);
+    assert.equal(decideApproval(approval.id, "reject"), true);
     const handled = onApprovalDecided(approval.id, "reject");
-    assert.equal(handled, true);
+    assert.equal(handled.transitioned, true);
     assert.equal(getJob(jobId)?.currentState, "CANCELLED");
   });
 
   it("deploy defer → FROZEN", () => {
     const jobId = setupJobAtAwaitingDeploy({});
-    const approval = createApproval({
-      kind: "boby.deploy.gate",
-      ref_id: jobId,
-      subject: `boby-deploy:${jobId}`,
-    });
+    const approval = createExactDeployApproval(jobId);
+    assert.equal(decideApproval(approval.id, "defer"), true);
     onApprovalDecided(approval.id, "defer");
     assert.equal(getJob(jobId)?.currentState, "FROZEN");
   });
@@ -222,38 +358,43 @@ describe("telegram-bridge.onApprovalDecided (2e approval / deploy gate)", () => 
     // Job 1 : 1er approval (boby-job:) → ROUTED attendu
     const job1 = setupJobAtPlanReady({});
     appendRunEvent(job1, "AWAITING_APPROVAL");
-    const a1 = createApproval({
-      kind: "boby.job.gate",
-      ref_id: job1,
-      subject: `boby-job:${job1}`,
-    });
+    const a1 = createExactPlanApproval(job1);
+    assert.equal(decideApproval(a1.id, "approve"), true);
     onApprovalDecided(a1.id, "approve");
     assert.equal(getJob(job1)?.currentState, "ROUTED");
 
     // Job 2 : 2e approval (boby-deploy:) → comportement deploy
     const job2 = setupJobAtAwaitingDeploy({});
-    const a2 = createApproval({
-      kind: "boby.deploy.gate",
-      ref_id: job2,
-      subject: `boby-deploy:${job2}`,
-    });
+    const a2 = createExactDeployApproval(job2);
+    assert.equal(decideApproval(a2.id, "reject"), true);
     onApprovalDecided(a2.id, "reject");
     assert.equal(getJob(job2)?.currentState, "CANCELLED");
   });
 
-  it("deploy approve avec push qui plante → job reste en AWAITING_DEPLOY_APPROVAL", () => {
-    // BOBY_WORKTREE_DIR n'existe pas → pushAndOpenPR plante au git
-    // status (cwd introuvable). On vérifie que la transition DONE
-    // n'est PAS faite (le bridge swallow l'erreur, le job reste où il
-    // est pour que Bibi puisse retry/cancel manuellement).
-    const jobId = setupJobAtAwaitingDeploy({ intent: "x" });
-    const approval = createApproval({
-      kind: "boby.deploy.gate",
-      ref_id: jobId,
-      subject: `boby-deploy:${jobId}`,
+  it("deploy approve conserve le reçu et gèle sans aucun effet réseau", () => {
+    const receipt = {
+      baseSha: "a".repeat(40),
+      commitSha: "b".repeat(40),
+      treeSha: "c".repeat(40),
+      diffSha256: "d".repeat(64),
+      diffBytes: 12,
+    };
+    const jobId = setupJobAtAwaitingDeploy({ intent: "x" }, {
+      receipt_version: 2,
+      base_sha: receipt.baseSha,
+      commit_sha: receipt.commitSha,
+      tree_sha: receipt.treeSha,
+      diff_sha256: receipt.diffSha256,
+      diff_bytes: receipt.diffBytes,
     });
+    const approval = createExactDeployApproval(jobId);
+    assert.equal(decideApproval(approval.id, "approve"), true);
     const handled = onApprovalDecided(approval.id, "approve");
-    assert.equal(handled, true);
-    assert.equal(getJob(jobId)?.currentState, "AWAITING_DEPLOY_APPROVAL");
+    assert.equal(handled.transitioned, true);
+    assert.equal(getJob(jobId)?.currentState, "FROZEN");
+    const last = db.prepare(
+      "SELECT payload FROM job_events WHERE job_id = ? ORDER BY seq DESC LIMIT 1",
+    ).get(jobId) as { payload: string };
+    assert.equal((JSON.parse(last.payload) as Record<string, unknown>).remote_side_effect, false);
   });
 });

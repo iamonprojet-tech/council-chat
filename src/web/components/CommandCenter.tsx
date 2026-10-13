@@ -1,6 +1,7 @@
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 import { MODE_INFO, MODES } from "../lib/modes.ts";
 import { AILogo } from "./AILogo.tsx";
+import { isConnectorSelectable, selectableConnectorIds } from "../lib/connector_selection.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -34,8 +35,8 @@ export function CommandCenter({
   onSwitchMode,
   onCommand,
 }: Props): React.ReactElement {
-  const allOn =
-    connectors.length > 0 && connectors.every((c) => selected.includes(c.id));
+  const selectable = selectableConnectorIds(connectors);
+  const allOn = selectable.length > 0 && selectable.every((id) => selected.includes(id));
 
   return (
     <div className="cc-welcome">
@@ -89,7 +90,7 @@ export function CommandCenter({
               </span>
             ) : (
               <span className="cc-welcome__count">
-                {selected.length}/{connectors.length} actifs
+                {selectable.length} disponibles · {selected.filter((id) => selectable.includes(id)).length} sélectionnés
               </span>
             )}
           </span>
@@ -104,6 +105,7 @@ export function CommandCenter({
         <div className="cc-welcome__agents">
           {connectors.map((c) => {
             const isSel = selected.includes(c.id);
+            const selectableAgent = isConnectorSelectable(c);
             const ok = c.health?.ok ?? true;
             const cooldown =
               c.health?.cooldownUntil && c.health.cooldownUntil > Date.now();
@@ -121,6 +123,8 @@ export function CommandCenter({
                 className={`cc-welcome__agent ${isSel ? "cc-welcome__agent--sel" : ""}`}
                 data-ai={c.id}
                 onClick={() => onToggle(c.id)}
+                disabled={!selectableAgent}
+                aria-disabled={!selectableAgent}
               >
                 <div className="cc-welcome__agent-head">
                   <div

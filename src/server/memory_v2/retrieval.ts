@@ -20,7 +20,34 @@ export interface SearchResult extends MemoryV2Chunk {
   recency: number;
 }
 
+export interface MemoryScope {
+  projectId?: string | null;
+  conversationId?: string | null;
+  /** Explicit opt-in for global code/docs, never for foreign conversations. */
+  includeGlobal?: boolean;
+}
+
+/** Apply scope before LIMIT, and recheck the live parent to reject stale indexes. */
+function scopeFilter(scope: MemoryScope | undefined): { sql: string; params: string[] } {
+  if (scope === undefined) return { sql: "1=1", params: [] }; // explicit owner-only index inspection
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (scope.conversationId) {
+    clauses.push("(c.source='conversation' AND c.conversation_id=? AND EXISTS (SELECT 1 FROM conversations live WHERE live.id=c.conversation_id))");
+    params.push(scope.conversationId);
+  }
+  if (scope.projectId) {
+    clauses.push("(c.project_id=? AND (c.source!='conversation' OR EXISTS (SELECT 1 FROM conversations live WHERE live.id=c.conversation_id AND live.project_id=c.project_id)))");
+    params.push(scope.projectId);
+  }
+  if (scope.includeGlobal === true) clauses.push("(c.source!='conversation' AND c.project_id IS NULL AND c.conversation_id IS NULL)");
+  return { sql: clauses.length ? `(${clauses.join(" OR ")})` : "0=1", params };
+}
+
 export interface SearchOpts {
+  scope?: MemoryScope;
+  /** Owner index inspection only; an explicit scope remains restrictive. */
+  unscoped?: boolean;
   /** Top-K (default 10). */
   k?: number;
   /** Filtre par source (optional). */
@@ -67,16 +94,17 @@ function recencyBoost(sourceTs: string | null, halfLifeDays: number): number {
 export function searchV2(query: string, opts: SearchOpts = {}): SearchResult[] {
   const k = Math.max(1, Math.min(opts.k ?? 10, 50));
   const recencyDays = opts.recencyDays ?? 30;
+  const scope = opts.scope ?? (opts.unscoped === true ? undefined : {});
 
   if (!query.trim()) {
     // Retourne les top-K par priority_boost + recency (mode "what's hot")
-    return topByPriority(k, recencyDays, opts.source);
+    return topByPriority(k, recencyDays, opts.source, scope);
   }
 
   if (isV2FtsAvailable()) {
-    return searchFts(query, k, recencyDays, opts.source);
+    return searchFts(query, k, recencyDays, opts.source, scope);
   }
-  return searchLike(query, k, recencyDays, opts.source);
+  return searchLike(query, k, recencyDays, opts.source, scope);
 }
 
 function searchFts(
@@ -84,38 +112,24 @@ function searchFts(
   k: number,
   recencyDays: number,
   source?: string,
+  scope?: MemoryScope,
 ): SearchResult[] {
   const fts = buildFtsQuery(query);
-  if (!fts) return topByPriority(k, recencyDays, source);
+  if (!fts) return topByPriority(k, recencyDays, source, scope);
 
   // FTS5 bm25() : plus petit = mieux. On prend les 4*K candidats pour rerank.
   const candLimit = k * 4;
-  const sql = source
-    ? `SELECT c.id, c.source, c.source_path, c.source_rev, c.chunk_idx,
-              c.title, c.content, c.byte_offset, c.byte_length,
-              c.priority_boost, c.indexed_at, c.source_ts,
-              bm25(memory_v2_chunks_fts) AS bm
+  const filter = scopeFilter(scope);
+  const sql = `SELECT c.*, bm25(memory_v2_chunks_fts) AS bm
        FROM memory_v2_chunks_fts
        JOIN memory_v2_chunks c ON c.rowid = memory_v2_chunks_fts.rowid
-       WHERE memory_v2_chunks_fts MATCH ? AND c.source = ?
-       ORDER BY bm LIMIT ?`
-    : `SELECT c.id, c.source, c.source_path, c.source_rev, c.chunk_idx,
-              c.title, c.content, c.byte_offset, c.byte_length,
-              c.priority_boost, c.indexed_at, c.source_ts,
-              bm25(memory_v2_chunks_fts) AS bm
-       FROM memory_v2_chunks_fts
-       JOIN memory_v2_chunks c ON c.rowid = memory_v2_chunks_fts.rowid
-       WHERE memory_v2_chunks_fts MATCH ?
+       WHERE memory_v2_chunks_fts MATCH ? ${source ? "AND c.source = ?" : ""} AND ${filter.sql}
        ORDER BY bm LIMIT ?`;
-
-  let rows;
+  let rows: Array<MemoryV2Chunk & { bm: number }>;
   try {
-    rows = source
-      ? (db.prepare(sql).all(fts, source, candLimit) as unknown as Array<MemoryV2Chunk & { bm: number }>)
-      : (db.prepare(sql).all(fts, candLimit) as unknown as Array<MemoryV2Chunk & { bm: number }>);
-  } catch (err) {
-    // Si la query FTS5 est invalide (rare), fallback LIKE
-    return searchLike(query, k, recencyDays, source);
+    rows = db.prepare(sql).all(fts, ...(source ? [source] : []), ...filter.params, candLimit) as unknown as typeof rows;
+  } catch {
+    return searchLike(query, k, recencyDays, source, scope);
   }
 
   // Normalisation min-max du BM25 sur l'ensemble des candidats (audit P3) :
@@ -150,32 +164,23 @@ function searchLike(
   k: number,
   recencyDays: number,
   source?: string,
+  scope?: MemoryScope,
 ): SearchResult[] {
   const toks = tokenize(query).slice(0, 4);
-  if (toks.length === 0) return topByPriority(k, recencyDays, source);
+  if (toks.length === 0) return topByPriority(k, recencyDays, source, scope);
   // LIKE conjonctif sur les 4 premiers tokens
   const whereLike = toks.map(() => `(title LIKE ? OR content LIKE ?)`).join(" AND ");
   const params: unknown[] = [];
   for (const t of toks) {
     params.push(`%${t}%`, `%${t}%`);
   }
-  const srcClause = source ? `AND source = ?` : "";
+  const filter = scopeFilter(scope);
   if (source) params.push(source);
-  params.push(k * 4);
-  const sql = `SELECT id, source, source_path, source_rev, chunk_idx,
-                      title, content, byte_offset, byte_length,
-                      priority_boost, indexed_at, source_ts
-               FROM memory_v2_chunks
-               WHERE ${whereLike} ${srcClause}
-               ORDER BY updated_at_or_indexed DESC LIMIT ?`;
-  // updated_at_or_indexed: on ne l'a pas — use indexed_at
-  const fallback = sql.replace("updated_at_or_indexed", "indexed_at");
-  let rows;
-  try {
-    rows = db.prepare(fallback).all(...(params as never[])) as unknown as MemoryV2Chunk[];
-  } catch {
-    return topByPriority(k, recencyDays, source);
-  }
+  params.push(...filter.params, k * 4);
+  const sql = `SELECT c.* FROM memory_v2_chunks c
+               WHERE ${whereLike} ${source ? "AND c.source = ?" : ""} AND ${filter.sql}
+               ORDER BY c.indexed_at DESC LIMIT ?`;
+  const rows = db.prepare(sql).all(...(params as never[])) as unknown as MemoryV2Chunk[];
   const scored: SearchResult[] = rows.map((r) => {
     const rec = recencyBoost(r.source_ts, recencyDays);
     const score = 0.5 + rec + Number(r.priority_boost);
@@ -198,17 +203,13 @@ function topByPriority(
   k: number,
   recencyDays: number,
   source?: string,
+  scope?: MemoryScope,
 ): SearchResult[] {
-  const srcClause = source ? `WHERE source = ?` : "";
-  const sql = `SELECT id, source, source_path, source_rev, chunk_idx,
-                      title, content, byte_offset, byte_length,
-                      priority_boost, indexed_at, source_ts
-               FROM memory_v2_chunks
-               ${srcClause}
-               ORDER BY priority_boost DESC, source_ts DESC LIMIT ?`;
-  const rows = source
-    ? (db.prepare(sql).all(source, k * 2) as unknown as MemoryV2Chunk[])
-    : (db.prepare(sql).all(k * 2) as unknown as MemoryV2Chunk[]);
+  const filter = scopeFilter(scope);
+  const sql = `SELECT c.* FROM memory_v2_chunks c
+               WHERE ${filter.sql} ${source ? "AND c.source = ?" : ""}
+               ORDER BY c.priority_boost DESC, c.source_ts DESC LIMIT ?`;
+  const rows = db.prepare(sql).all(...filter.params, ...(source ? [source] : []), k * 2) as unknown as MemoryV2Chunk[];
   const scored: SearchResult[] = rows.map((r) => {
     const rec = recencyBoost(r.source_ts, recencyDays);
     return {

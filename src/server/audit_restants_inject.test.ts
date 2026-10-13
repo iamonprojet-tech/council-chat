@@ -50,7 +50,7 @@ describe("#1 — routes des services hérités", () => {
       method: "POST",
       url: "/api/tools/credentials",
       headers: { cookie, "content-type": "application/json" },
-      payload: { service_name: "acme", field_name: "api_key", value: "sk-test-123" },
+      payload: { service_name: "slack", field_name: "bot_token", value: "xoxb-test-123" },
     });
     assert.notEqual(r.statusCode, 404, "la route ne doit plus être fantôme");
     assert.equal(r.statusCode, 200);
@@ -234,7 +234,7 @@ describe("hors périmètre — violations de FK dormantes", () => {
 });
 
 describe("#11 — isolation sandbox des ordres de travail", () => {
-  it("ne bloque plus que l'exécution hôte en production", async () => {
+  it("force la cage et ne réactive jamais l'hôte en production", async () => {
     const { resolveIsolation, isHostExecutorAllowed } = await import("./executor.ts");
     const prod = { NODE_ENV: "production" } as NodeJS.ProcessEnv;
 
@@ -252,7 +252,7 @@ describe("#11 — isolation sandbox des ordres de travail", () => {
     assert.equal(isHostExecutorAllowed(prod), false);
     assert.equal(
       isHostExecutorAllowed({ ...prod, BOBY_EXECUTOR_ALLOW_HOST_IN_PROD: "1" }),
-      true,
+      false,
     );
   });
 

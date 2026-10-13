@@ -97,6 +97,27 @@ describe("#1 — POST /api/workorder refuse un chemin hors allowlist", () => {
     assert.match(joined, /Dossiers autorisés/i, "doit nommer les racines connues");
   });
 
+  it("refuse une cible vide et Gemini avant tout appel de génération", async () => {
+    const conv = createConversation("wo-empty", "direct", null);
+    const empty = await app.inject({
+      method: "POST",
+      url: "/api/workorder",
+      headers: { cookie, "content-type": "application/json" },
+      payload: { conversationId: conv.id, projectPath: "" },
+    });
+    assert.equal((empty.json() as { ok: boolean }).ok, false);
+    assert.match(JSON.stringify(empty.json()), /dossier projet cible requis/i);
+
+    const unsupported = await app.inject({
+      method: "POST",
+      url: "/api/workorder",
+      headers: { cookie, "content-type": "application/json" },
+      payload: { conversationId: conv.id, projectPath: ALLOWED, executor: "gemini" },
+    });
+    assert.equal((unsupported.json() as { ok: boolean }).ok, false);
+    assert.match(JSON.stringify(unsupported.json()), /exécutant indisponible/i);
+  });
+
   it("signale un dossier inexistant distinctement", async () => {
     const conv = createConversation("wo-missing", "direct", null);
     const res = await app.inject({
@@ -109,6 +130,47 @@ describe("#1 — POST /api/workorder refuse un chemin hors allowlist", () => {
     const body = res.json() as { ok: boolean; errors?: string[] };
     assert.equal(body.ok, false);
     assert.match((body.errors ?? []).join(" "), /n'existe pas/i);
+  });
+});
+
+describe("DELETE /api/settings/allowed-root valide et cible exactement la racine", () => {
+  it("refuse un sous-dossier et conserve la racine", async () => {
+    setSetting("executor_allowed_roots", ALLOWED);
+    const child = join(ALLOWED, "child");
+    mkdirSync(child, { recursive: true });
+    const res = await app.inject({
+      method: "DELETE",
+      url: "/api/settings/allowed-root",
+      headers: { cookie, "content-type": "application/json" },
+      payload: { path: child },
+    });
+    assert.equal(res.statusCode, 404);
+    assert.deepEqual(allowedRoots(), [ALLOWED]);
+  });
+
+  it("permet de retirer exactement une racine devenue introuvable", async () => {
+    const missingRoot = join(TMP, "missing-root");
+    setSetting("executor_allowed_roots", missingRoot);
+    const res = await app.inject({
+      method: "DELETE",
+      url: "/api/settings/allowed-root",
+      headers: { cookie, "content-type": "application/json" },
+      payload: { path: missingRoot },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(allowedRoots(), []);
+  });
+
+  it("supprime la racine canonique exacte", async () => {
+    setSetting("executor_allowed_roots", ALLOWED);
+    const res = await app.inject({
+      method: "DELETE",
+      url: "/api/settings/allowed-root",
+      headers: { cookie, "content-type": "application/json" },
+      payload: { path: ALLOWED },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(allowedRoots(), []);
   });
 });
 

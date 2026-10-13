@@ -52,7 +52,7 @@ export function setConvServerState(
   const current = getConvServerState(conversationId, server);
   const next = {
     enabled: state.enabled ?? current.enabled,
-    grantedScopes: state.grantedScopes ?? current.grantedScopes,
+    grantedScopes: state.grantedScopes ?? (state.enabled === undefined ? current.grantedScopes : []),
   };
   db.prepare(
     `INSERT INTO mcp_conv_state (conversation_id, server, enabled, granted_scopes, updated_at)
@@ -147,6 +147,10 @@ export function getOrCreateFilesystemAdapter(
   const key = convId && convId.length > 0 ? convId : "global";
   const existing = fsPool.get(key);
   if (existing) {
+    if (allowedRoots && allowedRoots.length > 0
+        && !existing.adapter.hasExactExplicitRoots(allowedRoots)) {
+      throw new Error(`filesystem adapter roots mismatch for conversation ${key}`);
+    }
     touchEntry(key);
     return existing.adapter;
   }
@@ -159,6 +163,18 @@ export function getOrCreateFilesystemAdapter(
   );
   fsPool.set(key, { adapter, connecting: null });
   return adapter;
+}
+
+/**
+ * Retourne uniquement un adapter déjà provisionné. Les conversations moteur
+ * utilisent cette variante au dispatch : après éviction/fermeture, recréer un
+ * adapter sans `allowedRoots` ferait sortir silencieusement du clone isolé.
+ */
+export function getExistingFilesystemAdapter(convId: string): FilesystemAdapter | undefined {
+  const existing = fsPool.get(convId);
+  if (!existing) return undefined;
+  touchEntry(convId);
+  return existing.adapter;
 }
 
 /** Liste convIds actifs (pour debug + tests). */
@@ -187,22 +203,12 @@ export function _resetFilesystemPool(): void {
   inflightCreate.clear();
 }
 
-// Cleanup au SIGTERM/SIGINT/exit du process boby — évite les subprocess
-// orphelins server-filesystem en arrière-plan.
+// Le bootstrap attend closeAllFilesystemAdapters lors de l'arrêt coordonné.
+// Le hook exit reste un filet synchrone pour une sortie sans coordinateur.
 let _shutdownHookInstalled = false;
 function installShutdownHook(): void {
   if (_shutdownHookInstalled) return;
   _shutdownHookInstalled = true;
-  const handler = async (signal: string): Promise<void> => {
-    try { await closeAllFilesystemAdapters(); } catch { /* best-effort */ }
-    // On laisse le process se terminer normalement après cleanup.
-    if (signal === "SIGTERM" || signal === "SIGINT") {
-      // Re-throw signal pour les autres handlers.
-      process.exit(signal === "SIGTERM" ? 0 : 130);
-    }
-  };
-  process.once("SIGTERM", () => { void handler("SIGTERM"); });
-  process.once("SIGINT", () => { void handler("SIGINT"); });
   // 'exit' est synchrone, on ne peut pas await ici. dispose() est best-effort.
   process.once("exit", () => {
     for (const e of fsPool.values()) {

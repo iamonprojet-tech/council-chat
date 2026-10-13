@@ -55,6 +55,7 @@ import {
   logMessageSanitized,
 } from "./safety/chat_audit.ts";
 import type { ServerEvent } from "./protocol.ts";
+import { dataPath } from "./data_root.ts";
 
 let pass = 0;
 let fail = 0;
@@ -134,7 +135,7 @@ check("au moins 2 hits", r.hits >= 2);
 const fakeSecret = "sk-ant-SMOKE" + Math.random().toString(36).slice(2, 18).padEnd(20, "x");
 log("event", { test: "fuite-secret", value: fakeSecret });
 const today = new Date().toISOString().slice(0, 10);
-const logFile = resolve(process.cwd(), "data/logs/" + today + ".jsonl");
+const logFile = dataPath("logs", today + ".jsonl");
 const content = readFileSync(logFile, "utf8");
 check("le secret n'apparaît PAS dans le JSONL", !content.includes(fakeSecret));
 
@@ -180,7 +181,7 @@ check("clé inconnue retourne null", got === null);
 
 
 // Miroir JSONL de l'audit (audit Codex v0.2.0).
-const auditMirror = resolve(process.cwd(), "data/audit.jsonl");
+const auditMirror = dataPath("audit.jsonl");
 const mirrorContent = readFileSync(auditMirror, "utf8");
 check("miroir audit JSONL contient l'événement smoke.test", mirrorContent.includes("smoke.test"));
 

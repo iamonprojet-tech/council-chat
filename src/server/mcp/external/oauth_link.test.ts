@@ -128,7 +128,7 @@ test("oauth-backed server on the canonical host but a non-canonical port does no
   assert.equal(await resolveMcpExternalToken(server), null);
 });
 
-test("oauth-backed server on the canonical host in cleartext http does not borrow the token", async () => {
+test("oauth-backed server on the canonical host in cleartext est refusé avant stockage", () => {
   store.storeTokens("bibi", "higgsfield", {
     access_token: "hf_live_secret_must_not_leak",
     token_type: "bearer",
@@ -137,13 +137,13 @@ test("oauth-backed server on the canonical host in cleartext http does not borro
   });
   // http:// (scheme != https de l'authorization_url) → le bearer OAuth ne part
   // jamais en clair, même sur le bon hostname.
-  const server = registry.upsertMcpExternalServer({
+  assert.throws(() => registry.upsertMcpExternalServer({
     name: "higgsfield",
     transport: "http",
     endpoint: "http://mcp.higgsfield.ai/mcp",
     install_status: "ready",
-  });
-  assert.equal(await resolveMcpExternalToken(server), null);
+  }), /HTTPS requis/);
+  assert.equal(registry.getMcpExternalServer("higgsfield"), null);
 });
 
 test("non-oauth server falls back to static encrypted auth_token", async () => {

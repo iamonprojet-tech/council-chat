@@ -24,6 +24,17 @@ docker build \
 Build idéalement fait par Ansible / Dockerfile pre-pull dans
 `/etc/systemd/system/boby.service` avant le démarrage du serveur.
 
+Le drop-in versionné
+`deploy/systemd/boby.service.d/99-boby-process-fence.conf` est également
+obligatoire : il force systemd à vider le cgroup complet (processus Node et
+enfants Git/Docker) avant tout redémarrage. Il ne vide toutefois pas les
+handlers déjà acceptés par le daemon Docker rootless partagé, qui vit dans un
+autre cgroup. Après un arrêt non gracieux d'un run lié à Docker, Boby conserve
+donc le journal et désactive la sandbox jusqu'à réconciliation manuelle ; il ne
+revendique aucune récupération automatique. L'installation du drop-in et ses
+propriétés effectives doivent être vérifiées par le gate Linux ; sa seule
+présence dans le dépôt n'est pas une preuve de déploiement.
+
 ## Activation
 
 ```bash

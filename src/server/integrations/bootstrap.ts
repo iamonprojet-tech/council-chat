@@ -5,8 +5,9 @@
 //
 //   1. ready ⇔ un ToolAdapter MCP réel existe pour spec.id (R3 — sinon callTool
 //      retourne error systématiquement, source des 74% errors gateway prod).
-//   2. ready ⇔ toutes les credentials requises sont saisies (v0.97.2 — sinon
-//      marketplace UI ment, IA voit le tool puis fail à l'exec avec "bot_token absent").
+//   2. ready ⇔ toutes les credentials requises sont saisies ET une sonde
+//      fournisseur a réussi dans les dernières 24 h. Une clé seule reste
+//      PENDING : sa présence ne prouve ni sa validité ni les permissions.
 //
 // install_status="ready" ne s'applique que si LES DEUX conditions sont vraies.
 // Sinon "pending" → pas dans Agency section (anti-halluc respecté).
@@ -15,6 +16,7 @@ import { listIntegrations, type IntegrationSpec } from "./catalog.ts";
 import { upsertEntry } from "../mcp/gateway/tools_registry.ts";
 import { listKnownServers } from "../mcp/gateway/gateway.ts";
 import { getCredentialValue } from "../mcp/gateway/credentials.ts";
+import { getServiceHonesty } from "../mcp/gateway/service_honesty.ts";
 
 const SINGLE_USER = "bibi";
 
@@ -53,10 +55,11 @@ export function bootstrapIntegrationsTools(): { count: number; promoted: number;
       continue;
     }
     const credsReady = hasAllRequiredCreds(spec);
+    const proofReady = getServiceHonesty(SINGLE_USER, spec.id).proof_fresh;
     const effectiveStatus: "ready" | "pending" =
-      spec.status === "live" && credsReady ? "ready" : "pending";
-    if (spec.status === "live" && credsReady) promoted++;
-    if (spec.status === "live" && !credsReady) demoted++;
+      spec.status === "live" && credsReady && proofReady ? "ready" : "pending";
+    if (spec.status === "live" && credsReady && proofReady) promoted++;
+    if (spec.status === "live" && (!credsReady || !proofReady)) demoted++;
     for (const t of spec.tools) {
       const fullId = t.name.includes(".") ? t.name : `${spec.id}.${t.name}`;
       upsertEntry({

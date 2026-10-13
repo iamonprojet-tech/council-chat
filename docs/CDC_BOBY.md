@@ -4100,6 +4100,1300 @@ restent conditionnés aux contrôles GitHub.
 de façon sûre en cas de désaccord et n'affiche un accord vert qu'après deux
 votes indépendants valides et unanimes.
 
+---
+
+## Session 11-août — Audit isolé Continuity V3.29
+
+**Mandat Bibi** : reprendre le chantier V3.29 dans un laboratoire sans accès
+production, fermer uniquement les causes du verdict `PARTIAL`, puis produire
+une reconstruction et une revue indépendantes V3.29B sans intégration ni
+déploiement.
+
+### Invariants renforcés dans le laboratoire
+
+- la Capsule est canonique sur deux SQLite réellement distinctes et sa chaîne
+  est monotone, y compris après supersession de Contract et résolution tardive
+  d'une failure portée par plusieurs descendants ;
+- les rollbacks Foundation/Runtime sont transactionnels, couvrent les FK
+  auto-référentes et restaurent le trigger Foundation autonome ;
+- le lease d'écriture est lié au PID et au start-token noyau du writer ; un
+  autre processus ne peut ni acquérir en son nom ni réutiliser son fence ;
+- le guard, désactivé par défaut, borne une seule action canonique au scope du
+  Contract, exige Gate/lease/fence et protège aussi les chokepoints gateway MCP
+  et intégrations live par une capability exacte one-shot ;
+- le Proof Pack réévalue le Gate contre la Capsule et le Contract historiques,
+  conserve un `cwd_ref` portable et ne promeut qu'un test isolé réellement
+  observé avec entrée et sortie hashées.
+
+Les tests ciblés indépendants passent : Foundation **19/19**, Runtime
+**18/18** sous Docker rootless, engine continuity **10/10**, gateway/dispatch
+**20/20**, sans SKIP. Les scénarios runtime incluent de vrais workers tués par
+SIGKILL aux frontières d'écriture/checkpoint et la preuve de non-duplication.
+
+### Limites conservées
+
+Le chemin runtime raccordé reste volontairement mono-action : sous le flag,
+les phases verify/autofix/diff/review/delivery non receiptées sont refusées et
+la mission ne peut donc pas encore être déclarée complète par ce chemin. La
+preuve de reprise avec un CLI fournisseur officiel et les contrôles V3.29B
+restent à exécuter dans le laboratoire frais. Aucun changement n'a été apporté
+à la source protégée, aucun commit, push, service ou déploiement n'a été fait.
+
+**État** : correction de laboratoire en validation ; aucun label `STABLE`.
+
+---
+
+## Session 11-août — Correctif V3.29D, migrations gelées et mode gate
+
+**Mandat Bibi** : conserver les migrations `001`–`003` byte-identiques,
+porter le mode gate par une nouvelle migration `004` réversible, puis rejouer
+les preuves concernées sans toucher aux artefacts V3.29C ni à la production.
+
+### Gel et migration additive
+
+- Les checksums gelés restent exactement `0f8aac8737accbf595173ab69180ef3f963d0915dd7f87de00c757711987b0f3`,
+  `85eeb9fa28bcb304b77b44c75335b0b14ed97b75b554b85e28e6e7faef02625d`
+  et `5b158f42948b2b285ccfb4278b4f69507b808286f811c28d1fcec2248a29fdf8`.
+- La migration additive `v3.29.004-continuity-mode-gate`, checksum
+  `68669e1afc5e3fb7bb683251eeb6507cd2f30e356baeeeb52d02d87d8eab7d6a`,
+  remplace puis restaure exactement les cinq triggers concernés. Son rollback
+  refuse un checksum journalisé divergent avant toute mutation.
+- `off`, valeur absente ou inconnue, et `shadow` laissent les transitions
+  legacy passer ; `enforce` protège les missions avec Contract actif ; `canary`
+  exige simultanément l'allowlist projet et l'allowlist mission.
+- Un guard atomique supplémentaire refuse l'activation d'un Contract DRAFT si
+  le projet de la mission a dérivé depuis sa validation. Les fonctions du mode
+  étant propres à chaque connexion SQLite, tout writer doit exécuter le
+  bootstrap migration à l'ouverture ; une connexion brute échoue fermée.
+- Le rollback restaure le schéma antérieur mais ne reconstruit pas
+  rétroactivement les preuves des transitions acceptées en `off`/`shadow`.
+
+### Raccordement shadow et audit
+
+Le preview du receipt guard est sans écriture et couvre décisions sûres,
+conflits, replays et états terminaux. La télémétrie distingue désormais l'appel
+du dispatcher (`actual_dispatch_called`) du début réel d'un effet
+(`effect_started`). Ce dernier n'est posé qu'immédiatement avant l'appel réseau
+ou `tools/call`, après validation et sérialisation ; credentials absents, outil
+inconnu ou payload invalide restent à `false`. Le verrou transactionnel de la
+hash-chain d'audit reste indépendant du mode continuity.
+
+### Preuves rejouées sur le candidat final
+
+- diff cumulatif V3.29C indexé : SHA-256
+  `3ff3f13f3f1e6c2d484cdd968a2d58c7deea56a7b39158e032073bfda0b42940`,
+  identique à l'artefact gelé et aux deux reconstructions fraîches déjà
+  vérifiées ; aucun octet V3.29D n'y est inclus ;
+- Continuity Foundation + Runtime : **84/84** ; migrations seules : **14/14** ;
+- failpoints ciblés : **18/18 tests**, couvrant **19 frontières** de crash ;
+- matrice externe immuable `run-003` : **10/10 PASS**, intégrité SQLite et FK
+  vérifiées, scan secret embarqué vert ;
+- typecheck, tests intégrations **12/12** et revues ciblées migration/shadow :
+  zéro BLOCKER/HIGH.
+
+Les contrôles transverses et le commit signé restent les conditions de clôture
+du candidat. Aucun fichier de production, service ou artefact V3.29C n'a été
+modifié ; aucun label `STABLE` n'est déclaré.
+
+---
+
+## Session 14-août — V3.29E, fermeture des blockers de release
+
+**Base exacte** : `997505e3a2bca6701b8fb21474a05a4349895ad1`.
+Le chantier reste limité aux gates de release : aucun code Continuity/recovery,
+push, déploiement, service ou fichier de production n'est modifié.
+
+### Corrections bornées
+
+- le lockfile seul relève les dépendances signalées par `npm audit` vers leurs
+  versions corrigées compatibles avec les ranges existantes ; aucun refactor
+  applicatif ni changement de manifeste n'est introduit ;
+- le pin Gitsign de l'image agent passe à `v0.17.1` et vérifie l'asset Linux
+  amd64 avec le SHA-256 officiel
+  `69213a8a0813a151e5a47d0060862952ff833a845d57309dff76f7ba6600abae` ;
+- le gate cross-review n'utilise plus Anthropic/OpenRouter directs. Claude CLI
+  et Codex CLI sont tous deux obligatoires, reçoivent le même diff intégral,
+  tournent sans outil et/ou en sandbox read-only, et produisent un JSON validé.
+  Une branche absente ou invalide donne `NOT_RUN` ; tout CRITICAL/HIGH donne
+  `FAIL`. Un accord entre les deux modèles ne vaut jamais preuve.
+
+### Autorité des 30 paires
+
+L'artefact documentaire gelé est intègre : SHA-256 de la trace Claude
+`9e47eccbbf3dec6ccc5b24c4958a5b439922ee7231657cb019f697f158413eb3`,
+identique au digest publié par l'audit V3.29B. Il ne contient toutefois ni
+snapshot final complet du runner, ni manifest de hashes attendus pour le
+runner/holdout/training, ni liaison signée à un commit. Le worktree éphémère a
+disparu et aucun objet Git, paquet d'audit ou couche Docker ne contient les
+fichiers finaux. Les contenus intermédiaires de la trace ne sont donc ni
+recréés ni promus silencieusement en autorité exécutable.
+
+**État du gate 30 paires** : `NOT_RUN`, `PASS_CREDIT=0`,
+`BLOCKED_NO_TRACKED_RUNNER_OR_HOLDOUT_AUTHORITY`. Aucun label stable n'est
+déclaré tant que le paquet autoritatif complet et ses hashes attendus ne sont
+pas fournis.
+
+---
+
+## Session 14-août — V3.29F, fermeture des bloqueurs de release
+
+**Base exacte** : `997505e3a2bca6701b8fb21474a05a4349895ad1`.
+Le patch candidat reçu portait le SHA-256
+`74de547ed64025d81e0a4ad3fb2e26c918f9928c19684b882230556139459918`.
+Le périmètre reste une fermeture de blockers, sans nouvelle fonctionnalité.
+
+### Trois HIGH fermés
+
+- une opération destructive ne peut démarrer qu'avec une confirmation HMAC
+  canonique déjà consommée, de risque `high`, liée exactement à l'utilisateur,
+  l'action, la mission, la cible, l'opération et sa clé d'idempotence ;
+- chaque checkpoint porte désormais sa propre date et le curseur d'un événement
+  audit append-only `continuity.checkpoint.prepared` qui lie son identité, son
+  hash, sa mission, son run, sa Capsule et son idempotence. La résolution refuse
+  toute référence antérieure à ce curseur réel ;
+- le lease et son fencing token sont revalidés avec une horloge fraîche dans la
+  closure immédiatement avant l'appel externe. Un lease expiré laisse le
+  compteur d'effets à zéro.
+
+Les trois régressions dédiées sont vertes. Les tests Continuity et les
+failpoints couvrent aussi l'ancrage transactionnel, la reprise après checkpoint
+et les frontières avant/après effet.
+
+### Docker et protocole 30 paires V2
+
+Le build sandbox appelle `/usr/sbin/groupadd` et `/usr/sbin/useradd` directement.
+Le paquet `passwd` était déjà installé ; aucun paquet ni élargissement d'image
+n'a été ajouté pour ce correctif.
+
+Le paquet candidat versionné est isolé sous
+`evals/release_v329f_30_pairs_v2/` : 30 paires neuves, 18 principes learning
+séparés, critères BASE/FINAL gelés, clones locaux propres par bras, refus des
+résultats antérieurs et manifeste vérifiable. Son runner exige une approbation
+humaine canonique signée OpenSSH, liée au manifeste, à la campagne, aux deux
+révisions et aux hashes des deux commandes ; il tue le groupe de processus
+entier à chaque fin ou échec. Les bras reçoivent une commande et un environnement
+identiques, dans un export `bwrap` read-only sans `.git`, autorité V2, dépôt
+source ni clone d'attestation. Les 22 tests du runner, sa validation `30/18` et
+les six entrées du manifeste sont verts. SHA-256 de `MANIFEST.sha256` :
+`45f0a6cc51d28e3ffeb08c772f2cc6ea8349581ed71d7f59b8c0f656c5c133c0`.
+
+**État 30 paires V2** : `NOT_RUN`, crédit `0`, attente de validation humaine du
+protocole. La clé E2B n'est pas présente, donc E2B live reste également
+`NOT_RUN`. Aucun commit, push, déploiement, redémarrage, mutation de production
+ou label `STABLE` / `STABLE_CANDIDATE` n'est effectué par ce chantier.
+
+---
+
+## Session 16-août — audit direct de l'interface et fondation BOBY DEV OS
+
+**État de départ vérifié** : production inchangée au commit
+`9adb94b1a8e02924f0e608af95d129114c67fe45`; candidat de travail au commit
+`17705d1a386a7cad47dc5f8c1a9d37363ffb2809`, avec le lot de stabilisation non
+encore livré. L'audit navigateur a été exécuté sur un serveur de laboratoire
+isolé, sans secret réel et sans mutation de production.
+
+### Résultat de l'audit visuel
+
+Le thème ivoire/encre/argile est cohérent, mais les fonctions de développement
+restaient fragmentées entre Éditeur, Moteur, Réglages, Connecteurs et terminal.
+À 1280×720, le composer masquait une partie de l'accueil ; l'Éditeur ressemblait
+à un panneau isolé plutôt qu'à un environnement de mission ; Réglages accumulait
+des cartes et statuts tronqués ; le terminal du laboratoire disait honnêtement
+qu'il était désactivé. Le catalogue et l'administration MCP affichent désormais
+les états vides sans fabriquer de connexion.
+
+### Tranche candidate
+
+- une spécification mesurable est ajoutée dans `docs/spec/BOBY_DEV_OS_V1.md` ;
+- la navigation introduit **Studio** et renomme le moteur en **Missions** ;
+- le Studio regroupe les surfaces live Code, Missions et Outils MCP ;
+- une bande de vérité affiche projet, temps réel, agents réellement sains et
+  maintien du juge humain ;
+- aucun nouveau pouvoir serveur, contournement de confirmation ou connecteur
+  fictif n'est introduit.
+
+### Contrôles et limites
+
+Les preuves finales de compilation, tests, sécurité, couverture du diff, revue
+croisée et smoke de production seront inscrites après leur exécution. Le pod GPU
+ayant été déconnecté, toute évaluation qui en dépend reste `NOT_RUN` et ne peut
+pas être convertie en PASS. Le dépassement de Cursor, Devin ou Hermes est un
+objectif benchmarké, pas un verdict de cette tranche.
+
+## UPDATE 2026-08-17 — CAGE EXECUTOR WORKORDER : RETRAIT DE LA RELEASE, REPORT À UN LOT FUTUR
+
+### Décision
+
+L'implémentation Docker rootless de la **cage WorkOrder** est **retirée de cette
+release** et **reportée à un lot ultérieur**. Le retrait a été explicitement
+autorisé par le propriétaire, sous condition de preuve d'absence d'usage actif et
+de conservation du contrat fail-closed. Les deux conditions sont remplies.
+
+### Preuve d'absence d'usage produit actif (audit du graphe d'appels)
+
+- `EXECUTOR_CAGE_LIFECYCLE_WIRED` valait `false` en dur : `probeExecutorCage`
+  rendait **toujours** `{ ok: false, code: "lifecycle_unwired" }`.
+- Unique porte d'entrée produit : `startExecution` (`src/server/executor.ts`),
+  qui appelle `preflightExecutorCage` pour `isolation === "sandbox"` et refuse
+  **avant** la consommation one-shot de l'approbation.
+- Conséquence prouvée : `execute()` (non exportée) n'était jamais invoquée avec
+  `isolation === "sandbox"` ; `runExecutorInCage` n'avait donc aucun appelant
+  atteignable, ni depuis l'exécution, ni depuis la contre-revue.
+- Hors `executor.ts`, les seuls références à `executor_cage.ts` étaient des
+  tests (`executor_cage.test.ts`, `docker_mutation_boundary.test.ts`).
+
+### Ce qui a été retiré
+
+- `src/server/sandbox/executor_cage.ts` : probe Docker (version / rootless /
+  images agent et gateway / runtime), `runExecutorInCage`, `captureGitPointer`,
+  `assertGitPointerUnchanged`, `assertWorktreeWithinBudget`,
+  `ExecutorCageIntegrityError`, `EXECUTOR_CAGE_IMAGES`, `reviewerFor`, et toutes
+  les dépendances vers `docker-sandbox`, `sandbox_gateway` et `agent-builder`.
+- `src/server/executor.ts` : création du worktree sandbox, exécution en cage,
+  capture/quarantaine du diff sandbox, contre-revue en cage, et le préflight Git
+  sandbox qui suivait une garde de cage toujours fermée.
+
+### Ce qui est conservé (API minimale, contrat fail-closed inchangé)
+
+- `EXECUTOR_CAGE_LIFECYCLE_WIRED = false` (marqueur de release) ;
+- `probeExecutorCage` / `preflightExecutorCage`, qui rendent inconditionnellement
+  `lifecycle_unwired` — **sans branche, sans injection, sans chemin vers Docker** ;
+- le refus de `startExecution` pour `isolation === "sandbox"`, avec l'événement
+  d'audit `security.executor_cage_blocked` et l'approbation **non consommée** ;
+- `decideSandboxRun`, `getSandboxState`, `SandboxRunState`, `verificationPath` et
+  `resolveIsolation` : le tri d'un run sandbox déjà présent en base (héritage)
+  reste servi par l'API HTTP (`src/server/app.ts`).
+
+Le drapeau ne doit **pas** être basculé à `true` : sans implémentation, le
+recâblage devra réintroduire le code *et* ses tests, sous PR humaine, une fois la
+frontière lifecycle (lease + journal causal) réellement traversée.
+
+### Preuves ajoutées
+
+- `src/server/sandbox/executor_cage.test.ts` : refus inconditionnel pour chaque
+  exécutant, absence prouvée de tout symbole retiré et de tout chemin Docker
+  résiduel (`spawn`, `child_process`, `runInSandbox`, imports docker), absence de
+  branche dans le probe, et conservation des capacités actives exportées.
+- `src/server/jobs/docker_mutation_boundary.test.ts` : la frontière statique
+  n'exige plus un ordre de lignes mais l'**absence** de runner Docker dans le
+  module et l'**absence** d'appel de cage dans le chemin produit, le refus
+  précédant la consommation de l'approbation.
+- `src/server/executor_host_paths.test.ts` : les chemins hôte réels (profil
+  claude, annulation, délai dépassé, échec de processus, admissions fermées) et
+  la décision sur un run sandbox hérité (merge prouvé, refus anti-TOCTOU,
+  nettoyage prouvé) restent couverts par des effets observables.
+
+P0 (epoch / fence / journal / taint / quiescence) et l'artefact de production
+`WEB_RELEASE_PASS` sont inchangés par ce retrait.
+
+---
+
+## Session 2-septembre — vérité UI mémoire, coûts et connecteurs
+
+Cette tranche corrige trois états trompeurs observés par la campagne UI, sans
+déploiement, canal externe ni secret réel. Les preuves utilisent une base
+jetable, des doubles HTTP locaux et le navigateur de test du dépôt.
+
+### Contrat mémoire
+
+- Un message global est indexable si et seulement si son statut vaut `done` et
+  son contenu, après trim, n'est pas vide. Son identité logique est
+  `conv:<conversation_id>:<message_id>` ; la reconstruction est paginée par
+  `rowid` et atomique. Une réindexation ne crée donc aucun doublon logique et
+  une erreur conserve l'index précédent.
+- La fixture exacte-match `M1NONCE6OF6`, composée de quatre messages longs et
+  deux courts, passait de 4/6 à 6/6. La frontière de pagination passait de
+  500/505 à 505/505 ; deux réindexations rendent 6 puis 6 chemins uniques.
+- Une création de mémoire projet n'est acquittée par l'UI qu'après réception
+  d'un item complet appartenant au projet, de source `manual` et de statut
+  `active`. Tout faux 2xx ou échec HTTP laisse le formulaire ouvert et produit
+  une alerte visible. Les filtres `status`, `kind` et `source_type` se combinent
+  par `AND`, avec paramètres SQL et rejet HTTP 400 des valeurs invalides.
+
+### Contrat coûts
+
+- `GET /api/usage/costs` expose `basis=persisted_messages_estimate_v1`,
+  `timezone=UTC`, exactement sept jours `YYYY-MM-DD`, leur valeur USD estimée
+  brute et le total brut. La source est la table persistée `messages`, y compris
+  les conversations archivées ; la requête et son index temporel sont bornés à
+  cette fenêtre. L'estimateur est celui du compteur Session : chaque prompt est
+  imputé uniquement aux agents observés avant le prompt utilisateur suivant,
+  donc un répondant d'un tour futur ne renchérit pas le passé.
+- L'arrondi n'existe qu'à l'affichage : zéro réel devient `$0.00`, une valeur
+  positive sous un cent conserve quatre décimales, et une valeur sous
+  0,0001 USD devient `<$0.0001`. Une réponse absente ou invalide devient
+  `Indisponible`, jamais un zéro inventé.
+- La reproduction UI fait passer 0,004 USD de l'ancien affichage `$0.00` à
+  `$0.0040`. Une fixture active + archivée passe de 0,00225 USD visibles dans
+  la seule session active, archive omise, à un agrégat persistant de
+  0,00555 USD sans perte ni arrondi dans l'API.
+
+### Contrat connecteurs
+
+- `READY` exige simultanément une sonde runtime réussie et bornée, un
+  `last_seen` frais, un transport autorisé et au moins un outil `ready` dans le
+  registre. Pendant `Actualiser`, l'UI force `PENDING`, zéro outil et masque
+  l'inventaire. Une liste vide reste `PENDING`; un échec purge l'inventaire
+  obsolète et persiste `FAILED` avec son détail.
+- Une réponse ancienne ou malformée sans `runtime_ready=true` ne peut pas
+  produire un badge vert. Le rafraîchissement conserve la résolution OAuth ;
+  son test local capture le bearer factice, réconcilie un outil puis seulement
+  publie `READY`.
+- Un secret est présent uniquement s'il est déchiffrable et non vide après
+  trim. Les formulaires vides n'écrivent rien. Les retours Telegram 401/404,
+  le refus `stdio` et les erreurs de sonde restent visibles avec leur code et
+  leur détail.
+
+### Mesures de non-régression ciblées
+
+- mémoire globale + route HTTP : 19/19 ; mémoire projet/helpers/intégration :
+  73/73 ; E2E Studio : 10/10 ;
+- agrégat et formatage coûts : 19/19 ; E2E coûts : 2/2 ;
+- les totaux connecteurs et les gates du dépôt sont consignés dans le compte
+  rendu final de la branche après exécution sur le diff complet.
+
+---
+
+## Session 2-septembre — restauration des permissions et cages d'exécution
+
+**État de départ : `FAILED / DO_NOT_DECLARE_STABLE`.** L'activation manuelle de
+Filesystem depuis OFF conservait les scopes `fs:read` et `fs:write`; le driver
+agentique dépendait d'un wrapper `sudo systemd-run` incompatible avec
+`NoNewPrivileges=yes`; la cage WorkOrder était fermée en dur par
+`EXECUTOR_CAGE_LIFECYCLE_WIRED=false`.
+
+La tranche candidate applique les contrats suivants :
+
+- activer ou désactiver une intégration sans scopes explicites révoque tous ses
+  scopes; lecture et écriture Filesystem restent accordables séparément et l'état
+  vide est persisté;
+- quand le containment egress est requis, le CLI passe par le lifecycle Docker
+  rootless commun, sans sudo ni repli hôte; une réponse terminale n'est acceptée
+  qu'après une terminaison causale propre;
+- `READ_ONLY` est persisté et lié à la confirmation HMAC du plan, à sa reprise et
+  à sa source de récupération; le moteur n'expose que `fs:read` et saute les
+  phases mutatrices;
+- un WorkOrder sandbox initialise/réconcilie le lifecycle et vérifie agent,
+  reviewer et Git avant de consommer l'approbation. Agent RW et reviewer RO passent
+  ensuite par `runInSandbox`; une annulation reviewer force `error` et interdit
+  l'application.
+
+Preuves ciblées sur le candidat : 131 tests Node verts; deux scénarios Chromium
+verts; exploit texte terminal + code 42 refusé; élargissements de frontière du
+run ou de sa source refusés. Le replay Docker rootless est consigné dans
+`/tmp/boby-live-boundary-proof-2385290-1da89cc1.json` (SHA-256
+`dbabd152e1cfe97508d07a8b3feb9c733ce63d96f9d029606dd67d809a6a0afb`) :
+Agentique sans outil `done`, Projet lecture seule avec lecture Filesystem réelle
+`done`, WorkOrder Codex approuvé + contre-revue `review → apply → done`, aucun
+résidu Docker/lifecycle.
+
+Limite : le replay exerce les vraies cages, gateways, mounts, courier et gates,
+mais remplace les commandes fournisseur par des programmes statiques dans les
+cages. Aucune clé ni requête fournisseur n'a été utilisée; leur connectivité et
+leurs réponses ne sont pas déclarées vérifiées. Le mode `READ_ONLY` est exposé
+par l'API moteur et restauré dans l'UI d'approbation, mais le composer Projet
+ordinaire ne propose pas encore ce choix et conserve son défaut `WRITE`. Aucun
+déploiement ni changement de secret n'est inclus.
+
+---
+
+## Session 2-septembre — santé agents et workflows visibles véridiques
+
+**Base exacte** : `39dee70f3640efab5e281d47879e6e0893849da6`.
+Le chantier reste limité aux deux missions issues de la campagne UI en échec.
+Aucun déploiement, aucune suppression de donnée utilisateur et aucune lecture
+de secret n'ont été effectués.
+
+### Santé et routage
+
+Le faux positif 7/7 est reproduit : le libellé humain figé
+`Gemini 3.5 Flash (High)` est refusé par la CLI. Le 3-septembre-2026, `agy
+models` a exposé les ID machine `gemini-3.8-flash-high`, `medium` et `low`.
+Une sonde réelle minimale sur `high` a échoué avant génération (0 token), puis
+la même sonde sur `gemini-3.8-flash-low` a répondu exactement `AGY_OK`
+(18 507 tokens d'entrée, 4 de sortie). La variante `low` vérifiée est donc le
+défaut configuré ; cette preuve locale ne vaut ni déploiement ni santé durable.
+
+La disponibilité locale ne vaut plus santé opérationnelle. Un connecteur n'est
+routable qu'après une inférence réelle, bornée, passée par `sendMessage` puis
+`fetchReply`, dont le témoin exact a été reçu récemment. Un échec runtime, un
+cooldown, un circuit ouvert, une preuve expirée ou une sortie partielle suivie
+d'un code non nul invalident immédiatement cette santé. Le GET reste léger ; la
+sonde potentiellement payante ne part que sur l'action explicite de test.
+
+L'interface distingue `available`, `authenticated`, `inference_tested` et
+`failed`. Direct conserve au plus les sept membres réellement sains et retombe
+de 7 à 6 dès l'échec Gemini. Boby conserve l'équipe saine héritée et borne un
+tour à une classification puis un seul chemin ; l'estimation compte huit appels
+au maximum pour sept participants.
+
+Le changement de compte Google reste une cause externe distincte : une sortie
+non sensible de `agy` ne prouve pas, à elle seule, l'identité voulue. La session
+locale a toutefois été reconnectée puis la sonde `gemini-3.8-flash-low` a réussi.
+La validation dans l'instance Boby déployée reste **NOT_RUN** tant que ce diff
+n'est pas qualifié puis déployé. Un échec générique n'est jamais requalifié
+arbitrairement en erreur d'identité.
+
+### Cohérence des workflows visibles
+
+- deux verdicts explicites `FAUX` produisent un consensus unanime contre ;
+- Discussion borne le nombre total de prises de parole et Stop persiste une
+  carte terminale visible ; une réponse vide ou un circuit ouvert ne laisse plus
+  de carte vide ;
+- chaque état Mission est projeté exhaustivement vers l'état Projet. Une
+  erreur, une interruption, une course de liaison ou un lancement concurrent
+  refusé ne peuvent plus masquer la Mission active ou laisser le Projet idle ;
+- « Voir les logs » ouvre et focalise le journal borné de la dernière Mission ;
+- une décision d'outil approuvée produit avant reprise un événement durable,
+  un reçu `run_id/tool_id/decision/status`, puis recharge le même run et ses
+  résultats ;
+- Projets et conversations exposent des vues actives/archivées et une
+  restauration réversible, sans suppression des messages ni artefacts.
+
+Les tests ont d'abord capturé les transitions fautives, puis sont passés après
+correction. La campagne navigateur locale isolée passe **30/30**, dont les
+rafraîchissements santé sans POST implicite, logs Mission, archivage/restauration
+Projet et conversation, et reçu d'outil approuvé avec ses deux événements.
+
+---
+
+## Session 3-septembre — écriture HTML Projet et contrat de création des dossiers
+
+**État de départ : `FAILED`.** Le run Projet
+`af634cd1-c959-42f0-b66d-d6583f195a67`, lancé depuis l'interface Boby pour
+créer un jeu Flappy Bird, a créé ses premiers fichiers puis s'est arrêté après
+deux refus identiques de `filesystem.write_file` :
+`denied: script tag injection forbidden`. Une première tentative de
+`filesystem.create_directory` avait aussi échoué parce que le parent
+n'existait pas, malgré une description promettant sa création automatique.
+
+### Objectif et périmètre
+
+La tranche sépare les motifs propres à une exécution navigateur des motifs
+globaux du gateway MCP. Elle modifie uniquement la décision pure de sécurité,
+ses tests, la description française de `filesystem.create_directory` et son
+schéma agentique. Aucun relâchement de scope, de racine autorisée, de
+confirmation, de protection des secrets ou de chemin système n'est inclus.
+
+### Résultats candidats
+
+- `filesystem.write_file` accepte le contenu source HTML
+  `<script type="module" src="./src/main.js"></script>` dans la racine projet ;
+- `playwright` et `browser_agent` refusent toujours la même balise avec une
+  sévérité `critical` ;
+- les motifs globaux, notamment `/etc/passwd`, restent refusés sur
+  `filesystem` ;
+- l'agent apprend que le parent d'un dossier doit être créé d'abord, au lieu
+  de dépenser un appel sur une promesse inexacte.
+
+Preuves ciblées avant gate complet : tests `safety.ts` **15/15** et
+`tsc --noEmit` verts. Ces résultats restent `CANDIDATE` tant que les gates du
+dépôt, le déploiement et la reproduction du parcours réel n'ont pas été
+exécutés.
+
+### Incident suivant observé sur la page réelle : faux DONE sans livraison
+
+Après déploiement du correctif HTML, un nouveau parcours Projet lancé depuis
+l'interface a produit le run moteur
+`97f9e204-440b-4256-8991-b157de0433c3`. L'écriture de `index.html` contenant
+une balise `script` a cette fois réussi, ce qui valide le premier correctif en
+bout en bout. Cependant, le fichier est resté uniquement dans le workspace
+temporaire et le dépôt Projet n'a reçu aucun commit. La collecte du diff avait
+échoué sur `isWorkspaceSandboxReady=false`, tandis que le moteur persistait
+quand même `status=done`. Cet état est classé **FAILED** et non livrable.
+
+Le candidat corrige les deux causes sans activer les mutateurs historiques
+volontairement verrouillés :
+
+- la collecte réutilise le gel Git déterministe avec index temporaire, inclut
+  les fichiers non suivis et prouve que HEAD, branche et index réel sont restés
+  inchangés ;
+- une erreur de collecte rend désormais le run `error`, jamais `done` ;
+- après approbation humaine, le patch passe dans un worktree isolé, un
+  `git apply --check` puis un `git apply` dans deux cages rootless scellées,
+  avant commit et fusion contrôlée par SHA/branche/HEAD ;
+- l'identité Git du commit sandbox est locale, fixe et indépendante de la
+  configuration utilisateur.
+
+Preuves ciblées sur ce candidat : tests moteur, apply et Git sandbox
+**48/48**, tests du gel/collecteur **12/12**, `tsc --noEmit` vert. Sur le
+workspace exact du run en échec, la nouvelle collecte a rendu un diff de
+10 337 octets contenant `index.html` et sa balise `script`, tout en laissant
+le statut Git exact `?? index.html`. Le gate complet, le déploiement puis un
+nouveau parcours interface jusqu'à l'application du patch restent
+**NOT_RUN** à ce stade.
+
+La première campagne complète s'est arrêtée à **37/39** groupes : le nouveau
+test moteur héritait du réglage global d'approbation de plan d'un fichier
+précédent, et deux assertions HTTP attendaient encore l'ancien refus `403` du
+mutateur historique. Le test fixe maintenant explicitement son état initial ;
+le endpoint causal rend `409` lorsque le lifecycle rootless est indisponible.
+Après correction, les groupes complets `engine` (**141/141**) et `projects`
+(**233/233**) passent séparément. Cette correction ne constitue toujours pas
+un PASS de release tant que la campagne complète rejouée n'est pas verte.
+
+## Session 5-septembre-2026 — reprise de qualification, déploiement bloqué
+
+Base revalidée : `07979092fb1adc0efcef4b8e6af1a5b56c7e6b52`. Le candidat
+repris avait 87 fichiers indexés et le diff SHA-256
+`5659109d9a324c5cdb6a2a4c1ce3e7d1878752fd217455c250d003256f853065`.
+Les modifications préexistantes et le CDC de production sont conservés.
+
+L'identité du workspace tenait déjà compte des modes des fichiers, mais pas
+de ceux des répertoires. Elle inclut désormais les permissions de la racine
+et des sous-répertoires. Deux tests de changement de mode échouent avant
+correction puis passent après. Le diagnostic complet compte 8 tests verts
+et 3 échecs `spawnSync git EPERM` : il ne constitue pas une gate verte.
+Le verrou de production et la porte de test restent inchangés. Les parcours
+réels en configuration de production restent à qualifier.
+
+Une interruption pendant VERIFY pouvait aussi rendre le run `done` : la
+boucle renvoyait `aborted` avec son dernier résultat vert, puis le moteur
+ignorait cette issue. Il termine maintenant `aborted`, phase `verify`, sans
+collecter ni livrer de patch et avec un événement dédié. Le test de composant
+reproduit `done` avant correction puis passe après ; son runner de vérification
+est injecté, donc ce test ne prouve pas le nettoyage d'une cage réelle.
+
+Cause exacte de `STALE_ALLOWLIST` : la fixture de `src/server/smoke.ts` a
+gardé les mêmes octets et la même empreinte, mais l'ajout d'un import l'a
+déplacée de la ligne 126 à 127. Le changement de référence d'une seule ligne
+est préparé pour maintenance indépendante ; aucune politique installée ni
+aucun vérificateur n'est modifié. Le nouveau `make security` sort avec le
+code 2 et `INVALID_RELEASE_POLICY`, `release_eligible:false` : le namespace
+d'exécution voit les fichiers root sous UID/GID 65534, refusés par le contrôle
+de propriété du paquet externe. La lecture du bus systemd est aussi refusée
+(`Operation not permitted`). Aucun accès alternatif n'est tenté.
+
+Les reçus, sorties, empreintes et le rapport de cette reprise sont conservés
+dans `/home/ubuntu/boby-release-reprise-bnccchht/`. Les preuves historiques
+de sauvegarde R2 restent distinctes d'une restauration complète de
+l'application et d'une acquisition des clés sans VPS. Aucune activation,
+signature, bascule, suppression de données ou opération Gemini n'a lieu.
+Verdict de reprise : **BLOCKED**, jamais prêt à déployer sur ces seules preuves.
+
+### 2026-09-05 — Maintenance opérateur de la référence TruffleHog
+
+Autorisation propriétaire explicite : publication de la correction exacte
+`126 → 127` dans la politique externe, après revue distincte en lecture seule,
+puis synchronisation de la copie versionnée et reprise des contrôles.
+Périmètre : une localisation de fixture inchangée ; aucun changement de
+détecteur, chemin, empreinte du contenu, seuil, vérificateur ou privilège.
+Politique avant : `17ab3372783cce0a5fb12864044e0556dda4bb7c8cfc7a216fe2d3c630326c25`.
+Politique après : `73a9f95e5e6daebcea60df6ed49201d3e26e05267aca464a6f7ddc81ddda70b7`.
+Les reçus de publication, sauvegarde, préservation et nouvelles gates sont
+conservés dans le dossier opérateur dédié sous `/home/ubuntu/` et dans
+`boby-policy-maintenance-20260905/` du projet local. La revue de cette maintenance
+ne remplace pas la revue complète du candidat. Aucun résultat historique de
+release n'est transféré au nouveau sujet ; pas de déclaration de déployabilité
+avant les gates obligatoires. Gemini reste hors périmètre.
+
+La première gate complète après maintenance a identifié une seule occurrence
+TruffleHog supplémentaire dans `verify_abort.test.ts` : la référence Git
+factice constituée de quarante chiffres `1`. Son hash calculé correspond
+exactement au finding, sans credential réel ni appel fournisseur.
+La fixture utilise désormais la référence symbolique `HEAD` ; le collecteur
+de diff reste interdit par l'assertion du test. Test ciblé : 1 passé, 0 échec,
+0 ignoré. Aucune exception supplémentaire, aucun changement applicatif.
+Cette correction et le journal font partie du nouveau candidat à qualifier.
+
+### 2026-09-05 — Qualification complète et préparation de reprise
+
+Reprise du sujet INDEX de la maintenance, sans remplacer le candidat ni le CDC
+local de production. Les contrôles de sécurité existants ont été reliés à ce
+sujet exact. Deux campagnes `make test` à seuil 99 % ont été exécutées avec des
+daemons rootless dédiés ; la seconde a passé les 39 groupes Node et 170 des
+171 tests E2E, puis s'est arrêtée avant la mesure de couverture. Les six
+échecs de la première campagne venaient du TMPDIR et de l'umask du lanceur
+opérateur, corrigés hors dépôt. Le build officiel a passé sur le sujet initial.
+
+Le dernier échec E2E est un prérequis de laboratoire manquant : le serveur
+refuse correctement l'évolution sans participant validé. Le test de
+persistance prépare désormais explicitement une santé fournisseur simulée et
+isole son listing du préflight d'un CLI absent. Un test distinct conserve le
+refus HTTP 409, son affichage et l'absence de mission active. L'API des missions
+reste réelle ; ces fixtures ne qualifient aucune inférence ni livraison réelle.
+La qualification complète et la revue prescrite restent à produire sur ce
+nouveau sujet. Aucune exception de sécurité ni garde de production modifiée.
+
+Une sonde isolée en NODE_ENV=production a constaté Docker rootless, l'image et
+le lifecycle disponibles, mais VERIFY demeure verrouillé ; aucun des six
+parcours réels n'est déclaré qualifié. Les artefacts des deux versions et le
+CDC live sont préservés avec leurs empreintes. Cela ne vaut ni restauration
+applicative complète ni répétition de bascule/rollback. L'acquisition des
+moyens de restauration depuis un poste indépendant reste à démontrer.
+Preuves et état de reprise : `/home/ubuntu/boby-release-qualification-quh0h5yh/`.
+Aucun déploiement, signature, push ou appel Gemini effectué dans cette reprise.
+
+### 2026-09-06 — Reprise exclusive : collecte et raccordement lifecycle
+
+L'arrêt attribuable de la session précédente a été confirmé avant écriture.
+Le candidat courant et les cinq tests initialement non suivis sont conservés.
+Trois défauts de collecte sont reproduits : absence V8 sous permissions Node,
+trois rapports enfants non transmis, et preuve insuffisante V8 des paramètres
+par défaut malgré leurs assertions exécutées. La collecte Istanbul supplémentaire
+conserve les permissions, les identités source et les branches jamais appelées
+à zéro ; ni dénominateur, ni exclusions, ni seuil 99 % ne changent.
+
+Le registre applique maintenant la désactivation fournisseur avant chaque
+invocation, y compris aux frontières asynchrones. Les régressions Gemini
+utilisent des dépendances simulées et des enregistreurs de commandes. Aucun
+exécutable Gemini réel n'est appelé dans cette reprise. L'incident antérieur
+sur readiness concernait l'ancienne application restaurée et reste documenté.
+
+Les tests réels sous daemon rootless dédié ont révélé une liaison daemon
+absente, puis deux commandes hors contrôle d'epoch (nettoyage et kill lors
+d'annulation). Ces chemins passent maintenant par le bail existant. Les tests
+vérifient tests verts/rouges/corrigés, patch appliqué et rejeu refusé, timeout
+avec état tainted conservé, disparition des conteneurs et nettoyage du daemon.
+Ils ne constituent pas les six parcours complets ni le raccordement production.
+Le verrou de production reste inchangé. La gate finale, la revue complète,
+la récupération indépendante, la bascule/rollback et le déploiement restent
+à qualifier. Preuves : `/home/ubuntu/boby-release-continuation-zzqzwruj/`.
+
+La première gate de cette reprise détecte onze combinaisons Dockerhub dont
+la valeur commune est l'UUID de boot factice du test readiness. L'attribution
+par empreinte est conservée ; la fixture utilise maintenant un UUID généré.
+Ses onze tests passent et le scan ciblé hors réseau ne détecte plus de valeur.
+Aucune exception ni politique externe n'est modifiée.
+
+La campagne officielle suivante a terminé : precommit et sécurité PASS,
+build PASS, couverture du diff 3521/3823 (92,10 %), encore sous les 99 %
+obligatoires. Les rapports requis sont présents. Les branches restantes sont
+traitées par des tests de comportement, sans changer le modèle de mesure.
+Deux tests ont aussi reproduit l'absence de `--user` dans les commandes du
+gate de reset : les deux constructeurs sélectionnent maintenant explicitement
+le gestionnaire utilisateur. Aucun reset réel n'a été autorisé ni exécuté.
+
+La sauvegarde planifiée du 6 septembre à 03:17 UTC a abouti ; ses objets R2,
+leur intégrité authentifiée et leur déchiffrement sont vérifiés. Une restauration
+applicative complète depuis les artefacts R2 a démarré puis été arrêtée dans
+une instance isolée. La récupération des moyens de restauration indépendamment
+du VPS reste ouverte, de même que les six missions complètes et la release.
+
+La campagne suivante a passé les 172 E2E et le build, puis la collecte
+complémentaire a expiré : la suite reset mesure 64,79 s avec V8 et Istanbul
+pour une borne de 60 s par fichier. Ses 48 scénarios et assertions sont répartis
+sans altération entre deux fichiers partageant leurs fixtures ; la borne,
+les collecteurs et le seuil restent inchangés. Un scénario supplémentaire
+déterministe vérifie la préservation du claim concurrent lors de sa publication.
+Les deux fichiers passent sous les deux collecteurs (34 et 15 tests). La gate
+officielle doit être rejouée, aucun nouveau score de couverture n'est établi.
+
+Une répétition applicative isolée a traversé ancienne version, artefacts exacts
+de l'INDEX alors figé et retour arrière, avec authentification, fichiers servis,
+arrêts normaux, données avant bascule restaurées et écritures après bascule
+conservées puis rejouées par l'API pour le seul témoin contrôlé. Sur le candidat,
+readiness respecte le killswitch Gemini : zéro appel à l'enregistreur simulé.
+Cette répétition utilise systemd utilisateur, sans les hooks root de production,
+et porte sur un INDEX non signé. Elle ne clôt pas les six missions ni la release.
+
+La gate complète suivante a passé sur son INDEX figé : 3786/3823 lignes du
+diff, soit 99,03217368558724 %, seuil 99 % inchangé. Precommit, sécurité,
+build et revue prescrite Claude + Codex ont passé ; les deux revues sont
+COMPLETED sans finding. Cela ne constitue pas un déploiement.
+
+La préparation de l’inférence contenue a ensuite reproduit une exposition
+du jeton temporaire dans les arguments Docker du relais et de la cage.
+Les valeurs passent désormais par l’environnement privé du seul client de
+lancement ; ses arguments portent uniquement les noms des variables d’auth.
+La liste de variables du client hôte n’est pas élargie aux variables de cage.
+Trois régressions d’abord rouges passent, ainsi que TypeScript, 45 tests
+ciblés et 15 tests Docker réels sans skip. Deux de ces derniers vérifient
+401 sans jeton puis 403 authentifié sur une route locale refusée, avec une
+fausse clé et aucun appel fournisseur. Conteneurs et réseaux sont vides après
+les essais, et les sept chemins du daemon dédié sont nettoyés. L’image du
+relais fait partie de la préparation CI des tests requis. La nouvelle gate
+INDEX à 99 % et la revue prescrite doivent porter sur ce contenu modifié.
+
+La gate suivante a mesuré officiellement 3804/3841 lignes du diff,
+soit 99,03670919031502 %, sur l’INDEX figé 929005c7. Precommit,
+sécurité et build ont passé. Les deux relecteurs prescrits ont réellement
+terminé : aucun HIGH/CRITICAL, deux MEDIUM et un LOW. Les deux MEDIUM
+ont ensuite été reproduits par cinq assertions rouges : cache readiness
+périmé après changement de killswitch et contrat d’ouverture des fichiers.
+Le cache tient désormais compte des binaires et killswitches courants et
+masque une sonde désactivée pendant une attente. L’identité de contenu ouvre
+les fichiers sans suivre de lien, sans attente bloquante, et refuse un type
+incohérent avant toute lecture. Les tests emploient des dépendances simulées
+ou des enregistreurs privés : aucun exécutable Gemini réel ni course de
+fichiers hôte. Après correction : 24 tests ciblés PASS, 24 sous les deux
+collecteurs PASS, TypeScript PASS. Le LOW sur la révision publique est
+conservé comme comportement de suivi du déploiement ; les données restent
+authentifiées. Nouvelle qualification officielle requise sur cet INDEX modifié.
+L’inférence Claude contenue et la répétition applicative de bascule/rollback
+ont été observées sur 929005c7, avec nettoyage et conservation des écritures
+témoins. Elles ne remplacent ni les six missions, ni la récupération des
+moyens indépendante du VPS, ni la qualification des hooks privilégiés.
+Aucune bascule de production n’a été effectuée.
+
+La gate officielle sur l’INDEX e7509130 a passé : 3811/3848 lignes du
+diff, soit 99,03846153846153 %, precommit, sécurité et build PASS.
+La revue prescrite a ensuite terminé dans les deux CLI et refusé la release
+pour un HIGH : le repli sudo du client Docker peut perdre le jeton du relais.
+Deux tests simulés reproduisent le défaut avant correction. Avec un relais,
+les deux contrôles de disponibilité exigent désormais le client direct et
+refusent avant toute création de fichiers runtime si celui-ci est indisponible.
+Aucune règle sudo ou d’isolation n’est modifiée. Les 31 tests ciblés, TypeScript
+et les 15 tests Docker LIVE passent, sans appel fournisseur dans ces essais.
+
+Les deux anciens smoke tests Docker ont aussi été exécutés réellement.
+Leur exécution a révélé une interférence avec la fixture SIGKILL, qui change
+l’identité du daemon après initialisation du lifecycle dans le même processus.
+Son bloc d’assertions et sa préparation runtime sont déplacés à l’identique
+dans un fichier de test distinct ; la protection d’identité reste intacte.
+Les 43 tests concernés passent alors sans skip, avec conteneurs et réseaux
+vides puis nettoyage des sept chemins du daemon privé. Aucun seuil, exclusion,
+modèle de dénominateur ou timeout officiel n’a été modifié. Nouvelle gate
+complète et revue prescrite requises sur le contenu final. Les deux intégrations
+cloud optionnelles Composio et E2B restent non qualifiées. La répétition isolée
+e7509130 a conservé les missions en attente, jobs gelés et écritures après
+bascule ; elle reste distincte des six missions et d’un déploiement réel.
+
+
+La gate officielle suivante a passé sur l’INDEX 20bfdbe0 : 3812/3850 lignes,
+soit 99,01298701298701 %, avec precommit, sécurité et build PASS. La revue
+prescrite a terminé dans les deux CLI et refusé la release pour un HIGH
+(identité anticipée du workspace partagé) et un MEDIUM (confirmation déjà
+persistée expired ignorée au boot). Les deux corrections sont ciblées : le
+boot reprend aussi les confirmations expired sans réutiliser une décision
+humaine ; le verify exécute une copie privée et son reçu porte l’identité de
+cette entrée. La copie conserve contenu, modes, liens et dépendances, ne suit
+aucun lien sur l’hôte et borne profondeur, entrées et volume. Elle est créée
+après liaison au daemon, sous le marqueur du bail existant, et supprimée après
+nettoyage Docker prouvé. Son résultat n’est pas importé dans le workspace.
+Le moteur compare cette identité au contenu livré et refuse une preuve absente
+ou différente. Le calcul d’identité est déplacé à l’identique dans un module
+commun, avec réexport public et collecte complémentaire conservés.
+
+Deux tests de reprise d’approbation ont d’abord échoué, puis les 29 tests
+ciblés ont passé. Trois contrats d’identité ont d’abord échoué, puis les
+78 tests ciblés ont passé ; les 17 tests du préparateur passent aussi sous
+le collecteur complémentaire. Trois tests LIVE sans skip observent les
+copies vertes, rouges puis corrigées, l’absence d’écritures de test dans la
+source, la collecte/application et le timeout avec refus honnête. Conteneurs
+et réseaux sont vides, les sept ressources du daemon jetable sont supprimées.
+Ces essais n’appellent aucun fournisseur. Nouvelle gate officielle à 99 %,
+build et revue prescrite requis sur le contenu final ; aucun résultat antérieur
+ne s’y substitue. Aucune production déployée, aucun Gemini invoqué ni verrou
+de raccordement modifié. Les dépendances de récupération indépendante et de
+raccordement autorisé restent ouvertes.
+
+
+La campagne officielle 3f9dd1fa a ensuite révélé sept échecs de continuité :
+ces fixtures appelaient le VERIFY observé sans initialiser le lifecycle.
+Le refus est conservé. Le runner transmet à Continuity la frontière LIVE
+existante du daemon éphémère, avec epoch et opt-in ; Covenant conserve son
+endpoint de build. Un helper commun aux tests et à leur worker initialise
+un lifecycle privé, exige le reçu authentique, puis prouve l’absence de
+résidus avant libération du verrou. Aucune assertion métier des tests de
+continuité n’est changée. Le contrat de routage a d’abord échoué, puis les
+5 tests passent, y compris la conservation du routage Covenant. Les93cas de
+continuité passent sur un nouveau daemon dédié, sans skip ; conteneurs et
+réseaux vides et7ressources nettoyées. Le build officiel 3f9dd1fa a passé,
+mais aucun score officiel de couverture n’a été calculé après l’échec des
+suites. La gate complète doit être rejouée sur les fixtures corrigées.
+
+
+### 2026-09-06 — finalisation : identité uniquement après lecture complète
+
+Sur INDEX précédent 0990a2ca, les gates officielles ont passé : 3902/3941 lignes du diff (99,0104 %, seuil 99), build déterministe et revue Claude + Codex réellement COMPLETED sans HIGH/CRITICAL. La répétition isolée ancien → candidat → ancien a préservé CDC, données post-bascule et dossiers en attente. Un finding MEDIUM de cette revue reste dans le périmètre de finalisation : refuser une lecture incomplète ou une taille finale différente pendant le calcul d’identité. Deux tests utilisant des observations filesystem simulées reproduisent le défaut, sans mutation concurrente réelle. La correction conserve le modèle d’identité et ses exclusions ; 62 tests ciblés passent, aucun skip. Le contenu corrigé invalide les gates précédentes : qualification officielle et revue prescrite à rejouer sur INDEX figé. Aucun déploiement ni appel Gemini ; raccordement autorisé, récupération indépendante et navigateur protégé restent ouverts.
+
+
+### Session 6 septembre 2026 — raccordement workspace, qualification privée en cours
+
+Autorisation humaine ciblée puis application acceptée par le contrôle ponctuel actuel du patch SHA2566514aa10e095e68c590c416512996f936c68be655a3ddd06b1351c66dead17fb. Le refus historique Claude reste conservé ; aucune permission générale modifiée. Le raccordement exige désormais un runtime lifecycle initialisé, son verrou détenu, un état prêt et le même endpoint/epoch. Les overrides write sont refusés hors test. Le bail, l'identité privée et le nettoyage strict restent obligatoires à l'exécution.
+
+Tests ciblés :137 assertions PASS, aucun skip ; TypeScript PASS. Les premiers diagnostics incomplets et le timeout du lancement natif API sont conservés ; le runner node:test avec fermeture officielle valide les41 tests API/VERIFY. Preuve Docker rootless privée sous NODE_ENV=production sans porte test : vert/rouge/corrigé exécutés sur copies attestées ; source inchangée ; cas sans tests non validé ; trois journaux observés et disparition des sept chemins du daemon. Reçus : /home/ubuntu/boby-release-continuation-zzqzwruj/activation-review-current et activated-production-workspace-uzzny3kb. Ces preuves ne remplacent pas les six missions complètes.
+
+Gates finales et revue indépendante à rejouer sur le sujet final ; aucune qualification de release, signature, commit, push ou bascule effectués. Production observée07979092fb1adc0efcef4b8e6af1a5b56c7e6b52/PID1770073/NRestarts0. Reçus Mac et navigateur conservés avec leurs limites. Des descendants de l'ancien build interrompu restent en attente ; aucun nouveau rédacteur identifié ni mission perturbée.
+
+Préparation des six missions : inférence réelle DeepSeek via la route OpenRouter existante PASS. Correction ciblée de availableReviewers : le kill switch est évalué avant existsSync, donc aucune sonde du binaire désactivé. Test rouge conservé puis17 tests PASS ; aucun appel Gemini. Les missions restent non qualifiées.
+
+Qualification privée du6septembre : le parcours complet a révélé une divergence entre le client Docker configuré au boot et celui transmis par ClaudeCliToolDriver. Refus lifecycle conservé, zéro outil exécuté, aucun patch livré. Le driver transmet désormais BOBY_EXECUTOR_DOCKER_BIN normalisé, avec défaut docker, au même runner ; aucun changement de comparaison d’identité ou de permission. Test reproduit rouge puis suite cli_driver verte. Deux essais antérieurs conservés : attente HTTP202 du contrôleur corrigée ; ENOSPC résolu par archivage V8 historique sans perte vérifiée, rapports officiels inchangés. Toutes ressources privées nettoyées. Six parcours et gates finales restent non qualifiés ; production inchangée.
+
+Qualification persistante rouge du6septembre : échec rejeté car AUTO-FIX a modifié une assertion pourtant exclue par la mission, puis annoncé verified. Aucun patch appliqué. Cause dans run_engine : buildFixGoal recevait seulement le préfixe workspace, perdant objectif et plan approuvé. Correctif minimal transmettant wsGoal complet ; régression rouge puis40 tests moteur/AUTO-FIX verts. Ce correctif de contexte ne constitue pas une garantie mécanique d’immutabilité des tests : les parcours réels doivent être rejoués et les assertions comparées. Anciennes preuves conservées, candidat final non qualifié, production inchangée.
+
+
+### 6 septembre 2026 — arrêt réel pendant VERIFY
+
+Le parcours Docker privé six-missions-interruption-mg13eki2 a reproduit une sortie application 0 avant persistance terminale du moteur. Le hook MCP imposait process.exit, et le drain principal ne suivait pas les promesses runEngine. Correctif : propriété de la sortie rendue au bootstrap, nettoyage MCP attendu, admissions et drain moteur explicites ; annulation uniquement pour un arrêt normal, sans annulation forcée après taint. Tests SIGTERM/SIGINT rouges avant correction ; 48 assertions ciblées vertes après correction et TypeScript sans erreur. Qualification Docker du correctif et gates finales encore requises ; aucune modification production. Les quatre parcours du sujet09e578 restent historiques et doivent être rejoués sur le nouveau contenu.
+
+
+### 6 septembre 2026 — livraison pendant clôture sécurité
+
+La perte réelle du daemon privé a conservé la taint et fermé l’application en code1, mais le moteur a encore créé une proposition unverified/pending pendant le drain. Le contrôle sans proposition reste en échec dans final-mission-daemon-loss-plan-zxlxjfh4. Correctif minimal : vérifier les admissions moteur avant et après la collecte du diff ; la clôture conduit alors au chemin de livraison impossible déjà existant. Régression reproduite rouge puis 35 tests moteur/arrêt verts. La taint ne force toujours pas l’annulation des opérations actives et aucun contrôle n’est retiré. Nouvelle qualification Docker exacte requise ; production inchangée.
+
+### 7 septembre 2026 — fermeture de la fixture workspace instrumentée
+
+Les six parcours Docker, neuf sous-cas, disposent de leurs reçus sur les sources applicatives inchangées depuis5ecf5754. La campagne officielle fe443db1 conserve un échec du collecteur complémentaire : les16 assertions workspace passent, mais la fixture oublie son serveur filesystem en vidant le pool sans le fermer. Le test attend désormais closeAllFilesystemAdapters avant ce reset et à sa clôture ; son exécution instrumentée termine en12secondes, sans modifier la borne60secondes ni les assertions. Les172 E2E de la campagne précédente passent, mais aucun score de couverture officiel n’a été validé. Gates finales et revue prescrite restent requises sur le nouveau contenu ; aucun déploiement.
+
+Le diagnostic des fixtures restantes a ensuite reproduit deux attentes analogues (routes de santé et auth inject) : le serveur filesystem global lancé au boot restait ouvert. Le loader instrumenté attend désormais la fermeture des adapters de ces fixtures si le gateway a été chargé, sans démarrer un gateway absent ni forcer process.exit. Les deux cas terminent en13secondes et les26 fichiers diagnostiqués passent avec leurs reçus de couverture. Aucun fichier safety modifié ; aucun changement du runtime livré. La campagne d27aa861 a été interrompue par le handler rootless prévu, sept chemins privés observés supprimés ; elle reste non qualifiée.
+
+
+### 7 septembre 2026 — qualification du verrou et collecte de couverture
+
+La gate a06baa16 échoue honnêtement à 3970/4014 lignes (98,9038 %, seuil99 inchangé), sans fichier de couverture manquant. Les ressources rootless sont nettoyées. Ajout de contrats unitaires : sondes Docker positives ne suffisent pas sans lifecycle, diagnostic hors porte de test, annulation de la commande de test sans bail. Les suites guards et readiness sont ajoutées au collecteur instrumenté avec leurs modules. Trois suites ciblées passent ; premier contrôleur d'annulation incomplet conservé dans les preuves locales puis signal explicitement transmis. Aucun code applicatif ni fixture de mission Docker modifié. Les neuf sous-cas réels restent liés par équivalence de contenu ; nouvelles gates officielles et revue requises avant signature ou déploiement.
+
+
+### 7 septembre 2026 — arrêt applicatif si le moniteur cesse
+
+La revue prescrite a identifié HIGH `monitor-failure-fails-open` : le reçu OnFailure ne suffisait pas à arrêter Boby. Le service du reçu entre désormais en conflit avec Boby, avec ordre après son arrêt ; OnSuccess couvre aussi la sortie normale et l’arrêt explicite du moniteur. Aucun privilège ni profil de daemon modifié. Régression reproduite avant patch sur un vrai systemd utilisateur isolé, puis cinq cas PASS (échec, SIGKILL, sortie normale, arrêt explicite, échec du reçu), avec PID applicatif disparu avant le reçu et aucun redémarrage. Preuves hors dépôt : `boby-release-continuation-zzqzwruj/monitor-stop-contract/run-pvijrpht/result.json` et `run-18xde0fa/result.json`. Ces témoins privés qualifient les dépendances systemd, pas les helpers privilégiés ni Docker. Les sources applicatives des neuf sous-cas Docker restent identiques ; nouvelles gates et revue du sujet exact requises avant release.
+### 7 septembre 2026 — identité complète de la copie vérifiée
+
+La revue prescrite a trouvé que l'identité du contenu excluait `.git` et `node_modules`, alors que la copie de vérification les conserve et que les tests peuvent les consommer. L'identité parcourt désormais ces arbres avec les mêmes bornes fail-closed que le reste du workspace ; une copie trop grande ou instable devient inconnue et ne peut pas rester `verified`. Un test couvre les mutations de HEAD et de dépendance. La gate et la revue doivent être rejouées sur ce nouveau sujet.
+
+
+### 7 septembre 2026 — timeout VERIFY distinct d'une perte de transport Docker
+
+Le candidat signé 8aba8f23 a été basculé puis remis sur l'ancienne production
+07979092 après un parcours réel : `npm test` a atteint sa borne de cinq minutes,
+le client Docker a rendu le status 1, mais ce délai applicatif a été classé à
+tort comme transport inconnu. La fermeture fail-closed a donc arrêté Boby.
+Le rollback matériel est attesté hors dépôt ; l'ancienne production est restée
+active, sans redémarrage supplémentaire, avec base et chaîne HMAC intactes.
+
+La classification ne taint désormais un timeout que si aucun status Docker
+n'est disponible. Signal, erreur de spawn, epoch changé, status absent et codes
+Docker réservés restent fermés. La borne explicite du VERIFY est portée à quinze
+minutes pour la suite complète Boby. Les régressions du classifieur, du bail
+persisté et du runner VERIFY ont d'abord échoué puis passent ; les contrats
+workspace, cage et TypeScript passent aussi. Ce nouveau contenu invalide les
+gates et la signature précédentes : gates complètes, revue Claude + Codex,
+signature et qualification réelle restent obligatoires avant toute bascule.
+Gemini n'est pas utilisé.
+
+Le premier gate sans daemon a refusé les trois dossiers LIVE, puis la première
+cage privée a fermé sur ENOSPC. Trois anciennes traces V8 de gates PASS ont été
+archivées lossless, vérifiées et hachées avant retrait de leurs copies brutes
+temporaires. Le rejeu LIVE a ensuite révélé une assertion historique qui exigeait
+encore la taint pour tout timeout. Son oracle suit maintenant la frontière
+causale corrigée : échec timedOut avec status 1, nettoyage prouvé et runtime
+ready. Les trois scénarios workspace réels passent sur daemon rootless jetable,
+avec INDEX inchangé et toutes les ressources supprimées. Gate complète à rejouer
+sur ce contenu final.
+
+### 8 septembre 2026 — borne globale des entrées de l’identité workspace
+
+La revue Claude + Codex du sujet timeout a terminé avec un HIGH : l’identité
+workspace bornait les fichiers réguliers mais matérialisait sans limite les
+répertoires et symlinks contrôlés par l’agent. Le refus est conservé dans
+`prescribed-timeout-fix-review-caqtahl3`. L’énumération utilise désormais un
+flux borné globalement à 20 000 entrées avant tri ou lecture de cible ; fichiers,
+répertoires, liens et entrées spéciales consomment tous le même budget. Le test
+rouge reproduit l’ancienne acceptation de 20 001 symlinks puis passe en moins de
+5 ms. Ce changement invalide le sujet, les gates et la revue précédents : tous
+doivent être rejoués avant signature ou bascule. Production inchangée.
+
+### 8 septembre 2026 — collecte du diff sans mutation de l’identité testée
+
+Le commit signé 18308ae a franchi en production le test témoin de dix minutes :
+`npm test` a terminé en 600 792 ms avec status 0, sans timeout, taint ni restart.
+La livraison a néanmoins été refusée par `engine.verification_content_mismatch`.
+La collecte utilisait bien un index Git temporaire, mais `git add -A` écrivait les
+nouveaux blobs et arbres dans le `.git/objects` réel après le test. Comme
+l’identité complète inclut `.git`, le collecteur invalidait lui-même la preuve.
+Le rollback qualifié vers 07979092 a préservé les données de la fenêtre et remis
+le service sain ; le token affiché par l’automatisation Firefox a été révoqué.
+
+Le collecteur non durable utilise désormais aussi un object directory temporaire,
+avec le magasin réel uniquement comme alternate de lecture. Le gel durable des
+commits conserve son comportement. Une régression compare l’identité complète
+avant et après collecte : rouge sur l’ancien mécanisme, verte après correction,
+avec diff suivi/non suivi, HEAD et index inchangés. Nouveau cycle intégral de
+gates, revue Claude + Codex, signature et répétition requis avant toute bascule.
+
+### 8 septembre 2026 — actualisation du conseil aux modèles frontier
+
+Bibi retient GLM-5.3, le plus fort des deux candidats évalués, à la place de
+MiniMax M3 dans le conseil ; MiniMax reste soft-removed. Les modèles actifs sont
+épinglés sur Grok 4.6, Kimi K3, DeepSeek V4 Pro 0813, GLM-5.3, Claude Opus 5 et
+GPT-6 Astra reasoning high. Les chemins Codex du conseil, de l’exécuteur, de la
+sandbox et du gate de consensus partagent désormais ce même défaut Astra ; la
+revue prescrite l’impose explicitement avec Claude Opus 5 à l’exécution.
+
+Les identifiants exacts ont été vérifiés par inférence minimale : les six modèles
+ont répondu, dont DeepSeek et GLM via OpenRouter avec retour du modèle demandé,
+et GPT-6 Astra via l’API OpenAI Platform Responses (HTTP 200, statut completed).
+L’API directe DeepSeek documente `deepseek-v4-pro` pour V4-Pro-0813 ; l’API
+directe Z.ai documente GLM-5.1, distinct du GLM-5.3 retenu via OpenRouter.
+Le test anti-dérive a d’abord échoué sur l’ancien Codex et l’absence de pin Grok,
+puis les 57 tests ciblés ont passé. Le sujet reste non signé et non déployé tant
+que les gates complètes, la revue Claude + Codex et la signature gitsign du
+contenu exact ne sont pas terminées.
+
+### 2026-09-09 — Mes IA : premier parcours Codex CLI sur le serveur
+
+Départ vérifié : 36eee0b47e7a3305a7ee17c9943c94e74a628908. Objectif autorisé
+par Bibi : simplifier les connexions IA, CLI d'abord puis API, en renforçant
+Boby nativement. Périmètre de ce candidat : carte Mes IA dans les réglages,
+compte serveur Codex, connexion officielle par code temporaire, annulation,
+expiration, test individuel par le registre existant. Hors périmètre : autres
+fournisseurs, connexion du Mac, profils API, Docker produit et multi-utilisateur.
+
+Implémentation issue de docs/spec/cli-connection-center.md. Sessions et origines
+restent contrôlées. Le compte partagé du propriétaire n'est pas déconnecté par
+l'annulation. Une nouvelle connexion ou un changement détecté du compte invalide
+la preuve de réponse ; une sonde antérieure ne valide pas la nouvelle identité.
+Les codes temporaires et sorties brutes du fournisseur ne sont pas journalisés.
+
+Preuve fonctionnelle obtenue dans un cockpit isolé, base et session jetables :
+compte ChatGPT reconnu par le vrai CLI Codex du VPS, sonde bornée réussie avec
+gpt-6-astra / high, puis réponse BOBY_CLI_COCKPIT_OK affichée dans une discussion.
+Les scénarios d'authentification, de concurrence et de refus disposent aussi
+de tests déterministes ; ils ne constituent pas un login humain effectué.
+
+Etat : CANDIDAT. La campagne complète, la couverture de diff à 99 %, la revue
+croisée avec Claude connecté, la signature et la promotion doivent être
+validées sur le contenu final. La preuve du cockpit isolé ne vaut pas
+déploiement ni validation des autres fournisseurs. Risques résiduels :
+protocole Codex expérimental, auth CLI partagée de l'instance personnelle,
+absence d'isolation multi-utilisateur. Prochaine action sûre : terminer ces
+contrôles avant toute modification du service actuellement utilisé.
+
+
+### 2026-09-09 — CANDIDAT : résultats longs consultables et traçables
+
+- Départ : base `36eee0b47e7a3305a7ee17c9943c94e74a628908` avec lot connexion CLI candidat ; la boucle perd le milieu/la fin au-delà de 8 000 unités UTF-16.
+- Objectif/périmètre : fenêtre native début/fin issue de Hermes (notice MIT), conservation éphémère bornée par run, recherche littérale/lecture d’un passage via boby.read_result et panneau de consultation du cockpit. Aucun runtime Hermes.
+- Contrôles préalables : reproduction de la perte terminale, puis boucle/stockage/API et navigateur avec fichier réel et dispatch MCP réel, décisions du modèle simulées. La revue de lecture a fait corriger le rafraîchissement du panneau, le masquage dans les événements et une fausse correspondance Unicode.
+- Hors périmètre : permissions système/safety, promotion en production, apprentissage automatique des mémoires, index vectoriel. Le lien Refine Cycle est étudié comme méthode incident→régression→correction ; son code n’est pas importé.
+- NON EXÉCUTÉ à cette entrée : qualification complète de ce nouveau lot, mission avec vrai pilote IA, revue croisée finale, signature et promotion. Les rapports de livraison externes au dépôt conserveront les résultats datés et l’empreinte exacte.
+- Risques/limites : profil personnel existant, résultats disponibles pendant 1 heure avec quotas (purge opportuniste), masquage seulement des secrets reconnus ; provenance ne prouve pas véracité. Prochaine action : qualifier le candidat isolé, puis prouver le parcours visible réel.
+
+- Complément de revue du lot connexion : génération publique opaque ajoutée pour invalider les preuves de l’interface après reconnexion au même compte ou changement extérieur. Les refus conservateurs sur renouvellement du fichier d’authentification sont maintenus et explicités, car l’identité publique email/plan ne suffit pas à les lever sans affaiblissement.
+
+### 2026-09-10 — CANDIDAT : site natif, construction Docker et résultat conservé
+
+- Départ : commit signé da041e96, lot connexion/relecture livré et attesté par ses reçus externes. Le modèle vitrine utilisait un build factice et le runner détruisait ses sorties privées.
+- Objectif et périmètre : préparer quatre fichiers fixes dans un dossier neuf, construire dans la cage Docker existante sans réseau, suivre le journal, arrêter, consulter un aperçu HTML/CSS et télécharger les octets construits en ZIP. Le code et les fichiers source du projet restent exportables par leurs mécanismes existants ; le ZIP de ce lot est celui du résultat construit.
+- La préparation native ne demande pas cinq confirmations MCP et n'abaisse aucune permission des agents. Les créations concurrentes réservent leur dossier exclusivement ; une préparation interrompue conserve ses fichiers et reste signalée comme échouée.
+- Le résultat statique est borné, collecté après extinction vérifiée, puis publié avec son statut et son audit dans une transaction. Les sorties ambiguës, liens et fichiers spéciaux sont refusés. Rechargement sans duplication de build, historique d'exports conservé et suppression explicite.
+- Preuves préalables : Docker réel et parcours navigateur création/construction/aperçu/ZIP/rechargement réussis dans le laboratoire isolé. Les tests couvrent notamment l'arrêt avec code de sortie zéro, l'échec de l'audit, les noms Unicode, les limites d'export et les créations concurrentes. Les reçus identifient chaque patch et ne qualifient pas automatiquement les changements ultérieurs.
+- Hors périmètre : applications avec serveur, installation de dépendances sur Internet, publication Vercel, fonctionnement multi-utilisateur, reprise automatique d'une commande après crash, génération IA de tous les métiers. Le cockpit demeure l'orchestrateur, aucun autre agent autonome n'est importé.
+- État à cette entrée : CANDIDAT, non déployé. Restent la campagne finale, la couverture réelle du diff à 99 %, la revue prescrite, la signature, la répétition et la preuve après livraison. Risques résiduels : écritures du build non limitées par un quota disque de cage et scripts interdits dans l'aperçu. Prochaine action : qualifier puis promouvoir ce parcours précis.
+
+Le modèle natif versionne désormais ses quatre sources fixes dans un commit borné, vérifie l’arbre et les octets, et prouve leur présence dans le clone du moteur IA. Une modification étrangère pendant la préparation est préservée et empêche de publier un faux succès. Qualification et livraison de ce lot restent à exécuter sur son gel final.
+
+
+### 2026-09-10 — Suite de la revue du lot site natif
+
+- La revue du candidat B06 a produit deux remarques moyennes et une faible. Les tests reproduisent un aperçu/ZIP absent après une réponse de lancement perdue, et une erreur HTTP pour une extension héritée du prototype JavaScript. Le candidat corrige ces deux comportements.
+- Le signal persistant de panne SQL reste volontaire : sa simple lecture ne réconcilie pas la base. Un contrôle contradictoire a révélé une attente interrompue trop tôt lors du shutdown ; les deux agrégations attendent désormais tous les drains avant de propager les erreurs. Tests avec promesses différées dans les deux ordres et erreurs imbriquées.
+- État : CANDIDAT à requalifier. Les reçus B06 restent attachés à leur ancien patch ; ni revue ni couverture ni livraison ne sont transférées au nouveau candidat.
+
+
+### 10 septembre 2026 — site/Docker, corrections après seconde revue
+
+État de départ : candidat e8abccd317ec, qualification B07 et deux revues CLI
+terminées ; production précédente conservée. Objectif : exports portables et
+retour de version sans application involontaire. Périmètre : validation des
+préfixes Unicode/casse, diagnostic SQLite après rollback automatique, refus
+du protocole récent par l'ancien handler d'application. Hors périmètre : mode
+lecture seule global, nouveaux moteurs IA, publication externe.
+Résultats ciblés : collisions et diagnostic reproduits avant correction, puis
+29 tests passent. La panne réelle du miroir de laboratoire conserve deux
+résultats SQL et les audits suivants. Un contre-exemple de casse Unicode est
+reproduit sur le Mac. Qualification complète, revues du nouveau gel, signature
+et livraison restent à exécuter ; aucun succès antérieur ne les remplace.
+Prochaine action sûre : geler les octets, qualifier puis revoir ce même diff.
+
+
+## Session 17 septembre — réparation technique séparée du design (candidat)
+
+Départ vérifié : production B09 a67cda4a, service actif ; requêtes Claude et
+Codex réelles réussies une fois chacune le 17 septembre. Gemini reste désactivé.
+Le cache d'inférence périmé ne prouve pas une déconnexion du compte.
+
+Candidat isolé depuis B09, sans intégration du design rejeté : admission d'une
+demande explicite après préflight non facturé, sans nouvelle sonde automatique ;
+refus connus conservés ; absence d'IA admissible conserve une sélection vide au
+lieu d'un repli caché sur mock. Une sonde d'une ancienne identité ne dégrade pas
+la nouvelle connexion. L'arrêt avec exception diffuse le dernier fragment reçu.
+Séparation des profils V8 SSR, HOME privé du labo et Hono 4.13.5 conservés comme
+prérequis de qualification déjà identifiés.
+
+Preuves de cette session : reproduction expirée rouge sur B09, quatre scénarios
+issus de la revue rouges puis corrigés ; 38 tests ciblés verts ; 11 contrôles de
+laboratoire/SSR verts ; trois nouveaux E2E d'admission verts ; neuf E2E existants
+connexion/runtime verts avant retrait du repli mock. Ces exécutions distinctes
+ne constituent pas la campagne finale de release.
+
+NON EXÉCUTÉS à ce stade : qualification complète figée, revue fournisseur du
+patch final, signature, répétition rollback, déploiement. Aucun changement de
+production par ce candidat. Prochain jalon : gel et qualification de ce diff
+technique, distinct des deux maquettes Claude Design/Kimi demandées séparément.
+
+Complément de revue bornée : refus de préflight explicite malgré failed=false testé avant envoi de sonde. Dernière campagne agrégée : 89/89 tests santé/persistance/admission/orchestration/selection/laboratoire réussis ; TypeScript local réussi. Les trois E2E admission restent une campagne distincte, pas une qualification de release.
+
+
+## 2026-10-11 — Candidat local unifié, première tranche
+
+Autorisation Bibi : appliquer le plan corrigé en local, aucun accès au VPS.
+Copie autonome `outputs/boby-unifie`, branche `feat/local-unified-foundation` ; HEAD d’origine a67cda4 conservé avec les 20 entrées déjà préparées, arbre initial 3246585dff984b4e0296df25a4babf845757b730. Aucun push, déploiement ou service distant.
+
+- B01 : historique et contexte de conversation/projet transmis à Agentique.
+- B02 : contrôleur commun à tous les modes, une conversation ne possède qu’un tour actif ; reçu après achèvement de l’arrêt. Bouton Stop dans tous les modes, état « Arrêt en cours ».
+- B03 : portée projet/conversation dans l’index mémoire, filtrage avant LIMIT en FTS/LIKE/priorité. Index ancien non scoped exclu de l’injection ; inspection propriétaire toujours possible. Réindexation explicite conserve les données sources. Ce n’est pas une preuve multi-tenant.
+- B04/B05 : fournisseur média absent refusé sans débit ; simulation média explicite avec statut simulated et coût zéro. Simulation agentique via pilote inerte, sans CLI ni fournisseur.
+- B12 : identité fournisseur/modèle/configuration persistée et réutilisée ; anciennes pauses sans identité refusées avant consommation de confirmation. Un alias modèle ne prouve pas une version immuable des poids fournisseur.
+- Studio : lecture du dépôt géré du projet courant, brouillons versionnés, proposition multi-fichier liée à la conversation et au commit de départ, hash du diff et décision de refus persistés. Aucune écriture directe du dépôt par ces nouvelles routes. Les fichiers existants sont pris en charge ; création, fusion des brouillons périmés et validation/exécution dans la cage sont à compléter.
+
+Preuves : 62/62 tests ciblés finaux ; 104/104 contrôles d’approbation/reprise/intégrité (deux cas communs aux deux campagnes). HTTP/WS réels avec fournisseur local déterministe ; absence de réseau externe imposée par macOS. Deux parcours navigateur construits, captures desktop/mobile, arrêt Direct/Discussion, refus et réouverture ; nouveau processus serveur vérifie la persistance.
+
+Statut CANDIDAT LOCAL, release NON QUALIFIÉE. `make test` bloque sur bwrap absent sur macOS ; outils pre-commit/semgrep et vérificateur sécurité externe absents. Campagne Node générale interrompue après blocage : ne constitue pas une suite verte. Échecs terminal/démarrage/allowlist retrouvés aussi sur l’arbre antérieur dans le même confinement. Revue CLI externe refusée par contrôle automatique faute d’autorisation d’envoi ; aucun diff transmis. Dossier de preuves : `outputs/implementation-2026-10-11` au niveau de la tâche parente.
+
+P1 reste partiel : identité tenant/utilisateur transversale, politique d’outils et journal d’effets commun à tous les workers encore à qualifier. P2 a une tranche interface/projet/revue ; la mission autonome avec tests dans la cage, application, crash/reprise d’effets et comparaison Hermes ne sont pas qualifiées. P3–P6 non implémentées : LibreChat, mémoire/skills/cron Hermes, éditeur avancé et fournisseurs réels restent derrière ces gates. Aucun code propriétaire Cursor incorporé.
+
+
+### 2026-10-11 — Revue externe autorisée et correction du banc de contrôles
+
+Bibi a autorisé explicitement la transmission du diff local aux CLI Claude/Codex, en lecture seule et avec une limite de deux minutes par revue. Le refus automatique antérieur reste conservé comme événement historique ; il ne décrit plus l’autorisation actuelle.
+
+Première exécution sur l’arbre 6b72b6fd1de64f05b63607cce6f2c8eb23617e26 : Codex COMPLETED avec un finding HIGH dans `local-lab/release-gates.mjs` ; Claude exit 1, aucune revue exploitable. Les modèles utilisés par défaut dans le script sont anciens par rapport au §7 d’AGENTS.md : le suivi utilise les overrides de modèles de revue, sans modifier la configuration personnelle.
+
+Défaut du banc reproduit : le processus global rendait 0 malgré un contrôle en échec. Cela ne change pas les échecs déjà consignés dans les preuves précédentes, mais un appel automatisé pouvait les interpréter à tort comme un succès. Correction : code de sortie non nul dès qu’un résultat échoue, ne démarre pas ou reçoit un signal. Tests de processus réels avec outils factices locaux : avant 1/8 réussi, après 8/8 réussis ; aucun fournisseur utilisé dans ces tests. Tous les journaux intermédiaires restent collectés.
+
+Les résultats de la revue du diff corrigé sont à lire dans le dossier de preuves externe `review-followup` et `implementation-status.json`. La release reste non qualifiée tant que tous les contrôles obligatoires ne sont pas exécutés avec succès. Aucun accès au VPS.
+
+
+### 2026-10-11 — Reconnexion, revue bornée et brouillons sans collision de version
+
+La reconnexion locale Claude est reconnue par le CLI dans le contexte réel de revue. Bibi a ensuite autorisé un seul nouvel essai de dix minutes par moteur sur le même diff, en lecture seule. Sur l’arbre 8209fb57c3daffc1af8b1d1b8f4a5f1e50d0ecb8, Claude atteint 600 s sans sortie finale (exit 124) ; Codex GPT-6 Astra / high termine et signale un défaut MEDIUM : après proposition puis recréation d’un brouillon, un ancien onglet peut réutiliser le numéro de version 1 et écraser le nouveau brouillon. La cause interne du silence de Claude reste inconnue ; sa connexion reconnue ne prouve pas une inférence réussie. Aucun essai supplémentaire lancé.
+
+Reproduction locale du défaut : HTTP 200 au lieu du conflit 409 attendu, 3 tests éditeur réussis et 1 échoué. Correction : compteur de version persistant par projet, initialisé au maximum des versions des brouillons existants ; attribution de version et sauvegarde atomiques dans la même transaction. La suppression d’un brouillon ne réinitialise plus ce compteur. Aucun changement du contrat de l’interface ni écriture directe du dépôt.
+
+Vérifications : 7/7 tests éditeur, dont onglet périmé après proposition/recréation, nouveau processus serveur, migration de brouillons existants, erreur de base et sauvegardes concurrentes. Campagne corrigée complète de cette tranche : 66/66 tests mémoire/agents/reprise/média/éditeur. Protocole de revue : 11/11 tests avec CLI factices et sans fournisseur. TypeScript : réussi. Studio ordinateur/mobile rejoué : 8/8 contrôles ; nouveau processus et refus d’application : 3/3. Bundle web réutilisé, fichiers frontend inchangés. Base de prévisualisation sauvegardée avant arrêt pour le parcours, puis service restauré sur les mêmes données ; réponse HTTP 200 vérifiée.
+
+Le dernier avis Codex porte sur l’arbre avant cette correction. Le diff de correction est testé localement, pas revu à nouveau par les modèles : l’autorisation d’un essai par moteur est consommée. La double revue et les autres contrôles de release restent non qualifiés. Preuves : `review-10m`, `editor-aba-red.log`, `editor-aba-final.log`, `unit-after-aba.log`, `unified-after-aba` dans le dossier de preuves de la tâche parente. Aucun accès au VPS.
+
+### 11 octobre 2026 — Diagnostic Claude, contrôles locaux et reprise des brouillons
+
+Périmètre : candidat local `outputs/boby-unifie`, aucun VPS. Les sondes Claude Opus 5 réussissent sur texte simple (5,202 s), schéma JSON (5,938 s), stdin fichier (5,515 s) et diff entièrement synthétique d’environ 175 Ko (24,082 s). Elles prouvent le fonctionnement actuel de l’inférence et écartent un blocage systématique de ces options ; elles ne prouvent pas la cause du timeout antérieur sur le diff réel. REA a capturé la première sonde mais son contrôle de nettoyage était incomplet ; vérification distincte : le PID signalé n’existe plus. La nouvelle revue réelle reste soumise à l’accord sur l’envoi externe, refusé par l’auto-review après consommation de l’essai antérieur.
+
+Le script de cross-review utilisait des modèles par défaut contradictoires avec AGENTS.md : alignement sur Claude Opus 5 et GPT-6 Astra, effort high explicite. Le contrôle du schéma, les deux moteurs obligatoires et le blocage sur HIGH/CRITICAL sont conservés. Les outils pre-commit/Semgrep sont provisionnés hors dépôt. La machine Linux Lima locale et sa toolchain attestée sont inspectées, sans changement des seuils ni hashes de politique.
+
+Régression reproduite : un brouillon dont la base a changé était conservé mais impossible à ouvrir (409). La lecture expose maintenant le conflit, le brouillon, son ancienne base et le fichier actuel. L’utilisateur conserve explicitement sa résolution ; version du brouillon et empreinte actuelle sont vérifiées, puis seule la base du brouillon est mise à jour. Une sauvegarde normale ne contourne pas le conflit. Deux onglets, nouvelle dérive disque, absence de brouillon et base humaine non commitée restent refusés. Aucun nouveau droit d’écriture dans le dépôt. L’écran garde le design existant et rend le cas visible sur bureau/mobile.
+
+Les preuves de cette étape sont conservées dans `outputs/unblock-2026-10-11` et les campagnes `conflict-*` du laboratoire. Les fixtures de sécurité restent synthétiques : le test d’exclusion `.env` utilise un marqueur non secret ; le seul HTTP signalé est le login loopback du banc, avec suppression Semgrep strictement locale et motivée (réseau externe interdit par Seatbelt). Aucun verdict global de release n’est déduit de ces contrôles ciblés. Aucun commit de release ni déploiement.
+
+Précision de preuve : « attestée » dans le paragraphe précédent désigne le nom historique de l’archive, pas une attestation indépendante vérifiée. La provenance observée et les hashes doivent être publiés séparément. Semgrep a renvoyé 0 mais son JSON révèle 23 expirations et une analyse partielle causée par un caractère NUL brut dans une fixture de chemins hostiles. La fixture utilise désormais l’échappement `\u0000`, de valeur identique à l’exécution. Reprise ciblée des règles expirées ; aucun PASS intégral déduit du seul code de sortie.
+
+Le rejeu réel autorisé s’est arrêté avant lancement des moteurs : `chunk_reconstruction_mismatch`. Contre-exemple reproduit : Git classe le fichier source historique comme texte (son NUL est après le préfixe de détection binaire), mais `read` dans Bash élimine cet octet. Le découpage de revue passe à une lecture binaire Python isolée (`-I`), bornée par la limite de diff existante. Reconstruction byte-for-byte, empreinte commune aux deux moteurs, refus des vrais diffs binaires et autres préconditions restent obligatoires. La reproduction rouge et le test vert contrôlent le prompt exact transmis à deux faux CLI. Aucun avis modèle n’est fabriqué et aucun essai externe n’a été consommé par ce préflight.
+
+### 11 octobre 2026 — Double revue achevée et concurrence inter-processus
+
+Nouvelle autorisation Bibi reçue : un essai réel par moteur, 600 secondes chacun. Sur l’arbre 26ab2ec1c0e80c87e8f0020b69dbf1018b3e2b85, Claude Opus 5 termine en 537,266 s et Codex GPT-6 Astra high en 115,786 s. Les deux sorties structurées sont COMPLETED, même diff SHA256 582bf027cb46ca436bc32005f12c391a7a48c81aa38fa1e35f1eb803e2cff244, 0 HIGH/CRITICAL, 3 MEDIUM et 2 LOW. Le silence de cet essai Claude provenait de l’attente de sa réponse finale ; le CLI déclare 40 298 tokens de réflexion. La cause exacte de l’ancien timeout reste non prouvée faute de trace historique interne.
+
+Contre-vérification média : réponse fournisseur locale interceptée avec URL data:, état final failed et réservation remboursée par le catch/finally déjà présent ; le finding de fuite budgétaire ne se reproduit pas. L’exclusion de la mémoire globale non attribuée reste volontaire pour éviter une nouvelle fuite de portée ; indexation des documents par projet à compléter. L’arrêt conserve son verrou jusqu’à terminaison réelle ; une libération forcée sans preuve d’arrêt créerait un chevauchement d’effets. Le collecteur historique à trois minutes reste un diagnostic borné, pas la preuve de la longue qualification : les contrôles de cette session ont été lancés séparément.
+
+Finding Codex reproduit avec un vrai second serveur SQLite : sa sauvegarde intervient entre le dernier contrôle optimiste et BEGIN IMMEDIATE ; l’ancien code crée une proposition périmée (201 au lieu de 409). Correction minimale : vérifier de nouveau les versions sous le verrou d’écriture avant de créer la proposition. Le test contrôle le refus, la conservation du nouveau brouillon, l’absence de proposition et la libération de la transaction. Ce correctif est postérieur aux deux revues externes ; leur PASS ne vaut pas revue du nouvel arbre. Les preuves et la relecture locale de ce delta sont publiées séparément. Aucun nouvel essai fournisseur sans autorisation, aucun VPS.
+
+
+## 11 octobre 2026 — reprise autorisée sur VPS, laboratoire isolé
+
+Candidat 7909 importé à l’identique dans un dépôt indépendant ; production conservée. Le compte de tests UID 2001 ne lit pas le coffre Ubuntu et ne peut pas écrire le code servi. Préflight du daemon Docker rootless éphémère réussi puis nettoyé. Vérificateur installé repris sans changement de code dans une version séparée ; bases OSV npm/PyPI actualisées réellement et empreinte bubblewrap corrigée après comparaison au paquet Ubuntu signé. Les seuils, exclusions et allowlists restent inchangés. Qualification globale et parcours d’application unifiée encore à exécuter.
+
+Le contrôle renforcé a reproduit un parsing incomplet de cross-review.sh. Une première redirection Bash n’a pas résolu le défaut et sa preuve négative est conservée. L’extraction du découpeur en scripts/split-review-diff.py permet désormais les cinq packs Semgrep sans erreur ni finding ; 3 tests Python et 13 tests du protocole passent, sans fournisseur externe.
+
+### 11 octobre 2026 — Qualification VPS, dépendances et banc de preuve
+
+- Base OSV actualisée : 41 correspondances dans le verrou Node avant correction; versions corrigées préparées sur 12 entrées du verrou, sans changer de version majeure. Hono reste épinglé; shell-quote est surchargé uniquement sous concurrently; l’alias undici8 est corrigé sous e2b. Le scan complet après correction reste obligatoire.
+- Le lancement macOS expose sa commande fixe au scanner; les arguments restent une liste sans shell, comportement identique. Le contrôle de persistance après reprise utilise Fastify inject dans un nouveau processus; le parcours navigateur indépendant conserve la preuve HTTP. L'intitulé du cas ne revendique plus le refus d'un patch approuvé non vérifié.
+
+- Premier rejeu complet : 39 groupes exécutés, 35 verts; 7 cas rouges. Le lanceur dédié utilisait TMPDIR différent de ses enfants nettoyés : retour au tmp système commun. Le test de repli worktree accepte les deux refus exacts selon la présence/propriété du répertoire service; aucune permission système changée. La passerelle Docker est copiée en lecture seule du stock existant vers le daemon jetable.
+
+- Le contexte de couverture classait 14 scripts de preuve macOS/UI comme runtime produit, alors que le collecteur ne les instrumentait pas. Déplacement de ces seules fixtures sous tests/local-lab; règles et seuils inchangés. Les empreintes de tous les fichiers src/ sont comparées à celles du candidat figé. Le rejeu de leurs parcours reste requis.
+
+- Les huit tests du lanceur de preuves rejoignent tests/server pour être découverts par npm test. Deux parcours Studio (projet réel, brouillons multi-fichier, refus et reprise; conflit humain et résolution) rejoignent la suite E2E officielle et sa collecte de couverture, sans mock des routes éditeur.
+
+
+### 11 octobre 2026 — couverture réelle du lanceur de revues
+
+Défaut de qualification reproduit : cross-review.sh est modifié et testé mais absent du rapport de couverture Bash. Ajout au périmètre déjà mesuré et exécution des treize scénarios de faux CLI sous xtrace, descripteur séparé, marqueur aléatoire et vérification du chemin. Aucune revue fournisseur exécutée par cette instrumentation ; seuil 99 % et dénominateur inchangés. Rouge/vert et trace retenus dans le laboratoire VPS.
+
+Le replay Linux a aussi reproduit l'hypothèse implicite UID=1000 dans les fixtures système. Le collecteur crée désormais un espace utilisateur privé avec UID 1000 (ou 0 pour le scénario root), sans changer le compte hôte 2001 ; la doublure systemd fournit son état running. Le garde de production ensure-boby-docker.sh reste inchangé. La syntaxe jq select(.!=...) évite une confusion du parseur Bash avec la commande source ; aucune règle du parseur n'est assouplie.
+
+### 11 octobre 2026 — régressions du socle intégrées à la qualification
+
+Les preuves WebSocket (arrêt des cinq modes, refus d'un second tour concurrent, libération du contrôleur et historique) sont inscrites dans la suite Node avec un exécutable local déterministe. Migration entre deux processus d'un ancien run sans identité et d'une mémoire sans portée : conservation des données et absence d'injection implicite. Les modules du socle et leurs tests sont raccordés à l'instrumentation Istanbul déjà utilisée, sans compteur manuel ni changement de règle. Une identité OpenRouter persistée est reconstruite avec une fausse clé et sans requête réseau.
+
+La campagne complète a passé les 39 groupes Node puis trouvé 5 échecs E2E sur 197 : trois erreurs de préflight sur le port 8888 occupé, un contrat Studio resté sur l'éditeur global et un scénario d'envoi supposant un compte fournisseur connecté. Le nouveau port est propre au laboratoire ; les mocks Studio suivent l'API du projet ; un fournisseur simulé explicite et opt-in dans le lanceur E2E permet au test d'observer une réponse et la vraie persistance du titre. Aucun service occupant le port n'est arrêté.
+
+Le diagnostic de couverture a reproduit une perte des compteurs navigateur lors de page.reload : les sauvegardes et refus réussis disparaissaient avant la collecte à la fermeture. Le harnais recueille maintenant les observations réelles avant reload/goto. Les contrôles avant/après redémarrage restent exécutés ; aucun hit n'est fabriqué.
+
+### 2026-10-11 — qualification Linux du candidat unifié
+Travail limité au laboratoire VPS sous UID 2001. Correction des cinq échecs E2E reproduits (ports et fixtures), conservation des compteurs navigateur avant navigation/rechargement, collecte réelle de la couverture de cross-review avec CLI factices, et fixtures shell exécutées dans leur espace utilisateur UID 1000. Ajout de parcours WebSocket réels avec moteur local factice, migration SQLite entre processus, limites éditeur, refus de reprise sur identité absente/incohérente, absence de mémoire implicite, remboursement média en échec et reprise de revue après erreur HTTP. Aucun appel fournisseur réel dans ces essais. Le seuil de couverture et les règles de sécurité restent inchangés. Les contrôles du candidat final et les deux revues externes restent nécessaires avant validation ; aucun déploiement.
+
+### 2026-10-11 — intégrité des preuves VPS
+
+La campagne précédente a des résultats node:test incomplets : reproduction de la perte d'événements avec --test-force-exit sur Node 22.23.2, indépendante des assertions produit. Mitigation limitée au transport des enfants de tests, stress concurrent et échec final explicite. Les comptes anciens restent des observations, pas un inventaire exhaustif. La couverture 99 % et les deux revues externes demeurent obligatoires ; aucune livraison production validée.
+
+### 2026-10-11 — revue externe et récupération des brouillons
+
+La revue autorisée du candidat 5 a produit deux constats Codex (HIGH et MEDIUM) ; Claude a expiré après 600 secondes sans sortie. Aucun verdict Claude n’est inventé et aucun nouvel appel externe n’est lancé. Les courses de dossier exposant contenu/noms extérieurs et la perte d’accès au brouillon supprimé/renommé sont reproduites sur fixtures VPS. Le candidat 6 ouvre les descendants Linux depuis des répertoires conservés, utilise O_NOFOLLOW_ANY seul sur macOS (son association avec O_NOFOLLOW est refusée par Darwin), protège aussi l’arborescence, et propose une liste persistante des brouillons conservés. Une source absente rend le texte copiable, bloque résolution/proposition, puis permet la reprise après restauration. Tests serveur, vrai navigateur avec redémarrage et contrôle macOS ; aucune écriture du dépôt utilisateur par ces routes. Les revues externes du nouveau diff et l’admission d’application fondée sur un reçu lié au contenu restent des étapes distinctes avant livraison.
+
+La campagne 6 est arrêtée après un diagnostic navigateur négatif de mesure : des accès optionnels nouvellement ajoutés sont observés fonctionnellement mais non crédités par les obligations canoniques du contrôleur. Le candidat 7 utilise un état booléen explicitement calculé, sans assouplir le contrôleur. Le paramètre readOnly est obligatoire car fourni par l’unique appelant ; le test couvre également Tab dans un brouillon récupéré non éditable. Les nouveaux tests serveur sont raccordés à la collecte instrumentée existante. Le candidat 6 reste conservé ; sa campagne incomplète n’est pas présentée comme réussie.
+
+Un contre-exemple supplémentaire, exécuté via une fixture indépendante, montre qu’une proposition sur un second fichier supprimait aussi le brouillon inchangé d’une source disparue (lecture 200 avant, 400 après). Le candidat 7 est conservé. Sa campagne avait déjà échoué spontanément avant la demande d’arrêt : le test de stress de transport a retrouvé une sortie parent tronquée. Aucun signal n’a été envoyé à un processus tiers. Le candidat 8 supprime uniquement les brouillons consommés par le diff ; un test vérifie la récupération du brouillon non consommé après réouverture du serveur, sans effet Git.
+
+Le diagnostic par PID démontre que --import est exécuté dans les enfants node:test, pas dans le parent CLI. L’ancien branchement « runner » n’était donc pas appelé à cet endroit. Les comparaisons synthétiques supplémentaires n’ont pas toutes reproduit la troncature et sont conservées comme résultats négatifs ; l’échec réel reste celui de la campagne 7. Un rapporteur TAP dédié active désormais explicitement le mode synchrone du parent, en plus du préchargement des enfants. Le rapporteur Docker sans skip reçoit le même traitement ; une sortie vers fichier régulier, déjà synchrone, est acceptée. Tests causaux : PID du parent réellement observé, consommateur lent, dernier échec conservé, handles ouverts et sortie fichier.
+
+Le candidat 8 réussit les contrôles ciblés, Docker et navigateur, mais sa campagne générale est interrompue volontairement après un nouveau contre-exemple : substitution du parent de la racine pendant son ouverture, exposant des noms extérieurs dans l’arborescence. Le candidat 9 doit ancrer également la racine Linux depuis / et vérifier chaque composant. Les fichiers témoins sont synthétiques ; aucun chemin de production n’est remplacé. La qualification du candidat 8 reste non acquise.
+
+Le candidat 9 réussit 31 tests éditeur sur Linux et macOS. La mesure ciblée montre toutefois que l’instance fraîche chargée avec une query URL échappe au loader Istanbul, bien qu’elle exécute la même source. Le candidat 10 normalise seulement query et fragment avant consultation de la liste de sources instrumentées. Les URL distinctes restent des instances distinctes pour Node ; les compteurs se rapportent au fichier réellement exécuté. Le vérificateur canonique et le seuil 99 restent inchangés. Aucun code produit n’est modifié entre 9 et 10.
+
+La campagne 10 échoue dans une fixture de course de permissions : le préchargement du transport charge la façade ESM de node:fs avant que la fixture ne remplace chmodSync côté CJS. L’ancien require ne resynchronise alors pas l’export utilisé par le module testé ; la mutation n’a pas lieu. Le candidat 11 utilise l’API publique syncBuiltinESMExports après injection et restauration. La vraie mutation 0700 → 0755 et l’absence d’écriture de clé restent exigées. Aucun code produit modifié ; le résultat négatif de la campagne 10 reste conservé.
+
+
+### 11 octobre 2026 — collecteur de couverture et modules simulés
+
+La campagne 11 a terminé les tests Node (3 684 réussis, deux intégrations externes ignorées) et navigateur (204 réussis), mais échoue ensuite sous instrumentation : le collecteur remplaçait les modules simulés de Node 22 par leur source réelle. La cause est reproduite en trois configurations et par une régression Linux dédiée. Le collecteur doit respecter la source du chargeur suivant ; une source simulée ne doit jamais créditer la couverture réelle. Correction préparée séparément du candidat 11 figé ; aucune modification de production, aucun abaissement du seuil 99 %, aucune nouvelle revue externe revendiquée.
+
+### 2026-10-11 — Qualification VPS : reporters de test
+
+- Le candidat 12 corrige l'interférence du collecteur avec les modules simulés ;
+  ses suites instrumentées passent sous Linux. Le contrôle complémentaire révèle
+  sept lignes de reporters non comptées malgré leur invocation réelle.
+- Candidat 13 : test autonome à événements réels des reporters et collecte de
+  leurs compteurs dans le dispositif complémentaire existant. Six scénarios
+  couvrent succès, dernière erreur, skip, todo, compte incomplet, attente invalide.
+- Aucun changement du produit, du seuil 99 %, du validateur ni de la production.
+  Validation complète et nouvelles revues restent à obtenir.
+
+### 2026-10-11 — Suite des revues indépendantes, candidat 13 puis correctifs isolés
+
+Les essais explicitement autorisés ont terminé sur le même diff figé (arbre 603d025) : Claude 766,718 s, Codex 275,309 s. Le validateur original retourne PASS avec deux revues COMPLETED, aucun HIGH/CRITICAL et quatre MEDIUM. Aucun changement de production ni déploiement. Le constat sur l'exécution de la sonde de reporters est contredit par le lancement autonome et les résultats Linux conservés ; le refus d'un circuit ouvert existait déjà dans la version de base.
+
+Deux parcours sont traités dans une nouvelle copie, distincte de l'objet revu : arrêt pendant le préflight de connexion (reproduit par WebSocket et SQLite réels, aucune inférence réelle), et quota saturé par vingt brouillons inchangés sans action de suppression. Le contrôle annulé ne peut plus enregistrer le message ni dégrader la demande suivante avec une réponse tardive. Le Studio refuse la sauvegarde clavier sans saisie et propose une suppression de brouillon confirmée, liée à sa version exacte, y compris sans fichier source. Le dépôt reste intact. Reproductions rouges et premières suites ciblées vertes conservées ; qualification complète de cette nouvelle version encore distincte. Les revues du candidat 13 ne sont pas des revues de ces modifications. Le reçu durable d'application des patches reste à construire.
+
+
+### 2026-10-11 — candidat 15, qualification négative conservée
+
+La campagne 14 a terminé avec 3 696 tests serveur réussis, deux essais externes ignorés et 206 parcours navigateur réussis. Verdict global FAIL : couverture canonique 656/669 = 98,056801 %, inférieure au seuil 99 %. Le nettoyage du Docker isolé et la préservation de la production sont vérifiés. Candidat 15 : ajouts de scénarios négatifs et de reprise uniquement ; aucun seuil abaissé, aucune modification du code produit ni réutilisation des revues du candidat 13 pour déclarer ce nouveau diff relu.
+
+
+### 2026-10-11 — Candidat isolé : admission des patches par preuve serveur
+
+Le socle candidat15 reste figé pendant sa revue externe. Une branche distincte ajoute un reçu durable, lié au projet, à la base Git, au diff et au contenu réellement testé dans la cage. Une simple étiquette « verified » ou un résultat JSON fourni par le client ne suffit plus à appliquer un patch. La persistance du patch, du reçu et de son événement d’audit est transactionnelle ; l’approbation est relue avant la fusion. Les preuves de régression et les résultats de qualification restent dans le laboratoire VPS, sans déploiement en production. La vérification manuelle depuis l’éditeur et la réconciliation d’une application interrompue restent à implémenter ; cette tranche ne prétend pas les valider.
+
+### 2026-10-12 — Studio : vérification des propositions manuelles (candidat18)
+
+Continuation isolée du candidat17, qui reste figé pour ses revues. Route de
+vérification sans paramètres client, application du diff dans un clone Docker,
+VERIFY réel et copie liée atomiquement au reçu. Le Studio sépare vérification,
+approbation et application. La preuve locale initiale reproduit la route absente
+(404 au lieu du refus explicite des paramètres client). Qualification du nouveau
+candidat suivie dans les preuves run18 ; aucun déploiement de production.
+
+
+### 12 octobre 2026 — correction du laboratoire après qualification18
+
+La campagne18 a refusé une fixture du lanceur qui annonçait encore un seul scénario de vérification de patch, alors que le parcours manuel en ajoute un second obligatoire. La fixture déclare maintenant deux scénarios ; le seuil du lanceur reste inchangé. Le blocage MEDIUM relevé dans le vieil outil approval.mjs est reproduit puis corrigé : un enfant déjà sorti ne fait plus attendre un événement passé. Les sources17 et18 et leurs preuves restent figées. Aucun déploiement. La nouvelle qualification est distincte ; les revues17 ne valent pas pour ces ajouts.
+
+
+### 12 octobre 2026 — contre-preuves de vérification manuelle
+
+Trois refus sont explicitement exercés : provenance éditeur absente à la création du reçu, proposition persistée corrompue refusée par Git dans Docker, et proposition devenue périmée après application de sa voisine. Les appels serveur du scénario manuel utilisent Fastify inject (pas un serveur HTTP TCP ni une preuve de connexion utilisateur) ; Docker et Git sont réels. Les assertions vérifient absence de copie vérifiée et préservation du dépôt cible. Qualification distincte20, sources19 conservées.
+
+
+### 12 octobre2026 — revue17 terminée et correctifs21
+
+Claude a terminé la revue intégrale du diff17 en1040,43secondes, avec82762jetons de sortie après relèvement du plafond à128000 ; Codex a terminé sa revue native du même prompt. Le contrôle original est PASS : deux sorties COMPLETED valides, aucun HIGH/CRITICAL. Les observations non bloquantes mémoire et transport ont été reproduites avant correction dans21. Les revues17 ne valident pas21. La production reste inchangée ; qualification et signature21 restent distinctes.
+
+
+### 2026-10-12 — candidat22, correction du contrôle mobile
+
+Les campagnes19/20 reproduisent le même ReferenceError du scénario Studio : le contrôle mobile utilisait region au lieu du locator review existant. Correction de cette variable et assertion explicite sur la présence des dimensions. Les preuves négatives sont conservées. Nouvelle campagne isolée avec contrôles de sécurité inchangés, sans déploiement ; aucune validation de99 % anticipée.
+
+
+### 2026-10-12 — Candidat23 : compléter les parcours manquants du candidat22
+
+La campagne22 conserve son verdict négatif : 840/851 lignes du diff couvertes
+(98,7074 %), seuil 99 %, sans rapport manquant. Aucun code produit ni compteur
+de couverture ne sera modifié pour franchir le seuil. Les nouveaux contrôles
+exercent l’alias de recherche mémoire, le refus d’une proposition manuelle
+sans commande de vérification, la navigation vers sa copie vérifiée et un
+échec d’approbation suivi d’une nouvelle tentative. Les assertions portent
+sur la réponse, la conservation du dépôt cible et l’absence de preuve indue.
+L’interface utilise des réponses simulées explicites ; le parcours serveur
+utilise Git et Docker isolés réels. Une mesure ciblée précède une campagne
+complète neuve. Les résultats22, même négatifs, restent scellés. Aucun
+déploiement, redémarrage ou changement de production n’est autorisé ici.
+
+### 2026-10-12 — Candidat24 : respecter les deux formats mémoire existants
+
+Le test23 comparait abusivement les objets complets de l’alias et de la route
+v2 : celle-ci rend un aperçu et arrondit les scores, l’alias rend le contenu
+complet et ses scores varient avec la récence. Le candidat24 compare les
+identifiants de source, leur multiplicité, leur filtre et leur contenu. Les
+formats existants restent inchangés. L’échec23 est conservé ; le parcours
+navigateur instrumenté avait réussi (10/10). Nouvelle campagne sur une
+source figée distincte, sans réutiliser ce résultat comme verdict complet.
+
+### 2026-10-12 — Candidat25 : contrôler le message HTTP détaillé
+
+Le serveur a bien refusé la vérification sans commande (409). Le test24
+cherchait le message dans le champ error, qui contient le libellé standard
+Conflict dans Fastify inject. Le test25 exige le message détaillé dans le
+corps complet, conserve les contrôles de statut, de preuve et de dépôt
+intact, puis relance une mesure neuve. Aucun code produit modifié.
+
+
+## 12 octobre 2026 — revue25 et candidat26 de continuité
+
+Candidat25 inchangé : sa qualification 99,1774 % porte sur les lignes modifiées.
+Codex a rendu trois observations moyennes : contagion entre demandes, perte de
+saisie au changement de surface/projet, chemins affichés non ouvrables. Les
+reproductions Linux sont conservées séparément avant correction. Candidat26
+sépare admission et identité d'une réponse en cours, conserve la session éditeur
+par projet sans sauvegarde implicite et aligne chemins affichés/ouvrables/diffs.
+La déconnexion demande de confirmer l'abandon d'une saisie locale et efface la
+mémoire de session ; une réponse tardive ne peut pas la réactiver.
+Qualification et revues de26 restent à exécuter sur son identité finale. Aucune
+production modifiée. La récupération durable d'une application interrompue et
+la préparation du déploiement demeurent des jalons distincts.
+
+
+### 2026-10-12 — Candidat27 : correction du rendu serveur du Studio
+
+La campagne26 a échoué sur le rendu SSR réel : useSyncExternalStore ne recevait pas de getServerSnapshot. Le candidat26 reste figé pour ses revues autorisées. Correction séparée : instantané initial React et sessions éphémères par rendu serveur, sans partage de brouillons entre requêtes. Le test SSR ajoute une contre-épreuve avec deux rendus portant la même clé et une mise à jour entre les deux. Qualification complète, revues du nouveau diff et signature restent à établir ; aucun déploiement.
+
+La revue Codex26 a aussi trouvé une réponse de lecture tardive écrasant une saisie après démontage/remontage. Ce défaut est reproduit sur Chromium réel avant correction, puis les lectures sont invalidées au démontage, à toute nouvelle saisie et à toute nouvelle lecture. Le test exerce les cas avec et sans changement de surface. Le défaut de scellement des preuves26 est distinct : un journal du laboratoire appartenait à root. La collecte réparée conserve tous les résultats négatifs ; les prochains journaux sont créés avec le propriétaire du compte de test.
+
+
+### 2026-10-12 — Revues26 terminées, corrections de confiance candidat28
+
+Claude Opus5 et Codex GPT6Astra ont tous deux rendu un résultat structuré COMPLETED sur le diff26 intégral, validé par le script de revue inchangé (0 CRITICAL, 0 HIGH, 5 MEDIUM dont le rendu SSR signalé deux fois, 1 LOW). Le candidat27 reproduit et corrige le rendu SSR et les lectures tardives qui écrasaient du texte ; ses 13 parcours Studio et ses contrôles statiques sont réussis. Sa campagne complète a été arrêtée avec conservation des preuves après réception des dernières observations de Claude, au profit du candidat28.
+
+Le candidat28 garde le contexte récupéré dans un message de données séparé du système. Il refuse de reprendre un exécutable retiré de la configuration serveur ou un endpoint OpenRouter non canonique, sans consommer la confirmation. Les tests ne lancent aucun fournisseur. La provenance du binaire bubblewrap épinglé est jointe et vérifiée séparément ; ni la politique ni les seuils de qualification ne sont assouplis. Les 99 % du candidat25 ne qualifient pas ces corrections. Aucune publication ou action de production.
+
+
+### 2026-10-12 — Candidat29 : reproductions de la revue28 et seuil de couverture
+
+Le candidat28 reste figé. Sa campagne complète a réussi les tests fonctionnels mais échoué au seuil 99 % (922/934). Codex28 signale deux cas moyens : application IA pendant préparation d’une proposition et brouillons masqués après perte de permission d’un dossier. Les témoins négatifs puis positifs seront conservés sur un candidat distinct. Claude28 est encore en cours. Les contrôles et la production restent inchangés ; aucune validation du candidat29 n’est présumée.
+
+
+### 2026-10-12 — Revues28 closes et candidat30 de nettoyage
+
+Les deux revues natives28 sont COMPLETED : zéro CRITICAL/HIGH, deux MEDIUM corrigés29, deux LOW de Claude. Les contrôles statiques29 et ses régressions ciblées sont verts ; ils ne valent pas campagne complète. Le candidat30 traite le nettoyage qui pouvait masquer un succès ou un refus de vérification. L’autre constat LOW est arbitré par le contrat de récupération : préserver l’accès au brouillon même quand la source présente n’est plus lisible de manière sûre. Les preuves négatives/positives et les deux avis originaux sont conservés, sans déploiement.
+
+#### Candidate30 — correction du panneau historique (12 octobre 2026)
+
+Le test réel de sauvegarde a reproduit le chevauchement de la saisie IA sur Sauver à 1440×900 ; mesure native : panneau latéral 320px, éditeur central 0px. Les sections sont empilées uniquement dans ce panneau. Capture négative, dimensions et échec conservés ; clic forcé interdit dans la contre-épreuve. Aucun changement en production.
+
+#### Candidate31 — campagne30 conservée et isolation des tests Studio (12 octobre 2026)
+
+La campagne30 est négative : 3732 tests serveur réussis, deux parcours externes non exécutés, 215/216 cas navigateur réussis, aucun verdict de couverture finale. Les preuves originales restent archivées. Le quota authentifié réel (240 requêtes par minute) est reproduit sans contournement ; les cas Studio reçoivent désormais chacun une base et une session propres. La contre-épreuve épuise un quota et exige que le cas suivant fonctionne normalement. Les tests métier existants, les redémarrages internes, les protections serveur et le seuil 99 restent inchangés.
+
+
+### 12 octobre 2026 — coût du harnais Studio
+La campagne31 conserve son résultat négatif : isolation des sessions corrigée, mais le fichier Studio dépasse 180 secondes lorsque chaque cas reconstruit Vite sous couverture V8. Correction limitée aux fixtures : réutilisation en mémoire du bundle exact dans le même processus, copie indépendante et empreinte contrôlée ; bases/sessions/serveurs neufs à chaque cas. Aucun changement produit, aucun seuil ou délai augmenté. Revue31 Codex terminée sans finding ; Claude arrêté après les 600 secondes autorisées, sans verdict. Aucun nouvel appel fournisseur.
+
+
+## 2026-10-12 — qualification native du store éditeur (candidat33)
+
+Demande : corriger le seuil99 et préparer la validation finale sans revue payante ni modification de production. Ajout prévu de tests natifs pour les sessions éditeur : isolation, modifications en attente et invalidation après déconnexion. Code produit et gates inchangés. Candidat32 conservé à 940/950 ; aucun PASS anticipé. La dérogation éventuelle aux deux revues externes exige une décision humaine explicite et restera distincte des preuves de tests.
+
 ## Session 13-octobre — Veille features 2026 et roadmap de rattrapage
 
 ### Mandat

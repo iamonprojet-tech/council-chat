@@ -3,39 +3,53 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help build test lint security cross-review observability eval eval-gate eval-gate-test sandbox sandbox-image clean
+.PHONY: help build test test-fast coverage lint security security-min cross-review docker-p0-causal build-docker-guard observability eval eval-gate eval-gate-test sandbox sandbox-image clean
 
 PRECOMMIT := $(HOME)/.local/bin/pre-commit
-SEMGREP   := $(HOME)/.local/bin/semgrep
-PIPAUDIT  := $(HOME)/.local/bin/pip-audit
+SECURITY_VERIFIER_ROOT ?= /opt/boby-security-gate/v2
+SECURITY_GATE_OUT ?= /tmp/boby-security-index-gate
+BOBY_BUILD_DOCKER_HOST ?= $(if $(DOCKER_HOST),$(DOCKER_HOST),unix:///run/user/1000/docker.sock)
 
 help: ## Affiche cette aide
 	@awk 'BEGIN {FS = ":.*##"; printf "\nCibles disponibles :\n\n"} \
 		/^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-build: ## Build (Node) + check TS
+build: ## Artefact web INDEX exact, double build hors réseau + check TS
 	@if [ -f package.json ] && jq -e '.scripts.build' package.json > /dev/null 2>&1; then npm run build; else echo "(no build script — skip)"; fi
 	@if [ -f package.json ] && jq -e '.scripts.check' package.json > /dev/null 2>&1; then npm run check; fi
 
-test: ## Tests (Node + Python)
+test: ## Gate exacte : Node + E2E UI + Python + couverture diff >=99 %
+	@test -n "$(BASE_REF)" || { echo "BASE_REF=<commit> requis" >&2; exit 2; }
+	@test -n "$(TARGET_REF)" || { echo "TARGET_REF=INDEX|<commit> requis" >&2; exit 2; }
+	npm run coverage:gate -- --base "$(BASE_REF)" --target "$(TARGET_REF)" --threshold 99
+
+test-fast: ## Tests unitaires Node isolés (diagnostic, ne remplace pas la gate release)
 	@if [ -f package.json ] && jq -e '.scripts.test' package.json > /dev/null 2>&1; then npm test; fi
-	@if [ -d tests ] && find tests -name "test_*.py" -o -name "*_test.py" | grep -q .; then python3 -m pytest tests/ -q; fi
+
+coverage: ## Alias explicite de la gate 99 % (BASE_REF/TARGET_REF obligatoires)
+	@$(MAKE) test BASE_REF="$(BASE_REF)" TARGET_REF="$(TARGET_REF)"
 
 lint: ## Lint (pre-commit run all)
 	$(PRECOMMIT) run --all-files
 
-security: ## Scan sécu complet (gitleaks + trufflehog + semgrep + audit deps)
-	@echo "=== gitleaks ===" && gitleaks detect --no-git --verbose .
-	@echo "=== trufflehog ===" && if command -v trufflehog >/dev/null 2>&1; then trufflehog --no-update filesystem --only-verified --fail .; else echo "(trufflehog absent — skip)"; fi
-	@echo "=== semgrep ===" && $(SEMGREP) --config=p/default --config=p/security-audit --config=p/secrets --error --skip-unknown-extensions .
-	@echo "=== pip-audit ===" && if [ -f requirements.txt ] || [ -f pyproject.toml ]; then test -x "$(PIPAUDIT)" || { echo "pip-audit absent"; exit 1; }; $(PIPAUDIT); fi
-	@echo "=== npm audit ===" && if [ -f package.json ]; then npm audit --audit-level=high; fi
+security-min: ## Gate release sécurité V2 entièrement offline sur l'INDEX
+	@test -f "$(SECURITY_VERIFIER_ROOT)/scripts/security-index-gate.mjs" || { echo "vérificateur externe absent: $(SECURITY_VERIFIER_ROOT)" >&2; exit 2; }
+	node "$(SECURITY_VERIFIER_ROOT)/scripts/security-index-gate.mjs" --repo "$(CURDIR)" --out "$(SECURITY_GATE_OUT)"
 
-cross-review: ## Review du dernier commit via Claude API
-	@./scripts/cross-review.sh
+security: security-min ## Gate release sécurité V2 complète et hors ligne
 
-observability: ## Démarre la stack OTel (Jaeger all-in-one)
-	docker compose -f infra/observability/docker-compose.yml up -d
+cross-review: ## Review read-only structurée via Claude CLI + Codex CLI (BASE_SHA=<SHA40>)
+	@test -n "$(BASE_SHA)" || { echo "BASE_SHA=<SHA40> requis" >&2; exit 2; }
+	@./scripts/cross-review.sh --base "$(BASE_SHA)"
+
+docker-p0-causal: ## Gate live isolée : daemon dédié, SIGKILL create, reset/epoch causal
+	@node --experimental-strip-types scripts/docker_causal_fence.test.mjs
+
+build-docker-guard:
+	@case "$(BOBY_BUILD_DOCKER_HOST)" in unix://*/boby-docker/*) echo "daemon runtime Boby interdit aux opérations de build" >&2; exit 1;; esac
+
+observability: build-docker-guard ## Démarre la stack OTel (Jaeger all-in-one)
+	DOCKER_HOST="$(BOBY_BUILD_DOCKER_HOST)" docker compose -f infra/observability/docker-compose.yml up -d
 	@echo ""
 	@echo "Jaeger UI : http://localhost:16686"
 	@echo "OTLP HTTP : http://localhost:4318"
@@ -50,12 +64,12 @@ eval-gate: ## Gate dur no-go-autonomie boby_core_0 (executor=real, judge=llm —
 eval-gate-test: ## Tests de la LOGIQUE harness gate/juge/verdict/runner (fixtures, sans CLI — rapide)
 	node --test evals/harness/*.test.mjs
 
-sandbox: ## Build l'image sandbox dev + lance un shell interactif dedans
-	docker compose -f infra/sandbox/docker-compose.yml build
-	docker compose -f infra/sandbox/docker-compose.yml run --rm sandbox
+sandbox: build-docker-guard ## Build l'image sandbox dev + lance un shell interactif dedans
+	DOCKER_HOST="$(BOBY_BUILD_DOCKER_HOST)" docker compose -f infra/sandbox/docker-compose.yml build
+	DOCKER_HOST="$(BOBY_BUILD_DOCKER_HOST)" docker compose -f infra/sandbox/docker-compose.yml run --rm sandbox
 
-sandbox-image: ## Build l'image CAGE du runner `boby/sandbox-saas-test:latest` (réseau coupé, read-only, non-root)
-	docker build -f deploy/sandbox/Dockerfile.saas-test -t boby/sandbox-saas-test:latest deploy/sandbox/
+sandbox-image: build-docker-guard ## Build l'image CAGE du runner `boby/sandbox-saas-test:latest` (réseau coupé, read-only, non-root)
+	DOCKER_HOST="$(BOBY_BUILD_DOCKER_HOST)" docker build -f deploy/sandbox/Dockerfile.saas-test -t boby/sandbox-saas-test:latest deploy/sandbox/
 	@echo "✅ Image boby/sandbox-saas-test:latest prête. Activation runner : BOBY_ENABLE_SANDBOX=1 (+ BOBY_SANDBOX_USER=rootless en Docker rootless)."
 
 clean: ## Nettoie les artefacts de build

@@ -7,6 +7,7 @@
 // veut voir dans son fil.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { dataPath } from "./data_root.ts";
 
 interface Pattern {
   kind: string;
@@ -85,7 +86,7 @@ const BUILTIN: Pattern[] = [
 let userPatterns: Pattern[] | null = null;
 function loadUserPatterns(): Pattern[] {
   if (userPatterns !== null) return userPatterns;
-  const path = resolve(process.cwd(), "data/redact.local.json");
+  const path = dataPath("redact.local.json");
   if (!existsSync(path)) {
     userPatterns = [];
     return userPatterns;

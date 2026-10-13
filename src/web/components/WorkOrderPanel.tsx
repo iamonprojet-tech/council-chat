@@ -46,10 +46,16 @@ interface Props {
   onRun: () => void;
   onCancel: () => void;
   onClose: () => void;
+  asPage?: boolean;
 }
 
 /** Clé du brouillon de cible — un panneau refermé ne doit pas le perdre (P0 #10a). */
 const DRAFT_KEY = "boby.workorder.draft";
+type SupportedExecutor = "claude-code" | "codex";
+
+function normalizeExecutor(value: unknown): SupportedExecutor {
+  return value === "codex" ? "codex" : "claude-code";
+}
 
 function loadDraft(): { projectPath: string; executor: string } {
   try {
@@ -58,7 +64,7 @@ function loadDraft(): { projectPath: string; executor: string } {
     const d = JSON.parse(raw) as { projectPath?: unknown; executor?: unknown };
     return {
       projectPath: typeof d.projectPath === "string" ? d.projectPath : "",
-      executor: typeof d.executor === "string" ? d.executor : "claude-code",
+      executor: normalizeExecutor(d.executor),
     };
   } catch {
     return { projectPath: "", executor: "claude-code" };
@@ -72,11 +78,19 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
   const local = useRef(loadDraft()).current;
   const seed = props.savedDraft?.projectPath ? props.savedDraft : local;
   const [projectPath, setProjectPath] = useState(seed.projectPath);
-  const [executor, setExecutor] = useState(seed.executor);
+  const [executor, setExecutor] = useState<SupportedExecutor>(normalizeExecutor(seed.executor));
   // Sandbox par défaut : c'est le mode qui fonctionne en production, et le seul
   // qui ne touche pas au dépôt sans validation.
-  const [isolation, setIsolation] = useState<Isolation>("sandbox");
+  const isolation: Isolation = "sandbox";
   const hydrated = useRef(false);
+  const serverDraftApplied = useRef(false);
+
+  useEffect(() => {
+    if (serverDraftApplied.current || !props.savedDraft) return;
+    serverDraftApplied.current = true;
+    if (props.savedDraft.projectPath) setProjectPath(props.savedDraft.projectPath);
+    setExecutor(normalizeExecutor(props.savedDraft.executor));
+  }, [props.savedDraft]);
 
   // Le brouillon survit à la navigation : quitter le panneau puis y revenir
   // ne doit plus vider la cible saisie, sans avertissement (P0 #10a).
@@ -99,6 +113,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
   }, [projectPath, executor]);
 
   const noAllowedRoots = props.allowedRoots.length === 0;
+  const missingProjectPath = projectPath.trim().length === 0;
   const [searchQuery, setSearchQuery] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
   const [activeDiffFile, setActiveDiffFile] = useState<string | null>(null);
@@ -110,7 +125,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
   const logBoxRef = useRef<HTMLDivElement>(null);
   // Focus trap + Escape (audit A #20).
   const drawerRef = useRef<HTMLDivElement>(null);
-  useDrawerFocus(drawerRef, props.onClose);
+  useDrawerFocus(drawerRef, props.onClose, !props.asPage);
 
   // Stepper horizontal calculations
   const steps = ["Cible", "Approbation", "Exécution"];
@@ -150,10 +165,10 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
 
   return (
     <div
-      className="drawer"
+      className={`drawer${props.asPage ? " drawer--page" : ""}`}
       ref={drawerRef}
-      role="dialog"
-      aria-modal="true"
+      role={props.asPage ? "region" : "dialog"}
+      aria-modal={props.asPage ? undefined : "true"}
       aria-label="Ordres de travail"
       tabIndex={-1}
     >
@@ -225,31 +240,40 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             </div>
             <div className="field">
               <label>Exécutant</label>
-              <select value={executor} onChange={(e) => setExecutor(e.target.value)}>
+              <select
+                value={executor}
+                onChange={(e) => setExecutor(normalizeExecutor(e.target.value))}
+              >
                 <option value="claude-code">Claude Code</option>
                 <option value="codex">Codex</option>
-                <option value="gemini">Gemini</option>
               </select>
+              <div className="wo-hint" style={{ fontSize: 11, opacity: 0.75, marginTop: 4 }}>
+                Gemini sera proposé après validation de son image et de sa passerelle isolées.
+              </div>
             </div>
             {/* Deuxième axe, distinct de l'exécutant : l'agent dit QUI travaille,
                 l'isolation dit OÙ. Sans ce choix, l'exécution était refusée en
                 production et renvoyait vers un « runner sandbox » inexistant. */}
             <div className="field">
               <label>Exécution</label>
-              <select value={isolation} onChange={(e) => setIsolation(e.target.value as Isolation)}>
-                <option value="sandbox">Sandbox — worktree isolé, diff à approuver</option>
-                <option value="host">Hôte — écrit directement (refusé en production)</option>
+              <select value={isolation} disabled aria-label="Exécution isolée obligatoire">
+                <option value="sandbox">Cage Docker rootless — diff à approuver</option>
               </select>
               <div className="wo-hint" style={{ fontSize: 11, opacity: 0.75, marginTop: 4 }}>
-                {isolation === "sandbox"
-                  ? "L'agent travaille dans une copie jetable du dépôt : aucune modification n'atteint ton code avant que tu approuves le diff. Ce n'est PAS une isolation système — l'agent tourne sous le même utilisateur et peut encore écrire hors du dépôt par chemin absolu."
-                  : "L'agent écrit directement dans le dossier projet, sans revue préalable. Bloqué en production sauf override explicite."}
+                L'agent travaille dans une cage Docker rootless, sans accès direct aux secrets. Le dépôt principal ne change qu'après ta validation du diff. Si la cage n'est pas disponible, Boby refuse le lancement.
               </div>
             </div>
+            {missingProjectPath && !noAllowedRoots && (
+              <div className="note note--warn" role="alert" style={{ marginBottom: 12 }}>
+                Choisis un dossier projet cible avant de générer.
+              </div>
+            )}
             <button
               className="btn btn--primary"
-              disabled={props.generating || noAllowedRoots}
-              title={noAllowedRoots ? "Configure d'abord un dossier autorisé" : undefined}
+              disabled={props.generating || noAllowedRoots || missingProjectPath}
+              title={noAllowedRoots
+                ? "Configure d'abord un dossier autorisé"
+                : missingProjectPath ? "Choisis un dossier projet cible" : undefined}
               onClick={() => props.onGenerate(projectPath.trim(), executor, isolation)}
               style={{ width: "100%", justifyContent: "center" }}
             >
@@ -430,8 +454,6 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                             {props.runError ? "Réessayer" : "Lancer"}{" "}
                             {wo.executor === "codex"
                               ? "Codex (GPT-5.6)"
-                              : wo.executor === "gemini"
-                              ? "Gemini CLI"
                               : "Claude Code"}
                           </>
                         )}

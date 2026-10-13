@@ -1,12 +1,14 @@
 import type { ConnectorInfo } from "../lib/types.ts";
+import { formatEstimatedUsd } from "../lib/pricing.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
   selected: string[];
   sessionCost: number;
-  dailyCost: number;
+  dailyCost: number | null;
   dailyBudget: number;
-  historicalCosts: number[];
+  historicalCosts: number[] | null;
+  usageError?: string | null;
   wsConnected: boolean;
   onSetBudget: () => void;
 }
@@ -18,12 +20,13 @@ export function Statusbar({
   dailyCost,
   dailyBudget,
   historicalCosts,
+  usageError = null,
   wsConnected,
   onSetBudget,
 }: Props): React.ReactElement {
-  // Guard NaN/négatifs : localStorage corrompu pourrait injecter des
-  // valeurs invalides qui produiraient un SVG silencieusement cassé.
-  const safeCosts = historicalCosts.map((c) =>
+  // Défense locale en plus du parseur HTTP : un coût invalide ne doit pas
+  // produire un SVG silencieusement cassé.
+  const safeCosts = (historicalCosts ?? []).map((c) =>
     typeof c === "number" && Number.isFinite(c) && c >= 0 ? c : 0,
   );
   const max = Math.max(...safeCosts, 0.1);
@@ -35,7 +38,7 @@ export function Statusbar({
     })
     .join(" ");
 
-  const budgetRatio = Math.min(1, dailyCost / dailyBudget);
+  const budgetRatio = dailyCost === null ? 0 : Math.min(1, dailyCost / dailyBudget);
   const budgetCls =
     budgetRatio >= 1 ? "over" : budgetRatio >= 0.8 ? "warning" : "ok";
 
@@ -84,7 +87,9 @@ export function Statusbar({
             />
           </div>
           <span className="cc-statusbar__budget-text">
-            ${dailyCost.toFixed(3)} / ${dailyBudget.toFixed(2)}
+            {dailyCost === null
+              ? usageError ? "Indisponible" : "Chargement…"
+              : formatEstimatedUsd(dailyCost)} / {formatEstimatedUsd(dailyBudget)}
           </span>
           <button
             type="button"
@@ -101,9 +106,9 @@ export function Statusbar({
       <div className="cc-statusbar__divider" />
 
       <div className="cc-statusbar__section">
-        <span className="cc-statusbar__label">Session</span>
+        <span className="cc-statusbar__label">Session est.</span>
         <span className="cc-statusbar__value cc-statusbar__value--mono">
-          ${sessionCost.toFixed(3)}
+          {formatEstimatedUsd(sessionCost)}
         </span>
       </div>
 
@@ -111,9 +116,9 @@ export function Statusbar({
 
       <div
         className="cc-statusbar__section"
-        title="Historique des coûts (7 derniers jours)"
+        title={usageError ?? "Estimations persistées des 7 derniers jours UTC"}
       >
-        <span className="cc-statusbar__label">7j</span>
+        <span className="cc-statusbar__label">7j est.</span>
         <svg className="cc-statusbar__spark" width="70" height="16">
           <polyline
             fill="none"

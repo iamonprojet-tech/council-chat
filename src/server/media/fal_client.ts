@@ -7,8 +7,8 @@
 //
 // Auth : Key fal-key xxxxxx (Bearer). Env FAL_KEY ou FAL_API_KEY.
 //
-// MOCK MODE : si la clé est absente, on retourne des URLs mock pour permettre
-// les tests/dev sans coût. Les médias mock pointent vers data: SVG locaux.
+// Simulation explicite réservée à NODE_ENV=test + BOBY_MEDIA_TEST_MOCK=1.
+// Sans clé hors simulation, le service refuse avant réservation ou création.
 
 const QUEUE_BASE = "https://queue.fal.run";
 
@@ -18,8 +18,10 @@ function apiKey(): string | null {
 }
 
 export function isMockMode(): boolean {
-  return apiKey() === null;
+  return process.env.NODE_ENV === "test" && process.env.BOBY_MEDIA_TEST_MOCK === "1";
 }
+
+export function isProviderAvailable(): boolean { return apiKey() !== null || isMockMode(); }
 
 export interface FalSubmitResponse {
   request_id: string;

@@ -5,7 +5,8 @@
 
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, parse, relative, resolve } from "node:path";
 import type { McpServerId, ToolAdapter, ToolCallResult, ToolSpec } from "../types.ts";
 
 export const LOCAL_TOOL_TIMEOUT_MS = 60_000;
@@ -13,6 +14,12 @@ export const LOCAL_TOOL_OUTPUT_CAP_BYTES = 256 * 1024;
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const GIT_COMMIT_ARGS = new Set(["cwd", "message", "files"]);
+const STARTUP_HOME = realpathSync(homedir());
+const FORBIDDEN_BROAD_ROOTS = new Set([
+  parse(STARTUP_HOME).root,
+  dirname(STARTUP_HOME),
+  STARTUP_HOME,
+]);
 
 export interface LocalCommandResult {
   ok: boolean;
@@ -59,15 +66,34 @@ export function resolveAllowedCwd(rawCwd: unknown): string | { error: string } {
     return { error: "cwd must not contain NUL or '..'" };
   }
 
-  const rawRoot = process.env.BOBY_DEV_TOOLS_ROOT ?? process.cwd();
   try {
-    const root = realpathSync(resolve(rawRoot));
     const cwd = realpathSync(resolve(rawCwd));
-    const rel = relative(root, cwd);
-    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
-      return cwd;
+    const configuredRoots = [
+      process.env.BOBY_DEV_TOOLS_ROOT ?? process.cwd(),
+      process.env.BOBY_PROJECTS_ROOT,
+      process.env.BOBY_WORKSPACES_ROOT,
+    ].filter((root): root is string => typeof root === "string" && root.length > 0);
+    const roots: string[] = [];
+    const unavailableRoots: string[] = [];
+    for (const rawRoot of configuredRoots) {
+      try {
+        const root = realpathSync(resolve(rawRoot));
+        if (FORBIDDEN_BROAD_ROOTS.has(root)) {
+          return { error: `configured allowed root is too broad: ${rawRoot}` };
+        }
+        roots.push(root);
+      } catch {
+        unavailableRoots.push(rawRoot);
+      }
     }
-    return { error: `cwd escapes allowed repo root: ${root}` };
+    if (roots.length === 0) {
+      return { error: `all configured allowed roots are unavailable: ${unavailableRoots.join(", ")}` };
+    }
+    for (const root of roots) {
+      const rel = relative(root, cwd);
+      if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) return cwd;
+    }
+    return { error: `cwd escapes allowed roots: ${roots.join(", ")}` };
   } catch (err) {
     return { error: `cwd validation failed: ${(err as Error).message}` };
   }

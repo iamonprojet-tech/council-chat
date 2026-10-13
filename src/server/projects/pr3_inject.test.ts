@@ -96,8 +96,10 @@ describe("PR3 — POST /api/projects/:id/commands", () => {
     assert.equal(r.statusCode, 403);
     const body = r.json() as { error: string };
     assert.ok(
-      body.error.toLowerCase().includes("wired") || body.error.toLowerCase().includes("sandbox"),
-      `attendu wired/sandbox dans error, got: ${body.error}`,
+      body.error.toLowerCase().includes("wired") ||
+      body.error.toLowerCase().includes("sandbox") ||
+      body.error.toLowerCase().includes("rootless"),
+      `attendu wired/sandbox/rootless dans error, got: ${body.error}`,
     );
   });
 
@@ -135,19 +137,28 @@ describe("PR3 — POST /api/patches/:id/apply", () => {
     assert.equal(r.statusCode, 409);
   });
 
-  it("403 si patch approved mais sandbox inactive", async () => {
+  it("409 si patch approved sans preuve, avant le contrôle du lifecycle", async () => {
     const patch = createPatchProposal({
       projectId: project.id, title: "T", diffText: "x\n",
     });
     decidePatchProposal(patch.id, "approved", null);
     delete process.env.BOBY_SANDBOX_ACTIVE;
     const r = await authedPost(`/api/patches/${patch.id}/apply`, {});
-    assert.equal(r.statusCode, 403);
+    assert.equal(r.statusCode, 409);
     const body = r.json() as { error: string };
-    assert.ok(
-      body.error.toLowerCase().includes("wired") || body.error.toLowerCase().includes("sandbox"),
-      `attendu wired/sandbox dans error, got: ${body.error}`,
-    );
+    assert.match(body.error, /preuve de vérification/);
+  });
+
+  it("un body HTTP ne peut ni fabriquer une preuve ni désactiver sa vérification", async () => {
+    const patch = createPatchProposal({ projectId: project.id, title: "forged HTTP proof", diffText: "x\n", verification: "verified" });
+    decidePatchProposal(patch.id, "approved", null);
+    const r = await authedPost(`/api/patches/${patch.id}/apply`, {
+      verification: "verified", receipt: { patchId: patch.id, verified: true },
+      skipBaseRefCheck: true, writeEnabledOverride: true, allowUnverified: true,
+    });
+    assert.equal(r.statusCode, 409);
+    assert.match(r.json().error, /preuve de vérification/);
+    assert.equal(listAuditEvents(50).some(e => e.kind === "patch.applied" && e.payload.patchId === patch.id), false);
   });
 });
 
@@ -218,13 +229,14 @@ describe("PR5 — sandbox status endpoint (authed, shape étendue)", () => {
       dockerRootless: boolean;
       workspaceImageAvailable: boolean;
       realWorkspaceSandboxWired: boolean;
+      lifecycleReady: boolean;
       writeEnabled: boolean;
     };
-    for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "writeEnabled"] as const) {
+    for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "lifecycleReady", "writeEnabled"] as const) {
       assert.equal(typeof body[k], "boolean", `${k} doit être boolean`);
     }
-    // PR5 : wired hardcoded true
-    assert.equal(body.realWorkspaceSandboxWired, true, "PR5 — executor câblé");
+    assert.equal(body.realWorkspaceSandboxWired, true);
+    assert.equal(body.lifecycleReady, false, "mutateurs Docker hors lifecycle interdits");
     // En CI : sous-checks runtime manquants → writeEnabled false
     assert.equal(body.writeEnabled, false);
   });
@@ -233,9 +245,10 @@ describe("PR5 — sandbox status endpoint (authed, shape étendue)", () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
       const r = await authedGet("/api/sandbox/status");
-      const body = r.json() as { optIn: boolean; writeEnabled: boolean; realWorkspaceSandboxWired: boolean };
+      const body = r.json() as { optIn: boolean; writeEnabled: boolean; realWorkspaceSandboxWired: boolean; lifecycleReady: boolean };
       assert.equal(body.optIn, true);
       assert.equal(body.realWorkspaceSandboxWired, true);
+      assert.equal(body.lifecycleReady, false);
       assert.equal(body.writeEnabled, false, "opt-in seul ne suffit pas");
     } finally {
       delete process.env.BOBY_SANDBOX_ACTIVE;
@@ -243,7 +256,7 @@ describe("PR5 — sandbox status endpoint (authed, shape étendue)", () => {
   });
 });
 
-describe("PR5 — opt-in + Docker manquant → 403 sur /commands et /apply", () => {
+describe("PR5 — opt-in + Docker manquant → refus sur /commands et /apply", () => {
   it("/commands renvoie 403 WriteRefusedError", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
@@ -266,7 +279,7 @@ describe("PR5 — opt-in + Docker manquant → 403 sur /commands et /apply", () 
     }
   });
 
-  it("/apply renvoie 403 WriteRefusedError", async () => {
+  it("/apply ne transforme pas l'opt-in Docker en preuve de vérification", async () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     try {
       const patch = createPatchProposal({
@@ -274,16 +287,9 @@ describe("PR5 — opt-in + Docker manquant → 403 sur /commands et /apply", () 
       });
       decidePatchProposal(patch.id, "approved", null);
       const r = await authedPost(`/api/patches/${patch.id}/apply`, {});
-      assert.equal(r.statusCode, 403);
+      assert.equal(r.statusCode, 409);
       const body = r.json() as { error: string };
-      assert.ok(
-        body.error.toLowerCase().includes("docker") ||
-        body.error.toLowerCase().includes("rootless") ||
-        body.error.toLowerCase().includes("image") ||
-        body.error.toLowerCase().includes("sandbox") ||
-        body.error.toLowerCase().includes("wired"),
-        `attendu raison gating dans error, got: ${body.error}`,
-      );
+      assert.match(body.error, /preuve de vérification/);
     } finally {
       delete process.env.BOBY_SANDBOX_ACTIVE;
     }

@@ -1,7 +1,7 @@
 // GLM connector — route OpenRouter uniquement (pas de clé Z.ai directe pour l'instant).
 //
 // Promis dans v0.84.1, livré dans v0.89.2 (PR-CLEANUP).
-// Modèle: z-ai/glm-5.1 ($0.98/$3.08 par 1M tok, ctx 202K).
+// Modèle: z-ai/glm-5.3.
 // Reasoning supporté via reasoning.effort (capté par streamOpenAICompatible).
 
 import type {
@@ -20,11 +20,12 @@ import {
 
 const DIRECT_KEY = process.env.GLM_API_KEY || process.env.ZAI_API_KEY || "";
 const DIRECT_BASE = "https://api.z.ai/api/paas/v4";
-const DIRECT_MODEL = "glm-4-6";
-// Refresh 2026-05-29 : glm-5.1 = dernière version z-ai sur OpenRouter (vérifié
-// live, reasoning-lourd). NB : mon 1er passage l'avait downgradé à tort en
-// glm-4.7 (scan catalogue tronqué). Override env.
-const OR_MODEL = process.env.GLM_OPENROUTER_MODEL || "z-ai/glm-5.1";
+export const DEFAULT_GLM_DIRECT_MODEL = "glm-5.1";
+const DIRECT_MODEL = DEFAULT_GLM_DIRECT_MODEL;
+// Refresh 2026-09-08 : GLM-5.3 est disponible via OpenRouter ; l'API Z.ai
+// directe documente GLM-5.1. Override OpenRouter via env.
+export const DEFAULT_GLM_OPENROUTER_MODEL = "z-ai/glm-5.3";
+const OR_MODEL = process.env.GLM_OPENROUTER_MODEL || DEFAULT_GLM_OPENROUTER_MODEL;
 
 function getMockResponse(req: AskRequest, displayName: string): string {
   const sys = (req.system ?? "").toLowerCase();

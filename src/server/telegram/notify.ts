@@ -21,6 +21,7 @@ import {
   attachTelegramMessage,
   createApproval,
   decideApproval,
+  ensureApproval,
   getApproval,
   type Approval,
   type CreateApprovalInput,
@@ -76,6 +77,63 @@ export interface RequestApprovalInput extends CreateApprovalInput {
    * Markdown plain (pas MarkdownV2 : on évite l'enfer de l'escape).
    */
   details?: string;
+}
+
+export interface DurableApprovalInput extends RequestApprovalInput {
+  id: string;
+}
+
+/**
+ * Gate durable/rejouable. L'approval est persistée même si Telegram est
+ * absent, et un nouvel appel ne crée ni nouvelle décision ni nouveau bouton
+ * une fois un message attaché. Le pipeline peut donc reprendre l'envoi après
+ * un crash sans perdre le reçu déjà inscrit dans son état.
+ */
+export async function requestDurableApproval(
+  input: DurableApprovalInput,
+): Promise<Approval> {
+  let approval = ensureApproval(input);
+  if (approval.status !== "pending" || approval.tg_chat_id !== null) return approval;
+
+  const client = currentClient;
+  const targets = [...getAllowedChatIds()];
+  if (!client || targets.length === 0) {
+    insertAuditEvent("approval.delivery_deferred", "system", {
+      approval_id: approval.id,
+      reason: client ? "telegram_whitelist_empty" : "telegram_client_absent",
+    });
+    return approval;
+  }
+
+  const fullText =
+    `Approval requise — ${approval.id}\n` +
+    `${approval.subject}` +
+    (input.details ? `\n\n${input.details}` : "");
+  let attached = false;
+  for (const chatId of targets) {
+    try {
+      const replyMarkup = attached ? undefined : approvalKeyboard(approval.id);
+      const msg = await client.sendMessage({
+        chat_id: chatId,
+        text: fullText,
+        reply_markup: replyMarkup,
+      });
+      auditTelegramSend(chatId, "approval_request", { approval_id: approval.id });
+      if (!attached) {
+        attachTelegramMessage(approval.id, chatId, msg.message_id);
+        attached = true;
+      }
+    } catch (err) {
+      insertAuditEvent("telegram.send_failed", "system", {
+        chat_id: chatId,
+        kind: "approval_request",
+        approval_id: approval.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  approval = getApproval(approval.id) ?? approval;
+  return approval;
 }
 
 /**

@@ -6,11 +6,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ComposioGithubAdapter } from "./composio_github.ts";
+import { validateComposioMcpUrl } from "./composio_security.ts";
+
+const VALID_URL = "https://backend.composio.dev/v3/mcp/00000000-0000-4000-8000-000000000001?user_id=test";
 
 // Capture les vraies valeurs AVANT que les tests unit ne polluent process.env
 const LIVE_URL = process.env.COMPOSIO_GITHUB_MCP_URL ?? null;
 const LIVE_KEY = process.env.COMPOSIO_API_KEY ?? null;
-const HAS_LIVE_CONFIG = !!LIVE_URL;
+const HAS_LIVE_CONFIG = !!LIVE_URL && process.env.BOBY_RUN_LIVE_COMPOSIO_TESTS === "1";
 
 // --- Helpers : mock fetch global pour tests unit -------------------------
 
@@ -66,6 +69,84 @@ test("composio: isConnected() false avant connect", () => {
   assert.equal(a.isConnected(), false);
 });
 
+test("composio: l'URL MCP officielle est la seule origine autorisée", async () => {
+  assert.equal(validateComposioMcpUrl(VALID_URL), VALID_URL);
+  const invalidUrls = [
+    "http://backend.composio.dev/v3/mcp/id",
+    "https://backend.composio.dev.evil.example/v3/mcp/id",
+    "https://evil.example/v3/mcp/id",
+    "https://user:pass@backend.composio.dev/v3/mcp/id",
+    "https://backend.composio.dev:444/v3/mcp/id",
+    "https://backend.composio.dev/mcp/id",
+    "not-a-url",
+  ];
+  const oldUrl = process.env.COMPOSIO_GITHUB_MCP_URL;
+  const oldKey = process.env.COMPOSIO_API_KEY;
+  const previousFetch = global.fetch;
+  let fetchCount = 0;
+  global.fetch = (async () => {
+    fetchCount += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    process.env.COMPOSIO_API_KEY = "sentinel-must-not-leak";
+    for (const url of invalidUrls) {
+      process.env.COMPOSIO_GITHUB_MCP_URL = url;
+      const adapter = new ComposioGithubAdapter();
+      const result = await adapter.connect();
+      assert.equal(result.ok, false, url);
+      assert.equal(adapter.isConnected(), false, url);
+    }
+    assert.equal(fetchCount, 0, "une URL refusée ne doit provoquer aucun fetch");
+  } finally {
+    global.fetch = previousFetch;
+    if (oldUrl === undefined) delete process.env.COMPOSIO_GITHUB_MCP_URL;
+    else process.env.COMPOSIO_GITHUB_MCP_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.COMPOSIO_API_KEY;
+    else process.env.COMPOSIO_API_KEY = oldKey;
+  }
+});
+
+test("composio: la clé reste sur l'origine officielle et les redirects sont refusées", async () => {
+  const oldUrl = process.env.COMPOSIO_GITHUB_MCP_URL;
+  const oldKey = process.env.COMPOSIO_API_KEY;
+  const previousFetch = global.fetch;
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
+  process.env.COMPOSIO_API_KEY = "github-sentinel";
+  global.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    calls.push({ url, init: init ?? {} });
+    const body = JSON.parse(String(init?.body ?? "{}")) as { id?: number; method?: string };
+    if (body.method === "notifications/initialized") return new Response("", { status: 202 });
+    if (body.method === "tools/list") {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "GITHUB_LIST_ISSUES" }] } });
+    }
+    if (body.method === "tools/call") {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [] } });
+    }
+    return Response.json({ jsonrpc: "2.0", id: body.id, result: {} });
+  }) as typeof fetch;
+  try {
+    const adapter = new ComposioGithubAdapter();
+    assert.equal((await adapter.connect()).ok, true);
+    assert.equal((await adapter.call("github.GITHUB_LIST_ISSUES", {})).ok, true);
+    assert.equal(calls.length, 4);
+    for (const call of calls) {
+      const parsed = new URL(call.url);
+      assert.equal(parsed.origin, "https://backend.composio.dev");
+      assert.equal(call.init.redirect, "error");
+      assert.equal(new Headers(call.init.headers).get("x-api-key"), "github-sentinel");
+    }
+  } finally {
+    global.fetch = previousFetch;
+    if (oldUrl === undefined) delete process.env.COMPOSIO_GITHUB_MCP_URL;
+    else process.env.COMPOSIO_GITHUB_MCP_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.COMPOSIO_API_KEY;
+    else process.env.COMPOSIO_API_KEY = oldKey;
+  }
+});
+
 test("composio: call() avant connect retourne error explicite (pas de fallback)", async () => {
   const a = new ComposioGithubAdapter();
   const r = await a.call("github.GITHUB_LIST_ISSUES", { repo: "x" });
@@ -74,7 +155,7 @@ test("composio: call() avant connect retourne error explicite (pas de fallback)"
 });
 
 test("composio: connect + initialize + tools/list via mock fetch", async () => {
-  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
   const restore = installMockFetch([
     {
       match: (_url, init) => {
@@ -135,13 +216,16 @@ test("composio: connect + initialize + tools/list via mock fetch", async () => {
 });
 
 test("composio: admin tools sont hard-denied même avec connect ok", async () => {
-  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
   const restore = installMockFetch([
     {
       match: () => true, // catch-all : initialize, tools/list, notif
       respond: {
         status: 200,
-        body: { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "GITHUB_DELETE_REPO" }] } },
+        body: { jsonrpc: "2.0", id: 1, result: { tools: [
+          { name: "GITHUB_LIST_ISSUES" },
+          { name: "GITHUB_DELETE_REPO" },
+        ] } },
       },
     },
   ]);
@@ -151,6 +235,10 @@ test("composio: admin tools sont hard-denied même avec connect ok", async () =>
     const r = await a.call("github.GITHUB_DELETE_REPO", { repo: "victim" });
     assert.equal(r.ok, false);
     assert.match(r.error ?? "", /ADMIN_DENIED_TOOLS/);
+    const variant = await a.call("github.GITHUB_MERGE_A_PULL_REQUEST", { repo: "victim" });
+    assert.equal(variant.ok, false);
+    assert.match(variant.error ?? "", /ADMIN_DENIED_TOOLS/);
+    assert.equal(a.listTools().some((tool) => /DELETE|MERGE|FORCE|HARD/i.test(tool.name)), false);
   } finally {
     restore();
     delete process.env.COMPOSIO_GITHUB_MCP_URL;
@@ -158,7 +246,7 @@ test("composio: admin tools sont hard-denied même avec connect ok", async () =>
 });
 
 test("composio: connect propage error si HTTP non-200 sur initialize", async () => {
-  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
   const restore = installMockFetch([
     { match: () => true, respond: { status: 502, body: "bad gateway" } },
   ]);
@@ -167,6 +255,27 @@ test("composio: connect propage error si HTTP non-200 sur initialize", async () 
     const r = await a.connect();
     assert.equal(r.ok, false);
     assert.match(r.error ?? "", /HTTP 502|composio HTTP/);
+    assert.equal(a.isConnected(), false);
+  } finally {
+    restore();
+    delete process.env.COMPOSIO_GITHUB_MCP_URL;
+  }
+});
+
+test("composio: un listing sans outil sûr reste déconnecté", async () => {
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
+  const restore = installMockFetch([
+    { match: (_u, init) => JSON.parse(String(init.body ?? "{}")).method === "initialize",
+      respond: { status: 200, body: { jsonrpc: "2.0", id: 1, result: {} } } },
+    { match: (_u, init) => JSON.parse(String(init.body ?? "{}")).method === "tools/list",
+      respond: { status: 200, body: { jsonrpc: "2.0", id: 2, result: { tools: [{ name: "GITHUB_MERGE_A_PULL_REQUEST" }] } } } },
+    { match: () => true, respond: { status: 202, body: {} } },
+  ]);
+  try {
+    const adapter = new ComposioGithubAdapter();
+    const result = await adapter.connect();
+    assert.equal(result.ok, false);
+    assert.equal(adapter.isConnected(), false);
   } finally {
     restore();
     delete process.env.COMPOSIO_GITHUB_MCP_URL;
@@ -174,7 +283,7 @@ test("composio: connect propage error si HTTP non-200 sur initialize", async () 
 });
 
 test("composio: tools/call propage isError correctement", async () => {
-  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
   const restore = installMockFetch([
     {
       match: (_u, init) => (JSON.parse((init.body as string)).method === "initialize"),
@@ -206,9 +315,11 @@ test("composio: tools/call propage isError correctement", async () => {
 });
 
 test("composio: dispose() reset état", async () => {
-  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
   const restore = installMockFetch([
-    { match: () => true, respond: { status: 200, body: { jsonrpc: "2.0", id: 1, result: { tools: [] } } } },
+    { match: () => true, respond: { status: 200, body: {
+      jsonrpc: "2.0", id: 1, result: { tools: [{ name: "GITHUB_LIST_ISSUES" }] },
+    } } },
   ]);
   try {
     const a = new ComposioGithubAdapter();
@@ -226,7 +337,7 @@ test("composio: dispose() reset état", async () => {
 });
 
 test("composio: parse SSE response (text/event-stream)", async () => {
-  process.env.COMPOSIO_GITHUB_MCP_URL = "http://mock.composio.dev/mcp";
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
   const restore = installMockFetch([
     {
       match: () => true,
@@ -315,4 +426,106 @@ test("composio [integration]: connect → tools/list contre URL réelle", {
     "tools should include GitHub-related entries",
   );
   await a.dispose();
+});
+
+const GITHUB_BARE_URL = "https://backend.composio.dev/v3/mcp/00000000-0000-4000-8000-000000000001";
+
+function githubRpcServer(handler: (body: { id?: number; method?: string }) => Response) {
+  return (async (_input: string | URL | Request, init?: RequestInit) => handler(
+    JSON.parse(String(init?.body ?? "{}")) as { id?: number; method?: string },
+  )) as typeof fetch;
+}
+
+function restoreGithubEnv(url: string | undefined, user: string | undefined, acc: string | undefined): void {
+  if (url === undefined) delete process.env.COMPOSIO_GITHUB_MCP_URL;
+  else process.env.COMPOSIO_GITHUB_MCP_URL = url;
+  if (user === undefined) delete process.env.COMPOSIO_GITHUB_USER_ID;
+  else process.env.COMPOSIO_GITHUB_USER_ID = user;
+  if (acc === undefined) delete process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID;
+  else process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID = acc;
+}
+
+test("composio: l'identité Composio manquante est complétée depuis l'environnement", async () => {
+  const previousFetch = global.fetch;
+  const oldUrl = process.env.COMPOSIO_GITHUB_MCP_URL;
+  const oldUser = process.env.COMPOSIO_GITHUB_USER_ID;
+  const oldAcc = process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID;
+  const seen: string[] = [];
+  global.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    seen.push(typeof input === "string" ? input : input.toString());
+    const body = JSON.parse(String(init?.body ?? "{}")) as { id?: number; method?: string };
+    if (body.method === "tools/list") {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "GITHUB_LIST_ISSUES" }] } });
+    }
+    return Response.json({ jsonrpc: "2.0", id: body.id, result: {} });
+  }) as typeof fetch;
+  try {
+    process.env.COMPOSIO_GITHUB_MCP_URL = GITHUB_BARE_URL;
+    delete process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID;
+    process.env.COMPOSIO_GITHUB_USER_ID = "bibi-user";
+    assert.equal((await new ComposioGithubAdapter().connect()).ok, true);
+    assert.equal(new URL(seen[0]!).searchParams.get("user_id"), "bibi-user");
+
+    seen.length = 0;
+    process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID = "acc-77";
+    assert.equal((await new ComposioGithubAdapter().connect()).ok, true);
+    assert.equal(new URL(seen[0]!).searchParams.get("connected_account_id"), "acc-77");
+    assert.equal(new URL(seen[0]!).searchParams.get("user_id"), null);
+  } finally {
+    global.fetch = previousFetch;
+    restoreGithubEnv(oldUrl, oldUser, oldAcc);
+  }
+});
+
+test("composio: une erreur JSON-RPC sur initialize ou tools/list ferme connect", async () => {
+  const previousFetch = global.fetch;
+  const oldUrl = process.env.COMPOSIO_GITHUB_MCP_URL;
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
+  try {
+    global.fetch = githubRpcServer((body) => Response.json({
+      jsonrpc: "2.0",
+      id: body.id,
+      error: { code: -32000, message: "clé Composio révoquée" },
+    }));
+    const onInit = await new ComposioGithubAdapter().connect();
+    assert.equal(onInit.ok, false);
+    assert.match(onInit.error ?? "", /initialize failed: clé Composio révoquée/);
+
+    global.fetch = githubRpcServer((body) => (body.method === "tools/list"
+      ? Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32001, message: "scope absent" } })
+      : Response.json({ jsonrpc: "2.0", id: body.id, result: {} })));
+    const onList = await new ComposioGithubAdapter().connect();
+    assert.equal(onList.ok, false);
+    assert.match(onList.error ?? "", /tools\/list failed: scope absent/);
+  } finally {
+    global.fetch = previousFetch;
+    if (oldUrl === undefined) delete process.env.COMPOSIO_GITHUB_MCP_URL;
+    else process.env.COMPOSIO_GITHUB_MCP_URL = oldUrl;
+  }
+});
+
+test("composio: un échec réseau pendant tools/call est remonté et déconnecte l'adapter", async () => {
+  const previousFetch = global.fetch;
+  const oldUrl = process.env.COMPOSIO_GITHUB_MCP_URL;
+  process.env.COMPOSIO_GITHUB_MCP_URL = VALID_URL;
+  global.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { id?: number; method?: string };
+    if (body.method === "tools/call") throw new Error("socket coupé");
+    if (body.method === "tools/list") {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "GITHUB_LIST_ISSUES" }] } });
+    }
+    return Response.json({ jsonrpc: "2.0", id: body.id, result: {} });
+  }) as typeof fetch;
+  try {
+    const adapter = new ComposioGithubAdapter();
+    assert.equal((await adapter.connect()).ok, true);
+    const called = await adapter.call("github.GITHUB_LIST_ISSUES", {});
+    assert.equal(called.ok, false);
+    assert.match(called.error ?? "", /tools\/call failed: socket coupé/);
+    assert.equal(adapter.isConnected(), false);
+  } finally {
+    global.fetch = previousFetch;
+    if (oldUrl === undefined) delete process.env.COMPOSIO_GITHUB_MCP_URL;
+    else process.env.COMPOSIO_GITHUB_MCP_URL = oldUrl;
+  }
 });

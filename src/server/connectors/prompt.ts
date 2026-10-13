@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AskRequest } from "./types.ts";
 import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
+import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 
 // Constitution boby — chargée une fois au démarrage, préfixée à chaque
 // prompt envoyé à n'importe quel connecteur. Bibi peut éditer le fichier
@@ -138,7 +139,7 @@ export function buildAgencySection(hints?: string[]): string {
   // si triés en fin par risk=high). Pattern : top 3 tools par server, jusqu'à
   // un cap global de 60 tools — assure couverture + reste sous budget tokens.
   const allReady = entries
-    .filter((e) => e.install_status === "ready")
+    .filter(isToolSelectableForAgents)
     .sort((a, b) => {
       const r = rankRisk(a.risk_level) - rankRisk(b.risk_level);
       if (r !== 0) return r;

@@ -4,10 +4,10 @@
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
 import { useEffect, useMemo, useState, type ReactNode, type ComponentType } from "react";
 import {
-  Sun, Moon, Search, Plus, BarChart3, Menu,
+  Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal, Archive, Clock,
+  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Clock,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -15,15 +15,17 @@ import { MODES, MODE_INFO, MODE_LABEL } from "../../lib/modes.ts";
 import type { NavId } from "../NavDock.tsx";
 import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { ChatThread } from "../ChatThread.tsx";
-import { Composer } from "../Composer.tsx";
+import { Composer, type ComposerSendBinding } from "../Composer.tsx";
+import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
+import { formatEstimatedUsd } from "../../lib/pricing.ts";
 
 type LucideIcon = ComponentType<LucideProps>;
 
 const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
   { id: "chats", icon: MessageSquare, label: "Discussions" },
+  { id: "editor", icon: FileCode, label: "Studio" },
   { id: "projects", icon: FolderKanban, label: "Projets" },
-  { id: "engine-runs", icon: Hammer, label: "Moteur" },
-  { id: "editor", icon: FileCode, label: "Éditeur" },
+  { id: "engine-runs", icon: Hammer, label: "Missions" },
   { id: "agentic-runs", icon: Bot, label: "Runs agentiques" },
   { id: "proposals", icon: Bell, label: "Propositions" },
   { id: "marketplace", icon: ShoppingBag, label: "Catalogue" },
@@ -56,6 +58,7 @@ export interface ClaudeShellProps {
   onSelectNav: (id: NavId) => void;
   alertCount: number;
   conversations: Conversation[];
+  archivedConversations: Conversation[];
   conversationId: string | null;
   onSelectConversation: (id: string) => void;
   onCreateConversation: () => void;
@@ -76,7 +79,7 @@ export interface ClaudeShellProps {
   onSelectAllStrict: () => void;
   onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, binding?: ComposerSendBinding) => void;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
@@ -87,8 +90,10 @@ export interface ClaudeShellProps {
   sessionCost: number;
   wsConnected: boolean;
   activityEvents: ActivityEvent[];
-  historicalCosts: number[];
+  historicalCosts: number[] | null;
+  usageError?: string | null;
   dailyBudget: number;
+  onSetBudget: () => void;
   onOpenSearch: () => void;
   legacyPanel: ReactNode | null;
   terminalSlot?: ReactNode;
@@ -106,6 +111,8 @@ export interface ClaudeShellProps {
   onRenameConversation?: (id: string, title: string) => void;
   /** Archive une conversation. Réversible : rien n'est détruit. */
   onArchiveConversation?: (id: string) => void;
+  /** Restaure une conversation archivée, sans toucher à ses messages. */
+  onRestoreConversation?: (id: string) => void;
 }
 
 interface ConvGroup { label: string; items: Conversation[]; }
@@ -142,6 +149,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     try { return localStorage.getItem("boby.claudeSys") === "1"; } catch { return false; }
   });
   const [projOpen, setProjOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {
@@ -155,9 +163,13 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     () => props.conversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
     [props.conversations, props.currentProject],
   );
+  const archivedForProject = useMemo(
+    () => props.archivedConversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
+    [props.archivedConversations, props.currentProject],
+  );
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
-  const convGroups = groupConversations(convForProject);
+  const convGroups = groupConversations(showArchived ? archivedForProject : convForProject);
 
   const currentConvTitle =
     props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
@@ -181,7 +193,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const total = props.connectors.length;
   const health = total > 0 ? okCount / total : 0;
   const recent = props.activityEvents.slice(-6).reverse();
-  const maxCost = Math.max(0.01, ...props.historicalCosts);
+  const usageCosts = props.historicalCosts ?? [];
+  const maxCost = Math.max(0.01, ...usageCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
 
   const rootClass = `bclaude${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
@@ -202,7 +215,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           <span className="bclaude__brand-name">boby</span>
         </div>
 
-        <button className="bclaude__newchat" onClick={props.onCreateConversation}>
+        <button className="bclaude__newchat" onClick={() => {
+          setSideOpen(false);
+          props.onCreateConversation();
+        }}>
           <Plus size={16} /> Nouvelle conversation
         </button>
 
@@ -228,7 +244,23 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
         {props.activeNav === "chats" && (
           <div className="bclaude__recents">
-            {convGroups.length === 0 && <div className="bclaude__empty-list">Aucune conversation</div>}
+            <div style={{ padding: "6px 10px 0" }}>
+              <button
+                type="button"
+                className="btn btn--xs"
+                aria-pressed={showArchived}
+                onClick={() => setShowArchived((visible) => !visible)}
+              >
+                {showArchived
+                  ? <>Discussions actives ({convForProject.length})</>
+                  : <>Archives ({archivedForProject.length})</>}
+              </button>
+            </div>
+            {convGroups.length === 0 && (
+              <div className="bclaude__empty-list">
+                {showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
+              </div>
+            )}
             {convGroups.map((g) => (
               <div key={g.label}>
                 <div className="bclaude__group-label">{g.label}</div>
@@ -239,24 +271,46 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                     key={c.id}
                     className={`bclaude__conv-row ${props.conversationId === c.id ? "bclaude__conv-row--active" : ""}`}
                   >
-                    <button
-                      className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
-                      onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
-                      title={c.title}
-                    >
-                      <div className="bclaude__conv-title">{c.title}</div>
-                      <div className="bclaude__conv-meta">
-                        <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
-                        {/* Sans surcharge de couleur : sur une ligne active, le
-                            fond est teinté d'accent et `--fg-subtle` y tombait
-                            à 3,7:1. L'heure s'aligne sur le libellé de mode
-                            voisin (P3 #43). */}
-                        <span className="mono">
-                          {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
-                        </span>
+                    {showArchived ? (
+                      <div className="bclaude__conv" title={c.title}>
+                        <div className="bclaude__conv-title">{c.title}</div>
+                        <div className="bclaude__conv-meta">
+                          <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
+                          <span className="mono">
+                            {new Date(c.archived_at ?? c.updated_at).toLocaleDateString("fr-FR")}
+                          </span>
+                        </div>
                       </div>
-                    </button>
-                    {(props.onRenameConversation || props.onArchiveConversation) && (
+                    ) : (
+                      <button
+                        className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
+                        onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
+                        title={c.title}
+                      >
+                        <div className="bclaude__conv-title">{c.title}</div>
+                        <div className="bclaude__conv-meta">
+                          <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
+                          {/* Sans surcharge de couleur : sur une ligne active, le
+                              fond est teinté d'accent et `--fg-subtle` y tombait
+                              à 3,7:1. L'heure s'aligne sur le libellé de mode
+                              voisin (P3 #43). */}
+                          <span className="mono">
+                            {new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                          </span>
+                        </div>
+                      </button>
+                    )}
+                    {showArchived && props.onRestoreConversation ? (
+                      <button
+                        type="button"
+                        className="btn btn--xs"
+                        aria-label={`Restaurer « ${c.title} »`}
+                        style={{ margin: "0 10px 8px" }}
+                        onClick={() => props.onRestoreConversation?.(c.id)}
+                      >
+                        <ArchiveRestore size={13} aria-hidden="true" /> Restaurer
+                      </button>
+                    ) : (props.onRenameConversation || props.onArchiveConversation) && (
                       <ConvMenu
                         conv={c}
                         onRename={props.onRenameConversation}
@@ -356,9 +410,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             <div className="bclaude__stat">
               <div className="bclaude__stat-k">session</div>
-              <div className="bclaude__stat-v">${props.sessionCost.toFixed(3)}</div>
+              <div className="bclaude__stat-v">{formatEstimatedUsd(props.sessionCost)}</div>
             </div>
-            <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label="Afficher le panneau système" aria-pressed={sysOpen}>
+            <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label={sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"} aria-pressed={sysOpen}>
               <BarChart3 size={17} />
             </button>
             <button className="bclaude__icon-btn" onClick={() => setDark((v) => !v)} title="Thème clair/sombre" aria-label={dark ? "Passer en thème clair" : "Passer en thème sombre"}>
@@ -419,6 +473,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onCommand={props.onCommand}
                   focusSignal={props.composerFocusSignal}
                   historyChars={historyChars}
+                  projectTargetName={props.currentProject?.name ?? null}
+                  projectTargetId={props.currentProject?.id ?? null}
+                  conversationId={props.conversationId}
                 />
               </div>
             </div>
@@ -437,7 +494,22 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
       {/* ── System panel (toggle) ──────────────────────────────── */}
       {sysOpen && (
-        <aside className="bclaude__sys">
+        <>
+        <button
+          type="button"
+          className="bclaude__sys-backdrop"
+          aria-label="Fermer le panneau système"
+          onClick={() => setSysOpen(false)}
+        />
+        <aside className="bclaude__sys" aria-label="État du système">
+          <button
+            type="button"
+            className="bclaude__sys-close"
+            aria-label="Fermer le panneau système"
+            onClick={() => setSysOpen(false)}
+          >
+            <X size={17} />
+          </button>
           <div className="bclaude__sys-sec">
             <div className="bclaude__sys-h"><span>Système</span><StatusDot ok={props.wsConnected} /></div>
             <div className="bclaude__ring-wrap">
@@ -465,18 +537,35 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </div>
 
           <div className="bclaude__sys-sec" style={{ borderBottom: 0 }}>
-            <div className="bclaude__sys-h"><span>Usage 7j</span><span className="serif" style={{ fontSize: 15 }}>${props.historicalCosts.reduce((a, b) => a + b, 0).toFixed(2)}</span></div>
+            <div className="bclaude__sys-h">
+              <span>Usage estimé 7j</span>
+              <span className="serif" style={{ fontSize: 15 }} title={props.usageError ?? undefined}>
+                {props.historicalCosts === null
+                  ? props.usageError ? "Indisponible" : "Chargement…"
+                  : formatEstimatedUsd(usageCosts.reduce((a, b) => a + b, 0))}
+              </span>
+            </div>
             <div className="bclaude__bars">
-              {props.historicalCosts.map((c, i) => (
+              {usageCosts.map((c, i) => (
                 <div
                   key={i}
-                  className={`bclaude__bar ${i === props.historicalCosts.length - 1 ? "bclaude__bar--today" : ""}`}
+                  className={`bclaude__bar ${i === usageCosts.length - 1 ? "bclaude__bar--today" : ""}`}
                   style={{ height: `${Math.max(4, (c / maxCost) * 100)}%` }}
                 />
               ))}
             </div>
+            <button
+              type="button"
+              className="bclaude__budget"
+              onClick={props.onSetBudget}
+              aria-label="Modifier le budget quotidien"
+            >
+              <span>Budget quotidien</span>
+              <strong>${props.dailyBudget.toFixed(2)}</strong>
+            </button>
           </div>
         </aside>
+        </>
       )}
 
       {props.terminalSlot}
@@ -527,6 +616,7 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
   // C4 : afficher TOUS les agents du conseil (le cap à 6 cachait le 7e et
   // rendait incohérent le compteur « N/total » et les Réglages).
   const agents = props.connectors;
+  const selectable = selectableConnectorIds(agents);
   return (
     <div>
       <div className="stagger d1" style={{ marginBottom: 8 }}>
@@ -557,14 +647,17 @@ function HeroHome(props: ClaudeShellProps): React.ReactElement {
 
       <section className="bclaude__section stagger d3">
         <h2 className="bclaude__section-h">
-          Agents disponibles
-          <span className="mono" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>{props.selected.length}/{props.connectors.length}</span>
+          Agents
+          <span className="mono" style={{ fontSize: 10, color: "var(--fg-subtle)" }}>
+            {selectable.length} disponibles · {props.selected.filter((id) => selectable.includes(id)).length} sélectionnés
+          </span>
         </h2>
         <div className="bclaude__cards bclaude__cards--agents">
           {agents.map((a) => {
             const active = props.selected.includes(a.id);
+            const available = isConnectorSelectable(a);
             return (
-              <button key={a.id} className={`bclaude__card ${active ? "bclaude__card--active" : ""}`} onClick={() => props.onToggle(a.id)} style={{ opacity: a.health && !a.health.ok ? 0.7 : 1 }}>
+              <button key={a.id} className={`bclaude__card ${active ? "bclaude__card--active" : ""}`} onClick={() => props.onToggle(a.id)} disabled={!available} aria-disabled={!available} style={{ opacity: available ? 1 : 0.55 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
                   <span className="bclaude__chip-emoji mono" style={{ fontSize: 11, fontWeight: 600 }}>{a.displayName.slice(0, 2).toUpperCase()}</span>
                   <span className="bclaude__card-t" style={{ fontSize: 15 }}>{a.displayName}</span>
@@ -599,6 +692,7 @@ function ConvMenu(props: {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(props.conv.title);
+  const [confirmArchive, setConfirmArchive] = useState(false);
 
   // Un clic ailleurs referme le menu — sinon il reste ouvert en permanence
   // dès qu'on navigue.
@@ -660,15 +754,19 @@ function ConvMenu(props: {
               role="menuitem"
               onClick={(e) => {
                 e.stopPropagation();
-                setOpen(false);
-                if (window.confirm(`Archiver « ${props.conv.title} » ? Elle sort de la liste, rien n'est supprimé.`)) {
-                  props.onArchive?.(props.conv.id);
-                }
+                setConfirmArchive(true);
               }}
             >
               {/* Action destructive : icône ET libellé (P3 #47). */}
               <Archive size={13} aria-hidden="true" /> Archiver
             </button>
+          )}
+          {confirmArchive && (
+            <div className="bclaude__conv-confirm" role="group" aria-label={`Confirmer l'archivage de ${props.conv.title}`}>
+              <span>Retirer de la liste ?</span>
+              <button onClick={(e) => { e.stopPropagation(); props.onArchive?.(props.conv.id); setConfirmArchive(false); setOpen(false); }}>Confirmer</button>
+              <button onClick={(e) => { e.stopPropagation(); setConfirmArchive(false); }}>Annuler</button>
+            </div>
           )}
         </div>
       )}

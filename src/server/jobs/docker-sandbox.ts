@@ -28,9 +28,9 @@
 //     toucher Docker.
 
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -38,12 +38,38 @@ import {
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 
-import { makeWriteKey, setupSandboxGateway, type SandboxGatewayHandle } from "./sandbox_gateway.ts";
+import {
+  makeWriteKey,
+  setupSandboxGateway,
+  type CmdRunner,
+  type SandboxGatewayHandle,
+} from "./sandbox_gateway.ts";
+import {
+  acquireSandboxLifecycleLease,
+  initializeSandboxLifecycleRuntime,
+  SANDBOX_MANAGED_LABEL,
+  strictCleanupSandboxRun,
+  type SandboxLifecycleLease,
+} from "./sandbox_lifecycle.ts";
+import {
+  normalizeSpawnSyncResult,
+  type DockerCommandResult,
+  type DockerTransportUnknownKind,
+} from "./docker_transport.ts";
+import {
+  assertDedicatedRuntimeRoot,
+  importSealedWorkspace,
+  prepareSealedWorkspace,
+  SealedWorkspaceImportError,
+  type SealedWorkspaceArtifact,
+} from "./sealed_workspace.ts";
+import { dataPath } from "../data_root.ts";
 
 /** Profils de sandbox supportés. S1 = saas-test uniquement. */
 export type SandboxProfile = "saas-test" | "asset-render" | "hostile-cyber";
+const CAGE_AUTH_ENV_KEYS = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BOBY_AUTH_GATEWAY_TOKEN"]);
 
 /** Liste runtime des profils valides (pour validation des inputs externes). */
 const VALID_PROFILES: readonly SandboxProfile[] = [
@@ -57,6 +83,20 @@ export interface SandboxRunOptions {
   profile?: SandboxProfile;
   /** Chemin host du worktree à monter en RW dans le container. */
   worktreePath: string;
+  /** Mode du bind `/workspace` : écriture agent, lecture seule reviewer. */
+  workspaceMode?: "rw" | "ro";
+  /**
+   * Interne au runner : courier de patch d'un workspace RW scellé. Les appels
+   * produit ne le fournissent jamais eux-mêmes ; `runInSandbox` le crée dans
+   * une racine 0700 dédiée puis l'efface après import vérifié.
+   */
+  sealedWorkspace?: {
+    sourceArchivePath: string;
+    sourceArchiveSha256: string;
+    patchPath: string;
+    manifestPath: string;
+    baseSha: string;
+  };
   /** Commande à exécuter dans le container (binaire). */
   command: string;
   /** Args de la commande. */
@@ -81,6 +121,13 @@ export interface SandboxRunOptions {
   dockerBin?: string;
   /** Si true, n'utilise PAS sudo même si docker n'est accessible que via sudo. */
   noSudo?: boolean;
+  /** Refuse toute exécution si le daemon n'est pas explicitement rootless. */
+  requireRootless?: boolean;
+  /** Annulation coopérative : tue le container et le client Docker. */
+  signal?: AbortSignal;
+  /** Streaming borné vers l'appelant ; les buffers complets restent capés. */
+  onStdout?: (chunk: string) => void;
+  onStderr?: (chunk: string) => void;
   /**
    * UID:GID à utiliser pour `--user` dans le container. Par défaut, on
    * lit le owner du `worktreePath` côté host et on le passe au container
@@ -119,6 +166,12 @@ export interface SandboxRunOptions {
   network?: string;
   /** Label docker apposé sur la cage (GC par label de la topologie gateway). */
   label?: string;
+  /** Identité interne de la lease lifecycle ; jamais fournie par un caller. */
+  runtimeRunId?: string;
+  /** Owner persistant interne de l'instance Boby ; jamais fourni par un caller. */
+  runtimeOwnerId?: string;
+  /** Nom déterministe interne de la cage, lié à runtimeRunId. */
+  cageName?: string;
   /**
    * Câblage egress souverain (P0 brique 4). Si présent, runInSandbox monte la
    * topologie cage+gateway (cf sandbox_gateway.ts) : la cage tourne sur le réseau
@@ -130,8 +183,8 @@ export interface SandboxRunOptions {
     apiKey: string;
     /** Quota requêtes du gateway. Défaut 0 = illimité. */
     maxRequests?: number;
-    /** Base dir VISIBLE du daemon pour écrire le fichier-clé (PrivateTmp). */
-    keyDir?: string;
+    /** Racine dédiée, canonique et VISIBLE du daemon pour le fichier-clé. */
+    keyDir: string;
     /**
      * Provider de l'upstream : "anthropic" (défaut, claude → ANTHROPIC_BASE_URL,
      * x-api-key) ou "openai" (codex → OPENAI_BASE_URL, Bearer). Pilote les vars
@@ -144,11 +197,38 @@ export interface SandboxRunOptions {
 export interface SandboxRunResult {
   exitCode: number | null;
   signal: string | null;
+  error: Error | null;
   timedOut: boolean;
+  cancelled: boolean;
+  transportUnknown: boolean;
+  transportUnknownKind: DockerTransportUnknownKind | null;
   stdout: string;
   stderr: string;
   /** Commande Docker complète exécutée (utile pour audit/debug). */
   invocation: string;
+  /** Preuve issue du courier scellé ; undefined pour un workspace RO. */
+  workspaceChanged?: boolean;
+}
+
+/** Env minimal du client Docker : aucune clé fournisseur n'atteint son process. */
+export function dockerClientEnv(source?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (source === undefined) source = process.env;
+  return {
+    PATH: source.PATH ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    HOME: source.HOME ?? "/home/ubuntu",
+    ...(source.DOCKER_HOST ? { DOCKER_HOST: source.DOCKER_HOST } : {}),
+    ...(source.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: source.XDG_RUNTIME_DIR } : {}),
+  };
+}
+
+export function securityOptionsAreRootless(raw: string): boolean {
+  try {
+    const values = JSON.parse(raw);
+    return Array.isArray(values) && values.some((value) =>
+      value === "rootless" || value === "name=rootless");
+  } catch {
+    return false;
+  }
 }
 
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -242,15 +322,44 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
   const args: string[] = [
     "run",
     "--rm",
+    "--pull=never",
+    "--log-driver=none",
+    "--label", SANDBOX_MANAGED_LABEL,
     `--network=${network}`,
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
     "--read-only",
-    "--tmpfs", "/tmp:rw,size=64m,mode=1777",
+    "--tmpfs", "/tmp:rw,nosuid,nodev,exec,size=64m,nr_inodes=8000,mode=1777",
     `--memory=${mem}`,
+    `--memory-swap=${mem}`,
     `--cpus=${cpu}`,
     "--pids-limit=256",
+    // A 32 MiB incompressible blob needs a little more than 32 MiB as a loose
+    // Git object.  The logical result/file contract remains strictly 32 MiB.
+    "--ulimit=fsize=34603008:34603008",
   ];
+
+  if (opts.runtimeRunId !== undefined) {
+    if (!/^[a-f0-9]{32}$/.test(opts.runtimeRunId)) {
+      throw new Error("buildDockerArgs: runtimeRunId invalide");
+    }
+    args.push("--label", `boby.sandbox.run=${opts.runtimeRunId}`);
+  }
+  if (opts.runtimeOwnerId !== undefined) {
+    if (!/^[a-f0-9]{32}$/.test(opts.runtimeOwnerId)) {
+      throw new Error("buildDockerArgs: runtimeOwnerId invalide");
+    }
+    args.push(
+      "--label", `boby.sandbox.owner=${opts.runtimeOwnerId}`,
+      "--label", "boby.sandbox.kind=cage",
+    );
+  }
+  if (opts.cageName !== undefined) {
+    if (!/^boby-sbox-[a-f0-9]{32}$/.test(opts.cageName)) {
+      throw new Error("buildDockerArgs: cageName invalide");
+    }
+    args.push("--name", opts.cageName);
+  }
 
   // -i : garde stdin ouvert pour pouvoir y écrire le prompt (anti-fuite argv/audit).
   if (opts.stdin !== undefined) {
@@ -278,16 +387,71 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
     args.push("--user", userSpec);
   }
 
-  args.push(
-    "-v", `${worktreeAbs}:${WORKSPACE}:rw`,
-    "-w", WORKSPACE,
-  );
+  const workspaceMode = opts.workspaceMode ?? "rw";
+  if (workspaceMode !== "rw" && workspaceMode !== "ro") {
+    throw new Error(`buildDockerArgs: workspaceMode invalide "${String(workspaceMode)}"`);
+  }
+  if (workspaceMode === "rw" && userSpec !== "0:0") {
+    throw new Error("buildDockerArgs: superviseur RW exige le user rootless 0:0");
+  }
+  const sealed = opts.sealedWorkspace;
+  if (workspaceMode === "rw") {
+    if (!sealed || !/^[0-9a-f]{40,64}$/.test(sealed.baseSha) ||
+        !/^[0-9a-f]{64}$/.test(sealed.sourceArchiveSha256)) {
+      throw new Error("buildDockerArgs: workspace RW exige un courier scellé");
+    }
+    for (const outputPath of [sealed.sourceArchivePath, sealed.patchPath, sealed.manifestPath]) {
+      const outputInfo = lstatSync(outputPath);
+      if (resolve(outputPath) !== outputPath || !outputInfo.isFile() || outputInfo.isSymbolicLink()) {
+        throw new Error("buildDockerArgs: courier scellé invalide");
+      }
+    }
+    args.push(
+      "--cap-add=CHOWN",
+      "--cap-add=SETUID",
+      "--cap-add=SETGID",
+      "--cap-add=SETPCAP",
+      "--cap-add=KILL",
+      // sealed_workspace borne l'arbre à 25k nœuds logiques. 50k garde une
+      // marge dure pour .git, les temporaires et le travail courant de l'agent.
+      "--tmpfs", `${WORKSPACE}:rw,exec,nosuid,nodev,size=256m,nr_inodes=50000,mode=0755`,
+      // Baseline (jusqu'à 96 MiB) + objets résultat + patch temporaire vivent
+      // ensemble ici. 128 MiB/12k inodes est mathématiquement insuffisant à la
+      // frontière autorisée ; 256 MiB/50k couvre arbres+blobs sous le contrat
+      // structurel de 25k avec une marge fixe.
+      "--tmpfs", "/control:rw,nosuid,nodev,size=256m,nr_inodes=50000,mode=0700",
+      "-v", `${sealed.sourceArchivePath}:/run/boby-source.tar:ro`,
+      "-v", `${sealed.patchPath}:/run/boby-workspace.patch:rw`,
+      "-v", `${sealed.manifestPath}:/run/boby-workspace-manifest.json:rw`,
+      "-w", WORKSPACE,
+    );
+  } else {
+    if (sealed) throw new Error("buildDockerArgs: courier interdit en lecture seule");
+    args.push("-v", `${worktreeAbs}:${WORKSPACE}:ro`, "-w", WORKSPACE);
+  }
+
+  // Le worktree est RW, mais son pointeur `.git` doit rester immuable. Sans
+  // ce remount, un agent pouvait remplacer le fichier par un `gitdir:` vers
+  // un chemin hôte, puis faire suivre ce pointeur aux opérations Git post-run.
+  const dotGit = join(worktreeAbs, ".git");
+  if (workspaceMode === "ro") {
+    try {
+      if (statSync(dotGit).isFile()) {
+        args.push("-v", `${dotGit}:${WORKSPACE}/.git:ro`);
+      }
+    } catch {
+      // Un dossier normal `.git` reste couvert par le mount worktree. Les vrais
+      // worktrees Git ont un fichier ; l'executor vérifiera ce prérequis.
+    }
+  }
 
   // --- Mount du .git "vrai" pour git worktrees (audit Codex P2) -----------
   // Les worktrees Git ont un `.git` qui est un fichier "gitdir: /path/to/.git/worktrees/<id>".
   // Sans mount du dir parent, `git status` dans le container échoue car
   // le path absolu pointé par gitdir n'existe pas côté container.
-  const gitdirMount = resolveGitdirMount(opts.gitdirMount, worktreeAbs);
+  const gitdirMount = workspaceMode === "ro"
+    ? resolveGitdirMount(opts.gitdirMount, worktreeAbs)
+    : null;
   if (gitdirMount) {
     // Read-only volontairement : l'agent n'a pas à écrire dans le repo
     // principal. Si un commit est nécessaire, il sera fait côté host
@@ -307,11 +471,16 @@ export function buildDockerArgs(opts: SandboxRunOptions): string[] {
       if (/[\r\n\0]/.test(v)) {
         throw new Error(`buildDockerArgs: env value contient un caractère interdit pour "${k}"`);
       }
-      args.push("-e", `${k}=${v}`);
+      args.push("-e", CAGE_AUTH_ENV_KEYS.has(k) ? k : `${k}=${v}`);
     }
   }
 
-  args.push(image, opts.command, ...opts.args);
+  args.push(
+    image,
+    ...(workspaceMode === "rw" ? ["/usr/local/bin/boby-workspace-supervisor"] : []),
+    opts.command,
+    ...opts.args,
+  );
   return args;
 }
 
@@ -329,11 +498,18 @@ export interface DockerAvailability {
   reason?: string;
 }
 
-export function isDockerAvailable(opts: { noSudo?: boolean; dockerBin?: string } = {}): DockerAvailability {
+export function isDockerAvailable(opts?: {
+  noSudo?: boolean;
+  dockerBin?: string;
+  sourceEnv?: NodeJS.ProcessEnv;
+}): DockerAvailability {
+  if (opts === undefined) opts = {};
   const bin = opts.dockerBin ?? "docker";
+  const env = dockerClientEnv(opts.sourceEnv);
   const direct = spawnSync(bin, ["version", "--format", "{{.Server.Version}}"], {
     encoding: "utf8",
     timeout: 3000,
+    env,
   });
   if (direct.status === 0) {
     return { available: true, binary: bin, useSudo: false };
@@ -359,6 +535,7 @@ export function isDockerAvailable(opts: { noSudo?: boolean; dockerBin?: string }
   const viaSudo = spawnSync("sudo", ["-n", bin, "version", "--format", "{{.Server.Version}}"], {
     encoding: "utf8",
     timeout: 3000,
+    env,
   });
   if (viaSudo.status === 0) {
     return { available: true, binary: bin, useSudo: true };
@@ -369,6 +546,20 @@ export function isDockerAvailable(opts: { noSudo?: boolean; dockerBin?: string }
     useSudo: false,
     reason: viaSudo.stderr?.trim() || direct.stderr?.trim() || "docker daemon injoignable",
   };
+}
+
+export function isDockerRootless(opts?: { dockerBin?: string; sourceEnv?: NodeJS.ProcessEnv }): boolean {
+  if (opts === undefined) opts = {};
+  const bin = opts.dockerBin ?? "docker";
+  const result = spawnSync(bin, ["info", "--format", "{{json .SecurityOptions}}"], {
+    encoding: "utf8",
+    timeout: 5000,
+    env: dockerClientEnv(opts.sourceEnv),
+  });
+  if (result.status !== 0) return false;
+  let securityOptions = result.stdout;
+  if (securityOptions === undefined || securityOptions === null) securityOptions = "";
+  return securityOptionsAreRootless(securityOptions);
 }
 
 /**
@@ -384,163 +575,366 @@ export function isDockerAvailable(opts: { noSudo?: boolean; dockerBin?: string }
  * des codes agent typiques.
  */
 export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunResult> {
+  const initialAvailability = isDockerAvailable({
+    dockerBin: opts.dockerBin ?? "docker",
+    // Le relais exige le client direct : sudo filtre son environnement privé.
+    noSudo: opts.noSudo || Boolean(opts.egressGateway),
+    sourceEnv: process.env,
+  });
+  if (!initialAvailability.available) {
+    let unavailable = initialAvailability.reason;
+    if (unavailable === undefined || unavailable === null) unavailable = "raison inconnue";
+    throw new Error(`runInSandbox: Docker indisponible (${unavailable})`);
+  }
+  const trustedResultRoot = process.env.BOBY_SANDBOX_RESULT_DIR?.trim() ||
+    dataPath("sandbox-results");
+  const trustedKeyRoot = process.env.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
+    dataPath("sandbox-gw-tmp");
+  const trustedJournalRoot = process.env.BOBY_SANDBOX_RUNTIME_DIR?.trim() ||
+    dataPath("sandbox-runtime");
+  const initialized = await initializeSandboxLifecycleRuntime({
+    dockerBin: opts.dockerBin ?? "docker",
+    journalRoot: trustedJournalRoot,
+    keyRoot: trustedKeyRoot,
+    resultRoot: trustedResultRoot,
+  });
+  if (!initialized.clean) {
+    throw new Error(`runInSandbox: runtime indisponible (${initialized.reason ?? "réconciliation non prouvée"})`);
+  }
+  const lease = acquireSandboxLifecycleLease(opts.signal, {
+    journalRoot: trustedJournalRoot,
+    keyRoot: trustedKeyRoot,
+    resultRoot: trustedResultRoot,
+    worktreePath: opts.worktreePath,
+  });
+  try {
+    return await runInSandboxLeased({
+      ...opts,
+      signal: lease.signal,
+      runtimeRunId: lease.runId,
+      runtimeOwnerId: lease.ownerId,
+      cageName: `boby-sbox-${lease.runId}`,
+    }, lease);
+  } finally {
+    lease.release();
+  }
+}
+
+async function runInSandboxLeased(
+  opts: SandboxRunOptions,
+  lease: SandboxLifecycleLease,
+): Promise<SandboxRunResult> {
+  const trustedResultRoot = process.env.BOBY_SANDBOX_RESULT_DIR?.trim() ||
+    dataPath("sandbox-results");
+  const trustedKeyRoot = process.env.BOBY_SANDBOX_GATEWAY_KEY_DIR?.trim() ||
+    dataPath("sandbox-gw-tmp");
+  if (opts.signal?.aborted) {
+    throw new Error("runInSandbox: exécution annulée avant création de ressources Docker");
+  }
+  if (opts.sealedWorkspace) {
+    throw new Error("runInSandbox: courier scellé réservé au runtime de confiance");
+  }
   const dockerBin = opts.dockerBin ?? "docker";
   const availability = isDockerAvailable({
     dockerBin,
-    noSudo: opts.noSudo,
+    noSudo: opts.noSudo || Boolean(opts.egressGateway),
+    sourceEnv: process.env,
   });
   if (!availability.available) {
     throw new Error(
       `runInSandbox: Docker indisponible (${availability.reason ?? "raison inconnue"})`,
     );
   }
+  if (opts.requireRootless && (availability.useSudo || !isDockerRootless({ dockerBin, sourceEnv: process.env }))) {
+    throw new Error("runInSandbox: daemon Docker rootless requis");
+  }
 
-  // Câblage egress souverain (P0 brique 4) : monte la topologie cage+gateway si
-  // demandé. La cage tourne alors sur le réseau --internal et reçoit
-  // ANTHROPIC_BASE_URL→gateway + une clé FACTICE (token run) ; la vraie clé reste
-  // dans le sidecar. teardown garanti en `finally`.
   let gwHandle: SandboxGatewayHandle | null = null;
+  let sealedArtifact: SealedWorkspaceArtifact | null = null;
+  let dockerRunner: CmdRunner | null = null;
+  let resourcesProvenGone = false;
+  let localFilesProven = true;
+  let transportTainted = false;
   let effectiveOpts = opts;
-  if (opts.egressGateway) {
-    const provider = opts.egressGateway.provider ?? "anthropic";
-    // P0 (audit Codex) : le fichier-clé NE DOIT PAS atterrir sous le worktree
-    // (monté RW dans la cage), sinon la cage verrait la vraie clé.
-    if (opts.egressGateway.keyDir) {
-      assertKeyDirOutsideWorktree(opts.egressGateway.keyDir, opts.worktreePath);
-    }
-    gwHandle = setupSandboxGateway({
-      apiKey: opts.egressGateway.apiKey,
-      runId: randomBytes(8).toString("hex"),
-      maxRequests: opts.egressGateway.maxRequests,
-      provider,
-      deps: opts.egressGateway.keyDir ? { writeKey: makeWriteKey(opts.egressGateway.keyDir) } : undefined,
-    });
-    effectiveOpts = {
-      ...opts,
-      network: gwHandle.internalNetwork,
-      label: gwHandle.label,
-      // Env cage : strip provider-AGNOSTIQUE des credentials (jamais une vraie clé d'un
-      // provider quelconque dans la cage) + injection URL gateway + token factice selon
-      // le provider. Pure & testée — cf buildCageEnv.
-      env: buildCageEnv(provider, opts.env, gwHandle.baseUrl, gwHandle.runToken),
-    };
-  }
-
   try {
-  // cidfile : on récupère le container ID écrit par Docker au démarrage,
-  // pour pouvoir le `docker kill` au timeout. Sans ça, tuer le client
-  // local laisse le container en vie côté daemon (fuite ressources).
-  const cidDir = mkdtempSync(join(tmpdir(), "boby-sandbox-cid-"));
-  const cidPath = join(cidDir, "cid");
+    const clientEnv = dockerClientEnv(process.env);
+    const observeDockerCommand = (result: DockerCommandResult): DockerCommandResult => {
+      if (result.transportUnknown) {
+        transportTainted = true;
+        let taintKind = result.transportUnknownKind;
+        if (taintKind === undefined || taintKind === null) taintKind = "docker-command-unknown";
+        lease.taint({
+          kind: taintKind,
+          status: result.status,
+          signal: result.signal,
+          error: result.error?.message ?? null,
+        });
+      }
+      return result;
+    };
+    const rawDockerRunner = (_bin: string, args: string[], timeout?: number, gatewayToken?: string) => {
+      if (timeout === undefined) timeout = 15_000;
+      let command = dockerBin;
+      let commandArgs = args;
+      if (availability.useSudo) { command = "sudo"; commandArgs = ["-n", dockerBin, ...args]; }
+      const commandResult = spawnSync(command, commandArgs, {
+        encoding: "utf8",
+        timeout,
+        env: gatewayToken === undefined ? clientEnv : { ...clientEnv, BOBY_AUTH_GATEWAY_TOKEN: gatewayToken },
+      });
+      return normalizeSpawnSyncResult(commandResult);
+    };
+    lease.bindDaemon((args) => rawDockerRunner("docker", args));
+    dockerRunner = (_bin: string, args: string[], timeout?: number, gatewayToken?: string) => {
+      if (timeout === undefined) timeout = 15_000;
+      return observeDockerCommand(lease.runDockerCommand(
+        args,
+        (guardedArgs) => rawDockerRunner("docker", guardedArgs, timeout, gatewayToken),
+      ));
+    };
+    const workspaceMode = opts.workspaceMode ?? "rw";
+    if (workspaceMode === "rw") {
+      sealedArtifact = prepareSealedWorkspace(opts.worktreePath, trustedResultRoot, lease.runId);
+      effectiveOpts = {
+        ...effectiveOpts,
+        sealedWorkspace: {
+          sourceArchivePath: sealedArtifact.sourceArchivePath,
+          sourceArchiveSha256: sealedArtifact.sourceArchiveSha256,
+          patchPath: sealedArtifact.patchPath,
+          manifestPath: sealedArtifact.manifestPath,
+          baseSha: sealedArtifact.baseSha,
+        },
+        env: {
+          ...(effectiveOpts.env ?? {}),
+          BOBY_BASE_SHA: sealedArtifact.baseSha,
+          BOBY_SOURCE_SHA256: sealedArtifact.sourceArchiveSha256,
+        },
+      };
+    }
 
-  const dockerArgs = buildDockerArgs(effectiveOpts);
-  // Insère --cidfile juste après "run" pour rester en tête.
-  dockerArgs.splice(1, 0, "--cidfile", cidPath);
+    // Câblage egress souverain : la cage reçoit seulement un token factice ;
+    // la vraie clé reste dans le sidecar, hors des deux workspaces.
+    if (opts.egressGateway) {
+      const provider = opts.egressGateway.provider ?? "anthropic";
+      const canonicalKeyDir = assertKeyDirOutsideWorktree(
+        opts.egressGateway.keyDir,
+        opts.worktreePath,
+        trustedKeyRoot,
+      );
+      gwHandle = setupSandboxGateway({
+        apiKey: opts.egressGateway.apiKey,
+        runId: lease.runId,
+        ownerId: lease.ownerId,
+        runLabel: lease.runLabel,
+        maxRequests: opts.egressGateway.maxRequests,
+        provider,
+        deps: {
+          run: dockerRunner,
+          writeKey: makeWriteKey(canonicalKeyDir, lease.runId),
+        },
+      });
+      effectiveOpts = {
+        ...effectiveOpts,
+        network: gwHandle.internalNetwork,
+        label: gwHandle.label,
+        env: buildCageEnv(provider, effectiveOpts.env, gwHandle.baseUrl, gwHandle.runToken),
+      };
+    }
 
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    if (effectiveOpts.signal?.aborted) {
+      throw new Error("runInSandbox: exécution annulée avant lancement de la cage");
+    }
 
-  // Construction commande effective (avec ou sans sudo).
-  const execCmd = availability.useSudo ? "sudo" : dockerBin;
-  const execArgs = availability.useSudo ? ["-n", dockerBin, ...dockerArgs] : dockerArgs;
+    // cidfile : identifie la cage côté daemon afin que timeout/annulation tuent
+    // aussi le conteneur, pas seulement le client Docker local.
+    const cidDir = mkdtempSync(join(tmpdir(), "boby-sandbox-cid-"));
+    const cidPath = join(cidDir, "cid");
+    let result: SandboxRunResult;
+    try {
+      const dockerArgs = buildDockerArgs(effectiveOpts);
+      dockerArgs.splice(1, 0, "--cidfile", cidPath);
+      const timeoutMs = effectiveOpts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+      let execCmd = dockerBin;
+      let execArgs = dockerArgs;
+      if (availability.useSudo) { execCmd = "sudo"; execArgs = ["-n", dockerBin, ...dockerArgs]; }
+      const invocation = `${execCmd} ${execArgs.map(quoteArg).join(" ")}`;
+      // Seules ces valeurs d'auth sont transmises au client Docker. Les autres
+      // variables de cage ne doivent pas modifier l'environnement du client hôte.
+      const cageClientEnv = dockerClientEnv(process.env);
+      for (const key of CAGE_AUTH_ENV_KEYS) {
+        const value = effectiveOpts.env?.[key];
+        if (value !== undefined) cageClientEnv[key] = value;
+      }
 
-  const invocation = `${execCmd} ${execArgs.map(quoteArg).join(" ")}`;
+      let cancellationRequested = false;
+      let executionTimedOut = false;
+      const observation = await lease.runDockerCommandAsync(dockerArgs, () =>
+        new Promise((resolvePromise) => {
+        const child = spawn(execCmd, execArgs, {
+          stdio: [effectiveOpts.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+          detached: true,
+          env: cageClientEnv,
+        });
+        if (effectiveOpts.stdin !== undefined && child.stdin) {
+          child.stdin.on("error", () => { /* EPIPE : container déjà fermé */ });
+          try {
+            child.stdin.write(effectiveOpts.stdin);
+            child.stdin.end();
+          } catch {
+            /* container déjà fermé */
+          }
+        }
+        let stdout = "";
+        let stderr = "";
+        let resolved = false;
+        let stopRequested = false;
+        const escalationTimers: NodeJS.Timeout[] = [];
 
-  const result = await new Promise<SandboxRunResult>((resolvePromise) => {
-    const child = spawn(execCmd, execArgs, {
-      stdio: [effectiveOpts.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
-      detached: true,
-    });
-    if (effectiveOpts.stdin !== undefined && child.stdin) {
-      // Écrit le prompt sur stdin puis ferme (claude -p sans arg lit stdin).
-      // Listener 'error' OBLIGATOIRE avant write : si le container ferme stdin
-      // (exit immédiat), un EPIPE async sans listener crasherait le process (Codex P2).
-      child.stdin.on("error", () => { /* EPIPE : container a fermé stdin, on ignore */ });
+        const killGroup = (signal: "SIGTERM" | "SIGKILL") => {
+          try {
+            if (child.pid !== undefined) process.kill(-child.pid, signal);
+          } catch {
+            /* déjà mort */
+          }
+        };
+        const killContainer = (signal: "SIGTERM" | "SIGKILL") => {
+          let cid = "";
+          try { cid = readFileSync(cidPath, "utf8").trim(); } catch { /* pas encore créé */ }
+          if (!cid) return;
+          dockerRunner!("docker", ["kill", `--signal=${signal}`, cid], 3000);
+        };
+        const stopContainerFirst = () => {
+          if (stopRequested) return;
+          stopRequested = true;
+          killContainer("SIGTERM");
+          escalationTimers.push(setTimeout(() => {
+            if (!resolved) {
+              killContainer("SIGKILL");
+              // Le client Docker garde une seconde pour observer la mort et
+              // rendre un status connu. Le tuer est le dernier recours : son
+              // signal taint alors la lease, donc aucun faux succès ne sort.
+              escalationTimers.push(setTimeout(() => {
+                if (!resolved) killGroup("SIGKILL");
+              }, 1000));
+            }
+          }, 1000));
+        };
+        const abortRun = () => {
+          cancellationRequested = true;
+          stopContainerFirst();
+        };
+        if (effectiveOpts.signal !== undefined && effectiveOpts.signal.aborted) abortRun();
+        else effectiveOpts.signal?.addEventListener("abort", abortRun, { once: true });
+
+        const timer: NodeJS.Timeout = setTimeout(() => {
+          executionTimedOut = true;
+          stopContainerFirst();
+        }, timeoutMs);
+
+        const finish = (partial: {
+          exitCode: number | null;
+          signal: NodeJS.Signals | string | null;
+          error: Error | null;
+          timedOut: boolean;
+          stdout: string;
+          stderr: string;
+        }) => {
+          if (resolved) return;
+          resolved = true;
+          clearTimeout(timer);
+          for (const escalationTimer of escalationTimers) clearTimeout(escalationTimer);
+          effectiveOpts.signal?.removeEventListener("abort", abortRun);
+          resolvePromise({
+            status: partial.exitCode,
+            signal: partial.signal,
+            error: partial.error,
+            stdout: partial.stdout,
+            stderr: partial.stderr,
+          });
+        };
+        child.stdout?.on("data", (chunk: Buffer) => {
+          const text = chunk.toString("utf8");
+          stdout += text;
+          if (stdout.length > MEM_CAP) stdout = stdout.slice(-STDOUT_CAP);
+          try { effectiveOpts.onStdout?.(text); } catch { /* observateur seulement */ }
+        });
+        child.stderr?.on("data", (chunk: Buffer) => {
+          const text = chunk.toString("utf8");
+          stderr += text;
+          if (stderr.length > MEM_CAP) stderr = stderr.slice(-STDOUT_CAP);
+          try { effectiveOpts.onStderr?.(text); } catch { /* observateur seulement */ }
+        });
+        child.on("error", (err) => {
+          stderr += `\n[docker-sandbox] spawn error: ${(err as Error).message}\n`;
+          finish({ exitCode: null, signal: null, error: err as Error, timedOut: executionTimedOut, stdout, stderr });
+        });
+        child.on("exit", (code, signal) => {
+          finish({ exitCode: code, signal, error: null, timedOut: executionTimedOut, stdout, stderr });
+        });
+        }),
+      );
+      observeDockerCommand(observation);
+      result = {
+        exitCode: observation.status,
+        signal: observation.signal,
+        error: observation.error,
+        timedOut: executionTimedOut,
+        cancelled: cancellationRequested,
+        stdout: observation.stdout,
+        stderr: observation.stderr,
+        invocation,
+        transportUnknown: observation.transportUnknown,
+        transportUnknownKind: observation.transportUnknownKind,
+      };
+    } finally {
+      rmSync(cidDir, { recursive: true, force: true });
+    }
+
+    // Le courier n'est importé qu'après extinction de la cage ET preuve de
+    // teardown du gateway. Une erreur de teardown signifie zéro écriture hôte.
+    strictCleanupSandboxRun(lease.runId, lease.ownerId, (args) => dockerRunner!("docker", args));
+    resourcesProvenGone = true;
+    if (gwHandle) {
+      gwHandle.teardown();
+      gwHandle = null;
+    }
+    if (effectiveOpts.signal?.aborted) result = { ...result, cancelled: true };
+    if (sealedArtifact && sandboxResultMayImport(result)) {
       try {
-        child.stdin.write(effectiveOpts.stdin);
-        child.stdin.end();
-      } catch {
-        /* le container peut avoir déjà fermé stdin */
+        const imported = importSealedWorkspace(sealedArtifact, opts.worktreePath, 0);
+        result = { ...result, workspaceChanged: imported.changed };
+      } catch (error) {
+        if (!(error instanceof SealedWorkspaceImportError) || !error.rollbackProven) {
+          localFilesProven = false;
+        }
+        throw error;
       }
     }
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    let resolved = false;
-
-    const killGroup = (signal: "SIGTERM" | "SIGKILL") => {
-      try {
-        if (child.pid !== undefined) {
-          process.kill(-child.pid, signal);
-        }
-      } catch {
-        /* déjà mort */
-      }
-    };
-
-    /** Tue le container Docker via son CID si cidfile a été écrit. */
-    const killContainer = (signal: "SIGTERM" | "SIGKILL") => {
-      let cid: string | null = null;
-      try {
-        cid = readFileSync(cidPath, "utf8").trim();
-      } catch {
-        /* cidfile pas encore écrit → pas de container à tuer */
-      }
-      if (!cid) return;
-      const killArgs = availability.useSudo
-        ? ["-n", dockerBin, "kill", `--signal=${signal}`, cid]
-        : ["kill", `--signal=${signal}`, cid];
-      const killBin = availability.useSudo ? "sudo" : dockerBin;
-      spawnSync(killBin, killArgs, { timeout: 3000 });
-    };
-
-    const timer: NodeJS.Timeout = setTimeout(() => {
-      timedOut = true;
-      // Tue le container côté daemon ET le client local (process group).
-      killContainer("SIGTERM");
-      killGroup("SIGTERM");
-      setTimeout(() => {
-        if (!resolved) {
-          killContainer("SIGKILL");
-          killGroup("SIGKILL");
-        }
-      }, 1000);
-    }, timeoutMs);
-
-    const finish = (result: Omit<SandboxRunResult, "invocation">) => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timer);
-      resolvePromise({ ...result, invocation });
-    };
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-      if (stdout.length > MEM_CAP) stdout = stdout.slice(-STDOUT_CAP);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-      if (stderr.length > MEM_CAP) stderr = stderr.slice(-STDOUT_CAP);
-    });
-    child.on("error", (err) => {
-      stderr += `\n[docker-sandbox] spawn error: ${(err as Error).message}\n`;
-      finish({ exitCode: null, signal: null, timedOut, stdout, stderr });
-    });
-    child.on("exit", (code, signal) => {
-      finish({ exitCode: code, signal, timedOut, stdout, stderr });
-    });
-  });
-
-  // Cleanup du cidDir (best-effort, jamais throw).
-  try {
-    rmSync(cidDir, { recursive: true, force: true });
-  } catch {
-    /* ignore */
-  }
-  return result;
+    return result;
   } finally {
-    // Teardown garanti de la topologie gateway (réseaux + sidecar + fichier-clé).
-    try { gwHandle?.teardown(); } catch { /* best-effort */ }
+    if (dockerRunner && !resourcesProvenGone) {
+      strictCleanupSandboxRun(lease.runId, lease.ownerId, (args) => dockerRunner!("docker", args));
+      resourcesProvenGone = true;
+    }
+    if (resourcesProvenGone && gwHandle) {
+      gwHandle.teardown();
+      gwHandle = null;
+    }
+    if (resourcesProvenGone && !gwHandle && localFilesProven && !transportTainted) {
+      sealedArtifact?.cleanup();
+      lease.markClean();
+    }
   }
+}
+
+/** Un résultat ambigu ne peut jamais franchir la frontière d'import hôte. */
+export function sandboxResultMayImport(result: SandboxRunResult): boolean {
+  return result.exitCode === 0 &&
+    result.signal === null &&
+    result.error === null &&
+    !result.timedOut &&
+    !result.cancelled &&
+    !result.transportUnknown;
 }
 
 /**
@@ -596,14 +990,30 @@ export function buildCageEnv(
   return out;
 }
 
-export function assertKeyDirOutsideWorktree(keyDir: string, worktreePath: string): void {
-  const wtReal = realpathSync(resolve(worktreePath));
-  const kd = resolve(keyDir);
-  const kdReal = existsSync(kd) ? realpathSync(kd) : kd;
-  if (kdReal === wtReal || kdReal.startsWith(wtReal + sep)) {
-    throw new Error(
-      "egressGateway.keyDir ne doit pas être sous le worktree (la cage y verrait la vraie clé)",
-    );
+/**
+ * Valide le répertoire de clés AVANT toute création de fichier.
+ *
+ * `keyDir` doit être exactement la racine dédiée configurée. Les deux chemins
+ * sont canonisés depuis leur ancêtre existant le plus profond : cela ferme les
+ * alias `/tmp` et les symlinks placés dans un parent d'un dossier encore absent.
+ * La racine dédiée est en outre interdite sous n'importe quelle racine de
+ * worktrees connue, pas seulement sous le worktree du run courant.
+ *
+ * Retourne le chemin canonique à transmettre à `makeWriteKey` afin que la
+ * création suivante ne réutilise jamais l'alias lexical contrôlé.
+ */
+export function assertKeyDirOutsideWorktree(
+  keyDir: string,
+  worktreePath: string,
+  trustedKeyRoot?: string,
+): string {
+  if (trustedKeyRoot === undefined) trustedKeyRoot = keyDir;
+  try {
+    return assertDedicatedRuntimeRoot(keyDir, worktreePath, trustedKeyRoot);
+  } catch (error) {
+    let message = String(error);
+    if (error instanceof Error) message = error.message;
+    throw new Error(`egressGateway.keyDir refusé : ${message}`);
   }
 }
 
@@ -675,6 +1085,7 @@ export interface SpawnResultLike {
   timedOut: boolean;
   stdout: string;
   stderr: string;
+  workspaceChanged?: boolean;
 }
 
 export function toSpawnResult(r: SandboxRunResult): SpawnResultLike {
@@ -684,85 +1095,6 @@ export function toSpawnResult(r: SandboxRunResult): SpawnResultLike {
     timedOut: r.timedOut,
     stdout: r.stdout,
     stderr: r.stderr,
-  };
-}
-
-/**
- * Helper pour l'agent runner : transforme une commande "directe" agent
- * (ex: { command: "claude", args: ["-p", "..."] }) en une commande
- * équivalente exécutée via `docker run ...` dans la sandbox.
- *
- * Usage attendu dans `agentBuilder` :
- *
- *   const inner = { command: "claude", args: ["-p", intent], timeoutMs };
- *   if (sandboxEnabled) {
- *     return wrapAgentForSandbox(inner, { worktreePath, profile: "saas-test" });
- *   }
- *   return inner;
- *
- * Retourne le shape { command, args, timeoutMs, env } compatible avec
- * `runAgent` (cf `./runner.ts`). L'agent runner croit lancer "docker",
- * ce qui est bien ce qu'on veut (toute l'isolation est dans Docker).
- *
- * IMPORTANT : `runAgent` exécute la commande retournée avec `cwd =
- * worktreePath`, mais ce cwd ne change rien pour `docker run` côté
- * host. Le bind-mount à /workspace dans le container est piloté par
- * les flags Docker, pas par cwd.
- */
-export interface WrapForSandboxOptions {
-  /** Chemin host du worktree (sera bind-mounté à /workspace dans le container). */
-  worktreePath: string;
-  /** Profil sandbox. Default "saas-test". */
-  profile?: SandboxProfile;
-  /** Image override (utile pour tests / staging). */
-  imageTag?: string;
-  /** Cap mémoire ("1g" par défaut). */
-  memoryLimit?: string;
-  /** Cap CPU ("1" par défaut). */
-  cpuLimit?: string;
-  /** Force l'utilisation de sudo devant docker (le runner doit accepter). */
-  useSudo?: boolean;
-}
-
-export interface WrappedAgentCommand {
-  command: string;
-  args: string[];
-  timeoutMs?: number;
-  env?: Record<string, string>;
-}
-
-export function wrapAgentForSandbox(
-  inner: {
-    command: string;
-    args: readonly string[];
-    timeoutMs?: number;
-    env?: Record<string, string>;
-  },
-  sandboxOpts: WrapForSandboxOptions,
-): WrappedAgentCommand {
-  const dockerArgs = buildDockerArgs({
-    worktreePath: sandboxOpts.worktreePath,
-    profile: sandboxOpts.profile,
-    imageTag: sandboxOpts.imageTag,
-    memoryLimit: sandboxOpts.memoryLimit,
-    cpuLimit: sandboxOpts.cpuLimit,
-    env: inner.env,
-    command: inner.command,
-    args: inner.args,
-  });
-  if (sandboxOpts.useSudo) {
-    return {
-      command: "sudo",
-      args: ["-n", "docker", ...dockerArgs],
-      timeoutMs: inner.timeoutMs,
-      // env volontairement absent : le runner host n'a pas besoin d'env
-      // perso, et tout ce qu'on voulait passer à l'agent est déjà
-      // baked dans buildDockerArgs via les flags -e.
-    };
-  }
-  return {
-    command: "docker",
-    args: dockerArgs,
-    timeoutMs: inner.timeoutMs,
+    workspaceChanged: r.workspaceChanged,
   };
 }

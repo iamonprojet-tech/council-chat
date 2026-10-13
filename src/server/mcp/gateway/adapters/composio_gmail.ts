@@ -19,6 +19,7 @@
 // pas les checks de safety, sauf l'admin-deny qui est un hard-coded refusal.
 
 import type { ToolAdapter, ToolSpec, ToolCallResult } from "../types.ts";
+import { validateComposioMcpUrl } from "./composio_security.ts";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -54,6 +55,12 @@ const WRITE_TOOLS = new Set([
   "GMAIL_CREATE_LABEL",
   "GMAIL_FORWARD_MESSAGE",
 ]);
+
+function isAdminTool(remoteName: string): boolean {
+  const upper = remoteName.toUpperCase();
+  if (ADMIN_DENIED_TOOLS.has(upper)) return true;
+  return upper.split("_").some((token) => ["DELETE", "TRASH", "PURGE"].includes(token));
+}
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -138,13 +145,12 @@ function normalizeAliasArgs(srcUpper: string, args: Record<string, unknown>): Re
 
 function scopesForTool(remoteName: string): string[] {
   const upper = remoteName.toUpperCase();
-  if (ADMIN_DENIED_TOOLS.has(upper)) return ["gmail:admin"];
+  if (isAdminTool(upper)) return ["gmail:admin"];
   if (READ_TOOLS.has(upper)) return ["gmail:read"];
   if (WRITE_TOOLS.has(upper)) return ["gmail:read", "gmail:write"];
   // Fallback heuristique sur tokens du nom : DELETE/TRASH → admin,
   // SEND/CREATE/MODIFY/REPLY/FORWARD → write, sinon read.
   const tokens = upper.split("_");
-  if (tokens.some((t) => t === "DELETE" || t === "TRASH" || t === "PURGE")) return ["gmail:admin"];
   if (tokens.some((t) => ["SEND", "CREATE", "MODIFY", "REPLY", "FORWARD", "UPDATE", "MOVE"].includes(t))) {
     return ["gmail:read", "gmail:write"];
   }
@@ -163,20 +169,16 @@ export class ComposioGmailAdapter implements ToolAdapter {
     const rawUrl = process.env.COMPOSIO_GMAIL_MCP_URL ?? null;
     if (!rawUrl) return { url: null, apiKey: null };
     // Composio v3 exige user_id OU connected_account_id en query string.
-    let url = rawUrl;
-    try {
-      const u = new URL(rawUrl);
-      const hasUser = u.searchParams.has("user_id") || u.searchParams.has("connected_account_id");
-      if (!hasUser) {
-        const userId = process.env.COMPOSIO_GMAIL_USER_ID;
-        const accId = process.env.COMPOSIO_GMAIL_CONNECTED_ACCOUNT_ID;
-        if (accId) u.searchParams.set("connected_account_id", accId);
-        else if (userId) u.searchParams.set("user_id", userId);
-        url = u.toString();
-      }
-    } catch { /* keep rawUrl as-is, server returnera error explicite */ }
+    const u = new URL(validateComposioMcpUrl(rawUrl));
+    const hasUser = u.searchParams.has("user_id") || u.searchParams.has("connected_account_id");
+    if (!hasUser) {
+      const userId = process.env.COMPOSIO_GMAIL_USER_ID;
+      const accId = process.env.COMPOSIO_GMAIL_CONNECTED_ACCOUNT_ID;
+      if (accId) u.searchParams.set("connected_account_id", accId);
+      else if (userId) u.searchParams.set("user_id", userId);
+    }
     return {
-      url,
+      url: u.toString(),
       apiKey: process.env.COMPOSIO_API_KEY ?? null,
     };
   }
@@ -196,14 +198,13 @@ export class ComposioGmailAdapter implements ToolAdapter {
       if (this.apiKey) headers["x-api-key"] = this.apiKey;
       const res = await fetch(this.url, {
         method: "POST",
+        redirect: "error",
         headers,
         body: JSON.stringify(req),
         signal: controller.signal,
       });
-      clearTimeout(t);
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(`composio HTTP ${res.status}: ${text.slice(0, 200)}`);
+        throw new Error(`composio HTTP ${res.status}`);
       }
       const ct = (res.headers.get("content-type") ?? "").toLowerCase();
       if (ct.includes("text/event-stream")) {
@@ -214,8 +215,9 @@ export class ComposioGmailAdapter implements ToolAdapter {
       }
       return await res.json() as JsonRpcResponse;
     } catch (err) {
-      clearTimeout(t);
       throw err instanceof Error ? err : new Error(String(err));
+    } finally {
+      clearTimeout(t);
     }
   }
 
@@ -227,11 +229,24 @@ export class ComposioGmailAdapter implements ToolAdapter {
     };
   }
 
+  private fail(error: string): { ok: false; error: string } {
+    this.connected = false;
+    this.url = null;
+    this.apiKey = null;
+    this.toolsCache = [];
+    return { ok: false, error };
+  }
+
   async connect(_config: Record<string, unknown> = {}): Promise<{ ok: boolean; error?: string }> {
-    const cfg = this.resolveConfig();
+    await this.dispose();
+    let cfg: { url: string | null; apiKey: string | null };
+    try {
+      cfg = this.resolveConfig();
+    } catch (err) {
+      return this.fail(`invalid COMPOSIO_GMAIL_MCP_URL: ${(err as Error).message}`);
+    }
     if (!cfg.url) {
-      this.connected = false;
-      return { ok: false, error: "COMPOSIO_GMAIL_MCP_URL missing in environment" };
+      return this.fail("COMPOSIO_GMAIL_MCP_URL missing in environment");
     }
     this.url = cfg.url;
     this.apiKey = cfg.apiKey;
@@ -243,7 +258,7 @@ export class ComposioGmailAdapter implements ToolAdapter {
         clientInfo: { name: "boby-mcp-gateway", version: "0.95.0" },
       });
       if (init.error) {
-        return { ok: false, error: `initialize failed: ${init.error.message}` };
+        return this.fail(`initialize failed: ${init.error.message}`);
       }
       // Notification "initialized" (best effort, ignore failure).
       // Timeout court (5s) pour éviter de bloquer connect() si Composio
@@ -254,6 +269,7 @@ export class ComposioGmailAdapter implements ToolAdapter {
         try {
           await fetch(this.url, {
             method: "POST",
+            redirect: "error",
             headers: { "content-type": "application/json", ...(this.apiKey ? { "x-api-key": this.apiKey } : {}) },
             body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
             signal: notifController.signal,
@@ -265,20 +281,25 @@ export class ComposioGmailAdapter implements ToolAdapter {
 
       const listResp = await this.post("tools/list");
       if (listResp.error) {
-        return { ok: false, error: `tools/list failed: ${listResp.error.message}` };
+        return this.fail(`tools/list failed: ${listResp.error.message}`);
       }
-      const result = listResp.result as ToolsListResult;
-      this.toolsCache = (result.tools ?? []).map((t) => this.mapToolToSpec(t));
+      const result = listResp.result as ToolsListResult | undefined;
+      if (!Array.isArray(result?.tools)) return this.fail("tools/list failed: malformed tools array");
+      const safeTools = result.tools
+        .filter((tool) => typeof tool?.name === "string" && tool.name.trim().length > 0)
+        .filter((tool) => !isAdminTool(tool.name))
+        .map((tool) => this.mapToolToSpec(tool));
+      if (safeTools.length === 0) return this.fail("tools/list failed: no callable safe tool");
+      this.toolsCache = safeTools;
       this.connected = true;
       return { ok: true };
     } catch (err) {
-      this.connected = false;
-      return { ok: false, error: `connect exception: ${(err as Error).message}` };
+      return this.fail(`connect exception: ${(err as Error).message}`);
     }
   }
 
   listTools(): ToolSpec[] {
-    const base = this.toolsCache.length > 0 ? this.toolsCache : this.defaultToolsHint();
+    const base = this.connected ? this.toolsCache : this.defaultToolsHint();
     return withAliases(base);
   }
 
@@ -303,7 +324,7 @@ export class ComposioGmailAdapter implements ToolAdapter {
     if (!this.connected) return { ok: false, error: "gmail adapter not connected" };
     const rawName = tool.startsWith("gmail.") ? tool.slice("gmail.".length) : tool;
     const rawUpper = rawName.toUpperCase();
-    if (ADMIN_DENIED_TOOLS.has(rawUpper)) {
+    if (isAdminTool(rawUpper)) {
       return {
         ok: false,
         error: `tool ${rawName} is in ADMIN_DENIED_TOOLS — requires explicit per-call confirmation (TBD)`,
@@ -324,7 +345,7 @@ export class ComposioGmailAdapter implements ToolAdapter {
       }
       return { ok: true, data: result };
     } catch (err) {
-      return { ok: false, error: `tools/call failed: ${(err as Error).message}` };
+      return this.fail(`tools/call failed: ${(err as Error).message}`);
     }
   }
 

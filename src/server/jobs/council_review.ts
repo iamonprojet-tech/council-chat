@@ -93,6 +93,7 @@ export function availableReviewers(exists: (p: string) => boolean = existsSync):
     kimi: process.env.BOBY_KIMI_BIN ?? "/home/ubuntu/.local/bin/kimi",
   };
   return ALL_AGENTS.filter((a) => {
+    if (getSetting(`killswitch:${a}`) === "1") return false;
     try {
       return exists(bins[a]);
     } catch {

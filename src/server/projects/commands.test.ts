@@ -156,3 +156,18 @@ describe("runProjectCommand — câblage sandbox (DI mock)", () => {
     assert.equal(r.signal, "SIGTERM");
   });
 });
+
+
+it("propagation du signal, du journal et de l'export au runner sous la garde existante", async () => {
+  const project = await makeProject("build-propagation");
+  const controller = new AbortController();
+  const onStdout = () => {}; const onStderr = () => {};
+  const result = await runProjectCommand({ project, commandKey: "npm.build", writeEnabledOverride: true,
+    signal: controller.signal, onStdout, onStderr, verificationInput: true, staticArtifact: true,
+    sandboxRunner: async (input) => {
+      assert.equal(input.signal, controller.signal); assert.equal(input.onStdout, onStdout); assert.equal(input.onStderr, onStderr);
+      assert.equal(input.verificationInput, true); assert.equal(input.staticArtifact, true);
+      return { ok: false, cancelled: true, exitCode: 0, signal: null, timedOut: false, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, durationMs: 1, contentIdentity: "identity" };
+    } });
+  assert.equal(result.cancelled, true); assert.equal(result.contentIdentity, "identity"); assert.equal(result.ok, false);
+});

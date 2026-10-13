@@ -17,6 +17,12 @@ import {
   setServerStateForConv,
 } from "./gateway.ts";
 import type { McpServerId } from "./types.ts";
+import { checkRateLimit, policyVerdict } from "./policy.ts";
+import { getEntry } from "./tools_registry.ts";
+import { enforceToolConfirmGate } from "./tool_confirm_gate.ts";
+import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "../external/kill_switch.ts";
+import { getConvServerState } from "./state.ts";
+import { safetyVerdict } from "./safety.ts";
 
 // Dérivé de listKnownServers() (source de vérité runtime : adaptateurs built-in
 // + serveurs MCP externes ready) plutôt qu'une liste codée en dur. La liste en
@@ -43,6 +49,9 @@ export function registerMcpGatewayRoutes(app: FastifyInstance): void {
     const serverName = b.server ?? b.adapter;
     if (!isMcpServerId(serverName)) {
       return reply.code(400).send({ ok: false, error: "server invalide" });
+    }
+    if (String(serverName).startsWith("mcp:") && !mcpExternalRoutesEnabled()) {
+      return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
     }
     const convId = (typeof b.conv_id === "string" && b.conv_id) || (typeof b.convId === "string" && b.convId) || undefined;
     const r = await connectServer(serverName, b.config ?? {}, convId);
@@ -74,6 +83,9 @@ export function registerMcpGatewayRoutes(app: FastifyInstance): void {
     if (!isMcpServerId(b.server)) {
       return reply.code(400).send({ ok: false, error: "server invalide" });
     }
+    if (String(b.server).startsWith("mcp:") && !mcpExternalRoutesEnabled()) {
+      return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
+    }
     const patch: { enabled?: boolean; grantedScopes?: string[] } = {};
     if (typeof b.enabled === "boolean") patch.enabled = b.enabled;
     if (Array.isArray(b.grantedScopes)) {
@@ -89,6 +101,7 @@ export function registerMcpGatewayRoutes(app: FastifyInstance): void {
       tool?: unknown;
       args?: Record<string, unknown>;
       conversationId?: string;
+      confirm_id?: unknown;
     };
     if (!isMcpServerId(b.server)) {
       return reply.code(400).send({ ok: false, error: "server invalide" });
@@ -98,6 +111,63 @@ export function registerMcpGatewayRoutes(app: FastifyInstance): void {
     }
     if (typeof b.conversationId !== "string" || b.conversationId.length === 0) {
       return reply.code(400).send({ ok: false, error: "conversationId requis" });
+    }
+    if (String(b.server).startsWith("mcp:") && !mcpExternalRoutesEnabled()) {
+      return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
+    }
+    const userHeader = req.headers["x-boby-user"];
+    const user_id = typeof userHeader === "string" && userHeader.length > 0 ? userHeader : "bibi";
+    const agentHeader = req.headers["x-boby-agent"];
+    const agent_id = typeof agentHeader === "string" && agentHeader.length > 0 ? agentHeader : "human";
+    const policy = policyVerdict({ user_id, agent_id }, b.tool);
+    if (!policy.allow) {
+      return reply.code(403).send({
+        ok: false,
+        error: `policy: ${policy.reason}`,
+        requires_confirm: policy.requires_confirm,
+      });
+    }
+    const rl = checkRateLimit(user_id, b.tool);
+    if (!rl.allow) {
+      return reply.code(429).send({
+        ok: false,
+        error: `rate limit exceeded (${rl.calls_in_window}/min)`,
+      });
+    }
+    // `policyVerdict` ci-dessus porte déjà la frontière « visible ET appelable » :
+    // une entrée absente ou non installée n'a pas pu franchir ce point.
+    const entry = getEntry(b.tool)!;
+    // Toutes les gardes non mutantes passent AVANT la consommation de la
+    // confirmation single-use. callTool les rejoue juste avant le dispatch.
+    const state = getConvServerState(b.conversationId, b.server);
+    const safety = safetyVerdict({
+      server: b.server,
+      tool: b.tool,
+      args: b.args ?? {},
+      conversationId: b.conversationId,
+    }, {
+      serverEnabledForConv: state.enabled,
+      grantedScopes: state.grantedScopes,
+      requiredScopes: entry.required_scopes,
+    });
+    if (!safety.allow) {
+      return reply.code(403).send({
+        ok: false,
+        error: `denied: ${safety.reason}`,
+        safety: { allow: false, reason: safety.reason },
+      });
+    }
+    const gate = enforceToolConfirmGate({
+      user_id,
+      agent_id,
+      tool_id: b.tool,
+      server: b.server,
+      conversationId: b.conversationId,
+      args: b.args ?? {},
+      confirm_id: typeof b.confirm_id === "string" ? b.confirm_id : undefined,
+    });
+    if (gate.kind === "halt") {
+      return reply.code(gate.status).send(gate.body);
     }
     const result = await callTool({
       server: b.server,

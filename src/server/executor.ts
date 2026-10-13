@@ -14,7 +14,7 @@
 //    JAMAIS de --yolo, JAMAIS de bypass de sandbox.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import {
   consumeAndCreateRun,
   finishRunAttempt,
@@ -38,32 +38,35 @@ import { buildExecutorPrompt, validateWorkOrder, type WorkOrder } from "./workor
 import {
   autoCommitWorktree,
   captureDiff,
-  captureHeadSha,
   captureDiffStats,
+  captureHeadSha,
   cleanupSandboxWorktree,
   createSandboxWorktree,
   listChangedFiles,
   mergeSandboxWorktree,
+  preflightSandboxProject,
 } from "./sandbox/git_sandbox.ts";
 import type { SandboxBranch } from "./sandbox/types.ts";
+import {
+  preflightExecutorCage,
+  runExecutorInCage,
+  type ExecutorCagePreflight,
+  type ExecutorCageRunOptions,
+} from "./sandbox/executor_cage.ts";
+
+export { buildExecutorPrompt } from "./workorder.ts";
 
 const CLAUDE = process.env.CLAUDE_CLI || "claude";
 const CODEX = process.env.CODEX_CLI || "codex";
 // Même épinglage que connectors/codex-cli.ts : sans `-c model=…`, l'executor
 // suivrait ~/.codex/config.toml, et l'UI (WorkOrderPanel) annoncerait un modèle
 // qui n'est pas forcément celui qui a écrit le patch.
-const CODEX_MODEL = process.env.CODEX_CLI_MODEL || "gpt-5.6-sol";
-// Défaut "agy" (Antigravity CLI) — fix audit : aligné sur connectors/gemini-cli.ts
-// après la migration 2026-06-24 (Google a déprécié `gemini` pour les comptes
-// individuels). L'ancien défaut "gemini" cassait l'executor si GEMINI_CLI absent.
-const GEMINI = process.env.GEMINI_CLI || "agy";
+const CODEX_MODEL = process.env.CODEX_CLI_MODEL || "gpt-6-astra";
 const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
-const HOST_EXECUTOR_PROD_OVERRIDE = "BOBY_EXECUTOR_ALLOW_HOST_IN_PROD";
-
 const now = (): string => new Date().toISOString();
 
 export function isHostExecutorAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.NODE_ENV !== "production" || env[HOST_EXECUTOR_PROD_OVERRIDE] === "1";
+  return env.NODE_ENV === "development" || env.NODE_ENV === "test";
 }
 
 /**
@@ -83,6 +86,11 @@ export function resolveIsolation(
   return env.NODE_ENV === "production" ? "sandbox" : "host";
 }
 
+/** Chemin unique que la revue read-only est autorisée à inspecter. */
+export function verificationPath(wo: Pick<WorkOrder, "project_path">, sandboxPath: string | null): string {
+  return sandboxPath ?? wo.project_path;
+}
+
 /** État sérialisé dans `executor_runs.sandbox_json`. */
 export interface SandboxRunState {
   branch: SandboxBranch;
@@ -93,6 +101,8 @@ export interface SandboxRunState {
   files: string[];
   decidedAt: string | null;
   decision: "applied" | "discarded" | null;
+  quarantined?: boolean;
+  quarantineReason?: string | null;
 }
 
 export interface ExecutorSpawnCommand {
@@ -133,10 +143,113 @@ function parseRoots(raw: string | null | undefined): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Enveloppe de CONFINEMENT des racines de l'executor.
+ *
+ * L'allowlist `executor_allowed_roots` est modifiable à chaud par
+ * `POST /api/settings/allowed-root`. Le correctif du 2026-08-21 a fermé les
+ * contournements de validation de cette route, mais rien n'empêchait encore une
+ * racine validée de désigner n'importe quel dossier de la machine : l'état sain
+ * du jour (`/home/ubuntu/council-chat`, une seule racine) ne tenait qu'à
+ * l'usage, pas à une règle.
+ *
+ * `BOBY_ALLOWED_ROOTS_CONFINEMENT` — posée dans Doppler, donc hors de portée
+ * d'une route — énumère les seuls sous-arbres à l'intérieur desquels une racine
+ * peut vivre. Toute racine, quelle que soit sa provenance (env ou réglage en
+ * base), est filtrée par cette enveloppe AVANT d'accorder quoi que ce soit.
+ *
+ * Séparateur `:` ou saut de ligne, comme `parseRoots` : une seule convention de
+ * tokenisation dans tout le fichier.
+ */
+export interface Confinement {
+  /** Sous-arbres admissibles, canoniques (symlinks résolus). */
+  racines: string[];
+  /** Entrées écartées et leur motif — c'est ce que lit le refus de démarrage. */
+  refus: { entree: string; motif: string }[];
+}
+
+export function lireConfinement(
+  brut: string | undefined = process.env.BOBY_ALLOWED_ROOTS_CONFINEMENT,
+): Confinement {
+  const racines: string[] = [];
+  const refus: { entree: string; motif: string }[] = [];
+  for (const entree of parseRoots(brut)) {
+    if (!isAbsolute(entree)) {
+      refus.push({ entree, motif: "chemin relatif" });
+      continue;
+    }
+    // Normalisation LEXICALE d'abord : `/srv/boby/` et `/srv/./boby` désignent
+    // le même dossier que `/srv/boby` sans qu'aucun lien ne soit en jeu.
+    // Comparer l'entrée brute au résultat de `realpath` les prendrait pour des
+    // liens et les refuserait — avec, en production, un refus de démarrer sur un
+    // simple slash final, et un motif trompeur pour le diagnostiquer.
+    const normalise = resolve(entree);
+    const canonique = realPath(normalise);
+    if (canonique === null) {
+      refus.push({ entree, motif: "chemin inexistant" });
+      continue;
+    }
+    if (canonique !== normalise) {
+      // L'enveloppe est relue à CHAQUE contrôle d'autorisation. Si une entrée
+      // passe par un lien symbolique, il suffit de re-pointer ce lien après le
+      // démarrage pour redéfinir l'enveloppe vers un autre sous-arbre — sans
+      // toucher à la variable protégée, donc sans que rien ne le signale.
+      // L'invariant de boot ne garantirait alors plus rien une seconde après.
+      // On exige donc que l'entrée soit DÉJÀ canonique : `realpath` résolvant
+      // toute la chaîne, cette égalité interdit aussi un lien sur un parent.
+      refus.push({ entree, motif: `lien symbolique interdit (résout vers ${canonique})` });
+      continue;
+    }
+    if (canonique === sep) {
+      // Confiner à « / », c'est ne pas confiner : autant dire que l'enveloppe
+      // est absente, mais en le disant au lieu de le laisser croire.
+      refus.push({ entree, motif: "la racine du système ne confine rien" });
+      continue;
+    }
+    if (!racines.includes(canonique)) racines.push(canonique);
+  }
+  return { racines, refus };
+}
+
+/**
+ * Vrai si `root` (résolu) est le sous-arbre confiné lui-même ou un de ses
+ * descendants. Un ANCÊTRE est refusé : confiner à `/home/ubuntu/council-chat`
+ * puis autoriser `/home/ubuntu` rendrait l'enveloppe décorative.
+ */
+export function racineConfinee(root: string, confinement: string[]): boolean {
+  const cible = realPath(root);
+  if (cible === null) return false;
+  return confinement.some((c) => cible === c || cible.startsWith(c + sep));
+}
+
+/**
+ * Vrai si l'enveloppe est DÉCLARÉE, quelle que soit la validité de son contenu.
+ *
+ * La distinction est la clé du sens de la panne. « Absente » veut dire « pas
+ * configurée » : c'est le cas des tests et du dev, où l'on garde le comportement
+ * d'avant. « Déclarée mais inexploitable » veut dire « configuration cassée » —
+ * la variable existe, donc quelqu'un a voulu confiner, mais plus rien n'est
+ * résoluble. Le second cas doit fermer, pas ouvrir : sinon il suffirait que le
+ * dossier de l'enveloppe disparaisse EN COURS D'EXÉCUTION pour que l'allowlist
+ * se rouvre en silence, alors même que l'invariant de démarrage était passé.
+ */
+function enveloppeDeclaree(): boolean {
+  return parseRoots(process.env.BOBY_ALLOWED_ROOTS_CONFINEMENT).length > 0;
+}
+
 export function allowedRoots(): string[] {
   const fromEnv = parseRoots(process.env.EXECUTOR_ALLOWED_ROOTS);
   const fromSettings = parseRoots(getSetting("executor_allowed_roots"));
-  return [...new Set([...fromEnv, ...fromSettings])];
+  const brutes = [...new Set([...fromEnv, ...fromSettings])];
+  const confinement = lireConfinement().racines;
+  if (confinement.length === 0) {
+    // Déclarée mais plus rien de résoluble : FERMÉ. `index.ts` refuse de
+    // démarrer en production dans cet état, mais l'état peut apparaître APRÈS
+    // le démarrage — un dossier d'enveloppe supprimé, un montage tombé.
+    if (enveloppeDeclaree()) return [];
+    return brutes;
+  }
+  return brutes.filter((r) => racineConfinee(r, confinement));
 }
 
 // Vérification croisée automatique après exécution (activée par défaut).
@@ -148,7 +261,29 @@ export function setAutoVerify(on: boolean): void {
   setSetting("auto_verify", on ? "1" : "0");
 }
 
+/**
+ * Motif de refus d'une racine par l'enveloppe de confinement, ou `null` si elle
+ * est admissible. Séparé d'`addAllowedRoot` pour que la route puisse REFUSER en
+ * expliquant, au lieu d'accepter une racine que `allowedRoots()` filtrerait
+ * ensuite en silence — une allowlist qui accepte puis ignore est pire qu'un
+ * refus franc.
+ */
+export function motifRefusConfinement(path: string): string | null {
+  const confinement = lireConfinement().racines;
+  if (confinement.length === 0) {
+    // Même asymétrie que dans `allowedRoots` : non déclarée = rien à refuser ;
+    // déclarée et inexploitable = tout est refusé, plutôt que tout accepté.
+    return enveloppeDeclaree()
+      ? "enveloppe de confinement déclarée mais inexploitable : aucune racine n'est admissible"
+      : null;
+  }
+  if (racineConfinee(path, confinement)) return null;
+  return `hors de l'enveloppe de confinement (${confinement.join(", ")})`;
+}
+
 export function addAllowedRoot(path: string): void {
+  const motif = motifRefusConfinement(path);
+  if (motif !== null) throw new Error(`racine refusée : ${motif}`);
   const current = parseRoots(getSetting("executor_allowed_roots"));
   const next = [...new Set([...current, resolve(path)])];
   setSetting("executor_allowed_roots", next.join("\n"));
@@ -231,6 +366,17 @@ export function seedAllowedRootsAtBoot(cwd: string = process.cwd()): string[] {
   if (allowedRoots().length > 0) return [];
   const root = realPath(cwd);
   if (!root) return [];
+  // L'amorçage est une COMMODITÉ, jamais une fatalité. `addAllowedRoot` lève
+  // désormais quand la racine sort de l'enveloppe de confinement ; appelé au
+  // boot, ce throw remonterait en `uncaughtException` et abattrait le service
+  // — mesuré le 2026-08-22 sur `index_boot_agent.test.ts`. Si le dossier
+  // d'exécution est hors enveloppe, on ne sème rien et on le DIT, plutôt que de
+  // refuser de démarrer pour une opération qui n'ouvre aucune capacité.
+  const motif = motifRefusConfinement(root);
+  if (motif !== null) {
+    insertAuditEvent("executor.allowlist.seed_refuse", "system", { motif });
+    return [];
+  }
   addAllowedRoot(root);
   insertAuditEvent("executor.allowlist.seed", "system", { path: root });
   return [root];
@@ -258,12 +404,23 @@ export function isPathAllowed(projectPath: string): boolean {
 // --- Registre des exécutions en cours --------------------------------------
 interface ActiveRun {
   run: ExecutorRun;
-  child: ChildProcess;
+  cancel: () => void;
 }
 const activeRuns = new Map<string, ActiveRun>();
+let executionAdmissionsOpen = true;
 
 export function getActiveRunCount(): number {
   return activeRuns.size;
+}
+
+export function closeExecutionAdmissions(): void {
+  executionAdmissionsOpen = false;
+}
+
+export async function awaitActiveRunsDrain(): Promise<void> {
+  while (activeRuns.size > 0) {
+    await new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 10));
+  }
 }
 
 /**
@@ -271,15 +428,13 @@ export function getActiveRunCount(): number {
  * laisser de processus orphelins après un arrêt du serveur (audit Codex v0.2.1).
  */
 export function killAllActiveRuns(): void {
-  for (const { child } of activeRuns.values()) {
-    killTree(child.pid);
-  }
+  for (const { cancel } of activeRuns.values()) cancel();
 }
 
 export function cancelExecution(runId: string): { ok: boolean; error?: string } {
   const active = activeRuns.get(runId);
   if (!active) return { ok: false, error: "Aucune exécution active pour ce run." };
-  killTree(active.child.pid);
+  active.cancel();
   log("executor", { run: runId, cancelled: true });
   insertAuditEvent("executor.run.cancel", "user", { runId });
   return { ok: true };
@@ -310,6 +465,9 @@ export function decideSandboxRun(
 ): { ok: boolean; error?: string } {
   const run = getRun(runId);
   if (!run) return { ok: false, error: "Run introuvable." };
+  if (activeRuns.has(runId)) {
+    return { ok: false, error: "La contre-revue isolée est encore en cours." };
+  }
   if (run.status !== "review") {
     return { ok: false, error: `Ce run n'attend pas de décision (statut : ${run.status}).` };
   }
@@ -340,8 +498,17 @@ export function decideSandboxRun(
       insertAuditEvent("executor.sandbox.apply_failed", "user", { runId, error: r.error });
       return { ok: false, error: r.error ?? "Merge refusé." };
     }
+    if (r.error) {
+      insertAuditEvent("executor.sandbox.apply_cleanup_pending", "user", { runId, error: r.error });
+    }
   } else {
-    cleanupSandboxWorktree(run.project_path, state.branch);
+    const cleanup = cleanupSandboxWorktree(run.project_path, state.branch, state.headSha ?? state.branch.baseSha);
+    if (!cleanup.cleaned) {
+      insertAuditEvent("executor.sandbox.discard_cleanup_failed", "user", { runId, error: cleanup.error });
+      let cleanupError = cleanup.error;
+      if (cleanupError === undefined || cleanupError === null) cleanupError = "Nettoyage sandbox non prouvé.";
+      return { ok: false, error: cleanupError };
+    }
   }
 
   updateRun(runId, {
@@ -393,6 +560,15 @@ export interface StartResult {
   error?: string;
 }
 
+/** Injection interne réservée aux tests : aucune route ne relaie ces valeurs. */
+export interface ExecutorInternalDeps {
+  preflightCage?: (
+    executor: WorkOrder["executor"],
+    options: { autoReview: boolean },
+  ) => ExecutorCagePreflight | Promise<ExecutorCagePreflight>;
+  runCage?: (options: ExecutorCageRunOptions) => ReturnType<typeof runExecutorInCage>;
+}
+
 /**
  * Démarre l'exécution d'un work order approuvé. L'exécutant est celui
  * inscrit dans le work order approuvé (aucun override après approbation).
@@ -400,7 +576,14 @@ export interface StartResult {
 export async function startExecution(
   workOrderId: string,
   emit: Emit,
+  internalDeps: ExecutorInternalDeps = {},
 ): Promise<StartResult> {
+  if ((internalDeps.preflightCage || internalDeps.runCage) && process.env.NODE_ENV !== "test") {
+    throw new Error("Injection executor interne interdite hors tests.");
+  }
+  if (!executionAdmissionsOpen) {
+    return { ok: false, error: "Runtime en arrêt de sécurité : nouvelle exécution refusée." };
+  }
   const row = getWorkOrder(workOrderId);
   if (!row) return { ok: false, error: "Work order introuvable." };
   if (row.status !== "approved") {
@@ -443,16 +626,47 @@ export async function startExecution(
       workOrderId,
       executor: wo.executor,
       project_path: wo.project_path,
-      override: HOST_EXECUTOR_PROD_OVERRIDE,
     });
     return {
       ok: false,
       error:
         "Exécution directe sur l'hôte désactivée en production. Choisis " +
-        "l'exécution « Sandbox » (worktree isolé, diff soumis à ton " +
-        `approbation), ou définis ${HOST_EXECUTOR_PROD_OVERRIDE}=1 pour un ` +
-        "override explicite.",
+        "l'exécution « Cage rootless » (Docker isolé, diff soumis à ton " +
+        "approbation). Aucun override hôte n'est accepté hors développement ou test.",
     };
+  }
+
+  const autoReview = autoVerifyEnabled();
+  if (isolation === "sandbox") {
+    const cage = internalDeps.preflightCage
+      ? await internalDeps.preflightCage(wo.executor, { autoReview })
+      : await preflightExecutorCage(wo.executor, { autoReview });
+    if (!cage.ok) {
+      insertAuditEvent("security.executor_cage_blocked", "system", {
+        workOrderId,
+        executor: wo.executor,
+        codes: cage.probes.map((probe) => probe.code),
+      });
+      return {
+        ok: false,
+        error: `Cage WorkOrder indisponible avant consommation de l'approbation : ${cage.error}`,
+      };
+    }
+    try {
+      preflightSandboxProject(wo.project_path);
+    } catch (error) {
+      insertAuditEvent("security.executor_cage_blocked", "system", {
+        workOrderId,
+        executor: wo.executor,
+        codes: ["project_preflight_failed"],
+      });
+      return {
+        ok: false,
+        error:
+          "Cage WorkOrder indisponible avant consommation de l'approbation : " +
+          `préflight Git refusé (${error instanceof Error ? error.message : String(error)})`,
+      };
+    }
   }
 
   // Anti-double-exécution : un seul run par work order et par dossier réel.
@@ -488,7 +702,7 @@ export async function startExecution(
   log("executor", { run: run.id, executor: wo.executor, path: wo.project_path });
   emit({ type: "executor.status", runId: run.id, status: "queued", exitCode: null });
 
-  void execute(run, wo, emit, isolation); // asynchrone : les logs arrivent via emit
+  void execute(run, wo, emit, autoReview, isolation, internalDeps); // asynchrone : les logs arrivent via emit
   return { ok: true, run };
 }
 
@@ -496,128 +710,84 @@ async function execute(
   run: ExecutorRun,
   wo: WorkOrder,
   emit: Emit,
-  isolation: "host" | "sandbox" = "host",
+  autoReview: boolean,
+  isolation: "host" | "sandbox",
+  internalDeps: ExecutorInternalDeps,
 ): Promise<void> {
   updateRun(run.id, { status: "running", started_at: now() });
   emit({ type: "executor.status", runId: run.id, status: "running", exitCode: null });
 
   const logLines: string[] = [];
+  let agentLogBytes = 0;
+  let agentLogTruncated = false;
+  const AGENT_LOG_BUDGET = 512 * 1024;
+  const LOG_LINE_CAP = 8 * 1024;
   // Redaction AVANT diffusion WS et écriture JSONL — sorties d'agent
   // peuvent contenir des secrets d'env ou de fichiers lus.
   const emitLog = (stream: "stdout" | "stderr" | "sys", line: string): void => {
-    const safe = redactText(line);
+    if (stream !== "sys") {
+      if (agentLogBytes >= AGENT_LOG_BUDGET) {
+        if (!agentLogTruncated) {
+          agentLogTruncated = true;
+          emitLog("sys", "Sortie agent tronquée après 512 Kio (budget mémoire/journal atteint). ");
+        }
+        return;
+      }
+      agentLogBytes += Buffer.byteLength(line, "utf8");
+    }
+    const clipped = line.length > LOG_LINE_CAP
+      ? `${line.slice(0, LOG_LINE_CAP)}\n[… ligne tronquée …]`
+      : line;
+    const safe = redactText(clipped);
     emit({ type: "executor.log", runId: run.id, stream, line: safe });
     log("executor", { run: run.id, stream, line: safe });
     logLines.push(safe);
+    if (logLines.length > 240) logLines.shift();
   };
-  // Isolation sandbox : l'agent ne voit qu'un worktree jetable dérivé de HEAD.
-  // Le worktree principal de Bibi n'est jamais touché — ni pendant le run, ni
-  // si le run échoue, ni si le diff est refusé.
+
   let sandbox: SandboxBranch | null = null;
   let cwd = wo.project_path;
+  let cageController: AbortController | null = null;
   if (isolation === "sandbox") {
     try {
       sandbox = createSandboxWorktree(wo.project_path, run.work_order_id);
       cwd = sandbox.worktreePath;
       updateRun(run.id, {
         sandbox_json: JSON.stringify({
-          branch: sandbox, headSha: null, diff: "", truncated: false,
+          branch: sandbox,
+          headSha: null,
+          diff: "",
+          truncated: false,
           stats: { additions: 0, deletions: 0, filesChanged: 0 },
-          files: [], decidedAt: null, decision: null,
+          files: [],
+          decidedAt: null,
+          decision: null,
         } satisfies SandboxRunState),
       });
-      emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
-    } catch (err) {
-      emitLog("sys", `Sandbox impossible : ${String(err)}`);
+      cageController = new AbortController();
+      const controller = cageController;
+      activeRuns.set(run.id, {
+        run,
+        cancel: () => controller.abort(new Error("annulation WorkOrder")),
+      });
+    } catch (error) {
+      emitLog("sys", `Sandbox impossible : ${String(error)}`);
       updateRun(run.id, { status: "error", finished_at: now() });
       emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
       return;
     }
   }
 
-  emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
-
-  const prompt = buildExecutorPrompt(wo);
-  const isClaude = wo.executor === "claude-code";
-  const isGemini = wo.executor === "gemini";
-  let cmd: string;
-  let args: string[];
-  let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex | typeof ENV_PROFILES.gemini;
-  if (isClaude) {
-    cmd = CLAUDE;
-    args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
-    envProfile = ENV_PROFILES.claude;
-  } else if (isGemini) {
-    cmd = GEMINI;
-    // --approval-mode auto_edit : auto-approuve UNIQUEMENT les outils
-    // d'édition (write/replace), pas le shell arbitraire. Équivalent
-    // sémantique du --permission-mode acceptEdits de claude.
-    // --skip-trust : autorise le CLI à opérer dans le cwd sans prompt
-    // de trust (le cwd est déjà validé par l'allowlist isPathAllowed).
-    // TERM=dumb / NO_COLOR / CI=1 dans l'env pour éviter les séquences
-    // ANSI parasites (voir gemini-cli.ts pour la justification).
-    args = ["--approval-mode", "auto_edit", "--skip-trust", "-o", "text", "-p", prompt];
-    envProfile = ENV_PROFILES.gemini;
-  } else {
-    cmd = CODEX;
-    // Prompt via STDIN (pas en argument positionnel) — fix audit F5 : un prompt
-    // positionnel après les flags peut, selon le parseur, être interprété comme
-    // un flag s'il commence par "--". `codex exec` sans positionnel lit stdin.
-    // Claude fait déjà ça ; gemini passe par `-p <val>` (consommé, donc sûr).
-    // `-C` DOIT valoir `cwd`, pas `wo.project_path` : ce flag redéfinit le
-    // dossier de travail de codex et écrasait donc le worktree sandbox — en
-    // isolation sandbox, l'agent écrivait droit dans le dépôt principal, avant
-    // toute approbation (cross-review Codex, défaut critique).
-    args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
-       "--skip-git-repo-check", "-C", cwd, "--color", "never"];
-    envProfile = ENV_PROFILES.codex;
-  }
-  // codex lit aussi son prompt sur stdin (comme claude) → arg-injection éliminée.
-  const promptViaStdin = isClaude || (!isClaude && !isGemini);
-
-  // Env scoppé : claude voit ANTHROPIC_/CLAUDE_, codex voit OPENAI_/CODEX_,
-  // gemini voit GEMINI_/GOOGLE_. Pas de fuite croisée entre fournisseurs.
-  const execEnv = safeEnv(envProfile);
-  if (isGemini) {
-    // Désactive les séquences ANSI / warnings 256-color du CLI gemini.
-    execEnv.TERM = "dumb";
-    execEnv.NO_COLOR = "1";
-    execEnv.CI = "1";
-  }
-  const spawnCommand = buildExecutorSpawnCommand(cmd, args);
-  let child: ChildProcess;
+  let activeRegistered = isolation === "sandbox";
   try {
-    child = spawn(spawnCommand.cmd, spawnCommand.args, {
-      cwd,
-      env: execEnv,
-      detached: true,
-    });
-  } catch (err) {
-    emitLog("sys", `Échec du lancement : ${String(err)}`);
-    updateRun(run.id, { status: "error", finished_at: now() });
-    emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
-    return;
-  }
-  activeRuns.set(run.id, { run, child });
-  if (spawnCommand.sleepProtected) {
-    emitLog("sys", "Sleep protection active (caffeinate).");
-  }
+    if (sandbox) emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
+    emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
 
-  // v0.2.0b : enregistrement d'une tentative + heartbeat toutes les 5s.
-  // Un kill -9 du Node coupe le heartbeat → reconciliation au prochain boot.
-  const attempt = insertRunAttempt(run.id, child.pid ?? 0);
-  const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
-  heartbeat.unref();
-
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    emitLog("sys", `Délai dépassé (${EXEC_TIMEOUT_MS} ms) — arrêt forcé.`);
-    killTree(child.pid);
-  }, EXEC_TIMEOUT_MS);
-
+  // Le prompt doit désigner le même cwd que le processus.
+  const prompt = buildExecutorPrompt(wo, isolation === "sandbox" ? "/workspace" : cwd);
+  const isClaude = wo.executor === "claude-code";
   const buffers = { stdout: "", stderr: "" };
-  const pump = (stream: "stdout" | "stderr") => (data: Buffer): void => {
+  const pump = (stream: "stdout" | "stderr") => (data: Buffer | string): void => {
     buffers[stream] += data.toString();
     let nl: number;
     while ((nl = buffers[stream].indexOf("\n")) >= 0) {
@@ -626,92 +796,234 @@ async function execute(
       const line = isClaude && stream === "stdout" ? formatClaudeLine(raw) : raw;
       if (line && line.trim()) emitLog(stream, line);
     }
+    if (buffers[stream].length > LOG_LINE_CAP) {
+      emitLog(stream, `${buffers[stream].slice(0, LOG_LINE_CAP)}\n[… flux sans retour ligne tronqué …]`);
+      buffers[stream] = "";
+    }
   };
-  child.stdout?.on("data", pump("stdout"));
-  child.stderr?.on("data", pump("stderr"));
-  if (promptViaStdin) child.stdin?.end(prompt);
-  else child.stdin?.end();
+  let code: number | null = null;
+  let timedOut = false;
+  let cancelled = false;
+  let cageFailed = false;
+  let attempt: ReturnType<typeof insertRunAttempt>;
 
-  const code: number | null = await new Promise((res) => {
-    child.on("error", (err) => {
-      emitLog("sys", `Erreur processus : ${String(err)}`);
-      res(null);
+  if (sandbox && cageController) {
+    attempt = insertRunAttempt(run.id, 0);
+    const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
+    heartbeat.unref();
+    let sawStdout = false;
+    let sawStderr = false;
+    try {
+      const result = await (internalDeps.runCage ?? runExecutorInCage)({
+        executor: wo.executor,
+        workOrderId: run.work_order_id,
+        worktreePath: sandbox.worktreePath,
+        intent: prompt,
+        kind: "agent",
+        timeoutMs: EXEC_TIMEOUT_MS,
+        signal: cageController.signal,
+        onStdout: (chunk) => { sawStdout = true; pump("stdout")(chunk); },
+        onStderr: (chunk) => { sawStderr = true; pump("stderr")(chunk); },
+      });
+      code = result.exitCode;
+      timedOut = result.timedOut;
+      cancelled = result.cancelled;
+      cageFailed = result.error !== null || result.signal !== null || result.transportUnknown;
+      if (!sawStdout && result.stdout) pump("stdout")(result.stdout);
+      if (!sawStderr && result.stderr) pump("stderr")(result.stderr);
+      if (result.error) emitLog("sys", `Erreur cage : ${result.error.message}`);
+    } catch (error) {
+      cageFailed = true;
+      emitLog("sys", `Échec de la cage : ${String(error)}`);
+    } finally {
+      clearInterval(heartbeat);
+    }
+  } else {
+    let cmd: string;
+    let args: string[];
+    let envProfile: typeof ENV_PROFILES.claude | typeof ENV_PROFILES.codex;
+    if (isClaude) {
+      cmd = CLAUDE;
+      args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose"];
+      envProfile = ENV_PROFILES.claude;
+    } else {
+      cmd = CODEX;
+      args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
+        "--skip-git-repo-check", "-C", cwd, "--color", "never"];
+      envProfile = ENV_PROFILES.codex;
+    }
+    const execEnv = safeEnv(envProfile);
+    const spawnCommand = buildExecutorSpawnCommand(cmd, args);
+    const child: ChildProcess = spawn(
+      spawnCommand.cmd,
+      spawnCommand.args,
+      { cwd, env: execEnv, detached: true },
+    );
+    activeRuns.set(run.id, { run, cancel: () => killTree(child.pid) });
+    activeRegistered = true;
+    if (spawnCommand.sleepProtected) emitLog("sys", "Sleep protection active (caffeinate).");
+    attempt = insertRunAttempt(run.id, child.pid ?? 0);
+    const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
+    heartbeat.unref();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      emitLog("sys", `Délai dépassé (${EXEC_TIMEOUT_MS} ms) — arrêt forcé.`);
+      killTree(child.pid);
+    }, EXEC_TIMEOUT_MS);
+    child.stdout?.on("data", pump("stdout"));
+    child.stderr?.on("data", pump("stderr"));
+    child.stdin?.end(prompt);
+    code = await new Promise((res) => {
+      child.on("error", (err) => {
+        emitLog("sys", `Erreur processus : ${String(err)}`);
+        res(null);
+      });
+      child.on("close", res);
     });
-    child.on("close", (c) => {
-      for (const s of ["stdout", "stderr"] as const) {
-        if (buffers[s].trim()) emitLog(s, buffers[s]);
-      }
-      res(c);
-    });
-  });
+    clearTimeout(timer);
+    clearInterval(heartbeat);
+  }
 
-  clearTimeout(timer);
-  clearInterval(heartbeat);
-  activeRuns.delete(run.id);
-  let status: "done" | "error" | "review" = !timedOut && code === 0 ? "done" : "error";
+  for (const stream of ["stdout", "stderr"] as const) {
+    if (buffers[stream].trim()) emitLog(stream, buffers[stream]);
+  }
+  let status: "done" | "error" | "review" =
+    !cageFailed && !timedOut && !cancelled && code === 0 ? "done" : "error";
+  let sandboxReviewPath: string | null = null;
 
-  // Capture du résultat sandbox AVANT de figer le statut : un run en échec peut
-  // avoir produit un travail partiel qui mérite d'être vu. Rien n'est fusionné
-  // ici — c'est Bibi qui tranche (cf `decideSandboxRun`).
   if (sandbox) {
     try {
-      // `autoCommitWorktree` renvoie null quand il n'y a RIEN à committer —
-      // ce qui arrive aussi quand l'agent a commité lui-même. Sans ce repli, on
-      // stockait headSha=null, et `decideSandboxRun` passait alors
-      // expectedHeadSha=undefined : la garde TOCTOU du merge sautait
-      // silencieusement (cross-review Codex).
-      const headSha =
-        autoCommitWorktree(sandbox, `sandbox: ${wo.goal}`) ??
-        captureHeadSha(sandbox.worktreePath);
-      const { diff, truncated } = captureDiff(sandbox.worktreePath, sandbox.baseSha);
-      const stats = captureDiffStats(sandbox.worktreePath, sandbox.baseSha);
-      const files = listChangedFiles(sandbox.worktreePath, sandbox.baseSha);
-      if (files.length === 0) {
-        // Aucun changement : rien à réviser, et garder le worktree ne ferait
-        // qu'accumuler des dossiers morts sous data/sandboxes/.
-        cleanupSandboxWorktree(wo.project_path, sandbox);
-        emitLog("sys", "Sandbox : aucun changement produit, worktree nettoyé.");
+      if (status === "error") {
+        const cleanup = cleanupSandboxWorktree(wo.project_path, sandbox, sandbox.baseSha);
+        if (!cleanup.cleaned) throw new Error(cleanup.error ?? "nettoyage sandbox non prouvé");
         updateRun(run.id, { sandbox_json: null });
+        emitLog("sys", "Sandbox : résultat non fiable rejeté, worktree nettoyé.");
       } else {
-        status = "review";
-        updateRun(run.id, {
-          sandbox_json: JSON.stringify({
-            branch: { ...sandbox, headSha },
-            headSha, diff, truncated, stats, files,
-            decidedAt: null, decision: null,
-          } satisfies SandboxRunState),
-        });
-        emitLog(
-          "sys",
-          `Sandbox : ${stats.filesChanged} fichier(s), +${stats.additions}/-${stats.deletions} — ` +
-            "en attente de ta décision (appliquer ou jeter).",
-        );
+        const headSha = autoCommitWorktree(sandbox, `sandbox: ${wo.goal}`) ??
+          captureHeadSha(sandbox.worktreePath);
+        const { diff, truncated } = captureDiff(sandbox.worktreePath, sandbox.baseSha);
+        const stats = captureDiffStats(sandbox.worktreePath, sandbox.baseSha);
+        const files = listChangedFiles(sandbox.worktreePath, sandbox.baseSha);
+        if (files.length === 0) {
+          const cleanup = cleanupSandboxWorktree(wo.project_path, sandbox, headSha ?? sandbox.baseSha);
+          if (!cleanup.cleaned) throw new Error(cleanup.error ?? "nettoyage sandbox non prouvé");
+          updateRun(run.id, { sandbox_json: null });
+          emitLog("sys", "Sandbox : aucun changement produit, worktree nettoyé.");
+        } else {
+          status = "review";
+          sandboxReviewPath = sandbox.worktreePath;
+          updateRun(run.id, {
+            sandbox_json: JSON.stringify({
+              branch: { ...sandbox, headSha },
+              headSha,
+              diff,
+              truncated,
+              stats,
+              files,
+              decidedAt: null,
+              decision: null,
+            } satisfies SandboxRunState),
+          });
+          emitLog(
+            "sys",
+            `Sandbox : ${stats.filesChanged} fichier(s), +${stats.additions}/-${stats.deletions} — ` +
+              "en attente de ta décision (appliquer ou jeter).",
+          );
+        }
       }
-    } catch (err) {
-      emitLog("sys", `Sandbox : capture du diff impossible — ${String(err)}`);
+    } catch (error) {
+      const reason = redactText(error instanceof Error ? error.message : String(error));
+      const cleanup = cleanupSandboxWorktree(
+        wo.project_path,
+        sandbox,
+        sandbox.headSha ?? sandbox.baseSha,
+      );
+      updateRun(run.id, {
+        sandbox_json: cleanup.cleaned ? null : JSON.stringify({
+          branch: sandbox,
+          headSha: sandbox.headSha,
+          diff: "",
+          truncated: false,
+          stats: { additions: 0, deletions: 0, filesChanged: 0 },
+          files: [],
+          decidedAt: null,
+          decision: null,
+          quarantined: true,
+          quarantineReason: `${reason}; ${cleanup.error ?? "nettoyage non prouvé"}`,
+        } satisfies SandboxRunState),
+      });
+      emitLog("sys", `Sandbox : capture refusée — ${reason}`);
       status = "error";
     }
   }
 
-  finishRunAttempt(attempt.id, status === "review" ? "done" : status, code);
-  updateRun(run.id, { status, exit_code: code, finished_at: now() });
-  emitLog("sys", `Terminé — code ${code}${timedOut ? " (timeout)" : ""}`);
-  emit({ type: "executor.status", runId: run.id, status, exitCode: code });
-  log("executor", { run: run.id, status, code });
-  insertAuditEvent("executor.run.finish", "system", {
-    runId: run.id,
-    status,
-    exitCode: code,
-    timedOut,
-  });
-
-  // Vérification croisée : l'AUTRE agent relit le résultat (lecture seule).
-  if (autoVerifyEnabled()) {
-    try {
-      await verifyRun(run, wo, logLines, emit);
-    } catch (err) {
-      emitLog("sys", `Vérification non aboutie : ${String(err)}`);
+    // Une contre-revue sandbox ne passe jamais par un CLI hôte : elle reprend
+    // le même lifecycle, avec un mount strictement RO.
+    if (autoReview && (isolation === "host" || sandboxReviewPath !== null)) {
+      try {
+        await verifyRun(
+          run,
+          wo,
+          logLines,
+          emit,
+          verificationPath(wo, sandboxReviewPath),
+          isolation,
+          cageController?.signal,
+          internalDeps,
+        );
+      } catch (error) {
+        const reason = redactText(error instanceof Error ? error.message : String(error));
+        emitLog("sys", `Vérification non aboutie : ${reason}`);
+        if (sandbox && sandboxReviewPath !== null) {
+          const state = getSandboxState(run.id);
+          const cleanup = cleanupSandboxWorktree(
+            wo.project_path,
+            sandbox,
+            state?.headSha ?? sandbox.headSha ?? sandbox.baseSha,
+          );
+          updateRun(run.id, {
+            sandbox_json: cleanup.cleaned ? null : JSON.stringify({
+              ...(state ?? {
+                branch: sandbox,
+                headSha: sandbox.headSha,
+                diff: "",
+                truncated: false,
+                stats: { additions: 0, deletions: 0, filesChanged: 0 },
+                files: [],
+                decidedAt: null,
+                decision: null,
+              }),
+              quarantined: true,
+              quarantineReason: `${reason}; ${cleanup.error ?? "nettoyage non prouvé"}`,
+            } satisfies SandboxRunState),
+          });
+          insertAuditEvent("security.executor_reviewer_blocked", "system", {
+            runId: run.id,
+            reason,
+            cleanupProved: cleanup.cleaned,
+          });
+          status = "error";
+          sandboxReviewPath = null;
+        }
+      }
     }
+
+    finishRunAttempt(attempt.id, status === "review" ? "done" : status, code);
+    updateRun(run.id, { status, exit_code: code, finished_at: now() });
+    emitLog(
+      "sys",
+      `Terminé — code ${code}${timedOut ? " (timeout)" : ""}${cancelled ? " (annulé)" : ""}`,
+    );
+    emit({ type: "executor.status", runId: run.id, status, exitCode: code });
+    log("executor", { run: run.id, status, code });
+    insertAuditEvent("executor.run.finish", "system", {
+      runId: run.id,
+      status,
+      exitCode: code,
+      timedOut,
+    });
+  } finally {
+    if (activeRegistered) activeRuns.delete(run.id);
   }
 }
 
@@ -725,6 +1037,10 @@ async function verifyRun(
   wo: WorkOrder,
   logLines: string[],
   emit: Emit,
+  targetPath: string,
+  isolation: "host" | "sandbox",
+  signal: AbortSignal | undefined,
+  internalDeps: ExecutorInternalDeps,
 ): Promise<void> {
   const verifier = wo.executor === "claude-code" ? "codex" : "claude";
   const vName = verifier === "codex" ? "Codex" : "Claude";
@@ -750,9 +1066,31 @@ async function verifyRun(
 
   let verdict: string;
   try {
-    if (verifier === "claude") {
+    if (isolation === "sandbox") {
+      if (signal?.aborted) throw new Error("cage reviewer annulée avant démarrage");
+      const result = await (internalDeps.runCage ?? runExecutorInCage)({
+        executor: verifier === "codex" ? "codex" : "claude-code",
+        workOrderId: `${run.work_order_id}-review`,
+        worktreePath: targetPath,
+        intent: prompt,
+        kind: "reviewer",
+        timeoutMs: 240_000,
+        signal,
+      });
+      if (signal?.aborted || result.exitCode !== 0 || result.signal !== null || result.timedOut || result.cancelled ||
+          result.error || result.transportUnknown) {
+        throw new Error(
+          `cage reviewer sortie=${String(result.exitCode)}` +
+          `${result.timedOut ? " timeout" : ""}` +
+          `${result.cancelled || signal?.aborted ? " annulée" : ""}` +
+          `${result.transportUnknown ? " transport inconnu" : ""}` +
+          `${result.error ? ` erreur=${result.error.message}` : ""}`,
+        );
+      }
+      verdict = result.stdout.trim();
+    } else if (verifier === "claude") {
       const r = await runCli(CLAUDE, ["-p", "--output-format", "json"], {
-        cwd: wo.project_path,
+        cwd: targetPath,
         input: prompt,
         timeoutMs: 240_000,
         env: safeEnv(ENV_PROFILES.claude),
@@ -767,12 +1105,13 @@ async function verifyRun(
         CODEX,
         // Prompt via stdin (input), pas en positionnel — fix audit F5 (cf exec).
         ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C",
-         wo.project_path, "--color", "never", "--json"],
+         targetPath, "--color", "never", "--json"],
         { input: prompt, timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
       );
       verdict = extractCodexAnswer(r.stdout);
     }
   } catch (err) {
+    if (isolation === "sandbox") throw err;
     verdict = `Vérification indisponible via ${vName} : ${String(err)}`;
   }
 

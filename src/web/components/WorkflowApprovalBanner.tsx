@@ -6,6 +6,7 @@
 // toutes 2 s pour afficher l'avancement step par step, et le résultat final.
 
 import { useCallback, useEffect, useState } from "react";
+import { errorMessage } from "../lib/api_error.ts";
 
 interface WorkflowMeta {
   workflow_id?: string;
@@ -31,6 +32,7 @@ interface WorkflowRow {
   goal: string;
   status: string;
   current_step: number;
+  confirm_id: string | null;
   payload_sha256: string | null;
   expires_at: string | null;
   error: string | null;
@@ -67,7 +69,11 @@ const POLL_INTERVAL_MS = 2_000;
 
 const TERMINAL = new Set(["done", "failed", "cancelled", "expired"]);
 
-export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown> }): React.ReactElement | null {
+export function WorkflowApprovalBanner(props: {
+  meta: Record<string, unknown>;
+  onUpdated?: () => void | Promise<void>;
+}): React.ReactElement | null {
+  const { meta, onUpdated } = props;
   const wfMeta = meta as WorkflowMeta;
   const workflowId = typeof wfMeta.workflow_id === "string" ? wfMeta.workflow_id : "";
   const [wf, setWf] = useState<WorkflowRow | null>(null);
@@ -90,7 +96,7 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
         setErrMsg(j.error ?? "workflow introuvable");
       }
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      setErrMsg(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -118,19 +124,21 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             decision,
+            confirm_id: wf?.confirm_id ?? undefined,
             payload_sha256: wfMeta.workflow_payload_sha256,
           }),
         });
         const j = await r.json();
         if (!j.ok) setErrMsg(j.error ?? "échec de l'approbation");
         await fetchWf();
+        await onUpdated?.();
       } catch (err) {
-        setErrMsg(err instanceof Error ? err.message : String(err));
+        setErrMsg(errorMessage(err));
       } finally {
         setSubmitting(null);
       }
     },
-    [workflowId, wfMeta.workflow_payload_sha256, fetchWf],
+    [workflowId, wfMeta.workflow_payload_sha256, wf?.confirm_id, fetchWf, onUpdated],
   );
 
   if (!workflowId) return null;
@@ -159,8 +167,16 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
 
   let header = "";
   let tone: "pending" | "running" | "done" | "failed" = "pending";
+  const awaitingCheckpoint = status === "paused" && Boolean(wf.confirm_id);
+  const awaitingHuman = status === "pending_approval" || awaitingCheckpoint;
+  const checkpointStep = awaitingCheckpoint
+    ? steps.find((step) => step.step_index === wf.current_step) ?? null
+    : null;
   if (status === "pending_approval") {
     header = "⚡ Workflow proposé — en attente d'approbation";
+    tone = "pending";
+  } else if (awaitingCheckpoint) {
+    header = "⚖ Validation humaine requise";
     tone = "pending";
   } else if (status === "running" || status === "paused" || status === "planned") {
     header = "▶ Workflow en cours";
@@ -189,7 +205,7 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
     <div className={`wf-banner wf-banner--${tone}`}>
       <div className="wf-banner__head">
         <span className="wf-banner__title">{header}</span>
-        {hasHighRiskStep && status === "pending_approval" && (
+        {hasHighRiskStep && awaitingHuman && (
           <span className="wf-banner__warn">⚠ contient action sensible</span>
         )}
       </div>
@@ -210,6 +226,12 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
 
       {errMsg && <div className="wf-banner__err">{errMsg}</div>}
       {wf.error && tone === "failed" && <div className="wf-banner__err">{wf.error}</div>}
+      {checkpointStep && (
+        <div className="wf-banner__checkpoint">
+          <strong>Action à juger :</strong>{" "}
+          étape {checkpointStep.step_index + 1} · <span className="mono">{checkpointStep.tool_id}</span>
+        </div>
+      )}
 
       <div className="wf-banner__actions">
         <button
@@ -218,7 +240,7 @@ export function WorkflowApprovalBanner({ meta }: { meta: Record<string, unknown>
         >
           {expanded ? "Masquer détails ▴" : "Détails ▾"}
         </button>
-        {status === "pending_approval" && (
+        {awaitingHuman && (
           <>
             <button
               className="wf-banner__btn-approve"

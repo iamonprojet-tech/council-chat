@@ -80,6 +80,18 @@ test("cron: `*/n` dans les jours reste un joker pour la règle OU (finding Codex
   assert.equal(cronMatches(spec, new Date("2026-10-16T06:00:00Z"), PARIS), true, "vendredi 16 octobre inclus");
 });
 
+test("cron: `*/2` sur le jour ne couvre que les jours impairs (finding Codex #192)", () => {
+  const spec = parseCron("0 8 */2 * *");
+  assert.equal(spec.domAny, true);
+  assert.equal(cronMatches(spec, new Date("2026-10-14T06:00:00Z"), PARIS), false, "14 octobre exclu");
+  assert.equal(cronMatches(spec, new Date("2026-10-15T06:00:00Z"), PARIS), true, "15 octobre inclus");
+  const n = nextRun(spec, new Date("2026-10-13T06:00:00Z"), PARIS);
+  assert.equal(n?.toISOString(), "2026-10-15T06:00:00.000Z", "après le 13, le prochain jour impair est le 15, pas le 14");
+  // Deux champs restreints : OU Vixie conservé.
+  assert.equal(cronMatches(parseCron("0 8 15 * 1"), new Date("2026-10-15T06:00:00Z"), PARIS), true, "jeudi 15 : jour du mois suffit");
+  assert.equal(cronMatches(parseCron("0 8 15 * 1"), new Date("2026-10-19T06:00:00Z"), PARIS), true, "lundi 19 : jour de semaine suffit");
+});
+
 test("cron: isValidTimeZone", () => {
   assert.equal(isValidTimeZone(PARIS), true);
   assert.equal(isValidTimeZone("Mars/Olympus"), false);

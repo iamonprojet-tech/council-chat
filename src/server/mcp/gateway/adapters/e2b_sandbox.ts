@@ -9,7 +9,6 @@
 
 import { Sandbox } from "e2b";
 import type { ToolAdapter, ToolSpec, ToolCallResult } from "../types.ts";
-import { db } from "../../../db.ts";
 
 export class E2BSandboxAdapter implements ToolAdapter {
   readonly id = "e2b_sandbox" as const;
@@ -21,20 +20,12 @@ export class E2BSandboxAdapter implements ToolAdapter {
     const key = process.env.E2B_API_KEY || _config.E2B_API_KEY;
     if (!key || typeof key !== "string" || key.trim().length === 0) {
       this.connected = false;
-      try {
-        db.prepare("UPDATE tools_registry SET install_status = 'pending' WHERE server_id = 'e2b_sandbox'").run();
-      } catch (err) {
-        // ignore if database/table is not initialized yet
-      }
       return { ok: false, error: "E2B_API_KEY missing in environment" };
     }
     this.apiKey = key;
     this.connected = true;
-    try {
-      db.prepare("UPDATE tools_registry SET install_status = 'ready' WHERE server_id = 'e2b_sandbox'").run();
-    } catch (err) {
-      // ignore
-    }
+    // Présence de clé seulement : aucune mutation du registry. Une promotion
+    // READY exige une sonde fournisseur explicite réussie.
     return { ok: true };
   }
 

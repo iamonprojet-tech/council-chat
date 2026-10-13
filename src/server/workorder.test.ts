@@ -22,7 +22,7 @@ process.env.BOBY_LOG_DIR = join(temp, "logs");
 process.env.BOBY_AUDIT_JSONL_PATH = join(temp, "audit.jsonl");
 
 const dbMod = await import("./db.ts");
-const { generateWorkOrder, extractJson } = await import("./workorder.ts");
+const { buildExecutorPrompt, generateWorkOrder, extractJson } = await import("./workorder.ts");
 
 function seedMessages(conversationId: string, n: number): void {
   for (let i = 0; i < n; i++) {
@@ -38,6 +38,20 @@ function seedMessages(conversationId: string, n: number): void {
 }
 
 describe("generateWorkOrder — garde sur conversation trop pauvre (#10b)", () => {
+  it("refuse cible vide et exécutant non supporté avant toute génération", async () => {
+    const conv = dbMod.createConversation("cible invalide", "direct", null);
+    const empty = await generateWorkOrder(conv.id, { projectPath: "" });
+    assert.equal(empty.ok, false);
+    assert.match((empty.errors ?? []).join(" "), /dossier projet cible requis/i);
+
+    const unsupported = await generateWorkOrder(conv.id, {
+      projectPath: "/tmp/x",
+      executor: "gemini",
+    });
+    assert.equal(unsupported.ok, false);
+    assert.match((unsupported.errors ?? []).join(" "), /exécutant indisponible/i);
+  });
+
   it("refuse une conversation VIDE sans appeler le connecteur", async () => {
     const conv = dbMod.createConversation("vide", "direct", null);
     const res = await generateWorkOrder(conv.id, { projectPath: "/tmp/x" });
@@ -71,6 +85,25 @@ describe("generateWorkOrder — garde sur conversation trop pauvre (#10b)", () =
       "doit orienter vers l'action corrective",
     );
   });
+
+  it("génère un work order valide depuis deux messages avec le connecteur mock local", async () => {
+    const conv = dbMod.createConversation("discussion exploitable", "direct", null);
+    seedMessages(conv.id, 2);
+
+    const res = await generateWorkOrder(conv.id, {
+      connectorId: "mock",
+      projectPath: "/tmp/boby-workorder-coverage-project",
+      executor: "codex",
+      isolation: "sandbox",
+    });
+
+    assert.equal(res.ok, true, (res.errors ?? []).join(" ; "));
+    assert.equal(res.workOrder?.project_path, "/tmp/boby-workorder-coverage-project");
+    assert.equal(res.workOrder?.executor, "codex");
+    assert.equal(res.workOrder?.isolation, "sandbox");
+    assert.equal(res.workOrder?.requires_human_approval, true);
+    assert.equal(res.row?.conversation_id, conv.id);
+  });
 });
 
 describe("extractJson — tolérance au texte autour du JSON (#10c)", () => {
@@ -99,5 +132,35 @@ describe("extractJson — tolérance au texte autour du JSON (#10c)", () => {
 
   it("rend null quand il n'y a réellement aucun JSON", () => {
     assert.equal(extractJson("Discussion vide"), null);
+  });
+});
+
+describe("buildExecutorPrompt — chemin effectif et listes", () => {
+  const workOrder = {
+    project_name: "Boby",
+    project_path: "/tmp/projet-declare",
+    goal: "Livrer",
+    executor: "codex" as const,
+    tasks: ["Tester"],
+    constraints: [],
+    files_to_create: [],
+    files_to_modify: ["src/app.ts"],
+    acceptance_criteria: ["Les tests passent"],
+    risk_level: "low" as const,
+    requires_human_approval: true as const,
+  };
+
+  it("utilise le chemin déclaré par défaut et rend explicitement les listes vides", () => {
+    const prompt = buildExecutorPrompt(workOrder);
+    assert.match(prompt, /CHEMIN EFFECTIF : \/tmp\/projet-declare/);
+    assert.match(prompt, /TÂCHES :\n- Tester/);
+    assert.match(prompt, /CONTRAINTES :\n- \(aucun\)/);
+    assert.match(prompt, /FICHIERS À CRÉER :\n- \(aucun\)/);
+  });
+
+  it("impose le chemin effectif fourni par l'exécuteur", () => {
+    const prompt = buildExecutorPrompt(workOrder, "/tmp/worktree-verifie");
+    assert.match(prompt, /CHEMIN EFFECTIF : \/tmp\/worktree-verifie/);
+    assert.doesNotMatch(prompt, /CHEMIN EFFECTIF : \/tmp\/projet-declare/);
   });
 });

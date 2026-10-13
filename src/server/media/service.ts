@@ -23,6 +23,7 @@ import {
   result as falResult,
   extractMediaUrl,
   isMockMode,
+  isProviderAvailable,
 } from "./fal_client.ts";
 import { downloadAndStore } from "./storage.ts";
 
@@ -50,7 +51,7 @@ export interface GenerationRow {
   seed: number | null;
   provider: string;
   provider_request_id: string | null;
-  status: "queued" | "running" | "done" | "failed";
+  status: "queued" | "running" | "done" | "failed" | "simulated";
   output_path: string | null;
   thumbnail_path: string | null;
   cost_usd: number;
@@ -96,7 +97,7 @@ function rowToGen(r: DbRow): GenerationRow {
   const media_type: MediaType =
     r.media_type === "video" || r.media_type === "audio" ? r.media_type : "image";
   const status: GenerationRow["status"] =
-    r.status === "running" || r.status === "done" || r.status === "failed"
+    r.status === "running" || r.status === "done" || r.status === "failed" || r.status === "simulated"
       ? r.status
       : "queued";
   return {
@@ -157,7 +158,9 @@ export async function generate(input: GenerateInput): Promise<GenerationRow> {
   const model = getModel(input.model_id);
   if (!model) throw new Error(`unknown model: ${input.model_id}`);
 
-  const cost_est = estimateCost(model, input.duration_s);
+  if (model.provider !== "fal" || !isProviderAvailable()) throw new Error("provider unavailable: configurez le fournisseur média avant de générer.");
+  const simulated = isMockMode();
+  const cost_est = simulated ? 0 : estimateCost(model, input.duration_s);
   // RÉSERVATION ATOMIQUE (fix audit TOCTOU) : on débite le coût AVANT de lancer
   // le pipeline (sinon N requêtes concurrentes passaient toutes le cap puisque
   // recordSpend n'arrivait qu'après plusieurs minutes). Refund si échec (infra).
@@ -199,7 +202,7 @@ export async function generate(input: GenerateInput): Promise<GenerationRow> {
       null,
       cost_est,
       null,
-      JSON.stringify({ model_version: model.provider_model, vendor: model.vendor }),
+      JSON.stringify({ model_version: model.provider_model, vendor: model.vendor, simulation: simulated }),
       now,
       null,
       null,
@@ -214,6 +217,12 @@ export async function generate(input: GenerateInput): Promise<GenerationRow> {
     });
 
     const row = getGeneration(id)!; // capturé AVANT l'armement (anti double-refund)
+
+    if (simulated) {
+      db.prepare("UPDATE media_generations SET status='simulated', finished_at=? WHERE id=?").run(now, id);
+      insertAuditEvent("media.generate.simulated", "media.gateway", { id, user_id: input.user_id, cost_usd: 0 });
+      return getGeneration(id)!;
+    }
 
     // Lance le pipeline en arrière-plan ; on ne bloque pas la requête HTTP.
     // (Un crash worker laissera la row "queued" → marquée "failed" après
@@ -310,7 +319,7 @@ async function runPipeline(
 
   // En mock mode, on évite le download HTTP réel d'une URL data:
   let output_path: string | null = null;
-  if (!isMockMode() && url.startsWith("http")) {
+  if (/^https?:\/\//.test(url)) {
     try {
       const stored = await downloadAndStore(id, model.type, url);
       output_path = stored.path;
@@ -321,7 +330,7 @@ async function runPipeline(
       return;
     }
   } else {
-    output_path = `mock://${id}.${model.type === "video" ? "mp4" : "jpg"}`;
+    throw new Error("invalid media URL: no downloadable artifact");
   }
 
   const cost_est = estimateCost(model, input.duration_s);

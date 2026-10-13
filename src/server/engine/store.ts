@@ -7,7 +7,9 @@
 // La table est créée dans db.ts (CREATE TABLE IF NOT EXISTS engine_runs).
 
 import { randomUUID } from "node:crypto";
-import { db } from "../db.ts";
+import { db, insertAuditEvent, updateProject } from "../db.ts";
+import { projectStatusForEngineStatus } from "../projects/engine_projection.ts";
+import type { EngineWorkspaceAccessMode } from "./workspace_context.ts";
 
 export type EngineRunStatus =
   | "created"
@@ -23,6 +25,9 @@ export type EngineRunStatus =
 
 export type EnginePhase = "plan" | "execute" | "verify" | "review" | "deliver" | null;
 
+/** SELF_EVOLUTION_INTAKE_V1 — intention de la mission (colonne engine_runs.mode). */
+export type EngineRunMode = "engine" | "audit" | "evolution";
+
 export interface EngineRunRow {
   id: string;
   conversation_id: string;
@@ -35,7 +40,10 @@ export interface EngineRunRow {
   patch_proposal_id: string | null;
   /** PR#3 — ref tools_pending_confirm quand status='awaiting_plan_approval'. */
   confirm_id: string | null;
+  access_mode: EngineWorkspaceAccessMode;
   test_mode: boolean;
+  /** SELF_EVOLUTION_INTAKE_V1 — 'audit' | 'evolution' pour boby-self, sinon 'engine'. */
+  mode: EngineRunMode;
   error: string | null;
   created_at: string;
   updated_at: string;
@@ -53,7 +61,9 @@ interface DbEngineRun {
   agentic_run_id: string | null;
   patch_proposal_id: string | null;
   confirm_id: string | null;
+  access_mode: string;
   test_mode: number;
+  mode: string;
   error: string | null;
   created_at: string;
   updated_at: string;
@@ -73,6 +83,14 @@ function asPhase(p: string | null): EnginePhase {
   return p === "plan" || p === "execute" || p === "verify" || p === "review" || p === "deliver" ? p : null;
 }
 
+function asAccessMode(value: string): EngineWorkspaceAccessMode {
+  return value === "WRITE" ? "WRITE" : "READ_ONLY";
+}
+
+function asMode(value: string): EngineRunMode {
+  return value === "audit" || value === "evolution" ? value : "engine";
+}
+
 function rowToRun(r: DbEngineRun): EngineRunRow {
   return {
     id: r.id,
@@ -85,7 +103,9 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     agentic_run_id: r.agentic_run_id,
     patch_proposal_id: r.patch_proposal_id,
     confirm_id: r.confirm_id ?? null,
+    access_mode: asAccessMode(r.access_mode),
     test_mode: r.test_mode === 1,
+    mode: asMode(r.mode),
     error: r.error,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -98,7 +118,9 @@ export interface CreateEngineRunInput {
   conversation_id: string;
   goal: string;
   project_id?: string | null;
+  access_mode?: EngineWorkspaceAccessMode;
   test_mode?: boolean;
+  mode?: EngineRunMode;
 }
 
 export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
@@ -107,8 +129,8 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
   db.prepare(
     `INSERT INTO engine_runs
        (id, conversation_id, project_id, goal, status, phase, workflow_plan_id,
-        agentic_run_id, patch_proposal_id, test_mode, error, created_at, updated_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        agentic_run_id, patch_proposal_id, access_mode, test_mode, mode, error, created_at, updated_at, finished_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.conversation_id,
@@ -119,13 +141,17 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
     null,
     null,
     null,
+    input.access_mode ?? "WRITE",
     input.test_mode ? 1 : 0,
+    input.mode ?? "engine",
     null,
     now,
     now,
     null,
   );
-  return getEngineRun(id)!;
+  const run = getEngineRun(id)!;
+  if (run.project_id) syncProjectStatusFromLatestEngineRun(run.project_id);
+  return run;
 }
 
 export function getEngineRun(id: string): EngineRunRow | null {
@@ -140,6 +166,22 @@ export function listEngineRuns(conversation_id: string, limit = 50): EngineRunRo
     .prepare("SELECT * FROM engine_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT ?")
     .all(conversation_id, Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
   return rows.map(rowToRun);
+}
+
+export function getLatestEngineRunForProject(project_id: string): EngineRunRow | null {
+  const row = db.prepare(`SELECT * FROM engine_runs WHERE project_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(project_id) as unknown as DbEngineRun | undefined;
+  return row ? rowToRun(row) : null;
+}
+
+export interface EngineRunLog { log: string | null; truncated: boolean }
+export function getEngineRunLog(run_id: string): EngineRunLog {
+  const row = db.prepare(`SELECT substr(content, ?) AS log, CASE WHEN length(content) > ? THEN 1 ELSE 0 END AS truncated FROM messages WHERE json_valid(meta) AND json_extract(meta, '$.engine_run_id') = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(-4000, 4000, run_id) as { log: string; truncated: number } | undefined;
+  return row ? { log: row.log, truncated: row.truncated === 1 } : { log: null, truncated: false };
+}
+
+function syncProjectStatusFromLatestEngineRun(project_id: string): void {
+  const latest = getLatestEngineRunForProject(project_id);
+  if (latest) updateProject(project_id, { status: projectStatusForEngineStatus(latest.status) });
 }
 
 /**
@@ -170,6 +212,22 @@ export function countActiveForProject(project_id: string): number {
        WHERE project_id=? AND status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')`,
     )
     .get(project_id) as { n: number } | undefined;
+  return row?.n ?? 0;
+}
+
+/**
+ * Nombre de runs actifs pour une conversation. Ce verrou couvre la fenêtre où
+ * un tour « nouveau projet » n'a pas encore de project_id : le verrou projet
+ * ne peut donc pas encore empêcher deux councils/provisionnements concurrents.
+ */
+export function countActiveForConversation(conversation_id: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM engine_runs
+       WHERE conversation_id=?
+         AND status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')`,
+    )
+    .get(conversation_id) as { n: number } | undefined;
   return row?.n ?? 0;
 }
 
@@ -207,22 +265,127 @@ export function updateEngineRun(
   vals.push(new Date().toISOString());
   vals.push(id);
   db.prepare(`UPDATE engine_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+  const updated = getEngineRun(id);
+  if (updated?.project_id) syncProjectStatusFromLatestEngineRun(updated.project_id);
 }
 
 /**
  * Au démarrage : tout run resté "actif" (crash inter-phase) est marqué
  * `interrupted` (pattern reconcileProjectsAtBoot). Renvoie le nombre réconcilié.
  */
+/**
+ * Statuts d'un run réellement ORPHELIN au démarrage : un processus était en vol
+ * et le redémarrage l'a coupé. Leur issue est INCERTAINE (un effet a pu partir
+ * sans que le résultat soit enregistré) → réconciliation explicite en
+ * `interrupted`, jamais de rejeu silencieux.
+ *
+ * `awaiting_plan_approval` N'EN FAIT PAS PARTIE (MISSION_RESUME_V1 /
+ * BOBY-AUDIT-0003) : aucun processus n'était en vol, l'état est durable et
+ * attend une DÉCISION HUMAINE. Le marquer `interrupted` détruisait à chaque
+ * redémarrage une mission planifiée et son approbation en attente.
+ */
+const STATUTS_RUN_ORPHELIN = [
+  "planning",
+  "executing",
+  "reviewing",
+  "delivering",
+] as const;
+
+export interface BootEngineReconciliation {
+  /** Runs orphelins passés à `interrupted`. */
+  interrupted: number;
+  /** Runs en attente d'approbation PRÉSERVÉS tels quels. */
+  awaitingPreserved: number;
+}
+
 export function reconcileEngineRunsAtBoot(): number {
+  return reconcileEngineRunsAtBootDetailed().interrupted;
+}
+
+export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
   const now = new Date().toISOString();
+  const placeholders = STATUTS_RUN_ORPHELIN.map(() => "?").join(",");
+
+  // Relevé AVANT mutation : l'audit doit dire ce qui a été interrompu et dans
+  // quelle phase, sinon l'opérateur ne sait pas quel effet reste incertain.
+  const orphelins = db
+    .prepare(
+      `SELECT id, status, phase, project_id FROM engine_runs WHERE status IN (${placeholders})`,
+    )
+    .all(...STATUTS_RUN_ORPHELIN) as {
+      id: string;
+      status: string;
+      phase: string | null;
+      project_id: string | null;
+    }[];
+
   const res = db
     .prepare(
       `UPDATE engine_runs SET status='interrupted', error='réconcilié au démarrage (run orphelin)',
          updated_at=?, finished_at=?
-       WHERE status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')`,
+       WHERE status IN (${placeholders})`,
     )
-    .run(now, now);
-  return Number(res.changes ?? 0);
+    .run(now, now, ...STATUTS_RUN_ORPHELIN);
+
+  for (const run of orphelins) {
+    insertAuditEvent("engine.interrupted_at_boot", "engine", {
+      run_id: run.id,
+      project_id: run.project_id,
+      previous_status: run.status,
+      phase: run.phase,
+      // L'issue de l'effet en cours n'est pas connue : c'est précisément ce que
+      // l'opérateur doit réconcilier à la main avant toute relance.
+      effect_outcome: "unknown",
+    });
+  }
+
+  // Le LEFT JOIN sert à distinguer deux situations que le seul statut confond.
+  // Revue indépendante (MEDIUM `orphaned-awaiting-run-preserved`) : préserver un
+  // run `awaiting_plan_approval` est le correctif 0003 — il ne doit plus être
+  // détruit. Mais un run dont la confirmation est absente (colonne nulle, ou
+  // ligne disparue) n'est pas seulement préservé : il est IRRÉCUPÉRABLE.
+  // `isPlanConfirmReissueAvailable()` rend `false` sans confirmation, donc
+  // l'interface n'offre ni approbation ni réémission : la mission reste en
+  // attente pour toujours, sans que rien ne le dise. On ne la répare pas ici
+  // (réémettre ou terminaliser est une décision de produit, pas de boot), mais
+  // on cesse de la laisser muette.
+  const preserves = db
+    .prepare(
+      `SELECT r.id AS id, r.confirm_id AS confirm_id, r.project_id AS project_id,
+              c.id AS confirm_present
+         FROM engine_runs r
+         LEFT JOIN tools_pending_confirm c ON c.id = r.confirm_id
+        WHERE r.status='awaiting_plan_approval'`,
+    )
+    .all() as {
+      id: string;
+      confirm_id: string | null;
+      project_id: string | null;
+      confirm_present: string | null;
+    }[];
+
+  for (const run of preserves) {
+    insertAuditEvent("engine.awaiting_approval_preserved", "engine", {
+      run_id: run.id,
+      project_id: run.project_id,
+      confirm_id: run.confirm_id,
+    });
+    if (run.confirm_present === null) {
+      insertAuditEvent("engine.awaiting_approval_unrecoverable", "engine", {
+        run_id: run.id,
+        project_id: run.project_id,
+        confirm_id: run.confirm_id,
+        reason: run.confirm_id === null
+          ? "aucune confirmation rattachée au run"
+          : "confirmation référencée absente de tools_pending_confirm",
+      });
+    }
+  }
+
+  return {
+    interrupted: Number(res.changes ?? 0),
+    awaitingPreserved: preserves.length,
+  };
 }
 
 export function _resetForTest(): void {

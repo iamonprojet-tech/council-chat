@@ -52,7 +52,7 @@ describe("state-machine — fondations", () => {
 });
 
 describe("state-machine — transitions nominales", () => {
-  it("autorise le chemin happy path complet", () => {
+  it("autorise le chemin local jusqu'au reçu approuvé et gelé", () => {
     const path: JobState[] = [
       "PENDING",
       "PARSED",
@@ -67,9 +67,7 @@ describe("state-machine — transitions nominales", () => {
       "REVIEWING",
       "READY_TO_DEPLOY",
       "AWAITING_DEPLOY_APPROVAL",
-      "DEPLOYING",
-      "PROD_VERIFYING",
-      "DONE",
+      "FROZEN",
     ];
     for (let i = 0; i < path.length - 1; i++) {
       assert.equal(
@@ -78,6 +76,17 @@ describe("state-machine — transitions nominales", () => {
         `${path[i]} → ${path[i + 1]} doit être autorisé`,
       );
     }
+  });
+
+  it("interdit toute livraison distante depuis une approval", () => {
+    assert.equal(
+      canTransition("AWAITING_DEPLOY_APPROVAL", "DEPLOYING"),
+      false,
+    );
+    assert.deepEqual(
+      [...nextStatesFor("AWAITING_DEPLOY_APPROVAL")].sort(),
+      ["CANCELLED", "FROZEN"],
+    );
   });
 
   it("CANCELLED est accessible depuis tous les états non-terminaux", () => {
@@ -91,12 +100,19 @@ describe("state-machine — transitions nominales", () => {
     }
   });
 
-  it("FROZEN n'est accessible que depuis les états d'approval/run/review", () => {
+  it("FROZEN n'est accessible que depuis les états d'approval/run/review/patch", () => {
     const allowedFromForFrozen: JobState[] = [
       "AWAITING_APPROVAL",
       "RUNNING",
       "REVIEW_FAILED",
       "AWAITING_DEPLOY_APPROVAL",
+      // Ajouté le 2026-08-20 : un gel de patch peut échouer de façon structurelle
+      // et déterministe (index réel divergeant de la base, cas des worktrees
+      // historiques `A boby-task.md`). Sans sortie, le job restait repiqué à
+      // chaque tick de 100 ms — la même boucle rapide que celle déjà fermée sur
+      // AWAITING_DEPLOY_APPROVAL. La quarantaine lui donne une sortie explicite
+      // et réversible.
+      "PATCH_READY",
     ];
     for (const s of JOB_STATES) {
       if (isTerminalState(s)) continue;

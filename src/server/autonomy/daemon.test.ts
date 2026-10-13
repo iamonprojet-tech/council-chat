@@ -26,3 +26,52 @@ test("autonomy: getDaemonStatus retourne enabled=false par défaut", () => {
   assert.equal(typeof s.enabled, "boolean");
   assert.equal(s.enabled, false, "default OPT-IN");
 });
+
+test("autonomy: refuse les outils absents ou non READY avant toute proposition", () => {
+  reg._resetForTest();
+  reg.upsertEntry({
+    tool_id: "test.pending",
+    server_id: "test",
+    description: "pending",
+    install_status: "pending",
+  });
+  const unavailable = daemon.unavailableToolsForSignal({
+    kind: "manual",
+    severity: "low",
+    summary: "test",
+    dedupKey: "test-pending",
+    suggested_workflow: {
+      goal: "test",
+      summary: "test",
+      steps: [
+        { step: 1, tool_id: "test.pending", args: {}, depends_on: [] },
+        { step: 2, tool_id: "test.absent", args: {}, depends_on: [1] },
+      ],
+    },
+  });
+  assert.deepEqual(unavailable, ["test.pending (pending)", "test.absent (absent)"]);
+});
+
+test("autonomy: la branche de création PENDING produit zéro workflow", async () => {
+  store._resetForTest();
+  reg._resetForTest();
+  reg.upsertEntry({
+    tool_id: "test.pending",
+    server_id: "test",
+    description: "pending",
+    install_status: "pending",
+  });
+  const result = await daemon.createProposalFromSignal({
+    kind: "manual",
+    severity: "low",
+    summary: "test",
+    dedupKey: "test-pending-branch",
+    suggested_workflow: {
+      goal: "test",
+      summary: "test",
+      steps: [{ step: 1, tool_id: "test.pending", args: {}, depends_on: [] }],
+    },
+  });
+  assert.equal(result, null);
+  assert.equal(store.listWorkflows("bibi").length, 0);
+});

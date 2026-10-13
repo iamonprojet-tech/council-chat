@@ -23,19 +23,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 # Création user non-root
-RUN groupadd -g ${AGENT_GID} agent \
-    && useradd -m -u ${AGENT_UID} -g ${AGENT_GID} -s /bin/bash agent
+RUN /usr/sbin/groupadd -g ${AGENT_GID} agent \
+    && /usr/sbin/useradd -m -u ${AGENT_UID} -g ${AGENT_GID} -s /bin/bash agent
 
 # Outils sécu cross-IA (gitleaks + trufflehog + gitsign — pin par version)
 ARG GITLEAKS_VERSION=8.21.2
 ARG TRUFFLEHOG_VERSION=3.86.1
-ARG GITSIGN_VERSION=0.12.0
+ARG GITSIGN_VERSION=0.17.1
+ARG GITSIGN_SHA256=69213a8a0813a151e5a47d0060862952ff833a845d57309dff76f7ba6600abae
 RUN set -eux \
     && curl -fsSL -o /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
     && tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks \
     && curl -fsSL -o /tmp/trufflehog.tgz "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_amd64.tar.gz" \
     && tar -xzf /tmp/trufflehog.tgz -C /usr/local/bin trufflehog \
     && curl -fsSL -o /usr/local/bin/gitsign "https://github.com/sigstore/gitsign/releases/download/v${GITSIGN_VERSION}/gitsign_${GITSIGN_VERSION}_linux_amd64" \
+    && echo "${GITSIGN_SHA256}  /usr/local/bin/gitsign" | sha256sum -c - \
     && chmod +x /usr/local/bin/gitsign /usr/local/bin/gitleaks /usr/local/bin/trufflehog \
     && rm -f /tmp/*.tgz
 

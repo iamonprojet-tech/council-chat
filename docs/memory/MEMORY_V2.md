@@ -51,7 +51,7 @@ src/web/components/NavDock.tsx — onglet 🧠 Mémoire
 | `cdc`          | `docs/CDC_BOBY.md`                               | **1.0** (priorité absolue) |
 | `git`          | `git log --all --no-merges -n 200`               | 0              |
 | `classroom`    | `classroom/reports/*.md`                         | 0.1            |
-| `conversation` | `messages` table, status=done, len≥200, top 500  | 0              |
+| `conversation` | `messages` table, status=done, non vides, toutes pages | 0          |
 
 ### Blocklist (jamais indexé)
 
@@ -160,7 +160,8 @@ Toggle accessible via la carte "V2 toggle" (clic = bascule).
   `BOBY_MEMORY_V2_BOOT_INDEX=0`). Indexation full prend ~2.5s sur le repo boby.
 - **Cron** : `startHourlyReindex()` schedule un `setInterval(runFullIndex, 1h)`
   (sauf `BOBY_MEMORY_V2_CRON=0`).
-- **Idempotent** : pour chaque fichier, `removeChunksForPath()` puis ré-insert.
+- **Idempotent** : pour chaque fichier, `removeChunksForPath()` puis ré-insert ;
+  les conversations sont reconstruites par pages dans une transaction unique.
 - **Concurrency safe** : flag `_isIndexing` empêche double run.
 
 ---

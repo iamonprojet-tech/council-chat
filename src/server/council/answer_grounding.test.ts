@@ -361,3 +361,30 @@ test("isAnswerGroundingEnabled — défaut OFF, ON sur 'true'", () => {
   assert.equal(isAnswerGroundingEnabled(), true);
   setSetting("answer.search_grounding.enabled", "false"); // laisse le gate OFF
 });
+
+test("buildSearchGroundingBlock — sans dispatch injecté ni conversation ⇒ bloqué", async () => {
+  assert.equal(await buildSearchGroundingBlock("dernières infos node", {}, {}), null);
+});
+
+test("buildSearchGroundingBlock — chemin par défaut : passe par la frontière dispatchTool", async () => {
+  // Aucun dispatch injecté : le tool deep_search n'est pas enregistré dans cette
+  // base jetable, donc la frontière refuse et l'ancrage retombe à null sans
+  // jamais lever vers l'appelant.
+  assert.equal(
+    await buildSearchGroundingBlock(
+      "dernières infos node",
+      { conversationId: "conv-grounding-test", userId: "bibi" },
+      {},
+    ),
+    null,
+  );
+  // Même chemin sans user_id explicite : l'acteur retombe sur "bibi".
+  assert.equal(
+    await buildSearchGroundingBlock(
+      "dernières infos node",
+      { conversationId: "conv-grounding-test" },
+      {},
+    ),
+    null,
+  );
+});

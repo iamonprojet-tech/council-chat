@@ -26,7 +26,7 @@ after(async () => {
 });
 
 describe("#44 hiérarchie typographique", () => {
-  const SECTIONS = ["Moteur", "Runs agentiques", "Propositions", "Atelier", "Réglages"];
+  const SECTIONS = ["Missions", "Runs agentiques", "Propositions", "Atelier", "Réglages"];
 
   it("le titre d'un écran se distingue du corps de texte, à taille identique partout", async () => {
     const { ctx, page } = await harness.newPage();

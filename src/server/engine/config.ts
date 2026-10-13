@@ -3,10 +3,11 @@
 // l'orchestrateur puisse gater sans cycle. Calqué sur agentic/config.ts.
 
 import { getSetting } from "../db.ts";
+import { readBoolSetting } from "../settings.ts";
 
 /** Le mode 'projet' route vers le moteur seulement si ce flag est ON (défaut OFF). */
 export function isEngineEnabled(): boolean {
-  return getSetting("engine.enabled") === "true";
+  return readBoolSetting(getSetting("engine.enabled"));
 }
 
 /** La revue council (Phase 3) tourne si ce flag est ON (défaut ON). */
@@ -22,7 +23,20 @@ export function isEngineReviewEnabled(): boolean {
  * (0 régression). L'exécution réelle reste de toute façon gatée par engine.enabled.
  */
 export function isEnginePlanApprovalEnabled(): boolean {
-  return getSetting("engine.plan_approval.enabled") === "true";
+  return readBoolSetting(getSetting("engine.plan_approval.enabled"));
+}
+
+/**
+ * L'auto-audit peut produire un patch sur le propre code de Boby. Même dans un
+ * clone isolé, il ne doit jamais démarrer quand le juge humain n'est pas armé.
+ * La route consomme ce verdict avant tout provisioning ou appel IA.
+ */
+export function selfAuditGovernanceError(): string | null {
+  if (!isEngineEnabled()) return "moteur désactivé (engine.enabled=false).";
+  if (!isEnginePlanApprovalEnabled()) {
+    return "juge humain requis : active engine.plan_approval.enabled avant l’auto-audit.";
+  }
+  return null;
 }
 
 /**
@@ -31,5 +45,5 @@ export function isEnginePlanApprovalEnabled(): boolean {
  * que le flux Telegram→moteur n'est pas vérifié E2E depuis le tél de Bibi.
  */
 export function isEngineTelegramEnabled(): boolean {
-  return getSetting("engine.telegram.enabled") === "true";
+  return readBoolSetting(getSetting("engine.telegram.enabled"));
 }

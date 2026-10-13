@@ -20,6 +20,7 @@
 // hard-coded refusal interne (ceinture+bretelles).
 
 import type { ToolAdapter, ToolSpec, ToolCallResult } from "../types.ts";
+import { validateComposioMcpUrl } from "./composio_security.ts";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 // Tools considered "admin" — hard-refused au niveau adapter même si scope gh:admin.
@@ -60,6 +61,12 @@ const WRITE_TOOLS = new Set([
   "GITHUB_CREATE_OR_UPDATE_FILE",
 ]);
 
+function isAdminTool(remoteName: string): boolean {
+  const upper = remoteName.toUpperCase();
+  if (ADMIN_DENIED_TOOLS.has(upper)) return true;
+  return upper.split("_").some((token) => ["DELETE", "FORCE", "HARD", "MERGE"].includes(token));
+}
+
 interface JsonRpcRequest {
   jsonrpc: "2.0";
   id: number;
@@ -90,7 +97,7 @@ interface ToolsCallResult {
 
 function scopesForTool(remoteName: string): string[] {
   const upper = remoteName.toUpperCase();
-  if (ADMIN_DENIED_TOOLS.has(upper)) return ["gh:admin"]; // sera deny par l'adapter de toute façon
+  if (isAdminTool(upper)) return ["gh:admin"]; // sera deny par l'adapter de toute façon
   if (READ_TOOLS.has(upper)) return ["gh:read"];
   if (WRITE_TOOLS.has(upper)) return ["gh:read", "gh:write"];
   // Composio nomme parfois CREATE_AN_X / GET_AN_X (vs exact match WRITE_TOOLS set).
@@ -98,7 +105,6 @@ function scopesForTool(remoteName: string): string[] {
   // Verbs destructifs hard-deny si scope manquant. Tokens séparés par underscore
   // (Composio : GITHUB_DELETE_AN_ISSUE, GITHUB_CREATE_AN_ISSUE, etc.) — on split.
   const tokens = upper.split("_");
-  if (tokens.some((t) => t === "DELETE" || t === "FORCE" || t === "HARD")) return ["gh:admin"];
   if (tokens.some((t) => ["CREATE", "UPDATE", "PATCH", "MERGE", "PUSH", "FORK", "TRANSFER", "MOVE"].includes(t))) {
     return ["gh:read", "gh:write"];
   }
@@ -121,20 +127,16 @@ export class ComposioGithubAdapter implements ToolAdapter {
     // Si l'URL n'en a pas, on en append depuis env (COMPOSIO_GITHUB_USER_ID
     // ou COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID). Pattern transposable pour
     // d'autres services Composio (Slack, etc.) via COMPOSIO_<SVC>_USER_ID.
-    let url = rawUrl;
-    try {
-      const u = new URL(rawUrl);
-      const hasUser = u.searchParams.has("user_id") || u.searchParams.has("connected_account_id");
-      if (!hasUser) {
-        const userId = process.env.COMPOSIO_GITHUB_USER_ID;
-        const accId = process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID;
-        if (accId) u.searchParams.set("connected_account_id", accId);
-        else if (userId) u.searchParams.set("user_id", userId);
-        url = u.toString();
-      }
-    } catch { /* keep rawUrl as-is, server returnera error explicite */ }
+    const u = new URL(validateComposioMcpUrl(rawUrl));
+    const hasUser = u.searchParams.has("user_id") || u.searchParams.has("connected_account_id");
+    if (!hasUser) {
+      const userId = process.env.COMPOSIO_GITHUB_USER_ID;
+      const accId = process.env.COMPOSIO_GITHUB_CONNECTED_ACCOUNT_ID;
+      if (accId) u.searchParams.set("connected_account_id", accId);
+      else if (userId) u.searchParams.set("user_id", userId);
+    }
     return {
-      url,
+      url: u.toString(),
       apiKey: process.env.COMPOSIO_API_KEY ?? null,
     };
   }
@@ -154,14 +156,13 @@ export class ComposioGithubAdapter implements ToolAdapter {
       if (this.apiKey) headers["x-api-key"] = this.apiKey;
       const res = await fetch(this.url, {
         method: "POST",
+        redirect: "error",
         headers,
         body: JSON.stringify(req),
         signal: controller.signal,
       });
-      clearTimeout(t);
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(`composio HTTP ${res.status}: ${text.slice(0, 200)}`);
+        throw new Error(`composio HTTP ${res.status}`);
       }
       // Composio peut retourner SSE ou JSON. On gère les deux.
       const ct = (res.headers.get("content-type") ?? "").toLowerCase();
@@ -174,8 +175,9 @@ export class ComposioGithubAdapter implements ToolAdapter {
       }
       return await res.json() as JsonRpcResponse;
     } catch (err) {
-      clearTimeout(t);
       throw err instanceof Error ? err : new Error(String(err));
+    } finally {
+      clearTimeout(t);
     }
   }
 
@@ -187,11 +189,24 @@ export class ComposioGithubAdapter implements ToolAdapter {
     };
   }
 
+  private fail(error: string): { ok: false; error: string } {
+    this.connected = false;
+    this.url = null;
+    this.apiKey = null;
+    this.toolsCache = [];
+    return { ok: false, error };
+  }
+
   async connect(_config: Record<string, unknown> = {}): Promise<{ ok: boolean; error?: string }> {
-    const cfg = this.resolveConfig();
+    await this.dispose();
+    let cfg: { url: string | null; apiKey: string | null };
+    try {
+      cfg = this.resolveConfig();
+    } catch (err) {
+      return this.fail(`invalid COMPOSIO_GITHUB_MCP_URL: ${(err as Error).message}`);
+    }
     if (!cfg.url) {
-      this.connected = false;
-      return { ok: false, error: "COMPOSIO_GITHUB_MCP_URL missing in environment" };
+      return this.fail("COMPOSIO_GITHUB_MCP_URL missing in environment");
     }
     this.url = cfg.url;
     this.apiKey = cfg.apiKey;
@@ -203,34 +218,46 @@ export class ComposioGithubAdapter implements ToolAdapter {
         clientInfo: { name: "boby-mcp-gateway", version: "0.76.0" },
       });
       if (init.error) {
-        return { ok: false, error: `initialize failed: ${init.error.message}` };
+        return this.fail(`initialize failed: ${init.error.message}`);
       }
       // Notification "initialized" (best effort, ignore failure)
       try {
-        await fetch(this.url, {
-          method: "POST",
-          headers: { "content-type": "application/json", ...(this.apiKey ? { "x-api-key": this.apiKey } : {}) },
-          body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-        });
+        const notifController = new AbortController();
+        const notifTimer = setTimeout(() => notifController.abort(), 5000);
+        try {
+          await fetch(this.url, {
+            method: "POST",
+            redirect: "error",
+            headers: { "content-type": "application/json", ...(this.apiKey ? { "x-api-key": this.apiKey } : {}) },
+            body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+            signal: notifController.signal,
+          });
+        } finally {
+          clearTimeout(notifTimer);
+        }
       } catch { /* tolérant */ }
 
       const listResp = await this.post("tools/list");
       if (listResp.error) {
-        return { ok: false, error: `tools/list failed: ${listResp.error.message}` };
+        return this.fail(`tools/list failed: ${listResp.error.message}`);
       }
-      const result = listResp.result as ToolsListResult;
-      this.toolsCache = (result.tools ?? []).map((t) => this.mapToolToSpec(t));
+      const result = listResp.result as ToolsListResult | undefined;
+      if (!Array.isArray(result?.tools)) return this.fail("tools/list failed: malformed tools array");
+      const safeTools = result.tools
+        .filter((tool) => typeof tool?.name === "string" && tool.name.trim().length > 0)
+        .filter((tool) => !isAdminTool(tool.name))
+        .map((tool) => this.mapToolToSpec(tool));
+      if (safeTools.length === 0) return this.fail("tools/list failed: no callable safe tool");
+      this.toolsCache = safeTools;
       this.connected = true;
       return { ok: true };
     } catch (err) {
-      this.connected = false;
-      return { ok: false, error: `connect exception: ${(err as Error).message}` };
+      return this.fail(`connect exception: ${(err as Error).message}`);
     }
   }
 
   listTools(): ToolSpec[] {
-    if (this.toolsCache.length > 0) return this.toolsCache;
-    return this.defaultToolsHint();
+    return this.connected ? this.toolsCache : this.defaultToolsHint();
   }
 
   /** Hint conservateur avant connect (gateway peut consulter listTools côté safety). */
@@ -257,7 +284,7 @@ export class ComposioGithubAdapter implements ToolAdapter {
     // Hard-deny pour les tools admin, même si le scope gh:admin était passé en amont.
     // C'est une protection supplémentaire (ceinture+bretelles) contre la suractivation
     // d'un scope admin en UI ou par mauvais design futur.
-    if (ADMIN_DENIED_TOOLS.has(remoteName.toUpperCase())) {
+    if (isAdminTool(remoteName)) {
       return {
         ok: false,
         error: `tool ${remoteName} is in ADMIN_DENIED_TOOLS — requires explicit per-call confirmation (TBD PR77+)`,
@@ -275,7 +302,7 @@ export class ComposioGithubAdapter implements ToolAdapter {
       }
       return { ok: true, data: result };
     } catch (err) {
-      return { ok: false, error: `tools/call failed: ${(err as Error).message}` };
+      return this.fail(`tools/call failed: ${(err as Error).message}`);
     }
   }
 

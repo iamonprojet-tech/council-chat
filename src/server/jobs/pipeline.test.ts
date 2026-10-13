@@ -4,17 +4,29 @@
 
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 const TMP_DIR = mkdtempSync(join(tmpdir(), "boby-pipeline-test-"));
 const REPO_ROOT = join(TMP_DIR, "repo");
-const WORKTREE_ROOT = join(TMP_DIR, "worktrees");
+const WORKTREE_ROOT_RAW = join(TMP_DIR, "worktrees");
+mkdirSync(WORKTREE_ROOT_RAW, { recursive: true });
+chmodSync(WORKTREE_ROOT_RAW, 0o700);
+const WORKTREE_ROOT = realpathSync(WORKTREE_ROOT_RAW);
 process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
 process.env.BOBY_REPO_ROOT = REPO_ROOT;
 process.env.BOBY_WORKTREE_DIR = WORKTREE_ROOT;
+process.env.NODE_ENV = "test";
 
 const { db } = await import("../db.ts");
 const { createJob, getJob, listJobEvents } = await import("./store.ts");
@@ -25,6 +37,8 @@ before(() => {
   spawnSync("git", ["init", "-b", "main", REPO_ROOT]);
   spawnSync("git", ["-C", REPO_ROOT, "config", "user.email", "test@boby.local"]);
   spawnSync("git", ["-C", REPO_ROOT, "config", "user.name", "boby-test"]);
+  spawnSync("git", ["-C", REPO_ROOT, "config", "core.ignoreCase", "false"]);
+  spawnSync("git", ["-C", REPO_ROOT, "config", "core.fileMode", "true"]);
   writeFileSync(join(REPO_ROOT, "README.md"), "# test repo\n");
   spawnSync("git", ["-C", REPO_ROOT, "add", "README.md"]);
   spawnSync("git", ["-C", REPO_ROOT, "commit", "-m", "init"]);
@@ -194,12 +208,10 @@ describe("pipeline end-to-end", () => {
     appendRunEvent(job.id, "RUNNING");
     appendRunEvent(job.id, "RETRY_WAIT", { reason: "agent failed" });
 
-    const past = new Date(Date.now() - 15000).toISOString();
-    db.prepare("UPDATE job_events SET created_at = ? WHERE job_id = ? AND to_state = 'RETRY_WAIT'").run(past, job.id);
-
     const pipeline = createPipeline({
       autoApprove: true,
       pollMs: 20,
+      retryBackoffMs: 0,
       agentBuilder: () => ({
         command: "sh",
         args: ["-c", "echo 'fixed' > retry.txt"],

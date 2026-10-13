@@ -23,6 +23,7 @@ from common import (
     load_provider_config,
     log_event,
     read_jsonl,
+    stable_id,
     write_jsonl,
 )
 
@@ -69,6 +70,7 @@ async def main_async() -> int:
     existing = read_jsonl(Path(args.out))
     done = {(r["problem_id"], r["teacher"]) for r in existing}
     rows = list(existing)
+    errors: list[str] = []
     spent = sum(float(r.get("cost_usd", 0)) for r in rows)
 
     if args.dry_run:
@@ -107,6 +109,7 @@ async def main_async() -> int:
                 answer, usage = await call_with_retries(provider, messages, max_tokens=args.max_tokens, retries=args.retries)
                 cost = estimate_cost_usd(input_text, answer, provider.input_per_mtok, provider.output_per_mtok)
                 row = {
+                    "id": stable_id(problem["id"], provider.name, prefix="resp"),
                     "problem_id": problem["id"],
                     "teacher": provider.name,
                     "model": provider.model,
@@ -121,10 +124,21 @@ async def main_async() -> int:
                     write_jsonl(out, rows)
                 log_event("phase3", "teacher_answer", problem_id=problem["id"], teacher=provider.name, cost_usd=cost)
             except Exception as err:  # noqa: BLE001 - keep batch alive.
+                async with lock:
+                    errors.append(f"{provider.name}: {type(err).__name__}")
                 log_event("phase3", "teacher_error", problem_id=problem["id"], teacher=provider.name, error=str(err))
 
     tasks = [worker(problem, provider) for problem in problems for provider in providers]
     await asyncio.gather(*tasks)
+    # Le job TypeScript lit toujours ce chemin. Même vide, le fichier fait
+    # partie du contrat de phase et évite un ENOENT trompeur.
+    write_jsonl(out, rows)
+    if not rows:
+        provider_names = ", ".join(p.name for p in providers)
+        raise RuntimeError(
+            f"Aucune réponse professeur obtenue ({provider_names}). "
+            f"{len(errors)} appel(s) fournisseur ont échoué; consulter le journal Classroom."
+        )
     log_event("phase3", "complete", responses=len(rows), spent_usd=spent)
     print(json.dumps({"responses": len(rows), "spent_usd": round(spent, 4)}, indent=2))
     return 0

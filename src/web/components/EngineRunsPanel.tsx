@@ -26,6 +26,11 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { displayMissionIdentityBadge } from "../lib/mission_identity_badge.ts";
+import {
+  canRetryPaidWorkspacePlan,
+  findDirtyWorkspaceRun,
+} from "../lib/engine_workspace_state.ts";
 import { SkeletonList } from "./Skeleton.tsx";
 
 type IconComponent = typeof Circle;
@@ -39,10 +44,20 @@ interface EngineRun {
   phase: string | null;
   patch_proposal_id: string | null;
   confirm_id: string | null;
+  access_mode: "READ_ONLY" | "WRITE";
   test_mode: boolean;
+  /** SELF_EVOLUTION_INTAKE_V1 — 'audit' | 'evolution' pour boby-self, sinon 'engine'. */
+  mode?: "engine" | "audit" | "evolution";
   error: string | null;
+  error_code?: string | null;
+  workspace_retry_available?: boolean;
+  legacy_plan_upgrade_available?: boolean;
+  project_name?: string | null;
+  project_slug?: string | null;
   created_at: string;
   finished_at: string | null;
+  identity_badge?: string;
+  plan_preview?: string | null;
 }
 
 const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: string }> = {
@@ -62,11 +77,22 @@ function statusOf(s: string): { Icon: IconComponent; label: string; color: strin
   return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
 }
 
+// SELF_EVOLUTION_INTAKE_V1 — mêmes bornes que POST /api/engine/evolve-self, qui
+// reste seul juge : ici on évite seulement un aller-retour inutile.
+const EVOLUTION_GOAL_MIN = 20;
+const EVOLUTION_GOAL_MAX = 4000;
+
+const MODE_LABEL: Record<string, string> = {
+  audit: "auto-audit de boby",
+  evolution: "Évolution de boby",
+};
+
 export function EngineRunsPanel({
   onClose,
   conversationId,
   refreshTick = 0,
   onStarted,
+  embedded = false,
 }: {
   onClose: () => void;
   conversationId: string | null;
@@ -74,6 +100,8 @@ export function EngineRunsPanel({
   refreshTick?: number;
   /** Appelé après lancement d'un self-audit : l'App bascule sur la conversation. */
   onStarted?: (conversationId: string) => void;
+  /** Dans le Studio, le titre principal appartient au shell de mission. */
+  embedded?: boolean;
 }): React.ReactElement {
   const [runs, setRuns] = useState<EngineRun[]>([]);
   /** Missions en cours toutes conversations confondues (P1 #20). */
@@ -154,12 +182,24 @@ export function EngineRunsPanel({
   // l'action de déblocage. Sans ça, « repo projet non propre » était un
   // cul-de-sac : aucun moyen de savoir quoi nettoyer depuis l'UI.
   const [dirty, setDirty] = useState<
-    { projectId: string; entries: string[]; summary: string } | null
+    {
+      runId: string;
+      projectId: string;
+      entries: string[];
+      summary: string;
+      runFailed: boolean;
+      retryAvailable: boolean;
+    } | null
   >(null);
   const [stashing, setStashing] = useState(false);
+  const dirtyReqSeq = useRef(0);
 
   const loadDirtyState = useCallback(async (run: EngineRun) => {
-    if (!run.project_id) return;
+    const seq = ++dirtyReqSeq.current;
+    if (!run.project_id) {
+      setDirty(null);
+      return;
+    }
     try {
       const r = await fetch(
         `/api/engine/workspace-status?project_id=${encodeURIComponent(run.project_id)}`,
@@ -167,13 +207,40 @@ export function EngineRunsPanel({
       const j = (await r.json()) as {
         ok?: boolean; path?: string; entries?: string[]; summary?: string;
       };
+      if (seq !== dirtyReqSeq.current) return;
       if (j.ok && j.entries && j.entries.length > 0) {
-        setDirty({ projectId: run.project_id, entries: j.entries, summary: j.summary ?? "" });
+        setDirty({
+          runId: run.id,
+          projectId: run.project_id,
+          entries: j.entries,
+          summary: j.summary ?? "",
+          runFailed: run.status === "error",
+          retryAvailable: run.workspace_retry_available === true,
+        });
+      } else if (j.ok) {
+        // Le dépôt peut avoir été nettoyé hors de Boby entre deux pollings.
+        // Une ancienne fiche dirty ne doit alors plus rester actionnable.
+        setDirty(null);
       }
     } catch {
       /* l'erreur principale reste affichée ; ce détail est un bonus */
     }
   }, []);
+
+  // Le resume répond 202 avant la fin du run. L'erreur dirty arrive donc par
+  // WebSocket/polling, pas dans la réponse du bouton d'approbation.
+  useEffect(() => {
+    const blocked = findDirtyWorkspaceRun(runs);
+    if (!blocked) {
+      dirtyReqSeq.current += 1;
+      setDirty(null);
+      return;
+    }
+    // Deux échecs successifs sur le même projet doivent toujours cibler le run
+    // le plus récent ; dédupliquer par projectId conservait parfois l'ancien plan.
+    setDirty((current) => current?.runId === blocked.id ? current : null);
+    void loadDirtyState(blocked);
+  }, [runs, loadDirtyState]);
 
   const stashDirty = useCallback(async () => {
     if (!dirty || stashing) return;
@@ -182,17 +249,114 @@ export function EngineRunsPanel({
       const r = await fetch("/api/engine/workspace-stash", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ project_id: dirty.projectId }),
+        body: JSON.stringify({ project_id: dirty.projectId, run_id: dirty.runId }),
       });
       const j = (await r.json()) as { ok?: boolean; message?: string; error?: string };
-      setErr(j.ok ? (j.message ?? "Remisage effectué.") : (j.error ?? "remisage échoué"));
-      if (j.ok) setDirty(null);
+      if (!j.ok) {
+        setErr(j.error ?? "remisage échoué");
+        return;
+      }
+      let message = j.message ?? "Remisage effectué.";
+      if (dirty.retryAvailable) {
+        const retry = await fetch(`/api/engine/runs/${dirty.runId}/retry-workspace`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ project_id: dirty.projectId }),
+        });
+        const retryBody = (await retry.json()) as { ok?: boolean; error?: string };
+        if (!retryBody.ok) {
+          setErr(`${message} Reprise du plan impossible : ${retryBody.error ?? "erreur inconnue"}`);
+          setDirty(null);
+          return;
+        }
+        message += " Le plan déjà payé a été conservé : approuve-le pour reprendre.";
+      } else if (dirty.runFailed) {
+        message += " Le blocage a eu lieu avant le conseil : relance le projet, aucun crédit de plan n'a été consommé.";
+      } else {
+        message += " Le plan en attente est conservé : tu peux maintenant l'approuver.";
+      }
+      setErr(message);
+      setDirty(null);
+      await load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setStashing(false);
     }
-  }, [dirty, stashing]);
+  }, [dirty, stashing, load]);
+
+  // Un plan historique peut devenir récupérable après que Bibi a nettoyé ou
+  // committé lui-même le repo. Cette action reste donc visible même sans panneau
+  // « repo sale » ; l'endpoint refait le contrôle de propreté côté serveur.
+  const retryPaidPlan = useCallback(async (run: EngineRun) => {
+    if (run.conversation_id !== conversationId) {
+      setErr("ce run appartient à une autre conversation — rafraîchis.");
+      return;
+    }
+    if (!canRetryPaidWorkspacePlan(run) || inFlight.current.has(run.id)) return;
+    inFlight.current.add(run.id);
+    setBusy(run.id);
+    try {
+      const response = await fetch(`/api/engine/runs/${run.id}/retry-workspace`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ project_id: run.project_id }),
+      });
+      const body = (await response.json()) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+      };
+      if (!body.ok) {
+        setErr(body.error ?? "reprise du plan impossible");
+        if (body.code === "WORKSPACE_DIRTY" || /non propre/i.test(body.error ?? "")) {
+          void loadDirtyState(run);
+        }
+        return;
+      }
+      setErr("Le plan déjà payé est conservé : vérifie-le puis approuve-le pour reprendre.");
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      inFlight.current.delete(run.id);
+      setBusy(null);
+      await load();
+    }
+  }, [conversationId, load, loadDirtyState]);
+
+  const recoverPaidPlanInNewProject = useCallback(async (run: EngineRun) => {
+    if (run.conversation_id !== conversationId) {
+      setErr("ce run appartient à une autre conversation — rafraîchis.");
+      return;
+    }
+    if (!canRetryPaidWorkspacePlan(run) || inFlight.current.has(run.id)) return;
+    inFlight.current.add(run.id);
+    setBusy(run.id);
+    try {
+      const response = await fetch(`/api/engine/runs/${run.id}/recover-plan-new-project`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = (await response.json()) as {
+        ok?: boolean;
+        conversation_id?: string;
+        error?: string;
+      };
+      if (!body.ok || !body.conversation_id) {
+        setErr(body.error ?? "récupération du plan impossible");
+        return;
+      }
+      setErr("Plan récupéré sans rappeler le council. Vérifie puis approuve la nouvelle cible.");
+      onStarted?.(body.conversation_id);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      inFlight.current.delete(run.id);
+      setBusy(null);
+      await load();
+    }
+  }, [conversationId, load, onStarted]);
 
   const decide = useCallback(
     async (run: EngineRun, decision: "approved" | "denied") => {
@@ -210,7 +374,7 @@ export function EngineRunsPanel({
         const r = await fetch(`/api/engine/runs/${run.id}/approve-plan`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ decision }),
+          body: JSON.stringify({ decision, confirm_id: run.confirm_id }),
         });
         const j = (await r.json()) as { ok?: boolean; error?: string };
         if (!j.ok && j.error) {
@@ -259,15 +423,54 @@ export function EngineRunsPanel({
     }
   }, [onStarted]);
 
+  // SELF_EVOLUTION_INTAKE_V1 — « Faire évoluer Boby » : objectif saisi par Bibi,
+  // envoyé tel quel (le serveur revalide les bornes), même verrou anti double-clic
+  // que l'auto-audit, bascule sur la conversation créée.
+  const [evolutionGoal, setEvolutionGoal] = useState("");
+  const evolutionGoalLength = evolutionGoal.trim().length;
+  const evolutionGoalValid =
+    evolutionGoalLength >= EVOLUTION_GOAL_MIN && evolutionGoalLength <= EVOLUTION_GOAL_MAX;
+  const startEvolution = useCallback(async () => {
+    if (startingRef.current || !evolutionGoalValid) return;
+    startingRef.current = true;
+    setStarting(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/engine/evolve-self", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goal: evolutionGoal }),
+      });
+      const j = (await r.json()) as { ok?: boolean; conversation_id?: string; error?: string };
+      if (!j.ok || !j.conversation_id) {
+        setErr(j.error ?? "lancement de l'évolution échoué");
+        return;
+      }
+      setEvolutionGoal("");
+      onStarted?.(j.conversation_id);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }, [evolutionGoal, evolutionGoalValid, onStarted]);
+
   return (
     <div className="cc-panel" aria-label="Runs du moteur (Mission)">
       <div
         className="cc-panel__head"
         style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}
       >
-        <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
-        </h1>
+        {embedded ? (
+          <h2 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
+          </h2>
+        ) : (
+          <h1 className="view-title" style={{ color: "var(--fg)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Hammer size={16} aria-hidden="true" /> Moteur — Missions ({runs.length})
+          </h1>
+        )}
         <div style={{ display: "flex", gap: 6 }}>
           <button
             className="ring-primary"
@@ -291,9 +494,44 @@ export function EngineRunsPanel({
 
       {err && <div className="wf-banner__err">{err}</div>}
 
+      {/* SELF_EVOLUTION_INTAKE_V1 — intention distincte de l'auto-audit : un
+          objectif d'évolution, traité dans le même clone isolé, présenté à
+          l'approbation avant toute exécution. */}
+      <section className="wf-banner" aria-label="Faire évoluer Boby" style={{ marginBottom: 12 }}>
+        <strong>Faire évoluer Boby</strong>
+        <p style={{ color: "var(--fg-muted)", lineHeight: 1.5, margin: "4px 0 8px", fontSize: 13 }}>
+          L'objectif est traité dans un <strong>clone isolé</strong> du dépôt de boby — jamais
+          le code en production. Le moteur planifie, puis attend ton approbation avant d'exécuter.
+        </p>
+        <textarea
+          aria-label="Objectif d'évolution"
+          value={evolutionGoal}
+          onChange={(e) => setEvolutionGoal(e.target.value)}
+          rows={3}
+          placeholder="Ex. : ajoute un export CSV des missions du moteur, avec ses tests."
+          disabled={starting}
+          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+        />
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
+          <span className="mono" style={{ fontSize: 12, color: evolutionGoalValid ? "var(--fg-muted)" : "var(--danger)" }}>
+            {evolutionGoalLength} / {EVOLUTION_GOAL_MAX} (min {EVOLUTION_GOAL_MIN})
+          </span>
+          <button
+            className="btn"
+            onClick={() => void startEvolution()}
+            disabled={starting || !evolutionGoalValid}
+            aria-label="Lancer l'évolution"
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <Hammer size={14} aria-hidden="true" />
+            {starting ? "Lancement…" : "Lancer l'évolution"}
+          </button>
+        </div>
+      </section>
+
       {/* P0 #7 — « repo projet non propre » était un cul-de-sac. On nomme les
           fichiers qui bloquent et on propose la seule sortie sûre : le
-          remisage, réversible par « git stash pop ». Pas de « forcer » : un
+          remisage, réversible par « git stash pop --index ». Pas de « forcer » : un
           patch du moteur doit rester basé sur un HEAD exact. */}
       {dirty && (
         <div className="wf-banner__err" role="alert" style={{ marginTop: 8 }}>
@@ -311,14 +549,20 @@ export function EngineRunsPanel({
           </pre>
           <div className="row-actions">
             <button className="btn btn--xs" disabled={stashing} onClick={() => void stashDirty()}>
-              {stashing ? "Remisage…" : "Remiser (git stash -u)"}
+              {stashing
+                ? "Remisage…"
+                : dirty.retryAvailable
+                  ? "Remiser et conserver le plan"
+                  : dirty.runFailed
+                    ? "Remiser puis relancer"
+                    : "Remiser (git stash -u)"}
             </button>
             <button className="btn btn--xs" onClick={() => setDirty(null)}>
               Je committe moi-même
             </button>
           </div>
           <div style={{ marginTop: 6, fontSize: 12, opacity: 0.85 }}>
-            Le remisage est réversible : <code>git stash pop</code> restaure tout.
+            Le remisage est réversible : <code>git stash pop --index</code> restaure aussi l'état staged.
           </div>
         </div>
       )}
@@ -378,6 +622,7 @@ export function EngineRunsPanel({
         runs.map((run) => {
           const st = statusOf(run.status);
           const isPaused = run.status === "awaiting_plan_approval";
+          const identity = displayMissionIdentityBadge(run.identity_badge);
           return (
             <div
               key={run.id}
@@ -395,7 +640,9 @@ export function EngineRunsPanel({
                 <span className="wf-banner__stats">
                   {st.label}
                   {run.phase ? ` · phase ${run.phase}` : ""}
+                  {run.mode && MODE_LABEL[run.mode] ? ` · ${MODE_LABEL[run.mode]}` : ""}
                   {run.test_mode ? " · dry-run" : ""}
+                  {identity ? ` · ${identity}` : ""}
                 </span>
                 {run.patch_proposal_id && (
                   <span className="wf-banner__summary" style={{ opacity: 0.7 }}>
@@ -406,26 +653,89 @@ export function EngineRunsPanel({
 
               {run.error && <div className="wf-banner__err">{run.error}</div>}
 
-              {isPaused && (
+              {canRetryPaidWorkspacePlan(run) && (
                 <>
-                  <div
-                    className="wf-banner__summary"
-                    style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}
-                  >
-                    <PauseCircle size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
-                    Plan du conseil prêt — approuve pour lancer l'exécution.
+                  <div className="wf-banner__summary" style={{ marginTop: 6 }}>
+                    Plan payé récupérable — cible : <strong>{run.project_name ?? "Projet"}</strong>
+                    {run.project_slug ? <> (<code>{run.project_slug}</code>)</> : null}.
+                    Vérifie cette cible avant de reprendre.
                   </div>
                   <div className="wf-banner__actions">
                     <button
                       className="wf-banner__btn-approve"
                       disabled={busy === run.id}
+                      onClick={() => void recoverPaidPlanInNewProject(run)}
+                    >
+                      <Package size={14} aria-hidden="true" />
+                      {busy === run.id ? "Récupération…" : "Récupérer dans un nouveau projet"}
+                    </button>
+                    <button
+                      className="btn btn--xs"
+                      disabled={busy === run.id}
+                      onClick={() => void retryPaidPlan(run)}
+                    >
+                      <RefreshCw size={14} aria-hidden="true" />
+                      {busy === run.id ? "Reprise…" : "Reprendre sur cette cible"}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {isPaused && (
+                <>
+                  <div className="wf-banner__summary" style={{ marginTop: 6 }}>
+                    Cible d'exécution : {run.project_id ? (
+                      <><strong>{run.project_name ?? "Projet existant"}</strong>
+                        {run.project_slug ? <> (<code>{run.project_slug}</code>)</> : null}</>
+                    ) : (
+                      <strong>nouveau projet créé automatiquement</strong>
+                    )}.
+                  </div>
+                  <div className="wf-banner__summary" style={{ marginTop: 4 }}>
+                    Frontière : {run.access_mode === "READ_ONLY"
+                      ? "lecture seule"
+                      : "écriture autorisée"}
+                  </div>
+                  <div
+                    className="wf-banner__summary"
+                    style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}
+                  >
+                    <PauseCircle size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
+                    {run.legacy_plan_upgrade_available
+                      ? "Plan historique signé — sécurise d'abord sa cible, sans nouvel appel IA."
+                      : "Plan du conseil prêt — approuve pour lancer l'exécution."}
+                  </div>
+                  {run.legacy_plan_upgrade_available ? (
+                    <div className="wf-banner__summary" style={{ marginTop: 4 }}>
+                      Le contenu deviendra visible après re-signature V2. Vérifie-le avant le second clic.
+                    </div>
+                  ) : run.plan_preview ? (
+                    <details open className="engine-plan-preview">
+                      <summary>Plan à juger</summary>
+                      <pre>{run.plan_preview}</pre>
+                    </details>
+                  ) : (
+                    <div className="wf-banner__err" role="alert">
+                      Plan illisible — approbation bloquée. Rafraîchis ou refuse ce run.
+                    </div>
+                  )}
+                  <div className="wf-banner__actions">
+                    <button
+                      className="wf-banner__btn-approve"
+                      disabled={
+                        busy === run.id ||
+                        (!run.plan_preview && run.legacy_plan_upgrade_available !== true)
+                      }
                       onClick={() => void decide(run, "approved")}
                     >
                       {busy === run.id ? (
                         "…"
                       ) : (
                         <>
-                          <CheckCircle2 size={14} aria-hidden="true" /> Approuver le plan
+                          <CheckCircle2 size={14} aria-hidden="true" />
+                          {run.legacy_plan_upgrade_available
+                            ? "Sécuriser ce plan historique"
+                            : "Approuver le plan"}
                         </>
                       )}
                     </button>

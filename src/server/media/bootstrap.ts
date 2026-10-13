@@ -29,7 +29,9 @@ export function bootstrapMediaModels(): { count: number } {
       tags: ["media", m.type, m.provider, m.vendor.toLowerCase(), m.tier],
       source: "builtin",
       package_name: null,
-      install_status: "ready",
+      // Le dispatcher autoritaire ne sait pas encore exécuter server_id=media.
+      // Rester PENDING évite de proposer aux agents un outil condamné à échouer.
+      install_status: "pending",
       risk_level: m.cost_unit_kind === "per_second" && m.cost_unit >= 0.20 ? "high" : "medium",
       requires_confirm: expensive,
     });

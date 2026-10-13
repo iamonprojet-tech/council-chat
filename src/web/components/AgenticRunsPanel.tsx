@@ -24,6 +24,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { SkeletonList } from "./Skeleton.tsx";
+import { ToolResults } from "./ToolResults.tsx";
+import { approvalReceiptFromResponse, mergeApprovalReceipts, type AgenticApprovalReceipt } from "../lib/agentic_approval_receipt.ts";
 
 interface RunSummary {
   id: string;
@@ -40,6 +42,7 @@ interface RunSummary {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  approval_receipt?: AgenticApprovalReceipt | null;
 }
 
 interface RunEvent {
@@ -88,6 +91,7 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
   const [err, setErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
+  const [approvalReceipts, setApprovalReceipts] = useState<Record<string, AgenticApprovalReceipt>>({});
   // Plafond réellement appliqué côté serveur : les runs mouraient « plafond
   // itérations » sans qu'on sache à combien (audit UI 2026-08-10, P4 #26).
   const [maxIterations, setMaxIterations] = useState<number | null>(null);
@@ -117,7 +121,9 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
         setErr(j.error ?? "chargement échoué");
         return;
       }
-      setRuns(j.runs ?? []);
+      const loadedRuns = j.runs ?? [];
+      setRuns(loadedRuns);
+      setApprovalReceipts((current) => mergeApprovalReceipts(current, loadedRuns));
       setTotal(j.total ?? 0);
       if (typeof j.default_max_iterations === "number") setMaxIterations(j.default_max_iterations);
       setErr(null);
@@ -151,22 +157,46 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
   const decide = useCallback(
     async (run: RunSummary, decision: "approved" | "denied") => {
       setBusy(run.id);
+      let receipt: AgenticApprovalReceipt | null = null;
+      let decisionError: string | null = null;
       try {
         const r = await fetch(`/api/agentic/runs/${run.id}/approve`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ decision }),
         });
-        const j = (await r.json()) as { ok?: boolean; error?: string };
-        if (!j.ok && j.error) setErr(j.error);
+        const j = (await r.json()) as {
+          ok?: boolean;
+          run_id?: string;
+          decision?: "approved" | "denied";
+          status?: string;
+          final_text?: string | null;
+          error?: string;
+          tool_events?: RunEvent[];
+          approval_receipt?: AgenticApprovalReceipt;
+        };
+        if (!r.ok) {
+          decisionError = j.error ?? `Décision refusée (HTTP ${r.status})`;
+          return;
+        }
+        receipt = approvalReceiptFromResponse(j);
+        if (!receipt) {
+          decisionError = "Réponse d'approbation incomplète : aucun reçu vérifiable.";
+          return;
+        }
+        setApprovalReceipts((current) => ({ ...current, [receipt!.run_id]: receipt! }));
+        setExpanded(receipt.run_id);
+        decisionError = j.error ?? null;
       } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
+        decisionError = e instanceof Error ? e.message : String(e);
       } finally {
         setBusy(null);
         await load();
+        if (decisionError) setErr(decisionError);
+        if (receipt) await loadDetail(receipt.run_id);
       }
     },
-    [load],
+    [load, loadDetail],
   );
 
   // Relance : on repart du MÊME objectif, dans une nouvelle conversation
@@ -174,6 +204,7 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
   const relaunch = useCallback(
     async (run: RunSummary) => {
       setBusy(run.id);
+      let relaunchError: string | null = null;
       try {
         const r = await fetch("/api/agentic/run", {
           method: "POST",
@@ -181,12 +212,13 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
           body: JSON.stringify({ goal: run.goal, test_mode: run.test_mode }),
         });
         const j = (await r.json()) as { ok?: boolean; error?: string };
-        if (j.ok === false) setErr(j.error ?? `Relance refusée (HTTP ${r.status})`);
+        if (j.ok === false) relaunchError = j.error ?? `Relance refusée (HTTP ${r.status})`;
       } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
+        relaunchError = e instanceof Error ? e.message : String(e);
       } finally {
         setBusy(null);
         await load();
+        if (relaunchError) setErr(relaunchError);
       }
     },
     [load],
@@ -266,6 +298,7 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
           const st = statusOf(run.status);
           const isOpen = expanded === run.id;
           const isPaused = run.status === "needs_confirm";
+          const receipt = approvalReceipts[run.id] ?? run.approval_receipt ?? null;
           return (
             <div
               key={run.id}
@@ -313,6 +346,16 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
               {run.final_text && !isPaused && (
                 <div className="wf-banner__summary" style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>
                   {run.final_text.slice(0, 400)}
+                </div>
+              )}
+
+              {receipt && (
+                <div className="wf-banner__summary" aria-label={`Reçu d'approbation ${receipt.run_id}`}>
+                  <strong>Reçu d’approbation</strong>
+                  {" · run "}<code>{receipt.run_id}</code>
+                  {" · outil "}<code>{receipt.tool_id}</code>
+                  {" · décision "}<code>{receipt.decision}</code>
+                  {" · statut "}<code>{receipt.status}</code>
                 </div>
               )}
 
@@ -408,6 +451,7 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                       );
                     })
                   )}
+                    <ToolResults key={run.id} runId={run.id} revision={`${run.status}:${run.iterations}:${run.tool_calls}:${events.length}`} />
                 </div>
               )}
             </div>

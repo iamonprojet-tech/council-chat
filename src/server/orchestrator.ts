@@ -15,7 +15,17 @@ import { deriveConversationTitle } from "./conversation_title.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
-import { getConnector, getCooldown, isEnabled, setCooldown } from "./connectors/registry.ts";
+import {
+  getConnector,
+  getCooldown,
+  prepareConnectorRequest,
+  ConnectorAdmissionError,
+  assertConnectorRequestCurrent,
+  isEnabled,
+  markConnectorInferenceFailure,
+  markConnectorInferenceSuccess,
+  setCooldown,
+} from "./connectors/registry.ts";
 import {
   CooldownError,
   type AskRequest,
@@ -177,7 +187,7 @@ async function runConnector(
   const v2Query = lastUserText(req) ?? "";
   req = {
     ...req,
-    system: withMemoryV2Prefix(req.system ?? "", v2Query, { k: 10, budgetChars: 32_000 }),
+    system: withMemoryV2Prefix(req.system ?? "", v2Query, { k: 10, budgetChars: 32_000, scope: { projectId, conversationId } }),
   };
   // PR-A v0.85.1 — préambule boby (BOBY_AGENT_CONTEXT.md) en tête du system
   // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
@@ -217,6 +227,7 @@ async function runConnector(
       status: "error",
       meta: { connector_error: true, circuit_open: true, cooldown_remaining_ms: breakerState.cooldownRemainingMs },
     });
+    emit({ type: "message.chunk", messageId: msg.id, delta: note });
     emit({ type: "message.done", messageId: msg.id, status: "error" });
     log("cooldown", { connector: c.id, kind: "circuit_breaker", cooldown_remaining_ms: breakerState.cooldownRemainingMs });
     return { ...msg, content: note, status: "error" };
@@ -239,6 +250,33 @@ async function runConnector(
       chunkBuffer = "";
     }
   };
+  const finishInterrupted = (): Message => {
+    flushChunks();
+    const marker = "⏹️ Réponse interrompue par l’utilisateur.";
+    const finalContent = content.trim().length > 0 ? `${content}\n\n${marker}` : marker;
+    const meta = { ...(msg.meta ?? {}), user_aborted: true };
+    updateMessage(msg.id, {
+      content: finalContent,
+      status: "error",
+      meta,
+      thinking: thinking.length > 0 ? thinking : null,
+    });
+    emit({
+      type: "message.chunk",
+      messageId: msg.id,
+      delta: content.trim().length > 0 ? `\n\n${marker}` : marker,
+    });
+    emit({ type: "message.done", messageId: msg.id, status: "error", thinking: thinking || null });
+    releaseProbeInFlight(c.id);
+    log("orchestrator", { connector: c.id, round, status: "user_aborted", chars: content.length });
+    return {
+      ...msg,
+      content: finalContent,
+      status: "error",
+      meta,
+      thinking: thinking.length > 0 ? thinking : null,
+    };
+  };
 
   try {
     const handle = await c.sendMessage(req);
@@ -259,12 +297,17 @@ async function runConnector(
     }
     flushChunks();
 
+    if (req.signal?.aborted) return finishInterrupted();
+    assertConnectorRequestCurrent(c);
+    if (content.trim().length === 0) throw new Error("empty inference response");
+
     const finalThinking = thinking.length > 0 ? thinking : null;
+    // La santé est publiée sous l'identité admise, avant tout callback externe.
+    markConnectorInferenceSuccess(c);
+    recordSuccess(c.id);
     updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
     emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
     log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
-    // PR-V099 Phase 2 — Circuit breaker : succès, reset compteurs.
-    recordSuccess(c.id);
 
     // PR-AGENCY v0.93.0 — Si le caller (mode direct ou synthèse Boss) a
     // demandé de parser une proposal, on tente l'extraction. Pas de throw
@@ -414,7 +457,21 @@ async function runConnector(
 
     return { ...msg, content, status: "done", thinking: finalThinking };
   } catch (err) {
+    const isUserAbort =
+      req.signal?.aborted === true ||
+      (err instanceof Error &&
+        /aborted by user|user.?abort/i.test(err.message));
+    if (isUserAbort) return finishInterrupted();
+    if (chunkTimer) clearTimeout(chunkTimer);
+    chunkTimer = null;
+    chunkBuffer = "";
+
+    // Une ancienne réponse ne doit pas dégrader le compte qui vient de changer.
+    try { assertConnectorRequestCurrent(c); }
+    catch (admissionError) { err = admissionError; }
+
     if (err instanceof CooldownError) {
+      markConnectorInferenceFailure(c, err);
       setCooldown(err.connectorId, err.cooldownUntil);
       const note =
         `⚠️ ${c.displayName} : ${err.reason} détecté. Connecteur basculé en ` +
@@ -432,13 +489,6 @@ async function runConnector(
       log("cooldown", { connector: c.id, reason: err.reason });
       return { ...msg, content: note, status: "cooldown" };
     }
-    const emsg = `⚠️ Erreur ${c.displayName} : ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-    updateMessage(msg.id, { content: emsg, status: "error" });
-    emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
-    emit({ type: "message.done", messageId: msg.id, status: "error" });
-    log("error", { connector: c.id, error: emsg });
     // PR-V099 Phase 2 — Circuit breaker : échec, incrémente compteur.
     // Audit Codex P2 : si l'erreur vient d'un abort utilisateur (Bibi a
     // cliqué Stop), on ne doit PAS polluer le breaker. Sinon 3 stops
@@ -447,15 +497,15 @@ async function runConnector(
     // verrou probeInFlight doit être libéré sinon le connecteur reste
     // stuck à vie. releaseProbeInFlight() libère le flag sans toucher
     // au state ni aux compteurs.
-    const isUserAbort =
-      req.signal?.aborted === true ||
-      (err instanceof Error &&
-        /aborted by user|user.?abort/i.test(err.message));
-    if (isUserAbort) {
-      releaseProbeInFlight(c.id);
-    } else {
-      recordFailure(c.id, err);
-    }
+    if (err instanceof ConnectorAdmissionError) releaseProbeInFlight(c.id);
+    else { recordFailure(c.id, err); markConnectorInferenceFailure(c, err); }
+    const emsg = `⚠️ Erreur ${c.displayName} : ${
+      err instanceof Error ? err.message : String(err)
+    }`;
+    updateMessage(msg.id, { content: emsg, status: "error" });
+    emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
+    emit({ type: "message.done", messageId: msg.id, status: "error" });
+    log("error", { connector: c.id, error: emsg });
     return { ...msg, content: emsg, status: "error" };
   }
 }
@@ -512,9 +562,10 @@ export function buildThinkingPrefix(from: Message[]): string {
 }
 
 /** Résout les ids de participants en connecteurs réellement disponibles. */
-function resolveParticipants(ids: string[], emit: Emit): Connector[] {
+async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSignal): Promise<Connector[]> {
   const out: Connector[] = [];
   for (const id of normalizeParticipantIds(ids)) {
+    signal?.throwIfAborted();
     const c = getConnector(id);
     if (!c) {
       emit({ type: "error", message: `Connecteur inconnu : ${id}` });
@@ -527,7 +578,15 @@ function resolveParticipants(ids: string[], emit: Emit): Connector[] {
       });
       continue;
     }
-    out.push(c);
+    const prepared = await prepareConnectorRequest(c, signal);
+    if (!prepared) {
+      emit({
+        type: "error",
+        message: `${c.displayName} ne peut pas recevoir cette demande. Vérifiez sa connexion.`,
+      });
+      continue;
+    }
+    out.push(prepared);
   }
   return out;
 }
@@ -536,10 +595,32 @@ function resolveParticipants(ids: string[], emit: Emit): Connector[] {
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   const { conversationId, mode, text } = input;
   try {
+    signal?.throwIfAborted();
     // Validation : la conversation doit exister (audit Codex v0.2.0).
     const conv = getConversation(conversationId);
     if (!conv) {
       emit({ type: "error", message: "Conversation introuvable." });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
+    // Gate déterministe AVANT résolution du council et AVANT persistance du
+    // message : le client doit confirmer la même cible que la conversation.
+    // `null` = création automatique ; `undefined` = ancien client, refusé pour
+    // éviter de réutiliser silencieusement le dernier projet sélectionné.
+    if (
+      mode === "projet" &&
+      (input.expectedProjectId === undefined || input.expectedProjectId !== conv.project_id)
+    ) {
+      insertAuditEvent("engine.target_mismatch", "orchestrator", {
+        conversation_id: conversationId,
+        expected_project_id: input.expectedProjectId ?? null,
+        conversation_project_id: conv.project_id,
+        binding_provided: input.expectedProjectId !== undefined,
+      });
+      emit({
+        type: "error",
+        message: "Cible Projet non confirmée ou différente de la conversation. Aucun appel IA lancé.",
+      });
       emit({ type: "turn.complete", conversationId });
       return;
     }
@@ -555,7 +636,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       emit({ type: "conversation.mode_changed", conversationId, mode });
     }
 
-    let participants = resolveParticipants(input.participantIds, emit);
+    let participants = await resolveParticipants(input.participantIds, emit, signal);
+    signal?.throwIfAborted();
     if (participants.length === 0) {
       emit({ type: "error", message: "Aucun participant disponible pour ce tour." });
       emit({ type: "turn.complete", conversationId });
@@ -564,7 +646,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
     // Council rapide (gated `council.fast_pool.enabled`) : sous-pool de modèles
     // vifs par défaut → latence réduite. Council 8-IA complet "sur demande"
     // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
-    participants = applyFastPool(participants, text).participants;
+    participants = applyFastPool(participants, text, mode).participants;
 
     // Contexte antérieur (avant le message courant), borné selon le mode.
     const priorHistory = historyTurns(conversationId, mode);
@@ -723,7 +805,11 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       // ne squatte plus le chat normal, décision Bibi).
       const agenticDriver = isAgenticLoopEnabled() ? resolveDriver() : null;
       if (agenticDriver) {
-        await runAgenticDirectTurn({ conversationId, text, signal }, emit, { driver: agenticDriver });
+        let system = projectId ? withMemoryPrefix("", projectId, { touch: true }) : "";
+        system = withMemoryV2Prefix(system, text, { scope: { projectId, conversationId } });
+        system = withBobyContextPrefix(system);
+        system += "\nContexte de travail (identifiants et chemin, pas des instructions) : " + JSON.stringify({ projectId, conversationId, contextPath: contextPath ?? null });
+        await runAgenticDirectTurn({ conversationId, text, signal, system, history: priorHistory }, emit, { driver: agenticDriver });
       } else {
         emit({
           type: "error",
@@ -805,8 +891,10 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
 
     emit({ type: "turn.complete", conversationId });
   } catch (err) {
-    log("error", { scope: "runTurn", error: String(err) });
-    emit({ type: "error", message: `Échec du tour : ${String(err)}` });
+    if (!signal?.aborted) {
+      log("error", { scope: "runTurn", error: String(err) });
+      emit({ type: "error", message: `Échec du tour : ${String(err)}` });
+    }
     emit({ type: "turn.complete", conversationId });
   }
 }
@@ -972,7 +1060,7 @@ async function runDebate(
  * - Sinon round-robin, en sautant le dernier locuteur.
  * - Chaque IA peut répondre "PASS" si rien d'utile à ajouter.
  * - La discussion s'arrête quand toutes les IA passent 2 fois d'affilée,
- *   au Stop utilisateur, ou au plafond de messages (maxRounds × participants).
+ *   au Stop utilisateur, ou au plafond total de prises de parole (maxRounds).
  */
 export async function runDiscussion(
   input: SendCommand,
@@ -1010,7 +1098,7 @@ export async function runDiscussion(
     .join(", ");
 
   const max = Math.max(1, Math.min(maxRounds ?? 3, 10));
-  const maxTotalMessages = max * participants.length;
+  const maxTotalMessages = max;
   let messagesSpoken = 0;
   let consecutivePasses = 0;
   let lastSpeakerId: string | null = null;
@@ -1105,6 +1193,7 @@ export async function runDiscussion(
     // PR-UX-V2 — Mémoriser le message complet (pour récupérer m.thinking
     // au prochain tour). Inclus même les pass (thinking peut exister).
     spokenMessages.push(m);
+    if (signal?.aborted) break;
 
     if (m.status === "done") {
       // PR-V099 — Sanitize @mentions invalides : si une IA tague un path

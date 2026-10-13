@@ -38,6 +38,27 @@ describe("buildConsensusReport + banner", () => {
     assert.match(consensusBanner(report), /Consensus du council/);
     assert.match(consensusBanner(report), /🟡/);
   });
+
+  it("classe deux verdicts FAUX explicites en consensus unanime contre", () => {
+    const report = buildConsensusReport([
+      {
+        author_id: "claude",
+        author_name: "Claude",
+        content: "FAUX — je recommande plutôt l'option B, qui est judicieuse.",
+        status: "done",
+      },
+      {
+        author_id: "codex",
+        author_name: "Codex",
+        content: "FAUX : l'option A est risquée et je la déconseille.",
+        status: "done",
+      },
+    ]);
+    assert.equal(report.tier, "unanimous");
+    assert.equal(report.majorityVerdict, "contre");
+    assert.deepEqual(report.distribution, { contre: 2 });
+    assert.doesNotMatch(consensusBanner(report), /Pas de consensus/iu);
+  });
 });
 
 describe("anonymizedRound (Chatham House)", () => {

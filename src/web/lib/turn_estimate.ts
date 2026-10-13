@@ -18,7 +18,7 @@ export interface TurnEstimateInput {
   mode: Mode;
   /** Ids des connecteurs qui vont répondre. */
   participantIds: string[];
-  /** Tours demandés en mode discussion. */
+  /** Plafond total de prises de parole en mode discussion. */
   maxRounds: number;
   /** Longueur du prompt saisi. */
   promptChars: number;
@@ -42,19 +42,36 @@ export function callsForTurn(mode: Mode, participants: number, maxRounds: number
     // 3 tours contradictoires, plus la synthèse du juge.
     case "debate":
       return participants * 3 + 1;
-    // Les IA se répondent en boucle : le multiplicateur est choisi par l'humain.
+    // Les IA se répondent en boucle, sous un plafond total choisi par l'humain.
     case "discussion":
-      return participants * Math.max(1, maxRounds);
+      return Math.max(1, maxRounds);
+    // Routeur Boby, puis une passe par participant hérité.
+    case "boby":
+      return participants + 1;
     // Un chef propose, les autres auditent, puis une synthèse.
     case "boss":
       return participants + 1;
+    // Planner moteur : chef + jusqu'à 2 audits + consolidation du chef dès
+    // qu'un audit existe. L'exécution agentique et la revue viennent ensuite.
+    case "projet": {
+      const auditors = Math.min(Math.max(participants - 1, 0), 2);
+      return 1 + auditors + (auditors > 0 ? 1 : 0);
+    }
     default:
       return participants;
   }
 }
 
 export function estimateTurnCost(input: TurnEstimateInput): TurnEstimate {
-  const calls = callsForTurn(input.mode, input.participantIds.length, input.maxRounds);
+  const discussionGateCalls =
+    input.mode === "discussion" &&
+    input.participantIds.includes("claude") &&
+    input.participantIds.includes("codex")
+      ? 2
+      : 0;
+  const calls =
+    callsForTurn(input.mode, input.participantIds.length, input.maxRounds) +
+    discussionGateCalls;
   if (calls === 0) return { calls: 0, usd: 0 };
 
   const inputTokens = (input.historyChars + input.promptChars) / CHARS_PER_TOKEN;
@@ -78,8 +95,23 @@ export function needsCostConfirmation(estimate: TurnEstimate): boolean {
   return estimate.usd >= CONFIRM_ABOVE_USD;
 }
 
+/** Cible à confirmer avant qu'un mode Projet ne dépense le moindre appel council. */
+export function describeEngineTarget(projectName: string | null | undefined): string {
+  return projectName
+    ? `Cible d'exécution : projet existant « ${projectName} ». Vérifie que c'est bien le bon projet.`
+    : "Cible d'exécution : nouveau projet créé automatiquement. Aucun projet existant ne sera réutilisé.";
+}
+
 /** Phrase affichée dans la confirmation. */
 export function describeEstimate(estimate: TurnEstimate, mode: Mode): string {
+  if (mode === "projet") {
+    return (
+      `La planification du projet va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
+      `de modèle, pour un coût estimé à ~$${estimate.usd.toFixed(2)}. ` +
+      `L'exécution agentique et la revue ajouteront ensuite des appels variables, plafonnés par le moteur.\n\n` +
+      `Envoyer quand même ?`
+    );
+  }
   return (
     `Ce tour en mode « ${mode} » va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
     `de modèle, pour un coût estimé à ~$${estimate.usd.toFixed(2)}.\n\n` +

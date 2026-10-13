@@ -32,8 +32,12 @@ import {
 } from "node:fs";
 import { resolve, join, relative, dirname, sep, basename } from "node:path";
 import { getConnector } from "../connectors/registry.ts";
+import { dataPath } from "../data_root.ts";
 
-const EDITOR_ROOT = resolve(process.env.BOBY_EDITOR_ROOT ?? "data/editor-workspace");
+// BOBY-AUDIT-0009 : même racine de données que le reste du serveur.
+const EDITOR_ROOT = process.env.BOBY_EDITOR_ROOT
+  ? resolve(process.env.BOBY_EDITOR_ROOT)
+  : dataPath("editor-workspace");
 // Connecteur LLM utilisé par ai-edit. Défaut "claude" ; surchargeable (ex. "mock" en test).
 const EDITOR_CONNECTOR = process.env.BOBY_EDITOR_CONNECTOR ?? "claude";
 const MAX_FILE_BYTES = 1_000_000; // 1 Mo : éditeur de code, pas de binaires/gros fichiers

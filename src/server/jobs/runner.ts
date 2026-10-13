@@ -46,6 +46,8 @@ export interface RunAgentOptions {
   stdin?: string;
   /** Chemin du worktree (défaut : déduit via BOBY_WORKTREE_DIR/{jobId}). */
   worktreePath?: string;
+  /** Marque le stub interne déterministe. Aucun autre appel hôte n'est permis en production. */
+  trustedStub?: boolean;
   /**
    * Si présent, l'agent est exécuté DANS un container Docker via
    * `runInSandbox` (network=none, cap-drop ALL, cidfile cleanup au timeout).
@@ -75,6 +77,8 @@ export interface RunAgentOptions {
      * BOBY_SANDBOX_USER (cf index.ts).
      */
     user?: string | null;
+    /** Exige le daemon rootless ; forcé en production même si absent. */
+    requireRootless?: boolean;
     /**
      * Câblage egress souverain (P0 brique 4). Si présent, runInSandbox monte la
      * topologie cage+gateway : la cage joint Anthropic UNIQUEMENT via le gateway,
@@ -83,7 +87,7 @@ export interface RunAgentOptions {
     egressGateway?: {
       apiKey: string;
       maxRequests?: number;
-      keyDir?: string;
+      keyDir: string;
       /** "anthropic" (défaut, claude) ou "openai" (codex). Cf docker-sandbox.ts. */
       provider?: "anthropic" | "openai";
     };
@@ -105,6 +109,17 @@ export interface RunResult {
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 const STDOUT_TAIL_CAP = 64 * 1024; // 64 KB max conservés en mémoire pour le payload
 
+export function isUnsandboxedJobAllowed(
+  _opts: Pick<RunAgentOptions, "trustedStub">,
+  env?: NodeJS.ProcessEnv,
+): boolean {
+  if (env === undefined) env = process.env;
+  // Aucun processus agent n'est autorisé sur l'hôte en production, même le
+  // stub interne. Le stub reste utile aux tests/démos explicites, mais ne doit
+  // pas constituer un fallback silencieux quand la cage est indisponible.
+  return env.NODE_ENV === "development" || env.NODE_ENV === "test";
+}
+
 export async function runAgent(
   jobId: string,
   opts: RunAgentOptions,
@@ -117,6 +132,9 @@ export async function runAgent(
     throw new Error(
       `runAgent: job ${jobId} doit être en WORKTREE_READY (état actuel: ${job.currentState})`,
     );
+  }
+  if (!opts.sandbox && !isUnsandboxedJobAllowed(opts)) {
+    throw new Error("runAgent: exécution agent hôte interdite — cage rootless obligatoire");
   }
 
   const worktreePath = opts.worktreePath ?? defaultWorktreePath(jobId);
@@ -170,13 +188,26 @@ export async function runAgent(
 
   const start = Date.now();
   // Route via Docker sandbox si opts.sandbox présent. Sinon spawn nu host.
-  const result = opts.sandbox
-    ? await runViaSandbox(opts, worktreePath, timeoutMs)
-    : await spawnWithTimeout(opts, worktreePath, timeoutMs);
+  let result: SpawnResult;
+  try {
+    if (opts.sandbox) result = await runViaSandbox(opts, worktreePath, timeoutMs);
+    else result = await spawnWithTimeout(opts, worktreePath, timeoutMs);
+  } catch (error) {
+    let retryReason = String(error);
+    if (error instanceof Error) retryReason = error.message;
+    appendRunEvent(jobId, "RETRY_WAIT", {
+      via: "runner_exception",
+      reason: retryReason,
+    });
+    throw error;
+  }
   const durationMs = Date.now() - start;
 
   const patchStat = result.exitCode === 0 ? readGitStat(worktreePath) : null;
-  const hasPatch = patchStat !== null && patchStat.trim().length > 0;
+  // Pour la cage RW, le courier scellé a déjà prouvé l'arbre physique exact.
+  // Ne pas redéduire son existence depuis les heuristiques/stat-cache Git du
+  // worktree hôte (assume-unchanged, ignores privés, fileMode, etc.).
+  const hasPatch = agentResultHasPatch(result, patchStat);
 
   const finalState: "PATCH_READY" | "RETRY_WAIT" = hasPatch
     ? "PATCH_READY"
@@ -222,6 +253,15 @@ interface SpawnResult {
   timedOut: boolean;
   stdout: string;
   stderr: string;
+  workspaceChanged?: boolean;
+}
+
+export function agentResultHasPatch(
+  result: Pick<SpawnResult, "exitCode" | "workspaceChanged">,
+  patchStat: string | null,
+): boolean {
+  return result.exitCode === 0 && (result.workspaceChanged ??
+    (patchStat !== null && patchStat.trim().length > 0));
 }
 
 /**
@@ -235,6 +275,7 @@ async function runViaSandbox(
   timeoutMs: number,
 ): Promise<SpawnResult> {
   const sb = opts.sandbox!;
+  const relaxedLocalMode = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
   const res = await runInSandbox({
     worktreePath,
     command: opts.command,
@@ -243,11 +284,13 @@ async function runViaSandbox(
     env: opts.env,
     stdin: opts.stdin,
     profile: sb.profile,
-    noSudo: sb.noSudo,
+    noSudo: relaxedLocalMode ? sb.noSudo : true,
+    requireRootless: relaxedLocalMode ? sb.requireRootless === true : true,
+    workspaceMode: "rw",
     imageTag: sb.imageTag,
     dockerBin: sb.dockerBin,
     gitdirMount: sb.gitdirMount,
-    user: sb.user,
+    user: relaxedLocalMode ? sb.user : (sb.user ?? "rootless"),
     egressGateway: sb.egressGateway,
   });
   return {
@@ -256,6 +299,7 @@ async function runViaSandbox(
     timedOut: res.timedOut,
     stdout: res.stdout,
     stderr: res.stderr,
+    workspaceChanged: res.workspaceChanged,
   };
 }
 

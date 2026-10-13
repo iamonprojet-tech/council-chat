@@ -35,6 +35,12 @@ const KEYWORDS: Record<Exclude<Stance, "autre">, string[]> = {
  */
 export function extractStance(text: string): Stance {
   if (typeof text !== "string" || text.trim().length === 0) return "autre";
+  const explicit = text
+    .trimStart()
+    .match(/^(VRAI|FAUX|TRUE|FALSE)(?=$|[\s:;,.!?—–-])/iu)?.[1]
+    ?.toUpperCase();
+  if (explicit === "VRAI" || explicit === "TRUE") return "pour";
+  if (explicit === "FAUX" || explicit === "FALSE") return "contre";
   const t = text.toLowerCase();
   const scores: Record<Exclude<Stance, "autre">, number> = { pour: 0, contre: 0, mitige: 0 };
   for (const [stance, words] of Object.entries(KEYWORDS) as Array<[Exclude<Stance, "autre">, string[]]>) {

@@ -19,6 +19,7 @@ import {
   setMcpExternalServerStatus,
 } from "../external/registry_table.ts";
 import { discoverTools } from "../external/discovery.ts";
+import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "../external/kill_switch.ts";
 
 export interface InstallSnapshotInput {
   /** Id de l'entry du snapshot, ex: "notion", "github_official". */
@@ -69,6 +70,9 @@ function expandEndpoint(template: string, args: Record<string, string>): string 
 export async function installFromSnapshot(
   input: InstallSnapshotInput,
 ): Promise<InstallSnapshotResult> {
+  if (!mcpExternalRoutesEnabled()) {
+    return { ok: false, error: mcpExternalDisabledError() };
+  }
   const entry = findSnapshotEntry(input.entry_id);
   if (!entry) {
     return { ok: false, error: `entry inconnue dans snapshot: ${input.entry_id}` };

@@ -14,8 +14,7 @@
  *   - styles.css (3079 lignes, dark-only, hex) garde son `@import "tailwindcss"`
  *     + son `@theme inline` existant intacts.
  *   - cockpit.css n'importe PAS tailwindcss (une seule import par bundle).
- *   - cockpit.css déclare son propre `@theme inline` — Tailwind v4 merge les
- *     blocs @theme provenant de fichiers différents (vérifié dans la doc v4).
+ *   - cockpit.css expose ses polices et breakpoints comme variables CSS runtime.
  *   - Aucun token Tailwind n'est redéfini avec une valeur conflictuelle :
  *     legacy expose --color-bg/--color-panel/--color-ai-* via var(--bg) sur
  *     :root (hex), V3 expose --bg/--fg/--primary via var(--bg) sur .boby-root
@@ -25,7 +24,7 @@
  *     documenter la cible et garantir la stabilité face à un futur upgrade.
  */
 
-@theme inline {
+:root {
   /* Breakpoints — explicits, alignés sur les defaults v4 */
   --breakpoint-sm: 40rem;   /* 640px */
   --breakpoint-md: 48rem;   /* 768px */

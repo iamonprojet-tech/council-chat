@@ -36,7 +36,7 @@ export function listStatusForUser(user_id: string): IntegrationStatus[] {
       .filter((f) =>
         creds.some(
           (c) => c.service_name === spec.id && c.field_name === f.name,
-        ),
+        ) && Boolean(getCredentialValue(user_id, spec.id, f.name)?.trim()),
       )
       .map((f) => f.name);
     const fields_missing = spec.fields
@@ -60,15 +60,19 @@ export function storeFields(
   if (!spec) return { ok: false, error: "unknown integration", stored: [] };
   const stored: string[] = [];
   for (const f of spec.fields) {
-    if (typeof fields[f.name] === "string" && fields[f.name].length > 0) {
+    const value = typeof fields[f.name] === "string" ? fields[f.name].trim() : "";
+    if (value.length > 0) {
       storeCredential({
         user_id,
         service_name: spec_id,
         field_name: f.name,
-        value: fields[f.name],
+        value,
       });
       stored.push(f.name);
     }
+  }
+  if (stored.length === 0) {
+    return { ok: false, error: "aucun identifiant non vide fourni", stored };
   }
   insertAuditEvent("integrations.creds.stored", "integrations", {
     user_id,
@@ -150,6 +154,7 @@ export interface InvokeInput {
   spec_id: string;
   tool_name: string;
   args: Record<string, unknown>;
+  onEffectStarted?: () => void;
 }
 
 export async function invokeTool(
@@ -171,11 +176,15 @@ export async function invokeTool(
           channel: a.channel ?? "",
           text: a.text ?? "",
           thread_ts: a.thread_ts,
-        });
+        }, input.onEffectStarted);
         return { ok: r.ok, data: r, error: r.error };
       }
       if (input.tool_name === "slack.list_channels" || input.tool_name === "list_channels") {
-        const r = await slack.listChannels(tok, input.args as { types?: string; limit?: number });
+        const r = await slack.listChannels(
+          tok,
+          input.args as { types?: string; limit?: number },
+          input.onEffectStarted,
+        );
         return { ok: r.ok, data: r, error: r.error };
       }
     } else if (input.spec_id === "telegram") {
@@ -190,14 +199,18 @@ export async function invokeTool(
           chat_id,
           text: a.text ?? "",
           parse_mode: a.parse_mode,
-        });
+        }, input.onEffectStarted);
         return { ok: r.ok, data: r, error: r.description };
       }
     } else if (input.spec_id === "pennylane") {
       const tok = getCredentialValue(input.user_id, "pennylane", "api_token");
       if (!tok) return { ok: false, error: "api_token absent" };
       if (input.tool_name === "pennylane.list_invoices" || input.tool_name === "list_invoices") {
-        const r = await pennylane.listInvoices(tok, input.args as { limit?: number; page?: number });
+        const r = await pennylane.listInvoices(
+          tok,
+          input.args as { limit?: number; page?: number },
+          input.onEffectStarted,
+        );
         return { ok: r.ok, data: r.data, error: r.error };
       }
       if (
@@ -212,6 +225,7 @@ export async function invokeTool(
             invoice_date?: string;
             deadline?: string;
           },
+          input.onEffectStarted,
         );
         return { ok: r.ok, data: r.data, error: r.error };
       }

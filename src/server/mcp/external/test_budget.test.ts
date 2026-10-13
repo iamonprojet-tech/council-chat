@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-const { runWithBudget, TEST_BUDGET_MS } = await import("./routes.ts");
+const { runWithBudget, runWithBudgetThenCommit, TEST_BUDGET_MS } = await import("./routes.ts");
 
 test("runWithBudget rejette une sonde qui ne répond jamais, dans le budget", async () => {
   const startedAt = Date.now();
@@ -34,6 +34,24 @@ test("runWithBudget borne le TOTAL, pas chaque étape", async () => {
 test("runWithBudget laisse passer une sonde rapide", async () => {
   const value = await runWithBudget(async () => "ok", 500);
   assert.equal(value, "ok");
+});
+
+test("une sonde résolue après timeout ne peut jamais appliquer sa mutation", async () => {
+  let resolveLate!: (value: string) => void;
+  let mutations = 0;
+  const late = new Promise<string>((resolve) => { resolveLate = resolve; });
+
+  await assert.rejects(
+    () => runWithBudgetThenCommit(
+      () => late,
+      (value) => { mutations += 1; return value; },
+      20,
+    ),
+    /health-check dépassé/,
+  );
+  resolveLate("late");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(mutations, 0);
 });
 
 test("le budget par défaut reste court", () => {

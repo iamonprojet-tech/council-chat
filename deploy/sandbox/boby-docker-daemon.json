@@ -1,0 +1,11 @@
+{
+  "hosts": ["unix:///run/user/1000/boby-docker/docker.sock"],
+  "data-root": "/home/ubuntu/.local/state/boby-docker/data",
+  "exec-root": "/run/user/1000/boby-docker/exec",
+  "pidfile": "/run/user/1000/boby-docker/dockerd.pid",
+  "cgroup-parent": "boby-docker.slice",
+  "live-restore": false,
+  "iptables": true,
+  "ip6tables": true,
+  "userland-proxy": false
+}

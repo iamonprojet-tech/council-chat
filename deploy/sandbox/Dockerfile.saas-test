@@ -33,13 +33,23 @@
 #     boby/sandbox-saas-test:latest \
 #     sh -c "echo hello > out.txt"
 
-FROM node:22-alpine
+FROM node:22-alpine@sha256:76789712cd1ae89a1225eac9077010d68987a423588042dac30446f502f1858c
 
 # tini : reaper PID 1, propage SIGTERM proprement quand le runner kill.
 # git : nécessaire pour que l'agent puisse interroger l'état du repo.
 # bash : shells riches (les scripts agent peuvent utiliser bash-isms).
 # ca-certificates : utile même offline pour valider des bundles existants.
-RUN apk add --no-cache tini git bash ca-certificates
+RUN apk add --no-cache tini git bash ca-certificates util-linux procps \
+      python3 py3-pip make g++ ripgrep
+
+RUN ln -s /bin/setpriv /usr/bin/setpriv \
+ && test -x /usr/bin/setpriv && test -x /usr/bin/pkill && test -x /usr/bin/pgrep \
+ && node --version && npm --version && python3 --version \
+ && make --version >/dev/null && g++ --version >/dev/null && rg --version >/dev/null
+
+COPY workspace-supervisor.sh /usr/local/bin/boby-workspace-supervisor
+RUN chmod 0755 /usr/local/bin/boby-workspace-supervisor \
+ && /usr/local/bin/boby-workspace-supervisor 2>&1 | grep -q "commande agent absente"
 
 # Utilisateur non-root. node:22-alpine fournit DÉJÀ un user "node" en 1000:1000
 # → on le réutilise (un `addgroup -g 1000` échoue : gid déjà pris par node).

@@ -7,6 +7,7 @@
 // Aucun affichage cross-projet : tous les fetch sont scopés à projectId.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AppDialog } from "../AppDialog.tsx";
 
 type Kind = "decision" | "fact" | "convention" | "command" | "gotcha"
   | "stack" | "preference" | "risk" | "todo" | "summary";
@@ -32,6 +33,37 @@ const KINDS: Kind[] = [
   "decision", "convention", "stack", "command", "gotcha",
   "preference", "risk", "fact", "todo", "summary",
 ];
+const SOURCE_TYPES: SourceType[] = [
+  "manual", "message", "conversation", "work_order", "patch", "audit", "system",
+];
+
+function isMemoryItem(value: unknown): value is MemoryItem {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<MemoryItem>;
+  return typeof item.id === "string" && item.id.length > 0
+    && typeof item.project_id === "string"
+    && typeof item.kind === "string" && KINDS.includes(item.kind as Kind)
+    && typeof item.title === "string"
+    && typeof item.content === "string"
+    && typeof item.source_type === "string" && SOURCE_TYPES.includes(item.source_type as SourceType)
+    && (item.source_id === null || typeof item.source_id === "string")
+    && typeof item.status === "string"
+    && ["draft", "active", "superseded", "archived"].includes(item.status)
+    && typeof item.confidence === "number" && Number.isFinite(item.confidence)
+    && item.confidence >= 0 && item.confidence <= 1
+    && (item.supersedes_id === null || typeof item.supersedes_id === "string")
+    && typeof item.created_at === "string"
+    && typeof item.updated_at === "string";
+}
+
+function parseMemoryItemsResponse(value: unknown): MemoryItem[] {
+  if (!value || typeof value !== "object") throw new Error("réponse mémoire invalide");
+  const items = (value as { items?: unknown }).items;
+  if (!Array.isArray(items) || !items.every(isMemoryItem)) {
+    throw new Error("réponse mémoire invalide");
+  }
+  return items;
+}
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, {
@@ -51,12 +83,14 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<Status | "all">("active");
   const [kindFilter, setKindFilter] = useState<Kind | "">("");
+  const [sourceFilter, setSourceFilter] = useState<SourceType | "">("");
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<{ kind: Kind; title: string; content: string }>({
     kind: "decision", title: "", content: "",
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [supersedeDraft, setSupersedeDraft] = useState<{ item: MemoryItem; title: string; content: string } | null>(null);
 
   const refresh = useCallback(async () => {
     if (!projectId) { setItems([]); return; }
@@ -64,21 +98,23 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
       const params = new URLSearchParams();
       if (statusFilter !== "active") params.set("status", statusFilter);
       if (kindFilter) params.set("kind", kindFilter);
+      if (sourceFilter) params.set("source", sourceFilter);
       if (query.trim()) {
-        const body = await api<{ items: MemoryItem[] }>(
-          `/api/projects/${projectId}/memory/search?q=${encodeURIComponent(query)}${statusFilter !== "active" ? `&status=${statusFilter}` : ""}`,
+        params.set("q", query.trim());
+        const body = await api<unknown>(
+          `/api/projects/${projectId}/memory/search?${params.toString()}`,
         );
-        setItems(body.items);
+        setItems(parseMemoryItemsResponse(body));
       } else {
-        const body = await api<{ items: MemoryItem[] }>(
+        const body = await api<unknown>(
           `/api/projects/${projectId}/memory?${params.toString()}`,
         );
-        setItems(body.items);
+        setItems(parseMemoryItemsResponse(body));
       }
     } catch (e) {
       setErr(`Memory: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [projectId, query, statusFilter, kindFilter]);
+  }, [projectId, query, statusFilter, kindFilter, sourceFilter]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -89,22 +125,32 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
     setBusy("create");
     setErr(null);
     try {
-      await api(`/api/projects/${projectId}/memory`, {
+      const response = await api<unknown>(`/api/projects/${projectId}/memory`, {
         method: "POST",
         body: JSON.stringify({
           kind: form.kind, title: form.title.trim(), content: form.content.trim(),
           sourceType: "manual",
         }),
       });
+      if (!isMemoryItem(response)
+        || response.project_id !== projectId
+        || response.source_type !== "manual"
+        || response.status !== "active") {
+        throw new Error("réponse de création invalide");
+      }
+      setItems((current) => [response, ...current.filter((item) => item.id !== response.id)]);
       setCreating(false);
       setForm({ kind: "decision", title: "", content: "" });
-      await refresh();
+      setQuery("");
+      setStatusFilter("active");
+      setKindFilter("");
+      setSourceFilter("");
     } catch (e) {
       setErr(`Create: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
-  }, [projectId, form, refresh]);
+  }, [projectId, form]);
 
   const onArchive = useCallback(async (id: string) => {
     setBusy(`arch:${id}`);
@@ -130,28 +176,30 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
     }
   }, [refresh]);
 
-  const onSupersede = useCallback(async (item: MemoryItem) => {
-    const newTitle = prompt(`Remplacer "${item.title}" par (nouveau titre) :`, item.title);
-    if (!newTitle) return;
-    const newContent = prompt("Nouveau contenu :", item.content);
-    if (!newContent) return;
-    setBusy(`sup:${item.id}`);
+  const onSupersede = useCallback(async () => {
+    const draft = supersedeDraft;
+    if (!draft || !draft.title.trim() || !draft.content.trim()) return;
+    setBusy(`sup:${draft.item.id}`);
     try {
-      await api(`/api/memory/${item.id}/supersede`, {
+      await api(`/api/memory/${draft.item.id}/supersede`, {
         method: "POST",
         body: JSON.stringify({
           newItem: {
-            kind: item.kind, title: newTitle, content: newContent, sourceType: "manual",
+            kind: draft.item.kind,
+            title: draft.title.trim(),
+            content: draft.content.trim(),
+            sourceType: "manual",
           },
         }),
       });
+      setSupersedeDraft(null);
       await refresh();
     } catch (e) {
       setErr(`Supersede: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
-  }, [refresh]);
+  }, [refresh, supersedeDraft]);
 
   const grouped = useMemo(() => {
     const byKind = new Map<Kind, MemoryItem[]>();
@@ -183,6 +231,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
         </span>
         <div className="flex-1" />
         <select
+          aria-label="Filtrer la mémoire par statut"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as Status | "all")}
           className="text-[12px] px-2 h-8 rounded-md border"
@@ -195,6 +244,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
           <option value="all">all</option>
         </select>
         <select
+          aria-label="Filtrer la mémoire par type"
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value as Kind | "")}
           className="text-[12px] px-2 h-8 rounded-md border"
@@ -203,7 +253,18 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
           <option value="">tous types</option>
           {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
         </select>
+        <select
+          aria-label="Filtrer la mémoire par source"
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value as SourceType | "")}
+          className="text-[12px] px-2 h-8 rounded-md border"
+          style={{ borderColor: "var(--border)", color: "var(--fg)", background: "transparent" }}
+        >
+          <option value="">toutes sources</option>
+          {SOURCE_TYPES.map((source) => <option key={source} value={source}>{source}</option>)}
+        </select>
         <button
+          type="button"
           onClick={() => setCreating((v) => !v)}
           className="text-[12px] px-3 h-8 rounded-md border ring-primary lift"
           style={{ borderColor: "var(--border)", color: "var(--fg)" }}
@@ -213,6 +274,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
       </div>
 
       <input
+        aria-label="Rechercher dans la mémoire du projet"
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -225,6 +287,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
         <div className="border rounded-md p-3 mb-3 space-y-2" style={{ borderColor: "var(--border)" }}>
           <div className="flex gap-2">
             <select
+              aria-label="Type de la nouvelle mémoire"
               value={form.kind}
               onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value as Kind }))}
               className="text-[12px] px-2 h-8 rounded-md border"
@@ -233,6 +296,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
               {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
             </select>
             <input
+              aria-label="Titre de la nouvelle mémoire"
               type="text"
               value={form.title}
               onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
@@ -242,6 +306,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
             />
           </div>
           <textarea
+            aria-label="Contenu de la nouvelle mémoire"
             value={form.content}
             onChange={(e) => setForm((f) => ({ ...f, content: e.target.value }))}
             placeholder="Contenu (max 16000 chars)"
@@ -250,6 +315,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
             style={{ borderColor: "var(--border)", color: "var(--fg)", background: "transparent" }}
           />
           <button
+            type="button"
             onClick={onCreate}
             disabled={busy === "create"}
             className="text-[12px] px-3 h-8 rounded-md border ring-primary lift"
@@ -264,7 +330,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
       )}
 
       {err && (
-        <div className="text-[12px] mb-3 p-2 rounded border" style={{ borderColor: "var(--border)", color: "#c00" }}>
+        <div role="alert" className="text-[12px] mb-3 p-2 rounded border" style={{ borderColor: "var(--border)", color: "#c00" }}>
           {err}
         </div>
       )}
@@ -321,6 +387,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
                   <div className="flex gap-1.5 flex-wrap">
                     {it.status === "draft" && (
                       <button
+                        type="button"
                         onClick={() => void onActivate(it.id)}
                         disabled={busy === `act:${it.id}`}
                         className="text-[11px] px-2 h-7 rounded-md border ring-primary lift"
@@ -332,7 +399,8 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
                     {(it.status === "draft" || it.status === "active") && (
                       <>
                         <button
-                          onClick={() => void onSupersede(it)}
+                          type="button"
+                          onClick={() => setSupersedeDraft({ item: it, title: it.title, content: it.content })}
                           disabled={busy === `sup:${it.id}`}
                           className="text-[11px] px-2 h-7 rounded-md border ring-primary lift"
                           style={{ borderColor: "var(--border)", color: "var(--fg)" }}
@@ -340,6 +408,7 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
                           Supersede
                         </button>
                         <button
+                          type="button"
                           onClick={() => void onArchive(it.id)}
                           disabled={busy === `arch:${it.id}`}
                           className="text-[11px] px-2 h-7 rounded-md border ring-primary lift"
@@ -356,6 +425,31 @@ export function ProjectMemoryPanel({ projectId }: { projectId: string }): React.
           </div>
         ))}
       </div>
+      <AppDialog
+        open={supersedeDraft !== null}
+        title="Remplacer cette mémoire"
+        description="La version actuelle restera traçable comme remplacée. La nouvelle version deviendra la référence active."
+        confirmLabel="Créer la nouvelle version"
+        busy={supersedeDraft !== null && busy === `sup:${supersedeDraft.item.id}`}
+        confirmDisabled={!supersedeDraft?.title.trim() || !supersedeDraft?.content.trim()}
+        onCancel={() => setSupersedeDraft(null)}
+        onConfirm={() => void onSupersede()}
+      >
+        <label>
+          Titre
+          <input
+            value={supersedeDraft?.title ?? ""}
+            onChange={(event) => setSupersedeDraft((current) => current ? { ...current, title: event.target.value } : null)}
+          />
+        </label>
+        <label>
+          Contenu
+          <textarea
+            value={supersedeDraft?.content ?? ""}
+            onChange={(event) => setSupersedeDraft((current) => current ? { ...current, content: event.target.value } : null)}
+          />
+        </label>
+      </AppDialog>
     </section>
   );
 }

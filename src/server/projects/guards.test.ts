@@ -87,9 +87,26 @@ describe("assertWriteAllowed — write gating (PR5)", () => {
   });
 });
 
-describe("PR5 — REAL_WORKSPACE_SANDBOX_WIRED + sous-checks runtime", () => {
-  it("REAL_WORKSPACE_SANDBOX_WIRED = true en PR5 (executor câblé)", () => {
-    assert.equal(REAL_WORKSPACE_SANDBOX_WIRED, true, "PR5 — executor câblé Docker rootless");
+describe("override write interdit hors tests", () => {
+  it("refuse les deux valeurs explicites en production", async () => {
+    const project = await makeProject("production-no-override");
+    const saved = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      for (const writeEnabledOverride of [true, false]) {
+        assert.throws(() => assertWriteAllowed({ project, writeEnabledOverride }),
+          (error) => error instanceof WriteRefusedError && error.reason === "override write réservé aux tests");
+      }
+    } finally {
+      if (saved === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = saved;
+    }
+  });
+});
+
+describe("frontière lifecycle du workspace sandbox", () => {
+  it("le raccordement code ne remplace pas le boot lifecycle", () => {
+    assert.equal(REAL_WORKSPACE_SANDBOX_WIRED, true);
+    assert.equal(getSandboxStatus().lifecycleReady, false, "mutateurs Docker hors lifecycle interdits");
   });
 
   it("Docker rootful/sudo ne suffit pas — writeEnabled reste false", () => {
@@ -98,7 +115,7 @@ describe("PR5 — REAL_WORKSPACE_SANDBOX_WIRED + sous-checks runtime", () => {
     process.env.BOBY_SANDBOX_ACTIVE = "true";
     const s = getSandboxStatus();
     assert.ok(
-      !s.dockerAvailable || !s.dockerRootless || !s.workspaceImageAvailable,
+      !s.dockerAvailable || !s.dockerRootless || !s.workspaceImageAvailable || !s.realWorkspaceSandboxWired || !s.lifecycleReady,
       `attendu au moins un sous-check false : ${JSON.stringify(s)}`,
     );
     assert.equal(s.writeEnabled, false);
@@ -202,17 +219,17 @@ describe("isWriteEnabled / getSandboxStatus (PR5 shape)", () => {
     delete process.env.BOBY_SANDBOX_ACTIVE;
     assert.equal(isWriteEnabled(), false);
     process.env.BOBY_SANDBOX_ACTIVE = "true";
-    // PR5 : wired=true mais Docker rootless / image absents en CI →
-    // writeEnabled doit RESTER false.
+    // Le verrou lifecycle reste autoritaire, même si Docker est présent.
     assert.equal(isWriteEnabled(), false, "sous-checks runtime doivent dominer");
   });
 
-  it("shape PR5 : 6 champs booléens + dockerEndpoint/dockerReason optionnels", () => {
+  it("shape PR5 : 7 champs booléens + dockerEndpoint/dockerReason optionnels", () => {
     const s = getSandboxStatus();
-    for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "writeEnabled"] as const) {
+    for (const k of ["optIn", "dockerAvailable", "dockerRootless", "workspaceImageAvailable", "realWorkspaceSandboxWired", "lifecycleReady", "writeEnabled"] as const) {
       assert.equal(typeof s[k], "boolean", `${k} doit être boolean`);
     }
     assert.equal(s.realWorkspaceSandboxWired, true);
+    assert.equal(s.lifecycleReady, false);
   });
 
   it("opt-in seul ne suffit JAMAIS (audit Bibi PR5)", () => {
@@ -221,5 +238,34 @@ describe("isWriteEnabled / getSandboxStatus (PR5 shape)", () => {
     assert.equal(s.optIn, true);
     // sous-checks runtime non remplis → writeEnabled false
     assert.equal(s.writeEnabled, false);
+  });
+});
+
+
+describe("admission avec sondes Docker positives", () => {
+  it("refuse l'écriture tant que le lifecycle n'a pas acquis son verrou", async () => {
+    const project = await makeProject("lifecycle-non-initialise");
+    const bin = join(TMP, "fake-docker-bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    const savedPath = process.env.PATH;
+    const savedHost = process.env.DOCKER_HOST;
+    process.env.PATH = bin;
+    process.env.DOCKER_HOST = "unix:///run/user/1000/boby-build-test/fixture/docker.sock";
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    try {
+      const status = getSandboxStatus();
+      assert.equal(status.dockerAvailable, true);
+      assert.equal(status.dockerRootless, true);
+      assert.equal(status.workspaceImageAvailable, true);
+      assert.equal(status.lifecycleReady, false);
+      assert.equal(status.writeEnabled, false);
+      assert.throws(() => assertWriteAllowed({ project }),
+        (error: unknown) => error instanceof WriteRefusedError &&
+          error.reason === "runtime lifecycle non prêt ou identité daemon modifiée");
+    } finally {
+      if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath;
+      if (savedHost === undefined) delete process.env.DOCKER_HOST; else process.env.DOCKER_HOST = savedHost;
+    }
   });
 });

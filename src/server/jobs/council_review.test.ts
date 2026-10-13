@@ -37,6 +37,18 @@ describe("connectorLineage", () => {
 });
 
 describe("availableReviewers", () => {
+  it("ne sonde pas le binaire d'un reviewer désactivé", () => {
+    const calls: string[] = [];
+    setSetting("killswitch:gemini", "1");
+    try {
+      const available = availableReviewers((path) => { calls.push(path); return true; });
+      assert.ok(!available.includes("gemini"));
+      assert.ok(!calls.includes(process.env.BOBY_GEMINI_BIN ?? "/usr/bin/gemini"));
+      assert.ok(available.includes("claude"));
+    } finally {
+      setSetting("killswitch:gemini", "0");
+    }
+  });
   it("ne retient que les bins présents (existsSync injecté)", () => {
     const only = availableReviewers((p: string) => p.includes("claude") || p.includes("codex"));
     assert.deepEqual(only.sort(), ["claude", "codex"]);

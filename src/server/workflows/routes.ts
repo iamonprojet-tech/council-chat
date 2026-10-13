@@ -1,7 +1,7 @@
 // PR-B v0.89.0 — Routes /api/workflows/*.
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { planGoal } from "./planner.ts";
+import { planGoal, WorkflowPlanningUnavailableError } from "./planner.ts";
 import {
   createWorkflow,
   getWorkflow,
@@ -18,6 +18,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { hashSteps, type ProposedStep } from "./proposal.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
+import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -33,7 +34,18 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ ok: false, error: "goal requis" });
     }
     const user_id = userIdFromReq(req);
-    const plan = await planGoal({ user_id, goal: b.goal, test_mode: b.test_mode === true });
+    let plan: Awaited<ReturnType<typeof planGoal>>;
+    try {
+      plan = await planGoal({ user_id, goal: b.goal, test_mode: b.test_mode === true });
+    } catch (err) {
+      if (err instanceof WorkflowPlanningUnavailableError) {
+        return reply.code(409).send({
+          ok: false,
+          error: err.message,
+        });
+      }
+      throw err;
+    }
     const wf = createWorkflow({
       id: plan.workflow_id,
       user_id,
@@ -56,6 +68,7 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
     }
     const r = await execute(id);
+    if (r.workflow) syncLinkedProjectsForWorkflow(r.workflow);
     return reply.code(r.ok ? 200 : r.needs_human ? 202 : 400).send(r);
   });
 
@@ -67,6 +80,8 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
     }
     const ok = cancel(id);
+    const cancelled = getWorkflow(id);
+    if (cancelled) syncLinkedProjectsForWorkflow(cancelled);
     return reply.send({ ok });
   });
 
@@ -95,6 +110,9 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
 
       const wf = getWorkflow(id);
       if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
+      if (wf.user_id !== user_id) {
+        return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+      }
 
       // FAIL-CLOSED (fix audit) : helper partagé — n'approuve que sur "approved"/
       // "approve" explicite (avant : tout sauf "denied"/"reject" → approved).
@@ -102,10 +120,6 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
 
       // -- Chemin v0.93.0 : workflow proposé par IA en attente d'approbation --
       if (wf.status === "pending_approval") {
-        if (wf.user_id !== user_id) {
-          return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
-        }
-
         // Hash check : recalcule depuis le DAG en DB et compare au stocké +
         // à celui fourni par le client. Trois doivent matcher.
         const proposedSteps: ProposedStep[] = wf.dag.map((s) => ({
@@ -159,27 +173,45 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           payload: { user_id, hash: currentHash.slice(0, 8) },
         });
         const exec = await execute(id);
+        if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
         return reply
           .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
           .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
       }
 
       // -- Chemin v0.91.0 : workflow paused sur un step requires_confirm --
-      const confirm_id = b.confirm_id ?? wf.confirm_id ?? "";
-      if (!confirm_id) {
+      if (!wf.confirm_id) {
         return reply.code(400).send({
           ok: false,
           error: `workflow status=${wf.status} sans confirm_id pendant — rien à approuver`,
         });
       }
+      if (typeof b.confirm_id === "string" && b.confirm_id !== wf.confirm_id) {
+        return reply.code(409).send({
+          ok: false,
+          error: "confirm_id ne correspond pas au checkpoint actif de ce workflow",
+        });
+      }
+      const confirm_id = wf.confirm_id;
       const r = decideConfirm(confirm_id, user_id, decisionNorm);
       if (!r.ok) {
         return reply.code(400).send({ ok: false, error: r.error, final: r.final });
       }
       if (decisionNorm === "denied") {
-        return reply.send({ ok: true, decision: "denied", confirm_id });
+        // Faire repasser l'exécuteur sur le checkpoint transforme réellement
+        // le workflow paused en cancelled. Sans cela l'UI disait « refusé »
+        // alors que le workflow restait bloqué indéfiniment.
+        const deniedExec = await execute(id);
+        if (deniedExec.workflow) syncLinkedProjectsForWorkflow(deniedExec.workflow);
+        return reply.send({
+          ok: true,
+          decision: "denied",
+          confirm_id,
+          workflow: deniedExec.workflow,
+        });
       }
       const exec = await execute(id);
+      if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
       return reply
         .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
         .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
@@ -197,6 +229,9 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     const id = (req.params as { id?: string }).id ?? "";
     const wf = getWorkflow(id);
     if (!wf) return reply.code(404).send({ ok: false, error: "not found" });
+    if (wf.user_id !== userIdFromReq(req)) {
+      return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+    }
     const steps = listSteps(id);
     return reply.send({ ok: true, workflow: wf, steps });
   });
@@ -208,6 +243,9 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     const id = (req.params as { id?: string }).id ?? "";
     const wf = getWorkflow(id);
     if (!wf) return reply.code(404).send({ ok: false, error: "not found" });
+    if (wf.user_id !== userIdFromReq(req)) {
+      return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+    }
     return reply.send({ ok: true, workflow_id: id, steps: listSteps(id) });
   });
 
@@ -215,6 +253,11 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     "/api/workflows/:id/audit",
     async (req: FastifyRequest, reply: FastifyReply) => {
       const id = (req.params as { id?: string }).id ?? "";
+      const wf = getWorkflow(id);
+      if (!wf) return reply.code(404).send({ ok: false, error: "not found" });
+      if (wf.user_id !== userIdFromReq(req)) {
+        return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+      }
       const path = auditPath();
       if (!existsSync(path)) return reply.send({ ok: true, entries: [] });
       const raw = readFileSync(path, "utf8");

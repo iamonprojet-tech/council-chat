@@ -9,7 +9,7 @@ export interface WorkOrder {
   project_name: string;
   project_path: string;
   goal: string;
-  executor: "claude-code" | "codex" | "gemini";
+  executor: "claude-code" | "codex";
   tasks: string[];
   constraints: string[];
   files_to_create: string[];
@@ -47,7 +47,7 @@ export const WORK_ORDER_SCHEMA = {
     project_name: { type: "string", minLength: 1 },
     project_path: { type: "string", minLength: 1 },
     goal: { type: "string", minLength: 1 },
-    executor: { type: "string", enum: ["claude-code", "codex", "gemini"] },
+    executor: { type: "string", enum: ["claude-code", "codex"] },
     tasks: { type: "array", minItems: 1, items: strItem },
     constraints: { type: "array", items: strItem },
     files_to_create: { type: "array", items: pathItem },
@@ -162,6 +162,16 @@ export async function generateWorkOrder(
     isolation?: string;
   } = {},
 ): Promise<GenerateResult> {
+  const projectPath = opts.projectPath?.trim() ?? "";
+  if (!projectPath) {
+    return {
+      ok: false,
+      errors: ["Dossier projet cible requis avant toute génération."],
+    };
+  }
+  if (opts.executor && opts.executor !== "claude-code" && opts.executor !== "codex") {
+    return { ok: false, errors: [`Exécutant indisponible : ${opts.executor}`] };
+  }
   const connectorId = opts.connectorId ?? "claude";
   const connector = getConnector(connectorId);
   if (!connector) return { ok: false, errors: [`Connecteur ${connectorId} introuvable`] };
@@ -169,9 +179,7 @@ export async function generateWorkOrder(
   const executor: WorkOrder["executor"] =
     opts.executor === "codex"
       ? "codex"
-      : opts.executor === "gemini"
-        ? "gemini"
-        : "claude-code";
+      : "claude-code";
   // Garde AVANT l'appel LLM : une conversation sans matière produit une
   // réponse du type « Discussion vide », donc un échec présenté comme une
   // erreur de parsing JSON — incompréhensible, et payé au passage. On refuse
@@ -217,7 +225,7 @@ export async function generateWorkOrder(
   // chose qu'on laisse un modèle choisir dans son JSON.
   const candidate: Record<string, unknown> = {
     ...parsed,
-    project_path: opts.projectPath || parsed.project_path,
+    project_path: projectPath,
     executor,
     isolation: opts.isolation === "host" ? "host" : "sandbox",
     requires_human_approval: true,
@@ -244,15 +252,16 @@ export async function generateWorkOrder(
 }
 
 /** Met en forme le work order en instructions pour l'agent exécutant. */
-export function buildExecutorPrompt(wo: WorkOrder): string {
+export function buildExecutorPrompt(wo: WorkOrder, effectiveProjectPath?: string): string {
+  if (effectiveProjectPath === undefined) effectiveProjectPath = wo.project_path;
   const bullets = (xs: string[]): string =>
     xs.length ? xs.map((x) => `- ${x}`).join("\n") : "- (aucun)";
   return [
-    "Tu exécutes un WORK ORDER validé manuellement par un humain. Respecte-le strictement.",
-    "Travaille uniquement dans le dossier du projet indiqué.",
+    "Tu exécutes un WORK ORDER approuvé dans l'interface. Respecte-le strictement.",
+    "Travaille uniquement dans le CHEMIN EFFECTIF indiqué. Ignore tout autre chemin absolu éventuellement cité dans le contexte.",
     "",
     `PROJET : ${wo.project_name}`,
-    `CHEMIN : ${wo.project_path}`,
+    `CHEMIN EFFECTIF : ${effectiveProjectPath}`,
     `OBJECTIF : ${wo.goal}`,
     `NIVEAU DE RISQUE : ${wo.risk_level}`,
     "",

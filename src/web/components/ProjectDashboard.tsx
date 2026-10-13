@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import { ProjectBuildPanel } from "./ProjectBuildPanel.tsx";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
+import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import {
   Rocket,
   Plus,
@@ -17,7 +19,8 @@ import {
   EyeOff,
   Filter,
   ArrowUpDown,
-  Archive
+  Archive,
+  RotateCcw
 } from "lucide-react";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -26,11 +29,18 @@ const STATUS_LABELS: Record<string, string> = {
   building: "Construction",
   review: "Revue",
   deployed: "Déployé",
+  completed: "Préparation terminée",
   failed: "Échec",
+  cancelled: "Annulé par le juge",
 };
 
-export function ProjectDashboard(): React.ReactElement {
+interface ProjectDashboardProps {
+  onArchiveStateChanged?: (projectId: string, archived: boolean) => void | Promise<void>;
+}
+
+export function ProjectDashboard(props: ProjectDashboardProps = {}): React.ReactElement {
   const [projects, setProjects] = useState<ProjectV2[]>([]);
+  const [archivedProjects, setArchivedProjects] = useState<ProjectV2[]>([]);
   const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [showLaunchModal, setShowLaunchModal] = useState(false);
@@ -40,7 +50,11 @@ export function ProjectDashboard(): React.ReactElement {
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showTests, setShowTests] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailRequest, setDetailRequest] = useState<{
+    id: string;
+    view: "details" | "logs";
+  } | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | ProjectV2["status"]>("all");
   const [sortBy, setSortBy] = useState<"recent" | "oldest" | "name">("recent");
   const [pendingArchive, setPendingArchive] = useState<ProjectV2 | null>(null);
@@ -74,12 +88,14 @@ export function ProjectDashboard(): React.ReactElement {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [projRes, tempRes] = await Promise.all([
-        api.listProjects(),
+      const [projRes, archivedRes, tempRes] = await Promise.all([
+        api.listProjects("active"),
+        api.listProjects("archived"),
         api.listProjectTemplates()
       ]);
       // Note: api.listProjects returns Project[], but we expect ProjectV2 features from Kimi backend
       setProjects((projRes.projects as unknown as ProjectV2[]) || []);
+      setArchivedProjects((archivedRes.projects as unknown as ProjectV2[]) || []);
       setTemplates(tempRes.templates || []);
     } catch (e) {
       console.error("Failed to fetch projects/templates:", e);
@@ -95,6 +111,10 @@ export function ProjectDashboard(): React.ReactElement {
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTemplate) return;
+    if (!selectedTemplate.available) {
+      setLaunchError(`Modèle indisponible : ${selectedTemplate.unavailable_tools.join(", ")}`);
+      return;
+    }
     const name = projectName.trim();
     if (!name) {
       setLaunchError("Le nom du projet est obligatoire.");
@@ -105,6 +125,8 @@ export function ProjectDashboard(): React.ReactElement {
     try {
       const res = await api.launchProject(selectedTemplate.id, name, formInputs);
       if (res.ok) {
+        const createdProject = res.project;
+        if (createdProject && createdProject.id) setDetailRequest({ id: createdProject.id, view: "details" });
         setShowLaunchModal(false);
         setSelectedTemplate(null);
         setFormInputs({});
@@ -133,12 +155,24 @@ export function ProjectDashboard(): React.ReactElement {
   // patches, ni ses ordres de travail. La suppression définitive passe par
   // scripts/purge-test-projects.mjs, sous contrôle humain.
   const handleArchive = async (project: ProjectV2) => {
-    const res = await api.archiveProject(project.id);
+    const res = await api.archiveProject(project.id, true);
     if (!isApiOk(res)) {
       setLaunchError(formatApiError(`Archivage de « ${project.name} »`, res));
+    } else {
+      await props.onArchiveStateChanged?.(project.id, true);
     }
     setPendingArchive(null);
-    fetchData();
+    await fetchData();
+  };
+
+  const handleRestore = async (project: ProjectV2) => {
+    const res = await api.archiveProject(project.id, false);
+    if (!isApiOk(res)) {
+      setLaunchError(formatApiError(`Restauration de « ${project.name} »`, res));
+    } else {
+      await props.onArchiveStateChanged?.(project.id, false);
+    }
+    await fetchData();
   };
 
   const getStatusIcon = (status: ProjectV2["status"]) => {
@@ -147,8 +181,10 @@ export function ProjectDashboard(): React.ReactElement {
       case "planning": return <Search size={16} className="text-accent" />;
       case "building": return <Construction size={16} className="text-amber animate-pulse" />;
       case "review": return <Info size={16} className="text-accent-2" />;
+      case "completed":
       case "deployed": return <CheckCircle2 size={16} className="text-green" />;
       case "failed": return <AlertCircle size={16} className="text-red" />;
+      case "cancelled": return <AlertCircle size={16} className="text-muted" />;
       default: return <Clock size={16} />;
     }
   };
@@ -166,7 +202,14 @@ export function ProjectDashboard(): React.ReactElement {
           </h1>
           <p className="text-muted text-sm">Gérez le cycle de vie de vos prototypes et déploiements.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            className="btn flex items-center gap-2"
+            onClick={() => setShowArchived((v) => !v)}
+            aria-pressed={showArchived}
+          >
+            <Archive size={16} /> Projets archivés ({archivedProjects.length})
+          </button>
           <button
             className="btn flex items-center gap-2"
             onClick={() => setShowTests((v) => !v)}
@@ -299,7 +342,7 @@ export function ProjectDashboard(): React.ReactElement {
                   l'app, elle n'a jamais ouvert d'onglet (audit UI #2). */}
               <button
                 className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
-                onClick={() => setDetailId(project.id)}
+                onClick={() => setDetailRequest({ id: project.id, view: "details" })}
               >
                 Voir détails <Info size={12} />
               </button>
@@ -310,13 +353,13 @@ export function ProjectDashboard(): React.ReactElement {
                       Le détail porte l'étape fautive et son message. */}
                   <button
                     className="btn btn--sm flex-1 min-w-0 basis-32 flex items-center justify-center gap-2"
-                    onClick={() => setDetailId(project.id)}
+                    onClick={() => setDetailRequest({ id: project.id, view: "logs" })}
                   >
                     <AlertCircle size={12} /> Voir les logs
                   </button>
-                  <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
+                  {!(project.template_id === "web-vitrine" && !project.last_workflow_id) && <button className="btn btn--sm flex-1 min-w-0 basis-32 btn--primary flex items-center justify-center gap-2" onClick={() => handleResume(project.id)}>
                     <Play size={12} /> Reprendre
-                  </button>
+                  </button>}
                 </>
               )}
               <button
@@ -331,6 +374,34 @@ export function ProjectDashboard(): React.ReactElement {
           </div>
         ))}
       </div>
+
+      {showArchived && (
+        <section className="space-y-3" aria-label="Projets archivés">
+          <h2 className="text-lg font-semibold">Projets archivés</h2>
+          {archivedProjects.length === 0 ? (
+            <p className="text-sm text-muted">Aucun projet archivé.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {archivedProjects.map((project) => (
+                <div key={project.id} className="bg-panel border border-border rounded-xl p-4 flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-sm truncate" title={project.name}>{project.name}</div>
+                    <div className="text-xs text-muted">
+                      {getStatusLabel(project.status)} · archivé
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn--sm inline-flex items-center gap-2"
+                    onClick={() => void handleRestore(project)}
+                  >
+                    <RotateCcw size={13} /> Restaurer
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {pendingArchive && (
         <div
@@ -360,31 +431,46 @@ export function ProjectDashboard(): React.ReactElement {
         </div>
       )}
 
-      {detailId && (
+      {detailRequest && (
         <ProjectDetail
-          projectId={detailId}
+          projectId={detailRequest.id}
+          view={detailRequest.view}
           statusLabel={getStatusLabel}
-          onClose={() => setDetailId(null)}
+          onUpdated={fetchData}
+          onClose={() => setDetailRequest(null)}
         />
       )}
 
       {/* MODAL: LAUNCH PROJECT */}
       {showLaunchModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Lancer un nouveau projet"
+        >
           <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="p-6 border-bottom border-border flex justify-between items-center">
               <h3 className="text-xl font-semibold">Lancer un nouveau projet</h3>
-              <button className="text-muted hover:text-text" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
+              <button className="text-muted hover:text-text" aria-label="Fermer" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               {!selectedTemplate ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {templates.map(temp => (
-                    <div
+                    <button
+                      type="button"
                       key={temp.id}
-                      className="p-4 rounded-xl border border-border hover:border-accent cursor-pointer bg-panel-2 transition-all group"
+                      className={`p-4 rounded-xl border bg-panel-2 transition-all group text-left ${
+                        temp.available
+                          ? "border-border hover:border-accent cursor-pointer"
+                          : "border-amber/30 opacity-70 cursor-not-allowed"
+                      }`}
+                      disabled={!temp.available}
+                      aria-describedby={!temp.available ? `template-unavailable-${temp.id}` : undefined}
                       onClick={() => {
+                        if (!temp.available) return;
                         setSelectedTemplate(temp);
                         const initial: Record<string, string> = {};
                         temp.ask_for.forEach(f => initial[f.name] = "");
@@ -395,10 +481,20 @@ export function ProjectDashboard(): React.ReactElement {
                     >
                       <div className="flex justify-between items-start mb-2">
                         <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">{temp.category}</span>
+                        {!temp.available && (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber/10 text-amber border border-amber/30">
+                            À connecter
+                          </span>
+                        )}
                       </div>
                       <h4 className="font-semibold mb-1 group-hover:text-accent transition-colors">{temp.name}</h4>
                       <p className="text-xs text-muted line-clamp-2">{temp.description}</p>
-                    </div>
+                      {!temp.available && (
+                        <p id={`template-unavailable-${temp.id}`} className="text-[11px] text-amber mt-2 break-words">
+                          Outils indisponibles : {temp.unavailable_tools.join(", ")}
+                        </p>
+                      )}
+                    </button>
                   ))}
                 </div>
               ) : (
@@ -413,10 +509,11 @@ export function ProjectDashboard(): React.ReactElement {
                     {/* Champ dédié : tous les templates n'ont pas de `name`
                         dans leur ask_for, et le serveur l'exige. */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
+                      <label htmlFor="project-launch-project-name" className="text-xs font-bold text-muted uppercase flex items-center gap-1">
                         Nom du projet <span className="text-red">*</span>
                       </label>
                       <input
+                        id="project-launch-project-name"
                         className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                         value={projectName}
                         onChange={e => setProjectName(e.target.value)}
@@ -426,11 +523,12 @@ export function ProjectDashboard(): React.ReactElement {
                     </div>
                     {selectedTemplate.ask_for.map(field => (
                       <div key={field.name} className="space-y-1.5">
-                        <label className="text-xs font-bold text-muted uppercase flex items-center gap-1">
+                        <label htmlFor={`project-launch-${field.name}`} className="text-xs font-bold text-muted uppercase flex items-center gap-1">
                           {field.label} {field.required && <span className="text-red">*</span>}
                         </label>
                         {field.type === 'select' ? (
                           <select
+                            id={`project-launch-${field.name}`}
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -439,8 +537,9 @@ export function ProjectDashboard(): React.ReactElement {
                             <option value="">Sélectionner...</option>
                             {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
                           </select>
-                        ) : field.type === 'text' ? (
+                        ) : field.type === 'textarea' ? (
                           <textarea
+                            id={`project-launch-${field.name}`}
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm min-h-[100px]"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -449,6 +548,7 @@ export function ProjectDashboard(): React.ReactElement {
                           />
                         ) : (
                           <input
+                            id={`project-launch-${field.name}`}
                             className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
@@ -493,10 +593,29 @@ interface WorkflowStep {
 interface DetailState {
   project: ProjectV2 | null;
   workflow: { id: string; title: string; status: string; goal: string } | null;
+  latestMission: {
+    id: string;
+    status: string;
+    phase: string | null;
+    error: string | null;
+    updated_at: string;
+    log: string | null;
+    log_truncated: boolean;
+  } | null;
   steps: WorkflowStep[];
   error: string | null;
   loading: boolean;
 }
+
+type PatchRow = {
+  id: string;
+  title: string;
+  diff_text: string;
+  status: string;
+  base_ref: string | null;
+  created_at: string;
+  applied_commit_sha?: string | null;
+};
 
 /**
  * Vue détail d'un projet. Le bouton « Voir détails » était un no-op : il
@@ -506,16 +625,27 @@ interface DetailState {
  */
 function ProjectDetail(props: {
   projectId: string;
+  view: "details" | "logs";
   statusLabel: (s: ProjectV2["status"]) => string;
+  onUpdated: () => void | Promise<void>;
   onClose: () => void;
 }): React.ReactElement {
+  const [refreshTick, setRefreshTick] = useState(0);
+  const logRef = useRef<HTMLElement | null>(null);
   const [state, setState] = useState<DetailState>({
     project: null,
     workflow: null,
+    latestMission: null,
     steps: [],
     error: null,
     loading: true,
   });
+  const [patches, setPatches] = useState<PatchRow[]>([]);
+  const [patchError, setPatchError] = useState<string | null>(null);
+  const [patchBusy, setPatchBusy] = useState<string | null>(null);
+  const [orphanJobId, setOrphanJobId] = useState("");
+  const [orphanBusy, setOrphanBusy] = useState(false);
+  const [orphanMessage, setOrphanMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -526,12 +656,15 @@ function ProjectDetail(props: {
         setState({
           project: null,
           workflow: null,
+          latestMission: null,
           steps: [],
           error: res.error ?? "Projet introuvable.",
           loading: false,
         });
         return;
       }
+      const patchRes = await api.projectPatches(props.projectId);
+      if (!cancelled) setPatches(patchRes.patches ?? []);
       const workflow = res.last_workflow ?? null;
       let steps: WorkflowStep[] = [];
       if (workflow) {
@@ -539,22 +672,41 @@ function ProjectDetail(props: {
         if (cancelled) return;
         steps = stepsRes.steps ?? [];
       }
-      setState({ project: res.project, workflow, steps, error: null, loading: false });
+      setState({
+        project: res.project,
+        workflow,
+        latestMission: res.latest_mission ?? null,
+        steps,
+        error: null,
+        loading: false,
+      });
     })();
     return () => { cancelled = true; };
-  }, [props.projectId]);
+  }, [props.projectId, refreshTick]);
+
+  useEffect(() => {
+    if (!state.workflow || !["planned", "running"].includes(state.workflow.status)) return;
+    const timer = setTimeout(() => setRefreshTick((n) => n + 1), 2000);
+    return () => clearTimeout(timer);
+  }, [state.workflow, refreshTick]);
+
+  useEffect(() => {
+    if (props.view === "logs" && !state.loading) logRef.current?.focus();
+  }, [props.view, state.loading]);
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Détails du projet"
+      aria-label={props.view === "logs" ? "Journal du projet" : "Détails du projet"}
     >
       <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
         <div className="p-6 border-b border-border flex justify-between items-center gap-4">
           <h3 className="text-xl font-semibold min-w-0 truncate">
-            {state.project?.name ?? "Détails du projet"}
+            {state.project
+              ? `${props.view === "logs" ? "Logs — " : ""}${state.project.name}`
+              : "Détails du projet"}
           </h3>
           <button className="text-muted hover:text-text shrink-0" onClick={props.onClose} aria-label="Fermer">×</button>
         </div>
@@ -590,25 +742,108 @@ function ProjectDetail(props: {
             </dl>
           )}
 
-          {/* P1 #25 — l'étape fautive remonte EN TÊTE du détail : sans ça, il
-              fallait dérouler tout le workflow pour trouver la cause. */}
-          {state.steps.some((s) => s.status === "failed" || s.error) && (
-            <div className="note note--warn" role="alert">
-              <strong>Cause de l'échec</strong>
-              {state.steps
-                .filter((s) => s.status === "failed" || s.error)
-                .slice(0, 3)
-                .map((s) => (
-                  <div key={s.id} className="text-sm mt-1">
-                    Étape {s.step_index + 1} — <span className="mono">{s.tool_id}</span>
-                    {s.error && <div className="text-xs mt-0.5">{s.error}</div>}
+          {state.project && state.project.template_id === "web-vitrine" && state.project.status === "failed" && !state.project.last_workflow_id && <p className="text-sm text-red" role="alert">La préparation a été interrompue ou refusée. Ses fichiers sont conservés. Utilisez « Lancer un projet » pour créer une nouvelle copie.</p>}
+          {state.project && state.project.repo_path && <ProjectBuildPanel projectId={props.projectId}
+            preparing={["planning", "building"].includes(state.project.status) || (state.project.template_id === "web-vitrine" && state.project.status !== "completed")} />}
+
+          {state.project && (
+            <section className="space-y-3" aria-label="Propositions de patch">
+              <h4 className="text-[10px] font-bold uppercase text-muted">Propositions de patch</h4>
+              {patchError && <div className="note note--warn" role="alert">{patchError}</div>}
+              {patches.length === 0 && <div className="text-muted text-sm">Aucune proposition.</div>}
+              {patches.map((patch) => (
+                <PatchProposalCard
+                  key={patch.id}
+                  patch={patch}
+                  busy={patchBusy === patch.id}
+                  onError={setPatchError}
+                  onBusy={(busy) => setPatchBusy(busy ? patch.id : null)}
+                  onChanged={() => setRefreshTick((n) => n + 1)}
+                />
+              ))}
+            </section>
+          )}
+
+          {state.project && (
+            <section className="space-y-3" aria-label="Quarantaine worktree">
+              <h4 className="text-[10px] font-bold uppercase text-muted">Worktree orphelin</h4>
+              <p className="text-xs text-muted">Action manuelle uniquement : le serveur vérifie qu’aucun run actif ou rattachement Git n’existe.</p>
+              <div className="flex gap-2">
+                <input className="flex-1 bg-cc-bg-deep border border-border rounded-lg p-2 text-sm" value={orphanJobId} onChange={(e) => setOrphanJobId(e.target.value)} placeholder="Identifiant du job" aria-label="Identifiant du job orphelin" />
+                <button className="btn btn--sm btn--danger" disabled={orphanBusy || !orphanJobId.trim()} onClick={() => {
+                  if (!window.confirm("Déplacer ce résidu vers la quarantaine récupérable ?")) return;
+                  setOrphanBusy(true); setOrphanMessage(null);
+                  void api.quarantineWorktree(orphanJobId.trim()).then((res) => {
+                    setOrphanMessage(res.ok ? `Quarantaine effectuée : ${res.quarantinePath ?? "emplacement protégé"}` : (res.error ?? res.reason ?? "Quarantaine refusée."));
+                    if (res.ok) setOrphanJobId("");
+                  }).catch((error: unknown) => setOrphanMessage(error instanceof Error ? error.message : String(error))).finally(() => setOrphanBusy(false));
+                }}>Mettre en quarantaine</button>
+              </div>
+              {orphanMessage && <div className="note note--warn" role="alert">{orphanMessage}</div>}
+            </section>
+          )}
+
+          {(state.latestMission || state.steps.some((s) => s.status === "failed" || s.error) || props.view === "logs") && (
+            <section
+              ref={logRef}
+              tabIndex={-1}
+              aria-label="Journal d'exécution"
+              className="space-y-3 outline-none focus:ring-2 focus:ring-accent/50 rounded-xl"
+            >
+              <h4 className="text-[10px] font-bold uppercase text-muted">Journal d'exécution</h4>
+              {state.latestMission && (
+                <div className={state.latestMission.error ? "note note--warn" : "border border-border rounded-xl p-3"}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>Mission liée</strong>
+                    <span className="text-[10px] font-semibold uppercase">
+                      {state.latestMission.status}
+                      {state.latestMission.phase ? ` · ${state.latestMission.phase}` : ""}
+                    </span>
                   </div>
-                ))}
-            </div>
+                  <div className="text-xs text-muted mono mt-1">Run {state.latestMission.id}</div>
+                  {state.latestMission.error && (
+                    <div className="text-sm text-red mt-2" role="alert">{state.latestMission.error}</div>
+                  )}
+                  {state.latestMission.log && (
+                    <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-3 text-xs">
+                      {state.latestMission.log_truncated ? "… journal tronqué aux 4 000 derniers caractères\n" : ""}
+                      {state.latestMission.log}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {/* P1 #25 — l'étape fautive remonte EN TÊTE du détail : sans ça,
+                  il fallait dérouler tout le workflow pour trouver la cause. */}
+              {state.steps.some((s) => s.status === "failed" || s.error) && (
+                <div className="note note--warn" role="alert">
+                  <strong>Cause de l'échec du workflow</strong>
+                  {state.steps
+                    .filter((s) => s.status === "failed" || s.error)
+                    .slice(0, 3)
+                    .map((s) => (
+                      <div key={s.id} className="text-sm mt-1">
+                        Étape {s.step_index + 1} — <span className="mono">{s.tool_id}</span>
+                        {s.error && <div className="text-xs mt-0.5">{s.error}</div>}
+                      </div>
+                    ))}
+                </div>
+              )}
+              {!state.latestMission && !state.steps.some((s) => s.status === "failed" || s.error) && (
+                <div className="text-muted text-sm">Aucune trace d'exécution enregistrée.</div>
+              )}
+            </section>
           )}
 
           {state.workflow && (
             <div className="space-y-3">
+              <WorkflowApprovalBanner
+                meta={{ workflow_id: state.workflow.id }}
+                onUpdated={async () => {
+                  setRefreshTick((n) => n + 1);
+                  await props.onUpdated();
+                }}
+              />
               <div className="text-[10px] font-bold uppercase text-muted">
                 Workflow — {state.workflow.status}
               </div>
@@ -635,11 +870,55 @@ function ProjectDetail(props: {
             </div>
           )}
 
-          {state.project && !state.workflow && !state.loading && (
-            <div className="text-muted text-sm">Aucun workflow lié à ce projet.</div>
+          {state.project && !state.workflow && !state.latestMission && !state.loading && (
+            <div className="text-muted text-sm">Aucun workflow ni Mission lié à ce projet.</div>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+function PatchProposalCard(props: {
+  patch: PatchRow;
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
+  onError: (error: string | null) => void;
+  onChanged: () => void;
+}): React.ReactElement {
+  const { patch } = props;
+  const decide = async (action: "approve" | "reject" | "apply") => {
+    if (action === "apply" && !window.confirm("Appliquer ce patch au dépôt et créer un commit ?")) return;
+    props.onBusy(true);
+    props.onError(null);
+    try {
+      const result = action === "approve"
+        ? await api.approvePatch(patch.id)
+        : action === "reject" ? await api.rejectPatch(patch.id) : await api.applyPatch(patch.id);
+      if (!result.ok) props.onError(result.error ?? "Action refusée par le serveur.");
+      else props.onChanged();
+    } catch (error) {
+      props.onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      props.onBusy(false);
+    }
+  };
+  return (
+    <article className="border border-border rounded-xl p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <strong className="text-sm break-words">{patch.title}</strong>
+        <span className="text-[10px] font-semibold uppercase shrink-0">{patch.status}</span>
+      </div>
+      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-2 text-xs">{patch.diff_text}</pre>
+      {patch.base_ref && <div className="text-[10px] text-muted">Base : <code>{patch.base_ref.slice(0, 12)}</code></div>}
+      <div className="flex flex-wrap gap-2">
+        {patch.status === "pending" && <>
+          <button className="btn btn--sm btn--primary" disabled={props.busy} onClick={() => void decide("approve")}>Approuver</button>
+          <button className="btn btn--sm btn--danger" disabled={props.busy} onClick={() => void decide("reject")}>Refuser</button>
+        </>}
+        {patch.status === "approved" && <button className="btn btn--sm btn--primary" disabled={props.busy} onClick={() => void decide("apply")}>{props.busy ? "Application…" : "Appliquer au dépôt"}</button>}
+        {patch.applied_commit_sha && <span className="text-xs text-muted self-center">Commit <code>{patch.applied_commit_sha.slice(0, 12)}</code></span>}
+      </div>
+    </article>
   );
 }

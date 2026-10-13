@@ -1,38 +1,41 @@
-// PR3 + PR5 — Patch apply : applique un diff approved dans le workspace.
+// Patch apply : applique un diff approuvé via le lifecycle causal rootless.
 //
-// PR3 livrait un git apply host gated par REAL_WORKSPACE_SANDBOX_WIRED.
-// PR5 remplace par git apply DANS le container Docker rootless. Aucun
-// git op sur le host. Si writeEnabled=false → 403.
+// Les anciens mutateurs workspace-sandbox restent verrouillés. Le chemin
+// production crée un worktree Git isolé, exécute check+apply dans deux cages
+// rootless scellées, committe la branche puis la fusionne avec contrôle TOCTOU.
 //
 // Contrat strict :
 //   1. Le patch DOIT avoir été approved en DB (status='approved').
 //   2. Le projet DOIT avoir un repo_path realpath sous PROJECTS_ROOT.
-//   3. Le sandbox DOIT être ready (writeEnabled=true).
-//   4. base_ref du patch DOIT matcher HEAD courant (sinon conflit/dérive).
-//   5. `git apply --check` (dans container) DOIT passer avant l'apply réel.
+//   3. base_ref du patch DOIT matcher HEAD courant (sinon conflit/dérive).
+//   4. `git apply --check` (cage 1) DOIT passer avant l'apply réel (cage 2).
 //   6. Council review du diff DOIT avoir un verdict décidé par Bibi.
 //   7. Le commit DOIT être déclenché par un POST authed humain
 //      (l'endpoint /api/patches/:id/apply, pas un timer / pas un agent).
 //
 // Si une étape échoue → rien n'est committé.
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import {
   type PatchProposal,
   insertAuditEvent,
   getLatestCouncilVerdict,
 } from "../db.ts";
-import { assertWriteAllowed } from "./guards.ts";
+import { assertProjectRepoAllowed, assertWriteAllowed } from "./guards.ts";
 import { getRepoHead } from "./workspace.ts";
 import { scanToolOutput } from "../security/tool_output_guard.ts";
+import { assertPatchVerification } from "./patch_verification.ts";
+import type { ApplyInSandboxResult } from "./workspace-sandbox.ts";
+import { runInSandbox, type SandboxRunResult } from "../jobs/docker-sandbox.ts";
 import {
-  applyPatchInSandbox,
-  type ApplyInSandboxResult,
-} from "./workspace-sandbox.ts";
+  autoCommitWorktree,
+  cleanupSandboxWorktree,
+  createSandboxWorktree,
+  currentSha,
+  mergeSandboxWorktree,
+  preflightSandboxProject,
+} from "../sandbox/git_sandbox.ts";
 
-const execFileP = promisify(execFile);
-void execFileP; // garde l'import pour le typing — plus de git host op.
+const PATCH_APPLY_TIMEOUT_MS = 60_000;
 
 export class PatchApplyError extends Error {
   readonly reason: string;
@@ -67,6 +70,16 @@ export interface ApplyInput {
     author: string;
     message: string;
   }) => Promise<ApplyInSandboxResult>;
+  /** TESTS UNIQUEMENT : dépendances du lifecycle causal, jamais sérialisables par HTTP. */
+  causalDeps?: Partial<{
+    preflightSandboxProject: typeof preflightSandboxProject;
+    createSandboxWorktree: typeof createSandboxWorktree;
+    runInSandbox: typeof runInSandbox;
+    autoCommitWorktree: typeof autoCommitWorktree;
+    mergeSandboxWorktree: typeof mergeSandboxWorktree;
+    cleanupSandboxWorktree: typeof cleanupSandboxWorktree;
+    currentSha: typeof currentSha;
+  }>;
   /** Commit message ; defaut "patch: <title>". */
   commitMessage?: string;
   /**
@@ -90,13 +103,56 @@ export interface ApplyResult {
   baseRef: string;
 }
 
+function assertCageSuccess(result: SandboxRunResult, stage: "check" | "apply"): void {
+  if (result.exitCode !== 0 || result.signal !== null || result.error !== null ||
+      result.timedOut || result.cancelled || result.transportUnknown) {
+    throw new PatchApplyError(`git apply --${stage} a échoué dans la cage rootless`, {
+      exitCode: result.exitCode,
+      signal: result.signal,
+      timedOut: result.timedOut,
+      cancelled: result.cancelled,
+      transportUnknown: result.transportUnknown,
+      stderrTail: result.stderr.slice(-1024),
+    });
+  }
+}
+
+async function runPatchCage(
+  repoPath: string,
+  patchText: string,
+  checkOnly: boolean,
+  runner: typeof runInSandbox,
+): Promise<SandboxRunResult> {
+  return runner({
+    worktreePath: repoPath,
+    workspaceMode: "rw",
+    command: "git",
+    args: ["apply", ...(checkOnly ? ["--check"] : []), "--binary", "--whitespace=nowarn", "-"],
+    stdin: patchText,
+    profile: "saas-test",
+    timeoutMs: PATCH_APPLY_TIMEOUT_MS,
+    noSudo: true,
+    requireRootless: true,
+    user: "rootless",
+  });
+}
+
 /**
- * Apply le patch dans le container Docker rootless. Throw PatchApplyError
- * si une condition manque ou si git apply échoue. Au succès : un nouveau
- * commit existe dans le repo (et seulement dans le repo — aucun fichier
- * extérieur n'est touché).
+ * Applique le patch dans un worktree isolé via deux cages Docker rootless.
+ * Les injections `sandboxApplyRunner`/`writeEnabledOverride` conservent le
+ * chemin historique exclusivement pour les tests existants.
  */
 export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult> {
+  const causal = {
+    preflightSandboxProject,
+    createSandboxWorktree,
+    runInSandbox,
+    autoCommitWorktree,
+    mergeSandboxWorktree,
+    cleanupSandboxWorktree,
+    currentSha,
+    ...input.causalDeps,
+  };
   // 1. Vérifs métier
   if (input.patch.status !== "approved") {
     throw new PatchApplyError("patch non approved", {
@@ -111,6 +167,12 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
       project: input.project.id,
     });
   }
+
+  const requireVerification = () => {
+    try { assertPatchVerification(input.patch); }
+    catch { throw new PatchApplyError("preuve de vérification absente, périmée ou incompatible avec ce patch"); }
+  };
+  requireVerification();
 
   // 1bis. Scan anti-injection INDIRECTE du diff (6.A.2). Chaîne d'attaque
   //       fermée ici : email/issue piégé → l'agent écrit un diff malveillant
@@ -177,17 +239,26 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     }
   }
 
-  // 2. Gate write — toutes les conditions PR3+PR5 (sandbox ready inclus).
-  //    En prod sans Docker rootless, ce check throw WriteRefusedError
-  //    AVANT toute interaction filesystem.
-  const { repoPathCanonical } = assertWriteAllowed({
-    project: input.project,
-    writeEnabledOverride: input.writeEnabledOverride,
-  });
+  const legacyTestPath = input.sandboxApplyRunner !== undefined ||
+    input.writeEnabledOverride !== undefined;
+  let repoPathCanonical: string;
+  if (legacyTestPath) {
+    repoPathCanonical = assertWriteAllowed({
+      project: input.project,
+      writeEnabledOverride: input.writeEnabledOverride,
+    }).repoPathCanonical;
+  } else {
+    repoPathCanonical = assertProjectRepoAllowed(input.project).repoPathCanonical;
+    try {
+      causal.preflightSandboxProject(repoPathCanonical);
+    } catch (error) {
+      throw new PatchApplyError("préflight Git du projet refusé", {
+        error: String(error),
+      });
+    }
+  }
 
-  // 3. base_ref check : HEAD courant doit matcher base_ref du patch.
-  //    On lit HEAD via `git rev-parse` HOST (lecture seule, autorisée
-  //    car le repo est sur le host fs). Pas de write.
+  // HEAD hôte : lecture seule + gate de dérive avant toute cage.
   const currentHead = await getRepoHead(repoPathCanonical);
   if (!currentHead) {
     throw new PatchApplyError("repo sans HEAD", {});
@@ -199,27 +270,103 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     });
   }
 
-  // 4. Apply DANS le container.
-  const runner = input.sandboxApplyRunner ?? applyPatchInSandbox;
   const author = input.patch.author || "agent";
   const message = input.commitMessage ?? `patch: ${input.patch.title}`;
-  const result = await runner({
-    repoPathCanonical,
-    patchText: input.patch.diff_text,
-    author,
-    message,
-  });
+  let commitSha: string;
+  let runnerLabel = "docker-rootless";
 
-  if (!result.ok || !result.commitSha) {
-    // On remonte le détail des steps pour debug (--check, apply, etc.).
-    throw new PatchApplyError("apply sandbox a échoué", {
-      steps: result.steps.map((s) => ({
-        name: s.name,
-        exitCode: s.result.exitCode,
-        timedOut: s.result.timedOut,
-        stderrTail: s.result.stderr.slice(-512),
-      })),
+  if (legacyTestPath) {
+    const runner = input.sandboxApplyRunner!;
+    requireVerification();
+    const result = await runner({
+      repoPathCanonical,
+      patchText: input.patch.diff_text,
+      author,
+      message,
     });
+    if (!result.ok || !result.commitSha) {
+      throw new PatchApplyError("apply sandbox a échoué", {
+        steps: result.steps.map((s) => ({
+          name: s.name,
+          exitCode: s.result.exitCode,
+          timedOut: s.result.timedOut,
+          stderrTail: s.result.stderr.slice(-512),
+        })),
+      });
+    }
+    commitSha = result.commitSha;
+  } else {
+    let branch: ReturnType<typeof createSandboxWorktree>;
+    try {
+      branch = causal.createSandboxWorktree(
+        repoPathCanonical,
+        `patch-${input.patch.id}`,
+        currentHead,
+      );
+    } catch (error) {
+      throw new PatchApplyError("création du worktree sandbox refusée", {
+        error: String(error),
+      });
+    }
+    let cleanupExpectedSha = branch.baseSha;
+    let merged = false;
+    try {
+      const check = await runPatchCage(
+        branch.worktreePath, input.patch.diff_text, true, causal.runInSandbox,
+      );
+      assertCageSuccess(check, "check");
+      if (check.workspaceChanged === true) {
+        throw new PatchApplyError("git apply --check a modifié le workspace scellé");
+      }
+
+      const applied = await runPatchCage(
+        branch.worktreePath, input.patch.diff_text, false, causal.runInSandbox,
+      );
+      assertCageSuccess(applied, "apply");
+      if (applied.workspaceChanged !== true) {
+        throw new PatchApplyError("git apply n'a produit aucune modification prouvée");
+      }
+
+      const sandboxCommitSha = causal.autoCommitWorktree(branch, message);
+      if (!sandboxCommitSha) {
+        throw new PatchApplyError("aucun commit sandbox produit après apply");
+      }
+      cleanupExpectedSha = sandboxCommitSha;
+      requireVerification();
+      const merge = causal.mergeSandboxWorktree(repoPathCanonical, branch, {
+        expectedHeadSha: sandboxCommitSha,
+        message: `merge: ${message}`,
+      });
+      if (!merge.merged) {
+        throw new PatchApplyError("fusion du patch sandbox refusée", { error: merge.error });
+      }
+      merged = true;
+      commitSha = causal.currentSha(repoPathCanonical);
+      runnerLabel = "causal-rootless-worktree";
+      if (merge.error) {
+        insertAuditEvent("patch.sandbox_cleanup_warning", input.actor ?? "user", {
+          patchId: input.patch.id,
+          projectId: input.project.id,
+          error: merge.error,
+        });
+      }
+    } catch (error) {
+      if (!merged) {
+        const cleanup = causal.cleanupSandboxWorktree(
+          repoPathCanonical, branch, cleanupExpectedSha,
+        );
+        if (!cleanup.cleaned) {
+          throw new PatchApplyError("apply échoué et nettoyage sandbox non prouvé", {
+            cause: String(error),
+            cleanupError: cleanup.error,
+          });
+        }
+      }
+      if (error instanceof PatchApplyError) throw error;
+      throw new PatchApplyError("apply causal rootless a échoué", {
+        error: String(error),
+      });
+    }
   }
 
   insertAuditEvent("patch.applied", input.actor ?? "user", {
@@ -227,10 +374,10 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     projectId: input.project.id,
     slug: input.project.slug,
     baseRef: currentHead,
-    commitSha: result.commitSha,
+    commitSha,
     diffSize: input.patch.diff_text.length,
-    runner: "docker-rootless",
+    runner: runnerLabel,
   });
 
-  return { applied: true, commitSha: result.commitSha, baseRef: currentHead };
+  return { applied: true, commitSha, baseRef: currentHead };
 }
