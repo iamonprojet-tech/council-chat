@@ -35,8 +35,7 @@ const KINDS = new Map<string, EffectKind>([[GITHUB_PR_COMMENT.id, GITHUB_PR_COMM
   ...(process.env.NODE_ENV === "test" ? [[TEST_NOOP.id, TEST_NOOP as EffectKind] as const] : [])]);
 function kindFor(id: string): EffectKind {
   const kind = KINDS.get(id) ?? refuse("introuvable");
-  const on = (key: string): boolean => getSetting(key) === "1";
-  if (id !== TEST_NOOP.id && !(on("broker.enabled") && on(`broker.kind.${id}.enabled`))) refuse("gate");
+  if (id !== TEST_NOOP.id && !["broker.enabled", `broker.kind.${id}.enabled`].every((k) => getSetting(k) === "1")) refuse("gate");
   return kind;
 }
 /** Schéma strict, cible résolue par le courtier, puis `text_policy` : l'agent ne reçoit que `texte_refuse`, sans détail. */

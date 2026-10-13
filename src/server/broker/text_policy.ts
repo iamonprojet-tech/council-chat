@@ -14,7 +14,7 @@ export function checkText(text: string): TextFinding[] {
   const add = (level: TextFinding["level"], code: string, detail?: string): void => {
     out.set(`${level} ${code} ${detail ?? ""}`, detail === undefined ? { level, code } : { level, code, detail });
   };
-  if ([...text].length > 8_000 || Buffer.byteLength(text, "utf8") > 32 * 1024) add("refus", "taille");
+  if ([...text].length > 8_000 || Buffer.byteLength(text, "utf8") > 32 * 1024) return [{ level: "refus", code: "taille" }]; // avant toute expression
   if ([...text].length > 2_000) add("alerte", "long");
   // Chaque règle passe sur le texte brut et sur le texte aux échappements Markdown retirés (`\:` rendu `:`, `\@` rendu `@`).
   for (const t of new Set([text, text.replace(/\\([!-/:-@[-`{-~])/g, "$1")])) scan(t, add);
@@ -27,7 +27,7 @@ function scan(text: string, add: (level: TextFinding["level"], code: string, det
   if (HTML.test(text)) add("refus", "html");
   if (text.includes("![")) add("refus", "image"); // images en ligne ou par référence : le proxy de GitHub les charge
   if (/^\s*\//m.test(text)) add("refus", "commande_bot"); // §7.3, M15 : aucune ligne lue comme commande de bot en v1
-  if (/(?:^|[^\w./@-])www\./.test(text) || /[\w.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(text)) add("refus", "url"); // liens http, mailto
+  if (/(?:^|[^\w./@-])www\./.test(text) || /(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(text)) add("refus", "url"); // liens http, mailto
 
   const link = (target: string, label: string | null): void => { // lien_trompeur : texte du lien ≠ domaine réel
     if (target.startsWith("#")) return; // ancre dans la page

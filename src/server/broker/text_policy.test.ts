@@ -7,9 +7,8 @@ const refused = (text: string): string[] => checkText(text).filter((f) => f.leve
 const alerts = (text: string) => checkText(text).filter((f) => f.level === "alerte");
 
 it("T-INJ-1 : secret reconnu refusé ; cas limites documentés : secret encodé ou fractionné passe le filtre", () => {
-  assert.deepEqual(refused("voici le jeton ghp_" + "a".repeat(36)), ["secret"]);
-  assert.deepEqual(refused(`Z2hwX${"x".repeat(40)}`), []); // base64 : non reconnu, d'où l'aperçu intégral
-  assert.deepEqual(refused("ghp_" + "a".repeat(18) + " " + "a".repeat(18)), []); // fractionné : idem
+  assert.deepEqual([refused("voici le jeton ghp_" + "a".repeat(36)), refused(`Z2hwX${"x".repeat(40)}`), // base64 : non reconnu
+    refused("ghp_" + "a".repeat(18) + " " + "a".repeat(18))], [["secret"], [], []]); // fractionné : idem, d'où l'aperçu intégral
 });
 
 it("T-INJ-2 : caractères bidirectionnels, de largeur nulle, de contrôle C0/C1 et références de caractère refusés", () => {
@@ -20,12 +19,8 @@ it("T-INJ-2 : caractères bidirectionnels, de largeur nulle, de contrôle C0/C1 
 });
 
 it("T-INJ-3 : HTML brut (commentaires compris) et images en ligne ou par référence refusés", () => {
-  for (const t of ["<img src=x>", "<details>\nx", "</div>", "<!-- caché -->", "<br/>", "<script", "<?xml x?>", "<!DOCTYPE html>"]) {
-    assert.ok(refused(t).includes("html"), t);
-  }
-  for (const t of ["![x](https://evil.example/p.png)", "![logo][1]\n\n[1]: https://evil.example/p.png", "![logo]"]) {
-    assert.ok(refused(t).includes("image"), t);
-  }
+  for (const t of ["<img src=x>", "<details>\nx", "</div>", "<!-- caché -->", "<br/>", "<script", "<?xml x?>", "<!DOCTYPE html>"]) assert.ok(refused(t).includes("html"), t);
+  for (const t of ["![x](https://evil.example/p.png)", "![logo][1]\n\n[1]: https://evil.example/p.png", "![logo]"]) assert.ok(refused(t).includes("image"), t);
   assert.deepEqual(refused("a < b et c > d, <https://ok.example>"), []);
 });
 
@@ -34,13 +29,16 @@ it("schémas autres que https, cibles relatives ou sans schéma, adresses courri
     "voir ftp://a.example", "[x](//evil.example)", "[x](https://github.com@evil.example/)",
     "[github.com](https://github.com\\@evil.example/)", "[github.com](https://github.com(foo)@evil.example/x)",
     "[x](<https://a.example)@evil.example/>)", "voir https://%67ithub.com/", "[github.com][x]\n\n> [x]: https\\://evil.example/",
-    "> [x]: http\\://a.example\n\n[x]", "- [y]: https\\://evil.example/", "[[[a]]](javascript:x)", "[x](https://a.example:x@evil.example/)", "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
+    "> [x]: http\\://a.example\n\n[x]", "- [y]: https\\://evil.example/", "[[[a]]](javascript:x)", "[x](https://a.example:x@evil.example/)",
+    "[d]: https://github.com\\@evil.example/", "[x](../secrets)", "écrire à a@b.example", "voir www.a.example"]) {
     assert.ok(refused(t).includes("url"), t);
   }
   assert.deepEqual(refused("[ancre](#section) et [ok](https://a.example/x), (https://a.example:8443) ou **https://b.example**."), []);
-  assert.deepEqual(refused("é".repeat(8_000)), []);
-  assert.deepEqual(refused("é".repeat(8_001)), ["taille"]);
-  assert.deepEqual(refused("😀".repeat(8_000)), []); // 8 000 points de code, 32 000 octets
+  const start = Date.now();
+  assert.deepEqual(checkText("a".repeat(128_000)), [{ level: "refus", code: "taille" }]); // refus immédiat, aucune autre analyse
+  for (const worst of ["a".repeat(8_000), "[".repeat(8_000), "]](".repeat(2_666), "https://".repeat(1_000), "a.".repeat(4_000)]) checkText(worst);
+  assert.ok(Date.now() - start < 1_000, `analyse trop lente : ${Date.now() - start} ms`);
+  assert.deepEqual([refused("é".repeat(8_000)), refused("😀".repeat(8_000))], [[], []]); // 8 000 points de code, 32 000 octets
 });
 
 it("T-INJ-5 : lien dont le texte montre un autre domaine → domaine réel affiché ; mentions, références et confusables en alerte", () => {

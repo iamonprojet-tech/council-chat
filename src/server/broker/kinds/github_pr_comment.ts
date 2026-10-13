@@ -1,12 +1,9 @@
-// Spec 025 §8.1 : type d'effet `github.pr_comment`.
-// Contrat de l'endpoint, recopié le 2026-10-14 de docs.github.com (REST « Issue comments », X-GitHub-Api-Version 2026-03-10) :
-// POST /repos/{owner}/{repo}/issues/{issue_number}/comments, corps { body } (requis) ; réponses documentées 201 Created,
-// 403 Forbidden, 404 Resource not found, 410 Gone, 422 « Validation failed, or the endpoint has been spammed » ; l'appel
-// déclenche des notifications. Aucune précondition sur head_sha ni sur la visibilité : fenêtre résiduelle (§3.5) acceptée
-// par Bibi (Q13), d'où le contrôle après envoi. Liste : GET …/comments, `since` (mis à jour après), `per_page` ≤ 100, `page`,
-// ordre d'identifiant croissant ; 200, 404, 410.
-import type { JsonValue } from "../../continuity/canonical.ts";
-import { sha256Canonical } from "../../continuity/canonical.ts";
+// Spec 025 §8.1 : `github.pr_comment`. Contrat recopié le 2026-10-14 de docs.github.com (REST « Issue comments »,
+// X-GitHub-Api-Version 2026-03-10) : POST /repos/{owner}/{repo}/issues/{issue_number}/comments { body } → 201 Created, 403,
+// 404, 410, 422 « Validation failed, or the endpoint has been spammed » ; déclenche des notifications ; aucune précondition sur
+// head_sha ni la visibilité (fenêtre résiduelle §3.5 acceptée par Bibi, Q13 : contrôle après envoi). GET …/comments : `since`
+// (dernière mise à jour), `per_page` ≤ 100, `page`, ordre d'identifiant croissant ; 200, 404, 410.
+import { sha256Canonical, type JsonValue } from "../../continuity/canonical.ts";
 import { checkText } from "../text_policy.ts";
 import type { EffectKind, KindReadClient, Obj, Observation, Presence } from "./types.ts";
 

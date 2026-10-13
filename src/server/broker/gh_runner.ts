@@ -79,9 +79,8 @@ export interface GhApiRequest { ghPath: string; token: string; method: "GET" | "
  */
 export function runGhApi(req: GhApiRequest): Promise<TransportResponse> {
   const [path, query, extra] = req.path.split("?"); // requête permise en lecture seulement (pagination, `since`)
-  if (!API_PATH.test(path) || extra !== undefined || (query !== undefined && (req.method !== "GET" || !QUERY.test(query)))) {
-    return Promise.reject(new Error("courtier: chemin d'API refusé"));
-  }
+  const queryOk = query === undefined || (req.method === "GET" && QUERY.test(query));
+  if (!API_PATH.test(path) || extra !== undefined || !queryOk) return Promise.reject(new Error("courtier: chemin d'API refusé"));
   const home = brokerGhHome();
   const env = { GH_TOKEN: req.token, GH_HOST: "github.com", GH_CONFIG_DIR: home, HOME: home, PATH: "/usr/bin:/bin",
     GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" };

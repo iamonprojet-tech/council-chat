@@ -11,10 +11,8 @@ export interface KindWriteClient { post(path: string, body: JsonValue): Promise<
 export type Revalidation = "compatible" | "effet_deja_observe" | "cible_modifiee" | "inconnu";
 export type Presence = { kind: "present_avec_preuve"; ref: Obj; attribution: "notre_tentative" | "tiers" | "indice" }
   | { kind: "absence_observee" } | { kind: "inconnu" };
-/** §7.3 : un refus bloque la proposition ; une alerte est affichée dans l'aperçu (domaine réel, destinataires). */
-export interface TextFinding { level: "refus" | "alerte"; code: string; detail?: string }
-/** Constat chez le service : depuis quand (création de la proposition ou départ de l'appel), par quel compte, avec quelle preuve reçue. */
-export interface Observation { since: string; actor_id: number; ref?: Obj }
+export interface TextFinding { level: "refus" | "alerte"; code: string; detail?: string } // §7.3 : refus bloquant, alerte affichée
+export interface Observation { since: string; actor_id: number; ref?: Obj } // depuis quand, par quel compte, preuve reçue
 
 export interface EffectKind<P extends Obj = Obj, T extends Obj = Obj> {
   id: string; version: number; capabilities: ToolCapability[]; operationClass: OperationClass; standingRuleEligible: boolean;
