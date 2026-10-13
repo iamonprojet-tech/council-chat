@@ -65,7 +65,7 @@ describe("notify.notifyQuestion", () => {
     assert.equal(getQuestion(q.id)?.tg_message_id, null);
   });
 
-  it("boutons d'options sur le premier chat seulement, texte brut, message attaché", async () => {
+  it("boutons d'options sur le premier chat seulement, texte brut, message attaché ; copie informative ailleurs", async () => {
     process.env.TELEGRAM_ALLOWED_CHAT_IDS = "111,222";
     _resetAllowedChatIds();
     const sent: Sent[] = [];
@@ -76,27 +76,37 @@ describe("notify.notifyQuestion", () => {
     assert.deepEqual(sent[0]!.reply_markup, {
       inline_keyboard: [[{ text: "sobre", callback_data: `q:${q.id}:0` }], [{ text: "punchy", callback_data: `q:${q.id}:1` }]],
     });
-    assert.equal(sent[1]!.reply_markup, undefined);
     assert.match(sent[0]!.text, /Question de boby — /);
     assert.match(sent[0]!.text, /Quel ton \?/);
     assert.match(sent[0]!.text, /Choisis une option/);
     assert.ok(!("parse_mode" in sent[0]!), "texte brut : jamais de parse_mode");
+    // Le second chat n'est pas attaché : un reply y suivrait le flux conversationnel.
+    // Il ne reçoit donc ni clavier ni invite, mais une copie qui le dit.
+    assert.equal(sent[1]!.reply_markup, undefined);
+    assert.match(sent[1]!.text, /Quel ton \?/);
+    assert.match(sent[1]!.text, /Options : sobre · punchy/);
+    assert.match(sent[1]!.text, /Copie informative/);
+    assert.doesNotMatch(sent[1]!.text, /Choisis une option|éponds à ce message/);
+    assert.ok(!("parse_mode" in sent[1]!), "texte brut : jamais de parse_mode");
     const stored = getQuestion(q.id)!;
     assert.equal(stored.tg_chat_id, 111);
     assert.equal(stored.tg_message_id, 101);
   });
 
-  it("sans option : invite à répondre au message, pas de clavier ; chat en panne journalisé", async () => {
-    process.env.TELEGRAM_ALLOWED_CHAT_IDS = "333,444";
+  it("sans option : invite à répondre sur le premier chat livré ; chat en panne journalisé ; copie ensuite", async () => {
+    process.env.TELEGRAM_ALLOWED_CHAT_IDS = "333,444,555";
     _resetAllowedChatIds();
     const sent: Sent[] = [];
     setTelegramClient(clientSending(sent, (chatId) => chatId === 333));
     const q = question([]);
     assert.equal(await notifyQuestion(q), true);
-    assert.deepEqual(sent.map((s) => s.chat_id), [444]);
+    assert.deepEqual(sent.map((s) => s.chat_id), [444, 555]);
     assert.equal(sent[0]!.reply_markup, undefined);
     assert.match(sent[0]!.text, /Réponds à ce message/);
-    assert.equal(getQuestion(q.id)?.tg_chat_id, 444);
+    assert.equal(getQuestion(q.id)?.tg_chat_id, 444, "le premier chat effectivement livré porte la question");
+    assert.equal(sent[1]!.reply_markup, undefined);
+    assert.match(sent[1]!.text, /Copie informative/);
+    assert.doesNotMatch(sent[1]!.text, /éponds à ce message|Options :/);
     assert.equal(auditCount("telegram.send_failed", q.id), 1);
   });
 });

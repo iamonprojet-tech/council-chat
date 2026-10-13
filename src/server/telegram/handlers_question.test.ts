@@ -18,7 +18,8 @@ process.env.TELEGRAM_ALLOWED_USER_IDS = "860684596";
 const db = await import("../db.ts");
 const store = await import("../questions/store.ts");
 const { attachTelegramMessage, createApproval } = await import("./approvals.ts");
-const { answerQuestionFromReply, handleUpdate, questionKeyboard, questionMessageText } = await import("./handlers.ts");
+const { answerQuestionFromReply, handleUpdate, questionCopyText, questionKeyboard, questionMessageText } =
+  await import("./handlers.ts");
 
 after(() => {
   store._resetQuestionsRuntimeForTest();
@@ -104,6 +105,16 @@ describe("clavier et texte de la question", () => {
     assert.match(withOptions, /^Question de boby — qABC\nQ <b>brut<\/b> \?\n\n/);
     assert.match(withOptions, /Choisis une option/);
     assert.match(questionMessageText({ id: "qABC", question: "Q ?", options: [] }), /Réponds à ce message/);
+  });
+
+  it("la copie pour les autres chats est informative : options en texte, aucune invite à répondre", () => {
+    const copy = questionCopyText({ id: "qABC", question: "Q <b>brut</b> ?", options: ["a", "b"] });
+    assert.match(copy, /^Question de boby — qABC\nQ <b>brut<\/b> \?\n\nOptions : a · b\n/);
+    assert.match(copy, /Copie informative/);
+    assert.doesNotMatch(copy, /Choisis une option|Réponds à ce message|réponds à ce message/);
+    const bare = questionCopyText({ id: "qABC", question: "Q ?", options: [] });
+    assert.doesNotMatch(bare, /Options :/);
+    assert.match(bare, /Copie informative/);
   });
 });
 

@@ -554,6 +554,19 @@ export function questionMessageText(question: Pick<Question, "id" | "question" |
   );
 }
 
+/**
+ * Copie livrée aux autres chats autorisés (texte brut, sans clavier). Seul le
+ * message attaché est reconnu comme cible d'un reply : un texte envoyé ici
+ * suivrait le flux conversationnel, la copie le dit au lieu d'inviter à répondre.
+ */
+export function questionCopyText(question: Pick<Question, "id" | "question" | "options">): string {
+  return (
+    `${QUESTION_HEADER} — ${question.id}\n${question.question}\n\n` +
+    (question.options.length > 0 ? `Options : ${question.options.join(" · ")}\n` : "") +
+    "Copie informative : réponds depuis le chat qui porte la question (boutons ou reply), ou depuis le cockpit."
+  );
+}
+
 /** Retire le clavier et fige la réponse sur le message de la question (best-effort). */
 async function closeQuestionMessage(question: Question, answer: string, client: TelegramClient): Promise<void> {
   if (question.tg_chat_id === null || question.tg_message_id === null) return;
