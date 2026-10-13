@@ -5564,7 +5564,7 @@ production sans sauvegarde.
 
 ## Session 13-octobre (soir) : décisions sur la spec 020
 
-Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp partout si lécart
+Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp partout si l'écart avec MLX est de 2 points au plus, Windows via WSL2 d'abord, modèle téléchargé à l'activation, réponse seule désactivée par défaut, blocage si donnée personnelle détectée, vrais noms réinjectés localement, aucun journal client en v1, seuils validés, relecture juridique de la licence Gemma, bascule vers Qwen si Gemma échoue, clé de signature gardée par Bibi hors ligne).
 
 ## Session 13-octobre (soir, suite) : décisions de Bibi sur les 46 questions A, B, C, D
 
