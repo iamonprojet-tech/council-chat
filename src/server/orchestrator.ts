@@ -664,6 +664,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
       tier: 1,
       content: text,
       status: "done",
+      meta: input.meta,
     });
     emit({ type: "message.created", message: userMsg });
 
