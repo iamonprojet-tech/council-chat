@@ -1,4 +1,5 @@
 import type { ConnectorInfo } from "../lib/types.ts";
+import { systemHealth } from "../lib/system_health.ts";
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -9,11 +10,7 @@ export function SystemOverview({
   connectors,
   wsConnected,
 }: Props): React.ReactElement {
-  const total = connectors.length;
-  const healthy = connectors.filter(
-    (c) => c.enabled && c.health?.ok && !c.health?.cooldownUntil,
-  ).length;
-  const ratio = total > 0 ? healthy / total : 0;
+  const { ready: healthy, total, ratio } = systemHealth(connectors);
   const pct = Math.round(ratio * 100);
 
   const radius = 36;
@@ -68,7 +65,7 @@ export function SystemOverview({
 
       <div className="cc-system__stats">
         <div className="cc-system__stat">
-          <span className="cc-system__stat-label">Agents OK</span>
+          <span className="cc-system__stat-label">IA prêtes</span>
           <span className="cc-system__stat-value">
             {healthy}/{total}
           </span>
