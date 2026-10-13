@@ -15,9 +15,10 @@ import { setAuditKeyResolver } from "../src/server/audit_key.ts";
 import { getSetting, verifyAuditChain } from "../src/server/db.ts";
 import { getGatewayMasterKey } from "../src/server/mcp/gateway/credentials.ts";
 
-// getGatewayMasterKey génère et stocke une clé neuve s'il n'en trouve aucune
-// (hors production) : on ne l'injecte donc que si une clé existe déjà.
-if (/^[0-9a-fA-F]{64}$/.test(process.env.BOBY_GATEWAY_KEY ?? "") || getSetting("gateway.master_key") !== null) {
+// getGatewayMasterKey génère et stocke une clé neuve s'il n'en trouve aucune de
+// valide (hors production) : on ne l'injecte donc que si une clé valide existe.
+const KEY_HEX = /^[0-9a-fA-F]{64}$/;
+if (KEY_HEX.test(process.env.BOBY_GATEWAY_KEY ?? "") || KEY_HEX.test(getSetting("gateway.master_key") ?? "")) {
   setAuditKeyResolver(getGatewayMasterKey);
 }
 

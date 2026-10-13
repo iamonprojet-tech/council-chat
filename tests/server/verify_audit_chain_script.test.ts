@@ -98,14 +98,18 @@ describe("scripts/verify_audit_chain.ts", () => {
     assert.match(r.out, /mismatch/);
   });
 
-  it("segment HMAC sans clé disponible → rupture signalée, aucune clé écrite en base", () => {
-    const path = copyChain();
-    const r = runScript(path, false);
-    assert.equal(r.status, 1, r.out);
-    assert.match(r.out, /clé audit indisponible/);
-    const copy = new DatabaseSync(path);
-    const row = copy.prepare("SELECT value FROM settings WHERE key = 'gateway.master_key'").get();
-    copy.close();
-    assert.equal(row, undefined, "le script ne doit pas générer de clé");
-  });
+  for (const stored of [undefined, "", "pas-une-cle"]) {
+    it(`segment HMAC sans clé valide (clé en base : ${JSON.stringify(stored)}) → rupture, base non modifiée`, () => {
+      const path = copyChain(stored === undefined ? undefined : (c) => {
+        c.prepare("INSERT INTO settings (key, value) VALUES ('gateway.master_key', ?)").run(stored);
+      });
+      const r = runScript(path, false);
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, /clé audit indisponible/);
+      const copy = new DatabaseSync(path);
+      const row = copy.prepare("SELECT value FROM settings WHERE key = 'gateway.master_key'").get() as { value: string } | undefined;
+      copy.close();
+      assert.equal(row?.value, stored, "le script ne doit ni créer ni remplacer de clé");
+    });
+  }
 });
