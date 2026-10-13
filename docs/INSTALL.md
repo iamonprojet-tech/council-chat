@@ -1,5 +1,7 @@
 # Installation
 
+> **Document historique.** Il décrit une version antérieure de boby et ne fait plus foi pour l'usage. Version actuelle : [guide utilisateur](guide/README.md).
+
 ## 1. Pré-requis
 
 - **macOS** (testé sur macOS 26).

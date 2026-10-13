@@ -1,5 +1,7 @@
 # Architecture
 
+> **Document historique.** Il décrit une version antérieure de boby et ne fait plus foi pour l'usage. Version actuelle : [guide utilisateur](guide/README.md).
+
 Council Chat est une application **locale** en deux processus de dev (backend
 Node + frontend Vite), réunis en un seul service en production.
 

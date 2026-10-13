@@ -1,5 +1,7 @@
 # Mobile Push Notifications — Setup
 
+> **Document historique.** Il décrit une version antérieure de boby et ne fait plus foi pour l'usage. Version actuelle : [guide utilisateur](guide/README.md).
+
 **Phase** : mobile-push (mai 2026, demande Bibi)
 **Statut** : backend posé. Frontend (SW + UI) à brancher dans une PR séparée.
 

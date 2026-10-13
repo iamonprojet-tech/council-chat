@@ -1,5 +1,7 @@
 # Mode d'emploi
 
+> **Document historique.** Il décrit une version antérieure de boby et ne fait plus foi pour l'usage. Version actuelle : [guide utilisateur](guide/README.md).
+
 ## Lancer
 
 ```bash
