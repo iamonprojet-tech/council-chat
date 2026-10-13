@@ -26,6 +26,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { linuxOnly } from "./test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime sandbox pris au boot");
 
 const ENTRY = resolve(process.cwd(), "src/server/index.ts");
 const STORE_URL = pathToFileURL(resolve(process.cwd(), "src/server/jobs/store.ts")).href;
@@ -221,7 +223,7 @@ function dockerArgv(root: BootRoot): string {
   return existsSync(root.dockerLog) ? readFileSync(root.dockerLog, "utf8") : "";
 }
 
-test("en production sans cage, aucun agent n'est construit et le job reste en attente", async () => {
+test("en production sans cage, aucun agent n'est construit et le job reste en attente", LINUX_FLOCK, async () => {
   // Le coffre fichier est interdit en production : le backend Linux par défaut
   // écrit alors sous $HOME/.config/council-chat, ici la racine jetable.
   const guarded = bootRoot();
@@ -260,7 +262,7 @@ test("en production sans cage, aucun agent n'est construit et le job reste en at
   assert.ok(movingTrace.running, "hors production une commande agent est bien construite");
 });
 
-test("cage active : l'agent stub est routé vers un container, jamais vers l'hôte", async () => {
+test("cage active : l'agent stub est routé vers un container, jamais vers l'hôte", LINUX_FLOCK, async () => {
   const root = bootRoot();
   const env = {
     ...root.env,
@@ -289,7 +291,7 @@ test("cage active : l'agent stub est routé vers un container, jamais vers l'hô
   assert.equal(argv.includes("\nrun "), false);
 });
 
-test("egress souverain claude : la commande claude est construite pour la cage", async () => {
+test("egress souverain claude : la commande claude est construite pour la cage", LINUX_FLOCK, async () => {
   const root = bootRoot();
   const apiKey = "clef-factice-de-test-jamais-reelle";
   const env = {
@@ -313,7 +315,7 @@ test("egress souverain claude : la commande claude est construite pour la cage",
   assert.equal(dockerArgv(root).includes(apiKey), false);
 });
 
-test("egress souverain codex : la commande codex est construite pour la cage", async () => {
+test("egress souverain codex : la commande codex est construite pour la cage", LINUX_FLOCK, async () => {
   const root = bootRoot();
   const apiKey = "clef-factice-openai-jamais-reelle";
   const env = {

@@ -12,6 +12,8 @@ import {
   releaseSandboxLifecycleRuntimeLock,
   resetSandboxLifecycleForTests,
 } from "./sandbox_lifecycle.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 const TEST_RUNTIME_ROOT = mkdtempSync(join(tmpdir(), "boby-docker-runtime-"));
 const PRIOR_RUNTIME_ENV = {
@@ -33,7 +35,7 @@ after(async () => {
   rmSync(TEST_RUNTIME_ROOT, { recursive: true, force: true });
 });
 
-test("une fixture SIGKILL du client Docker taint le runtime et conserve son journal", async () => {
+test("une fixture SIGKILL du client Docker taint le runtime et conserve son journal", LINUX_FLOCK, async () => {
   const fixture = mkdtempSync(join(tmpdir(), "boby-docker-sigkill-"));
   const fakeDocker = join(fixture, "docker-fixture.sh");
   const worktree = join(fixture, "worktree");

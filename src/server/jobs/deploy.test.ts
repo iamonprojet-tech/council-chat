@@ -90,6 +90,8 @@ describe("collectTrustedWorkspaceDiff", () => {
     const root = mkdtempSync(join(tmpdir(), "boby-engine-diff-"));
     try {
       spawnSync("git", ["init", "-q", "-b", "main", root]);
+      // macOS (FS insensible à la casse) : git init pose core.ignoreCase=true, refusé par le gel.
+      spawnSync("git", ["-C", root, "config", "core.ignoreCase", "false"]);
       spawnSync("git", ["-C", root, "config", "user.email", "test@boby.local"]);
       spawnSync("git", ["-C", root, "config", "user.name", "boby-test"]);
       writeFileSync(join(root, "tracked.txt"), "base\n");

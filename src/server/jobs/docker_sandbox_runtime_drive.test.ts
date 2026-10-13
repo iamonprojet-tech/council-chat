@@ -47,6 +47,8 @@ import {
   // src/server/jobs/test_helpers/fake_docker_client.ts (import relatif
   // "./test_helpers/fake_docker_client.ts").
 } from "./test_helpers/fake_docker_client.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 let hx: FakeDockerBoundary;
 let worktree: string;
@@ -115,7 +117,7 @@ function cage(overrides: Record<string, unknown> = {}) {
 }
 
 describe("runInSandbox — parcours nominal sur client factice", () => {
-  it("passe le prompt par stdin, capture les sorties et prouve le nettoyage", async () => {
+  it("passe le prompt par stdin, capture les sorties et prouve le nettoyage", LINUX_FLOCK, async () => {
     // Aucun timeoutMs : le défaut de 5 minutes s'applique et ne doit pas
     // écourter une cage qui répond immédiatement.
     const result = await runInSandbox(cage({ stdin: "prompt-externe-confidentiel\n" }));
@@ -145,7 +147,7 @@ describe("runInSandbox — parcours nominal sur client factice", () => {
     assert.equal(getSandboxLifecycleState(), "ready");
   });
 
-  it("borne la mémoire du flux tout en laissant passer les observateurs", async () => {
+  it("borne la mémoire du flux tout en laissant passer les observateurs", LINUX_FLOCK, async () => {
     hx.setMode("big");
     const outChunks: string[] = [];
     const errChunks: string[] = [];
@@ -177,7 +179,7 @@ describe("runInSandbox — parcours nominal sur client factice", () => {
 });
 
 describe("runInSandbox — câblage egress souverain", () => {
-  it("injecte l'URL gateway et un token factice, jamais la vraie clé", async () => {
+  it("injecte l'URL gateway et un token factice, jamais la vraie clé", LINUX_FLOCK, async () => {
     const result = await runInSandbox(cage({
       env: {
         ANTHROPIC_API_KEY: "sk-ant-vraie-cle-ne-doit-jamais-entrer",
@@ -204,7 +206,7 @@ describe("runInSandbox — câblage egress souverain", () => {
     assert.equal(getSandboxLifecycleState(), "ready");
   });
 
-  it("refuse la cage quand le daemon ne prouve pas son mode rootless", async () => {
+  it("refuse la cage quand le daemon ne prouve pas son mode rootless", LINUX_FLOCK, async () => {
     hx.setMode("rootful");
     await assert.rejects(
       () => runInSandbox(cage({ requireRootless: true })),
@@ -215,7 +217,7 @@ describe("runInSandbox — câblage egress souverain", () => {
     assert.equal(getSandboxLifecycleState(), "degraded");
   });
 
-  it("accepte la cage quand le daemon prouve son mode rootless", async () => {
+  it("accepte la cage quand le daemon prouve son mode rootless", LINUX_FLOCK, async () => {
     const result = await runInSandbox(cage({ requireRootless: true }));
     assert.equal(result.exitCode, 0);
     assert.equal(getSandboxLifecycleState(), "ready");
@@ -223,7 +225,7 @@ describe("runInSandbox — câblage egress souverain", () => {
 });
 
 describe("runInSandbox — extinction dure de la cage", () => {
-  it("annule container-first et laisse le client Docker conclure causalement", async () => {
+  it("annule container-first et laisse le client Docker conclure causalement", LINUX_FLOCK, async () => {
     hx.setMode("cooperative");
     const controller = new AbortController();
     const pending = runInSandbox(cage({ signal: controller.signal, timeoutMs: 30_000 }));
@@ -236,7 +238,7 @@ describe("runInSandbox — extinction dure de la cage", () => {
     assert.equal(getSandboxLifecycleState(), "ready");
   });
 
-  it("escalade SIGTERM puis SIGKILL au timeout et refuse tout résultat", async () => {
+  it("escalade SIGTERM puis SIGKILL au timeout et refuse tout résultat", LINUX_FLOCK, async () => {
     hx.setMode("hang");
     const started = Date.now();
     await assert.rejects(
@@ -252,7 +254,7 @@ describe("runInSandbox — extinction dure de la cage", () => {
     assert.equal(getSandboxLifecycleState(), "tainted");
   });
 
-  it("escalade SIGTERM puis SIGKILL à l'annulation coopérative", async () => {
+  it("escalade SIGTERM puis SIGKILL à l'annulation coopérative", LINUX_FLOCK, async () => {
     hx.setMode("hang");
     const controller = new AbortController();
     const started = Date.now();
@@ -265,7 +267,7 @@ describe("runInSandbox — extinction dure de la cage", () => {
     assert.equal(getSandboxLifecycleState(), "tainted");
   });
 
-  it("réessaie le nettoyage et démonte le gateway quand la première preuve manque", async () => {
+  it("réessaie le nettoyage et démonte le gateway quand la première preuve manque", LINUX_FLOCK, async () => {
     // Les deux premières listes exhibent une ressource dont l'identité ne peut
     // pas être prouvée : le nettoyage du run échoue, mais le finally doit le
     // rejouer, démonter le gateway UNE fois, et l'échec doit rester visible.
@@ -283,7 +285,7 @@ describe("runInSandbox — extinction dure de la cage", () => {
     assert.deepEqual(readdirSync(keyDir).filter((name) => name.startsWith("sgw-")), []);
   });
 
-  it("traite la disparition du client entre validation et lancement comme inconnue", async () => {
+  it("traite la disparition du client entre validation et lancement comme inconnue", LINUX_FLOCK, async () => {
     // Le client devient inexécutable juste après la validation de disponibilité
     // (dernière commande du câblage gateway). Le lancement de la cage échoue
     // alors au spawn : rien ne prouve que le daemon n'a pas déjà créé la cage.
@@ -299,7 +301,7 @@ describe("runInSandbox — extinction dure de la cage", () => {
 });
 
 describe("runInSandbox — courier scellé du workspace en écriture", () => {
-  it("refuse l'import quand la cage n'a produit aucun manifeste", async () => {
+  it("refuse l'import quand la cage n'a produit aucun manifeste", LINUX_FLOCK, async () => {
     // `workspaceMode` omis : le défaut est « rw », donc un courier scellé est
     // préparé depuis un dépôt Git propre. La cage factice ne produit rien : la
     // frontière d'import doit refuser et NE PAS effacer le courier (sans quoi
@@ -343,7 +345,7 @@ describe("runInSandbox — courier scellé du workspace en écriture", () => {
     rmSync(active, { recursive: true, force: true });
   });
 
-  it("annule l'import d'un courier VALIDE dont l'application casse, sans toucher au worktree hôte", async () => {
+  it("annule l'import d'un courier VALIDE dont l'application casse, sans toucher au worktree hôte", LINUX_FLOCK, async () => {
     // Cas complémentaire du précédent : là, la cage ne rendait AUCUN manifeste
     // et l'import échouait sur une `Error` nue — impossible de prouver un
     // rollback, donc l'écriture hôte restait indécidable. Ici la cage rend un

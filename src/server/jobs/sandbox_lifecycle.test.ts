@@ -18,6 +18,8 @@ import {
   resetSandboxLifecycleForTests,
   strictCleanupSandboxRun,
 } from "./sandbox_lifecycle.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 afterEach(async () => {
   await releaseSandboxLifecycleRuntimeLock();
@@ -125,7 +127,7 @@ test("le probe boot est read-only et ferme le runtime au moindre résidu", () =>
   assert.ok(calls.length >= 1);
 });
 
-test("le journal est fsync avant le run puis supprimé seulement après preuve locale", async () => {
+test("le journal est fsync avant le run puis supprimé seulement après preuve locale", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   try {
     const boot = await initializeSandboxLifecycleRuntime({
@@ -157,7 +159,7 @@ test("le journal est fsync avant le run puis supprimé seulement après preuve l
   }
 });
 
-test("un délai applicatif avec status Docker connu ne taint pas le runtime", async () => {
+test("un délai applicatif avec status Docker connu ne taint pas le runtime", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   try {
     const boot = await initializeSandboxLifecycleRuntime({
@@ -200,7 +202,7 @@ test("un délai applicatif avec status Docker connu ne taint pas le runtime", as
   }
 });
 
-test("une taint Docker conserve le journal lié et interdit toute preuve clean", async () => {
+test("une taint Docker conserve le journal lié et interdit toute preuve clean", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   try {
     const boot = await initializeSandboxLifecycleRuntime({
@@ -244,7 +246,7 @@ test("une taint Docker conserve le journal lié et interdit toute preuve clean",
   }
 });
 
-test("une taint Docker conserve seulement son journal et laisse une lease saine nettoyer le sien", async () => {
+test("une taint Docker conserve seulement son journal et laisse une lease saine nettoyer le sien", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   let tainted: ReturnType<typeof acquireSandboxLifecycleLease> | null = null;
   let healthy: ReturnType<typeof acquireSandboxLifecycleLease> | null = null;
@@ -300,7 +302,7 @@ test("une taint Docker conserve seulement son journal et laisse une lease saine 
   }
 });
 
-test("un status 1 de create ferme la lease et interdit toute commande Docker suivante", async () => {
+test("un status 1 de create ferme la lease et interdit toute commande Docker suivante", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   try {
     const boot = await initializeSandboxLifecycleRuntime({
@@ -340,7 +342,7 @@ test("un status 1 de create ferme la lease et interdit toute commande Docker sui
   }
 });
 
-test("un changement d'epoch entre requête et réponse est inconnu et conserve le journal", async () => {
+test("un changement d'epoch entre requête et réponse est inconnu et conserve le journal", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   let invocationId = TEST_EPOCH_A;
   const daemon = {
@@ -410,7 +412,7 @@ test("le cleanup refuse un nom ou owner Docker non prouvé", () => {
   assert.equal(calls.some((args) => args[0] === "rm"), false);
 });
 
-test("un journal lié refuse le même epoch puis se réconcilie seulement après reset causal", async () => {
+test("un journal lié refuse le même epoch puis se réconcilie seulement après reset causal", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   try {
     const boot = await initializeSandboxLifecycleRuntime({
@@ -473,7 +475,7 @@ test("un journal lié refuse le même epoch puis se réconcilie seulement après
   }
 });
 
-test("le flock noyau interdit une seconde instance sur les mêmes racines", async () => {
+test("le flock noyau interdit une seconde instance sur les mêmes racines", LINUX_FLOCK, async () => {
   const fx = lifecycleFixture();
   try {
     const boot = await initializeSandboxLifecycleRuntime({

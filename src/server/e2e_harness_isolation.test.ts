@@ -206,7 +206,8 @@ test("vite coverage refuse toute sortie non jetable ou redirigée", () => {
   ], {
     cwd: REPO,
     encoding: "utf8",
-    env: { PATH: "/usr/bin:/bin", NODE_ENV: "test", ...extraEnv },
+    // macOS : tmpdir() dépend de TMPDIR ; sans lui l'enfant comparerait à /tmp.
+    env: { PATH: "/usr/bin:/bin", NODE_ENV: "test", ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), ...extraEnv },
   });
   assert.notEqual(probe({ VITE_COVERAGE: "true" }).status, 0);
   assert.notEqual(probe({ VITE_COVERAGE: "true", BOBY_E2E_WEB_DIST: "relative" }).status, 0);
@@ -236,7 +237,8 @@ test("vite release exige une sortie jetable privée et verrouille l'outDir final
   ], {
     cwd: REPO,
     encoding: "utf8",
-    env: { PATH: "/usr/bin:/bin", NODE_ENV: "test", ...extraEnv },
+    // macOS : tmpdir() dépend de TMPDIR ; sans lui l'enfant comparerait à /tmp.
+    env: { PATH: "/usr/bin:/bin", NODE_ENV: "test", ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), ...extraEnv },
   });
   assert.equal(probe({ BOBY_RELEASE_WEB_DIST: releaseDist }).status, 0);
   assert.notEqual(probe({

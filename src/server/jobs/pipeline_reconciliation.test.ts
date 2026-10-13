@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { FrozenPatchReceipt } from "./deploy.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_CI_WORKTREES = linuxOnly("/var/lib/boby/worktrees provisionné par la CI Linux (ci.yml)");
 
 const TMP_DIR = mkdtempSync(join(tmpdir(), "boby-pipeline-reconcile-"));
 const REPO_ROOT = join(TMP_DIR, "repo");
@@ -236,7 +238,7 @@ describe("pipeline — notification deploy", () => {
     assert.equal(cancelled[0]!.reconciled_after_decision, true);
   });
 
-  it("retombe sur /var/lib/boby/worktrees quand BOBY_WORKTREE_DIR est absent", async () => {
+  it("retombe sur /var/lib/boby/worktrees quand BOBY_WORKTREE_DIR est absent", LINUX_CI_WORKTREES, async () => {
     const libre = setupAwaitingDeploy({ deploy: "sans approval" }, { agent_summary: "" });
     const attente = setupAwaitingDeploy({ deploy: "approval en attente" }, { agent_summary: "" });
     const notifie = setupAwaitingDeploy({ deploy: "déjà notifié" }, { agent_summary: "" });

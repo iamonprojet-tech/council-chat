@@ -124,6 +124,8 @@ test("la configuration Vite refuse un laboratoire réellement aliasé vers dist/
       PATH: "/usr/bin:/bin",
       NODE_ENV: "test",
       BOBY_E2E_WEB_DIST: labDist,
+      // macOS : tmpdir() dépend de TMPDIR ; sans lui l'enfant comparerait à /tmp.
+      ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     };
     if (process.env.NODE_V8_COVERAGE) env.NODE_V8_COVERAGE = process.env.NODE_V8_COVERAGE;
     const result = spawnSync(

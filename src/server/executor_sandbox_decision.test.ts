@@ -34,7 +34,8 @@ function fixture(prefix: string): Fixture {
 
 function agent(fx: Fixture, name: string, body: string): string {
   const path = join(fx.bin, name);
-  writeFileSync(path, `#!/usr/bin/node\n${body}`, { mode: 0o700 });
+  // Interpréteur = le node courant (pas `/usr/bin/node`, absent hors Linux).
+  writeFileSync(path, `#!${process.execPath}\n${body}`, { mode: 0o700 });
   chmodSync(path, 0o700);
   return path;
 }

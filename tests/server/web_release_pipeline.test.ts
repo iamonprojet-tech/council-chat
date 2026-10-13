@@ -40,6 +40,8 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 
 import { runWebRelease, WebReleaseError } from "../../scripts/build-web-release.mjs";
+import { linuxOnly } from "../../src/server/test_helpers/linux_only.ts";
+const LINUX_BWRAP_RELEASE = linuxOnly("bwrap(1) bubblewrap — la release web s'exécute dans une cage /usr/bin/bwrap");
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = realpathSync.native(join(MODULE_DIR, "..", ".."));
@@ -253,7 +255,7 @@ function plantAliasedExtraneous({ nm }: { nm: string }): void {
   symlinkSync("../vite/node_modules", join(nm, "xx", "node_modules"));
 }
 
-test("toolchain: dans un user namespace, bwrap n'appartient plus à root et la build est refusée", () => {
+test("toolchain: dans un user namespace, bwrap n'appartient plus à root et la build est refusée", LINUX_BWRAP_RELEASE, () => {
   // `bwrap --dev-bind / /` crée un user namespace : /usr/bin/bwrap, qui
   // appartient à root sur l'hôte, y apparaît en uid 65534 (non mappé), donc
   // `trustedExecutable` le déclare non fiable. Aucun binaire n'est falsifié.
@@ -290,7 +292,7 @@ test("toolchain: dans un user namespace, bwrap n'appartient plus à root et la b
   assert.match(passed.sha256, /^[a-f0-9]{64}$/);
 });
 
-test("inventaire npm initial: le code 1 est toléré mais un écart non extraneous est refusé", () => {
+test("inventaire npm initial: le code 1 est toléré mais un écart non extraneous est refusé", LINUX_BWRAP_RELEASE, () => {
   // `npm ls --all --json` sort 1 quand un problème n'est pas préfixé
   // `extraneous:` : la garde ligne 454 doit donc évaluer `status !== 1`,
   // `signal` puis `error` avant de laisser passer l'inventaire.
@@ -315,7 +317,7 @@ test("inventaire npm initial: le code 1 est toléré mais un écart non extraneo
   });
 });
 
-test("inventaire npm initial illisible (ENOBUFS) : ni status ni sortie exploitables", () => {
+test("inventaire npm initial illisible (ENOBUFS) : ni status ni sortie exploitables", LINUX_BWRAP_RELEASE, () => {
   // Un paquet extraneous au champ `version` démesuré : npm recopie le pkgid
   // environ trois fois dans sa sortie JSON, donc 23 Mio de version dépassent
   // le maxBuffer de 64 Mio de spawnSync => {status: null, signal: SIGTERM}.
@@ -332,7 +334,7 @@ test("inventaire npm initial illisible (ENOBUFS) : ni status ni sortie exploitab
   assert.equal(sealedResult(error).error, "inventaire npm initial illisible");
 });
 
-test("assainissement npm: un alias symlinké fait supprimer un paquet requis et l'inventaire final diverge", () => {
+test("assainissement npm: un alias symlinké fait supprimer un paquet requis et l'inventaire final diverge", LINUX_BWRAP_RELEASE, () => {
   // `removeExtraneousDependencies` reconstruit le chemin signalé par npm et
   // appelle `rmSync` : celui-ci ne suit pas un symlink FINAL mais suit un
   // composant PARENT symlinké. Le paquet extraneous `xx`, dont le
@@ -352,7 +354,7 @@ test("assainissement npm: un alias symlinké fait supprimer un paquet requis et 
   assert.equal(sealedResult(error).error, "inventaire npm installé divergent");
 });
 
-test("assainissement npm: un paquet devenu extraneous entre les deux inventaires est refusé", () => {
+test("assainissement npm: un paquet devenu extraneous entre les deux inventaires est refusé", LINUX_BWRAP_RELEASE, () => {
   // Même dégât collatéral, mais fsevents est optionnel en `^2.3.2` : après la
   // suppression du fsevents imbriqué, l'arête retombe sur
   // `node_modules/fsevents@2.3.2`, donc ni `missing:` ni `invalid:`. `npm ls`
@@ -369,7 +371,7 @@ test("assainissement npm: un paquet devenu extraneous entre les deux inventaires
   assert.equal(sealedResult(error).error, "inventaire npm installé incomplet");
 });
 
-test("première build: une sortie qui noie le tampon est refusée et le signal est rapporté", () => {
+test("première build: une sortie qui noie le tampon est refusée et le signal est rapporté", LINUX_BWRAP_RELEASE, () => {
   // 70 Mio sur stdout dépassent le maxBuffer de 64 Mio : spawnSync rend
   // status null et signal SIGTERM. Le message doit donc rapporter le SIGNAL,
   // ce qu'un échec banal (status 1) ne prouverait pas.
@@ -385,7 +387,7 @@ test("première build: une sortie qui noie le tampon est refusée et le signal e
   assert.equal(sealedResult(error).code, "BUILD_FAILED");
 });
 
-test("seconde build: seule la rebuild échoue, la première sortie ayant déjà été validée", () => {
+test("seconde build: seule la rebuild échoue, la première sortie ayant déjà été validée", LINUX_BWRAP_RELEASE, () => {
   // Les deux builds sont rigoureusement identiques (mêmes montages, même env,
   // /tmp neuf) : le seul discriminant est le chemin hôte du bind de sortie,
   // lisible dans /proc/self/mountinfo. Le stub ne noie sa sortie que pour
@@ -405,7 +407,7 @@ test("seconde build: seule la rebuild échoue, la première sortie ayant déjà 
   assert.equal(sealedResult(error).error, "seconde build échouée (SIGTERM)");
 });
 
-test("déterminisme: une sortie qui dépend du chemin de build est refusée", () => {
+test("déterminisme: une sortie qui dépend du chemin de build est refusée", LINUX_BWRAP_RELEASE, () => {
   // Deux sorties valides mais différentes : le stub recopie dans index.html le
   // nom du répertoire de sortie lu dans mountinfo. Aucune horloge, aucun
   // aléatoire : l'écart est reproductible à l'identique.
@@ -434,7 +436,7 @@ test("déterminisme: une sortie qui dépend du chemin de build est refusée", ()
   assert.deepEqual(passed.output.files.map((file: { path: string }) => file.path), ["index.html"]);
 });
 
-test("sujet: une mutation de HEAD pendant la build est détectée après coup", () => {
+test("sujet: une mutation de HEAD pendant la build est détectée après coup", LINUX_BWRAP_RELEASE, () => {
   // Vrai TOCTOU : le sujet est instantané AVANT la build et relu APRÈS. La
   // fenêtre existe donc réellement ; pour l'éprouver sans délai arbitraire, la
   // mutation est synchronisée par rendez-vous à travers le répertoire de

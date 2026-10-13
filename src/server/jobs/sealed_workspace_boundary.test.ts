@@ -37,6 +37,9 @@ import {
   SealedWorkspaceImportError,
   type SealedWorkspaceArtifact,
 } from "./sealed_workspace.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_EXT4_NAMES = linuxOnly("noms de fichiers non UTF-8 (ext4 ; APFS répond EILSEQ)");
+const LINUX_PRLIMIT = linuxOnly("prlimit(1) util-linux — plafond fsize à l'import du workspace scellé");
 
 const GIT = "/usr/bin/git";
 const RUN_ID = "1234567890abcdef1234567890abcdef";
@@ -614,7 +617,7 @@ describe("workspace scellé — archive source exhaustive", () => {
     }
   });
 
-  it("refuse un nom Git non UTF-8 dans l'arbre source", () => {
+  it("refuse un nom Git non UTF-8 dans l'arbre source", LINUX_EXT4_NAMES, () => {
     const fx = fixture();
     try {
       writeFileSync(Buffer.concat([Buffer.from(`${fx.repo}/nom-`), Buffer.from([0xff, 0xfe]), Buffer.from(".txt")]), "octets bruts\n");
@@ -717,7 +720,7 @@ describe("workspace scellé — courier et patch malformés", () => {
     }
   });
 
-  it("comptabilise un renommage et un résultat vide dans le courier", () => {
+  it("comptabilise un renommage et un résultat vide dans le courier", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -741,7 +744,7 @@ describe("workspace scellé — courier et patch malformés", () => {
     }
   });
 
-  it("refuse un patch qui vide entièrement l'arbre suivi", () => {
+  it("refuse un patch qui vide entièrement l'arbre suivi", LINUX_PRLIMIT, () => {
     const fx = fixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {
@@ -942,7 +945,7 @@ function toctouFixture(): Fixture {
 }
 
 describe("workspace scellé — TOCTOU du parent physique après application", () => {
-  it("refuse un répertoire parent devenu symlink externe entre le patch et la vérification", () => {
+  it("refuse un répertoire parent devenu symlink externe entre le patch et la vérification", LINUX_PRLIMIT, () => {
     const fx = toctouFixture();
     let artifact: SealedWorkspaceArtifact | null = null;
     try {

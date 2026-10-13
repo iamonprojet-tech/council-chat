@@ -46,6 +46,8 @@ import {
   // src/server/jobs/test_helpers/fake_docker_client.ts (import relatif
   // "./test_helpers/fake_docker_client.ts").
 } from "./test_helpers/fake_docker_client.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 let hx: FakeDockerBoundary;
 let cwd: string;
@@ -98,7 +100,7 @@ after(async () => {
 });
 
 describe("runInSandbox — configuration par défaut", () => {
-  it("utilise le client docker du PATH et les racines runtime sous le cwd", async () => {
+  it("utilise le client docker du PATH et les racines runtime sous le cwd", LINUX_FLOCK, async () => {
     const result = await runInSandbox({
       worktreePath: worktree,
       workspaceMode: "ro",

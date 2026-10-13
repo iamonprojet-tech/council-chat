@@ -22,6 +22,8 @@ import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 // Le hook DOIT être posé avant le premier chargement du module sous test :
 // l'import est donc dynamique.
@@ -132,7 +134,7 @@ test("racine journal permutée en lien symbolique pendant mkdirSync", async () =
   }
 });
 
-test("hors armement, le shim reste un pass-through : le boot est nominal", async () => {
+test("hors armement, le shim reste un pass-through : le boot est nominal", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const boot = await lifecycle.initializeSandboxLifecycleRuntime({

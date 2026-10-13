@@ -23,6 +23,8 @@ import {
   setSandboxLifecycleTaintHandler,
   type SandboxLifecycleTaintEvent,
 } from "./sandbox_lifecycle.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 const ENGINE_ID = "boby-guards-test-engine-01";
 const INVOCATION = "0123456789abcdef0123456789abcdef";
@@ -111,7 +113,7 @@ async function bootedLease(fx: Fixture) {
   });
 }
 
-test("markClean refuse un fichier-clé ou un courier du run encore présents", async () => {
+test("markClean refuse un fichier-clé ou un courier du run encore présents", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -138,7 +140,7 @@ test("markClean refuse un fichier-clé ou un courier du run encore présents", a
   }
 });
 
-test("aucune opération runtime n'est permise tant qu'un run est actif", async () => {
+test("aucune opération runtime n'est permise tant qu'un run est actif", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -164,7 +166,7 @@ test("aucune opération runtime n'est permise tant qu'un run est actif", async (
   }
 });
 
-test("bindDaemon refuse un moteur usurpé à epoch inchangé", async () => {
+test("bindDaemon refuse un moteur usurpé à epoch inchangé", LINUX_FLOCK, async () => {
   const fx = fixture();
   const lease = await bootedLease(fx);
   try {
@@ -182,7 +184,7 @@ test("bindDaemon refuse un moteur usurpé à epoch inchangé", async () => {
   }
 });
 
-test("un handler de taint défaillant ne masque ni la fermeture ni l'abandon du run", async () => {
+test("un handler de taint défaillant ne masque ni la fermeture ni l'abandon du run", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     setSandboxLifecycleTaintHandler(() => {
@@ -200,7 +202,7 @@ test("un handler de taint défaillant ne masque ni la fermeture ni l'abandon du 
   }
 });
 
-test("seule la première cause de taint atteint l'observateur, chaque run garde la sienne", async () => {
+test("seule la première cause de taint atteint l'observateur, chaque run garde la sienne", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const events: SandboxLifecycleTaintEvent[] = [];
@@ -233,7 +235,7 @@ test("seule la première cause de taint atteint l'observateur, chaque run garde 
   }
 });
 
-test("après un taint, la ré-initialisation ne relance aucune commande Docker", async () => {
+test("après un taint, la ré-initialisation ne relance aucune commande Docker", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -271,7 +273,7 @@ test("après un taint, la ré-initialisation ne relance aucune commande Docker",
 // null. Entre les deux, deux boots peuvent donc se retrouver en file d'attente
 // simultanément. Les trois appels DOIVENT rester dans le même bloc synchrone.
 
-test("un second boot concurrent ne peut pas déplacer le verrou runtime", async () => {
+test("un second boot concurrent ne peut pas déplacer le verrou runtime", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const base = {
@@ -300,7 +302,7 @@ test("un second boot concurrent ne peut pas déplacer le verrou runtime", async 
   }
 });
 
-test("un second boot concurrent sur la même racine réutilise le verrou sans rejouer la réconciliation", async () => {
+test("un second boot concurrent sur la même racine réutilise le verrou sans rejouer la réconciliation", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const callsFirst: string[][] = [];
@@ -334,7 +336,7 @@ test("un second boot concurrent sur la même racine réutilise le verrou sans re
   }
 });
 
-test("un second boot concurrent reporte l'état fermé du runtime sans le rejouer", async () => {
+test("un second boot concurrent reporte l'état fermé du runtime sans le rejouer", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     // `docker ps` annonce une ressource résiduelle : la réconciliation du
@@ -379,7 +381,7 @@ test("un second boot concurrent reporte l'état fermé du runtime sans le rejoue
   }
 });
 
-test("bindDaemon refuse de relier un run à un second moteur (daemon_id du journal figé)", async () => {
+test("bindDaemon refuse de relier un run à un second moteur (daemon_id du journal figé)", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     // La frontière injectée MÉMORISE son epoch : `initializeSandboxLifecycleRuntime`

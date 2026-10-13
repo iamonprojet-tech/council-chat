@@ -7,6 +7,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { mock, test } from "node:test";
 import { prepareVerificationInput } from "./verification_input.ts";
 import { workspaceContentIdentity } from "./workspace_identity.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_PROC_FD = linuxOnly("/proc/self/fd — copie du workspace ancrée par descripteur (verify)");
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "boby-verification-input-"));
@@ -17,7 +19,7 @@ function fixture() {
   return { root, repo, results, runId: "b".repeat(32), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-test("la copie conserve contenu, permissions, dépendances et liens sans partager les inodes", () => {
+test("la copie conserve contenu, permissions, dépendances et liens sans partager les inodes", LINUX_PROC_FD, () => {
   const f = fixture();
   try {
     mkdirSync(join(f.repo, "node_modules"));
@@ -76,7 +78,7 @@ test("l'identité borne aussi les répertoires et symlinks avant leur parcours",
   }
 });
 
-test("un résidu attribué reste intact et interdit une seconde copie", () => {
+test("un résidu attribué reste intact et interdit une seconde copie", LINUX_PROC_FD, () => {
   const f = fixture();
   try {
     const first = prepareVerificationInput(f.repo, f.results, f.runId);
@@ -109,7 +111,7 @@ for (const invalid of ["public-root", "oversized-file", "nested-root", "invalid-
 }
 
 for (const scenario of ["descriptor-type", "changed-mode", "changed-size", "short-read", "read-error", "identity-unreadable"] as const) {
-  test(`une observation ${scenario} refuse l'entrée et libère son descripteur`, () => {
+  test(`une observation ${scenario} refuse l'entrée et libère son descripteur`, LINUX_PROC_FD, () => {
     const f = fixture();
     const original = { open: fs.openSync, stat: fs.fstatSync, read: fs.readSync };
     let descriptor: number | undefined;
@@ -164,7 +166,7 @@ for (const scenario of ["descriptor-type", "changed-mode", "changed-size", "shor
   });
 }
 
-test("un arbre trop profond est refusé sans abandonner une copie partielle", () => {
+test("un arbre trop profond est refusé sans abandonner une copie partielle", LINUX_PROC_FD, () => {
   const f = fixture();
   try {
     let dir = f.repo;
@@ -177,7 +179,7 @@ test("un arbre trop profond est refusé sans abandonner une copie partielle", ()
 });
 
 for (const scenario of ["entry-limit", "special-entry"] as const) {
-  test(`une énumération ${scenario} est bornée avant toute lecture de fichier`, () => {
+  test(`une énumération ${scenario} est bornée avant toute lecture de fichier`, LINUX_PROC_FD, () => {
     const f = fixture();
     const openDirectory = fs.opendirSync;
     const originals = { readlinkSync: fs.readlinkSync, symlinkSync: fs.symlinkSync };
@@ -211,7 +213,7 @@ for (const scenario of ["entry-limit", "special-entry"] as const) {
   });
 }
 
-test("le budget cumulé arrête la copie avant de lire un fichier de trop", () => {
+test("le budget cumulé arrête la copie avant de lire un fichier de trop", LINUX_PROC_FD, () => {
   const f = fixture();
   const original = { open: fs.openSync, stat: fs.fstatSync, read: fs.readSync,
     write: fs.writeFileSync, chmod: fs.chmodSync };

@@ -15,6 +15,8 @@ import { afterEach, test } from "node:test";
 import {
   runShellCoverage,
 } from "../../scripts/shell-coverage-runner.mjs";
+import { linuxOnly } from "../../src/server/test_helpers/linux_only.ts";
+const LINUX_BWRAP = linuxOnly("bwrap(1) bubblewrap — cage du moteur superviseur de couverture");
 
 const OLD_INVOCATION = "1f2e3d4c5b6a798801234567890abcde";
 const NEW_INVOCATION = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
@@ -207,7 +209,7 @@ function pinnedSourceEnv(): NodeJS.ProcessEnv {
   };
 }
 
-test("moteur superviseur : une version Bash illisible arrête la mesure", () => {
+test("moteur superviseur : une version Bash illisible arrête la mesure", LINUX_BWRAP, () => {
   const root = fakeRoot({ startBoby: true, causalOnStdout: true });
   // Avec et sans endpoint Docker hérité : l'inspection d'image comme la sonde
   // Bash doivent propager l'endpoint quand il existe, et s'en passer sinon.
@@ -224,7 +226,7 @@ test("moteur superviseur : une version Bash illisible arrête la mesure", () => 
   }
 });
 
-test("moteur superviseur : un manifeste de succès hors contrat est refusé", () => {
+test("moteur superviseur : un manifeste de succès hors contrat est refusé", LINUX_BWRAP, () => {
   const root = fakeRoot({ startBoby: true, causalOnStdout: true });
   for (const sourceEnv of [bareSourceEnv(), pinnedSourceEnv()]) {
     assert.throws(
@@ -241,7 +243,7 @@ test("moteur superviseur : un manifeste de succès hors contrat est refusé", ()
   }
 });
 
-test("scénarios daemon dédié : le redémarrage de boby.service est une preuve obligatoire", () => {
+test("scénarios daemon dédié : le redémarrage de boby.service est une preuve obligatoire", LINUX_BWRAP, () => {
   // Les douze refus attendus sont produits, l'epoch causal est publié, mais le
   // service applicatif n'est jamais relancé : le runner doit refuser le lot.
   const root = fakeRoot({ startBoby: false, causalOnStdout: true });
@@ -261,7 +263,7 @@ test("scénarios daemon dédié : le redémarrage de boby.service est une preuve
   );
 });
 
-test("scénarios daemon dédié : la preuve causale doit être sur la sortie standard", () => {
+test("scénarios daemon dédié : la preuve causale doit être sur la sortie standard", LINUX_BWRAP, () => {
   // Tout est prouvé, mais le succès n'annonce le reset causal que sur stderr :
   // le runner ne peut pas distinguer un succès d'un diagnostic.
   const root = fakeRoot({ startBoby: true, causalOnStdout: false });
@@ -279,7 +281,7 @@ test("scénarios daemon dédié : la preuve causale doit être sur la sortie sta
   );
 });
 
-test("moteur superviseur : un binaire Docker introuvable est signalé sans sortie", () => {
+test("moteur superviseur : un binaire Docker introuvable est signalé sans sortie", LINUX_BWRAP, () => {
   // La séquence daemon passe entièrement ; l'échec vient du spawn Docker.
   // `spawnSync` ne rend alors ni stdout ni stderr : le diagnostic doit rester
   // lisible malgré l'absence totale de sortie.

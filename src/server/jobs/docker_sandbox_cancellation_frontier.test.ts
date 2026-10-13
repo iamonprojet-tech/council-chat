@@ -54,6 +54,8 @@ import {
   createFakeDockerBoundary,
   type FakeDockerBoundary,
 } from "./test_helpers/fake_docker_client.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 let hx: FakeDockerBoundary;
 let worktree: string;
@@ -128,7 +130,7 @@ function residualKeyFiles(): string[] {
 }
 
 describe("runInSandbox — fenêtres d'annulation synchrones", () => {
-  it("refuse avant toute ressource Docker quand l'annulation tombe pendant le marshalling des options", async () => {
+  it("refuse avant toute ressource Docker quand l'annulation tombe pendant le marshalling des options", LINUX_FLOCK, async () => {
     // FENÊTRE 1 : entre `acquireSandboxLifecycleLease` et la première garde de
     // `runInSandboxLeased`, le seul code appelant qui tourne est la lecture des
     // propriétés énumérables de l'objet d'options (spread). Un accesseur y
@@ -159,7 +161,7 @@ describe("runInSandbox — fenêtres d'annulation synchrones", () => {
     assert.deepEqual(residualKeyFiles(), []);
   });
 
-  it("refuse avant le lancement de la cage quand l'annulation tombe pendant le câblage du gateway", async () => {
+  it("refuse avant le lancement de la cage quand l'annulation tombe pendant le câblage du gateway", LINUX_FLOCK, async () => {
     // FENÊTRE 2 : le spread des options est SUPERFICIEL, donc l'objet imbriqué
     // `egressGateway` reste celui de l'appelant et n'est lu qu'APRÈS la garde
     // précédente. `maxRequests` est la dernière propriété lue avant le montage
@@ -193,7 +195,7 @@ describe("runInSandbox — fenêtres d'annulation synchrones", () => {
     assert.deepEqual(residualKeyFiles(), []);
   });
 
-  it("tue la cage déjà lancée quand l'annulation tombe pendant la construction de l'argv Docker", async () => {
+  it("tue la cage déjà lancée quand l'annulation tombe pendant la construction de l'argv Docker", LINUX_FLOCK, async () => {
     // FENÊTRE 3 : après la garde précédente, `buildDockerArgs` itère
     // `Object.entries(opts.env)`. En mode « ro » sans gateway, cet objet est
     // encore celui de l'appelant. L'annulation arrive donc AVANT que
@@ -233,7 +235,7 @@ describe("runInSandbox — fenêtres d'annulation synchrones", () => {
 });
 
 describe("runInSandbox — diagnostic du runtime non réconcilié", () => {
-  it("nomme la réconciliation non prouvée quand le rapport d'init n'a aucune raison", async () => {
+  it("nomme la réconciliation non prouvée quand le rapport d'init n'a aucune raison", LINUX_FLOCK, async () => {
     // Ce cas repart d'un runtime NEUF : il mémorise volontairement un rapport
     // d'initialisation dégradé, ce qui doit rester local à ce test.
     await releaseSandboxLifecycleRuntimeLock();

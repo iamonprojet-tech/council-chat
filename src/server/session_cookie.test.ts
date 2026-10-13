@@ -55,6 +55,9 @@ describe("cookie session — set et clear partagent les attributs (source)", () 
 describe("cookie session — inject login/logout", () => {
   const TMP = mkdtempSync(join(tmpdir(), "boby-session-cookie-"));
   process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
+  // Coffre jetable : sous NODE_ENV=test, keychain.ts exige BOBY_KEYCHAIN_FILE
+  // (coffre réel interdit) — sans lui, ensureAuthToken() lève et le login est 401.
+  process.env.BOBY_KEYCHAIN_FILE = join(TMP, "keychain.json");
   // HTTP local : Secure=false pour que le navigateur (et inject) accepte le cookie.
   process.env.COUNCIL_COOKIE_SECURE = "false";
   process.env.NODE_ENV = "test";

@@ -10,6 +10,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { linuxOnly } from "./test_helpers/linux_only.ts";
+const LINUX_SPAWN = linuxOnly("spawn direct de l'agent (macOS l'enveloppe dans /usr/bin/caffeinate)");
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 
@@ -31,7 +33,8 @@ function fixture(prefix: string): Fixture {
 
 function agent(fx: Fixture, name: string, body: string): string {
   const path = join(fx.bin, name);
-  writeFileSync(path, `#!/usr/bin/node\n${body}`, { mode: 0o700 });
+  // Interpréteur = le node courant (pas `/usr/bin/node`, absent hors Linux).
+  writeFileSync(path, `#!${process.execPath}\n${body}`, { mode: 0o700 });
   chmodSync(path, 0o700);
   return path;
 }
@@ -245,7 +248,7 @@ setTimeout(() => process.exit(0), 30000);
   }
 });
 
-test("binaire d'agent absent : l'erreur de processus est journalisée, le run finit en erreur", () => {
+test("binaire d'agent absent : l'erreur de processus est journalisée, le run finit en erreur", LINUX_SPAWN, () => {
   const fx = fixture("boby-exec-spawn-error-");
   try {
     const proof = runWorker(fx, [

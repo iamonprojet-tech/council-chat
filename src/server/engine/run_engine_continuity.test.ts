@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_PROC_STAT = linuxOnly("/proc/<pid>/stat — identité de processus du bail continuity");
 
 const root = mkdtempSync(join(tmpdir(), "boby-engine-continuity-"));
 process.env.BOBY_PROJECTS_ROOT = join(root, "projects");
@@ -441,7 +443,7 @@ after(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("continuity engine autorise la leaf in-scope et receipt l'effet une seule fois", async () => {
+test("continuity engine autorise la leaf in-scope et receipt l'effet une seule fois", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     parentActionRelativePath: "hors-scope-parent.txt",
@@ -477,7 +479,7 @@ test("continuity engine autorise la leaf in-scope et receipt l'effet une seule f
       && event.payload.mission_id === fixture.missionId));
 });
 
-test("continuity engine canary exige les allowlists projet et mission", async () => {
+test("continuity engine canary exige les allowlists projet et mission", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     actionRelativePath: "src/server/continuity/canary.txt",
@@ -504,7 +506,7 @@ test("continuity engine canary exige les allowlists projet et mission", async ()
   }
 });
 
-test("continuity engine off laisse les transitions legacy inchangées", async () => {
+test("continuity engine off laisse les transitions legacy inchangées", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     actionRelativePath: "src/server/continuity/off-unused.txt",
@@ -534,7 +536,7 @@ test("continuity engine off laisse les transitions legacy inchangées", async ()
   assert.equal(guardEvents.n, 0);
 });
 
-test("continuity engine shadow reste non autoritaire avec un Contract actif", async () => {
+test("continuity engine shadow reste non autoritaire avec un Contract actif", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     actionRelativePath: "src/server/continuity/shadow-must-not-write.txt",
@@ -635,7 +637,7 @@ test("continuity engine shadow reste non autoritaire avec un Contract actif", as
   assert.equal(counts.operations, 0);
 });
 
-test("continuity engine bloque une next_safe_action filesystem hors contract.scope", async () => {
+test("continuity engine bloque une next_safe_action filesystem hors contract.scope", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     actionRelativePath: "docs/outside.txt",
@@ -660,7 +662,7 @@ test("continuity engine bloque une next_safe_action filesystem hors contract.sco
   assertNoEffectOrReceipt(fixture.missionId, rawCalls);
 });
 
-test("continuity engine refuse un chemin mutateur contenant '..' même s'il se normalise in-scope", async () => {
+test("continuity engine refuse un chemin mutateur contenant '..' même s'il se normalise in-scope", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     actionRelativePath: "src/server/continuity/traversal.txt",
@@ -687,7 +689,7 @@ test("continuity engine refuse un chemin mutateur contenant '..' même s'il se n
   assertNoEffectOrReceipt(fixture.missionId, rawCalls);
 });
 
-test("continuity engine refuse un symlink mutateur qui sort du workspace", async () => {
+test("continuity engine refuse un symlink mutateur qui sort du workspace", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["linked"],
     actionRelativePath: "linked/escape.txt",
@@ -715,7 +717,7 @@ test("continuity engine refuse un symlink mutateur qui sort du workspace", async
   assertNoEffectOrReceipt(fixture.missionId, rawCalls);
 });
 
-test("continuity engine bloque une lease expirée avant workspace et dispatch", async () => {
+test("continuity engine bloque une lease expirée avant workspace et dispatch", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     actionRelativePath: "src/server/continuity/expired.txt",
@@ -742,7 +744,7 @@ test("continuity engine bloque une lease expirée avant workspace et dispatch", 
   assertNoEffectOrReceipt(fixture.missionId, rawCalls);
 });
 
-test("continuity engine refuse la session Recovery AWAITING_GATE avant toute écriture", async () => {
+test("continuity engine refuse la session Recovery AWAITING_GATE avant toute écriture", LINUX_PROC_STAT, async () => {
   const baseMs = Date.now();
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
@@ -771,7 +773,7 @@ test("continuity engine refuse la session Recovery AWAITING_GATE avant toute éc
   assertNoEffectOrReceipt(fixture.missionId, rawCalls);
 });
 
-test("continuity engine autorise une Recovery seulement après Gate canonique + lease WRITE", async () => {
+test("continuity engine autorise une Recovery seulement après Gate canonique + lease WRITE", LINUX_PROC_STAT, async () => {
   const baseMs = Date.now();
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
@@ -811,7 +813,7 @@ test("continuity engine autorise une Recovery seulement après Gate canonique + 
   assert.ok(allowed.n >= 2);
 });
 
-test("continuity engine ne lance aucune phase workspace non receiptée après le dispatch", async () => {
+test("continuity engine ne lance aucune phase workspace non receiptée après le dispatch", LINUX_PROC_STAT, async () => {
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
     actionRelativePath: "src/server/continuity/single-action.txt",
@@ -853,7 +855,7 @@ test("continuity engine ne lance aucune phase workspace non receiptée après le
   assert.equal(skipped.n, 1, "les phases non receiptées sont explicitement auditées");
 });
 
-test("continuity engine bloque une Recovery dont la compréhension omet une contrainte", async () => {
+test("continuity engine bloque une Recovery dont la compréhension omet une contrainte", LINUX_PROC_STAT, async () => {
   const baseMs = Date.now();
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],
@@ -885,7 +887,7 @@ test("continuity engine bloque une Recovery dont la compréhension omet une cont
   assertNoEffectOrReceipt(fixture.missionId, rawCalls);
 });
 
-test("continuity engine bloque un contract_sha Gate corrompu malgré une lease courante", async () => {
+test("continuity engine bloque un contract_sha Gate corrompu malgré une lease courante", LINUX_PROC_STAT, async () => {
   const baseMs = Date.now();
   const fixture = await provisionFixture({
     scope: ["src/server/continuity"],

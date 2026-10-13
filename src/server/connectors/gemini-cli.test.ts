@@ -110,7 +110,8 @@ test("classifyAgyModelList sépare liste inaccessible et modèle réellement abs
 test("Gemini transporte le signal et streame via un faux agy local", () => {
   const root = mkdtempSync(join(tmpdir(), "boby-gemini-stream-"));
   const fake = join(root, "agy-fixture");
-  writeFileSync(fake, `#!/usr/bin/node
+  // Interpréteur = le node courant (pas `/usr/bin/node`, absent hors Linux).
+  writeFileSync(fake, `#!${process.execPath}
 if (process.argv.includes("--version")) process.stdout.write("agy 1.1.24\\n");
 else if (process.argv.includes("models")) process.stdout.write("gemini-3.8-flash-low\\tGemini 3.8 Flash (Low)\\n");
 else process.stdout.write("réponse locale");
@@ -162,7 +163,7 @@ test("Gemini distingue liste inaccessible et modèle absent sans fournisseur", (
   mkdirSync(root, { recursive: true });
   const makeFake = (name: string, modelsBody: string, modelsExit = 0): string => {
     const file = join(root, name);
-    writeFileSync(file, `#!/usr/bin/node
+    writeFileSync(file, `#!${process.execPath}
 if (process.argv.includes("--version")) { process.stdout.write("agy 1.1.24\\n"); process.exit(0); }
 if (process.argv.includes("models")) { process.stdout.write(${JSON.stringify(modelsBody)}); process.exit(${modelsExit}); }
 `, { mode: 0o700 });
@@ -213,7 +214,7 @@ if (process.argv.includes("models")) { process.stdout.write(${JSON.stringify(mod
 test("Gemini ferme proprement si agy disparaît entre version et models", () => {
   const root = mkdtempSync(join(tmpdir(), "boby-gemini-disappears-"));
   const fake = join(root, "agy-disappears");
-  writeFileSync(fake, `#!/usr/bin/node
+  writeFileSync(fake, `#!${process.execPath}
 const { unlinkSync } = require("node:fs");
 if (process.argv.includes("--version")) {
   unlinkSync(process.argv[1]);

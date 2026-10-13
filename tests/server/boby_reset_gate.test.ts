@@ -31,6 +31,8 @@ import {
   preparedReset,
   userManager,
 } from "./boby_reset_gate_fixture.ts";
+import { linuxOnly } from "../../src/server/test_helpers/linux_only.ts";
+const LINUX_SLEEP = linuxOnly("/usr/bin/sleep — chemin Linux codé dans deploy/libexec/reset-gate.mjs (dwell santé)");
 
 test("publie, consomme, revalide et dépense un gate causal à usage unique", () => {
   const value = fixture();
@@ -873,7 +875,7 @@ test("les validations d'epoch distinguent moteur initial, nouveau moteur et obse
   assert.equal(run(value, ["validate-new-epoch", `--docker-invocation=${NEW_DOCKER_ID}`], { INVOCATION_ID: RESET_ID }).status, 0);
 });
 
-test("une santé invalide ou instable ne produit jamais de reçu health", () => {
+test("une santé invalide ou instable ne produit jamais de reçu health", LINUX_SLEEP, () => {
   const value = preparedReset();
   const appId = "b".repeat(32);
   const args = ["validate-app-health", `--boby-invocation=${appId}`];
@@ -885,7 +887,8 @@ test("une santé invalide ou instable ne produit jamais de reçu health", () => 
     ["process.stdout.write(JSON.stringify({ok:true,degraded:false,releaseId:'fixture-release',instanceId:'bad'}));", "app_health_invalid"],
     ["process.stdout.write(JSON.stringify({ok:true,degraded:false,releaseId:'fixture-release',instanceId:'instance-'+process.pid}));", "app_health_drift"],
   ]) {
-    writeFileSync(value.env.BOBY_RESET_CURL_BIN!, `#!/usr/bin/node\n${source}\n`);
+    // Interpréteur = le node courant (pas `/usr/bin/node`, absent hors Linux).
+    writeFileSync(value.env.BOBY_RESET_CURL_BIN!, `#!${process.execPath}\n${source}\n`);
     const result = run(value, args, { INVOCATION_ID: RESET_ID });
     assert.equal(result.status, 1);
     assert.equal(JSON.parse(result.stderr).reason, expected);
@@ -894,7 +897,7 @@ test("une santé invalide ou instable ne produit jamais de reçu health", () => 
   for (const dwell of ["-1", "10001", "invalid"]) {
     assert.match(run(value, args, { INVOCATION_ID: RESET_ID, BOBY_RESET_HEALTH_DWELL_MS: dwell }).stderr, /health_dwell_invalid/);
   }
-  writeFileSync(value.env.BOBY_RESET_CURL_BIN!, '#!/usr/bin/node\nprocess.stdout.write(JSON.stringify({ok:true,degraded:false,releaseId:"fixture-release",instanceId:"fixture-instance"}));\n');
+  writeFileSync(value.env.BOBY_RESET_CURL_BIN!, `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({ok:true,degraded:false,releaseId:"fixture-release",instanceId:"fixture-instance"}));\n`);
   const healthy = run(value, args, { INVOCATION_ID: RESET_ID, BOBY_RESET_HEALTH_DWELL_MS: "1" });
   assert.equal(healthy.status, 0, healthy.stderr);
   const name = readdirSync(value.receiptRoot).find((entry) => entry.endsWith(".health.json"));

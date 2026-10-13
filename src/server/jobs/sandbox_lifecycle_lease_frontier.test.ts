@@ -21,6 +21,8 @@ import {
   resetSandboxLifecycleForTests,
   type SandboxDockerDaemonEpoch,
 } from "./sandbox_lifecycle.ts";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
 
 const ENGINE_ID = "boby-lease-frontier-engine";
 const INVOCATION = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
@@ -97,7 +99,7 @@ async function bootedLease(fx: Fixture) {
   return lease;
 }
 
-test("une commande Docker sans statut ni sortie taint la lease sans cause inventée", async () => {
+test("une commande Docker sans statut ni sortie taint la lease sans cause inventée", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -119,7 +121,7 @@ test("une commande Docker sans statut ni sortie taint la lease sans cause invent
   }
 });
 
-test("un client Docker qui jette taint la lease en conservant sa cause", async () => {
+test("un client Docker qui jette taint la lease en conservant sa cause", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -136,7 +138,7 @@ test("un client Docker qui jette taint la lease en conservant sa cause", async (
   }
 });
 
-test("un client Docker asynchrone qui rejette taint la lease en conservant sa cause", async () => {
+test("un client Docker asynchrone qui rejette taint la lease en conservant sa cause", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -153,7 +155,7 @@ test("un client Docker asynchrone qui rejette taint la lease en conservant sa ca
   }
 });
 
-test("une commande Docker asynchrone muette taint la lease sans cause inventée", async () => {
+test("une commande Docker asynchrone muette taint la lease sans cause inventée", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);
@@ -173,7 +175,7 @@ test("une commande Docker asynchrone muette taint la lease sans cause inventée"
   }
 });
 
-test("un daemon redémarré PENDANT une commande asynchrone rend son statut 0 sans valeur", async () => {
+test("un daemon redémarré PENDANT une commande asynchrone rend son statut 0 sans valeur", LINUX_FLOCK, async () => {
   const fx = fixture();
   try {
     const lease = await bootedLease(fx);

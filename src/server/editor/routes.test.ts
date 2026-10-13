@@ -105,6 +105,15 @@ test("POST /file refuse l'écriture via un dossier-symlink (ancêtre) vers l'ext
   assert.ok(!existsSync(join(OUTSIDE, "inside.ts")), "aucune écriture ne doit atteindre l'extérieur");
 });
 
+test("POST /file refuse la création en profondeur sous un ancêtre symlinké (remontée lexicale)", async () => {
+  // Le dossier intermédiaire n'existe pas : safePath remonte jusqu'à l'ancêtre existant,
+  // qui est le symlink vers l'extérieur → refus, sans rien créer dehors.
+  symlinkSync(OUTSIDE, join(ROOT, "evil-deep"), "dir");
+  const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "evil-deep/sub/deep.ts", content: "x" } });
+  assert.equal(res.statusCode, 400, "un ancêtre symlinké doit être refusé même en profondeur");
+  assert.ok(!existsSync(join(OUTSIDE, "sub")), "aucun dossier ne doit être créé hors racine");
+});
+
 test("POST /file refuse un dangling-symlink en feuille (pas d'écriture hors racine)", async () => {
   const ghost = join(OUTSIDE, "ghost.ts"); // n'existe PAS → le symlink est cassé
   symlinkSync(ghost, join(ROOT, "dangling.ts"), "file");

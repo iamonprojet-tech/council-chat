@@ -81,7 +81,16 @@ if (dirs.length === 0) {
 
 // Racine unique par invocation : deux agents peuvent lancer `npm test` en
 // parallèle sans supprimer les bases, logs ou coffres jetables de l'autre.
-const RUN_ROOT = mkdtempSync(join(tmpdir(), "boby-test-"));
+//
+// Portabilité macOS : `os.tmpdir()` y vaut `/var/folders/…`, un alias symlink de
+// `/private/var/folders/…`. Les gardes du produit comparent les racines à leur
+// realpath (`realpathSync(root) !== root` → refus) : une racine non canonique
+// produirait des faux refus « non canonique » sans aucun vrai traversal. On
+// canonise donc la racine de la campagne ET le TMPDIR transmis aux suites
+// (leurs `mkdtempSync(join(tmpdir(), …))` deviennent canoniques). Sous Linux,
+// `/tmp` est déjà canonique : aucun changement de comportement.
+const CANONICAL_TMPDIR = realpathSync(tmpdir());
+const RUN_ROOT = mkdtempSync(join(CANONICAL_TMPDIR, "boby-test-"));
 process.on("exit", () => {
   try { rmSync(RUN_ROOT, { recursive: true, force: true }); } catch { /* ignore */ }
 });
@@ -137,6 +146,8 @@ function safeHostEnv() {
     if (typeof value === "string" && value.length > 0) safe[key] = value;
   }
   if (!safe.PATH) safe.PATH = "/usr/local/bin:/usr/bin:/bin";
+  // Même racine temporaire canonique pour les suites (cf. CANONICAL_TMPDIR).
+  if (safe.TMPDIR) safe.TMPDIR = CANONICAL_TMPDIR;
   return safe;
 }
 

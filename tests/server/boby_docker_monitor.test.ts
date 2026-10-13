@@ -27,7 +27,7 @@ function fixture(options: {
   writeFileSync(queryCount, "0\n");
   writeFileSync(verifyCount, "0\n");
   writeFileSync(systemctl, [
-    "#!/usr/bin/env node",
+    `#!${process.execPath}`,
     'import { readFileSync, writeFileSync } from "node:fs";',
     `const path = ${JSON.stringify(queryCount)};`,
     "const count = Number(readFileSync(path, 'utf8').trim()) + 1;",
@@ -37,7 +37,7 @@ function fixture(options: {
     "",
   ].join("\n"), { mode: 0o700 });
   writeFileSync(helper, [
-    "#!/usr/bin/env node",
+    `#!${process.execPath}`,
     'import { readFileSync, writeFileSync } from "node:fs";',
     `const path = ${JSON.stringify(verifyCount)};`,
     "const count = Number(readFileSync(path, 'utf8').trim()) + 1;",
@@ -48,7 +48,7 @@ function fixture(options: {
     "",
   ].join("\n"), { mode: 0o700 });
   writeFileSync(notify, [
-    "#!/usr/bin/env node",
+    `#!${process.execPath}`,
     'import { appendFileSync } from "node:fs";',
     `appendFileSync(${JSON.stringify(notifyLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
     "",

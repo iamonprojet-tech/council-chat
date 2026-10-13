@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import * as childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, mock, test } from "node:test";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
+const LINUX_PROC_FD = linuxOnly("/proc/self/fd — copie du workspace ancrée par descripteur (verify)");
 
 if (typeof mock.module !== "function") {
   test("les contrats lifecycle passent dans leur processus de dépendances simulées", () => {
@@ -19,12 +21,16 @@ if (typeof mock.module !== "function") {
       encoding: "utf8", timeout: 15_000,
     });
     assert.equal(child.status, 0, child.stderr + child.stdout);
-    assert.match(child.stdout, /# pass 23\b/);
+    // Hors Linux, les 5 contrats qui copient l'entrée verify via /proc/self/fd sont
+    // sautés (LINUX_PROC_FD ci-dessous) : ils restent comptés, jamais réussis.
+    const linuxOnlyCount = process.platform === "linux" ? 0 : 5;
+    assert.match(child.stdout, new RegExp(`# pass ${23 - linuxOnlyCount}\\b`));
     assert.match(child.stdout, /# fail 0\b/);
-    assert.match(child.stdout, /# skipped 0\b/);
+    assert.match(child.stdout, new RegExp(`# skipped ${linuxOnlyCount}\\b`));
   });
 } else {
-const root = mkdtempSync(join(tmpdir(), "boby-workspace-lifecycle-contract-"));
+// realpath : les gardes sandbox exigent une racine canonique (macOS : /tmp → /private/tmp).
+const root = mkdtempSync(join(realpathSync(tmpdir()), "boby-workspace-lifecycle-contract-"));
 process.env.BOBY_DB_PATH = join(root, "test.sqlite");
 process.env.BOBY_DATA_ROOT = root;
 process.env.NODE_ENV = "test";
@@ -259,7 +265,7 @@ test("le runner de test sans bail annule sa cage enregistrée et son client", as
   assert.deepEqual(calls, ["spawn", "raw:kill", "client:SIGTERM"]);
 });
 
-test("le reçu identifie la copie montée et son nettoyage précède markClean", async () => {
+test("le reçu identifie la copie montée et son nettoyage précède markClean", LINUX_PROC_FD, async () => {
   resetScenario(); patchFailure = "success";
   const identity = workspaceContentIdentity(inputRepo);
   spawnProbe = (args) => {
@@ -294,7 +300,7 @@ test("une liaison daemon refusée précède toute préparation d'entrée", async
   assert.equal(calls.at(-1), "release");
 });
 
-test("une cage dont le nettoyage échoue conserve la copie privée pour réconciliation", async () => {
+test("une cage dont le nettoyage échoue conserve la copie privée pour réconciliation", LINUX_PROC_FD, async () => {
   resetScenario(); patchFailure = "success"; cleanupFailure = new Error("résidu Docker observé");
   await assert.rejects(runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.test", verificationInput: true }), /NON PROUVÉE.*résidu Docker/);
   assert.equal(existsSync(inputRoot), true);
@@ -359,7 +365,7 @@ test("journal progressif UTF-8 intact et borné, observateur défaillant contenu
   assert.equal(failed.ok, false); assert.equal(failed.outputObserverFailed, true);
 });
 
-test("export seulement après extinction, copie supprimée avant markClean", async () => {
+test("export seulement après extinction, copie supprimée avant markClean", LINUX_PROC_FD, async () => {
   resetScenario(); patchFailure = "success";
   mkdirSync(join(inputRepo, "dist"), { recursive: true }); writeFileSync(join(inputRepo, "dist/index.html"), "ancienne sortie");
   spawnProbe = () => assert.equal(existsSync(join(inputRoot, "verify-input/dist")), false, "ancienne sortie exclue");
@@ -373,7 +379,7 @@ test("export seulement après extinction, copie supprimée avant markClean", asy
   assert.equal(readFileSync(join(inputRepo, "dist/index.html"), "utf8"), "ancienne sortie");
 });
 
-test("échec commande ou annulation tardive ne collectent aucune sortie", async () => {
+test("échec commande ou annulation tardive ne collectent aucune sortie", LINUX_PROC_FD, async () => {
   for (const cancel of [false, true]) {
     resetScenario(); patchFailure = cancel ? "success" : "build";
     // Le double classe npm sans opération git comme undefined : forcer un abort pour le premier cas.
@@ -384,7 +390,7 @@ test("échec commande ou annulation tardive ne collectent aucune sortie", async 
   }
 });
 
-test("export refusé nettoie la copie et conserve la cause ; markClean échoué ne rend rien", async () => {
+test("export refusé nettoie la copie et conserve la cause ; markClean échoué ne rend rien", LINUX_PROC_FD, async () => {
   resetScenario(); patchFailure = "success";
   await assert.rejects(runWorkspaceCommandInSandbox({ repoPathCanonical: inputRepo, commandKey: "npm.build", verificationInput: true, staticArtifact: true }), /ENOENT/);
   assert.equal(existsSync(inputRoot), false); assert.ok(calls.includes("clean"));

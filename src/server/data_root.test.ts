@@ -11,7 +11,7 @@
 // appelants résolvent leurs chemins depuis `process.cwd()`.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -81,20 +81,23 @@ test("enfant `node -e` sous NODE_ENV=test : racine jetable, jamais `<dépôt>/da
       NODE_NO_WARNINGS: "1",
       // Seul signal de test disponible : ni NODE_TEST_CONTEXT, ni racine explicite.
       NODE_ENV: "test",
+      // macOS : tmpdir() dépend de TMPDIR ; sans lui l'enfant retomberait sur /tmp.
+      ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     },
   });
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout.trim().split("\n").at(-1) as string);
   assert.notEqual(out.root, resolve(REPO, "data"), "l'enfant est retombé sur la racine du dépôt");
   assert.notEqual(out.sbx, resolve(REPO, "data", "sandboxes"));
-  assert.ok(out.root.startsWith(tmpdir()), `racine de test hors tmp : ${out.root}`);
+  // Racine jetable CANONIQUE (realpath) : sous macOS tmpdir() est un alias de /private/….
+  assert.ok(out.root.startsWith(realpathSync(tmpdir())), `racine de test hors tmp : ${out.root}`);
 });
 
 test("sous `node --test`, la racine par défaut est jetable et hors du dépôt", () => {
   withEnv({ BOBY_DATA_ROOT: undefined, BOBY_SANDBOXES_ROOT: undefined }, () => {
     const root = dataRoot();
     assert.notEqual(root, resolve(process.cwd(), "data"));
-    assert.ok(root.startsWith(tmpdir()), `racine de test hors tmp : ${root}`);
+    assert.ok(root.startsWith(realpathSync(tmpdir())), `racine de test hors tmp : ${root}`);
     assert.equal(sandboxesRoot(), join(root, "sandboxes"));
     assert.equal(dataRoot(), root, "la racine jetable doit être stable dans le process");
   });
@@ -137,9 +140,9 @@ test("une variable vide ou blanche ne masque pas la résolution normale", () => 
 
 // Le coeur de l'anti-régression : effet observable sur le disque.
 test("créer un worktree sandbox n'écrit rien dans <cwd>/data", { timeout: 120_000 }, () => {
-  const cwd = mkdtempSync(join(tmpdir(), "boby-cwd-"));
-  const root = mkdtempSync(join(tmpdir(), "boby-dataroot-"));
-  const project = mkdtempSync(join(tmpdir(), "boby-project-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "boby-cwd-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boby-dataroot-")));
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "boby-project-")));
   try {
     git(project, ["init", "-q", "-b", "main"]);
     git(project, ["config", "user.name", "Isolation Test"]);
