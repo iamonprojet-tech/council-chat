@@ -88,6 +88,25 @@ export function parseClaudeResultLine(line: string): ClaudeResult | null {
   return parseClaudeResultEvent(ev);
 }
 
+/**
+ * Texte final d'une sortie `claude --print --output-format json` (champ `result` du dernier
+ * objet non vide), pour les consommateurs qui attendent le résumé lisible (stdout_tail du
+ * runner). null si la sortie n'est pas un `result` portant un texte : l'appelant garde alors
+ * la sortie brute.
+ */
+export function claudeResultText(stdout: string): string | null {
+  const last = stdout.split("\n").map((l) => l.trim()).filter((l) => l.length > 0).at(-1);
+  if (last === undefined || !last.startsWith("{")) return null;
+  let ev: unknown;
+  try {
+    ev = JSON.parse(last);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(ev) || ev.type !== "result" || typeof ev.result !== "string") return null;
+  return ev.result;
+}
+
 /** Payload d'une trame `Status` (statusLine). null si la jauge n'est pas exploitable. */
 export function parseStatusPayload(hook: Record<string, unknown>): StatusTelemetry | null {
   const cw = hook.context_window;

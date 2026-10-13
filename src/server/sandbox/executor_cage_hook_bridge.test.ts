@@ -32,18 +32,25 @@ const base: ExecutorCageRunOptions = {
   executor: "claude-code", workOrderId: "wo-1", worktreePath: "/srv/boby/worktree", intent: "x", kind: "agent",
 };
 
-test("claude + hookBridge : `--settings` en fin d'args (dans \"$@\"), env du pont fusionné, montages transmis", async () => {
+test("claude + hookBridge : `--settings` + stream-json en fin d'args (dans \"$@\"), env du pont fusionné, montages transmis", async () => {
   const withHooks = await capture({ ...base, hookBridge: HOOKS });
   const without = await capture(base);
-  assert.deepEqual(withHooks.args, [...without.args, "--settings", "/run/boby/shim/settings.cage.json"]);
+  // Revue Codex PR #196 (P2) : l'agent cage tourne `--print` en texte ; sans format structuré le pont
+  // ne verrait jamais le `result` (coût réel, session_id). Même flux que l'executor hôte, que
+  // executor.ts (formatClaudeLine / observeOutputLine) lit déjà.
+  assert.deepEqual(withHooks.args, [
+    ...without.args, "--settings", "/run/boby/shim/settings.cage.json", "--output-format", "stream-json", "--verbose",
+  ]);
+  assert.equal(without.args.includes("--output-format"), false, "sans pont, le format reste celui du builder");
   assert.deepEqual(withHooks.env, { ...(without.env ?? {}), ...HOOKS.env });
   assert.deepEqual(withHooks.hookBridge, HOOKS.mount);
   assert.equal(without.hookBridge, undefined);
   assert.equal("hookBridge" in without, false, "sans pont, les options restent strictement identiques");
-  // Le reviewer claude (plan, RO) reçoit la même instrumentation.
+  // Le reviewer claude (plan, RO) reçoit les hooks ; son stdout est le verdict lu tel quel : pas de format imposé.
   const reviewer = await capture({ ...base, kind: "reviewer", hookBridge: HOOKS });
   assert.equal(reviewer.workspaceMode, "ro");
   assert.deepEqual(reviewer.args.slice(-2), ["--settings", "/run/boby/shim/settings.cage.json"]);
+  assert.equal(reviewer.args.includes("--output-format"), false);
   assert.deepEqual(reviewer.hookBridge, HOOKS.mount);
 });
 

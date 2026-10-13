@@ -91,14 +91,16 @@ function dailyClaudePipeline(): { c: number; u: number } {
   return db.prepare("SELECT COALESCE(SUM(count),0) AS c, COALESCE(SUM(estimated_usd),0) AS u FROM daily_agent_calls WHERE agent='claude' AND kind='pipeline'").get() as { c: number; u: number };
 }
 
-test("withCliHooks : hôte = args/env du pont ; cage = variante cage + montages, sans toucher au reste", () => {
+test("withCliHooks : hôte = args/env du pont + sortie JSON ; cage = variante cage + montages, sans toucher au reste", () => {
   const handle = bridge.registerRun({ runId: "wch", kind: "job", enforce: false });
   const host = withCliHooks({ command: "claude", args: ["--print"], env: { HOME: "/h" } }, handle);
-  assert.deepEqual(host.args, ["--print", "--settings", handle.host.settingsPath]);
+  // `--output-format json` : sans lui `--print` rend du texte et le pont ne verrait jamais le `result`
+  // (session_id, coût réel) — revue Codex PR #196 (P2).
+  assert.deepEqual(host.args, ["--print", "--settings", handle.host.settingsPath, "--output-format", "json"]);
   assert.deepEqual(host.env, { HOME: "/h", ...handle.host.env });
   assert.equal(host.sandbox, undefined);
   const cage = withCliHooks({ command: "bash", args: ["-c", "x", "bash"], sandbox: { profile: "saas-test" } }, handle);
-  assert.deepEqual(cage.args, ["-c", "x", "bash", "--settings", "/run/boby/shim/settings.cage.json"]);
+  assert.deepEqual(cage.args, ["-c", "x", "bash", "--settings", "/run/boby/shim/settings.cage.json", "--output-format", "json"]);
   assert.equal(cage.env?.BOBY_HOOK_SOCK, "/run/boby/hooks.sock");
   assert.deepEqual(cage.sandbox, { profile: "saas-test", hookBridge: handle.cage.mount });
   handle.finish(0);
@@ -120,7 +122,7 @@ test("gate OFF : argv/env identiques, aucun run pont, payload final sans cli_ses
   teardownJobWorktree(jobId);
 });
 
-test("gate ON : --settings + BOBY_HOOK_* (run = jobId), hooks reçus, cli_session_id/cost_usd persistés, coût réel en delta", async () => {
+test("gate ON : --settings + --output-format json + BOBY_HOOK_* (run = <jobId>-<tentative>), hooks reçus, cli_session_id/cost_usd persistés, coût réel en delta, stdout_tail = texte final", async () => {
   setSetting("cli_hooks.enabled", "true");
   writeFakeClaude({ sessionId: "sess-job-7", costUsd: "0.09" });
   const jobId = setupReadyJob("hooks-on");
@@ -132,27 +134,56 @@ test("gate ON : --settings + BOBY_HOOK_* (run = jobId), hooks reçus, cli_sessio
   const rec = JSON.parse(readFileSync(RECORD, "utf8")) as { argv: string[]; hookEnv: Record<string, string>; hookResults: Array<{ event: string; status: number; stdout: string }> };
   assert.deepEqual(rec.argv.slice(0, 2), BASE_ARGS);
   assert.equal(rec.argv[2], "--settings");
-  assert.equal(rec.hookEnv.BOBY_HOOK_RUN, jobId);
+  // Revue Codex PR #196 (P2) : `--print` seul rend du texte ; le pont a besoin du `result` JSON.
+  assert.deepEqual(rec.argv.slice(-2), ["--output-format", "json"]);
+  // Revue Codex PR #196 (P1) : un run id PAR TENTATIVE (le pipeline rejoue un job avec le même jobId).
+  const runId = rec.hookEnv.BOBY_HOOK_RUN;
+  assert.match(runId, new RegExp(`^${jobId}-[0-9a-f]{8}$`));
   assert.equal(rec.hookEnv.BOBY_HOOK_SOCK, join(TMP_DIR, "b.sock"));
   assert.equal(typeof rec.hookEnv.BOBY_HOOK_TOKEN, "string");
   assert.deepEqual(rec.hookResults.map((h) => [h.event, h.status]), [["SessionStart", 0], ["PreToolUse", 0], ["Stop", 0]]);
   assert.deepEqual(emitted.filter((e) => e.type === "cli.state").map((e) => (e as { state: string }).state), ["started", "working", "stopped", "ended"]);
-  const row = getCliHookRun(jobId);
+  assert.equal(getCliHookRun(jobId), null, "plus de ligne nommée par le seul jobId");
+  const row = getCliHookRun(runId);
   assert.equal(row?.kind, "job");
   assert.equal(row?.session_id, "sess-job-7");
   assert.equal(row?.cost_usd, 0.09);
   assert.equal(row?.state, "ended");
-  const last = listJobEvents(jobId).at(-1);
+  const events = listJobEvents(jobId);
+  const running = events.find((e) => e.toState === "RUNNING");
+  assert.equal((running?.payload as Record<string, unknown>).cli_run_id, runId, "lien explicite job → run pont dès RUNNING");
+  const last = events.at(-1);
   assert.ok(last);
   const payload = last.payload as Record<string, unknown>;
+  assert.equal(payload.cli_run_id, runId);
   assert.equal(payload.cli_session_id, "sess-job-7");
   assert.equal(payload.cost_usd, 0.09);
+  // Le texte final (champ `result`) est désempaqueté : stdout_tail reste le résumé lisible, pas l'objet JSON.
+  assert.equal(payload.stdout_tail, "ok");
+  assert.equal(res.stdout, "ok");
   assert.equal(getJob(jobId)?.currentState, "RETRY_WAIT", "le faux agent ne produit pas de patch");
   // Le runner avait pré-compté l'estimation forfaitaire : count +1 (une fois) et coût = réel, pas estimation + réel.
   const after1 = dailyClaudePipeline();
   assert.equal(after1.c - before.c, 1);
   assert.ok(Math.abs((after1.u - before.u) - 0.09) < 1e-9, `delta ${after1.u - before.u}`);
   assert.equal(estimateCallCostUsd("claude", "pipeline"), 0.05);
+
+  // Rejeu après RETRY_WAIT (même jobId, patron pipeline.ts advanceRetryWait) : la seconde
+  // tentative est instrumentée elle aussi, sous un run id distinct ; la première ligne subsiste.
+  appendRunEvent(jobId, "ROUTED", { retry_after_backoff: true });
+  appendRunEvent(jobId, "WORKTREE_READY");
+  rmSync(RECORD, { force: true });
+  writeFakeClaude({ sessionId: "sess-job-8", costUsd: "0.02" });
+  const res2 = await runAgent(jobId, claudeOpts());
+  assert.equal(res2.exitCode, 0);
+  const rec2 = JSON.parse(readFileSync(RECORD, "utf8")) as { argv: string[]; hookEnv: Record<string, string> };
+  assert.ok(rec2.argv.includes("--settings"), "seconde tentative instrumentée (argv)");
+  const runId2 = rec2.hookEnv.BOBY_HOOK_RUN;
+  assert.match(runId2, new RegExp(`^${jobId}-[0-9a-f]{8}$`));
+  assert.notEqual(runId2, runId);
+  assert.equal(getCliHookRun(runId2)?.session_id, "sess-job-8");
+  assert.equal(getCliHookRun(runId)?.session_id, "sess-job-7", "historique de la première tentative conservé");
+  assert.equal((listJobEvents(jobId).at(-1)?.payload as Record<string, unknown>).cli_run_id, runId2);
   teardownJobWorktree(jobId);
   setSetting("cli_hooks.enabled", "false");
 });

@@ -2,7 +2,21 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { parseClaudeResultLine, parseStatusPayload } from "./telemetry.ts";
+import { claudeResultText, parseClaudeResultLine, parseStatusPayload } from "./telemetry.ts";
+
+test("claudeResultText : sortie `--output-format json` → texte du champ result ; sinon null (texte brut, result sans texte, JSON invalide)", () => {
+  // Revue Codex PR #196 (P2) : les consommateurs du texte final (stdout_tail du runner) doivent
+  // retrouver le résumé lisible quand le pont impose la sortie structurée.
+  const json = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "résumé final\nligne 2", session_id: "s", total_cost_usd: 0.1 });
+  assert.equal(claudeResultText(`${json}\n`), "résumé final\nligne 2");
+  // Lignes parasites avant l'objet (bannière, warning) : seule la dernière ligne non vide compte.
+  assert.equal(claudeResultText(`warning: x\n${json}\n\n`), "résumé final\nligne 2");
+  assert.equal(claudeResultText("ok\n"), null);
+  assert.equal(claudeResultText(""), null);
+  assert.equal(claudeResultText("{pas du json"), null);
+  assert.equal(claudeResultText(JSON.stringify({ type: "result", result: 42 })), null);
+  assert.equal(claudeResultText(JSON.stringify({ type: "assistant", result: "x" })), null);
+});
 
 test("result : extrait session_id, total_cost_usd, is_error, num_turns et usage ; champ absent → null, jamais inventé", () => {
   const r = parseClaudeResultLine(JSON.stringify({

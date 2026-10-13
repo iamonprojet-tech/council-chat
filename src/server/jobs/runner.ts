@@ -12,6 +12,7 @@
 
 import { spawn } from "node:child_process";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 
 import { runInSandbox, type SandboxProfile } from "./docker-sandbox.ts";
@@ -30,6 +31,7 @@ import {
 } from "../billing/budget.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
 import type { CliRunHandle } from "../cli_hooks/server.ts";
+import { claudeResultText } from "../cli_hooks/telemetry.ts";
 
 export interface RunAgentOptions {
   /** Commande de l'agent (binaire). Ex: "claude" / "codex" / "echo" (tests). */
@@ -104,12 +106,17 @@ export interface RunAgentOptions {
   cliHooks?: { agent: "claude" };
 }
 
-/** Spec 008 — argv/env du run complétés par le pont (variante hôte ou cage selon `sandbox`). */
+/**
+ * Spec 008 — argv/env du run complétés par le pont (variante hôte ou cage selon `sandbox`).
+ * `--output-format json` : les builders claude tournent `--print` en texte ; sans format
+ * structuré le pont ne verrait jamais le `result` (session_id, coût réel). Le texte final
+ * est désempaqueté par `claudeResultText` avant d'atteindre les consommateurs (stdout_tail).
+ */
 export function withCliHooks(opts: RunAgentOptions, hooks: CliRunHandle): RunAgentOptions {
   const injection = opts.sandbox ? hooks.cage : hooks.host;
   return {
     ...opts,
-    args: [...opts.args, ...injection.args],
+    args: [...opts.args, ...injection.args, "--output-format", "json"],
     env: { ...(opts.env ?? {}), ...injection.env },
     ...(opts.sandbox ? { sandbox: { ...opts.sandbox, hookBridge: hooks.cage.mount } } : {}),
   };
@@ -185,9 +192,17 @@ export async function runAgent(
   }
 
   // Spec 008 — pont hooks CLI : enregistré AVANT la transition RUNNING ; null tant
-  // que `cli_hooks.enabled` est OFF (argv et env strictement inchangés).
+  // que `cli_hooks.enabled` est OFF (argv et env strictement inchangés). Un run id PAR
+  // TENTATIVE : le pipeline rejoue un job (RETRY_WAIT → ROUTED) avec le même jobId, or
+  // `cli_hook_runs.run_id` est une clé primaire — réutiliser jobId ferait échouer
+  // l'enregistrement et la nouvelle tentative partirait sans hooks (revue Codex PR #196).
+  // Le lien explicite job → run est `cli_run_id` dans les payloads RUNNING et final.
   const hooks: CliRunHandle | null = opts.cliHooks?.agent === "claude"
-    ? registerCliRun({ runId: jobId, kind: "job", billing: { agent: agentName, kind: "pipeline", estimatedUsd } })
+    ? registerCliRun({
+        runId: `${jobId}-${randomUUID().slice(0, 8)}`,
+        kind: "job",
+        billing: { agent: agentName, kind: "pipeline", estimatedUsd },
+      })
     : null;
 
   // Verrou : on transitionne WORKTREE_READY → RUNNING. Si concurrent, on
@@ -198,6 +213,7 @@ export async function runAgent(
       args: opts.args,
       worktree: worktreePath,
       timeout_ms: timeoutMs,
+      ...(hooks ? { cli_run_id: hooks.runId } : {}),
     });
   } catch (err) {
     hooks?.finish(null);
@@ -232,9 +248,14 @@ export async function runAgent(
     throw error;
   }
   const durationMs = Date.now() - start;
-  // `result` stream-json éventuel (session_id, coût réel) puis fin autoritaire du run.
-  hooks?.observeOutput(result.stdout);
-  hooks?.finish(result.exitCode);
+  // `result` JSON (session_id, coût réel) puis fin autoritaire du run ; le texte final
+  // (champ `result`) remplace l'objet JSON pour les consommateurs du stdout (stdout_tail).
+  if (hooks) {
+    hooks.observeOutput(result.stdout);
+    hooks.finish(result.exitCode);
+    const text = claudeResultText(result.stdout);
+    if (text !== null) result = { ...result, stdout: text };
+  }
 
   const patchStat = result.exitCode === 0 ? readGitStat(worktreePath) : null;
   // Pour la cage RW, le courier scellé a déjà prouvé l'arbre physique exact.
@@ -264,7 +285,7 @@ export async function runAgent(
     stderr_tail: tailString(result.stderr, STDOUT_TAIL_CAP),
     reason,
     // Spec 008 — présents seulement quand le pont a instrumenté ce run.
-    ...(hooks ? { cli_session_id: hooks.snapshot().sessionId, cost_usd: hooks.snapshot().costUsd } : {}),
+    ...(hooks ? { cli_run_id: hooks.runId, cli_session_id: hooks.snapshot().sessionId, cost_usd: hooks.snapshot().costUsd } : {}),
   });
 
   return {
