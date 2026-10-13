@@ -18,7 +18,11 @@
 //   (chaque transition est déjà encapsulée dans une fonction).
 
 import { createJobWorktree, jobWorktreePath, teardownJobWorktree } from "./worktree.ts";
-import { runAgent, type RunAgentOptions } from "./runner.ts";
+import { detectAgentFromCommand, runAgent, type RunAgentOptions } from "./runner.ts";
+import { estimateCallCostUsd } from "../billing/budget.ts";
+import { insertAuditEvent } from "../db.ts";
+import { getGuardSettings } from "../guard/config.ts";
+import { jobCostCap } from "../guard/run_guard.ts";
 import {
   freezePatchForApproval,
   frozenPatchReceiptFromPayload,
@@ -468,6 +472,30 @@ async function advanceWorktreeReady(
   try {
     const agentOpts = agentBuilder({ id: job.id, intent: job.intent });
     if (!agentOpts) return false;
+    // Spec 007 (déclencheur 7) — cap $ par job AVANT le spawn : chaque passage
+    // en RUNNING vaut une estimation `pipeline` ; au-delà de `guard.job.max_usd`
+    // le job est annulé (patron `budget_exceeded`, runner.ts), jamais relancé.
+    const guard = getGuardSettings();
+    if (guard.enabled) {
+      const agent = detectAgentFromCommand(agentOpts.command);
+      const runs = listJobEvents(job.id).filter((event) => event.toState === "RUNNING").length;
+      const cap = jobCostCap(runs, estimateCallCostUsd(agent, "pipeline"), guard.job_max_usd);
+      if (cap.exceeded) {
+        const reason = `garde-fou : ${runs + 1} spawns estimés à $${cap.projectedUsd.toFixed(2)} dépassent le cap $${guard.job_max_usd.toFixed(2)} du job`;
+        appendRunEvent(job.id, "CANCELLED", {
+          via: "guard_cost_cap",
+          agent,
+          running_transitions: runs,
+          projected_usd: cap.projectedUsd,
+          cap_usd: guard.job_max_usd,
+          reason,
+        });
+        insertAuditEvent("job.guard", "jobs", {
+          run_id: job.id, from: "constrained", to: "stopped", trigger: ["job_cost"], reason, beat: runs + 1,
+        });
+        return true;
+      }
+    }
     await runAgent(job.id, agentOpts);
     return true;
   } catch (err) {
