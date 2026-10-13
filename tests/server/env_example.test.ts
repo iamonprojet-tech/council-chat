@@ -43,3 +43,16 @@ test(".env.example ne contient ni adresse IP ni valeur de secret", () => {
     if (/KEY|TOKEN|SECRET/.test(name)) assert.equal(value, "", `${name} doit rester vide`);
   }
 });
+
+test(".env.example ne pose aucune clé vide active (une valeur vide masquerait un alias)", () => {
+  // fal_client.ts lit FAL_KEY ?? FAL_API_KEY : un « FAL_KEY= » actif copié dans
+  // .env neutraliserait FAL_API_KEY. Les clés facultatives restent commentées.
+  const active = source
+    .split("\n")
+    .map((line) => /^([A-Z][A-Z0-9_]+)=$/.exec(line.trim()))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map((match) => match[1]!)
+    .filter((name) => /KEY|TOKEN|SECRET|_IDS$|^R2_/.test(name));
+  assert.deepEqual(active, []);
+  assert.ok(declared.has("FAL_API_KEY"), "l'alias FAL_API_KEY doit être documenté");
+});
