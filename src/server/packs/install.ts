@@ -52,19 +52,31 @@ export function installerPack(
   const rec: Installation = { version: pack.version, installe_le: new Date().toISOString(), skills: {} };
   const activees: string[] = [];
   const conservees: Conservee[] = [];
+  // Skill laissée telle quelle : son suivi antérieur est gardé pour la désinstallation.
+  const garder = (name: string, raison: string) => {
+    conservees.push({ name, raison });
+    if (avant?.skills[name]) rec.skills[name] = avant.skills[name];
+  };
   for (const v of valides) {
     const local = empreinte(v.name);
     if (local !== null && local !== v.contentSha256) {
-      conservees.push({ name: v.name, raison: "modifiée localement, non écrasée" });
+      garder(v.name, "modifiée localement, non écrasée");
       continue;
     }
     if (local === null) writeSkillFile(v.name, v.raw);
-    upsertSkill(v, { createdBy: "user", detail: `pack:${pack.id}` });
+    // Dossier local complet (références comprises) revalidé avant toute (ré)activation.
+    const snap = readSkillDir(v.name)!;
+    const w = validateSkill(snap.raw, { dirName: v.name, references: snap.references });
+    if (!w.ok) {
+      garder(v.name, w.reason);
+      continue;
+    }
+    upsertSkill(w.skill, { createdBy: "user", detail: `pack:${pack.id}` });
     const dejaPack = avant?.skills[v.name]?.activee === true;
     if (getSkill(v.name)?.status !== "active") {
       const r = activateSkill(v.name, { actor: "user" });
       if (!r.ok) {
-        conservees.push({ name: v.name, raison: r.error });
+        garder(v.name, r.error);
         continue;
       }
       activees.push(v.name);

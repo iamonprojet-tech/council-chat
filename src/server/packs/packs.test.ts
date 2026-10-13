@@ -61,6 +61,7 @@ describe("installation", () => {
     const noter = (n: string) => writeFileSync(join(skillsRoot(), n, "SKILL.md"), readSkillDir(n)!.raw + "\nNote locale.\n");
     noter("to-spec");
     rescanSkills();
+    assert.ok(installerPack(pack()).ok); // réinstallation : to-spec ignorée mais toujours suivie
     noter("tdd");
     db.prepare("UPDATE skills SET status = 'stale' WHERE name = 'pr'").run();
     const d = desinstallerPack("ingenieur");
@@ -71,12 +72,16 @@ describe("installation", () => {
     assert.equal(desinstallerPack("ingenieur").ok, false);
   });
 
-  it("une skill déjà active avant le pack, ou modifiée localement, n'est pas touchée", () => {
+  it("une skill déjà active avant le pack, modifiée localement ou rejetée au rescan, n'est pas touchée", () => {
+    mkdirSync(join(skillsRoot(), "pr", "references"), { recursive: true });
+    writeFileSync(join(skillsRoot(), "pr", "references", "bad.txt"), "x");
+    rescanSkills();
     for (const n of INGENIEUR) activateSkill(n);
     writeFileSync(join(skillsRoot(), "triage", "SKILL.md"), readSkillDir("triage")!.raw + "\nAjout.\n");
     const r = installerPack(pack());
     assert.ok(r.ok);
-    assert.ok(r.conservees.some((c) => c.name === "triage"));
+    assert.deepEqual(r.conservees.map((c) => c.name).sort(), ["pr", "tdd", "to-spec", "triage"]);
+    assert.equal(getSkill("pr")?.status, "invalid");
     const d = desinstallerPack("ingenieur");
     assert.ok(d.ok);
     assert.equal(getSkill("code-review")?.status, "active");
