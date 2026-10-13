@@ -22,6 +22,7 @@ const MemoryPage = lazy(() => import("./pages/Memory.tsx").then((m) => ({ defaul
 const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").then((m) => ({ default: m.ProjectDashboard })));
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
+const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
 const BobyClaudeThemeV3Monolith = lazy(() => import("./components/cockpit/BobyClaudeThemeV3Monolith.tsx"));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
@@ -1075,6 +1076,7 @@ export function App(): React.ReactElement {
       : activeNav === "classroom" ? <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>
       : activeNav === "editor" ? <Suspense fallback={<LazyFallback />}><EditorPanel /></Suspense>
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
       : activeNav === "workorders" ? (

@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal, Archive,
+  Scale, RefreshCcw, MoreHorizontal, Archive, Clock,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -31,6 +31,7 @@ const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
   { id: "workorders", icon: ClipboardList, label: "Ordres de travail" },
   { id: "classroom", icon: GraduationCap, label: "Atelier" },
   { id: "memory", icon: Brain, label: "Mémoire" },
+  { id: "routines", icon: Clock, label: "Routines" },
   { id: "settings", icon: Settings, label: "Réglages" },
 ];
 

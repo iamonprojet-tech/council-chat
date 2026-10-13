@@ -52,10 +52,53 @@ async function jpatch<T>(url: string, body: unknown): Promise<T> {
   );
 }
 
+async function jdel<T>(url: string): Promise<T> {
+  return readJson<T>(await fetch(url, { method: "DELETE", credentials: "same-origin" }));
+}
+
 // Génération d'Idempotency-Key côté client pour les actions critiques.
 function newIdemKey(): string {
   return (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 48);
 }
+
+// Spec 002 — Routines planifiées.
+export type RoutineAction =
+  | { kind: "council_prompt"; prompt: string; agents: Array<"claude" | "codex"> }
+  | { kind: "notify"; text: string };
+export interface Routine {
+  id: string;
+  name: string;
+  cron: string;
+  tz: string;
+  action: RoutineAction;
+  deliverTelegram: boolean;
+  deliverPush: boolean;
+  enabled: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface RoutineRun {
+  id: string;
+  routineId: string;
+  trigger: "schedule" | "manual";
+  status: "running" | "ok" | "error" | "skipped";
+  startedAt: string;
+  finishedAt: string | null;
+  output: string | null;
+  error: string | null;
+}
+export interface RoutineCreate {
+  name: string;
+  cron: string;
+  tz?: string;
+  action: RoutineAction;
+  deliver?: { telegram?: boolean; push?: boolean };
+  enabled?: boolean;
+}
+type Ok<T> = { ok: true } & T;
+type Err = { ok: false; error: string };
 
 export interface GenerateResult {
   ok: boolean;
@@ -294,4 +337,17 @@ export const api = {
   marketplace: () => jget<{ ok: boolean; marketplace: any[] }>("/api/connectors/marketplace"),
   installMarketplaceConnector: (id: string, body: { api_key?: string; mcp_url?: string }) =>
     jpost<{ ok: boolean; message?: string }>("/api/connectors/marketplace/install/" + id, body),
+
+  // Spec 002 — Routines planifiées
+  routines: {
+    list: () => jget<Ok<{ enabled: boolean; routines: Routine[] }> | Err>("/api/routines"),
+    create: (body: RoutineCreate) => jpost<Ok<{ routine: Routine }> | Err>("/api/routines", body),
+    update: (id: string, patch: Partial<RoutineCreate>) =>
+      jpatch<Ok<{ routine: Routine }> | Err>(`/api/routines/${id}`, patch),
+    remove: (id: string) => jdel<Ok<object> | Err>(`/api/routines/${id}`),
+    run: (id: string) => jpost<Ok<{ run: RoutineRun }> | Err>(`/api/routines/${id}/run`),
+    runs: (id: string) => jget<Ok<{ runs: RoutineRun[] }> | Err>(`/api/routines/${id}/runs`),
+    preview: (cron: string, tz?: string) => jpost<Ok<{ next: string[] }> | Err>("/api/routines/preview", { cron, tz }),
+    setEnabled: (enabled: boolean) => jpost<Ok<{ enabled: boolean }> | Err>("/api/routines/enabled", { enabled }),
+  },
 };
