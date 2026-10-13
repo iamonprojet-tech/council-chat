@@ -7,7 +7,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Clock, Sunrise,
+  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Clock, Sunrise, Package,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -19,6 +19,7 @@ import { ChatThread } from "../ChatThread.tsx";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { formatEstimatedUsd } from "../../lib/pricing.ts";
+import { systemHealth } from "../../lib/system_health.ts";
 
 type LucideIcon = ComponentType<LucideProps>;
 
@@ -32,6 +33,7 @@ const NAV_ITEMS: Array<{ id: NavId; icon: LucideIcon; label: string }> = [
   { id: "proposals", icon: Bell, label: "Propositions" },
   { id: "marketplace", icon: ShoppingBag, label: "Catalogue" },
   { id: "connectors", icon: Plug, label: "Connecteurs" },
+  { id: "packs", icon: Package, label: "Packs" },
   { id: "workorders", icon: ClipboardList, label: "Ordres de travail" },
   { id: "classroom", icon: GraduationCap, label: "Atelier" },
   { id: "memory", icon: Brain, label: "Mémoire" },
@@ -59,6 +61,8 @@ export interface ClaudeShellProps {
   activeNav: NavId;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
+  /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
+  showPacks?: boolean;
   onSelectNav: (id: NavId) => void;
   alertCount: number;
   conversations: Conversation[];
@@ -193,9 +197,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const remplissage = budget > 0 ? historyChars / budget : 0;
   const contexteTendu = remplissage >= 0.7;
 
-  const okCount = props.connectors.filter((c) => c.health?.ok).length;
-  const total = props.connectors.length;
-  const health = total > 0 ? okCount / total : 0;
+  const { ready: okCount, total, ratio: health } = systemHealth(props.connectors);
   const recent = props.activityEvents.slice(-6).reverse();
   const usageCosts = props.historicalCosts ?? [];
   const maxCost = Math.max(0.01, ...usageCosts);
@@ -227,7 +229,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </button>
 
         <nav className="bclaude__nav">
-          {NAV_ITEMS.filter((it) => it.id !== "day" || props.showDay).map((it) => {
+          {NAV_ITEMS.filter((it) => (it.id !== "day" || props.showDay) && (it.id !== "packs" || props.showPacks)).map((it) => {
             const Icon = it.icon;
             return (
             <button
@@ -525,7 +527,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               </div>
             </div>
             <dl style={{ marginTop: 16 }}>
-              <div className="bclaude__kv"><dt>Agents OK</dt><dd>{okCount} / {total}</dd></div>
+              <div className="bclaude__kv"><dt>IA prêtes</dt><dd>{okCount} / {total}</dd></div>
               <div className="bclaude__kv"><dt>WebSocket</dt><dd style={{ color: props.wsConnected ? "var(--success)" : "var(--danger)" }}>{props.wsConnected ? "live" : "off"}</dd></div>
             </dl>
           </div>

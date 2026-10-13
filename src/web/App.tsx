@@ -40,6 +40,7 @@ const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketpl
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
 const MyDay = lazy(() => import("./components/MyDay.tsx").then((m) => ({ default: m.MyDay })));
+const PacksPanel = lazy(() => import("./components/PacksPanel.tsx").then((m) => ({ default: m.PacksPanel })));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { applyCliEvent, isCliEvent } from "./lib/cli_hooks_view.ts";
 import { CommandPalette } from "./components/CommandPalette.tsx";
@@ -154,11 +155,14 @@ export function App(): React.ReactElement {
   // Spec 019 — « Ma journée » n'apparaît que gate `day.screen.enabled` allumée ;
   // relue en quittant Réglages, où elle se bascule.
   const [dayEnabled, setDayEnabled] = useState(false);
+  const [packsEnabled, setPacksEnabled] = useState(false);
   const inSettings = activeNav === "settings";
   useEffect(() => {
     if (authState !== "authed" || inSettings) return;
     void api.features.list().then((r) => {
-      if (r.ok) setDayEnabled(r.features.some((f) => f.key === "day.screen.enabled" && f.enabled));
+      if (!r.ok) return;
+      setDayEnabled(r.features.some((f) => f.key === "day.screen.enabled" && f.enabled));
+      setPacksEnabled(r.features.some((f) => f.key === "packs.enabled" && f.enabled));
     }).catch(() => { /* gate illisible : l'écran reste masqué */ });
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
@@ -1377,6 +1381,7 @@ export function App(): React.ReactElement {
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
       : activeNav === "workorders" ? (
@@ -1408,6 +1413,7 @@ export function App(): React.ReactElement {
         <ClaudeShell
           activeNav={activeNav}
           showDay={dayEnabled}
+          showPacks={packsEnabled}
           onSelectNav={(id) => setActiveNav(id)}
           alertCount={alerts.length}
           conversations={conversations}

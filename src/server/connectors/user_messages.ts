@@ -34,8 +34,13 @@ export function explainConnectorError(
   }
   if (err instanceof CliTimeoutError) return `${name} n'a pas répondu à temps. ${RETRY}`;
   const message = err instanceof Error ? err.message : String(err);
-  if (c.kind === "http" && /\b(?:401|403)\b/u.test(message)) {
+  if (c.kind === "http" && /\b401\b/u.test(message)) {
     return `${name} refuse la clé API configurée sur le serveur : remplacez-la par une clé valide, puis redémarrez boby.`;
+  }
+  // 403 = accès interdit (modèle, offre, région…) : la clé n'est pas forcément
+  // invalide, on ne demande donc pas de la remplacer.
+  if (c.kind === "http" && /\b403\b/u.test(message)) {
+    return `${name} refuse l'accès : vérifiez que le compte de la clé API configurée sur le serveur a les droits sur ce modèle (offre, crédit, modèle autorisé). ${RETRY}`;
   }
   if (AUTH_FAILURE_RE.test(message)) {
     const hint = LOGIN_HINT[c.id] ?? "reconnectez-le à votre compte";

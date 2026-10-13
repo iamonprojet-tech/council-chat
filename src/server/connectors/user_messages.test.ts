@@ -30,12 +30,17 @@ test("commande de connexion propre à chaque CLI", () => {
   assert.match(explainConnectorError({ id: "gemini", displayName: "Gemini", kind: "cli" }, auth), /reconnectez `agy`/);
 });
 
-test("clé API refusée (401 ou 403) : dire de remplacer la clé", () => {
-  for (const status of [401, 403]) {
-    const msg = explainConnectorError(deepseek, new Error(`OpenAI-compat API (https://api.example/v1) a répondu ${status}: {"id":"req_123"}`));
-    assert.match(msg, /DeepSeek refuse la clé API/);
-    assert.doesNotMatch(msg, /https:|req_123/);
-  }
+test("clé API refusée (401) : dire de remplacer la clé", () => {
+  const msg = explainConnectorError(deepseek, new Error('OpenAI-compat API (https://api.example/v1) a répondu 401: {"id":"req_123"}'));
+  assert.match(msg, /DeepSeek refuse la clé API/);
+  assert.doesNotMatch(msg, /https:|req_123/);
+});
+
+test("accès interdit (403) : vérifier les droits, sans déclarer la clé invalide", () => {
+  const msg = explainConnectorError(deepseek, new Error('OpenAI-compat API (https://api.example/v1) a répondu 403: permission denied for this model {"id":"req_123"}'));
+  assert.match(msg, /DeepSeek refuse l'accès/);
+  assert.match(msg, /droits/);
+  assert.doesNotMatch(msg, /remplacez|clé valide|https:|req_123/);
 });
 
 test("délai dépassé : dire de réessayer", () => {

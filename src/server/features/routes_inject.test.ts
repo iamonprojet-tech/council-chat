@@ -16,12 +16,15 @@ const { isEngineEnabled } = await import("../engine/config.ts");
 const { getGuardSettings } = await import("../guard/config.ts");
 const { isCyberModeEnabled } = await import("../prompts/cyber_context.ts");
 const { isWorkOrderPolicyEnabled } = await import("../policy/workorder_audit.ts");
+const { isPacksEnabled } = await import("../packs/routes.ts");
+const { isToolsCatalogEnabled } = await import("../tools_catalog/routes.ts");
 
 const KEYS = [
   "engine.enabled", "engine.plan_approval.enabled", "engine.telegram.enabled", "agentic.loop.enabled",
   "autonomy.daemon.enabled", "council.fast_pool.enabled", "council.chatham_house.enabled",
   "brain.router.enabled", "answer.search_grounding.enabled", "cli_hooks.enabled", "cli_hooks.enforce",
   "guard.hard_stop", "cyber_mode.enabled", "workorder.policy.enabled", "day.screen.enabled",
+  "packs.enabled", "tools.catalog.enabled",
 ];
 const ADVANCED = ["autonomy.daemon.enabled", "cli_hooks.enforce", "guard.hard_stop", "cyber_mode.enabled", "engine.enabled", "agentic.loop.enabled"];
 
@@ -67,7 +70,7 @@ describe("GET /api/settings/features", () => {
     assert.equal(res.statusCode, 401);
   });
 
-  it("liste exactement les 15 réglages, tous éteints par défaut, avancés signalés", async () => {
+  it("liste exactement les 17 réglages, tous éteints par défaut, avancés signalés", async () => {
     const res = await app.inject({ method: "GET", url: "/api/settings/features", headers: { cookie } });
     assert.equal(res.statusCode, 200);
     const features = (res.json() as { features: Feature[] }).features;
@@ -177,6 +180,17 @@ describe("POST /api/settings/features — écriture", () => {
     const off = await post({ key: "workorder.policy.enabled", value: false });
     assert.equal(off.json().feature.enabled, false);
     assert.equal(isWorkOrderPolicyEnabled(), false);
+  });
+
+  it("packs et catalogue d'outils : réglages essentiels, sans confirmation, lus par le code", async () => {
+    for (const [key, read] of [["packs.enabled", isPacksEnabled], ["tools.catalog.enabled", isToolsCatalogEnabled]] as const) {
+      const on = await post({ key, value: true });
+      assert.equal(on.statusCode, 200, on.body);
+      assert.equal((on.json().feature as Feature).group, "essentiel");
+      assert.equal(read(), true, key);
+      assert.equal((await post({ key, value: false })).json().feature.enabled, false);
+      assert.equal(read(), false, key);
+    }
   });
 
   it("surveillance autonome : redémarrage en attente tant que le démon ne tourne pas", async () => {

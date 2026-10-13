@@ -2045,3 +2045,23 @@
 @media (prefers-reduced-motion: no-preference) {
   .bclaude button.myday__item { transition: background-color 150ms var(--ease), border-color 150ms var(--ease); }
 }
+
+/* Spec 019 — « Packs » : cibles d'au moins 44 px, focus de 2 px opaque, aucune
+   transition sous « réduire les animations ». */
+.bclaude .packs { display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
+.bclaude .packs__intro, .bclaude .packs__empty, .bclaude .packs__meta { margin: 0; color: var(--fg-muted); font-weight: 400; font-size: 0.875rem; }
+.bclaude .packs__notice:empty { display: none; }
+.bclaude .packs__notice, .bclaude .packs__warn { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.bclaude .packs__warn { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-color: var(--amber); }
+.bclaude .packs__warn p { margin: 0; }
+.bclaude .packs__warn .btn { flex-shrink: 0; }
+.bclaude .packs__card { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.bclaude .packs__head { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.bclaude .packs__head h2 { margin: 0; font-size: 1.125rem; }
+.bclaude .packs__card h3 { margin: 14px 0 4px; font-size: 0.875rem; }
+.bclaude .packs__card ul { margin: 0; padding-left: 18px; font-size: 0.875rem; line-height: 1.5; }
+.bclaude .packs .btn, .bclaude .packs .btn--primary { min-height: 44px; }
+.bclaude .packs :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .bclaude .packs .btn { transition: none; }
+}
