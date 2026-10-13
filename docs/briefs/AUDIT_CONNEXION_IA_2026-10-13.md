@@ -218,11 +218,11 @@ Quatre étapes sur cinq passent par un terminal ou un fichier de configuration.
 
 | Branche | Correctif | Constats |
 |---|---|---|
-| `fix/sante-systeme-ia-pretes-20261013` | Le panneau Système compte les IA **prêtes à répondre** (même règle que le chat) parmi les IA **activées** ; libellé « IA prêtes ». | A1 |
-| `fix/messages-erreur-ia-20261013` | Erreurs du chat et détails de santé en français simple avec l'action à faire ; Claude « Not logged in » reconnu comme déconnexion. | B1, B2, B4 (CLI absent) |
-| `fix/detection-cli-connexion-20261013` | Claude vérifié connecté par `claude auth status` ; `/api/health/readiness` inclut Grok et respecte `CLAUDE_CLI`, `CODEX_CLI`, `KIMI_CLI`, `GROK_CLI`. | C1, C3 |
-| `fix/glm-mes-ia-20261013` | GLM affiché dans « Mes IA ». | E1 |
-| `fix/login-indication-jeton-20261013` | L'écran de connexion dit où trouver le jeton au lieu d'affirmer qu'il est affiché. | F1 |
+| #225 `fix/sante-systeme-ia-pretes-20261013` | Le panneau Système compte les IA **prêtes à répondre** (même règle que le chat) parmi les IA **activées** ; libellé « IA prêtes ». | A1 |
+| #226 `fix/messages-erreur-ia-20261013` | Erreurs du chat et détails de santé en français simple avec l'action à faire ; Claude « Not logged in » reconnu comme déconnexion. | B1, B2, B4 (CLI absent) |
+| #227 `fix/detection-cli-connexion-20261013` (après #226) | Claude vérifié connecté par `claude auth status` ; `/api/health/readiness` inclut Grok et respecte `CLAUDE_CLI`, `CODEX_CLI`, `KIMI_CLI`, `GROK_CLI`. | C1, C3 |
+| #228 `fix/glm-mes-ia-20261013` | GLM affiché dans « Mes IA ». | E1 |
+| #229 `fix/login-indication-jeton-20261013` | L'écran de connexion dit où trouver le jeton au lieu d'affirmer qu'il est affiché. | F1 |
 
 Non traités volontairement : A2 (code mort, signalé), A3, B3, B5, C2, C4, D1 à D5, E2 à E4, F2.
 
