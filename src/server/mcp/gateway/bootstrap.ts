@@ -51,6 +51,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   git: "dev",
   gh: "dev",
   npm: "dev",
+  skills_local: "dev",
 };
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
@@ -67,6 +68,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   git: "high",
   gh: "high",
   npm: "medium",
+  skills_local: "medium",
 };
 
 const SERVER_TAGS: Record<string, string[]> = {
@@ -83,6 +85,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   git: ["git", "vcs", "commit", "local"],
   gh: ["github", "pr", "issue", "release", "merge"],
   npm: ["npm", "test", "scripts", "local"],
+  skills_local: ["skills", "procedures", "boby"],
 };
 
 // Tools high-impact = requires_confirm forcé au niveau server. Couvre :
@@ -108,6 +111,8 @@ const SERVER_REQUIRES_CONFIRM: Record<string, boolean> = {
   gh: true,
   npm: true,
   browser_agent: true,
+  // Spec 009 — écrire une skill = texte injecté durablement dans les prompts.
+  skills_local: true,
 };
 
 // Hardening 28-mai M4 — Per-tool override de requires_confirm. Permet de
@@ -148,6 +153,9 @@ const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
   "github.GITHUB_LIST_PULL_REQUESTS": false,
   "github.GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST": false,
   "github.GITHUB_GET_REPOSITORY_CONTENT": false,
+  // Spec 009 — lectures de skills sans effet.
+  "skills.list": false,
+  "skills.view": false,
 };
 
 // Capability `external_write` ajoutée au niveau server pour les tools qui
@@ -203,6 +211,9 @@ const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
   "github.GITHUB_LIST_PULL_REQUESTS": "low",
   "github.GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST": "low",
   "github.GITHUB_GET_REPOSITORY_CONTENT": "low",
+  // Spec 009 — lectures de skills.
+  "skills.list": "low",
+  "skills.view": "low",
 };
 
 // Adapters qui nécessitent un credential externe : install_status reste
@@ -220,6 +231,8 @@ const CONNECT_PROVES_CALLABLE = new Set<McpServerId>([
   "github",
   "gmail",
   "boby_local",
+  // Spec 009 — adapter local sans dépendance externe : connecté ⇒ appelable.
+  "skills_local",
 ]);
 
 export function demoteBuiltinServerEntries(sid: McpServerId): number {

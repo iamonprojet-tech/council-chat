@@ -108,6 +108,8 @@ import { startAutonomyDaemon } from "./autonomy/daemon.ts";
 import { registerRoutinesRoutes } from "./routines/routes.ts";
 import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
+import { registerSkillsRoutes } from "./routes/skills.ts";
+import { rescanSkills } from "./skills/scan.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
 import { registerCodexConnectionRoutes } from "./connectors/codex_connection_routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
@@ -2650,6 +2652,16 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerTerminalRoutes(app, { isAuthed, originAllowed, trackAuthedSocket });
   // PR-MEM-V2 — Mémoire massive auto-indexée (FTS5 BM25 + recency + CDC boost).
   registerMemoryV2Routes(app, { isAuthed });
+  // Spec 009 — Bibliothèque de skills : routes + balayage initial de data/skills.
+  // Gate skills.enabled (défaut OFF) pour l'injection ; lecture/gestion toujours ouvertes.
+  registerSkillsRoutes(app, { isAuthed });
+  if (!opts.labIsolated) {
+    try {
+      rescanSkills();
+    } catch (err) {
+      log("error", { msg: "skills boot rescan failed", err: String(err) });
+    }
+  }
   // Usage estimé : agrégat persistant de toutes les conversations sur 7 jours UTC.
   registerUsageRoutes(app, { isAuthed });
 

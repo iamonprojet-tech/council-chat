@@ -10,9 +10,16 @@ import {
 import { isDictationSupported, startDictation, dictationLang, type DictationSession } from "../lib/dictation.ts";
 import {
   Settings2, Search, Eraser, FlaskConical, Coins, Bell,
-  Users, Bot, Crown, Brain, FolderOpen, Square, Mic, MicOff, type LucideIcon,
+  Users, Bot, Crown, Brain, FolderOpen, Square, Mic, MicOff, BookOpen, type LucideIcon,
 } from "lucide-react";
 import { isConnectorSelectable, selectableConnectorIds } from "../lib/connector_selection.ts";
+import {
+  detectSkillMenu,
+  eligibleSkills,
+  filterSkillSuggestions,
+  insertSkillToken,
+  type SkillMenuSkill,
+} from "../lib/skills_menu.ts";
 import { AppDialog } from "./AppDialog.tsx";
 
 export interface ComposerSendBinding {
@@ -73,8 +80,16 @@ export function Composer(props: Props): React.ReactElement {
   const shareThinking = useUIStore((s) => s.shareThinking);
   const setShareThinking = useUIStore((s) => s.setShareThinking);
   const [text, setText] = useState("");
-  const [menuType, setMenuType] = useState<"mention" | "command" | null>(null);
+  const [menuType, setMenuType] = useState<"mention" | "command" | "skill" | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
+  // Spec 009 — menu `$` : skills active/stale invocables, rechargées à chaque ouverture.
+  const [skills, setSkills] = useState<SkillMenuSkill[]>([]);
+  const loadSkills = (): void => {
+    void fetch("/api/skills", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : { skills: [] }))
+      .then((body: { skills?: SkillMenuSkill[] }) => setSkills(eligibleSkills(body.skills ?? [])))
+      .catch(() => setSkills([]));
+  };
   const [menuIndex, setMenuIndex] = useState(0);
   const [dragActive, setDragActive] = useState(false);
   const [pendingCostSend, setPendingCostSend] = useState<{
@@ -159,6 +174,10 @@ export function Composer(props: Props): React.ReactElement {
     ? COMMANDS.filter(cmd => cmd.name.toLowerCase().includes(menuSearch.toLowerCase()))
     : menuType === "mention"
     ? mentions.filter(m => m.name.toLowerCase().includes(`@${menuSearch.toLowerCase()}`))
+    : menuType === "skill"
+    ? filterSkillSuggestions(skills, menuSearch).map((s) => ({
+        id: s.name, name: `$${s.name}`, desc: s.description, icon: BookOpen,
+      }))
     : [];
 
   type Suggestion =
@@ -179,6 +198,8 @@ export function Composer(props: Props): React.ReactElement {
       } else {
         setText(`${item.name} ` + textAfterCursor);
       }
+    } else if (menuType === "skill") {
+      setText(insertSkillToken(text, cursor, item.id).text);
     } else if (menuType === "mention") {
       const lastWordIndex = textBeforeCursor.lastIndexOf("@");
       const beforeMention = text.slice(0, lastWordIndex);
@@ -212,9 +233,16 @@ export function Composer(props: Props): React.ReactElement {
       setMenuIndex(0);
     } else {
       const lastWordMatch = textBeforeCursor.match(/@(\w*)$/);
+      const skillSearch = detectSkillMenu(textBeforeCursor);
       if (lastWordMatch) {
         setMenuType("mention");
         setMenuSearch(lastWordMatch[1]);
+        setMenuIndex(0);
+      } else if (skillSearch !== null) {
+        // Spec 009 — `$` : menu fermé (aucune suggestion) sans skill éligible.
+        if (menuType !== "skill") loadSkills();
+        setMenuType("skill");
+        setMenuSearch(skillSearch);
         setMenuIndex(0);
       } else {
         setMenuType(null);
@@ -497,7 +525,7 @@ export function Composer(props: Props): React.ReactElement {
           ref={textareaRef}
           className="composer__input"
           aria-label="Message au conseil"
-          placeholder="Écris au conseil… (Tapez / pour les commandes, @ pour mentionner)"
+          placeholder="Écris au conseil… (Tapez / pour les commandes, @ pour mentionner, $ pour une skill)"
           value={text}
           onChange={handleChange}
           onKeyDown={handleKeyDown}

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Brain, Star } from "lucide-react";
 import { api } from "../lib/api.ts";
+import { SkillsSection } from "../components/SkillsSection.tsx";
 
 type ChunkPreview = {
   id: string;
@@ -372,6 +373,9 @@ export function MemoryPage(): React.ReactElement {
           ))}
         </div>
       </section>
+
+      {/* Spec 009 — bibliothèque de skills (procédures d'instance). */}
+      <SkillsSection />
     </div>
   );
 }

@@ -5,6 +5,7 @@
 // doit pas importer le module de routes Fastify pour ça.
 
 import { listKnownServers, setServerStateForConv } from "../mcp/gateway/gateway.ts";
+import { isSkillsAgentWriteEnabled } from "../skills/config.ts";
 
 // Scopes accordés à la conv d'un run agentique : LECTURE (recherche web, lecture
 // FS/GitHub/Gmail, browser read, LLM local) + fs:write (confiné au workspace
@@ -43,11 +44,14 @@ export const AGENTIC_EXCLUDED_SERVERS: ReadonlySet<string> = new Set([
  * per-conv.
  */
 export function enableAgenticToolServers(conversation_id: string): void {
+  // Spec 009 — `skills.create` / `skills.edit` exigent `skills:write`. Le scope n'est
+  // accordé que si la gate `skills.agent_write.enabled` est ON au démarrage du run ;
+  // la gate (relue à chaque appel par l'adapter) et `requires_confirm` restent.
+  const skillsWrite = isSkillsAgentWriteEnabled();
   for (const server of listKnownServers()) {
     if (AGENTIC_EXCLUDED_SERVERS.has(server)) continue;
-    setServerStateForConv(conversation_id, server, {
-      enabled: true,
-      grantedScopes: [...AGENTIC_READ_SCOPES],
-    });
+    const grantedScopes = [...AGENTIC_READ_SCOPES];
+    if (server === "skills_local" && skillsWrite) grantedScopes.push("skills:write");
+    setServerStateForConv(conversation_id, server, { enabled: true, grantedScopes });
   }
 }

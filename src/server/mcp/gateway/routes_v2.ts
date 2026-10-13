@@ -95,7 +95,8 @@ function isMcpServerId(s: unknown): s is McpServerId {
     s === "browser_agent" ||
     s === "git" ||
     s === "gh" ||
-    s === "npm"
+    s === "npm" ||
+    s === "skills_local"
   );
 }
 
