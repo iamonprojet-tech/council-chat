@@ -50,6 +50,14 @@ export type ServerEvent =
       detail?: string;
     }
   | {
+      // Spec 007 — changement de palier du garde-fou gradué (best-effort, badges).
+      type: "run.guard";
+      surface: "agentic" | "engine";
+      runId: string;
+      level: "healthy" | "steering" | "constrained" | "stopped";
+      reason: string | null;
+    }
+  | {
       // LE CERVEAU (v1) — décision du routeur LLM (émis seulement quand le
       // cerveau est actif : observabilité du routing).
       type: "routing.classified";
