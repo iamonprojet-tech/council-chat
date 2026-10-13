@@ -47,25 +47,34 @@ export interface Day {
 
 const WINDOW_MS = 24 * 3600_000;
 const MAX_ITEMS = 20;
-const SOURCE_LIMIT = 100;
 export const TITLE_MAX = 140;
-const FAILED_RUNS: ReadonlySet<string> = new Set(["error", "max_iterations", "cost_exceeded", "guard_stopped"]);
-const FAILED_JOBS: ReadonlySet<string> = new Set(["FROZEN", "REVIEW_FAILED", "ROLLED_BACK"]);
+const FAILED_RUNS = ["error", "max_iterations", "cost_exceeded", "guard_stopped"];
+const FAILED_JOBS = ["FROZEN", "REVIEW_FAILED", "ROLLED_BACK"];
 
 type Row = Record<string, string>;
-
-function rows(sql: string, ...params: Array<string | number>): Row[] {
-  return db.prepare(sql).all(...params) as Row[];
-}
+type Param = string | number;
 
 function title(text: string | null, fallback: string): string {
   const t = (text ?? "").replace(/\s+/g, " ").trim() || fallback;
   return t.length > TITLE_MAX ? `${t.slice(0, TITLE_MAX - 1)}…` : t;
 }
 
-function block(items: DayItem[]): DayBlock {
-  items.sort((a, b) => b.at.localeCompare(a.at));
-  return { items: items.slice(0, MAX_ITEMS), total: items.length };
+const marks = (list: readonly string[]): string => list.map(() => "?").join(", ");
+
+/**
+ * Ajoute à un bloc UNE catégorie déjà filtrée (finding Codex P2 : plafonner
+ * avant de répartir laissait 100 runs réussis masquer une confirmation ou un
+ * échec). Le total est compté à part ; les colonnes lues exposent `at`.
+ */
+function take(into: DayBlock, cols: string, from: string, params: Param[], map: (r: Row) => DayItem): void {
+  into.total += (db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...params) as { n: number }).n;
+  const rows = db.prepare(`SELECT ${cols} ${from} ORDER BY at DESC LIMIT ?`).all(...params, MAX_ITEMS) as Row[];
+  into.items.push(...rows.map(map));
+}
+
+function finish(b: DayBlock): DayBlock {
+  b.items.sort((x, y) => y.at.localeCompare(x.at));
+  return { items: b.items.slice(0, MAX_ITEMS), total: b.total };
 }
 
 export interface BuildDayOpts {
@@ -80,93 +89,72 @@ export function buildDay(o: BuildDayOpts): Day {
   const conv = o.conversationId;
   const byConv = conv ? " AND conversation_id = ?" : "";
   const convParams = conv ? [conv] : [];
-  const toValidate: DayItem[] = [];
-  const today: DayItem[] = [];
-  const todo: DayItem[] = [];
+  const toValidate: DayBlock = { items: [], total: 0 };
+  const today: DayBlock = { items: [], total: 0 };
+  const todo: DayBlock = { items: [], total: 0 };
 
-  for (const r of rows(
-    `SELECT id, ref_id, subject, created_at FROM approvals WHERE kind = ? AND status = 'pending'${conv ? " AND ref_id = ?" : ""}
-     ORDER BY created_at DESC LIMIT ?`,
-    QUESTION_KIND, ...convParams, SOURCE_LIMIT,
-  )) {
-    toValidate.push({
-      id: `question:${r.id}`, title: title(r.subject, "Question"), status: "pending", at: r.created_at,
+  take(toValidate, "id, ref_id, subject, created_at AS at",
+    `FROM approvals WHERE kind = ? AND status = 'pending'${conv ? " AND ref_id = ?" : ""}`, [QUESTION_KIND, ...convParams],
+    (r) => ({
+      id: `question:${r.id}`, title: title(r.subject, "Question"), status: "pending", at: r.at,
       target: { nav: "chats", conversation_id: r.ref_id },
-    });
-  }
-  for (const r of rows(
-    `SELECT id, goal, status, updated_at FROM agentic_runs WHERE user_id = ?${byConv}
-     AND (status = 'needs_confirm' OR updated_at >= ?) ORDER BY updated_at DESC LIMIT ?`,
-    o.userId, ...convParams, since, SOURCE_LIMIT,
-  )) {
-    const item: DayItem = {
-      id: `agentic_run:${r.id}`, title: title(r.goal, "Run agentique"), status: r.status, at: r.updated_at,
-      target: { nav: "agentic-runs" },
-    };
-    (r.status === "needs_confirm" ? toValidate : FAILED_RUNS.has(r.status) ? todo : today).push(item);
-  }
-  for (const r of rows(
-    `SELECT id, conversation_id, goal, updated_at FROM engine_runs WHERE status = 'awaiting_plan_approval'${byConv}
-     ORDER BY updated_at DESC LIMIT ?`,
-    ...convParams, SOURCE_LIMIT,
-  )) {
-    toValidate.push({
-      id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.updated_at,
+    }));
+  const run = (r: Row): DayItem => ({
+    id: `agentic_run:${r.id}`, title: title(r.goal, "Run agentique"), status: r.status, at: r.at,
+    target: { nav: "agentic-runs" },
+  });
+  const runs = `FROM agentic_runs WHERE user_id = ?${byConv}`;
+  const runCols = "id, goal, status, updated_at AS at";
+  take(toValidate, runCols, `${runs} AND status = 'needs_confirm'`, [o.userId, ...convParams], run);
+  take(todo, runCols, `${runs} AND updated_at >= ? AND status IN (${marks(FAILED_RUNS)})`,
+    [o.userId, ...convParams, since, ...FAILED_RUNS], run);
+  take(today, runCols, `${runs} AND updated_at >= ? AND status NOT IN ('needs_confirm', ${marks(FAILED_RUNS)})`,
+    [o.userId, ...convParams, since, ...FAILED_RUNS], run);
+  take(toValidate, "id, conversation_id, goal, updated_at AS at",
+    `FROM engine_runs WHERE status = 'awaiting_plan_approval'${byConv}`, convParams,
+    (r) => ({
+      id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.at,
       target: { nav: "engine-runs", conversation_id: r.conversation_id },
-    });
-  }
+    }));
 
   if (!conv) {
-    for (const r of rows(
-      "SELECT id, subject, created_at FROM approvals WHERE kind <> ? AND status = 'pending' ORDER BY created_at DESC LIMIT ?",
-      QUESTION_KIND, SOURCE_LIMIT,
-    )) {
-      toValidate.push({
-        id: `approval:${r.id}`, title: title(r.subject, "Approbation"), status: "pending", at: r.created_at,
+    take(toValidate, "id, subject, created_at AS at", "FROM approvals WHERE kind <> ? AND status = 'pending'", [QUESTION_KIND],
+      (r) => ({
+        id: `approval:${r.id}`, title: title(r.subject, "Approbation"), status: "pending", at: r.at,
         target: { nav: "telegram" },
-      });
-    }
-    for (const r of rows(
-      `SELECT id, title, created_at FROM workflows WHERE user_id = ? AND status = 'pending_approval'
-       AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT ?`,
-      o.userId, now, SOURCE_LIMIT,
-    )) {
-      toValidate.push({
-        id: `workflow:${r.id}`, title: title(r.title, "Proposition"), status: "pending_approval", at: r.created_at,
+      }));
+    take(toValidate, "id, title, created_at AS at",
+      "FROM workflows WHERE user_id = ? AND status = 'pending_approval' AND (expires_at IS NULL OR expires_at > ?)",
+      [o.userId, now],
+      (r) => ({
+        id: `workflow:${r.id}`, title: title(r.title, "Proposition"), status: "pending_approval", at: r.at,
         target: { nav: "proposals" },
-      });
-    }
-    for (const r of rows(
-      `SELECT id, current_state, updated_at,
-         CASE WHEN json_valid(intent) THEN json_extract(intent, '$.intent') END AS intent_text
-       FROM jobs WHERE updated_at >= ? ORDER BY updated_at DESC LIMIT ?`,
-      since, SOURCE_LIMIT,
-    )) {
-      const text = typeof r.intent_text === "string" ? r.intent_text : null;
-      (FAILED_JOBS.has(r.current_state) ? todo : today).push({
-        id: `job:${r.id}`, title: title(text, "Job"), status: r.current_state, at: r.updated_at,
-        target: { nav: "telegram" },
-      });
-    }
-    for (const r of rows(
-      `SELECT rr.id, rr.status, COALESCE(rr.finished_at, rr.started_at) AS at, r.name
-       FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id
-       WHERE rr.started_at >= ? ORDER BY rr.started_at DESC LIMIT ?`,
-      since, SOURCE_LIMIT,
-    )) {
-      (r.status === "error" ? todo : today).push({
-        id: `routine_run:${r.id}`, title: title(r.name, "Routine"), status: r.status, at: r.at,
-        target: { nav: "routines" },
-      });
-    }
+      }));
+    const job = (r: Row): DayItem => ({
+      id: `job:${r.id}`, title: title(typeof r.intent_text === "string" ? r.intent_text : null, "Job"),
+      status: r.current_state, at: r.at, target: { nav: "telegram" },
+    });
+    const jobCols =
+      "id, current_state, updated_at AS at, CASE WHEN json_valid(intent) THEN json_extract(intent, '$.intent') END AS intent_text";
+    take(todo, jobCols, `FROM jobs WHERE updated_at >= ? AND current_state IN (${marks(FAILED_JOBS)})`, [since, ...FAILED_JOBS], job);
+    take(today, jobCols, `FROM jobs WHERE updated_at >= ? AND current_state NOT IN (${marks(FAILED_JOBS)})`,
+      [since, ...FAILED_JOBS], job);
+    const routineRun = (r: Row): DayItem => ({
+      id: `routine_run:${r.id}`, title: title(r.name, "Routine"), status: r.status, at: r.at,
+      target: { nav: "routines" },
+    });
+    const rr = "FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.started_at >= ?";
+    const rrCols = "rr.id AS id, rr.status AS status, COALESCE(rr.finished_at, rr.started_at) AS at, r.name AS name";
+    take(todo, rrCols, `${rr} AND rr.status = 'error'`, [since], routineRun);
+    take(today, rrCols, `${rr} AND rr.status <> 'error'`, [since], routineRun);
   }
 
   return {
     ok: true,
     generated_at: now,
-    to_validate: block(toValidate),
-    today: block(today),
-    todo: block(todo),
+    to_validate: finish(toValidate),
+    today: finish(today),
+    todo: finish(todo),
     budget: { spent_usd: getDailyCostUsd(), limit_usd: getDailyBudgetUsd() },
   };
 }

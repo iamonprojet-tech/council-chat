@@ -174,4 +174,21 @@ describe("buildDay", () => {
     const later = buildDay({ userId: "bornes", conversationId: conv.id, now: new Date(Date.now() + 25 * 3600_000) });
     assert.equal(later.today.total, 0);
   });
+
+  it("finding Codex P2 : 100 runs récents ne masquent ni une confirmation ni un échec", () => {
+    const conv = createConversation("Masquage", "direct");
+    const waiting = agentic.createRun({ user_id: "masque", conversation_id: conv.id, goal: "En pause", model: "m" });
+    agentic.updateRun(waiting.id, { status: "needs_confirm" });
+    const failed = agentic.createRun({ user_id: "masque", conversation_id: conv.id, goal: "Échoué", model: "m" });
+    agentic.updateRun(failed.id, { status: "error" });
+    for (let i = 0; i < 101; i++) {
+      const r = agentic.createRun({ user_id: "masque", conversation_id: conv.id, goal: `ok ${i}`, model: "m" });
+      agentic.updateRun(r.id, { status: "done" });
+    }
+    const day = buildDay({ userId: "masque", conversationId: conv.id, now: new Date() });
+    assert.deepEqual(day.to_validate.items.map((i) => i.id), [`agentic_run:${waiting.id}`]);
+    assert.deepEqual(day.todo.items.map((i) => i.id), [`agentic_run:${failed.id}`]);
+    assert.equal(day.today.total, 101);
+    assert.equal(day.today.items.length, 20);
+  });
 });
