@@ -314,6 +314,11 @@ describe("run agentique lancé seul", () => {
     const [task] = buildTasks({ agentic: [agentic({ id: "a1", conversation_id: "agentic:1234" })] }, NOW);
     assert.deepEqual(task?.open, { nav: "agentic-runs", id: "a1" });
   });
+
+  it("conversation_id non textuel (version décalée) : source illisible, pas d'exception", async () => {
+    const { client } = fakeClient({ agenticRuns: async () => ({ ok: true, runs: [{ ...agentic({ id: "a1" }), conversation_id: 42 }] }) });
+    assert.deepEqual((await loadDashboard(client, NOW)).tasks?.missing, ["agentic"]);
+  });
 });
 
 describe("index explicites du DAG (propositions numérotées depuis 1)", () => {

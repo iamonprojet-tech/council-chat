@@ -776,7 +776,8 @@ export const ROUTINES_PROBED = 12;
 type Check = (v: Record<string, unknown>) => boolean;
 const str = (v: unknown): v is string => typeof v === "string";
 const strs = (o: Record<string, unknown>, keys: string[]): boolean => keys.every((k) => str(o[k]));
-const isAgentic: Check = (r) => strs(r, ["id", "goal", "model", "status", "created_at", "updated_at"]) && num(r.iterations) && num(r.tool_calls);
+const isAgentic: Check = (r) => strs(r, ["id", "goal", "model", "status", "created_at", "updated_at"]) && num(r.iterations) && num(r.tool_calls)
+  && (r.conversation_id == null || str(r.conversation_id));
 const isMission: Check = (m) => strs(m, ["id", "goal", "status", "conversation_id", "created_at", "updated_at"])
   && ["phase", "project_id", "project_name", "agentic_run_id"].every((k) => strOrNull(m[k]));
 const isDagStep = (d: unknown): boolean => isObj(d) && (d.index === undefined || num(d.index)) && (d.description === undefined || str(d.description));
