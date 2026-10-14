@@ -33,7 +33,9 @@ export type McpServerId =
   // Spec 009 — bibliothèque de skills (local, lecture + écriture gatée)
   | "skills_local"
   // Spec 025 — propositions au courtier d'effets (gate broker.enabled)
-  | "broker";
+  | "broker"
+  // Spec 025 — lectures GitHub par le jeton de lecture du courtier (gate broker.enabled)
+  | "github_read";
 
 export interface ToolSpec {
   /** Identifiant du tool, ex: "tavily.search". */

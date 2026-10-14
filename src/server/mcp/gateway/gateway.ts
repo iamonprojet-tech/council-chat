@@ -45,6 +45,7 @@ import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
 import { AskHumanAdapter } from "./adapters/ask_human.ts";
 import { SkillsLocalAdapter } from "./adapters/skills_local.ts";
 import { BrokerAdapter } from "./adapters/broker.ts";
+import { GithubReadAdapter } from "./adapters/github_read.ts";
 import { runInGatewayCallContext } from "./call_context.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
 import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/callable.ts";
@@ -273,6 +274,8 @@ ADAPTERS.set("ask_human", new AskHumanAdapter());
 ADAPTERS.set("skills_local", new SkillsLocalAdapter());
 // Spec 025 — propositions au courtier d'effets (gate broker.enabled, contexte d'origine du serveur).
 ADAPTERS.set("broker", new BrokerAdapter());
+// Spec 025 — lectures GitHub par le jeton de lecture du courtier (gate broker.enabled, client injecté par bootBroker).
+ADAPTERS.set("github_read", new GithubReadAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).

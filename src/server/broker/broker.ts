@@ -33,11 +33,13 @@ export class BrokerRefusal extends Error {
   readonly code: ReasonCode | "contexte" | "conflit" | "introuvable";
   constructor(code: BrokerRefusal["code"]) { super(`courtier: ${code}`); this.code = code; }
 }
-export interface BrokerDeps { now(): Date; masterKey(): Buffer; account(kind: string): EnvelopeInput["account"]; read: KindReadClient }
+export interface BrokerDeps { now(): Date; masterKey(): Buffer; read: KindReadClient
+  account(kind: string): EnvelopeInput["account"] | Promise<EnvelopeInput["account"]> }
 let deps: BrokerDeps = { now: () => new Date(), masterKey: getGatewayMasterKey,
-  account: () => { throw new BrokerRefusal("compte_change"); }, // jeton du courtier : PR 3
+  account: () => { throw new BrokerRefusal("compte_change"); }, // jetons du courtier branchés par `bootBroker`
   read: { get: () => Promise.reject(new BrokerRefusal("cible_modifiee")) } };
-export function _setBrokerDepsForTest(next: Partial<BrokerDeps>): void { deps = { ...deps, ...next }; }
+export function setBrokerDeps(next: Partial<BrokerDeps>): void { deps = { ...deps, ...next }; } // `bootBroker`, tests
+export const _setBrokerDepsForTest = setBrokerDeps;
 export const brokerNow = (): Date => deps.now();
 // Registre fermé (§4.1) ; `test.noop` n'existe que sous NODE_ENV=test. Un vrai type n'est utilisable que gates ON (§10).
 const KINDS = new Map<string, EffectKind>([[GITHUB_PR_COMMENT.id, GITHUB_PR_COMMENT as unknown as EffectKind],
@@ -52,7 +54,8 @@ export function kindFor(id: string): EffectKind {
 /** Schéma strict, cible résolue par le courtier, puis `text_policy` : l'agent ne reçoit que `texte_refuse`, sans détail. */
 async function prepare(kind: EffectKind, raw: unknown): Promise<{ payload: Obj; target: Obj }> {
   const payload = kind.parsePayload(raw);
-  const resolved = await kind.resolveTarget(payload, deps.read);
+  const resolved = await kind.resolveTarget(payload, { get: (path) => (kind.reads.some((re) => re.test(path)) ? deps.read.get(path)
+    : Promise.reject(new Error("courtier: chemin hors gabarit"))) }); // GET sur les gabarits du type seulement (§4.1)
   if (kind.textChecks(payload, resolved).some((f) => f.level === "refus")) throw new BrokerRefusal("texte_refuse");
   return { payload, target: kind.frozenTarget(resolved) };
 }
@@ -111,8 +114,8 @@ const sameScope = (a: Obj, b: Obj): boolean => a.user_id === b.user_id && a.kind
   && (a.kind === "bot" ? typeof a.bot_id === "string" && a.bot_id === b.bot_id
     : typeof a.conversation_id === "string" && a.conversation_id === b.conversation_id);
 
-function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origin: Obj, simulation: boolean, parent?: EffectRow): Result {
-  const account = deps.account(kind.id);
+async function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origin: Obj, simulation: boolean, parent?: EffectRow): Promise<Result> {
+  const account = await deps.account(kind.id);
   const hash = envelopeHash({ kind: kind.id, kind_version: kind.version, account, target, payload, origin, simulation,
     render_version: RENDER_VERSION, window: null });
   // Clé cloisonnée par propriétaire, compte et simulation : une simulation ne rejoint jamais un effet réel.

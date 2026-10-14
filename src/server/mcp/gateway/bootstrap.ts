@@ -92,6 +92,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   npm: ["npm", "test", "scripts", "local"],
   ask_human: ["human", "question", "clarification", "hitl"],
   broker: ["github", "proposition", "courtier"],
+  github_read: ["github", "pr", "ci", "lecture"],
   skills_local: ["skills", "procedures", "boby"],
 };
 
@@ -248,6 +249,7 @@ const CONNECT_PROVES_CALLABLE = new Set<McpServerId>([
   "skills_local",
   // Spec 025 — connect() rend ok si et seulement si broker.enabled.
   "broker",
+  "github_read",
 ]);
 
 export function demoteBuiltinServerEntries(sid: McpServerId): number {
