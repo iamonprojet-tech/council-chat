@@ -99,7 +99,9 @@ export function runGhApi(req: GhApiRequest): Promise<TransportResponse> {
     child.stdout.on("data", (d: Buffer) => stdout.push(d));
     child.stderr.on("data", (d: Buffer) => stderr.push(d));
     child.on("error", (error) => { clearTimeout(timer); reject(new Error(clean(`courtier: gh api : ${error.message}`))); });
-    child.stdin.on("error", (error) => { clearTimeout(timer); killTree(child.pid); reject(new Error(clean(`courtier: gh api : ${error.message}`))); });
+    // Sans corps, gh ne lit pas stdin et peut l'avoir refermé en sortant : l'EPIPE qui en résulte sur Linux ne dit rien de la
+    // réponse (lecture réussie), il est donc ignoré ; avec un corps, il reste un échec.
+    child.stdin.on("error", (error) => { if (req.body === undefined) return; clearTimeout(timer); killTree(child.pid); reject(new Error(clean(`courtier: gh api : ${error.message}`))); });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       try {
@@ -114,7 +116,7 @@ export function runGhApi(req: GhApiRequest): Promise<TransportResponse> {
         reject(new Error(clean(`courtier: ${(error as Error).message}`)));
       }
     });
-    child.stdin.end(req.body === undefined ? "" : JSON.stringify(req.body));
+    if (req.body === undefined) child.stdin.end(); else child.stdin.end(JSON.stringify(req.body));
   });
 }
 
