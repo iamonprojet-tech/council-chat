@@ -19,6 +19,7 @@ import {
   type ApprovedDispatchReceipt,
 } from "../mcp/gateway/human_confirm.ts";
 import { toolRequiresHumanConfirm } from "../mcp/gateway/tool_confirm_gate.ts";
+import { externalWriteRefusal } from "../broker/last_point.ts";
 import { appendAudit } from "./audit_log.ts";
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
@@ -424,6 +425,13 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
           updateWorkflow(workflow_id, { status: "failed", error: allowed.error, finished_at: new Date().toISOString() });
           return { ok: false, workflow: getWorkflow(workflow_id)!, error: allowed.error };
         }
+      }
+      // Spec 025 §5.4 : écriture directe hors courtier refusée avant tout checkpoint de confirmation.
+      const lastPoint = entry ? externalWriteRefusal(entry.server_id, s.tool_id, "workflows.executor") : null;
+      if (lastPoint) {
+        updateStep(workflow_id, s.step_index, { status: "failed", error: lastPoint });
+        updateWorkflow(workflow_id, { status: "failed", error: lastPoint, finished_at: new Date().toISOString() });
+        return { ok: false, workflow: getWorkflow(workflow_id)!, error: lastPoint };
       }
       if (!entry) {
         const report = handleMissingTool(workflow_id, s.tool_id);

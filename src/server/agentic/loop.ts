@@ -29,6 +29,7 @@ import {
   type ApprovedDispatchReceipt,
 } from "../mcp/gateway/human_confirm.ts";
 import { toolRequiresHumanConfirm } from "../mcp/gateway/tool_confirm_gate.ts";
+import { externalWriteRefusal } from "../broker/last_point.ts";
 import { resolveContinuityMissionId } from "../continuity/policy.ts";
 import {
   dispatchTool,
@@ -562,6 +563,14 @@ async function processQueueHead(
     state.messages.push(toolMsg(tc.id, { ok: false, error: GUARD_REFUSAL_ERROR }));
     emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id, args, ok: false, error: GUARD_REFUSAL_ERROR }, { failureStreak: false });
     insertAuditEvent("agentic.guard_refused", "agentic", { iteration: state.iteration, tool_id, level: deps.guard.level });
+    state.queue.shift();
+    return { kind: "continue" };
+  }
+  // Spec 025 §5.4 : écriture directe hors courtier refusée avant toute création de confirmation ; le modèle l'observe.
+  const lastPoint = entry ? externalWriteRefusal(entry.server_id, tool_id, "agentic.loop") : null;
+  if (lastPoint) {
+    state.messages.push(toolMsg(tc.id, { ok: false, error: lastPoint }));
+    emit(deps, { iteration: state.iteration, fn_name: tc.name, tool_id, args, ok: false, error: lastPoint });
     state.queue.shift();
     return { kind: "continue" };
   }

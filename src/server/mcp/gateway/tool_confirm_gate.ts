@@ -10,6 +10,7 @@ import {
   getPendingConfirm,
   verifyConfirmContext,
 } from "./human_confirm.ts";
+import { externalWriteRefusal } from "../../broker/last_point.ts";
 
 export type ConfirmGateHalt = {
   kind: "halt";
@@ -61,6 +62,9 @@ export function enforceToolConfirmGate(input: {
   // `policyVerdict` ci-dessus porte déjà la frontière « visible ET appelable » :
   // une entrée absente ou non installée n'a pas pu franchir ce point.
   const entry = getEntry(input.tool_id)!;
+  // Spec 025 §5.4 : écriture directe hors courtier refusée avant toute création ou consommation de confirmation.
+  const lastPoint = externalWriteRefusal(input.server ?? entry.server_id, input.tool_id, "tools.confirm_gate");
+  if (lastPoint) return { kind: "halt", status: 403, body: { ok: false, error: lastPoint } };
 
   const mustConfirm = toolRequiresHumanConfirm(input.tool_id, input.server) || policy.requires_confirm;
   if (!mustConfirm) return { kind: "proceed" };
