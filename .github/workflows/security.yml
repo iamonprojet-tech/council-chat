@@ -8,10 +8,10 @@ name: security
 
 on:
   push:
-    # Toutes les branches — catch les findings avant l'ouverture de PR.
-    branches-ignore:
-      - 'gh-pages'
-      - 'dependabot/**'
+    # main seulement (CI allégée 2026-10-14) : les branches sont scannées par
+    # leur PR (pull_request, sans filtre de chemins : gitleaks tourne aussi sur
+    # les PR de documentation). Avant : chaque commit de PR était scanné deux fois.
+    branches: [main]
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -32,7 +32,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: security-${{ github.ref }}
+  # PR : un nouveau commit annule la run obsolète. Hors PR (main, planifié,
+  # manuel) : un groupe par commit, donc aucune run de main n'est annulée.
+  group: security-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:

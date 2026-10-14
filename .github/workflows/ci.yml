@@ -6,13 +6,21 @@
 # périmés) dormaient en silence. Ces 3 jobs sont marqués required.
 #
 # Actions tierces PINNÉES PAR SHA (jamais par tag) — cf. AGENTS.md §5.
+#
+# CI allégée (2026-10-14, accord Bibi) :
+#   * push seulement sur main ; les branches sont validées par leur PR (avant :
+#     chaque commit d'une PR lançait la CI deux fois, push + pull_request) ;
+#   * une PR qui ne touche que de la documentation (scripts/ci-docs-only.mjs)
+#     saute les tests et le build ; typecheck et workflow security tournent ;
+#   * les tests sont découpés en morceaux parallèles (scripts/test-shards.mjs)
+#     sous la même cage ; le job « Tests (node:test) » agrège leurs résultats
+#     et garde son nom pour les contrôles requis ;
+#   * un nouveau commit annule la run obsolète de la même PR (jamais sur main).
 name: ci
 
 on:
   push:
-    branches-ignore:
-      - 'gh-pages'
-      - 'dependabot/**'
+    branches: [main]
   pull_request:
     branches: [main, master]
   workflow_dispatch:
@@ -21,10 +29,56 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # PR : un nouveau commit annule la run obsolète. Hors PR (main, planifié,
+  # manuel) : un groupe par commit, donc aucune run de main n'est annulée.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Périmètre (docs seules ?)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+      matrix: ${{ steps.scope.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Setup Node 22
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: '22.23.2'
+      - name: Fichiers modifiés et morceaux de tests
+        id: scope
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          printf 'matrix=%s\n' "$(node scripts/test-shards.mjs --matrix)" >> "$GITHUB_OUTPUT"
+          # Hors PR (push main, lancement manuel) : campagne complète.
+          if [ "${EVENT_NAME}" != 'pull_request' ]; then
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(mktemp)"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+            --jq '.[].filename' > "${changed}"
+          # Liste tronquée par l'API (> 3000 fichiers) : campagne complète.
+          if [ "$(wc -l < "${changed}")" -ne "${PR_CHANGED_FILES}" ]; then
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+            --jq '.[] | .previous_filename // empty' >> "${changed}"
+          node scripts/ci-docs-only.mjs "${changed}" | tee -a "$GITHUB_OUTPUT"
+
   check:
     name: Typecheck (tsc)
     runs-on: ubuntu-24.04
@@ -41,9 +95,16 @@ jobs:
       - name: tsc --noEmit
         run: npm run check
 
-  test:
-    name: Tests (node:test)
+  test-shard:
+    name: Tests (${{ matrix.shard }})
+    needs: changes
+    # !cancelled() : si `changes` échoue, les tests tournent quand même (le
+    # doute vaut campagne complète) et l'agrégateur échoue.
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -152,12 +213,18 @@ jobs:
             --chdir /tmp /usr/bin/true
       - name: Install deps
         run: npm ci
-      - name: npm test
+      - name: npm test (morceau)
+        env:
+          BOBY_TEST_SHARD: ${{ matrix.shard }}
+          BOBY_TEST_SHARD_CAGE: ${{ matrix.cage }}
+        # Même cage pour chaque morceau ; seul le morceau `cage-docker` (les
+        # seuls dossiers qui reçoivent un daemon) construit les images.
         run: |
           /usr/bin/env PATH=/usr/bin:/bin \
             /usr/bin/node scripts/rootless-build-test.mjs -- \
             /bin/bash -euo pipefail -c \
-            'docker --host "$BOBY_BUILD_DOCKER_HOST" build \
+            'if [ "$2" = true ]; then \
+            docker --host "$BOBY_BUILD_DOCKER_HOST" build \
               --tag boby/sandbox-saas-test:latest \
               --file deploy/sandbox/Dockerfile.saas-test \
               deploy/sandbox && \
@@ -172,13 +239,38 @@ jobs:
             docker --host "$BOBY_BUILD_DOCKER_HOST" build \
               --tag boby/sandbox-auth-gateway:v1 \
               --file "$gateway_context/deploy/sandbox/Dockerfile.auth-gateway" \
-              "$gateway_context" && npm test'
+              "$gateway_context"; \
+            fi && npm test -- --shard="$1"' \
+            boby-test-shard "${BOBY_TEST_SHARD}" "${BOBY_TEST_SHARD_CAGE}"
       - name: Restore Ubuntu user-namespace restriction
         if: always()
         run: sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1
 
+  test:
+    # Nom historique conservé : c'est le contrôle que la fusion attend.
+    name: Tests (node:test)
+    needs: [changes, test-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Résultat des morceaux
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          SHARDS: ${{ needs.test-shard.result }}
+        run: |
+          echo "périmètre=${CHANGES} docs_only=${DOCS_ONLY} morceaux=${SHARDS}"
+          test "${CHANGES}" = success
+          if [ "${DOCS_ONLY}" = true ]; then
+            test "${SHARDS}" = skipped
+          else
+            test "${SHARDS}" = success
+          fi
+
   build:
     name: Build web (vite)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
