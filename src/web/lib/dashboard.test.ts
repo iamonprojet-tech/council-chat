@@ -309,6 +309,13 @@ describe("filtres", () => {
 
 // --- Projets -----------------------------------------------------------------
 
+describe("run agentique lancé seul", () => {
+  it("son conversation_id synthétique (agentic:…) n'est pas une conversation à ouvrir", () => {
+    const [task] = buildTasks({ agentic: [agentic({ id: "a1", conversation_id: "agentic:1234" })] }, NOW);
+    assert.deepEqual(task?.open, { nav: "agentic-runs", id: "a1" });
+  });
+});
+
 describe("index explicites du DAG (propositions numérotées depuis 1)", () => {
   const wf = workflow({ id: "w1", current_step: 2, dag: [{ index: 1, description: "Trier" }, { index: 2, description: "Renommer" }] });
   it("tâche : étape 2 sur 2 à moitié, pas 100 %", () => {

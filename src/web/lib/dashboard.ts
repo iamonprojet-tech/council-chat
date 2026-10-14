@@ -267,7 +267,8 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
       ...(wait ? {} : { step: { label: `${plural(r.iterations, "itération", "itérations")}, ${plural(r.tool_calls, "appel d’outil", "appels d’outils")}`, pct: null } }),
       since_ms: elapsed(wait ? r.updated_at : r.created_at, now),
       cost_usd: null,
-      open: { nav: "agentic-runs", id: r.id, ...(r.conversation_id ? { conversation_id: r.conversation_id } : {}) },
+      // Un run lancé seul porte un identifiant synthétique « agentic:… » : aucune conversation à ouvrir.
+      open: { nav: "agentic-runs", id: r.id, ...(r.conversation_id && !r.conversation_id.startsWith("agentic:") ? { conversation_id: r.conversation_id } : {}) },
     });
   }
 
