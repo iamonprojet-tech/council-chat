@@ -10,7 +10,7 @@ import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../li
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  parseWorkflow, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil, workflowFacts,
+  parseQuestions, parseToValidate, parseWorkflow, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
@@ -389,14 +389,17 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
         api.day(), api.questions.list({ status: "pending" }), getJson("/api/broker/effects").catch(() => null),
       ]);
       if (mine !== generation.current) return;
-      if (!day.ok) {
-        setErr(day.error);
+      // Réponses externes validées avant usage : un élément mal formé est écarté, pas fatal.
+      const tv = parseToValidate(day);
+      if (!tv) {
+        const e = (day as { error?: unknown }).error;
+        setErr(typeof e === "string" ? e : "réponse illisible");
         return;
       }
-      const qList = qs.ok ? qs.questions : [];
+      const qList = parseQuestions(qs);
       setQuestions(qList);
-      setItems(mergeItems(itemsFromDay(day.to_validate.items, qList), broker && broker.status === 200 ? brokerItems(broker.body) : []));
-      setMore(day.to_validate.total - day.to_validate.items.length);
+      setItems(mergeItems(itemsFromDay(tv.items, qList), broker && broker.status === 200 ? brokerItems(broker.body) : []));
+      setMore(Math.max(0, tv.total - tv.items.length));
       setErr(null);
     } catch {
       if (mine === generation.current) setErr("serveur injoignable");

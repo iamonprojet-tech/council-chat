@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  parseWorkflow, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
+  parseQuestions, parseToValidate, parseWorkflow, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
@@ -128,5 +128,23 @@ describe("a_valider", () => {
     assert.deepEqual(bare, { id: "w", title: "T", goal: "", created_at: "x", cost_usd: 0, expires_at: null, payload_sha256: null, steps: [{ tool_id: "", description: null }] });
     assert.deepEqual(workflowFacts({ ...bare!, cost_usd: 1.5 }), [{ label: "Coût", value: "1,50 $ dépensés jusqu’ici", detail: "Aucune estimation de la suite n’est fournie" }]);
     assert.equal(workflowFacts({ ...wf!, steps: [wf!.steps[0]] })[0].detail, "1 étape");
+  });
+
+  it("réponses de /api/day et /api/questions validées : éléments mal formés écartés", () => {
+    const good = { id: "question:q", title: "T", status: "pending", at: "2026-10-14T09:00:00Z", target: { nav: "chats", conversation_id: "c" } };
+    const tv = parseToValidate({ ok: true, to_validate: { total: 4, items: [
+      good, { ...good, id: 3 }, { ...good, target: null }, { ...good, id: "workflow:w", status: 1, target: { nav: "proposals", conversation_id: 2 } }, "x",
+    ] } });
+    assert.deepEqual(tv, { total: 4, items: [good, { id: "workflow:w", title: "T", status: "", at: good.at, target: { nav: "proposals" } }] });
+    for (const bad of [null, { ok: false, error: "e" }, { ok: true }, { ok: true, to_validate: { items: {}, total: 1 } }, { ok: true, to_validate: { items: [], total: "1" } }]) {
+      assert.equal(parseToValidate(bad), null, JSON.stringify(bad));
+    }
+    const qs = parseQuestions({ ok: true, questions: [
+      { id: "q", conversation_id: "c", question: "?", options: ["a", 2], created_at: "t" }, { id: "q2", question: "?" }, { id: 1, question: "?", options: [] }, null,
+      { id: "q3", question: "?", options: [] },
+    ] });
+    assert.deepEqual(qs.map((q) => [q.id, q.conversation_id, q.options, q.created_at]), [["q", "c", ["a"], "t"], ["q3", "", [], ""]]);
+    assert.deepEqual(parseQuestions({ ok: false, error: "e" }), []);
+    assert.deepEqual(parseQuestions({ ok: true, questions: "x" }), []);
   });
 });

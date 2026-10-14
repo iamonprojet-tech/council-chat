@@ -262,3 +262,28 @@ export function prettyArgs(json: string): string {
     return json;
   }
 }
+
+/** Bloc `to_validate` de `/api/day`, validé ; `null` si la réponse est inexploitable. Un élément mal formé est écarté. */
+export function parseToValidate(j: unknown): { items: DayItem[]; total: number } | null {
+  const tv = isObj(j) && j.ok === true ? j.to_validate : null;
+  if (!isObj(tv) || !Array.isArray(tv.items) || typeof tv.total !== "number" || !Number.isFinite(tv.total)) return null;
+  const items: DayItem[] = [];
+  for (const i of tv.items) {
+    const t = isObj(i) ? i.target : null;
+    if (!isObj(i) || !str(i.id) || typeof i.title !== "string" || !str(i.at) || !isObj(t) || !str(t.nav)) continue;
+    const target: DayTarget = { nav: t.nav as DayTarget["nav"] };
+    if (str(t.conversation_id)) target.conversation_id = t.conversation_id as string;
+    items.push({ id: i.id as string, title: i.title, status: str(i.status) ?? "", at: i.at as string, target });
+  }
+  return { items, total: tv.total };
+}
+
+/** Questions en attente de `/api/questions`, validées ; une réponse illisible vaut liste vide. */
+export function parseQuestions(j: unknown): HumanQuestion[] {
+  const list = isObj(j) && j.ok === true && Array.isArray(j.questions) ? j.questions : [];
+  return list.filter(isObj).filter((q) => str(q.id) && typeof q.question === "string" && Array.isArray(q.options)).map((q) => ({
+    id: q.id as string, conversation_id: str(q.conversation_id) ?? "", question: q.question as string,
+    options: (q.options as unknown[]).filter((o): o is string => typeof o === "string"), status: "pending" as const,
+    answer: null, answered_by: null, created_at: str(q.created_at) ?? "", answered_at: null,
+  }));
+}
