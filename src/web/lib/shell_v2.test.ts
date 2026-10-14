@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { NavId } from "../components/NavDock.tsx";
 import {
   SPACES, aiAvailability, chatMeta, conversationTitle, formatUsd, groupRecents, inboxBadge, keepKnown, navWithoutV2,
-  projectLine, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine,
+  dayStatus, projectLine, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine,
 } from "./shell_v2.ts";
 
 const ALL: NavId[] = [
@@ -131,4 +131,16 @@ test("titre de discussion, méta de la barre d'outils, Réglages et projet", () 
   assert.deepEqual(settingsButton(12), { label: "Réglages, 12 alertes", badge: "9+" });
   assert.deepEqual(projectLine(null), { name: "Sans projet", label: "Changer de projet (actuel : Sans projet)" });
   assert.deepEqual(projectLine({ name: "Chantier Garnier" }), { name: "Chantier Garnier", label: "Changer de projet (actuel : Chantier Garnier)" });
+});
+
+test("réponse de /api/day validée avant usage", () => {
+  const ok = { ok: true, to_validate: { total: 3, items: [] }, budget: { spent_usd: 0.18, limit_usd: 3 } };
+  assert.deepEqual(dayStatus(ok), { inboxTotal: 3, budget: { spent_usd: 0.18, limit_usd: 3 } });
+  for (const bad of [
+    null, "x", { ok: false, error: "e" }, { ok: true }, { ok: true, to_validate: {}, budget: ok.budget },
+    { ok: true, to_validate: { total: "3" }, budget: ok.budget }, { ok: true, to_validate: ok.to_validate },
+    { ok: true, to_validate: ok.to_validate, budget: { spent_usd: 1 } },
+  ]) {
+    assert.equal(dayStatus(bad), null, JSON.stringify(bad));
+  }
 });

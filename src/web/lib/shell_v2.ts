@@ -144,6 +144,18 @@ export function formatUsd(n: number): string {
   return `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 }
 
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Compteur et budget lus dans `/api/day`, réponse externe validée ; `null` si elle est inexploitable. */
+export function dayStatus(day: unknown): { inboxTotal: number; budget: { spent_usd: number; limit_usd: number } } | null {
+  const d = day as { ok?: unknown; to_validate?: { total?: unknown }; budget?: { spent_usd?: unknown; limit_usd?: unknown } } | null;
+  if (!d || typeof d !== "object" || d.ok !== true || !d.to_validate || !d.budget) return null;
+  const total = d.to_validate.total;
+  const { spent_usd, limit_usd } = d.budget;
+  if (!isNum(total) || !isNum(spent_usd) || !isNum(limit_usd)) return null;
+  return { inboxTotal: total, budget: { spent_usd, limit_usd } };
+}
+
 /** Une lecture qui échoue ou ne dit rien garde la dernière valeur connue. */
 export function keepKnown(next: unknown, prev: boolean | null): boolean | null {
   return typeof next === "boolean" ? next : prev;

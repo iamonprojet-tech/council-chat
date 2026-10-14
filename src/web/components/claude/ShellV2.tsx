@@ -7,7 +7,7 @@ import { BarChart3, Briefcase, CircleAlert, CircleCheck, Command, House, Inbox, 
 import type { NavId } from "../NavDock.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { api } from "../../lib/api.ts";
-import { SPACES, aiAvailability, formatUsd, inboxBadge, keepKnown, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine, type HeadingContext, type ShellHealth, type SpaceId } from "../../lib/shell_v2.ts";
+import { SPACES, aiAvailability, dayStatus, formatUsd, inboxBadge, keepKnown, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine, type HeadingContext, type ShellHealth, type SpaceId } from "../../lib/shell_v2.ts";
 
 const SPACE_ICON: Record<SpaceId, ComponentType<LucideProps>> = {
   accueil: House,
@@ -33,8 +33,8 @@ export interface ShellStatus {
 export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus & { setHalted: (halted: boolean) => void } {
   const [s, setS] = useState<ShellStatus>({ inboxTotal: null, budget: null, halted: null, degraded: null });
   const loadDay = async (): Promise<void> => {
-    const day = await api.day().catch(() => null);
-    if (day && day.ok) setS((prev) => ({ ...prev, inboxTotal: day.to_validate.total, budget: day.budget }));
+    const day = dayStatus(await api.day().catch(() => null));
+    if (day) setS((prev) => ({ ...prev, ...day }));
   };
   useEffect(() => {
     if (!enabled) return;
