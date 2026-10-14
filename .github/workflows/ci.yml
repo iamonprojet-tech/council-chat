@@ -250,7 +250,9 @@ jobs:
     # Nom historique conservé : c'est le contrôle que la fusion attend.
     name: Tests (node:test)
     needs: [changes, test-shard]
-    if: ${{ !cancelled() }}
+    # always() : même annulée, la run doit publier un échec ici, jamais un
+    # « skipped » que GitHub compterait comme contrôle requis satisfait.
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
       - name: Résultat des morceaux
