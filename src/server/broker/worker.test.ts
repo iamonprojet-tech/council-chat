@@ -144,6 +144,20 @@ it("constat Codex P2 : borne revérifiée après le commit du feu vert ; dépass
   assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["incertaine", "incertaine", "arret_avant_appel", 0]);
 });
 
+it("constat Codex P2 : contrôle après envoi aussi après un résultat incertain (réponse perdue, 502), sans nouvel appel", async () => {
+  for (const reply of ["jette", { status: 502, headers: {} }] as const) {
+    notified.length = 0;
+    const id = await approved();
+    gh.reply = reply;
+    gh.hook = (r) => { if (r.method === "POST") gh.head = "e".repeat(40); }; // un collaborateur pousse pendant l'envoi
+    await w.tick();
+    assert.deepEqual([state(id).effect, state(id).state, state(id).post, gh.posts], ["incertaine", "incertaine", "divergence", 1]);
+    assert.ok(audits(id).includes("broker.execution.post_check_mismatch"));
+    assert.deepEqual(notified, [`effect-${id}`]);
+  }
+  notified.length = 0;
+});
+
 it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, jamais rejouée", async () => {
   for (const [reply, effect, st, code] of [[{ status: 422, headers: {} }, "refusee", "echec_sans_effet", "refus_service"],
     [{ status: 502, headers: {} }, "incertaine", "incertaine", null], ["jette", "incertaine", "incertaine", null]] as const) {

@@ -125,13 +125,16 @@ async function drive(x: Exec): Promise<void> {
   let outcome: "succes" | "refus_certain" | "incertain" = "incertain", ref: Obj | null = null;
   try { outcome = response === null ? "incertain" : kind.interpret(response); ref = outcome === "succes" ? kind.ref?.(response!) ?? {} : null; }
   catch { outcome = "incertain"; }
-  if (response === null) return void move(x, "appel_parti", "incertaine", "incertaine", null);
-  const evidence = { status: response.status, request_id: response.headers["x-github-request-id"] ?? null, outcome, ref };
-  if (!move(x, "appel_parti", "reponse_recue", null, null, { evidence_json: JSON.stringify(evidence) })) return; // B5a
-  if (outcome !== "succes") return void move(x, "reponse_recue", outcome === "refus_certain" ? "echec_sans_effet" : "incertaine",
-    outcome === "refus_certain" ? "refusee" : "incertaine", outcome === "refus_certain" ? "refus_service" : null);
-  move(x, "reponse_recue", "confirmee", "executee", null, { external_ref_json: JSON.stringify(ref) }); // B5b
-  // §3.5, décision Q13 : la cible relue après l'envoi détecte un changement pendant la fenêtre résiduelle, sans l'empêcher.
+  if (response === null) move(x, "appel_parti", "incertaine", "incertaine", null);
+  else {
+    const evidence = { status: response.status, request_id: response.headers["x-github-request-id"] ?? null, outcome, ref };
+    if (!move(x, "appel_parti", "reponse_recue", null, null, { evidence_json: JSON.stringify(evidence) })) return; // B5a
+    if (outcome === "refus_certain") return void move(x, "reponse_recue", "echec_sans_effet", "refusee", "refus_service"); // aucun effet
+    if (outcome === "succes") move(x, "reponse_recue", "confirmee", "executee", null, { external_ref_json: JSON.stringify(ref) }); // B5b
+    else move(x, "reponse_recue", "incertaine", "incertaine", null);
+  }
+  // §3.5, décision Q13 : la cible relue après tout envoi qui a pu produire l'effet (succès ou résultat incertain, constat Codex P2)
+  // détecte un changement pendant la fenêtre résiduelle, sans l'empêcher ; l'état reste celui du résultat, rien n'est rejoué.
   const post = await kind.postCheck(payload, target, reads).catch(() => "inconnu" as const);
   tx((now) => {
     db.prepare("UPDATE broker_executions SET post_check_json = ? WHERE id = ?").run(JSON.stringify({ result: post, at: now.toISOString() }), x.id);
