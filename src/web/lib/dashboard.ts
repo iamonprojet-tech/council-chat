@@ -607,7 +607,8 @@ const strOrNull = (v: unknown): boolean => v === null || typeof v === "string";
 const isWindow = (w: unknown): boolean => isObj(w) && typeof w.label === "string" && num(w.used_pct) && strOrNull(w.resets_at);
 const MODES = new Set(["abonnement", "cle_api", "locale"]);
 const SOURCES = new Set(["releve", "compte", "inconnu"]);
-function isProvider(p: unknown): p is ProviderQuotaInput {
+/** Fournisseur de `/api/usage/quotas` ou d'un `quota.update` WebSocket, validé champ par champ. */
+export function isProviderQuota(p: unknown): p is ProviderQuotaInput {
   return isObj(p) && typeof p.id === "string" && typeof p.name === "string" && MODES.has(p.mode as string)
     && Array.isArray(p.windows) && p.windows.every(isWindow) && numOrNull(p.spent_today_usd) && numOrNull(p.spent_month_usd)
     && SOURCES.has(p.source as string) && strOrNull(p.read_at)
@@ -622,7 +623,7 @@ export function parseUsageQuotas(raw: unknown): UsageQuotasInput | null {
   const { today, month } = raw;
   if (!num(today.spent_usd) || !numOrNull(today.limit_usd) || !num(today.limit_spent_usd)) return null;
   if (!num(month.spent_usd) || (month.budget_usd !== undefined && !num(month.budget_usd))) return null;
-  return { ...(raw as unknown as UsageQuotasInput), providers: raw.providers.filter(isProvider) };
+  return { ...(raw as unknown as UsageQuotasInput), providers: raw.providers.filter(isProviderQuota) };
 }
 
 /** Événement WebSocket `quota.update` : remplace (ou ajoute) l'IA concernée. */
@@ -777,8 +778,9 @@ const strs = (o: Record<string, unknown>, keys: string[]): boolean => keys.every
 const isAgentic: Check = (r) => strs(r, ["id", "goal", "model", "status", "created_at", "updated_at"]) && num(r.iterations) && num(r.tool_calls);
 const isMission: Check = (m) => strs(m, ["id", "goal", "status", "conversation_id", "created_at", "updated_at"])
   && ["phase", "project_id", "project_name", "agentic_run_id"].every((k) => strOrNull(m[k]));
+const isDagStep = (d: unknown): boolean => isObj(d) && (d.index === undefined || num(d.index)) && (d.description === undefined || str(d.description));
 const isWorkflow: Check = (w) => strs(w, ["id", "title", "goal", "status", "created_at"]) && num(w.current_step) && num(w.cost_usd)
-  && Array.isArray(w.dag) && w.dag.every(isObj) && strOrNull(w.confirm_id) && strOrNull(w.started_at);
+  && Array.isArray(w.dag) && w.dag.every(isDagStep) && strOrNull(w.confirm_id) && strOrNull(w.started_at);
 const isRoutine: Check = (r) => strs(r, ["id", "name", "updatedAt"]) && typeof r.enabled === "boolean"
   && strOrNull(r.nextRunAt) && strOrNull(r.lastRunAt) && isObj(r.action)
   && (r.action.kind !== "council_prompt" || (Array.isArray(r.action.agents) && r.action.agents.every(str)));
@@ -786,7 +788,10 @@ const isRoutineRun: Check = (r) => strs(r, ["id", "status", "startedAt"]);
 const isProject: Check = (p) => strs(p, ["id", "name"]);
 const isLifecycle: Check = (l) => (l.last_workflow === null || (isObj(l.last_workflow) && isWorkflow(l.last_workflow)))
   && (l.latest_mission === null || (isObj(l.latest_mission) && str(l.latest_mission.status) && strOrNull(l.latest_mission.phase)));
-const isDayItem: Check = (i) => strs(i, ["id", "title", "status", "at"]) && isObj(i.target) && str(i.target.nav);
+/** Écrans qu'une cible de journée peut ouvrir (`DayNav` de my_day.ts) : une autre valeur casserait la navigation. */
+const DAY_NAVS = new Set(["chats", "engine-runs", "agentic-runs", "proposals", "routines", "telegram"]);
+const isDayItem: Check = (i) => strs(i, ["id", "title", "status", "at"]) && isObj(i.target) && DAY_NAVS.has(i.target.nav as string)
+  && (i.target.conversation_id == null || str(i.target.conversation_id));
 const isDay: Check = (d) => d.ok === true && isObj(d.to_validate) && num(d.to_validate.total)
   && isObj(d.today) && num(d.today.total) && Array.isArray(d.today.items) && d.today.items.every((i) => isObj(i) && isDayItem(i));
 

@@ -6,7 +6,7 @@ import {
   filterCounts, filterTasks, finishedOvernight, formatDuration, formatMoney, formatNumber, formatPct,
   lastMissionLabel, loadDashboard, needsYou, withEnginePhase, withQuotaUpdate, readFast, readSlow, assemble, overnightStart, parisDay, parisTimeLabel, parisToUtc, parseUsageQuotas,
   progressLabel, projectTasksLabel, routinesToday, spendWeek, spentLabel, TASK_FILTERS, taskStateLabel,
-  typo, whenLabel, NBSP, NNBSP, PROJECTS_LIMIT, ROUTINES_PROBED, RUNS_LIMIT, WORKFLOWS_LIMIT, PENDING_SLOW, slowWithQuotaUpdate,
+  typo, whenLabel, NBSP, NNBSP, PROJECTS_LIMIT, isProviderQuota, ROUTINES_PROBED, RUNS_LIMIT, WORKFLOWS_LIMIT, PENDING_SLOW, slowWithQuotaUpdate,
   type AgenticRunInput, type DashboardClient, type DashProject, type DashTask, type LifecycleInput,
   type MissionInput, type ProviderQuotaInput, type UsageQuotasInput, type WorkflowInput,
 } from "./dashboard.ts";
@@ -882,6 +882,18 @@ describe("loadDashboard", () => {
     assert.equal(data.to_validate, null);
     assert.equal(data.night, null);
     assert.equal(data.routines_today, null);
+  });
+
+  it("cible de journée inconnue ou étape de DAG mal typée : section illisible ; fournisseur WebSocket validé", async () => {
+    const { client } = fakeClient();
+    client.day = async () => dayOf([{ ...dayItem("d1", "done", "2026-10-14T02:00:00Z"), target: { nav: "inconnu" } } as unknown as DayItem]);
+    client.getProjectStatus = async () => ({ ok: true, last_workflow: workflow({ id: "w", dag: [{ description: 42 } as never] }), latest_mission: null });
+    const data = await loadDashboard(client, NOW);
+    assert.equal(data.night, null);
+    assert.deepEqual(data.projects?.items.map((p) => p.progress), [null, null]);
+    assert.equal(isProviderQuota(provider({ id: "x" })), true);
+    assert.equal(isProviderQuota(null), false);
+    assert.equal(isProviderQuota({ ...provider({ id: "x" }), windows: undefined }), false);
   });
 
   it("un run passé de running à needs_confirm entre les deux lectures n'apparaît qu'une fois, en attente", async () => {

@@ -412,6 +412,8 @@ export function App(): React.ReactElement {
     let opened = false;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
+      // Une erreur HTTP revient en JSON sans id : rien n'est ouvert.
+      if (typeof conv.id !== "string") throw new Error("création de conversation refusée");
       setConversationId(conv.id);
       setMessages([]);
       // La conversation était bien créée (200) mais la vue restait sur l'écran

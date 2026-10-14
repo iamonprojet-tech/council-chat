@@ -15,7 +15,7 @@ import type { DayTarget } from "../lib/my_day.ts";
 import type { ServerEvent } from "../lib/types.ts";
 import {
   TASK_FILTERS, assemble, filterCounts, filterTasks, formatDuration, formatMoney, progressLabel, projectTasksLabel,
-  PENDING_SLOW, readFast, readSlow, slowWithQuotaUpdate, taskStateLabel, withEnginePhase, withQuotaUpdate,
+  PENDING_SLOW, isProviderQuota, readFast, readSlow, slowWithQuotaUpdate, taskStateLabel, withEnginePhase, withQuotaUpdate,
   type CreditRow, type DashboardData, type DashProject, type DashTask, type FastReads, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
 } from "../lib/dashboard.ts";
 import { canStop, loadTaskDetail, type TaskDetail } from "../lib/dashboard_detail.ts";
@@ -95,7 +95,8 @@ function useDashboard(event: HomeEvent | null): Loaded {
       setData((d) => (d ? withEnginePhase(d, event) : d));
       return;
     }
-    // Gardé aussi dans les lectures lentes : la relecture rapide suivante ne le défait pas.
+    // Trame WebSocket validée comme une réponse REST ; gardée aussi dans les lectures lentes.
+    if (!isProviderQuota(event.provider)) return;
     if (last.slow) last.slow = slowWithQuotaUpdate(last.slow, event.provider);
     setData((d) => (d ? withQuotaUpdate(d, event.provider, Date.now()) : d));
   }, [event]);

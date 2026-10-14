@@ -364,6 +364,13 @@ describe("interface v2 : accueil en tableau de bord", () => {
       await page.waitForTimeout(1_000);
       assert.equal(await ask.inputValue(), "Relancer M. Lefèvre", "la demande n'est pas perdue");
       await page.unroute("**/api/conversations");
+      // Refus HTTP (réponse JSON sans id) : même chose, rien n'est ouvert.
+      await page.route("**/api/conversations", (route) =>
+        route.request().method() === "POST" ? route.fulfill({ status: 500, json: { error: "panne" } }) : route.fallback());
+      await ask.press("Enter");
+      await page.waitForTimeout(1_000);
+      assert.equal(await ask.inputValue(), "Relancer M. Lefèvre", "refus HTTP : la demande reste");
+      await page.unroute("**/api/conversations");
       await page.locator(".v2-side").getByRole("button", { name: /^Nouvelle demande/ }).click();
       await page.locator(".bclaude__dock textarea").first().waitFor();
       await page.waitForTimeout(500);
