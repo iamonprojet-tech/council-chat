@@ -601,12 +601,28 @@ export function creditSummary(q: UsageQuotasInput, now: number): CreditSummary {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Réponse de `/api/usage/quotas` validée ; null si erreur ou format inattendu. */
+const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const numOrNull = (v: unknown): boolean => v === null || num(v);
+const strOrNull = (v: unknown): boolean => v === null || typeof v === "string";
+const isWindow = (w: unknown): boolean => isObj(w) && typeof w.label === "string" && num(w.used_pct) && strOrNull(w.resets_at);
+const MODES = new Set(["abonnement", "cle_api", "locale"]);
+const SOURCES = new Set(["releve", "compte", "inconnu"]);
+function isProvider(p: unknown): p is ProviderQuotaInput {
+  return isObj(p) && typeof p.id === "string" && typeof p.name === "string" && MODES.has(p.mode as string)
+    && Array.isArray(p.windows) && p.windows.every(isWindow) && numOrNull(p.spent_today_usd) && numOrNull(p.spent_month_usd)
+    && SOURCES.has(p.source as string) && strOrNull(p.read_at)
+    && (p.balance === undefined || (isObj(p.balance) && num(p.balance.amount) && typeof p.balance.currency === "string"))
+    && (p.plan === undefined || typeof p.plan === "string") && (p.cap_month_usd === undefined || num(p.cap_month_usd))
+    && (p.detail === undefined || typeof p.detail === "string");
+}
+
+/** Réponse de `/api/usage/quotas` validée champ par champ ; null si erreur ou format inattendu, IA mal formées écartées. */
 export function parseUsageQuotas(raw: unknown): UsageQuotasInput | null {
   if (!isObj(raw) || raw.ok !== true || !Array.isArray(raw.providers) || !isObj(raw.today) || !isObj(raw.month)) return null;
-  const providers = raw.providers.filter((p): p is ProviderQuotaInput =>
-    isObj(p) && typeof p.id === "string" && typeof p.name === "string" && Array.isArray(p.windows));
-  return { ...(raw as unknown as UsageQuotasInput), providers };
+  const { today, month } = raw;
+  if (!num(today.spent_usd) || !numOrNull(today.limit_usd) || !num(today.limit_spent_usd)) return null;
+  if (!num(month.spent_usd) || (month.budget_usd !== undefined && !num(month.budget_usd))) return null;
+  return { ...(raw as unknown as UsageQuotasInput), providers: raw.providers.filter(isProvider) };
 }
 
 /** Événement WebSocket `quota.update` : remplace (ou ajoute) l'IA concernée. */

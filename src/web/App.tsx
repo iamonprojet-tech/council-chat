@@ -162,7 +162,8 @@ export function App(): React.ReactElement {
   const [packsEnabled, setPacksEnabled] = useState(false);
   // Interface v2 (réglage `ui.v2.enabled`), relue comme les gates ci-dessus.
   const [uiV2, setUiV2] = useState(false);
-  // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages.
+  // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages,
+  // sauf si l'utilisateur a déjà choisi où aller (écran, discussion, nouvelle demande).
   const landedRef = useRef(false);
   const inSettings = activeNav === "settings";
   useEffect(() => {
@@ -350,6 +351,7 @@ export function App(): React.ReactElement {
   // du dernier appel émis.
   const convSelectSeqRef = useRef(0);
   const handleSelectConversation = async (id: string): Promise<void> => {
+    landedRef.current = true;
     const seq = ++convSelectSeqRef.current;
     try {
       setBusy(true);
@@ -399,6 +401,7 @@ export function App(): React.ReactElement {
   };
 
   const handleCreateConversation = async (): Promise<boolean> => {
+    landedRef.current = true;
     // Heure EN TÊTE : le titre est ellipsé dans la sidebar, un suffixe (HH:MM)
     // rendait toutes les nouvelles conversations visuellement identiques.
     const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1474,7 +1477,7 @@ export function App(): React.ReactElement {
           uiV2={uiV2}
           showDay={dayEnabled}
           showPacks={packsEnabled}
-          onSelectNav={(id) => setActiveNav(id)}
+          onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}
           alertCount={alerts.length}
           conversations={conversations}
           archivedConversations={archivedConversations}

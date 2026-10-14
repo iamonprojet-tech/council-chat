@@ -361,6 +361,48 @@ describe("interface v2 : accueil en tableau de bord", () => {
     }
   });
 
+  it("courses : une demande envoyée deux fois ne crée qu'une conversation ; une discussion ouverte avant la lecture des réglages n'est pas quittée", async () => {
+    const { ctx, page } = await openHome();
+    try {
+      let posts = 0;
+      await page.route("**/api/conversations", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        posts += 1;
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        return route.fallback();
+      });
+      const ask = page.getByRole("textbox", { name: "Nouvelle demande" });
+      await ask.fill("Commander le chêne");
+      await ask.press("Enter");
+      await ask.press("Enter");
+      await page.locator(".bclaude__dock textarea").first().waitFor();
+      assert.equal(posts, 1, "une seule création");
+    } finally {
+      await ctx.close();
+    }
+    // Le labo plafonne la session à 240 requêtes par minute (fenêtre fixe ouverte par
+    // la première requête) : une minute sans requête garantit une fenêtre neuve.
+    await new Promise((resolve) => setTimeout(resolve, 61_000));
+    const slow = await harness.newPage({
+      beforeGoto: (p) => p.route("**/api/settings/features", async (route) => {
+        if (route.request().method() === "GET") await new Promise((resolve) => setTimeout(resolve, 4_000));
+        return route.fallback();
+      }),
+      readySelector: null,
+    });
+    try {
+      // L'ouverture attend le réseau au repos, réglages compris : on recharge sans l'attendre.
+      await slow.page.reload({ waitUntil: "domcontentloaded" });
+      await slow.page.locator(".bclaude__conv", { hasText: "Atelier" }).click();
+      await slow.page.waitForSelector(".bclaude--v2 .v2-tbar");
+      await slow.page.waitForTimeout(500);
+      assert.equal(await slow.page.locator(".v2h").count(), 0, "pas renvoyé sur l'accueil");
+      assert.equal(await slow.page.locator(".v2-tbar__h").textContent(), "Atelier");
+    } finally {
+      await slow.ctx.close();
+    }
+  });
+
   it("interface actuelle forcée (?ui=legacy), réglage allumé : on reste sur les discussions", async () => {
     const { ctx, page } = await harness.newPage({ path: "/?ui=legacy", readySelector: ".cc-shell" });
     try {

@@ -585,6 +585,19 @@ describe("crédits : synthèse, validation, mise à jour WebSocket", () => {
     assert.equal(parseUsageQuotas({ ...quotas(), month: [] }), null);
     const parsed = parseUsageQuotas({ ...quotas(), providers: [provider({ id: "a" }), { id: 1 }, null, { id: "b", name: "b" }] });
     assert.deepEqual(parsed?.providers.map((p) => p.id), ["a"]);
+    const win = { label: "Semaine", used_pct: 10, resets_at: null };
+    const skewed = parseUsageQuotas({ ...quotas(), providers: [
+      provider({ id: "ok", windows: [win] }),
+      { ...provider({ id: "w-null" }), windows: [null] },
+      { ...provider({ id: "w-pct" }), windows: [{ ...win, used_pct: "10" }] },
+      { ...provider({ id: "mode" }), mode: "autre" },
+      { ...provider({ id: "source" }), source: undefined },
+      { ...provider({ id: "spent" }), spent_today_usd: "0" },
+      { ...provider({ id: "balance" }), balance: { amount: "1", currency: "USD" } },
+    ] });
+    assert.deepEqual(skewed?.providers.map((p) => p.id), ["ok"]);
+    assert.equal(parseUsageQuotas({ ...quotas(), today: { spent_usd: 0.1, limit_spent_usd: 0 } }), null);
+    assert.equal(parseUsageQuotas({ ...quotas(), month: { spent_usd: "4" } }), null);
   });
 
   it("applyQuotaUpdate : remplace l'IA connue, ajoute la nouvelle, ne mute rien", () => {

@@ -182,11 +182,17 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
 
 function AskBar({ onAsk }: { onAsk: (text: string) => Promise<boolean> }): React.ReactElement {
   const [text, setText] = useState("");
+  const sending = useRef(false);
   const submit = (e: FormEvent): void => {
     e.preventDefault();
-    if (!text.trim()) return;
+    // Une seule création à la fois : un second Entrée pendant la première ne double pas la conversation.
+    if (!text.trim() || sending.current) return;
+    sending.current = true;
     // Création refusée : la demande reste dans la barre pour être relancée.
-    void onAsk(text.trim()).then((ok) => { if (ok) setText(""); });
+    void onAsk(text.trim()).then((ok) => {
+      sending.current = false;
+      if (ok) setText("");
+    });
   };
   return (
     <form className="v2h-ask" onSubmit={submit} role="search" aria-label="Nouvelle demande">
