@@ -769,9 +769,31 @@ export const RUNS_LIMIT = 50;
 export const WORKFLOWS_LIMIT = 50;
 export const ROUTINES_PROBED = 12;
 
-function listOf<T>(resp: unknown, key: string): T[] | null {
+// Schémas des réponses lues, champ par champ : un élément mal formé (version décalée) rend sa
+// source illisible plutôt que de casser l'accueil ou d'afficher un chiffre faux.
+type Check = (v: Record<string, unknown>) => boolean;
+const str = (v: unknown): v is string => typeof v === "string";
+const strs = (o: Record<string, unknown>, keys: string[]): boolean => keys.every((k) => str(o[k]));
+const isAgentic: Check = (r) => strs(r, ["id", "goal", "model", "status", "created_at", "updated_at"]) && num(r.iterations) && num(r.tool_calls);
+const isMission: Check = (m) => strs(m, ["id", "goal", "status", "conversation_id", "created_at", "updated_at"])
+  && ["phase", "project_id", "project_name", "agentic_run_id"].every((k) => strOrNull(m[k]));
+const isWorkflow: Check = (w) => strs(w, ["id", "title", "goal", "status", "created_at"]) && num(w.current_step) && num(w.cost_usd)
+  && Array.isArray(w.dag) && w.dag.every(isObj) && strOrNull(w.confirm_id) && strOrNull(w.started_at);
+const isRoutine: Check = (r) => strs(r, ["id", "name", "updatedAt"]) && typeof r.enabled === "boolean"
+  && strOrNull(r.nextRunAt) && strOrNull(r.lastRunAt) && isObj(r.action)
+  && (r.action.kind !== "council_prompt" || (Array.isArray(r.action.agents) && r.action.agents.every(str)));
+const isRoutineRun: Check = (r) => strs(r, ["id", "status", "startedAt"]);
+const isProject: Check = (p) => strs(p, ["id", "name"]);
+const isLifecycle: Check = (l) => (l.last_workflow === null || (isObj(l.last_workflow) && isWorkflow(l.last_workflow)))
+  && (l.latest_mission === null || (isObj(l.latest_mission) && str(l.latest_mission.status) && strOrNull(l.latest_mission.phase)));
+const isDayItem: Check = (i) => strs(i, ["id", "title", "status", "at"]) && isObj(i.target) && str(i.target.nav);
+const isDay: Check = (d) => d.ok === true && isObj(d.to_validate) && num(d.to_validate.total)
+  && isObj(d.today) && num(d.today.total) && Array.isArray(d.today.items) && d.today.items.every((i) => isObj(i) && isDayItem(i));
+
+/** Liste `key` de la réponse, tous ses éléments valides ; null sinon (source illisible). */
+function listOf<T>(resp: unknown, key: string, valid: Check): T[] | null {
   const list = isObj(resp) ? resp[key] : undefined;
-  return Array.isArray(list) ? (list as T[]) : null;
+  return Array.isArray(list) && list.every((v) => isObj(v) && valid(v)) ? (list as T[]) : null;
 }
 
 const settle = (p: Promise<unknown>): Promise<unknown> => p.catch(() => null);
@@ -807,7 +829,7 @@ export async function readFast(client: DashboardClient): Promise<FastReads> {
 }
 
 const routineListOf = (routines: unknown): Routine[] | null =>
-  isObj(routines) && routines.ok === true ? listOf<Routine>(routines, "routines") : null;
+  isObj(routines) && routines.ok === true ? listOf<Routine>(routines, "routines", isRoutine) : null;
 
 /** Deux vagues : listes, puis exécutions des routines et état des projets affichés. */
 export async function readSlow(client: DashboardClient, timeoutMs = SLOW_TIMEOUT_MS): Promise<SlowReads> {
@@ -823,12 +845,12 @@ export async function readSlow(client: DashboardClient, timeoutMs = SLOW_TIMEOUT
   const probed = [...(routineListOf(routines) ?? [])]
     .sort((a, b) => (b.lastRunAt ?? b.updatedAt).localeCompare(a.lastRunAt ?? a.updatedAt))
     .slice(0, ROUTINES_PROBED);
-  const shown = (listOf<ProjectInput>(projects, "projects") ?? []).slice(0, PROJECTS_LIMIT);
+  const shown = (listOf<ProjectInput>(projects, "projects", isProject) ?? []).slice(0, PROJECTS_LIMIT);
   const [routineRuns, statuses] = await Promise.all([
-    Promise.all(probed.map(async (routine) => ({ routine, runs: listOf<RoutineRun>(await settle(client.routines.runs(routine.id)), "runs") }))),
+    Promise.all(probed.map(async (routine) => ({ routine, runs: listOf<RoutineRun>(await settle(client.routines.runs(routine.id)), "runs", isRoutineRun) }))),
     Promise.all(shown.map(async (p) => {
       const s = await settle(client.getProjectStatus(p.id));
-      return [p.id, isObj(s) && s.ok === true ? (s as unknown as LifecycleInput) : null] as const;
+      return [p.id, isObj(s) && s.ok === true && isLifecycle(s) ? (s as unknown as LifecycleInput) : null] as const;
     })),
   ]);
   return { routines, routineRuns, projects, lifecycles: new Map(statuses), quotas, day, costs };
@@ -848,16 +870,16 @@ export function slowWithQuotaUpdate(slow: SlowReads, provider: ProviderQuotaInpu
 /** Assemble l'accueil. Une source en échec rend sa section `null` (ou la marque incomplète), jamais une valeur inventée. */
 export function assemble(fast: FastReads, slow: SlowReads, now: number): DashboardData {
   const routineList = routineListOf(slow.routines);
-  const projectList = listOf<ProjectInput>(slow.projects, "projects");
+  const projectList = listOf<ProjectInput>(slow.projects, "projects", isProject);
   const workflowProjects = new Map<string, { id: string; name: string }>();
   for (const p of (projectList ?? []).slice(0, PROJECTS_LIMIT)) {
     const wf = slow.lifecycles.get(p.id)?.last_workflow;
     if (wf) workflowProjects.set(wf.id, { id: p.id, name: p.name });
   }
 
-  const agentic = [listOf<AgenticRunInput>(fast.running, "runs"), listOf<AgenticRunInput>(fast.confirm, "runs")];
-  const missionList = listOf<MissionInput>(fast.missions, "runs");
-  const workflowList = listOf<WorkflowInput>(fast.workflows, "workflows");
+  const agentic = [listOf<AgenticRunInput>(fast.running, "runs", isAgentic), listOf<AgenticRunInput>(fast.confirm, "runs", isAgentic)];
+  const missionList = listOf<MissionInput>(fast.missions, "runs", isMission);
+  const workflowList = listOf<WorkflowInput>(fast.workflows, "workflows", isWorkflow);
   // Une liste lue jusqu'à son plafond peut être tronquée (les workflows sont lus tous statuts confondus).
   const partial = (list: unknown[] | null, limit: number): boolean => list === null || list.length >= limit;
   const missing: TaskSourceId[] = [];
@@ -882,7 +904,7 @@ export function assemble(fast: FastReads, slow: SlowReads, now: number): Dashboa
     : null;
 
   const q = parseUsageQuotas(slow.quotas);
-  const day = isObj(slow.day) && slow.day.ok === true ? (slow.day as unknown as Day) : null;
+  const day = isObj(slow.day) && isDay(slow.day) ? (slow.day as unknown as Day) : null;
   return {
     tasks,
     // Compteurs des projets seulement sur une liste complète ; une routine n'a pas de projet.

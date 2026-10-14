@@ -864,6 +864,26 @@ describe("loadDashboard", () => {
     assert.ok(slow.quotas);
   });
 
+  it("éléments mal formés (version décalée) : la source est dite illisible, l'accueil ne casse pas", async () => {
+    const { client } = fakeClient({
+      workflows: async () => ({ ok: true, workflows: [workflow({ id: "w1" }), { status: "running" }] }),
+      activeEngineRuns: async () => ({ ok: true, runs: [{ id: "m1" }] }),
+      listProjects: async () => ({ projects: [{ id: "p1" }] }),
+      getProjectStatus: async () => ({ ok: true, last_workflow: { id: "w" }, latest_mission: null }),
+      day: async () => ({ ok: true, to_validate: { total: "2" }, today: { items: [], total: 0 } }),
+    });
+    client.listProjects = async () => ({ projects: [{ id: "p1", name: "P" }] });
+    client.getProjectStatus = async () => ({ ok: true, last_workflow: { id: "w" }, latest_mission: null });
+    client.day = async () => ({ ok: true, to_validate: { total: "2" }, today: { items: [], total: 0 } });
+    client.routines.list = async () => ({ ok: true, enabled: true, routines: [{ id: "r" }] });
+    const data = await loadDashboard(client, NOW);
+    assert.deepEqual(data.tasks?.missing, ["missions", "workflows", "routines"]);
+    assert.deepEqual(data.projects?.items.map((p) => p.progress), [null]);
+    assert.equal(data.to_validate, null);
+    assert.equal(data.night, null);
+    assert.equal(data.routines_today, null);
+  });
+
   it("un run passé de running à needs_confirm entre les deux lectures n'apparaît qu'une fois, en attente", async () => {
     const { client } = fakeClient({
       agenticRuns: async (q: { status: string }) => ({ ok: true, runs: [agentic({ id: "a1", status: q.status })] }),

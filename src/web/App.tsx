@@ -408,6 +408,8 @@ export function App(): React.ReactElement {
     const title = currentProject
       ? `Conseil ${hhmm} — ${currentProject.name}`
       : `Conseil ${hhmm}`;
+    // Vrai dès que la conversation existe et s'affiche, même si une étape suivante échoue.
+    let opened = false;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       setConversationId(conv.id);
@@ -417,6 +419,7 @@ export function App(): React.ReactElement {
       // « dossier autorisé » (audit UI 2026-08-10, P0 #3). On bascule sur
       // Discussions et on redonne le focus au composer.
       setActiveNav("chats");
+      opened = true;
       setDrawer(null);
       if (currentProject?.root_path) {
         await api.setContext(conv.id, currentProject.root_path);
@@ -430,7 +433,7 @@ export function App(): React.ReactElement {
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
-      return false;
+      return opened;
     }
   };
 
