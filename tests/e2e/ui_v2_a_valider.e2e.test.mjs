@@ -82,9 +82,9 @@ const missionRun = (confirm) => ({
   legacy_plan_upgrade_available: false, created_at: ago(130 * MIN),
 });
 const BROKER_TEXT = "Le cache n’expire jamais : un changement de taux au 1er janvier ne serait pris en compte qu’au redémarrage.";
-const brokerEffect = () => ({
+const brokerEffect = (version = 3) => ({
   id: "va-fx", kind: "github_pr_comment", status: "proposee", status_reason: null, simulation: false, created_at: ago(8 * MIN), expires_at: ahead(12 * 60 * MIN),
-  render_version: 3, envelope_hash: "f00dfeed".repeat(8), compte: "lea-fontaine", empreinte: "F00D-FEED", revalidation: "compatible",
+  render_version: version, envelope_hash: "f00dfeed".repeat(8), compte: "lea-fontaine", empreinte: "F00D-FEED", revalidation: "compatible",
   apercu: {
     quoi: "Commenter la PR #412 du dépôt vallaud/facturation-api", depot: "vallaud/facturation-api", visibilite: "private", public: false,
     notifies: ["auteur de la PR", "abonnés de la PR", "@mbertin"], combien: `1 commentaire, ${[...BROKER_TEXT].length} caractères`,
@@ -146,7 +146,8 @@ async function mockSources(page, sent, opts = {}) {
       return json(route, { ok: true, csrf: "c".repeat(64), effects: sent.brokerGone ? [] : [{ id: "va-fx", kind: "github_pr_comment", status: "proposee",
         simulation: false, created_at: ago(8 * MIN), expires_at: ahead(12 * 60 * MIN), quoi: "Commenter la PR #412 du dépôt vallaud/facturation-api" }] });
     }
-    if (path === "/api/broker/effects/va-fx") return json(route, { ok: true, csrf: "c".repeat(64), effect: brokerEffect() });
+    // Après le conflit, l'aperçu relu porte une nouvelle version de rendu.
+    if (path === "/api/broker/effects/va-fx") return json(route, { ok: true, csrf: "c".repeat(64), effect: brokerEffect(sent.broker.length > 0 ? 4 : 3) });
     if (path === "/api/broker/effects/va-fx/edit") {
       sent.edit.push(body);
       return json(route, { ok: true, effect_id: "va-fx", status: "proposee" });
@@ -340,7 +341,7 @@ describe("interface v2, À valider", () => {
       await primary(page).click();
       await row(page, "PR #412").waitFor({ state: "detached" });
       const decision = { decision: "approved", shown_envelope_hash: "f00dfeed".repeat(8), render_version: 3, csrf: "c".repeat(64) };
-      assert.deepEqual(sent.broker, [decision, decision]);
+      assert.deepEqual(sent.broker, [decision, { ...decision, render_version: 4 }], "le second clic porte l'aperçu relu");
     } finally {
       await ctx.close();
     }

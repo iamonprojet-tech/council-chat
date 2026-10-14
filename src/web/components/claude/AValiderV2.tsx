@@ -94,7 +94,10 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
   }
   if (d.kind === "broker") {
     const r = await postJson(`/api/broker/effects/${id}/decision`, brokerDecisionBody(d.effect, decision));
-    return r.status === 200 ? ok : { done: false, error: brokerError(r.body, r.status), detail: null };
+    if (r.status === 200) return ok;
+    // Empreinte ou version de rendu changée : l'aperçu courant est relu avant tout nouveau clic.
+    const b = r.body as { error?: unknown } | null;
+    return { done: false, error: brokerError(r.body, r.status), detail: b && b.error === "conflit" ? await loadDetail(item, []) : null };
   }
   if (d.kind === "engine_plan") {
     const r = await postJson(`/api/engine/runs/${id}/approve-plan`, planDecisionBody(d.run, decision));
