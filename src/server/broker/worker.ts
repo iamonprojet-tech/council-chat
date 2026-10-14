@@ -143,7 +143,11 @@ async function drive(x: Exec): Promise<void> {
   }
   // §3.5, décision Q13 : la cible relue après tout envoi qui a pu produire l'effet (succès ou résultat incertain, constat Codex P2)
   // détecte un changement pendant la fenêtre résiduelle, sans l'empêcher ; l'état reste celui du résultat, rien n'est rejoué.
-  const post = await kind.postCheck(payload, target, reads).catch(() => "inconnu" as const);
+  recordPostCheck(x, await kind.postCheck(payload, target, reads).catch(() => "inconnu" as const));
+}
+
+/** Résultat du contrôle après envoi : enregistré, et en cas de divergence audit et alerte sans texte (§3.5). */
+function recordPostCheck(x: Exec, post: "conforme" | "divergence" | "inconnu"): void {
   tx((now) => {
     db.prepare("UPDATE broker_executions SET post_check_json = ? WHERE id = ?").run(JSON.stringify({ result: post, at: now.toISOString() }), x.id);
     if (post === "divergence") insertAuditEvent("broker.execution.post_check_mismatch", "broker", { execution_id: x.id, effect_id: x.effect_id });
@@ -173,7 +177,7 @@ export function onHalt(): void {
   tx(() => { insertAuditEvent("broker.epoch_bumped", "broker", { revocation_epoch: ep.bumpRevocationEpoch(), reason: "halt" }); });
 }
 
-type Stuck = Exec & { state: ExecutionState; call_started_at: string; evidence_json: string | null };
+type Stuck = Exec & { state: ExecutionState; worker_id: string; call_started_at: string; evidence_json: string | null };
 /** Reprise (§3.2) au démarrage et à chaque tic, sans jamais créer d'appel. Réservation au bail échu : aucun appel n'est parti (le
  *  feu vert l'aurait écrit) → à trancher. Appel sans issue depuis `GONE_MS` (il ne peut plus aboutir) → résultat de la réponse
  *  conservée, sinon incertaine. Incertaine → réconciliation B6 chez GitHub ; présence lue inconnue → nouvel essai au tic suivant. */
@@ -204,7 +208,25 @@ async function recover(): Promise<void> {
     } catch { /* gate coupée ou lecture impossible : nouvel essai au tic suivant */ }
     if (seen.kind === "present_avec_preuve") move(x, "incertaine", "reconciliee_presente", "executee",
       seen.attribution === "tiers" ? "deja_fait_par_un_tiers" : null, { external_ref_json: JSON.stringify(seen.ref) }, false);
-    else if (seen.kind === "absence_observee") move(x, "incertaine", "reconciliee_absente", "a_trancher", "reponse_perdue", {}, false);
+    // Constat Codex P2 : l'absence n'est figée que si plus aucun chemin d'envoi de la tentative ne peut aboutir ; sinon nouvel
+    // essai au passage suivant, où un succès tardif sera constaté présent.
+    else if (seen.kind === "absence_observee" && stopped(x) && !deps.writeRunning()) {
+      move(x, "incertaine", "reconciliee_absente", "a_trancher", "reponse_perdue", {}, false);
+    }
+  }
+  // Contrôle après envoi manquant (constat Codex P2) : tentative qui a pu produire l'effet, au chemin d'envoi arrêté (crash après
+  // B5a, succès réconcilié, résultat incertain), jamais contrôlée. Lecture seule : aucun POST n'est réémis.
+  const unchecked = db.prepare(`SELECT * FROM broker_executions WHERE call_started_at IS NOT NULL AND post_check_json IS NULL
+    AND state IN ('confirmee', 'reconciliee_presente', 'incertaine')`).all() as unknown as Stuck[];
+  for (const x of read === null ? [] : unchecked.filter(stopped)) {
+    const e = loadEffect(x.effect_id);
+    let post: "conforme" | "divergence" | "inconnu" = "inconnu";
+    try {
+      const kind = kindFor(e.kind);
+      post = await kind.postCheck(kind.parsePayload(JSON.parse(e.payload_json)), JSON.parse(e.target_json) as Obj,
+        reader((path) => kind.reads.some((re) => re.test(path)), read!.value));
+    } catch { /* gate coupée ou lecture impossible : résultat inconnu, comme au contrôle après un envoi */ }
+    recordPostCheck(x, post);
   }
 }
 
@@ -216,16 +238,17 @@ async function driving(x: Exec): Promise<void> {
 const alive = (pid: number): boolean => {
   try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code !== "ESRCH"; }
 };
-/** « Refaire » (constat Codex P1) : aucune tentative précédente ne peut plus envoyer. Tentative de ce processus : aucun passage en
- *  cours ; d'un autre worker : son processus a disparu (suspendu = vivant) ; et aucun `gh api` d'écriture orphelin. */
+/** Chemin d'envoi d'une tentative arrêté : de ce processus, aucun passage en cours ; d'un autre worker, son processus a disparu
+ *  (suspendu = vivant ; identifiant sans pid = jamais prouvé). */
+function stopped(r: { id: string; worker_id: string }): boolean {
+  if (r.worker_id === WORKER_ID) return !inFlight.has(r.id);
+  const pid = Number(/^wkr_(\d+)_/.exec(r.worker_id)?.[1]);
+  return Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && !alive(pid);
+}
+/** « Refaire » (constat Codex P1) : aucune tentative précédente ne peut plus envoyer, et aucun `gh api` d'écriture orphelin. */
 export function attemptsStopped(effectId: string): boolean {
   const rows = db.prepare("SELECT id, worker_id FROM broker_executions WHERE effect_id = ?").all(effectId) as Array<{ id: string; worker_id: string }>;
-  for (const r of rows) {
-    if (r.worker_id === WORKER_ID) { if (inFlight.has(r.id)) return false; continue; }
-    const pid = Number(/^wkr_(\d+)_/.exec(r.worker_id)?.[1]);
-    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid || alive(pid)) return false;
-  }
-  return !deps.writeRunning();
+  return rows.every(stopped) && !deps.writeRunning();
 }
 setAttemptsStopped(attemptsStopped);
 

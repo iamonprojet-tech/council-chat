@@ -46,6 +46,8 @@ const child = (stop: string) => track(spawn(process.execPath, [join(import.meta.
   { env: { ...process.env, BROKER_CHILD: JSON.stringify({ file, stop, clock }) }, stdio: "inherit" }));
 function track<C extends ReturnType<typeof spawn>>(c: C): C { children.push(c); return c; }
 const exited = (c: ReturnType<typeof child>) => new Promise((r) => c.on("exit", (code, signal) => r(signal ?? code)));
+const checked = (id: string) => (db.prepare("SELECT json_extract(post_check_json, '$.result') AS r FROM broker_executions WHERE effect_id = ? ORDER BY seq DESC LIMIT 1")
+  .get(id) as { r: string | null }).r;
 const refusal = (code: string) => (e: unknown) => e instanceof b.BrokerRefusal && e.code === code;
 
 it("T-CRASH : worker tué à chaque point, reprise sans nouvel appel, « Refaire » par un nouvel accord bloqué 150 s, un POST au plus", async () => {
@@ -134,19 +136,40 @@ const paused = async (stop: string) => {
   return { c, done };
 };
 
-it("constat Codex P1 : « Refaire » refusé tant que l'ancien worker peut encore envoyer (suspendu après son feu vert)", async () => {
+it("constat Codex P1 : « Refaire » refusé tant que l'ancien worker peut encore envoyer (suspendu, bail repris)", async () => {
+  const id = await approved();
+  const { c, done } = await paused("pause");
+  clock += 61_000;
+  await w.tick(); // bail échu : réservation reprise, effet à trancher
+  assert.deepEqual([execution(id), effect(id)], ["echec_sans_effet", "a_trancher"]);
+  clock += 90_000;
+  assert.throws(() => decide(id), refusal("conflit")); // 151 s, mais l'ancien worker vit encore
+  c.kill("SIGCONT");
+  assert.equal(await done, 0);
+  decide(id); // processus disparu : « Refaire » permis
+  await w.tick();
+  assert.deepEqual([effect(id), posts()], ["executee", 1]);
+});
+
+it("constat Codex P2 : absence jamais figée tant qu'un envoi peut aboutir ; succès tardif réconcilié, contrôle après envoi repris", async () => {
   const id = await approved();
   const { c, done } = await paused("pause_post");
   clock += 151_000;
-  await w.tick(); // appel parti sans issue depuis 151 s : incertaine, puis absence constatée chez GitHub
-  assert.deepEqual([execution(id), effect(id)], ["reconciliee_absente", "a_trancher"]);
-  assert.throws(() => decide(id), refusal("conflit")); // l'ancien worker vit encore : son POST peut partir
+  await w.tick(); // appel parti sans issue : incertaine ; absence constatée mais l'ancien worker vit, rien de figé
+  assert.deepEqual([execution(id), effect(id)], ["incertaine", "incertaine"]);
+  assert.throws(() => decide(id), refusal("conflit"));
   c.kill("SIGCONT");
-  assert.equal(await done, 0);
-  assert.equal(posts(), 1);
-  decide(id); // processus disparu : « Refaire » permis, la revalidation constate l'effet déjà présent
+  assert.equal(await done, 0); // son POST est parti, sa réponse n'est plus enregistrable
   await w.tick();
-  assert.deepEqual([effect(id), posts()], ["executee", 1]);
+  assert.deepEqual([execution(id), effect(id), posts(), checked(id)], ["reconciliee_presente", "executee", 1, "conforme"]);
+});
+
+it("constat Codex P2 : worker tué après B5a → succès confirmé à la reprise et contrôle après envoi effectué", async () => {
+  const id = await approved();
+  assert.equal(await exited(child("apres_b5a")), "SIGKILL");
+  clock += 151_000;
+  await w.tick();
+  assert.deepEqual([execution(id), effect(id), posts(), checked(id)], ["confirmee", "executee", 1, "conforme"]);
 });
 
 it("constat Codex P1 : halt constaté par un autre processus alors que l'accord est déjà réservé → époque, rien ne part après sa levée", async () => {

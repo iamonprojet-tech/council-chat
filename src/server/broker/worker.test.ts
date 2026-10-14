@@ -41,7 +41,7 @@ async function transport(r: Req): Promise<TransportResponse> { // faux GitHub : 
 const notified: string[] = [];
 b._setBrokerDepsForTest({ now: () => new Date(clock), masterKey: () => Buffer.alloc(32, 7), read: { get: (path) => transport({ token: "tr", method: "GET", path }) },
   account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }) });
-w.setWorkerDeps({ transport, notify: (n) => notified.push(n.tag),
+w.setWorkerDeps({ transport, notify: (n) => notified.push(n.tag), writeRunning: () => false, // aucun `gh` réel ici
   credential: (k) => ({ value: `t${k[0]}`, credential_id: `cred_${k[0]}`, version: k === "write" ? gh.version : 1 }) });
 ep.ensureInstanceId();
 for (const key of ["broker.enabled", "broker.kind.github.pr_comment.enabled"]) setSetting(key, "1");
