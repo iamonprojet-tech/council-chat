@@ -456,19 +456,44 @@ describe("interface v2", () => {
       assert.equal(await page.locator(".v2-me__txt span").textContent(), "Chantier Garnier");
 
       await page.locator(".v2-foot__gear").click();
-      await setFeature(page, "ui.v2.enabled", false);
-      v2On = false;
-      // Première relecture des réglages rejetée (plafond de requêtes) : l'écran
-      // doit quand même suivre le réglage, par une nouvelle lecture.
-      let rejected = 0;
-      await page.route("**/api/settings/features", (route) => {
-        if (route.request().method() !== "GET" || rejected > 0) return route.continue();
-        rejected += 1;
-        return route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ ok: false, error: "trop de requêtes" }) });
+      await page.getByRole("heading", { name: "Réglages" }).first().waitFor();
+      // Lectures des réglages (GET) : la première (en quittant Réglages, encore
+      // allumé) est retenue 8 s, donc périmée à son arrivée ; la première après
+      // l'extinction est refusée (plafond de requêtes), la suivante passe.
+      // L'écran doit suivre le réglage malgré le refus, et ignorer la réponse périmée.
+      let delayed = false;
+      let turnedOff = false;
+      let rejected = false;
+      let staleDelivered = false;
+      await page.route("**/api/settings/features", async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        if (!delayed) {
+          delayed = true;
+          const response = await route.fetch();
+          await new Promise((resolve) => setTimeout(resolve, 8_000));
+          await route.fulfill({ response }).catch(() => undefined);
+          staleDelivered = true;
+          return undefined;
+        }
+        if (turnedOff && !rejected) {
+          rejected = true;
+          return route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ ok: false, error: "trop de requêtes" }) });
+        }
+        return route.continue();
       });
+      await space(page, "Accueil").click();
+      await page.waitForTimeout(200);
+      await page.locator(".v2-foot__gear").click();
+      await setFeature(page, "ui.v2.enabled", false);
+      turnedOff = true;
+      v2On = false;
       await page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
       await page.waitForSelector(".bclaude--v2", { state: "detached", timeout: 15_000 });
-      assert.equal(rejected, 1, "la première relecture a bien été rejetée");
+      for (let i = 0; i < 100 && !staleDelivered; i += 1) await page.waitForTimeout(100);
+      assert.ok(staleDelivered, "la réponse périmée a bien été livrée");
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator(".bclaude--v2").count(), 0, "réponse périmée ignorée");
+      assert.ok(rejected, "lecture refusée puis réessayée");
       await page.locator(".bclaude__dock textarea").first().waitFor();
       await page.getByRole("button", { name: "Discussions", exact: true }).waitFor();
     } finally {

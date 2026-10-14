@@ -170,6 +170,8 @@ export function App(): React.ReactElement {
       if (!stopped) retry = setTimeout(read, 5_000);
     };
     const read = (): void => void api.features.list().then((r) => {
+      // Réponse d'une lecture devenue périmée (retour dans Réglages entre-temps).
+      if (stopped) return;
       if (!r.ok) return again();
       const day = r.features.some((f) => f.key === "day.screen.enabled" && f.enabled);
       setDayEnabled(day);
