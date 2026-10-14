@@ -28,6 +28,7 @@ import {
   listKnownServers,
 } from "../mcp/gateway/gateway.ts";
 import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
+import { externalWriteRefusal } from "../broker/last_point.ts";
 
 /** Intégrations routées via integrations/service.ts (pas via la gateway MCP). */
 export const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set([
@@ -117,6 +118,9 @@ export function authorizeToolDispatch(
       result: { ok: false, terminal: true, error: "registry server mismatch" },
     };
   }
+  // Spec 025 §5.4 : écriture directe hors courtier refusée avant toute preuve de confirmation (reçu non consommé).
+  const lastPoint = externalWriteRefusal(entry.server_id, tool_id, "workflows.dispatch", ctx.origin);
+  if (lastPoint) return { ok: false, result: { ok: false, terminal: true, error: lastPoint } };
   const policy = policyVerdict({ user_id: ctx.user_id, agent_id: "internal-agent" }, tool_id);
   if (!policy.allow) {
     return {

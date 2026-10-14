@@ -47,6 +47,7 @@ import { SkillsLocalAdapter } from "./adapters/skills_local.ts";
 import { BrokerAdapter } from "./adapters/broker.ts";
 import { GithubReadAdapter } from "./adapters/github_read.ts";
 import { runInGatewayCallContext } from "./call_context.ts";
+import { externalWriteRefusal } from "../../broker/last_point.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
 import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/callable.ts";
 import { listMcpExternalServers, listReadyMcpExternalServerIds, toMcpExternalServerId } from "../external/registry_table.ts";
@@ -427,6 +428,9 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     auditComplete(req, r, Date.now() - t0);
     return finish({ status: 403, body: r });
   }
+  // Spec 025 §5.4 : refus avant toute connexion inutile, revérifié après la connexion juste avant l'appel.
+  const beforeConnect = lastPointDenied(req, serverName, "gateway.adapter", t0);
+  if (beforeConnect) return finish(beforeConnect);
 
   // Dispatch effective. Aucun fallback : si l'adapter retourne une erreur,
   // on remonte 502, jamais un autre chemin d'exécution.
@@ -451,6 +455,9 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   const callArgs = req.server === "ask_human"
     ? { ...req.args, conversation_id: req.conversationId }
     : req.args;
+  // Dernier point (constat Codex P2) : le réglage a pu changer pendant `connect()` ; aucun `await` d'ici à `adapter.call`.
+  const lastPoint = lastPointDenied(req, serverName, "gateway.adapter", t0);
+  if (lastPoint) return finish(lastPoint);
   let result: ToolCallResult;
   effectStarted = true;
   try {
@@ -473,6 +480,15 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   };
   auditComplete(req, { ok: result.ok, error: result.error }, Date.now() - t0);
   return finish({ status: result.ok ? 200 : 502, body: r });
+}
+
+/** Spec 025 §5.4 : dernier point avant l'appel sortant, après toutes les gardes ; refus audité, aucun effet. */
+function lastPointDenied(req: ToolCallRequest, server: string, boundary: string, t0: number): CallToolDecision | null {
+  const error = externalWriteRefusal(server, req.tool, boundary, req.origin);
+  if (!error) return null;
+  const r = { ok: false, error, server: req.server, tool: req.tool };
+  auditComplete(req, r, Date.now() - t0);
+  return { status: 403, body: r };
 }
 
 async function callExternalMcpTool(
@@ -525,6 +541,8 @@ async function callExternalMcpTool(
     return { status: 403, body: r };
   }
 
+  const lastPoint = lastPointDenied(req, serverName, "gateway.mcp_external", t0);
+  if (lastPoint) return lastPoint;
   const result = await dispatchToMcpExternal(req.tool, req.args, {
     server_id: serverName,
     conversationId: req.conversationId,

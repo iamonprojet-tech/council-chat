@@ -5,6 +5,7 @@ import { getMcpExternalServer } from "./registry_table.ts";
 import { getEntry } from "../gateway/tools_registry.ts";
 import type { ToolCallResult } from "../gateway/types.ts";
 import { allowExternalMcpDispatch } from "./callable.ts";
+import { externalWriteRefusal } from "../../broker/last_point.ts";
 
 export type RecordedMcpExternalDispatch = {
   tool_id: string;
@@ -95,6 +96,9 @@ export async function dispatchToMcpExternal(
     if (!conn.ok) return { ok: false, error: `connect failed: ${conn.error ?? "unknown"}` };
     const rawName = rawToolNameFromRegistryId(serverId, tool_id);
     if (!rawName) return { ok: false, error: `empty external MCP tool name: ${tool_id}` };
+    // Spec 025 §5.4 : dernier point après le jeton et la connexion (le réglage a pu changer depuis la gateway).
+    const lastPoint = externalWriteRefusal(serverId, tool_id, "mcp_external.dispatch");
+    if (lastPoint) return { ok: false, error: lastPoint };
     ctx.onEffectStarted?.();
     const result = await client.call_tool(rawName, args);
     return { ok: true, data: result };

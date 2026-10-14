@@ -195,6 +195,11 @@ const PER_TOOL_READ_ONLY: ReadonlySet<string> = new Set(
   Object.keys(PER_TOOL_REQUIRES_CONFIRM).filter((k) => PER_TOOL_REQUIRES_CONFIRM[k] === false),
 );
 
+/** Capacités ajoutées par le serveur à un outil intégré ; source unique du bootstrap et de la matrice `broker/paths.test.ts`. */
+export function builtinToolExtraCapabilities(sid: string, tool: string): Array<"external_write" | "monetary" | "irreversible" | "effect_proposal"> {
+  return PER_TOOL_READ_ONLY.has(tool) ? [] : [...(SERVER_EXTRA_CAPABILITIES[sid] ?? [])];
+}
+
 // Hardening UX 28-mai post-test live council — Bibi a tapé "quel est mon
 // dernier mail" et tous les LLMs ont proposé un workflow gmail.GMAIL_FETCH_EMAILS
 // qui restait en pending_approval (parce que server gmail = risk=high force
@@ -310,7 +315,6 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
     const policy = bootstrapServerPolicy(sid);
     const serverRequiresConfirm = policy.requiresConfirm;
     const installStatus = policy.initialInstallStatus;
-    const serverExtraCaps = policy.extraCapabilities;
     for (const tool of adapter.listTools()) {
       // tool.name peut être "tavily.search" déjà ou juste "search" — on
       // garde tel quel pour rester fidèle au listing de l'adapter.
@@ -321,7 +325,7 @@ export function bootstrapToolsRegistry(): { count: number; servers: McpServerId[
         ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
         : undefined;
       const requiresConfirm = perToolConfirm !== undefined ? perToolConfirm : serverRequiresConfirm;
-      const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
+      const extraCaps = builtinToolExtraCapabilities(sid, tool.name);
       // UX 28-mai — risk override per-tool : reads gmail/github en "low" pour
       // auto-approve sans clic Bibi.
       const toolRisk = PER_TOOL_RISK_OVERRIDE[tool.name] ?? risk;
@@ -374,14 +378,13 @@ async function asyncRefreshAdaptersFromLive(): Promise<void> {
       const risk = SERVER_RISK[sid] ?? "low";
       const tags = SERVER_TAGS[sid] ?? [];
       const serverRequiresConfirm = policy.requiresConfirm;
-      const serverExtraCaps = policy.extraCapabilities;
       for (const tool of liveTools) {
         const baseCaps: Array<"credential_required"> = tool.requiredScopes.length > 0 ? ["credential_required"] : [];
         const perToolConfirm = Object.prototype.hasOwnProperty.call(PER_TOOL_REQUIRES_CONFIRM, tool.name)
           ? PER_TOOL_REQUIRES_CONFIRM[tool.name]
           : undefined;
         const requiresConfirm = perToolConfirm !== undefined ? perToolConfirm : serverRequiresConfirm;
-        const extraCaps = PER_TOOL_READ_ONLY.has(tool.name) ? [] : serverExtraCaps;
+        const extraCaps = builtinToolExtraCapabilities(sid, tool.name);
         const toolRisk = PER_TOOL_RISK_OVERRIDE[tool.name] ?? risk;
         upsertEntry({
           tool_id: tool.name,

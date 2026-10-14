@@ -21,6 +21,7 @@ import {
 import * as slack from "./clients/slack.ts";
 import * as telegram from "./clients/telegram.ts";
 import * as pennylane from "./clients/pennylane.ts";
+import { externalWriteRefusal } from "../broker/last_point.ts";
 
 export interface IntegrationStatus {
   spec: IntegrationSpec;
@@ -165,6 +166,10 @@ export async function invokeTool(
   if (spec.status !== "live") {
     return { ok: false, error: `integration status=${spec.status}` };
   }
+  // Spec 025 §5.4 : dernier point avant le client du fournisseur (identifiant du registre : `<intégration>.<outil>`).
+  const toolId = input.tool_name.includes(".") ? input.tool_name : `${input.spec_id}.${input.tool_name}`;
+  const lastPoint = externalWriteRefusal(input.spec_id, toolId, "integrations.invoke");
+  if (lastPoint) return { ok: false, error: lastPoint };
 
   try {
     if (input.spec_id === "slack") {
