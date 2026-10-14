@@ -10,11 +10,23 @@ import { after, before, describe, it } from "node:test";
 import { startHarness } from "./harness.mjs";
 
 let harness;
+let suiteStart = 0;
 
 before(async () => {
   harness = await startHarness({ port: 8895, fixtureConnector: true });
   seed();
+  suiteStart = Date.now();
 }, { timeout: 120_000 });
+
+/**
+ * Le labo plafonne à 240 requêtes par minute et par session, en fenêtre fixe
+ * ouverte par la première requête (au plus tôt `suiteStart`). Ce fichier
+ * frôle ce plafond : le dernier test attend qu'une fenêtre neuve s'ouvre.
+ */
+async function freshRateWindow() {
+  const wait = suiteStart + 62_000 - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+}
 
 after(async () => {
   if (harness) await harness.close();
@@ -431,6 +443,7 @@ describe("interface v2", () => {
   });
 
   it("projet courant au pied ; réglage éteint depuis Réglages, retour à l'interface actuelle sans écran vide", async () => {
+    await freshRateWindow();
     const { ctx, page } = await openV2();
     try {
       const project = await api(page, "POST", "/api/projects", { name: "Chantier Garnier", rootPath: null });
@@ -454,8 +467,7 @@ describe("interface v2", () => {
         return route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ ok: false, error: "trop de requêtes" }) });
       });
       await page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
-      // Fenêtre fixe de 60 s côté serveur : la relecture aboutit au plus tard à la suivante.
-      await page.waitForSelector(".bclaude--v2", { state: "detached", timeout: 75_000 });
+      await page.waitForSelector(".bclaude--v2", { state: "detached", timeout: 15_000 });
       assert.equal(rejected, 1, "la première relecture a bien été rejetée");
       await page.locator(".bclaude__dock textarea").first().waitFor();
       await page.getByRole("button", { name: "Discussions", exact: true }).waitFor();
