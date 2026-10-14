@@ -78,7 +78,16 @@ function useDashboard(event: HomeEvent | null): Loaded {
       show();
     };
     reloadRef.current = () => void run(true);
-    void run(Date.now() - last.slowAt >= FAST_MS * SLOW_EVERY);
+    const fresh = Date.now() - last.slowAt >= FAST_MS * SLOW_EVERY;
+    void run(fresh);
+    // Retour sur l'accueil avec des lectures lentes récentes : la journée (demandes à valider)
+    // est relue tout de suite, comme le fait la barre latérale.
+    if (!fresh && last.slow) {
+      void api.day().catch(() => null).then((day) => {
+        if (last.slow && day !== null) last.slow = { ...last.slow, day };
+        show();
+      });
+    }
     const timer = setInterval(() => {
       tick += 1;
       void run(tick % SLOW_EVERY === 0);

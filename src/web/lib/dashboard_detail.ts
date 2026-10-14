@@ -34,7 +34,8 @@ const STEP_VERB: Record<string, string> = { done: "terminée", skipped: "sautée
 export function workflowDetail(raw: unknown): TaskDetail | null {
   const body = okBody(raw);
   const wf = body && isObj(body.workflow) ? body.workflow : null;
-  if (!wf || !Array.isArray(wf.dag) || !Array.isArray(body!.steps) || !all(wf.dag, isDagEntry) || !all(body!.steps, isStepRow)) return null;
+  if (!wf || !str(wf.status) || typeof wf.current_step !== "number" || !Array.isArray(wf.dag) || !Array.isArray(body!.steps)
+    || !all(wf.dag, isDagEntry) || !all(body!.steps, isStepRow)) return null;
   const rows = new Map((body!.steps as StepRow[]).map((r) => [r.step_index, r]));
   const live = wf.status === "running" || wf.status === "paused";
   const dag = wf.dag as Array<{ index?: number; description?: string; tool_id?: string }>;
@@ -82,7 +83,8 @@ export function agenticDetail(raw: unknown): TaskDetail | null {
 export function missionDetail(raw: unknown): TaskDetail | null {
   const body = okBody(raw);
   const run = body && isObj(body.run) ? body.run : null;
-  if (!run) return null;
+  const optStr = (v: unknown): boolean => v === undefined || strOrNull(v);
+  if (!run || !str(run.status) || !strOrNull(run.phase) || !optStr(run.updated_at) || !optStr(run.error) || !optStr(run.guard_reason)) return null;
   const at = timeLabel(timeOf(run.updated_at));
   const current = phaseIndex(typeof run.phase === "string" ? run.phase : null);
   const steps = PHASES.map((p, i): DetailStep => {

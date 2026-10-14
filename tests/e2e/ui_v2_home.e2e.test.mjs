@@ -304,6 +304,19 @@ describe("interface v2 : accueil en tableau de bord", () => {
       assert.match(await text(sparkTip), /0,10 \$/);
       await page.keyboard.press("Tab");
       assert.equal(await sparkTip.getAttribute("data-show"), "false");
+
+      // Une demande traitée ailleurs : au retour sur l'accueil, le compteur suit tout de suite.
+      const before = (await api(page, "GET", "/api/day")).to_validate.total;
+      const db = new DatabaseSync(harness.dbPath);
+      try {
+        db.prepare("UPDATE approvals SET status = 'approved' WHERE id = 'home-a1'").run();
+      } finally {
+        db.close();
+      }
+      await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+      await page.locator(".v2-side").getByRole("button", { name: /^Accueil/ }).click();
+      const label = before - 1 === 1 ? "1 demande vous attend" : `${before - 1} demandes vous attendent`;
+      await page.getByRole("button", { name: label, exact: true }).waitFor({ timeout: 4_000 });
     } finally {
       await ctx.close();
     }

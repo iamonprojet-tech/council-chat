@@ -53,6 +53,8 @@ describe("workflowDetail", () => {
   });
 
   it("lignes mal formées (version décalée) : null, pas d'exception", () => {
+    assert.equal(workflowDetail({ ...raw, workflow: { ...raw.workflow, status: 1 } }), null);
+    assert.equal(workflowDetail({ ...raw, workflow: { ...raw.workflow, current_step: "2" } }), null);
     assert.equal(workflowDetail({ ...raw, steps: [null] }), null);
     assert.equal(workflowDetail({ ...raw, workflow: { ...raw.workflow, dag: [null] } }), null);
     assert.equal(workflowDetail({ ...raw, steps: [{ step_index: "0", status: "done" }] }), null);
@@ -103,6 +105,13 @@ describe("agenticDetail", () => {
 
 describe("missionDetail", () => {
   const run = (o: Record<string, unknown>): unknown => ({ ok: true, run: { status: "executing", phase: "execute", error: null, guard_reason: null, updated_at: "2026-10-14T06:20:00Z", ...o } });
+
+  it("enregistrement mal formé : null, pas un état de mission fabriqué", () => {
+    assert.equal(missionDetail({ ok: true, run: {} }), null);
+    assert.equal(missionDetail(run({ phase: 3 })), null);
+    assert.equal(missionDetail(run({ error: 42 })), null);
+    assert.equal(missionDetail(run({ updated_at: 1 })), null);
+  });
 
   it("cinq phases : faites, courante, à venir ; erreur sur la phase courante ; tout fait", () => {
     assert.deepEqual(missionDetail(run({}))?.steps, [
