@@ -247,6 +247,11 @@ describe("interface v2, écran Discuter", () => {
       await page.getByRole("button", { name: "Envoyer" }).click();
       await page.locator(".v2-umsg__bubble", { hasText: "Bonjour boby" }).waitFor();
       await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor({ timeout: 20_000 });
+      // Le fil suit la réponse : il reste collé au fond pendant qu'elle arrive.
+      await page.waitForFunction(() => {
+        const b = document.querySelector(".bclaude__scroll");
+        return b.scrollHeight - b.scrollTop - b.clientHeight < 2;
+      });
       await page.locator(".v2-umsg__meta", { hasText: /^Vous, à \d+ h \d\d/ }).waitFor();
       const reply = page.locator(".v2-composer--reply");
       assert.equal(await reply.locator("textarea").getAttribute("placeholder"), "Répondre ou préciser la demande");
