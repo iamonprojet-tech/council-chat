@@ -1,16 +1,17 @@
-// Spec 025 §3.2 (B1 à B3), §4.2. Aucun appelant serveur encore (worker PR 6, adaptateur PR 7, routes PR 8) : gate OFF.
-import { randomBytes } from "node:crypto";
-import { sha256Canonical } from "../continuity/canonical.ts";
+// Spec 025 §3.2 (B1 à B3), §4.2. Appelants : worker, adaptateur `broker`, routes humaines (`routes.ts`) ; gate OFF.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { sha256Canonical, type JsonValue } from "../continuity/canonical.ts";
 import { beginAuditJsonlBuffering, db, discardAuditJsonlBuffer, flushAuditJsonlBuffer, getSetting, insertAuditEvent } from "../db.ts";
 import type { GuardLevel } from "../guard/run_guard.ts";
 import { getGatewayMasterKey } from "../mcp/gateway/credentials.ts";
+import { pushTrigger } from "../push/triggers.ts";
 import { envelopeHash, type EnvelopeInput } from "./envelope.ts";
 import * as ep from "./epochs.ts";
 import { GITHUB_CI_RERUN_FAILED } from "./kinds/github_ci_rerun.ts";
 import { GITHUB_PR_COMMENT } from "./kinds/github_pr_comment.ts";
 import { TEST_NOOP } from "./kinds/test_noop.ts";
 import type { EffectKind, KindReadClient, Obj } from "./kinds/types.ts";
-import { signAuthorization, verifyAuthorization, type AuthorizationClaims } from "./signing.ts";
+import { hkdfSha256, signAuthorization, verifyAuthorization, type AuthorizationClaims } from "./signing.ts";
 import { LIVE_EFFECT_STATUSES, type EffectStatus, type ReasonCode } from "./types.ts";
 import "./schema.ts";
 
@@ -46,22 +47,24 @@ const KINDS = new Map<string, EffectKind>([[GITHUB_PR_COMMENT.id, GITHUB_PR_COMM
   [GITHUB_CI_RERUN_FAILED.id, GITHUB_CI_RERUN_FAILED as unknown as EffectKind],
   ...(process.env.NODE_ENV === "test" ? [[TEST_NOOP.id, TEST_NOOP as EffectKind] as const] : [])]);
 // Exportés pour `worker.ts` seulement (§4.3) : registre et gates, transaction, transitions, refus avant réservation ou feu vert.
+const kindOf = (id: string): EffectKind => KINDS.get(id) ?? refuse("introuvable");
 export function kindFor(id: string): EffectKind {
-  const kind = KINDS.get(id) ?? refuse("introuvable");
+  const kind = kindOf(id);
   if (id !== TEST_NOOP.id && !["broker.enabled", `broker.kind.${id}.enabled`].every((k) => getSetting(k) === "1")) refuse("gate");
   return kind;
 }
+const readerFor = (kind: EffectKind): KindReadClient => ({ get: (path) => (kind.reads.some((re) => re.test(path)) ? deps.read.get(path)
+  : Promise.reject(new Error("courtier: chemin hors gabarit"))) }); // GET sur les gabarits du type seulement (§4.1)
 /** Schéma strict, cible résolue par le courtier, puis `text_policy` : l'agent ne reçoit que `texte_refuse`, sans détail. */
 async function prepare(kind: EffectKind, raw: unknown): Promise<{ payload: Obj; target: Obj }> {
   const payload = kind.parsePayload(raw);
-  const resolved = await kind.resolveTarget(payload, { get: (path) => (kind.reads.some((re) => re.test(path)) ? deps.read.get(path)
-    : Promise.reject(new Error("courtier: chemin hors gabarit"))) }); // GET sur les gabarits du type seulement (§4.1)
+  const resolved = await kind.resolveTarget(payload, readerFor(kind));
   if (kind.textChecks(payload, resolved).some((f) => f.level === "refus")) throw new BrokerRefusal("texte_refuse");
   return { payload, target: kind.frozenTarget(resolved) };
 }
 export interface EffectRow { id: string; kind: string; kind_version: number; payload_json: string; target_json: string; account_json: string;
-  origin_json: string; simulation: number; render_version: number; envelope_hash: string; status: EffectStatus; created_at: string;
-  expires_at: string }
+  origin_json: string; simulation: number; render_version: number; envelope_hash: string; status: EffectStatus; status_reason: string | null;
+  created_at: string; expires_at: string }
 export type AuthRow = Omit<AuthorizationClaims, "authorization_id" | "approver"> & {
   id: string; approver_json: string; signature: string; status: string;
 };
@@ -120,10 +123,8 @@ async function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origi
     render_version: RENDER_VERSION, window: null });
   // Clé cloisonnée par propriétaire, compte et simulation : une simulation ne rejoint jamais un effet réel.
   const dedup = sha256Canonical({ key: kind.dedupKey(payload, target), user_id: origin.user_id, account: account.github_user_id, simulation });
-  return tx((now) => {
-    const overdue = db.prepare(`UPDATE broker_effects SET status = 'expiree', status_reason = 'expiree'
-      WHERE status = 'proposee' AND expires_at <= ? RETURNING id`).all(now.toISOString()) as Array<{ id: string }>;
-    for (const { id } of overdue) insertAuditEvent("broker.effect.expired", "broker", { effect_id: id });
+  const r = tx((now) => {
+    expireOverdue(now);
     if (parent && setStatus(parent.id, "proposee", "supersedee") !== 1) throw new BrokerRefusal("conflit");
     const live = db.prepare(`SELECT id, status, origin_json FROM broker_effects WHERE dedup_key = ? AND status IN (${LIVE_SQL})`)
       .get(dedup) as { id: string; status: EffectStatus; origin_json: string } | undefined;
@@ -142,8 +143,17 @@ async function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origi
     }
     if (parent) db.prepare("UPDATE broker_effects SET superseded_by = ? WHERE id = ?").run(effectId, parent.id);
     if (parent) insertAuditEvent("broker.effect.superseded", "broker", { effect_id: parent.id, superseded_by: effectId });
-    return { effect_id: effectId, status: live?.status ?? "proposee" };
+    return { effect_id: effectId, status: live?.status ?? "proposee", fresh: live === undefined };
   });
+  // §7.4 : notification sans le texte, lien vers l'aperçu, dédupliquée par tag ; ni pour une simulation, ni pour une édition humaine.
+  if (r.fresh && !simulation && !parent) pushTrigger({ title: "À valider", body: "Une action proposée attend votre accord.",
+    tag: `effect-${r.effect_id}`, url: `/?effect=${r.effect_id}` });
+  return { effect_id: r.effect_id, status: r.status };
+}
+function expireOverdue(now: Date): void {
+  const overdue = db.prepare(`UPDATE broker_effects SET status = 'expiree', status_reason = 'expiree'
+    WHERE status = 'proposee' AND expires_at <= ? RETURNING id`).all(now.toISOString()) as Array<{ id: string }>;
+  for (const { id } of overdue) insertAuditEvent("broker.effect.expired", "broker", { effect_id: id });
 }
 
 /** B1 : l'agent ne peut que proposer ; il ne reçoit qu'un identifiant et un statut. */
@@ -163,6 +173,56 @@ export function effectStatusForAgent(ctx: AuthoritativeContext, effectId: unknow
   if (o === null || typeof ctx?.user_id !== "string" || !sameScope(o, scope)) throw new BrokerRefusal("introuvable");
   return { status: e!.status, status_reason: e!.status_reason };
 }
+
+/** Routes humaines : proposition du même utilisateur, sinon « introuvable ». */
+export function ownedEffect(effectId: string, userId: string): EffectRow {
+  const e = loadEffect(effectId);
+  return (JSON.parse(e.origin_json) as Obj).user_id === userId ? e : refuse("introuvable");
+}
+/** Aperçu recalculé depuis l'enveloppe vérifiée (§7.1), jamais lu d'un cache ; enveloppe divergente (M10) = aucun aperçu. */
+function verified(e: EffectRow): { kind: EffectKind; payload: Obj; target: Obj } {
+  const kind = kindOf(e.kind);
+  if (storedHash(e) !== e.envelope_hash) refuse("enveloppe");
+  return { kind, payload: kind.parsePayload(JSON.parse(e.payload_json)), target: JSON.parse(e.target_json) as Obj };
+}
+const summary = (e: EffectRow) => ({ id: e.id, kind: e.kind, status: e.status, status_reason: e.status_reason,
+  simulation: e.simulation === 1, created_at: e.created_at, expires_at: e.expires_at });
+
+/** « À valider » : propositions vivantes de l'utilisateur ; titre recalculé, absent si l'enveloppe diverge. */
+export function listEffectsForHuman(userId: string): Array<ReturnType<typeof summary> & { quoi: JsonValue }> {
+  const rows = tx((now) => { expireOverdue(now); return db.prepare(`SELECT * FROM broker_effects WHERE status IN (${LIVE_SQL})
+    AND json_extract(origin_json, '$.user_id') = ? ORDER BY created_at DESC LIMIT 100`).all(userId) as unknown as EffectRow[]; });
+  return rows.map((e) => {
+    try { const v = verified(e); return { ...summary(e), quoi: v.kind.preview(v.payload, v.target).quoi ?? null }; }
+    catch { return { ...summary(e), quoi: null }; }
+  });
+}
+
+/** Ouverture de l'aperçu (§4.2, §7.1) : cible relue en direct ; changée → `perimee`, et l'écran ne propose plus « Approuver ». */
+export async function getEffectForHuman(effectId: string, userId: string): Promise<Obj> {
+  tx(expireOverdue);
+  let e = ownedEffect(effectId, userId);
+  const { kind, payload, target } = verified(e), account = JSON.parse(e.account_json) as Obj, read = readerFor(kind);
+  let revalidation: string | null = null;
+  if (e.status === "proposee") {
+    const check: Promise<string> = kind.recheck ? kind.recheck(payload, target, read)
+      : kind.revalidate(payload, target, read, { since: e.created_at, actor_id: Number(account.github_user_id) });
+    revalidation = await check.catch(() => "inconnu");
+    if (!["compatible", "conforme", "inconnu"].includes(revalidation)) {
+      const reason = revalidation === "workflow_non_qualifie" ? "workflow_non_qualifie" : "cible_modifiee";
+      tx(() => { if (setStatus(e.id, "proposee", "perimee", reason) === 1) insertAuditEvent("broker.effect.stale", "broker", { effect_id: e.id, reason }); });
+      e = loadEffect(e.id);
+    }
+  }
+  return { ...summary(e), render_version: e.render_version, envelope_hash: e.envelope_hash, compte: account.login ?? null,
+    empreinte: `${e.envelope_hash.slice(0, 4)}-${e.envelope_hash.slice(4, 8)}`.toUpperCase(), apercu: kind.preview(payload, target), revalidation };
+}
+
+// §7.4 : jeton CSRF lié à la session d'approbation ; clé dérivée de la clé maître (HKDF), distincte de celle des accords.
+export const csrfFor = (sessionId: string): string => createHmac("sha256",
+  hkdfSha256(deps.masterKey(), Buffer.from("boby-broker"), Buffer.from("csrf-v1"), 32)).update(sessionId).digest("hex");
+export const csrfValid = (sessionId: string, token: unknown): boolean => typeof token === "string" && /^[0-9a-f]{64}$/.test(token)
+  && timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(csrfFor(sessionId), "hex"));
 
 /** Édition humaine : nouvelle proposition `human_edit`, simulation héritée, l'ancienne `supersedee`. */
 export async function editAndPropose(input: { effect_id: string; approver: Approver; payload: unknown }): Promise<Result> {
@@ -218,7 +278,8 @@ export function decideEffect(input: { effect_id: string; approver: Approver; dec
   });
 }
 
-export function revokeEffect(effectId: string, reason: ReasonCode): void {
+/** `reason` vide = geste humain (comme un refus humain), l'acteur de l'audit le dit. */
+export function revokeEffect(effectId: string, reason: ReasonCode | null, actor = "broker"): void {
   tx(() => {
     const auth = Number(db.prepare(`UPDATE broker_authorizations SET status = 'revoquee', revoked_reason = ?
       WHERE effect_id = ? AND status = 'active'`).run(reason, effectId).changes);
@@ -228,7 +289,7 @@ export function revokeEffect(effectId: string, reason: ReasonCode): void {
       WHERE effect_id = ? AND state = 'reservee' AND seq = (SELECT MAX(seq) FROM broker_executions WHERE effect_id = ?)`)
       .run(reason, effectId, effectId).changes);
     if (auth + reserved !== 1 || setStatus(effectId, auth === 1 ? "approuvee" : "en_execution", "revoquee", reason) !== 1) refuse("conflit");
-    insertAuditEvent("broker.authorization.revoked", "broker", { effect_id: effectId, reason });
+    insertAuditEvent("broker.authorization.revoked", actor, { effect_id: effectId, reason });
   });
 }
 

@@ -111,6 +111,7 @@ import { registerRoutinesRoutes } from "./routines/routes.ts";
 import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerQuestionsRoutes } from "./questions/routes.ts";
 import { registerDayRoutes } from "./day/routes.ts";
+import { registerBrokerRoutes } from "./broker/routes.ts";
 import { registerToolsCatalogRoutes } from "./tools_catalog/routes.ts";
 import { registerPacksRoutes } from "./packs/routes.ts";
 import { configureQuestionsRuntime, type ResumeTurnInput } from "./questions/store.ts";
@@ -2684,6 +2685,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerQuestionsRoutes(app);
   // Spec 019 — « Ma journée » : GET /api/day, lecture seule des sources existantes.
   registerDayRoutes(app);
+  // Spec 025 — approbation des effets du courtier (`broker.enabled`, défaut OFF : 404) ; Origin exacte et CSRF sur les décisions.
+  registerBrokerRoutes(app, { originAllowed, sessionId: (req) => req.cookies?.[SESSION_COOKIE] });
   // Spec 019 — catalogue d'outils fusionné en lecture (`tools.catalog.enabled`, défaut OFF).
   registerToolsCatalogRoutes(app);
   // Spec 019 — packs métier (`packs.enabled`, défaut OFF) : aperçu, installation, désinstallation.

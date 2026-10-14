@@ -96,7 +96,10 @@ function isMcpServerId(s: unknown): s is McpServerId {
     s === "git" ||
     s === "gh" ||
     s === "npm" ||
-    s === "skills_local"
+    s === "skills_local" ||
+    // Spec 025 §5.2 : outils du courtier, contexte `chat` posé ci-dessous par le serveur.
+    s === "broker" ||
+    s === "github_read"
   );
 }
 
@@ -423,6 +426,8 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       tool: b.tool_id,
       args,
       conversationId: invocationConversationId,
+      // Spec 025 §5.2 : contexte `chat` construit par le serveur depuis la requête authentifiée, jamais depuis les arguments.
+      origin: { kind: "chat", user_id: identity.user_id, conversation_id: invocationConversationId, simulation: false, guard_level: "healthy" },
     });
     return reply.code(result.status).send(result.body);
   });
