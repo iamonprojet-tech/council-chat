@@ -18,6 +18,8 @@ export interface BrokerAlert {
 export interface BrokerEffect {
   id: string;
   status: string;
+  /** Simulation : refusable, jamais approuvable (le serveur refuse `simulation`). */
+  simulation: boolean;
   created_at: string;
   expires_at: string | null;
   render_version: number;
@@ -57,7 +59,7 @@ export function parseBrokerEffect(j: unknown): BrokerEffect | null {
   const a = isObj(e.apercu) ? e.apercu : {};
   const alerts = Array.isArray(a.alertes) ? a.alertes : [];
   return {
-    id: e.id as string, status: e.status as string, created_at: e.created_at as string, expires_at: str(e.expires_at),
+    id: e.id as string, status: e.status as string, simulation: e.simulation === true, created_at: e.created_at as string, expires_at: str(e.expires_at),
     render_version: e.render_version, envelope_hash: e.envelope_hash as string, compte: str(e.compte), empreinte: str(e.empreinte),
     quoi: str(a.quoi), depot: str(a.depot), visibilite: str(a.visibilite),
     notifies: Array.isArray(a.notifies) ? a.notifies.filter((n): n is string => typeof n === "string") : [],
@@ -85,6 +87,11 @@ export function brokerFacts(e: BrokerEffect): Fact[] {
 /** Seule une proposition se décide ; périmée, expirée ou déjà tranchée, l'écran ne propose plus rien. */
 export function brokerDecidable(e: BrokerEffect): boolean {
   return e.status === "proposee";
+}
+
+/** Approuver : une proposition réelle ; une simulation ne part jamais. */
+export function brokerApprovable(e: BrokerEffect): boolean {
+  return brokerDecidable(e) && !e.simulation;
 }
 
 /** « Refaire » : nouvel accord sur un effet à trancher ; le serveur le bloque tant que l'ancienne tentative peut partir. */

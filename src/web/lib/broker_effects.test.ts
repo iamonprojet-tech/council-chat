@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
-  brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
+  brokerApprovable, brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
   type BrokerEffect,
 } from "./broker_effects.ts";
 
@@ -53,6 +53,11 @@ describe("broker_effects (adaptateur du courtier)", () => {
     ]);
     assert.deepEqual(brokerDecisionBody(e, "denied"), { decision: "denied", shown_envelope_hash: "abcd1234", render_version: 1, csrf: "c".repeat(64) });
     assert.equal(brokerDecidable(e), true);
+    assert.equal(e.simulation, false);
+    assert.equal(brokerApprovable(e), true);
+    const sim = parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, simulation: true } }) as BrokerEffect;
+    assert.equal(brokerApprovable(sim), false, "une simulation se refuse, ne s'approuve pas");
+    assert.equal(brokerDecidable(sim), true);
     assert.equal(brokerEditable(e), true);
   });
 
