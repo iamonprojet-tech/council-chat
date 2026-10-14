@@ -1,7 +1,7 @@
 # Note CGU fournisseurs : utiliser ses propres IA dans boby
 
 **v2 du 14 octobre 2026.** Remplace le brouillon v2 du 13 octobre 2026 (dit « v1 » ci-dessous), conservé dans l'historique git.
-Statut : note de travail interne. Décision d'origine : réponse 5 de Bibi (« il va falloir se pencher sur ça »). Référence : `docs/PLAN_ATTAQUE_BOBY_2026-2027.md`, §13 questions 5 et 11.
+Statut : note de travail interne ; décisions de Bibi du 14 octobre 2026 consignées en fin de note. Décision d'origine : réponse 5 de Bibi (« il va falloir se pencher sur ça »). Référence : `docs/PLAN_ATTAQUE_BOBY_2026-2027.md`, §13 questions 5 et 11.
 
 **Cette note n'est pas un avis juridique.** Elle compile des conditions contractuelles publiques, telles qu'affichées les 13 et 14 octobre 2026, pour préparer les questions à poser aux fournisseurs et au juriste. Les citations sont courtes et reproduites dans la langue de la page servie. Tout ce qui n'a pas été lu sur une page officielle est marqué « non vérifié ».
 
@@ -22,7 +22,7 @@ Deux précisions (audit Codex) :
 ## 1. Résumé exécutif
 
 1. Clé API du client : autorisée sous conditions chez tous les fournisseurs étudiés ; c'est la seule voie sûre pour les automatisations.
-2. OpenAI, point critique : la connexion Codex par app-server qu'utilise boby est déclarée « never been permitted for commercial or hosted services » ; à retirer de toute version vendue.
+2. OpenAI, point critique : la connexion Codex par app-server qu'utilise boby est déclarée « never been permitted for commercial or hosted services » ; à retirer de toute version vendue (recommandation non appliquée pour l'instant : décision de Bibi du 14 octobre 2026, exception b).
 3. OpenAI : hors « Sign in with ChatGPT » (accès sur sélection, condition « No charge »), aucun texte n'autorise un produit payant à piloter le plan ChatGPT du client ; automatique sur abonnement : interdit via app-server, ambigu défavorable via `codex exec`.
 4. Anthropic : abonnement interactif autorisé sous conditions (binaire intact, flux Anthropic, aucun jeton détenu) ; automatique ambigu ; nouvelle AUP le 12 novembre 2026 contre les services qui « route requests through consumer subscriptions ».
 5. Anthropic EEE : la clause « Non-commercial use only » des Consumer Terms est désormais prouvée par copie datée ; Pro/Max à réserver aux usages personnels.
@@ -202,6 +202,8 @@ Gravité : Critique, Haute, Moyenne, Faible, Aucune (confirmation).
 
 ## 5. Conséquences produit proposées (à valider par Bibi)
 
+**Statut au 14 octobre 2026 : validées par Bibi, sauf C1, la restriction interactive de C4 (et de C2 pour Claude et Codex) et C9, qu'il tranche autrement. Voir « Décisions de Bibi du 14 octobre 2026 » en fin de note.**
+
 Formulations corrigées après l'audit Codex quand ses remarques étaient fondées (voir « Audit Codex » et « Décisions pour Bibi »). Plusieurs de ces règles sont des choix de prudence de boby, plus stricts que les textes : elles sont signalées comme telles et ne doivent pas être présentées aux clients comme des interdictions des fournisseurs.
 
 - **C1. Codex app-server.** Désactiver dans toute version vendue le parcours actuel de connexion ChatGPT par app-server (`codex_account_rpc.ts`, `codex_connection.ts`). Le rétablir seulement par une intégration nouvelle, expressément autorisée (admission à « Sign in with ChatGPT » et respect des SIWC Terms) : l'admission ne rend pas conforme l'ancien parcours. Pour Codex en attendant : clé API du client ; le lancement de `codex` connecté par le client lui-même reste AMBIGU et n'est pas promis.
@@ -363,3 +365,38 @@ Chaque finding a été vérifié contre les copies locales du 14 octobre avant a
 | C12 | Aucune réponse de Claude, GPT, Gemini, Grok pour entraîner un modèle | **OUI** comme règle par défaut de prudence, étendue à Kimi Platform et Z.ai, exceptions instruites par le juriste | **AUTRE** : matrice fournisseur, offre, finalité (exceptions OpenAI, portée Gemini API, restrictions GLM, Kimi, Mistral, permission DeepSeek) |
 
 Convergence : Claude et Codex s'accordent sur le fond des douze conséquences ; les « AUTRE » de Codex portent sur la formulation et ont été intégrés au §5. Seules divergences restantes : C6 (Claude retire Grok sur abonnement de la version vendue jusqu'à réponse écrite, Codex demande une qualification préalable, donc même effet pratique) et C12 (Claude garde une interdiction par défaut plus large que les textes, Codex préfère une matrice ; les deux convergent sur le passage par le juriste).
+
+## Décisions de Bibi du 14 octobre 2026
+
+Bibi a lu la note et le tableau ci-dessus. **Il dit oui aux douze conséquences dans leur formulation corrigée du §5, sauf trois points qu'il tranche autrement.** Ces trois écarts sont des décisions de Bibi, prises en connaissance des risques documentés dans cette note ; ils ne changent rien aux textes des fournisseurs ni aux questions du §6, qui restent à envoyer.
+
+| # | Décision de Bibi | Ce qui s'applique |
+|---|---|---|
+| C1 | **Non appliquée pour l'instant** (exception b) | La connexion Codex par app-server reste disponible, y compris dans la version vendue, avec les parades de l'exception b ; réexamen dès la réponse d'OpenAI |
+| C2 | **OUI**, sauf pour l'abonnement Claude et l'abonnement Codex, couverts par l'exception b | Règle par défaut maintenue pour tous les autres abonnements et forfaits (Grok, Kimi Code, GLM Coding Plan, Vibe lié à un forfait) ; l'abonnement Claude et l'abonnement Codex ne sont pas restreints au mode interactif en attendant les réponses des fournisseurs |
+| C3 | **OUI** | Aucun secret d'abonnement lu, copié, stocké ni transmis par boby ; c'est la parade principale de l'exception b |
+| C4 | **OUI**, sauf la restriction « abonnement Claude en interactif seulement » (exception b) | Binaire intact, méthodes d'authentification natives non désactivées, qualification Pro/Max en EEE à l'installation, questions écrites envoyées avant le 12 novembre 2026 |
+| C5 | **OUI** | Gemini par clé API seulement, clients professionnels |
+| C6 | **OUI** | Abonnement Grok hors version vendue jusqu'à confirmation écrite de xAI ; clé API sinon |
+| C7 | **OUI** | Kimi Code jamais en automatique ; interactif vendu conditionné à Moonshot ; Kimi Code CLI, jamais kimi-cli |
+| C8 | **OUI** | Point d'accès du Coding Plan jamais appelé par boby ; clé API Z.ai pour le reste |
+| C9 | **Remplacée** (exception a) | Voir ci-dessous : activables pour tous, avertissement à l'activation |
+| C10 | **OUI** | OpenRouter tel que décrit au §5 |
+| C11 | **OUI** | Mistral par clé API pour les professionnels, Vibe non lancé |
+| C12 | **OUI** | Aucune sortie de ces fournisseurs pour entraîner un modèle, exceptions validées par le juriste |
+
+**Exception a : IA chinoises (DeepSeek, GLM).** DeepSeek et GLM (y compris bigmodel.cn) restent **activables pour tous les clients, européens compris** ; ils ne sont **pas désactivés par défaut**. À la place, au moment où le client active l'un d'eux, boby affiche un **avertissement clair**, que le client doit accepter pour continuer : les données envoyées sont traitées et stockées en Chine, et soumises au droit chinois (DeepSeek : « we directly collect, process and store your Personal Data in People's Republic of China », droit chinois, tribunal de Hangzhou ; bigmodel.cn : stockage en Chine, droit chinois). L'acceptation est journalisée (date, fournisseur, texte affiché). Le même avertissement, adapté, vaut pour Kimi Platform et Z.ai (Singapour : hors Chine ne veut pas dire dans l'UE). Risque assumé par Bibi : l'audit Codex (finding 13) jugeait qu'un avertissement ne suffit pas pour des données personnelles, sensibles ou confidentielles ; la question du transfert reste posée au juriste (§7) et aux fournisseurs (§6, DeepSeek 3, Zhipu 4).
+
+**Exception b : les deux modes de connexion, abonnement et clé API, sont gardés, y compris dans la version vendue.** C1 et la restriction « abonnement Claude en interactif seulement » (C4, C2 pour Claude et Codex) **ne sont pas appliquées maintenant**. Bibi prend cette décision en connaissance du risque documenté :
+- OpenAI : « App-server authentication has never been permitted for commercial or hosted services » (docs Codex app-server, §3.2) ;
+- Anthropic : nouvelle politique d'usage applicable au 12 novembre 2026, qui vise les services qui « route requests through consumer subscriptions » (§3.1), et application possible « sans préavis ».
+
+Parades retenues :
+1. **Le client se connecte lui-même**, dans le flux officiel du fournisseur (`/login` de Claude Code, code d'appareil de Codex, etc.), avec son propre compte ; un compte par client, jamais de mutualisation.
+2. **boby ne lit, ne copie, ne stocke ni ne transmet jamais un secret d'abonnement** (C3) ; seules des métadonnées sans contenu sont admises.
+3. **Questions écrites envoyées aux fournisseurs** (§6), Anthropic avant le 12 novembre 2026, OpenAI par le formulaire SIWC.
+4. **Réexamen dès leurs réponses** : une réponse défavorable entraîne le retrait du mode concerné dans la version vendue, avec bascule du client vers sa clé API.
+
+**Exception c : un « abonnement boby » incluant des crédits IA est à étudier.** Bibi dit oui à l'étude d'une offre où boby paie les API auprès des fournisseurs et refacture au client un abonnement qui inclut des crédits IA. C'est une étude, pas une décision de lancement : elle porte sur les conditions de revente ou d'intégration de chaque fournisseur (Anthropic : portée de « Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf » pour une offre API intégrée, à qualifier avec les Commercial Terms ; OpenAI Services Agreement 2.2 et 3.1 ; xAI, Google, Mistral, DeepSeek, Z.ai à relire sous cet angle), la marge (plan, §7, principe « boby ne revend jamais d'inférence » à réexaminer), les plafonds de dépense par client et la facturation. Question ajoutée pour le juriste et à chaque fournisseur concerné au moment de l'étude.
+
+**Exigence produit associée (Bibi, 14 octobre 2026).** Connecter une IA, par abonnement ou par clé API, doit prendre **moins de 2 minutes** ; une fois connectée, **elle reste connectée** ; **aucun test n'est obligatoire** pour l'activer ; en cas de problème, la petite IA locale (spec 020) assiste l'utilisateur. Reprise dans `docs/spec/010-ajout-ia-universel.md`.
