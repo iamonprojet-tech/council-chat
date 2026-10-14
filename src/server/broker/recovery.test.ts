@@ -22,7 +22,8 @@ const transport = fileGithub(file, (r, after) => parentHook(r, after));
 b._setBrokerDepsForTest({ now: () => new Date(clock), masterKey: () => Buffer.alloc(32, 7), read: { get: (path) => transport({ token: "tr", method: "GET", path }) },
   account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }) });
 // Table des processus : vérifiée par gh_runner.test.ts ; ici, les faux `gh` des autres fichiers lancés en parallèle ne comptent pas.
-w.setWorkerDeps({ credential, transport, notify: () => {}, writeRunning: () => false });
+let orphan = false; // `gh` d'écriture orphelin simulé
+w.setWorkerDeps({ credential, transport, notify: () => {}, writeRunning: () => orphan });
 ep.ensureInstanceId();
 for (const key of ["broker.enabled", "broker.kind.github.pr_comment.enabled"]) setSetting(key, "1");
 
@@ -214,4 +215,14 @@ it("constat Codex P2 : rembobinage → anciennes réservations closes ; la révo
   parentHook = () => {};
   await w.tick();
   assert.deepEqual([effect(id), posts()], ["revoquee", 0]);
+});
+
+it("constat Codex P2 : contrôle après envoi jamais figé tant qu'un gh d'écriture orphelin peut encore aboutir", async () => {
+  const id = await approved();
+  assert.equal(await exited(child("avant_post")), "SIGKILL");
+  orphan = true;
+  clock += 151_000;
+  await w.tick();
+  assert.deepEqual([execution(id), effect(id), checked(id)], ["incertaine", "incertaine", null]);
+  orphan = false;
 });
