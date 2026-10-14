@@ -95,6 +95,7 @@ export const GITHUB_PR_COMMENT: EffectKind<Payload, Target> = {
   },
   execute: (p, t, write) => write.post(`/repos/${t.full_name}/issues/${t.pr_number}/comments`, { body: p.body }),
   interpret: (r) => (r.status === 201 && Number.isSafeInteger((r.body as Obj | null)?.id) ? "succes" : r.status === 422 ? "refus_certain" : "incertain"),
+  ref: (r) => { const c = r.body as Obj; return { comment_id: c.id, node_id: String(c.node_id), html_url: String(c.html_url) }; },
   presence,
   async postCheck(_p, frozen, read) {
     const live = await readLive(read, frozen.full_name, frozen.pr_number);

@@ -25,6 +25,7 @@ export interface EffectKind<P extends Obj = Obj, T extends Obj = Obj> {
   revalidate(p: P, frozen: T, read: KindReadClient, at: Observation): Promise<Revalidation>;
   execute(p: P, t: T, write: KindWriteClient): Promise<TransportResponse>;
   interpret(r: TransportResponse): "succes" | "refus_certain" | "incertain"; // contrat documenté de l'endpoint
+  ref?(r: TransportResponse): Obj; // preuve tirée d'une réponse de succès (`external_ref_json`, §2.2)
   presence(p: P, t: T, at: Observation, read: KindReadClient): Promise<Presence>;
   postCheck(p: P, frozen: T, read: KindReadClient): Promise<"conforme" | "divergence" | "inconnu">;
 }
