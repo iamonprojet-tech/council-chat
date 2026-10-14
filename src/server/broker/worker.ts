@@ -1,5 +1,6 @@
 // Spec 025 §3.2 (B4 à B5b), §3.4, §3.5 : exécution d'une autorisation réservée. Seul chemin vers un appel d'écriture : B3 puis
 // feu vert B4' réussis dans ce processus et la même génération de bail. Aucun appelant serveur (démarrage par `bootBroker`, gate OFF).
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { sha256Canonical, type JsonValue } from "../continuity/canonical.ts";
@@ -15,7 +16,14 @@ const GO_BOUND_MS = 2_000; // §3.5 : âge maximal de la dernière relecture de 
 const REVOKING: readonly ReasonCode[] = ["halt", "gate", "epoque", "restauration", "instance"];
 const EVENTS: Partial<Record<ExecutionState, string>> = { reponse_recue: "response", confirmee: "confirmed", incertaine: "uncertain",
   refusee: "refused", echec_sans_effet: "refused", reconciliee_presente: "reconciled", reconciliee_absente: "reconciled" };
-export const WORKER_ID = `wkr_${process.pid}_${randomBytes(8).toString("hex")}`; // pid : preuve d'arrêt pour « Refaire »
+/** Heure de démarrage d'un processus (`ps -o lstart`), qui distingue ses incarnations successives d'un même pid ; null = illisible. */
+function startedAt(pid: number): string | null {
+  const ps = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 5_000, env: { LC_ALL: "C" } });
+  const t = ps.status === 0 && typeof ps.stdout === "string" ? ps.stdout.trim().replace(/\s+/g, "-") : "";
+  return /^[A-Za-z0-9:-]+$/.test(t) ? t : null;
+}
+// pid et incarnation : preuve d'arrêt pour la reprise et « Refaire » (constat Codex P2, pid réutilisé après redémarrage).
+export const WORKER_ID = `wkr_${process.pid}_${startedAt(process.pid) ?? "inconnu"}_${randomBytes(8).toString("hex")}`;
 
 export interface WorkerDeps {
   credential(kind: "read" | "write"): BrokerCredential | null; // jetons du courtier (`secrets.ts`)
@@ -244,8 +252,13 @@ const alive = (pid: number): boolean => {
  *  (suspendu = vivant ; identifiant sans pid = jamais prouvé). */
 function stopped(r: { id: string; worker_id: string }): boolean {
   if (r.worker_id === WORKER_ID) return !inFlight.has(r.id);
-  const pid = Number(/^wkr_(\d+)_/.exec(r.worker_id)?.[1]);
-  return Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && !alive(pid);
+  const [, rawPid, start] = /^wkr_(\d+)_([A-Za-z0-9:-]+)_[0-9a-f]{16}$/.exec(r.worker_id) ?? [];
+  const pid = Number(rawPid);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || start === undefined || start === "inconnu") return false; // jamais prouvé
+  if (!alive(pid)) return true;
+  // Pid vivant : même incarnation (démarrage identique, ou illisible) = l'ancien worker peut encore envoyer.
+  const live = pid === process.pid ? WORKER_ID.split("_")[2] : startedAt(pid);
+  return live !== null && live !== "inconnu" && live !== start;
 }
 /** « Refaire » (constat Codex P1) : aucune tentative précédente ne peut plus envoyer, et aucun `gh api` d'écriture orphelin. */
 export function attemptsStopped(effectId: string): boolean {

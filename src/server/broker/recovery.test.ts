@@ -235,3 +235,16 @@ it("constat Codex P2 : contrôle après envoi aussi après une absence réconcil
   await w.tick();
   assert.deepEqual([execution(id), effect(id), checked(id)], ["reconciliee_absente", "a_trancher", "conforme"]);
 });
+
+it("constat Codex P2 : pid d'un ancien worker réutilisé par ce processus → incarnation distincte, reprise et « Refaire » possibles", async () => {
+  const id = await approved();
+  const auth = (db.prepare("SELECT id FROM broker_authorizations WHERE effect_id = ? AND status = 'active'").get(id) as { id: string }).id;
+  assert.ok(b.reserveExecution(auth, `wkr_${process.pid}_Thu-Jan-1-00:00:00-1970_0123456789abcdef`)); // ancien serveur, même pid
+  clock += 61_000;
+  await w.tick();
+  assert.deepEqual([execution(id), effect(id)], ["echec_sans_effet", "a_trancher"]);
+  clock += 90_000;
+  decide(id);
+  await w.tick();
+  assert.deepEqual([effect(id), posts()], ["executee", 1]);
+});
