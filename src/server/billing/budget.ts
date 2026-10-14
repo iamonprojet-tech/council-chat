@@ -198,7 +198,7 @@ export function recordAgentCallCost(
        count = count + ?,
        estimated_usd = MAX(0, estimated_usd + ?)`,
   ).run(todayKey(), agent, kind, countInc, usd, countInc, usd);
-  addHourlySpend(agent, usd);
+  addHourlySpend(agent, usd, alreadyCounted);
 }
 
 /** Lignes du grand livre horaire depuis `fromHour` (`YYYY-MM-DDTHH`, UTC). */
@@ -215,13 +215,16 @@ function todayKey(): string {
 }
 
 /**
- * Delta signé : une correction (réel − estimation) arrivée l'heure suivante
- * compense quand même l'estimation dans le total de la période, borné à zéro
- * à la lecture (usage/quotas.ts).
+ * Une correction (réel − estimation d'un appel déjà compté) va à la dernière
+ * heure où l'agent a été compté, celle de son estimation : un appel qui franchit
+ * une heure, minuit ou un mois ne déplace pas sa dépense. Même borne que le jour.
  */
-function addHourlySpend(agent: AgentName, usd: number): void {
+function addHourlySpend(agent: AgentName, usd: number, correction = false): void {
+  const last = correction
+    ? (db.prepare("SELECT MAX(hour_utc) AS h FROM agent_spend_hourly WHERE agent = ?").get(agent) as { h: string | null }).h
+    : null;
   db.prepare(
-    `INSERT INTO agent_spend_hourly (hour_utc, agent, usd) VALUES (?, ?, ?)
-     ON CONFLICT (hour_utc, agent) DO UPDATE SET usd = usd + excluded.usd`,
-  ).run(new Date().toISOString().slice(0, 13), agent, usd);
+    `INSERT INTO agent_spend_hourly (hour_utc, agent, usd) VALUES (?, ?, MAX(0, ?))
+     ON CONFLICT (hour_utc, agent) DO UPDATE SET usd = MAX(0, usd + ?)`,
+  ).run(last ?? new Date().toISOString().slice(0, 13), agent, usd, usd);
 }

@@ -6,8 +6,9 @@
 //     claude-cli.ts lit déjà, passif ;
 //   - Codex (compte ChatGPT) : `account/read` puis `account/rateLimits/read` de
 //     l'app-server, et `account/rateLimits/updated` quand il passe ;
-//   - soldes DeepSeek, Moonshot, OpenRouter : seulement si la clé est configurée,
-//     à la demande, cache 5 min (1 min après un échec), délai court.
+//   - soldes DeepSeek, OpenRouter (IA qui passent par lui) et Moonshot (ligne à
+//     part) : seulement si la clé est configurée, à la demande, cache 5 min
+//     (1 min après un échec), délai court.
 // Le reste : dépense comptée par boby (`compte`) ou `inconnu`, jamais un chiffre
 // inventé. Rien du fournisseur n'est recopié tel quel : des nombres validés et
 // des messages fixes, aucune clé dans une erreur.
@@ -102,7 +103,7 @@ const slug = (v: unknown): string | undefined => (typeof v === "string" && /^[a-
 function sourceOf(id: string): SourceKey | null {
   const env = process.env;
   if (id === "claude" || id === "codex") return id;
-  if (id === "kimi") return env.MOONSHOT_API_KEY ? "moonshot" : null;
+  if (id === MOONSHOT.id) return env.MOONSHOT_API_KEY ? "moonshot" : null;
   if (id === "deepseek_api") return env.DEEPSEEK_API_KEY ? "deepseek" : env.OPENROUTER_API_KEY ? "openrouter" : null;
   if (id === "glm_api") return !env.GLM_API_KEY && !env.ZAI_API_KEY && env.OPENROUTER_API_KEY ? "openrouter" : null;
   return null;
@@ -110,9 +111,13 @@ function sourceOf(id: string): SourceKey | null {
 
 function defaultMode(c: QuotaConnector): QuotaMode {
   if (c.id === "boby-local") return "locale";
-  if (c.id === "kimi" && process.env.MOONSHOT_API_KEY) return "cle_api";
   return c.kind === "cli" ? "abonnement" : "cle_api";
 }
+
+// Le CLI Kimi garde sa connexion Kimi Code : le solde d'une clé Moonshot ne lui
+// est pas attribué, il a sa propre ligne quand la clé est configurée.
+const MOONSHOT: QuotaConnector = { id: "moonshot_api", displayName: "Moonshot", kind: "http" };
+const entries = (): QuotaConnector[] => (process.env.MOONSHOT_API_KEY ? [...connectors(), MOONSHOT] : connectors());
 
 /** Un relevé Codex vaut pour une connexion : reconnexion ou autre compte l'invalident. */
 const generationOf = (key: SourceKey): string | undefined => (key === "codex" ? codexConnectionGeneration() : undefined);
@@ -132,7 +137,7 @@ function store(key: SourceKey, next: Reading): void {
   if (!changed || !emit) return;
   const now = Date.now();
   const spend = parisSpend(now);
-  for (const c of connectors()) {
+  for (const c of entries()) {
     if (sourceOf(c.id) === key) emit({ type: "quota.update", provider: buildProvider(c, now, spend) });
   }
 }
@@ -311,8 +316,6 @@ export function parisSpend(now: number): { today: Record<string, number>; month:
     out.month[row.agent] = (out.month[row.agent] ?? 0) + row.usd;
     if (d === day) out.today[row.agent] = (out.today[row.agent] ?? 0) + row.usd;
   }
-  // Lignes signées : seul le total d'une période est borné à zéro.
-  for (const totals of [out.today, out.month]) for (const k of Object.keys(totals)) totals[k] = Math.max(0, totals[k]!);
   return out;
 }
 
@@ -343,7 +346,7 @@ function buildProvider(c: QuotaConnector, now: number, spend: ReturnType<typeof 
 
 /** État de toutes les IA connectées ; relit d'abord les sources actives périmées. */
 export async function getUsageQuotas(): Promise<UsageQuotas> {
-  const list = connectors();
+  const list = entries();
   const keys = new Set(list.map((c) => sourceOf(c.id)).filter((k): k is ActiveKey => k !== null && k !== "claude"));
   await Promise.all([...keys].map((k) => refresh(k)));
   const now = Date.now();

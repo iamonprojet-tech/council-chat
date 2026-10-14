@@ -133,27 +133,28 @@ test("grand livre horaire : reprise des jours UTC à midi, puis jour et mois de 
   assert.deepEqual(spend.month, { claude: 7, codex: 8 });
 });
 
-test("grand livre horaire : appels comptés en signé, le total d'une période ne passe jamais sous zéro", (t) => {
+test("grand livre horaire : appels comptés ajoutés, une correction ne passe jamais sous zéro", (t) => {
   db.prepare("DELETE FROM agent_spend_hourly").run();
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-14T09:30:00Z") });
   budget.recordAgentCall("kimi", "council", 0.25);
   budget.recordAgentCallCost("kimi", "council", -1, true);
   budget.recordAgentCallCost("codex", "agentic", 0.5, false);
   const rows = budget.getHourlySpendSince("2026-10-14T09").sort((a, b) => a.agent.localeCompare(b.agent));
-  assert.deepEqual(rows.map((r) => [r.agent, r.usd]), [["codex", 0.5], ["kimi", -0.75]]);
-  const spend = quotas.parisSpend(Date.now());
-  assert.deepEqual([spend.today.kimi, spend.month.kimi, spend.today.codex], [0, 0, 0.5]);
+  assert.deepEqual(rows.map((r) => [r.hour_utc, r.agent, r.usd]), [["2026-10-14T09", "codex", 0.5], ["2026-10-14T09", "kimi", 0]]);
 });
 
-test("grand livre horaire : une correction arrivée l'heure suivante compense l'estimation dans le total", (t) => {
+test("grand livre horaire : une correction reçue après minuit à Paris reste sur le jour de son estimation", (t) => {
   db.prepare("DELETE FROM agent_spend_hourly").run();
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-14T10:59:59Z") });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-13T21:59:59Z") }); // 23 h 59 à Paris
   budget.recordAgentCall("claude", "council", 0.03);
-  t.mock.timers.tick(2_000);
+  t.mock.timers.tick(2_000); // 0 h 00 à Paris, le 14
   budget.recordAgentCallCost("claude", "council", -0.02, true);
+  budget.recordAgentCall("claude", "chat", 0.01);
+  const rows = budget.getHourlySpendSince("2026-10-13T00").map((r) => [r.hour_utc, Math.round(r.usd * 1e6) / 1e6]);
+  assert.deepEqual(rows.sort(), [["2026-10-13T21", 0.01], ["2026-10-13T22", 0.01]]);
   const spend = quotas.parisSpend(Date.now());
   assert.ok(Math.abs((spend.today.claude ?? 0) - 0.01) < 1e-9, `jour : ${spend.today.claude}`);
-  assert.ok(Math.abs((spend.month.claude ?? 0) - 0.01) < 1e-9, `mois : ${spend.month.claude}`);
+  assert.ok(Math.abs((spend.month.claude ?? 0) - 0.02) < 1e-9, `mois : ${spend.month.claude}`);
 });
 
 test("Claude : rate_limit_event du faux CLI capté par le connecteur, fenêtres 5 h et 7 j relevées", async () => {
@@ -254,8 +255,9 @@ test("Codex : la notification poussée pendant une cérémonie de connexion alim
   await connection.status("owner");
   notify?.("account/rateLimits/updated", { rateLimits: { primary: { usedPercent: 12, windowDurationMins: 10080, resetsAt: R7D }, planType: "plus" } });
   connection.close();
+  notify?.("account/rateLimits/updated", { rateLimits: { primary: { usedPercent: 99, windowDurationMins: 10080, resetsAt: R7D }, planType: "team" } });
   const codex = provider((await quotas.getUsageQuotas()).providers, "codex");
-  assert.deepEqual([codex.plan, codex.windows.map((w) => w.used_pct)], ["plus", [12]]);
+  assert.deepEqual([codex.plan, codex.windows.map((w) => w.used_pct)], ["plus", [12]], "transport fermé : notification ignorée");
 });
 
 test("soldes DeepSeek et Moonshot : endpoint officiel, clé en en-tête seulement, sans redirection, cache", async () => {
@@ -268,8 +270,11 @@ test("soldes DeepSeek et Moonshot : endpoint officiel, clé en en-tête seulemen
   const deepseek = provider(body.providers, "deepseek_api");
   assert.deepEqual([deepseek.mode, deepseek.source, deepseek.balance, deepseek.detail, deepseek.spent_today_usd],
     ["cle_api", "releve", { amount: 15.5, currency: "USD" }, "Solde insuffisant pour appeler l'API.", null]);
+  const moonshot = provider(body.providers, "moonshot_api");
+  assert.deepEqual([moonshot.name, moonshot.mode, moonshot.source, moonshot.balance, moonshot.spent_today_usd],
+    ["Moonshot", "cle_api", "releve", { amount: 49.58894, currency: "USD" }, null]);
   const kimi = provider(body.providers, "kimi");
-  assert.deepEqual([kimi.mode, kimi.source, kimi.balance], ["cle_api", "releve", { amount: 49.58894, currency: "USD" }]);
+  assert.deepEqual([kimi.mode, kimi.source, kimi.balance], ["abonnement", "compte", undefined], "le CLI Kimi garde sa connexion Kimi Code");
   assert.deepEqual(calls.map((c) => c.url).sort(), ["https://api.deepseek.com/user/balance", "https://api.moonshot.ai/v1/users/me/balance"]);
   assert.ok(calls.every((c) => c.auth === `Bearer ${SENTINEL}` && c.redirect === "error"));
   await quotas.getUsageQuotas();
@@ -318,11 +323,9 @@ test("erreurs fournisseur → inconnu, message fixe, aucune trace de la clé (so
       respond = handler;
       const body = await quotas.getUsageQuotas();
       seen.push(JSON.stringify(body));
-      for (const id of ["deepseek_api", "kimi"]) {
+      for (const id of ["deepseek_api", "moonshot_api"]) {
         const p = provider(body.providers, id);
-        assert.equal(p.balance, undefined);
-        assert.equal(p.detail, detail);
-        assert.equal(p.source, id === "kimi" ? "compte" : "inconnu");
+        assert.deepEqual([p.balance, p.detail, p.source], [undefined, detail, "inconnu"]);
       }
       const before = calls.length;
       await quotas.getUsageQuotas();

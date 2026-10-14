@@ -55,9 +55,9 @@ export class CodexConnection {
     if (!this.rpc) {
       const generation = this.generation;
       this.rpc = this.open((method, value) => {
-        // Jauge d'abonnement : l'app-server pousse aussi ses quotas (usage/quotas.ts).
-        if (method === "account/rateLimits/updated") { observeCodexRateLimits(value); return; }
         if (generation !== this.generation) return;
+        // Jauge d'abonnement : le transport courant pousse aussi ses quotas (usage/quotas.ts).
+        if (method === "account/rateLimits/updated") { observeCodexRateLimits(value); return; }
         if (method === "boby/transportClosed" && this.pending) { this.finish("failed"); return; }
         if (method !== "account/login/completed") return;
         const data = jsonObject(value);
