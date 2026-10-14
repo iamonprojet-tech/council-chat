@@ -10,7 +10,7 @@ import { compareGithubAccount, readGithubAccount, type GithubAccount } from "./g
 import type { EffectKind, KindReadClient, Obj, TransportResponse } from "./kinds/types.ts";
 import type { EffectStatus, ExecutionState, ReasonCode } from "./types.ts";
 
-const GO_BOUND_MS = 2_000; // §3.5 : au-delà, les lectures sont trop anciennes pour le feu vert (attente du verrou comprise)
+const GO_BOUND_MS = 2_000; // §3.5 : âge maximal de la dernière relecture de la cible au feu vert (attente du verrou comprise)
 const REVOKING: readonly ReasonCode[] = ["halt", "gate", "epoque", "restauration", "instance"];
 const EVENTS: Partial<Record<ExecutionState, string>> = { reponse_recue: "response", confirmee: "confirmed", incertaine: "uncertain",
   refusee: "refused", echec_sans_effet: "refused" };
@@ -56,7 +56,7 @@ function integrity(now: Date, x: Exec): ReasonCode | null {
 }
 
 /** B4' : halt, gates, fenêtre, époques, instance et enveloppe relus sous le verrou, puis `reservee → appel_parti` sur le bail. */
-function greenLight(x: Exec, liveHash: string, readsDone: number): boolean {
+function greenLight(x: Exec, liveHash: string, readStart: number): boolean {
   return tx((now) => {
     const row = db.prepare("SELECT state, worker_id, lease_gen, lease_until FROM broker_executions WHERE id = ?").get(x.id) as
       { state: string; worker_id: string; lease_gen: number; lease_until: string };
@@ -65,14 +65,14 @@ function greenLight(x: Exec, liveHash: string, readsDone: number): boolean {
       insertAuditEvent("broker.execution.refused", "broker", { execution_id: x.id, effect_id: x.effect_id, reason: "bail_perdu" });
       return false; // un autre worker a repris l'exécution (T-DUO-3)
     }
-    if (now.getTime() - readsDone > GO_BOUND_MS) return false; // lectures refaites au tic suivant
+    if (now.getTime() - readStart > GO_BOUND_MS) return false; // observation trop ancienne : lectures refaites au tic suivant
     const code = integrity(now, x);
     if (code !== null) { moveIn(now, x, "reservee", "refusee", refusedEffect(code), code); return false; }
     const go = db.prepare(`UPDATE broker_executions SET state = 'appel_parti', call_started_at = ?, live_target_hash = ?
       WHERE id = ? AND state = 'reservee' AND worker_id = ? AND lease_gen = ? AND lease_until >= ?`)
       .run(now.toISOString(), liveHash, x.id, WORKER_ID, x.lease_gen, now.toISOString()).changes;
     if (Number(go) !== 1) return false; // comparaison et échange : une ligne exactement
-    insertAuditEvent("broker.execution.go", "broker", { execution_id: x.id, effect_id: x.effect_id, go_delay_ms: now.getTime() - readsDone });
+    insertAuditEvent("broker.execution.go", "broker", { execution_id: x.id, effect_id: x.effect_id, go_delay_ms: now.getTime() - readStart });
     return true;
   });
 }
@@ -107,7 +107,15 @@ async function drive(x: Exec): Promise<void> {
   }
   if (verdict !== "compatible") return verdict === "inconnu" ? undefined : refuse(verdict);
   if (kind.textChecks(payload, target).some((f) => f.level === "refus")) return refuse("texte_refuse"); // règle durcie depuis
-  if (!greenLight(x, sha256Canonical(target), brokerNow().getTime())) return; // cible relue identique à la cible figée
+  // Dernière relecture de la cible, horodatée à son départ (constat Codex P1) : le feu vert borne l'âge de cette observation,
+  // pas seulement l'attente du verrou. Sans relecture courte déclarée par le type, la revalidation complète est refaite.
+  const readStart = brokerNow().getTime();
+  const fresh = await (kind.recheck ? kind.recheck(payload, target, reads)
+    : kind.revalidate(payload, target, reads, at).then((v) => (v === "compatible" ? "conforme" as const : "inconnu" as const)))
+    .catch(() => "inconnu" as const);
+  if (fresh === "divergence") return refuse("cible_modifiee");
+  if (fresh !== "conforme") return; // lecture inconnue ou situation changée : tout est repris au tic suivant
+  if (!greenLight(x, sha256Canonical(target), readStart)) return; // cible relue identique à la cible figée
   // Toute erreur après le départ est un résultat incertain (§4.1), jamais un nouvel appel.
   const response = await kind.execute(payload, target, { post: (path, body) => (kind.write.test(path)
     ? deps.transport({ token: write.value, method: "POST", path, body }) : outside()) }).catch(() => null);

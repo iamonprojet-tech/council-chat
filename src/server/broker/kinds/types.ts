@@ -28,4 +28,6 @@ export interface EffectKind<P extends Obj = Obj, T extends Obj = Obj> {
   ref?(r: TransportResponse): Obj; // preuve tirée d'une réponse de succès (`external_ref_json`, §2.2)
   presence(p: P, t: T, at: Observation, read: KindReadClient): Promise<Presence>;
   postCheck(p: P, frozen: T, read: KindReadClient): Promise<"conforme" | "divergence" | "inconnu">;
+  // Dernière relecture de la cible juste avant le feu vert (§3.5) ; absente = nouvelle revalidation complète.
+  recheck?(p: P, frozen: T, read: KindReadClient): Promise<"conforme" | "divergence" | "inconnu">;
 }
