@@ -49,6 +49,24 @@ it("T-CI-1 : environnement, secret, permissions d'écriture, pull_request_target
   assert.deepEqual(workflowRefusals(`${CLEAN}      - uses: docker://alpine@sha256:${"e".repeat(64)}\n`), []);
 });
 
+it("constat Codex P1 : `permissions` doit être la vraie clé racine, de valeur lisible ; toute lecture incertaine est refusée", () => {
+  const rest = CLEAN.replace("name: CI\n", "").replace("permissions:\n  contents: read\n", "");
+  // Ligne `permissions: read-all` qui n'est pas une clé racine (nom multiligne, flux ouvert, second document, document en bloc,
+  // suite indentée) ou valeur nulle ou illisible : jeton par défaut possible, donc refus.
+  for (const head of [`name: "CI\npermissions: read-all\n"\n`, `name: 'CI\npermissions: read-all\n'\n`, `name: [CI,\npermissions: read-all]\n`,
+    `name: [CI, # ]\npermissions: read-all\n`, `name: CI\n---\npermissions: read-all\n`, `--- |\npermissions: read-all\n`,
+    `name: CI\n  permissions: read-all\n`, "permissions:\n", "permissions: ~\n", "permissions: read\n", "permissions: read-all\npermissions:\n"])
+    assert.ok(workflowRefusals(head + rest).includes("permissions"), head);
+  for (const text of [CLEAN.replace("    runs-on", "\truns-on"), CLEAN.replace("\n", "\r"), CLEAN.replace("\n", "\u2028"),
+    `${CLEAN}      - run: |2\n          echo\n`, `${CLEAN}      - run: |\n            a\n          b\n`, `${CLEAN}x: a: b\n`, `${CLEAN}x: [a"b, "c]\n`])
+    assert.ok(workflowRefusals(text).includes("syntaxe"), JSON.stringify(text));
+  for (const text of [`---\n${CLEAN}`, CLEAN.replaceAll("\n", "\r\n"), CLEAN.replace("on:", "'on':"),
+    CLEAN.replace("permissions:\n  contents: read", "permissions: read-all # lecture seule"),
+    CLEAN.replace("permissions:\n  contents: read", "permissions: { contents: read }"),
+    `${CLEAN}      - run: |\n          echo "l'étape: [x, 'y\n\n        name: "fin"\n`]) // guillemets du bloc `|` = contenu
+    assert.deepEqual(workflowRefusals(text), [], JSON.stringify(text));
+});
+
 it("résolution : workflow qualifié en version figée, run de PR en échec ; sinon refus (T-TOCTOU-7 : workflow modifié au même chemin)", async () => {
   for (const charge of [{ repo: "o/r" }, { repo: "o/r", run_id: 0 }, { repo: "o/r", run_id: 77, x: 1 }]) assert.throws(() => K.parsePayload(charge));
   qualify([]);
