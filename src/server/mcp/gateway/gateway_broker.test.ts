@@ -63,3 +63,13 @@ it("effect_status : même utilisateur et même conversation seulement, sinon int
     await status(effect_id, { kind: "bot", user_id: "bibi", bot_id: "b1", run_id: "r1", simulation: false, guard_level: "healthy" }),
     await status("eff_inconnu"), await status(42)]) assert.equal(r.body.error, "introuvable");
 });
+
+it("constat Codex P2 : même proposition depuis une autre conversation → conflit explicite, jamais l'identifiant d'une autre origine", async () => {
+  const { effect_id } = (await propose("Doublon inter-conversations")).body.data as { effect_id: string };
+  const other: Origin = { ...chat, conversation_id: createConversation("c2", "direct", null).id };
+  const again = await propose("Doublon inter-conversations", other);
+  assert.deepEqual([again.body.ok, again.body.error, again.body.data], [false, "conflit", undefined]);
+  assert.deepEqual((await propose("Doublon inter-conversations")).body.data, { effect_id, status: "proposee",
+    message: "Proposition déposée dans À valider. Rien n'est envoyé sans accord." }); // même conversation : même effet
+  assert.deepEqual((await status(effect_id)).body.data, { status: "proposee", status_reason: null });
+});
