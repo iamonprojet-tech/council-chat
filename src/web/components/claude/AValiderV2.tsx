@@ -108,8 +108,10 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
   const r = d.kind === "workflow"
     ? await postJson(`/api/workflows/${id}/approve`, { decision, payload_sha256: d.wf.payload_sha256 })
     : await postJson(`/api/agentic/runs/${id}/approve`, { decision });
-  const b = r.body as { ok?: unknown } | null;
-  return r.status < 300 && !(b && b.ok === false) ? ok : { done: false, error: errorOf(r), detail: null };
+  // 2xx : la décision est prise, même si le run ou le workflow s'arrête à une
+  // nouvelle étape humaine (`needs_human`, re-pause). La liste relue la montre
+  // alors avec sa nouvelle confirmation, jamais l'ancienne.
+  return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: null };
 }
 
 interface TabsProps {

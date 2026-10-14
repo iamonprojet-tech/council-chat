@@ -127,10 +127,16 @@ async function mockSources(page, sent, opts = {}) {
     }
     if (path === "/api/agentic/runs/va-run/approve") {
       sent.agentic.push(body);
+      // Premier accord : le run repart puis s'arrête sur un second outil (re-pause, HTTP 200).
+      if (sent.agentic.length === 1) return json(route, { ok: false, run_id: "va-run", decision: body.decision, status: "needs_confirm" });
       sent.gone.push("agentic_run:va-run");
       return json(route, { ok: true, run_id: "va-run", decision: body.decision, status: "done" });
     }
     if (path === "/api/tools/pending") {
+      if (sent.agentic.length === 1) {
+        return json(route, { ok: true, pending: [{ id: "va-confirm", tool_id: "gmail.label", risk_level: "low", reason: "Classer l’e-mail envoyé",
+          estimated_cost: null, expires_at: ahead(50 * MIN), status: "pending", args_json: JSON.stringify({ label: "Relances" }) }] });
+      }
       return json(route, { ok: true, pending: [{ id: "va-confirm", tool_id: "gmail.send", risk_level: "high", reason: "Envoi d’un e-mail à l’extérieur",
         estimated_cost: "0,002 $", expires_at: ahead(50 * MIN), status: "pending",
         args_json: JSON.stringify({ to: "b.lefevre@orange.fr", subject: "Facture F-2026-118, relance" }) }] });
@@ -311,8 +317,13 @@ describe("interface v2, À valider", () => {
       await row(page, "Lefèvre").click();
       await page.locator(".v2av-code").waitFor();
       await primary(page).click();
+      // Re-pause : la demande revient avec le nouvel appel, jamais l'ancien.
+      await row(page, "Lefèvre").click();
+      await page.locator(".v2av-box__head", { hasText: "gmail.label" }).waitFor();
+      assert.match(await page.locator(".v2av-code").textContent(), /"label": "Relances"/);
+      await primary(page).click();
       await row(page, "Lefèvre").waitFor({ state: "detached" });
-      assert.deepEqual(sent.agentic, [{ decision: "approved" }]);
+      assert.deepEqual(sent.agentic, [{ decision: "approved" }, { decision: "approved" }]);
 
       await row(page, "PR #412").click();
       await page.locator(".v2av-box__body").waitFor();
