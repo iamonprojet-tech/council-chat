@@ -11,7 +11,12 @@ import { OctagonX } from "lucide-react";
 import { AppDialog } from "./AppDialog.tsx";
 import { api } from "../lib/api.ts";
 
-export function AutonomyHaltButton(): React.ReactElement {
+interface AutonomyHaltButtonProps {
+  /** Interface v2 : la barre d'état suit aussitôt l'état confirmé par le serveur. */
+  onChange?: (halted: boolean) => void;
+}
+
+export function AutonomyHaltButton({ onChange }: AutonomyHaltButtonProps): React.ReactElement {
   const [halted, setHalted] = useState<boolean | null>(null);
   // Action figée à l'ouverture du dialogue (true = arrêter, false = lever) :
   // le polling peut changer `halted`, jamais le sens de ce qui est confirmé.
@@ -46,6 +51,7 @@ export function AutonomyHaltButton(): React.ReactElement {
         throw new Error(`${r.error ?? "réponse serveur invalide"} — ${halt ? "arrêt" : "levée"} non confirmé${halt ? "" : "e"}`);
       }
       setHalted(r.halted);
+      if (onChange) onChange(r.halted);
       setTarget(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

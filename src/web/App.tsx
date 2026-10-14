@@ -47,6 +47,7 @@ import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { NavDock, type NavId } from "./components/NavDock.tsx";
 import type { DayTarget } from "./lib/my_day.ts";
+import { navWithoutV2 } from "./lib/shell_v2.ts";
 import { SystemOverview } from "./components/SystemOverview.tsx";
 import { ActivityFeed, type ActivityEvent } from "./components/ActivityFeed.tsx";
 import { UsageChart } from "./components/UsageChart.tsx";
@@ -156,14 +157,36 @@ export function App(): React.ReactElement {
   // relue en quittant Réglages, où elle se bascule.
   const [dayEnabled, setDayEnabled] = useState(false);
   const [packsEnabled, setPacksEnabled] = useState(false);
+  // Interface v2 (réglage `ui.v2.enabled`), relue comme les gates ci-dessus.
+  const [uiV2, setUiV2] = useState(false);
   const inSettings = activeNav === "settings";
   useEffect(() => {
     if (authState !== "authed" || inSettings) return;
-    void api.features.list().then((r) => {
-      if (!r.ok) return;
-      setDayEnabled(r.features.some((f) => f.key === "day.screen.enabled" && f.enabled));
+    // Lecture refusée (plafond de requêtes, réseau) : on réessaie, sinon le
+    // réglage changé dans Réglages ne s'appliquerait qu'au prochain passage.
+    let stopped = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const again = (): void => {
+      if (!stopped) retry = setTimeout(read, 5_000);
+    };
+    const read = (): void => void api.features.list().then((r) => {
+      // Réponse d'une lecture devenue périmée (retour dans Réglages entre-temps).
+      if (stopped) return;
+      if (!r.ok) return again();
+      const day = r.features.some((f) => f.key === "day.screen.enabled" && f.enabled);
+      setDayEnabled(day);
       setPacksEnabled(r.features.some((f) => f.key === "packs.enabled" && f.enabled));
-    }).catch(() => { /* gate illisible : l'écran reste masqué */ });
+      const v2 = r.features.some((f) => f.key === "ui.v2.enabled" && f.enabled);
+      setUiV2(v2);
+      // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
+      // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
+      if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
+    }).catch(again);
+    read();
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+    };
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
     if (t.nav === "telegram") return;
@@ -1380,7 +1403,10 @@ export function App(): React.ReactElement {
         )
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
-      : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
+      // « À valider » son bloc homonyme.
+      : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} only="to_validate" title="À valider" /></Suspense>
       : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
@@ -1412,6 +1438,7 @@ export function App(): React.ReactElement {
       <>
         <ClaudeShell
           activeNav={activeNav}
+          uiV2={uiV2}
           showDay={dayEnabled}
           showPacks={packsEnabled}
           onSelectNav={(id) => setActiveNav(id)}

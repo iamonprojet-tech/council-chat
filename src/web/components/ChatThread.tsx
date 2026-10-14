@@ -13,7 +13,7 @@ import {
 } from "../lib/consensus_card.ts";
 import { useUIStore } from "../store/uiStore.ts";
 import { useThrottledValue } from "../hooks/useThrottledValue.ts";
-import { AILogo } from "./AILogo.tsx";
+import { AIAvatar } from "./PixelAvatar.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import { QuestionBanner } from "./QuestionBanner.tsx";
@@ -292,7 +292,7 @@ function MessageBubbleComponent({
           {isUser ? (
             <span className="msg__avatar-letters">Moi</span>
           ) : (
-            <AILogo id={m.author_id} />
+            <AIAvatar id={m.author_id} />
           )}
         </div>
       </div>

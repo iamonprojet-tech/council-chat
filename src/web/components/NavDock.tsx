@@ -20,6 +20,8 @@ export type NavId =
   | "routines"
   | "day"
   | "packs"
+  /** Interface v2 : « À valider », le bloc homonyme de « Ma journée ». */
+  | "inbox"
   | "settings";
 
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [

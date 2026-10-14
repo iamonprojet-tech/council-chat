@@ -16,6 +16,9 @@ import type { NavId } from "../NavDock.tsx";
 import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { ChatThread } from "../ChatThread.tsx";
+import { PixelAvatarsContext } from "../PixelAvatar.tsx";
+import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
+import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { formatEstimatedUsd } from "../../lib/pricing.ts";
@@ -59,6 +62,8 @@ const CHAT_NAVS = new Set<NavId>(["chats"]);
 
 export interface ClaudeShellProps {
   activeNav: NavId;
+  /** Interface v2 (réglage `ui.v2.enabled`). Éteinte : rendu inchangé. */
+  uiV2?: boolean;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -175,9 +180,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     () => props.archivedConversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
     [props.archivedConversations, props.currentProject],
   );
+  const v2 = props.uiV2 === true;
+  const shellStatus = useShellStatus(v2, props.activeNav);
+  const newRequest = (): void => { setSideOpen(false); props.onCreateConversation(); };
+  useNewRequestShortcut(v2, newRequest);
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
-  const convGroups = groupConversations(showArchived ? archivedForProject : convForProject);
+  const convList = showArchived ? archivedForProject : convForProject;
+  const convGroups = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
 
   const currentConvTitle =
     props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
@@ -203,7 +213,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const maxCost = Math.max(0.01, ...usageCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
 
-  const rootClass = `bclaude${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
+  const rootClass = `bclaude${v2 ? " bclaude--v2" : ""}${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
 
   return (
     <div className={rootClass}>
@@ -215,7 +225,17 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         onClick={() => setSideOpen(false)}
       />
       {/* ── Sidebar ─────────────────────────────────────────────── */}
-      <aside className="bclaude__side">
+      <aside className={`bclaude__side${v2 ? " v2-side" : ""}`}>
+        {v2 ? (
+          <V2SideNav
+            activeNav={props.activeNav}
+            showPacks={props.showPacks === true}
+            inboxTotal={shellStatus.inboxTotal}
+            onSelectNav={(id) => { props.onSelectNav(id); setSideOpen(false); }}
+            onNew={newRequest}
+            onSearch={() => { setSideOpen(false); props.onOpenSearch(); }}
+          />
+        ) : (<>
         <div className="bclaude__brand">
           <span className="bclaude__logo">b</span>
           <span className="bclaude__brand-name">boby</span>
@@ -247,6 +267,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             );
           })}
         </nav>
+        </>)}
 
         {props.activeNav === "chats" && (
           <div className="bclaude__recents">
@@ -336,13 +357,17 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             className="bclaude__proj"
             onClick={() => setProjOpen((v) => !v)}
             title="Changer de projet"
+            aria-label={v2 ? projectLine(props.currentProject).label : undefined}
             aria-haspopup="menu"
             aria-expanded={projOpen}
           >
+            {v2 ? <V2Me project={projectLine(props.currentProject).name} /> : (<>
             <span className="bclaude__proj-dot" style={{ background: props.currentProject?.color ?? "#9a9a9a" }} />
             <span className="bclaude__proj-name">{props.currentProject?.name ?? "Sans projet"}</span>
             <span style={{ marginLeft: "auto", color: "var(--fg-subtle)", fontSize: 11 }}>{projOpen ? "▾" : "▸"}</span>
+            </>)}
           </button>
+          {v2 && <V2SettingsButton alerts={props.alertCount} active={props.activeNav === "settings"} onClick={() => { props.onSelectNav("settings"); setSideOpen(false); }} />}
           {projOpen && (
             <div className="bclaude__proj-menu" role="menu">
               <button
@@ -374,6 +399,21 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       {/* <main> et non <div> : sans landmark principal, un lecteur d'écran n'a
           aucun moyen de sauter la navigation (audit ticket unique, P2 #27). */}
       <main className="bclaude__main">
+        {v2 ? (
+          <V2Toolbar
+            nav={props.activeNav}
+            heading={{ conversationTitle: conversationTitle(props.conversations, props.conversationId), modeLabel: MODE_LABEL[props.mode], inboxTotal: shellStatus.inboxTotal, now: new Date() }}
+            meta={isChat ? chatMeta(props.tokenCount, budget, historyChars, props.sessionCost) : null}
+            metaWarn={contexteTendu}
+            sideOpen={sideOpen}
+            sysOpen={sysOpen}
+            dark={dark}
+            onMenu={() => setSideOpen((v) => !v)}
+            onToggleSys={() => setSysOpen((v) => !v)}
+            onToggleTheme={() => setDark((v) => !v)}
+            onHaltChange={shellStatus.setHalted}
+          />
+        ) : (
         <header className="bclaude__top">
           <button
             className="bclaude__icon-btn bclaude__menu-btn"
@@ -427,6 +467,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </button>
           </div>
         </header>
+        )}
 
         {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
             sortie de secours à portée de clic (#48, #49). */}
@@ -454,7 +495,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         rien du tout (P2 #26). Le titre est déjà visible dans le
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
-                    <ChatThread messages={props.messages} onFork={props.onForkMessage} />
+                    <PixelAvatarsContext.Provider value={v2}>
+                      <ChatThread messages={props.messages} onFork={props.onForkMessage} />
+                    </PixelAvatarsContext.Provider>
                   </>
                 )}
               </div>
@@ -497,6 +540,17 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         <div className="bclaude__live-status sr-only" role="status" aria-live="polite">
           {props.busy ? "Génération en cours." : ""}
         </div>
+        {v2 && (
+          <V2StatusBar
+            health={{ wsConnected: props.wsConnected, halted: shellStatus.halted, degraded: shellStatus.degraded }}
+            ready={okCount}
+            total={total}
+            budget={shellStatus.budget}
+            dark={dark}
+            onToggleTheme={() => setDark((v) => !v)}
+            onCommands={props.onOpenSearch}
+          />
+        )}
       </main>
 
       {/* ── System panel (toggle) ──────────────────────────────── */}

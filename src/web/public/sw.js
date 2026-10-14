@@ -15,7 +15,7 @@
  * navigation (registration.update() côté client au boot).
  */
 
-const CACHE_NAME = "boby-shell-v7";
+const CACHE_NAME = "boby-shell-v8";
 const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",

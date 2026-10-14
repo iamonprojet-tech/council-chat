@@ -1,6 +1,6 @@
 // Spec 021 — catalogue fermé des fonctions activables depuis l'écran Réglages.
 //
-// Seules ces 17 clés booléennes sont lisibles et modifiables par
+// Seules ces 18 clés booléennes sont lisibles et modifiables par
 // `/api/settings/features` : aucune écriture de clé arbitraire. L'état est lu par
 // la fonction que le code utilise vraiment, l'écriture stocke "true"/"false"
 // (accepté par tous ces lecteurs). Aucune valeur par défaut n'est changée.
@@ -155,6 +155,16 @@ const DEFS: readonly FeatureDef[] = [
     restart_required: false,
     requires: null,
     read: isToolsCatalogEnabled,
+  },
+  {
+    key: "ui.v2.enabled",
+    label: "Nouvelle interface",
+    description:
+      "Affiche la nouvelle présentation de boby : menu latéral par espaces (Accueil, À valider, Discuter, Travaux, Bibliothèque), barre d'état, couleurs et typographie revues, réponses des IA en caractères de lecture ; portraits pour Claude, Codex, Gemini, DeepSeek, Kimi, Grok et l'IA locale (les autres IA gardent leur logo). S'applique en quittant Réglages.",
+    group: "essentiel",
+    restart_required: false,
+    requires: null,
+    read: () => getSetting("ui.v2.enabled") === "true",
   },
   {
     key: "engine.enabled",

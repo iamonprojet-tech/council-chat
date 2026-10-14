@@ -24,7 +24,7 @@ const KEYS = [
   "autonomy.daemon.enabled", "council.fast_pool.enabled", "council.chatham_house.enabled",
   "brain.router.enabled", "answer.search_grounding.enabled", "cli_hooks.enabled", "cli_hooks.enforce",
   "guard.hard_stop", "cyber_mode.enabled", "workorder.policy.enabled", "day.screen.enabled",
-  "packs.enabled", "tools.catalog.enabled",
+  "packs.enabled", "tools.catalog.enabled", "ui.v2.enabled",
 ];
 const ADVANCED = ["autonomy.daemon.enabled", "cli_hooks.enforce", "guard.hard_stop", "cyber_mode.enabled", "engine.enabled", "agentic.loop.enabled"];
 
@@ -70,7 +70,7 @@ describe("GET /api/settings/features", () => {
     assert.equal(res.statusCode, 401);
   });
 
-  it("liste exactement les 17 réglages, tous éteints par défaut, avancés signalés", async () => {
+  it("liste exactement les 18 réglages, tous éteints par défaut, avancés signalés", async () => {
     const res = await app.inject({ method: "GET", url: "/api/settings/features", headers: { cookie } });
     assert.equal(res.statusCode, 200);
     const features = (res.json() as { features: Feature[] }).features;
@@ -191,6 +191,18 @@ describe("POST /api/settings/features — écriture", () => {
       assert.equal((await post({ key, value: false })).json().feature.enabled, false);
       assert.equal(read(), false, key);
     }
+  });
+
+  it("nouvelle interface : réglage essentiel, sans confirmation, relu après écriture", async () => {
+    const on = await post({ key: "ui.v2.enabled", value: true });
+    assert.equal(on.statusCode, 200, on.body);
+    const feature = on.json().feature as Feature;
+    assert.equal(feature.group, "essentiel");
+    assert.equal(feature.label, "Nouvelle interface");
+    assert.equal(feature.enabled, true);
+    assert.equal(getSetting("ui.v2.enabled"), "true");
+    assert.equal((await post({ key: "ui.v2.enabled", value: false })).json().feature.enabled, false);
+    assert.equal(getSetting("ui.v2.enabled"), "false");
   });
 
   it("surveillance autonome : redémarrage en attente tant que le démon ne tourne pas", async () => {
