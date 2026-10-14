@@ -15,7 +15,8 @@ const UNPROVEN_READ_ONLY_SERVERS: ReadonlySet<string> = new Set(["github", "gmai
 
 /** `null` si l'appel peut partir, sinon le motif du refus (audité : identifiants seulement). */
 export function externalWriteRefusal(server: string, tool: string, boundary: string, origin?: Pick<AuthoritativeContext, "kind">): string | null {
-  // Les propositions `broker.*` passent par la règle commune : capacité `effect_proposal`, aucune capacité d'écriture.
+  // Propositions et statuts `broker.*` de l'adaptateur `broker` : aucun effet externe, seul le courtier exécute.
+  if (server === "broker" && tool.startsWith("broker.")) return null;
   if (getSetting("broker.required_for_external_writes") !== "1" && origin?.kind !== "bot") return null;
   const entry = getEntry(tool);
   const write = server.startsWith("mcp:") || UNPROVEN_READ_ONLY_SERVERS.has(server) || !entry || entry.server_id !== server

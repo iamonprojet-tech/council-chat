@@ -428,9 +428,9 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     auditComplete(req, r, Date.now() - t0);
     return finish({ status: 403, body: r });
   }
-  // Spec 025 §5.4 : plus aucune garde après ce point, seulement la connexion puis l'appel de l'adapter.
-  const lastPoint = lastPointDenied(req, serverName, "gateway.adapter", t0);
-  if (lastPoint) return finish(lastPoint);
+  // Spec 025 §5.4 : refus avant toute connexion inutile, revérifié après la connexion juste avant l'appel.
+  const beforeConnect = lastPointDenied(req, serverName, "gateway.adapter", t0);
+  if (beforeConnect) return finish(beforeConnect);
 
   // Dispatch effective. Aucun fallback : si l'adapter retourne une erreur,
   // on remonte 502, jamais un autre chemin d'exécution.
@@ -455,6 +455,9 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   const callArgs = req.server === "ask_human"
     ? { ...req.args, conversation_id: req.conversationId }
     : req.args;
+  // Dernier point (constat Codex P2) : le réglage a pu changer pendant `connect()` ; aucun `await` d'ici à `adapter.call`.
+  const lastPoint = lastPointDenied(req, serverName, "gateway.adapter", t0);
+  if (lastPoint) return finish(lastPoint);
   let result: ToolCallResult;
   effectStarted = true;
   try {

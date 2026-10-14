@@ -22,7 +22,7 @@ const { createWorkflow } = await import("../workflows/store.ts");
 const { execute } = await import("../workflows/executor.ts");
 const { runAgenticLoop } = await import("../agentic/loop.ts");
 const ext = await import("../mcp/external/registry_table.ts");
-const { _setDispatchToMcpExternalForTest } = await import("../mcp/external/dispatcher.ts");
+const { _setDispatchToMcpExternalForTest, dispatchToMcpExternal } = await import("../mcp/external/dispatcher.ts");
 const { createApproval, decideApproval } = await import("../telegram/approvals.ts");
 const b = await import("./broker.ts");
 const { ensureInstanceId } = await import("./epochs.ts");
@@ -56,12 +56,12 @@ for (const [server, grantedScopes] of [["gh", ["gh:write"]], ["github", ["gh:rea
 }
 
 /** Remplace l'appel de l'adapter par un espion le temps de `fn` ; rend le résultat et le nombre d'appels réels. */
-async function spied<T>(server: string, fn: () => Promise<T>, data: unknown = {}): Promise<{ out: T; calls: number }> {
+async function spied<T>(server: string, fn: () => Promise<T>, data: unknown = {}, connected = true): Promise<{ out: T; calls: number }> {
   const adapter = getAdapter(server as never)!;
-  const [call, connected] = [adapter.call, adapter.isConnected];
+  const [call, isConnected] = [adapter.call, adapter.isConnected];
   let calls = 0;
-  Object.assign(adapter, { call: async () => { calls += 1; return { ok: true, data }; }, isConnected: () => true });
-  try { return { out: await fn(), calls }; } finally { Object.assign(adapter, { call, isConnected: connected }); }
+  Object.assign(adapter, { call: async () => { calls += 1; return { ok: true, data }; }, ...(connected ? { isConnected: () => true } : {}) });
+  try { return { out: await fn(), calls }; } finally { Object.assign(adapter, { call, isConnected }); }
 }
 const mergeCall = (origin?: typeof chat | typeof bot) => callTool({ server: "gh", tool: "gh.merge_pr", args: merge, conversationId: conv, origin });
 
@@ -139,6 +139,28 @@ it("T-PATH-2 et T-MCP-2 : obligation active → chaque entrée vers une écritur
   const done = await execute(wf.id);
   assert.deepEqual([done.ok, done.error, done.workflow.status], [false, LAST_POINT_REFUSAL, "failed"]);
   assert.equal(count("tools_pending_confirm"), pending, "aucune confirmation créée");
+});
+
+it("constat Codex P2 : obligation activée pendant la connexion → refus au dernier point, gateway comme MCP externe", async () => {
+  setSetting(OBLIGATION, "0");
+  const gh = getAdapter("gh")!;
+  const [connect, connected] = [gh.connect, gh.isConnected];
+  Object.assign(gh, { isConnected: () => false, connect: async () => { setSetting(OBLIGATION, "1"); return { ok: true }; } });
+  try {
+    const raced = await spied("gh", () => mergeCall(), {}, false);
+    assert.deepEqual([raced.out.status, raced.out.body.error, raced.calls], [403, LAST_POINT_REFUSAL, 0]);
+  } finally { Object.assign(gh, { connect, isConnected: connected }); }
+  _setDispatchToMcpExternalForTest(null); // vrai client HTTP, fournisseur simulé : aucun fetch attendu
+  ext.upsertMcpExternalServer({ id: "ext-direct", name: "ext-direct", transport: "http", endpoint: "https://93.184.216.34/mcp", install_status: "ready" });
+  ext.setMcpExternalServerStatus("ext-direct", "ready", { tools_count: 1, touchLastSeen: true });
+  register("mcp:ext-direct", "mcp:ext-direct.lire", ["external_read"]);
+  const realFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = (async () => { fetches += 1; return new Response("{}"); }) as typeof fetch;
+  try {
+    const direct = await dispatchToMcpExternal("mcp:ext-direct.lire", {}, { server_id: "mcp:ext-direct" });
+    assert.deepEqual([direct.ok, direct.error, fetches], [false, LAST_POINT_REFUSAL, 0]);
+  } finally { globalThis.fetch = realFetch; }
 });
 
 it("T-MCP-1 : origine bot → écriture directe refusée même sans l'obligation ; une lecture passe", async () => {
