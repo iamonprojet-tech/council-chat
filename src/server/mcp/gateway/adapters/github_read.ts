@@ -10,15 +10,16 @@ import type { McpServerId, ToolAdapter, ToolCallResult, ToolSpec } from "../type
 
 export const GITHUB_READ_SERVER_ID = "github_read" as McpServerId;
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, R = "\\/repos\\/[A-Za-z0-9-]+\\/[A-Za-z0-9._-]+";
+const MAX_PAGES = 3, LOG_LINES = 200, LOG_CHARS = 12_000; // listes : au plus 3 pages de 100
 /** Seuls GET permis (§4.1) : le client injecté par `bootBroker` refuse tout autre chemin. */
-export const GITHUB_READ_PATHS = [new RegExp(`^${R}\\/pulls\\/\\d+$`), new RegExp(`^${R}\\/actions\\/runs\\?head_sha=[0-9a-f]{40}&per_page=100$`),
-  new RegExp(`^${R}\\/actions\\/runs\\/\\d+(?:\\/jobs\\?per_page=100)?$`), new RegExp(`^${R}\\/actions\\/jobs\\/\\d+\\/logs$`)];
-const LOG_LINES = 200, LOG_CHARS = 12_000;
+export const GITHUB_READ_PATHS = [new RegExp(`^${R}\\/pulls\\/\\d+$`),
+  new RegExp(`^${R}\\/actions\\/runs\\?head_sha=[0-9a-f]{40}&per_page=100&page=[1-${MAX_PAGES}]$`),
+  new RegExp(`^${R}\\/actions\\/runs\\/\\d+(?:\\/jobs\\?per_page=100&page=[1-${MAX_PAGES}])?$`), new RegExp(`^${R}\\/actions\\/jobs\\/\\d+\\/logs$`)];
 const CODES = new Set(["introuvable", "lecture_impossible", "jeton_lecture_absent"]); // seuls motifs rendus à l'agent
 const TOOLS: Record<string, [key: string, description: string]> = {
   "github_read.pr_view": ["pr_number", "Lit une pull request GitHub { repo: \"owner/name\", pr_number } : titre, état, auteur, branches, tête, description."],
-  "github_read.pr_checks": ["pr_number", "Exécutions de CI de la tête d'une pull request { repo: \"owner/name\", pr_number } : statut, conclusion, tentative."],
-  "github_read.run_view": ["run_id", "Lit une exécution de CI { repo: \"owner/name\", run_id } et ses jobs, avec les étapes en échec."],
+  "github_read.pr_checks": ["pr_number", "Exécutions de CI de la tête d'une pull request { repo: \"owner/name\", pr_number } : statut, conclusion, tentative (complete : liste entière)."],
+  "github_read.run_view": ["run_id", "Lit une exécution de CI { repo: \"owner/name\", run_id } et ses jobs, avec les étapes en échec (jobs_complete : liste entière)."],
   "github_read.run_log_excerpt": ["job_id", `Fin du journal d'un job de CI { repo: "owner/name", job_id } (${LOG_LINES} dernières lignes).`],
 };
 const enabled = (): boolean => getSetting("broker.enabled") === "1";
@@ -34,6 +35,16 @@ async function getOk(path: string): Promise<any> { // 404 ou 410 = introuvable ;
   return r.status === 200 && r.body !== undefined ? r.body : fail("lecture_impossible");
 }
 const list = (v: unknown): Any[] => (Array.isArray(v) ? v : fail("lecture_impossible"));
+/** Liste paginée, bornée ; `complete` faux si des éléments restent au-delà de la borne (constat Codex P2). */
+async function pages(path: string, key: string): Promise<{ items: Any[]; complete: boolean }> {
+  const items: Any[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const body = await getOk(`${path}&page=${page}`) as Any, batch = list(body?.[key]);
+    items.push(...batch);
+    if (batch.length < 100 || (Number.isSafeInteger(body.total_count) && items.length >= body.total_count)) return { items, complete: true };
+  }
+  return { items, complete: false };
+}
 const run = (r: Any) => ({ run_id: r.id, name: r.name, event: r.event, status: r.status, conclusion: r.conclusion, run_attempt: r.run_attempt,
   head_sha: r.head_sha, html_url: r.html_url });
 
@@ -46,17 +57,18 @@ async function read(tool: string, base: string, n: number): Promise<unknown> {
   if (tool === "github_read.pr_checks") {
     const sha = (await getOk(`${base}/pulls/${n}`) as Any).head?.sha; // réponse UNTRUSTED : vérifiée avant d'entrer dans un chemin
     if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) fail("lecture_impossible");
-    return { head_sha: sha, runs: list((await getOk(`${base}/actions/runs?head_sha=${sha}&per_page=100`) as Any).workflow_runs).map(run) };
+    const { items, complete } = await pages(`${base}/actions/runs?head_sha=${sha}&per_page=100`, "workflow_runs");
+    return { head_sha: sha, complete, runs: items.map(run) };
   }
   if (tool === "github_read.run_view") {
     const r = await getOk(`${base}/actions/runs/${n}`) as Any;
-    const jobs = list((await getOk(`${base}/actions/runs/${n}/jobs?per_page=100`) as Any).jobs);
-    return { ...run(r), jobs: jobs.map((j) => ({ job_id: j.id, name: j.name, status: j.status, conclusion: j.conclusion,
+    const { items, complete } = await pages(`${base}/actions/runs/${n}/jobs?per_page=100`, "jobs");
+    return { ...run(r), jobs_complete: complete, jobs: items.map((j) => ({ job_id: j.id, name: j.name, status: j.status, conclusion: j.conclusion,
       failed_steps: (Array.isArray(j.steps) ? j.steps : []).filter((s: Any) => s?.conclusion === "failure").map((s: Any) => s.name) })) };
   }
   const text = await getOk(`${base}/actions/jobs/${n}/logs`); // texte brut (redirection suivie par gh)
   if (typeof text !== "string") fail("lecture_impossible");
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/), tail = lines.slice(-LOG_LINES).join("\n"), excerpt = tail.slice(-LOG_CHARS);
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/), tail = lines.slice(-LOG_LINES).join("\n"), excerpt = tail.slice(-LOG_CHARS);
   return { job_id: n, total_lines: lines.length, truncated: lines.length > LOG_LINES || excerpt.length < tail.length, excerpt };
 }
 
