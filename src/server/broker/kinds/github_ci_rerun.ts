@@ -11,7 +11,7 @@ import { isQualified, workflowRefusals } from "./workflow_policy.ts";
 type Payload = { repo: string; run_id: number };
 type Target = { repo_id: number; full_name: string; run_id: number; workflow_id: number; workflow_path: string; workflow_blob_sha: string;
   event: string; head_sha: string; head_branch: string; run_attempt: number; status: string; conclusion: string; pr_number: number;
-  failed_jobs: string[]; dependent_jobs: string[] };
+  failed_jobs: string[] };
 type Any = Record<string, any>;
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, R = "\\/repos\\/[A-Za-z0-9-]+\\/[A-Za-z0-9._-]+";
 const FAILED = ["failure", "timed_out", "cancelled", "startup_failure"];
@@ -63,21 +63,21 @@ export const GITHUB_CI_RERUN_FAILED: EffectKind<Payload, Target> = {
     const [head, base] = [await workflowAt(read, repo.full_name, run.path, run.head_sha), await workflowAt(read, repo.full_name, run.path, prs[0].base.sha)];
     if (head.sha !== base.sha || workflowRefusals(head.text).length > 0 || !isQualified(repo.id, run.path, head.sha)) refuse("workflow_non_qualifie");
     const jobs = await getJson(read, `/repos/${repo.full_name}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
-    if (!Array.isArray(jobs?.jobs) || jobs.total_count !== jobs.jobs.length) refuse("cible_modifiee"); // plus de 100 jobs : non pris en charge
-    const names = (keep: (c: unknown) => boolean): string[] => jobs!.jobs.filter((j: Any) => keep(j?.conclusion)).map((j: Any) => String(j.name)).sort();
+    if (!Array.isArray(jobs?.jobs) || jobs.total_count !== jobs.jobs.length // plus de 100 jobs : non pris en charge
+      || !jobs.jobs.some((j: Any) => FAILED.includes(j?.conclusion))) refuse("cible_modifiee");
     return { repo_id: repo.id, full_name: repo.full_name, run_id: run.id, workflow_id: run.workflow_id, workflow_path: run.path,
       workflow_blob_sha: head.sha, event: run.event, head_sha: run.head_sha, head_branch: String(run.head_branch ?? ""), run_attempt: run.run_attempt,
-      status: run.status, conclusion: run.conclusion, pr_number: prs[0].number, failed_jobs: names((c) => FAILED.includes(c as string)),
-      dependent_jobs: names((c) => c !== "success" && !FAILED.includes(c as string)) }; // jobs non lancés, relancés comme dépendants
+      status: run.status, conclusion: run.conclusion, pr_number: prs[0].number, // workflow sans `needs` : aucun job dépendant
+      failed_jobs: jobs!.jobs.filter((j: Any) => FAILED.includes(j?.conclusion)).map((j: Any) => String(j.name)).sort() };
   },
   frozenTarget: (t) => ({ ...t }),
   dedupKey: (_p, t) => sha256Canonical([t.repo_id, t.run_id, t.run_attempt]),
   textChecks: () => [],
   preview(_p, t) {
-    const jobs = [...t.failed_jobs, ...t.dependent_jobs];
     return { quoi: `Relancer les jobs en échec de l'exécution n° ${t.run_id} (tentative ${t.run_attempt}) et les jobs qui en dépendent`,
       depot: t.full_name, branche: t.head_branch, pr: t.pr_number, workflow: `${t.workflow_path} (version ${t.workflow_blob_sha.slice(0, 12)}, qualifiée)`,
-      evenement: t.event, jobs_en_echec: t.failed_jobs, jobs_dependants: t.dependent_jobs, combien: `${jobs.length} jobs (en échec + dépendants)`,
+      evenement: t.event, jobs_relances: t.failed_jobs, jobs_dependants: "aucun : le workflow qualifié n'a pas de `needs`",
+      combien: `${t.failed_jobs.length} job${t.failed_jobs.length > 1 ? "s" : ""}`,
       reversible: "Non : ce que les jobs font ne se défait pas ; annulable tant qu'ils tournent", cout: "inconnu",
       alertes: t.run_attempt > 1 ? [{ level: "alerte", code: "relance_deja_tentee" }] : [] };
   },

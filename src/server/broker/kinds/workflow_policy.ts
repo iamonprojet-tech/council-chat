@@ -10,7 +10,10 @@ export function workflowRefusals(yaml: string): string[] {
   const out = new Set<string>();
   if (/\benvironment\b/i.test(yaml)) out.add("environnement"); // environnement de déploiement
   if (/\bsecrets\b(?!\.GITHUB_TOKEN\b)/i.test(yaml)) out.add("secret"); // y compris `secrets: inherit`
-  if (!/^permissions\s*:/m.test(yaml) || /\bwrite-all\b|:\s*['"]?write\b/i.test(yaml)) out.add("permissions"); // lecture explicite
+  // Lecture explicite exigée ; le mot `write` refusé partout (scalaires pliés, blocs, flux : aucune forme n'y échappe).
+  if (!/^permissions\s*:/m.test(yaml) || /\bwrite\b/i.test(yaml)) out.add("permissions");
+  if (/\b(?:container|services)['"]?\s*:/i.test(yaml)) out.add("conteneur"); // images non figées par le blob du workflow
+  if (/\bneeds['"]?\s*:/i.test(yaml)) out.add("needs"); // jobs indépendants : l'ensemble relancé = exactement les jobs en échec
   if (/\bpull_request_target\b/i.test(yaml)) out.add("pull_request_target");
   // Échappements (`\u0065`, ligne coupée entre guillemets), balises, ancres, alias et fusions : clés déguisées, donc refus.
   if (/\\[xuUN]|"[^"\n]*\\\n|(?:^|[\s:[,{-])(?:[&*][\w-]|![\w!<])|<<\s*:/m.test(yaml)) out.add("syntaxe");

@@ -40,7 +40,8 @@ it("T-CI-1 : environnement, secret, permissions d'écriture, pull_request_target
     ["on: pull_request_target", "pull_request_target"], ["      - uses: actions/setup-node@v4", "dependance_non_epinglee"],
     ["      - uses: ./local-action", "dependance_non_epinglee"], [`    uses: o/r/.github/workflows/d.yml@${PIN}`, "dependance_non_epinglee"],
     ["      - uses: docker://alpine:3", "dependance_non_epinglee"], [`  "env\\u0069ronment": prod`, "syntaxe"], ["x: &a\n  y: *a", "syntaxe"],
-    ["k: !!binary eA==", "syntaxe"]];
+    ["k: !!binary eA==", "syntaxe"], ["permissions:\n  contents: >-\n    write", "permissions"], ["    container: vendor/build:latest", "conteneur"],
+    ["    services:\n      db:\n        image: postgres:latest", "conteneur"], ["    needs: test\n    if: always()", "needs"]];
   for (const [line, code] of cases) assert.ok(workflowRefusals(`${CLEAN}${line}\n`).includes(code), line);
   assert.deepEqual(workflowRefusals(CLEAN.replace("permissions:\n  contents: read\n", "")), ["permissions"]); // jeton par défaut : refus
   assert.deepEqual(workflowRefusals(`${CLEAN}      - uses: docker://alpine@sha256:${"e".repeat(64)}\n`), []);
@@ -54,13 +55,13 @@ it("résolution : workflow qualifié en version figée, run de PR en échec ; si
   const g = gh(), t = await K.resolveTarget(p, g.read);
   assert.deepEqual(K.frozenTarget(t), { repo_id: 9, full_name: "o/r", run_id: 77, workflow_id: 5, workflow_path: ".github/workflows/ci.yml",
     workflow_blob_sha: BLOB, event: "pull_request", head_sha: H, head_branch: "feat/x", run_attempt: 1, status: "completed",
-    conclusion: "failure", pr_number: 221, failed_jobs: ["test"], dependent_jobs: ["deploy-preview"] });
+    conclusion: "failure", pr_number: 221, failed_jobs: ["test"] }); // sans `needs`, rien d'autre n'est relancé
   for (const path of g.calls) assert.ok(K.reads.some((re) => re.test(path)), path);
   for (const [routes, why] of [[{ head: file(CLEAN + "# modifié\n", "f".repeat(40)) }, "workflow_non_qualifie"], // même chemin, autre version
     [{ base: file(CLEAN, "f".repeat(40)) }, "workflow_non_qualifie"], [{ head: file(CLEAN + "environment: prod\n") }, "workflow_non_qualifie"],
     [{ head: nf }, "workflow_non_qualifie"], [{ run: ok(run({ event: "push" })) }, "cible_modifiee"],
     [{ run: ok(run({ conclusion: "success" })) }, "cible_modifiee"], [{ run: ok(run({ pull_requests: [] })) }, "cible_modifiee"],
-    [{ run: ok(run({ repository: { id: 8 } })) }, "cible_modifiee"], [{ jobs: ok({ total_count: 101, jobs: [] }) }, "cible_modifiee"],
+    [{ run: ok(run({ repository: { id: 8 } })) }, "cible_modifiee"], [{ jobs: ok({ total_count: 101, jobs: [] }) }, "cible_modifiee"], [{ jobs: ok({ total_count: 1, jobs: [{ name: "a", conclusion: "success" }] }) }, "cible_modifiee"],
     [{ run: nf }, "cible_modifiee"]] as const) await assert.rejects(K.resolveTarget(p, gh(routes).read), new RegExp(why), JSON.stringify(routes));
 });
 
@@ -90,8 +91,8 @@ it("T-CI-2 et 3 : jobs dépendants dans l'aperçu, irréversible, coût inconnu,
   qualify([QUALIFIED]);
   const t = await K.resolveTarget(p, gh().read);
   const view = K.preview(p, { ...t, run_attempt: 2 }) as Record<string, any>;
-  assert.deepEqual([view.jobs_en_echec, view.jobs_dependants, view.combien, view.cout, view.alertes.map((a: any) => a.code)],
-    [["test"], ["deploy-preview"], "2 jobs (en échec + dépendants)", "inconnu", ["relance_deja_tentee"]]);
+  assert.deepEqual([view.jobs_relances, view.jobs_dependants, view.combien, view.cout, view.alertes.map((a: any) => a.code)],
+    [["test"], "aucun : le workflow qualifié n'a pas de `needs`", "1 job", "inconnu", ["relance_deja_tentee"]]);
   assert.match(view.reversible, /^Non/);
   assert.deepEqual([K.standingRuleEligible, K.capabilities.includes("irreversible"), K.operationClass], [false, true, "DESTRUCTIVE"]);
   const posts: string[] = [];
