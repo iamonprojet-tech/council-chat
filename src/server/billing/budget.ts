@@ -182,12 +182,15 @@ export function recordAgentCall(
  * `usd` est le montant à AJOUTER au jour : le coût réel, ou le delta
  * (réel − estimation) quand `alreadyCounted` dit qu'un `recordAgentCall`
  * forfaitaire a déjà compté ce call — `count` n'est alors pas doublé.
+ * `estimatedAt` (début du run) : heure de cette estimation, où le grand livre
+ * horaire range la correction.
  */
 export function recordAgentCallCost(
   agent: AgentName,
   kind: CallKind,
   usd: number,
   alreadyCounted: boolean,
+  estimatedAt?: string,
 ): void {
   if (!Number.isFinite(usd)) return;
   const countInc = alreadyCounted ? 0 : 1;
@@ -198,7 +201,7 @@ export function recordAgentCallCost(
        count = count + ?,
        estimated_usd = MAX(0, estimated_usd + ?)`,
   ).run(todayKey(), agent, kind, countInc, usd, countInc, usd);
-  addHourlySpend(agent, usd, alreadyCounted);
+  addHourlySpend(agent, usd, alreadyCounted ? estimatedAt : undefined);
 }
 
 /** Lignes du grand livre horaire depuis `fromHour` (`YYYY-MM-DDTHH`, UTC). */
@@ -215,16 +218,13 @@ function todayKey(): string {
 }
 
 /**
- * Une correction (réel − estimation d'un appel déjà compté) va à la dernière
- * heure où l'agent a été compté, celle de son estimation : un appel qui franchit
+ * `at` : heure de l'estimation que corrige `usd`, pour qu'un appel qui franchit
  * une heure, minuit ou un mois ne déplace pas sa dépense. Même borne que le jour.
  */
-function addHourlySpend(agent: AgentName, usd: number, correction = false): void {
-  const last = correction
-    ? (db.prepare("SELECT MAX(hour_utc) AS h FROM agent_spend_hourly WHERE agent = ?").get(agent) as { h: string | null }).h
-    : null;
+function addHourlySpend(agent: AgentName, usd: number, at?: string): void {
+  const t = at === undefined ? Number.NaN : Date.parse(at);
   db.prepare(
     `INSERT INTO agent_spend_hourly (hour_utc, agent, usd) VALUES (?, ?, MAX(0, ?))
      ON CONFLICT (hour_utc, agent) DO UPDATE SET usd = MAX(0, usd + ?)`,
-  ).run(last ?? new Date().toISOString().slice(0, 13), agent, usd, usd);
+  ).run(new Date(Number.isFinite(t) ? t : Date.now()).toISOString().slice(0, 13), agent, usd, usd);
 }

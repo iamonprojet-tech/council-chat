@@ -23,6 +23,7 @@ const emitted: ServerEvent[] = [];
 const audits: Array<{ kind: string; payload: Record<string, unknown> }> = [];
 const pushes: Array<{ tag: string }> = [];
 const costs: Array<[string, string, number, boolean]> = [];
+const costTimes: Array<string | undefined> = [];
 const policy: PolicyDeps = {
   isHalted: () => false,
   dailyCostUsd: () => 0,
@@ -37,7 +38,7 @@ const bridge = new HookBridgeServer({
   loopCap: () => 8,
   pushWaiting: (p) => { pushes.push({ tag: p.tag }); },
   audit: (kind, _actor, payload) => { audits.push({ kind, payload }); },
-  recordCost: (agent, kind, usd, counted) => { costs.push([agent, kind, usd, counted]); },
+  recordCost: (agent, kind, usd, counted, at) => { costs.push([agent, kind, usd, counted]); costTimes.push(at); },
   runsRoot: RUNS,
   nodePath: "/usr/bin/node",
 });
@@ -59,7 +60,7 @@ function rejectedReason(response: string): string {
   assert.equal("hookSpecificOutput" in parsed, false);
   return String(parsed.reason);
 }
-function reset(): void { emitted.length = 0; audits.length = 0; pushes.length = 0; costs.length = 0; }
+function reset(): void { emitted.length = 0; audits.length = 0; pushes.length = 0; costs.length = 0; costTimes.length = 0; }
 function ofType<T extends ServerEvent["type"]>(type: T): Array<Extract<ServerEvent, { type: T }>> {
   return emitted.filter((e) => e.type === type) as Array<Extract<ServerEvent, { type: T }>>;
 }
@@ -292,6 +293,7 @@ test("Status : jauge émise (cli.context), aucune ligne de timeline ; result : s
     "",
   ].join("\n"));
   assert.deepEqual(costs, [["claude", "pipeline", 0.07, true]]);
+  assert.deepEqual(costTimes, [getCliHookRun(run.id)?.started_at], "la correction porte l'heure de son estimation");
   const row = getCliHookRun(run.id);
   assert.equal(row?.session_id, "sess-final");
   assert.equal(row?.cost_usd, 0.12);

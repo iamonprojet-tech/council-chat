@@ -143,18 +143,19 @@ test("grand livre horaire : appels comptés ajoutés, une correction ne passe ja
   assert.deepEqual(rows.map((r) => [r.hour_utc, r.agent, r.usd]), [["2026-10-14T09", "codex", 0.5], ["2026-10-14T09", "kimi", 0]]);
 });
 
-test("grand livre horaire : une correction reçue après minuit à Paris reste sur le jour de son estimation", (t) => {
+test("grand livre horaire : une correction reçue après minuit à Paris reste à l'heure de son estimation", (t) => {
   db.prepare("DELETE FROM agent_spend_hourly").run();
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-13T21:59:59Z") }); // 23 h 59 à Paris
+  const estimatedAt = "2026-10-13T21:59:59.000Z"; // 23 h 59 à Paris
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(estimatedAt) });
+  budget.recordAgentCall("claude", "pipeline", 0.05);
+  t.mock.timers.tick(2_000); // 0 h 00 à Paris, le 14 : un autre appel du même agent commence
   budget.recordAgentCall("claude", "council", 0.03);
-  t.mock.timers.tick(2_000); // 0 h 00 à Paris, le 14
-  budget.recordAgentCallCost("claude", "council", -0.02, true);
-  budget.recordAgentCall("claude", "chat", 0.01);
+  budget.recordAgentCallCost("claude", "pipeline", -0.04, true, estimatedAt);
   const rows = budget.getHourlySpendSince("2026-10-13T00").map((r) => [r.hour_utc, Math.round(r.usd * 1e6) / 1e6]);
-  assert.deepEqual(rows.sort(), [["2026-10-13T21", 0.01], ["2026-10-13T22", 0.01]]);
+  assert.deepEqual(rows.sort(), [["2026-10-13T21", 0.01], ["2026-10-13T22", 0.03]]);
   const spend = quotas.parisSpend(Date.now());
-  assert.ok(Math.abs((spend.today.claude ?? 0) - 0.01) < 1e-9, `jour : ${spend.today.claude}`);
-  assert.ok(Math.abs((spend.month.claude ?? 0) - 0.02) < 1e-9, `mois : ${spend.month.claude}`);
+  assert.ok(Math.abs((spend.today.claude ?? 0) - 0.03) < 1e-9, `jour : ${spend.today.claude}`);
+  assert.ok(Math.abs((spend.month.claude ?? 0) - 0.04) < 1e-9, `mois : ${spend.month.claude}`);
 });
 
 test("Claude : rate_limit_event du faux CLI capté par le connecteur, fenêtres 5 h et 7 j relevées", async () => {

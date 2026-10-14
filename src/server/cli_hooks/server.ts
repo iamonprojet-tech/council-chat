@@ -125,7 +125,8 @@ export interface HookBridgeDeps {
   loopCap?: () => number;
   pushWaiting?: (input: { title: string; body: string; tag: string }) => void;
   audit?: (kind: string, actor: string, payload: Record<string, unknown>) => void;
-  recordCost?: (agent: AgentName, kind: CallKind, usd: number, alreadyCounted: boolean) => void;
+  /** `estimatedAt` : début du run, heure de l'estimation que corrige `usd` (jauges, usage/quotas.ts). */
+  recordCost?: (agent: AgentName, kind: CallKind, usd: number, alreadyCounted: boolean, estimatedAt?: string) => void;
   /** Racine des dossiers run (défaut `<data>/cli-hooks/runs`). */
   runsRoot?: string;
   /** Node qui exécute le shim sur l'hôte (défaut `process.execPath`). */
@@ -139,6 +140,7 @@ interface RunContext {
   tokenHash: Buffer;
   dir: string;
   billing: CliRunBilling | null;
+  startedAt: string;
   seq: number;
   stored: number;
   dropped: number;
@@ -560,6 +562,7 @@ export class HookBridgeServer {
       tokenHash,
       dir,
       billing: input.billing ?? null,
+      startedAt,
       seq: 0,
       stored: 0,
       dropped: 0,
@@ -665,7 +668,7 @@ export class HookBridgeServer {
         // Arrondi au micro-dollar : évite les résidus flottants (0.12 − 0.05 ≠ 0.07) en base.
         const delta = Number((result.costUsd - (estimated ?? 0)).toFixed(6));
         try {
-          this.deps.recordCost(ctx.billing.agent, ctx.billing.kind, delta, estimated !== undefined);
+          this.deps.recordCost(ctx.billing.agent, ctx.billing.kind, delta, estimated !== undefined, ctx.startedAt);
         } catch (error) {
           log("error", { msg: "cli_hooks.record_cost_failed", error: String(error).slice(0, 200) });
         }
