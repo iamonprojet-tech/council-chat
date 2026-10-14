@@ -6,11 +6,14 @@
 // pour qu'un adapter puisse l'importer sans cycle avec gateway.ts.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { AuthoritativeContext } from "../../broker/broker.ts";
 
 export interface GatewayCallContext {
   conversationId: string;
   server: string;
   tool: string;
+  /** Spec 025 §5.2 : contexte d'origine posé par le serveur ; absent hors de la boucle agentique. */
+  origin?: AuthoritativeContext;
 }
 
 const gatewayCallContext = new AsyncLocalStorage<GatewayCallContext>();

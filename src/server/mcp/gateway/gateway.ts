@@ -44,6 +44,7 @@ import { BrowserAgentAdapter } from "./adapters/browser_agent.ts";
 import { E2BSandboxAdapter } from "./adapters/e2b_sandbox.ts";
 import { AskHumanAdapter } from "./adapters/ask_human.ts";
 import { SkillsLocalAdapter } from "./adapters/skills_local.ts";
+import { BrokerAdapter } from "./adapters/broker.ts";
 import { runInGatewayCallContext } from "./call_context.ts";
 import { dispatchToMcpExternal } from "../external/dispatcher.ts";
 import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/callable.ts";
@@ -270,6 +271,8 @@ ADAPTERS.set("ask_human", new AskHumanAdapter());
 // Spec 009 — bibliothèque de skills : skills.list/view (lecture) + skills.create/edit
 // (gate skills.agent_write.enabled, requires_confirm, toujours en draft).
 ADAPTERS.set("skills_local", new SkillsLocalAdapter());
+// Spec 025 — propositions au courtier d'effets (gate broker.enabled, contexte d'origine du serveur).
+ADAPTERS.set("broker", new BrokerAdapter());
 
 /**
  * PR-ISO : pour filesystem, retourne l'adapter de la conv (pool LRU).
@@ -451,7 +454,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     // Spec 009 — le contexte d'appel (conversation) est exposé aux adapters via un
     // AsyncLocalStorage, sans changer le contrat ToolAdapter.
     result = await runInGatewayCallContext(
-      { conversationId: req.conversationId, server: serverName, tool: req.tool },
+      { conversationId: req.conversationId, server: serverName, tool: req.tool, origin: req.origin },
       () => adapter.call(req.tool, callArgs),
     );
   } catch (err) {

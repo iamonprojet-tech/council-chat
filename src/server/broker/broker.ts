@@ -131,6 +131,17 @@ export async function proposeEffect(ctx: AuthoritativeContext, req: { kind: stri
   return insertProposal(kind, payload, target, origin, ctx.simulation);
 }
 
+/** Outil `broker.effect_status` : statut d'une proposition du même utilisateur et du même bot ou de la même conversation. */
+export function effectStatusForAgent(ctx: AuthoritativeContext, effectId: unknown): { status: EffectStatus; status_reason: string | null } {
+  const e = typeof effectId === "string" ? db.prepare("SELECT status, status_reason, origin_json FROM broker_effects WHERE id = ?")
+    .get(effectId) as { status: EffectStatus; status_reason: string | null; origin_json: string } | undefined : undefined;
+  const o = e === undefined ? null : JSON.parse(e.origin_json) as Obj;
+  const same = o !== null && typeof ctx?.user_id === "string" && o.user_id === ctx.user_id && (ctx.kind === "bot"
+    ? typeof ctx.bot_id === "string" && o.bot_id === ctx.bot_id : typeof ctx.conversation_id === "string" && o.conversation_id === ctx.conversation_id);
+  if (!same) throw new BrokerRefusal("introuvable");
+  return { status: e!.status, status_reason: e!.status_reason };
+}
+
 /** Édition humaine : nouvelle proposition `human_edit`, simulation héritée, l'ancienne `supersedee`. */
 export async function editAndPropose(input: { effect_id: string; approver: Approver; payload: unknown }): Promise<Result> {
   const parent = loadEffect(input.effect_id);
