@@ -268,3 +268,24 @@ démarrage, puis passkey (audit UI, P15). Touche `auth.ts` : spec et revue de s�
   demander confirmation, ou remplacer par un test sans inférence ?
 - **D7.** Kimi : quelle distribution est la cible commerciale, Kimi Code (`~/.kimi-code`) ou
   `kimi-cli` (uv) ? Le message d'installation en dépend (B5).
+
+## 8. Décisions de Bibi du 14 octobre 2026
+
+Bibi répond **OUI aux sept décisions**, dans la formulation commune de Claude (propositions P1 à P5 de cet audit) et de Codex (avis du 13 octobre au soir, `boby-wip-plan-v3-20261013/questions/codex-verdicts-connexion.txt`, hors dépôt). Là où Codex répondait « AUTRE », c'est sa formulation précisée qui est retenue ; elle ne contredit aucune proposition de l'audit.
+
+| # | Décision | Formulation retenue |
+|---|---|---|
+| D1 | **OUI** | La v1 de la spec 010 livre d'abord la tranche compatible OpenAI (PR 1 à 11). Les décisions de sécurité et de budget de la spec qui restent applicables à cette tranche sont tranchées **avant tout code** ; la documentation utilisateur est avancée (elle n'attend plus la PR 14). |
+| D2 | **OUI** | Une IA dont le CLI n'a jamais été installé sort des sondes, des réparations et des alertes ; elle reste visible comme « Non installée », jamais « En panne ». La disparition d'un CLI auparavant utilisé reste une alerte de régression. |
+| D3 | **OUI** | « Santé » = IA prêtes à répondre selon l'admission réelle du chat ; la dernière réponse réussie est conservée à part, avec son horodatage. Contrat de `/api/health/agents` : `agents[i].ok = request_ready` ; `ok` global vrai seulement si le périmètre des IA activées et attendues en service est non vide et entièrement prêt ; une IA jamais configurée est hors périmètre ; aucune IA configurée donne `ok: false` avec « Aucune IA configurée », jamais « En panne » ; une disponibilité partielle affiche le nombre exact d'IA prêtes. Changer l'indicateur n'assouplit pas les règles de routage automatique. |
+| D4 | **OUI** | Spec dédiée et revue de sécurité avant implémentation : connexion à boby sans terminal par lien d'appairage ou QR à usage unique et expirant, preuve de contrôle de l'instance, puis passkey, récupération d'accès et révocation des appareils. |
+| D5 | **OUI** | Spec séparée pour connecter les CLI depuis l'interface : Codex en premier, puis fournisseur par fournisseur, aucun bouton universel « connecter tous mes abonnements ». boby lance le binaire officiel et affiche l'URL ou le code d'appareil ; il ne lit, ne copie ni ne transmet jamais le jeton. Le statut commercial de chaque abonnement suit les décisions CGU du même jour (`docs/juridique/NOTE_CGU_FOURNISSEURS_2026-10-13.md`, « Décisions de Bibi du 14 octobre 2026 ») : abonnements Claude et Codex gardés (exception b), Gemini par clé API seulement (C5), Grok hors version vendue jusqu'à confirmation écrite de xAI (C6), Kimi Code en interactif seulement, vente conditionnée à Moonshot (C7). |
+| D6 | **OUI** | « Vérifier les connexions » sans inférence par défaut ; « Tester les réponses » seulement sur les IA sélectionnées, après confirmation explicite que le test consomme quota ou crédits. |
+| D7 | **OUI** | Cible : Kimi Code (`~/.kimi-code`) ; NON à l'ancien `kimi-cli` installé par uv, archivé sans correctifs de sécurité. Migration conservant les données, puis qualification du connecteur ; message d'installation aligné (B5). |
+
+Principes retenus avec ces décisions (Codex, partagés par l'audit) :
+1. Une promesse commerciale précise l'usage autorisé : conversation interactive, tâches automatiques et hébergement sont distingués.
+2. Un indicateur vert correspond à un fait nommé : installation, authentification, admission et réponse réussie sont quatre preuves différentes ; un quota épuisé s'affiche « Quota atteint » ; remettre un disjoncteur à zéro ne vaut jamais « Réparé » sans nouveau contrôle.
+3. Le premier jalon est un parcours client complet : accéder à boby, connecter une IA, comprendre la consommation, obtenir une réponse et révoquer l'accès, sans terminal.
+
+**Exigence produit ajoutée par Bibi le même jour** : connecter une IA prend **moins de 2 minutes** ; une fois connectée, **elle reste connectée** ; **aucun test n'est obligatoire** (la petite IA locale, spec 020, assiste l'utilisateur en cas de problème). Les deux modes, abonnement et clé API, sont gardés. Détail dans `docs/spec/010-ajout-ia-universel.md`, section « Décisions de Bibi du 14 octobre 2026 ».
