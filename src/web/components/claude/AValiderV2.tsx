@@ -406,6 +406,14 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   useEffect(() => {
     void load();
     setSlot(document.getElementById(TOOLBAR_SLOT));
+    // Une demande arrivée écran ouvert apparaît, au rythme du compteur du shell (30 s, retour sur l'onglet).
+    const refresh = (): void => void load();
+    const timer = setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
   }, [load]);
 
   const visible = inTab(items ?? [], tab);

@@ -471,6 +471,18 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-edit", { hasText: "Proposer ce texte" }).click();
       await page.locator(".v2av-decide__err", { hasText: "Failed to fetch" }).waitFor();
       assert.equal(await page.getByLabel("Texte modifié").count(), 1);
+
+      // Une question arrive écran ouvert : elle apparaît au retour sur l'onglet.
+      const db = new DatabaseSync(harness.dbPath);
+      try {
+        db.prepare("INSERT INTO approvals(id,kind,ref_id,subject,payload_json,status,created_at) VALUES(?,?,?,?,?,?,?)")
+          .run("va-q-new", "question", "va-conv", "Faut-il prévenir M. Garnier du retard ?",
+            JSON.stringify({ conversation_id: "va-conv", question: "Faut-il prévenir M. Garnier du retard ?", options: [] }), "pending", ago(0));
+      } finally {
+        db.close();
+      }
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await row(page, "prévenir M. Garnier").waitFor();
     } finally {
       await ctx.close();
     }
