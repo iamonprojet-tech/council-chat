@@ -496,6 +496,7 @@ v3.2 : les questions encore ouvertes ont reçu une réponse de Bibi le 13 octobr
 | C9 | DeepSeek et GLM Chine désactivés par défaut pour les clients européens | **REMPLACÉ** | Activables pour tous, européens compris, sans désactivation par défaut ; avertissement clair à l'activation (données traitées et stockées en Chine, droit chinois), accepté par le client | Avertissement journalisé ; risque §12 |
 | n1 | Abonnement boby incluant des crédits IA (boby paie les API et refacture) | **À ÉTUDIER** | Oui à l'étude | §7, §12 |
 | n2 | Exigence produit : connexion d'une IA | **DÉCISION** | Moins de 2 minutes ; une IA connectée reste connectée ; pas de test obligatoire ; la petite IA locale assiste en cas de problème | Spec 010 (cible de 5 minutes remplacée), spec 020 |
+| n3 | Grok et Kimi par abonnement (précision du 14 octobre 2026) | **DÉCISION** | Abonnement Grok et Kimi Code pour l'instance personnelle de Bibi seulement, tâches automatiques comprises ; clients : demandes d'accord écrit à xAI et Moonshot, clé API en attendant | Note CGU, exception d ; questions §6 xAI 5 et Moonshot 6 |
 
 Note (historique v3.1) : le coût d'un environnement Souverain (1 700-1 850 € HT/mois hors support, §10) est sans objet depuis la décision b.
 
