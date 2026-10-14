@@ -36,7 +36,7 @@ async function api(page, method, url, body) {
 const at = (offsetMs) => new Date(Date.now() - offsetMs).toISOString();
 
 function seed() {
-  const db = new DatabaseSync(harness.dbPath);
+  const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
   try {
     const conv = db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)");
     const msg = db.prepare(`INSERT INTO messages
@@ -72,9 +72,12 @@ function seed() {
   }
 }
 
-/** Ouvre la discussion voulue : la plus récente est chargée au démarrage. */
+/**
+ * Ouvre la discussion voulue : la plus récente est chargée au démarrage.
+ * Le serveur écrit dans la même base : on attend son verrou plutôt que d'échouer.
+ */
 function touch(id) {
-  const db = new DatabaseSync(harness.dbPath);
+  const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
   try {
     db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(new Date().toISOString(), id);
   } finally {
