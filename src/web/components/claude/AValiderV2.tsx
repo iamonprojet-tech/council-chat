@@ -14,7 +14,8 @@ import {
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
-  brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, parseBrokerEffect, type BrokerEffect,
+  brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
+  type BrokerEffect,
 } from "../../lib/broker_effects.ts";
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
@@ -218,6 +219,7 @@ function primaryOf(d: Detail): string | null {
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
   if (d.kind === "workflow") return "Approuver";
   if (d.kind === "broker" && brokerDecidable(d.effect)) return "Approuver";
+  if (d.kind === "broker" && brokerRetryable(d.effect)) return "Refaire";
   return null;
 }
 
@@ -225,7 +227,10 @@ function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
   if (d.kind === "agentic_run") return d.pending ? validUntil(d.pending.expires_at) : "";
   if (d.kind === "workflow") return validUntil(d.wf.expires_at);
-  if (d.kind === "broker") return brokerDecidable(d.effect) ? validUntil(d.effect.expires_at) : "Cette proposition ne se décide plus";
+  if (d.kind === "broker") {
+    if (brokerRetryable(d.effect)) return "Envoi précédent incertain : refaire peut créer un doublon";
+    return brokerDecidable(d.effect) ? validUntil(d.effect.expires_at) : "Cette proposition ne se décide plus";
+  }
   return "";
 }
 

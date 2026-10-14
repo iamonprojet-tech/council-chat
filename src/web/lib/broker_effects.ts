@@ -36,14 +36,16 @@ export interface BrokerEffect {
   csrf: string;
 }
 
-/** Seule une proposition vivante attend une décision ; les autres statuts ne sont pas « à valider ». */
+/** Attendent une main humaine : une proposition, ou un effet « à trancher » (Refaire, spec 025 §3.2). */
+const WAITING: ReadonlySet<unknown> = new Set(["proposee", "a_trancher"]);
+
 export function brokerItems(j: unknown): InboxItem[] {
   const list = isObj(j) && j.ok === true && Array.isArray(j.effects) ? j.effects : [];
   return list
-    .filter((e: unknown): e is Record<string, unknown> => isObj(e) && str(e.id) !== null && e.status === "proposee" && str(e.created_at) !== null)
+    .filter((e: unknown): e is Record<string, unknown> => isObj(e) && str(e.id) !== null && WAITING.has(e.status) && str(e.created_at) !== null)
     .map((e) => ({
-      key: `broker:${e.id as string}`, kind: "broker" as const, ref: e.id as string,
-      title: str(e.quoi) ?? "Action externe", summary: e.simulation === true ? "Action externe, simulation" : "Action externe, proposée",
+      key: `broker:${e.id as string}`, kind: "broker" as const, ref: e.id as string, title: str(e.quoi) ?? "Action externe",
+      summary: e.status === "a_trancher" ? "Action externe, à trancher" : e.simulation === true ? "Action externe, simulation" : "Action externe, proposée",
       at: e.created_at as string, target: null,
     }));
 }
@@ -83,6 +85,11 @@ export function brokerFacts(e: BrokerEffect): Fact[] {
 /** Seule une proposition se décide ; périmée, expirée ou déjà tranchée, l'écran ne propose plus rien. */
 export function brokerDecidable(e: BrokerEffect): boolean {
   return e.status === "proposee";
+}
+
+/** « Refaire » : nouvel accord sur un effet à trancher ; le serveur le bloque tant que l'ancienne tentative peut partir. */
+export function brokerRetryable(e: BrokerEffect): boolean {
+  return e.status === "a_trancher";
 }
 
 /** B2 : la décision porte l'empreinte complète et la version de rendu affichées. */

@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
-  brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, parseBrokerEffect, type BrokerEffect,
+  brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
+  type BrokerEffect,
 } from "./broker_effects.ts";
 
 const APERCU = {
@@ -24,11 +25,13 @@ describe("broker_effects (adaptateur du courtier)", () => {
       { id: "e1", status: "proposee", created_at: "2026-10-14T09:00:00Z", quoi: "Commenter la PR #412", simulation: false },
       { id: "e2", status: "proposee", created_at: "2026-10-14T08:00:00Z", quoi: null, simulation: true },
       { id: "e3", status: "approuvee", created_at: "2026-10-14T08:00:00Z", quoi: "déjà approuvée" },
+      { id: "e5", status: "a_trancher", created_at: "2026-10-14T07:00:00Z", quoi: "Relancer la CI" },
       { id: "e4", status: "proposee" }, null,
     ] });
     assert.deepEqual(items, [
       { key: "broker:e1", kind: "broker", ref: "e1", title: "Commenter la PR #412", summary: "Action externe, proposée", at: "2026-10-14T09:00:00Z", target: null },
       { key: "broker:e2", kind: "broker", ref: "e2", title: "Action externe", summary: "Action externe, simulation", at: "2026-10-14T08:00:00Z", target: null },
+      { key: "broker:e5", kind: "broker", ref: "e5", title: "Relancer la CI", summary: "Action externe, à trancher", at: "2026-10-14T07:00:00Z", target: null },
     ]);
     assert.deepEqual(brokerItems({ ok: false, error: "introuvable" }), []);
     assert.deepEqual(brokerItems(null), []);
@@ -59,6 +62,8 @@ describe("broker_effects (adaptateur du courtier)", () => {
     assert.equal(rerun.texte, null);
     assert.deepEqual(rerun.alertes, []);
     assert.equal(brokerDecidable(rerun), false);
+    assert.equal(brokerRetryable(rerun), false);
+    assert.equal(brokerRetryable({ ...rerun, status: "a_trancher" }), true);
     assert.equal(brokerEditable(rerun), false);
     assert.equal(brokerEditable({ ...rerun, status: "proposee" }), false);
     assert.deepEqual(brokerFacts(rerun)[1], { label: "Destinataire", value: "d" });
