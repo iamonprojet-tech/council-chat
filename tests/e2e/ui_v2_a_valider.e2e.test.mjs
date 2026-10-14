@@ -406,22 +406,36 @@ describe("interface v2, À valider", () => {
       await ctx.close();
     }
   });
-  it("erreurs en clair : appel non affiché sans approbation, confirmation périmée relue, texte refusé, journée injoignable", async () => {
+  it("erreurs en clair : confirmation d'outil changée relue sans accord, confirmation de plan périmée relue, texte refusé, journée injoignable", async () => {
     await freshRateWindow();
     const stale = [];
-    const { ctx, page } = await openInbox();
+    const { ctx, page, sent } = await openInbox();
     try {
-      await page.route(/\/api\/(tools\/pending|engine\/runs\/va-mission\/approve-plan|broker\/effects\/va-fx\/edit)$/, (route) => {
+      let runReads = 0;
+      await page.route(/\/api\/(agentic\/runs\/va-run|tools\/pending|engine\/runs\/va-mission\/approve-plan|broker\/effects\/va-fx\/edit)$/, (route) => {
         const path = new URL(route.request().url()).pathname;
-        if (path === "/api/tools/pending") return json(route, { ok: true, pending: [] });
+        // Le run repart ailleurs et s'arrête sur une autre confirmation entre l'affichage et le clic.
+        if (path === "/api/agentic/runs/va-run") {
+          runReads += 1;
+          return json(route, { ok: true, events: [], run: { id: "va-run", goal: "Relancer M. Lefèvre pour la facture F-2026-118", model: "claude",
+            status: "needs_confirm", pending_tool_id: runReads === 1 ? "gmail.send" : "gmail.label", confirm_id: runReads === 1 ? "va-confirm" : "va-confirm-2", created_at: ago(14 * MIN) } });
+        }
+        if (path === "/api/tools/pending") {
+          return json(route, { ok: true, pending: [
+            { id: "va-confirm", tool_id: "gmail.send", args_json: "{}", risk_level: "high", reason: "", estimated_cost: null, expires_at: ahead(MIN) },
+            { id: "va-confirm-2", tool_id: "gmail.label", args_json: "{}", risk_level: "low", reason: "", estimated_cost: null, expires_at: ahead(MIN) },
+          ] });
+        }
         if (path.endsWith("/edit")) return json(route, { ok: false, error: "texte_refuse" }, 422);
         stale.push(route.request().postDataJSON());
         return json(route, { ok: false, code: "PLAN_CONFIRM_STALE", error: "la confirmation affichée n'est plus la confirmation active — rafraîchis le plan" }, 409);
       });
       await row(page, "Lefèvre").click();
-      await page.locator(".v2av-alert", { hasText: "n’est plus en attente" }).waitFor();
-      assert.equal(await primary(page).count(), 0, "aucune approbation sans l'appel exact affiché");
-      assert.equal(await page.locator(".v2av-deny").count(), 1, "le refus reste possible");
+      await page.locator(".v2av-box__head", { hasText: "gmail.send" }).waitFor();
+      await primary(page).click();
+      await page.locator(".v2av-decide__err", { hasText: "La demande a changé" }).waitFor();
+      await page.locator(".v2av-box__head", { hasText: "gmail.label" }).waitFor();
+      assert.deepEqual(sent.agentic, [], "rien n'est envoyé pour une confirmation non affichée");
 
       await row(page, "dépendances").click();
       await page.locator(".v2av-plan").waitFor();

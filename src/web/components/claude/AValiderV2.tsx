@@ -109,6 +109,14 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (b && b.code === "PLAN_CONFIRM_STALE") return { done: false, error: errorOf(r), detail: await loadDetail(item, []) };
     return { done: false, error: errorOf(r), detail: null };
   }
+  if (d.kind === "agentic_run") {
+    // La route n'accepte que `decision` et approuve la confirmation courante du run :
+    // elle est relue juste avant l'envoi, et une autre que celle affichée bloque l'accord.
+    const now = parseAgenticRun((await getJson(`/api/agentic/runs/${id}`)).body);
+    if (!now || now.confirm_id !== d.run.confirm_id) {
+      return { done: false, error: "La demande a changé : relisez la nouvelle étape avant de décider.", detail: await loadDetail(item, []) };
+    }
+  }
   const r = d.kind === "workflow"
     ? await postJson(`/api/workflows/${id}/approve`, { decision, payload_sha256: d.wf.payload_sha256 })
     : await postJson(`/api/agentic/runs/${id}/approve`, { decision });
