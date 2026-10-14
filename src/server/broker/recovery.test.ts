@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "node:test";
+import { after, it } from "node:test";
 
 const tmp = mkdtempSync(join(tmpdir(), "boby-broker-recovery-")), file = join(tmp, "github.json");
 Object.assign(process.env, { BOBY_KEYCHAIN_FILE: join(tmp, "vault.json"), BOBY_DB_PATH: join(tmp, "t.sqlite") });
@@ -17,7 +17,8 @@ const w = await import("./worker.ts");
 const { credential, fileGithub } = await import("./test_worker_child.ts");
 
 let clock = Date.parse("2026-10-14T10:00:00.000Z");
-const transport = fileGithub(file);
+let parentHook: (r: { method: string; path: string }, after: boolean) => void = () => {};
+const transport = fileGithub(file, (r, after) => parentHook(r, after));
 b._setBrokerDepsForTest({ now: () => new Date(clock), masterKey: () => Buffer.alloc(32, 7), read: { get: (path) => transport({ token: "tr", method: "GET", path }) },
   account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }) });
 w.setWorkerDeps({ credential, transport, notify: () => {} });
@@ -38,8 +39,11 @@ async function approved(): Promise<string> {
 const posts = () => (JSON.parse(readFileSync(file, "utf8")) as { comments: unknown[] }).comments.length;
 const effect = (id: string) => (db.prepare("SELECT status, status_reason FROM broker_effects WHERE id = ?").get(id) as { status: string }).status;
 const execution = (id: string) => (db.prepare("SELECT state FROM broker_executions WHERE effect_id = ? ORDER BY reserved_at LIMIT 1").get(id) as { state: string }).state;
-const child = (stop: string) => spawn(process.execPath, [join(import.meta.dirname, "./test_worker_child.ts")],
-  { env: { ...process.env, BROKER_CHILD: JSON.stringify({ file, stop, clock }) }, stdio: "inherit" });
+const children: Array<ReturnType<typeof spawn>> = [];
+after(() => { for (const c of children) c.kill("SIGKILL"); }); // un test en échec ne laisse aucun enfant suspendu
+const child = (stop: string) => track(spawn(process.execPath, [join(import.meta.dirname, "./test_worker_child.ts")],
+  { env: { ...process.env, BROKER_CHILD: JSON.stringify({ file, stop, clock }) }, stdio: "inherit" }));
+function track<C extends ReturnType<typeof spawn>>(c: C): C { children.push(c); return c; }
 const exited = (c: ReturnType<typeof child>) => new Promise((r) => c.on("exit", (code, signal) => r(signal ?? code)));
 const refusal = (code: string) => (e: unknown) => e instanceof b.BrokerRefusal && e.code === code;
 
@@ -120,4 +124,54 @@ it("T-REST-1 et 2 : commentaire publié, supprimé, base restaurée ; crash entr
   const last = await approved();
   await w.tick();
   assert.deepEqual([effect(last), posts(), ep.readBrokerSeq(), ep.readRestoreEpoch()], ["executee", 1, ep.maxExecutionSeq(), epoch + 3]);
+});
+
+const paused = async (stop: string) => {
+  rmSync(`${file}.pause`, { force: true });
+  const c = child(stop), done = exited(c);
+  while (!existsSync(`${file}.pause`)) await new Promise((r) => setTimeout(r, 10));
+  return { c, done };
+};
+
+it("constat Codex P1 : « Refaire » refusé tant que l'ancien worker peut encore envoyer (suspendu après son feu vert)", async () => {
+  const id = await approved();
+  const { c, done } = await paused("pause_post");
+  clock += 151_000;
+  await w.tick(); // appel parti sans issue depuis 151 s : incertaine, puis absence constatée chez GitHub
+  assert.deepEqual([execution(id), effect(id)], ["reconciliee_absente", "a_trancher"]);
+  assert.throws(() => decide(id), refusal("conflit")); // l'ancien worker vit encore : son POST peut partir
+  c.kill("SIGCONT");
+  assert.equal(await done, 0);
+  assert.equal(posts(), 1);
+  decide(id); // processus disparu : « Refaire » permis, la revalidation constate l'effet déjà présent
+  await w.tick();
+  assert.deepEqual([effect(id), posts()], ["executee", 1]);
+});
+
+it("constat Codex P1 : halt constaté par un autre processus alors que l'accord est déjà réservé → époque, rien ne part après sa levée", async () => {
+  const id = await approved();
+  const { c, done } = await paused("pause");
+  const epoch = ep.readRevocationEpoch();
+  setSetting("autonomy.halt", "1");
+  await w.tick();
+  setSetting("autonomy.halt", "0");
+  c.kill("SIGCONT");
+  assert.equal(await done, 0);
+  assert.deepEqual([execution(id), posts(), ep.readRevocationEpoch()], ["refusee", 0, epoch + 1]);
+});
+
+it("constat Codex P2 : après un rembobinage, une ancienne tentative ne touche plus l'effet relancé par « Refaire »", async () => {
+  const id = await approved();
+  assert.equal(await exited(child("lecture")), "SIGKILL"); // ancienne exécution réservée, bail vivant
+  ep.nextBrokerSeq(); // écart de compteur : rembobinage constaté au passage suivant
+  await w.tick();
+  assert.equal(effect(id), "a_trancher");
+  clock += 151_000;
+  decide(id);
+  let failed = false;
+  parentHook = (r) => { if (!failed && r.path === "/user") { failed = true; throw new Error("réseau"); } };
+  await w.tick(); // nouvelle tentative réservée, première lecture impossible
+  parentHook = () => {};
+  await w.tick(); // l'ancienne réservation, au bail échu, ne remet pas l'effet à trancher
+  assert.deepEqual([effect(id), posts()], ["executee", 1]);
 });

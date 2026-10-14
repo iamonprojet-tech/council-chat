@@ -5,8 +5,9 @@ import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { sha256Canonical, type JsonValue } from "../continuity/canonical.ts";
 import { db, insertAuditEvent } from "../db.ts";
 import type { BrokerCredential } from "../mcp/gateway/credentials.ts";
-import { brokerNow, GONE_MS, kindFor, loadEffect, refusalFor, reserveExecution, setStatus, tx, type AuthRow } from "./broker.ts";
+import { brokerNow, GONE_MS, kindFor, loadEffect, refusalFor, reserveExecution, setAttemptsStopped, setStatus, tx, type AuthRow } from "./broker.ts";
 import * as ep from "./epochs.ts";
+import { ghWriteRunning } from "./gh_runner.ts";
 import { compareGithubAccount, readGithubAccount, type GithubAccount } from "./github_account.ts";
 import type { EffectKind, KindReadClient, Obj, Presence, TransportResponse } from "./kinds/types.ts";
 import type { EffectStatus, ExecutionState, ReasonCode } from "./types.ts";
@@ -15,14 +16,16 @@ const GO_BOUND_MS = 2_000; // §3.5 : au-delà, les lectures sont trop anciennes
 const REVOKING: readonly ReasonCode[] = ["halt", "gate", "epoque", "restauration", "instance"];
 const EVENTS: Partial<Record<ExecutionState, string>> = { reponse_recue: "response", confirmee: "confirmed", incertaine: "uncertain",
   refusee: "refused", echec_sans_effet: "refused", reconciliee_presente: "reconciled", reconciliee_absente: "reconciled" };
-export const WORKER_ID = `wkr_${randomBytes(8).toString("hex")}`;
+export const WORKER_ID = `wkr_${process.pid}_${randomBytes(8).toString("hex")}`; // pid : preuve d'arrêt pour « Refaire »
 
 export interface WorkerDeps {
   credential(kind: "read" | "write"): BrokerCredential | null; // jetons du courtier (`secrets.ts`)
   transport(req: { token: string; method: "GET" | "POST"; path: string; body?: JsonValue }): Promise<TransportResponse>; // `gh api`
   notify(n: { title: string; body: string; tag: string }): void; // push sans le texte (§7.4)
+  writeRunning(): boolean; // un sous-processus d'écriture encore vivant sur la machine (« Refaire »)
 }
-let deps: WorkerDeps = { credential: () => null, transport: () => Promise.reject(new Error("courtier: transport absent")), notify: () => {} };
+let deps: WorkerDeps = { credential: () => null, transport: () => Promise.reject(new Error("courtier: transport absent")), notify: () => {},
+  writeRunning: ghWriteRunning };
 export function setWorkerDeps(next: Partial<WorkerDeps>): void { deps = { ...deps, ...next }; } // `bootBroker`, tests
 
 interface Exec { id: string; authorization_id: string; effect_id: string; lease_gen: number }
@@ -30,6 +33,11 @@ const outside = (): Promise<never> => Promise.reject(new Error("courtier: chemin
 /** Clients restreints (§4.1) : GET sur les gabarits du type (ou `/user` seul), aucune requête générique. */
 const reader = (allowed: (path: string) => boolean, token: string): KindReadClient =>
   ({ get: (path) => (allowed(path) ? deps.transport({ token, method: "GET", path }) : outside()) });
+
+/** Dernière tentative de son effet (constat Codex P2) : une tentative antérieure (rembobinage, « Refaire ») ne touche plus l'effet. */
+const latest = (x: Exec): boolean => db.prepare(`SELECT 1 FROM broker_executions WHERE effect_id = ? AND seq > (SELECT seq FROM
+  broker_executions WHERE id = ?)`).get(x.effect_id, x.id) === undefined;
+const LATEST_SQL = "x.seq = (SELECT MAX(seq) FROM broker_executions WHERE effect_id = x.effect_id)";
 
 /** Transition d'une exécution (comparaison et échange), dans la transaction : détenue par ce worker (bail exigé avant l'appel), ou
  *  reprise (`mine` faux) d'une exécution qu'aucun worker ne peut plus faire avancer. */
@@ -41,7 +49,7 @@ function moveIn(now: Date, x: Exec, from: ExecutionState, to: ExecutionState, ef
     WHERE id = ? AND state = ?${lease}`).run(to, code, final, ...Object.values(set), x.id, from,
     ...(!mine ? [] : from === "reservee" ? [WORKER_ID, x.lease_gen, now.toISOString()] : [WORKER_ID])).changes;
   if (Number(changed) !== 1) return false;
-  if (effect !== null) setStatus(x.effect_id, from === "incertaine" ? "incertaine" : "en_execution", effect, code);
+  if (effect !== null && latest(x)) setStatus(x.effect_id, from === "incertaine" ? "incertaine" : "en_execution", effect, code);
   insertAuditEvent(`broker.execution.${EVENTS[to]}`, "broker", { execution_id: x.id, effect_id: x.effect_id, state: to, reason: code });
   return true;
 }
@@ -157,7 +165,7 @@ async function recover(): Promise<void> {
   detectRewind();
   tx((now) => {
     const stuck = db.prepare(`SELECT x.* FROM broker_executions x JOIN broker_effects e ON e.id = x.effect_id WHERE e.status = 'en_execution'
-      AND ((x.state = 'reservee' AND x.lease_until < ?) OR (x.state IN ('appel_parti', 'reponse_recue') AND x.call_started_at <= ?))`)
+      AND ${LATEST_SQL} AND ((x.state = 'reservee' AND x.lease_until < ?) OR (x.state IN ('appel_parti', 'reponse_recue') AND x.call_started_at <= ?))`)
       .all(now.toISOString(), new Date(now.getTime() - GONE_MS).toISOString()) as unknown as Stuck[];
     for (const x of stuck) {
       const kept = JSON.parse(x.evidence_json ?? "{}") as { outcome?: string; ref?: Obj };
@@ -169,7 +177,7 @@ async function recover(): Promise<void> {
   });
   const read = deps.credential("read");
   const uncertain = db.prepare(`SELECT x.* FROM broker_executions x JOIN broker_effects e ON e.id = x.effect_id
-    WHERE x.state = 'incertaine' AND e.status = 'incertaine'`).all() as unknown as Stuck[];
+    WHERE x.state = 'incertaine' AND e.status = 'incertaine' AND ${LATEST_SQL}`).all() as unknown as Stuck[];
   for (const x of read === null ? [] : uncertain) {
     const e = loadEffect(x.effect_id), ref = (JSON.parse(x.evidence_json ?? "{}") as { ref?: Obj }).ref;
     let seen: Presence = { kind: "inconnu" };
@@ -184,6 +192,27 @@ async function recover(): Promise<void> {
   }
 }
 
+const inFlight = new Set<string>(); // exécutions dont ce processus parcourt encore le chemin d'envoi
+async function driving(x: Exec): Promise<void> {
+  inFlight.add(x.id);
+  try { await drive(x); } finally { inFlight.delete(x.id); }
+}
+const alive = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code !== "ESRCH"; }
+};
+/** « Refaire » (constat Codex P1) : aucune tentative précédente ne peut plus envoyer. Tentative de ce processus : aucun passage en
+ *  cours ; d'un autre worker : son processus a disparu (suspendu = vivant) ; et aucun `gh api` d'écriture orphelin. */
+export function attemptsStopped(effectId: string): boolean {
+  const rows = db.prepare("SELECT id, worker_id FROM broker_executions WHERE effect_id = ?").all(effectId) as Array<{ id: string; worker_id: string }>;
+  for (const r of rows) {
+    if (r.worker_id === WORKER_ID) { if (inFlight.has(r.id)) return false; continue; }
+    const pid = Number(/^wkr_(\d+)_/.exec(r.worker_id)?.[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid || alive(pid)) return false;
+  }
+  return !deps.writeRunning();
+}
+setAttemptsStopped(attemptsStopped);
+
 let running = false;
 /** Un passage : halt constaté, reprise, exécutions de ce worker encore réservées (lecture inconnue), puis autorisations actives (B3). */
 export async function tick(): Promise<void> {
@@ -191,17 +220,19 @@ export async function tick(): Promise<void> {
   running = true;
   try {
     // Halt posé (ici ou par un autre processus) : tout accord encore valide, même donné pendant le halt, devient périmé.
-    if (isAutonomyHalted() && db.prepare("SELECT 1 FROM broker_authorizations WHERE status = 'active' AND revocation_epoch = ?")
+    // Accord actif, ou déjà consommé par une réservation qui n'a pas encore son feu vert (constat Codex P1).
+    if (isAutonomyHalted() && db.prepare(`SELECT 1 FROM broker_authorizations a WHERE a.revocation_epoch = ? AND (a.status = 'active'
+      OR EXISTS (SELECT 1 FROM broker_executions x WHERE x.authorization_id = a.id AND x.state = 'reservee'))`)
       .get(ep.readRevocationEpoch())) onHalt();
     await recover();
     const mine = db.prepare(`SELECT id, authorization_id, effect_id, lease_gen FROM broker_executions
       WHERE state = 'reservee' AND worker_id = ? AND lease_until >= ?`).all(WORKER_ID, brokerNow().toISOString()) as unknown as Exec[];
-    for (const x of mine) await drive(x);
+    for (const x of mine) await driving(x);
     const active = db.prepare("SELECT id, effect_id FROM broker_authorizations WHERE status = 'active' AND not_before <= ?")
       .all(brokerNow().toISOString()) as Array<{ id: string; effect_id: string }>;
     for (const a of active) {
       const r = reserveExecution(a.id, WORKER_ID);
-      if (r !== null && "execution_id" in r) await drive({ id: r.execution_id, authorization_id: a.id, effect_id: a.effect_id, lease_gen: 1 });
+      if (r !== null && "execution_id" in r) await driving({ id: r.execution_id, authorization_id: a.id, effect_id: a.effect_id, lease_gen: 1 });
     }
   } finally { running = false; }
 }

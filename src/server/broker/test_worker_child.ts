@@ -41,6 +41,7 @@ if (process.env.BROKER_CHILD) {
       || (stop === "apres_post" && after)) halt("SIGKILL");
     if (stop === "apres_b5a" && after) armed = 0;
     if (stop === "pause" && r.path.includes("/comments?")) { writeFileSync(`${file}.pause`, ""); halt("SIGSTOP"); } // reprise par SIGCONT
+    if (stop === "pause_post" && r.method === "POST" && !after) { writeFileSync(`${file}.pause`, ""); halt("SIGSTOP"); } // après le feu vert
   }) });
   await w.tick();
 }

@@ -17,6 +17,10 @@ const PROPOSAL_TTL_MS = 24 * 3_600_000, AUTHORIZATION_TTL_MS = 15 * 60_000, LEAS
 // « Refaire » et reprise d'un appel sans issue (§3.2) : délai de 30 s de `gh` dépassé plus 2 min de marge, l'ancienne tentative ne
 // peut plus partir ni aboutir.
 export const GONE_MS = 150_000;
+// « Refaire » exige aussi la preuve qu'aucune tentative précédente ne peut encore envoyer (constat Codex P1) : fournie par le
+// worker (`worker.ts`) ; tant qu'il n'est pas chargé, aucune preuve, donc aucun nouvel accord sur un effet à trancher.
+let attemptsStopped: (effectId: string) => boolean = () => false;
+export function setAttemptsStopped(check: (effectId: string) => boolean): void { attemptsStopped = check; }
 const RENDER_VERSION = 1, LIVE_SQL = LIVE_EFFECT_STATUSES.map((s) => `'${s}'`).join(",");
 
 export interface AuthoritativeContext { kind: "bot" | "chat"; user_id: string; run_id?: string; bot_id?: string; // construit par le serveur (§5.2)
@@ -159,7 +163,8 @@ export function decideEffect(input: { effect_id: string; approver: Approver; dec
     // « Refaire » (question 7) : un nouvel accord sur l'effet à trancher, seulement quand aucune tentative précédente ne peut partir.
     const last = (db.prepare("SELECT MAX(COALESCE(call_started_at, reserved_at)) AS t FROM broker_executions WHERE effect_id = ?")
       .get(e.id) as { t: string | null }).t;
-    const retry = e.status === "a_trancher" && input.decision === "approve" && last !== null && Date.parse(last) + GONE_MS <= now.getTime();
+    const retry = e.status === "a_trancher" && input.decision === "approve" && last !== null && Date.parse(last) + GONE_MS <= now.getTime()
+      && attemptsStopped(e.id);
     if (e.status !== "proposee" && !retry) throw new BrokerRefusal("conflit");
     if (!retry && Date.parse(e.expires_at) <= now.getTime()) {
       setStatus(e.id, "proposee", "expiree", "expiree");
