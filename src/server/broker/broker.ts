@@ -31,11 +31,13 @@ let deps: BrokerDeps = { now: () => new Date(), masterKey: getGatewayMasterKey,
   account: () => { throw new BrokerRefusal("compte_change"); }, // jeton du courtier : PR 3
   read: { get: () => Promise.reject(new BrokerRefusal("cible_modifiee")) } };
 export function _setBrokerDepsForTest(next: Partial<BrokerDeps>): void { deps = { ...deps, ...next }; }
+export const brokerNow = (): Date => deps.now();
 // Registre fermé (§4.1) ; `test.noop` n'existe que sous NODE_ENV=test. Un vrai type n'est utilisable que gates ON (§10).
 const KINDS = new Map<string, EffectKind>([[GITHUB_PR_COMMENT.id, GITHUB_PR_COMMENT as unknown as EffectKind],
   [GITHUB_CI_RERUN_FAILED.id, GITHUB_CI_RERUN_FAILED as unknown as EffectKind],
   ...(process.env.NODE_ENV === "test" ? [[TEST_NOOP.id, TEST_NOOP as EffectKind] as const] : [])]);
-function kindFor(id: string): EffectKind {
+// Exportés pour `worker.ts` seulement (§4.3) : registre et gates, transaction, transitions, refus avant réservation ou feu vert.
+export function kindFor(id: string): EffectKind {
   const kind = KINDS.get(id) ?? refuse("introuvable");
   if (id !== TEST_NOOP.id && !["broker.enabled", `broker.kind.${id}.enabled`].every((k) => getSetting(k) === "1")) refuse("gate");
   return kind;
@@ -47,15 +49,16 @@ async function prepare(kind: EffectKind, raw: unknown): Promise<{ payload: Obj; 
   if (kind.textChecks(payload, resolved).some((f) => f.level === "refus")) throw new BrokerRefusal("texte_refuse");
   return { payload, target: kind.frozenTarget(resolved) };
 }
-interface EffectRow { id: string; kind: string; kind_version: number; payload_json: string; target_json: string; account_json: string;
-  origin_json: string; simulation: number; render_version: number; envelope_hash: string; status: EffectStatus; expires_at: string }
-type AuthRow = Omit<AuthorizationClaims, "authorization_id" | "approver"> & {
+export interface EffectRow { id: string; kind: string; kind_version: number; payload_json: string; target_json: string; account_json: string;
+  origin_json: string; simulation: number; render_version: number; envelope_hash: string; status: EffectStatus; created_at: string;
+  expires_at: string }
+export type AuthRow = Omit<AuthorizationClaims, "authorization_id" | "approver"> & {
   id: string; approver_json: string; signature: string; status: string;
 };
 const claimsOf = ({ id, approver_json, signature: _s, status: _st, ...rest }: AuthRow): AuthorizationClaims =>
   ({ ...rest, authorization_id: id, approver: JSON.parse(approver_json) as Obj });
 
-function tx<T>(fn: (now: Date) => T): T {
+export function tx<T>(fn: (now: Date) => T): T {
   beginAuditJsonlBuffering(); // miroir JSONL de l'audit écrit seulement après COMMIT
   try {
     db.exec("BEGIN IMMEDIATE");
@@ -69,12 +72,12 @@ function tx<T>(fn: (now: Date) => T): T {
   }
 }
 const newId = (prefix: string): string => `${prefix}_${randomBytes(16).toString("hex")}`;
-const setStatus = (id: string, from: EffectStatus, to: EffectStatus, reason: ReasonCode | null = null): number =>
+export const setStatus = (id: string, from: EffectStatus, to: EffectStatus, reason: ReasonCode | null = null): number =>
   Number(db.prepare("UPDATE broker_effects SET status = ?, status_reason = ? WHERE id = ? AND status = ?")
     .run(to, reason, id, from).changes);
 
 const refuse = (code: BrokerRefusal["code"]): never => { throw new BrokerRefusal(code); };
-const loadEffect = (effectId: string): EffectRow =>
+export const loadEffect = (effectId: string): EffectRow =>
   (db.prepare("SELECT * FROM broker_effects WHERE id = ?").get(effectId) as EffectRow | undefined) ?? refuse("introuvable");
 
 /** Enveloppe recalculée depuis les champs stockés (M10) ; illisible = empreinte vide, donc divergente. */
@@ -194,13 +197,13 @@ export function revokeEffect(effectId: string, reason: ReasonCode): void {
   });
 }
 
-function refusalFor(a: AuthRow, e: EffectRow, now: number): ReasonCode | null {
+export function refusalFor(a: AuthRow, e: EffectRow, now: number, status: EffectStatus = "approuvee"): ReasonCode | null {
   const instance = ep.getInstanceId();
   if (instance === null || a.instance_id !== instance) return "instance";
   if (a.restore_epoch !== ep.readRestoreEpoch() || ep.isRewound(ep.readBrokerSeq(), ep.maxExecutionSeq())) return "restauration";
   if (a.revocation_epoch !== ep.readRevocationEpoch() || a.key_version !== ep.readKeyVersion()) return "epoque";
   if (!(Date.parse(a.not_before) <= now && now <= Date.parse(a.not_after))) return "expiree";
-  if (e.status !== "approuvee" || a.envelope_hash !== e.envelope_hash || storedHash(e) !== e.envelope_hash) return "enveloppe";
+  if (e.status !== status || a.envelope_hash !== e.envelope_hash || storedHash(e) !== e.envelope_hash) return "enveloppe";
   if (e.simulation !== 0) return "simulation";
   try { return verifyAuthorization(claimsOf(a), a.signature, deps.masterKey()) ? null : "signature"; } catch { return "signature"; }
 }
