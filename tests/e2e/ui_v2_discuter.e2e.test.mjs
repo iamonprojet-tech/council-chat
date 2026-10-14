@@ -276,7 +276,9 @@ describe("interface v2, écran Discuter", () => {
       await answer.getByText("par Claude, juge").waitFor();
       assert.match(await answer.locator(".v2-answer__lead .msg__body").evaluate((el) => getComputedStyle(el).fontFamily), /^"?Newsreader"?/);
       await answer.locator(".v2-answer__lead table td", { hasText: "4 260 €" }).waitFor();
-      await answer.getByText(/^Consensus du council — Consensus UNANIME \(3\/3\)/).waitFor();
+      const note = answer.locator(".v2-consensus__note");
+      assert.match(await note.textContent(), /^Consensus du council — Consensus UNANIME \(3\/3\) : Bois Rhône Négoce/);
+      await note.getByRole("button", { name: "Repartir d’ici" }).waitFor();
       assert.equal(await page.locator(".v2-umsg__bubble").textContent(), "Lequel des trois devis choisir pour la cuisine Garnier ?");
 
       const tabs = answer.getByRole("tablist", { name: "Avis par IA" }).getByRole("tab");

@@ -187,7 +187,12 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
           </div>
         </>
       )}
-      {note && <p className="v2-consensus__note">{note.content}</p>}
+      {note && (
+        <p className="v2-consensus__note">
+          {note.content}
+          {onFork && note.status === "done" && <ForkButton id={note.id} onFork={onFork} />}
+        </p>
+      )}
       {current && (
         <div className="v2-opinions">
           <h3 className="v2-h2">L’avis de chaque IA</h3>
