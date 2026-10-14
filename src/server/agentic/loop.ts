@@ -334,7 +334,8 @@ interface DriveDeps {
 function isSideEffectTool(tool_id: string, entry: ToolRegistryEntry | null): boolean {
   if (ENGINE_WORKSPACE_PATCH_TOOLS.has(tool_id)) return true;
   if (!entry) return false;
-  return entry.capabilities.some((capability) => capability === "monetary" || capability === "irreversible")
+  return entry.capabilities.some((capability) => capability === "monetary" || capability === "irreversible"
+    || capability === "effect_proposal") // spec 025 §5.2 : une proposition au courtier est un effet en puissance
     || toolRequiresHumanConfirm(tool_id, entry.server_id);
 }
 
@@ -907,6 +908,9 @@ function buildDispatchCtx(deps: DriveDeps): DispatchCtx {
       deps.mission_id && deps.conversation_id === `engine:${deps.mission_id}`
         ? deps.confirmationExemptToolIds
         : undefined,
+    // Spec 025 §5.2 : origine construite par le serveur, palier lu au moment du dispatch ; `test_mode` = simulation.
+    origin: { kind: "chat", user_id: deps.user_id, conversation_id: deps.conversation_id,
+      ...(deps.recorder?.run_id ? { run_id: deps.recorder.run_id } : {}), simulation: deps.test_mode, guard_level: deps.guard.level },
   };
 }
 

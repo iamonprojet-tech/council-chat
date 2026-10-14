@@ -52,6 +52,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
   gh: "dev",
   npm: "dev",
   ask_human: "comms",
+  broker: "dev",
   skills_local: "dev",
 };
 
@@ -71,6 +72,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   npm: "medium",
   // Spec 006 — l'outil n'agit pas ; il consomme la file d'attention de Bibi.
   ask_human: "low",
+  broker: "medium",
   skills_local: "medium",
 };
 
@@ -89,6 +91,7 @@ const SERVER_TAGS: Record<string, string[]> = {
   gh: ["github", "pr", "issue", "release", "merge"],
   npm: ["npm", "test", "scripts", "local"],
   ask_human: ["human", "question", "clarification", "hitl"],
+  broker: ["github", "proposition", "courtier"],
   skills_local: ["skills", "procedures", "boby"],
 };
 
@@ -160,6 +163,8 @@ const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
   // Spec 009 — lectures de skills sans effet.
   "skills.list": false,
   "skills.view": false,
+  // Spec 025 — statut d'une proposition : lecture.
+  "broker.effect_status": false,
 };
 
 // Capability `external_write` ajoutée au niveau server pour les tools qui
@@ -169,7 +174,7 @@ const PER_TOOL_REQUIRES_CONFIRM: Record<string, boolean> = {
 // Hardening 28-mai M4 — Per-tool override capabilities. Les reads safe de
 // gmail/github n'ont PAS external_write, donc canAutoApprove peut les
 // autoriser en bypass.
-const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "monetary" | "irreversible">> = {
+const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "monetary" | "irreversible" | "effect_proposal">> = {
   filesystem: ["external_write"],
   e2b: ["external_write", "monetary"],
   e2b_sandbox: ["external_write", "monetary"],
@@ -180,6 +185,7 @@ const SERVER_EXTRA_CAPABILITIES: Record<string, Array<"external_write" | "moneta
   gh: ["external_write"],
   npm: ["external_write", "irreversible"],
   browser_agent: ["external_write", "monetary"],
+  broker: ["effect_proposal"],
 };
 
 // Tools read-only explicites : on retire `external_write` même si le server
@@ -218,6 +224,7 @@ const PER_TOOL_RISK_OVERRIDE: Record<string, "low" | "medium" | "high"> = {
   // Spec 009 — lectures de skills.
   "skills.list": "low",
   "skills.view": "low",
+  "broker.effect_status": "low",
 };
 
 // Adapters qui nécessitent un credential externe : install_status reste
@@ -239,6 +246,8 @@ const CONNECT_PROVES_CALLABLE = new Set<McpServerId>([
   "ask_human",
   // Spec 009 — adapter local sans dépendance externe : connecté ⇒ appelable.
   "skills_local",
+  // Spec 025 — connect() rend ok si et seulement si broker.enabled.
+  "broker",
 ]);
 
 export function demoteBuiltinServerEntries(sid: McpServerId): number {
@@ -263,7 +272,7 @@ function shouldAttemptAdapterConnect(sid: McpServerId): boolean {
 
 export function bootstrapServerPolicy(sid: McpServerId): {
   requiresConfirm: boolean;
-  extraCapabilities: Array<"external_write" | "monetary" | "irreversible">;
+  extraCapabilities: Array<"external_write" | "monetary" | "irreversible" | "effect_proposal">;
   initialInstallStatus: InstallStatus;
   connectProvesCallable: boolean;
   shouldAttemptConnect: boolean;

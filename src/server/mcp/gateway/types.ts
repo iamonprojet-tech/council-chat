@@ -10,6 +10,8 @@
 // mais respecte le contrat ToolAdapter pour qu'on puisse swap quand on
 // aura le SDK officiel.
 
+import type { AuthoritativeContext } from "../../broker/broker.ts";
+
 // Brief 1 v0.90.0 — perplexity + boby_local ajoutés (boby_local n'est plus casté).
 export type McpServerId =
   | "tavily"
@@ -29,7 +31,9 @@ export type McpServerId =
   // Spec 006 — questions à l'humain (aucun effet externe : Telegram + cockpit)
   | "ask_human"
   // Spec 009 — bibliothèque de skills (local, lecture + écriture gatée)
-  | "skills_local";
+  | "skills_local"
+  // Spec 025 — propositions au courtier d'effets (gate broker.enabled)
+  | "broker";
 
 export interface ToolSpec {
   /** Identifiant du tool, ex: "tavily.search". */
@@ -48,6 +52,8 @@ export interface ToolCallRequest {
   conversationId: string;
   /** Identité Continuity typée. Absente → résolution legacy `engine:`. */
   mission_id?: string;
+  /** Spec 025 §5.2 : contexte d'origine construit par le serveur (boucle agentique), jamais par le modèle. */
+  origin?: AuthoritativeContext;
 }
 
 export interface ToolCallResult {

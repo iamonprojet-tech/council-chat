@@ -106,6 +106,11 @@ function authoritativeOrigin(ctx: AuthoritativeContext): Obj {
   throw new BrokerRefusal("contexte");
 }
 
+/** Même portée d'origine : même utilisateur, et même bot ou même conversation (§5.2). */
+const sameScope = (a: Obj, b: Obj): boolean => a.user_id === b.user_id && a.kind === b.kind
+  && (a.kind === "bot" ? typeof a.bot_id === "string" && a.bot_id === b.bot_id
+    : typeof a.conversation_id === "string" && a.conversation_id === b.conversation_id);
+
 function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origin: Obj, simulation: boolean, parent?: EffectRow): Result {
   const account = deps.account(kind.id);
   const hash = envelopeHash({ kind: kind.id, kind_version: kind.version, account, target, payload, origin, simulation,
@@ -117,9 +122,12 @@ function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origin: Obj
       WHERE status = 'proposee' AND expires_at <= ? RETURNING id`).all(now.toISOString()) as Array<{ id: string }>;
     for (const { id } of overdue) insertAuditEvent("broker.effect.expired", "broker", { effect_id: id });
     if (parent && setStatus(parent.id, "proposee", "supersedee") !== 1) throw new BrokerRefusal("conflit");
-    const live = db.prepare(`SELECT id, status FROM broker_effects WHERE dedup_key = ? AND status IN (${LIVE_SQL})`)
-      .get(dedup) as { id: string; status: EffectStatus } | undefined;
+    const live = db.prepare(`SELECT id, status, origin_json FROM broker_effects WHERE dedup_key = ? AND status IN (${LIVE_SQL})`)
+      .get(dedup) as { id: string; status: EffectStatus; origin_json: string } | undefined;
     if (live && parent) throw new BrokerRefusal("conflit"); // une édition n'est jamais substituée par une autre proposition
+    // Constat Codex P2 : effet identique déposé par une autre origine (autre conversation ou autre bot) : conflit explicite,
+    // jamais son identifiant, que cette origine ne pourrait d'ailleurs pas consulter.
+    if (live && !sameScope(JSON.parse(live.origin_json) as Obj, origin)) throw new BrokerRefusal("conflit");
     const effectId = live?.id ?? newId("eff");
     if (live === undefined) {
       db.prepare(`INSERT INTO broker_effects (id, kind, kind_version, payload_json, target_json, account_json, origin_json,
@@ -141,6 +149,16 @@ export async function proposeEffect(ctx: AuthoritativeContext, req: { kind: stri
   const kind = kindFor(req.kind);
   const { payload, target } = await prepare(kind, req.payload);
   return insertProposal(kind, payload, target, origin, ctx.simulation);
+}
+
+/** Outil `broker.effect_status` : statut d'une proposition du même utilisateur et du même bot ou de la même conversation. */
+export function effectStatusForAgent(ctx: AuthoritativeContext, effectId: unknown): { status: EffectStatus; status_reason: string | null } {
+  const e = typeof effectId === "string" ? db.prepare("SELECT status, status_reason, origin_json FROM broker_effects WHERE id = ?")
+    .get(effectId) as { status: EffectStatus; status_reason: string | null; origin_json: string } | undefined : undefined;
+  const o = e === undefined ? null : JSON.parse(e.origin_json) as Obj;
+  const scope = { kind: ctx?.kind, user_id: ctx?.user_id, bot_id: ctx?.bot_id, conversation_id: ctx?.conversation_id } as Obj;
+  if (o === null || typeof ctx?.user_id !== "string" || !sameScope(o, scope)) throw new BrokerRefusal("introuvable");
+  return { status: e!.status, status_reason: e!.status_reason };
 }
 
 /** Édition humaine : nouvelle proposition `human_edit`, simulation héritée, l'ancienne `supersedee`. */

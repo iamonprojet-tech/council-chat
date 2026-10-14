@@ -11,6 +11,7 @@
 // dupliqué dans executor.ts ET routes_v2.ts → footgun si Bibi ajoute une
 // intégration live et n'en patche qu'une.
 
+import type { AuthoritativeContext } from "../broker/broker.ts";
 import { resolveContinuityMissionId } from "../continuity/policy.ts";
 import { insertAuditEvent } from "../db.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
@@ -56,6 +57,8 @@ export interface DispatchCtx {
    * champ seul ne suffit jamais à autoriser un autre effet.
    */
   engine_workspace_confirmation_exempt_tools?: ReadonlySet<string>;
+  /** Spec 025 §5.2 : contexte d'origine construit par la boucle agentique ; absent = propositions au courtier refusées. */
+  origin?: AuthoritativeContext;
 }
 
 export const ENGINE_WORKSPACE_PATCH_TOOLS: ReadonlySet<string> = new Set([
@@ -237,6 +240,7 @@ export async function dispatchToServer(
       args,
       conversationId: ctx.conversation_id,
       mission_id: ctx.mission_id,
+      origin: ctx.origin,
     });
     return { ok: r.body.ok, data: r.body.data, error: r.body.error };
   }

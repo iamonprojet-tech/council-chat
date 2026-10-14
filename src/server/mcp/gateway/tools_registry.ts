@@ -26,7 +26,9 @@ export type ToolCapability =
   | "external_write"
   | "external_read"
   | "credential_required"
-  | "rate_limited";
+  | "rate_limited"
+  // Spec 025 §5.1 : dépose une proposition au courtier, sans effet externe ; refusée au palier constrained (007).
+  | "effect_proposal";
 
 export type RiskLevel = "low" | "medium" | "high";
 
@@ -120,6 +122,7 @@ const CAPABILITIES_SET = new Set<ToolCapability>([
   "external_read",
   "credential_required",
   "rate_limited",
+  "effect_proposal",
 ]);
 
 function asCategory(c: string): ToolCategory {
