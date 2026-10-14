@@ -170,7 +170,6 @@ export function App(): React.ReactElement {
       if (!stopped) retry = setTimeout(read, 5_000);
     };
     const read = (): void => void api.features.list().then((r) => {
-      if (stopped) return;
       if (!r.ok) return again();
       const day = r.features.some((f) => f.key === "day.screen.enabled" && f.enabled);
       setDayEnabled(day);
