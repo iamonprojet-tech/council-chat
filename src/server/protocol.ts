@@ -1,5 +1,6 @@
 // Protocole temps réel backend → frontend (WebSocket).
 import type { Message, MsgStatus } from "./db.ts";
+import type { ProviderQuota } from "./usage/quotas.ts";
 
 export type ServerEvent =
   | { type: "message.created"; message: Message }
@@ -113,7 +114,9 @@ export type ServerEvent =
       state: CliRunState;
       sessionId?: string;
       notificationType?: string;
-    };
+    }
+  /** Jauges de crédits : nouvel état d'une IA quand son relevé change (usage/quotas.ts). */
+  | { type: "quota.update"; provider: ProviderQuota };
 
 /** Spec 008 — qui a lancé le CLI (policy lecture seule pour council/chat/reviewer). */
 export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic";

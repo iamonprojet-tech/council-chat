@@ -1,4 +1,5 @@
 import { jsonObject, openCodexAccountRpc, type AccountRpc } from "./codex_account_rpc.ts";
+import { observeCodexRateLimits } from "../usage/quotas.ts";
 
 export interface CodexAccount {
   type: "chatgpt" | "apiKey" | "amazonBedrock";
@@ -55,6 +56,8 @@ export class CodexConnection {
       const generation = this.generation;
       this.rpc = this.open((method, value) => {
         if (generation !== this.generation) return;
+        // Jauge d'abonnement : le transport courant pousse aussi ses quotas (usage/quotas.ts).
+        if (method === "account/rateLimits/updated") { observeCodexRateLimits(value); return; }
         if (method === "boby/transportClosed" && this.pending) { this.finish("failed"); return; }
         if (method !== "account/login/completed") return;
         const data = jsonObject(value);

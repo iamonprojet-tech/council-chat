@@ -1,4 +1,5 @@
 // Types partagés côté frontend (miroir de src/server/protocol.ts + modèle DB).
+import type { ProviderQuota } from "../../server/usage/quotas.ts";
 
 export type Mode = "direct" | "group" | "debate" | "discussion" | "boss" | "agentique" | "projet" | "boby";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
@@ -246,7 +247,11 @@ export type ServerEvent =
       state: CliRunState;
       sessionId?: string;
       notificationType?: string;
-    };
+    }
+  // Jauges de crédits : nouvel état d'une IA quand son relevé change.
+  | { type: "quota.update"; provider: ProviderQuota };
+
+export type { ProviderQuota, QuotaWindow, UsageQuotas } from "../../server/usage/quotas.ts";
 
 export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic";
 

@@ -13,6 +13,7 @@ import { cliAvailable, ENV_PROFILES, runCli, runCliStream, safeEnv } from "./pro
 import { flattenPrompt } from "./prompt.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
 import { cliMissingDetail } from "./user_messages.ts";
+import { observeClaudeRateLimit } from "../usage/quotas.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
 // Modèle épinglé : sans `--model`, le CLI claude prenait son défaut (Sonnet) →
@@ -123,6 +124,8 @@ export class ClaudeCliConnector implements Connector {
         hooks?.observeOutputLine(t);
         if (ev.is_error) throw claudeResultError(ev);
         if (typeof ev.result === "string") resultFallback = ev.result;
+      } else if (ev.type === "rate_limit_event") {
+        observeClaudeRateLimit(ev); // jauge d'abonnement (usage/quotas.ts)
       }
     };
     try {
