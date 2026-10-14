@@ -376,7 +376,7 @@ describe("interface v2", () => {
     }
   });
 
-  it("mobile 390 px : tiroir, barre d'état réduite, cibles de 44 px, aucun débordement", async () => {
+  it("mobile 390 px : tiroir (défilable sur écran court), barre d'état réduite, cibles de 44 px, aucun débordement", async () => {
     const { ctx, page } = await openV2({ width: 390, height: 844 });
     try {
       const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -412,6 +412,19 @@ describe("interface v2", () => {
       assert.ok(Math.abs(r.sbar.bottom - r.h) <= 1, "barre d'état en bas");
       assert.ok(r.term.bottom <= r.sbar.top + 1 && r.dock.bottom <= r.term.top + 1, "rien n'est recouvert");
       assert.ok((await overflow()) <= 1, "pas de débordement en sombre");
+
+      // Écran court, Travaux déplié : le tiroir défile, Réglages reste atteignable.
+      await page.setViewportSize({ width: 390, height: 568 });
+      const menu = page.getByRole("button", { name: "Ouvrir le menu" });
+      await menu.click();
+      await page.locator(".v2-side").getByRole("button", { name: "Travaux" }).click();
+      await page.waitForTimeout(300);
+      await menu.click();
+      await page.waitForTimeout(300);
+      const s = await page.locator(".v2-side").evaluate((el) => ({ sh: el.scrollHeight, ch: el.clientHeight }));
+      assert.ok(s.sh > s.ch, `le tiroir dépasse l'écran (${s.sh} > ${s.ch})`);
+      await page.locator(".v2-foot__gear").click({ timeout: 5_000 });
+      await page.waitForFunction(() => document.querySelector(".v2-tbar__h")?.textContent === "Réglages");
     } finally {
       await ctx.close();
     }

@@ -89,7 +89,10 @@ test("récents : frontières calendaires aux changements d'heure (Europe/Paris)"
 
 test("barre d'état : l'état réel avant « prêt »", () => {
   assert.deepEqual(statusLine({ wsConnected: true, halted: false, degraded: false }), { ok: true, text: "boby est prêt" });
-  assert.deepEqual(statusLine({ wsConnected: true, halted: null, degraded: null }), { ok: true, text: "boby est prêt" });
+  // Sondes pas encore lues (ou jamais abouties) : pas de « prêt » de façade.
+  for (const [halted, degraded] of [[null, null], [false, null], [null, false]] as const) {
+    assert.deepEqual(statusLine({ wsConnected: true, halted, degraded }), { ok: false, text: "Vérification de l’état…" });
+  }
   assert.equal(statusLine({ wsConnected: false, halted: true, degraded: true }).text, "Connexion au serveur perdue, reconnexion…");
   assert.deepEqual(statusLine({ wsConnected: true, halted: true, degraded: true }), { ok: false, text: "Autonomie à l’arrêt" });
   assert.deepEqual(statusLine({ wsConnected: true, halted: false, degraded: true }), { ok: false, text: "Une mission est gelée" });

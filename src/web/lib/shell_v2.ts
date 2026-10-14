@@ -128,6 +128,7 @@ export function statusLine(h: ShellHealth): { ok: boolean; text: string } {
   if (!h.wsConnected) return { ok: false, text: "Connexion au serveur perdue, reconnexion…" };
   if (h.halted) return { ok: false, text: "Autonomie à l’arrêt" };
   if (h.degraded) return { ok: false, text: "Une mission est gelée" };
+  if (h.halted === null || h.degraded === null) return { ok: false, text: "Vérification de l’état…" };
   return { ok: true, text: "boby est prêt" };
 }
 

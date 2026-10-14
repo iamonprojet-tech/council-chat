@@ -2176,6 +2176,8 @@ body:has(.bclaude--v2) .pwa-bar { bottom: calc(var(--boby-terminal-h, 32px) + 28
 .bclaude--v2 .bclaude__side {
   background: var(--side); padding-left: 10px; padding-right: 10px;
   padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  /* Écran court (tiroir mobile, paysage) : le pied reste atteignable. */
+  overflow-y: auto;
 }
 .v2-side__top { height: 52px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 4px; }
 .v2-side__top img { width: 20px; height: 20px; border-radius: 5px; }
@@ -2201,7 +2203,7 @@ body:has(.bclaude--v2) .pwa-bar { bottom: calc(var(--boby-terminal-h, 32px) + 28
   font-variant-numeric: tabular-nums;
 }
 /* Récents de Discuter : mêmes lignes que le menu, sans méta. */
-.bclaude--v2 .bclaude__recents { padding: 0; margin-top: 4px; }
+.bclaude--v2 .bclaude__recents { padding: 0; margin-top: 4px; min-height: 132px; }
 .bclaude--v2 .bclaude__group-label {
   margin: 18px 0 4px; padding: 0 8px; font: 500 12px/1.3 var(--sans);
   text-transform: none; letter-spacing: normal; color: var(--fg-muted);
