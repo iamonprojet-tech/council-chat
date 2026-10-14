@@ -1,7 +1,7 @@
 import type { ProjectBuild } from "../../server/projects/builds.ts";
 type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string };
 // Client REST minimal vers le backend local.
-import type { ConnectorInfo, Conversation, Message, WorkOrder } from "./types.ts";
+import type { ConnectorInfo, Conversation, Message, UsageQuotas, WorkOrder } from "./types.ts";
 import type { CodexConnectionState } from "../../server/connectors/codex_connection.ts";
 import { questionsQuery, type HumanQuestion, type HumanQuestionStatus } from "./ask_human.ts";
 import type { FeatureState } from "./feature_settings.ts";
@@ -32,6 +32,8 @@ async function readJson<T>(r: Response): Promise<T> {
 }
 export const WHOAMI_TIMEOUT_MS = 8_000;
 export const USAGE_TIMEOUT_MS = 8_000;
+/** Le serveur peut relire Codex (8 s au plus) et les soldes (5 s, en parallèle). */
+export const USAGE_QUOTAS_TIMEOUT_MS = 12_000;
 export const AUTONOMY_STATUS_TIMEOUT_MS = 3_000;
 export const AUTONOMY_HALT_TIMEOUT_MS = 8_000;
 
@@ -233,6 +235,9 @@ export const api = {
     jget<{ conversations: Conversation[] }>(scope === undefined ? "/api/conversations" : `/api/conversations?scope=${scope}`),
   usageCosts: (timeoutMs = USAGE_TIMEOUT_MS) =>
     jget<unknown>("/api/usage/costs", timeoutMs),
+  /** Jauges « Crédits et abonnements » (lecture seule) ; `quota.update` en WebSocket ensuite. */
+  usageQuotas: (timeoutMs = USAGE_QUOTAS_TIMEOUT_MS) =>
+    jget<UsageQuotas | { error: string; httpStatus?: number }>("/api/usage/quotas", timeoutMs),
   /** Renomme une conversation (menu ⋯ de la sidebar — P1 #21). */
   renameConversation: (id: string, title: string) =>
     jpatch<{ ok: boolean; error?: string }>(`/api/conversations/${id}`, { title }),

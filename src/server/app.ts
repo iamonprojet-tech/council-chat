@@ -2714,8 +2714,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       log("error", { msg: "skills boot rescan failed", err: String(err) });
     }
   }
-  // Usage estimé : agrégat persistant de toutes les conversations sur 7 jours UTC.
-  registerUsageRoutes(app, { isAuthed });
+  // Usage estimé : agrégat persistant de toutes les conversations sur 7 jours UTC,
+  // et jauges de crédits (`quota.update` diffusé en WebSocket).
+  registerUsageRoutes(app, { isAuthed, emit: broadcast });
   // Spec 008 — pont hooks CLI → cockpit : status, réglages (gate cli_hooks.enabled, défaut OFF),
   // runs et timeline. Le socket lui-même démarre dans index.ts (il a besoin de `broadcast`).
   registerCliHooksRoutes(app);

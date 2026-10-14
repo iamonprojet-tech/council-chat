@@ -30,6 +30,26 @@ export type CallKind = "pipeline" | "council" | "chat" | "agentic";
 
 const DEFAULT_BUDGET_USD = 5;
 
+// Grand livre horaire UTC de la même dépense, pour les jauges (usage/quotas.ts) :
+// Paris ayant un décalage d'heures entières, une heure UTC tombe entière dans un
+// jour et un mois de Paris. À la création, la dépense déjà comptée par jour UTC y
+// est reprise à midi UTC, même date à Paris (seule celle de 22 h à minuit UTC
+// d'avant la mise en service tombe la veille). OR IGNORE : deux démarrages
+// simultanés ne la reprennent pas deux fois.
+const hourlyCreated = db
+  .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_spend_hourly'")
+  .get() === undefined;
+db.exec(`CREATE TABLE IF NOT EXISTS agent_spend_hourly (
+  hour_utc TEXT NOT NULL, -- YYYY-MM-DDTHH (UTC)
+  agent    TEXT NOT NULL,
+  usd      REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (hour_utc, agent)
+)`);
+if (hourlyCreated) {
+  db.exec(`INSERT OR IGNORE INTO agent_spend_hourly (hour_utc, agent, usd)
+    SELECT day_key || 'T12', agent, SUM(estimated_usd) FROM daily_agent_calls GROUP BY day_key, agent`);
+}
+
 // Estimation par (agent, kind) — conservative (overcount = safe).
 const ESTIMATES_USD: Record<AgentName, Record<CallKind, number>> = {
   claude: { pipeline: 0.05, council: 0.03, chat: 0.01, agentic: 0 },
@@ -154,6 +174,7 @@ export function recordAgentCall(
        count = count + 1,
        estimated_usd = estimated_usd + excluded.estimated_usd`,
   ).run(dayKey, agent, kind, estimatedUsd);
+  addHourlySpend(agent, estimatedUsd);
 }
 
 /**
@@ -177,10 +198,26 @@ export function recordAgentCallCost(
        count = count + ?,
        estimated_usd = MAX(0, estimated_usd + ?)`,
   ).run(todayKey(), agent, kind, countInc, usd, countInc, usd);
+  addHourlySpend(agent, usd);
+}
+
+/** Lignes du grand livre horaire depuis `fromHour` (`YYYY-MM-DDTHH`, UTC). */
+export function getHourlySpendSince(fromHour: string): Array<{ hour_utc: string; agent: string; usd: number }> {
+  return db
+    .prepare("SELECT hour_utc, agent, usd FROM agent_spend_hourly WHERE hour_utc >= ?")
+    .all(fromHour) as Array<{ hour_utc: string; agent: string; usd: number }>;
 }
 
 // --- Helpers --------------------------------------------------------------
 
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+/** Même règle que le jour : un delta négatif ne fait jamais passer sous zéro. */
+function addHourlySpend(agent: AgentName, usd: number): void {
+  db.prepare(
+    `INSERT INTO agent_spend_hourly (hour_utc, agent, usd) VALUES (?, ?, MAX(0, ?))
+     ON CONFLICT (hour_utc, agent) DO UPDATE SET usd = MAX(0, usd + ?)`,
+  ).run(new Date().toISOString().slice(0, 13), agent, usd, usd);
 }
