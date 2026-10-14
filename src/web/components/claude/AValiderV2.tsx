@@ -202,10 +202,17 @@ function factsOf(d: Detail): Fact[] {
   return [];
 }
 
+/** Refuser : la route de décision du type, sauf question (aucune route) et Telegram. */
+function deniable(d: Detail): boolean {
+  if (d.kind === "question" || d.kind === "approval") return false;
+  return d.kind !== "broker" || brokerDecidable(d.effect);
+}
+
 /** Libellé de l'action principale, `null` quand rien ne se décide ici. */
 function primaryOf(d: Detail): string | null {
   if (d.kind === "question") return "Répondre";
-  if (d.kind === "agentic_run") return "Approuver et reprendre";
+  // Sans l'appel exact (outil, arguments, risque) affiché, pas d'approbation.
+  if (d.kind === "agentic_run") return d.pending ? "Approuver et reprendre" : null;
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
   if (d.kind === "workflow") return "Approuver";
   if (d.kind === "broker" && brokerDecidable(d.effect)) return "Approuver";
@@ -445,7 +452,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const blocked = detail !== null && (
     (detail.kind === "question" && answerDraftError(draft) !== null) || (detail.kind === "engine_plan" && !planApprovable(detail.run))
   );
-  const canDeny = detail !== null && detail.kind !== "question" && primary !== null;
+  const canDeny = detail !== null && deniable(detail);
   const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);
   const note = detail ? noteOf(detail) : "";
 

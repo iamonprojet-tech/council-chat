@@ -386,21 +386,22 @@ describe("interface v2, À valider", () => {
       await ctx.close();
     }
   });
-  it("erreurs en clair : détail illisible, confirmation périmée relue, texte refusé, journée injoignable", async () => {
+  it("erreurs en clair : appel non affiché sans approbation, confirmation périmée relue, texte refusé, journée injoignable", async () => {
     await freshRateWindow();
     const stale = [];
     const { ctx, page } = await openInbox();
     try {
-      await page.route(/\/api\/(agentic\/runs\/va-run|engine\/runs\/va-mission\/approve-plan|broker\/effects\/va-fx\/edit)$/, (route) => {
+      await page.route(/\/api\/(tools\/pending|engine\/runs\/va-mission\/approve-plan|broker\/effects\/va-fx\/edit)$/, (route) => {
         const path = new URL(route.request().url()).pathname;
-        if (path.endsWith("/va-run")) return json(route, { ok: false, error: "run introuvable" }, 404);
+        if (path === "/api/tools/pending") return json(route, { ok: true, pending: [] });
         if (path.endsWith("/edit")) return json(route, { ok: false, error: "texte_refuse" }, 422);
         stale.push(route.request().postDataJSON());
         return json(route, { ok: false, code: "PLAN_CONFIRM_STALE", error: "la confirmation affichée n'est plus la confirmation active — rafraîchis le plan" }, 409);
       });
       await row(page, "Lefèvre").click();
-      await page.locator(".v2av-alert", { hasText: "Run illisible ou introuvable" }).waitFor();
-      assert.equal(await page.locator(".v2av-decide").count(), 0, "rien à décider sans détail");
+      await page.locator(".v2av-alert", { hasText: "n’est plus en attente" }).waitFor();
+      assert.equal(await primary(page).count(), 0, "aucune approbation sans l'appel exact affiché");
+      assert.equal(await page.locator(".v2av-deny").count(), 1, "le refus reste possible");
 
       await row(page, "dépendances").click();
       await page.locator(".v2av-plan").waitFor();
