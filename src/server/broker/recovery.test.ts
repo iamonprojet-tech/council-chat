@@ -176,3 +176,19 @@ it("constat Codex P2 : après un rembobinage, une ancienne tentative ne touche p
   await w.tick(); // l'ancienne réservation, au bail échu, ne remet pas l'effet à trancher
   assert.deepEqual([effect(id), posts()], ["executee", 1]);
 });
+
+it("constat Codex P2 : rembobinage → anciennes réservations closes ; la révocation de la tentative relancée aboutit", async () => {
+  const id = await approved();
+  assert.equal(await exited(child("lecture")), "SIGKILL"); // ancienne exécution réservée
+  ep.nextBrokerSeq();
+  await w.tick(); // rembobinage constaté
+  assert.deepEqual([execution(id), effect(id)], ["refusee", "a_trancher"]);
+  clock += 151_000;
+  decide(id);
+  parentHook = (r) => { if (r.path === "/user") throw new Error("réseau"); };
+  await w.tick(); // nouvelle tentative réservée, lecture impossible
+  b.revokeEffect(id, "halt");
+  parentHook = () => {};
+  await w.tick();
+  assert.deepEqual([effect(id), posts()], ["revoquee", 0]);
+});

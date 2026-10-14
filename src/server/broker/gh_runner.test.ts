@@ -99,12 +99,12 @@ it("T-LEAK-1 (transport) : le jeton n'apparaît dans aucune erreur ; délai dép
 
 it("« Refaire » : un `gh api` d'écriture encore vivant (orphelin d'un worker tué) est vu dans la table des processus", async () => {
   mkdirSync(join(dir, "lent"), { recursive: true });
-  const slow = join(dir, "lent", "gh");
+  const slow = join(dir, "lent", "gh-pinned"); // binaire configuré (`BOBY_BROKER_GH_PATH`) d'un autre nom : constat Codex P1
   writeFileSync(slow, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
   const c = spawn(slow, ["api", "--method", "POST", "/repos/o/r/issues/1/comments"], { stdio: "ignore" });
   await new Promise((r) => setTimeout(r, 200));
-  assert.equal(ghWriteRunning(), true);
+  assert.equal(ghWriteRunning(slow), true);
   c.kill("SIGKILL");
   await new Promise((r) => c.on("exit", r));
-  assert.equal(ghWriteRunning(), false);
+  assert.equal(ghWriteRunning(slow), false);
 });

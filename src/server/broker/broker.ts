@@ -200,8 +200,10 @@ export function revokeEffect(effectId: string, reason: ReasonCode): void {
     const auth = Number(db.prepare(`UPDATE broker_authorizations SET status = 'revoquee', revoked_reason = ?
       WHERE effect_id = ? AND status = 'active'`).run(reason, effectId).changes);
     // Réservée mais pas partie : B4' exige `reservee`, l'appel ne partira plus. Un appel parti n'est jamais « annulé ».
+    // Dernière tentative seule (constat Codex P2) : une réservation antérieure ne peut pas faire échouer la révocation.
     const reserved = auth === 1 ? 0 : Number(db.prepare(`UPDATE broker_executions SET state = 'refusee', refusal_code = ?
-      WHERE effect_id = ? AND state = 'reservee'`).run(reason, effectId).changes);
+      WHERE effect_id = ? AND state = 'reservee' AND seq = (SELECT MAX(seq) FROM broker_executions WHERE effect_id = ?)`)
+      .run(reason, effectId, effectId).changes);
     if (auth + reserved !== 1 || setStatus(effectId, auth === 1 ? "approuvee" : "en_execution", "revoquee", reason) !== 1) refuse("conflit");
     insertAuditEvent("broker.authorization.revoked", "broker", { effect_id: effectId, reason });
   });

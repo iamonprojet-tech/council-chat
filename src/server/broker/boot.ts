@@ -12,7 +12,8 @@ export async function bootBroker(log: (msg: string, err?: unknown) => void): Pro
     import("./epochs.ts"), import("./worker.ts"), import("./secrets.ts"), import("./gh_runner.ts"), import("../push/notify.ts")]);
   ep.ensureInstanceId();
   const ghPath = gh.resolveGhBinary();
-  w.setWorkerDeps({ credential: brokerGithubToken, transport: (r) => gh.runGhApi({ ghPath, ...r }), notify: sendPushFireAndForget });
+  w.setWorkerDeps({ credential: brokerGithubToken, transport: (r) => gh.runGhApi({ ghPath, ...r }), notify: sendPushFireAndForget,
+    writeRunning: () => gh.ghWriteRunning(ghPath) });
   registerOnHalt(w.onHalt); // accélère la révocation ; la garantie reste le constat du halt à chaque passage et au feu vert
   const pass = (): void => { w.tick().catch((err: unknown) => log("broker.tick.failed", err)); };
   setInterval(pass, TICK_MS).unref();

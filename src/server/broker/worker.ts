@@ -7,7 +7,6 @@ import { db, insertAuditEvent } from "../db.ts";
 import type { BrokerCredential } from "../mcp/gateway/credentials.ts";
 import { brokerNow, GONE_MS, kindFor, loadEffect, refusalFor, reserveExecution, setAttemptsStopped, setStatus, tx, type AuthRow } from "./broker.ts";
 import * as ep from "./epochs.ts";
-import { ghWriteRunning } from "./gh_runner.ts";
 import { compareGithubAccount, readGithubAccount, type GithubAccount } from "./github_account.ts";
 import type { EffectKind, KindReadClient, Obj, Presence, TransportResponse } from "./kinds/types.ts";
 import type { EffectStatus, ExecutionState, ReasonCode } from "./types.ts";
@@ -25,7 +24,7 @@ export interface WorkerDeps {
   writeRunning(): boolean; // un sous-processus d'écriture encore vivant sur la machine (« Refaire »)
 }
 let deps: WorkerDeps = { credential: () => null, transport: () => Promise.reject(new Error("courtier: transport absent")), notify: () => {},
-  writeRunning: ghWriteRunning };
+  writeRunning: () => true }; // sans `bootBroker` : aucune preuve d'arrêt, donc aucun « Refaire »
 export function setWorkerDeps(next: Partial<WorkerDeps>): void { deps = { ...deps, ...next }; } // `bootBroker`, tests
 
 interface Exec { id: string; authorization_id: string; effect_id: string; lease_gen: number }
@@ -154,6 +153,9 @@ function detectRewind(): void {
     if (!ep.isRewound(vault, base)) return;
     ep.bumpRestoreEpoch();
     if (vault > base) ep.acceptBrokerSeq(vault); else ep.raiseBrokerSeq(base);
+    // Constat Codex P2 : réservations antérieures closes (bail incrémenté) ; aucune ne coexiste avec une tentative relancée.
+    db.prepare(`UPDATE broker_executions SET state = 'refusee', refusal_code = 'restauration', lease_gen = lease_gen + 1, finished_at = ?
+      WHERE state = 'reservee'`).run(brokerNow().toISOString());
     const effects = db.prepare(`UPDATE broker_effects SET status = 'a_trancher', status_reason = 'restauration'
       WHERE status IN ('en_execution', 'incertaine') RETURNING id`).all() as Array<{ id: string }>;
     insertAuditEvent("broker.restore_detected", "broker", { vault_seq: vault, db_seq: base, effects: effects.map((e) => e.id) });
