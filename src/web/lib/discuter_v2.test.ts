@@ -41,7 +41,8 @@ test("councilView : débat complet, synthèse du juge, avis par IA, juge ouvert"
   const g2 = msg({ author_id: "gemini", author_name: "Gemini", round: 2 });
   const sys = msg({ role: "system", author_id: "system", round: 0 });
   const synth = msg({ role: "judge", author_id: "claude", author_name: "Claude (juge)", round: 3 });
-  const v = councilView([c1, g1, note, c2, g2, sys, synth]);
+  const search = msg({ author_id: "perplexity", author_name: "Perplexity", round: 0 });
+  const v = councilView([c1, g1, note, c2, g2, sys, synth, search]);
   assert.ok(v);
   assert.equal(v.synthesis, synth);
   assert.equal(v.note, note);
@@ -49,7 +50,7 @@ test("councilView : débat complet, synthèse du juge, avis par IA, juge ouvert"
     ["claude", "Claude", true, [c1.id, c2.id]],
     ["gemini", "Gemini", false, [g1.id, g2.id]],
   ]);
-  assert.deepEqual(v.rest, [sys]);
+  assert.deepEqual(v.rest, [sys, search], "une recherche après le débat n'est pas un avis");
   assert.equal(v.current, "claude");
   assert.equal(judgeName(synth), "Claude");
 });

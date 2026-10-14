@@ -40,7 +40,7 @@ export interface CouncilView {
   /** Lecture de consensus du round 1, telle que le serveur l'écrit. */
   note: Message | null;
   opinions: Opinion[];
-  /** Messages système et autres, rendus après les avis. */
+  /** Messages système et sorties hors round, rendus après les avis. */
   rest: Message[];
   /** Onglet ouvert par défaut : le juge, sinon la dernière IA qui a parlé. */
   current: string | null;
@@ -56,7 +56,9 @@ export function councilView(replies: Message[]): CouncilView | null {
   let current: string | null = null;
   for (const m of replies) {
     if (m === synthesis || m === note) continue;
-    if (m.role !== "assistant") {
+    // Seuls les rounds du conseil sont des avis : une sortie hors round (une
+    // recherche /search ajoutée ensuite, round 0) reste à la suite.
+    if (m.role !== "assistant" || m.round < 1) {
       rest.push(m);
       continue;
     }
