@@ -47,6 +47,14 @@ const move = (x: Exec, from: ExecutionState, to: ExecutionState, effect: EffectS
   set?: Record<string, string>): boolean => tx((now) => moveIn(now, x, from, to, effect, code, set));
 const refusedEffect = (code: ReasonCode): EffectStatus => (code === "cible_modifiee" ? "perimee" : REVOKING.includes(code) ? "revoquee" : "refusee");
 
+/** Invariants de l'autorisation relus sous le verrou : halt, gate, puis instance, époques, fenêtre, empreinte et signature. */
+function integrity(now: Date, x: Exec): ReasonCode | null {
+  const e = loadEffect(x.effect_id);
+  let code: ReasonCode | null = isAutonomyHalted() ? "halt" : null;
+  try { kindFor(e.kind); } catch { code ??= "gate"; }
+  return code ?? refusalFor(db.prepare("SELECT * FROM broker_authorizations WHERE id = ?").get(x.authorization_id) as AuthRow, e, now.getTime(), "en_execution");
+}
+
 /** B4' : halt, gates, fenêtre, époques, instance et enveloppe relus sous le verrou, puis `reservee → appel_parti` sur le bail. */
 function greenLight(x: Exec, liveHash: string, readsDone: number): boolean {
   return tx((now) => {
@@ -58,10 +66,7 @@ function greenLight(x: Exec, liveHash: string, readsDone: number): boolean {
       return false; // un autre worker a repris l'exécution (T-DUO-3)
     }
     if (now.getTime() - readsDone > GO_BOUND_MS) return false; // lectures refaites au tic suivant
-    const e = loadEffect(x.effect_id);
-    let code: ReasonCode | null = isAutonomyHalted() ? "halt" : null;
-    try { kindFor(e.kind); } catch { code ??= "gate"; }
-    code ??= refusalFor(db.prepare("SELECT * FROM broker_authorizations WHERE id = ?").get(x.authorization_id) as AuthRow, e, now.getTime(), "en_execution");
+    const code = integrity(now, x);
     if (code !== null) { moveIn(now, x, "reservee", "refusee", refusedEffect(code), code); return false; }
     const go = db.prepare(`UPDATE broker_executions SET state = 'appel_parti', call_started_at = ?, live_target_hash = ?
       WHERE id = ? AND state = 'reservee' AND worker_id = ? AND lease_gen = ? AND lease_until >= ?`)
@@ -74,8 +79,10 @@ function greenLight(x: Exec, liveHash: string, readsDone: number): boolean {
 
 /** B4 (compte, cible, texte), B4', appel, B5a, B5b, contrôle après envoi. Lecture inconnue : rien, nouvel essai au tic suivant. */
 async function drive(x: Exec): Promise<void> {
-  const e = loadEffect(x.effect_id);
   const refuse = (code: ReasonCode): void => void move(x, "reservee", "refusee", refusedEffect(code), code);
+  // B4 avant toute lecture (constat Codex P2) : contenu relu en base vérifié contre l'autorisation signée, à chaque reprise.
+  const e = tx((now) => { const code = integrity(now, x); return code === null ? loadEffect(x.effect_id) : code; });
+  if (typeof e === "string") return refuse(e);
   let kind: EffectKind, payload: Obj;
   try { kind = kindFor(e.kind); } catch { return refuse("gate"); }
   try { payload = kind.parsePayload(JSON.parse(e.payload_json)); } catch { return refuse("enveloppe"); } // reparsée (§2.3)
@@ -89,8 +96,13 @@ async function drive(x: Exec): Promise<void> {
   const verdict = await kind.revalidate(payload, target, reads, at).catch(() => "inconnu" as const);
   if (verdict === "effet_deja_observe") { // aucun appel ; preuve enregistrée (§3.4)
     const seen = await kind.presence(payload, target, at, reads).catch(() => ({ kind: "inconnu" as const }));
-    if (seen.kind === "present_avec_preuve") move(x, "reservee", "confirmee", "executee",
-      seen.attribution === "tiers" ? "deja_fait_par_un_tiers" : "deja_fait", { external_ref_json: JSON.stringify(seen.ref) });
+    // Confirmation sous les mêmes invariants que le feu vert, sans transition `appel_parti` (constat Codex P2).
+    if (seen.kind === "present_avec_preuve") tx((now) => {
+      const code = integrity(now, x);
+      if (code !== null) return void moveIn(now, x, "reservee", "refusee", refusedEffect(code), code);
+      moveIn(now, x, "reservee", "confirmee", "executee", seen.attribution === "tiers" ? "deja_fait_par_un_tiers" : "deja_fait",
+        { external_ref_json: JSON.stringify(seen.ref) });
+    });
     return;
   }
   if (verdict !== "compatible") return verdict === "inconnu" ? undefined : refuse(verdict);

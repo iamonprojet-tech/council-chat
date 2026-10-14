@@ -18,12 +18,12 @@ type TransportResponse = import("./kinds/types.ts").TransportResponse;
 type Req = { token: string; method: string; path: string; body?: any };
 let clock = Date.parse("2026-10-14T10:00:00.000Z");
 const fresh = () => ({ head: "a".repeat(40), user: 42, version: 1, comments: [] as any[], posts: 0, calls: [] as Req[],
-  hook: (_r: Req): void => {}, reply: null as null | TransportResponse | "jette" });
+  hook: (_r: Req): void | Promise<void> => {}, reply: null as null | TransportResponse | "jette" });
 let gh = fresh();
 const ok = (body: unknown) => ({ status: 200, headers: {}, body: body as never });
 async function transport(r: Req): Promise<TransportResponse> { // faux GitHub : dépôt o/r, PR 221, commentaires
   gh.calls.push(r);
-  gh.hook(r);
+  await gh.hook(r);
   if (r.method === "POST") {
     const c = { id: 901 + gh.posts++, node_id: "IC_1", html_url: "https://github.com/o/r/pull/221#c", user: { id: 42 }, body: r.body.body,
       created_at: new Date(clock).toISOString() };
@@ -101,6 +101,24 @@ it("revalidation : cible modifiée → périmée ; commentaire identique déjà 
   assert.deepEqual([state(id).state, gh.posts], ["confirmee", 1]);
 });
 
+it("constat Codex P2 : effet déjà observé confirmé seulement si l'autorisation tient encore (empreinte, signature, halt)", async () => {
+  let id = await approved(); // lecture inconnue, puis charge substituée en base : jamais approuvée, donc jamais confirmée
+  gh.hook = (r) => { if (r.path === "/user") { gh.hook = () => {}; throw new Error("réseau"); } };
+  await w.tick();
+  assert.equal(state(id).state, "reservee");
+  db.prepare("UPDATE broker_effects SET payload_json = ? WHERE id = ?").run(JSON.stringify({ repo: "o/r", pr_number: 221, body: "Autre" }), id);
+  gh.comments.push({ id: 8, node_id: "IC_8", html_url: "https://github.com/c/8", user: { id: 42 }, body: "Autre", created_at: new Date(clock).toISOString() });
+  await w.tick();
+  assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["refusee", "refusee", "enveloppe", 0]);
+  id = await approved(); // halt posé pendant la lecture de la présence : pas de confirmation hors des invariants du feu vert
+  gh.comments.push({ id: 9, node_id: "IC_9", html_url: "https://github.com/c/9", user: { id: 42 }, body: `Note ${n}`, created_at: new Date(clock).toISOString() });
+  let reads = 0;
+  gh.hook = (r) => { if (r.path.includes("/comments?") && ++reads === 2) setSetting("autonomy.halt", "1"); };
+  await w.tick();
+  setSetting("autonomy.halt", "0");
+  assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["revoquee", "refusee", "halt", 0]);
+});
+
 it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, jamais rejouée", async () => {
   for (const [reply, effect, st, code] of [[{ status: 422, headers: {} }, "refusee", "echec_sans_effet", "refus_service"],
     [{ status: 502, headers: {} }, "incertaine", "incertaine", null], ["jette", "incertaine", "incertaine", null]] as const) {
@@ -136,14 +154,15 @@ it("T-HALT-1 et T-DUO-3 : halt, gate coupée, époque, révocation, échéance o
 
 it("feu vert borné à 2 s après la dernière lecture (verrou tenu par un autre processus) ; T-TOCTOU-9 : incident, alerte, audit", async () => {
   let id = await approved();
-  gh.hook = (r) => { if (r.path === "/user") throw new Error("réseau"); };
-  await w.tick(); // réservée, lecture inconnue
-  gh.hook = () => {};
-  const holder = spawn(process.execPath, ["-e", `const d = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(process.env.BOBY_DB_PATH)});
-    d.exec("BEGIN IMMEDIATE"); process.stdout.write("1"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2300); d.exec("COMMIT");`]);
-  await new Promise((r) => holder.stdout.once("data", r));
   const start = Date.now(), base = clock;
   b._setBrokerDepsForTest({ now: () => new Date(base + Date.now() - start) }); // heure réelle : le feu vert attend le verrou
+  gh.hook = async (r) => { // pendant la dernière lecture, un autre processus prend le verrou d'écriture pour 2,3 s
+    if (!r.path.includes("/comments?")) return;
+    gh.hook = () => {};
+    const holder = spawn(process.execPath, ["-e", `const d = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(process.env.BOBY_DB_PATH)});
+      d.exec("BEGIN IMMEDIATE"); process.stdout.write("1"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2300); d.exec("COMMIT");`]);
+    await new Promise((r) => holder.stdout.once("data", r));
+  };
   await w.tick();
   clock = base + Date.now() - start;
   b._setBrokerDepsForTest({ now: () => new Date(clock) });
