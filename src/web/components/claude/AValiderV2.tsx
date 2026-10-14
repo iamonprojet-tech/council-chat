@@ -25,7 +25,8 @@ type Detail =
   | { kind: "question"; q: HumanQuestion | null }
   | { kind: "agentic_run"; run: AgenticRun; pending: PendingTool | null }
   | { kind: "engine_plan"; run: EngineRun }
-  | { kind: "workflow"; wf: Workflow }
+  // `paused` : accord donné, le workflow attend une étape humaine traitée dans Propositions.
+  | { kind: "workflow"; wf: Workflow; paused: boolean }
   | { kind: "approval" }
   | { kind: "broker"; effect: BrokerEffect };
 
@@ -71,7 +72,7 @@ async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<
   if (item.kind === "workflow") {
     const wf = parseWorkflow((await getJson(`/api/workflows/${id}`)).body);
     if (!wf) throw unreadable("Proposition");
-    return { kind: "workflow", wf };
+    return { kind: "workflow", wf, paused: false };
   }
   const effect = parseBrokerEffect((await getJson(`/api/broker/effects/${id}`)).body);
   if (!effect) throw unreadable("Proposition du courtier");
@@ -117,12 +118,17 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
       return { done: false, error: "La demande a changé : relisez la nouvelle étape avant de décider.", detail: await loadDetail(item, []) };
     }
   }
-  const r = d.kind === "workflow"
-    ? await postJson(`/api/workflows/${id}/approve`, { decision, payload_sha256: d.wf.payload_sha256 })
-    : await postJson(`/api/agentic/runs/${id}/approve`, { decision });
-  // 2xx : la décision est prise, même si le run ou le workflow s'arrête à une
-  // nouvelle étape humaine (`needs_human`, re-pause). La liste relue la montre
-  // alors avec sa nouvelle confirmation, jamais l'ancienne.
+  if (d.kind === "workflow") {
+    const r = await postJson(`/api/workflows/${id}/approve`, { decision, payload_sha256: d.wf.payload_sha256 });
+    const b = r.body as { needs_human?: unknown } | null;
+    // 202 : approuvé, puis arrêt sur une étape à confirmer. /api/day ne liste pas un workflow
+    // en pause : il reste ici, sans bouton, avec le chemin vers son écran.
+    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: { ...d, paused: true } };
+    return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: null };
+  }
+  const r = await postJson(`/api/agentic/runs/${id}/approve`, { decision });
+  // 2xx : la décision est prise, même si le run s'arrête sur un nouvel outil
+  // (re-pause). La liste relue le montre alors avec sa nouvelle confirmation.
   return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: null };
 }
 
@@ -219,6 +225,7 @@ function factsOf(d: Detail): Fact[] {
 /** Refuser : la route de décision du type, sauf question (aucune route) et Telegram. */
 function deniable(d: Detail): boolean {
   if (d.kind === "question" || d.kind === "approval") return false;
+  if (d.kind === "workflow") return !d.paused;
   return d.kind !== "broker" || brokerDecidable(d.effect);
 }
 
@@ -228,7 +235,7 @@ function primaryOf(d: Detail): string | null {
   // Sans l'appel exact (outil, arguments, risque) affiché, pas d'approbation.
   if (d.kind === "agentic_run") return d.pending ? "Approuver et reprendre" : null;
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
-  if (d.kind === "workflow") return "Approuver";
+  if (d.kind === "workflow") return d.paused ? null : "Approuver";
   if (d.kind === "broker" && brokerApprovable(d.effect)) return "Approuver";
   if (d.kind === "broker" && brokerRetryable(d.effect)) return "Refaire";
   return null;
@@ -237,7 +244,7 @@ function primaryOf(d: Detail): string | null {
 function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
   if (d.kind === "agentic_run") return d.pending ? validUntil(d.pending.expires_at) : "";
-  if (d.kind === "workflow") return validUntil(d.wf.expires_at);
+  if (d.kind === "workflow") return d.paused ? "Accord enregistré : une étape attend votre accord dans Propositions" : validUntil(d.wf.expires_at);
   if (d.kind === "broker") {
     if (brokerRetryable(d.effect)) return "Envoi précédent incertain : refaire peut créer un doublon";
     if (d.effect.simulation && brokerDecidable(d.effect)) return "Simulation : rien ne partira";

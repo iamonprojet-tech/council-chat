@@ -100,14 +100,23 @@ const brokerEffect = (version = 3) => ({
  */
 async function mockSources(page, sent, opts = {}) {
   let missionConfirm = "k1";
-  await page.route(/\/api\/(day$|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
+  await page.route(/\/api\/(day$|workflows\/va-wf-pause|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (path === "/api/day") {
       // Décisions simulées : la demande quitte aussi la journée, comme sur le vrai serveur.
       const day = await (await route.fetch()).json();
-      const items = day.to_validate.items.filter((i) => !sent.gone.includes(i.id));
-      return json(route, { ...day, to_validate: { items, total: day.to_validate.total - (day.to_validate.items.length - items.length) } });
+      const items = [...(opts.extraDay ?? []), ...day.to_validate.items].filter((i) => !sent.gone.includes(i.id));
+      return json(route, { ...day, to_validate: { items, total: day.to_validate.total + items.length - day.to_validate.items.length } });
+    }
+    // Workflow dont l'accord s'arrête aussitôt sur une étape à confirmer (202 needs_human).
+    if (path === "/api/workflows/va-wf-pause") {
+      return json(route, { ok: true, steps: [], workflow: { id: "va-wf-pause", title: "Classer les factures d’octobre", goal: "Ranger 9 factures",
+        status: "pending_approval", cost_usd: 0, created_at: ago(20 * MIN), expires_at: null, payload_sha256: "h", dag: [{ tool_id: "fs.write", description: "Écrire le classement" }] } });
+    }
+    if (path === "/api/workflows/va-wf-pause/approve") {
+      sent.workflow.push(body);
+      return json(route, { ok: false, needs_human: true, workflow: { id: "va-wf-pause", status: "paused" } }, 202);
     }
     const body = req.method() === "POST" ? req.postDataJSON() : null;
     if (path === "/api/engine/runs/va-mission") return json(route, { ok: true, run: missionRun(missionConfirm) });
@@ -162,7 +171,7 @@ async function mockSources(page, sent, opts = {}) {
   });
 }
 
-const newSent = () => ({ plan: [], agentic: [], broker: [], edit: [], brokerGone: false, gone: [] });
+const newSent = () => ({ plan: [], agentic: [], broker: [], edit: [], workflow: [], brokerGone: false, gone: [] });
 
 async function api(page, method, url, body) {
   return page.evaluate(async ([m, u, b]) => {
@@ -347,10 +356,19 @@ describe("interface v2, À valider", () => {
     }
   });
 
-  it("« Je le fais moi-même » ouvre la source sans décider ; courtier éteint, rien de lui", async () => {
-    const { ctx, page, sent } = await openInbox({ brokerOff: true });
+  it("« Je le fais moi-même » ouvre la source sans décider ; courtier éteint, rien de lui ; workflow arrêté sur une étape", async () => {
+    const extraDay = [{ id: "workflow:va-wf-pause", title: "Classer les factures d’octobre", status: "pending_approval", at: ago(20 * MIN), target: { nav: "proposals" } }];
+    const { ctx, page, sent } = await openInbox({ brokerOff: true, extraDay });
     try {
       assert.equal(await row(page, "PR #412").count(), 0);
+      await row(page, "factures d’octobre").click();
+      await page.locator(".v2av-steps").waitFor();
+      await primary(page).click();
+      await page.locator(".v2av-decide__note", { hasText: "une étape attend votre accord dans Propositions" }).waitFor();
+      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0, "plus aucun bouton de décision sur l'ancien détail");
+      assert.equal(await row(page, "factures d’octobre").count(), 1);
+      assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h" }]);
+      sent.workflow.length = 0;
       await row(page, "Quel jour").click();
       await page.locator(".v2av-self").click();
       await page.locator(".bclaude__conv--active", { hasText: "Avis Google de septembre" }).waitFor();
