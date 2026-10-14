@@ -244,9 +244,16 @@ describe("interface v2 : accueil en tableau de bord", () => {
       await confirm.waitFor({ state: "detached" });
       assert.equal((await api(page, "GET", "/api/workflows/home-wf-photos")).workflow.status, "paused", "rien d'arrêté sans confirmation");
       await photos.getByRole("button", { name: "Arrêter" }).click();
-      await page.getByRole("alertdialog").getByRole("button", { name: "Oui, arrêter" }).click();
+      let cancels = 0;
+      await page.route("**/api/workflows/home-wf-photos/cancel", async (route) => {
+        cancels += 1;
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        return route.fallback();
+      });
+      await page.getByRole("alertdialog").getByRole("button", { name: "Oui, arrêter" }).dblclick();
       await photos.getByText("Workflow arrêté.").waitFor();
       assert.equal((await api(page, "GET", "/api/workflows/home-wf-photos")).workflow.status, "cancelled");
+      assert.equal(cancels, 1, "un seul arrêt envoyé");
       await photos.getByText("Cette tâche n’est plus en cours.").waitFor({ timeout: 15_000 });
       assert.equal(await photos.getByRole("button", { name: "Arrêter" }).count(), 0);
     } finally {

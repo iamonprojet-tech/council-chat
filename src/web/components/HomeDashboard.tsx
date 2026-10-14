@@ -391,9 +391,16 @@ function NightSection({ night, onOpen }: { night: DashboardData["night"]; onOpen
         <ul className="v2h-nights">
           {night.items.map((n) => (
             <li key={n.id}>
-              <button type="button" className="v2h-night" onClick={() => onOpen(n.target)}>
-                <b>{n.title}</b><span className="v2h-muted num">{`terminé à ${n.time_label}`}</span>
-              </button>
+              {/* Un travail suivi sur Telegram n'a pas d'écran ici : ligne non cliquable, comme dans Ma journée. */}
+              {n.target.nav === "telegram" ? (
+                <div className="v2h-night">
+                  <b>{n.title}</b><span className="v2h-muted num">{`terminé à ${n.time_label}, suivi sur Telegram`}</span>
+                </div>
+              ) : (
+                <button type="button" className="v2h-night" onClick={() => onOpen(n.target)}>
+                  <b>{n.title}</b><span className="v2h-muted num">{`terminé à ${n.time_label}`}</span>
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -587,8 +594,13 @@ function TaskPanel({ task, gone, tick, onClose, onOpen, onStopped }: PanelProps)
     setConfirming(false);
     heading.current!.focus();
   };
+  // Un seul arrêt envoyé : un double clic ne remplace pas le succès par un refus.
+  const stopping = useRef(false);
   const stop = async (): Promise<void> => {
+    if (stopping.current) return;
+    stopping.current = true;
     const r = await api.cancelWorkflow(task.open.id).catch(() => ({ ok: false, error: "réseau injoignable" }));
+    stopping.current = false;
     endConfirm();
     setStopMsg(r.ok ? "Workflow arrêté." : `Arrêt impossible : ${r.error ?? "le serveur a refusé"}.`);
     if (r.ok) onStopped();
