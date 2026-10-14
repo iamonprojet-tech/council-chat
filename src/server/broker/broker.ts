@@ -6,6 +6,7 @@ import type { GuardLevel } from "../guard/run_guard.ts";
 import { getGatewayMasterKey } from "../mcp/gateway/credentials.ts";
 import { envelopeHash, type EnvelopeInput } from "./envelope.ts";
 import * as ep from "./epochs.ts";
+import { GITHUB_CI_RERUN_FAILED } from "./kinds/github_ci_rerun.ts";
 import { GITHUB_PR_COMMENT } from "./kinds/github_pr_comment.ts";
 import { TEST_NOOP } from "./kinds/test_noop.ts";
 import type { EffectKind, KindReadClient, Obj } from "./kinds/types.ts";
@@ -40,6 +41,7 @@ export function _setBrokerDepsForTest(next: Partial<BrokerDeps>): void { deps = 
 export const brokerNow = (): Date => deps.now();
 // Registre fermé (§4.1) ; `test.noop` n'existe que sous NODE_ENV=test. Un vrai type n'est utilisable que gates ON (§10).
 const KINDS = new Map<string, EffectKind>([[GITHUB_PR_COMMENT.id, GITHUB_PR_COMMENT as unknown as EffectKind],
+  [GITHUB_CI_RERUN_FAILED.id, GITHUB_CI_RERUN_FAILED as unknown as EffectKind],
   ...(process.env.NODE_ENV === "test" ? [[TEST_NOOP.id, TEST_NOOP as EffectKind] as const] : [])]);
 // Exportés pour `worker.ts` seulement (§4.3) : registre et gates, transaction, transitions, refus avant réservation ou feu vert.
 export function kindFor(id: string): EffectKind {
