@@ -568,7 +568,8 @@ export function Composer(props: Props): React.ReactElement {
         selected={selected}
         mode={mode}
         allOn={allOn}
-        estimate={{ mode, participantIds: selected, maxRounds, promptChars: text.trim().length, historyChars: props.historyChars ?? 0 }}
+        // Une commande /… ne lance pas de tour : pas de coût de tour à annoncer.
+        estimate={{ mode, participantIds: text.trim().startsWith("/") ? [] : selected, maxRounds, promptChars: text.trim().length, historyChars: props.historyChars ?? 0 }}
         modeFields={modeFields}
         onSwitchMode={props.onSwitchMode as (m: Mode) => void}
         onToggle={props.onToggle}

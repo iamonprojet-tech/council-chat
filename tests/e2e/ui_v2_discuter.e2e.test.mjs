@@ -220,6 +220,10 @@ describe("interface v2, écran Discuter", () => {
       await input.press("ArrowDown");
       await page.locator(".composer__suggestion-item", { hasText: "@Claude" }).click();
       assert.equal(await input.inputValue(), "@Claude ");
+      // Une commande ne lance pas de tour : aucun coût annoncé.
+      await input.fill("/co");
+      assert.match(await route.textContent(), /^[^,]+, 1 IA$/);
+      await input.press("Escape");
 
       // Joindre : le chemin part sur la route de contexte de la discussion.
       let sent = null;
