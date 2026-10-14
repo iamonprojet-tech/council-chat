@@ -14,8 +14,8 @@ import type { DayTarget } from "../lib/my_day.ts";
 import type { ServerEvent } from "../lib/types.ts";
 import {
   TASK_FILTERS, assemble, filterCounts, filterTasks, formatDuration, formatMoney, progressLabel, projectTasksLabel,
-  readFast, readSlow, taskStateLabel, withEnginePhase, withQuotaUpdate,
-  type CreditRow, type DashboardData, type DashProject, type DashTask, type FastReads, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
+  PENDING_SLOW, readFast, readSlow, slowWithQuotaUpdate, taskStateLabel, withEnginePhase, withQuotaUpdate,
+  type CreditRow, type DashboardData, type DashProject, type DashTask, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
 } from "../lib/dashboard.ts";
 import { canStop, loadTaskDetail, type TaskDetail } from "../lib/dashboard_detail.ts";
 
@@ -30,39 +30,43 @@ const SOURCE_LABEL: Record<TaskSourceId, string> = { agentic: "runs agentiques",
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n > 1 ? many : one}`;
 
-interface Loaded { data: DashboardData | null; reload: () => void }
+interface Loaded { data: DashboardData | null; pending: boolean; reload: () => void }
 
 /** Dernière lecture, gardée d'une visite de l'accueil à l'autre : retour sans écran de chargement, lectures lentes pas refaites. */
-let last: { data: DashboardData; slow: SlowReads; slowAt: number } | null = null;
+const last: { data: DashboardData | null; slow: SlowReads | null; slowAt: number } = { data: null, slow: null, slowAt: 0 };
 
-/** Lectures rapides toutes les 8 s, lentes une fois sur huit ; une relecture en cours n'est jamais doublée. */
+/**
+ * Lectures rapides toutes les 8 s, lentes une fois sur huit ; une relecture en cours n'est jamais doublée.
+ * Les tâches s'affichent dès leur lecture : les sections lentes suivent quand elles arrivent.
+ */
 function useDashboard(event: HomeEvent | null): Loaded {
-  const [data, setData] = useState<DashboardData | null>(last ? last.data : null);
+  const [data, setData] = useState<DashboardData | null>(last.data);
+  const [pending, setPending] = useState(last.slow === null);
   const reloadRef = useRef<() => void>(() => {});
   useEffect(() => {
     let alive = true;
     let busy = false;
     let tick = 0;
-    let slow: SlowReads | null = null;
-    let slowAt = 0;
-    if (last && Date.now() - last.slowAt < FAST_MS * SLOW_EVERY) ({ slow, slowAt } = last);
+    const show = (next: DashboardData): void => {
+      last.data = next;
+      if (alive) setData(next);
+    };
     const run = async (withSlow: boolean): Promise<void> => {
       if (busy) return;
       busy = true;
-      const fresh = withSlow || !slow;
-      const [fast, nextSlow] = await Promise.all<[Promise<FastReads>, Promise<SlowReads>]>([
-        readFast(api),
-        fresh ? readSlow(api) : Promise.resolve(slow!),
-      ]);
+      const slowRead = withSlow || !last.slow ? readSlow(api) : null;
+      const fast = await readFast(api);
+      show(assemble(fast, last.slow ?? PENDING_SLOW, Date.now()));
+      if (slowRead) {
+        last.slow = await slowRead;
+        last.slowAt = Date.now();
+        show(assemble(fast, last.slow, Date.now()));
+        if (alive) setPending(false);
+      }
       busy = false;
-      slow = nextSlow;
-      if (fresh) slowAt = Date.now();
-      const next = assemble(fast, nextSlow, Date.now());
-      last = { data: next, slow: nextSlow, slowAt };
-      if (alive) setData(next);
     };
     reloadRef.current = () => void run(true);
-    void run(false);
+    void run(Date.now() - last.slowAt >= FAST_MS * SLOW_EVERY);
     const timer = setInterval(() => {
       tick += 1;
       void run(tick % SLOW_EVERY === 0);
@@ -74,10 +78,15 @@ function useDashboard(event: HomeEvent | null): Loaded {
   }, []);
   useEffect(() => {
     if (!event) return;
-    if (event.type === "engine.phase") setData((d) => (d ? withEnginePhase(d, event) : d));
-    else setData((d) => (d ? withQuotaUpdate(d, event.provider, Date.now()) : d));
+    if (event.type === "engine.phase") {
+      setData((d) => (d ? withEnginePhase(d, event) : d));
+      return;
+    }
+    // Gardé aussi dans les lectures lentes : la relecture rapide suivante ne le défait pas.
+    if (last.slow) last.slow = slowWithQuotaUpdate(last.slow, event.provider);
+    setData((d) => (d ? withQuotaUpdate(d, event.provider, Date.now()) : d));
   }, [event]);
-  return { data, reload: () => reloadRef.current() };
+  return { data, pending, reload: () => reloadRef.current() };
 }
 
 export interface HomeDashboardProps {
@@ -90,7 +99,7 @@ export interface HomeDashboardProps {
 }
 
 export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
-  const { data, reload } = useDashboard(props.event);
+  const { data, pending, reload } = useDashboard(props.event);
   const [selected, setSelected] = useState<DashTask | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const select = (task: DashTask): void => {
@@ -122,13 +131,21 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
           <>
             <div className="v2h__main">
               <TasksSection tasks={data.tasks} onSelect={select} onOpen={open} />
-              <ProjectsSection projects={data.projects} tasks={tasks} onSelect={select} onAll={() => props.onNav("projects")} />
-              <NightSection night={data.night} onOpen={props.onOpenDay} />
+              {pending ? <p className="v2h-muted" role="status">Lecture des projets et de la nuit…</p> : (
+                <>
+                  <ProjectsSection projects={data.projects} tasks={tasks} onSelect={select} onAll={() => props.onNav("projects")} />
+                  <NightSection night={data.night} onOpen={props.onOpenDay} />
+                </>
+              )}
             </div>
             <aside className="v2h__side" aria-label="Crédits, dépenses et routines">
-              <CreditsSection credits={data.credits} onConnectors={() => props.onNav("connectors")} />
-              <SpendSection spend={data.spend} />
-              <RoutinesSection routines={data.routines_today} onRoutines={() => props.onNav("routines")} />
+              {pending ? <p className="v2h-muted" role="status">Lecture des crédits, dépenses et routines…</p> : (
+                <>
+                  <CreditsSection credits={data.credits} onConnectors={() => props.onNav("connectors")} />
+                  <SpendSection spend={data.spend} />
+                  <RoutinesSection routines={data.routines_today} onRoutines={() => props.onNav("routines")} />
+                </>
+              )}
             </aside>
           </>
         )}
@@ -235,7 +252,7 @@ function TasksSection({ tasks, onSelect, onOpen }: TasksProps): React.ReactEleme
       </div>
       {!tasks && <p className="v2h-muted">Lecture des tâches impossible pour le moment.</p>}
       {tasks && tasks.missing.length > 0 && (
-        <p className="v2h-note">Liste peut-être incomplète : {tasks.missing.map((m) => SOURCE_LABEL[m]).join(", ")} illisibles.</p>
+        <p className="v2h-note">Liste peut-être incomplète : {tasks.missing.map((m) => SOURCE_LABEL[m]).join(", ")} illisibles ou lus jusqu’au plafond.</p>
       )}
       {tasks && shown.length === 0 && (
         <p className="v2h-muted v2h-empty">{filter === "mine" ? "Rien ne vous attend." : "Aucune tâche en cours."}</p>

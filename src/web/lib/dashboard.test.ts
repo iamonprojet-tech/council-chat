@@ -6,7 +6,7 @@ import {
   filterCounts, filterTasks, finishedOvernight, formatDuration, formatMoney, formatNumber, formatPct,
   lastMissionLabel, loadDashboard, needsYou, withEnginePhase, withQuotaUpdate, readFast, readSlow, assemble, overnightStart, parisDay, parisTimeLabel, parisToUtc, parseUsageQuotas,
   progressLabel, projectTasksLabel, routinesToday, spendWeek, spentLabel, TASK_FILTERS, taskStateLabel,
-  typo, whenLabel, NBSP, NNBSP, PROJECTS_LIMIT, ROUTINES_PROBED,
+  typo, whenLabel, NBSP, NNBSP, PROJECTS_LIMIT, ROUTINES_PROBED, RUNS_LIMIT, WORKFLOWS_LIMIT, PENDING_SLOW, slowWithQuotaUpdate,
   type AgenticRunInput, type DashboardClient, type DashProject, type DashTask, type LifecycleInput,
   type MissionInput, type ProviderQuotaInput, type UsageQuotasInput, type WorkflowInput,
 } from "./dashboard.ts";
@@ -810,6 +810,25 @@ describe("loadDashboard", () => {
     assert.equal(calls.agenticRuns?.length, 2);
   });
 
+  it("liste lue jusqu'à son plafond : peut-être tronquée, donc marquée incomplète", async () => {
+    const full = <T>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i));
+    const { client } = fakeClient({
+      agenticRuns: async (q: { status: string }) => ({ ok: true, runs: q.status === "running" ? full(RUNS_LIMIT, (i) => agentic({ id: `a${i}` })) : [] }),
+      activeEngineRuns: async () => ({ ok: true, runs: full(RUNS_LIMIT, (i) => mission({ id: `m${i}` })) }),
+      workflows: async () => ({ ok: true, workflows: full(WORKFLOWS_LIMIT, (i) => workflow({ id: `w${i}`, status: "done" })) }),
+    });
+    assert.deepEqual((await loadDashboard(client, NOW)).tasks?.missing, ["agentic", "missions", "workflows"]);
+  });
+
+  it("première visite : les tâches s'affichent avant les lectures lentes, sans source marquée manquante", async () => {
+    const { client } = fakeClient();
+    const data = assemble(await readFast(client), PENDING_SLOW, NOW);
+    assert.deepEqual(data.tasks?.missing, []);
+    assert.deepEqual(data.tasks?.items.map((x) => x.id), ["agentic:a2", "agentic:a1", "workflow:w1", "mission:m1"]);
+    assert.equal(data.credits, null);
+    assert.equal(data.projects, null);
+  });
+
   it("au plus 12 routines sondées (les plus récemment actives) et 8 projets lus", async () => {
     const many = Array.from({ length: ROUTINES_PROBED + 3 }, (_, i) =>
       routine({ id: `r${i}`, lastRunAt: i % 2 ? ago(i) : null, updatedAt: ago(100 + i) }));
@@ -856,6 +875,15 @@ describe("mises à jour WebSocket", () => {
     assert.deepEqual(withEnginePhase(waiting, { runId: "m1", phase: "plan", status: "started" }), waiting);
     const empty = { ...data, tasks: null };
     assert.equal(withEnginePhase(empty, { runId: "m1", phase: "plan", status: "started" }), empty);
+  });
+
+  it("quota.update gardé dans les lectures lentes : la relecture rapide suivante ne le défait pas", async () => {
+    const { client } = fakeClient();
+    const slow = await readSlow(client);
+    const next = slowWithQuotaUpdate(slow, provider({ id: "grok_api", name: "Grok", balance: { amount: 0, currency: "USD" } }));
+    const data = assemble(await readFast(client), next, NOW);
+    assert.equal(data.credits?.rows[0]?.value_label, "Épuisé");
+    assert.equal(slowWithQuotaUpdate({ ...slow, quotas: null }, provider({ id: "x" })).quotas, null);
   });
 
   it("quota.update : la ligne de l'IA est recalculée, la synthèse suit", async () => {

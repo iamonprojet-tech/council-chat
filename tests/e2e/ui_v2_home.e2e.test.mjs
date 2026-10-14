@@ -114,7 +114,7 @@ function seed() {
 // Le réglage est global au labo : allumé une fois (une seule session, 240 requêtes par minute).
 let v2On = false;
 async function openHome(opts = {}) {
-  const { theme = "light", ...rest } = opts;
+  const { theme = "light", quotasDelayMs = 0, ...rest } = opts;
   const opened = await harness.newPage({
     ...rest,
     beforeGoto: async (p) => {
@@ -122,7 +122,10 @@ async function openHome(opts = {}) {
         localStorage.setItem("boby.claudeTheme", t);
         localStorage.setItem("boby.claudeSys", "0");
       }, theme);
-      await p.route("**/api/usage/quotas", (route) => route.fulfill({ json: QUOTAS }));
+      await p.route("**/api/usage/quotas", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, quotasDelayMs));
+        await route.fulfill({ json: QUOTAS });
+      });
       await p.route("**/api/usage/costs", (route) => route.fulfill({ json: costs() }));
     },
   });
@@ -306,6 +309,31 @@ describe("interface v2 : accueil en tableau de bord", () => {
       assert.equal(small, 0, "cibles de 44 px");
       await panel.getByRole("button", { name: "Fermer le détail" }).click();
       assert.ok((await overflow()) <= 1);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("première visite : les tâches n'attendent pas une lecture lente, les crédits arrivent ensuite", async () => {
+    const { ctx, page } = await openHome({ quotasDelayMs: 6_000 });
+    try {
+      // L'ouverture attend le réseau au repos : on recharge sans l'attendre.
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await row(page, "Poser la crédence").waitFor({ timeout: 5_000 });
+      await page.locator(".v2h__side").getByText("Lecture des crédits, dépenses et routines…").waitFor({ timeout: 1_000 });
+      await page.getByRole("meter", { name: /^Claude/ }).waitFor({ timeout: 15_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("interface actuelle forcée (?ui=legacy), réglage allumé : on reste sur les discussions", async () => {
+    const { ctx, page } = await harness.newPage({ path: "/?ui=legacy", readySelector: ".cc-shell" });
+    try {
+      await page.waitForFunction(async () => (await (await fetch("/api/settings/features")).json()).features
+        .some((f) => f.key === "ui.v2.enabled" && f.enabled));
+      await page.waitForTimeout(1_000);
+      assert.equal(await page.locator('.cc-navdock__item[aria-current="page"]').getAttribute("aria-label"), "Chats");
     } finally {
       await ctx.close();
     }

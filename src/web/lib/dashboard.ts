@@ -803,6 +803,17 @@ export async function readSlow(client: DashboardClient): Promise<SlowReads> {
   return { routines, routineRuns, projects, lifecycles: new Map(statuses), quotas, day, costs };
 }
 
+/** Lectures lentes pas encore arrivées (première visite) : aucune routine en cours n'est inventée ni déclarée illisible. */
+export const PENDING_SLOW: SlowReads = {
+  routines: { ok: true, enabled: false, routines: [] }, routineRuns: [], projects: null, lifecycles: new Map(), quotas: null, day: null, costs: null,
+};
+
+/** Événement `quota.update` gardé dans les lectures lentes, pour que la relecture rapide suivante ne le défasse pas. */
+export function slowWithQuotaUpdate(slow: SlowReads, provider: ProviderQuotaInput): SlowReads {
+  const q = parseUsageQuotas(slow.quotas);
+  return q ? { ...slow, quotas: applyQuotaUpdate(q, provider) } : slow;
+}
+
 /** Assemble l'accueil. Une source en échec rend sa section `null` (ou la marque incomplète), jamais une valeur inventée. */
 export function assemble(fast: FastReads, slow: SlowReads, now: number): DashboardData {
   const routineList = routineListOf(slow.routines);
@@ -816,10 +827,12 @@ export function assemble(fast: FastReads, slow: SlowReads, now: number): Dashboa
   const agentic = [listOf<AgenticRunInput>(fast.running, "runs"), listOf<AgenticRunInput>(fast.confirm, "runs")];
   const missionList = listOf<MissionInput>(fast.missions, "runs");
   const workflowList = listOf<WorkflowInput>(fast.workflows, "workflows");
+  // Une liste lue jusqu'à son plafond peut être tronquée (les workflows sont lus tous statuts confondus).
+  const partial = (list: unknown[] | null, limit: number): boolean => list === null || list.length >= limit;
   const missing: TaskSourceId[] = [];
-  if (agentic.some((a) => a === null)) missing.push("agentic");
-  if (!missionList) missing.push("missions");
-  if (!workflowList) missing.push("workflows");
+  if (agentic.some((a) => partial(a, RUNS_LIMIT))) missing.push("agentic");
+  if (partial(missionList, RUNS_LIMIT)) missing.push("missions");
+  if (partial(workflowList, WORKFLOWS_LIMIT)) missing.push("workflows");
   if (!routineList || slow.routineRuns.some((r) => r.runs === null)) missing.push("routines");
   const readable = [...agentic, missionList, workflowList, routineList].some((s) => s !== null);
   const tasks = readable

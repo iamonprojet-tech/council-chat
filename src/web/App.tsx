@@ -186,7 +186,8 @@ export function App(): React.ReactElement {
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
-      else if (!landedRef.current) setActiveNav((nav) => (nav === "chats" ? "home" : nav));
+      // L'interface actuelle forcée (?ui=legacy) n'a pas d'accueil v2.
+      else if (!landedRef.current && uiClaude) setActiveNav((nav) => (nav === "chats" ? "home" : nav));
       landedRef.current = true;
     }).catch(again);
     read();
