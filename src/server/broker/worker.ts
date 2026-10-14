@@ -116,6 +116,9 @@ async function drive(x: Exec): Promise<void> {
   if (fresh === "divergence") return refuse("cible_modifiee");
   if (fresh !== "conforme") return; // lecture inconnue ou situation changée : tout est repris au tic suivant
   if (!greenLight(x, sha256Canonical(target), readStart)) return; // cible relue identique à la cible figée
+  // Constat Codex P2 : le commit du feu vert et le miroir d'audit ont pu durer ; borne revérifiée juste avant l'envoi. Dépassée :
+  // aucun envoi, tentative incertaine (rien ne ramène à `reservee`), réconciliée puis tranchée par un humain, jamais rejouée.
+  if (brokerNow().getTime() - readStart > GO_BOUND_MS) return void move(x, "appel_parti", "incertaine", "incertaine", "arret_avant_appel");
   // Toute erreur après le départ est un résultat incertain (§4.1), jamais un nouvel appel.
   const response = await kind.execute(payload, target, { post: (path, body) => (kind.write.test(path)
     ? deps.transport({ token: write.value, method: "POST", path, body }) : outside()) }).catch(() => null);

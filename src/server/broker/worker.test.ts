@@ -134,6 +134,16 @@ it("constat Codex P1 : le feu vert borne l'âge de la cible relue, pas seulement
   assert.deepEqual([state(id).state, gh.posts], ["confirmee", 1]);
 });
 
+it("constat Codex P2 : borne revérifiée après le commit du feu vert ; dépassée → aucun envoi, tentative incertaine, jamais rejouée", async () => {
+  const id = await approved(); // commit du feu vert et miroir d'audit lents (5 s) : l'heure lue après le commit dépasse la borne
+  const go = () => db.prepare("SELECT 1 FROM broker_executions WHERE effect_id = ? AND state <> 'reservee'").get(id) !== undefined;
+  b._setBrokerDepsForTest({ now: () => new Date(go() ? clock + 5_000 : clock) });
+  await w.tick();
+  b._setBrokerDepsForTest({ now: () => new Date(clock) });
+  await w.tick();
+  assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["incertaine", "incertaine", "arret_avant_appel", 0]);
+});
+
 it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, jamais rejouée", async () => {
   for (const [reply, effect, st, code] of [[{ status: 422, headers: {} }, "refusee", "echec_sans_effet", "refus_service"],
     [{ status: 502, headers: {} }, "incertaine", "incertaine", null], ["jette", "incertaine", "incertaine", null]] as const) {
