@@ -18,12 +18,12 @@ type TransportResponse = import("./kinds/types.ts").TransportResponse;
 type Req = { token: string; method: string; path: string; body?: any };
 let clock = Date.parse("2026-10-14T10:00:00.000Z");
 const fresh = () => ({ head: "a".repeat(40), user: 42, version: 1, comments: [] as any[], posts: 0, calls: [] as Req[],
-  hook: (_r: Req): void => {}, reply: null as null | TransportResponse | "jette" });
+  hook: (_r: Req): void | Promise<void> => {}, reply: null as null | TransportResponse | "jette" });
 let gh = fresh();
 const ok = (body: unknown) => ({ status: 200, headers: {}, body: body as never });
 async function transport(r: Req): Promise<TransportResponse> { // faux GitHub : dépôt o/r, PR 221, commentaires
   gh.calls.push(r);
-  gh.hook(r);
+  await gh.hook(r);
   if (r.method === "POST") {
     const c = { id: 901 + gh.posts++, node_id: "IC_1", html_url: "https://github.com/o/r/pull/221#c", user: { id: 42 }, body: r.body.body,
       created_at: new Date(clock).toISOString() };
@@ -41,7 +41,7 @@ async function transport(r: Req): Promise<TransportResponse> { // faux GitHub : 
 const notified: string[] = [];
 b._setBrokerDepsForTest({ now: () => new Date(clock), masterKey: () => Buffer.alloc(32, 7), read: { get: (path) => transport({ token: "tr", method: "GET", path }) },
   account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }) });
-w._setWorkerDepsForTest({ transport, notify: (n) => notified.push(n.tag),
+w.setWorkerDeps({ transport, notify: (n) => notified.push(n.tag),
   credential: (k) => ({ value: `t${k[0]}`, credential_id: `cred_${k[0]}`, version: k === "write" ? gh.version : 1 }) });
 ep.ensureInstanceId();
 for (const key of ["broker.enabled", "broker.kind.github.pr_comment.enabled"]) setSetting(key, "1");
@@ -101,9 +101,9 @@ it("revalidation : cible modifiée → périmée ; commentaire identique déjà 
   assert.deepEqual([state(id).state, gh.posts], ["confirmee", 1]);
 });
 
-it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, jamais rejouée", async () => {
+it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, réconciliée, jamais rejouée", async () => {
   for (const [reply, effect, st, code] of [[{ status: 422, headers: {} }, "refusee", "echec_sans_effet", "refus_service"],
-    [{ status: 502, headers: {} }, "incertaine", "incertaine", null], ["jette", "incertaine", "incertaine", null]] as const) {
+    [{ status: 502, headers: {} }, "executee", "reconciliee_presente", null], ["jette", "executee", "reconciliee_presente", null]] as const) {
     const id = await approved();
     gh.reply = reply;
     await w.tick();
@@ -136,14 +136,15 @@ it("T-HALT-1 et T-DUO-3 : halt, gate coupée, époque, révocation, échéance o
 
 it("feu vert borné à 2 s après la dernière lecture (verrou tenu par un autre processus) ; T-TOCTOU-9 : incident, alerte, audit", async () => {
   let id = await approved();
-  gh.hook = (r) => { if (r.path === "/user") throw new Error("réseau"); };
-  await w.tick(); // réservée, lecture inconnue
-  gh.hook = () => {};
-  const holder = spawn(process.execPath, ["-e", `const d = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(process.env.BOBY_DB_PATH)});
-    d.exec("BEGIN IMMEDIATE"); process.stdout.write("1"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2300); d.exec("COMMIT");`]);
-  await new Promise((r) => holder.stdout.once("data", r));
   const start = Date.now(), base = clock;
   b._setBrokerDepsForTest({ now: () => new Date(base + Date.now() - start) }); // heure réelle : le feu vert attend le verrou
+  gh.hook = async (r) => { // pendant la dernière lecture, un autre processus prend le verrou d'écriture pour 2,3 s
+    if (!r.path.includes("/comments?")) return;
+    gh.hook = () => {};
+    const holder = spawn(process.execPath, ["-e", `const d = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(process.env.BOBY_DB_PATH)});
+      d.exec("BEGIN IMMEDIATE"); process.stdout.write("1"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2300); d.exec("COMMIT");`]);
+    await new Promise((r) => holder.stdout.once("data", r));
+  };
   await w.tick();
   clock = base + Date.now() - start;
   b._setBrokerDepsForTest({ now: () => new Date(clock) });

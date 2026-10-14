@@ -5,15 +5,16 @@ import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { sha256Canonical, type JsonValue } from "../continuity/canonical.ts";
 import { db, insertAuditEvent } from "../db.ts";
 import type { BrokerCredential } from "../mcp/gateway/credentials.ts";
-import { brokerNow, kindFor, loadEffect, refusalFor, reserveExecution, setStatus, tx, type AuthRow } from "./broker.ts";
+import { brokerNow, GONE_MS, kindFor, loadEffect, refusalFor, reserveExecution, setStatus, tx, type AuthRow } from "./broker.ts";
+import * as ep from "./epochs.ts";
 import { compareGithubAccount, readGithubAccount, type GithubAccount } from "./github_account.ts";
-import type { EffectKind, KindReadClient, Obj, TransportResponse } from "./kinds/types.ts";
+import type { EffectKind, KindReadClient, Obj, Presence, TransportResponse } from "./kinds/types.ts";
 import type { EffectStatus, ExecutionState, ReasonCode } from "./types.ts";
 
 const GO_BOUND_MS = 2_000; // §3.5 : au-delà, les lectures sont trop anciennes pour le feu vert (attente du verrou comprise)
 const REVOKING: readonly ReasonCode[] = ["halt", "gate", "epoque", "restauration", "instance"];
 const EVENTS: Partial<Record<ExecutionState, string>> = { reponse_recue: "response", confirmee: "confirmed", incertaine: "uncertain",
-  refusee: "refused", echec_sans_effet: "refused" };
+  refusee: "refused", echec_sans_effet: "refused", reconciliee_presente: "reconciled", reconciliee_absente: "reconciled" };
 export const WORKER_ID = `wkr_${randomBytes(8).toString("hex")}`;
 
 export interface WorkerDeps {
@@ -22,7 +23,7 @@ export interface WorkerDeps {
   notify(n: { title: string; body: string; tag: string }): void; // push sans le texte (§7.4)
 }
 let deps: WorkerDeps = { credential: () => null, transport: () => Promise.reject(new Error("courtier: transport absent")), notify: () => {} };
-export function _setWorkerDepsForTest(next: Partial<WorkerDeps>): void { deps = { ...deps, ...next }; }
+export function setWorkerDeps(next: Partial<WorkerDeps>): void { deps = { ...deps, ...next }; } // `bootBroker`, tests
 
 interface Exec { id: string; authorization_id: string; effect_id: string; lease_gen: number }
 const outside = (): Promise<never> => Promise.reject(new Error("courtier: chemin hors gabarit"));
@@ -30,21 +31,22 @@ const outside = (): Promise<never> => Promise.reject(new Error("courtier: chemin
 const reader = (allowed: (path: string) => boolean, token: string): KindReadClient =>
   ({ get: (path) => (allowed(path) ? deps.transport({ token, method: "GET", path }) : outside()) });
 
-/** Transition d'une exécution que ce worker détient encore (comparaison et échange, bail exigé avant l'appel), dans la transaction. */
+/** Transition d'une exécution (comparaison et échange), dans la transaction : détenue par ce worker (bail exigé avant l'appel), ou
+ *  reprise (`mine` faux) d'une exécution qu'aucun worker ne peut plus faire avancer. */
 function moveIn(now: Date, x: Exec, from: ExecutionState, to: ExecutionState, effect: EffectStatus | null, code: ReasonCode | null,
-  set: Record<string, string> = {}): boolean {
-  const lease = from === "reservee" ? " AND lease_gen = ? AND lease_until >= ?" : "";
+  set: Record<string, string> = {}, mine = true): boolean {
+  const lease = !mine ? "" : from === "reservee" ? " AND worker_id = ? AND lease_gen = ? AND lease_until >= ?" : " AND worker_id = ?";
   const final = ["confirmee", "echec_sans_effet", "refusee"].includes(to) ? now.toISOString() : null;
   const changed = db.prepare(`UPDATE broker_executions SET state = ?, refusal_code = ?, finished_at = ?${Object.keys(set).map((c) => `, ${c} = ?`).join("")}
-    WHERE id = ? AND state = ? AND worker_id = ?${lease}`).run(to, code, final, ...Object.values(set), x.id, from, WORKER_ID,
-    ...(lease ? [x.lease_gen, now.toISOString()] : [])).changes;
+    WHERE id = ? AND state = ?${lease}`).run(to, code, final, ...Object.values(set), x.id, from,
+    ...(!mine ? [] : from === "reservee" ? [WORKER_ID, x.lease_gen, now.toISOString()] : [WORKER_ID])).changes;
   if (Number(changed) !== 1) return false;
-  if (effect !== null) setStatus(x.effect_id, "en_execution", effect, code);
+  if (effect !== null) setStatus(x.effect_id, from === "incertaine" ? "incertaine" : "en_execution", effect, code);
   insertAuditEvent(`broker.execution.${EVENTS[to]}`, "broker", { execution_id: x.id, effect_id: x.effect_id, state: to, reason: code });
   return true;
 }
 const move = (x: Exec, from: ExecutionState, to: ExecutionState, effect: EffectStatus | null, code: ReasonCode | null,
-  set?: Record<string, string>): boolean => tx((now) => moveIn(now, x, from, to, effect, code, set));
+  set?: Record<string, string>, mine = true): boolean => tx((now) => moveIn(now, x, from, to, effect, code, set, mine));
 const refusedEffect = (code: ReasonCode): EffectStatus => (code === "cible_modifiee" ? "perimee" : REVOKING.includes(code) ? "revoquee" : "refusee");
 
 /** B4' : halt, gates, fenêtre, époques, instance et enveloppe relus sous le verrou, puis `reservee → appel_parti` sur le bail. */
@@ -52,10 +54,9 @@ function greenLight(x: Exec, liveHash: string, readsDone: number): boolean {
   return tx((now) => {
     const row = db.prepare("SELECT state, worker_id, lease_gen, lease_until FROM broker_executions WHERE id = ?").get(x.id) as
       { state: string; worker_id: string; lease_gen: number; lease_until: string };
-    if (row.state !== "reservee") return false; // révoquée entre-temps
-    if (row.worker_id !== WORKER_ID || row.lease_gen !== x.lease_gen || Date.parse(row.lease_until) < now.getTime()) {
+    if (row.state !== "reservee" || row.worker_id !== WORKER_ID || row.lease_gen !== x.lease_gen || Date.parse(row.lease_until) < now.getTime()) {
       insertAuditEvent("broker.execution.refused", "broker", { execution_id: x.id, effect_id: x.effect_id, reason: "bail_perdu" });
-      return false; // un autre worker a repris l'exécution (T-DUO-3)
+      return false; // révoquée, ou reprise par un autre worker (T-DUO-3)
     }
     if (now.getTime() - readsDone > GO_BOUND_MS) return false; // lectures refaites au tic suivant
     const e = loadEffect(x.effect_id);
@@ -117,12 +118,70 @@ async function drive(x: Exec): Promise<void> {
   if (post === "divergence") deps.notify({ title: "Incident du courtier", body: "La cible a changé pendant l'envoi.", tag: `effect-${x.effect_id}` });
 }
 
+/** §3.6 : compteur du coffre ≠ dernière exécution en base = base rembobinée. Nouvelle époque de restauration (aucun accord
+ *  antérieur ne s'exécute), effets en cours à trancher par un humain, puis coffre et base remis d'accord. */
+function detectRewind(): void {
+  tx(() => {
+    const vault = ep.readBrokerSeq(), base = ep.maxExecutionSeq();
+    if (!ep.isRewound(vault, base)) return;
+    ep.bumpRestoreEpoch();
+    if (vault > base) ep.acceptBrokerSeq(vault); else ep.raiseBrokerSeq(base);
+    const effects = db.prepare(`UPDATE broker_effects SET status = 'a_trancher', status_reason = 'restauration'
+      WHERE status IN ('en_execution', 'incertaine') RETURNING id`).all() as Array<{ id: string }>;
+    insertAuditEvent("broker.restore_detected", "broker", { vault_seq: vault, db_seq: base, effects: effects.map((e) => e.id) });
+  });
+}
+
+/** Halt constaté (hook local au processus, ou posé par un autre processus) : nouvelle époque, aucun accord antérieur ne survit. */
+export function onHalt(): void {
+  tx(() => { insertAuditEvent("broker.epoch_bumped", "broker", { revocation_epoch: ep.bumpRevocationEpoch(), reason: "halt" }); });
+}
+
+type Stuck = Exec & { state: ExecutionState; call_started_at: string; evidence_json: string | null };
+/** Reprise (§3.2) au démarrage et à chaque tic, sans jamais créer d'appel. Réservation au bail échu : aucun appel n'est parti (le
+ *  feu vert l'aurait écrit) → à trancher. Appel sans issue depuis `GONE_MS` (il ne peut plus aboutir) → résultat de la réponse
+ *  conservée, sinon incertaine. Incertaine → réconciliation B6 chez GitHub ; présence lue inconnue → nouvel essai au tic suivant. */
+async function recover(): Promise<void> {
+  detectRewind();
+  tx((now) => {
+    const stuck = db.prepare(`SELECT x.* FROM broker_executions x JOIN broker_effects e ON e.id = x.effect_id WHERE e.status = 'en_execution'
+      AND ((x.state = 'reservee' AND x.lease_until < ?) OR (x.state IN ('appel_parti', 'reponse_recue') AND x.call_started_at <= ?))`)
+      .all(now.toISOString(), new Date(now.getTime() - GONE_MS).toISOString()) as unknown as Stuck[];
+    for (const x of stuck) {
+      const kept = JSON.parse(x.evidence_json ?? "{}") as { outcome?: string; ref?: Obj };
+      if (x.state === "reservee") moveIn(now, x, x.state, "echec_sans_effet", "a_trancher", "arret_avant_appel", { lease_gen: String(x.lease_gen + 1) }, false);
+      else if (kept.outcome === "succes") moveIn(now, x, x.state, "confirmee", "executee", null, { external_ref_json: JSON.stringify(kept.ref ?? {}) }, false);
+      else if (kept.outcome === "refus_certain") moveIn(now, x, x.state, "echec_sans_effet", "refusee", "refus_service", {}, false);
+      else moveIn(now, x, x.state, "incertaine", "incertaine", "reponse_perdue", {}, false);
+    }
+  });
+  const read = deps.credential("read");
+  const uncertain = db.prepare(`SELECT x.* FROM broker_executions x JOIN broker_effects e ON e.id = x.effect_id
+    WHERE x.state = 'incertaine' AND e.status = 'incertaine'`).all() as unknown as Stuck[];
+  for (const x of read === null ? [] : uncertain) {
+    const e = loadEffect(x.effect_id), ref = (JSON.parse(x.evidence_json ?? "{}") as { ref?: Obj }).ref;
+    let seen: Presence = { kind: "inconnu" };
+    try {
+      const kind = kindFor(e.kind), at = { since: x.call_started_at, actor_id: (JSON.parse(e.account_json) as GithubAccount).github_user_id };
+      seen = await kind.presence(kind.parsePayload(JSON.parse(e.payload_json)), JSON.parse(e.target_json) as Obj, ref ? { ...at, ref } : at,
+        reader((path) => kind.reads.some((re) => re.test(path)), read!.value));
+    } catch { /* gate coupée ou lecture impossible : nouvel essai au tic suivant */ }
+    if (seen.kind === "present_avec_preuve") move(x, "incertaine", "reconciliee_presente", "executee",
+      seen.attribution === "tiers" ? "deja_fait_par_un_tiers" : null, { external_ref_json: JSON.stringify(seen.ref) }, false);
+    else if (seen.kind === "absence_observee") move(x, "incertaine", "reconciliee_absente", "a_trancher", "reponse_perdue", {}, false);
+  }
+}
+
 let running = false;
-/** Un passage : exécutions de ce worker encore réservées (lecture inconnue), puis autorisations actives à réserver (B3). */
+/** Un passage : halt constaté, reprise, exécutions de ce worker encore réservées (lecture inconnue), puis autorisations actives (B3). */
 export async function tick(): Promise<void> {
   if (running) return;
   running = true;
   try {
+    // Halt posé (ici ou par un autre processus) : tout accord encore valide, même donné pendant le halt, devient périmé.
+    if (isAutonomyHalted() && db.prepare("SELECT 1 FROM broker_authorizations WHERE status = 'active' AND revocation_epoch = ?")
+      .get(ep.readRevocationEpoch())) onHalt();
+    await recover();
     const mine = db.prepare(`SELECT id, authorization_id, effect_id, lease_gen FROM broker_executions
       WHERE state = 'reservee' AND worker_id = ? AND lease_until >= ?`).all(WORKER_ID, brokerNow().toISOString()) as unknown as Exec[];
     for (const x of mine) await drive(x);
