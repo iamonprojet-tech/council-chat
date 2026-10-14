@@ -1,0 +1,543 @@
+// Interface v2, écran « À valider » (maquette design-v2 a-valider.html et
+// mobile.html) : la liste à gauche, la décision à droite. Branché sur les
+// routes existantes seulement ; chaque type garde sa propre route de décision.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, ChevronLeft, CircleHelp, Hand, Inbox, ListChecks, Pencil, Send, TriangleAlert, Undo2, X } from "lucide-react";
+import { api } from "../../lib/api.ts";
+import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../lib/ask_human.ts";
+import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
+import {
+  agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
+  parseWorkflow, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil, workflowFacts,
+  type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
+} from "../../lib/a_valider.ts";
+import {
+  brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, parseBrokerEffect, type BrokerEffect,
+} from "../../lib/broker_effects.ts";
+import { lookFor } from "../../lib/pixel_avatars.ts";
+import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
+import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
+
+type Detail =
+  | { kind: "question"; q: HumanQuestion | null }
+  | { kind: "agentic_run"; run: AgenticRun; pending: PendingTool | null }
+  | { kind: "engine_plan"; run: EngineRun }
+  | { kind: "workflow"; wf: Workflow }
+  | { kind: "approval" }
+  | { kind: "broker"; effect: BrokerEffect };
+
+interface Reply {
+  status: number;
+  body: unknown;
+}
+
+async function getJson(url: string): Promise<Reply> {
+  const r = await fetch(url, { credentials: "same-origin" });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
+
+async function postJson(url: string, body: unknown): Promise<Reply> {
+  const r = await fetch(url, {
+    method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
+
+const errorOf = (r: Reply): string => {
+  const b = r.body as { error?: unknown } | null;
+  return b && typeof b.error === "string" ? b.error : `Refusé (HTTP ${r.status})`;
+};
+
+const unreadable = (what: string): Error => new Error(`${what} illisible ou introuvable`);
+
+async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<Detail> {
+  const id = encodeURIComponent(item.ref);
+  if (item.kind === "question") return { kind: "question", q: questions.find((q) => q.id === item.ref) ?? null };
+  if (item.kind === "approval") return { kind: "approval" };
+  if (item.kind === "agentic_run") {
+    const run = parseAgenticRun((await getJson(`/api/agentic/runs/${id}`)).body);
+    if (!run) throw unreadable("Run");
+    const pending = findPendingTool((await getJson("/api/tools/pending")).body, run.confirm_id);
+    return { kind: "agentic_run", run, pending };
+  }
+  if (item.kind === "engine_plan") {
+    const run = parseEngineRun((await getJson(`/api/engine/runs/${id}`)).body);
+    if (!run) throw unreadable("Mission");
+    return { kind: "engine_plan", run };
+  }
+  if (item.kind === "workflow") {
+    const wf = parseWorkflow((await getJson(`/api/workflows/${id}`)).body);
+    if (!wf) throw unreadable("Proposition");
+    return { kind: "workflow", wf };
+  }
+  const effect = parseBrokerEffect((await getJson(`/api/broker/effects/${id}`)).body);
+  if (!effect) throw unreadable("Proposition du courtier");
+  return { kind: "broker", effect };
+}
+
+/** Résultat d'une décision : faite, ou refusée avec le détail à jour quand le serveur le renvoie. */
+interface Outcome {
+  done: boolean;
+  error: string | null;
+  detail: Detail | null;
+}
+
+async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "denied", answer: string): Promise<Outcome> {
+  const id = encodeURIComponent(item.ref);
+  const ok: Outcome = { done: true, error: null, detail: null };
+  if (d.kind === "question") {
+    const res = await api.questions.answer(item.ref, answer.trim());
+    return res.ok ? ok : { done: false, error: res.error, detail: null };
+  }
+  if (d.kind === "broker") {
+    const r = await postJson(`/api/broker/effects/${id}/decision`, brokerDecisionBody(d.effect, decision));
+    return r.status === 200 ? ok : { done: false, error: brokerError(r.body, r.status), detail: null };
+  }
+  if (d.kind === "engine_plan") {
+    const r = await postJson(`/api/engine/runs/${id}/approve-plan`, planDecisionBody(d.run, decision));
+    const b = r.body as { ok?: unknown; code?: unknown } | null;
+    if (b && b.ok === true) return ok;
+    // Confirmation réémise ou sécurisée : le serveur renvoie le run à jour, à relire avant un second clic.
+    const fresh = parseEngineRun(r.body);
+    if (fresh) return { done: false, error: errorOf(r), detail: { kind: "engine_plan", run: fresh } };
+    if (b && b.code === "PLAN_CONFIRM_STALE") return { done: false, error: errorOf(r), detail: await loadDetail(item, []) };
+    return { done: false, error: errorOf(r), detail: null };
+  }
+  const r = d.kind === "workflow"
+    ? await postJson(`/api/workflows/${id}/approve`, { decision, payload_sha256: d.wf.payload_sha256 })
+    : await postJson(`/api/agentic/runs/${id}/approve`, { decision });
+  const b = r.body as { ok?: unknown } | null;
+  return r.status < 300 && !(b && b.ok === false) ? ok : { done: false, error: errorOf(r), detail: null };
+}
+
+interface TabsProps {
+  tab: InboxTab;
+  counts: Record<InboxTab, number>;
+  where: "bar" | "list";
+  onTab: (tab: InboxTab) => void;
+}
+
+const TABS: Array<[InboxTab, string]> = [["all", "Tout"], ["actions", "Actions"], ["questions", "Questions"]];
+
+function Tabs(props: TabsProps): React.ReactElement {
+  return (
+    <div className={`v2av-seg v2av-seg--${props.where}`} role="tablist" aria-label="Filtrer les demandes">
+      {TABS.map(([id, label]) => (
+        <button key={id} type="button" role="tab" aria-selected={props.tab === id} aria-controls="v2av-list" onClick={() => props.onTab(id)}>
+          {label} <span className="v2av-seg__n">{props.counts[id]}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const WHAT = "Ce qui va se passer";
+
+interface FactsProps {
+  facts: Fact[];
+}
+
+function Facts({ facts }: FactsProps): React.ReactElement | null {
+  if (facts.length === 0) return null;
+  return (
+    <dl className="v2av-facts">
+      {facts.map((f) => (
+        <div key={f.label} className="v2av-fact">
+          {/* Mobile : « Action », comme mobile.html. */}
+          <dt>{f.label === WHAT ? <><span className="v2av-long">{WHAT}</span><span className="v2av-short">Action</span></> : f.label}</dt>
+          <dd>
+            {f.tone === "rev" ? <span className="v2av-rev"><Undo2 aria-hidden="true" />{f.value}</span>
+              : f.tone === "irrev" ? <span className="v2av-irrev"><TriangleAlert aria-hidden="true" />{f.value}</span>
+              : f.value}
+            {f.detail && <small>{f.detail}</small>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+interface CrumbProps {
+  context: string;
+  requested: string;
+  model: string | null;
+}
+
+function Crumb(props: CrumbProps): React.ReactElement {
+  const look = props.model ? lookFor(props.model) : null;
+  return (
+    <p className="v2av-crumb">
+      <span className="v2av-crumb__ctx">{props.context}</span>
+      <span className="v2av-crumb__sep" aria-hidden="true">/</span>
+      {look && <PixelAvatarsContext.Provider value={true}><AIAvatar id={look} /></PixelAvatarsContext.Provider>}
+      <span>{props.requested}</span>
+    </p>
+  );
+}
+
+function crumbOf(item: InboxItem, d: Detail, now: Date): CrumbProps {
+  const age = formatAge(item.at, now);
+  if (d.kind === "question") return { context: "Question", requested: `posée ${age}`, model: null };
+  if (d.kind === "agentic_run") {
+    return { context: "Run agentique", requested: d.run.model ? `demandé par ${d.run.model} ${age}` : `demandé ${age}`, model: d.run.model };
+  }
+  if (d.kind === "engine_plan") {
+    return {
+      context: d.run.project_name ? `Mission, ${d.run.project_name}` : "Mission",
+      requested: d.run.planned_by_council ? `plan préparé par le conseil ${age}` : `demandé ${age}`, model: null,
+    };
+  }
+  if (d.kind === "workflow") return { context: "Proposition", requested: `créée ${age}`, model: null };
+  if (d.kind === "approval") return { context: "Approbation", requested: `demandée ${age}`, model: null };
+  return { context: "Action externe", requested: `proposée ${age}`, model: null };
+}
+
+function factsOf(d: Detail): Fact[] {
+  if (d.kind === "agentic_run") return agenticFacts(d.run, d.pending);
+  if (d.kind === "engine_plan") return engineFacts(d.run);
+  if (d.kind === "workflow") return workflowFacts(d.wf);
+  if (d.kind === "broker") return brokerFacts(d.effect);
+  return [];
+}
+
+/** Libellé de l'action principale, `null` quand rien ne se décide ici. */
+function primaryOf(d: Detail): string | null {
+  if (d.kind === "question") return "Répondre";
+  if (d.kind === "agentic_run") return "Approuver et reprendre";
+  if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
+  if (d.kind === "workflow") return "Approuver";
+  if (d.kind === "broker" && brokerDecidable(d.effect)) return "Approuver";
+  return null;
+}
+
+function noteOf(d: Detail): string {
+  if (d.kind === "approval") return "Se décide sur Telegram";
+  if (d.kind === "agentic_run") return d.pending ? validUntil(d.pending.expires_at) : "";
+  if (d.kind === "workflow") return validUntil(d.wf.expires_at);
+  if (d.kind === "broker") return brokerDecidable(d.effect) ? validUntil(d.effect.expires_at) : "Cette proposition ne se décide plus";
+  return "";
+}
+
+interface PreviewProps {
+  d: Detail;
+  draft: string;
+  editing: string | null;
+  onDraft: (text: string) => void;
+  onEdit: (text: string | null) => void;
+}
+
+function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.ReactElement {
+  if (d.kind === "question") {
+    return (
+      <div className="v2av-preview">
+        <div className="v2av-sec"><h3>Votre réponse</h3></div>
+        {d.q && d.q.options.length > 0 && (
+          <div className="v2av-opts" role="group" aria-label="Réponses proposées">
+            {d.q.options.map((o) => (
+              <button key={o} type="button" className="v2av-opt" aria-pressed={draft === o} onClick={() => onDraft(o)}>{o}</button>
+            ))}
+          </div>
+        )}
+        <textarea className="v2av-text" aria-label="Votre réponse" placeholder="Écrivez votre réponse" maxLength={ANSWER_MAX_CHARS}
+          value={draft} onChange={(e) => onDraft(e.target.value)} />
+      </div>
+    );
+  }
+  if (d.kind === "agentic_run") {
+    return (
+      <div className="v2av-preview">
+        <div className="v2av-sec"><h3>L’appel tel qu’il partira</h3></div>
+        {d.pending ? (
+          <div className="v2av-box">
+            <div className="v2av-box__head">
+              <span>Outil</span><span className="v2av-mono">{d.pending.tool_id}</span>
+              <span>Risque</span><span>{riskLabel(d.pending.risk_level)}</span>
+            </div>
+            <pre className="v2av-code">{prettyArgs(d.pending.args_json)}</pre>
+          </div>
+        ) : (
+          <p className="v2av-alert" role="alert">La confirmation de cet appel n’est plus en attente : expirée ou déjà traitée.</p>
+        )}
+      </div>
+    );
+  }
+  if (d.kind === "engine_plan") {
+    return (
+      <div className="v2av-preview">
+        <div className="v2av-sec"><h3>Le plan à juger</h3></div>
+        {d.run.legacy_plan_upgrade_available ? (
+          <p className="v2av-alert">Plan historique signé : sécurisez d’abord sa cible, sans nouvel appel IA. Son contenu sera visible ensuite.</p>
+        ) : d.run.plan_preview ? (
+          <div className="v2av-box"><div className="v2av-box__body v2av-plan">{d.run.plan_preview}</div></div>
+        ) : (
+          <p className="v2av-alert" role="alert">Plan illisible : approbation bloquée. Refusez ou ouvrez la mission.</p>
+        )}
+      </div>
+    );
+  }
+  if (d.kind === "workflow") {
+    return (
+      <div className="v2av-preview">
+        <div className="v2av-sec"><h3>Les étapes</h3></div>
+        <ol className="v2av-box v2av-steps">
+          {d.wf.steps.map((s, i) => (
+            <li key={i}><span>{s.description ?? s.tool_id}</span>{s.description && <small className="v2av-mono">{s.tool_id}</small>}</li>
+          ))}
+        </ol>
+      </div>
+    );
+  }
+  if (d.kind === "approval") {
+    return <p className="v2av-preview v2av-note">Cette demande a été envoyée sur Telegram et se décide là-bas : aucune décision possible ici.</p>;
+  }
+  const e = d.effect;
+  return (
+    <div className="v2av-preview">
+      {e.alertes.length > 0 && (
+        <ul className="v2av-alerts">
+          {e.alertes.map((a, i) => <li key={i}><TriangleAlert aria-hidden="true" />{a.detail ?? a.code}</li>)}
+        </ul>
+      )}
+      {e.texte !== null && (
+        <>
+          <div className="v2av-sec">
+            <h3>Le texte tel qu’il partira</h3>
+            {brokerEditable(e) && editing === null && <button type="button" className="v2av-link" onClick={() => onEdit(e.texte)}>Modifier le texte</button>}
+          </div>
+          <div className="v2av-box">
+            <div className="v2av-box__head">
+              {e.depot && <><span>Dépôt</span><span>{e.depot}</span></>}
+              {e.compte && <><span>Compte</span><span>{e.compte}</span></>}
+              {e.empreinte && <><span>Empreinte</span><span className="v2av-mono">{e.empreinte}</span></>}
+            </div>
+            {editing === null ? (
+              <div className="v2av-box__body">{e.texte}</div>
+            ) : (
+              <textarea className="v2av-text v2av-text--box" aria-label="Texte modifié" value={editing} onChange={(ev) => onEdit(ev.target.value)} />
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+interface AValiderV2Props {
+  onOpen: (target: DayTarget) => void;
+}
+
+export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
+  const [items, setItems] = useState<InboxItem[] | null>(null);
+  const [more, setMore] = useState(0);
+  const [questions, setQuestions] = useState<HumanQuestion[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [tab, setTab] = useState<InboxTab>("all");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detailErr, setDetailErr] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  // Relecture forcée du détail (texte proposé à nouveau sous le même identifiant).
+  const [reread, setReread] = useState(0);
+
+  const load = useCallback(async () => {
+    try {
+      // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
+      const [day, qs, broker] = await Promise.all([
+        api.day(), api.questions.list({ status: "pending" }), getJson("/api/broker/effects").catch(() => null),
+      ]);
+      if (!day.ok) {
+        setErr(day.error);
+        return;
+      }
+      const qList = qs.ok ? qs.questions : [];
+      setQuestions(qList);
+      setItems(mergeItems(itemsFromDay(day.to_validate.items, qList), broker && broker.status === 200 ? brokerItems(broker.body) : []));
+      setMore(day.to_validate.total - day.to_validate.items.length);
+      setErr(null);
+    } catch {
+      setErr("serveur injoignable");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    setSlot(document.getElementById(TOOLBAR_SLOT));
+  }, [load]);
+
+  const visible = inTab(items ?? [], tab);
+  const current = visible.find((i) => i.key === selected) ?? visible[0] ?? null;
+  const currentKey = current ? current.key : null;
+  // Élément affiché à l'instant : une réponse arrivée après un changement d'élément n'y écrit rien.
+  const shown = useRef<string | null>(null);
+  shown.current = currentKey;
+
+  useEffect(() => {
+    setDetail(null);
+    setDetailErr(null);
+    setActionErr(null);
+    setDraft("");
+    setEditing(null);
+    if (!current) return;
+    let live = true;
+    loadDetail(current, questions).then(
+      (d) => { if (live) setDetail(d); },
+      (e: unknown) => { if (live) setDetailErr(e instanceof Error ? e.message : String(e)); },
+    );
+    return () => { live = false; };
+    // Relu à chaque changement d'élément, pas à chaque rendu de la liste.
+  }, [currentKey, reread]);
+
+  const done = (key: string): void => {
+    setSelected(nextKey(visible, key));
+    setItems((list) => (list ?? []).filter((i) => i.key !== key));
+    window.dispatchEvent(new Event(DAY_CHANGED));
+  };
+
+  const decide = async (decision: "approved" | "denied"): Promise<void> => {
+    if (!current || !detail || busy) return;
+    setBusy(true);
+    setActionErr(null);
+    try {
+      const out = await sendDecision(current, detail, decision, draft);
+      if (out.done) done(current.key);
+      else if (shown.current === current.key) {
+        setActionErr(out.error);
+        if (out.detail) setDetail(out.detail);
+      }
+    } catch (e) {
+      setActionErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveEdit = async (): Promise<void> => {
+    if (!current || !detail || detail.kind !== "broker" || editing === null || busy) return;
+    setBusy(true);
+    try {
+      const r = await postJson(`/api/broker/effects/${encodeURIComponent(current.ref)}/edit`, { body: editing, csrf: detail.effect.csrf });
+      if (r.status === 200) {
+        // Nouvelle proposition, l'ancienne est remplacée : la liste est relue et la nouvelle montrée.
+        const fresh = (r.body as { effect_id?: unknown } | null) ?? {};
+        setSelected(typeof fresh.effect_id === "string" ? `broker:${fresh.effect_id}` : null);
+        setReread((n) => n + 1);
+        await load();
+      } else setActionErr(brokerError(r.body, r.status));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const counts = tabCounts(items ?? []);
+  const pick = (t: InboxTab): void => {
+    setTab(t);
+    setSelected(null);
+  };
+  const now = new Date();
+  const primary = detail ? primaryOf(detail) : null;
+  const blocked = detail !== null && (
+    (detail.kind === "question" && answerDraftError(draft) !== null) || (detail.kind === "engine_plan" && !planApprovable(detail.run))
+  );
+  const canDeny = detail !== null && detail.kind !== "question" && primary !== null;
+  const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);
+  const note = detail ? noteOf(detail) : "";
+
+  return (
+    <div className="v2av" data-open={open}>
+      <h1 className="sr-only">À valider</h1>
+      {slot && createPortal(<Tabs tab={tab} counts={counts} where="bar" onTab={pick} />, slot)}
+      {items !== null && items.length === 0 ? (
+        <div className="v2av-empty">
+          <Inbox aria-hidden="true" />
+          <p>{emptyMessage("to_validate")}</p>
+        </div>
+      ) : (
+        <>
+          <div className="v2av-list">
+            <Tabs tab={tab} counts={counts} where="list" onTab={pick} />
+            {err && <p className="v2av-alert" role="alert">Impossible de charger les demandes : {err}</p>}
+            {items === null ? <p className="v2av-note">Chargement…</p> : visible.length === 0 ? (
+              <p className="v2av-note">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p>
+            ) : (
+              <ul id="v2av-list" aria-label="Demandes à valider">
+                {visible.map((it) => (
+                  <li key={it.key}>
+                    <button type="button" className="v2av-row" aria-current={current !== null && it.key === current.key ? "true" : undefined}
+                      onClick={() => { setSelected(it.key); setOpen(true); }}>
+                      <b>{it.title}</b>
+                      <span className="v2av-row__sum">{it.summary}</span>
+                      <span className="v2av-row__foot">
+                        {it.kind === "question" && <span className="v2av-kind"><CircleHelp aria-hidden="true" />Question</span>}
+                        {it.kind === "engine_plan" && <span className="v2av-kind"><ListChecks aria-hidden="true" />Plan</span>}
+                        <time dateTime={it.at}>{shortAge(it.at, now)}</time>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {more > 0 && <p className="v2av-note">{more} demande{more > 1 ? "s" : ""} plus ancienne{more > 1 ? "s" : ""} non affichée{more > 1 ? "s" : ""}.</p>}
+          </div>
+          <section className="v2av-detail" aria-labelledby="v2av-h">
+            {current && (
+              <>
+                <div className="v2av-body">
+                  <button type="button" className="v2av-back" onClick={() => setOpen(false)}><ChevronLeft aria-hidden="true" />À valider</button>
+                  {detail && <Crumb {...crumbOf(current, detail, now)} />}
+                  <h2 id="v2av-h">{current.kind === "question" && detail && detail.kind === "question" && detail.q ? detail.q.question : current.title}</h2>
+                  {detailErr && <p className="v2av-alert" role="alert">{detailErr}</p>}
+                  {detail && (
+                    <>
+                      <Facts facts={factsOf(detail)} />
+                      <Preview d={detail} draft={draft} editing={editing} onDraft={setDraft} onEdit={setEditing} />
+                    </>
+                  )}
+                </div>
+                {detail && (
+                  <div className="v2av-decide">
+                    {actionErr && <p className="v2av-alert v2av-decide__err" role="alert">{actionErr}</p>}
+                    {current.target && (
+                      <button type="button" className="v2av-btn v2av-btn--quiet v2av-self" aria-label="Je le fais moi-même"
+                        onClick={() => onOpen(current.target as DayTarget)}>
+                        <Hand aria-hidden="true" /><span className="v2av-long">Je le fais moi-même</span><span className="v2av-short">Moi-même</span>
+                      </button>
+                    )}
+                    {canDeny && (
+                      <button type="button" className="v2av-btn v2av-btn--quiet v2av-btn--danger v2av-deny" disabled={busy} onClick={() => void decide("denied")}>
+                        <X aria-hidden="true" />Refuser
+                      </button>
+                    )}
+                    <div className="v2av-decide__end">
+                      {note && <span className="v2av-decide__note">{note}</span>}
+                      {canEdit && (editing === null ? (
+                        <button type="button" className="v2av-btn v2av-edit" onClick={() => setEditing(detail.kind === "broker" ? detail.effect.texte : null)}>
+                          <Pencil aria-hidden="true" />Modifier
+                        </button>
+                      ) : (
+                        <button type="button" className="v2av-btn v2av-edit" disabled={busy} onClick={() => void saveEdit()}>
+                          <Pencil aria-hidden="true" />Proposer ce texte
+                        </button>
+                      ))}
+                      {primary && editing === null && (
+                        <button type="button" className="v2av-btn v2av-btn--primary v2av-go" disabled={busy || blocked} onClick={() => void decide("approved")}>
+                          {detail.kind === "question" ? <Send aria-hidden="true" /> : <Check aria-hidden="true" />}{primary}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

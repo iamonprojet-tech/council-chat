@@ -6,6 +6,7 @@
 // dans aucun espace : il vit dans le pied de la barre latérale.
 
 import type { NavId } from "../components/NavDock.tsx";
+import { formatAge } from "./my_day.ts";
 
 export type SpaceId = "accueil" | "a-valider" | "discuter" | "travaux" | "bibliotheque";
 
@@ -71,6 +72,8 @@ export interface HeadingContext {
   conversationTitle: string | null;
   modeLabel: string;
   inboxTotal: number | null;
+  /** Demande la plus ancienne, si toutes sont listées par `/api/day`. */
+  inboxOldestAt: string | null;
   now: Date;
 }
 
@@ -81,7 +84,10 @@ export function screenHeading(nav: NavId, ctx: HeadingContext): { title: string;
   if (nav === "day") return { title: "Accueil", sub: longDate(ctx.now) };
   if (nav === "inbox") {
     const n = ctx.inboxTotal;
-    return { title: "À valider", sub: n === null ? "" : n === 0 ? "Rien à valider" : demandes(n) };
+    if (n === null) return { title: "À valider", sub: "" };
+    if (n === 0) return { title: "À valider", sub: "Rien à valider" };
+    const age = ctx.inboxOldestAt ? formatAge(ctx.inboxOldestAt, ctx.now) : "";
+    return { title: "À valider", sub: age ? `${demandes(n)}, ${n > 1 ? "la plus ancienne " : ""}${age}` : demandes(n) };
   }
   const space = spaceOf(nav) as Space;
   return { title: space.label, sub: (space.entries.find((e) => e.nav === nav) as SpaceEntry).label };
@@ -146,14 +152,18 @@ export function formatUsd(n: number): string {
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** Compteur et budget lus dans `/api/day`, réponse externe validée ; `null` si elle est inexploitable. */
-export function dayStatus(day: unknown): { inboxTotal: number; budget: { spent_usd: number; limit_usd: number } } | null {
-  const d = day as { ok?: unknown; to_validate?: { total?: unknown }; budget?: { spent_usd?: unknown; limit_usd?: unknown } } | null;
+/** Compteur, ancienneté et budget lus dans `/api/day`, réponse externe validée ; `null` si elle est inexploitable. */
+export function dayStatus(day: unknown): { inboxTotal: number; inboxOldestAt: string | null; budget: { spent_usd: number; limit_usd: number } } | null {
+  const d = day as { ok?: unknown; to_validate?: { total?: unknown; items?: unknown }; budget?: { spent_usd?: unknown; limit_usd?: unknown } } | null;
   if (!d || typeof d !== "object" || d.ok !== true || !d.to_validate || !d.budget) return null;
   const total = d.to_validate.total;
   const { spent_usd, limit_usd } = d.budget;
   if (!isNum(total) || !isNum(spent_usd) || !isNum(limit_usd)) return null;
-  return { inboxTotal: total, budget: { spent_usd, limit_usd } };
+  // Ancienneté seulement si la liste est complète : au-delà, la plus ancienne n'est pas connue.
+  const items: unknown[] = Array.isArray(d.to_validate.items) ? d.to_validate.items : [];
+  const ats = items.map((i) => (i !== null && typeof i === "object" ? (i as { at?: unknown }).at : null)).filter((a): a is string => typeof a === "string");
+  const inboxOldestAt = ats.length > 0 && ats.length === total ? ats.reduce((a, b) => (b < a ? b : a)) : null;
+  return { inboxTotal: total, inboxOldestAt, budget: { spent_usd, limit_usd } };
 }
 
 /** Une lecture qui échoue ou ne dit rien garde la dernière valeur connue. */

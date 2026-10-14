@@ -40,6 +40,7 @@ const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketpl
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
 const MyDay = lazy(() => import("./components/MyDay.tsx").then((m) => ({ default: m.MyDay })));
+const AValiderV2 = lazy(() => import("./components/claude/AValiderV2.tsx").then((m) => ({ default: m.AValiderV2 })));
 const PacksPanel = lazy(() => import("./components/PacksPanel.tsx").then((m) => ({ default: m.PacksPanel })));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { applyCliEvent, isCliEvent } from "./lib/cli_hooks_view.ts";
@@ -1406,7 +1407,7 @@ export function App(): React.ReactElement {
       // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
       // « À valider » son bloc homonyme.
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
-      : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} only="to_validate" title="À valider" /></Suspense>
+      : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
       : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>

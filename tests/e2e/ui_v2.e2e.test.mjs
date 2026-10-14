@@ -221,9 +221,9 @@ describe("interface v2", () => {
       assert.equal(await count.textContent(), String(total));
       assert.equal(await count.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(181, 81, 47)");
       await row.click();
-      assert.equal(await toolbar(page).locator(".v2-tbar__sub").textContent(), `${total} demandes`);
-      await page.getByRole("heading", { name: "À valider", level: 1 }).waitFor();
-      await page.getByText("Quel ton pour la relance de M. Lefèvre ?").waitFor();
+      assert.match(await toolbar(page).locator(".v2-tbar__sub").textContent(), new RegExp(`^${total} demandes, la plus ancienne il y a \\d+ min$`));
+      await page.getByRole("heading", { name: "À valider", level: 1 }).waitFor({ state: "attached" });
+      await page.locator(".v2av-row", { hasText: "Quel ton pour la relance de M. Lefèvre ?" }).waitFor();
       assert.equal(await page.locator(".myday__budget").count(), 0, "un seul bloc, sans budget");
       await page.getByRole("group", { name: "À valider" }).getByRole("button", { name: "Propositions", exact: true }).click();
       assert.equal(await toolbar(page).locator(".v2-tbar__sub").textContent(), "Propositions");

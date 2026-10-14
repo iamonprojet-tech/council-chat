@@ -19,10 +19,14 @@ const SPACE_ICON: Record<SpaceId, ComponentType<LucideProps>> = {
 
 export interface ShellStatus {
   inboxTotal: number | null;
+  inboxOldestAt: string | null;
   budget: { spent_usd: number; limit_usd: number } | null;
   halted: boolean | null;
   degraded: boolean | null;
 }
+
+/** Émis après une décision : le shell relit `/api/day`. */
+export const DAY_CHANGED = "boby:day-changed";
 
 /**
  * Compteur « À valider », dépense du jour, arrêt d'urgence et santé : relus à
@@ -31,7 +35,7 @@ export interface ShellStatus {
  * aucune requête. Un échec garde la dernière valeur connue.
  */
 export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus & { setHalted: (halted: boolean) => void } {
-  const [s, setS] = useState<ShellStatus>({ inboxTotal: null, budget: null, halted: null, degraded: null });
+  const [s, setS] = useState<ShellStatus>({ inboxTotal: null, inboxOldestAt: null, budget: null, halted: null, degraded: null });
   const loadDay = async (): Promise<void> => {
     const day = dayStatus(await api.day().catch(() => null));
     if (day) setS((prev) => ({ ...prev, ...day }));
@@ -56,7 +60,12 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
     };
   }, [enabled]);
   useEffect(() => {
-    if (enabled) void loadDay();
+    if (!enabled) return;
+    void loadDay();
+    // Une demande tranchée dans « À valider » : le compteur suit sans attendre.
+    const onChanged = (): void => void loadDay();
+    window.addEventListener(DAY_CHANGED, onChanged);
+    return () => window.removeEventListener(DAY_CHANGED, onChanged);
   }, [enabled, activeNav]);
   const setHalted = (halted: boolean): void => setS((prev) => ({ ...prev, halted }));
   return { ...s, setHalted };
@@ -185,6 +194,8 @@ interface ToolbarProps {
   onHaltChange: (halted: boolean) => void;
 }
 
+export const TOOLBAR_SLOT = "v2-tbar-slot";
+
 export function V2Toolbar(props: ToolbarProps): React.ReactElement {
   const { title, sub } = screenHeading(props.nav, props.heading);
   return (
@@ -197,6 +208,8 @@ export function V2Toolbar(props: ToolbarProps): React.ReactElement {
         {sub && <span className="v2-tbar__sub">{sub}</span>}
       </div>
       <div className="v2-tbar__end">
+        {/* Commandes propres à l'écran (onglets de « À valider »), rendues par portail. */}
+        <div id={TOOLBAR_SLOT} className="v2-tbar__slot" />
         {props.meta && <span className="v2-tbar__meta" data-warn={props.metaWarn}>{props.meta}</span>}
         <AutonomyHaltButton onChange={props.onHaltChange} />
         <button
