@@ -214,10 +214,11 @@ async function recover(): Promise<void> {
       move(x, "incertaine", "reconciliee_absente", "a_trancher", "reponse_perdue", {}, false);
     }
   }
-  // Contrôle après envoi manquant (constat Codex P2) : tentative qui a pu produire l'effet, au chemin d'envoi arrêté (crash après
+  // Contrôle après envoi manquant (constats Codex P2) : tentative qui a pu produire l'effet (une absence actuelle ne prouve pas
+  // qu'aucun effet n'a eu lieu), au chemin d'envoi arrêté (crash après
   // B5a, succès réconcilié, résultat incertain), jamais contrôlée. Lecture seule : aucun POST n'est réémis.
   const unchecked = db.prepare(`SELECT * FROM broker_executions WHERE call_started_at IS NOT NULL AND post_check_json IS NULL
-    AND state IN ('confirmee', 'reconciliee_presente', 'incertaine')`).all() as unknown as Stuck[];
+    AND state IN ('confirmee', 'reconciliee_presente', 'incertaine', 'reconciliee_absente')`).all() as unknown as Stuck[];
   // Constat Codex P2 : aussi aucun `gh` d'écriture encore vivant, sinon un POST orphelin aboutirait après un contrôle figé.
   for (const x of read === null || unchecked.length === 0 || deps.writeRunning() ? [] : unchecked.filter(stopped)) {
     const e = loadEffect(x.effect_id);

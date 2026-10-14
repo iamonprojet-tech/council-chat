@@ -226,3 +226,12 @@ it("constat Codex P2 : contrôle après envoi jamais figé tant qu'un gh d'écri
   assert.deepEqual([execution(id), effect(id), checked(id)], ["incertaine", "incertaine", null]);
   orphan = false;
 });
+
+it("constat Codex P2 : contrôle après envoi aussi après une absence réconciliée (POST accepté puis commentaire supprimé)", async () => {
+  const id = await approved();
+  assert.equal(await exited(child("apres_post")), "SIGKILL");
+  writeFileSync(file, JSON.stringify({ now: clock, comments: [] })); // commentaire supprimé avant la reprise
+  clock += 151_000;
+  await w.tick();
+  assert.deepEqual([execution(id), effect(id), checked(id)], ["reconciliee_absente", "a_trancher", "conforme"]);
+});
