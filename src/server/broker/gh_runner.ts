@@ -56,8 +56,9 @@ function brokerGhHome(): string {
   return home;
 }
 
-/** Réponse de `gh api -i` : ligne de statut, en-têtes, ligne vide, corps JSON éventuel. */
-function parseResponse(raw: string): TransportResponse | null {
+/** Réponse de `gh api -i` : ligne de statut, en-têtes, ligne vide, corps JSON éventuel ; en lecture, un corps `text/plain`
+ *  (journal d'un job de CI, redirection suivie par gh) reste du texte. */
+function parseResponse(raw: string, text: boolean): TransportResponse | null {
   const status = /^HTTP\/[\d.]+ (\d{3})/.exec(raw);
   if (status === null) return null;
   const split = /\r?\n\r?\n/.exec(raw);
@@ -68,7 +69,8 @@ function parseResponse(raw: string): TransportResponse | null {
     const at = line.indexOf(":");
     if (at > 0) headers[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim();
   }
-  return { status: Number(status[1]), headers, ...(body === "" ? {} : { body: JSON.parse(body) as JsonValue }) };
+  const plain = text && /^text\/plain\b/i.test(headers["content-type"] ?? "");
+  return { status: Number(status[1]), headers, ...(body === "" ? {} : { body: plain ? body : JSON.parse(body) as JsonValue }) };
 }
 
 export interface GhApiRequest { ghPath: string; token: string; method: "GET" | "POST"; path: string; body?: JsonValue; timeoutMs?: number }
@@ -101,7 +103,7 @@ export function runGhApi(req: GhApiRequest): Promise<TransportResponse> {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       try {
-        const response = parseResponse(Buffer.concat(stdout).toString("utf8"));
+        const response = parseResponse(Buffer.concat(stdout).toString("utf8"), req.method === "GET");
         // gh sort en code 1 sur une réponse HTTP d'erreur, qui reste une réponse ; un succès HTTP avec une sortie
         // anormale (transport coupé, signal) est un échec, donc un résultat incertain après un POST.
         if (response === null || code === null || (code !== 0 && response.status < 400)) {

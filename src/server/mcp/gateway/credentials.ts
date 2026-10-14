@@ -252,8 +252,7 @@ export function claimBrokerCredentialCapability(): object {
 
 export interface BrokerCredential { value: string; credential_id: string; version: number }
 
-export function getBrokerCredential(capability: object, user_id: string, service_name: string, field_name: string,
-  scope: string): BrokerCredential | null {
+function brokerCredentialRow(capability: object, user_id: string, service_name: string, field_name: string, scope: string) {
   if (!brokerCapabilities.has(capability)) throw new Error("capacité du courtier invalide");
   const row = db.prepare(
     `SELECT id, version, scopes, ciphertext_b64, iv_b64, auth_tag_b64 FROM tools_credentials
@@ -261,7 +260,20 @@ export function getBrokerCredential(capability: object, user_id: string, service
   ).get(user_id, service_name, field_name) as
     | { id: string; version: number; scopes: string; ciphertext_b64: string; iv_b64: string; auth_tag_b64: string }
     | undefined;
-  if (!row || !(JSON.parse(row.scopes) as unknown[]).includes(scope)) return null;
+  return !row || !(JSON.parse(row.scopes) as unknown[]).includes(scope) ? null : row;
+}
+
+/** Identifiant et version seulement, sans déchiffrer le jeton (compte d'une proposition, spec 025 §2.1). */
+export function getBrokerCredentialVersion(capability: object, user_id: string, service_name: string, field_name: string,
+  scope: string): Omit<BrokerCredential, "value"> | null {
+  const row = brokerCredentialRow(capability, user_id, service_name, field_name, scope);
+  return row === null ? null : { credential_id: row.id, version: Number(row.version) };
+}
+
+export function getBrokerCredential(capability: object, user_id: string, service_name: string, field_name: string,
+  scope: string): BrokerCredential | null {
+  const row = brokerCredentialRow(capability, user_id, service_name, field_name, scope);
+  if (row === null) return null;
   try {
     return { value: decryptValue(row), credential_id: row.id, version: Number(row.version) };
   } catch {

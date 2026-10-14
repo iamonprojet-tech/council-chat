@@ -95,6 +95,10 @@ it("T-LEAK-1 (transport) : le jeton n'apparaît dans aucune erreur ; délai dép
   const empty = fakeGh("gh-empty", `printf 'HTTP/2.0 201 Created\\r\\n\\r\\n'`);
   assert.deepEqual(await runGhApi({ ghPath: empty, token: SENTINEL, method: "POST", path: "/repos/o/r/actions/runs/1/rerun-failed-jobs" }),
     { status: 201, headers: {} });
+  const log = fakeGh("gh-log", `printf 'HTTP/2.0 200 OK\\r\\nContent-Type: text/plain\\r\\n\\r\\nlog 1\\nlog 2'`); // journal de job (PR 7b)
+  assert.deepEqual(await runGhApi({ ghPath: log, token: SENTINEL, method: "GET", path: "/repos/o/r/actions/jobs/5/logs" }),
+    { status: 200, headers: { "content-type": "text/plain" }, body: "log 1\nlog 2" });
+  await assert.rejects(runGhApi({ ghPath: log, token: SENTINEL, method: "POST", path: "/repos/o/r/issues/1/comments" })); // POST : JSON exigé
 });
 
 it("« Refaire » : un `gh api` d'écriture encore vivant (orphelin d'un worker tué) est vu dans la table des processus", async () => {
