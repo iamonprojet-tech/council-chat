@@ -450,6 +450,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
         setReread((n) => n + 1);
         await load();
       } else setActionErr(brokerError(r.body, r.status));
+    } catch (e) {
+      setActionErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }

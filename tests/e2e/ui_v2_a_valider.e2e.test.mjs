@@ -434,6 +434,11 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-edit").click();
       await page.locator(".v2av-edit", { hasText: "Proposer ce texte" }).click();
       await page.locator(".v2av-decide__err", { hasText: "Ce texte est refusé par les règles du courtier." }).waitFor();
+      // Réseau coupé : l'échec se lit, l'éditeur reste ouvert.
+      await page.route(/\/api\/broker\/effects\/va-fx\/edit$/, (route) => route.abort());
+      await page.locator(".v2av-edit", { hasText: "Proposer ce texte" }).click();
+      await page.locator(".v2av-decide__err", { hasText: "Failed to fetch" }).waitFor();
+      assert.equal(await page.getByLabel("Texte modifié").count(), 1);
     } finally {
       await ctx.close();
     }
