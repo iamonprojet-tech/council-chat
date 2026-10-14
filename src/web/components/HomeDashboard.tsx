@@ -9,6 +9,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent,
 import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CirclePause, Hourglass, SquarePen, X } from "lucide-react";
 import type { NavId } from "./NavDock.tsx";
 import { AIAvatar, PixelAvatarsContext } from "./PixelAvatar.tsx";
+import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import { api } from "../lib/api.ts";
 import type { DayTarget } from "../lib/my_day.ts";
 import type { ServerEvent } from "../lib/types.ts";
@@ -638,6 +639,10 @@ function TaskPanel({ task, gone, tick, onClose, onOpen, onStopped }: PanelProps)
             </ul>
           )}
         </>
+      )}
+      {/* Point de contrôle d'un workflow : la décision se prend avec le bandeau d'approbation existant. */}
+      {task.kind === "workflow" && task.state === "wait" && task.open.nav === "workflows" && (
+        <WorkflowApprovalBanner meta={{ workflow_id: task.open.id }} onUpdated={onStopped} />
       )}
       <div className="v2h-panel__actions">
         {task.open.nav !== "workflows" && <button type="button" className="v2h-btn" onClick={() => onOpen(task)}>Ouvrir</button>}

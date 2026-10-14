@@ -16,6 +16,16 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const okBody = (raw: unknown): Record<string, unknown> | null => (isObj(raw) && raw.ok === true ? raw : null);
 const timeOf = (iso: unknown): number => Date.parse(typeof iso === "string" ? iso : "");
 const timeLabel = (ms: number): string => (Number.isFinite(ms) ? parisTimeLabel(ms) : "");
+const str = (v: unknown): boolean => typeof v === "string";
+const strOrNull = (v: unknown): boolean => v === null || typeof v === "string";
+/** Chaque ligne validée avant usage : une réponse mal formée donne null, jamais une exception. */
+const all = (list: unknown[], ok: (o: Record<string, unknown>) => boolean): boolean => list.every((v) => isObj(v) && ok(v));
+const isStepRow = (r: Record<string, unknown>): boolean => typeof r.step_index === "number" && str(r.tool_id) && str(r.status)
+  && strOrNull(r.error) && strOrNull(r.started_at) && strOrNull(r.finished_at);
+const isDagEntry = (d: Record<string, unknown>): boolean => (d.index === undefined || typeof d.index === "number")
+  && (d.description === undefined || str(d.description)) && (d.tool_id === undefined || str(d.tool_id));
+const isEvent = (e: Record<string, unknown>): boolean => typeof e.seq === "number" && str(e.fn_name) && strOrNull(e.tool_id)
+  && typeof e.ok === "boolean" && typeof e.blocked_by_safety === "boolean" && strOrNull(e.error) && strOrNull(e.result_preview) && str(e.created_at);
 
 interface StepRow { step_index: number; tool_id: string; status: string; error: string | null; started_at: string | null; finished_at: string | null }
 const STEP_STATE: Record<string, StepState> = { done: "done", skipped: "done", failed: "failed", running: "current" };
@@ -24,7 +34,7 @@ const STEP_VERB: Record<string, string> = { done: "terminée", skipped: "sautée
 export function workflowDetail(raw: unknown): TaskDetail | null {
   const body = okBody(raw);
   const wf = body && isObj(body.workflow) ? body.workflow : null;
-  if (!wf || !Array.isArray(wf.dag) || !Array.isArray(body!.steps)) return null;
+  if (!wf || !Array.isArray(wf.dag) || !Array.isArray(body!.steps) || !all(wf.dag, isDagEntry) || !all(body!.steps, isStepRow)) return null;
   const rows = new Map((body!.steps as StepRow[]).map((r) => [r.step_index, r]));
   const live = wf.status === "running" || wf.status === "paused";
   const dag = wf.dag as Array<{ index?: number; description?: string; tool_id?: string }>;
@@ -53,7 +63,7 @@ interface AgenticEvent { seq: number; fn_name: string; tool_id: string | null; o
 
 export function agenticDetail(raw: unknown): TaskDetail | null {
   const body = okBody(raw);
-  if (!body || !Array.isArray(body.events)) return null;
+  if (!body || !Array.isArray(body.events) || !all(body.events, isEvent)) return null;
   const journal = (body.events as AgenticEvent[]).slice(-JOURNAL_MAX).reverse().map((e): JournalLine => {
     let outcome = "";
     if (e.blocked_by_safety) outcome = " : bloqué par la sécurité";

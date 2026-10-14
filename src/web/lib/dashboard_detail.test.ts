@@ -52,6 +52,14 @@ describe("workflowDetail", () => {
     assert.deepEqual(order?.journal.map((l) => l.id), ["step-8", "step-7", "step-9"]);
   });
 
+  it("lignes mal formées (version décalée) : null, pas d'exception", () => {
+    assert.equal(workflowDetail({ ...raw, steps: [null] }), null);
+    assert.equal(workflowDetail({ ...raw, workflow: { ...raw.workflow, dag: [null] } }), null);
+    assert.equal(workflowDetail({ ...raw, steps: [{ step_index: "0", status: "done" }] }), null);
+    assert.equal(agenticDetail({ ok: true, events: [null] }), null);
+    assert.equal(agenticDetail({ ok: true, events: [{ seq: 1 }] }), null);
+  });
+
   it("réponse illisible : null", () => {
     assert.equal(workflowDetail(null), null);
     assert.equal(workflowDetail({ ok: false }), null);

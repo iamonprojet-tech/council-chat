@@ -88,6 +88,11 @@ function seed() {
     wf.run("home-wf-photos", "bibi", "Ranger les photos du chantier", "Ranger les photos du chantier",
       JSON.stringify([{ index: 1, tool_id: "fs.move", args: {}, description: "Trier" }, { index: 2, tool_id: "fs.move", args: {}, description: "Renommer" }]),
       "paused", 1, 0, at(3 * MIN), at(3 * MIN));
+    // En pause sur un point de contrôle (confirm_id) : il attend la décision de l'utilisateur.
+    db.prepare(`INSERT INTO workflows
+      (id,user_id,title,goal,dag_json,status,current_step,confirm_id,cost_usd,created_at,started_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+      .run("home-wf-devis", "bibi", "Envoyer le devis Perrin", "Envoyer le devis Perrin",
+        dag(["Préparer le courriel", "Envoyer"]), "paused", 1, "home-cf-1", 0, at(2 * MIN), at(2 * MIN));
     db.prepare("INSERT INTO project_workflows(project_id,workflow_id,order_index,created_at) VALUES(?,?,?,?)")
       .run("home-p-perrin", "home-wf-perrin", 0, at(7 * MIN));
     const step = db.prepare(`INSERT INTO workflow_steps
@@ -165,13 +170,13 @@ describe("interface v2 : accueil en tableau de bord", () => {
       const filters = page.getByRole("group", { name: "Filtrer les tâches" });
       const shown = () => page.locator(".v2h-run .v2h-run__t b").allTextContents();
       await filters.getByRole("button", { name: /^M’attend/ }).click();
-      assert.deepEqual(await shown(), ["Trier les e-mails du matin", "Ranger les photos du chantier"]);
+      assert.deepEqual(await shown(), ["Trier les e-mails du matin", "Envoyer le devis Perrin", "Ranger les photos du chantier"]);
       assert.equal(await filters.getByRole("button", { name: /^M’attend/ }).getAttribute("aria-pressed"), "true");
       await filters.getByRole("button", { name: /^En cours/ }).click();
       assert.equal((await shown()).includes("Trier les e-mails du matin"), false);
       assert.equal((await shown()).length, 2);
       await filters.getByRole("button", { name: /^Tout/ }).click();
-      assert.equal((await shown()).length, 4);
+      assert.equal((await shown()).length, 5);
 
       const total = (await api(page, "GET", "/api/day")).to_validate.total;
       assert.ok(total >= 2, `au moins les deux demandes semées (${total})`);
@@ -218,6 +223,13 @@ describe("interface v2 : accueil en tableau de bord", () => {
       await agentic.getByRole("button", { name: "Ouvrir" }).waitFor();
       assert.equal(await agentic.getByRole("button", { name: "Arrêter" }).count(), 0);
       await agentic.getByRole("button", { name: "Fermer le détail" }).click();
+
+      // Point de contrôle : « Voir » ouvre le panneau, la décision s'y prend (bandeau d'approbation existant).
+      await row(page, "Envoyer le devis Perrin").getByRole("button", { name: "Voir : Envoyer le devis Perrin" }).click();
+      const devis = page.getByRole("dialog", { name: "Envoyer le devis Perrin" });
+      await devis.getByRole("button", { name: /Approuver/ }).waitFor();
+      await devis.getByRole("button", { name: /Refuser/ }).waitFor();
+      await devis.getByRole("button", { name: "Fermer le détail" }).click();
 
       // Workflow en pause : étapes par index explicite, arrêt confirmé.
       await row(page, "Ranger les photos du chantier").locator(".v2h-run__main").click();
