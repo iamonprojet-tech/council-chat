@@ -405,6 +405,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     window.dispatchEvent(new Event(DAY_CHANGED));
+    // Liste plafonnée par /api/day : relue pour que les demandes masquées remontent.
+    void load();
   };
 
   const decide = async (decision: "approved" | "denied"): Promise<void> => {

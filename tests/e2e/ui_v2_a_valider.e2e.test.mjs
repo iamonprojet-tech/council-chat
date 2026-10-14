@@ -100,9 +100,15 @@ const brokerEffect = () => ({
  */
 async function mockSources(page, sent, opts = {}) {
   let missionConfirm = "k1";
-  await page.route(/\/api\/(engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, (route) => {
+  await page.route(/\/api\/(day$|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
+    if (path === "/api/day") {
+      // Décisions simulées : la demande quitte aussi la journée, comme sur le vrai serveur.
+      const day = await (await route.fetch()).json();
+      const items = day.to_validate.items.filter((i) => !sent.gone.includes(i.id));
+      return json(route, { ...day, to_validate: { items, total: day.to_validate.total - (day.to_validate.items.length - items.length) } });
+    }
     const body = req.method() === "POST" ? req.postDataJSON() : null;
     if (path === "/api/engine/runs/va-mission") return json(route, { ok: true, run: missionRun(missionConfirm) });
     if (path === "/api/engine/runs/va-mission/approve-plan") {
@@ -112,6 +118,7 @@ async function mockSources(page, sent, opts = {}) {
         return json(route, { ok: false, code: "PLAN_CONFIRM_REISSUED", requires_reapproval: true, run: missionRun("k2"),
           error: "La demande d'approbation avait expiré. Le même plan a été réémis sans nouvel appel IA — vérifie-le puis approuve de nouveau." }, 409);
       }
+      sent.gone.push("engine_plan:va-mission");
       return json(route, { ok: true, decision: body.decision });
     }
     if (path === "/api/agentic/runs/va-run") {
@@ -120,6 +127,7 @@ async function mockSources(page, sent, opts = {}) {
     }
     if (path === "/api/agentic/runs/va-run/approve") {
       sent.agentic.push(body);
+      sent.gone.push("agentic_run:va-run");
       return json(route, { ok: true, run_id: "va-run", decision: body.decision, status: "done" });
     }
     if (path === "/api/tools/pending") {
@@ -147,7 +155,7 @@ async function mockSources(page, sent, opts = {}) {
   });
 }
 
-const newSent = () => ({ plan: [], agentic: [], broker: [], edit: [], brokerGone: false });
+const newSent = () => ({ plan: [], agentic: [], broker: [], edit: [], brokerGone: false, gone: [] });
 
 async function api(page, method, url, body) {
   return page.evaluate(async ([m, u, b]) => {
