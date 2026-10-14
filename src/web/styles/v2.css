@@ -152,6 +152,9 @@
 /* ── Fil ─────────────────────────────────────────────────────────────────── */
 .v2-turn { scroll-margin-top: 24px; }
 .v2-turn + .v2-turn { margin-top: 44px; }
+/* Longues discussions : seuls les tours visibles sont montés. */
+.v2-thread__window { position: relative; width: 100%; }
+.v2-thread__item { position: absolute; top: 0; left: 0; width: 100%; }
 .v2-umsg { margin-left: auto; max-width: 560px; width: fit-content; }
 .v2-umsg__bubble {
   background: var(--surface-2); border-radius: 12px; padding: 11px 15px; color: var(--fg);

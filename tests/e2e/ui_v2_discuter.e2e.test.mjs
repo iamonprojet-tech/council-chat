@@ -67,6 +67,11 @@ function seed() {
         ],
       },
     }), at(860_000), null);
+    conv.run("d1-long", "Longue discussion", "direct", at(1_200_000), at(1_200_000));
+    for (let i = 0; i < 30; i += 1) {
+      msg.run(`l-u${i}`, "d1-long", "user", "user", "Vous", 1, 0, `Question numéro ${i}`, "done", "{}", at(1_100_000 - i * 2_000), null);
+      msg.run(`l-a${i}`, "d1-long", "assistant", "claude", "Claude", 1, 1, `Réponse numéro ${i}\n\n${"Un paragraphe de réponse. ".repeat(20)}`, "done", "{}", at(1_099_000 - i * 2_000), null);
+    }
   } finally {
     db.close();
   }
@@ -332,6 +337,28 @@ describe("interface v2, écran Discuter", () => {
       assert.deepEqual(await page.locator(".v2-thread .round-sep").allTextContents(), ["Round 2 — critiques croisées"]);
       await page.locator('.v2-thread .msg[data-author="codex"] .msg__author', { hasText: "Codex" }).waitFor();
       assert.equal(await page.locator(".v2-tabs").count(), 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("longue discussion : seuls les tours visibles sont montés, le dernier est ouvert, le premier se retrouve", async () => {
+    touch("d1-long");
+    const { ctx, page } = await openV2();
+    try {
+      const lastQ = page.locator(".v2-umsg__bubble", { hasText: /^Question numéro 29$/ });
+      await lastQ.waitFor();
+      await page.waitForFunction(() => {
+        const q = [...document.querySelectorAll(".v2-umsg__bubble")].find((el) => el.textContent === "Question numéro 29");
+        const b = document.querySelector(".bclaude__scroll").getBoundingClientRect();
+        const r = q.getBoundingClientRect();
+        return r.top >= b.top && r.bottom <= b.bottom;
+      });
+      const mounted = await page.locator(".v2-turn").count();
+      assert.ok(mounted < 30, `tours montés : ${mounted}`);
+      await page.locator(".bclaude__scroll").evaluate((el) => { el.scrollTop = 0; });
+      await page.locator(".v2-umsg__bubble", { hasText: /^Question numéro 0$/ }).waitFor();
+      assert.equal(await lastQ.count(), 0, "le dernier tour n'est plus monté");
     } finally {
       await ctx.close();
     }

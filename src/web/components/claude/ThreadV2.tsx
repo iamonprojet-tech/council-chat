@@ -4,7 +4,8 @@
 // les réponses à la suite. Chaque message garde sa bulle actuelle (Markdown,
 // pensées, bannières, « Repartir d'ici »), seule la mise en page change.
 
-import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { CheckCheck, Split, CircleHelp } from "lucide-react";
 import type { Message } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
@@ -17,6 +18,10 @@ import { ROUND_LABELS, SafeMessageBubble } from "../ChatThread.tsx";
 type Fork = ((messageId: string) => void) | undefined;
 
 const roundLabel = (round: number): string => ROUND_LABELS[round] ?? `Round ${round}`;
+
+/** Même seuil que ChatThread : au-delà, seuls les tours visibles sont montés. */
+const VIRT_THRESHOLD = 50;
+const TURN_GAP = 44;
 
 export interface ThreadV2Props {
   /** Jamais vide : l'état vide a son propre écran. */
@@ -42,6 +47,22 @@ export function ThreadV2({ messages, onFork }: ThreadV2Props): React.ReactElemen
   // relire plus haut pendant le streaming. « Au fond » se relève à chaque
   // défilement, donc AVANT qu'un ajout agrandisse le fil.
   const atBottom = useRef(false);
+  const virt = messages.length >= VIRT_THRESHOLD;
+  // Position du fil dans la zone qui défile (au-dessus : la marge de la colonne).
+  const [margin, setMargin] = useState(0);
+  useLayoutEffect(() => {
+    const box = ref.current!.closest(".bclaude__scroll") as HTMLElement;
+    setMargin(ref.current!.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop);
+  }, []);
+  const virtualizer = useVirtualizer({
+    count: turns.length,
+    getScrollElement: () => (ref.current ? ref.current.closest(".bclaude__scroll") : null),
+    estimateSize: () => 400,
+    overscan: 3,
+    scrollMargin: margin,
+    getItemKey: (i) => turns[i].key,
+    enabled: virt,
+  });
   useEffect(() => {
     const box = ref.current!.closest(".bclaude__scroll") as HTMLElement;
     const onScroll = (): void => {
@@ -59,16 +80,34 @@ export function ThreadV2({ messages, onFork }: ThreadV2Props): React.ReactElemen
   }, []);
   useEffect(() => {
     const box = ref.current!.closest(".bclaude__scroll") as HTMLElement;
-    const all = ref.current!.querySelectorAll<HTMLElement>(".v2-turn");
-    all[all.length - 1].scrollIntoView({ block: "start" });
+    if (virt) {
+      virtualizer.scrollToIndex(turns.length - 1, { align: "start" });
+    } else {
+      const all = ref.current!.querySelectorAll<HTMLElement>(".v2-turn");
+      all[all.length - 1].scrollIntoView({ block: "start" });
+    }
     // Un tour court tient dans la fenêtre sans défiler : il est déjà « au fond ».
     atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   }, [lastTurn]);
   return (
     <div className="v2-thread" ref={ref}>
-      {turns.map((turn) => (
-        <TurnV2 key={turn.key} turn={turn} showThinking={showThinking} onFork={fork} />
-      ))}
+      {virt ? (
+        <div className="v2-thread__window" style={{ height: virtualizer.getTotalSize() }}>
+          {virtualizer.getVirtualItems().map((v) => (
+            <div
+              key={v.key}
+              data-index={v.index}
+              ref={virtualizer.measureElement}
+              className="v2-thread__item"
+              style={{ transform: `translateY(${v.start - margin}px)`, paddingTop: v.index > 0 ? TURN_GAP : 0 }}
+            >
+              <MemoTurn turn={turns[v.index]} showThinking={showThinking} onFork={fork} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        turns.map((turn) => <MemoTurn key={turn.key} turn={turn} showThinking={showThinking} onFork={fork} />)
+      )}
       <QuestionBanner key={last.conversation_id} conversationId={last.conversation_id} refreshKey={`${messages.length}:${last.status}`} />
     </div>
   );
@@ -106,6 +145,12 @@ function TurnV2({ turn, showThinking, onFork }: TurnProps): React.ReactElement {
     </div>
   );
 }
+
+/** Un tour ne se redessine que si l'un de ses messages a changé (le streaming
+ * ne touche que le dernier). */
+const MemoTurn = memo(TurnV2, (a, b) =>
+  a.showThinking === b.showThinking && a.onFork === b.onFork && a.turn.user === b.turn.user &&
+  a.turn.replies.length === b.turn.replies.length && a.turn.replies.every((m, i) => m === b.turn.replies[i]));
 
 interface ForkButtonProps {
   id: string;
