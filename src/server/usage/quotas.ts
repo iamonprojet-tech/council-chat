@@ -13,6 +13,7 @@
 // des messages fixes, aucune clé dans une erreur.
 import { getDailyBudgetUsd, getDailyCostUsd, getHourlySpendSince } from "../billing/budget.ts";
 import { jsonObject, openCodexAccountRpc } from "../connectors/codex_account_rpc.ts";
+import { codexConnectionGeneration } from "../connectors/codex_auth_epoch.ts";
 import type { ServerEvent } from "../protocol.ts";
 
 export type QuotaMode = "abonnement" | "cle_api" | "locale";
@@ -56,8 +57,10 @@ interface Reading {
   balance?: { amount: number; currency: string };
   cap_month_usd?: number;
   detail?: string;
+  /** Génération de connexion Codex du relevé. */
+  gen?: string;
 }
-type Fetched = Omit<Reading, "ok" | "read_at">;
+type Fetched = Omit<Reading, "ok" | "read_at" | "gen">;
 
 const TTL_MS = 5 * 60_000;
 const RETRY_MS = 60_000;
@@ -72,7 +75,7 @@ const UNREADABLE = "Réponse du fournisseur illisible.";
 class QuotaReadError extends Error {}
 
 const readings = new Map<SourceKey, Reading>();
-const inflight = new Map<ActiveKey, Promise<void>>();
+const inflight = new Map<string, Promise<void>>();
 let emit: ((e: ServerEvent) => void) | null = null;
 let connectors: () => QuotaConnector[] = () => [];
 
@@ -111,6 +114,14 @@ function defaultMode(c: QuotaConnector): QuotaMode {
   return c.kind === "cli" ? "abonnement" : "cle_api";
 }
 
+/** Un relevé Codex vaut pour une connexion : reconnexion ou autre compte l'invalident. */
+const generationOf = (key: SourceKey): string | undefined => (key === "codex" ? codexConnectionGeneration() : undefined);
+
+function current(key: SourceKey): Reading | undefined {
+  const r = readings.get(key);
+  return r && r.gen === generationOf(key) ? r : undefined;
+}
+
 const stateOf = (r: Reading | undefined): string =>
   JSON.stringify(r && [r.ok, r.mode, r.plan, r.windows, r.balance, r.cap_month_usd, r.detail]);
 
@@ -128,11 +139,14 @@ function store(key: SourceKey, next: Reading): void {
 
 /** Mise à jour partielle (événement poussé) : les fenêtres reçues remplacent les leurs. */
 function merge(key: "claude" | "codex", windows: QuotaWindow[], plan?: string): void {
-  const base = readings.get(key);
+  const base = current(key);
   const kept = base?.ok ? base : undefined;
   const byLabel = new Map((kept?.windows ?? []).map((w) => [w.label, w]));
   for (const w of windows) byLabel.set(w.label, w);
-  store(key, { ...kept, ok: true, read_at: new Date().toISOString(), windows: [...byLabel.values()], plan: plan ?? kept?.plan });
+  store(key, {
+    ...kept, ok: true, read_at: new Date().toISOString(), windows: [...byLabel.values()],
+    plan: plan ?? kept?.plan, gen: generationOf(key),
+  });
 }
 
 const CLAUDE_LABELS: Record<string, string> = { five_hour: "Session de 5 h", seven_day: "Semaine" };
@@ -176,8 +190,9 @@ export function observeCodexRateLimits(params: unknown): void {
 }
 
 async function readCodex(): Promise<Fetched> {
+  const gen = codexConnectionGeneration();
   const rpc = openCodexAccountRpc((method, params) => {
-    if (method === "account/rateLimits/updated") observeCodexRateLimits(params);
+    if (method === "account/rateLimits/updated" && codexConnectionGeneration() === gen) observeCodexRateLimits(params);
   }, { timeoutMs: CODEX_TIMEOUT_MS });
   const deadline = setTimeout(() => rpc.close(), CODEX_TIMEOUT_MS);
   try {
@@ -258,22 +273,27 @@ const READERS: Record<ActiveKey, () => Promise<Fetched>> = {
 };
 
 function refresh(key: ActiveKey): Promise<void> {
-  const last = readings.get(key);
+  const gen = generationOf(key);
+  const last = current(key);
   if (last && Date.now() - Date.parse(last.read_at) < (last.ok ? TTL_MS : RETRY_MS)) return Promise.resolve();
-  let pending = inflight.get(key);
+  const slot = `${key}:${gen ?? ""}`;
+  let pending = inflight.get(slot);
   if (!pending) {
+    // Une réponse arrivée après un changement de connexion Codex est jetée.
+    const keep = (r: Reading): void => { if (generationOf(key) === gen) store(key, r); };
     pending = READERS[key]()
       .then(
-        (fetched) => store(key, { ...fetched, ok: true, read_at: new Date().toISOString() }),
-        (err: unknown) => store(key, {
+        (fetched) => keep({ ...fetched, ok: true, read_at: new Date().toISOString(), gen }),
+        (err: unknown) => keep({
           ok: false,
           read_at: new Date().toISOString(),
           windows: [],
           detail: err instanceof QuotaReadError ? err.message : "Lecture impossible pour le moment.",
+          gen,
         }),
       )
-      .finally(() => inflight.delete(key));
-    inflight.set(key, pending);
+      .finally(() => inflight.delete(slot));
+    inflight.set(slot, pending);
   }
   return pending;
 }
@@ -291,12 +311,14 @@ export function parisSpend(now: number): { today: Record<string, number>; month:
     out.month[row.agent] = (out.month[row.agent] ?? 0) + row.usd;
     if (d === day) out.today[row.agent] = (out.today[row.agent] ?? 0) + row.usd;
   }
+  // Lignes signées : seul le total d'une période est borné à zéro.
+  for (const totals of [out.today, out.month]) for (const k of Object.keys(totals)) totals[k] = Math.max(0, totals[k]!);
   return out;
 }
 
 function buildProvider(c: QuotaConnector, now: number, spend: ReturnType<typeof parisSpend>): ProviderQuota {
   const key = sourceOf(c.id);
-  const r = key ? readings.get(key) : undefined;
+  const r = key ? current(key) : undefined;
   const good = r?.ok ? r : undefined;
   // Une fenêtre passée sa remise à zéro ne dit plus rien de juste : retirée.
   const windows = (good?.windows ?? []).filter((w) => w.resets_at === null || Date.parse(w.resets_at) > now);

@@ -214,10 +214,14 @@ function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-/** Même règle que le jour : un delta négatif ne fait jamais passer sous zéro. */
+/**
+ * Delta signé : une correction (réel − estimation) arrivée l'heure suivante
+ * compense quand même l'estimation dans le total de la période, borné à zéro
+ * à la lecture (usage/quotas.ts).
+ */
 function addHourlySpend(agent: AgentName, usd: number): void {
   db.prepare(
-    `INSERT INTO agent_spend_hourly (hour_utc, agent, usd) VALUES (?, ?, MAX(0, ?))
-     ON CONFLICT (hour_utc, agent) DO UPDATE SET usd = MAX(0, usd + ?)`,
-  ).run(new Date().toISOString().slice(0, 13), agent, usd, usd);
+    `INSERT INTO agent_spend_hourly (hour_utc, agent, usd) VALUES (?, ?, ?)
+     ON CONFLICT (hour_utc, agent) DO UPDATE SET usd = usd + excluded.usd`,
+  ).run(new Date().toISOString().slice(0, 13), agent, usd);
 }

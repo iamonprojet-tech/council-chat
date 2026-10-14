@@ -55,6 +55,7 @@ out({ type: "stream_event", event: { type: "content_block_delta", delta: { type:
 out({ type: "result", subtype: "success", is_error: false, result: "ok" });
 `, { mode: 0o700 });
 process.env.CLAUDE_CLI = CLAUDE;
+process.env.CODEX_HOME = TMP; // empreinte de connexion Codex : jamais le vrai ~/.codex
 
 // Le grand livre horaire reprend, à sa création, la dépense déjà comptée par jour UTC.
 const { db, DB_PATH } = await import("../db.ts");
@@ -132,14 +133,27 @@ test("grand livre horaire : reprise des jours UTC à midi, puis jour et mois de 
   assert.deepEqual(spend.month, { claude: 7, codex: 8 });
 });
 
-test("grand livre horaire : les appels comptés s'y ajoutent, un delta négatif ne passe jamais sous zéro", () => {
+test("grand livre horaire : appels comptés en signé, le total d'une période ne passe jamais sous zéro", (t) => {
   db.prepare("DELETE FROM agent_spend_hourly").run();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-14T09:30:00Z") });
   budget.recordAgentCall("kimi", "council", 0.25);
   budget.recordAgentCallCost("kimi", "council", -1, true);
   budget.recordAgentCallCost("codex", "agentic", 0.5, false);
-  const hour = new Date().toISOString().slice(0, 13);
-  const rows = budget.getHourlySpendSince(hour).sort((a, b) => a.agent.localeCompare(b.agent));
-  assert.deepEqual(rows.map((r) => [r.agent, r.usd]), [["codex", 0.5], ["kimi", 0]]);
+  const rows = budget.getHourlySpendSince("2026-10-14T09").sort((a, b) => a.agent.localeCompare(b.agent));
+  assert.deepEqual(rows.map((r) => [r.agent, r.usd]), [["codex", 0.5], ["kimi", -0.75]]);
+  const spend = quotas.parisSpend(Date.now());
+  assert.deepEqual([spend.today.kimi, spend.month.kimi, spend.today.codex], [0, 0, 0.5]);
+});
+
+test("grand livre horaire : une correction arrivée l'heure suivante compense l'estimation dans le total", (t) => {
+  db.prepare("DELETE FROM agent_spend_hourly").run();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-14T10:59:59Z") });
+  budget.recordAgentCall("claude", "council", 0.03);
+  t.mock.timers.tick(2_000);
+  budget.recordAgentCallCost("claude", "council", -0.02, true);
+  const spend = quotas.parisSpend(Date.now());
+  assert.ok(Math.abs((spend.today.claude ?? 0) - 0.01) < 1e-9, `jour : ${spend.today.claude}`);
+  assert.ok(Math.abs((spend.month.claude ?? 0) - 0.01) < 1e-9, `mois : ${spend.month.claude}`);
 });
 
 test("Claude : rate_limit_event du faux CLI capté par le connecteur, fenêtres 5 h et 7 j relevées", async () => {
@@ -215,6 +229,21 @@ test("Codex : clé API, compte absent, refus → compte, jamais un chiffre inven
   codex = provider((await quotas.getUsageQuotas()).providers, "codex");
   assert.deepEqual([codex.source, codex.detail], ["compte", "Lecture impossible pour le moment."]);
   process.env.CODEX_CLI = CODEX;
+});
+
+test("Codex : une reconnexion invalide le relevé, une réponse de l'ancienne connexion est jetée", async () => {
+  const { advanceCodexAuthEpoch } = await import("../connectors/codex_auth_epoch.ts");
+  quotas.observeCodexRateLimits({ rateLimits: { primary: { usedPercent: 88, windowDurationMins: 10080, resetsAt: R7D }, planType: "team" } });
+  advanceCodexAuthEpoch();
+  let codex = provider((await quotas.getUsageQuotas()).providers, "codex");
+  assert.deepEqual([codex.plan, codex.windows[0]?.used_pct, launches()], ["pro", 32, 1], "relu après la reconnexion");
+  quotas._resetQuotasForTest();
+  const pending = quotas.getUsageQuotas();
+  advanceCodexAuthEpoch();
+  codex = provider((await pending).providers, "codex");
+  assert.deepEqual([codex.source, codex.windows], ["compte", []], "réponse et notification de l'ancienne connexion jetées");
+  codex = provider((await quotas.getUsageQuotas()).providers, "codex");
+  assert.deepEqual([codex.source, launches()], ["releve", 3]);
 });
 
 test("Codex : la notification poussée pendant une cérémonie de connexion alimente aussi la jauge", async () => {
