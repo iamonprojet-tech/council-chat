@@ -393,12 +393,10 @@ describe("interface v2, écran Discuter", () => {
       assert.ok(r[2] <= term, "le panneau s'arrête au-dessus du terminal");
       assert.ok((await overflow(page)) <= 1, "débordement avec les réglages ouverts");
 
-      // Écran très court : le panneau prend la place réelle, d'un côté ou de l'autre.
+      // Écran très court, panneau ouvert : il se replace dans la place réelle,
+      // d'un côté ou de l'autre.
       await page.setViewportSize({ width: 390, height: 420 });
-      await page.keyboard.press("Escape");
-      await panel.waitFor({ state: "detached" });
-      await page.locator(".v2-route").click();
-      await panel.waitFor();
+      await page.waitForTimeout(300);
       const s = await page.evaluate(() => {
         const b = document.querySelector(".v2-adv").getBoundingClientRect();
         return [b.top, b.bottom, document.querySelector(".cc-terminal").getBoundingClientRect().top];
