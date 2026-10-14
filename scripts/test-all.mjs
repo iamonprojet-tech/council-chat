@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sandboxDockerDaemonBoundaryFromEnv } from "../src/server/jobs/sandbox_lifecycle.ts";
 import { assertBuildTestDockerEndpoint, safeDockerTestEnv, safeLiveSandboxDockerEnv } from "./test-runner-env.mjs";
+import { selectShard } from "./test-shards.mjs";
 
 const ROOT = "src";
 const EXTRA_UNIT_ROOT = "tests/server";
@@ -233,6 +234,19 @@ const CAGE_DOCKER_DISPONIBLE = typeof DOCKER_TEST_ENV.DOCKER_HOST === "string";
 const CAGE_MANQUANTE_TOLEREE = process.env.BOBY_TEST_ALLOW_MISSING_DOCKER === "1";
 const nonExecutes = [];
 
+// CI découpée (scripts/test-shards.mjs) : `npm test -- --shard=<morceau>`
+// n'exécute que ce morceau. Les gardes ci-dessus restent évaluées sur
+// l'arborescence COMPLÈTE ; sans option, la campagne entière tourne.
+const SHARD = process.argv.find((arg) => arg.startsWith("--shard="))?.slice("--shard=".length);
+const campaign = SHARD === undefined
+  ? dirs
+  : selectShard(dirs, SHARD, [...DIRS_EXIGEANT_CAGE_DOCKER, ...DOCKER_TEST_DIRS]);
+if (campaign.length === 0) {
+  console.error(`test:all — morceau ${SHARD} vide : aucun test à exécuter. Anormal.`);
+  process.exit(1);
+}
+if (SHARD !== undefined) console.log(`test:all — morceau ${SHARD} : ${campaign.length}/${dirs.length} dossier(s)`);
+
 // Garde d'hygiène (BOBY-AUDIT-0009) : on relève l'état de `<cwd>/data` AVANT
 // la campagne. Si la suite le crée alors qu'il n'existait pas, la campagne
 // échoue : c'est le signe qu'un module a de nouveau résolu un chemin depuis
@@ -247,7 +261,7 @@ const pollueurs = [];
 // Horodatage unique de la campagne : rend les noms de quarantaine non colliants.
 const RUN_STAMP = new Date().toISOString().replace(/[:.]/g, "-");
 
-for (const [dir, files] of dirs) {
+for (const [dir, files] of campaign) {
   if (!CAGE_DOCKER_DISPONIBLE && DIRS_EXIGEANT_CAGE_DOCKER.some((d) => dir.startsWith(d))) {
     console.log(
       `\n=== ${dir} — NON EXÉCUTÉ : cage Docker réelle absente ===\n` +
@@ -380,7 +394,7 @@ if (pollueurs.length > 0) {
 }
 
 console.log(`\n=== test:all summary ===`);
-console.log(`dossiers ok           : ${totalPass}/${dirs.length}`);
+console.log(`dossiers ok           : ${totalPass}/${campaign.length}`);
 console.log(`dossiers fail         : ${failed.length}`);
 console.log(`dossiers NON EXÉCUTÉS : ${nonExecutes.length}${
   nonExecutes.length > 0 ? ` (cage Docker absente : ${nonExecutes.join(", ")})` : ""

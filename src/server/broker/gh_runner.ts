@@ -1,6 +1,6 @@
 // Spec 025 §6.2 : lancement de `gh api` par le courtier seul. Binaire figé et vérifié, jamais cherché dans PATH ;
 // environnement construit de zéro (GH_TOKEN est le seul secret) ; cible toujours dans le chemin de l'API.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, sep } from "node:path";
 import { killTree } from "../connectors/process.ts";
@@ -114,4 +114,17 @@ export function runGhApi(req: GhApiRequest): Promise<TransportResponse> {
     });
     child.stdin.end(req.body === undefined ? "" : JSON.stringify(req.body));
   });
+}
+
+/**
+ * Un `gh api` d'écriture encore vivant sur la machine (orphelin d'un worker tué, `gh` étant lancé dans son propre groupe) ?
+ * Reconnu à la forme exacte de ses arguments (`api --method POST <chemin> -i --input -`), quel que soit le binaire qui l'a
+ * lancé, même configuré autrement lors d'un démarrage précédent (constats Codex P1 et P2) ; aussi le binaire courant et tout
+ * `gh`. Table des processus illisible = oui (refus sûr pour « Refaire »).
+ */
+export function ghWriteRunning(ghPath: string): boolean {
+  const ps = spawnSync("/bin/ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8", timeout: 5_000 });
+  if (ps.status !== 0 || typeof ps.stdout !== "string") return true;
+  return ps.stdout.split("\n").some((line) => / api --method POST \/\S* -i --input -(?: |$)/.test(line)
+    || line.includes(`${ghPath} api --method POST `) || /(?:^|\/)gh api --method POST /.test(line));
 }

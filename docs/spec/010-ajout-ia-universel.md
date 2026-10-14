@@ -1,7 +1,9 @@
 # 010 : Ajouter une IA en un geste (fournisseurs universels)
 
 - **Statut** : draft v2 (spec seule, code à venir après revue) ; audit Codex du 13 octobre 2026
-  appliqué (section finale)
+  appliqué (section « Audit du 13 octobre 2026 ») ; décisions de Bibi du 14 octobre 2026
+  appliquées (section « Décisions de Bibi du 14 octobre 2026 », qui prime sur le corps en cas
+  d'écart)
 - **Auteur** : mandat Bibi (décisions 9, 14 et 20 du 13 octobre 2026, plan v3 §13)
 - **Date** : 2026-10-13
 - **Lien PR** : <à remplir au merge>
@@ -24,14 +26,21 @@
 Un client de boby, quel que soit son métier, ajoute n'importe quelle IA (API compatible OpenAI,
 API Anthropic, API Google, modèle Ollama ou vLLM joignable par le serveur boby) depuis un seul
 écran du cockpit : un préréglage qui remplit nom, type et URL, une clé jamais réaffichée, un
-modèle choisi dans la liste rapportée par le fournisseur, puis « Tester et activer » ; dès que le
-test passe, cette IA siège au council, répond dans le chat et pilote les runs agentiques, avec
+modèle choisi dans la liste rapportée par le fournisseur, puis « Activer », **en moins de
+2 minutes et sans test obligatoire** (décision de Bibi du 14 octobre 2026) ; dès l'activation,
+cette IA siège au council, répond dans le chat et pilote les runs agentiques, avec
 son propre tarif et son propre budget quotidien, sous les mêmes garde-fous partout : clé
-chiffrée au repos, sortie réseau contrôlée, budget réservé avant chaque appel.
+chiffrée au repos, sortie réseau contrôlée, budget réservé avant chaque appel. Une fois
+connectée, elle **reste connectée** jusqu'à ce que le client la modifie, la coupe ou la
+supprime. Les deux modes de connexion sont gardés, y compris dans la version vendue :
+**clé API** (cette spec) et **abonnement** (CLI officiels connectés par le client lui-même ;
+connexion depuis l'interface dans la spec séparée décidée en D5).
 
 ## Non-goals
 
-- Pas d'OAuth ni de connexion par code temporaire : la connexion Codex
+- Pas d'OAuth ni de connexion par code temporaire **dans cette spec** (la connexion des
+  abonnements depuis l'interface fait l'objet d'une spec séparée, décision D5 du 14 octobre
+  2026 ; le mode abonnement reste proposé, décision CGU b du même jour) : la connexion Codex
   (`connectors/codex_connection_routes.ts`) et les CLI `claude`, `codex`, `gemini` (`agy`),
   `kimi`, `grok` restent tels quels et ne sont pas stockés dans la table ; aucun jeton
   d'abonnement n'est lu, copié ni relayé (règle provisoire de la décision 5 : chaque client
@@ -92,8 +101,11 @@ chiffrée au repos, sortie réseau contrôlée, budget réservé avant chaque ap
   du code vide au départ, liste les types dont les fondations et la tranche complète sont
   livrées ; tant qu'elle est vide, l'activation de la gate est refusée (409 « fonction en cours
   de livraison ») et un préréglage dont le type n'y figure pas n'est pas proposé. Un fournisseur
-  n'est **activable** qu'après un test réussi lié à sa `config_version` ; il ne devient moteur
-  agentique que si la sonde d'outils aller-retour a réussi. **Admission commune** à chaque
+  est **activable** dès que le préflight sans réseau de sa `config_version` est vert (clé
+  présente et déchiffrable, URL conforme à la matrice d'egress, budget admissible) ; aucun test
+  d'inférence n'est exigé de l'utilisateur (décision de Bibi du 14 octobre 2026). Il ne devient
+  moteur agentique que si la sonde d'outils aller-retour a réussi ; cette sonde est lancée par
+  boby lui-même quand le client choisit l'IA comme moteur, sans étape à sa charge. **Admission commune** à chaque
   tentative, à chaque chunk et avant chaque exécution d'un outil proposé par le fournisseur
   (gate, verrou, ligne active non supprimée, `config_version`, kill switch, coffre, egress,
   budget). Tous les réglages sont audités (`settings.providers`, `settings.agentic_driver`).
@@ -140,7 +152,7 @@ chiffrée au repos, sortie réseau contrôlée, budget réservé avant chaque ap
   (`scripts/test-all.mjs:40-56`, base partagée par dossier) ; parcours UI complet couvert par un
   test e2e (harness `tests/e2e/harness.mjs`). Diff couvert ≥ 80 %.
 - **Simplicité (décision 20)** : un écran ; trois champs visibles (préréglage, clé, modèle) ;
-  deux boutons (« Continuer », « Tester et activer ») ; nom et URL pré-remplis par le
+  deux boutons (« Continuer », « Activer ») ; « Tester » reste disponible mais facultatif ; nom et URL pré-remplis par le
   préréglage, tarif, budget et plafond de sortie repliés dans « Avancé ». Tout ce qui exige un
   terminal, un YAML ou une variable d'environnement est un échec de cette spec, y compris la
   racine du coffre (créée par boby) et l'activation de la fonction (bandeau dans l'écran).
@@ -166,7 +178,7 @@ Table `providers` :
 | `daily_budget_usd` | REAL NULL | plafond quotidien propre ; NULL = aucun plafond propre (le global s'applique toujours s'il est actif) |
 | `health_json` | TEXT NULL | dernier `HealthStatus` (`connectors/types.ts:58-83`), projeté, sans secret |
 | `test_json` | TEXT NULL | dernière qualification `{ config_version, preflight_ok, inference_ok, tools_ok, category, tested_at }`, projetée, sans sortie brute |
-| `enabled` | INTEGER | 0 à la création (brouillon) ; 1 seulement par `/enable` quand `test_json.config_version` égale `config_version` et `inference_ok` |
+| `enabled` | INTEGER | 0 à la création (brouillon) ; 1 seulement par `/enable` quand le préflight sans réseau de la `config_version` courante est vert (décision de Bibi du 14 octobre 2026 : `inference_ok` n'est plus exigé) ; reste à 1 tant que le client ne modifie, ne coupe ni ne supprime le fournisseur |
 | `config_version` | INTEGER | incrémenté à chaque modification (URL, modèle, clé remplacée ou supprimée) ; entre dans l'empreinte de santé (`registry.ts:93-122`) : la limite assumée « clé rotée sous le même nom » est levée pour les fournisseurs |
 | `idempotency_key` | TEXT UNIQUE | jeton tiré par l'écran à l'ouverture du dialogue ; un second `POST` avec le même jeton renvoie le même brouillon |
 | `created_at`, `updated_at`, `deleted_at` | TEXT | ISO 8601 ; `deleted_at` = suppression douce |
@@ -234,9 +246,11 @@ Réglages → « Mes IA » (page `Council.tsx`) → bouton « Ajouter une IA » 
    est présente ; sélection automatique s'il n'y a qu'un modèle (comportement Hermes, doc locale
    `website/docs/integrations/providers.md:549-608`) ; si la liste est indisponible (message
    « liste indisponible : <catégorie> »), saisie libre de l'identifiant, testable directement.
-4. Bouton **« Tester et activer »** : `POST /api/providers/:id/test` (qualification du
-   brouillon, section suivante) puis, si elle est verte,
-   `POST /api/providers/:id/enable { enabled:true, config_version }`. Le résultat est rendu avec
+4. Bouton **« Activer »** : `POST /api/providers/:id/enable { enabled:true, config_version }`
+   dès que le préflight sans réseau de cette version est vert (qualification, section
+   suivante) ; aucun test d'inférence obligatoire. Un bouton **« Tester »** facultatif lance
+   `POST /api/providers/:id/test`. Si le premier appel réel échoue, la carte affiche la cause
+   en français et la petite IA locale (spec 020) propose son aide ; l'IA reste activée. Le résultat est rendu avec
    les quatre états déjà affichés par la carte (`available`, `authenticated`,
    `inference_tested`, `failed`, `Council.tsx:172-183`), le tarif retenu et sa source, l'hôte de
    destination et ce qui y part. L'IA apparaît aussitôt dans le sélecteur de participants du
@@ -255,8 +269,8 @@ insuffisants » et 404 → « URL incomplète : il manque sans doute /v1 » (cat
 réponse en 45 s » ; URL refusée → motif de la matrice (« adresse interne refusée », « la clé ne
 se colle pas dans l'URL ») ; coffre → « coffre indisponible » ; budget → « budget atteint
 (global ou fournisseur) » ; bornes → « réponse trop volumineuse ». Modifier l'URL ou le modèle,
-remplacer ou supprimer la clé repasse `enabled=0` tant qu'un nouveau test n'a pas réussi
-(`config_version` + 1) et annule les appels actifs.
+remplacer ou supprimer la clé repasse `enabled=0` jusqu'à la réactivation de la nouvelle
+version (`config_version` + 1, préflight vert, sans test obligatoire) et annule les appels actifs.
 
 ### Qualification d'un brouillon : préflight, preuves, activation
 
@@ -278,7 +292,9 @@ contournerait la désactivation. `providers/qualify.ts` construit donc une insta
    n'appelle jamais le dispatch.
 4. **Activation** :
    `UPDATE providers SET enabled=1 WHERE id=? AND deleted_at IS NULL AND config_version=?`
-   conditionné au test vert de cette version ; un résultat obtenu alors que la version a changé
+   conditionné au préflight vert de cette version (décision de Bibi du 14 octobre 2026 : plus
+   de preuve d'inférence obligatoire ; les preuves 2 et 3 sont facultatives pour le chat et le
+   council, la preuve 3 reste requise pour devenir moteur) ; un résultat obtenu alors que la version a changé
    en cours de sonde est écarté. Le connecteur est alors enregistré à chaud.
 
 `healthCheck()` du connecteur enregistré reste **sans réseau** et ne dépend pas du dernier test
@@ -605,7 +621,7 @@ profil) quand 016 les livrera ; d'ici là ils sont indisponibles.
 | 4 | catalogue models.dev (snapshot + réseau) pour tarifs et métadonnées | tarif saisi, sinon rapporté par l'endpoint et validé, sinon estimatif au tarif le plus élevé de la table interne ; aucun catalogue en ligne | zéro dépendance réseau au démarrage, zéro dépendance npm, profil Souverain compatible |
 | 5 | pools de clés et stratégies de rotation | une clé par fournisseur | parcimonie ; un pool se spécifiera quand un client en aura besoin |
 | 6 | `key_cmd` (commande shell qui fabrique un jeton) | exclu | exécuter une commande issue d'une configuration est une surface ASI ; interdit chez boby |
-| 7 | `discover_models` à chaque ouverture du sélecteur | listing à la demande (« Continuer », « Tester et activer »), mis en cache dans `models_json` | aucun appel réseau à l'affichage, respect du profil d'exécution |
+| 7 | `discover_models` à chaque ouverture du sélecteur | listing à la demande (« Continuer », « Activer », « Tester »), mis en cache dans `models_json` | aucun appel réseau à l'affichage, respect du profil d'exécution |
 | 8 | pas de plafond $ dur (budget en itérations, veille §4) | tarif par fournisseur, réservation avant chaque tentative contre budget quotidien par fournisseur, plafond global et cap $ par run, garde-fou 007 ; bornes sur les estimations de boby, pas sur la facture | gouvernance des dépenses = promesse produit, dite honnêtement |
 | 9 | `extra_headers`, `extra_body`, `ssl_verify:false` | exclus en v1, comme les query strings | un en-tête libre ou une query peuvent porter un secret ; TLS non vérifié interdit |
 | 10 | transports `codex_responses` et `bedrock_converse` | trois types v1 : OpenAI-compatible, Anthropic, Google | périmètre borné ; Codex passe par son CLI, inchangé |
@@ -618,7 +634,7 @@ profil) quand 016 les livrera ; d'ici là ils sont indisponibles.
 | `POST /api/providers` | `{ idempotency_key, name, type, base_url, api_key?, model? }` | `idempotency_key` UUID ; `name` 1-40 car. unique ; `type` ∈ `READY_TYPES` ; `base_url` via `new URL()`, matrice, ni identifiants ni query ni fragment, ≤ 512 car. ; `api_key` 8-4096 car. imprimables, `trim` ; `model` ≤ 128 car. motif strict ; 400 sinon (rien n'est persisté), 403 gate OFF, 409 nom pris, 503 coffre indisponible ; même `idempotency_key` → 200 et même brouillon | brouillon et chiffré créés dans une transaction ; réponse sans clé |
 | `PATCH /api/providers/:id` | `{ name?, base_url?, model?, price_in?, price_out?, daily_budget_usd?, max_output_tokens? }` | mêmes bornes ; prix nombres finis 0-1000 $/Mtok ; budget 0-1000 $/jour ; `max_output_tokens` 256-32 768 ; `base_url` ou `model` modifiés → `enabled=0`, `config_version` + 1, appels actifs annulés | audité `providers.updated` |
 | `PUT /api/providers/:id/key`, `DELETE /api/providers/:id/key` | `{ api_key }` / sans corps | mêmes bornes que la création ; → `enabled=0`, `config_version` + 1, appels actifs annulés | audités `providers.key_set`, `providers.key_deleted` ; seule autre requête qui transporte la clé |
-| `POST /api/providers/:id/models`, `/test`, `/enable`, `DELETE /api/providers/:id` | sans corps (`/enable` : `{ enabled: boolean, config_version }`) | 404 inconnu ou supprimé ; `/enable true` → 409 si le test vert ne porte pas la `config_version` courante | `/test` borné à 45 s (inférence) + 2 × 20 s (outils) |
+| `POST /api/providers/:id/models`, `/test`, `/enable`, `DELETE /api/providers/:id` | sans corps (`/enable` : `{ enabled: boolean, config_version }`) | 404 inconnu ou supprimé ; `/enable true` → 409 si le préflight vert ne porte pas la `config_version` courante | `/test` borné à 45 s (inférence) + 2 × 20 s (outils) |
 | `POST /api/settings/providers` | `{ custom_enabled?, lan_endpoints_enabled? }` | session authentifiée (401 sans), accessible gate OFF ; booléens, 400 sinon ; `custom_enabled:true` → 409 tant que `READY_TYPES` est vide | audité `settings.providers` ; bascule à chaud ; OFF annule les appels actifs |
 | `POST /api/settings/agentic-driver` | `{ default: "cli" \| provider_id }` | fournisseur actif avec `tools_ok` ; 409 sinon | audité `settings.agentic_driver` |
 | `POST /api/agentic/run`, `runEngine` | `driver_provider_id?` | fournisseur admissible avec `tools_ok` ; 409 sinon | absent = réglage `agentic.driver.default`, puis comportement actuel |
@@ -694,7 +710,8 @@ profil) quand 016 les livrera ; d'ici là ils sont indisponibles.
       arguments invalides, absence de conclusion après le `tool_result` ou nouvel appel après
       lui → `tools_ok:false` sans échec du test ; 20 s dépassées → `tools_ok:false` ; aucun
       dispatch appelé (espion) ; modification pendant la sonde → résultat écarté et `/enable`
-      → 409 ; listing indisponible + modèle saisi → test possible et activation possible.
+      → 409 ; listing indisponible + modèle saisi → test possible et activation possible ;
+      activation sans aucun test d'inférence → 200 si le préflight est vert.
 - [ ] `connectors/registry_dynamic.test.ts` : connecteur enregistré → visible dans
       `listConnectors`, `getEnabledConnectors`, `allConnectorInfo` ; désenregistré → absent et
       `prepareConnectorRequest` → `null` ; `isEnabled` faux pour un fournisseur `enabled=0`,
@@ -712,7 +729,7 @@ profil) quand 016 les livrera ; d'ici là ils sont indisponibles.
       fournisseurs ; `POST /api/settings/providers` accessible avec session, 401 sans, 409 tant
       que `READY_TYPES` est vide ; aucun enregistrement au boot ; gate ON à chaud → lignes
       admissibles enregistrées ; `POST` → 201 sans clé dans le corps, rejoué avec le même jeton
-      → 200 et même id ; `/enable true` sans test vert de la version courante → 409 ; `PUT` et
+      → 200 et même id ; `/enable true` sans préflight vert de la version courante → 409 ; `PUT` et
       `DELETE` de clé ; `POST /api/settings/agentic-driver` sans `tools_ok` → 409 ; clé canari
       `boby-canary-…`, sans préfixe reconnu par `redact.ts`, absente de : réponses JSON,
       `audit_events.payload_json`, `audit.jsonl`, dossier de logs, `providers`, `settings`,
@@ -762,12 +779,12 @@ profil) quand 016 les livrera ; d'ici là ils sont indisponibles.
       vidé après soumission (test du réducteur d'état).
 - [ ] `tests/e2e/providers_add.e2e.test.mjs` (harness Playwright `tests/e2e/harness.mjs`, faux
       fournisseur loopback) : depuis l'état vide et sans terminal : bandeau, « Activer »,
-      préréglage « Autre (compatible OpenAI) », clé, « Continuer », modèle, « Tester et
-      activer », premier message reçu dans le chat, choix comme moteur, run terminé.
+      préréglage « Autre (compatible OpenAI) », clé, « Continuer », modèle, « Activer »,
+      premier message reçu dans le chat, choix comme moteur, run terminé.
 - [ ] **Test utilisateur** (validation hors `npm test`) : les pilotes non techniques du plan
       (≥ 3, plan v3 §5, jalon 90 j) ajoutent une IA depuis l'état vide jusqu'au premier message
-      et au choix du moteur, sans aide extérieure ; cible du plan : moins de 5 minutes en
-      médiane (plan v3 §5, S3-S5 et jalon 90 j).
+      et au choix du moteur, sans aide extérieure ; cible : **moins de 2 minutes** pour connecter une IA (exigence de
+      Bibi du 14 octobre 2026, remplace la cible de 5 minutes du plan v3 §5).
 - [ ] `npm run check` et `npm run build` verts ; `gitleaks git --staged --no-banner --redact`
       propre ; couverture des lignes du diff ≥ 80 % (`npm run coverage:gate`) ; aucune
       connexion hors loopback pendant `npm test` (barrière active, test négatif vert) ; aucun
@@ -810,8 +827,8 @@ toute PR qui dépasse 400 lignes se coupe en a / b.
 - **Toutes les IA (décision 9) = surface combinatoire et fournisseurs hostiles** : formats SSE,
   champs de raisonnement et formats d'appels d'outils varient par fournisseur et par modèle ; un
   endpoint arbitraire peut renvoyer la clé reçue, un flux sans fin ou une redirection interne.
-  *Parade* : un seul contrat (OpenAI-compatible) plus deux types natifs ; le test est la seule
-  vérité ; les capacités sont observées, jamais déclarées ; transport contrôlé, bornes en
+  *Parade* : un seul contrat (OpenAI-compatible) plus deux types natifs ; l'appel réel (ou le
+  test facultatif) est la seule vérité ; les capacités sont observées, jamais déclarées ; transport contrôlé, bornes en
   octets, garde anti-réémission ; un fournisseur dont la sonde d'outils échoue reste utilisable
   en council et en chat, et refusé comme moteur avec le motif.
 - **Tout le monde (décision 4) = erreurs de saisie** : clé collée dans le champ URL, préréglage
@@ -831,7 +848,8 @@ toute PR qui dépasse 400 lignes se coupe en a / b.
 - **Simplicité (décision 20) contre fondations de sécurité** : coffre, transport, réservations
   et qualification ajoutent des étapes. *Parade* : elles restent côté serveur ; l'écran garde
   trois champs et deux boutons, la racine du coffre est créée par boby, l'activation se fait
-  dans l'écran ; e2e du parcours complet et test utilisateur (< 5 min en médiane).
+  dans l'écran ; e2e du parcours complet et test utilisateur (connexion < 2 min, exigence de Bibi du
+  14 octobre 2026).
 - **Souverain plus tôt (décision 17)** : la politique d'URL doit déjà savoir refuser tout hôte
   public. *Parade* : matrice et profil dans la fonction pure dès la PR 2, test « Souverain à
   allowlist vide refuse tout hôte public » dès maintenant ; la spec 016 n'aura qu'à fournir
@@ -902,6 +920,60 @@ toute PR qui dépasse 400 lignes se coupe en a / b.
 - **Décision Bibi** : chaque préréglage porte le statut CGU prévu par le plan (§8 : autorisé /
   à instruire ; §11 KPI 10 : 100 % renseigné), un préréglage « à instruire » restant hors de
   toute offre vendue ; valider / refuser.
+
+## Décisions de Bibi du 14 octobre 2026
+
+Sources : `docs/briefs/AUDIT_CONNEXION_IA_2026-10-13.md` §8 (D1 à D7, formulation commune de
+Claude et de Codex) et `docs/juridique/NOTE_CGU_FOURNISSEURS_2026-10-13.md`, « Décisions de
+Bibi du 14 octobre 2026 ». Cette section prime sur le corps de la spec en cas d'écart ; les
+passages concernés du corps ont été alignés.
+
+**Exigence produit (Bibi).**
+1. **Moins de 2 minutes** pour connecter une IA, par clé API comme par abonnement, depuis
+   l'écran « Ajouter une IA » jusqu'à la première réponse. Remplace la cible de 5 minutes.
+   Tout réglage qui rallonge le parcours (tarif, budget, plafond de sortie) est pré-rempli et
+   replié dans « Avancé ».
+2. **Une IA connectée reste connectée.** L'activation ne porte pas d'échéance ; un échec
+   d'appel, un disjoncteur ouvert ou une sonde périmée ne désactivent jamais l'IA : la carte
+   affiche la cause en français (« clé refusée », « quota atteint », « pas de réponse »), et
+   `enabled` ne repasse à 0 que sur une action du client (modification de l'URL, du modèle ou
+   de la clé, coupure, suppression) ou sur l'arrêt d'urgence (kill switch, halt). En mode
+   abonnement, boby ne demande jamais de reconnexion tant que le CLI officiel ne signale pas
+   lui-même une session expirée.
+3. **Aucun test obligatoire.** L'activation dépend du seul préflight sans réseau (clé présente
+   et déchiffrable, URL conforme à la matrice d'egress, budget) ; « Tester » reste disponible,
+   facultatif. Les garde-fous (coffre, egress, admission, réservation de budget) ne sont pas
+   des tests et restent obligatoires. La preuve d'outils, nécessaire pour piloter un run, est
+   lancée par boby lui-même quand le client choisit l'IA comme moteur.
+4. **Assistance par la petite IA locale** (spec 020) : en cas d'échec, elle explique la cause
+   à partir du motif catégorisé (jamais la sortie brute) et guide la correction (où trouver la
+   clé, URL incomplète, quota) ; elle ne lit ni la clé ni aucun secret d'abonnement.
+5. **Deux modes gardés, y compris dans la version vendue** : clé API (cette spec) et
+   abonnement (CLI officiels connectés par le client lui-même dans le flux du fournisseur ;
+   connexion depuis l'interface dans la spec séparée D5). Risque documenté et parades : note
+   CGU, exception b.
+
+**Décisions D1 à D7 appliquées à cette spec.**
+- **D1** : la v1 livre d'abord la tranche compatible OpenAI (PR 1 à 11) ; parmi les douze
+  « Décision Bibi » de la section « Risques / questions ouvertes », celles qui touchent la
+  sécurité et le budget de cette tranche (coffre à racine séparée, LAN et Tailscale, HTTP vers
+  le loopback, plafond actif avant activation d'un fournisseur payant, tarif inconnu, gate et
+  `READY_TYPES`, statut CGU des préréglages) sont tranchées **avant tout code** ; la
+  documentation utilisateur est écrite avec la tranche, sans attendre la PR 14.
+- **D3** : la santé affichée = IA prêtes à répondre selon l'admission réelle ; la dernière
+  réponse réussie est conservée à part avec son horodatage ; contrat de `/api/health/agents`
+  dans l'audit, §8.
+- **D5** : la connexion des abonnements depuis l'interface sort du non-goal de cette spec vers
+  une spec séparée (Codex en premier, fournisseur par fournisseur).
+- **D6** : « Tester tous les connecteurs » devient « Vérifier les connexions », sans
+  inférence ; « Tester les réponses » ne porte que sur les IA sélectionnées, après confirmation
+  explicite de la consommation.
+- **D2, D4, D7** : hors du périmètre de cette spec (moniteur, connexion à boby sans terminal,
+  Kimi Code), suivis dans l'audit.
+
+**IA chinoises** (exception a de la note CGU) : un préréglage DeepSeek ou GLM reste proposé à
+tous les clients, européens compris ; son activation affiche un avertissement (données
+traitées et stockées en Chine, droit chinois) que le client accepte, acceptation journalisée.
 
 ## Audit du 13 octobre 2026
 

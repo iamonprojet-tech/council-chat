@@ -15,6 +15,13 @@ import { LIVE_EFFECT_STATUSES, type EffectStatus, type ReasonCode } from "./type
 import "./schema.ts";
 
 const PROPOSAL_TTL_MS = 24 * 3_600_000, AUTHORIZATION_TTL_MS = 15 * 60_000, LEASE_MS = 60_000; // question 6, §2.2
+// « Refaire » et reprise d'un appel sans issue (§3.2) : délai de 30 s de `gh` dépassé plus 2 min de marge, l'ancienne tentative ne
+// peut plus partir ni aboutir.
+export const GONE_MS = 150_000;
+// « Refaire » exige aussi la preuve qu'aucune tentative précédente ne peut encore envoyer (constat Codex P1) : fournie par le
+// worker (`worker.ts`) ; tant qu'il n'est pas chargé, aucune preuve, donc aucun nouvel accord sur un effet à trancher.
+let attemptsStopped: (effectId: string) => boolean = () => false;
+export function setAttemptsStopped(check: (effectId: string) => boolean): void { attemptsStopped = check; }
 const RENDER_VERSION = 1, LIVE_SQL = LIVE_EFFECT_STATUSES.map((s) => `'${s}'`).join(",");
 
 export interface AuthoritativeContext { kind: "bot" | "chat"; user_id: string; run_id?: string; bot_id?: string; // construit par le serveur (§5.2)
@@ -31,11 +38,13 @@ let deps: BrokerDeps = { now: () => new Date(), masterKey: getGatewayMasterKey,
   account: () => { throw new BrokerRefusal("compte_change"); }, // jeton du courtier : PR 3
   read: { get: () => Promise.reject(new BrokerRefusal("cible_modifiee")) } };
 export function _setBrokerDepsForTest(next: Partial<BrokerDeps>): void { deps = { ...deps, ...next }; }
+export const brokerNow = (): Date => deps.now();
 // Registre fermé (§4.1) ; `test.noop` n'existe que sous NODE_ENV=test. Un vrai type n'est utilisable que gates ON (§10).
 const KINDS = new Map<string, EffectKind>([[GITHUB_PR_COMMENT.id, GITHUB_PR_COMMENT as unknown as EffectKind],
   [GITHUB_CI_RERUN_FAILED.id, GITHUB_CI_RERUN_FAILED as unknown as EffectKind],
   ...(process.env.NODE_ENV === "test" ? [[TEST_NOOP.id, TEST_NOOP as EffectKind] as const] : [])]);
-function kindFor(id: string): EffectKind {
+// Exportés pour `worker.ts` seulement (§4.3) : registre et gates, transaction, transitions, refus avant réservation ou feu vert.
+export function kindFor(id: string): EffectKind {
   const kind = KINDS.get(id) ?? refuse("introuvable");
   if (id !== TEST_NOOP.id && !["broker.enabled", `broker.kind.${id}.enabled`].every((k) => getSetting(k) === "1")) refuse("gate");
   return kind;
@@ -47,15 +56,16 @@ async function prepare(kind: EffectKind, raw: unknown): Promise<{ payload: Obj; 
   if (kind.textChecks(payload, resolved).some((f) => f.level === "refus")) throw new BrokerRefusal("texte_refuse");
   return { payload, target: kind.frozenTarget(resolved) };
 }
-interface EffectRow { id: string; kind: string; kind_version: number; payload_json: string; target_json: string; account_json: string;
-  origin_json: string; simulation: number; render_version: number; envelope_hash: string; status: EffectStatus; expires_at: string }
-type AuthRow = Omit<AuthorizationClaims, "authorization_id" | "approver"> & {
+export interface EffectRow { id: string; kind: string; kind_version: number; payload_json: string; target_json: string; account_json: string;
+  origin_json: string; simulation: number; render_version: number; envelope_hash: string; status: EffectStatus; created_at: string;
+  expires_at: string }
+export type AuthRow = Omit<AuthorizationClaims, "authorization_id" | "approver"> & {
   id: string; approver_json: string; signature: string; status: string;
 };
 const claimsOf = ({ id, approver_json, signature: _s, status: _st, ...rest }: AuthRow): AuthorizationClaims =>
   ({ ...rest, authorization_id: id, approver: JSON.parse(approver_json) as Obj });
 
-function tx<T>(fn: (now: Date) => T): T {
+export function tx<T>(fn: (now: Date) => T): T {
   beginAuditJsonlBuffering(); // miroir JSONL de l'audit écrit seulement après COMMIT
   try {
     db.exec("BEGIN IMMEDIATE");
@@ -69,12 +79,12 @@ function tx<T>(fn: (now: Date) => T): T {
   }
 }
 const newId = (prefix: string): string => `${prefix}_${randomBytes(16).toString("hex")}`;
-const setStatus = (id: string, from: EffectStatus, to: EffectStatus, reason: ReasonCode | null = null): number =>
+export const setStatus = (id: string, from: EffectStatus, to: EffectStatus, reason: ReasonCode | null = null): number =>
   Number(db.prepare("UPDATE broker_effects SET status = ?, status_reason = ? WHERE id = ? AND status = ?")
     .run(to, reason, id, from).changes);
 
 const refuse = (code: BrokerRefusal["code"]): never => { throw new BrokerRefusal(code); };
-const loadEffect = (effectId: string): EffectRow =>
+export const loadEffect = (effectId: string): EffectRow =>
   (db.prepare("SELECT * FROM broker_effects WHERE id = ?").get(effectId) as EffectRow | undefined) ?? refuse("introuvable");
 
 /** Enveloppe recalculée depuis les champs stockés (M10) ; illisible = empreinte vide, donc divergente. */
@@ -170,8 +180,13 @@ export function decideEffect(input: { effect_id: string; approver: Approver; dec
   return tx((now) => {
     const e = loadEffect(input.effect_id);
     if ((JSON.parse(e.origin_json) as Obj).user_id !== input.approver.user_id) throw new BrokerRefusal("introuvable");
-    if (e.status !== "proposee") throw new BrokerRefusal("conflit");
-    if (Date.parse(e.expires_at) <= now.getTime()) {
+    // « Refaire » (question 7) : un nouvel accord sur l'effet à trancher, seulement quand aucune tentative précédente ne peut partir.
+    const last = (db.prepare("SELECT MAX(COALESCE(call_started_at, reserved_at)) AS t FROM broker_executions WHERE effect_id = ?")
+      .get(e.id) as { t: string | null }).t;
+    const retry = e.status === "a_trancher" && input.decision === "approve" && last !== null && Date.parse(last) + GONE_MS <= now.getTime()
+      && attemptsStopped(e.id);
+    if (e.status !== "proposee" && !retry) throw new BrokerRefusal("conflit");
+    if (!retry && Date.parse(e.expires_at) <= now.getTime()) {
       setStatus(e.id, "proposee", "expiree", "expiree");
       insertAuditEvent("broker.effect.expired", "broker", { effect_id: e.id });
       return { status: "expiree" };
@@ -194,7 +209,7 @@ export function decideEffect(input: { effect_id: string; approver: Approver; dec
     row.signature = signAuthorization(claimsOf(row), deps.masterKey());
     db.prepare(`INSERT INTO broker_authorizations (${Object.keys(row).join(", ")}, created_at)
       VALUES (${Object.keys(row).map(() => "?").join(", ")}, ?)`).run(...Object.values(row), now.toISOString());
-    setStatus(e.id, "proposee", "approuvee");
+    setStatus(e.id, e.status, "approuvee");
     insertAuditEvent("broker.authorization.granted", actor, { effect_id: e.id, authorization_id: row.id, envelope_hash: e.envelope_hash });
     return { status: "approuvee", authorization_id: row.id };
   });
@@ -205,20 +220,22 @@ export function revokeEffect(effectId: string, reason: ReasonCode): void {
     const auth = Number(db.prepare(`UPDATE broker_authorizations SET status = 'revoquee', revoked_reason = ?
       WHERE effect_id = ? AND status = 'active'`).run(reason, effectId).changes);
     // Réservée mais pas partie : B4' exige `reservee`, l'appel ne partira plus. Un appel parti n'est jamais « annulé ».
+    // Dernière tentative seule (constat Codex P2) : une réservation antérieure ne peut pas faire échouer la révocation.
     const reserved = auth === 1 ? 0 : Number(db.prepare(`UPDATE broker_executions SET state = 'refusee', refusal_code = ?
-      WHERE effect_id = ? AND state = 'reservee'`).run(reason, effectId).changes);
+      WHERE effect_id = ? AND state = 'reservee' AND seq = (SELECT MAX(seq) FROM broker_executions WHERE effect_id = ?)`)
+      .run(reason, effectId, effectId).changes);
     if (auth + reserved !== 1 || setStatus(effectId, auth === 1 ? "approuvee" : "en_execution", "revoquee", reason) !== 1) refuse("conflit");
     insertAuditEvent("broker.authorization.revoked", "broker", { effect_id: effectId, reason });
   });
 }
 
-function refusalFor(a: AuthRow, e: EffectRow, now: number): ReasonCode | null {
+export function refusalFor(a: AuthRow, e: EffectRow, now: number, status: EffectStatus = "approuvee"): ReasonCode | null {
   const instance = ep.getInstanceId();
   if (instance === null || a.instance_id !== instance) return "instance";
   if (a.restore_epoch !== ep.readRestoreEpoch() || ep.isRewound(ep.readBrokerSeq(), ep.maxExecutionSeq())) return "restauration";
   if (a.revocation_epoch !== ep.readRevocationEpoch() || a.key_version !== ep.readKeyVersion()) return "epoque";
   if (!(Date.parse(a.not_before) <= now && now <= Date.parse(a.not_after))) return "expiree";
-  if (e.status !== "approuvee" || a.envelope_hash !== e.envelope_hash || storedHash(e) !== e.envelope_hash) return "enveloppe";
+  if (e.status !== status || a.envelope_hash !== e.envelope_hash || storedHash(e) !== e.envelope_hash) return "enveloppe";
   if (e.simulation !== 0) return "simulation";
   try { return verifyAuthorization(claimsOf(a), a.signature, deps.masterKey()) ? null : "signature"; } catch { return "signature"; }
 }

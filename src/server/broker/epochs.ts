@@ -36,8 +36,16 @@ export const nextBrokerSeq = (): number => bumpCounter("broker.seq");
 export const readRestoreEpoch = (): number => readCounter("broker.restore_epoch");
 export const bumpRestoreEpoch = (): number => bumpCounter("broker.restore_epoch");
 
-export const maxExecutionSeq = (): number =>
-  Number((db.prepare("SELECT COALESCE(MAX(seq), 0) AS m FROM broker_executions").get() as { m: number }).m);
+export const maxExecutionSeq = (): number => Number((db.prepare(`SELECT MAX(COALESCE((SELECT MAX(seq) FROM broker_executions), 0),
+  COALESCE((SELECT value FROM broker_state WHERE name = 'seq_floor'), 0)) AS m`).get() as { m: number }).m);
+/** Après un rembobinage constaté (époque déjà incrémentée) : la base accepte le compteur du coffre, ou le coffre remonte à la base. */
+export const acceptBrokerSeq = (seq: number): void => {
+  db.prepare("INSERT INTO broker_state (name, value) VALUES ('seq_floor', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(seq);
+};
+export const raiseBrokerSeq = (seq: number): void => {
+  setSecret("broker.seq", String(seq));
+  if (readCounter("broker.seq") !== seq) throw new Error("courtier: broker.seq non enregistré");
+};
 
 // Rembobinage : tout écart coffre/base est une restauration, y compris l'écart de 1 d'un crash
 // entre l'incrément et la transaction (choix conservateur : un nouvel accord, jamais un doublon).
