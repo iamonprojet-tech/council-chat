@@ -8,7 +8,7 @@ export type Obj = Record<string, JsonValue>;
 export interface TransportResponse { status: number; headers: Record<string, string>; body?: JsonValue }
 export interface KindReadClient { get(path: string): Promise<TransportResponse> } // GET seulement (§4.1)
 export interface KindWriteClient { post(path: string, body: JsonValue): Promise<TransportResponse> }
-export type Revalidation = "compatible" | "effet_deja_observe" | "cible_modifiee" | "inconnu";
+export type Revalidation = "compatible" | "effet_deja_observe" | "cible_modifiee" | "inconnu" | "workflow_non_qualifie";
 export type Presence = { kind: "present_avec_preuve"; ref: Obj; attribution: "notre_tentative" | "tiers" | "indice" }
   | { kind: "absence_observee" } | { kind: "inconnu" };
 export interface TextFinding { level: "refus" | "alerte"; code: string; detail?: string } // §7.3 : refus bloquant, alerte affichée
