@@ -243,6 +243,7 @@ Toute démarche externe est préparée par Claude Code et envoyée par Bibi ou a
 2. « Is the same setup permitted for scheduled tasks run with no human present (overnight), or does the Acceptable Use Policy ("unauthorized automated or non-human means") exclude it on a consumer subscription? »
 3. « Is Grok Build still in beta within the meaning of the Terms ("not for production use") as of October 13, 2026? »
 4. « Is interactive use (the customer drives each session in the application, `grok` unmodified, signed in by the customer) permitted for such a sold application? For unattended use, which automated uses do you consider "authorized"? » *(ajoutée après audit Codex)*
+5. « We would like your written agreement for our customers to use their own Grok subscription inside our application, including for scheduled tasks. Under what conditions would you grant it? » *(ajoutée le 14 octobre 2026, exception d)*
 
 **Moonshot** (canal : non identifié, non vérifié)
 1. « Which agreement governs a European Kimi Code subscriber: the Beijing Moonshot terms served on kimi.com (PRC law) or the NOVASCENT terms served on kimi.ai (Singapore)? »
@@ -250,6 +251,7 @@ Toute démarche externe est préparée par Claude Code et envoyée par Bibi ou a
 3. « Is `kimi -p` triggered manually by a human inside such an application tolerated, as opposed to "scripted batch execution"? »
 4. « On Kimi Platform, how can we obtain a written exclusion of Customer Content from training? Is there a data processing agreement, an EU representative and standard contractual clauses? »
 5. « Is a single `kimi -p` call triggered by a human, which ends after one request, permitted under your terms, as opposed to a step inside an autonomous loop? » *(ajoutée après audit Codex)*
+6. « We would like your written agreement for our customers to use their own Kimi Code subscription inside our application, including for scheduled tasks. Under what conditions would you grant it? » *(ajoutée le 14 octobre 2026, exception d)*
 
 **Zhipu (Z.ai)** (canal : non identifié, non vérifié)
 1. « Does a tool you support (Claude Code, OpenCode, Codex), launched unmodified by a commercial application installed on the subscriber's machine and used for the subscriber's own sessions, remain usage "within officially supported tools", or does it fall under the "other systems" that require a separate written agreement? »
@@ -398,5 +400,7 @@ Parades retenues :
 4. **Réexamen dès leurs réponses** : une réponse défavorable entraîne le retrait du mode concerné dans la version vendue, avec bascule du client vers sa clé API.
 
 **Exception c : un « abonnement boby » incluant des crédits IA est à étudier.** Bibi dit oui à l'étude d'une offre où boby paie les API auprès des fournisseurs et refacture au client un abonnement qui inclut des crédits IA. C'est une étude, pas une décision de lancement : elle porte sur les conditions de revente ou d'intégration de chaque fournisseur (Anthropic : portée de « Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf » pour une offre API intégrée, à qualifier avec les Commercial Terms ; OpenAI Services Agreement 2.2 et 3.1 ; xAI, Google, Mistral, DeepSeek, Z.ai à relire sous cet angle), la marge (plan, §7, principe « boby ne revend jamais d'inférence » à réexaminer), les plafonds de dépense par client et la facturation. Question ajoutée pour le juriste et à chaque fournisseur concerné au moment de l'étude.
+
+**Exception d : Grok et Kimi par abonnement pour l'instance personnelle de Bibi (précision du 14 octobre 2026).** Bibi précise : « Grok et Kimi via abonnement aussi, mais seulement pour moi (l'instance personnelle de Bibi), y compris pour les tâches automatiques. Pour les clients, on fera les demandes directement aux éditeurs (xAI, Moonshot) ; en attendant leur accord écrit, les clients utilisent Grok et Kimi par clé API. » Conséquences : sur la seule instance personnelle de Bibi, l'abonnement Grok et l'abonnement Kimi Code sont utilisables, y compris en automatique (écart à C2, C6 et C7 limité à cette instance, risque assumé par Bibi : AUP xAI et « Don't use Kimi Code for non-interactive automation ») ; pour tous les clients, Grok et Kimi passent par clé API (xAI API, Kimi Platform) jusqu'à l'accord écrit de l'éditeur ; demande d'accord ajoutée aux questions du §6 (xAI 5, Moonshot 6).
 
 **Exigence produit associée (Bibi, 14 octobre 2026).** Connecter une IA, par abonnement ou par clé API, doit prendre **moins de 2 minutes** ; une fois connectée, **elle reste connectée** ; **aucun test n'est obligatoire** pour l'activer ; en cas de problème, la petite IA locale (spec 020) assiste l'utilisateur. Reprise dans `docs/spec/010-ajout-ia-universel.md`.
