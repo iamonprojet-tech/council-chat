@@ -162,8 +162,16 @@ export function App(): React.ReactElement {
   const inSettings = activeNav === "settings";
   useEffect(() => {
     if (authState !== "authed" || inSettings) return;
-    void api.features.list().then((r) => {
-      if (!r.ok) return;
+    // Lecture refusée (plafond de requêtes, réseau) : on réessaie, sinon le
+    // réglage changé dans Réglages ne s'appliquerait qu'au prochain passage.
+    let stopped = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const again = (): void => {
+      if (!stopped) retry = setTimeout(read, 5_000);
+    };
+    const read = (): void => void api.features.list().then((r) => {
+      if (stopped) return;
+      if (!r.ok) return again();
       const day = r.features.some((f) => f.key === "day.screen.enabled" && f.enabled);
       setDayEnabled(day);
       setPacksEnabled(r.features.some((f) => f.key === "packs.enabled" && f.enabled));
@@ -172,7 +180,12 @@ export function App(): React.ReactElement {
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
-    }).catch(() => { /* gate illisible : l'écran reste masqué */ });
+    }).catch(again);
+    read();
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+    };
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
     if (t.nav === "telegram") return;

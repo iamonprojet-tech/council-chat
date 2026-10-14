@@ -445,8 +445,18 @@ describe("interface v2", () => {
       await page.locator(".v2-foot__gear").click();
       await setFeature(page, "ui.v2.enabled", false);
       v2On = false;
+      // Première relecture des réglages rejetée (plafond de requêtes) : l'écran
+      // doit quand même suivre le réglage, par une nouvelle lecture.
+      let rejected = 0;
+      await page.route("**/api/settings/features", (route) => {
+        if (route.request().method() !== "GET" || rejected > 0) return route.continue();
+        rejected += 1;
+        return route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ ok: false, error: "trop de requêtes" }) });
+      });
       await page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
-      await page.waitForSelector(".bclaude--v2", { state: "detached" });
+      // Fenêtre fixe de 60 s côté serveur : la relecture aboutit au plus tard à la suivante.
+      await page.waitForSelector(".bclaude--v2", { state: "detached", timeout: 75_000 });
+      assert.equal(rejected, 1, "la première relecture a bien été rejetée");
       await page.locator(".bclaude__dock textarea").first().waitFor();
       await page.getByRole("button", { name: "Discussions", exact: true }).waitFor();
     } finally {
