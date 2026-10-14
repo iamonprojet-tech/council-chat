@@ -21,7 +21,8 @@ let parentHook: (r: { method: string; path: string }, after: boolean) => void = 
 const transport = fileGithub(file, (r, after) => parentHook(r, after));
 b._setBrokerDepsForTest({ now: () => new Date(clock), masterKey: () => Buffer.alloc(32, 7), read: { get: (path) => transport({ token: "tr", method: "GET", path }) },
   account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }) });
-w.setWorkerDeps({ credential, transport, notify: () => {} });
+// Table des processus : vérifiée par gh_runner.test.ts ; ici, les faux `gh` des autres fichiers lancés en parallèle ne comptent pas.
+w.setWorkerDeps({ credential, transport, notify: () => {}, writeRunning: () => false });
 ep.ensureInstanceId();
 for (const key of ["broker.enabled", "broker.kind.github.pr_comment.enabled"]) setSetting(key, "1");
 

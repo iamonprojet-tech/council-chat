@@ -119,6 +119,21 @@ it("constat Codex P2 : effet déjà observé confirmé seulement si l'autorisati
   assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["revoquee", "refusee", "halt", 0]);
 });
 
+it("constat Codex P1 : le feu vert borne l'âge de la cible relue, pas seulement l'attente du verrou", async () => {
+  let id = await approved(); // cible modifiée pendant une recherche de commentaires de 5 s : jamais de POST sur une cible périmée
+  gh.hook = (r) => { if (r.path.includes("/comments?") && r.path.endsWith("&page=1")) { clock += 5_000; gh.head = "d".repeat(40); } };
+  await w.tick();
+  assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["perimee", "refusee", "cible_modifiee", 0]);
+  id = await approved(); // dernière relecture de la PR lente (5 s) : observation trop ancienne, lectures refaites au tic suivant
+  let prReads = 0;
+  gh.hook = (r) => { if (r.path === "/repos/o/r/pulls/221" && ++prReads === 2) clock += 5_000; };
+  await w.tick();
+  assert.deepEqual([state(id).state, gh.posts], ["reservee", 0]);
+  gh.hook = () => {};
+  await w.tick();
+  assert.deepEqual([state(id).state, gh.posts], ["confirmee", 1]);
+});
+
 it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, réconciliée, jamais rejouée", async () => {
   for (const [reply, effect, st, code] of [[{ status: 422, headers: {} }, "refusee", "echec_sans_effet", "refus_service"],
     [{ status: 502, headers: {} }, "executee", "reconciliee_presente", null], ["jette", "executee", "reconciliee_presente", null]] as const) {
@@ -138,7 +153,7 @@ it("T-HALT-1 et T-DUO-3 : halt, gate coupée, époque, révocation, échéance o
     ["expiree", () => { clock += 16 * 60_000; }, () => {}],
     ["bail", () => { db.prepare("UPDATE broker_executions SET worker_id = 'w2', lease_gen = lease_gen + 1 WHERE state = 'reservee'").run(); }, () => {}]];
   for (const [name, apply, undo] of cases) {
-    for (let k = 0; k < 4; k++) { // /user, dépôt, PR, commentaires
+    for (let k = 0; k < 6; k++) { // /user, dépôt, PR, commentaires, puis relecture finale du dépôt et de la PR
       const id = await approved();
       let seen = 0;
       gh.hook = (r) => { if (r.method === "GET" && seen++ === k) name === "revocation" ? b.revokeEffect(id, "halt") : apply(); };

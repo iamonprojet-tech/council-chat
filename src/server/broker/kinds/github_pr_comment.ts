@@ -55,6 +55,13 @@ async function presence(p: Payload, t: Target, at: Observation, read: KindReadCl
   return first ?? { kind: "inconnu" }; // l'absence exige la liste complète ; un indice lu se conserve
 }
 
+/** Cible relue identique à la cible figée (dépôt, PR ouverte non fusionnée, même tête). */
+async function targetCheck(read: KindReadClient, frozen: Target): Promise<"conforme" | "divergence" | "inconnu"> {
+  const live = await readLive(read, frozen.full_name, frozen.pr_number);
+  if (live === "inconnu") return "inconnu";
+  return live !== "absent" && same(live.t, frozen) && !live.merged ? "conforme" : "divergence";
+}
+
 export const GITHUB_PR_COMMENT: EffectKind<Payload, Target> = {
   id: "github.pr_comment", version: 1, capabilities: ["external_write"], operationClass: "NON_REPLAYABLE", standingRuleEligible: false,
   reads: [new RegExp(`^${R}$`), new RegExp(`^${R}\\/pulls\\/\\d+$`),
@@ -97,9 +104,6 @@ export const GITHUB_PR_COMMENT: EffectKind<Payload, Target> = {
   interpret: (r) => (r.status === 201 && Number.isSafeInteger((r.body as Obj | null)?.id) ? "succes" : r.status === 422 ? "refus_certain" : "incertain"),
   ref: (r) => { const c = r.body as Obj; return { comment_id: c.id, node_id: String(c.node_id), html_url: String(c.html_url) }; },
   presence,
-  async postCheck(_p, frozen, read) {
-    const live = await readLive(read, frozen.full_name, frozen.pr_number);
-    if (live === "inconnu") return "inconnu";
-    return live !== "absent" && same(live.t, frozen) && !live.merged ? "conforme" : "divergence";
-  },
+  postCheck: (_p, frozen, read) => targetCheck(read, frozen),
+  recheck: (_p, frozen, read) => targetCheck(read, frozen), // dépôt et PR seuls : relecture courte avant le feu vert
 };
