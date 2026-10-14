@@ -208,6 +208,8 @@ async function recover(): Promise<void> {
     WHERE x.state = 'incertaine' AND e.status = 'incertaine' AND ${LATEST_SQL}`).all() as unknown as Stuck[];
   for (const x of read === null ? [] : uncertain) {
     const e = loadEffect(x.effect_id), ref = (JSON.parse(x.evidence_json ?? "{}") as { ref?: Obj }).ref;
+    // Arrêt établi AVANT la lecture (constat Codex P2) : un envoi qui aboutit pendant la lecture ne fige jamais une absence.
+    const quiet = stopped(x) && !deps.writeRunning();
     let seen: Presence = { kind: "inconnu" };
     try {
       const kind = kindFor(e.kind), at = { since: x.call_started_at, actor_id: (JSON.parse(e.account_json) as GithubAccount).github_user_id };
@@ -218,7 +220,7 @@ async function recover(): Promise<void> {
       seen.attribution === "tiers" ? "deja_fait_par_un_tiers" : null, { external_ref_json: JSON.stringify(seen.ref) }, false);
     // Constat Codex P2 : l'absence n'est figée que si plus aucun chemin d'envoi de la tentative ne peut aboutir ; sinon nouvel
     // essai au passage suivant, où un succès tardif sera constaté présent.
-    else if (seen.kind === "absence_observee" && stopped(x) && !deps.writeRunning()) {
+    else if (seen.kind === "absence_observee" && quiet) {
       move(x, "incertaine", "reconciliee_absente", "a_trancher", "reponse_perdue", {}, false);
     }
   }
@@ -226,7 +228,8 @@ async function recover(): Promise<void> {
   // qu'aucun effet n'a eu lieu), au chemin d'envoi arrêté (crash après
   // B5a, succès réconcilié, résultat incertain), jamais contrôlée. Lecture seule : aucun POST n'est réémis.
   const unchecked = db.prepare(`SELECT * FROM broker_executions WHERE call_started_at IS NOT NULL AND post_check_json IS NULL
-    AND state IN ('confirmee', 'reconciliee_presente', 'incertaine', 'reconciliee_absente')`).all() as unknown as Stuck[];
+    AND state IN ('confirmee', 'reconciliee_presente', 'incertaine', 'reconciliee_absente', 'appel_parti', 'reponse_recue')`)
+    .all() as unknown as Stuck[]; // appel parti ou réponse reçue : tentative figée par un rembobinage (constat Codex P2)
   // Constat Codex P2 : aussi aucun `gh` d'écriture encore vivant, sinon un POST orphelin aboutirait après un contrôle figé.
   for (const x of read === null || unchecked.length === 0 || deps.writeRunning() ? [] : unchecked.filter(stopped)) {
     const e = loadEffect(x.effect_id);

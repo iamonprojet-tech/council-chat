@@ -18,7 +18,9 @@ const { credential, fileGithub } = await import("./test_worker_child.ts");
 
 let clock = Date.parse("2026-10-14T10:00:00.000Z");
 let parentHook: (r: { method: string; path: string }, after: boolean) => void = () => {};
-const transport = fileGithub(file, (r, after) => parentHook(r, after));
+let afterRead: (r: { method: string; path: string }) => Promise<void> = async () => {}; // après la lecture, avant sa réponse
+const github = fileGithub(file, (r, after) => parentHook(r, after));
+const transport: typeof github = async (r) => { const res = await github(r); await afterRead(r); return res; };
 b._setBrokerDepsForTest({ now: () => new Date(clock), masterKey: () => Buffer.alloc(32, 7), read: { get: (path) => transport({ token: "tr", method: "GET", path }) },
   account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }) });
 // Table des processus : vérifiée par gh_runner.test.ts ; ici, les faux `gh` des autres fichiers lancés en parallèle ne comptent pas.
@@ -247,4 +249,24 @@ it("constat Codex P2 : pid d'un ancien worker réutilisé par ce processus → i
   decide(id);
   await w.tick();
   assert.deepEqual([effect(id), posts()], ["executee", 1]);
+});
+
+it("constat Codex P2 : arrêt établi avant la lecture d'absence ; un succès tardif pendant cette lecture n'est jamais figé absent", async () => {
+  const id = await approved();
+  const { c, done } = await paused("pause_post");
+  clock += 151_000;
+  afterRead = async (r) => { if (r.path.includes("/comments?")) { afterRead = async () => {}; c.kill("SIGCONT"); await done; } };
+  await w.tick(); // absence lue, puis l'ancien worker publie et s'arrête avant la conclusion
+  afterRead = async () => {};
+  await w.tick();
+  assert.deepEqual([execution(id), effect(id), posts()], ["reconciliee_presente", "executee", 1]);
+});
+
+it("constat Codex P2 : rembobinage après un crash post-B5a → contrôle après envoi repris, effet laissé à trancher", async () => {
+  const id = await approved();
+  assert.equal(await exited(child("apres_b5a")), "SIGKILL");
+  ep.nextBrokerSeq();
+  clock += 151_000;
+  await w.tick();
+  assert.deepEqual([execution(id), effect(id), checked(id)], ["reponse_recue", "a_trancher", "conforme"]);
 });
