@@ -379,12 +379,16 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   // Relecture forcée du détail (texte proposé à nouveau sous le même identifiant).
   const [reread, setReread] = useState(0);
 
+  // Seule la dernière relecture lancée écrit la liste : une plus ancienne, arrivée après, ressusciterait une demande tranchée.
+  const generation = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++generation.current;
     try {
       // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
       const [day, qs, broker] = await Promise.all([
         api.day(), api.questions.list({ status: "pending" }), getJson("/api/broker/effects").catch(() => null),
       ]);
+      if (mine !== generation.current) return;
       if (!day.ok) {
         setErr(day.error);
         return;
@@ -395,7 +399,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       setMore(day.to_validate.total - day.to_validate.items.length);
       setErr(null);
     } catch {
-      setErr("serveur injoignable");
+      if (mine === generation.current) setErr("serveur injoignable");
     }
   }, []);
 
