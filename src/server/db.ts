@@ -151,6 +151,8 @@ try { db.exec("ALTER TABLE auth_sessions ADD COLUMN ip TEXT"); } catch { /* déj
 try { db.exec("ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE auth_sessions ADD COLUMN revoked_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked ON auth_sessions(revoked_at)"); } catch { /* déjà là */ }
+// Spec 025 §7.4 : 1 = session née de `POST /api/auth/login` ; une session créée par un script ou un test vaut 0.
+try { db.exec("ALTER TABLE auth_sessions ADD COLUMN interactive INTEGER NOT NULL DEFAULT 0"); } catch { /* déjà là */ }
 
 // --- Archivage de conversation (audit ticket unique 2026-08-10, P1 #21) ----
 // La sidebar n'offrait aucune action : ni renommage, ni retrait. Le renommage
@@ -2112,7 +2114,7 @@ export function pruneClientCommands(): void {
 // ---------------------------------------------------------------------------
 export function createAuthSession(
   ttlSeconds: number,
-  meta: { ip?: string | null; userAgent?: string | null } = {},
+  meta: { ip?: string | null; userAgent?: string | null; interactive?: boolean } = {},
 ): AuthSession {
   const created = now();
   const expires = new Date(Date.now() + ttlSeconds * 1000).toISOString();
@@ -2126,9 +2128,15 @@ export function createAuthSession(
     revoked_at: null,
   };
   db.prepare(
-    "INSERT INTO auth_sessions (id, created_at, expires_at, last_seen_at, ip, user_agent, revoked_at) VALUES (?,?,?,?,?,?,?)",
-  ).run(row.id, row.created_at, row.expires_at, row.last_seen_at, row.ip, row.user_agent, row.revoked_at);
+    "INSERT INTO auth_sessions (id, created_at, expires_at, last_seen_at, ip, user_agent, revoked_at, interactive) VALUES (?,?,?,?,?,?,?,?)",
+  ).run(row.id, row.created_at, row.expires_at, row.last_seen_at, row.ip, row.user_agent, row.revoked_at, meta.interactive ? 1 : 0);
   return row;
+}
+
+/** Spec 025 §7.4 : session active ET née d'une connexion interactive ; seule elle peut décider d'un effet du courtier. */
+export function isInteractiveAuthSession(id: string): boolean {
+  return db.prepare("SELECT 1 FROM auth_sessions WHERE id = ? AND interactive = 1 AND revoked_at IS NULL AND expires_at >= ?")
+    .get(id, now()) !== undefined;
 }
 
 /** Renvoie la session si valide, en rafraîchissant `last_seen_at` (expiration glissante). */

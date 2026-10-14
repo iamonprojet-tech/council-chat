@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
-import { getSetting, isAuthSessionActive } from "../db.ts";
+import { getSetting, isInteractiveAuthSession } from "../db.ts";
 
 export interface BrokerRouteDeps { originAllowed(origin: string | undefined): boolean; sessionId(req: FastifyRequest): string | undefined }
 type Human = { b: typeof import("./broker.ts"); sid: string; user: string; id: string; body: Record<string, unknown> };
@@ -20,7 +20,7 @@ export function registerBrokerRoutes(app: FastifyInstance, deps: BrokerRouteDeps
   const handle = (mutation: boolean, fn: (h: Human) => unknown) => async (req: FastifyRequest, reply: FastifyReply) => {
     if (getSetting("broker.enabled") !== "1") return reply.code(404).send({ ok: false, error: "introuvable" });
     const sid = deps.sessionId(req);
-    if (!sid || !isAuthSessionActive(sid)) return reply.code(401).send({ ok: false, error: "session" });
+    if (!sid || !isInteractiveAuthSession(sid)) return reply.code(403).send({ ok: false, error: "session" }); // ni script ni test
     const origin = req.headers.origin;
     if (mutation && !(typeof origin === "string" && origin !== "" && deps.originAllowed(origin))) {
       return reply.code(403).send({ ok: false, error: "origine" });

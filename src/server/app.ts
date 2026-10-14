@@ -1022,7 +1022,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // AH3 : succès → reset compteur d'échecs pour cette IP.
     loginFailures.recordSuccess(ip ?? "unknown");
     // AH4 : on enregistre IP + user-agent dans la session.
-    const session = createAuthSession(SESSION_TTL, { ip, userAgent: ua });
+    const session = createAuthSession(SESSION_TTL, { ip, userAgent: ua, interactive: true });
     reply.setCookie(SESSION_COOKIE, session.id, {
       ...sessionCookieBaseOpts(),
       maxAge: SESSION_TTL,

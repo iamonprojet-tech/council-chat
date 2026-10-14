@@ -10,6 +10,7 @@ import { after, it } from "node:test";
 const tmp = mkdtempSync(join(tmpdir(), "boby-broker-routes-"));
 Object.assign(process.env, { BOBY_KEYCHAIN_FILE: join(tmp, "vault.json"), BOBY_DB_PATH: join(tmp, "t.sqlite"), BOBY_LOG_DIR: join(tmp, "logs") });
 const { buildApp, SESSION_COOKIE, SESSION_TTL } = await import("../app.ts");
+const { ensureAuthToken } = await import("../auth.ts");
 const { createAuthSession, createConversation, db, insertPushSubscription, setSetting } = await import("../db.ts");
 const { setServerStateForConv } = await import("../mcp/gateway/gateway.ts");
 const { setInstallStatus } = await import("../mcp/gateway/tools_registry.ts");
@@ -19,7 +20,9 @@ const PORT = 9971, ORIGIN = `http://localhost:${PORT}`;
 const { app } = await buildApp({ port: PORT });
 await app.ready();
 after(() => app.close());
-const cookie = `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}`;
+const login = async () => String((await app.inject({ method: "POST", url: "/api/auth/login", payload: { token: ensureAuthToken().token } }))
+  .headers["set-cookie"]).split(";")[0]; // session née de la connexion interactive
+const cookie = await login(), scripted = `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}`; // session de script ou de test
 const [conv, conv2] = [createConversation("c", "direct", null).id, createConversation("c2", "direct", null).id];
 const call = (method: "GET" | "POST", url: string, payload?: object, headers: Record<string, string> = { cookie, origin: ORIGIN }) =>
   app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
@@ -68,16 +71,20 @@ it("contexte chat du serveur par /api/tools/invoke et /api/mcp/gateway/call, jam
     args: { repo: "o/r", pr_number: 221 } })).json().error, "lecture_indisponible");
 });
 
-it("T-API-1, 4 et 6 : sans session → 401 ; décision sans Origin, d'une Origin étrangère ou sans CSRF lié à la session → 403", async () => {
+it("T-API-1, 4 et 6 : sans session → 401, session de script → 403 ; décision sans Origin, d'une Origin étrangère ou sans CSRF lié à la session → 403", async () => {
   const { effect_id } = await propose("Approbation protégée");
-  for (const [method, url] of routes(effect_id)) assert.equal((await call(method, url, {}, { origin: ORIGIN })).statusCode, 401);
+  for (const [method, url] of routes(effect_id)) {
+    assert.equal((await call(method, url, {}, { origin: ORIGIN })).statusCode, 401);
+    const res = await call(method, url, {}, { cookie: scripted, origin: ORIGIN }); // session non née d'une connexion interactive
+    assert.deepEqual([res.statusCode, res.json().error], [403, "session"]);
+  }
   const list = (await call("GET", "/api/broker/effects")).json();
   assert.deepEqual(list.effects.find((e: { id: string }) => e.id === effect_id)?.quoi, "Commenter la PR #221 du dépôt o/r");
   const { effect, csrf } = await open(effect_id);
   assert.deepEqual([effect.apercu.texte, effect.compte, effect.revalidation, effect.empreinte], ["Approbation protégée", "sami", "conforme",
     `${effect.envelope_hash.slice(0, 4)}-${effect.envelope_hash.slice(4, 8)}`.toUpperCase()]);
   const decision = { decision: "approve", shown_envelope_hash: effect.envelope_hash, render_version: 1 };
-  const otherCsrf = (await call("GET", "/api/broker/effects", undefined, { cookie: `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}` })).json().csrf;
+  const otherCsrf = (await call("GET", "/api/broker/effects", undefined, { cookie: await login() })).json().csrf;
   for (const [payload, headers, error] of [[{ ...decision, csrf }, { cookie }, "origine"],
     [{ ...decision, csrf }, { cookie, origin: "https://evil.example" }, "Origin non autorisée"],
     [decision, undefined, "csrf"], [{ ...decision, csrf: otherCsrf }, undefined, "csrf"]] as const) {
