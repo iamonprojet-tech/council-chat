@@ -2,7 +2,7 @@
 // les routes de lecture existantes : `/api/workflows/:id`,
 // `/api/agentic/runs/:id`, `/api/engine/runs/:id`. Rien d'inventé : une
 // réponse illisible donne `null`, une information absente n'est pas affichée.
-import { PHASES, PHASE_LABEL, clean, parisTimeLabel, phaseIndex, type DashTask } from "./dashboard.ts";
+import { PHASES, PHASE_LABEL, clean, parisTimeLabel, phaseIndex, stepIndex, type DashTask } from "./dashboard.ts";
 
 export type StepState = "done" | "current" | "todo" | "failed";
 export interface DetailStep { label: string; state: StepState }
@@ -27,11 +27,12 @@ export function workflowDetail(raw: unknown): TaskDetail | null {
   if (!wf || !Array.isArray(wf.dag) || !Array.isArray(body!.steps)) return null;
   const rows = new Map((body!.steps as StepRow[]).map((r) => [r.step_index, r]));
   const live = wf.status === "running" || wf.status === "paused";
-  const labels = (wf.dag as Array<{ description?: string; tool_id?: string }>).map((d, i) => clean(d.description || d.tool_id, `Étape ${i + 1}`));
-  const steps = labels.map((label, i): DetailStep => {
-    const row = rows.get(i);
+  const dag = wf.dag as Array<{ index?: number; description?: string; tool_id?: string }>;
+  const labels = new Map(dag.map((d, i) => [stepIndex(d, i), clean(d.description || d.tool_id, `Étape ${i + 1}`)]));
+  const steps = [...labels].map(([index, label]): DetailStep => {
+    const row = rows.get(index);
     const state = row ? STEP_STATE[row.status] : undefined;
-    return { label, state: state ?? (live && i === wf.current_step ? "current" : "todo") };
+    return { label, state: state ?? (live && index === wf.current_step ? "current" : "todo") };
   });
   const journal = [...rows.values()]
     .filter((r) => STEP_VERB[r.status])
@@ -42,7 +43,7 @@ export function workflowDetail(raw: unknown): TaskDetail | null {
     .map(({ r, at }): JournalLine => ({
       id: `step-${r.step_index}`,
       time_label: timeLabel(at),
-      text: clean(`${labels[r.step_index] ?? r.tool_id} : ${STEP_VERB[r.status]}${r.error ? `, ${r.error}` : ""}`, ""),
+      text: clean(`${labels.get(r.step_index) ?? r.tool_id} : ${STEP_VERB[r.status]}${r.error ? `, ${r.error}` : ""}`, ""),
       failed: r.status === "failed",
     }));
   return { steps, journal };
@@ -104,5 +105,8 @@ export async function loadTaskDetail(client: DetailClient, task: DashTask): Prom
   return null;
 }
 
-/** « Arrêter » n'existe que là où le serveur a déjà une route d'arrêt : les workflows lancés. */
-export const canStop = (task: DashTask): boolean => task.kind === "workflow" && task.open.nav === "workflows";
+/**
+ * « Arrêter » n'existe que là où l'arrêt agit vraiment : un workflow lancé mais en pause. L'exécuteur
+ * ne relit pas l'annulation entre deux vagues, un workflow en cours continuerait.
+ */
+export const canStop = (task: DashTask): boolean => task.kind === "workflow" && task.open.nav === "workflows" && task.state !== "running";

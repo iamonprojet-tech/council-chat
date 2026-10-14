@@ -159,7 +159,7 @@ export interface MissionInput {
 }
 export interface WorkflowInput {
   id: string; title: string; goal: string; status: string;
-  current_step: number; dag: Array<{ description?: string }>;
+  current_step: number; dag: Array<{ index?: number; description?: string }>;
   cost_usd: number; confirm_id: string | null;
   created_at: string; started_at: string | null;
 }
@@ -214,10 +214,15 @@ const elapsed = (iso: string, now: number): number => {
 /** Le serveur n'écrit jamais `workflows.cost_usd` : 0 veut dire « non suivi », pas « gratuit ». */
 const trackedCost = (usd: number): number | null => (usd > 0 ? usd : null);
 
+/** Index d'une étape du DAG : explicite (les propositions numérotent depuis 1), sinon sa position. */
+export const stepIndex = (d: { index?: number }, i: number): number => (typeof d.index === "number" ? d.index : i);
+/** `current_step` est l'index de la prochaine étape : les étapes d'index inférieur sont faites. */
+const doneSteps = (wf: WorkflowInput): number => wf.dag.filter((d, i) => stepIndex(d, i) < wf.current_step).length;
+
 function workflowStep(wf: WorkflowInput): DashTask["step"] {
   const total = wf.dag.length;
   if (total === 0) return undefined;
-  const done = Math.min(Math.max(0, wf.current_step), total);
+  const done = doneSteps(wf);
   return { label: `étape ${Math.min(done + 1, total)} sur ${total}`, pct: Math.round((done / total) * 100) };
 }
 
@@ -367,7 +372,7 @@ function projectProgress(lc: LifecycleInput | null): DashProject["progress"] {
   const wf = lc?.last_workflow;
   if (wf && wf.dag.length > 0) {
     const total = wf.dag.length;
-    return { done: wf.status === "done" ? total : Math.min(Math.max(0, wf.current_step), total), total };
+    return { done: wf.status === "done" ? total : doneSteps(wf), total };
   }
   const m = lc?.latest_mission;
   if (m?.status === "done") return { done: PHASES.length, total: PHASES.length };
@@ -378,7 +383,7 @@ function projectProgress(lc: LifecycleInput | null): DashProject["progress"] {
 function projectNext(lc: LifecycleInput | null): string | null {
   const wf = lc?.last_workflow;
   if (wf && ACTIVE_WORKFLOW.has(wf.status)) {
-    const step = wf.dag[Math.max(0, wf.current_step)]?.description;
+    const step = wf.dag.find((d, i) => stepIndex(d, i) >= wf.current_step)?.description;
     if (step?.trim()) return clean(step, "");
   }
   return lc?.latest_mission?.status === "awaiting_plan_approval" ? "Plan de mission à valider" : null;
@@ -833,12 +838,14 @@ export function assemble(fast: FastReads, slow: SlowReads, now: number): Dashboa
   if (agentic.some((a) => partial(a, RUNS_LIMIT))) missing.push("agentic");
   if (partial(missionList, RUNS_LIMIT)) missing.push("missions");
   if (partial(workflowList, WORKFLOWS_LIMIT)) missing.push("workflows");
-  if (!routineList || slow.routineRuns.some((r) => r.runs === null)) missing.push("routines");
+  // Au-delà des routines sondées, une exécution en cours peut échapper à la lecture.
+  if (!routineList || routineList.length > ROUTINES_PROBED || slow.routineRuns.some((r) => r.runs === null)) missing.push("routines");
   const readable = [...agentic, missionList, workflowList, routineList].some((s) => s !== null);
   const tasks = readable
     ? {
         items: buildTasks({
-          agentic: agentic.flatMap((a) => a ?? []),
+          // Un run passé en attente entre les deux lectures n'apparaît qu'une fois, dans son dernier état.
+          agentic: [...new Map(agentic.flatMap((a) => a ?? []).map((r) => [r.id, r])).values()],
           missions: missionList,
           workflows: workflowList,
           routines: slow.routineRuns.flatMap(({ routine, runs }) => (runs ? [{ routine, runs }] : [])),

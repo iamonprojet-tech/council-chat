@@ -84,8 +84,10 @@ function seed() {
       (id,user_id,title,goal,dag_json,status,current_step,cost_usd,created_at,started_at) VALUES(?,?,?,?,?,?,?,?,?,?)`);
     wf.run("home-wf-perrin", "bibi", "Poser la crédence", "Poser la crédence",
       dag(["Mesurer le mur", "Commander le carrelage", "Préparer le support", "Poser et jointer"]), "running", 2, 0, at(7 * MIN), at(6 * MIN));
+    // Proposition numérotée depuis 1, en pause : la seule sorte de workflow qu'« Arrêter » arrête vraiment.
     wf.run("home-wf-photos", "bibi", "Ranger les photos du chantier", "Ranger les photos du chantier",
-      dag(["Trier", "Renommer"]), "running", 0, 0, at(3 * MIN), at(3 * MIN));
+      JSON.stringify([{ index: 1, tool_id: "fs.move", args: {}, description: "Trier" }, { index: 2, tool_id: "fs.move", args: {}, description: "Renommer" }]),
+      "paused", 1, 0, at(3 * MIN), at(3 * MIN));
     db.prepare("INSERT INTO project_workflows(project_id,workflow_id,order_index,created_at) VALUES(?,?,?,?)")
       .run("home-p-perrin", "home-wf-perrin", 0, at(7 * MIN));
     const step = db.prepare(`INSERT INTO workflow_steps
@@ -163,11 +165,11 @@ describe("interface v2 : accueil en tableau de bord", () => {
       const filters = page.getByRole("group", { name: "Filtrer les tâches" });
       const shown = () => page.locator(".v2h-run .v2h-run__t b").allTextContents();
       await filters.getByRole("button", { name: /^M’attend/ }).click();
-      assert.deepEqual(await shown(), ["Trier les e-mails du matin"]);
+      assert.deepEqual(await shown(), ["Trier les e-mails du matin", "Ranger les photos du chantier"]);
       assert.equal(await filters.getByRole("button", { name: /^M’attend/ }).getAttribute("aria-pressed"), "true");
       await filters.getByRole("button", { name: /^En cours/ }).click();
       assert.equal((await shown()).includes("Trier les e-mails du matin"), false);
-      assert.equal((await shown()).length, 3);
+      assert.equal((await shown()).length, 2);
       await filters.getByRole("button", { name: /^Tout/ }).click();
       assert.equal((await shown()).length, 4);
 
@@ -189,7 +191,7 @@ describe("interface v2 : accueil en tableau de bord", () => {
     }
   });
 
-  it("panneau de détail : étapes, journal, clavier, arrêt seulement avec confirmation", async () => {
+  it("panneau de détail : étapes, journal, clavier, arrêt d'un workflow en pause seulement, avec confirmation", async () => {
     const { ctx, page } = await openHome();
     try {
       const main = row(page, "Poser la crédence").locator(".v2h-run__main");
@@ -204,13 +206,7 @@ describe("interface v2 : accueil en tableau de bord", () => {
       await panel.locator(".v2h-journal").getByText("Commander le carrelage : terminée").waitFor();
       assert.equal(await panel.getByRole("button", { name: "Ouvrir" }).count(), 0, "les workflows n'ont pas d'écran");
 
-      await panel.getByRole("button", { name: "Arrêter" }).click();
-      const confirm = page.getByRole("alertdialog", { name: "Confirmer l’arrêt" });
-      assert.equal(await confirm.getByRole("button", { name: "Annuler" }).evaluate((el) => el === document.activeElement), true, "focus sur Annuler");
-      await page.keyboard.press("Enter");
-      await confirm.waitFor({ state: "detached" });
-      const wf = await api(page, "GET", "/api/workflows/home-wf-perrin");
-      assert.equal(wf.workflow.status, "running", "rien d'arrêté sans confirmation");
+      assert.equal(await panel.getByRole("button", { name: "Arrêter" }).count(), 0, "un workflow en cours ne s'arrête pas d'ici");
 
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "detached" });
@@ -223,9 +219,18 @@ describe("interface v2 : accueil en tableau de bord", () => {
       assert.equal(await agentic.getByRole("button", { name: "Arrêter" }).count(), 0);
       await agentic.getByRole("button", { name: "Fermer le détail" }).click();
 
-      // Arrêt confirmé d'un workflow sans projet.
+      // Workflow en pause : étapes par index explicite, arrêt confirmé.
       await row(page, "Ranger les photos du chantier").locator(".v2h-run__main").click();
       const photos = page.getByRole("dialog", { name: "Ranger les photos du chantier" });
+      const photoSteps = photos.locator(".v2h-steps li");
+      await photoSteps.first().waitFor();
+      assert.deepEqual(await photoSteps.evaluateAll((els) => els.map((e) => e.dataset.state)), ["current", "todo"]);
+      await photos.getByRole("button", { name: "Arrêter" }).click();
+      const confirm = page.getByRole("alertdialog", { name: "Confirmer l’arrêt" });
+      assert.equal(await confirm.getByRole("button", { name: "Annuler" }).evaluate((el) => el === document.activeElement), true, "focus sur Annuler");
+      await page.keyboard.press("Enter");
+      await confirm.waitFor({ state: "detached" });
+      assert.equal((await api(page, "GET", "/api/workflows/home-wf-photos")).workflow.status, "paused", "rien d'arrêté sans confirmation");
       await photos.getByRole("button", { name: "Arrêter" }).click();
       await page.getByRole("alertdialog").getByRole("button", { name: "Oui, arrêter" }).click();
       await photos.getByText("Workflow arrêté.").waitFor();

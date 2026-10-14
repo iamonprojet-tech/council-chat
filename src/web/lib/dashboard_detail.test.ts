@@ -30,6 +30,16 @@ describe("workflowDetail", () => {
     assert.equal(done?.steps[2]?.state, "todo");
   });
 
+  it("index explicites du DAG (propositions numérotées depuis 1) : états et libellés par index, pas par position", () => {
+    const one = workflowDetail({
+      ok: true,
+      workflow: { status: "running", current_step: 2, dag: [{ index: 1, description: "Trier" }, { index: 2, description: "Renommer" }] },
+      steps: [{ step_index: 1, tool_id: "fs.move", status: "done", error: null, started_at: null, finished_at: "2026-10-14T06:01:00Z" }],
+    });
+    assert.deepEqual(one?.steps, [{ label: "Trier", state: "done" }, { label: "Renommer", state: "current" }]);
+    assert.equal(one?.journal[0]?.text, t("Trier~: terminée"));
+  });
+
   it("journal : étapes commencées, plus récentes d'abord, erreur dite", () => {
     assert.deepEqual(workflowDetail(raw)?.journal, [
       { id: "step-1", time_label: t("8~h~03"), text: t("mail.send~: échouée, refusé"), failed: true },
@@ -128,8 +138,10 @@ describe("chargement et arrêt", () => {
     assert.deepEqual(calls, ["w:w:1", "a:a1", "m:m1"]);
   });
 
-  it("Arrêter : workflows lancés seulement (une proposition se refuse dans Propositions)", () => {
-    assert.equal(canStop(task("workflow", "w1")), true);
+  it("Arrêter : workflows en pause seulement (l'exécuteur ne relit pas l'annulation en cours de route ; une proposition se refuse dans Propositions)", () => {
+    assert.equal(canStop({ ...task("workflow", "w1"), state: "paused" }), true);
+    assert.equal(canStop({ ...task("workflow", "w1"), state: "wait" }), true);
+    assert.equal(canStop(task("workflow", "w1")), false);
     assert.equal(canStop(task("workflow", "w1", "proposals")), false);
     assert.equal(canStop(task("agentic", "a1", "agentic-runs")), false);
     assert.equal(canStop(task("mission", "m1", "engine-runs")), false);

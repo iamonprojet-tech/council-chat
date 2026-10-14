@@ -15,7 +15,7 @@ import type { ServerEvent } from "../lib/types.ts";
 import {
   TASK_FILTERS, assemble, filterCounts, filterTasks, formatDuration, formatMoney, progressLabel, projectTasksLabel,
   PENDING_SLOW, readFast, readSlow, slowWithQuotaUpdate, taskStateLabel, withEnginePhase, withQuotaUpdate,
-  type CreditRow, type DashboardData, type DashProject, type DashTask, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
+  type CreditRow, type DashboardData, type DashProject, type DashTask, type FastReads, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
 } from "../lib/dashboard.ts";
 import { canStop, loadTaskDetail, type TaskDetail } from "../lib/dashboard_detail.ts";
 
@@ -45,25 +45,32 @@ function useDashboard(event: HomeEvent | null): Loaded {
   const reloadRef = useRef<() => void>(() => {});
   useEffect(() => {
     let alive = true;
-    let busy = false;
+    // Gardes séparées : une lecture lente bloquée ne fige pas la relecture des tâches.
+    let fastBusy = false;
+    let slowBusy = false;
+    let fast: FastReads | null = null;
     let tick = 0;
-    const show = (next: DashboardData): void => {
-      last.data = next;
-      if (alive) setData(next);
+    const show = (): void => {
+      if (!fast) return;
+      last.data = assemble(fast, last.slow ?? PENDING_SLOW, Date.now());
+      if (alive) setData(last.data);
+    };
+    const runSlow = async (): Promise<void> => {
+      if (slowBusy) return;
+      slowBusy = true;
+      last.slow = await readSlow(api);
+      last.slowAt = Date.now();
+      slowBusy = false;
+      show();
+      if (alive) setPending(false);
     };
     const run = async (withSlow: boolean): Promise<void> => {
-      if (busy) return;
-      busy = true;
-      const slowRead = withSlow || !last.slow ? readSlow(api) : null;
-      const fast = await readFast(api);
-      show(assemble(fast, last.slow ?? PENDING_SLOW, Date.now()));
-      if (slowRead) {
-        last.slow = await slowRead;
-        last.slowAt = Date.now();
-        show(assemble(fast, last.slow, Date.now()));
-        if (alive) setPending(false);
-      }
-      busy = false;
+      if (withSlow || !last.slow) void runSlow();
+      if (fastBusy) return;
+      fastBusy = true;
+      fast = await readFast(api);
+      fastBusy = false;
+      show();
     };
     reloadRef.current = () => void run(true);
     void run(Date.now() - last.slowAt >= FAST_MS * SLOW_EVERY);

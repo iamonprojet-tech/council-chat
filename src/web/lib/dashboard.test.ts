@@ -309,6 +309,17 @@ describe("filtres", () => {
 
 // --- Projets -----------------------------------------------------------------
 
+describe("index explicites du DAG (propositions numérotées depuis 1)", () => {
+  const wf = workflow({ id: "w1", current_step: 2, dag: [{ index: 1, description: "Trier" }, { index: 2, description: "Renommer" }] });
+  it("tâche : étape 2 sur 2 à moitié, pas 100 %", () => {
+    assert.deepEqual(buildTasks({ workflows: [wf] }, NOW)[0]?.step, { label: "étape 2 sur 2", pct: 50 });
+  });
+  it("projet : 1 sur 2, prochaine étape Renommer", () => {
+    const p = buildProjects([{ id: "p1", name: "P" }], new Map([["p1", { last_workflow: wf, latest_mission: null }]]), []).items[0]!;
+    assert.deepEqual([p.progress, p.next], [{ done: 1, total: 2 }, "Renommer"]);
+  });
+});
+
 describe("buildProjects", () => {
   const steps = (n: number): Array<{ description?: string }> =>
     Array.from({ length: n }, (_, i) => ({ description: i === 6 ? "  Pose le\n12 novembre " : `Étape ${i + 1}` }));
@@ -818,6 +829,22 @@ describe("loadDashboard", () => {
       workflows: async () => ({ ok: true, workflows: full(WORKFLOWS_LIMIT, (i) => workflow({ id: `w${i}`, status: "done" })) }),
     });
     assert.deepEqual((await loadDashboard(client, NOW)).tasks?.missing, ["agentic", "missions", "workflows"]);
+  });
+
+  it("un run passé de running à needs_confirm entre les deux lectures n'apparaît qu'une fois, en attente", async () => {
+    const { client } = fakeClient({
+      agenticRuns: async (q: { status: string }) => ({ ok: true, runs: [agentic({ id: "a1", status: q.status })] }),
+      activeEngineRuns: async () => ({ ok: true, runs: [] }),
+    });
+    const items = (await loadDashboard(client, NOW)).tasks?.items.filter((x) => x.kind === "agentic");
+    assert.deepEqual(items?.map((x) => [x.id, x.state]), [["agentic:a1", "wait"]]);
+  });
+
+  it("plus de routines que de routines sondées : liste marquée incomplète", async () => {
+    const many = Array.from({ length: ROUTINES_PROBED + 1 }, (_, i) => routine({ id: `r${i}` }));
+    const { client } = fakeClient();
+    client.routines.list = async () => ({ ok: true, enabled: true, routines: many });
+    assert.deepEqual((await loadDashboard(client, NOW)).tasks?.missing, ["routines"]);
   });
 
   it("première visite : les tâches s'affichent avant les lectures lentes, sans source marquée manquante", async () => {
