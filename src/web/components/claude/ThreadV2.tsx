@@ -37,32 +37,33 @@ export function ThreadV2({ messages, onFork }: ThreadV2Props): React.ReactElemen
   const turns = groupTurns(messages);
   const lastTurn = turns[turns.length - 1].key;
   // Une nouvelle demande (ou une discussion qu'on ouvre) se lit depuis son
-  // début ; ensuite, le fil ne suit les réponses que si l'on est déjà au fond
-  // (on peut relire plus haut pendant le streaming).
-  // « Au fond » se relève à chaque défilement, donc AVANT qu'un chunk agrandisse
-  // le fil : un gros ajout ne fait pas décrocher le suivi.
-  const seen = useRef<string | null>(null);
+  // début ; ensuite, le fil suit tout ce qui l'agrandit (chunks, fin de
+  // réponse, questions posées) seulement si l'on était déjà au fond : on peut
+  // relire plus haut pendant le streaming. « Au fond » se relève à chaque
+  // défilement, donc AVANT qu'un ajout agrandisse le fil.
   const atBottom = useRef(false);
   useEffect(() => {
     const box = ref.current!.closest(".bclaude__scroll") as HTMLElement;
     const onScroll = (): void => {
       atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
     };
+    const grow = new ResizeObserver(() => {
+      if (atBottom.current) box.scrollTop = box.scrollHeight;
+    });
     box.addEventListener("scroll", onScroll);
-    return () => box.removeEventListener("scroll", onScroll);
+    grow.observe(ref.current!);
+    return () => {
+      box.removeEventListener("scroll", onScroll);
+      grow.disconnect();
+    };
   }, []);
   useEffect(() => {
     const box = ref.current!.closest(".bclaude__scroll") as HTMLElement;
-    if (seen.current !== lastTurn) {
-      seen.current = lastTurn;
-      const all = ref.current!.querySelectorAll<HTMLElement>(".v2-turn");
-      all[all.length - 1].scrollIntoView({ block: "start" });
-      // Un tour court tient dans la fenêtre sans défiler : il est déjà « au fond ».
-      atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-      return;
-    }
-    if (atBottom.current) box.scrollTop = box.scrollHeight;
-  }, [lastTurn, messages.length, last.content.length]);
+    const all = ref.current!.querySelectorAll<HTMLElement>(".v2-turn");
+    all[all.length - 1].scrollIntoView({ block: "start" });
+    // Un tour court tient dans la fenêtre sans défiler : il est déjà « au fond ».
+    atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  }, [lastTurn]);
   return (
     <div className="v2-thread" ref={ref}>
       {turns.map((turn) => (
