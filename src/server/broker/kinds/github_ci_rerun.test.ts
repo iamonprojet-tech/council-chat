@@ -41,7 +41,9 @@ it("T-CI-1 : environnement, secret, permissions d'écriture, pull_request_target
     ["      - uses: ./local-action", "dependance_non_epinglee"], [`    uses: o/r/.github/workflows/d.yml@${PIN}`, "dependance_non_epinglee"],
     ["      - uses: docker://alpine:3", "dependance_non_epinglee"], [`  "env\\u0069ronment": prod`, "syntaxe"], ["x: &a\n  y: *a", "syntaxe"],
     ["k: !!binary eA==", "syntaxe"], ["permissions:\n  contents: >-\n    write", "permissions"], ["    container: vendor/build:latest", "conteneur"],
-    ["    services:\n      db:\n        image: postgres:latest", "conteneur"], ["    needs: test\n    if: always()", "needs"]];
+    ["    services:\n      db:\n        image: postgres:latest", "conteneur"], ["    needs: test\n    if: always()", "needs"],
+    ["      - ? uses # action\n        : actions/checkout@v4", "syntaxe"], ["    ? needs # dépendance\n    : test", "needs"],
+    ["      - name: étape\n        { ? uses : a/b@v1 }", "dependance_non_epinglee"], ["  # ce job uses un cache", "dependance_non_epinglee"]];
   for (const [line, code] of cases) assert.ok(workflowRefusals(`${CLEAN}${line}\n`).includes(code), line);
   assert.deepEqual(workflowRefusals(CLEAN.replace("permissions:\n  contents: read\n", "")), ["permissions"]); // jeton par défaut : refus
   assert.deepEqual(workflowRefusals(`${CLEAN}      - uses: docker://alpine@sha256:${"e".repeat(64)}\n`), []);

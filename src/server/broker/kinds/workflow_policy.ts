@@ -12,15 +12,17 @@ export function workflowRefusals(yaml: string): string[] {
   if (/\bsecrets\b(?!\.GITHUB_TOKEN\b)/i.test(yaml)) out.add("secret"); // y compris `secrets: inherit`
   // Lecture explicite exigée ; le mot `write` refusé partout (scalaires pliés, blocs, flux : aucune forme n'y échappe).
   if (!/^permissions\s*:/m.test(yaml) || /\bwrite\b/i.test(yaml)) out.add("permissions");
-  if (/\b(?:container|services)['"]?\s*:/i.test(yaml)) out.add("conteneur"); // images non figées par le blob du workflow
-  if (/\bneeds['"]?\s*:/i.test(yaml)) out.add("needs"); // jobs indépendants : l'ensemble relancé = exactement les jobs en échec
+  // Mots refusés partout, quelle que soit la forme de la clé : images non figées par le blob, jobs dépendants.
+  if (/\b(?:container|services)\b/i.test(yaml)) out.add("conteneur");
+  if (/\bneeds\b/i.test(yaml)) out.add("needs"); // jobs indépendants : l'ensemble relancé = exactement les jobs en échec
   if (/\bpull_request_target\b/i.test(yaml)) out.add("pull_request_target");
   // Échappements (`\u0065`, ligne coupée entre guillemets), balises, ancres, alias et fusions : clés déguisées, donc refus.
-  if (/\\[xuUN]|"[^"\n]*\\\n|(?:^|[\s:[,{-])(?:[&*][\w-]|![\w!<])|<<\s*:/m.test(yaml)) out.add("syntaxe");
-  for (const m of yaml.matchAll(/\buses['"]?\s*:\s*['"]?([^\s'"#,}\]]*)/g)) {
-    const ref = m[1];
-    if (!(PINNED_IMAGE.test(ref) || (PINNED_ACTION.test(ref) && !ref.includes("/.github/workflows/")))) out.add("dependance_non_epinglee");
-  }
+  // Clés explicites (`? clé`) : la clé et sa valeur peuvent être séparées par un commentaire.
+  if (/\\[xuUN]|"[^"\n]*\\\n|(?:^|[\s:[,{-])(?:[&*][\w-]|![\w!<]|\?(?:[ \t]|$))|<<\s*:/m.test(yaml)) out.add("syntaxe");
+  // Chaque occurrence du mot `uses` doit être une clé simple suivie d'une référence épinglée.
+  const pinned = [...yaml.matchAll(/\buses['"]?[ \t]*:[ \t]*['"]?([^\s'"#,}\]]*)/g)].filter(({ 1: ref }) =>
+    PINNED_IMAGE.test(ref) || (PINNED_ACTION.test(ref) && !ref.includes("/.github/workflows/"))).length;
+  if (pinned !== (yaml.match(/\buses\b/gi)?.length ?? 0)) out.add("dependance_non_epinglee");
   return [...out];
 }
 
