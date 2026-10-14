@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -14,6 +14,8 @@ import {
 import { useUIStore } from "../store/uiStore.ts";
 import { useThrottledValue } from "../hooks/useThrottledValue.ts";
 import { AILogo } from "./AILogo.tsx";
+import { PixelAvatar, PixelAvatarsContext } from "./PixelAvatar.tsx";
+import { lookFor } from "../lib/pixel_avatars.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import { QuestionBanner } from "./QuestionBanner.tsx";
@@ -262,6 +264,7 @@ function MessageBubbleComponent({
   /** Spec 005 — « Repartir d'ici » ; absent = pas de bouton. */
   onFork?: (messageId: string) => void;
 }): React.ReactElement {
+  const look = useContext(PixelAvatarsContext) ? lookFor(m.author_id) : null;
   if (m.role === "system") {
     return (
       <div className="msg msg--system">
@@ -291,6 +294,8 @@ function MessageBubbleComponent({
         <div className="msg__avatar">
           {isUser ? (
             <span className="msg__avatar-letters">Moi</span>
+          ) : look ? (
+            <PixelAvatar look={look} />
           ) : (
             <AILogo id={m.author_id} />
           )}

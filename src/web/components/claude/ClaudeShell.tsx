@@ -16,6 +16,7 @@ import type { NavId } from "../NavDock.tsx";
 import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { ChatThread } from "../ChatThread.tsx";
+import { PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { formatEstimatedUsd } from "../../lib/pricing.ts";
@@ -59,6 +60,8 @@ const CHAT_NAVS = new Set<NavId>(["chats"]);
 
 export interface ClaudeShellProps {
   activeNav: NavId;
+  /** Interface v2 (réglage `ui.v2.enabled`). Éteinte : rendu inchangé. */
+  uiV2?: boolean;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -203,7 +206,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const maxCost = Math.max(0.01, ...usageCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
 
-  const rootClass = `bclaude${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
+  const rootClass = `bclaude${props.uiV2 ? " bclaude--v2" : ""}${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
 
   return (
     <div className={rootClass}>
@@ -454,7 +457,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         rien du tout (P2 #26). Le titre est déjà visible dans le
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
-                    <ChatThread messages={props.messages} onFork={props.onForkMessage} />
+                    <PixelAvatarsContext.Provider value={props.uiV2 === true}>
+                      <ChatThread messages={props.messages} onFork={props.onForkMessage} />
+                    </PixelAvatarsContext.Provider>
                   </>
                 )}
               </div>

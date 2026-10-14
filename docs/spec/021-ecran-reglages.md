@@ -17,7 +17,7 @@ une phrase d'explication, son état, et une confirmation pour celles qui sont à
 ## Non-goals
 
 - Aucune valeur par défaut changée : tout reste OFF tant que Bibi n'allume pas.
-- Pas d'écriture de clé arbitraire : la route ne connaît qu'une liste fermée de 14 clés.
+- Pas d'écriture de clé arbitraire : la route ne connaît qu'une liste fermée de 18 clés.
 - Pas de réglages numériques (seuils du garde-fou, plafonds $, membres du conseil rapide) :
   interrupteurs booléens seulement. `POST /api/settings/guard` et
   `POST /api/cli-hooks/settings` restent en place.
@@ -58,6 +58,10 @@ une phrase d'explication, son état, et une confirmation pour celles qui sont à
 | `engine.telegram.enabled` | Projets depuis Telegram | Essentiel | dépend de `engine.enabled` |
 | `cli_hooks.enabled` | Suivi en direct de Claude Code et Codex | Essentiel | |
 | `workorder.policy.enabled` | Avis de la politique de sécurité | Essentiel | avis écrit dans le journal, ne bloque rien |
+| `day.screen.enabled` | Ma journée | Essentiel | |
+| `packs.enabled` | Packs métier | Essentiel | |
+| `tools.catalog.enabled` | Catalogue d'outils | Essentiel | lecture seule |
+| `ui.v2.enabled` | Nouvelle interface | Essentiel | interface v2, s'applique en quittant Réglages |
 | `engine.enabled` | Mode Projet (plusieurs IA) | Avancé | confirmation |
 | `agentic.loop.enabled` | Mode Agentique | Avancé | confirmation |
 | `autonomy.daemon.enabled` | Surveillance autonome | Avancé | confirmation, redémarrage |

@@ -156,6 +156,8 @@ export function App(): React.ReactElement {
   // relue en quittant Réglages, où elle se bascule.
   const [dayEnabled, setDayEnabled] = useState(false);
   const [packsEnabled, setPacksEnabled] = useState(false);
+  // Interface v2 (réglage `ui.v2.enabled`), relue comme les gates ci-dessus.
+  const [uiV2, setUiV2] = useState(false);
   const inSettings = activeNav === "settings";
   useEffect(() => {
     if (authState !== "authed" || inSettings) return;
@@ -163,6 +165,7 @@ export function App(): React.ReactElement {
       if (!r.ok) return;
       setDayEnabled(r.features.some((f) => f.key === "day.screen.enabled" && f.enabled));
       setPacksEnabled(r.features.some((f) => f.key === "packs.enabled" && f.enabled));
+      setUiV2(r.features.some((f) => f.key === "ui.v2.enabled" && f.enabled));
     }).catch(() => { /* gate illisible : l'écran reste masqué */ });
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
@@ -1412,6 +1415,7 @@ export function App(): React.ReactElement {
       <>
         <ClaudeShell
           activeNav={activeNav}
+          uiV2={uiV2}
           showDay={dayEnabled}
           showPacks={packsEnabled}
           onSelectNav={(id) => setActiveNav(id)}
