@@ -1,0 +1,264 @@
+// Interface v2, écran « À valider » : logique pure. La liste vient de
+// GET /api/day (`to_validate`, type lu dans le préfixe de l'identifiant), le
+// détail des routes existantes de chaque type. Une ligne du tableau des faits
+// n'existe que si l'information existe : rien n'est deviné.
+
+import { formatAge, type DayItem, type DayTarget } from "./my_day.ts";
+import type { HumanQuestion } from "./ask_human.ts";
+
+export type InboxKind = "question" | "agentic_run" | "engine_plan" | "approval" | "workflow" | "broker";
+export type InboxTab = "all" | "actions" | "questions";
+
+export interface InboxItem {
+  /** Identifiant de `/api/day` (`question:<id>`…) ou `broker:<id>`. */
+  key: string;
+  kind: InboxKind;
+  ref: string;
+  title: string;
+  summary: string;
+  at: string;
+  /** Écran qui traite l'élément ; `null` : aucun écran dans le cockpit. */
+  target: DayTarget | null;
+}
+
+export interface Fact {
+  label: string;
+  value: string;
+  detail?: string;
+  tone?: "rev" | "irrev";
+}
+
+const KINDS: ReadonlySet<string> = new Set(["question", "agentic_run", "engine_plan", "approval", "workflow"]);
+
+const SUMMARY: Record<Exclude<InboxKind, "question" | "broker">, string> = {
+  agentic_run: "Run agentique, attend votre accord",
+  engine_plan: "Mission, plan à valider",
+  approval: "Approbation, se décide sur Telegram",
+  workflow: "Proposition, à approuver",
+};
+
+function questionSummary(q: HumanQuestion | undefined): string {
+  if (!q) return "Question";
+  const n = q.options.length;
+  if (n === 0) return "Question, réponse libre";
+  return `Question, ${n} réponse${n > 1 ? "s" : ""} proposée${n > 1 ? "s" : ""}`;
+}
+
+/** Demandes de `/api/day` ; un type inconnu est ignoré plutôt que mal décrit. */
+export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): InboxItem[] {
+  const out: InboxItem[] = [];
+  for (const it of items) {
+    const cut = it.id.indexOf(":");
+    const kind = it.id.slice(0, cut);
+    if (cut < 1 || !KINDS.has(kind)) continue;
+    const ref = it.id.slice(cut + 1);
+    const k = kind as Exclude<InboxKind, "broker">;
+    out.push({
+      key: it.id, kind: k, ref, title: it.title, at: it.at,
+      summary: k === "question" ? questionSummary(questions.find((q) => q.id === ref)) : SUMMARY[k],
+      target: it.target.nav === "telegram" ? null : it.target,
+    });
+  }
+  return out;
+}
+
+/** Plus récentes d'abord, comme `/api/day`. */
+export function mergeItems(a: InboxItem[], b: InboxItem[]): InboxItem[] {
+  return [...a, ...b].sort((x, y) => y.at.localeCompare(x.at));
+}
+
+export function tabCounts(items: InboxItem[]): Record<InboxTab, number> {
+  const questions = items.filter((i) => i.kind === "question").length;
+  return { all: items.length, actions: items.length - questions, questions };
+}
+
+export function inTab(items: InboxItem[], tab: InboxTab): InboxItem[] {
+  if (tab === "all") return items;
+  return items.filter((i) => (i.kind === "question") === (tab === "questions"));
+}
+
+/** Âge court de la liste : « 12 min », « 1 h ». */
+export function shortAge(at: string, now: Date): string {
+  return formatAge(at, now).replace(/^il y a /, "");
+}
+
+/** Élément à montrer après une décision : celui qui prend la place, sinon le précédent. */
+export function nextKey(items: InboxItem[], removed: string): string | null {
+  const i = items.findIndex((it) => it.key === removed);
+  const rest = items.filter((it) => it.key !== removed);
+  if (rest.length === 0) return null;
+  return rest[Math.min(Math.max(i, 0), rest.length - 1)].key;
+}
+
+/** « Oui, supprimable ; les notifications restent » → valeur, précision et ton. */
+export function reversibleFact(text: string): Fact {
+  const m = /\s*[;:]\s+/.exec(text);
+  const value = m ? text.slice(0, m.index) : text;
+  const rest = m ? text.slice(m.index + m[0].length) : "";
+  const tone = /^oui/i.test(value) ? "rev" : /^non/i.test(value) ? "irrev" : undefined;
+  const fact: Fact = { label: "Réversible", value };
+  if (rest) fact.detail = rest.charAt(0).toUpperCase() + rest.slice(1);
+  if (tone) fact.tone = tone;
+  return fact;
+}
+
+const usd = (n: number): string => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+
+// ── Détails lus sur les routes existantes, validés avant usage ──────────────
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+export interface AgenticRun {
+  id: string;
+  goal: string;
+  model: string | null;
+  pending_tool_id: string | null;
+  confirm_id: string | null;
+  created_at: string;
+}
+
+export interface PendingTool {
+  id: string;
+  tool_id: string;
+  args_json: string;
+  risk_level: string;
+  reason: string;
+  estimated_cost: string | null;
+  expires_at: string;
+}
+
+export interface EngineRun {
+  id: string;
+  goal: string;
+  project_id: string | null;
+  project_name: string | null;
+  access_mode: string;
+  confirm_id: string | null;
+  plan_preview: string | null;
+  planned_by_council: boolean | null;
+  legacy_plan_upgrade_available: boolean;
+  created_at: string;
+}
+
+export interface WorkflowStep {
+  tool_id: string;
+  description: string | null;
+}
+
+export interface Workflow {
+  id: string;
+  title: string;
+  goal: string;
+  cost_usd: number;
+  created_at: string;
+  expires_at: string | null;
+  payload_sha256: string | null;
+  steps: WorkflowStep[];
+}
+
+export function parseAgenticRun(j: unknown): AgenticRun | null {
+  const r = isObj(j) && j.ok === true ? j.run : null;
+  if (!isObj(r) || !str(r.id) || typeof r.goal !== "string" || !str(r.created_at)) return null;
+  return {
+    id: r.id as string, goal: r.goal, model: str(r.model), pending_tool_id: str(r.pending_tool_id),
+    confirm_id: str(r.confirm_id), created_at: r.created_at as string,
+  };
+}
+
+/** Confirmation en attente du run (`/api/tools/pending`), par son identifiant. */
+export function findPendingTool(j: unknown, confirmId: string | null): PendingTool | null {
+  const list = isObj(j) && Array.isArray(j.pending) ? j.pending : [];
+  const p = list.find((x: unknown) => isObj(x) && x.id === confirmId);
+  if (!isObj(p) || !str(p.tool_id) || typeof p.args_json !== "string") return null;
+  return {
+    id: p.id as string, tool_id: p.tool_id as string, args_json: p.args_json, risk_level: str(p.risk_level) ?? "",
+    reason: str(p.reason) ?? "", estimated_cost: str(p.estimated_cost), expires_at: str(p.expires_at) ?? "",
+  };
+}
+
+export function parseEngineRun(j: unknown): EngineRun | null {
+  const r = isObj(j) ? j.run : null;
+  if (!isObj(r) || !str(r.id) || typeof r.goal !== "string" || !str(r.created_at)) return null;
+  return {
+    id: r.id as string, goal: r.goal, project_id: str(r.project_id), project_name: str(r.project_name),
+    access_mode: str(r.access_mode) ?? "", confirm_id: str(r.confirm_id), plan_preview: str(r.plan_preview) || null,
+    planned_by_council: typeof r.planned_by_council === "boolean" ? r.planned_by_council : null,
+    legacy_plan_upgrade_available: r.legacy_plan_upgrade_available === true, created_at: r.created_at as string,
+  };
+}
+
+export function parseWorkflow(j: unknown): Workflow | null {
+  const w = isObj(j) && j.ok === true ? j.workflow : null;
+  if (!isObj(w) || !str(w.id) || typeof w.title !== "string" || !str(w.created_at)) return null;
+  const dag = Array.isArray(w.dag) ? w.dag : [];
+  return {
+    id: w.id as string, title: w.title, goal: str(w.goal) ?? "", created_at: w.created_at as string,
+    cost_usd: typeof w.cost_usd === "number" && Number.isFinite(w.cost_usd) ? w.cost_usd : 0,
+    expires_at: str(w.expires_at), payload_sha256: str(w.payload_sha256),
+    steps: dag.filter(isObj).map((s) => ({ tool_id: str(s.tool_id) ?? "", description: str(s.description) || null })),
+  };
+}
+
+// ── Tableau des faits par type ──────────────────────────────────────────────
+
+export function agenticFacts(run: AgenticRun, pending: PendingTool | null): Fact[] {
+  const facts: Fact[] = [];
+  const tool = pending ? pending.tool_id : run.pending_tool_id;
+  if (tool) {
+    const what: Fact = { label: "Ce qui va se passer", value: `Appeler l’outil ${tool}, puis reprendre le run` };
+    if (pending && pending.reason) what.detail = pending.reason;
+    facts.push(what);
+  }
+  if (pending && pending.estimated_cost) facts.push({ label: "Coût", value: pending.estimated_cost, detail: "estimation" });
+  return facts;
+}
+
+export function engineFacts(run: EngineRun): Fact[] {
+  const target = run.project_id ? run.project_name ?? "le projet existant" : "un nouveau projet créé automatiquement";
+  const what: Fact = { label: "Ce qui va se passer", value: `Exécuter le plan ci-dessous sur ${target}` };
+  if (run.access_mode === "READ_ONLY") what.detail = "Lecture seule";
+  else if (run.access_mode === "WRITE") what.detail = "Écriture autorisée";
+  return [what];
+}
+
+export function workflowFacts(wf: Workflow): Fact[] {
+  const n = wf.steps.length;
+  const facts: Fact[] = [];
+  if (wf.goal) facts.push({ label: "Ce qui va se passer", value: wf.goal, detail: `${n} étape${n > 1 ? "s" : ""}` });
+  facts.push({ label: "Coût", value: `${usd(wf.cost_usd)} dépensés jusqu’ici`, detail: "Aucune estimation de la suite n’est fournie" });
+  return facts;
+}
+
+/** Corps de la décision d'un plan : la confirmation affichée, jamais une autre. */
+export function planDecisionBody(run: EngineRun, decision: "approved" | "denied"): { decision: string; confirm_id: string | null } {
+  return { decision, confirm_id: run.confirm_id };
+}
+
+/** Un plan illisible bloque l'approbation, sauf plan historique à sécuriser. */
+export function planApprovable(run: EngineRun): boolean {
+  return run.plan_preview !== null || run.legacy_plan_upgrade_available;
+}
+
+/** Échéance d'une demande : « Valable jusqu’au 14 octobre à 18:05 » ; rien si la date est illisible. */
+export function validUntil(iso: string | null): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t);
+  return `Valable jusqu’au ${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })} à ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+const RISK: Record<string, string> = { low: "faible", medium: "moyen", high: "élevé" };
+
+export function riskLabel(level: string): string {
+  return RISK[level] ?? level;
+}
+
+/** Arguments d'outil lisibles ; un texte qui n'est pas du JSON est montré tel quel. */
+export function prettyArgs(json: string): string {
+  try {
+    return JSON.stringify(JSON.parse(json), null, 2);
+  } catch {
+    return json;
+  }
+}

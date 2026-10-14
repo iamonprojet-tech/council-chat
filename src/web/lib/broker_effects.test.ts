@@ -1,0 +1,73 @@
+import { strict as assert } from "node:assert";
+import { describe, it } from "node:test";
+import {
+  brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, parseBrokerEffect, type BrokerEffect,
+} from "./broker_effects.ts";
+
+const APERCU = {
+  quoi: "Commenter la PR #412 du dépôt vallaud/facturation-api", depot: "vallaud/facturation-api", visibilite: "private", public: false,
+  notifies: ["auteur de la PR", "abonnés de la PR", 3], combien: "1 commentaire, 230 caractères",
+  reversible: "Oui, supprimable ; les notifications déjà envoyées restent", cout: "0 €", texte: "Le cache n’expire jamais.",
+  alertes: [{ level: "alerte", code: "mention", detail: "@mbertin" }, { level: "alerte", code: "depot_public" }, { detail: "sans code" }, "x"],
+};
+const EFFECT = {
+  ok: true, csrf: "c".repeat(64),
+  effect: {
+    id: "e1", kind: "github_pr_comment", status: "proposee", status_reason: null, simulation: false, created_at: "2026-10-14T09:00:00Z",
+    expires_at: "2026-10-14T21:00:00Z", render_version: 1, envelope_hash: "abcd1234", compte: "nadia", empreinte: "ABCD-1234", apercu: APERCU,
+  },
+};
+
+describe("broker_effects (adaptateur du courtier)", () => {
+  it("liste : seules les propositions vivantes, titre recalculé ou neutre", () => {
+    const items = brokerItems({ ok: true, effects: [
+      { id: "e1", status: "proposee", created_at: "2026-10-14T09:00:00Z", quoi: "Commenter la PR #412", simulation: false },
+      { id: "e2", status: "proposee", created_at: "2026-10-14T08:00:00Z", quoi: null, simulation: true },
+      { id: "e3", status: "approuvee", created_at: "2026-10-14T08:00:00Z", quoi: "déjà approuvée" },
+      { id: "e4", status: "proposee" }, null,
+    ] });
+    assert.deepEqual(items, [
+      { key: "broker:e1", kind: "broker", ref: "e1", title: "Commenter la PR #412", summary: "Action externe, proposée", at: "2026-10-14T09:00:00Z", target: null },
+      { key: "broker:e2", kind: "broker", ref: "e2", title: "Action externe", summary: "Action externe, simulation", at: "2026-10-14T08:00:00Z", target: null },
+    ]);
+    assert.deepEqual(brokerItems({ ok: false, error: "introuvable" }), []);
+    assert.deepEqual(brokerItems(null), []);
+  });
+
+  it("détail : réponse validée, faits présents seulement, corps de décision B2", () => {
+    assert.equal(parseBrokerEffect({ ok: true, effect: EFFECT.effect }), null, "sans jeton CSRF");
+    assert.equal(parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, render_version: "1" } }), null);
+    assert.equal(parseBrokerEffect({ ok: false }), null);
+    const e = parseBrokerEffect(EFFECT) as BrokerEffect;
+    assert.deepEqual(e.notifies, ["auteur de la PR", "abonnés de la PR"]);
+    assert.deepEqual(e.alertes, [{ code: "mention", detail: "@mbertin" }, { code: "depot_public", detail: null }]);
+    assert.deepEqual(brokerFacts(e), [
+      { label: "Ce qui va se passer", value: APERCU.quoi },
+      { label: "Destinataire", value: "vallaud/facturation-api", detail: "Visibilité : private. Notifie : auteur de la PR, abonnés de la PR" },
+      { label: "Concerné", value: "1 commentaire, 230 caractères" },
+      { label: "Réversible", value: "Oui, supprimable", detail: "Les notifications déjà envoyées restent", tone: "rev" },
+      { label: "Coût", value: "0 €" },
+    ]);
+    assert.deepEqual(brokerDecisionBody(e, "denied"), { decision: "denied", shown_envelope_hash: "abcd1234", render_version: 1, csrf: "c".repeat(64) });
+    assert.equal(brokerDecidable(e), true);
+    assert.equal(brokerEditable(e), true);
+  });
+
+  it("relance de CI : aucun texte, rien à modifier ; périmée, plus rien à décider", () => {
+    const rerun = parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, status: "perimee", compte: null, empreinte: null, expires_at: null,
+      apercu: { quoi: "Relancer", depot: "d", combien: "2 jobs", reversible: "Non : ne se défait pas", cout: "inconnu" } } }) as BrokerEffect;
+    assert.equal(rerun.texte, null);
+    assert.deepEqual(rerun.alertes, []);
+    assert.equal(brokerDecidable(rerun), false);
+    assert.equal(brokerEditable(rerun), false);
+    assert.equal(brokerEditable({ ...rerun, status: "proposee" }), false);
+    assert.deepEqual(brokerFacts(rerun)[1], { label: "Destinataire", value: "d" });
+    assert.deepEqual(brokerFacts(parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, apercu: "x" } }) as BrokerEffect), []);
+  });
+
+  it("refus du serveur en clair", () => {
+    assert.equal(brokerError({ ok: false, error: "conflit" }, 409), "La proposition a changé, relisez-la.");
+    assert.equal(brokerError({ ok: false, error: "halt" }, 409), "Refusé : halt");
+    assert.equal(brokerError(null, 502), "Refusé (HTTP 502)");
+  });
+});
