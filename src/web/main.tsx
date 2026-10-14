@@ -5,6 +5,7 @@ import BobyClaudeThemeV2 from "./components/theme-v2/BobyClaudeThemeV2.tsx";
 import "./styles.css";
 import "./styles/cockpit.css";
 import "./styles/claude.css";
+import "./styles/v2.css";
 import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
 
 // Route minimaliste via hash : pas de react-router, on regarde juste
