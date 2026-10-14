@@ -392,6 +392,7 @@ describe("buildProjects", () => {
     assert.equal(projectTasksLabel({ ...base, running: 2 }), "2 en cours");
     assert.equal(projectTasksLabel({ ...base, waiting: 1 }), "1 vous attend");
     assert.equal(projectTasksLabel({ ...base, running: 1, waiting: 3 }), "1 en cours, 3 vous attendent");
+    assert.equal(projectTasksLabel({ ...base, running: null, waiting: null }), "tâches non lues");
     assert.equal(spentLabel(null), "non suivi");
     assert.equal(spentLabel(0.42), t("0,42~$"));
     assert.equal(lastMissionLabel(null), null);
@@ -800,7 +801,8 @@ describe("loadDashboard", () => {
     client.routines.list = boom;
     const data = await loadDashboard(client, NOW);
     assert.equal(data.tasks, null);
-    assert.deepEqual(data.projects?.items.map((p) => [p.id, p.running, p.waiting]), [["p1", 0, 0], ["p2", 0, 0]]);
+    assert.deepEqual(data.projects?.items.map((p) => [p.id, p.running, p.waiting]), [["p1", null, null], ["p2", null, null]]);
+    assert.equal(projectTasksLabel(data.projects!.items[0]!), "tâches non lues");
     assert.equal(data.routines_today, null);
   });
 
@@ -829,6 +831,24 @@ describe("loadDashboard", () => {
       workflows: async () => ({ ok: true, workflows: full(WORKFLOWS_LIMIT, (i) => workflow({ id: `w${i}`, status: "done" })) }),
     });
     assert.deepEqual((await loadDashboard(client, NOW)).tasks?.missing, ["agentic", "missions", "workflows"]);
+  });
+
+  it("source de tâches incomplète : compteurs des projets inconnus ; seules les routines manquent : comptés (une routine n'a pas de projet)", async () => {
+    const partialMissions = fakeClient({ activeEngineRuns: async () => ({ error: "x" }) });
+    assert.deepEqual((await loadDashboard(partialMissions.client, NOW)).projects?.items.map((p) => p.running), [null, null]);
+    const { client } = fakeClient();
+    client.routines.runs = async () => { throw new Error("x"); };
+    const data = await loadDashboard(client, NOW);
+    assert.deepEqual(data.tasks?.missing, ["routines"]);
+    assert.deepEqual(data.projects?.items.map((p) => p.running), [2, 0]);
+  });
+
+  it("lecture lente bloquée : abandonnée après le délai, sa section vaut null, les autres arrivent", async () => {
+    const { client } = fakeClient({ day: () => new Promise<unknown>(() => {}) });
+    client.day = () => new Promise<unknown>(() => {});
+    const slow = await readSlow(client, 20);
+    assert.equal(slow.day, null);
+    assert.ok(slow.quotas);
   });
 
   it("un run passé de running à needs_confirm entre les deux lectures n'apparaît qu'une fois, en attente", async () => {

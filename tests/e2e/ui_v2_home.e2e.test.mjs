@@ -332,6 +332,35 @@ describe("interface v2 : accueil en tableau de bord", () => {
     }
   });
 
+  it("échecs : source des tâches illisible, la tâche ouverte n'est pas dite terminée ; création refusée, la demande reste dans la barre", async () => {
+    const { ctx, page } = await openHome();
+    try {
+      await row(page, "Poser la crédence").locator(".v2h-run__main").click();
+      const panel = page.getByRole("dialog", { name: "Poser la crédence" });
+      await panel.locator(".v2h-steps li").first().waitFor();
+      await page.route(/\/api\/workflows\?limit=/, (route) => route.fulfill({ status: 500, json: { ok: false, error: "panne" } }));
+      await page.locator(".v2h-note", { hasText: /workflows/ }).waitFor({ timeout: 15_000 });
+      assert.equal(await panel.getByText("Cette tâche n’est plus en cours.").count(), 0);
+      await page.unroute(/\/api\/workflows\?limit=/);
+      await panel.getByRole("button", { name: "Fermer le détail" }).click();
+
+      await page.route("**/api/conversations", (route) =>
+        route.request().method() === "POST" ? route.abort("connectionfailed") : route.fallback());
+      const ask = page.getByRole("textbox", { name: "Nouvelle demande" });
+      await ask.fill("Relancer M. Lefèvre");
+      await ask.press("Enter");
+      await page.waitForTimeout(1_000);
+      assert.equal(await ask.inputValue(), "Relancer M. Lefèvre", "la demande n'est pas perdue");
+      await page.unroute("**/api/conversations");
+      await page.locator(".v2-side").getByRole("button", { name: /^Nouvelle demande/ }).click();
+      await page.locator(".bclaude__dock textarea").first().waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator(".bclaude__dock textarea").first().inputValue(), "", "aucun ancien brouillon injecté");
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("interface actuelle forcée (?ui=legacy), réglage allumé : on reste sur les discussions", async () => {
     const { ctx, page } = await harness.newPage({ path: "/?ui=legacy", readySelector: ".cc-shell" });
     try {

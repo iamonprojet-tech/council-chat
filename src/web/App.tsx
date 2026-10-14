@@ -208,9 +208,12 @@ export function App(): React.ReactElement {
   };
   // Accueil v2 : la demande saisie attend dans le composer de la nouvelle conversation.
   const [composerDraft, setComposerDraft] = useState<string | null>(null);
-  const askFromHome = (text: string): void => {
+  const askFromHome = async (text: string): Promise<boolean> => {
     setComposerDraft(text);
-    void handleCreateConversation();
+    const ok = await handleCreateConversation();
+    // Création refusée : le brouillon ne doit pas resurgir dans la prochaine conversation.
+    if (!ok) setComposerDraft(null);
+    return ok;
   };
   const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
   // Incrémenté pour redonner le focus au composer (création de conversation).
@@ -395,7 +398,7 @@ export function App(): React.ReactElement {
     }
   };
 
-  const handleCreateConversation = async (): Promise<void> => {
+  const handleCreateConversation = async (): Promise<boolean> => {
     // Heure EN TÊTE : le titre est ellipsé dans la sidebar, un suffixe (HH:MM)
     // rendait toutes les nouvelles conversations visuellement identiques.
     const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -420,9 +423,11 @@ export function App(): React.ReactElement {
       }
       await reloadConversations();
       setComposerFocusSignal((n) => n + 1);
+      return true;
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
+      return false;
     }
   };
 

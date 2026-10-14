@@ -346,8 +346,9 @@ export interface DashProject {
   name: string;
   /** null : avancement inconnu (ni workflow ni mission lisible). */
   progress: { done: number; total: number } | null;
-  running: number;
-  waiting: number;
+  /** null : tâches non lues (source illisible ou incomplète), pas « aucune ». */
+  running: number | null;
+  waiting: number | null;
   next: string | null;
   /** Coût du workflow du projet quand le serveur le suit ; null sinon (missions et discussions non ventilées). */
   spent_usd: number | null;
@@ -392,19 +393,19 @@ function projectNext(lc: LifecycleInput | null): string | null {
 export function buildProjects(
   projects: readonly ProjectInput[],
   lifecycles: ReadonlyMap<string, LifecycleInput | null>,
-  tasks: readonly DashTask[],
+  tasks: readonly DashTask[] | null,
   limit = PROJECTS_LIMIT,
 ): { items: DashProject[]; total: number } {
   const items = projects.slice(0, limit).map((p): DashProject => {
     const lc = lifecycles.get(p.id) ?? null;
-    const mine = tasks.filter((t) => t.project_id === p.id);
+    const mine = tasks ? tasks.filter((t) => t.project_id === p.id) : null;
     const wf = lc?.last_workflow;
     return {
       id: p.id,
       name: clean(p.name, "Projet"),
       progress: projectProgress(lc),
-      running: mine.filter((t) => !needsYou(t.state)).length,
-      waiting: mine.filter((t) => needsYou(t.state)).length,
+      running: mine ? mine.filter((t) => !needsYou(t.state)).length : null,
+      waiting: mine ? mine.filter((t) => needsYou(t.state)).length : null,
       next: projectNext(lc),
       spent_usd: wf && !lc?.latest_mission ? trackedCost(wf.cost_usd) : null,
       last_mission: lastMissionLabel(lc),
@@ -417,6 +418,7 @@ export const progressLabel = (p: DashProject): string =>
   p.progress ? `${formatNumber(p.progress.done)} sur ${formatNumber(p.progress.total)}` : "avancement inconnu";
 
 export function projectTasksLabel(p: DashProject): string {
+  if (p.running === null || p.waiting === null) return "tâches non lues";
   const parts = [
     p.running > 0 ? `${formatNumber(p.running)} en cours` : "",
     p.waiting > 0 ? plural(p.waiting, "vous attend", "vous attendent") : "",
@@ -757,6 +759,13 @@ function listOf<T>(resp: unknown, key: string): T[] | null {
 }
 
 const settle = (p: Promise<unknown>): Promise<unknown> => p.catch(() => null);
+/** Délai d'une lecture lente : certaines routes n'en ont pas côté client, une lecture bloquée ne doit pas figer l'accueil. */
+export const SLOW_TIMEOUT_MS = 15_000;
+const settleWithin = (p: Promise<unknown>, ms: number): Promise<unknown> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+  return Promise.race([settle(p), late]).finally(() => clearTimeout(timer));
+};
 
 /** Lectures rapides (les tâches), relues toutes les 8 s. */
 export interface FastReads { running: unknown; confirm: unknown; missions: unknown; workflows: unknown }
@@ -785,7 +794,8 @@ const routineListOf = (routines: unknown): Routine[] | null =>
   isObj(routines) && routines.ok === true ? listOf<Routine>(routines, "routines") : null;
 
 /** Deux vagues : listes, puis exécutions des routines et état des projets affichés. */
-export async function readSlow(client: DashboardClient): Promise<SlowReads> {
+export async function readSlow(client: DashboardClient, timeoutMs = SLOW_TIMEOUT_MS): Promise<SlowReads> {
+  const settle = (p: Promise<unknown>): Promise<unknown> => settleWithin(p, timeoutMs);
   const [routines, projects, quotas, day, costs] = await Promise.all([
     settle(client.routines.list()),
     settle(client.listProjects("active")),
@@ -859,7 +869,10 @@ export function assemble(fast: FastReads, slow: SlowReads, now: number): Dashboa
   const day = isObj(slow.day) && slow.day.ok === true ? (slow.day as unknown as Day) : null;
   return {
     tasks,
-    projects: projectList ? buildProjects(projectList, slow.lifecycles, tasks?.items ?? []) : null,
+    // Compteurs des projets seulement sur une liste complète ; une routine n'a pas de projet.
+    projects: projectList
+      ? buildProjects(projectList, slow.lifecycles, tasks && tasks.missing.every((m) => m === "routines") ? tasks.items : null)
+      : null,
     credits: q ? { quotas: q, rows: creditRows(q, now), summary: creditSummary(q, now) } : null,
     to_validate: day ? day.to_validate.total : null,
     night: day ? finishedOvernight(day, now) : null,

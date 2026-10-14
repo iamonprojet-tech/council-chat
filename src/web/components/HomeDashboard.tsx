@@ -26,11 +26,15 @@ export const FAST_MS = 8_000;
 const SLOW_EVERY = 8;
 
 const KIND_LABEL: Record<DashTask["kind"], string> = { agentic: "Run agentique", mission: "Mission", workflow: "Workflow", routine: "Routine" };
+const SOURCE_OF: Record<DashTask["kind"], TaskSourceId> = { agentic: "agentic", mission: "missions", workflow: "workflows", routine: "routines" };
 const SOURCE_LABEL: Record<TaskSourceId, string> = { agentic: "runs agentiques", missions: "missions", workflows: "workflows", routines: "routines" };
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n > 1 ? many : one}`;
 
 interface Loaded { data: DashboardData | null; pending: boolean; reload: () => void }
+
+/** Dernier événement appliqué : un remontage de l'accueil ne rejoue pas un événement déjà consommé. */
+let applied: HomeEvent | null = null;
 
 /** Dernière lecture, gardée d'une visite de l'accueil à l'autre : retour sans écran de chargement, lectures lentes pas refaites. */
 const last: { data: DashboardData | null; slow: SlowReads | null; slowAt: number } = { data: null, slow: null, slowAt: 0 };
@@ -84,7 +88,8 @@ function useDashboard(event: HomeEvent | null): Loaded {
     };
   }, []);
   useEffect(() => {
-    if (!event) return;
+    if (!event || event === applied) return;
+    applied = event;
     if (event.type === "engine.phase") {
       setData((d) => (d ? withEnginePhase(d, event) : d));
       return;
@@ -99,7 +104,7 @@ function useDashboard(event: HomeEvent | null): Loaded {
 export interface HomeDashboardProps {
   event: HomeEvent | null;
   /** Ouvre une nouvelle conversation, le texte saisi prêt à envoyer. */
-  onAsk: (text: string) => void;
+  onAsk: (text: string) => Promise<boolean>;
   onNav: (nav: NavId) => void;
   onOpenTask: (nav: NavId, conversationId: string | undefined) => void;
   onOpenDay: (target: DayTarget) => void;
@@ -123,6 +128,8 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
   };
   const tasks = data && data.tasks ? data.tasks.items : [];
   const live = selected ? tasks.find((t) => t.id === selected.id) : undefined;
+  // Absente d'une source illisible : état inconnu, pas « terminée ».
+  const gone = !!selected && !live && !!data && !!data.tasks && !data.tasks.missing.includes(SOURCE_OF[selected.kind]);
 
   return (
     <PixelAvatarsContext.Provider value={true}>
@@ -159,7 +166,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
         {selected && (
           <TaskPanel
             task={live ?? selected}
-            gone={!live}
+            gone={gone}
             tick={data}
             onClose={close}
             onOpen={(t) => props.onOpenTask(t.open.nav as NavId, t.open.conversation_id)}
@@ -173,13 +180,13 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
 
 // --- Haut : nouvelle demande, demandes en attente ---------------------------------
 
-function AskBar({ onAsk }: { onAsk: (text: string) => void }): React.ReactElement {
+function AskBar({ onAsk }: { onAsk: (text: string) => Promise<boolean> }): React.ReactElement {
   const [text, setText] = useState("");
   const submit = (e: FormEvent): void => {
     e.preventDefault();
     if (!text.trim()) return;
-    onAsk(text.trim());
-    setText("");
+    // Création refusée : la demande reste dans la barre pour être relancée.
+    void onAsk(text.trim()).then((ok) => { if (ok) setText(""); });
   };
   return (
     <form className="v2h-ask" onSubmit={submit} role="search" aria-label="Nouvelle demande">
@@ -340,7 +347,7 @@ function ProjectRow({ project: p, tasks, open, onToggle, onSelect }: ProjectRowP
           {pct !== null && <Gauge pct={pct} tone={pct === 100 ? "done" : "plain"} />}
           <span className="num">{progressLabel(p)}</span>
         </span>
-        <span className={p.waiting > 0 ? "v2h-proj__wait" : undefined}>{projectTasksLabel(p)}</span>
+        <span className={(p.waiting ?? 0) > 0 ? "v2h-proj__wait" : undefined}>{projectTasksLabel(p)}</span>
         <span className="v2h-proj__next">{p.next ?? "—"}</span>
       </button>
       <div id={id} className="v2h-proj__more" hidden={!open}>
