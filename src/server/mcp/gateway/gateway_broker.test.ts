@@ -73,3 +73,9 @@ it("constat Codex P2 : même proposition depuis une autre conversation → confl
     message: "Proposition déposée dans À valider. Rien n'est envoyé sans accord." }); // même conversation : même effet
   assert.deepEqual((await status(effect_id)).body.data, { status: "proposee", status_reason: null });
 });
+
+it("constat Codex P2 : propose_ci_rerun atteint le type github.ci_rerun_failed (gate du type lue), jamais « introuvable »", async () => {
+  setSetting("broker.kind.github.ci_rerun_failed.enabled", "0");
+  const r = await callTool({ server: "broker", tool: "broker.propose_ci_rerun", args: { repo: "o/r", run_id: 77 }, conversationId: conv, origin: chat });
+  assert.deepEqual([r.body.ok, r.body.error], [false, "gate"]);
+});
