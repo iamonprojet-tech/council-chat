@@ -41,7 +41,7 @@ async function transport(r: Req): Promise<TransportResponse> { // faux GitHub : 
 const notified: string[] = [];
 b._setBrokerDepsForTest({ now: () => new Date(clock), masterKey: () => Buffer.alloc(32, 7), read: { get: (path) => transport({ token: "tr", method: "GET", path }) },
   account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }) });
-w._setWorkerDepsForTest({ transport, notify: (n) => notified.push(n.tag),
+w.setWorkerDeps({ transport, notify: (n) => notified.push(n.tag), writeRunning: () => false, // aucun `gh` réel ici
   credential: (k) => ({ value: `t${k[0]}`, credential_id: `cred_${k[0]}`, version: k === "write" ? gh.version : 1 }) });
 ep.ensureInstanceId();
 for (const key of ["broker.enabled", "broker.kind.github.pr_comment.enabled"]) setSetting(key, "1");
@@ -140,8 +140,9 @@ it("constat Codex P2 : borne revérifiée après le commit du feu vert ; dépass
   b._setBrokerDepsForTest({ now: () => new Date(go() ? clock + 5_000 : clock) });
   await w.tick();
   b._setBrokerDepsForTest({ now: () => new Date(clock) });
-  await w.tick();
   assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["incertaine", "incertaine", "arret_avant_appel", 0]);
+  await w.tick(); // 6b : réconciliée au passage suivant, absence constatée, à trancher par un humain
+  assert.deepEqual([state(id).effect, state(id).state, gh.posts], ["a_trancher", "reconciliee_absente", 0]);
 });
 
 it("constat Codex P2 : contrôle après envoi aussi après un résultat incertain (réponse perdue, 502), sans nouvel appel", async () => {
@@ -158,9 +159,9 @@ it("constat Codex P2 : contrôle après envoi aussi après un résultat incertai
   notified.length = 0;
 });
 
-it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, jamais rejouée", async () => {
+it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, réconciliée, jamais rejouée", async () => {
   for (const [reply, effect, st, code] of [[{ status: 422, headers: {} }, "refusee", "echec_sans_effet", "refus_service"],
-    [{ status: 502, headers: {} }, "incertaine", "incertaine", null], ["jette", "incertaine", "incertaine", null]] as const) {
+    [{ status: 502, headers: {} }, "executee", "reconciliee_presente", null], ["jette", "executee", "reconciliee_presente", null]] as const) {
     const id = await approved();
     gh.reply = reply;
     await w.tick();

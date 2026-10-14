@@ -762,6 +762,14 @@ try {
   log("event", { msg: "audit.worm.bootstrap.failed", err: String(err).slice(0, 200) });
 }
 
+// Spec 025 : courtier d'effets — GATED OFF (`broker.enabled`) : sans la gate, rien n'est chargé ni démarré.
+try {
+  const { bootBroker } = await import("./broker/boot.ts");
+  await bootBroker((msg, err) => log("event", { msg, err: String(err).slice(0, 200) }));
+} catch (err) {
+  log("event", { msg: "broker.boot.failed", err: String(err).slice(0, 200) });
+}
+
 const distWeb = resolve(process.cwd(), "dist/web");
 console.log(`\n  boby — backend : http://127.0.0.1:${PORT}`);
 console.log(

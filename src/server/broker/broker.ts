@@ -15,6 +15,13 @@ import { LIVE_EFFECT_STATUSES, type EffectStatus, type ReasonCode } from "./type
 import "./schema.ts";
 
 const PROPOSAL_TTL_MS = 24 * 3_600_000, AUTHORIZATION_TTL_MS = 15 * 60_000, LEASE_MS = 60_000; // question 6, §2.2
+// « Refaire » et reprise d'un appel sans issue (§3.2) : délai de 30 s de `gh` dépassé plus 2 min de marge, l'ancienne tentative ne
+// peut plus partir ni aboutir.
+export const GONE_MS = 150_000;
+// « Refaire » exige aussi la preuve qu'aucune tentative précédente ne peut encore envoyer (constat Codex P1) : fournie par le
+// worker (`worker.ts`) ; tant qu'il n'est pas chargé, aucune preuve, donc aucun nouvel accord sur un effet à trancher.
+let attemptsStopped: (effectId: string) => boolean = () => false;
+export function setAttemptsStopped(check: (effectId: string) => boolean): void { attemptsStopped = check; }
 const RENDER_VERSION = 1, LIVE_SQL = LIVE_EFFECT_STATUSES.map((s) => `'${s}'`).join(",");
 
 export interface AuthoritativeContext { kind: "bot" | "chat"; user_id: string; run_id?: string; bot_id?: string; // construit par le serveur (§5.2)
@@ -155,8 +162,13 @@ export function decideEffect(input: { effect_id: string; approver: Approver; dec
   return tx((now) => {
     const e = loadEffect(input.effect_id);
     if ((JSON.parse(e.origin_json) as Obj).user_id !== input.approver.user_id) throw new BrokerRefusal("introuvable");
-    if (e.status !== "proposee") throw new BrokerRefusal("conflit");
-    if (Date.parse(e.expires_at) <= now.getTime()) {
+    // « Refaire » (question 7) : un nouvel accord sur l'effet à trancher, seulement quand aucune tentative précédente ne peut partir.
+    const last = (db.prepare("SELECT MAX(COALESCE(call_started_at, reserved_at)) AS t FROM broker_executions WHERE effect_id = ?")
+      .get(e.id) as { t: string | null }).t;
+    const retry = e.status === "a_trancher" && input.decision === "approve" && last !== null && Date.parse(last) + GONE_MS <= now.getTime()
+      && attemptsStopped(e.id);
+    if (e.status !== "proposee" && !retry) throw new BrokerRefusal("conflit");
+    if (!retry && Date.parse(e.expires_at) <= now.getTime()) {
       setStatus(e.id, "proposee", "expiree", "expiree");
       insertAuditEvent("broker.effect.expired", "broker", { effect_id: e.id });
       return { status: "expiree" };
@@ -179,7 +191,7 @@ export function decideEffect(input: { effect_id: string; approver: Approver; dec
     row.signature = signAuthorization(claimsOf(row), deps.masterKey());
     db.prepare(`INSERT INTO broker_authorizations (${Object.keys(row).join(", ")}, created_at)
       VALUES (${Object.keys(row).map(() => "?").join(", ")}, ?)`).run(...Object.values(row), now.toISOString());
-    setStatus(e.id, "proposee", "approuvee");
+    setStatus(e.id, e.status, "approuvee");
     insertAuditEvent("broker.authorization.granted", actor, { effect_id: e.id, authorization_id: row.id, envelope_hash: e.envelope_hash });
     return { status: "approuvee", authorization_id: row.id };
   });
@@ -190,8 +202,10 @@ export function revokeEffect(effectId: string, reason: ReasonCode): void {
     const auth = Number(db.prepare(`UPDATE broker_authorizations SET status = 'revoquee', revoked_reason = ?
       WHERE effect_id = ? AND status = 'active'`).run(reason, effectId).changes);
     // Réservée mais pas partie : B4' exige `reservee`, l'appel ne partira plus. Un appel parti n'est jamais « annulé ».
+    // Dernière tentative seule (constat Codex P2) : une réservation antérieure ne peut pas faire échouer la révocation.
     const reserved = auth === 1 ? 0 : Number(db.prepare(`UPDATE broker_executions SET state = 'refusee', refusal_code = ?
-      WHERE effect_id = ? AND state = 'reservee'`).run(reason, effectId).changes);
+      WHERE effect_id = ? AND state = 'reservee' AND seq = (SELECT MAX(seq) FROM broker_executions WHERE effect_id = ?)`)
+      .run(reason, effectId, effectId).changes);
     if (auth + reserved !== 1 || setStatus(effectId, auth === 1 ? "approuvee" : "en_execution", "revoquee", reason) !== 1) refuse("conflit");
     insertAuditEvent("broker.authorization.revoked", "broker", { effect_id: effectId, reason });
   });

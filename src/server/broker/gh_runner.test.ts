@@ -1,12 +1,13 @@
 // Spec 025 PR 3 : T-SHELL-3, T-SHELL-4 et T-LEAK-1 (transport) sur un faux `gh` qui enregistre ce qu'il reçoit.
 import "../test_helpers/force_test_db.ts";
 import { strict as assert } from "node:assert";
+import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { dataPath } from "../data_root.ts";
-import { resolveGhBinary, runGhApi } from "./gh_runner.ts";
+import { ghWriteRunning, resolveGhBinary, runGhApi } from "./gh_runner.ts";
 
 const SENTINEL = "github_pat_SENTINELLE0000000000000000000000000000000000";
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "boby-fake-gh-")));
@@ -94,4 +95,18 @@ it("T-LEAK-1 (transport) : le jeton n'apparaît dans aucune erreur ; délai dép
   const empty = fakeGh("gh-empty", `printf 'HTTP/2.0 201 Created\\r\\n\\r\\n'`);
   assert.deepEqual(await runGhApi({ ghPath: empty, token: SENTINEL, method: "POST", path: "/repos/o/r/actions/runs/1/rerun-failed-jobs" }),
     { status: 201, headers: {} });
+});
+
+it("« Refaire » : un `gh api` d'écriture encore vivant (orphelin d'un worker tué) est vu dans la table des processus", async () => {
+  mkdirSync(join(dir, "lent"), { recursive: true });
+  const slow = join(dir, "lent", "gh-pinned"); // binaire configuré (`BOBY_BROKER_GH_PATH`) d'un autre nom : constat Codex P1
+  writeFileSync(slow, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
+  const c = spawn(slow, ["api", "--method", "POST", "/repos/o/r/issues/1/comments", "-i", "--input", "-"], { stdio: "ignore" });
+  try {
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(ghWriteRunning(slow), true);
+    assert.equal(ghWriteRunning(join(dir, "autre", "gh-pinned-v2")), true); // binaire configuré changé depuis : constat Codex P2
+  } finally { c.kill("SIGKILL"); }
+  await new Promise((r) => c.on("exit", r));
+  assert.equal(ghWriteRunning(slow), false);
 });
