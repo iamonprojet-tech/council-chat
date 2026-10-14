@@ -260,6 +260,11 @@ describe("interface v2, écran Discuter", () => {
       await panel.waitFor();
       const [p, r] = await page.evaluate(() => [document.querySelector(".v2-adv").getBoundingClientRect().bottom, document.querySelector(".v2-composer--reply").getBoundingClientRect().top]);
       assert.ok(p <= r, "le panneau s'ouvre au-dessus de la barre de réponse");
+      // Réglages ouverts, les suggestions restent cliquables par-dessus.
+      await reply.locator("textarea").fill("@Cl");
+      await page.locator(".composer__suggestion-item", { hasText: "@Claude" }).click();
+      assert.equal(await reply.locator("textarea").inputValue(), "@Claude ");
+      await panel.waitFor();
       await pick.click();
       await panel.waitFor({ state: "detached" });
     } finally {

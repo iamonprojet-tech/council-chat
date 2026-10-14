@@ -75,7 +75,8 @@
 .v2-aipick > svg { width: 14px; height: 14px; }
 
 /* Les suggestions /, @, $ s'ouvrent au-dessus de la zone, à sa largeur. */
-.bclaude--v2 .v2-composer .composer__suggestions { left: 0; right: 0; max-width: none; margin: 0 0 8px; border-radius: 10px; box-shadow: var(--shadow-float); }
+/* Au-dessus du panneau des réglages, qui peut rester ouvert pendant la frappe. */
+.bclaude--v2 .v2-composer .composer__suggestions { z-index: 30; left: 0; right: 0; max-width: none; margin: 0 0 8px; border-radius: 10px; box-shadow: var(--shadow-float); }
 
 /* ── Portraits ───────────────────────────────────────────────────────────── */
 .v2-avatar { --s: 24px; display: inline-grid; flex: none; width: var(--s); height: var(--s); border-radius: 6px; }
