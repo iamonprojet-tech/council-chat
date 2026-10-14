@@ -4,7 +4,7 @@
 // les réponses à la suite. Chaque message garde sa bulle actuelle (Markdown,
 // pensées, bannières, « Repartir d'ici »), seule la mise en page change.
 
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CheckCheck, Split, CircleHelp } from "lucide-react";
 import type { Message } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
@@ -27,6 +27,12 @@ export interface ThreadV2Props {
 export function ThreadV2({ messages, onFork }: ThreadV2Props): React.ReactElement {
   const showThinking = useUIStore((s) => s.showThinking);
   const ref = useRef<HTMLDivElement>(null);
+  // Référence stable, comme dans ChatThread : le parent recrée `onFork` à
+  // chaque chunk, ce qui cassait la mémoïsation de toutes les bulles.
+  const forkRef = useRef(onFork);
+  forkRef.current = onFork;
+  const stableFork = useCallback((id: string) => (forkRef.current as (messageId: string) => void)(id), []);
+  const fork = onFork ? stableFork : undefined;
   const last = messages[messages.length - 1];
   const turns = groupTurns(messages);
   const lastTurn = turns[turns.length - 1].key;
@@ -47,7 +53,7 @@ export function ThreadV2({ messages, onFork }: ThreadV2Props): React.ReactElemen
   return (
     <div className="v2-thread" ref={ref}>
       {turns.map((turn) => (
-        <TurnV2 key={turn.key} turn={turn} showThinking={showThinking} onFork={onFork} />
+        <TurnV2 key={turn.key} turn={turn} showThinking={showThinking} onFork={fork} />
       ))}
       <QuestionBanner key={last.conversation_id} conversationId={last.conversation_id} refreshKey={`${messages.length}:${last.status}`} />
     </div>
