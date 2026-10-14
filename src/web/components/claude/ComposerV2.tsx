@@ -1,0 +1,228 @@
+// Interface v2, zone de saisie (maquette design-v2 : .composer, .route, .dock) :
+// la zone de texte, « Joindre », « Dicter », le bouton d'aiguillage qui ouvre
+// les « Réglages avancés », l'envoi rond. Toute la logique (suggestions, envoi,
+// dictée, coût) reste dans Composer.tsx ; ce composant ne fait que la mise en
+// page et le panneau des réglages qu'affichaient les cartes et les pastilles.
+
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { ArrowUp, Check, ChevronDown, Mic, MicOff, Paperclip, Users, X } from "lucide-react";
+import type { ConnectorInfo, Mode } from "../../lib/types.ts";
+import { MODES, MODE_INFO } from "../../lib/modes.ts";
+import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
+import { routeCost, routeLabel } from "../../lib/discuter_v2.ts";
+import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
+import { AIAvatar } from "../PixelAvatar.tsx";
+import { AppDialog } from "../AppDialog.tsx";
+
+/** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
+export type ComposerV2Variant = "start" | "reply";
+
+export interface ComposerV2Props {
+  variant: ComposerV2Variant;
+  dragActive: boolean;
+  onDrag: (e: DragEvent) => void;
+  onDrop: (e: DragEvent) => void;
+  overlays: ReactNode;
+  input: ReactNode;
+  feedback: ReactNode;
+  dialogs: ReactNode;
+  stopButton: ReactNode;
+  sendDisabled: boolean;
+  onSend: () => void;
+  /** `null` : navigateur sans dictée, le bouton n'existe pas. */
+  dictation: { listening: boolean; onToggle: () => void } | null;
+  /** `null` : pas de discussion où poser un contexte. */
+  onAttach: ((path: string) => Promise<void>) | null;
+  connectors: ConnectorInfo[];
+  selected: string[];
+  mode: Mode;
+  allOn: boolean;
+  estimate: TurnEstimateInput;
+  modeFields: ReactNode;
+  onSwitchMode: (m: Mode) => void;
+  onToggle: (id: string) => void;
+  onSelectAll: () => void;
+  onSelectCoreCouncil: () => void;
+}
+
+export function ComposerV2(p: ComposerV2Props): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const [attachPath, setAttachPath] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const start = p.variant === "start";
+  // Le panneau s'ouvre sous la zone (conversation vide) ou au-dessus (barre de
+  // réponse), et de l'autre côté si la place y manque ; il tient dans la place
+  // réelle qui reste, sans passer sous le terminal ni sous la barre d'outils.
+  const [place, setPlace] = useState({ up: !start, room: 520 });
+  useLayoutEffect(() => {
+    if (!open) return;
+    // Recalculé aussi quand la fenêtre change (rotation d'un téléphone).
+    const measure = (): void => {
+      const r = root.current!.getBoundingClientRect();
+      const term = document.querySelector(".cc-terminal");
+      const below = (term ? term.getBoundingClientRect().top : window.innerHeight) - r.bottom - 16;
+      const above = r.top - 68;
+      const up = start ? below < 200 && above > below : !(above < 200 && below > above);
+      setPlace({ up, room: Math.min(520, Math.max(0, Math.floor(up ? above : below))) });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [open, start]);
+  // Un clic hors de la zone de saisie ou Échap referme les réglages.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent): void => {
+      if (!root.current!.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const cost = routeCost(p.estimate);
+  const selectable = selectableConnectorIds(p.connectors);
+  const chosen = p.selected.filter((id) => selectable.includes(id)).length;
+  const team = p.connectors.filter((c) => p.selected.includes(c.id));
+  const toggle = { "aria-expanded": open, "aria-controls": panelId, onClick: () => setOpen((v) => !v) };
+  const dictation = p.dictation;
+
+  return (
+    <>
+      <div
+        ref={root}
+        className={`v2-composer v2-composer--${p.variant}${p.dragActive ? " composer--drag-active" : ""}`}
+        onDragEnter={p.onDrag}
+        onDragOver={p.onDrag}
+        onDragLeave={p.onDrag}
+        onDrop={p.onDrop}
+      >
+        {p.overlays}
+        {p.input}
+        <div className="v2-composer__bar">
+          {p.onAttach && (
+            <button type="button" className="v2-quiet" aria-label="Joindre un dossier ou un fichier" onClick={() => setAttachPath("")}>
+              <Paperclip aria-hidden="true" /><span>Joindre</span>
+            </button>
+          )}
+          {dictation && (
+            <button
+              type="button"
+              className="v2-quiet"
+              aria-label={dictation.listening ? "Arrêter la dictée" : "Dicter"}
+              aria-pressed={dictation.listening}
+              onClick={dictation.onToggle}
+            >
+              {dictation.listening ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
+              <span>{dictation.listening ? "Écoute…" : "Dicter"}</span>
+            </button>
+          )}
+          {start ? (
+            <button type="button" className="v2-route" {...toggle}>
+              <span>{routeLabel(p.mode, p.selected.length)}{cost && `, ${cost}`}</span>
+              <ChevronDown aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="button" className="v2-aipick" aria-label={`Réglages avancés, ${p.selected.length} IA`} {...toggle}>
+              <span className="v2-avs" aria-hidden="true">
+                {team.slice(0, 3).map((c) => <span key={c.id} className="v2-avatar v2-avatar--16"><AIAvatar id={c.id} /></span>)}
+              </span>
+              <span aria-hidden="true">{p.selected.length} IA</span>
+              <ChevronDown aria-hidden="true" />
+            </button>
+          )}
+          {p.stopButton}
+          <button type="button" className="v2-send" aria-label="Envoyer" disabled={p.sendDisabled} onClick={p.onSend}>
+            <ArrowUp aria-hidden="true" />
+          </button>
+        </div>
+        {open && (
+          <section id={panelId} className={`v2-adv ${place.up ? "v2-adv--up" : "v2-adv--down"}`} aria-label="Réglages avancés" style={{ maxHeight: place.room }}>
+            <div className="v2-adv__head">
+              <h2 className="v2-h2">Réglages avancés</h2>
+              {cost && <span className="v2-muted">Prochain envoi : {cost}</span>}
+              <button type="button" className="v2-ibtn" aria-label="Fermer les réglages avancés" onClick={() => setOpen(false)}>
+                <X aria-hidden="true" />
+              </button>
+            </div>
+            <p className="v2-adv__label">Mode de session</p>
+            <div className="v2-adv__modes" role="group" aria-label="Mode de session">
+              {MODES.map((m) => (
+                <button key={m} type="button" className="v2-adv__mode" aria-pressed={p.mode === m} onClick={() => p.onSwitchMode(m)}>
+                  <b>{MODE_INFO[m].label}</b>
+                  <span>{MODE_INFO[m].desc}</span>
+                </button>
+              ))}
+            </div>
+            <p className="v2-adv__label">
+              IA participantes <span className="v2-muted">{chosen} sélectionnée{chosen > 1 ? "s" : ""} sur {selectable.length} disponible{selectable.length > 1 ? "s" : ""}</span>
+            </p>
+            <div className="v2-adv__quick">
+              <button type="button" className="v2-btn" onClick={p.onSelectCoreCouncil} title="Sélectionner Claude, Codex et Kimi puis ouvrir le mode Discussion">
+                <Users aria-hidden="true" /> Équipe Claude · Codex · Kimi
+              </button>
+              <button type="button" className="v2-btn" aria-pressed={p.allOn} onClick={p.onSelectAll}>@Tous</button>
+            </div>
+            <div className="v2-adv__ais" role="group" aria-label="IA participantes">
+              {p.connectors.map((c) => {
+                const on = p.selected.includes(c.id);
+                const detail = (c.health && c.health.detail) || "santé non vérifiée";
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="v2-adv__ai"
+                    aria-pressed={on}
+                    disabled={!isConnectorSelectable(c)}
+                    title={detail}
+                    onClick={() => p.onToggle(c.id)}
+                  >
+                    <span className="v2-avatar v2-avatar--20"><AIAvatar id={c.id} /></span>
+                    <b>@{c.displayName}</b>
+                    <span>{detail}</span>
+                    {on && <Check aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="v2-adv__fields">{p.modeFields}</div>
+          </section>
+        )}
+      </div>
+      <div className="v2-composer__feedback">
+        {p.selected.length === 0 && <p className="composer__hint">Choisissez au moins une IA dans les réglages avancés, ou lancez une commande.</p>}
+        {p.feedback}
+      </div>
+      <AppDialog
+        open={attachPath !== null}
+        title="Joindre un dossier ou un fichier"
+        description="Chemin absolu sur le serveur : il devient le contexte de cette discussion, comme un dépôt par glisser-déposer."
+        confirmLabel="Joindre"
+        confirmDisabled={!attachPath || !attachPath.trim()}
+        onCancel={() => setAttachPath(null)}
+        onConfirm={() => {
+          void (p.onAttach as (path: string) => Promise<void>)((attachPath as string).trim());
+          setAttachPath(null);
+        }}
+      >
+        <input
+          type="text"
+          className="v2-input"
+          aria-label="Chemin du dossier ou du fichier"
+          placeholder="/home/vous/chantier-garnier"
+          data-dialog-autofocus
+          value={attachPath ?? ""}
+          onChange={(e) => setAttachPath(e.target.value)}
+        />
+      </AppDialog>
+      {p.dialogs}
+    </>
+  );
+}

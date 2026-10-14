@@ -1,0 +1,125 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import type { ConsensusCard } from "./consensus_card.ts";
+import { councilView, consensusView, groupTurns, judgeName, messageTime, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import type { Message } from "./types.ts";
+
+let seq = 0;
+function msg(over: Partial<Message>): Message {
+  seq += 1;
+  return {
+    id: `m${seq}`, conversation_id: "c1", role: "assistant", author_id: "claude", author_name: "Claude",
+    tier: 1, round: 1, content: "texte", status: "done", meta: {}, thinking: null,
+    created_at: "2026-10-14T08:05:00.000Z", ...over,
+  };
+}
+
+test("groupTurns : un tour par demande, les réponses à la suite", () => {
+  const orphan = msg({ role: "system", author_id: "system" });
+  const u1 = msg({ role: "user", author_id: "user" });
+  const a1 = msg({});
+  const u2 = msg({ role: "user", author_id: "user" });
+  const turns = groupTurns([orphan, u1, a1, u2]);
+  assert.deepEqual(turns.map((t) => [t.key, t.user ? t.user.id : null, t.replies.map((r) => r.id)]), [
+    [orphan.id, null, [orphan.id]],
+    [u1.id, u1.id, [a1.id]],
+    [u2.id, u2.id, []],
+  ]);
+  assert.deepEqual(groupTurns([]), []);
+});
+
+test("councilView : tour simple sans synthèse ni lecture de consensus", () => {
+  assert.equal(councilView([msg({}), msg({ author_id: "gemini", author_name: "Gemini" })]), null);
+});
+
+test("councilView : débat complet, synthèse du juge, avis par IA, juge ouvert", () => {
+  const c1 = msg({ author_id: "claude", round: 1 });
+  const g1 = msg({ author_id: "gemini", author_name: "Gemini", round: 1 });
+  const note = msg({ author_id: "council", author_name: "Council", round: 1, content: "Consensus du council" });
+  const c2 = msg({ author_id: "claude", round: 2 });
+  const g2 = msg({ author_id: "gemini", author_name: "Gemini", round: 2 });
+  const sys = msg({ role: "system", author_id: "system", round: 0 });
+  const synth = msg({ role: "judge", author_id: "claude", author_name: "Claude (juge)", round: 3 });
+  const search = msg({ author_id: "perplexity", author_name: "Perplexity", round: 0 });
+  const v = councilView([c1, g1, note, c2, g2, sys, synth, search]);
+  assert.ok(v);
+  assert.equal(v.synthesis, synth);
+  assert.equal(v.note, note);
+  assert.deepEqual(v.opinions.map((o) => [o.authorId, o.name, o.judge, o.messages.map((m) => m.id)]), [
+    ["claude", "Claude", true, [c1.id, c2.id]],
+    ["gemini", "Gemini", false, [g1.id, g2.id]],
+  ]);
+  assert.deepEqual(v.rest, [sys, search], "une recherche après le débat n'est pas un avis");
+  assert.equal(v.current, "claude");
+  assert.equal(judgeName(synth), "Claude");
+});
+
+test("councilView : débat en cours, l'onglet suit la dernière IA ; juge absent des avis", () => {
+  const note = msg({ author_id: "council", round: 1 });
+  const g2 = msg({ author_id: "gemini", round: 2 });
+  assert.equal(councilView([note, g2])!.current, "gemini");
+  assert.equal(councilView([note])!.current, null);
+  const synth = msg({ role: "judge", author_id: "kimi", author_name: "Kimi (juge)", round: 3 });
+  const v = councilView([g2, synth])!;
+  assert.equal(v.note, null);
+  assert.equal(v.current, "gemini");
+  assert.equal(v.opinions[0].judge, false);
+  // Une vérification (rôle juge hors round 3) n'est pas une synthèse.
+  assert.equal(councilView([msg({ role: "judge", author_id: "verify-codex", round: 0 })]), null);
+});
+
+test("roundBreak : repère seulement quand le round change dans le tour", () => {
+  const r = [msg({ round: 1 }), msg({ round: 1 }), msg({ round: 2 }), msg({ round: 0 })];
+  assert.deepEqual(r.map((_, i) => roundBreak(r, i)), [false, false, true, false]);
+});
+
+function card(over: Partial<ConsensusCard>): ConsensusCard {
+  return {
+    tone: "agree", title: "Accord unanime confirmé", blockers: [],
+    reviewers: [
+      { reviewerId: "claude", verdict: "AGREE", error: null, summary: "" },
+      { reviewerId: "codex", verdict: "AGREE", error: null, summary: "" },
+    ],
+    ...over,
+  };
+}
+
+test("consensusView : accord, désaccord sur un ou plusieurs points, non résolu", () => {
+  assert.deepEqual(consensusView(card({})), {
+    heading: "Les 2 IA sont d’accord",
+    points: [],
+    verdicts: [{ id: "claude", text: "Claude : d’accord" }, { id: "codex", text: "Codex : d’accord" }],
+  });
+  const reviewers: ConsensusCard["reviewers"] = [
+    { reviewerId: "claude", verdict: "DISAGREE", error: null, summary: "" },
+    { reviewerId: "codex", verdict: null, error: "délai", summary: "" },
+  ];
+  assert.equal(consensusView(card({ tone: "disagree", blockers: ["Humidité du bois"], reviewers })).heading, "Un point les divise");
+  assert.equal(consensusView(card({ tone: "disagree", blockers: ["a", "b"] })).heading, "2 points les divisent");
+  assert.equal(consensusView(card({ tone: "disagree" })).heading, "Les IA ne sont pas d’accord");
+  const unresolved = consensusView(card({
+    tone: "unresolved", title: "Accord non résolu",
+    reviewers: [...reviewers, { reviewerId: "codex", verdict: null, error: null, summary: "" }],
+  }));
+  assert.equal(unresolved.heading, "Accord non résolu");
+  assert.deepEqual(unresolved.verdicts.map((v) => v.text), ["Claude : en désaccord", "Codex : indisponible (délai)", "Codex : avis invalide"]);
+});
+
+test("messageTime : heure locale, minutes sur deux chiffres", () => {
+  const d = new Date(2026, 9, 14, 8, 5);
+  assert.equal(messageTime(d.toISOString()), "à 8 h 05");
+});
+
+test("routeLabel : boby aiguille, sinon le mode ; le nombre d'IA", () => {
+  assert.equal(routeLabel("boby", 3), "boby aiguille, 3 IA");
+  assert.equal(routeLabel("debate", 2), "Débat, 2 IA");
+});
+
+test("routeCost : l'estimation existante, rien sans participant", () => {
+  const base = { mode: "debate" as const, maxRounds: 4, promptChars: 0, historyChars: 0 };
+  assert.equal(routeCost({ ...base, participantIds: [] }), null);
+  assert.equal(routeCost({ ...base, mode: "direct", participantIds: ["mock"] }), "moins de 0,01 $");
+  // 3 IA en débat : 10 appels × 700 jetons de sortie au tarif Claude (0,000015 $) = 0,105 $.
+  assert.equal(routeCost({ ...base, participantIds: ["claude", "claude", "claude"] }), "environ 0,11 $");
+});

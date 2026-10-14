@@ -17,6 +17,7 @@ import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { ChatThread } from "../ChatThread.tsx";
 import { PixelAvatarsContext } from "../PixelAvatar.tsx";
+import { ThreadV2 } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
@@ -158,9 +159,18 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const [dark, setDark] = useState<boolean>(() => {
     try { return localStorage.getItem("boby.claudeTheme") === "dark"; } catch { return false; }
   });
-  const [sysOpen, setSysOpen] = useState<boolean>(() => {
+  const [sysOpenLegacy, setSysOpenLegacy] = useState<boolean>(() => {
     try { return localStorage.getItem("boby.claudeSys") === "1"; } catch { return false; }
   });
+  // Interface v2 : la barre d'état remplace le panneau système, fermé par
+  // défaut ; il reste ouvrable, et ce choix est retenu à part (clé dédiée)
+  // pour ne rien changer au réglage éteint.
+  const [sysOpenV2, setSysOpenV2] = useState<boolean>(() => {
+    try { return localStorage.getItem("boby.claudeSys.v2") === "1"; } catch { return false; }
+  });
+  const v2 = props.uiV2 === true;
+  const sysOpen = v2 ? sysOpenV2 : sysOpenLegacy;
+  const setSysOpen = v2 ? setSysOpenV2 : setSysOpenLegacy;
   const [projOpen, setProjOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
@@ -169,8 +179,11 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     try { localStorage.setItem("boby.claudeTheme", dark ? "dark" : "light"); } catch { /* quota */ }
   }, [dark]);
   useEffect(() => {
-    try { localStorage.setItem("boby.claudeSys", sysOpen ? "1" : "0"); } catch { /* quota */ }
-  }, [sysOpen]);
+    try { localStorage.setItem("boby.claudeSys", sysOpenLegacy ? "1" : "0"); } catch { /* quota */ }
+  }, [sysOpenLegacy]);
+  useEffect(() => {
+    try { localStorage.setItem("boby.claudeSys.v2", sysOpenV2 ? "1" : "0"); } catch { /* quota */ }
+  }, [sysOpenV2]);
 
   const convForProject = useMemo(
     () => props.conversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
@@ -180,7 +193,6 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     () => props.archivedConversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
     [props.archivedConversations, props.currentProject],
   );
-  const v2 = props.uiV2 === true;
   const shellStatus = useShellStatus(v2, props.activeNav);
   const newRequest = (): void => { setSideOpen(false); props.onCreateConversation(); };
   useNewRequestShortcut(v2, newRequest);
@@ -398,7 +410,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       {/* ── Main ────────────────────────────────────────────────── */}
       {/* <main> et non <div> : sans landmark principal, un lecteur d'écran n'a
           aucun moyen de sauter la navigation (audit ticket unique, P2 #27). */}
-      <main className="bclaude__main">
+      <main className={`bclaude__main${v2 && isChat && props.messages.length === 0 ? " v2-main--start" : ""}`}>
         {v2 ? (
           <V2Toolbar
             nav={props.activeNav}
@@ -484,20 +496,20 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         )}
 
         {isChat ? (
-          <>
+          <PixelAvatarsContext.Provider value={v2}>
             <div className="bclaude__scroll">
               <div className="bclaude__col">
                 {props.messages.length === 0 ? (
-                  <HeroHome {...props} />
+                  v2 ? <h1 className="v2-start__h">Que voulez-vous faire ?</h1> : <HeroHome {...props} />
                 ) : (
                   <>
                     {/* L'état vide est titré par le hero ; le fil ne l'était par
                         rien du tout (P2 #26). Le titre est déjà visible dans le
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
-                    <PixelAvatarsContext.Provider value={v2}>
-                      <ChatThread messages={props.messages} onFork={props.onForkMessage} />
-                    </PixelAvatarsContext.Provider>
+                    {v2
+                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} />
+                      : <ChatThread messages={props.messages} onFork={props.onForkMessage} />}
                   </>
                 )}
               </div>
@@ -526,10 +538,12 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   projectTargetName={props.currentProject?.name ?? null}
                   projectTargetId={props.currentProject?.id ?? null}
                   conversationId={props.conversationId}
+                  v2={v2 ? (props.messages.length === 0 ? "start" : "reply") : undefined}
+                  onSwitchMode={props.onSwitchMode}
                 />
               </div>
             </div>
-          </>
+          </PixelAvatarsContext.Provider>
         ) : (
           <div className={`bclaude__panel-wrap${props.activeNav === "editor" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
         )}

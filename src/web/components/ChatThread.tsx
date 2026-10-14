@@ -102,7 +102,7 @@ function ensureLanguage(raw: string): Promise<boolean> {
   return p;
 }
 
-const ROUND_LABELS: Record<number, string> = {
+export const ROUND_LABELS: Record<number, string> = {
   1: "Round 1 — réponses indépendantes",
   2: "Round 2 — critiques croisées",
   3: "Round 3 — synthèse du juge",
@@ -399,6 +399,31 @@ const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
   );
 });
 
+interface SafeMessageBubbleProps {
+  m: Message;
+  showThinking: boolean;
+  onFork?: (messageId: string) => void;
+}
+
+/** Bulle protégée : partagée avec le fil de l'interface v2 (claude/ThreadV2.tsx). */
+export function SafeMessageBubble({ m, showThinking, onFork }: SafeMessageBubbleProps): React.ReactElement {
+  return (
+    // Une réponse LLM UNTRUSTED qui casse le rendu (markdown/highlight) ne
+    // doit faire planter QUE sa bulle, pas tout le fil.
+    <ErrorBoundary
+      label="message"
+      fallback={(_e, reset) => (
+        <div className="bubble bubble--error" style={{ padding: 10, fontSize: 13, color: "#b00", display: "flex", alignItems: "center", gap: 6 }}>
+          <AlertTriangle size={14} aria-hidden="true" /> Impossible d'afficher ce message.{" "}
+          <button type="button" onClick={reset}>Réessayer</button>
+        </div>
+      )}
+    >
+      <MessageBubble m={m} showThinking={showThinking} onFork={onFork} />
+    </ErrorBoundary>
+  );
+}
+
 function ConsensusResultCard({
   card,
 }: {
@@ -553,19 +578,7 @@ export function ChatThread({
         <ConsensusResultCard card={card} />
       )}
       {item.type === "message" && item.message && !card && (
-        // Une réponse LLM UNTRUSTED qui casse le rendu (markdown/highlight) ne
-        // doit faire planter QUE sa bulle, pas tout le fil.
-        <ErrorBoundary
-          label="message"
-          fallback={(_e, reset) => (
-            <div className="bubble bubble--error" style={{ padding: 10, fontSize: 13, color: "#b00", display: "flex", alignItems: "center", gap: 6 }}>
-              <AlertTriangle size={14} aria-hidden="true" /> Impossible d'afficher ce message.{" "}
-              <button type="button" onClick={reset}>Réessayer</button>
-            </div>
-          )}
-        >
-          <MessageBubble m={item.message} showThinking={showThinking} onFork={forkHandler} />
-        </ErrorBoundary>
+        <SafeMessageBubble m={item.message} showThinking={showThinking} onFork={forkHandler} />
       )}
       {item.type === "round-sep" && item.round && (
         <div className="round-sep">{ROUND_LABELS[item.round] ?? `Round ${item.round}`}</div>

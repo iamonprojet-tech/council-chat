@@ -21,6 +21,7 @@ import {
   type SkillMenuSkill,
 } from "../lib/skills_menu.ts";
 import { AppDialog } from "./AppDialog.tsx";
+import { ComposerV2, type ComposerV2Variant } from "./claude/ComposerV2.tsx";
 
 export interface ComposerSendBinding {
   conversationId: string;
@@ -61,6 +62,10 @@ interface Props {
   projectTargetName?: string | null;
   projectTargetId?: string | null;
   conversationId?: string | null;
+  /** Interface v2 : zone de saisie de la maquette, réglages dans « Réglages avancés ». */
+  v2?: ComposerV2Variant;
+  /** Interface v2 : le mode de session se choisit dans les réglages avancés. */
+  onSwitchMode?: (m: Mode) => void;
 }
 
 const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
@@ -369,15 +374,8 @@ export function Composer(props: Props): React.ReactElement {
   const allOn = selectableIds.length > 0 && selectableIds.every((id) => selected.includes(id));
   const selectedConnectors = connectors.filter((c) => selected.includes(c.id));
 
-  return (
+  const overlays = (
     <>
-    <div
-      className={`composer ${dragActive ? "composer--drag-active" : ""}`}
-      onDragEnter={handleDrag}
-      onDragOver={handleDrag}
-      onDragLeave={handleDrag}
-      onDrop={handleDrop}
-    >
       {dragActive && (
         <div className="composer__drag-overlay">
           <div className="composer__drag-message" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -408,41 +406,11 @@ export function Composer(props: Props): React.ReactElement {
           ))}
         </div>
       )}
+    </>
+  );
 
-      <div className="participants">
-        <button
-          type="button"
-          className="chip chip--team"
-          onClick={props.onSelectCoreCouncil}
-          title="Sélectionner Claude, Codex et Kimi puis ouvrir le mode Discussion"
-        >
-          <Users size={13} aria-hidden="true" /> Équipe Claude · Codex · Kimi
-        </button>
-        <button
-          className={`chip chip--all ${allOn ? "chip--on" : ""}`}
-          onClick={props.onSelectAll}
-        >
-          @Tous
-        </button>
-        {connectors.map((c) => {
-          const on = selected.includes(c.id);
-          const ko = c.health ? !c.health.ok : false;
-          const selectable = isConnectorSelectable(c);
-          return (
-            <button
-              key={c.id}
-              className={`chip ${on ? "chip--on" : ""} ${!selectable ? "chip--ko" : ""}`}
-              title={c.health?.detail ?? "santé non vérifiée"}
-              onClick={() => props.onToggle(c.id)}
-              disabled={!selectable}
-              aria-pressed={on}
-            >
-              <span className="chip__dot" aria-hidden="true">{on ? "✓" : ko ? "!" : "·"}</span>@{c.displayName}
-            </button>
-          );
-        })}
-      </div>
-
+  const modeFields = (
+    <>
       {mode === "debate" && selectedConnectors.length > 0 && (
         <div className="field" style={{ marginBottom: 8 }}>
           <label>Juge — produit la synthèse du round 3</label>
@@ -520,17 +488,146 @@ export function Composer(props: Props): React.ReactElement {
           </button>
         </div>
       )}
+    </>
+  );
+
+  const input = (
+    <textarea
+      ref={textareaRef}
+      className="composer__input"
+      aria-label="Message au conseil"
+      placeholder={props.v2 === "start"
+        ? "Décrivez le résultat voulu (/ commandes, @ une IA, $ une skill)"
+        : props.v2 === "reply"
+          ? "Répondre ou préciser la demande"
+          : "Écris au conseil… (Tapez / pour les commandes, @ pour mentionner, $ pour une skill)"}
+      value={text}
+      onChange={handleChange}
+      onKeyDown={handleKeyDown}
+    />
+  );
+  const sendDisabled = listening || busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"));
+  const stopButton = busy && (
+    <button
+      className="btn btn--danger"
+      onClick={() => { setStopping(true); props.onStop(); }}
+      disabled={stopping}
+      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+    >
+      <Square size={13} aria-hidden="true" /> {stopping ? "Arrêt en cours…" : "Stop"}
+    </button>
+  );
+  const feedback = (
+    <>
+      {listening && interim && (
+        <div className="composer__hint" aria-live="polite" style={{ fontStyle: "italic" }}>
+          {interim}
+        </div>
+      )}
+      {dictationError && (
+        <div className="composer__hint" role="alert">
+          {dictationError}
+        </div>
+      )}
+    </>
+  );
+  const costDialog = (
+    <AppDialog
+      open={pendingCostSend !== null}
+      title="Confirmer le coût estimé"
+      description={pendingCostSend?.description}
+      confirmLabel="Envoyer"
+      onCancel={() => setPendingCostSend(null)}
+      onConfirm={() => {
+        const pending = pendingCostSend;
+        if (!pending) return;
+        props.onSend(pending.text, pending.binding);
+        setText("");
+        setPendingCostSend(null);
+      }}
+    />
+  );
+
+  if (props.v2) {
+    return (
+      <ComposerV2
+        variant={props.v2}
+        dragActive={dragActive}
+        onDrag={handleDrag}
+        onDrop={handleDrop}
+        overlays={overlays}
+        input={input}
+        feedback={feedback}
+        dialogs={costDialog}
+        stopButton={stopButton}
+        sendDisabled={sendDisabled}
+        onSend={send}
+        dictation={dictationSupported ? { listening, onToggle: toggleDictation } : null}
+        onAttach={props.onSetContext && props.conversationId ? props.onSetContext : null}
+        connectors={connectors}
+        selected={selected}
+        mode={mode}
+        allOn={allOn}
+        // Une commande /… ne lance pas de tour : pas de coût de tour à annoncer.
+        estimate={{ mode, participantIds: text.trim().startsWith("/") ? [] : selected, maxRounds, promptChars: text.trim().length, historyChars: props.historyChars ?? 0 }}
+        modeFields={modeFields}
+        onSwitchMode={props.onSwitchMode as (m: Mode) => void}
+        onToggle={props.onToggle}
+        onSelectAll={props.onSelectAll}
+        onSelectCoreCouncil={props.onSelectCoreCouncil}
+      />
+    );
+  }
+
+  return (
+    <>
+    <div
+      className={`composer ${dragActive ? "composer--drag-active" : ""}`}
+      onDragEnter={handleDrag}
+      onDragOver={handleDrag}
+      onDragLeave={handleDrag}
+      onDrop={handleDrop}
+    >
+      {overlays}
+
+      <div className="participants">
+        <button
+          type="button"
+          className="chip chip--team"
+          onClick={props.onSelectCoreCouncil}
+          title="Sélectionner Claude, Codex et Kimi puis ouvrir le mode Discussion"
+        >
+          <Users size={13} aria-hidden="true" /> Équipe Claude · Codex · Kimi
+        </button>
+        <button
+          className={`chip chip--all ${allOn ? "chip--on" : ""}`}
+          onClick={props.onSelectAll}
+        >
+          @Tous
+        </button>
+        {connectors.map((c) => {
+          const on = selected.includes(c.id);
+          const ko = c.health ? !c.health.ok : false;
+          const selectable = isConnectorSelectable(c);
+          return (
+            <button
+              key={c.id}
+              className={`chip ${on ? "chip--on" : ""} ${!selectable ? "chip--ko" : ""}`}
+              title={c.health?.detail ?? "santé non vérifiée"}
+              onClick={() => props.onToggle(c.id)}
+              disabled={!selectable}
+              aria-pressed={on}
+            >
+              <span className="chip__dot" aria-hidden="true">{on ? "✓" : ko ? "!" : "·"}</span>@{c.displayName}
+            </button>
+          );
+        })}
+      </div>
+
+      {modeFields}
 
       <div className="composer__row">
-        <textarea
-          ref={textareaRef}
-          className="composer__input"
-          aria-label="Message au conseil"
-          placeholder="Écris au conseil… (Tapez / pour les commandes, @ pour mentionner, $ pour une skill)"
-          value={text}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-        />
+        {input}
         {/* Spec 004 — dictée : absent si le navigateur n'a pas l'API Web Speech. */}
         {dictationSupported && (
           <button
@@ -548,53 +645,22 @@ export function Composer(props: Props): React.ReactElement {
         )}
         <button
           className="btn btn--primary"
-          disabled={listening || busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"))}
+          disabled={sendDisabled}
           title={listening ? "Arrête la dictée pour envoyer" : undefined}
           onClick={send}
         >
           {busy ? "…" : "Envoyer"}
         </button>
         {/* Interrompt une discussion en cours : icône + libellé (P3 #47). */}
-        {busy && (
-          <button
-            className="btn btn--danger"
-            onClick={() => { setStopping(true); props.onStop(); }}
-            disabled={stopping}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-          >
-            <Square size={13} aria-hidden="true" /> {stopping ? "Arrêt en cours…" : "Stop"}
-          </button>
-        )}
+        {stopButton}
       </div>
       <div className="composer__hint">
         {selected.length} participant(s) · mode {mode}
         {selected.length === 0 && " · sélectionne au moins une IA ou lance une commande"}
       </div>
-      {listening && interim && (
-        <div className="composer__hint" aria-live="polite" style={{ fontStyle: "italic" }}>
-          {interim}
-        </div>
-      )}
-      {dictationError && (
-        <div className="composer__hint" role="alert">
-          {dictationError}
-        </div>
-      )}
+      {feedback}
     </div>
-    <AppDialog
-      open={pendingCostSend !== null}
-      title="Confirmer le coût estimé"
-      description={pendingCostSend?.description}
-      confirmLabel="Envoyer"
-      onCancel={() => setPendingCostSend(null)}
-      onConfirm={() => {
-        const pending = pendingCostSend;
-        if (!pending) return;
-        props.onSend(pending.text, pending.binding);
-        setText("");
-        setPendingCostSend(null);
-      }}
-    />
+    {costDialog}
     </>
   );
 }

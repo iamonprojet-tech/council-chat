@@ -1,0 +1,134 @@
+// Interface v2, écran Discuter : logique pure du fil et de la zone de saisie.
+//
+// Le fil se lit par tours (une demande, puis ce qui y répond). Un tour de
+// conseil (mode débat) se reconnaît à ce que le serveur écrit réellement : la
+// synthèse du juge (rôle `judge`, round 3) ou la lecture de consensus du
+// round 1 (auteur `council`). Les autres tours se lisent à la suite.
+
+import type { ConsensusCard } from "./consensus_card.ts";
+import { MODE_LABEL } from "./modes.ts";
+import { estimateTurnCost, type TurnEstimateInput } from "./turn_estimate.ts";
+import type { Message, Mode } from "./types.ts";
+
+export interface Turn {
+  key: string;
+  user: Message | null;
+  replies: Message[];
+}
+
+/** Coupe le fil à chaque message de l'utilisateur. */
+export function groupTurns(messages: Message[]): Turn[] {
+  const turns: Turn[] = [];
+  for (const m of messages) {
+    const last = turns[turns.length - 1];
+    if (m.role === "user") turns.push({ key: m.id, user: m, replies: [] });
+    else if (last) last.replies.push(m);
+    else turns.push({ key: m.id, user: null, replies: [m] });
+  }
+  return turns;
+}
+
+export interface Opinion {
+  authorId: string;
+  name: string;
+  judge: boolean;
+  messages: Message[];
+}
+
+export interface CouncilView {
+  synthesis: Message | null;
+  /** Lecture de consensus du round 1, telle que le serveur l'écrit. */
+  note: Message | null;
+  opinions: Opinion[];
+  /** Messages système et sorties hors round, rendus après les avis. */
+  rest: Message[];
+  /** Onglet ouvert par défaut : le juge, sinon la dernière IA qui a parlé. */
+  current: string | null;
+}
+
+/** Tour de conseil, ou `null` : le tour se lit alors message après message. */
+export function councilView(replies: Message[]): CouncilView | null {
+  const synthesis = replies.find((m) => m.role === "judge" && m.round === 3) ?? null;
+  const note = replies.find((m) => m.author_id === "council") ?? null;
+  if (!synthesis && !note) return null;
+  const opinions: Opinion[] = [];
+  const rest: Message[] = [];
+  let current: string | null = null;
+  for (const m of replies) {
+    if (m === synthesis || m === note) continue;
+    // Seuls les rounds du conseil sont des avis : une sortie hors round (une
+    // recherche /search ajoutée ensuite, round 0) reste à la suite.
+    if (m.role !== "assistant" || m.round < 1) {
+      rest.push(m);
+      continue;
+    }
+    let o = opinions.find((x) => x.authorId === m.author_id);
+    if (!o) {
+      o = { authorId: m.author_id, name: m.author_name, judge: synthesis !== null && synthesis.author_id === m.author_id, messages: [] };
+      opinions.push(o);
+    }
+    o.messages.push(m);
+    current = m.author_id;
+  }
+  const judge = opinions.find((o) => o.judge);
+  return { synthesis, note, opinions, rest, current: judge ? judge.authorId : current };
+}
+
+/** Nom du juge sans la mention « (juge) » que le serveur ajoute. */
+export function judgeName(synthesis: Message): string {
+  return synthesis.author_name.replace(/\s*\(juge\)$/u, "");
+}
+
+/** Un repère de round seulement quand le round change à l'intérieur du tour. */
+export function roundBreak(replies: Message[], index: number): boolean {
+  return index > 0 && replies[index].round > 0 && replies[index].round !== replies[index - 1].round;
+}
+
+export interface ConsensusView {
+  heading: string;
+  points: string[];
+  verdicts: Array<{ id: string; text: string }>;
+}
+
+/** Verdict de la porte de consensus (mode discussion), dit simplement. */
+export function consensusView(card: ConsensusCard): ConsensusView {
+  const n = card.blockers.length;
+  const heading =
+    card.tone === "agree"
+      ? `Les ${card.reviewers.length} IA sont d’accord`
+      : card.tone === "disagree"
+        ? n === 1 ? "Un point les divise" : n > 1 ? `${n} points les divisent` : "Les IA ne sont pas d’accord"
+        : card.title;
+  const verdicts = card.reviewers.map((r) => ({
+    id: r.reviewerId,
+    text: `${r.reviewerId === "claude" ? "Claude" : "Codex"} : ${
+      r.error
+        ? `indisponible (${r.error})`
+        : r.verdict === "AGREE" ? "d’accord" : r.verdict === "DISAGREE" ? "en désaccord" : "avis invalide"
+    }`,
+  }));
+  return { heading, points: card.blockers, verdicts };
+}
+
+/** « à 8 h 05 », heure locale, espaces insécables. */
+export function messageTime(iso: string): string {
+  const d = new Date(iso);
+  return `à ${d.getHours()} h ${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Libellé du bouton d'aiguillage : le mode, et combien d'IA il fait parler. */
+export function routeLabel(mode: Mode, participants: number): string {
+  return `${mode === "boby" ? "boby aiguille" : MODE_LABEL[mode]}, ${participants} IA`;
+}
+
+/**
+ * Coût estimé du tour, avec l'estimation qui déclenche déjà la confirmation
+ * avant envoi (lib/turn_estimate.ts), en dollars comme le budget du serveur.
+ * Rien sans participant : il n'y a alors rien à estimer.
+ */
+export function routeCost(input: TurnEstimateInput): string | null {
+  if (input.participantIds.length === 0) return null;
+  const { usd } = estimateTurnCost(input);
+  if (usd < 0.01) return "moins de 0,01 $";
+  return `environ ${usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+}
