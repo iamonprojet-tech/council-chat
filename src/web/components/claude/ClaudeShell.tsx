@@ -100,6 +100,9 @@ export interface ClaudeShellProps {
   onCommand: (cmd: string, args?: string) => void;
   /** Relayé au Composer : focus la saisie après création de conversation. */
   composerFocusSignal?: number;
+  /** Texte à poser dans le composer à son montage (demande saisie sur l'accueil v2). */
+  composerDraft?: string | null;
+  onComposerDraftUsed?: () => void;
   tokenCount: number;
   sessionCost: number;
   wsConnected: boolean;
@@ -534,6 +537,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   onSetContext={props.onSetContext}
                   onCommand={props.onCommand}
                   focusSignal={props.composerFocusSignal}
+                  draft={props.composerDraft}
+                  onDraftUsed={props.onComposerDraftUsed}
                   historyChars={historyChars}
                   projectTargetName={props.currentProject?.name ?? null}
                   projectTargetId={props.currentProject?.id ?? null}

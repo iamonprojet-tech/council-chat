@@ -100,6 +100,11 @@ async function openV2(opts = {}) {
     await opened.page.reload({ waitUntil: "networkidle" });
   }
   await opened.page.waitForSelector(".bclaude.bclaude--v2 .bclaude__top");
+  // L'accueil (tableau de bord) est l'écran d'arrivée en v2 : on passe sur Discuter,
+  // où la dernière discussion est restée ouverte.
+  const menu = opened.page.getByRole("button", { name: "Ouvrir le menu" });
+  if (await menu.isVisible()) await menu.click();
+  await opened.page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
   return opened;
 }
 

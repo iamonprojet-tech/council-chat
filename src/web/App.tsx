@@ -41,6 +41,8 @@ const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").th
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
 const MyDay = lazy(() => import("./components/MyDay.tsx").then((m) => ({ default: m.MyDay })));
 const AValiderV2 = lazy(() => import("./components/claude/AValiderV2.tsx").then((m) => ({ default: m.AValiderV2 })));
+const HomeDashboard = lazy(() => import("./components/HomeDashboard.tsx").then((m) => ({ default: m.HomeDashboard })));
+import type { HomeEvent } from "./components/HomeDashboard.tsx";
 const PacksPanel = lazy(() => import("./components/PacksPanel.tsx").then((m) => ({ default: m.PacksPanel })));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { applyCliEvent, isCliEvent } from "./lib/cli_hooks_view.ts";
@@ -160,6 +162,8 @@ export function App(): React.ReactElement {
   const [packsEnabled, setPacksEnabled] = useState(false);
   // Interface v2 (réglage `ui.v2.enabled`), relue comme les gates ci-dessus.
   const [uiV2, setUiV2] = useState(false);
+  // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages.
+  const landedRef = useRef(false);
   const inSettings = activeNav === "settings";
   useEffect(() => {
     if (authState !== "authed" || inSettings) return;
@@ -182,6 +186,8 @@ export function App(): React.ReactElement {
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
+      else if (!landedRef.current) setActiveNav((nav) => (nav === "chats" ? "home" : nav));
+      landedRef.current = true;
     }).catch(again);
     read();
     return () => {
@@ -194,6 +200,18 @@ export function App(): React.ReactElement {
     if (t.conversation_id) void handleSelectConversation(t.conversation_id);
     setActiveNav(t.nav);
   };
+  // Accueil v2 : écran d'une tâche (et sa conversation si elle en a une).
+  const openTask = (nav: NavId, conversationId: string | undefined): void => {
+    if (conversationId) void handleSelectConversation(conversationId);
+    setActiveNav(nav);
+  };
+  // Accueil v2 : la demande saisie attend dans le composer de la nouvelle conversation.
+  const [composerDraft, setComposerDraft] = useState<string | null>(null);
+  const askFromHome = (text: string): void => {
+    setComposerDraft(text);
+    void handleCreateConversation();
+  };
+  const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
   // Incrémenté pour redonner le focus au composer (création de conversation).
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
@@ -718,7 +736,10 @@ export function App(): React.ReactElement {
       const detail = e.detail ? ` — ${e.detail.slice(0, 200)}` : "";
       pushActivity({ kind: "wo", text: `${icon} moteur · ${e.phase} ${e.status}${detail}` });
       setEngineTick((t) => t + 1);
+      setHomeEvent(e);
       if (e.status === "error") playErrorSound();
+    } else if (e.type === "quota.update") {
+      setHomeEvent(e);
     } else if (e.type === "run.guard") {
       // Spec 007 — palier du garde-fou gradué (moteur ou boucle agentique du moteur).
       pushActivity({
@@ -1407,6 +1428,11 @@ export function App(): React.ReactElement {
       // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
       // « À valider » son bloc homonyme.
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      : activeNav === "home" && uiV2 ? (
+          <Suspense fallback={<LazyFallback />}>
+            <HomeDashboard event={homeEvent} onAsk={askFromHome} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
+          </Suspense>
+        )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
       : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
@@ -1475,6 +1501,8 @@ export function App(): React.ReactElement {
           onSetContext={setContext}
           onCommand={handleCommand}
           composerFocusSignal={composerFocusSignal}
+          composerDraft={composerDraft}
+          onComposerDraftUsed={() => setComposerDraft(null)}
           tokenCount={tokenCount}
           contextBudgetChars={settings?.contextBudget?.[mode]}
           onSummarizeRestart={() => void summarizeAndRestart()}
