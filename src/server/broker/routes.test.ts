@@ -46,7 +46,7 @@ it("contexte chat du serveur par /api/tools/invoke et /api/mcp/gateway/call, jam
   b._setBrokerDepsForTest({ masterKey: () => Buffer.alloc(32, 7),
     account: () => ({ provider: "github", github_user_id: 42, login: "sami", credential_id: "cred_w", credential_version: 1 }),
     read: { get: async (path) => ({ status: 200, headers: {}, body: path === "/repos/o/r" ? { id: 9, full_name: "o/r", visibility: "private" }
-      : { node_id: "PR_n1", number: 221, state: "open", locked: false, merged: false, head: { sha: head }, base: { ref: "main" } } }) } });
+      : { node_id: "PR_n1", number: 221, state: "open", locked: false, merged: false, head: { sha: head }, base: { ref: "main" } } } as never) } });
   (await import("./epochs.ts")).ensureInstanceId();
   for (const tool of ["broker.propose_pr_comment", "broker.effect_status"]) setInstallStatus(tool, "ready");
   for (const c of [conv, conv2]) setServerStateForConv(c, "broker", { enabled: true, grantedScopes: [] });
