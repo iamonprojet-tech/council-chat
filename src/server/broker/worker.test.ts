@@ -101,6 +101,24 @@ it("revalidation : cible modifiée → périmée ; commentaire identique déjà 
   assert.deepEqual([state(id).state, gh.posts], ["confirmee", 1]);
 });
 
+it("constat Codex P2 : effet déjà observé confirmé seulement si l'autorisation tient encore (empreinte, signature, halt)", async () => {
+  let id = await approved(); // lecture inconnue, puis charge substituée en base : jamais approuvée, donc jamais confirmée
+  gh.hook = (r) => { if (r.path === "/user") { gh.hook = () => {}; throw new Error("réseau"); } };
+  await w.tick();
+  assert.equal(state(id).state, "reservee");
+  db.prepare("UPDATE broker_effects SET payload_json = ? WHERE id = ?").run(JSON.stringify({ repo: "o/r", pr_number: 221, body: "Autre" }), id);
+  gh.comments.push({ id: 8, node_id: "IC_8", html_url: "https://github.com/c/8", user: { id: 42 }, body: "Autre", created_at: new Date(clock).toISOString() });
+  await w.tick();
+  assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["refusee", "refusee", "enveloppe", 0]);
+  id = await approved(); // halt posé pendant la lecture de la présence : pas de confirmation hors des invariants du feu vert
+  gh.comments.push({ id: 9, node_id: "IC_9", html_url: "https://github.com/c/9", user: { id: 42 }, body: `Note ${n}`, created_at: new Date(clock).toISOString() });
+  let reads = 0;
+  gh.hook = (r) => { if (r.path.includes("/comments?") && ++reads === 2) setSetting("autonomy.halt", "1"); };
+  await w.tick();
+  setSetting("autonomy.halt", "0");
+  assert.deepEqual([state(id).effect, state(id).state, state(id).code, gh.posts], ["revoquee", "refusee", "halt", 0]);
+});
+
 it("contrat de l'endpoint : 422 → échec sans effet ; 502 ou délai dépassé après le départ → incertaine, réconciliée, jamais rejouée", async () => {
   for (const [reply, effect, st, code] of [[{ status: 422, headers: {} }, "refusee", "echec_sans_effet", "refus_service"],
     [{ status: 502, headers: {} }, "executee", "reconciliee_presente", null], ["jette", "executee", "reconciliee_presente", null]] as const) {
