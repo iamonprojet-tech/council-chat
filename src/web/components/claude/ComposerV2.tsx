@@ -52,14 +52,17 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const panelId = useId();
   const start = p.variant === "start";
   // Le panneau s'ouvre sous la zone (conversation vide) ou au-dessus (barre de
-  // réponse) et tient dans la place qui reste, sans passer sous le terminal.
-  const [room, setRoom] = useState(520);
+  // réponse), et de l'autre côté si la place y manque ; il tient dans la place
+  // réelle qui reste, sans passer sous le terminal ni sous la barre d'outils.
+  const [place, setPlace] = useState({ up: !start, room: 520 });
   useLayoutEffect(() => {
     if (!open) return;
     const r = root.current!.getBoundingClientRect();
     const term = document.querySelector(".cc-terminal");
-    const floor = term ? term.getBoundingClientRect().top : window.innerHeight;
-    setRoom(Math.min(520, Math.max(160, Math.floor(start ? floor - r.bottom - 16 : r.top - 68))));
+    const below = (term ? term.getBoundingClientRect().top : window.innerHeight) - r.bottom - 16;
+    const above = r.top - 68;
+    const up = start ? below < 200 && above > below : !(above < 200 && below > above);
+    setPlace({ up, room: Math.min(520, Math.max(0, Math.floor(up ? above : below))) });
   }, [open, start]);
   // Un clic hors de la zone de saisie ou Échap referme les réglages.
   useEffect(() => {
@@ -135,7 +138,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
           </button>
         </div>
         {open && (
-          <section id={panelId} className="v2-adv" aria-label="Réglages avancés" style={{ maxHeight: room }}>
+          <section id={panelId} className={`v2-adv ${place.up ? "v2-adv--up" : "v2-adv--down"}`} aria-label="Réglages avancés" style={{ maxHeight: place.room }}>
             <div className="v2-adv__head">
               <h2 className="v2-h2">Réglages avancés</h2>
               {cost && <span className="v2-muted">Prochain envoi : {cost}</span>}
