@@ -118,11 +118,13 @@ export function runGhApi(req: GhApiRequest): Promise<TransportResponse> {
 
 /**
  * Un `gh api` d'écriture encore vivant sur la machine (orphelin d'un worker tué, `gh` étant lancé dans son propre groupe) ?
- * Binaire résolu au démarrage, quel que soit son nom (constat Codex P1), ou tout `gh` ; table des processus illisible = oui
- * (refus sûr pour « Refaire »).
+ * Reconnu à la forme exacte de ses arguments (`api --method POST <chemin> -i --input -`), quel que soit le binaire qui l'a
+ * lancé, même configuré autrement lors d'un démarrage précédent (constats Codex P1 et P2) ; aussi le binaire courant et tout
+ * `gh`. Table des processus illisible = oui (refus sûr pour « Refaire »).
  */
 export function ghWriteRunning(ghPath: string): boolean {
   const ps = spawnSync("/bin/ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8", timeout: 5_000 });
   if (ps.status !== 0 || typeof ps.stdout !== "string") return true;
-  return ps.stdout.split("\n").some((line) => line.includes(`${ghPath} api --method POST `) || /(?:^|\/)gh api --method POST /.test(line));
+  return ps.stdout.split("\n").some((line) => / api --method POST \/\S* -i --input -(?: |$)/.test(line)
+    || line.includes(`${ghPath} api --method POST `) || /(?:^|\/)gh api --method POST /.test(line));
 }
