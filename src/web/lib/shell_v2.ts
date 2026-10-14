@@ -100,10 +100,8 @@ export interface RecentGroup<T> {
 
 /** Récents par jour calendaire : Aujourd’hui, Hier, Cette semaine (7 jours), Plus ancien. */
 export function groupRecents<T extends { created_at: string; updated_at?: string }>(items: T[], now: Date): RecentGroup<T>[] {
-  const day = 86_400_000;
-  const midnight = new Date(now);
-  midnight.setHours(0, 0, 0, 0);
-  const t0 = midnight.getTime();
+  // Minuit local n jours avant : arithmétique calendaire, juste aux changements d'heure.
+  const midnight = (n: number): number => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).getTime();
   const groups: RecentGroup<T>[] = [
     { label: "Aujourd’hui", items: [] },
     { label: "Hier", items: [] },
@@ -112,7 +110,7 @@ export function groupRecents<T extends { created_at: string; updated_at?: string
   ];
   for (const it of items) {
     const t = new Date(it.updated_at || it.created_at).getTime();
-    groups[t >= t0 ? 0 : t >= t0 - day ? 1 : t >= t0 - 6 * day ? 2 : 3].items.push(it);
+    groups[t >= midnight(0) ? 0 : t >= midnight(1) ? 1 : t >= midnight(6) ? 2 : 3].items.push(it);
   }
   return groups.filter((g) => g.items.length > 0);
 }

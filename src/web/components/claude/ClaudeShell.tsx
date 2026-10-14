@@ -411,6 +411,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             onMenu={() => setSideOpen((v) => !v)}
             onToggleSys={() => setSysOpen((v) => !v)}
             onToggleTheme={() => setDark((v) => !v)}
+            onHaltChange={shellStatus.setHalted}
           />
         ) : (
         <header className="bclaude__top">

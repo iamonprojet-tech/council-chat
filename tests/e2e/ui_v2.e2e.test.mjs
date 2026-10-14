@@ -284,7 +284,11 @@ describe("interface v2", () => {
       assert.equal(halt.halted, true, JSON.stringify(halt));
       await page.reload({ waitUntil: "networkidle" });
       await page.locator(".v2-sbar").getByText("Autonomie à l’arrêt", { exact: true }).waitFor();
-      assert.equal((await api(page, "POST", "/api/autonomy/halt", { halt: false })).halted, false);
+      // Levée depuis la barre d'outils : la barre d'état suit sans attendre le polling.
+      await page.getByRole("button", { name: "Autonomie suspendue — lever l'arrêt d'urgence" }).click();
+      await page.getByRole("button", { name: "Lever l'arrêt", exact: true }).click();
+      await page.locator(".v2-sbar").getByText("boby est prêt", { exact: true }).waitFor({ timeout: 5_000 });
+      assert.equal((await api(page, "GET", "/api/autonomy/status")).halted, false);
     } finally {
       await ctx.close();
     }

@@ -67,5 +67,7 @@ test("connecteur boby → personnage, sinon aucun", () => {
   assert.equal(lookFor("ollama"), "locale");
   assert.equal(lookFor("boby-local"), "locale");
   assert.equal(lookFor("mistral_api"), null);
+  // Pas de personnage dans la maquette validée : GLM garde son logo.
+  assert.equal(lookFor("glm_api"), null);
   assert.equal(lookFor("constructor"), null);
 });

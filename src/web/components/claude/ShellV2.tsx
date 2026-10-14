@@ -30,7 +30,7 @@ export interface ShellStatus {
  * aussi à chaque changement d'écran (une demande traitée ailleurs). Éteint :
  * aucune requête. Un échec garde la dernière valeur connue.
  */
-export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus {
+export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus & { setHalted: (halted: boolean) => void } {
   const [s, setS] = useState<ShellStatus>({ inboxTotal: null, budget: null, halted: null, degraded: null });
   const loadDay = async (): Promise<void> => {
     const day = await api.day().catch(() => null);
@@ -58,7 +58,8 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
   useEffect(() => {
     if (enabled) void loadDay();
   }, [enabled, activeNav]);
-  return s;
+  const setHalted = (halted: boolean): void => setS((prev) => ({ ...prev, halted }));
+  return { ...s, setHalted };
 }
 
 /** ⌘N / Ctrl+N : nouvelle demande, là où le navigateur laisse passer la touche. */
@@ -181,6 +182,7 @@ interface ToolbarProps {
   onMenu: () => void;
   onToggleSys: () => void;
   onToggleTheme: () => void;
+  onHaltChange: (halted: boolean) => void;
 }
 
 export function V2Toolbar(props: ToolbarProps): React.ReactElement {
@@ -196,7 +198,7 @@ export function V2Toolbar(props: ToolbarProps): React.ReactElement {
       </div>
       <div className="v2-tbar__end">
         {props.meta && <span className="v2-tbar__meta" data-warn={props.metaWarn}>{props.meta}</span>}
-        <AutonomyHaltButton />
+        <AutonomyHaltButton onChange={props.onHaltChange} />
         <button
           className="bclaude__icon-btn"
           onClick={props.onToggleSys}

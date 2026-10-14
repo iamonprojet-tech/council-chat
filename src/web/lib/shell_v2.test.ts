@@ -71,6 +71,22 @@ test("récents par jour calendaire", () => {
   assert.deepEqual(groupRecents([], now), []);
 });
 
+test("récents : frontières calendaires aux changements d'heure (Europe/Paris)", () => {
+  const prev = process.env.TZ;
+  process.env.TZ = "Europe/Paris";
+  try {
+    // Passage à l'heure d'hiver dans la nuit du 24 au 25 octobre 2026 : la veille dure 25 h.
+    const items = [{ id: "a", created_at: new Date(2026, 9, 25, 0, 30).toISOString() }];
+    assert.deepEqual(groupRecents(items, new Date(2026, 9, 26, 9)).map((g) => g.label), ["Hier"]);
+    // Passage à l'heure d'été (29 mars 2026, 23 h) : 23 h 30 l'avant-veille n'est pas « Hier ».
+    const spring = [{ id: "b", created_at: new Date(2026, 2, 28, 23, 30).toISOString() }];
+    assert.deepEqual(groupRecents(spring, new Date(2026, 2, 30, 9)).map((g) => g.label), ["Cette semaine"]);
+  } finally {
+    if (prev === undefined) delete process.env.TZ;
+    else process.env.TZ = prev;
+  }
+});
+
 test("barre d'état : l'état réel avant « prêt »", () => {
   assert.deepEqual(statusLine({ wsConnected: true, halted: false, degraded: false }), { ok: true, text: "boby est prêt" });
   assert.deepEqual(statusLine({ wsConnected: true, halted: null, degraded: null }), { ok: true, text: "boby est prêt" });
