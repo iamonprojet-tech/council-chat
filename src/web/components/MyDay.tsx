@@ -18,7 +18,12 @@ const BLOCKS: Array<{ id: DayBlockId; title: string }> = [
   { id: "todo", title: "À faire" },
 ];
 
-export function MyDay({ onOpen }: { onOpen: (target: DayTarget) => void }): React.ReactElement {
+/** `only` (interface v2, écran « À valider ») : un seul bloc, sans la ligne de budget. */
+export function MyDay({ onOpen, only, title = "Ma journée" }: {
+  onOpen: (target: DayTarget) => void;
+  only?: DayBlockId;
+  title?: string;
+}): React.ReactElement {
   const [day, setDay] = useState<Day | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,25 +47,25 @@ export function MyDay({ onOpen }: { onOpen: (target: DayTarget) => void }): Reac
 
   const now = day ? new Date(day.generated_at) : new Date();
   return (
-    <div className="cc-panel myday" aria-label="Ma journée">
+    <div className="cc-panel myday" aria-label={title}>
       <div className="cc-panel__head myday__head">
-        <h1 className="view-title">Ma journée</h1>
+        <h1 className="view-title">{title}</h1>
         <button type="button" className="ring-primary myday__refresh" onClick={() => void load()} aria-label="Rafraîchir" disabled={loading}>
           <RefreshCw size={16} aria-hidden="true" />
         </button>
       </div>
-      {day && <p className="myday__budget">{budgetLine(day.budget)}</p>}
+      {day && !only && <p className="myday__budget">{budgetLine(day.budget)}</p>}
       {err && (
         <div className="wf-banner__err" role="alert">
           Impossible de charger votre journée : {err}
         </div>
       )}
-      {loading && !day ? <SkeletonList rows={3} /> : day && BLOCKS.map((b) => {
+      {loading && !day ? <SkeletonList rows={3} /> : day && BLOCKS.filter((b) => !only || b.id === only).map((b) => {
         const block = day[b.id];
         const headId = `myday-${b.id}`;
         return (
           <section key={b.id} className="myday__block" aria-labelledby={headId}>
-            <h2 id={headId} className="myday__title">
+            <h2 id={headId} className={`myday__title${only ? " sr-only" : ""}`}>
               {b.title} <span className="myday__count">{block.total}</span>
             </h2>
             {block.items.length === 0 ? (

@@ -47,6 +47,7 @@ import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { NavDock, type NavId } from "./components/NavDock.tsx";
 import type { DayTarget } from "./lib/my_day.ts";
+import { navWithoutV2 } from "./lib/shell_v2.ts";
 import { SystemOverview } from "./components/SystemOverview.tsx";
 import { ActivityFeed, type ActivityEvent } from "./components/ActivityFeed.tsx";
 import { UsageChart } from "./components/UsageChart.tsx";
@@ -163,9 +164,14 @@ export function App(): React.ReactElement {
     if (authState !== "authed" || inSettings) return;
     void api.features.list().then((r) => {
       if (!r.ok) return;
-      setDayEnabled(r.features.some((f) => f.key === "day.screen.enabled" && f.enabled));
+      const day = r.features.some((f) => f.key === "day.screen.enabled" && f.enabled);
+      setDayEnabled(day);
       setPacksEnabled(r.features.some((f) => f.key === "packs.enabled" && f.enabled));
-      setUiV2(r.features.some((f) => f.key === "ui.v2.enabled" && f.enabled));
+      const v2 = r.features.some((f) => f.key === "ui.v2.enabled" && f.enabled);
+      setUiV2(v2);
+      // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
+      // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
+      if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
     }).catch(() => { /* gate illisible : l'écran reste masqué */ });
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
@@ -1383,7 +1389,10 @@ export function App(): React.ReactElement {
         )
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
-      : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
+      // « À valider » son bloc homonyme.
+      : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} only="to_validate" title="À valider" /></Suspense>
       : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>

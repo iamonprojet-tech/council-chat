@@ -504,6 +504,8 @@ export const api = {
 
   // Spec 019 — « Ma journée » (lecture seule).
   day: () => jget<Day | Err>("/api/day"),
+  // Vivacité du serveur ; `degraded` : une mission gelée (health/degradation.ts).
+  health: () => jget<{ ok?: boolean; degraded?: boolean; error?: string }>("/api/health", AUTONOMY_STATUS_TIMEOUT_MS),
 
   // Spec 019 — packs métier (gate packs.enabled).
   packs: {

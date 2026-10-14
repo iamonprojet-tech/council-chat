@@ -160,7 +160,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "ui.v2.enabled",
     label: "Nouvelle interface",
     description:
-      "Affiche la nouvelle présentation de boby : couleurs et typographie revues, réponses des IA en caractères de lecture, chaque IA avec son portrait. S'applique en quittant Réglages.",
+      "Affiche la nouvelle présentation de boby : menu latéral par espaces (Accueil, À valider, Discuter, Travaux, Bibliothèque), barre d'état, couleurs et typographie revues, réponses des IA en caractères de lecture, chaque IA avec son portrait. S'applique en quittant Réglages.",
     group: "essentiel",
     restart_required: false,
     requires: null,

@@ -95,7 +95,7 @@ function hair(g: Grid, L: Look, back: boolean): void {
 }
 
 /** Personnage entier, contour compris. */
-export function person(key: LookKey, pose: Pose = "front", frame: Frame = 0): Grid {
+export function person(key: LookKey, pose: Pose, frame: Frame): Grid {
   const L: Look = LOOKS[key];
   const g = grid(16, 24);
   const back = pose === "back";

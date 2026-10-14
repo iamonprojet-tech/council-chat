@@ -28,7 +28,7 @@ test("mêmes personnages, mêmes couleurs que la maquette", () => {
 });
 
 test("grille 16 × 24, portrait 14 × 15, contour autour de la silhouette", () => {
-  const g = person("codex");
+  const g = person("codex", "front", 0);
   assert.equal(g.length, 24);
   assert.equal(g[0].length, 16);
   const p = portrait("gemini");

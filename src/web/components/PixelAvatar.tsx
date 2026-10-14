@@ -1,13 +1,15 @@
-// Avatar pixel art d'une IA (interface v2). Les cases viennent de
-// lib/pixel_avatars.ts : aucune chaîne SVG injectée, de simples <rect>.
+// Avatar d'une IA dans la discussion : portrait pixel art en interface v2
+// (lib/pixel_avatars.ts, de simples <rect>, aucune chaîne SVG injectée), logo
+// actuel sinon ou pour une IA sans personnage.
 
-import { createContext, useMemo, type CSSProperties } from "react";
-import { LOOKS, portrait, runs, type LookKey } from "../lib/pixel_avatars.ts";
+import { createContext, useContext, useMemo, type CSSProperties } from "react";
+import { AILogo } from "./AILogo.tsx";
+import { LOOKS, lookFor, portrait, runs, type LookKey } from "../lib/pixel_avatars.ts";
 
 /** Allumé par le shell quand la nouvelle interface est active. */
 export const PixelAvatarsContext = createContext(false);
 
-export function PixelAvatar({ look }: { look: LookKey }): React.ReactElement {
+function PixelAvatar({ look }: { look: LookKey }): React.ReactElement {
   const rects = useMemo(() => runs(portrait(look)), [look]);
   return (
     <span className="v2-av" style={{ "--ai": LOOKS[look].color } as CSSProperties} title={LOOKS[look].name}>
@@ -16,4 +18,9 @@ export function PixelAvatar({ look }: { look: LookKey }): React.ReactElement {
       </svg>
     </span>
   );
+}
+
+export function AIAvatar({ id }: { id: string }): React.ReactElement {
+  const look = useContext(PixelAvatarsContext) ? lookFor(id) : null;
+  return look ? <PixelAvatar look={look} /> : <AILogo id={id} />;
 }
