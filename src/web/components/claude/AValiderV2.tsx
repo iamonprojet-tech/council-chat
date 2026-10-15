@@ -115,14 +115,6 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (b && b.code === "PLAN_CONFIRM_STALE") return { done: false, error: errorOf(r), detail: await loadDetail(item, []) };
     return { done: false, error: errorOf(r), detail: null };
   }
-  if (d.kind === "agentic_run") {
-    // La route n'accepte que `decision` et approuve la confirmation courante du run :
-    // elle est relue juste avant l'envoi, et une autre que celle affichée bloque l'accord.
-    const now = parseAgenticRun((await getJson(`/api/agentic/runs/${id}`)).body);
-    if (!now || now.confirm_id !== d.run.confirm_id) {
-      return { done: false, error: "La demande a changé : relisez la nouvelle étape avant de décider.", detail: await loadDetail(item, []) };
-    }
-  }
   if (d.kind === "workflow") {
     const r = await postJson(`/api/workflows/${id}/approve`, workflowDecisionBody(d.wf, decision));
     const b = r.body as { needs_human?: unknown } | null;
@@ -133,10 +125,8 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     // n'offre plus de bouton, aucun second clic sur une confirmation déjà utilisée.
     return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
   }
-  const r = await postJson(`/api/agentic/runs/${id}/approve`, { decision });
-  // 2xx : la décision est prise, même si le run s'arrête sur un nouvel outil
-  // (re-pause). La liste relue le montre alors avec sa nouvelle confirmation.
-  return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: null };
+  // Run agentique et Telegram : aucune décision depuis cet écran (aucun bouton ne mène ici).
+  return { done: false, error: "Cette demande ne se décide pas ici.", detail: null };
 }
 
 interface TabsProps {
@@ -231,7 +221,7 @@ function factsOf(d: Detail): Fact[] {
 
 /** Refuser : la route de décision du type, sauf question (aucune route) et Telegram. */
 function deniable(d: Detail): boolean {
-  if (d.kind === "question" || d.kind === "approval") return false;
+  if (d.kind === "question" || d.kind === "approval" || d.kind === "agentic_run") return false;
   if (d.kind === "workflow") return d.wf.checkpoint !== null || d.wf.status === "pending_approval";
   return d.kind !== "broker" || brokerDecidable(d.effect);
 }
@@ -240,8 +230,9 @@ function deniable(d: Detail): boolean {
 function primaryOf(d: Detail): string | null {
   // Sans le texte complet de la question (titre /api/day tronqué), pas de réponse.
   if (d.kind === "question") return d.q ? "Répondre" : null;
-  // Sans l'appel exact (outil, arguments, risque) affiché, pas d'approbation.
-  if (d.kind === "agentic_run") return d.pending ? "Approuver et reprendre" : null;
+  // Run agentique : POST /api/agentic/runs/:id/approve vise la confirmation COURANTE du run, sans
+  // pouvoir la lier à celle affichée ; un accord d'ici pourrait valider un outil jamais montré.
+  // Lecture seule, décision dans « Runs agentiques », tant que la route n'accepte pas confirm_id.
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
   if (d.kind === "workflow") return d.wf.checkpoint ? "Approuver cette étape" : d.wf.status === "pending_approval" ? "Approuver" : null;
   if (d.kind === "broker" && brokerApprovable(d.effect)) return "Approuver";
@@ -252,7 +243,7 @@ function primaryOf(d: Detail): string | null {
 function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
   if (d.kind === "question" && !d.q) return "Question illisible pour l’instant : réponse impossible ici";
-  if (d.kind === "agentic_run") return d.pending ? validUntil(d.pending.expires_at) : "";
+  if (d.kind === "agentic_run") return "Se décide dans Runs agentiques";
   if (d.kind === "workflow") {
     if (d.wf.checkpoint) return "Le workflow est en pause sur cette étape";
     return d.wf.status === "pending_approval" ? validUntil(d.wf.expires_at) : "Ce workflow ne se décide plus ici";

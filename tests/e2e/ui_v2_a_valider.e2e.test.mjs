@@ -1,7 +1,7 @@
 // Interface v2, écran « À valider » contre le vrai serveur de labo : liste,
 // compteurs et onglets ; détail de chaque type sans ligne inventée ; réponse
-// réelle à une question, refus réel d'un workflow ; plan, run agentique et
-// courtier simulés (leur semis réel exige des confirmations signées ou une
+// réelle à une question, refus réel d'un workflow ; plan, run agentique (lecture
+// seule) et courtier simulés (leur semis réel exige des confirmations signées ou une
 // gate éteinte) avec corps de décision vérifiés ; 390 px sans débordement ;
 // réglage éteint, rien ne change.
 
@@ -160,18 +160,7 @@ async function mockSources(page, sent, opts = {}) {
       return json(route, { ok: true, events: [], run: { id: "va-run", conversation_id: "va-conv", goal: "Relancer M. Lefèvre pour la facture F-2026-118",
         model: "claude", status: "needs_confirm", pending_tool_id: "gmail.send", confirm_id: "va-confirm", created_at: ago(14 * MIN) } });
     }
-    if (path === "/api/agentic/runs/va-run/approve") {
-      sent.agentic.push(body);
-      // Premier accord : le run repart puis s'arrête sur un second outil (re-pause, HTTP 200).
-      if (sent.agentic.length === 1) return json(route, { ok: false, run_id: "va-run", decision: body.decision, status: "needs_confirm" });
-      sent.gone.push("agentic_run:va-run");
-      return json(route, { ok: true, run_id: "va-run", decision: body.decision, status: "done" });
-    }
     if (path === "/api/tools/pending") {
-      if (sent.agentic.length === 1) {
-        return json(route, { ok: true, pending: [{ id: "va-confirm", tool_id: "gmail.label", risk_level: "low", reason: "Classer l’e-mail envoyé",
-          estimated_cost: null, expires_at: ahead(50 * MIN), status: "pending", args_json: JSON.stringify({ label: "Relances" }) }] });
-      }
       return json(route, { ok: true, pending: [{ id: "va-confirm", tool_id: "gmail.send", risk_level: "high", reason: "Envoi d’un e-mail à l’extérieur",
         estimated_cost: "0,002 $", expires_at: ahead(50 * MIN), status: "pending",
         args_json: JSON.stringify({ to: "b.lefevre@orange.fr", subject: "Facture F-2026-118, relance" }) }] });
@@ -197,7 +186,7 @@ async function mockSources(page, sent, opts = {}) {
   });
 }
 
-const newSent = () => ({ plan: [], agentic: [], broker: [], edit: [], workflow: [], brokerGone: false, gone: [] });
+const newSent = () => ({ plan: [], broker: [], edit: [], workflow: [], brokerGone: false, gone: [] });
 
 async function api(page, method, url, body) {
   return page.evaluate(async ([m, u, b]) => {
@@ -287,7 +276,9 @@ describe("interface v2, À valider", () => {
       assert.match(await page.locator(".v2av-crumb").textContent(), /demandé par claude il y a 1[23] min/);
       assert.equal(await page.locator(".v2av-crumb .v2-av").getAttribute("title"), "Claude");
       assert.match(await page.locator(".v2av-code").textContent(), /"to": "b\.lefevre@orange\.fr"/);
-      assert.equal(await primary(page).textContent(), "Approuver et reprendre");
+      // Lecture seule : la route d'accord ne peut pas être liée à la confirmation affichée.
+      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0);
+      assert.equal(await page.locator(".v2av-decide__note").textContent(), "Se décide dans Runs agentiques");
 
       // Approbation Telegram : lecture seule.
       await row(page, "note de version").click();
@@ -334,7 +325,7 @@ describe("interface v2, À valider", () => {
     }
   });
 
-  it("plan (simulé) : confirmation réémise puis approuvée ; run agentique et courtier : corps vérifiés", async () => {
+  it("plan (simulé) : confirmation réémise puis approuvée ; courtier : corps vérifiés", async () => {
     await freshRateWindow();
     const { ctx, page, sent } = await openInbox();
     try {
@@ -349,17 +340,6 @@ describe("interface v2, À valider", () => {
       await primary(page).click();
       await row(page, "dépendances").waitFor({ state: "detached" });
       assert.deepEqual(sent.plan, [{ decision: "approved", confirm_id: "k1" }, { decision: "approved", confirm_id: "k2" }]);
-
-      await row(page, "Lefèvre").click();
-      await page.locator(".v2av-code").waitFor();
-      await primary(page).click();
-      // Re-pause : la demande revient avec le nouvel appel, jamais l'ancien.
-      await row(page, "Lefèvre").click();
-      await page.locator(".v2av-box__head", { hasText: "gmail.label" }).waitFor();
-      assert.match(await page.locator(".v2av-code").textContent(), /"label": "Relances"/);
-      await primary(page).click();
-      await row(page, "Lefèvre").waitFor({ state: "detached" });
-      assert.deepEqual(sent.agentic, [{ decision: "approved" }, { decision: "approved" }]);
 
       await row(page, "PR #412").click();
       await page.locator(".v2av-box__body").waitFor();
@@ -482,36 +462,21 @@ describe("interface v2, À valider", () => {
       await ctx.close();
     }
   });
-  it("erreurs en clair : confirmation d'outil changée relue sans accord, confirmation de plan périmée relue, texte refusé, journée injoignable", async () => {
+  it("erreurs en clair : confirmation d'outil expirée, confirmation de plan périmée relue, texte refusé, journée injoignable", async () => {
     await freshRateWindow();
     const stale = [];
     const { ctx, page, sent } = await openInbox();
     try {
-      let runReads = 0;
-      await page.route(/\/api\/(agentic\/runs\/va-run|tools\/pending|engine\/runs\/va-mission\/approve-plan|broker\/effects\/va-fx\/edit)$/, (route) => {
+      await page.route(/\/api\/(tools\/pending|engine\/runs\/va-mission\/approve-plan|broker\/effects\/va-fx\/edit)$/, (route) => {
         const path = new URL(route.request().url()).pathname;
-        // Le run repart ailleurs et s'arrête sur une autre confirmation entre l'affichage et le clic.
-        if (path === "/api/agentic/runs/va-run") {
-          runReads += 1;
-          return json(route, { ok: true, events: [], run: { id: "va-run", goal: "Relancer M. Lefèvre pour la facture F-2026-118", model: "claude",
-            status: "needs_confirm", pending_tool_id: runReads === 1 ? "gmail.send" : "gmail.label", confirm_id: runReads === 1 ? "va-confirm" : "va-confirm-2", created_at: ago(14 * MIN) } });
-        }
-        if (path === "/api/tools/pending") {
-          return json(route, { ok: true, pending: [
-            { id: "va-confirm", tool_id: "gmail.send", args_json: "{}", risk_level: "high", reason: "", estimated_cost: null, expires_at: ahead(MIN) },
-            { id: "va-confirm-2", tool_id: "gmail.label", args_json: "{}", risk_level: "low", reason: "", estimated_cost: null, expires_at: ahead(MIN) },
-          ] });
-        }
+        // Confirmation d'outil expirée ou déjà traitée : plus listée.
+        if (path === "/api/tools/pending") return json(route, { ok: true, pending: [] });
         if (path.endsWith("/edit")) return json(route, { ok: false, error: "texte_refuse" }, 422);
         stale.push(route.request().postDataJSON());
         return json(route, { ok: false, code: "PLAN_CONFIRM_STALE", error: "la confirmation affichée n'est plus la confirmation active — rafraîchis le plan" }, 409);
       });
       await row(page, "Lefèvre").click();
-      await page.locator(".v2av-box__head", { hasText: "gmail.send" }).waitFor();
-      await primary(page).click();
-      await page.locator(".v2av-decide__err", { hasText: "La demande a changé" }).waitFor();
-      await page.locator(".v2av-box__head", { hasText: "gmail.label" }).waitFor();
-      assert.deepEqual(sent.agentic, [], "rien n'est envoyé pour une confirmation non affichée");
+      await page.locator(".v2av-alert", { hasText: "n’est plus en attente" }).waitFor();
 
       await row(page, "dépendances").click();
       await page.locator(".v2av-plan").waitFor();
