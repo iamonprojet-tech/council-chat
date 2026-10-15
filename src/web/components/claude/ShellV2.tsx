@@ -38,6 +38,8 @@ export const DAY_CHANGED = "boby:day-changed";
  */
 export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus & { setHalted: (halted: boolean) => void } {
   const [s, setS] = useState<ShellStatus>({ inboxTotal: null, inboxOldestAt: null, budget: null, halted: null, degraded: null });
+  // Un arrêt confirmé par le serveur pendant une lecture d'état : la lecture, plus ancienne, ne l'écrase pas.
+  const haltGen = useRef(0);
   const loadDay = async (): Promise<void> => {
     const day = dayStatus(await api.day().catch(() => null));
     if (day) setS((prev) => ({ ...prev, ...day }));
@@ -46,8 +48,9 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
     if (!enabled) return;
     const unknown: { halted?: unknown; degraded?: unknown } = {};
     const load = async (): Promise<void> => {
+      const gen = haltGen.current;
       const [auto, health] = await Promise.all([api.autonomyStatus().catch(() => unknown), api.health().catch(() => unknown)]);
-      setS((prev) => ({ ...prev, halted: keepKnown(auto.halted, prev.halted), degraded: keepKnown(health.degraded, prev.degraded) }));
+      setS((prev) => ({ ...prev, halted: gen === haltGen.current ? keepKnown(auto.halted, prev.halted) : prev.halted, degraded: keepKnown(health.degraded, prev.degraded) }));
     };
     const refresh = (): void => {
       void load();
@@ -78,7 +81,10 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
       onChanged.stop();
     };
   }, [enabled, activeNav]);
-  const setHalted = (halted: boolean): void => setS((prev) => ({ ...prev, halted }));
+  const setHalted = (halted: boolean): void => {
+    haltGen.current += 1;
+    setS((prev) => ({ ...prev, halted }));
+  };
   return { ...s, setHalted };
 }
 

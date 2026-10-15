@@ -175,6 +175,14 @@ describe("interface v3 : coquille", () => {
       await lift.getByRole("button", { name: "Lever l’arrêt" }).click();
       await page.getByText("Arrêt d’urgence actif").waitFor({ state: "detached" });
 
+      // Au téléphone, la commande d'urgence fait 44 px.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Ouvrir le menu" }).first().click();
+      const more = await page.getByRole("button", { name: "Plus d’actions" }).boundingBox();
+      assert.deepEqual([Math.round(more.width), Math.round(more.height)], [44, 44]);
+      await page.getByRole("button", { name: "Fermer le menu" }).click();
+      await page.setViewportSize({ width: 1440, height: 900 });
+
       // Palette : l'entrée existe.
       await page.keyboard.press("ControlOrMeta+k");
       const palette = page.getByRole("dialog", { name: "Palette de commandes" });

@@ -208,7 +208,7 @@ export function V3HaltBanner({ onResume }: { onResume: () => void }): React.Reac
     <div role="alert" className="flex flex-none items-center gap-3 bg-danger-tint px-[clamp(24px,3vw,48px)]! py-2! font-ui text-ui text-ink-1">
       <OctagonX aria-hidden="true" className="size-4 shrink-0 text-danger" />
       <span className="flex-1">Arrêt d’urgence actif : aucune tâche autonome ne démarre.</span>
-      <Button size="sm" onClick={onResume}>Lever l’arrêt</Button>
+      <Button size="sm" className="max-[900px]:h-11" onClick={onResume}>Lever l’arrêt</Button>
     </div>
   );
 }
@@ -218,7 +218,8 @@ export function V3FootMenu({ halted, onHalt }: { halted: boolean | null; onHalt:
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton aria-label="Plus d’actions" icon={<Ellipsis aria-hidden="true" />} size="sm" />
+        {/* 44 px au téléphone : une commande d'urgence se touche au pouce. */}
+        <IconButton aria-label="Plus d’actions" icon={<Ellipsis aria-hidden="true" />} size="sm" className="max-[900px]:size-11" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end">
         {halted ? (
