@@ -1,0 +1,37 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import { SPACES } from "./shell_v2.ts";
+import { filterByTitle, spaceLabel, spaceTabs, v3Entries } from "./shell_v3.ts";
+
+const travaux = SPACES.find((s) => s.id === "travaux")!;
+
+test("spaceLabel : « Discuter » devient « Discussions », le reste ne change pas", () => {
+  assert.deepEqual(SPACES.map(spaceLabel), ["Accueil", "À valider", "Discussions", "Travaux", "Bibliothèque"]);
+});
+
+test("v3Entries : la machinerie seulement en Expert, sauf l'écran où l'on est", () => {
+  const simple = v3Entries(travaux, false, false, "projects").map((e) => e.nav);
+  assert.deepEqual(simple, ["projects", "bureau", "agentic-runs", "workorders", "routines"]);
+  const expert = v3Entries(travaux, false, true, "projects").map((e) => e.nav);
+  assert.deepEqual(expert, ["projects", "bureau", "engine-runs", "agentic-runs", "workorders", "routines", "editor"]);
+  assert.ok(v3Entries(travaux, false, false, "editor").some((e) => e.nav === "editor"));
+});
+
+test("spaceTabs : des onglets seulement pour un espace à plusieurs écrans", () => {
+  assert.deepEqual(spaceTabs("chats", false, false), []);
+  assert.deepEqual(spaceTabs("settings", false, false), []);
+  assert.deepEqual(spaceTabs("home", false, false).map((e) => e.label), ["Tableau de bord", "Ma journée"]);
+  assert.equal(spaceTabs("marketplace", true, false).some((e) => e.nav === "packs"), true);
+  assert.equal(spaceTabs("marketplace", false, false).some((e) => e.nav === "packs"), false);
+});
+
+test("filterByTitle : sans casse ni accents, tous les mots, vide = tout", () => {
+  const items = [{ title: "Devis Lefèvre" }, { title: "Relance facture F-118" }, { title: "Été : planning" }];
+  assert.deepEqual(filterByTitle(items, ""), items);
+  assert.deepEqual(filterByTitle(items, "  "), items);
+  assert.deepEqual(filterByTitle(items, "lefevre"), [items[0]]);
+  assert.deepEqual(filterByTitle(items, "ETE"), [items[2]]);
+  assert.deepEqual(filterByTitle(items, "relance 118"), [items[1]]);
+  assert.deepEqual(filterByTitle(items, "relance devis"), []);
+});

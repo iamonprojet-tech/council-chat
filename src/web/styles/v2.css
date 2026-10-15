@@ -309,3 +309,10 @@
   .v2-toend__btn, .v2-toend[data-shown="true"] .v2-toend__btn, .v2-actions { transition: none; }
   .v2-live { animation: none; }
 }
+
+/* ── Interface v3 : coquille (liste des discussions) ─────────────────────── */
+/* Lignes de 30 px, colonne de marque de 24 px réservée même vide (SYSTEME v3 §4, §5.10). */
+.v3 .bclaude--v2 .bclaude__conv { height: 30px; padding-left: 0; }
+.v3-conv__mark { flex: none; width: 24px; display: grid; place-items: center; }
+.v3 .bclaude--v2 .bclaude__side-foot { flex-wrap: wrap; }
+.v3 .bclaude--v2 .bclaude__side-foot > [data-slot="segmented-control"] { flex-basis: 100%; margin-bottom: 4px; }

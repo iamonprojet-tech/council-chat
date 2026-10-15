@@ -20,6 +20,9 @@ import { PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
+import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs } from "./ShellV3.tsx";
+import { filterByTitle } from "../../lib/shell_v3.ts";
+import { StatusDot as V3StatusDot } from "../ui/status-dot.tsx";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
@@ -68,6 +71,9 @@ export interface ClaudeShellProps {
   uiV2?: boolean;
   /** Interface v3 (réglage `ui.v3.enabled`) : jetons v3 sur <html> (styles/tokens.css). */
   uiV3?: boolean;
+  /** Mode Expert de la v3 (réglage `ui.expert.enabled`) : machinerie et terminal montrés. */
+  uiExpert?: boolean;
+  onExpertChange?: (expert: boolean) => void;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -197,6 +203,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     return () => document.removeEventListener("keydown", onKey);
   }, [projOpen]);
   const [showArchived, setShowArchived] = useState(false);
+  const [convQuery, setConvQuery] = useState("");
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {
@@ -215,6 +222,17 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       delete root.dataset.theme;
     };
   }, [v3, dark]);
+  // Mode Simple : pas de terminal, donc pas de place réservée pour lui en bas.
+  const expert = v3 && props.uiExpert === true;
+  const terminal = !v3 || expert;
+  useEffect(() => {
+    if (terminal) return;
+    const root = document.documentElement;
+    root.style.setProperty("--boby-terminal-h", "0px");
+    return () => {
+      root.style.removeProperty("--boby-terminal-h");
+    };
+  }, [terminal]);
   useEffect(() => {
     try { localStorage.setItem("boby.claudeSys", sysOpenLegacy ? "1" : "0"); } catch { /* quota */ }
   }, [sysOpenLegacy]);
@@ -235,7 +253,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   useNewRequestShortcut(v2, newRequest);
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
-  const convList = showArchived ? archivedForProject : convForProject;
+  const convList = filterByTitle(showArchived ? archivedForProject : convForProject, v3 ? convQuery : "");
   const convGroups = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
 
   const currentConvTitle =
@@ -279,7 +297,17 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       />
       {/* ── Sidebar ─────────────────────────────────────────────── */}
       <aside className={`bclaude__side${v2 ? " v2-side" : ""}`}>
-        {v2 ? (
+        {v3 ? (
+          <V3SideNav
+            activeNav={props.activeNav}
+            showPacks={props.showPacks === true}
+            expert={expert}
+            inboxTotal={shellStatus.inboxTotal}
+            onSelectNav={(id) => { props.onSelectNav(id); setSideOpen(false); }}
+            onNew={newRequest}
+            onSearch={() => { setSideOpen(false); props.onOpenSearch(); }}
+          />
+        ) : v2 ? (
           <V2SideNav
             activeNav={props.activeNav}
             showPacks={props.showPacks === true}
@@ -322,7 +350,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </nav>
         </>)}
 
-        {props.activeNav === "chats" && (
+        {/* v3 : la liste des discussions reste là sur tous les écrans, avec sa recherche. */}
+        {v3 && <V3ConvSearch value={convQuery} onChange={setConvQuery} />}
+        {(v3 || props.activeNav === "chats") && (
           <div className="bclaude__recents">
             <div style={{ padding: "6px 10px 0" }}>
               <button
@@ -338,7 +368,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             {convGroups.length === 0 && (
               <div className="bclaude__empty-list">
-                {showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
+                {v3 && convQuery.trim() ? `Aucune discussion pour « ${convQuery.trim()} ».` : showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
               </div>
             )}
             {convGroups.map((g) => (
@@ -367,6 +397,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
                         title={c.title}
                       >
+                        {/* Colonne de marque réservée même vide (§5.10) : la pastille dit qu'une réponse s'écrit. */}
+                        {v3 && <span className="v3-conv__mark">{props.generating && props.conversationId === c.id && <V3StatusDot status="running" />}</span>}
                         <div className="bclaude__conv-title">{c.title}</div>
                         <div className="bclaude__conv-meta">
                           <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
@@ -403,9 +435,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             ))}
           </div>
         )}
-        {props.activeNav !== "chats" && <div className="bclaude__recents" />}
+        {!v3 && props.activeNav !== "chats" && <div className="bclaude__recents" />}
 
         <div className="bclaude__side-foot">
+          {v3 && props.onExpertChange && <V3ModeSwitch expert={expert} onChange={props.onExpertChange} />}
           <button
             ref={projBtn}
             className="bclaude__proj"
@@ -525,6 +558,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
         {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
             sortie de secours à portée de clic (#48, #49). */}
+        {v3 && <V3SpaceTabs activeNav={props.activeNav} showPacks={props.showPacks === true} expert={expert} onSelectNav={props.onSelectNav} />}
         {isChat && contexteTendu && props.onSummarizeRestart && (
           <div className="bclaude__ctx-warn" role="status">
             <span>
@@ -688,7 +722,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </>
       )}
 
-      {props.terminalSlot}
+      {terminal && props.terminalSlot}
       {props.overlaySlot}
       {props.alertsSlot}
     </div>

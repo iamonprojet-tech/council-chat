@@ -178,6 +178,7 @@ export function App(): React.ReactElement {
   const [uiV2, setUiV2] = useState(false);
   // Interface v3 (réglage `ui.v3.enabled`), seulement par-dessus la v2.
   const [uiV3, setUiV3] = useState(false);
+  const [uiExpert, setUiExpert] = useState(false);
   // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages,
   // sauf si l'utilisateur a déjà choisi où aller (écran, discussion, nouvelle demande).
   const landedRef = useRef(false);
@@ -202,6 +203,7 @@ export function App(): React.ReactElement {
       setUiV2(v2);
       setFeaturesRead(true);
       setUiV3(v2 && r.features.some((f) => f.key === "ui.v3.enabled" && f.enabled));
+      setUiExpert(r.features.some((f) => f.key === "ui.expert.enabled" && f.enabled));
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
@@ -1705,6 +1707,12 @@ export function App(): React.ReactElement {
           activeNav={activeNav}
           uiV2={uiV2}
           uiV3={uiV3}
+          uiExpert={uiExpert}
+          // Bascule du pied : l'écran suit tout de suite, le réglage est retenu ; un refus revient en arrière.
+          onExpertChange={(on) => {
+            setUiExpert(on);
+            void api.features.set("ui.expert.enabled", on, false).then((r) => { if (!r.ok) setUiExpert(!on); }, () => setUiExpert(!on));
+          }}
           showDay={dayEnabled}
           showPacks={packsEnabled}
           onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}

@@ -177,6 +177,16 @@ const DEFS: readonly FeatureDef[] = [
     read: () => getSetting("ui.v3.enabled") === "true",
   },
   {
+    key: "ui.expert.enabled",
+    label: "Mode Expert",
+    description:
+      "Montre la machinerie que le mode Simple range : Studio, Atelier, Améliorer boby, terminal, modèles exacts et coût en jetons. Se règle aussi dans le pied du menu latéral.",
+    group: "essentiel",
+    restart_required: false,
+    requires: "ui.v3.enabled",
+    read: () => getSetting("ui.expert.enabled") === "true",
+  },
+  {
     key: "engine.enabled",
     label: "Mode Projet (plusieurs IA)",
     description:

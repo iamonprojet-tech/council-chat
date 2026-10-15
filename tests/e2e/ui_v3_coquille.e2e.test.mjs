@@ -1,0 +1,116 @@
+// Interface v3, coquille (vague 1.3a du plan v3), contre le vrai serveur de labo :
+// cinq espaces sans sous-listes, onglets en tête des espaces à plusieurs écrans,
+// liste des discussions toujours là avec recherche filtrante (⌘⇧F, Échap la
+// vide), mode Simple sans machinerie ni terminal, mode Expert retenu.
+
+import { strict as assert } from "node:assert";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+
+before(async () => {
+  harness = await startHarness({ port: 8983, fixtureConnector: true });
+}, { timeout: 120_000 });
+
+after(async () => {
+  if (harness) await harness.close();
+});
+
+const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await fetch("/api/settings/features", {
+  method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ key: k, value: v }),
+})).json(), [key, value]);
+const createConversation = (page, title) => page.evaluate(async (t) => (await fetch("/api/conversations", {
+  method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ title: t, mode: "direct" }),
+})).json(), title);
+
+async function openV3(page, expert) {
+  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true], ["ui.expert.enabled", expert]]) {
+    assert.equal((await setFeature(page, k, v)).ok, true, k);
+  }
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
+}
+
+describe("interface v3 : coquille", () => {
+  it("cinq espaces sans sous-listes ; onglets en tête ; liste des discussions sur l'Accueil, filtrée", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await createConversation(page, "Devis Lefèvre");
+      await createConversation(page, "Relance facture F-118");
+      await openV3(page, false);
+      const nav = page.getByRole("navigation", { name: "Espaces" });
+      assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["Accueil", "À valider", "Discussions", "Travaux", "Bibliothèque"]);
+
+      await nav.getByRole("button", { name: "Accueil" }).click();
+      const tabs = page.getByRole("navigation", { name: "Écrans de l'espace" });
+      assert.deepEqual(await tabs.getByRole("button").allInnerTexts(), ["Tableau de bord", "Ma journée"]);
+      // La liste des discussions reste visible hors de Discussions.
+      const side = page.locator(".bclaude__side");
+      await side.getByText("Devis Lefèvre").waitFor();
+      await side.getByText("Relance facture F-118").waitFor();
+
+      await page.keyboard.press("ControlOrMeta+Shift+F");
+      const filter = page.getByRole("searchbox", { name: /Filtrer les discussions/ });
+      assert.equal(await filter.evaluate((el) => el === document.activeElement), true, "⌘⇧F place le curseur dans le filtre");
+      await page.keyboard.type("lefevre");
+      await side.getByText("Relance facture F-118").waitFor({ state: "detached" });
+      assert.equal(await side.getByText("Devis Lefèvre").count(), 1);
+      await page.keyboard.type(" zzz");
+      await side.getByText("Aucune discussion pour « lefevre zzz ».").waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(await filter.inputValue(), "");
+      await side.getByText("Relance facture F-118").waitFor();
+
+      await tabs.getByRole("button", { name: "Ma journée" }).click();
+      assert.equal(await tabs.getByRole("button", { name: "Ma journée" }).getAttribute("aria-current"), "page");
+      assert.equal(await nav.getByRole("button", { name: "Accueil" }).getAttribute("aria-current"), "page");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("Simple : ni machinerie ni terminal ; Expert : les deux, retenu au rechargement", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await openV3(page, false);
+      await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Travaux" }).click();
+      const tabs = page.getByRole("navigation", { name: "Écrans de l'espace" });
+      await tabs.getByRole("button", { name: "Projets" }).waitFor();
+      assert.equal(await tabs.getByRole("button", { name: "Studio" }).count(), 0);
+      assert.equal(await tabs.getByRole("button", { name: "Missions" }).count(), 0);
+      assert.equal(await page.locator(".cc-terminal").count(), 0, "pas de terminal en Simple");
+
+      const mode = page.getByRole("radiogroup", { name: "Affichage" });
+      assert.equal(await mode.getByRole("radio", { name: "Simple" }).getAttribute("aria-checked"), "true");
+      await mode.getByRole("radio", { name: "Expert" }).click();
+      await tabs.getByRole("button", { name: "Studio" }).waitFor();
+      await page.locator(".cc-terminal").waitFor();
+
+      await page.reload({ waitUntil: "networkidle" });
+      await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Travaux" }).click();
+      await page.getByRole("navigation", { name: "Écrans de l'espace" }).getByRole("button", { name: "Studio" }).waitFor();
+      assert.equal(await page.getByRole("radio", { name: "Expert" }).getAttribute("aria-checked"), "true");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("v3 éteinte : retour à la barre latérale v2", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      assert.equal((await setFeature(page, "ui.v2.enabled", true)).ok, true);
+      assert.equal((await setFeature(page, "ui.v3.enabled", false)).ok, true);
+      await page.reload({ waitUntil: "networkidle" });
+      const nav = page.getByRole("navigation", { name: "Espaces" });
+      await nav.getByRole("button", { name: "Discuter" }).waitFor();
+      assert.equal(await page.getByRole("navigation", { name: "Écrans de l'espace" }).count(), 0);
+      assert.equal(await page.getByRole("radiogroup", { name: "Affichage" }).count(), 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
