@@ -95,7 +95,8 @@ Légende : **oui** ; **non** ; **N1/N2** = selon le niveau de détail choisi par
 | État présent de ses travaux, par IA (au repos, en cours, attend une validation, bloqué, terminé) | oui | oui, pour les travaux **de ce projet** | oui (N1) | non | non | non |
 | Nombre de travaux par état | oui | non | oui (N1) | non | non | non |
 | Titre du travail en cours et numéro d'étape | oui | oui, pour les travaux de ce projet | N2 seulement | non | non | non |
-| Détail d'un travail (plan, fichiers, outils, coût du run, A.5 de la 023) | oui | oui, pour les travaux de ce projet | partagé seulement | non | non | non |
+| Détail d'**un** travail (plan, étapes, fichiers et outils, coût de ce run) | oui | oui, pour les travaux de ce projet seulement | partagé seulement | non | non | non |
+| Reste du panneau A.5 de la 023 (historique des 20 dernières tâches de l'IA, quota et solde globaux, liens vers les autres surfaces) | oui | **non** | **non** | non | non | non |
 | Budget du mois utilisé / plafond, quotas par fournisseur | oui | non | oui, si l'entreprise l'affiche (023, B.4) | non | non | non |
 | Validations qui attendent le responsable | oui | non | oui, avec l'effet résolu (spec 011) | non | non | non |
 | Conversations, réponses des IA, mémoire, brouillons, fichiers personnels | oui | non | **non, jamais** | non | non | non |
@@ -114,7 +115,12 @@ Règles :
    « Miroir » de 023 B.8). Une donnée qu'il ne pourrait pas voir ne peut être montrée à personne.
 3. **Minimisation à la source** : le serveur ne calcule et n'envoie que les champs autorisés par
    la matrice pour le destinataire (023, B.5 et C.3) ; un client web modifié n'obtient rien de plus.
-4. Les droits sont **relus à chaque émission**, pas seulement à l'abonnement (023, C.3) : un
+4. **Pas de réutilisation du panneau A.5 par IA** pour un autre que le salarié : ce panneau agrège
+   tous les travaux d'une IA (023, A.5 : historique, quota global, liens). Les membres d'un projet
+   et les responsables reçoivent une projection **par travail**, limitée à ce travail et à ce
+   projet ; test d'isolement : un travail personnel ou d'un autre projet de la même IA n'apparaît
+   jamais.
+5. Les droits sont **relus à chaque émission**, pas seulement à l'abonnement (023, C.3) : un
    rattachement retiré coupe l'accès tout de suite.
 
 ### 3.4 Projets partagés (« projet par projet », décision 4)
@@ -211,10 +217,16 @@ Textes à relire par le juriste avant la vente. Ils s'adressent au client : vouv
 
 ### 7.1 Mention dans l'écran
 
-- **Dans le bureau du salarié** (permanente, discrète, cliquable) : « Votre responsable voit l'état
-  de vos travaux dans boby (niveau 1 : états et nombres). Il ne voit ni vos conversations, ni vos
-  projets personnels, ni rien de votre ordinateur. [Ce que voit mon responsable] [Qui a consulté
-  mon poste] [Notice de l'entreprise] »
+- **Dans le bureau du salarié** (permanente, discrète, cliquable), **calculée depuis le réglage
+  en vigueur**, jamais un texte figé :
+  - vue d'équipe désactivée : « Personne d'autre que vous ne voit vos travaux{, sauf les membres
+    des projets partagés}. » ;
+  - activée : « Votre responsable voit {N1 : l'état de vos travaux dans boby et leur nombre | N2 :
+    l'état de vos travaux dans boby, leur nombre, le titre du travail en cours et son étape}
+    {et votre budget et vos quotas}. Il ne voit ni vos conversations, ni vos projets personnels,
+    ni rien de votre ordinateur. » ;
+  - toujours : « [Ce que voit mon responsable] [Qui a consulté mon poste] [Notice de
+    l'entreprise] » ; un changement en attente ajoute la ligne de délai ci-dessous.
 - **Dans la vue d'équipe du responsable** (en tête) : « Vous voyez l'état présent des travaux boby
   des personnes qui vous sont rattachées. Cette vue sert à suivre l'avancement et les coûts ; elle
   ne doit pas servir à évaluer, noter ou sanctionner. Chaque consultation est visible par la
@@ -234,7 +246,10 @@ Textes à relire par le juriste avant la vente. Ils s'adressent au client : vouv
 > avant sa mise en place, conformément à l'article L1222-4 du Code du travail.
 >
 > **À quoi elle sert** : suivre l'avancement des travaux réalisés dans boby et leurs coûts. Elle
-> ne sert pas à évaluer, noter, classer ou sanctionner, et aucune IA n'analyse votre travail.
+> ne sert pas à évaluer, noter, classer ou sanctionner. Aucune IA ne produit cette vue ni ne
+> vous évalue : elle est calculée par un programme simple à partir de l'état de vos travaux. Les
+> IA de boby n'utilisent vos consignes et vos fichiers que pour réaliser les tâches que vous leur
+> confiez.
 >
 > **Ce que voit votre responsable ({nom ou fonction})** : {niveau 1 : l'état présent de vos
 > travaux boby (en cours, en attente, bloqué, terminé) et leur nombre / niveau 2 : en plus, le
@@ -282,8 +297,8 @@ postérieure à l'avis du CSE.
 | Finalité | suivre l'avancement des travaux boby et leurs coûts ; exclut toute évaluation des personnes |
 | Base légale | {intérêt légitime, art. 6.1.f — à confirmer} |
 | Personnes concernées | salariés titulaires d'un siège boby |
-| Données | nom affiché, avatar choisi, état présent des travaux, nombre par état, {titre et étape (N2)}, budget et quotas, validations soumises, journal des consultations |
-| Destinataires | responsables rattachés ; membres des projets partagés (travaux du projet) |
+| Données | nom affiché, avatar choisi, état présent des travaux, nombre par état, {titre et étape (N2)}, budget et quotas, validations soumises, détail des travaux partagés par le salarié, journal des consultations ; **projets partagés** : pour les travaux du projet, état, titre, plan et étapes, chemins de fichiers et outils utilisés, coût du run, {nom de qui a lancé le travail, si l'entreprise l'affiche} |
+| Destinataires | responsables rattachés (selon le niveau) ; membres des projets partagés (travaux du projet seulement) ; administrateurs (liste des sièges : nom affiché et avatar, rôles, rattachements ; aucun poste) |
 | Durées | état présent : non conservé ; journal des consultations : {n} mois ; attestations : {durée à fixer} |
 | Transferts hors UE | {selon hébergement et fournisseurs d'IA du salarié — à compléter} |
 | Sécurité | comptes nominatifs, rôles, droits relus à chaque envoi, audit chaîné, minimisation côté serveur |
@@ -300,10 +315,12 @@ Vérifié sur `origin/main` au commit `7a66b42` :
 - **`user_id` présent mais figé** : des tables ont une colonne `user_id` (`tools_credentials`,
   `workflows`, `agentic_runs`, `media_generations`…, `db.ts:528`, `636`, `721`), mais sa valeur vaut
   `"bibi"` en dur (`src/server/orchestrator.ts:325`) ou vient d'un **en-tête envoyé par le client**
-  `x-boby-user`, avec `"bibi"` par défaut (`src/server/workflows/routes.ts:38-42` ; même patron
-  dans `day/routes.ts:215`, `broker/routes.ts:14`, `media/routes.ts:19`, `integrations/routes.ts:7`,
-  `connectors_marketplace/routes.ts:52`, `mcp/gateway/routes.ts:118`, `mcp/gateway/routes_v2.ts:109`,
-  `oauth/routes.ts:22`). **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
+  `x-boby-user`, avec `"bibi"` par défaut (`src/server/workflows/routes.ts:38-42`). Liste complète
+  des fichiers serveur qui lisent cet en-tête (`grep -rln x-boby-user src/server`, tests exclus,
+  12 fichiers) : `agentic/routes.ts:59`, `broker/routes.ts:14`, `connectors_marketplace/routes.ts:52`,
+  `day/routes.ts:215`, `engine/routes.ts:67`, `integrations/routes.ts:7`, `mcp/gateway/routes.ts:118`,
+  `mcp/gateway/routes_v2.ts:109`, `media/routes.ts:19`, `oauth/routes.ts:22`,
+  `projects/routes.ts:71`, `workflows/routes.ts:39`. **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
   salarié pourrait se faire passer pour un autre en changeant l'en-tête (risque R1).
 - **Projets sans propriétaire ni membres** : table `projects` (`db.ts:214-223`).
 - **Diffusion à tous** : `broadcast` écrit sur toutes les sockets (`app.ts:833-842`) ;
@@ -323,7 +340,7 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | B0 (023) | note juridique validée, notice (7.2), éléments CSE (7.3), fiche registre (7.4), AIPD type | juriste |
 | S0 | rédiger la spec 014 (comptes d'entreprise, sièges, rôles, rattachements, cycle de vie d'un siège, coffre par siège) | validation de cette spec |
 | S1 | comptes nominatifs : table des sièges, connexion par personne, session → siège | S0 |
-| S2 | `user_id` dérivé de la session sur toutes les routes listées en section 8 ; en-tête `x-boby-user` refusé en mode Équipe (test : un en-tête forgé ne change pas l'utilisateur) | S1 |
+| S2 | identité **centralisée** : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
 | S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » | S2 |
 | B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
@@ -378,6 +395,9 @@ attestations). Aucune vente de l'offre Équipe avant cet avis écrit (décision 
 
 S'ajoutent à 023 B.8 :
 
+- [ ] Isolement entre projets : la projection d'un travail vue par un membre ne contient rien
+      d'un travail personnel ou d'un autre projet de la même IA, ni l'historique ni le quota global
+      de cette IA.
 - [ ] Un test d'API vérifie la matrice 3.3 ligne par ligne pour chaque rôle (salarié, membre,
       responsable rattaché, responsable non rattaché, administrateur).
 - [ ] Le miroir du salarié contient toujours au moins les champs vus par n'importe quel autre
