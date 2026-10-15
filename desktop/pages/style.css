@@ -33,3 +33,4 @@ h1 + p { margin: 6px 0 20px; }
 .foot { font-size: 12px; margin-top: 14px; }
 .btn { display: inline-block; padding: 9px 16px; border-radius: 10px; background: var(--primary); color: #fff; text-decoration: none; font-weight: 600; }
 .btn:hover { background: var(--primary-hover); }
+.status { max-width: 520px; margin: 12vh auto 0; }

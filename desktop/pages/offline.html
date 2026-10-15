@@ -3,16 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
-<title>boby injoignable</title>
+<title>boby</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="drag"></div>
-<main style="max-width: 520px; margin: 12vh auto 0; text-align: left">
+<main class="status">
   <h1 class="wordmark">boby</h1>
-  <p><b id="cible">boby</b> ne répond pas pour l'instant.</p>
-  <p class="muted">Vérifiez la connexion, ou que le serveur boby tourne sur ce Mac. Pour changer de cible : menu boby &gt; Changer de boby…</p>
-  <p><a id="retry" class="btn" href="#">Réessayer</a></p>
+  <div id="injoignable" hidden>
+    <p><b class="cible">boby</b> ne répond pas pour l'instant.</p>
+    <p class="muted">Vérifiez la connexion, ou que le serveur boby tourne sur ce Mac (journal : menu Aide). Pour changer de cible : menu boby &gt; Changer de boby…</p>
+    <p><a id="retry" class="btn" href="#">Réessayer</a></p>
+  </div>
+  <div id="demarrage" hidden>
+    <p><b class="cible">boby</b> démarre…</p>
+    <p class="muted">Quelques secondes au premier lancement.</p>
+  </div>
 </main>
 <script src="offline.js"></script>
 </body>

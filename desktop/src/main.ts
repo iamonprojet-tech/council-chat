@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
 import { QUICK_ENTRY_SHORTCUT, quickEntryBounds, quickEntryText, registerQuickEntry } from "./quick-entry.ts";
+import { ensureLocalServer, logFile, ownsServer, stopLocalServer } from "./server-host.ts";
 import { parseTargetConfig, serializeTargetConfig, TARGETS, type Target } from "./target.ts";
 import { MIN_HEIGHT, MIN_WIDTH, sanitizeWindowState, windowOptions } from "./window-state.ts";
 
@@ -105,9 +106,16 @@ function createMainWindow(): BrowserWindow {
   });
   win.webContents.on("did-fail-load", (_e, code, _desc, url, isMainFrame) => {
     // -3 = navigation annulée (rechargement rapide) : pas une panne.
-    if (isMainFrame && code !== -3 && target && navigationAllowed(target.origin, url)) void win.loadFile(join(PAGES, "offline.html"), { query: { cible: target.label, url: `${target.origin}/` } });
+    if (isMainFrame && code !== -3 && target && navigationAllowed(target.origin, url)) showStatus(win, "injoignable");
   });
   win.once("ready-to-show", () => win.show());
+  // « Réessayer » depuis la page d'état : pour boby sur ce Mac, relancer aussi le serveur.
+  win.webContents.on("will-navigate", (event) => {
+    if (target?.id === "local" && win.webContents.getURL().startsWith("file:")) {
+      event.preventDefault();
+      openTarget();
+    }
+  });
   win.on("focus", () => void refreshInbox());
   const save = (): void => {
     const b = win.getNormalBounds();
@@ -120,10 +128,26 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
+function showStatus(win: BrowserWindow, etat: "demarrage" | "injoignable"): void {
+  if (target) void win.loadFile(join(PAGES, "offline.html"), { query: { etat, cible: target.label, url: `${target.origin}/` } });
+}
+
 function openTarget(): void {
   if (!target) return showChooser();
   if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
-  void mainWindow.loadURL(`${target.origin}/`);
+  const win = mainWindow;
+  if (target.id !== "local") return void win.loadURL(`${target.origin}/`);
+  // boby sur ce Mac : démarré par l'app s'il ne répond pas déjà.
+  showStatus(win, "demarrage");
+  // Abandon du serveur : prévenir la fenêtre principale du moment (elle a pu être fermée puis rouverte).
+  const gaveUp = (): void => {
+    if (mainWindow && !mainWindow.isDestroyed() && target?.id === "local") showStatus(mainWindow, "injoignable");
+  };
+  void ensureLocalServer(gaveUp).then((ok) => {
+    if (win.isDestroyed() || target?.id !== "local") return;
+    if (ok) void win.loadURL(`${target.origin}/`);
+    else showStatus(win, "injoignable");
+  });
 }
 
 function showMain(): BrowserWindow | null {
@@ -265,6 +289,7 @@ function wireIpc(): void {
       seen = null;
       updateCounters();
     }
+    if (changed && next.id !== "local") void stopLocalServer();
     if (changed || !mainWindow) openTarget();
     showMain();
   });
@@ -398,7 +423,10 @@ function appMenu(): Menu {
     {
       label: "Aide",
       role: "help",
-      submenu: [{ label: "Ouvrir boby dans le navigateur", click: () => target && void shell.openExternal(`${target.origin}/`) }],
+      submenu: [
+        { label: "Ouvrir boby dans le navigateur", click: () => target && void shell.openExternal(`${target.origin}/`) },
+        { label: "Afficher le journal du serveur boby", click: () => shell.showItemInFolder(logFile()) },
+      ],
     },
   ];
   return Menu.buildFromTemplate(template);
@@ -415,6 +443,19 @@ if (!app.requestSingleInstanceLock()) {
   // Fenêtres fermées : l'app reste dans la barre des menus (compteur, notifications), comme Mail.
   app.on("window-all-closed", () => {});
   app.on("will-quit", () => globalShortcut.unregisterAll());
+  // Le serveur démarré par l'app s'arrête proprement avec elle (jamais un serveur lancé à la main).
+  let quit: "non" | "arret" | "fait" = "non";
+  app.on("before-quit", (e) => {
+    if (quit === "fait" || (quit === "non" && !ownsServer())) return;
+    // Toute demande de fermeture attend la fin de l'arrêt, sinon le SIGKILL de secours partirait avec l'app.
+    e.preventDefault();
+    if (quit === "arret") return;
+    quit = "arret";
+    void stopLocalServer().finally(() => {
+      quit = "fait";
+      app.quit();
+    });
+  });
   void app.whenReady().then(() => {
     target = parseTargetConfig(readJson("target.json"));
     hardenSession();
