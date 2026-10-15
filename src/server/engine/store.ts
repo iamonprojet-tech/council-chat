@@ -296,7 +296,10 @@ export function updateEngineRun(
   vals.push(new Date().toISOString());
   vals.push(id);
   const before = patch.status ? statusOf("engine_runs", id) : null;
-  db.prepare(`UPDATE engine_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+  // Arrêt définitif, dans l'écriture même : `aborted` (écrit ici ou par un autre processus) n'est jamais remplacé.
+  const keepsStop = patch.status !== undefined && patch.status !== "aborted";
+  const res = db.prepare(`UPDATE engine_runs SET ${sets.join(", ")} WHERE id=?${keepsStop ? " AND status!='aborted'" : ""}`).run(...vals);
+  if (keepsStop && Number(res.changes) === 0) return;
   // Temps réel : statut de mission changé (dont l'entrée en attente d'accord de son plan, ou la sortie),
   // ou demande d'accord réémise au même statut.
   if (patch.status && (patch.status !== before || patch.confirm_id !== undefined)) {

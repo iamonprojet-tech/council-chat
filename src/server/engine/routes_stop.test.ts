@@ -578,6 +578,25 @@ test("finalisation Continuity engagée par un autre processus pendant un arrêt 
   const r = await stopEngineRun(run.id);
   assert.equal(r.code, 200);
   assert.equal(writerState(run.id), "FAILED");
+  // Claim ACTIVE pendant l'attente et mission finie en erreur : le writer est clos, donc pas de 409 après coup.
+  const run3 = createEngineRun({ conversation_id: conv.id, goal: "claim puis erreur" });
+  updateEngineRun(run3.id, { status: "executing" });
+  const execution3 = beginEngineExecution();
+  execution3.bindRun(run3.id);
+  execution3.signal.addEventListener("abort", () => {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+         worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(`cr-${run3.id}`, run3.id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
+    updateEngineRun(run3.id, { status: "error" });
+    execution3.release();
+  }, { once: true });
+  const r3 = await stopEngineRun(run3.id);
+  assert.equal(r3.code, 200);
+  assert.equal(writerState(run3.id), "FAILED");
+  assert.equal(auditKinds(run3.id, "engine.stop").length, 1);
   // Plan en pause : le claim arrive avant l'annulation, qui ne doit plus terminaliser.
   const run2 = createEngineRun({ conversation_id: conv.id, goal: "plan puis finalisation", test_mode: true });
   const execution2 = beginEngineExecution();
@@ -632,6 +651,8 @@ test("writer Continuity d'un autre processus vivant : arrêt non confirmé (202)
   });
   const final = await pending;
   assert.equal(getEngineRun(final.id)!.status, "aborted");
+  updateEngineRun(final.id, { status: "awaiting_plan_approval" });
+  assert.equal(getEngineRun(final.id)!.status, "aborted", "aucune écriture ne ressuscite une mission arrêtée");
 });
 
 test("runs agentiques de la mission : pause close et accord révoqué, run encore en vol arrêté (constat Codex P1)", async () => {

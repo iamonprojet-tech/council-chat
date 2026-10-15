@@ -218,8 +218,8 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
       ).run(now, current.confirm_id);
     }
     const pendingRecoveries = db.prepare(
-      "SELECT recovery_id FROM continuity_recoveries WHERE mission_id=? AND status='PENDING_GATE'",
-    ).all(id) as { recovery_id: string }[];
+      "SELECT recovery_id, recovery_run_id FROM continuity_recoveries WHERE mission_id=? AND status='PENDING_GATE'",
+    ).all(id) as { recovery_id: string; recovery_run_id: string }[];
     for (const { recovery_id } of pendingRecoveries) abandonPendingRecoveryForTerminalLocked(getRecovery(recovery_id)!, now);
     for (const runId of writers) {
       db.prepare(
@@ -246,7 +246,8 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
       appendLeaseEvent(db, lease, "RELEASED", now);
     }
     db.exec("COMMIT");
-    return { stopped_runs: writers, lease_released: release, quarantined_effects: quarantined, uncertain_effects: uncertain };
+    // Runs de reprise abandonnés compris : leur processus (session, Gate) peut tourner encore.
+    return { stopped_runs: [...writers, ...pendingRecoveries.map((r) => r.recovery_run_id)], lease_released: release, quarantined_effects: quarantined, uncertain_effects: uncertain };
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
@@ -329,7 +330,7 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
   }
   const ended = getEngineRun(id) ?? run;
   // Chemin Continuity : déjà agi (writer stoppé, bail rendu), jamais de 409 après coup.
-  if (path !== "children" && path !== "continuity" && ended.status !== "aborted" && TERMINAL.has(ended.status) && openChildRunIds(id).length === 0) {
+  if (path !== "children" && !continuity && ended.status !== "aborted" && TERMINAL.has(ended.status) && openChildRunIds(id).length === 0) {
     // La mission a fini d'elle-même avant que l'arrêt ne la touche.
     return { code: 409, body: { ok: false, error: "mission terminée avant l'arrêt", status: ended.status } };
   }
