@@ -49,17 +49,17 @@
 .v2-otag[data-status="unknown"] { opacity: .75; }
 .bclaude--v2 .v2-otag--you { background: #B5512F; box-shadow: none; color: #fff; }
 .bclaude--v2 .v2-obub {
-  position: absolute; font: 500 1em/1 var(--mono); color: #2A2320;
-  background: #FFFDF8; border: 1.5px solid #2A2320; padding: .33em .58em .42em; border-radius: 4px; white-space: nowrap;
+  position: absolute; font: 500 1em/1 var(--mono); color: var(--fg);
+  background: var(--surface); border: 1.5px solid var(--fg); padding: .33em .58em .42em; border-radius: 4px; white-space: nowrap;
 }
 .v2-obub::after {
   content: ""; position: absolute; left: 50%; bottom: -5px; width: 7px; height: 7px; background: inherit;
-  border-right: 1.5px solid #2A2320; border-bottom: 1.5px solid #2A2320; transform: translateX(-50%) rotate(45deg);
+  border-right: 1.5px solid var(--fg); border-bottom: 1.5px solid var(--fg); transform: translateX(-50%) rotate(45deg);
 }
 .v2-obub__ic { display: inline-block; width: .9em; height: .9em; margin-right: .4em; vertical-align: -.05em; }
 .v2-obub__ic svg { display: block; width: 100%; height: 100%; }
-.bclaude--v2 .v2-obub--wait { background: #B5512F; color: #fff; border-color: #6E2C17; }
-.bclaude--v2 .v2-obub--wait::after { border-color: #6E2C17; }
+.bclaude--v2 .v2-obub--wait { background: var(--primary); color: var(--primary-fg); border-color: var(--primary-hover); }
+.bclaude--v2 .v2-obub--wait::after { border-color: var(--primary-hover); }
 .v2-office-note { font-size: 12px; color: var(--fg-muted); margin: 10px 2px 0; display: flex; gap: 16px; align-items: center; }
 .v2-office-note > svg { width: 14px; height: 14px; flex: none; }
 .v2-office-note .v2-link { margin-left: auto; font-weight: 400; }
