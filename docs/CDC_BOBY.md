@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Interface v2 : défauts ponctuels (vague 0.5 du plan v3)
+Quoi : ⌘K depuis l'Accueil ouvre vraiment la discussion choisie (elle était sélectionnée, l'écran restait sur l'Accueil) ; plus de lueur indigo sur les interrupteurs allumés des Réglages (règle de l'ancien thème qui fuyait). « Sans IA identifiée » qui passe à la ligne après chaque mot : correctif dans Le bureau, laissé à la session 7 (Bureau 3).
+Pourquoi : écarts relevés par l'étude Hermes (ECARTS_BOBY, captures 15 et 30).
+
 ### 2026-10-15 soir — Discuter v2 : erreurs visibles (vague 0.4 du plan v3)
 Quoi : une réponse en erreur devient une carte distincte (« Claude n'a pas pu répondre », la cause en une phrase, le détail technique replié) avec « Relancer » et « Demander à une autre IA » (sans l'IA qui a échoué) ; une réponse interrompue par vous reste une réponse. Messages serveur traduits : pause automatique d'une IA (« nouvel essai possible dans 30 s » au lieu de « cooldown auto… retry »), échec de tour (sans « Error: »), limite de débit (« Trop de demandes d'affilée »).
 Pourquoi : une erreur ressemblait à une réponse (P0 de l'étude LibreChat, capture B23). Empilée sur 0.3.
