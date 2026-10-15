@@ -5614,3 +5614,9 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 - `POST /api/tools/confirm` refuse (409) une confirmation rattachée à un run agentique : décidée là, elle laissait le run bloqué en pause. Le panneau Runs agentiques envoie aussi `confirm_id` et `action_sha256`.
 - Avec la fiche (#254) : « Approuver » d'un run agentique exige la fiche de la confirmation affichée et ses arguments (aperçu) ; le panneau Runs agentiques montre l'action (outil, arguments, serveur) avant d'offrir l'approbation.
 - Non traité : une confirmation expirée laisse le run en pause sans réémission (question ouverte pour Bibi).
+
+## Session 15-octobre : attribution réelle des travaux (`agent_ids`)
+
+- Branche `feat/attribution-ia-20261015` : colonne `agent_ids_json` (migration additive, historique `[]`) sur `agentic_runs`, `engine_runs`, `workflows`. Écrite à l'exécution : run agentique = IA de son pilote (CLI = Claude, OpenRouter = fournisseur du modèle, `connectors/attribution.ts`) ; mission = planificateurs dès leur choix, IA de son run, relecteurs ; workflow = IA auteure du message de proposition.
+- Exposé : champ `agent_ids` dans `/api/agentic/runs`, `/api/engine/runs`, `/api/workflows` et chaque élément de `/api/day` (vide pour questions, approbations, jobs, routines). Accueil v2 : avatars depuis `agent_ids`, sinon « sans IA identifiée » ; Bureau v2 : un travail chez chacune de ses IA, compté une fois ; heuristique client modèle→IA du Bureau supprimée.
+- Questions ouvertes : GLM (pas de personnage, aucun logo validé) reste sur sa ligne avec la pastille générique ; `openai/*` rattaché à Codex.

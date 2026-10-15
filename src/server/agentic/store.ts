@@ -10,6 +10,7 @@ import { parseDriverIdentity, type DriverIdentity } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
 import type { CostKind } from "../billing/task_cost.ts";
+import { agentIdForDriver, mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
 
 export type AgenticRunStatus =
   | "running"
@@ -43,6 +44,8 @@ export interface PendingState {
 
 export interface AgenticRunRow {
   driver_identity: DriverIdentity | null;
+  /** IA du registre qui pilotent le run (vide : sans IA identifiée). */
+  agent_ids: string[];
   id: string;
   user_id: string;
   conversation_id: string;
@@ -96,6 +99,7 @@ const APPROVAL_EVENT_FN = "human_approval";
 
 interface DbRun {
   driver_identity_json: string | null;
+  agent_ids_json: string;
   id: string;
   user_id: string;
   conversation_id: string;
@@ -197,6 +201,7 @@ function rowToRun(r: DbRun): AgenticRunRow {
     goal: r.goal,
     model: r.model,
     driver_identity: parseDriverIdentity(r.driver_identity_json),
+    agent_ids: parseAgentIds(r.agent_ids_json),
     status: asStatus(r.status),
     messages: safeParseMessages(r.messages_json),
     pending: safeParsePending(r.pending_json),
@@ -251,8 +256,8 @@ export function createRun(input: CreateRunInput): AgenticRunRow {
     `INSERT INTO agentic_runs
        (id, user_id, conversation_id, goal, model, status, messages_json, pending_json,
         confirm_id, pending_tool_id, iterations, tool_calls, test_mode, final_text, error,
-        created_at, updated_at, finished_at, driver_identity_json)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        created_at, updated_at, finished_at, driver_identity_json, agent_ids_json)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.user_id,
@@ -273,6 +278,7 @@ export function createRun(input: CreateRunInput): AgenticRunRow {
     now,
     null,
     input.driver_identity ? JSON.stringify(input.driver_identity) : null,
+    JSON.stringify(mergeAgentIds([], [agentIdForDriver(input.driver_identity)])),
   );
   return getRun(id)!;
 }

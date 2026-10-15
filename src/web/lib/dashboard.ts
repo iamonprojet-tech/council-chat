@@ -152,18 +152,22 @@ export interface AgenticRunInput {
   iterations: number; tool_calls: number;
   created_at: string; updated_at: string; conversation_id?: string;
   cost_usd?: unknown; cost_kind?: unknown;
+  /** IA du registre enregistrées par le serveur (vide : sans IA identifiée). */
+  agent_ids: string[];
 }
 export interface MissionInput {
   id: string; goal: string; status: string; phase: string | null;
   project_id: string | null; project_name: string | null; agentic_run_id: string | null;
   conversation_id: string; created_at: string; updated_at: string;
   cost_usd?: unknown; cost_kind?: unknown;
+  agent_ids: string[];
 }
 export interface WorkflowInput {
   id: string; title: string; goal: string; status: string;
   current_step: number; dag: Array<{ index?: number; description?: string }>;
   cost_usd: number; cost_kind?: unknown; confirm_id: string | null;
   created_at: string; started_at: string | null;
+  agent_ids: string[];
 }
 export interface TaskSources {
   agentic?: AgenticRunInput[] | null;
@@ -260,7 +264,7 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
     out.push({
       id: `mission:${m.id}`, kind: "mission", title: clean(m.goal, "Mission"),
       ...(m.project_id ? { project_id: m.project_id, project: clean(m.project_name, "Projet") } : {}),
-      ais: run ? families([run.model]) : [],
+      ais: m.agent_ids,
       state: wait ? "wait" : "running",
       ...(wait || i < 0 ? {} : { step: missionStep(i) }),
       since_ms: elapsed(runWaits ? run.updated_at : wait ? m.updated_at : m.created_at, now),
@@ -276,7 +280,7 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
     const wait = r.status === "needs_confirm";
     out.push({
       id: `agentic:${r.id}`, kind: "agentic", title: clean(r.goal, "Run agentique"),
-      ais: families([r.model]),
+      ais: r.agent_ids,
       state: wait ? "wait" : "running",
       ...(wait ? {} : { step: { label: `${plural(r.iterations, "itération", "itérations")}, ${plural(r.tool_calls, "appel d’outil", "appels d’outils")}`, pct: null } }),
       since_ms: elapsed(wait ? r.updated_at : r.created_at, now),
@@ -297,7 +301,7 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
     out.push({
       id: `workflow:${wf.id}`, kind: "workflow", title: clean(wf.title || wf.goal, "Workflow"),
       ...(project ? { project_id: project.id, project: clean(project.name, "Projet") } : {}),
-      ais: [],
+      ais: wf.agent_ids,
       state,
       ...(step ? { step } : {}),
       since_ms: elapsed(wf.started_at ?? wf.created_at, now),
@@ -795,13 +799,14 @@ export const ROUTINES_PROBED = 12;
 type Check = (v: Record<string, unknown>) => boolean;
 const str = (v: unknown): v is string => typeof v === "string";
 const strs = (o: Record<string, unknown>, keys: string[]): boolean => keys.every((k) => str(o[k]));
+const isIds = (v: unknown): boolean => Array.isArray(v) && v.every(str);
 const isAgentic: Check = (r) => strs(r, ["id", "goal", "model", "status", "created_at", "updated_at"]) && num(r.iterations) && num(r.tool_calls)
-  && (r.conversation_id == null || str(r.conversation_id));
+  && (r.conversation_id == null || str(r.conversation_id)) && isIds(r.agent_ids);
 const isMission: Check = (m) => strs(m, ["id", "goal", "status", "conversation_id", "created_at", "updated_at"])
-  && ["phase", "project_id", "project_name", "agentic_run_id"].every((k) => strOrNull(m[k]));
+  && ["phase", "project_id", "project_name", "agentic_run_id"].every((k) => strOrNull(m[k])) && isIds(m.agent_ids);
 const isDagStep = (d: unknown): boolean => isObj(d) && (d.index === undefined || num(d.index)) && (d.description === undefined || str(d.description));
 const isWorkflow: Check = (w) => strs(w, ["id", "title", "goal", "status", "created_at"]) && num(w.current_step) && num(w.cost_usd)
-  && Array.isArray(w.dag) && w.dag.every(isDagStep) && strOrNull(w.confirm_id) && strOrNull(w.started_at);
+  && Array.isArray(w.dag) && w.dag.every(isDagStep) && strOrNull(w.confirm_id) && strOrNull(w.started_at) && isIds(w.agent_ids);
 const isRoutine: Check = (r) => strs(r, ["id", "name", "updatedAt"]) && typeof r.enabled === "boolean"
   && strOrNull(r.nextRunAt) && strOrNull(r.lastRunAt) && isObj(r.action)
   && (r.action.kind !== "council_prompt" || (Array.isArray(r.action.agents) && r.action.agents.every(str)));

@@ -39,6 +39,8 @@ export function tryCreateProposalFromMessage(opts: {
   content: string;
   message_id: string;
   conversation_id: string;
+  /** IA du registre auteure du message (la seule IA connue d'un workflow proposé). */
+  agent_id?: string;
   /** Session nuit 28-mai — si true, le workflow peut être créé direct en
    * status="planned" sans pending_approval, à condition que canAutoApprove(dag)
    * retourne ok=true (100% read-only + risk=low + no requires_confirm).
@@ -118,6 +120,7 @@ export function tryCreateProposalFromMessage(opts: {
     payload_sha256: proposal.payload_sha256,
     proposal_message_id: opts.message_id,
     expires_at: expiresAt,
+    agent_ids: opts.agent_id ? [opts.agent_id] : [],
   });
 
   appendAudit({

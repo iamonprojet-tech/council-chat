@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, liveMessages, missingRuns, modelLook, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseDay, parseEngine,
+  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseDay, parseEngine,
   parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
 } from "./bureau_state.ts";
 import type { Message, ServerEvent } from "./types.ts";
@@ -29,10 +29,11 @@ test("réponses inexploitables : null, jamais une liste inventée", () => {
   assert.deepEqual(parseDay({ ok: true, to_validate: { items: [{ id: "a" }, { id: 3 }, null], total: 2 } }), { ids: ["a"], total: 2 });
   assert.equal(parseQuota({ id: 3 }), null);
   assert.deepEqual(parseConnectors({ connectors: [{ id: "x" }, { nope: 1 }, "z"] }), [{ id: "x", name: "x", enabled: false, ready: false, checked: false, cooldownUntil: null }]);
-  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running" }] }), [{ id: "r", goal: "", model: "", status: "running", iterations: 0, toolCalls: 0, updatedAt: null, cost: null }]);
-  assert.deepEqual(parseEngine({ runs: [{ id: "e", status: "executing", phase: "verify", agentic_run_id: "r", updated_at: "2026-10-15T08:00:00Z" }] }), [{ id: "e", goal: "", status: "executing", phase: "verify", agenticRunId: "r", updatedAt: NOW, cost: null }]);
+  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running" }] }), [{ id: "r", goal: "", model: "", status: "running", iterations: 0, toolCalls: 0, updatedAt: null, cost: null, agentIds: [] }]);
+  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running", agent_ids: ["kimi", 3, "codex"] }] })?.[0].agentIds, ["kimi", "codex"]);
+  assert.deepEqual(parseEngine({ runs: [{ id: "e", status: "executing", phase: "verify", agentic_run_id: "r", updated_at: "2026-10-15T08:00:00Z" }] }), [{ id: "e", goal: "", status: "executing", phase: "verify", agenticRunId: "r", updatedAt: NOW, cost: null, agentIds: [] }]);
   assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", goal: "But", dag: [{ description: "Chercher" }, { tool_id: "slack.post" }, {}], current_step: 1, cost_usd: 0.02, cost_kind: "real" }] }),
-    [{ id: "w", title: "But", status: "running", steps: ["Chercher", "slack.post", "étape"], current: 1, cost: { usd: 0.02, estimated: false } }]);
+    [{ id: "w", title: "But", status: "running", steps: ["Chercher", "slack.post", "étape"], current: 1, cost: { usd: 0.02, estimated: false }, agentIds: [] }]);
   // 0 par défaut sans nature : non mesuré, pas « 0,00 $ ».
   assert.equal(parseWorkflows({ workflows: [{ id: "w", status: "running", cost_usd: 0, cost_kind: null }] })?.[0].cost, null);
   assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running", cost_usd: 0.1, cost_kind: "estimated" }] })?.[0].cost, { usd: 0.1, estimated: true });
@@ -42,20 +43,65 @@ test("réponses inexploitables : null, jamais une liste inventée", () => {
   assert.deepEqual(parseQuota({ id: "x", windows: [{ used_pct: 100 }] }), { id: "x", full: true, resetsAt: null });
 });
 
-test("IA d'un run d'après son modèle, jamais devinée", () => {
-  assert.equal(modelLook("opus"), "claude");
-  assert.equal(modelLook("anthropic/claude-opus-5"), "claude");
-  assert.equal(modelLook("openai/gpt-5"), "codex");
-  assert.equal(modelLook("google/gemini-2.5-pro"), "gemini");
-  assert.equal(modelLook("deepseek/deepseek-chat"), "deepseek");
-  assert.equal(modelLook("moonshotai/kimi-k2"), "kimi");
-  assert.equal(modelLook("x-ai/grok-4"), "grok");
-  assert.equal(modelLook("simulation:local"), null);
-  assert.equal(modelLook("z-ai/glm-4.6"), null);
+test("IA d'un travail : celles enregistrées par le serveur, jamais déduites du modèle", () => {
+  const v = deriveBureau(base({ agentic: [{ id: "old", goal: "Ancien run", model: "opus", agentIds: [], status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW }] }));
+  assert.deepEqual(v.unattributed.map((t) => t.id), ["agentic:old"]);
+  assert.equal(v.agents.find((a) => a.key === "claude")!.status, "idle");
+});
+
+test("plusieurs IA : le travail apparaît chez chacune, compté une seule fois", () => {
+  const v = deriveBureau(base({
+    connectors: parseConnectors({ connectors: [conn("claude", "Claude"), conn("gemini", "Gemini"), conn("grok_api", "Grok (API)", { enabled: false })] }),
+    engine: [{ id: "e", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: null, updatedAt: NOW, agentIds: ["gemini", "claude", "grok_api"] }],
+    day: { ids: ["engine_plan:e"], total: 1 },
+  }));
+  for (const key of ["claude", "gemini"]) {
+    const a = v.agents.find((x) => x.key === key)!;
+    assert.deepEqual([a.status, a.tasks.map((t) => t.id)], ["waiting", ["engine:e"]], key);
+  }
+  assert.deepEqual(v.unattributed, [], "IA absente : pas de double affichage");
+  assert.equal(v.pendingOther, 0);
+});
+
+test("mission à plusieurs IA dont le run attend : seule l'IA du run attend l'accord", () => {
+  const v = deriveBureau(base({
+    agentic: [{ id: "a", goal: "", model: "openai/gpt-5", agentIds: ["codex"], status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
+    engine: [{ id: "e", goal: "Migrer", status: "executing", phase: "execute", agenticRunId: "a", updatedAt: NOW, agentIds: ["claude", "gemini", "codex"] }],
+  }));
+  const st = (key: string) => v.agents.find((x) => x.key === key)!;
+  assert.equal(st("codex").status, "waiting");
+  for (const key of ["claude", "gemini"]) assert.deepEqual([st(key).status, st(key).tasks.map((t) => [t.id, t.status])], ["working", [["engine:e", "en cours"]]], key);
+  assert.deepEqual(st("codex").tasks.map((t) => t.status), ["attend votre accord"]);
+  assert.equal(v.pendingOther, 0);
+});
+
+test("IA du run absente de la mission (écriture partielle) : jamais en attente sans le travail", () => {
+  const v = deriveBureau(base({
+    agentic: [{ id: "a", goal: "", model: "openai/gpt-5", agentIds: ["codex"], status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
+    engine: [{ id: "e", goal: "Migrer", status: "executing", phase: "execute", agenticRunId: "a", updatedAt: NOW, agentIds: ["claude"] }],
+  }));
+  assert.deepEqual(v.agents.map((a) => [a.key, a.status, a.tasks.length]), [["claude", "working", 1], ["codex", "idle", 0], ["gemini", "idle", 0]]);
+});
+
+test("IA qui attend : sa ligne cite le travail qui attend, pas un travail en pause", () => {
+  const v = deriveBureau(base({ workflows: [
+    { id: "w1", title: "Veille", status: "paused", steps: [], current: 0, agentIds: ["kimi"] },
+    { id: "w2", title: "Proposition", status: "pending_approval", steps: [], current: 0, agentIds: ["kimi"] },
+  ], connectors: parseConnectors({ connectors: [conn("kimi", "Kimi")] }) }));
+  assert.deepEqual([v.agents[0].status, v.agents[0].line], ["waiting", "Proposition : attend votre accord"]);
+});
+
+test("GLM sans personnage : son travail sur sa ligne, sans dessin", () => {
+  const v = deriveBureau(base({
+    connectors: parseConnectors({ connectors: [conn("glm_api", "GLM")] }),
+    workflows: [{ id: "w", title: "Prop", status: "pending_approval", steps: [], current: 0, agentIds: ["glm_api"] }],
+  }));
+  const glm = v.agents[0];
+  assert.deepEqual([glm.key, glm.look, glm.status, glm.tasks.map((t) => t.id)], ["glm_api", null, "waiting", ["workflow:w"]]);
 });
 
 test("au poste qui tape : une tâche en cours ; bulle = titre court", () => {
-  const v = deriveBureau(base({ agentic: [{ id: "r1", goal: "Rédiger le devis Perrin pour la salle de bain du premier étage", model: "opus", status: "running", iterations: 1, toolCalls: 2, updatedAt: NOW }] }));
+  const v = deriveBureau(base({ agentic: [{ id: "r1", goal: "Rédiger le devis Perrin pour la salle de bain du premier étage", model: "opus", agentIds: ["claude"], status: "running", iterations: 1, toolCalls: 2, updatedAt: NOW }] }));
   const claude = v.agents.find((a) => a.key === "claude")!;
   assert.equal(claude.status, "working");
   assert.equal(claude.place, "desk");
@@ -69,7 +115,7 @@ test("au poste qui tape : une tâche en cours ; bulle = titre court", () => {
 
 test("à la porte du chef : une demande à valider vient d'elle", () => {
   const v = deriveBureau(base({
-    agentic: [{ id: "r2", goal: "Trier les e-mails", model: "google/gemini-2.5-pro", status: "needs_confirm", iterations: 2, toolCalls: 3, updatedAt: NOW }],
+    agentic: [{ id: "r2", goal: "Trier les e-mails", model: "google/gemini-2.5-pro", agentIds: ["gemini"], status: "needs_confirm", iterations: 2, toolCalls: 3, updatedAt: NOW }],
     day: { ids: ["agentic_run:r2", "question:q1"], total: 2 },
   }));
   const g = v.agents[0];
@@ -122,14 +168,14 @@ test("non connectée : absente de la scène, listée à part ; sans vérificatio
   assert.equal(deriveBureau(base()).known, true);
 });
 
-test("missions : IA du run agentique piloté, étapes du moteur ; sinon sans IA identifiée", () => {
+test("missions : IA enregistrées, étapes du moteur ; sinon sans IA identifiée", () => {
   const v = deriveBureau(base({
-    agentic: [{ id: "a1", goal: "", model: "openai/gpt-5", status: "done", iterations: 0, toolCalls: 0, updatedAt: NOW }],
+    agentic: [{ id: "a1", goal: "", model: "openai/gpt-5", agentIds: ["codex"], status: "done", iterations: 0, toolCalls: 0, updatedAt: NOW }],
     engine: [
-      { id: "e1", goal: "Corriger verify_identity", status: "executing", phase: "verify", agenticRunId: "a1", updatedAt: NOW },
-      { id: "e2", goal: "", status: "planning", phase: null, agenticRunId: null, updatedAt: NOW, cost: { usd: 0.3, estimated: true } },
-      { id: "e3", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: "a1", updatedAt: NOW },
-      { id: "e4", goal: "Fini", status: "done", phase: null, agenticRunId: null, updatedAt: NOW },
+      { id: "e1", goal: "Corriger verify_identity", status: "executing", phase: "verify", agenticRunId: "a1", updatedAt: NOW, agentIds: ["codex"] },
+      { id: "e2", goal: "", status: "planning", phase: null, agenticRunId: null, updatedAt: NOW, cost: { usd: 0.3, estimated: true }, agentIds: [] },
+      { id: "e3", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: "a1", updatedAt: NOW, agentIds: ["codex"] },
+      { id: "e4", goal: "Fini", status: "done", phase: null, agenticRunId: null, updatedAt: NOW, agentIds: [] },
     ],
   }));
   const codex = v.agents.find((a) => a.key === "codex")!;
@@ -143,10 +189,10 @@ test("missions : IA du run agentique piloté, étapes du moteur ; sinon sans IA 
 
 test("workflows : sans IA identifiée, étapes, coût et arrêt par leur route", () => {
   const v = deriveBureau(base({ workflows: [
-    { id: "w1", title: "Veille", status: "running", steps: ["a", "b"], current: 1, cost: { usd: 0.04, estimated: true } },
-    { id: "w2", title: "", status: "paused", steps: [], current: 0 },
-    { id: "w3", title: "Prop", status: "pending_approval", steps: [], current: 0 },
-    { id: "w4", title: "Fini", status: "done", steps: [], current: 0 },
+    { id: "w1", title: "Veille", status: "running", steps: ["a", "b"], current: 1, cost: { usd: 0.04, estimated: true }, agentIds: [] },
+    { id: "w2", title: "", status: "paused", steps: [], current: 0, agentIds: [] },
+    { id: "w3", title: "Prop", status: "pending_approval", steps: [], current: 0, agentIds: [] },
+    { id: "w4", title: "Fini", status: "done", steps: [], current: 0, agentIds: [] },
   ] }));
   assert.deepEqual(v.unattributed.map((t) => [t.title, t.status, t.cancelId]), [["Veille", "en cours", null], ["Workflow", "en pause", "w2"], ["Prop", "attend votre accord", null]]);
   assert.deepEqual(v.unattributed[0].steps.map((s) => s.state), ["done", "now"]);
@@ -157,7 +203,7 @@ test("workflows : sans IA identifiée, étapes, coût et arrêt par leur route",
 });
 
 test("run agentique d'un modèle inconnu : sans IA identifiée", () => {
-  const v = deriveBureau(base({ agentic: [{ id: "s", goal: "", model: "simulation:local", status: "running", iterations: 1, toolCalls: 1, updatedAt: NOW }] }));
+  const v = deriveBureau(base({ agentic: [{ id: "s", goal: "", model: "simulation:local", agentIds: [], status: "running", iterations: 1, toolCalls: 1, updatedAt: NOW }] }));
   assert.equal(v.unattributed[0].title, "Run agentique");
   assert.equal(v.unattributed[0].detail, "1 itération, 1 appel d'outils");
 });
@@ -222,7 +268,7 @@ test("événements sans rapport ou incomplets : état inchangé", () => {
 test("ordre : qui vous attend d'abord, puis pause, réunion, travail, repos", () => {
   const v = deriveBureau(base({
     connectors: parseConnectors({ connectors: [conn("claude", "Claude"), conn("codex", "Codex"), conn("gemini", "Gemini", { request_ready: false, health: { cooldownUntil: NOW + 1 } })] }),
-    agentic: [{ id: "r", goal: "x", model: "openai/gpt-5", status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
+    agentic: [{ id: "r", goal: "x", model: "openai/gpt-5", agentIds: ["codex"], status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
   }));
   assert.deepEqual(v.agents.map((a) => a.status), ["waiting", "cooldown", "idle"]);
 });
@@ -236,12 +282,12 @@ test("utilitaires : heure de Paris, titre court", () => {
 test("mission qui pilote un run : une seule tâche ; run en attente → la mission attend", () => {
   const v = deriveBureau(base({
     agentic: [
-      { id: "a1", goal: "Sous-run", model: "opus", status: "running", iterations: 4, toolCalls: 9, updatedAt: NOW },
-      { id: "a2", goal: "Sous-run 2", model: "openai/gpt-5", status: "needs_confirm", iterations: 1, toolCalls: 1, updatedAt: null },
+      { id: "a1", goal: "Sous-run", model: "opus", agentIds: ["claude"], status: "running", iterations: 4, toolCalls: 9, updatedAt: NOW },
+      { id: "a2", goal: "Sous-run 2", model: "openai/gpt-5", agentIds: ["codex"], status: "needs_confirm", iterations: 1, toolCalls: 1, updatedAt: null },
     ],
     engine: [
-      { id: "e1", goal: "Corriger le cache", status: "executing", phase: "execute", agenticRunId: "a1", updatedAt: null },
-      { id: "e2", goal: "Migrer", status: "executing", phase: "execute", agenticRunId: "a2", updatedAt: null },
+      { id: "e1", goal: "Corriger le cache", status: "executing", phase: "execute", agenticRunId: "a1", updatedAt: null, agentIds: ["claude"] },
+      { id: "e2", goal: "Migrer", status: "executing", phase: "execute", agenticRunId: "a2", updatedAt: null, agentIds: ["codex"] },
     ],
     day: { ids: ["agentic_run:a2"], total: 1 },
   }));
@@ -254,7 +300,7 @@ test("mission qui pilote un run : une seule tâche ; run en attente → la missi
 });
 
 test("run sans nouvelles depuis 2 min : on le dit au lieu de taper", () => {
-  const v = deriveBureau(base({ agentic: [{ id: "r", goal: "Long travail", model: "opus", status: "running", iterations: 1, toolCalls: 1, updatedAt: NOW - STALE_MS - 4 * 60_000 }] }));
+  const v = deriveBureau(base({ agentic: [{ id: "r", goal: "Long travail", model: "opus", agentIds: ["claude"], status: "running", iterations: 1, toolCalls: 1, updatedAt: NOW - STALE_MS - 4 * 60_000 }] }));
   assert.equal(v.agents.find((a) => a.key === "claude")!.bubble, "pas de nouvelles depuis 6 min");
 });
 
@@ -290,7 +336,7 @@ test("relecture à l'ouverture : conversations récentes, réponses encore en co
 test("travail d'une IA absente du bureau : montré sans IA, jamais masqué", () => {
   const v = deriveBureau(base({
     connectors: parseConnectors({ connectors: [conn("claude", "Claude"), conn("grok_api", "Grok (API)", { enabled: false })] }),
-    agentic: [{ id: "g", goal: "Veille X", model: "x-ai/grok-4", status: "running", iterations: 1, toolCalls: 0, updatedAt: NOW }],
+    agentic: [{ id: "g", goal: "Veille X", model: "x-ai/grok-4", agentIds: ["grok_api"], status: "running", iterations: 1, toolCalls: 0, updatedAt: NOW }],
   }));
   assert.deepEqual(v.unattributed.map((t) => t.title), ["Veille X"]);
   assert.deepEqual(v.offline.map((o) => o.id), ["grok"]);
@@ -298,18 +344,18 @@ test("travail d'une IA absente du bureau : montré sans IA, jamais masqué", () 
 
 test("demandes à valider déjà montrées par leur travail : comptées une fois", () => {
   const v = deriveBureau(base({
-    agentic: [{ id: "s", goal: "", model: "simulation:local", status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
-    engine: [{ id: "e", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: null, updatedAt: NOW }],
-    workflows: [{ id: "w", title: "Prop", status: "pending_approval", steps: [], current: 0 }],
+    agentic: [{ id: "s", goal: "", model: "simulation:local", agentIds: [], status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
+    engine: [{ id: "e", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: null, updatedAt: NOW, agentIds: [] }],
+    workflows: [{ id: "w", title: "Prop", status: "pending_approval", steps: [], current: 0, agentIds: [] }],
     day: { ids: ["agentic_run:s", "engine_plan:e", "workflow:w", "question:q"], total: 4 },
   }));
   assert.equal(v.pendingOther, 1);
 });
 
 test("au travail mais périmé : marqué pour ne plus être animé", () => {
-  const fresh = deriveBureau(base({ agentic: [{ id: "r", goal: "x", model: "opus", status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW }] }));
+  const fresh = deriveBureau(base({ agentic: [{ id: "r", goal: "x", model: "opus", agentIds: ["claude"], status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW }] }));
   assert.equal(fresh.agents.find((a) => a.key === "claude")!.stale, false);
-  const old = deriveBureau(base({ agentic: [{ id: "r", goal: "x", model: "opus", status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW - STALE_MS - 1 }] }));
+  const old = deriveBureau(base({ agentic: [{ id: "r", goal: "x", model: "opus", agentIds: ["claude"], status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW - STALE_MS - 1 }] }));
   assert.equal(old.agents.find((a) => a.key === "claude")!.stale, true);
 });
 
@@ -321,12 +367,12 @@ test("relevé de quotas frais : remplace les mises à jour reçues avant lui", (
 
 test("mission qui vérifie après la fin de son run : le run est relu pour garder l'IA", () => {
   const engine = [
-    { id: "e1", goal: "", status: "reviewing", phase: "review", agenticRunId: "done-run", updatedAt: NOW },
-    { id: "e2", goal: "", status: "executing", phase: "execute", agenticRunId: "live", updatedAt: NOW },
-    { id: "e3", goal: "", status: "done", phase: null, agenticRunId: "old", updatedAt: NOW },
-    { id: "e4", goal: "", status: "planning", phase: "plan", agenticRunId: null, updatedAt: NOW },
+    { id: "e1", goal: "", status: "reviewing", phase: "review", agenticRunId: "done-run", updatedAt: NOW, agentIds: ["codex"] },
+    { id: "e2", goal: "", status: "executing", phase: "execute", agenticRunId: "live", updatedAt: NOW, agentIds: ["claude"] },
+    { id: "e3", goal: "", status: "done", phase: null, agenticRunId: "old", updatedAt: NOW, agentIds: [] },
+    { id: "e4", goal: "", status: "planning", phase: "plan", agenticRunId: null, updatedAt: NOW, agentIds: [] },
   ];
-  const live = [{ id: "live", goal: "", model: "opus", status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW }];
+  const live = [{ id: "live", goal: "", model: "opus", agentIds: ["claude"], status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW }];
   assert.deepEqual(missingRuns(engine, live), ["done-run"]);
   assert.deepEqual(missingRuns(null, null), []);
   assert.deepEqual(parseAgenticOne({ ok: true, run: { id: "done-run", status: "done", model: "openai/gpt-5" } })?.model, "openai/gpt-5");
@@ -347,7 +393,7 @@ test("références de messages purgées à la fin d'une réponse ou d'un tour", 
 });
 
 test("demandes sans IA : depuis le total non plafonné, moins celles déjà montrées", () => {
-  const runs = Array.from({ length: 21 }, (_, i) => ({ id: `r${i}`, goal: "", model: "simulation:local", status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }));
+  const runs = Array.from({ length: 21 }, (_, i) => ({ id: `r${i}`, goal: "", model: "simulation:local", agentIds: [], status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }));
   const v = deriveBureau(base({ agentic: runs, day: { ids: runs.slice(0, 20).map((r) => `agentic_run:${r.id}`), total: 21 } }));
   assert.equal(v.pendingOther, 0);
 });

@@ -99,6 +99,9 @@ export function parseConnectors(res: unknown): ConnectorLite[] | null {
   });
 }
 
+/** `agent_ids` du serveur : IA du registre qui font le travail (vide : sans IA identifiée). */
+const agentIds = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : []);
+
 const time = (v: unknown): number | null => {
   const t = isStr(v) ? Date.parse(v) : NaN;
   return Number.isNaN(t) ? null : t;
@@ -109,7 +112,7 @@ export type Cost = ReturnType<typeof measuredCost>;
 /** Champs de coût d'une tâche du bureau. */
 const taskCost = (c: Cost | undefined): Pick<Task, "costUsd" | "costEstimated"> => (c ? { costUsd: c.usd, costEstimated: c.estimated } : { costUsd: null });
 
-export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null; cost?: Cost }
+export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null; cost?: Cost; agentIds: string[] }
 export function parseAgentic(res: unknown): AgenticLite[] | null {
   const rows = list(res, "runs");
   if (!rows) return null;
@@ -117,6 +120,7 @@ export function parseAgentic(res: unknown): AgenticLite[] | null {
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", model: isStr(r.model) ? r.model : "", status: r.status as string,
     iterations: isNum(r.iterations) ? r.iterations : 0, toolCalls: isNum(r.tool_calls) ? r.tool_calls : 0, updatedAt: time(r.updated_at),
     cost: measuredCost(r.cost_usd, r.cost_kind),
+    agentIds: agentIds(r.agent_ids),
   }));
 }
 
@@ -133,7 +137,7 @@ export function missingRuns(engine: EngineLite[] | null, agentic: AgenticLite[] 
   return (engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status) && r.agenticRunId !== null && !have.has(r.agenticRunId)).map((r) => r.agenticRunId as string);
 }
 
-export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null; cost?: Cost }
+export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null; cost?: Cost; agentIds: string[] }
 export function parseEngine(res: unknown): EngineLite[] | null {
   const rows = list(res, "runs");
   if (!rows) return null;
@@ -141,10 +145,11 @@ export function parseEngine(res: unknown): EngineLite[] | null {
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", status: r.status as string,
     phase: isStr(r.phase) ? r.phase : null, agenticRunId: isStr(r.agentic_run_id) ? r.agentic_run_id : null, updatedAt: time(r.updated_at),
     cost: measuredCost(r.cost_usd, r.cost_kind),
+    agentIds: agentIds(r.agent_ids),
   }));
 }
 
-export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; cost?: Cost }
+export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; cost?: Cost; agentIds: string[] }
 export function parseWorkflows(res: unknown): WorkflowLite[] | null {
   const rows = list(res, "workflows");
   if (!rows) return null;
@@ -156,6 +161,7 @@ export function parseWorkflows(res: unknown): WorkflowLite[] | null {
     current: isNum(w.current_step) ? w.current_step : 0,
     // `cost_usd` vaut 0 tant que rien n'est mesuré : seule sa nature (`cost_kind`) le qualifie.
     cost: measuredCost(w.cost_usd, w.cost_kind),
+    agentIds: agentIds(w.agent_ids),
   }));
 }
 
@@ -269,18 +275,6 @@ export const STALE_MS = 120_000;
 /** Une discussion muette depuis 15 min n'est plus montrée en cours. */
 export const FORGET_MS = 15 * 60_000;
 
-/** IA d'un run agentique d'après son modèle ; `null` si le nom ne la désigne pas. */
-export function modelLook(model: string): LookKey | null {
-  const m = model.toLowerCase();
-  if (/claude|opus|sonnet|haiku|anthropic/.test(m)) return "claude";
-  if (/codex|gpt|openai/.test(m)) return "codex";
-  if (/gemini|google/.test(m)) return "gemini";
-  if (/deepseek/.test(m)) return "deepseek";
-  if (/kimi|moonshot/.test(m)) return "kimi";
-  if (/grok|x-ai|xai/.test(m)) return "grok";
-  return null;
-}
-
 const PHASES: Array<[string, string]> = [["plan", "Préparer le plan"], ["execute", "Exécuter"], ["verify", "Vérifier"], ["review", "Relecture croisée"], ["deliver", "Livrer"]];
 
 function engineSteps(phase: string | null): Step[] {
@@ -326,50 +320,55 @@ export function deriveBureau(src: Sources): BureauView {
   const byLook = new Map<string, Task[]>();
   const waitingFor = new Set<string>();
   const unattributed: Task[] = [];
-  const add = (look: LookKey | null, t: Task): void => {
-    if (!look) { unattributed.push(t); return; }
-    byLook.set(look, [...(byLook.get(look) ?? []), t]);
+  const keyOf = (id: string): string => lookFor(id) ?? id;
+  // Un travail est posé chez chacune de ses IA (clé de personnage, sinon id du connecteur) ;
+  // `waiting` : celles dont l'accord est attendu ; chez les autres, le travail est « en cours ».
+  const add = (ids: string[], t: Task, waiting: string[]): void => {
+    if (!ids.length) { unattributed.push(t); return; }
+    const waits = new Set(waiting.map(keyOf));
+    for (const key of new Set(ids.map(keyOf))) {
+      const own = t.status === "attend votre accord" && !waits.has(key) ? { ...t, status: "en cours" } : t;
+      byLook.set(key, [...(byLook.get(key) ?? []), own]);
+      if (waits.has(key)) waitingFor.add(key);
+    }
   };
 
   const engine = (src.engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status));
   const piloted = new Set(engine.map((r) => r.agenticRunId));
   const steps = (r: AgenticLite): string => `${r.iterations} itération${r.iterations > 1 ? "s" : ""}, ${r.toolCalls} appel${r.toolCalls > 1 ? "s" : ""} d'outils`;
 
-  // Runs agentiques : l'IA vient du modèle du run ; un run piloté par une mission est montré avec elle.
+  // Runs agentiques : IA enregistrées par le serveur ; un run piloté par une mission est montré avec elle.
   for (const r of agentic) {
     if (r.status !== "running" && r.status !== "needs_confirm") continue;
     if (piloted.has(r.id)) continue;
-    const look = modelLook(r.model);
     const waiting = r.status === "needs_confirm";
-    if (waiting && look) waitingFor.add(look);
-    add(look, {
+    add(r.agentIds, {
       id: `agentic:${r.id}`, surface: "agentic", title: r.goal || "Run agentique", status: waiting ? "attend votre accord" : "en cours",
       target: { nav: "agentic-runs" }, steps: [], detail: steps(r), ...taskCost(r.cost), cancelId: null, at: r.updatedAt,
-    });
+    }, waiting ? r.agentIds : []);
   }
-  // Missions : l'IA est celle du run agentique qu'elles pilotent, s'il est connu.
+  // Missions : planificateurs, IA du run agentique et relecteurs, enregistrés par le serveur.
   for (const r of engine) {
     const run = agentic.find((a) => a.id === r.agenticRunId);
-    const look = run ? modelLook(run.model) : null;
     const waiting = r.status === "awaiting_plan_approval" || (run !== undefined && run.status === "needs_confirm");
-    if (waiting && look) waitingFor.add(look);
     const at = Math.max(r.updatedAt ?? 0, run && run.updatedAt ? run.updatedAt : 0);
-    add(look, {
+    // Un run en pause : seule son IA attend l'accord, pas les planificateurs ni les relecteurs.
+    add(r.agentIds, {
       id: `engine:${r.id}`, surface: "engine", title: r.goal || "Mission", status: waiting ? "attend votre accord" : "en cours",
       target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, ...taskCost(r.cost), cancelId: null, at: at || null,
-    });
+    }, run && run.status === "needs_confirm" ? run.agentIds : waiting ? r.agentIds : []);
   }
-  // Workflows : aucun champ ne dit quelle IA les fait.
+  // Workflows : l'IA qui les a proposés, si connue (les étapes sont des outils).
   for (const w of src.workflows ?? []) {
     if (!ACTIVE_WORKFLOW.has(w.status)) continue;
-    unattributed.push({
+    add(w.agentIds, {
       id: `workflow:${w.id}`, surface: "workflow", title: w.title || "Workflow",
       status: w.status === "running" ? "en cours" : w.status === "paused" ? "en pause" : "attend votre accord",
       // Seules les propositions en attente ont un écran (Propositions).
       target: w.status === "pending_approval" ? { nav: "proposals" } : null,
       steps: w.steps.map((label, i) => ({ label, state: i < w.current ? "done" : i === w.current ? "now" : "todo" })),
       detail: null, ...taskCost(w.cost), cancelId: w.status === "paused" ? w.id : null, at: null,
-    });
+    }, w.status === "pending_approval" ? w.agentIds : []);
   }
 
   // Discussions vues sur le WebSocket.
@@ -423,7 +422,7 @@ export function deriveBureau(src: Sources): BureauView {
     else if (!c.checked || !sourcesOk) status = "unknown";
     else status = "idle";
 
-    const first = tasks.find((t) => (status === "waiting" ? t.status !== "en cours" : true));
+    const first = tasks.find((t) => (status === "waiting" ? t.status === "attend votre accord" : true));
     const staleMin = (at: number): string | null => (now - at > STALE_MS ? `pas de nouvelles depuis ${Math.floor((now - at) / 60_000)} min` : null);
     let bubble: string, line: string;
     let stale = false;
@@ -462,11 +461,16 @@ export function deriveBureau(src: Sources): BureauView {
     agents.push({ key, look, name, connectorId: c.id, status, place: PLACE_OF[status], bubble, line, tasks, resumeAt, stale });
   }
   agents.sort((a, b) => RANK[a.status] - RANK[b.status] || a.name.localeCompare(b.name, "fr"));
-  // Travail actif d'une IA absente du bureau (non connectée, désactivée) : montré quand même.
-  for (const [key, tasks] of byLook) if (!seen.has(key)) unattributed.push(...tasks);
-  // Demandes à valider déjà montrées par leur travail : comptées une seule fois, depuis le
-  // total non plafonné de « À valider » (sa liste s'arrête à 20).
-  const shownWaiting = [...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").length;
+  // Travail actif d'une IA absente du bureau (non connectée, désactivée) : montré quand même,
+  // une seule fois, s'il n'est chez aucune IA présente.
+  const shown = new Set(agents.flatMap((a) => a.tasks.map((t) => t.id)));
+  for (const [key, tasks] of byLook) {
+    if (seen.has(key)) continue;
+    for (const t of tasks) if (!shown.has(t.id)) { shown.add(t.id); unattributed.push(t); }
+  }
+  // Demandes à valider déjà montrées par leur travail : comptées une seule fois (un travail à
+  // plusieurs IA aussi), depuis le total non plafonné de « À valider » (sa liste s'arrête à 20).
+  const shownWaiting = new Set([...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").map((t) => t.id)).size;
   const pendingTotal = src.day ? src.day.total : 0;
   const pendingOther = Math.max(0, pendingTotal - shownWaiting);
   return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };

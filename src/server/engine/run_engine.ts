@@ -46,6 +46,7 @@ import { runWorkspaceVerify, isVerifyEnabled, type VerifyResult,
 } from "./verify_step.ts";
 import { runVerifyFixLoop, getAutofixMaxAttempts, buildFixGoal } from "./autofix.ts";
 import {
+  addEngineRunAgents,
   createEngineRun,
   updateEngineRun,
   getEngineRun,
@@ -564,6 +565,14 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
       log("engine", { run_id: run.id, persist_error: e instanceof Error ? e.message : String(e) });
     }
   };
+  // Attribution best-effort, même contrat que safeUpdate.
+  const safeAgents = (ids: ReadonlyArray<string | null>): void => {
+    try {
+      addEngineRunAgents(run.id, ids);
+    } catch (e) {
+      log("engine", { run_id: run.id, persist_error: e instanceof Error ? e.message : String(e) });
+    }
+  };
   const auditShadowOutcome = (fallbackStatus: string): void => {
     if (!continuityShadowDecision) return;
     try {
@@ -736,7 +745,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
       opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "started" });
       push("🧠 Le council planifie…");
       try {
-        const planned = await runEnginePlan({ goal: opts.goal, participants: conns, signal: opts.signal, onProgress: (l) => push(l) });
+        const planned = await runEnginePlan({ goal: opts.goal, participants: conns, signal: opts.signal, onProgress: (l) => push(l), onCast: safeAgents });
         // ASI01 sur le plan produit (un plan peut contenir des directives cachées).
         const planVerdict = detectAsi01(planned.plan);
         if (planVerdict.level === "high") {
@@ -1033,6 +1042,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
 
     const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model, driver_identity: driver.identity });
     safeUpdate({ agentic_run_id: agRun.id });
+    safeAgents(agRun.agent_ids);
 
     // P4 — Contexte de Bibi : préférences/constitution (global) + mémoire du
     // projet ciblé. L'agent agit "à la boby" (connaît tes patterns), pas en agent
@@ -1322,6 +1332,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
               });
               push(`\n   ⚠️ Revue non décorrélée (aucune lignée disjointe dispo) — verdict à prendre avec recul.`);
             }
+            safeAgents(reviewers);
             const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers });
             const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
             push(`\n   Verdict : **${review.verdict}** (${votes}) · lignées : ${lineages.join("+")}`);

@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { db, insertAuditEvent, updateProject } from "../db.ts";
+import { mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
 import { projectStatusForEngineStatus } from "../projects/engine_projection.ts";
 import type { EngineWorkspaceAccessMode } from "./workspace_context.ts";
 
@@ -48,6 +49,8 @@ export interface EngineRunRow {
   /** Spec 007 — palier du garde-fou de mission (null : jamais évalué / run antérieur). */
   guard_level: string | null;
   guard_reason: string | null;
+  /** IA du registre qui ont planifié, exécuté ou relu la mission (vide : sans IA identifiée). */
+  agent_ids: string[];
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -70,6 +73,7 @@ interface DbEngineRun {
   error: string | null;
   guard_level: string | null;
   guard_reason: string | null;
+  agent_ids_json: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -114,6 +118,7 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     error: r.error,
     guard_level: r.guard_level ?? null,
     guard_reason: r.guard_reason ?? null,
+    agent_ids: parseAgentIds(r.agent_ids_json),
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -277,6 +282,13 @@ export function updateEngineRun(
   db.prepare(`UPDATE engine_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
   const updated = getEngineRun(id);
   if (updated?.project_id) syncProjectStatusFromLatestEngineRun(updated.project_id);
+}
+
+/** Ajoute les IA qui prennent part à la mission, au moment où l'exécution les connaît. */
+export function addEngineRunAgents(id: string, ids: ReadonlyArray<string | null>): void {
+  const run = getEngineRun(id);
+  if (!run) return;
+  db.prepare("UPDATE engine_runs SET agent_ids_json=? WHERE id=?").run(JSON.stringify(mergeAgentIds(run.agent_ids, ids)), id);
 }
 
 /**

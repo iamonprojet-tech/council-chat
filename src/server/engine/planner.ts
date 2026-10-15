@@ -37,6 +37,8 @@ export interface RunEnginePlanOptions {
   signal?: AbortSignal;
   /** Callback de progression (streamé dans la bulle chat). */
   onProgress?: (line: string) => void;
+  /** IA retenues (chef puis auditeurs), annoncées avant le premier appel. */
+  onCast?: (ids: string[]) => void;
 }
 
 /**
@@ -50,6 +52,7 @@ export async function runEnginePlan(opts: RunEnginePlanOptions): Promise<EngineP
   const chef = ps.find((p) => p.id === (opts.chefId ?? "claude")) ?? ps[0]!;
   const auditors = ps.filter((p) => p.id !== chef.id).slice(0, MAX_AUDITORS);
   const progress = opts.onProgress ?? (() => {});
+  opts.onCast?.([chef.id, ...auditors.map((a) => a.id)]);
 
   // 1. CHEF propose un plan.
   progress(`\n  · ${chef.displayName} propose un plan…`);

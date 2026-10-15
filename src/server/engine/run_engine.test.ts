@@ -696,3 +696,34 @@ for (const scenario of ["green", "fixed", "persistent-red", "no-tests", "unknown
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 }
+
+test("attribution : la mission retient ses planificateurs dès leur choix, puis l'IA de son run agentique", async () => {
+  setSetting("engine.plan_approval.enabled", "true");
+  const council = (id: string) => ({
+    id, displayName: id,
+    async sendMessage() { return {}; },
+    async *fetchReply() { yield { delta: `plan de ${id}` }; },
+  }) as unknown as Connector;
+  const planned = await runEngine({
+    goal: "planifie seulement",
+    conversationId: createConversation("t", "projet", null).id,
+    participants: [council("gemini"), council("claude")],
+    emit: () => undefined,
+    driver: mockDriver,
+    workspaceProvider: async () => ws,
+  });
+  assert.equal(planned.status, "awaiting_plan_approval", planned.error ?? "");
+  assert.deepEqual(planned.agent_ids, ["claude", "gemini"], "chef puis auditeurs");
+  setSetting("engine.plan_approval.enabled", "false");
+
+  const executed = await runEngine({
+    goal: "exécute",
+    conversationId: createConversation("t", "projet", null).id,
+    emit: () => undefined,
+    testMode: true,
+    driver: { ...mockDriver, identity: { version: 1, provider: "openrouter", model: "x-ai/grok-4", endpoint: "https://openrouter.ai/api/v1" } },
+    workspaceProvider: async () => ws,
+  });
+  assert.equal(executed.status, "done", executed.error ?? "");
+  assert.deepEqual(executed.agent_ids, ["grok_api"]);
+});

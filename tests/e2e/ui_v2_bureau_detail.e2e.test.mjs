@@ -10,8 +10,8 @@ setupLab(8899);
 
 describe("interface v2 — Le bureau", () => {
   it("détail d'une IA : tâche, ouvrir le travail ; workflow sans IA : étapes, coût, arrêt confirmé", async () => {
-    // Mission en relecture : son run agentique est terminé, il est relu pour garder l'IA (Codex).
-    const mission = { id: "e-cache", goal: "Migrer le cache", status: "reviewing", phase: "review", agentic_run_id: "b-done", updated_at: new Date().toISOString() };
+    // Mission en relecture (IA enregistrée : Codex) : son run agentique est terminé, il est relu pour son détail.
+    const mission = { id: "e-cache", goal: "Migrer le cache", status: "reviewing", phase: "review", agentic_run_id: "b-done", updated_at: new Date().toISOString(), agent_ids: ["codex"] };
     const { ctx, page, errors, box } = await openBureau({ before: (p) => p.route(/\/api\/engine\/runs\?scope=active/, (r) => json(r, { ok: true, runs: [mission] })) });
     try {
       // Par défaut, le détail de l'IA au travail est ouvert (dès que ses données sont lues).
