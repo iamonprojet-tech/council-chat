@@ -7,11 +7,12 @@ describe("send_with_files", () => {
     const calls: string[] = [];
     const out = await sendWithFiles({
       files: ["a", "b"],
+      uploadedIds: ["deja"],
       ensureConversation: async () => { calls.push("create"); return "c1"; },
       upload: async (conv, f) => { calls.push(`up:${conv}:${f}`); return { ok: true, id: `id-${f}` }; },
-      send: async (conv) => { calls.push(`send:${conv}`); },
+      send: async (conv, ids) => { calls.push(`send:${conv}:${ids.join(",")}`); },
     });
-    assert.deepEqual(calls, ["create", "up:c1:a", "up:c1:b", "send:c1"]);
+    assert.deepEqual(calls, ["create", "up:c1:a", "up:c1:b", "send:c1:deja,id-a,id-b"]);
     assert.deepEqual(out, { conversationId: "c1", results: [{ ok: true, id: "id-a" }, { ok: true, id: "id-b" }], sent: true });
   });
 

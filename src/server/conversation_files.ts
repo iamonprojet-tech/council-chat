@@ -3,9 +3,10 @@
 // Un fichier par requête (corps brut application/octet-stream, nom d'origine
 // dans l'en-tête X-File-Name encodé par encodeURIComponent) : pas d'analyseur
 // multipart à ajouter, et l'écran reçoit naturellement une réponse par fichier.
-// Le fichier reste `pending` (message_id NULL) jusqu'au tour qui l'annonce aux IA.
+// Le fichier reste `pending` (message_id NULL) jusqu'à l'envoi qui le désigne
+// (`fileIds` de la commande send) : un dépôt abandonné n'est jamais annoncé.
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
@@ -16,7 +17,7 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_NAME_CHARS = 120;
 const MAX_ANNOUNCED_TEXT_CHARS = 20_000; // par fichier
 const MAX_ANNOUNCED_TOTAL_CHARS = 40_000; // pour tout le tour
-const MAX_PENDING_FILES = 10;
+export const MAX_PENDING_FILES = 10;
 const TEXT_EXTS = new Set(["txt", "md", "csv"]);
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -43,7 +44,7 @@ interface FileRow {
 
 /** Nom affichable sûr : ni séparateur, ni `..`, ni contrôle, ni balise, longueur bornée. */
 export function cleanFileName(raw: string): string {
-  let name = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029/\\<>"]/g, "_");
+  let name = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069/\\<>"]/g, "_");
   while (name.includes("..")) name = name.replace(/\.\.+/g, ".");
   name = name.replace(/^[.\s]+/, "").trim();
   if (name.length > MAX_NAME_CHARS) {
@@ -129,9 +130,14 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
         if (path) try { unlinkSync(path); } catch { /* déjà absent */ }
         return fail(reply, 500, "STORAGE_REFUSED", "Stockage refusé");
       }
-      db.prepare(
-        "INSERT INTO conversation_files (id,conversation_id,message_id,original_name,storage_name,mime,size,created_at) VALUES (?,?,?,?,?,?,?,?)",
-      ).run(row.id, row.conversation_id, null, row.original_name, row.storage_name, row.mime, row.size, row.created_at);
+      try {
+        db.prepare(
+          "INSERT INTO conversation_files (id,conversation_id,message_id,original_name,storage_name,mime,size,created_at) VALUES (?,?,?,?,?,?,?,?)",
+        ).run(row.id, row.conversation_id, null, row.original_name, row.storage_name, row.mime, row.size, row.created_at);
+      } catch {
+        unlinkSync(path);
+        return fail(reply, 500, "STORAGE_REFUSED", "Stockage refusé");
+      }
       return reply.code(201).send({ ok: true, file: publicFile(row) });
     });
 
@@ -144,15 +150,27 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
   });
 }
 
+/** Les `maxChars` premiers caractères d'un fichier texte, sans lire au-delà. */
+function readPrefix(path: string, maxChars: number): string {
+  const buf = Buffer.alloc(maxChars * 4 + 4);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n).toString("utf8");
+  } finally { closeSync(fd); }
+}
+
 /**
- * Rattache au message les fichiers encore en attente de la discussion et
- * renvoie le bloc qui les annonce aux IA (null s'il n'y en a pas). Une fois
- * rattachés, ils ne sont plus jamais réannoncés.
+ * Rattache au message les fichiers en attente désignés par l'envoi (de cette
+ * discussion seulement) et renvoie le bloc qui les annonce aux IA (null s'il
+ * n'y en a pas). Une fois rattachés, ils ne sont plus jamais réannoncés.
  */
-export function claimPendingFiles(conversationId: string, messageId: string): string | null {
+export function claimPendingFiles(conversationId: string, messageId: string, fileIds: string[]): string | null {
+  const ids = [...new Set(fileIds)].slice(0, MAX_PENDING_FILES);
+  if (ids.length === 0) return null;
   const rows = db.prepare(
-    "UPDATE conversation_files SET message_id = ? WHERE conversation_id = ? AND message_id IS NULL RETURNING *",
-  ).all(messageId, conversationId) as unknown as FileRow[];
+    `UPDATE conversation_files SET message_id = ? WHERE conversation_id = ? AND message_id IS NULL AND id IN (${ids.map(() => "?").join(",")}) RETURNING *`,
+  ).all(messageId, conversationId, ...ids) as unknown as FileRow[];
   if (rows.length === 0) return null;
   rows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   let budget = MAX_ANNOUNCED_TOTAL_CHARS;
@@ -161,10 +179,10 @@ export function claimPendingFiles(conversationId: string, messageId: string): st
     const head = `- ${name} (${r.mime}, ${r.size} octets)`;
     const ext = r.storage_name.slice(r.storage_name.lastIndexOf(".") + 1);
     if (!TEXT_EXTS.has(ext)) return `${head} : contenu non extrait.`;
-    let text: string;
-    try { text = readFileSync(join(dataRoot(), "conversation-files", conversationId, r.storage_name), "utf8"); } catch { return `${head} : illisible.`; }
     const max = Math.min(MAX_ANNOUNCED_TEXT_CHARS, budget);
     if (max === 0) return `${head} : contenu non inclus (limite du tour atteinte).`;
+    let text: string;
+    try { text = readPrefix(join(dataRoot(), "conversation-files", conversationId, r.storage_name), max + 1); } catch { return `${head} : illisible.`; }
     budget -= Math.min(text.length, max);
     const cut = text.length > max;
     return `${head}${cut ? ` — ${max} premiers caractères` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(text.slice(0, max)).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;

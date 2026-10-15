@@ -771,10 +771,10 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       }
     }
 
-    // Plan v3 2.5 — les fichiers déposés sont rattachés à ce message (donc jamais
+    // Plan v3 2.5 — les fichiers désignés par l'envoi sont rattachés à ce message (jamais
     // réannoncés) et annoncés aux IA, après le titre et ASI01 qui ne portent que
     // sur le texte de Bibi ; `input` suit pour les modes qui le relisent.
-    const filesBlock = claimPendingFiles(conversationId, userMsg.id);
+    const filesBlock = claimPendingFiles(conversationId, userMsg.id, input.fileIds ?? []);
     if (filesBlock) {
       text = `${text}\n\n${filesBlock}`;
       input = { ...input, text };

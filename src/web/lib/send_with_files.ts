@@ -1,21 +1,23 @@
 // Plan v3 2.5 — envoi d'une demande avec pièces jointes : créer la discussion,
 // déposer chaque fichier, puis envoyer le message SEULEMENT si tout a réussi.
 // Un échec laisse le brouillon intact ; le résultat par fichier dit quelle puce
-// marquer en erreur (et « Réessayer » rappelle la fonction avec les restants).
+// marquer en erreur. « Réessayer » rappelle la fonction avec les fichiers restants
+// et `uploadedIds` (déjà déposés) : le message ne désigne que ces ids (`fileIds`).
 
 export type UploadResult = { ok: true; id: string } | { ok: false; code: string };
 
 export async function sendWithFiles<F>(opts: {
   files: F[];
+  uploadedIds?: string[];
   ensureConversation: () => Promise<string>;
   upload: (conversationId: string, file: F) => Promise<UploadResult>;
-  send: (conversationId: string) => Promise<void>;
+  send: (conversationId: string, fileIds: string[]) => Promise<void>;
 }): Promise<{ conversationId: string; results: UploadResult[]; sent: boolean }> {
   const conversationId = await opts.ensureConversation();
   const results: UploadResult[] = [];
   for (const file of opts.files) results.push(await opts.upload(conversationId, file));
   const sent = results.every((r) => r.ok);
-  if (sent) await opts.send(conversationId);
+  if (sent) await opts.send(conversationId, [...(opts.uploadedIds ?? []), ...results.flatMap((r) => (r.ok ? [r.id] : []))]);
   return { conversationId, results, sent };
 }
 
