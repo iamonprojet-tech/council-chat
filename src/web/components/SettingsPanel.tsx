@@ -43,9 +43,9 @@ export function SettingsPanel(props: Props): React.ReactElement {
   const setShowThinking = useUIStore((s) => s.setShowThinking);
   const currency = useUIStore((s) => s.currency);
   const setCurrency = useUIStore((s) => s.setCurrency);
-  const [fx, setFx] = useState<FxRates | null>(null);
+  const [fx, setFx] = useState<FxRates | null | undefined>(undefined); // undefined : lecture en cours
   useEffect(() => {
-    fetch("/api/fx/rates", { credentials: "same-origin" }).then((r) => r.json()).then((raw: unknown) => setFx(parseFxReply(raw).fx), () => {});
+    fetch("/api/fx/rates", { credentials: "same-origin" }).then((r) => r.json()).then((raw: unknown) => setFx(parseFxReply(raw).fx), () => setFx(null));
   }, []);
 
   return (
@@ -214,14 +214,14 @@ export function SettingsPanel(props: Props): React.ReactElement {
           <div className="connector-row__main" style={{ flex: "1 1 260px" }}>
             <label className="connector-row__name" htmlFor="boby-currency">Afficher les montants en</label>
             <div className="connector-row__detail" id="boby-currency-note">
-              {fx
+              {fx === undefined ? "Lecture des taux BCE…" : fx
                 ? `Conversion au ${fxNote(fx)} : les montants convertis sont des estimations ; le montant facturé par le fournisseur reste visible au survol ou dans le détail.`
                 : "Aucun taux BCE disponible pour le moment : les montants restent dans la devise du fournisseur."}
             </div>
           </div>
           <select id="boby-currency" aria-describedby="boby-currency-note" style={{ minHeight: 44, maxWidth: "100%" }} value={currency ?? ""} onChange={(e) => setCurrency(e.target.value || null)}>
             <option value="">Devise du fournisseur (sans conversion)</option>
-            {currencyOptions(fx, currency).map((c) => <option key={c} value={c}>{`${c} · ${CURRENCY_NAMES.of(c)}`}</option>)}
+            {currencyOptions(fx ?? null, currency).map((c) => <option key={c} value={c}>{`${c} · ${CURRENCY_NAMES.of(c)}`}</option>)}
           </select>
         </div>
 
