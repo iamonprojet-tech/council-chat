@@ -47,10 +47,11 @@ const { createPlanConfirm } = await import("./plan_approval.ts");
 const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
 const { listConnectors, setKilled } = await import("../connectors/registry.ts");
 const { buildDay, loadFiche } = await import("../day/routes.ts");
-const { getProjectStatus } = await import("../projects/lifecycle.ts");
+const { registerProjectLifecycleRoutes } = await import("../projects/routes.ts");
 
 const app = Fastify({ logger: false });
 registerEngineRoutes(app, () => {});
+registerProjectLifecycleRoutes(app);
 
 before(async () => {
   for (const c of listConnectors()) setKilled(c.id, true);
@@ -144,12 +145,13 @@ test("À valider / Ma journée et fiche : filtrés sur le propriétaire de la mi
   assert.equal(loadFiche(`engine_plan:${a.id}`, "bob").code, 404);
 });
 
-test("statut de projet : la dernière mission n'est montrée qu'à son propriétaire", () => {
+test("statut de projet : dernière mission et coût des missions limités à leur propriétaire", async () => {
   const a = aliceAwaiting();
-  assert.equal(getProjectStatus(project.id, "alice")!.latest_mission?.id, a.id);
-  assert.equal(getProjectStatus(project.id, "bob")!.latest_mission, null);
+  const status = async (user: string) => (await as(user, "GET", `/api/projects/lifecycle/${project.id}`)).json();
+  assert.equal((await status("alice")).latest_mission?.id, a.id);
+  assert.equal((await status("bob")).latest_mission, null);
   db.prepare("INSERT INTO agentic_runs (id, user_id, conversation_id, goal, model, created_at, updated_at, cost_usd, cost_kind) VALUES (?,?,?,?,?,?,?,?,?)")
     .run(`cost-${a.id}`, "bibi", `engine:${a.id}`, "g", "m", "2026-01-01", "2026-01-01", 0.25, "real");
-  assert.equal(getProjectStatus(project.id, "alice")!.spent_usd, 0.25);
-  assert.equal(getProjectStatus(project.id, "bob")!.spent_usd, null);
+  assert.equal((await status("alice")).spent_usd, 0.25);
+  assert.equal((await status("bob")).spent_usd, null);
 });
