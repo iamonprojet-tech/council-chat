@@ -513,7 +513,8 @@ async function runConnector(
     const emsg = `⚠️ ${err instanceof ConnectorAdmissionError ? `Erreur ${c.displayName} : ${raw}` : explainConnectorError(c, err)}`;
     updateMessage(msg.id, { content: emsg, status: "error" });
     emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
-    emit({ type: "message.done", messageId: msg.id, status: "error" });
+    // `content` : un flux partiel déjà diffusé est remplacé, comme en base.
+    emit({ type: "message.done", messageId: msg.id, status: "error", content: emsg });
     log("error", { connector: c.id, error: `⚠️ Erreur ${c.displayName} : ${raw}` });
     return { ...msg, content: emsg, status: "error" };
   }

@@ -163,3 +163,19 @@ test("une discussion sans plafond dans la commande enregistre le plafond appliqu
   const user = db.listMessages(conversation.id).find((m) => m.role === "user")!;
   assert.equal(user.meta.max_rounds, 3);
 });
+
+test("un échec après un flux partiel donne le texte d'erreur final dans message.done", async () => {
+  mock.method(c, "fetchReply", async function* () {
+    yield { delta: "Début de réponse" };
+    await new Promise((r) => setTimeout(r, 80));
+    throw new Error("fixture provider failure");
+  });
+  const result = await turn();
+  const saved = result.messages.find((m) => m.role === "assistant")!;
+  assert.equal(saved.status, "error");
+  const done = result.events.find((e) => e.type === "message.done" && e.messageId === saved.id);
+  assert.ok(done && done.type === "message.done");
+  // Le flux partiel déjà affiché est remplacé par ce que la base garde.
+  assert.equal(done.content, saved.content);
+  assert.equal(saved.content.includes("Début de réponse"), false);
+});

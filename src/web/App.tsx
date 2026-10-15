@@ -768,6 +768,7 @@ export function App(): React.ReactElement {
             ? {
                 ...x,
                 status: e.status,
+                content: e.content ?? x.content,
                 thinking: e.thinking !== undefined ? e.thinking : x.thinking,
                 meta: e.meta ?? x.meta,
               }
