@@ -4,7 +4,7 @@
 // la barre des menus, notifications natives, raccourci global « Nouvelle demande ».
 // Aucune API n'est exposée à la page boby : elle tourne comme dans un navigateur.
 
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Notification, protocol, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,7 +19,8 @@ import { MIN_HEIGHT, MIN_WIDTH, sanitizeWindowState, windowOptions } from "./win
 const ROOT = join(__dirname, "..");
 const PAGES = join(ROOT, "pages");
 const PRELOAD = join(__dirname, "preload.cjs");
-const IVORY = "#FAF8F4";
+// Fond des fenêtres avant le premier rendu : celui des pages, clair ou sombre comme le système.
+const background = (): string => (nativeTheme.shouldUseDarkColors ? "#191714" : "#FAF8F4");
 const POLL_MS = 30_000;
 
 let target: Target | null = null;
@@ -111,7 +112,7 @@ function createMainWindow(): BrowserWindow {
     title: "boby",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 18 },
-    backgroundColor: IVORY,
+    backgroundColor: background(),
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: true },
   });
@@ -125,12 +126,14 @@ function createMainWindow(): BrowserWindow {
     if (isMainFrame && code !== -3 && target && navigationAllowed(target.origin, url)) showStatus(win, "injoignable");
   });
   win.once("ready-to-show", () => win.show());
-  // « Réessayer » depuis la page d'état : pour boby sur ce Mac, relancer aussi le serveur.
-  win.webContents.on("will-navigate", (event) => {
-    if (target?.id === "local" && win.webContents.getURL().startsWith(PAGE_ORIGIN)) {
-      event.preventDefault();
-      openTarget();
-    }
+  // Actions de la page d'état (liens boby://app/do/…) : la page n'a aucune autre API.
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!win.webContents.getURL().startsWith(PAGE_ORIGIN) || !url.startsWith(`${PAGE_ORIGIN}/do/`)) return;
+    event.preventDefault();
+    const action = url.slice(`${PAGE_ORIGIN}/do/`.length);
+    if (action === "retry") openTarget();
+    else if (action === "log") shell.showItemInFolder(logFile());
+    else if (action === "choose") showChooser();
   });
   win.on("focus", () => void refreshInbox());
   const save = (): void => {
@@ -145,7 +148,7 @@ function createMainWindow(): BrowserWindow {
 }
 
 function showStatus(win: BrowserWindow, etat: "demarrage" | "injoignable"): void {
-  if (target) void win.loadURL(pageUrl("offline.html", { etat, cible: target.label, url: `${target.origin}/` }));
+  if (target) void win.loadURL(pageUrl("offline.html", { etat, cible: target.id }));
 }
 
 function openTarget(): void {
@@ -250,7 +253,7 @@ async function sendRequest(text: string): Promise<boolean> {
 function localWindow(file: string, opts: Electron.BrowserWindowConstructorOptions): BrowserWindow {
   const win = new BrowserWindow({
     ...opts,
-    backgroundColor: opts.transparent ? undefined : IVORY,
+    backgroundColor: opts.transparent ? undefined : background(),
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: PRELOAD },
   });
@@ -262,7 +265,7 @@ function localWindow(file: string, opts: Electron.BrowserWindowConstructorOption
 
 function showChooser(): void {
   if (chooserWindow && !chooserWindow.isDestroyed()) return chooserWindow.focus();
-  chooserWindow = localWindow("choose.html", { width: 520, height: 380, resizable: false, titleBarStyle: "hiddenInset", title: "Choisir mon boby" });
+  chooserWindow = localWindow("choose.html", { width: 560, height: 420, resizable: false, fullscreenable: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 18 }, title: "Bienvenue dans boby" });
   chooserWindow.on("closed", () => (chooserWindow = null));
 }
 

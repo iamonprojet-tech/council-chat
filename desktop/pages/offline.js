@@ -1,7 +1,14 @@
-// Page d'état de la fenêtre boby : démarrage du serveur local, ou boby injoignable.
-// « Réessayer » recharge la cible ; seule son origine est autorisée par la fenêtre.
+// Page d'état de la fenêtre boby : démarrage (squelette) ou injoignable (cause et reprise).
+// Les actions sont des liens boby://app/do/… que l'app intercepte ; la page n'a aucune API.
 const p = new URLSearchParams(location.search);
-document.getElementById(p.get("etat") === "demarrage" ? "demarrage" : "injoignable").hidden = false;
-for (const el of document.querySelectorAll(".cible")) el.textContent = p.get("cible") ?? "boby";
-const url = p.get("url");
-if (url) document.getElementById("retry").href = url;
+const local = p.get("cible") === "local";
+const etat = p.get("etat") === "demarrage" ? "demarrage" : "injoignable";
+document.getElementById(etat).hidden = false;
+document.getElementById("cause").textContent = local
+  ? "Le serveur boby de ce Mac s'est arrêté plusieurs fois de suite. Le journal dit pourquoi."
+  : "myboby.org est injoignable. Vérifiez la connexion à Internet de ce Mac.";
+document.getElementById("log").hidden = !local;
+document.addEventListener("keydown", (e) => {
+  // Entrée = Réessayer, sauf si une autre action a le focus (elle s'active alors elle-même).
+  if (e.key === "Enter" && etat === "injoignable" && document.activeElement === document.body) location.href = "boby://app/do/retry";
+});

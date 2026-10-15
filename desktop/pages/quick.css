@@ -1,8 +1,8 @@
 /* Saisie rapide : fond translucide du système (vibrancy), une seule ligne. */
 html, body { background: transparent; }
 form { display: flex; align-items: center; gap: 12px; height: 100vh; padding: 0 18px; border-radius: 14px; }
-.mark { font-family: "Newsreader", ui-serif, Georgia, serif; font-weight: 600; font-size: 26px; line-height: 1; color: var(--primary); }
-input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--fg); font: 20px/1.3 -apple-system, system-ui, sans-serif; -webkit-user-select: text; user-select: text; }
-input::placeholder { color: var(--muted); }
-kbd { font: 12px -apple-system, system-ui, sans-serif; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 2px 7px; }
-.err { font-size: 12px; color: var(--primary); white-space: nowrap; }
+.mark { font-family: "Newsreader", ui-serif, Georgia, serif; font-weight: 600; font-size: 26px; line-height: 1; color: var(--accent); }
+input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--text-1); font: 20px/1.3 -apple-system, system-ui, sans-serif; -webkit-user-select: text; user-select: text; }
+input::placeholder { color: var(--text-3); }
+kbd { font: 12px -apple-system, system-ui, sans-serif; color: var(--text-3); border: 1px solid var(--line-strong); border-radius: 6px; padding: 2px 7px; }
+.err { font-size: 12px; color: var(--accent); white-space: nowrap; }
