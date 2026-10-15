@@ -16,7 +16,7 @@ process.env.BOBY_GATEWAY_KEY = process.env.BOBY_GATEWAY_KEY ?? "a".repeat(64);
 
 const { registerAgenticRoutes } = await import("./routes.ts");
 const store = await import("./store.ts");
-const { runAgenticLoop } = await import("./loop.ts");
+const { runAgenticLoop, resumeAgenticLoop } = await import("./loop.ts");
 const { dbRecorder } = await import("./run_recorder.ts");
 const { isRunActive } = await import("./active_runs.ts");
 const hc = await import("../mcp/gateway/human_confirm.ts");
@@ -128,7 +128,8 @@ describe("POST /api/agentic/runs/:id/stop", () => {
       const body = res.json();
       assert.equal(body.confirmed, false);
       assert.equal(body.status, "running");
-      assert.equal(body.cost_usd, null);
+      // Coût du premier tour déjà persisté par la boucle.
+      assert.equal(typeof body.cost_usd, "number");
     });
     release();
     assert.equal((await loop).status, "aborted");
@@ -144,6 +145,7 @@ describe("POST /api/agentic/runs/:id/stop", () => {
     store.updateRun(id, {
       status: "needs_confirm", confirm_id: pending.id, pending_tool_id: "tavily.search",
       pending: { queue: [{ id: "c2", name: "tavily__search", arguments: "{}" }], iteration: 2, total_tool_calls: 2, cost_usd: 0.12 },
+      cost_usd: 0.12, cost_kind: "estimated",
     });
     store.appendEvent(id, { iteration: 1, fn_name: "tavily__search", tool_id: "tavily.search", args: {}, ok: false, error: "HTTP 500", result_preview: "error: HTTP 500" });
     store.appendEvent(id, { iteration: 1, fn_name: "tavily__search", tool_id: "tavily.search", args: {}, ok: false, blocked_by_safety: true, error: "BLOCKED" });
@@ -184,6 +186,33 @@ describe("POST /api/agentic/runs/:id/stop", () => {
     });
     assert.equal(hc.getPendingConfirm(pending.id)?.status, "denied");
     assert.equal(hc.consumeApprovedConfirm(pending.id, "bibi").ok, false);
+  });
+
+  it("arrêt pendant la reprise après accord (run réclamé, boucle en vol)", async () => {
+    const id = newRun();
+    const pending = hc.createPendingConfirm({
+      user_id: "bibi", tool_id: "tavily.search", args: {}, risk_level: "high", reason: "checkpoint",
+    });
+    store.updateRun(id, {
+      status: "needs_confirm", confirm_id: pending.id, pending_tool_id: "tavily.search",
+      pending: { queue: [{ id: "c2", name: "tavily__search", arguments: "{}" }], iteration: 1, total_tool_calls: 1 },
+    });
+    assert.equal(hc.decideConfirm(pending.id, "bibi", "denied").ok, true);
+    assert.equal(store.claimPausedRun(id, pending.id), true);
+    const driver = new WaitingDriver();
+    driver.turns = 1; // attend l'arrêt dès le premier tour de la reprise
+    const run = store.getRun(id)!;
+    const loop = resumeAgenticLoop({
+      user_id: "bibi", conversation_id: run.conversation_id, driver, messages: run.messages,
+      pending: run.pending!, headDecision: "denied", toolSpecs: bundle, recorder: dbRecorder(id),
+    });
+    await driver.waiting;
+    await withApp(async (app) => {
+      const res = await stopReq(app, id);
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.json().status, "aborted");
+    });
+    assert.equal((await loop).status, "aborted");
   });
 
   it("run `running` orphelin : arrêté avec une erreur explicite", async () => {

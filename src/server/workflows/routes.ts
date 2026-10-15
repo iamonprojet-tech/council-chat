@@ -110,8 +110,8 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     const body: StopReport = {
       ok: true, kind: "workflow", id, status: after.status, confirmed,
       done_actions: doneActions(after),
-      // Le coût d'un workflow n'est pas mesuré (workflows.cost_usd jamais écrit).
-      cost_usd: null,
+      // Mesuré seulement si sa nature est connue (même règle que billing/task_cost.ts).
+      cost_usd: after.cost_kind ? after.cost_usd : null,
     };
     return reply.code(confirmed ? 200 : 202).send(body);
   });

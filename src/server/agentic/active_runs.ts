@@ -7,8 +7,8 @@
 
 interface ActiveRun {
   controller: AbortController;
-  /** Résolu à la sortie de la boucle avec le coût cumulé estimé du run. */
-  settled: Promise<number>;
+  /** Résolu à la sortie de la boucle. */
+  settled: Promise<void>;
 }
 
 const active = new Map<string, ActiveRun>();
@@ -20,23 +20,23 @@ const active = new Map<string, ActiveRun>();
 export function trackActiveRun(
   run_id: string | undefined,
   callerSignal: AbortSignal | undefined,
-): { signal: AbortSignal | undefined; release: (costUsd: number) => void } {
+): { signal: AbortSignal | undefined; release: () => void } {
   if (!run_id) return { signal: callerSignal, release: () => undefined };
   const controller = new AbortController();
-  let resolve!: (costUsd: number) => void;
-  const entry: ActiveRun = { controller, settled: new Promise<number>((r) => { resolve = r; }) };
+  let resolve!: () => void;
+  const entry: ActiveRun = { controller, settled: new Promise<void>((r) => { resolve = r; }) };
   active.set(run_id, entry);
   return {
     signal: callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal,
-    release: (costUsd) => {
+    release: () => {
       if (active.get(run_id) === entry) active.delete(run_id);
-      resolve(costUsd);
+      resolve();
     },
   };
 }
 
 /** Demande l'arrêt ; renvoie la fin de la boucle, ou null si rien ne tourne ici. */
-export function abortActiveRun(run_id: string): Promise<number> | null {
+export function abortActiveRun(run_id: string): Promise<void> | null {
   const entry = active.get(run_id);
   if (!entry) return null;
   entry.controller.abort();

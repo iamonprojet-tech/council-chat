@@ -1004,15 +1004,14 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
   // Inscrit le run dès que son id est connu : la route d'arrêt l'interrompt
   // via ce signal, quel que soit le lanceur (route, chat, moteur).
   const tracked = trackActiveRun(opts.recorder?.run_id, opts.signal);
-  const seen: { state?: LoopState } = {};
   try {
-    return await startLoop({ ...opts, signal: tracked.signal }, seen);
+    return await startLoop({ ...opts, signal: tracked.signal });
   } finally {
-    tracked.release(seen.state?.costUsd ?? 0);
+    tracked.release();
   }
 }
 
-async function startLoop(opts: RunAgenticLoopOptions, seen: { state?: LoopState }): Promise<AgenticResult> {
+async function startLoop(opts: RunAgenticLoopOptions): Promise<AgenticResult> {
   const deps = buildDeps(opts);
   insertAuditEvent("agentic.start", "agentic", {
     user_id: opts.user_id,
@@ -1035,7 +1034,6 @@ async function startLoop(opts: RunAgenticLoopOptions, seen: { state?: LoopState 
     queue: [],
     costUsd: 0,
   };
-  seen.state = state;
   // Kill-switch global : refuse de démarrer un run si halt posé.
   if (isAutonomyHalted()) {
     insertAuditEvent("agentic.halted", "agentic", { phase: "start", ...goalFingerprint(opts.goal) });
@@ -1053,15 +1051,14 @@ async function startLoop(opts: RunAgenticLoopOptions, seen: { state?: LoopState 
  */
 export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticResult> {
   const tracked = trackActiveRun(opts.recorder?.run_id, opts.signal);
-  const seen: { state?: LoopState } = {};
   try {
-    return await continueLoop({ ...opts, signal: tracked.signal }, seen);
+    return await continueLoop({ ...opts, signal: tracked.signal });
   } finally {
-    tracked.release(seen.state?.costUsd ?? 0);
+    tracked.release();
   }
 }
 
-async function continueLoop(opts: ResumeOptions, seen: { state?: LoopState }): Promise<AgenticResult> {
+async function continueLoop(opts: ResumeOptions): Promise<AgenticResult> {
   const deps = buildDeps(opts);
   const state: LoopState = {
     messages: opts.messages.slice(),
@@ -1075,7 +1072,6 @@ async function continueLoop(opts: ResumeOptions, seen: { state?: LoopState }): P
         ? (opts.pending.cost_usd as number)
         : 0,
   };
-  seen.state = state;
   // Spec 007 — le run reprend avec sa dépense passée (blâme exact du plus
   // dépensier) ; sans mission_id : la mission l'a déjà comptée avant la pause.
   runCostLedger.note(deps.runKey, state.costUsd);

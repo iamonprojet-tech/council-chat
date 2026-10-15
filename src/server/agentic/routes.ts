@@ -235,15 +235,13 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       return reply.code(409).send({ ok: false, error: "run déjà terminé", status: run.status });
     }
 
-    let cost_usd: number | null = null;
     const inFlight = abortActiveRun(id);
-    if (inFlight) cost_usd = (await waitAtMost(inFlight)) ?? null;
+    if (inFlight) await waitAtMost(inFlight);
 
     // Relu APRÈS l'attente : la boucle a pu se mettre en pause entre-temps.
     const current = getRun(id) ?? run;
     if (!isRunActive(id)) {
       if (current.status === "needs_confirm") {
-        if (current.pending) cost_usd = current.pending.cost_usd ?? null;
         const stopped = abortRunIfStatus(id, "needs_confirm", "arrêté par l'utilisateur pendant l'attente de validation");
         if (stopped && current.confirm_id) revokeConfirm(current.confirm_id, current.user_id);
       } else if (current.status === "running") {
@@ -251,7 +249,10 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       }
     }
 
-    const status = getRun(id)?.status ?? current.status;
+    const final = getRun(id) ?? current;
+    const status = final.status;
+    // Coût persisté par la boucle (en cours, à la pause, au terminal) ; null = non mesuré.
+    const cost_usd = final.cost_usd;
     const confirmed = TERMINAL_RUN_STATUSES.has(status) && !isRunActive(id);
     insertAuditEvent("agentic.stop", "agentic", {
       run_id: id, previous_status: run.status, in_flight: inFlight !== null, status, confirmed, cost_usd,

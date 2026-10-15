@@ -235,12 +235,13 @@ describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
 
   it("un workflow `running` sans exécution dans ce processus s'arrête immédiatement", async () => {
     seedTwoWaves("wf-stale");
-    store.updateWorkflow("wf-stale", { status: "running" });
+    store.updateWorkflow("wf-stale", { status: "running", cost_usd: 0.5, cost_kind: "real" });
     await withApp(async (app) => {
       const res = await cancelReq(app, "wf-stale");
       assert.equal(res.statusCode, 200);
       const body = res.json();
       assert.equal(body.status, "cancelled");
+      assert.equal(body.cost_usd, 0.5, "coût mesuré (nature connue) repris tel quel");
       assert.equal(body.confirmed, true);
       assert.deepEqual(body.done_actions, []);
     });
