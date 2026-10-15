@@ -1,0 +1,190 @@
+// « Je le fais moi-même » : une demande en attente quitte la file de l'IA et
+// devient « pris en charge par vous », puis l'utilisateur dit l'avoir faite.
+//   POST /api/takeovers {item_key}   → retire la demande par le mécanisme de son
+//                                      type, puis enregistre la prise en charge ;
+//   GET  /api/takeovers?status=…     → prises en charge de l'utilisateur ;
+//   POST /api/takeovers/:id/done     → « C'est fait » (aucun résultat enregistré).
+// Retrait et enregistrement dans UNE transaction, sans attente entre la
+// vérification et l'écriture : si le retrait échoue, rien n'est enregistré, et
+// deux demandes simultanées ne produisent qu'un seul effet.
+
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { beginAuditJsonlBuffering, db, discardAuditJsonlBuffer, flushAuditJsonlBuffer, insertAuditEvent } from "../db.ts";
+import { abortRunIfStatus, getRun } from "../agentic/store.ts";
+import { isRunActive } from "../agentic/active_runs.ts";
+import { decideConfirm, getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import { cancel } from "../workflows/executor.ts";
+import { expireOldProposals, getWorkflow, updateWorkflow } from "../workflows/store.ts";
+import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
+import { decidePlan } from "../engine/plan_approval.ts";
+import { getEngineRun, updateEngineRun } from "../engine/store.ts";
+import { TITLE_MAX } from "../day/routes.ts";
+
+export const TAKEN_REASON = "pris en charge par l'utilisateur";
+
+export interface Takeover {
+  id: string;
+  item_key: string;
+  kind: string;
+  source_id: string;
+  title: string;
+  status: "taken" | "done";
+  taken_at: string;
+  done_at: string | null;
+}
+
+class Refusal extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function refuse(code: number, message: string): never {
+  throw new Refusal(code, message);
+}
+
+// Une question ou une approbation Telegram attend une réponse de l'utilisateur
+// lui-même ; l'effet du courtier exige session interactive, origine, CSRF et
+// empreinte affichée (routes du courtier) : aucun retrait propre d'ici.
+const EXCLUDED: Record<string, string> = {
+  question: "une question attend votre réponse : elle ne se prend pas en charge",
+  approval: "une approbation Telegram se décide sur Telegram",
+  broker: "une action externe du courtier se refuse depuis son aperçu",
+};
+
+interface Withdrawn {
+  title: string;
+  after?: () => void;
+}
+
+const GONE = "demande plus en attente";
+
+/** Retire la demande de la file de l'IA ; lève une Refusal sans rien écrire si ce n'est pas possible. */
+const WITHDRAW: Record<string, (id: string, user: string) => Withdrawn> = {
+  // Run en pause : arrêt de la route d'arrêt (atomique), validation pendante refusée.
+  agentic_run(id, user) {
+    const run = getRun(id) ?? refuse(404, "run introuvable");
+    if (run.user_id !== user) refuse(403, "run appartient à un autre utilisateur");
+    if (run.status !== "needs_confirm" || isRunActive(id)) refuse(409, GONE);
+    if (!abortRunIfStatus(id, "needs_confirm", TAKEN_REASON)) refuse(409, GONE);
+    if (run.confirm_id) decideConfirm(run.confirm_id, run.user_id, "denied");
+    return { title: run.goal };
+  },
+  // Proposition ou étape à confirmer : arrêt du workflow (validation pendante refusée).
+  workflow(id, user) {
+    expireOldProposals();
+    const wf = getWorkflow(id) ?? refuse(404, "workflow introuvable");
+    if (wf.user_id !== user) refuse(403, "workflow appartient à un autre utilisateur");
+    const waiting = wf.status === "pending_approval" || (wf.status === "paused" && wf.confirm_id !== null);
+    if (!waiting || !cancel(id)) refuse(409, GONE);
+    updateWorkflow(id, { error: TAKEN_REASON });
+    return { title: wf.title, after: () => syncLinkedProjectsForWorkflow(getWorkflow(id) ?? wf) };
+  },
+  // Plan de mission : refus du plan (la mission ne s'exécute pas).
+  engine_plan(id, user) {
+    const run = getEngineRun(id) ?? refuse(404, "mission introuvable");
+    const confirm = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
+    if (confirm && confirm.user_id !== user) refuse(403, "mission appartient à un autre utilisateur");
+    if (run.status !== "awaiting_plan_approval" || !confirm) refuse(409, GONE);
+    const res = decidePlan(run, user, "denied");
+    if (!res.ok) refuse(409, res.error ?? GONE);
+    updateEngineRun(id, { error: TAKEN_REASON });
+    return { title: run.goal };
+  },
+};
+
+function inTransaction<T>(fn: () => T): T {
+  beginAuditJsonlBuffering();
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const result = fn();
+    db.exec("COMMIT");
+    flushAuditJsonlBuffer();
+    return result;
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    discardAuditJsonlBuffer();
+  }
+}
+
+const COLS = "id, item_key, kind, source_id, title, status, taken_at, done_at";
+
+function getTakeover(id: string): (Takeover & { user_id: string }) | undefined {
+  return db.prepare(`SELECT ${COLS}, user_id FROM human_takeovers WHERE id = ?`).get(id) as (Takeover & { user_id: string }) | undefined;
+}
+
+function title(text: string): string {
+  const t = text.replace(/\s+/g, " ").trim() || "Demande";
+  return t.length > TITLE_MAX ? `${t.slice(0, TITLE_MAX - 1)}…` : t;
+}
+
+function userIdFromReq(req: FastifyRequest): string {
+  const h = req.headers["x-boby-user"];
+  if (typeof h === "string" && h.length > 0) return h;
+  return "bibi";
+}
+
+export function registerTakeoverRoutes(app: FastifyInstance): void {
+  app.post("/api/takeovers", async (req, reply) => {
+    const key = ((req.body ?? {}) as { item_key?: unknown }).item_key;
+    const cut = typeof key === "string" && key.length <= 300 ? key.indexOf(":") : -1;
+    if (typeof key !== "string" || cut < 1 || cut === key.length - 1) {
+      return reply.code(400).send({ ok: false, error: "item_key attendu : <type>:<id>" });
+    }
+    const kind = key.slice(0, cut);
+    const sourceId = key.slice(cut + 1);
+    if (EXCLUDED[kind]) return reply.code(422).send({ ok: false, error: EXCLUDED[kind] });
+    const withdraw = WITHDRAW[kind];
+    if (!withdraw) return reply.code(400).send({ ok: false, error: `type de demande inconnu : ${kind}` });
+    const user = userIdFromReq(req);
+    try {
+      const { takeover, after } = inTransaction(() => {
+        if (db.prepare("SELECT 1 FROM human_takeovers WHERE item_key = ? AND status = 'taken'").get(key)) {
+          refuse(409, "déjà pris en charge");
+        }
+        const w = withdraw(sourceId, user);
+        const t: Takeover = {
+          id: randomUUID(), item_key: key, kind, source_id: sourceId, title: title(w.title),
+          status: "taken", taken_at: new Date().toISOString(), done_at: null,
+        };
+        db.prepare(`INSERT INTO human_takeovers (${COLS}, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(t.id, t.item_key, t.kind, t.source_id, t.title, t.status, t.taken_at, t.done_at, user);
+        insertAuditEvent("takeover.taken", "takeovers", { takeover_id: t.id, item_key: key, user_id: user });
+        return { takeover: t, after: w.after };
+      });
+      after?.();
+      return reply.code(201).send({ ok: true, takeover });
+    } catch (err) {
+      if (err instanceof Refusal) return reply.code(err.code).send({ ok: false, error: err.message });
+      throw err;
+    }
+  });
+
+  app.get("/api/takeovers", async (req, reply) => {
+    const status = (req.query as { status?: unknown }).status;
+    if (status !== undefined && status !== "taken" && status !== "done") {
+      return reply.code(400).send({ ok: false, error: "status : taken ou done" });
+    }
+    const rows = db.prepare(
+      `SELECT ${COLS} FROM human_takeovers WHERE user_id = ?${status ? " AND status = ?" : ""} ORDER BY taken_at DESC LIMIT 200`,
+    ).all(...[userIdFromReq(req), ...(status ? [status] : [])]) as unknown as Takeover[];
+    return { ok: true, takeovers: rows };
+  });
+
+  app.post("/api/takeovers/:id/done", async (req, reply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const row = getTakeover(id);
+    if (!row) return reply.code(404).send({ ok: false, error: "prise en charge introuvable" });
+    const user = userIdFromReq(req);
+    if (row.user_id !== user) return reply.code(403).send({ ok: false, error: "prise en charge d'un autre utilisateur" });
+    const res = db.prepare("UPDATE human_takeovers SET status = 'done', done_at = ? WHERE id = ? AND status = 'taken'")
+      .run(new Date().toISOString(), id);
+    if (Number(res.changes) !== 1) return reply.code(409).send({ ok: false, error: "déjà fait" });
+    insertAuditEvent("takeover.done", "takeovers", { takeover_id: id, item_key: row.item_key, user_id: user });
+    const { user_id: _u, ...takeover } = getTakeover(id)!;
+    return { ok: true, takeover };
+  });
+}

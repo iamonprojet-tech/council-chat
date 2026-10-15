@@ -843,6 +843,25 @@ export function backfillPausedRunCosts(): void {
 }
 backfillPausedRunCosts();
 
+// « Je le fais moi-même » : demande retirée de la file de l'IA, que l'utilisateur
+// fera lui-même. `taken` puis `done` quand il dit l'avoir faite ; aucun résultat
+// n'est enregistré. Une seule prise en charge ouverte par demande (`item_key`).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS human_takeovers (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    item_key   TEXT NOT NULL,                 -- clé de /api/day : agentic_run:<id>, workflow:<id>, engine_plan:<id>
+    kind       TEXT NOT NULL,
+    source_id  TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'taken', -- taken|done
+    taken_at   TEXT NOT NULL,
+    done_at    TEXT
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_human_takeovers_open ON human_takeovers(item_key) WHERE status = 'taken';
+  CREATE INDEX IF NOT EXISTS idx_human_takeovers_user ON human_takeovers(user_id, status, taken_at DESC);
+`);
+
 // V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
 // racine mission canonique référencée par toutes les tables d'extension.
 applyContinuityMigrations(db);

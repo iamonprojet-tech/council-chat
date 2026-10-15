@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronLeft, CircleHelp, Hand, Inbox, ListChecks, Pencil, Send, TriangleAlert, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronLeft, CircleHelp, Hand, Inbox, ListChecks, Pencil, Send, TriangleAlert, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api.ts";
 import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../lib/ask_human.ts";
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
@@ -19,6 +19,7 @@ import {
   type BrokerEffect,
 } from "../../lib/broker_effects.ts";
 import { ficheFacts, ficheReady, parseFiche, type Fiche } from "../../lib/fiche.ts";
+import { canTakeOver, parseTakeovers, TAKE_CONFIRM, takenLine, type Takeover } from "../../lib/takeovers.ts";
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
@@ -417,6 +418,36 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
   );
 }
 
+interface TakenProps {
+  list: Takeover[];
+  err: string | null;
+  doing: string | null;
+  now: Date;
+  onDone: (id: string) => void;
+}
+
+/** « Pris en charge par vous » : demandes retirées de la file de l'IA, que l'utilisateur dit faites. */
+function Taken(p: TakenProps): React.ReactElement | null {
+  if (p.list.length === 0 && !p.err) return null;
+  return (
+    <section className="v2av-taken" aria-labelledby="v2av-taken-h">
+      <h2 id="v2av-taken-h">Pris en charge par vous</h2>
+      {p.err && <p className="v2av-alert" role="alert">{p.err}</p>}
+      <ul>
+        {p.list.map((t) => (
+          <li key={t.id}>
+            <b>{t.title}</b>
+            <span>{takenLine(t, p.now)}</span>
+            <button type="button" className="v2av-btn v2av-did" disabled={p.doing === t.id} onClick={() => p.onDone(t.id)}>
+              <Check aria-hidden="true" />C’est fait
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 interface AValiderV2Props {
   onOpen: (target: DayTarget) => void;
 }
@@ -443,6 +474,18 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // Relecture forcée du détail (texte proposé à nouveau sous le même identifiant).
   const [reread, setReread] = useState(0);
+  const [taken, setTaken] = useState<Takeover[]>([]);
+  const [takenErr, setTakenErr] = useState<string | null>(null);
+  const [doing, setDoing] = useState<string | null>(null);
+  // « Je le fais moi-même » demandé : confirmation courte avant tout envoi.
+  const [confirmTake, setConfirmTake] = useState(false);
+
+  const loadTaken = useCallback(async () => {
+    const r = await getJson("/api/takeovers?status=taken").catch(() => null);
+    const list = r && r.status === 200 ? parseTakeovers(r.body) : null;
+    if (list) setTaken(list);
+    setTakenErr(list ? null : "Demandes prises en charge illisibles pour l’instant.");
+  }, []);
 
   // Seule la dernière relecture lancée écrit la liste : une plus ancienne, arrivée après, ressusciterait une demande tranchée.
   const generation = useRef(0);
@@ -453,6 +496,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const agenticShown = useRef<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++generation.current;
+    void loadTaken();
     try {
       // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
       const [day, qs, broker, workflows, pending] = await Promise.all([
@@ -490,7 +534,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     } catch {
       if (mine === generation.current) setErr("serveur injoignable");
     }
-  }, []);
+  }, [loadTaken]);
 
   useEffect(() => {
     void load();
@@ -526,6 +570,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     setActionErr(null);
     setDraft("");
     setEditing(null);
+    setConfirmTake(false);
     if (!current) return;
     let live = true;
     const key = current.key;
@@ -571,6 +616,43 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       setActionErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const takeOver = async (): Promise<void> => {
+    if (!current || busy) return;
+    setBusy(true);
+    setActionErr(null);
+    try {
+      const r = await postJson("/api/takeovers", { item_key: current.key });
+      if (r.status === 201) {
+        setConfirmTake(false);
+        done(current.key);
+      } else if (shown.current === current.key) {
+        stick.current = current;
+        setConfirmTake(false);
+        setActionErr(errorOf(r));
+        void load();
+      }
+    } catch (e) {
+      setConfirmTake(false);
+      setActionErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const markDone = async (id: string): Promise<void> => {
+    setDoing(id);
+    try {
+      const r = await postJson(`/api/takeovers/${encodeURIComponent(id)}/done`, {});
+      // 409 : déjà marquée faite (autre onglet) ; elle quitte la liste aussi.
+      if (r.status === 200 || r.status === 409) setTaken((list) => list.filter((t) => t.id !== id));
+      else setTakenErr(errorOf(r));
+    } catch (e) {
+      setTakenErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDoing(null);
     }
   };
 
@@ -623,6 +705,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
         <div className="v2av-empty">
           <Inbox aria-hidden="true" />
           <p>{emptyMessage("to_validate")}</p>
+          <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />
         </div>
       ) : (
         <>
@@ -651,6 +734,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
               </ul>
             )}
             {more > 0 && <p className="v2av-note">{more} demande{more > 1 ? "s" : ""} plus ancienne{more > 1 ? "s" : ""} non affichée{more > 1 ? "s" : ""}.</p>}
+            <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />
           </div>
           <section className="v2av-detail" aria-labelledby="v2av-h">
             {current && (
@@ -668,12 +752,28 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
                   )}
                 </div>
                 {/* Détail illisible : la source reste ouvrable ; seules les décisions exigent le détail. */}
-                {(detail || current.target) && (
+                {confirmTake && (
+                  <div className="v2av-decide v2av-take">
+                    <p className="v2av-decide__note v2av-take__ask">{TAKE_CONFIRM}</p>
+                    <div className="v2av-decide__end">
+                      <button type="button" className="v2av-btn v2av-btn--quiet v2av-take__no" onClick={() => setConfirmTake(false)}>Annuler</button>
+                      <button type="button" className="v2av-btn v2av-btn--primary v2av-take__yes" disabled={busy} onClick={() => void takeOver()}>
+                        <Hand aria-hidden="true" />Je m’en occupe
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {!confirmTake && (detail || current.target) && (
                   <div className="v2av-decide">
                     {actionErr && <p className="v2av-alert v2av-decide__err" role="alert">{actionErr}</p>}
                     {current.target && (
-                      <button type="button" className="v2av-btn v2av-btn--quiet v2av-self" aria-label="Je le fais moi-même"
-                        onClick={() => onOpen(current.target as DayTarget)}>
+                      <button type="button" className="v2av-btn v2av-btn--quiet v2av-open" onClick={() => onOpen(current.target as DayTarget)}>
+                        <ArrowUpRight aria-hidden="true" />Ouvrir
+                      </button>
+                    )}
+                    {canTakeOver(current.kind) && (
+                      <button type="button" className="v2av-btn v2av-btn--quiet v2av-self" aria-label="Je le fais moi-même" disabled={busy}
+                        onClick={() => setConfirmTake(true)}>
                         <Hand aria-hidden="true" /><span className="v2av-long">Je le fais moi-même</span><span className="v2av-short">Moi-même</span>
                       </button>
                     )}
