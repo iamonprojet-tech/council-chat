@@ -14,7 +14,7 @@ import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
 import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
-import { drawScene, type DrawAgent, type MakeLayer, type SceneConfig } from "../../lib/office_draw.ts";
+import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
@@ -209,7 +209,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const tags = useRef(new Map<string, { tag: HTMLElement | null; bub: HTMLElement | null }>());
   const motions = useRef(new Map<LookKey, Motion>());
   const prevPlaces = useRef(new Map<LookKey, { place: Place; spot: Spot }>());
-  const layer = useRef<ReturnType<MakeLayer> | null>(null);
+  const cache = useRef<SceneCache | null>(null);
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
@@ -230,28 +230,47 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     prevPlaces.current = places;
   });
 
+  // Boucle unique : une image à chaque changement d'état, puis 30 images/s en marche, 12 pour ce qui
+  // bouge de soi-même (frappe, vapeur du café, guirlande de Noël), 0 sinon. Rien onglet caché (reprise
+  // au retour), en vue liste (scène démontée), en pause ou en mouvement réduit.
+  const kick = useRef<() => void>(() => {});
+  useEffect(() => kick.current());
   useEffect(() => {
     const cv = canvas.current as HTMLCanvasElement;
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     let raf = 0;
     let last = -Infinity;
+    let dirty = true;
+    let walked = false;
     const frame = (now: number): void => {
+      raf = 0;
+      if (document.hidden) return;
       const p = latest.current;
       const t = p.frozen ? null : now;
       const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
-      // Ce qui bouge de soi-même : frappe, vapeur du café, guirlande de Noël. Sinon, une seule image
-      // par changement d'état. Au plus 30 images/s en marche, 10 sinon ; rien onglet caché (rAF suspendu).
       const lively = p.season === "noel" || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
-      if (t === null || now - last >= (walking ? 33 : 100)) {
+      const fps = sceneFps(p.frozen, walking, lively);
+      // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.
+      if (walked && !walking) dirty = true;
+      walked = walking;
+      if (dirty || (fps > 0 && now - last >= 1000 / fps - 4)) {
+        dirty = false;
         last = now;
-        render(ctx, p, t);
+        // Écran dense : échelle entière, chaque pixel de la scène reste net.
+        const k = pixelScale(window.devicePixelRatio);
+        if (cv.width !== SCENE_W * k) { cv.width = SCENE_W * k; cv.height = SCENE_H * k; cache.current = null; }
+        ctx.setTransform(k, 0, 0, k, 0, 0);
+        draw.current(ctx, p, t);
       }
-      if (!p.frozen && (walking || lively)) raf = requestAnimationFrame(frame);
+      if (fps > 0) raf = requestAnimationFrame(frame);
     };
-    frame(performance.now());
-    return () => cancelAnimationFrame(raf);
-  });
+    const onVisible = (): void => { if (!document.hidden) kick.current(); };
+    kick.current = () => { dirty = true; if (!raf) frame(performance.now()); };
+    document.addEventListener("visibilitychange", onVisible);
+    kick.current();
+    return () => { cancelAnimationFrame(raf); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
 
   const render = (ctx: CanvasRenderingContext2D, p: SceneProps, t: number | null): void => {
     const agents: DrawAgent[] = [];
@@ -292,12 +311,14 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     }
     const chef = poseAt({ spot: CHEF_SPOT, path: null, start: 0 }, false, null);
     agents.push({
-      id: "vous", color: YOU_COLOR, sprite: (po, fr) => avatarFigure(p.avatar, po, fr), x: chef.x, y: chef.y, pose: chef.pose, frame: chef.frame,
+      id: `vous:${JSON.stringify(p.avatar)}`, color: YOU_COLOR, sprite: (po, fr) => avatarFigure(p.avatar, po, fr), x: chef.x, y: chef.y, pose: chef.pose, frame: chef.frame,
       h: spriteBox(CHEF_SPOT, chef).h, chairBack: false, mug: false, hourglass: false, selected: false, dim: false,
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
-    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, (w, h) => (layer.current ??= makeLayer(w, h)));
+    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, cache.current ??= sceneCache(makeLayer));
   };
+  const draw = useRef(render);
+  draw.current = render;
 
   const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
     const r = e.currentTarget.getBoundingClientRect();

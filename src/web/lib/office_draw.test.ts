@@ -1,19 +1,66 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { drawScene, type Ctx, type DrawAgent, type SceneConfig } from "./office_draw.ts";
+import { drawScene, pixelScale, sceneCache, sceneFps, type Ctx, type DrawAgent, type SceneCache, type SceneConfig } from "./office_draw.ts";
 import { person } from "./pixel_avatars.ts";
 
-/** Faux contexte 2D : compte les rectangles et retient leurs couleurs. */
-function fakeCtx(): Ctx & { rects: number; colors: Set<string>; images: number } {
-  const ctx = {
-    rects: 0, colors: new Set<string>(), images: 0,
-    fillStyle: "" as unknown, globalAlpha: 1, globalCompositeOperation: "source-over", imageSmoothingEnabled: true,
-    fillRect() { ctx.rects++; if (typeof ctx.fillStyle === "string") ctx.colors.add(ctx.fillStyle); },
-    clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, rect() {}, clip() {}, save() {}, restore() {},
-    createRadialGradient: () => ({ addColorStop() {} }),
-    drawImage() { ctx.images++; },
-  };
-  return ctx as unknown as Ctx & { rects: number; colors: Set<string>; images: number };
+/**
+ * Faux contexte 2D qui journalise chaque appel de dessin avec l'état du contexte. Un calque recopié
+ * par `drawImage` est déplié dans le journal : deux rendus au journal identique donnent la même image.
+ */
+class Fake {
+  ops: string[] = [];
+  calls = 0;
+  fillStyle: unknown = "#000";
+  globalAlpha = 1;
+  globalCompositeOperation = "source-over";
+  imageSmoothingEnabled = true;
+  private path: string[] = [];
+  private clips: string[] = [];
+  private saved: string[][] = [];
+  readonly w: number;
+  readonly h: number;
+  constructor(w = 528, h = 368) { this.w = w; this.h = h; }
+  private state(): string {
+    const f = this.fillStyle as string | { desc: string };
+    return `${typeof f === "string" ? f : f.desc}|${this.globalAlpha}|${this.globalCompositeOperation}|${this.clips.join("+")}`;
+  }
+  private full(x: number, y: number, w: number, h: number): boolean {
+    return x <= 0 && y <= 0 && x + w >= this.w && y + h >= this.h && this.clips.length === 0 && this.globalCompositeOperation === "source-over";
+  }
+  fillRect(x: number, y: number, w: number, h: number): void {
+    this.calls++;
+    // Un aplat opaque qui couvre tout efface ce qui était dessous.
+    if (this.full(x, y, w, h) && this.globalAlpha === 1 && /^#/.test(String(this.fillStyle))) this.ops = [];
+    this.ops.push(`R${x},${y},${w},${h}|${this.state()}`);
+  }
+  clearRect(x: number, y: number, w: number, h: number): void {
+    this.calls++;
+    if (this.full(x, y, w, h)) this.ops = [];
+    this.ops.push(`C${x},${y},${w},${h}`);
+  }
+  beginPath(): void { this.path = []; }
+  rect(x: number, y: number, w: number, h: number): void { this.path.push(`${x},${y},${w},${h}`); }
+  moveTo(x: number, y: number): void { this.path.push(`m${x},${y}`); }
+  lineTo(x: number, y: number): void { this.path.push(`l${x},${y}`); }
+  closePath(): void {}
+  fill(): void { this.calls++; this.ops.push(`F${this.path.join(" ")}|${this.state()}`); }
+  clip(): void { this.clips.push(this.path.join(" ")); }
+  save(): void { this.saved.push([...this.clips]); }
+  restore(): void { this.clips = this.saved.pop() ?? []; }
+  createRadialGradient(...a: number[]): { desc: string; addColorStop: (o: number, c: string) => void } {
+    const g = { desc: `G${a.join(",")}`, addColorStop: (o: number, c: string) => { g.desc += `;${o}:${c}`; } };
+    return g;
+  }
+  drawImage(img: Fake, x: number, y: number): void { this.calls++; this.ops.push(`I${x},${y}|${this.globalAlpha}|${this.globalCompositeOperation}|${this.clips.join("+")}[${img.ops.join(";")}]`); }
+}
+
+const cache = (): SceneCache => sceneCache((w, h) => { const f = new Fake(w, h); return { ctx: f as unknown as Ctx, image: f as unknown as CanvasImageSource }; });
+
+/** Une image ; renvoie le journal déplié de ce qu'elle a dessiné (vide si elle n'a rien redessiné). */
+function frame(main: Fake, c: SceneCache, cfg: SceneConfig, t: number | null): string {
+  const from = main.ops.length;
+  drawScene(main as unknown as Ctx, cfg, t, c);
+  return main.ops.slice(from).join("\n");
 }
 
 const agent = (over: Partial<DrawAgent> = {}): DrawAgent => ({
@@ -23,44 +70,100 @@ const agent = (over: Partial<DrawAgent> = {}): DrawAgent => ({
 const cfg = (over: Partial<SceneConfig> = {}): SceneConfig => ({
   night: false, season: null, screens: ["doc", null, null, null, null, null], occupied: [0], meetSouth: [], agents: [agent()], ...over,
 });
+/** Le scénario du labo : deux IA au travail, une à votre porte, une en pause café, une en réunion, vous. */
+const lab = (over: Partial<SceneConfig> = {}): SceneConfig => cfg({
+  screens: ["doc", null, null, "doc", null, null], occupied: [0, 2, 3], meetSouth: [236],
+  agents: [
+    agent(),
+    agent({ id: "codex", color: "#4F6D8F", sprite: (p, f) => person("codex", p, f), x: 278, frame: 3 }),
+    agent({ id: "kimi", color: "#8E4F7C", sprite: (p, f) => person("kimi", p, f), x: 58, y: 296 }),
+    agent({ id: "gemini", color: "#2F8077", sprite: (p, f) => person("gemini", p, f), x: 104, y: 158, pose: "front", frame: 0, h: 24, chairBack: false, hourglass: true }),
+    agent({ id: "deepseek", color: "#5560A8", sprite: (p, f) => person("deepseek", p, f), x: 412, y: 82, pose: "front", frame: 3, h: 16, chairBack: false, mug: true }),
+    agent({ id: "grok", color: "#55555F", sprite: (p, f) => person("grok", p, f), x: 236, y: 104, frame: 3 }),
+    agent({ id: "vous:{}", color: "#C4714F", sprite: (p, f) => person("locale", p, f), x: 64, y: 62, pose: "front", frame: 3, h: 15, chairBack: false }),
+  ],
+  ...over,
+});
 
 test("jour : pièces, mobilier et personnages, sans voile du soir", () => {
-  const ctx = fakeCtx();
-  let layers = 0;
-  drawScene(ctx, cfg(), 1000, () => { layers++; return { ctx: fakeCtx(), image: {} as CanvasImageSource }; });
-  assert.ok(ctx.rects > 1000);
-  assert.equal(layers, 0);
-  assert.equal(ctx.imageSmoothingEnabled, false);
-  assert.ok(ctx.colors.has("#c9963e"), "le haut de Claude est dessiné");
-  assert.equal(ctx.globalCompositeOperation, "source-over");
+  const main = new Fake();
+  const c = cache();
+  const out = frame(main, c, cfg(), 1000);
+  assert.ok((out.match(/R-?\d/g) ?? []).length > 1000);
+  assert.equal(c.veil, null);
+  assert.equal(main.imageSmoothingEnabled, false);
+  assert.ok(out.includes("#c9963e"), "le haut de Claude est dessiné");
+  assert.equal(main.globalCompositeOperation, "source-over");
 });
 
 test("soir : un voile hors écran, lumières des lampes et des écrans allumés", () => {
-  const ctx = fakeCtx();
-  const layer = fakeCtx();
-  drawScene(ctx, cfg({ night: true }), null, () => ({ ctx: layer, image: {} as CanvasImageSource }));
-  assert.equal(ctx.images, 1);
-  assert.ok(layer.rects > 7);
-  assert.ok(ctx.colors.has("#ffe2ad"), "suspensions allumées");
+  const c = cache();
+  const out = frame(new Fake(), c, cfg({ night: true }), null);
+  assert.ok(c.veil !== null && (c.veil.layer.ctx as unknown as Fake).ops.length > 7);
+  assert.ok(out.includes("rgba(16,14,28,0.7)"), "voile recopié");
+  assert.ok(out.includes("#ffe2ad"), "suspensions allumées");
 });
 
 test("saisons, accessoires d'état, sélection et silhouette inconnue", () => {
-  const plain = fakeCtx();
-  drawScene(plain, cfg(), 0, () => ({ ctx: fakeCtx(), image: {} as CanvasImageSource }));
-  const halloween = fakeCtx();
-  drawScene(halloween, cfg({ season: "halloween" }), 0, () => ({ ctx: fakeCtx(), image: {} as CanvasImageSource }));
-  assert.ok(halloween.colors.has("#e07b2a") && !plain.colors.has("#e07b2a"));
-  const noel = fakeCtx();
-  drawScene(noel, cfg({ season: "noel" }), null, () => ({ ctx: fakeCtx(), image: {} as CanvasImageSource }));
-  assert.ok(noel.colors.has("#2f6b3a"));
-  const states = fakeCtx();
-  drawScene(states, cfg({
-    meetSouth: [206],
-    agents: [agent({ mug: true, chairBack: false, selected: true }), agent({ id: "x", hourglass: true, dim: true, y: 100 })],
-  }), 900, () => ({ ctx: fakeCtx(), image: {} as CanvasImageSource }));
-  assert.ok(states.colors.has("#6e4630"), "tasse de café");
-  assert.ok(states.colors.has("#e6c07a"), "sablier");
-  const frozen = fakeCtx();
-  drawScene(frozen, cfg({ agents: [agent({ mug: true })] }), null, () => ({ ctx: fakeCtx(), image: {} as CanvasImageSource }));
-  assert.ok(frozen.rects < states.rects);
+  const draw = (over: Partial<SceneConfig>, t: number | null): string => frame(new Fake(), cache(), cfg(over), t);
+  assert.ok(draw({ season: "halloween" }, 0).includes("#e07b2a") && !draw({}, 0).includes("#e07b2a"));
+  assert.ok(draw({ season: "noel" }, null).includes("#2f6b3a"));
+  const states = draw({ meetSouth: [206], agents: [agent({ mug: true, chairBack: false, selected: true }), agent({ id: "x", hourglass: true, dim: true, y: 100 })] }, 900);
+  assert.ok(states.includes("#6e4630"), "tasse de café");
+  assert.ok(states.includes("#e6c07a"), "sablier");
+  assert.ok(states.includes("|0.45|"), "silhouette estompée");
+  const mug = { agents: [agent({ mug: true })] };
+  assert.ok(!draw(mug, null).includes("rgba(255,255,255,.8)") && draw(mug, 900).includes("rgba(255,255,255,.8)"), "vapeur seulement animée");
+});
+
+test("le cache ne change jamais l'image : chaque image égale un rendu sans cache", () => {
+  const steps: Array<[SceneConfig, number | null]> = [
+    [lab(), 1000], [lab(), 1000], [lab(), 1100], [lab(), 1300], [lab(), 1900],
+    [lab({ screens: [null, null, null, "doc", null, null] }), 1950], [lab({ screens: [null, null, null, "doc", null, null], occupied: [2, 3] }), 2000],
+    [lab({ screens: [null, null, null, "doc", null, null], occupied: [2, 3], meetSouth: [] }), 2000],
+    [lab({ night: true }), 2100], [lab({ night: true }), 2600], [lab({ night: true, season: "halloween" }), 2700],
+    [lab({ season: "noel" }), 3000], [lab({ season: "noel" }), 3600], [lab({ season: "noel" }), 3700],
+    [lab({ agents: lab().agents.map((a, i) => (i === 0 ? { ...a, selected: true } : i === 1 ? { ...a, dim: true } : a)) }), 4000],
+    [lab({ agents: lab().agents.map((a) => (a.id === "codex" ? { ...a, selected: true } : a)) }), 4000],
+    [lab({ agents: lab().agents.map((a) => (a.id.startsWith("vous") ? { ...a, id: "vous:{\"hair\":2}", sprite: (p, f) => person("kimi", p, f) } : a)) }), 4000],
+    [lab({ agents: lab().agents.map((a) => (a.id === "kimi" ? { ...a, x: 120.4, y: 262, pose: "front", frame: 1, h: 24, chairBack: false } : a)) }), 4030],
+    [lab(), null], [lab(), null], [lab({ night: true }), null],
+  ];
+  const main = new Fake();
+  const c = cache();
+  let shown = "";
+  for (const [i, [config, t]] of steps.entries()) {
+    const got = frame(main, c, config, t);
+    if (got) shown = got;
+    assert.equal(shown, frame(new Fake(), cache(), config, t), `image ${i}`);
+  }
+});
+
+test("par image : au plus 300 appels de dessin, fond pré-rendu une seule fois, rien si rien ne change", () => {
+  const main = new Fake();
+  const c = cache();
+  frame(main, c, lab(), 1000);
+  const bg = c.bg?.layer.ctx as unknown as Fake;
+  assert.ok(bg.calls > 3000, `fond : ${bg.calls} rectangles`);
+  for (const [config, t] of [[lab(), 1300], [lab({ night: true }), 1400], [lab({ season: "noel" }), 2000]] as const) {
+    const before = main.calls;
+    frame(main, c, config, t);
+    assert.ok(main.calls - before <= 300, `${main.calls - before} appels`);
+  }
+  const before = main.calls;
+  const bgBefore = bg.calls;
+  frame(main, c, lab({ season: "noel" }), 2000);
+  frame(main, c, lab({ season: "noel" }), 2010);
+  assert.equal(main.calls, before, "même image : rien n'est redessiné");
+  frame(main, c, lab({ season: "noel" }), 2500);
+  assert.ok(main.calls > before, "la guirlande change : nouvelle image");
+  assert.equal(bg.calls, bgBefore, "le fond n'est pas redessiné pour une guirlande");
+});
+
+test("cadence : 30 images/s en marche, 12 pour la micro-vie, 0 sinon ; échelle entière à partir de 2", () => {
+  assert.equal(sceneFps(false, true, true), 30);
+  assert.equal(sceneFps(false, false, true), 12);
+  assert.equal(sceneFps(false, false, false), 0);
+  assert.equal(sceneFps(true, true, true), 0);
+  assert.deepEqual([1, 1.25, 1.99, 2, 2.625, 3].map(pixelScale), [1, 1, 1, 2, 2, 3]);
 });

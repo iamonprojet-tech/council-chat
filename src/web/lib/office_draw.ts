@@ -2,6 +2,9 @@
 // (design-v2/assets/office.js), mêmes couleurs et mêmes coordonnées. Pièces,
 // mobilier, décor de saison, personnages, puis la lumière : jour en clair,
 // soir en sombre. Tout est dessiné ici, rectangle par rectangle.
+// Moteur (plan Bureau v3, PR 4) : le fond immobile est pré-rendu dans un calque
+// hors écran, refait seulement quand le décor change ; les personnages et les
+// accessoires sont mis en cache ; chaque image ne redessine que ce qui vit.
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
 import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
@@ -11,8 +14,29 @@ export type Ctx = Pick<CanvasRenderingContext2D,
   "fillStyle" | "globalAlpha" | "globalCompositeOperation" | "imageSmoothingEnabled" | "fillRect" | "beginPath" | "moveTo" | "lineTo" |
   "closePath" | "fill" | "rect" | "clip" | "save" | "restore" | "createRadialGradient" | "drawImage" | "clearRect">;
 
-/** Canvas hors écran du voile du soir, réutilisé d'une image à l'autre (effacé ici). */
-export type MakeLayer = (w: number, h: number) => { ctx: Ctx; image: CanvasImageSource };
+/** Canvas hors écran : son contexte et l'image à recopier. */
+export interface Layer { ctx: Ctx; image: CanvasImageSource }
+export type MakeLayer = (w: number, h: number) => Layer;
+
+/** Calques gardés d'une image à l'autre : fond, voile du soir, petits dessins (personnages, accessoires). */
+export interface SceneCache {
+  mk: MakeLayer;
+  bg: { key: string; layer: Layer } | null;
+  veil: { key: string; layer: Layer } | null;
+  stamps: Map<string, CanvasImageSource>;
+  /** Empreinte de la dernière image : une image identique n'est pas redessinée. */
+  last: string;
+}
+
+export const sceneCache = (mk: MakeLayer): SceneCache => ({ mk, bg: null, veil: null, stamps: new Map(), last: "" });
+
+/** Images par seconde : 30 en marche, 12 pour la micro-vie (frappe, vapeur, guirlande), 0 sinon ou scène figée. */
+export function sceneFps(frozen: boolean, walking: boolean, lively: boolean): number {
+  return frozen ? 0 : walking ? 30 : lively ? 12 : 0;
+}
+
+/** Échelle du canvas : entière sur un écran dense (devicePixelRatio ≥ 2), 1 sinon. */
+export const pixelScale = (dpr: number): number => (dpr >= 2 ? Math.floor(dpr) : 1);
 
 const C = {
   rim: "#4a3d35", wallTop: "#efe7da", wallFace: "#dccfbd", wallFaceS: "#cbbca7", base: "#b9a690",
@@ -33,6 +57,7 @@ const C = {
 export type Screen = "doc" | null;
 
 export interface DrawAgent {
+  /** Identifie le dessin du personnage (clé du cache) : change avec son apparence. */
   id: string;
   color: string;
   sprite: (pose: Pose, frame: Frame) => Grid;
@@ -67,10 +92,58 @@ type R = (x: number, y: number, w: number, h: number, c: string) => void;
 
 const LAMPS: ReadonlyArray<readonly [number, number]> = [[100, 128], [252, 100], [470, 104], [96, 254], [206, 254], [316, 254], [448, 250]];
 
+const rects = (ctx: Ctx): R => (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+
+/** Calque plein cadre (fond, voile), redessiné seulement quand `key` change. */
+function keyed(cache: SceneCache, slot: "bg" | "veil", key: string, draw: (ctx: Ctx) => void): CanvasImageSource {
+  const c = cache[slot] ?? (cache[slot] = { key: "", layer: cache.mk(W, H) });
+  if (c.key !== key) {
+    c.key = key;
+    c.layer.ctx.imageSmoothingEnabled = false;
+    draw(c.layer.ctx);
+  }
+  return c.layer.image;
+}
+
+/** Petit dessin opaque (personnage, accessoire) dessiné une fois puis recopié tel quel. */
+function stamp(cache: SceneCache, key: string, w: number, h: number, draw: (R: R) => void): CanvasImageSource {
+  let image = cache.stamps.get(key);
+  if (!image) {
+    if (cache.stamps.size >= 256) cache.stamps.clear();
+    const l = cache.mk(w, h);
+    draw(rects(l.ctx));
+    image = l.image;
+    cache.stamps.set(key, image);
+  }
+  return image;
+}
+
 /** Dessine une image de la scène ; `t` en ms, `null` = scène figée. */
-export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, mk: MakeLayer): void {
+export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: SceneCache): void {
+  const slot = Math.floor(Date.now() / 900_000);
+  // Ce qui change avec le temps : défilement des écrans, vapeur du café, guirlande (le reste est dans `cfg`).
+  const phase = t === null ? null : [cfg.screens.some(Boolean) && Math.floor(t / 420) % 3, cfg.agents.some((a) => a.mug) && Math.floor(t / 300) % 3, cfg.season === "noel" && Math.floor(t / 600) % 2];
+  const sig = JSON.stringify([cfg, slot, phase]);
+  if (sig === cache.last) return;
+  cache.last = sig;
   ctx.imageSmoothingEnabled = false;
-  const R: R = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+  const R = rects(ctx);
+  // Fond pré-rendu : refait au changement de thème, de saison, d'occupation ou de tranche de 15 min.
+  const bgKey = JSON.stringify([cfg.night, cfg.season, cfg.screens, [...cfg.occupied].sort(), [...cfg.meetSouth].sort(), slot]);
+  ctx.drawImage(keyed(cache, "bg", bgKey, (c) => drawStatic(c, cfg)), 0, 0);
+  DESKS.forEach(([dx, dy], i) => { if (cfg.screens[i]) screenLines(R, dx, dy, t); });
+  if (cfg.season === "noel") {
+    const on = t === null ? 0 : Math.floor(t / 600) % 2;
+    ctx.drawImage(stamp(cache, `garland${on}`, W, 12, (r) => garland(r, on)), 0, 0);
+  }
+  // ---------- personnages, du fond vers l'avant ----------
+  for (const a of [...cfg.agents].sort((p, q) => p.y - q.y)) drawAgent(ctx, R, cache, a, t);
+  light(ctx, cfg, cache);
+}
+
+/** Tout ce qui ne bouge pas : sols, murs, mobilier, décor de saison. */
+function drawStatic(ctx: Ctx, cfg: SceneConfig): void {
+  const R = rects(ctx);
   const night = cfg.night;
 
   // ---------- sols ----------
@@ -166,7 +239,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, mk: Make
 
   // ---------- open space ----------
   DESKS.forEach(([dx, dy], i) => {
-    desk(R, dx, dy, cfg.screens[i] ?? null, t);
+    desk(R, dx, dy, cfg.screens[i] ?? null);
     if (!cfg.occupied.includes(i)) emptyChair(R, dx + 18 + (i % 2 ? 6 : -4), dy + 28);
   });
   plant(R, 12, 188); plant(R, 352, 338); plant(R, 12, 338);
@@ -192,37 +265,20 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, mk: Make
 
   // ---------- décor de saison ----------
   if (cfg.season === "halloween") halloween(R);
-  if (cfg.season === "noel") noel(R, t);
+  if (cfg.season === "noel") noel(R);
+}
 
-  // ---------- personnages, du fond vers l'avant ----------
-  for (const a of [...cfg.agents].sort((p, q) => p.y - q.y)) drawAgent(ctx, R, a, t);
-
-  // ---------- éclairage ----------
-  if (night) {
-    const layer = mk(W, H);
-    const d = layer.ctx;
-    d.globalCompositeOperation = "source-over";
-    d.clearRect(0, 0, W, H);
-    d.fillStyle = "rgba(16,14,28,0.7)"; d.fillRect(0, 0, W, H);
-    d.globalCompositeOperation = "destination-out";
-    const pool = (x0: number, y0: number, r: number, a: number): void => {
-      const g = d.createRadialGradient(x0, y0, 0, x0, y0, r); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, "rgba(0,0,0,0)");
-      d.fillStyle = g; d.fillRect(x0 - r, y0 - r, r * 2, r * 2);
-    };
-    for (const [lx, ly] of LAMPS) pool(lx, ly + 16, 54, 0.9);
-    for (const [gx, gy, gr] of [[43, 74, 34], [70, 66, 30], [470, 280, 40]]) pool(gx, gy, gr, 0.85);
-    DESKS.forEach(([dx, dy], i) => { if (cfg.screens[i]) pool(dx + 26, dy + 4, 26, 0.7); });
-    ctx.drawImage(layer.image, 0, 0);
+/** Éclairage, par-dessus les personnages : voile du soir mis en cache, lueurs recalculées. */
+function light(ctx: Ctx, cfg: SceneConfig, cache: SceneCache): void {
+  if (cfg.night) {
+    ctx.drawImage(keyed(cache, "veil", JSON.stringify(cfg.screens), (d) => veil(d, cfg)), 0, 0);
     ctx.globalCompositeOperation = "lighter";
     for (const [lx, ly] of LAMPS) {
       const g = ctx.createRadialGradient(lx, ly + 18, 0, lx, ly + 18, 60); g.addColorStop(0, "rgba(255,190,120,0.16)"); g.addColorStop(1, "rgba(255,190,120,0)");
       ctx.fillStyle = g; ctx.fillRect(lx - 60, ly - 42, 120, 120);
     }
     ctx.globalCompositeOperation = "source-over";
-    for (const [lx, ly] of LAMPS) {
-      R(lx - 2, ly - 4, 4, 1, "#2a2320"); R(lx - 3, ly - 3, 6, 1, "#2a2320"); R(lx - 4, ly - 2, 8, 4, "#2a2320"); R(lx - 3, ly + 2, 6, 1, "#2a2320"); R(lx - 2, ly + 3, 4, 1, "#2a2320");
-      R(lx - 2, ly - 3, 4, 1, "#ffe2ad"); R(lx - 3, ly - 2, 6, 4, "#ffe2ad"); R(lx - 2, ly + 2, 4, 1, "#ffe2ad"); R(lx - 1, ly - 1, 2, 2, "#fffaf0");
-    }
+    ctx.drawImage(stamp(cache, "lamps", W, H, (R) => { for (const [lx, ly] of LAMPS) lamp(R, lx, ly); }), 0, 0);
   } else {
     ctx.globalCompositeOperation = "soft-light";
     for (const [lx, ly] of LAMPS) {
@@ -233,26 +289,49 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, mk: Make
   }
 }
 
+/** Voile du soir percé par les lampes, les fenêtres et les écrans allumés. */
+function veil(d: Ctx, cfg: SceneConfig): void {
+  d.globalCompositeOperation = "source-over";
+  d.clearRect(0, 0, W, H);
+  d.fillStyle = "rgba(16,14,28,0.7)"; d.fillRect(0, 0, W, H);
+  d.globalCompositeOperation = "destination-out";
+  const pool = (x0: number, y0: number, r: number, a: number): void => {
+    const g = d.createRadialGradient(x0, y0, 0, x0, y0, r); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, "rgba(0,0,0,0)");
+    d.fillStyle = g; d.fillRect(x0 - r, y0 - r, r * 2, r * 2);
+  };
+  for (const [lx, ly] of LAMPS) pool(lx, ly + 16, 54, 0.9);
+  for (const [gx, gy, gr] of [[43, 74, 34], [70, 66, 30], [470, 280, 40]]) pool(gx, gy, gr, 0.85);
+  DESKS.forEach(([dx, dy], i) => { if (cfg.screens[i]) pool(dx + 26, dy + 4, 26, 0.7); });
+}
+
+/** Suspension allumée, le soir. */
+function lamp(R: R, lx: number, ly: number): void {
+  R(lx - 2, ly - 4, 4, 1, "#2a2320"); R(lx - 3, ly - 3, 6, 1, "#2a2320"); R(lx - 4, ly - 2, 8, 4, "#2a2320"); R(lx - 3, ly + 2, 6, 1, "#2a2320"); R(lx - 2, ly + 3, 4, 1, "#2a2320");
+  R(lx - 2, ly - 3, 4, 1, "#ffe2ad"); R(lx - 3, ly - 2, 6, 4, "#ffe2ad"); R(lx - 2, ly + 2, 4, 1, "#ffe2ad"); R(lx - 1, ly - 1, 2, 2, "#fffaf0");
+}
+
 function plant(R: R, x: number, y: number): void {
   R(x + 2, y + 10, 10, 9, C.pot); R(x + 2, y + 10, 10, 2, C.potS); R(x + 9, y + 12, 3, 7, C.potS);
   R(x + 5, y, 4, 10, C.leaf); R(x + 1, y + 3, 4, 6, C.leaf2); R(x + 9, y + 2, 4, 7, C.leaf2); R(x + 3, y + 6, 3, 4, C.leaf); R(x + 6, y - 2, 2, 3, C.leaf2);
 }
 
-function desk(R: R, x: number, y: number, screen: Screen, t: number | null): void {
+function desk(R: R, x: number, y: number, screen: Screen): void {
   R(x + 1, y + 23, 52, 3, C.shadow);
   R(x - 1, y - 1, 54, 24, C.deskO); R(x, y, 52, 18, C.desk); R(x, y + 18, 52, 4, C.deskF);
   R(x + 2, y + 2, 1, 14, "#d6ad78");
   R(x + 16, y - 9, 22, 16, C.mon);
   R(x + 18, y - 7, 18, 11, screen ? C.scr : C.scrOff);
-  if (screen) {
-    const off = Math.floor((t ?? 0) / 420) % 3;
-    for (let i = 0; i < 3; i++) R(x + 20, y - 5 + i * 3, 10 + ((i + off) % 3) * 2, 1, C.scrL);
-    R(x + 30, y - 5, 4, 4, "#e6c07a");
-  }
   R(x + 25, y + 7, 4, 2, C.mon);
   R(x + 18, y + 10, 18, 4, "#4a4b52"); R(x + 19, y + 11, 16, 2, "#6a6b72");
   R(x + 4, y + 4, 9, 7, "#fbf7ef"); R(x + 5, y + 6, 6, 1, "#cfc6b8"); R(x + 5, y + 8, 5, 1, "#cfc6b8");
   R(x + 42, y + 4, 5, 6, "#f6f1e8"); R(x + 43, y + 5, 3, 3, "#6e4630");
+}
+
+/** Lignes qui défilent sur un écran allumé, à chaque image, par-dessus le fond. */
+function screenLines(R: R, x: number, y: number, t: number | null): void {
+  const off = Math.floor((t ?? 0) / 420) % 3;
+  for (let i = 0; i < 3; i++) R(x + 20, y - 5 + i * 3, 10 + ((i + off) % 3) * 2, 1, C.scrL);
+  R(x + 30, y - 5, 4, 4, "#e6c07a");
 }
 
 function emptyChair(R: R, x: number, y: number): void {
@@ -275,8 +354,8 @@ function halloween(R: R): void {
   for (let x = 12; x < 516; x += 10) { R(x, 6 + (x % 20 ? 1 : 0), 6, 1, "#5a3d55"); const c = (x / 10) % 2 ? "#e07b2a" : "#5a3d55"; R(x + 1, 7, 4, 3, c); R(x + 2, 10, 2, 1, c); }
 }
 
-/** Noël : sapin près de l'entrée, paquets, guirlande lumineuse, houx sur les portes. */
-function noel(R: R, t: number | null): void {
+/** Noël : sapin près de l'entrée, paquets, fil de la guirlande, houx sur les portes. */
+function noel(R: R): void {
   const tree = (x: number, y: number): void => {
     R(x + 7, y + 30, 4, 5, "#6e4630");
     for (let k = 0; k < 4; k++) { const w = 6 + k * 4; R(x + 9 - w / 2, y + 4 + k * 7, w, 8, k % 2 ? "#2f6b3a" : "#3b7a45"); }
@@ -286,11 +365,15 @@ function noel(R: R, t: number | null): void {
   tree(212, 312); tree(486, 214);
   const gift = (x: number, y: number, c: string): void => { R(x, y, 9, 7, c); R(x + 4, y, 1, 7, "#efe3cf"); R(x, y + 3, 9, 1, "#efe3cf"); R(x + 3, y - 2, 3, 2, "#efe3cf"); };
   gift(234, 340, "#b5512f"); gift(200, 342, "#2f8077"); gift(126, 140, "#4f6d8f");
-  const on = t === null ? 0 : Math.floor(t / 600) % 2;
-  const bulbs = ["#e6c07a", "#b5512f", "#7fb685", "#a9c3d6"];
-  for (let x = 12, i = 0; x < 516; x += 12, i++) { R(x, 6 + (i % 2), 10, 1, "#2f4a32"); R(x + 4, 8, 3, 3, bulbs[(i + on) % 4]); }
+  for (let x = 12, i = 0; x < 516; x += 12, i++) R(x, 6 + (i % 2), 10, 1, "#2f4a32");
   const holly = (x: number, y: number): void => { R(x, y, 5, 3, "#3b7a45"); R(x + 6, y, 5, 3, "#3b7a45"); R(x + 4, y + 2, 3, 3, "#b5512f"); };
   holly(106, 162); holly(246, 162); holly(410, 162);
+}
+
+/** Ampoules de la guirlande de Noël, qui changent de couleur toutes les 600 ms. */
+function garland(R: R, on: number): void {
+  const bulbs = ["#e6c07a", "#b5512f", "#7fb685", "#a9c3d6"];
+  for (let x = 12, i = 0; x < 516; x += 12, i++) R(x + 4, 8, 3, 3, bulbs[(i + on) % 4]);
 }
 
 /** Dessine une grille de pixels, ligne par ligne, au plus `h` lignes. */
@@ -298,25 +381,34 @@ function blit(R: R, g: Grid, x: number, y: number, h: number): void {
   for (const r of runs(g.slice(0, h))) R(x + r.x, y + r.y, r.w, 1, r.fill);
 }
 
-function drawAgent(ctx: Ctx, R: R, a: DrawAgent, t: number | null): void {
+// Les dessins opaques sont recopiés depuis le cache ; ce qui est translucide (halo, silhouette
+// estompée, vapeur) est rempli directement, pour un mélange identique au pixel près.
+function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | null): void {
   const x = Math.round(a.x), y = Math.round(a.y);
   const cx = x + 8, cy = y + 12;
-  // halo de la couleur de l'IA, plus marqué si elle est sélectionnée
+  // halo de la couleur de l'IA, plus marqué si elle est sélectionnée, en un seul remplissage
   ctx.globalAlpha = a.selected ? 0.5 : 0.28;
   ctx.fillStyle = a.color;
-  for (let j = -12; j <= 12; j++) { const w = Math.round(Math.sqrt(144 - j * j)); ctx.fillRect(cx - w, cy + j, w * 2, 1); }
+  ctx.beginPath();
+  for (let j = -12; j <= 12; j++) { const w = Math.round(Math.sqrt(144 - j * j)); ctx.rect(cx - w, cy + j, w * 2, 1); }
+  ctx.fill();
   ctx.globalAlpha = 1;
   if (a.selected) {
-    ctx.fillStyle = a.color;
-    for (let k = 0; k < 360; k += 6) { const r = (k * Math.PI) / 180; ctx.fillRect(Math.round(cx + Math.cos(r) * 14), Math.round(cy + Math.sin(r) * 14), 1, 1); }
+    ctx.drawImage(stamp(cache, `ring${a.color}`, 29, 29, (r) => {
+      for (let k = 0; k < 360; k += 6) { const rad = (k * Math.PI) / 180; r(14 + Math.round(Math.cos(rad) * 14), 14 + Math.round(Math.sin(rad) * 14), 1, 1, a.color); }
+    }), cx - 14, cy - 14);
   }
-  if (a.dim) ctx.globalAlpha = 0.45;
-  blit(R, a.sprite(a.pose, a.frame), x, y, a.h);
-  ctx.globalAlpha = 1;
-  if (a.chairBack) chairBack(R, x, y + 13);
+  if (a.dim) {
+    ctx.globalAlpha = 0.45;
+    blit(R, a.sprite(a.pose, a.frame), x, y, a.h);
+    ctx.globalAlpha = 1;
+  } else ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, 16, a.h, (r) => blit(r, a.sprite(a.pose, a.frame), 0, 0, a.h)), x, y);
+  if (a.chairBack) ctx.drawImage(stamp(cache, "chair", 16, 30, (r) => chairBack(r, 0, 13)), x, y);
   if (a.mug) {
-    R(x + 14, y + 13, 5, 5, "#fbf7ef"); R(x + 19, y + 14, 1, 3, "#fbf7ef"); R(x + 15, y + 14, 3, 2, "#6e4630");
+    ctx.drawImage(stamp(cache, "mug", 21, 19, (r) => { r(14, 13, 5, 5, "#fbf7ef"); r(19, 14, 1, 3, "#fbf7ef"); r(15, 14, 3, 2, "#6e4630"); }), x, y);
     if (t !== null) { const k = Math.floor(t / 300) % 3; R(x + 15 + (k % 2), y + 10 - k, 1, 2, "rgba(255,255,255,.8)"); R(x + 17 - (k % 2), y + 7 - k, 1, 2, "rgba(255,255,255,.6)"); }
   }
-  if (a.hourglass) { R(x + 15, y + 2, 5, 1, "#5d4a3e"); R(x + 16, y + 3, 3, 2, "#e6c07a"); R(x + 17, y + 5, 1, 1, "#e6c07a"); R(x + 16, y + 6, 3, 2, "#e6c07a"); R(x + 15, y + 8, 5, 1, "#5d4a3e"); }
+  if (a.hourglass) {
+    ctx.drawImage(stamp(cache, "hourglass", 21, 10, (r) => { r(15, 2, 5, 1, "#5d4a3e"); r(16, 3, 3, 2, "#e6c07a"); r(17, 5, 1, 1, "#e6c07a"); r(16, 6, 3, 2, "#e6c07a"); r(15, 8, 5, 1, "#5d4a3e"); }), x, y);
+  }
 }
