@@ -33,8 +33,9 @@ const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
 const { runEngine } = await import("./run_engine.ts");
 const { stopEngineRun, missionDoneActions } = await import("./stop.ts");
 const { _setStopWaitForTest } = await import("../stop_report.ts");
-const { getRun, createRun, appendEvent } = await import("../agentic/store.ts");
+const { getRun, createRun, updateRun, appendEvent } = await import("../agentic/store.ts");
 const { runCostLedger } = await import("../guard/run_guard.ts");
+const { missionCost } = await import("../billing/task_cost.ts");
 const { beginEngineExecution } = await import("./runtime.ts");
 const { insertAuditEvent, createPatchProposal } = await import("../db.ts");
 
@@ -127,7 +128,9 @@ test("mission en vol : arrêt confirmé, statut final aborted non écrasé, acti
   assert.equal(body.id, runId);
   assert.equal(body.status, "aborted");
   assert.equal(body.confirmed, true);
-  assert.equal(typeof body.cost_usd, "number");
+  // Coût persisté par le run agentique de la mission (#255), le même que GET /api/engine/runs/:id.
+  assert.ok(body.cost_usd > 0);
+  assert.equal(body.cost_usd, missionCost(runId).cost_usd);
   const labels = (body.done_actions as Array<{ label: string; at: string | null; ok: boolean }>).map((a) => a.label);
   assert.ok(labels.includes("Mission démarrée"), labels.join(" | "));
   const tool = body.done_actions.find((a: { label: string }) => a.label.includes("tavily.search"));
@@ -228,7 +231,7 @@ test("plan en attente : arrêt atomique en aborted, confirmation refusée, appro
   const body = res.json();
   assert.equal(body.status, "aborted");
   assert.equal(body.confirmed, true);
-  assert.equal(body.cost_usd, null, "aucune dépense mesurée dans ce processus");
+  assert.equal(body.cost_usd, null, "aucun run mesuré pour cette mission");
   assert.equal(getPendingConfirm(confirmId)!.status, "denied");
   assert.match(getEngineRun(run.id)!.error ?? "", /arrêt demandé/);
 
@@ -248,12 +251,15 @@ test("orphelin actif sans exécution dans ce processus : aborted avec erreur exp
   const conv = createConversation("orphelin", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "orphelin" });
   updateEngineRun(run.id, { status: "executing", phase: "execute" });
+  // Coût déjà persisté par le run agentique de la mission : rendu tel quel, même sans exécution ici.
+  const ag = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "orphelin", model: "x" });
+  updateRun(ag.id, { cost_usd: 0.12, cost_kind: "estimated" });
   const res = await stop(run.id);
   assert.equal(res.statusCode, 200);
   const body = res.json();
   assert.equal(body.status, "aborted");
   assert.equal(body.confirmed, true);
-  assert.equal(body.cost_usd, null);
+  assert.equal(body.cost_usd, 0.12);
   assert.match(getEngineRun(run.id)!.error ?? "", /aucune exécution en cours trouvée/);
 });
 

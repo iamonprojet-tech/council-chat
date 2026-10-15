@@ -58,8 +58,6 @@ test("le registre retrouve une exécution par mission et l'oublie à la sortie",
   assert.ok(found);
   found.controller.abort();
   assert.equal(execution.signal.aborted, true, "abort ciblé propagé au signal de l'exécution");
-  execution.recordFinalCost(0.25);
-  assert.equal(found.finalCostUsd, 0.25);
   execution.release();
   await found.done;
   assert.equal(r.findEngineExecution("mission-1"), null);

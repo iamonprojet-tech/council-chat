@@ -1420,7 +1420,6 @@ async function runEngineInternal(
     return finish("error");
   } finally {
     // Spec 007 — la mission n'est plus active : son cumul sort du registre.
-    execution.recordFinalCost(runCostLedger.missionSpendUsd(run.id));
     runCostLedger.forgetMission(run.id);
     // Anti-fuite : ferme l'adapter filesystem scopé de ce run (subprocess).
     if (!opts.testMode) {

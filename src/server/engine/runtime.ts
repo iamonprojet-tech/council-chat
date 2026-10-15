@@ -1,8 +1,6 @@
 export interface ActiveEngineExecution {
   controller: AbortController;
   done: Promise<void>;
-  /** Dépense $ de la mission relevée juste avant sa sortie du registre de coût. */
-  finalCostUsd: number | null;
 }
 
 const active = new Set<ActiveEngineExecution>();
@@ -18,13 +16,12 @@ export function beginEngineExecution(signal?: AbortSignal): {
   signal: AbortSignal;
   release: () => void;
   bindRun: (runId: string) => void;
-  recordFinalCost: (usd: number) => void;
 } {
   assertEngineAdmissionsOpen();
   const controller = new AbortController();
   let finish!: () => void;
   const done = new Promise<void>((resolve) => { finish = resolve; });
-  const execution: ActiveEngineExecution = { controller, done, finalCostUsd: null };
+  const execution: ActiveEngineExecution = { controller, done };
   active.add(execution);
   let runId: string | null = null;
   return {
@@ -36,9 +33,6 @@ export function beginEngineExecution(signal?: AbortSignal): {
     bindRun: (id) => {
       runId = id;
       byRun.set(id, execution);
-    },
-    recordFinalCost: (usd) => {
-      execution.finalCostUsd = usd;
     },
   };
 }

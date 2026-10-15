@@ -14,7 +14,7 @@ import { listDoneActions } from "../agentic/store.ts";
 import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts";
 import { abortEngineRunIfStatus, getEngineRun, type EngineRunRow, type EngineRunStatus } from "./store.ts";
 import { findEngineExecution } from "./runtime.ts";
-import { runCostLedger } from "../guard/run_guard.ts";
+import { missionCost } from "../billing/task_cost.ts";
 
 const TERMINAL: ReadonlySet<EngineRunStatus> = new Set(["done", "aborted", "error", "interrupted"]);
 
@@ -76,13 +76,10 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     };
   }
   let path: "execution" | "plan" | "orphan";
-  let costUsd: number | null = null;
   if (execution) {
     path = "execution";
     execution.controller.abort();
     await waitAtMost(execution.done);
-    // Relevé avant la sortie du registre de coût si la mission est finie, sinon en direct.
-    costUsd = execution.finalCostUsd ?? runCostLedger.missionSpendUsd(id);
   } else if (run.status === "awaiting_plan_approval") {
     path = "plan";
     db.exec("BEGIN IMMEDIATE");
@@ -116,7 +113,8 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     code: confirmed ? 200 : 202,
     body: {
       ok: true, kind: "mission", id, status: after.status, confirmed,
-      done_actions: missionDoneActions(after), cost_usd: costUsd,
+      // Coût persisté de ses runs agentiques (#255), comme GET /api/engine/runs/:id ; null = non mesuré.
+      done_actions: missionDoneActions(after), cost_usd: missionCost(id).cost_usd,
     },
   };
 }
