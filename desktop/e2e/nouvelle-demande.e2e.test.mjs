@@ -199,6 +199,22 @@ describe("app Mac : Nouvelle demande et À valider", { concurrency: 1 }, () => {
     assert.equal(await q.locator("#q").inputValue(), "");
   });
 
+  it("une autre demande refusée pendant l'attente n'efface pas le suivi de la première", async () => {
+    await cutWs();
+    const first = "Demande e2e 8 : première en attente";
+    assert.equal((await submit(first)).state, "pending");
+    // Tour en cours dans boby (la première attend dans la file) : la seconde est refusée.
+    assert.equal((await submit("Demande e2e 8 bis : seconde")).state, "err");
+    const q = await quickPage();
+    await q.locator("#q").fill(` ${first} `);
+    assert.equal(await q.locator("#pending").isVisible(), true, "la première est toujours suivie");
+    await app.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null));
+    await until(() => userMessages().includes(first), "première reçue après reconnexion");
+    await q.locator("#pending button[type=submit]").click();
+    await q.locator("#ok").waitFor({ state: "visible", timeout: 15_000 });
+    assert.equal(userMessages().filter((m) => m === first).length, 1, "jamais renvoyée");
+  });
+
   it("refus du serveur après l'envoi (aucune IA disponible) : « Non envoyée », pas d'attente sans fin", async () => {
     await kill(true);
     try {

@@ -241,11 +241,15 @@ async function openInbox(): Promise<void> {
 }
 
 type SendResult = "envoyee" | "a-confirmer" | "en-attente" | "perdue" | "refusee" | "echec";
-/** Demande partie mais pas encore vue par boby : « Vérifier » la recherche dans cette conversation. */
-let pendingRequest: { origin: string; conversationId: string; text: string; loads: number } | null = null;
+/**
+ * Demandes parties mais pas encore vues par boby, par texte : « Vérifier » les recherche dans leur
+ * conversation. Un nouvel essai n'efface jamais le suivi d'une autre (elle peut encore partir).
+ */
+type Pending = { origin: string; conversationId: string; text: string; loads: number };
+const pendingRequests = new Map<string, Pending>();
 
 /** La page boby qui a pris la demande dit que le serveur l'a refusée (tour clos sans elle). */
-async function refusedByPage(p: NonNullable<typeof pendingRequest>): Promise<boolean> {
+async function refusedByPage(p: Pending): Promise<boolean> {
   const wc = mainWindow?.webContents;
   if (!wc || wc.isDestroyed() || bobyLoads !== p.loads) return false;
   const raw: unknown = await wc.executeJavaScript(`new Promise((resolve) => {
@@ -260,7 +264,7 @@ async function refusedByPage(p: NonNullable<typeof pendingRequest>): Promise<boo
  * « oui », « refusee » (la page a vu le serveur clore le tour sans elle), « non » (constaté
  * dans la dernière réponse) ou « inconnu » (boby n'a pas répondu).
  */
-async function received(p: NonNullable<typeof pendingRequest>, ms: number): Promise<"oui" | "refusee" | "non" | "inconnu"> {
+async function received(p: Pending, ms: number): Promise<"oui" | "refusee" | "non" | "inconnu"> {
   const end = Date.now() + ms;
   let last: "non" | "inconnu" = "inconnu";
   do {
@@ -290,7 +294,6 @@ async function received(p: NonNullable<typeof pendingRequest>, ms: number): Prom
  * n'est perdu dans aucun cas.
  */
 async function sendRequest(text: string): Promise<SendResult> {
-  pendingRequest = null;
   if (!target) return "echec";
   if (!mainWindow || mainWindow.isDestroyed()) openTarget();
   const win = mainWindow;
@@ -317,7 +320,7 @@ async function sendRequest(text: string): Promise<SendResult> {
     showMain();
     return reply ? "a-confirmer" : "refusee";
   }
-  pendingRequest = { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads };
+  pendingRequests.set(text, { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads });
   return checkRequest(text, 8000);
 }
 
@@ -327,14 +330,14 @@ async function sendRequest(text: string): Promise<SendResult> {
  * peut repartir sans doublon. Sans réponse de boby, rien n'est tranché : « en-attente ».
  */
 async function checkRequest(text: string, ms: number): Promise<SendResult> {
-  const p = pendingRequest;
-  if (!p || p.text !== text) return "echec";
+  const p = pendingRequests.get(text);
+  if (!p) return "echec";
   const lost = bobyLoads !== p.loads;
   // shortcut: 5 s laissés au serveur pour enregistrer une commande reçue juste avant la perte (il
   // résout les participants avant d'écrire) ; au-delà, un doublon reste possible.
   const r = await received(p, lost ? 5000 : ms);
   if (r === "inconnu" || (r === "non" && !lost)) return "en-attente";
-  if (pendingRequest === p) pendingRequest = null;
+  if (pendingRequests.get(text) === p) pendingRequests.delete(text);
   if (r === "refusee") showMain();
   return r === "oui" ? "envoyee" : r === "refusee" ? "refusee" : "perdue";
 }
