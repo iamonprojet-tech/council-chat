@@ -395,7 +395,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const [tab, setTab] = useState<InboxTab>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  // Détail chargé, lié à son élément : tant qu'il n'est pas celui de l'élément choisi, aucune
+  // commande n'est rendue (pas de réponse ni de texte d'un élément appliqué à un autre).
+  const [loaded, setLoaded] = useState<{ key: string; d: Detail } | null>(null);
   const [detailErr, setDetailErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -466,16 +468,19 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const shown = useRef<string | null>(null);
   shown.current = currentKey;
 
+  const detail = loaded !== null && loaded.key === currentKey ? loaded.d : null;
+
   useEffect(() => {
-    setDetail(null);
+    setLoaded(null);
     setDetailErr(null);
     setActionErr(null);
     setDraft("");
     setEditing(null);
     if (!current) return;
     let live = true;
+    const key = current.key;
     loadDetail(current, questions).then(
-      (d) => { if (live) setDetail(d); },
+      (d) => { if (live) setLoaded({ key, d }); },
       (e: unknown) => { if (live) setDetailErr(e instanceof Error ? e.message : String(e)); },
     );
     return () => { live = false; };
@@ -506,7 +511,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       else if (out.detail && out.detail.kind === "workflow") void load();
       if (!out.done && shown.current === current.key) {
         setActionErr(out.error);
-        if (out.detail) setDetail(out.detail);
+        if (out.detail) setLoaded({ key: current.key, d: out.detail });
       }
     } catch (e) {
       setActionErr(e instanceof Error ? e.message : String(e));
