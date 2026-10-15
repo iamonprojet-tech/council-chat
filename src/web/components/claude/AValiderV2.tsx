@@ -628,7 +628,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
                     </>
                   )}
                 </div>
-                {detail && (
+                {/* Détail illisible : la source reste ouvrable ; seules les décisions exigent le détail. */}
+                {(detail || current.target) && (
                   <div className="v2av-decide">
                     {actionErr && <p className="v2av-alert v2av-decide__err" role="alert">{actionErr}</p>}
                     {current.target && (
@@ -645,7 +646,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
                     <div className="v2av-decide__end">
                       {note && <span className="v2av-decide__note">{note}</span>}
                       {canEdit && (editing === null ? (
-                        <button type="button" className="v2av-btn v2av-edit" onClick={() => setEditing(detail.kind === "broker" ? detail.effect.texte : null)}>
+                        <button type="button" className="v2av-btn v2av-edit" onClick={() => setEditing(detail !== null && detail.kind === "broker" ? detail.effect.texte : null)}>
                           <Pencil aria-hidden="true" />Modifier
                         </button>
                       ) : (
@@ -655,7 +656,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
                       ))}
                       {primary && editing === null && (
                         <button type="button" className="v2av-btn v2av-btn--primary v2av-go" disabled={busy || blocked} onClick={() => void decide("approved")}>
-                          {detail.kind === "question" ? <Send aria-hidden="true" /> : <Check aria-hidden="true" />}{primary}
+                          {detail !== null && detail.kind === "question" ? <Send aria-hidden="true" /> : <Check aria-hidden="true" />}{primary}
                         </button>
                       )}
                     </div>

@@ -563,6 +563,9 @@ describe("interface v2, À valider", () => {
       assert.equal(await partial.page.locator(".v2av-go").count(), 0);
       await row(partial.page, "Lefèvre").click();
       await partial.page.locator(".v2av-alert", { hasText: "Confirmations d’outils illisibles (HTTP 200)" }).waitFor();
+      // Détail illisible : l'écran qui traite la demande reste ouvrable.
+      assert.equal(await partial.page.locator(".v2av-self").count(), 1);
+      assert.equal(await partial.page.locator(".v2av-go, .v2av-deny").count(), 0);
       assert.equal(await partial.page.getByText("expirée ou déjà traitée").count(), 0);
     } finally {
       await partial.ctx.close();
