@@ -213,6 +213,11 @@ export function App(): React.ReactElement {
   // l'ouverture n'a pas abouti, elle attend dans le composer au lieu de partir.
   const [composerDraft, setComposerDraft] = useState<string | null>(null);
   const askFromHome = async (text: string, cancelled: () => boolean): Promise<boolean> => {
+    // Comme le composer : pas de second tour pendant qu'un autre tourne (état et Stop non séparés par conversation).
+    if (busy) {
+      pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le dans Discuter.");
+      return false;
+    }
     const expectedProjectId = currentProject?.id ?? null;
     const created = await handleCreateConversation(cancelled);
     if (!created) return false;

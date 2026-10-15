@@ -86,6 +86,14 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
       await ask.fill("E2E_STOP_PROBE depuis l'accueil");
       await ask.press("Enter");
       await page.getByText("Génération simulée en cours.", { exact: true }).waitFor();
+      // Pendant ce tour, l'Accueil n'en lance pas un second, comme le composer.
+      await toHome(page);
+      await ask.fill("Une autre demande");
+      await ask.press("Enter");
+      await page.getByText("Un tour est en cours : attendez sa fin ou arrêtez-le dans Discuter.").first().waitFor();
+      assert.equal(sends(commands).length, 3);
+      assert.equal(await ask.inputValue(), "Une autre demande");
+      await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
       await page.getByRole("button", { name: "Stop", exact: true }).click();
       await page.getByRole("button", { name: /^(Stop|Arrêt en cours…)$/ }).waitFor({ state: "hidden" });
       const stops = commands.filter((c) => c.type === "stop");
