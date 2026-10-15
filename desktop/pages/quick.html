@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
+<title>Nouvelle demande</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="quick.css">
+</head>
+<body>
+<form id="f">
+  <span class="mark" aria-hidden="true">b</span>
+  <input id="q" type="text" autocomplete="off" spellcheck="true" placeholder="Nouvelle demande à boby…" aria-label="Nouvelle demande à boby">
+  <span id="err" class="err" role="alert" hidden>Non envoyée : boby n'est pas prêt. Réessayez.</span>
+  <kbd aria-hidden="true">↩</kbd>
+</form>
+<script src="quick.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// Préchargement des seules pages locales de l'app (choix du boby).
+// Préchargement des seules pages locales de l'app (choix du boby, saisie rapide).
 // Jamais chargé dans la page boby elle-même : elle n'a accès à aucune API de l'app.
 import { contextBridge, ipcRenderer } from "electron";
 
