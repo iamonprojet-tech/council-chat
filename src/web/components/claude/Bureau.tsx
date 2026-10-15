@@ -199,12 +199,14 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const p = latest.current;
       const t = p.frozen ? null : now;
       const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
-      // Au plus 30 images/s en marche, 10 sinon ; rien quand l'onglet est caché (rAF suspendu).
+      // Ce qui bouge de soi-même : frappe, vapeur du café, guirlande de Noël. Sinon, une seule image
+      // par changement d'état. Au plus 30 images/s en marche, 10 sinon ; rien onglet caché (rAF suspendu).
+      const lively = p.season === "noel" || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
       if (t === null || now - last >= (walking ? 33 : 100)) {
         last = now;
         render(ctx, p, t);
       }
-      if (!p.frozen) raf = requestAnimationFrame(frame);
+      if (!p.frozen && (walking || lively)) raf = requestAnimationFrame(frame);
     };
     frame(performance.now());
     return () => cancelAnimationFrame(raf);
