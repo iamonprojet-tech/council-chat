@@ -26,7 +26,7 @@ import {
 import type { TelegramClient } from "./client.ts";
 import { isApprovalActorAllowed, isSenderAllowed } from "./auth.ts";
 import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
-import { decideApproval, getApproval, listRecentApprovals, type Approval } from "./approvals.ts";
+import { decideApproval, getApproval, listRecentApprovals, moveTelegramOrigin, type Approval } from "./approvals.ts";
 import {
   createJob,
   getJob,
@@ -336,12 +336,13 @@ async function handleMessage(
       return;
     }
     for (const a of pending) {
-      await client.sendMessage({
+      const sentMsg = await client.sendMessage({
         chat_id: chatId,
         text: `Approval ${a.id} — ${a.subject}\nrequested: ${a.created_at}`,
-        // S.6 — boutons seulement là où ils seront acceptés (chat d'origine).
-        reply_markup: a.tg_chat_id === null || a.tg_chat_id === chatId ? approvalKeyboard(a.id) : undefined,
+        reply_markup: approvalKeyboard(a.id),
       });
+      // S.6 — ce message devient l'origine des boutons de l'approval.
+      moveTelegramOrigin(a.id, chatId, sentMsg.message_id);
     }
     return;
   }
@@ -721,16 +722,15 @@ async function handleQuestionCallback(
 
 /**
  * S.6 — un callback_data n'est valable que dans le chat où son message a été
- * attaché : rejoué depuis un autre chat (même autorisé), il est refusé et
- * audité. Sans chat attaché (boutons de /approvals), le contrôle de
- * l'expéditeur suffit.
+ * attaché (envoi initial ou dernier /approvals) : rejoué depuis un autre chat,
+ * même autorisé, ou sans chat attaché, il est refusé et audité.
  */
 async function isCallbackFromOriginChat(
   originChatId: number | null,
   cb: TelegramCallbackQuery,
   client: TelegramClient,
 ): Promise<boolean> {
-  if (originChatId === null || originChatId === cb.message?.chat.id) return true;
+  if (originChatId !== null && originChatId === cb.message?.chat.id) return true;
   insertAuditEvent("telegram.unauthorized", "system", {
     chat_id: cb.message?.chat.id ?? null,
     user_id: cb.from.id,
