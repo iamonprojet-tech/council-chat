@@ -30,7 +30,10 @@ function stageServer() {
   cpSync(join(REPO, "src"), join(SERVER, "src"), { recursive: true, filter: skipTests });
   for (const dir of ["docs", "security", "deploy"]) cpSync(join(REPO, dir), join(SERVER, dir), { recursive: true });
   cpSync(join(REPO, "dist", "web"), join(SERVER, "dist", "web"), { recursive: true });
-  for (const f of ["package.json", "package-lock.json"]) cpSync(join(REPO, f), join(SERVER, f));
+  // Lus par le serveur depuis son répertoire courant (constitution et règles des prompts, contexte boby).
+  for (const f of ["package.json", "package-lock.json", "constitution.md", "AGENTS.md", "BOBY_AGENT_CONTEXT.md"]) {
+    cpSync(join(REPO, f), join(SERVER, f));
+  }
   // Sans scripts d'installation : node-pty fournit ses binaires préconstruits (N-API, arm64 et x64).
   run("npm", ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: SERVER });
   const prebuilds = join(SERVER, "node_modules", "node-pty", "prebuilds");
