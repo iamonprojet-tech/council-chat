@@ -48,3 +48,17 @@ test("le moteur conserve le signal externe et sait drainer un registre vide", as
   execution.release();
   await r.awaitEngineExecutionDrain();
 });
+
+test("le registre retrouve une exécution par mission et l'oublie à la sortie", async () => {
+  const r = await runtime();
+  const execution = r.beginEngineExecution();
+  assert.equal(r.findEngineExecution("mission-1"), null);
+  execution.bindRun("mission-1");
+  const found = r.findEngineExecution("mission-1");
+  assert.ok(found);
+  found.controller.abort();
+  assert.equal(execution.signal.aborted, true, "abort ciblé propagé au signal de l'exécution");
+  execution.release();
+  await found.done;
+  assert.equal(r.findEngineExecution("mission-1"), null);
+});

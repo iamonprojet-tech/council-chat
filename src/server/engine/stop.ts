@@ -1,0 +1,187 @@
+// Arrêt effectif d'UNE mission du moteur (POST /api/engine/runs/:id/stop).
+//
+// Trois cas, tranchés sur l'état relu en base :
+//   - exécution en vol dans CE processus → abort de son signal (propagé à la
+//     planification et à la boucle agentique), puis attente bornée du statut
+//     terminal écrit par runEngine ;
+//   - plan en attente d'approbation → confirmation refusée et mission `aborted`
+//     dans une même transaction, conditionnée au statut lu ;
+//   - statut actif sans exécution ici (orphelin) → `aborted`, erreur explicite ;
+//   - mission déjà finie mais run agentique encore ouvert → seul celui-ci est arrêté.
+// Dans tous les cas, ses runs agentiques ne restent ni en vol ni reprenables.
+// Le compte rendu ne contient que ce que les données prouvent.
+
+import { db, getPatchProposal, insertAuditEvent } from "../db.ts";
+import { abortRunIfStatus, getRun, listDoneActions } from "../agentic/store.ts";
+import { abortActiveRun, isRunActive } from "../agentic/active_runs.ts";
+import { revokeConfirm } from "../mcp/gateway/human_confirm.ts";
+import { engineConvId } from "./workspace_context.ts";
+import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts";
+import { abortEngineRunIfStatus, getEngineRun, type EngineRunRow, type EngineRunStatus } from "./store.ts";
+import { findEngineExecution } from "./runtime.ts";
+import { missionCost } from "../billing/task_cost.ts";
+
+const TERMINAL: ReadonlySet<EngineRunStatus> = new Set(["done", "aborted", "error", "interrupted"]);
+
+export type StopResponse =
+  | { code: 404; body: { ok: false; error: string } }
+  | { code: 409; body: { ok: false; error: string; status: EngineRunStatus } }
+  | { code: 200 | 202; body: StopReport };
+
+// Étapes du journal d'audit de la mission qui attestent une action RÉELLEMENT faite.
+const AUDIT_LABELS: Record<string, (p: Record<string, unknown>) => DoneAction["label"]> = {
+  "engine.start": () => "Mission démarrée",
+  "engine.resume": () => "Mission reprise après approbation du plan",
+  "engine.plan.approved": () => "Plan approuvé",
+  "engine.verify": (p) => `Tests lancés (${String(p.command ?? "commande inconnue")})`,
+  "engine.autofix": (p) => `Correction automatique, tentative ${String(p.attempt ?? "?")}`,
+  "engine.review": () => "Revue croisée du patch",
+};
+
+export function missionDoneActions(run: EngineRunRow): DoneAction[] {
+  const kinds = Object.keys(AUDIT_LABELS);
+  const rows = db.prepare(
+    `SELECT ts, kind, payload_json FROM audit_events
+      WHERE kind IN (${kinds.map(() => "?").join(",")}) AND json_extract(payload_json,'$.run_id')=?
+      ORDER BY rowid`,
+  ).all(...kinds, run.id) as { ts: string; kind: string; payload_json: string }[];
+  const actions: DoneAction[] = [];
+  const agenticRunIds = run.agentic_run_id ? [run.agentic_run_id] : [];
+  for (const row of rows) {
+    const p = JSON.parse(row.payload_json) as Record<string, unknown>;
+    let ok = true;
+    if (row.kind === "engine.verify") ok = p.ok === true;
+    if (row.kind === "engine.autofix") {
+      ok = p.fix_status === "done";
+      if (typeof p.agentic_run_id === "string") agenticRunIds.push(p.agentic_run_id);
+    }
+    actions.push({ label: AUDIT_LABELS[row.kind]!(p), at: row.ts, ok });
+  }
+  // Runs de la conversation de la mission aussi : un auto-fix encore en cours n'a pas encore son audit.
+  const children = db.prepare("SELECT id FROM agentic_runs WHERE conversation_id=?").all(engineConvId(run.id)) as { id: string }[];
+  agenticRunIds.push(...children.map((c) => c.id));
+  // Appels d'outils des runs agentiques liés : même définition que l'arrêt d'un run agentique.
+  for (const agenticRunId of new Set(agenticRunIds)) actions.push(...listDoneActions(agenticRunId));
+  const patch = run.patch_proposal_id ? getPatchProposal(run.patch_proposal_id) : null;
+  if (patch) actions.push({ label: "Patch proposé (à approuver)", at: patch.created_at, ok: true });
+  return actions.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+}
+
+/**
+ * Runs agentiques de la mission (exécution et auto-fix, conversation `engine:<id>`) :
+ * une mission arrêtée n'en laisse aucun reprenable ni en vol. Comme
+ * POST /api/agentic/runs/:id/stop : celui qui tourne ici est arrêté et attendu,
+ * une pause est close et son accord, même déjà donné, révoqué ; un `running`
+ * sans exécution nulle part est clos, seulement si la mission n'a plus
+ * d'exécution ici (sinon il peut être en train de démarrer). true = l'un
+ * d'eux tourne encore.
+ */
+function openChildRunIds(missionId: string): string[] {
+  return (db.prepare(
+    "SELECT id FROM agentic_runs WHERE conversation_id=? AND status IN ('running','needs_confirm')",
+  ).all(engineConvId(missionId)) as { id: string }[]).map((c) => c.id);
+}
+
+async function stopChildRuns(missionId: string): Promise<boolean> {
+  let stillActive = false;
+  for (const id of openChildRunIds(missionId)) {
+    const inFlight = abortActiveRun(id);
+    if (inFlight) await waitAtMost(inFlight);
+    if (isRunActive(id)) {
+      stillActive = true;
+      // Sorti après le délai (réponse 202), il a pu se mettre en pause : clos à sa sortie réelle.
+      void inFlight?.then(() => closeChildRun(missionId, id));
+      continue;
+    }
+    closeChildRun(missionId, id);
+  }
+  return stillActive;
+}
+
+function closeChildRun(missionId: string, id: string): void {
+  const child = getRun(id);
+  if (child?.status === "needs_confirm") {
+    if (abortRunIfStatus(id, "needs_confirm", "arrêté avec sa mission") && child.confirm_id) {
+      revokeConfirm(child.confirm_id, child.user_id);
+    }
+  } else if (child?.status === "running" && findEngineExecution(missionId) === null) {
+    abortRunIfStatus(id, "running", "arrêté avec sa mission : aucune exécution en cours trouvée");
+  }
+}
+
+/** Plan en attente : mission `aborted` et confirmation refusée dans une même transaction. */
+function cancelPlan(run: EngineRunRow): string | null {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (abortEngineRunIfStatus(run.id, run.status, "arrêt demandé : plan non approuvé") && run.confirm_id) {
+      db.prepare(
+        "UPDATE tools_pending_confirm SET status='denied', decided_at=? WHERE id=? AND status='pending'",
+      ).run(new Date().toISOString(), run.confirm_id);
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return run.confirm_id;
+}
+
+export async function stopEngineRun(id: string): Promise<StopResponse> {
+  const run = getEngineRun(id);
+  if (!run) return { code: 404, body: { ok: false, error: "engine run introuvable" } };
+  const execution = findEngineExecution(id);
+  // Statut final écrit mais exécution encore enregistrée (nettoyage) : on la suit.
+  // Mission finie mais run agentique encore ouvert (pause reprenable, outil en vol) : on l'arrête.
+  const finished = TERMINAL.has(run.status) && !execution;
+  if (finished && openChildRunIds(id).length === 0) {
+    return { code: 409, body: { ok: false, error: "mission déjà terminée", status: run.status } };
+  }
+  // Continuity : une mission avec un run gouverné actif se termine par sa reprise
+  // canonique (run writer, lease) ; la terminaliser ici bloquerait cet état.
+  if (db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'").get(id)) {
+    return {
+      code: 409,
+      body: { ok: false, error: "mission sous Continuity : arrêt non pris en charge par cette route", status: run.status },
+    };
+  }
+  let path: "execution" | "plan" | "orphan" | "children";
+  let planConfirmId: string | null = null;
+  if (finished) {
+    path = "children";
+  } else if (execution) {
+    path = "execution";
+    execution.controller.abort();
+    await waitAtMost(execution.done);
+    // Arrêt arrivé pendant le nettoyage qui suit la pause d'approbation : le plan est à annuler.
+    const paused = getEngineRun(id);
+    if (paused?.status === "awaiting_plan_approval") planConfirmId = cancelPlan(paused);
+  } else if (run.status === "awaiting_plan_approval") {
+    path = "plan";
+    planConfirmId = cancelPlan(run);
+  } else {
+    path = "orphan";
+    abortEngineRunIfStatus(id, run.status, "arrêt demandé : aucune exécution en cours trouvée");
+  }
+  const ended = getEngineRun(id) ?? run;
+  if (path !== "children" && ended.status !== "aborted" && TERMINAL.has(ended.status) && openChildRunIds(id).length === 0) {
+    // La mission a fini d'elle-même avant que l'arrêt ne la touche.
+    return { code: 409, body: { ok: false, error: "mission terminée avant l'arrêt", status: ended.status } };
+  }
+  const childActive = await stopChildRuns(id);
+  // Relu après l'attente des runs agentiques : le moteur a pu finir entre-temps.
+  const after = getEngineRun(id) ?? ended;
+  // Confirmé seulement si plus rien ne tourne ici (le nettoyage final peut traîner).
+  const confirmed = TERMINAL.has(after.status) && findEngineExecution(id) === null && !childActive;
+  insertAuditEvent("engine.stop", "engine", {
+    run_id: id, previous_status: run.status, path, status: after.status, confirmed,
+    ...(planConfirmId !== null ? { confirm_id: planConfirmId } : {}),
+  });
+  return {
+    code: confirmed ? 200 : 202,
+    body: {
+      ok: true, kind: "mission", id, status: after.status, confirmed,
+      // Coût persisté de ses runs agentiques (#255), comme GET /api/engine/runs/:id ; null = non mesuré.
+      done_actions: missionDoneActions(after), cost_usd: missionCost(id).cost_usd,
+    },
+  };
+}

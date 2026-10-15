@@ -8,7 +8,7 @@
 //   - formatCouncilForTelegram : formatage final pour Telegram.
 
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -229,6 +229,91 @@ describe("runCouncilOnDiff — fix P1.2 lock concurrent", () => {
     assert.equal(result.jobId, jobId);
     assert.equal(result.votes.length, 2);
     assert.ok(result.votes.every((v) => v.verdict === "ERROR"));
+  });
+});
+
+describe("runCouncilOnDiff — arrêt de la mission", () => {
+  it("l'abort tue le CLI de revue en cours et termine la session sans attendre le délai", async () => {
+    const bin = join(TMP, "revue-lente.sh");
+    // Ignore SIGTERM et laisse un descendant : seul un kill du groupe les arrête.
+    const pidFile = join(TMP, "descendant.pid");
+    writeFileSync(bin, `#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho $! > ${pidFile}\nwait\n`);
+    chmodSync(bin, 0o755);
+    process.env.BOBY_CODEX_BIN = bin;
+    const controller = new AbortController();
+    const started = Date.now();
+    // Arrêt une fois le descendant lancé et son pid écrit (un délai fixe échoue sur une machine chargée).
+    const armed = setInterval(() => {
+      let pid = "";
+      try { pid = readFileSync(pidFile, "utf8").trim(); } catch { /* pas encore écrit */ }
+      if (pid) { clearInterval(armed); controller.abort(); }
+    }, 10);
+    const session = await runCouncilOnDiff(`test-job-abort-${Math.random()}`, "x", ["codex"], controller.signal);
+    clearInterval(armed);
+    assert.ok(Date.now() - started < 5000, "pas d'attente du délai de 180 s");
+    assert.equal(session.votes[0]!.verdict, "ERROR");
+    assert.equal(session.votes[0]!.error, "arrêt demandé");
+    assert.ok(session.finishedAt);
+    const descendant = Number(readFileSync(pidFile, "utf8"));
+    assert.throws(() => process.kill(descendant, 0), /ESRCH/, "aucun descendant du CLI de revue en vie");
+    // Via la revue d'un patch : trace « interrompue », jamais « terminée ».
+    const { reviewPatchWithCouncil } = await import("../projects/review.ts");
+    const patch = { id: `patch-abort-${Math.random()}`, diff_text: "x" } as Parameters<typeof reviewPatchWithCouncil>[0]["patch"];
+    await reviewPatchWithCouncil({ patch, projectId: "p", agents: ["codex"], signal: controller.signal });
+    const kinds = (db.prepare(
+      "SELECT kind FROM audit_events WHERE json_extract(payload_json,'$.patchId')=?",
+    ).all(patch.id) as { kind: string }[]).map((r) => r.kind);
+    assert.deepEqual(kinds, ["patch.review.interrupted"]);
+    // Déjà arrêtée : aucun CLI lancé.
+    const again = await runCouncilOnDiff(`test-job-abort-${Math.random()}`, "x", ["codex"], controller.signal);
+    assert.equal(again.votes[0]!.error, "arrêt demandé");
+  });
+
+  it("revue arrêtée après un premier PASS : aucun verdict exploitable pour l'application du patch (constat Codex P2)", async () => {
+    const pass = join(TMP, "revue-pass.sh");
+    writeFileSync(pass, `#!/bin/sh\necho '{"verdict":"PASS","findings":[],"next_action":"ok"}'\n`);
+    chmodSync(pass, 0o755);
+    const slow = join(TMP, "revue-lente-2.sh");
+    const pidFile = join(TMP, "lente-2.pid");
+    writeFileSync(slow, `#!/bin/sh\nsleep 30 &\necho $! > ${pidFile}\nwait\n`);
+    chmodSync(slow, 0o755);
+    process.env.BOBY_CLAUDE_BIN = pass;
+    process.env.BOBY_CODEX_BIN = slow;
+    const controller = new AbortController();
+    const armed = setInterval(() => {
+      let pid = "";
+      try { pid = readFileSync(pidFile, "utf8").trim(); } catch { /* pas encore écrit */ }
+      if (pid) { clearInterval(armed); controller.abort(); }
+    }, 10);
+    const { reviewPatchWithCouncil } = await import("../projects/review.ts");
+    const { getLatestCouncilVerdict } = await import("../db.ts");
+    const patch = { id: `patch-partiel-${Math.random()}`, diff_text: "x" } as Parameters<typeof reviewPatchWithCouncil>[0]["patch"];
+    const { session } = await reviewPatchWithCouncil({ patch, projectId: "p", agents: ["claude", "codex"], signal: controller.signal });
+    clearInterval(armed);
+    assert.deepEqual(session.votes.map((v) => v.verdict), ["PASS", "ERROR"]);
+    assert.equal(getLatestCouncilVerdict(patch.id), null, "la revue interrompue ne vaut pas PASS");
+  });
+
+  it("un CLI déjà en timeout qui ignore SIGTERM est tué, groupe compris, par l'arrêt qui suit (constat Codex P2)", async () => {
+    const bin = join(TMP, "revue-sourde.sh");
+    const pidFile = join(TMP, "sourd.pid");
+    writeFileSync(bin, `#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho "$$ $!" > ${pidFile}\nwait\n`);
+    chmodSync(bin, 0o755);
+    process.env.BOBY_CODEX_BIN = bin;
+    process.env.BOBY_COUNCIL_TIMEOUT_MS = "300";
+    const controller = new AbortController();
+    try {
+      const session = await runCouncilOnDiff(`test-job-timeout-${Math.random()}`, "x", ["codex"], controller.signal);
+      assert.match(session.votes[0]!.error ?? "", /timeout/);
+    } finally {
+      delete process.env.BOBY_COUNCIL_TIMEOUT_MS;
+    }
+    const pids = readFileSync(pidFile, "utf8").trim().split(" ").map(Number);
+    assert.doesNotThrow(() => process.kill(pids[0]!, 0), "le CLI sourd survit au SIGTERM du timeout");
+    controller.abort();
+    const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 100 && pids.some(alive); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(pids.filter(alive), [], "CLI et descendant tués");
   });
 });
 

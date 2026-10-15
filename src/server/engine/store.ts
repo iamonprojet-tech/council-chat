@@ -292,6 +292,20 @@ export function addEngineRunAgents(id: string, ids: ReadonlyArray<string | null>
 }
 
 /**
+ * Arrêt demandé : passe la mission à `aborted` SEULEMENT si son statut est
+ * encore celui lu par l'appelant (UPDATE conditionnel). Renvoie true si appliqué.
+ */
+export function abortEngineRunIfStatus(id: string, expected: EngineRunStatus, error: string): boolean {
+  const now = new Date().toISOString();
+  const res = db.prepare(
+    "UPDATE engine_runs SET status='aborted', error=?, finished_at=?, updated_at=? WHERE id=? AND status=?",
+  ).run(error, now, now, id, expected);
+  const updated = getEngineRun(id);
+  if (updated?.project_id) syncProjectStatusFromLatestEngineRun(updated.project_id);
+  return Number(res.changes) > 0;
+}
+
+/**
  * Au démarrage : tout run resté "actif" (crash inter-phase) est marqué
  * `interrupted` (pattern reconcileProjectsAtBoot). Renvoie le nombre réconcilié.
  */

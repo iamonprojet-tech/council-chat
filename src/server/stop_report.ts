@@ -10,7 +10,7 @@ export interface DoneAction {
 
 export interface StopReport {
   ok: true;
-  kind: "workflow" | "agentic_run";
+  kind: "workflow" | "agentic_run" | "mission";
   id: string;
   status: string;
   confirmed: boolean;

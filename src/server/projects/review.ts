@@ -29,6 +29,8 @@ export interface ReviewInput {
   projectId: string;
   agents?: CouncilAgent[];
   actor?: string;
+  /** Arrêt de la mission : tue les CLI de revue en cours. */
+  signal?: AbortSignal;
 }
 
 export interface ReviewSummary {
@@ -54,6 +56,7 @@ export async function reviewPatchWithCouncil(input: ReviewInput): Promise<Review
       input.patch.id,
       input.patch.diff_text,
       input.agents ?? ["claude", "codex"],
+      input.signal,
     );
   } catch (err) {
     if (err instanceof CouncilAlreadyInFlightError) {
@@ -67,6 +70,15 @@ export async function reviewPatchWithCouncil(input: ReviewInput): Promise<Review
   // Verdict agrégé
   const verdict = aggregateVerdict(session.votes.map((v) => v.verdict));
 
+  // Revue coupée par l'arrêt de la mission : les votes ERROR ne sont pas une revue terminée.
+  if (input.signal?.aborted) {
+    insertAuditEvent("patch.review.interrupted", input.actor ?? "user", {
+      patchId: input.patch.id,
+      projectId: input.projectId,
+      sessionId: session.id,
+    });
+    return { verdict, session };
+  }
   insertAuditEvent("patch.review.completed", input.actor ?? "user", {
     patchId: input.patch.id,
     projectId: input.projectId,

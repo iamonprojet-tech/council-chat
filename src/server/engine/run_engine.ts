@@ -468,13 +468,16 @@ function assertContinuityDispatchAuthorized(input: {
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   const execution = beginEngineExecution(opts.signal);
   try {
-    return await runEngineInternal({ ...opts, signal: execution.signal });
+    return await runEngineInternal({ ...opts, signal: execution.signal }, execution);
   } finally {
     execution.release();
   }
 }
 
-async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> {
+async function runEngineInternal(
+  opts: RunEngineOptions,
+  execution: ReturnType<typeof beginEngineExecution>,
+): Promise<EngineRunRow> {
   // PR#3 — resume : réutilise le run en pause (sinon en crée un neuf).
   const existing = opts.resumeRunId ? getEngineRun(opts.resumeRunId) : null;
   const accessMode = opts.accessMode ?? existing?.access_mode ?? "WRITE";
@@ -513,6 +516,8 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
       test_mode: opts.testMode === true,
       mode: opts.mode,
     });
+  // Arrêt ciblé (POST /api/engine/runs/:id/stop) : lié avant le premier await.
+  execution.bindRun(run.id);
   const conversationAtStart = getConversation(run.conversation_id);
   const targetAtStart = existing?.project_id ?? opts.projectId ?? null;
   let continuityPolicy = resolveEngineContinuityPolicy({
@@ -632,7 +637,8 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
   };
   const guardStopped = (): EngineRunRow => {
     push("\n⛔ Garde-fou : plafond $ de la mission atteint. Aucun nouvel appel IA, aucune livraison.");
-    safeUpdate({ status: "error", error: "garde-fou : plafond $ de la mission atteint", finished_at: new Date().toISOString() });
+    // Un arrêt demandé en même temps reste `aborted` ; le motif du garde-fou est gardé.
+    safeUpdate({ status: opts.signal?.aborted ? "aborted" : "error", error: "garde-fou : plafond $ de la mission atteint", finished_at: new Date().toISOString() });
     return finish("error");
   };
 
@@ -790,6 +796,13 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           `Ouvre le panneau **Moteur** pour l'approuver ou le refuser.`,
       );
       return finishPaused();
+    }
+
+    // Arrêt demandé pendant la planification : aucun workspace préparé ensuite.
+    if (opts.signal?.aborted) {
+      safeUpdate({ status: "aborted", finished_at: new Date().toISOString() });
+      push("\n⏹️ Interrompu.");
+      return finish("error");
     }
 
     // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────
@@ -1242,7 +1255,15 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
     //    l'exécution a réussi. testMode = pas de diff/patch réel. ──
     let patchId: string | null = null;
     let deliveryError: string | null = null;
-    if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk) {
+    // Arrêt demandé : aucune collecte, aucun patch, aucune revue ni livraison ensuite.
+    const stopped = (): boolean => opts.signal?.aborted === true;
+    // Collecte du diff, relevé du contenu livré et patch vérifié sont synchrones :
+    // une demande d'arrêt reçue pendant ce temps n'est traitée qu'en rendant la
+    // main à la boucle (un tour pour lire le socket, un pour router la requête).
+    const yieldForStop = async (): Promise<void> => {
+      for (let i = 0; i < 2; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk && !stopped()) {
       let diff = "";
       let diffFailed = false;
       try {
@@ -1256,8 +1277,12 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
         deliveryError = String(e);
         insertAuditEvent("engine.diff_error", "engine", { run_id: run.id, error: deliveryError });
       }
+      const contenuLivré = !diffFailed && diff.trim().length > 0 ? workspaceContentIdentity(ws.repoPath) : null;
+      await yieldForStop();
       if (diffFailed) {
         push("\n\n❌ Livraison impossible : le diff n'a pas pu être figé sans modifier le workspace. Le run est en erreur ; aucune livraison n'est annoncée.");
+      } else if (stopped()) {
+        push("\n\n⏹️ Interrompu avant la livraison. Aucun patch créé.");
       } else if (diff.trim().length === 0) {
         push("\n\n📦 Aucune modification de fichier — rien à livrer.");
       } else {
@@ -1265,7 +1290,6 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
         // doit porter sur ce qui est LIVRÉ, pas seulement sur ce qui a été testé.
         // Si le contenu a bougé entre le dernier test et la collecte du diff, le
         // vert ne vaut plus pour ce patch.
-        const contenuLivré = workspaceContentIdentity(ws.repoPath);
         if (verification === "verified" && (contenuLivré === null || contenuLivré !== contenuTesté)) {
           insertAuditEvent("engine.verification_content_mismatch", "engine", {
             run_id: run.id,
@@ -1293,6 +1317,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           : createPatchProposal(proposal);
         patchId = patch.id;
         safeUpdate({ patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
+        await yieldForStop();
         const sceau = verification === "verified"
           ? "✅ vérifié (tests exécutés et verts)"
           : verification === "failed"
@@ -1313,7 +1338,7 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           push("\n   _(revue non exécutée : " +
             (!isEngineReviewEnabled() ? "désactivée par réglage" : "aucun participant council") + ".)_");
         }
-        if (isEngineReviewEnabled() && conns.length > 0) {
+        if (isEngineReviewEnabled() && conns.length > 0 && !stopped()) {
           opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started" });
           push("\n🔬 Revue croisée du council…");
           try {
@@ -1333,11 +1358,17 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
               push(`\n   ⚠️ Revue non décorrélée (aucune lignée disjointe dispo) — verdict à prendre avec recul.`);
             }
             safeAgents(reviewers);
-            const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers });
-            const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
-            push(`\n   Verdict : **${review.verdict}** (${votes}) · lignées : ${lineages.join("+")}`);
-            insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict, reviewers, lineages });
-            opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "done" });
+            const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers, signal: opts.signal });
+            if (stopped()) {
+              // Les votes annulés ne sont pas une revue : rien n'est présenté comme fait.
+              push("\n   _(revue interrompue par l'arrêt.)_");
+              opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "error" });
+            } else {
+              const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
+              push(`\n   Verdict : **${review.verdict}** (${votes}) · lignées : ${lineages.join("+")}`);
+              insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict, reviewers, lineages });
+              opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "done" });
+            }
           } catch (err) {
             insertAuditEvent("engine.review_error", "engine", { run_id: run.id, patch_id: patch.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
             push(`\n   _(revue indisponible — patch livré sans verdict.)_`);
@@ -1345,13 +1376,17 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           }
         }
 
-        opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started" });
-        push(
-          `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
-            `Tu restes seul à décider : approuve puis applique ` +
-            `(POST /api/patches/${patch.id}/approve → /apply, ou via l'UI projets).`,
-        );
-        opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
+        if (stopped()) {
+          push("\n\n⏹️ Interrompu : le patch reste à revoir, il n'est pas annoncé comme livrable.");
+        } else {
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started" });
+          push(
+            `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
+              `Tu restes seul à décider : approuve puis applique ` +
+              `(POST /api/patches/${patch.id}/approve → /apply, ou via l'UI projets).`,
+          );
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
+        }
       }
     }
 
@@ -1362,24 +1397,26 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
     //  - OK + rien à livrer  → done  / phase=execute (pas de "deliver" trompeur).
     const completed = execOk && deliveryError === null;
     const finalStatus: "done" | "error" = completed ? "done" : "error";
-    const finalPhase: EnginePhase = completed && patchId ? "deliver" : "execute";
+    // Un arrêt demandé (signal) reste `aborted` : ne pas l'écraser en done/error.
+    const finalDbStatus: EngineRunStatus = opts.signal?.aborted ? "aborted" : finalStatus;
+    const finalPhase: EnginePhase = completed && patchId ? (stopped() ? "review" : "deliver") : "execute";
     let finalError: string | null = null;
     if (deliveryError !== null) finalError = deliveryError.slice(0, 500);
     else if (!execOk) finalError = String(result.error ?? result.status).slice(0, 500);
     safeUpdate({
-      status: finalStatus,
+      status: finalDbStatus,
       phase: finalPhase,
       patch_proposal_id: patchId,
       error: finalError,
       finished_at: new Date().toISOString(),
     });
-    log("engine", { run_id: run.id, status: finalStatus, phase: finalPhase, patch: patchId });
-    return finish(finalStatus);
+    log("engine", { run_id: run.id, status: finalDbStatus, phase: finalPhase, patch: patchId });
+    return finish(finalDbStatus === "aborted" ? "error" : finalStatus);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
     try { insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) }); } catch { /* best-effort */ }
     push(`\n\n⚠️ Erreur moteur : ${m}`);
-    safeUpdate({ status: "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
+    safeUpdate({ status: opts.signal?.aborted ? "aborted" : "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
     return finish("error");
   } finally {
     // Spec 007 — la mission n'est plus active : son cumul sort du registre.

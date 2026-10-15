@@ -8,6 +8,7 @@
 //   GET  /api/engine/runs/:id          → un run (status + phase courante).
 //   POST /api/engine/runs/:id/approve-plan → approuve le plan council (Phase1) et
 //                                         déclenche l'exécution (Phase2). [P2]
+//   POST /api/engine/runs/:id/stop     → arrête UNE mission (cf. stop.ts).
 //   POST /api/engine/audit-self        → auto-audit de boby sur son clone isolé (mode 'audit').
 //   POST /api/engine/evolve-self       → « Faire évoluer Boby » : objectif obligatoire
 //                                         (20..4000), même clone isolé, mode 'evolution'.
@@ -20,6 +21,7 @@ import type { Emit } from "../protocol.ts";
 import { runEngine } from "./run_engine.ts";
 import { withMissionIdentityBadge } from "../continuity/policy.ts";
 import { isEngineEnabled, selfAuditGovernanceError } from "./config.ts";
+import { stopEngineRun } from "./stop.ts";
 import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import {
   decidePlan,
@@ -509,6 +511,13 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     const run = getEngineRun(id);
     if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
     return reply.send({ ok: true, run: presentEngineRun(run, userIdFromReq(req)) });
+  });
+
+  // Arrêt ciblé d'une mission. Pas de gate engine.enabled : arrêter reste
+  // toujours possible. engine_runs ne porte pas de propriétaire (single-user).
+  app.post("/api/engine/runs/:id/stop", async (req: FastifyRequest, reply: FastifyReply) => {
+    const r = await stopEngineRun((req.params as { id?: string }).id ?? "");
+    return reply.code(r.code).send(r.body);
   });
 
   // PR#3 — approuve/refuse le plan council (Phase 1) d'un run en pause, puis (si
