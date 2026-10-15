@@ -385,6 +385,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const [more, setMore] = useState(0);
   const [questions, setQuestions] = useState<HumanQuestion[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  // Sources secondaires en panne : leurs demandes manquent, on le dit (seul le 404 de la gate courtier est attendu).
+  const [missing, setMissing] = useState<string[]>([]);
   const [tab, setTab] = useState<InboxTab>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -418,6 +420,11 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       }
       const qList = parseQuestions(qs);
       setQuestions(qList);
+      const down: string[] = [];
+      if (!broker || (broker.status !== 200 && broker.status !== 404)) down.push("les actions externes du courtier");
+      if (!workflows || workflows.status !== 200) down.push("les workflows en pause");
+      if (!qs.ok) down.push("le détail des questions");
+      setMissing(down);
       const fromDay = itemsFromDay(tv.items, qList);
       const paused = pausedWorkflowItems(workflows ? workflows.body : null).filter((p) => !fromDay.some((i) => i.key === p.key));
       setItems(mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []));
@@ -539,6 +546,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
           <div className="v2av-list">
             <Tabs tab={tab} counts={counts} where="list" onTab={pick} />
             {err && <p className="v2av-alert" role="alert">Impossible de charger les demandes : {err}</p>}
+            {missing.length > 0 && <p className="v2av-alert" role="alert">Source indisponible, liste incomplète : {missing.join(", ")}.</p>}
             {items === null ? <p className="v2av-note">Chargement…</p> : visible.length === 0 ? (
               <p className="v2av-note">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p>
             ) : (

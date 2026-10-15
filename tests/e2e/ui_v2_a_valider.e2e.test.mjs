@@ -534,6 +534,16 @@ describe("interface v2, À valider", () => {
       await ctx.close();
     }
 
+    // Courtier en panne (500, pas le 404 de la gate) : la liste se dit incomplète.
+    const partial = await harness.newPage({ beforeGoto: (p) => p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: false, error: "boom" }, 500)) });
+    try {
+      await partial.page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
+      await partial.page.locator(".v2av-alert", { hasText: "Source indisponible, liste incomplète : les actions externes du courtier." }).waitFor();
+      await partial.page.locator(".v2av-row").first().waitFor();
+    } finally {
+      await partial.ctx.close();
+    }
+
     const down = await harness.newPage({ beforeGoto: (p) => p.route(/\/api\/day$/, (route) => route.fulfill({ status: 502, body: "passerelle" })) });
     try {
       await down.page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
