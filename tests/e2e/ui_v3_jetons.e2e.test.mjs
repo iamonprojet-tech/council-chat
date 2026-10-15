@@ -22,7 +22,12 @@ const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await 
   method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
   body: JSON.stringify({ key: k, value: v }),
 })).json(), [key, value]);
-const cssVar = (page, selector, name) => page.evaluate(([s, n]) => getComputedStyle(document.querySelector(s)).getPropertyValue(n).trim(), [selector, name]);
+/** Valeur d'une variable CSS, hexadécimale en 6 chiffres majuscules (la build abrège `#FFFFFF` en `#fff`). */
+const cssVar = async (page, selector, name) => {
+  const v = await page.evaluate(([s, n]) => getComputedStyle(document.querySelector(s)).getPropertyValue(n).trim(), [selector, name]);
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(v);
+  return (short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : v).toUpperCase();
+};
 
 describe("interface v3 : jetons", () => {
   it("allumée : classe v3 sur <html>, thème suivi, anciens noms redirigés ; éteinte : plus rien", async () => {
