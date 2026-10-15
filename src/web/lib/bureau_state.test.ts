@@ -162,6 +162,9 @@ test("événements : réunion (tour N) à plusieurs, réponse seule au poste, fi
   s = reduceLive(s, msg("m2", "c1", "kimi", 2), NOW);
   s = reduceLive(s, msg("m3", "c2", "claude", 1), NOW);
   s = reduceLive(s, { type: "message.chunk", messageId: "m3", delta: "x" }, NOW);
+  // Une trame de raisonnement est aussi une nouvelle de la réponse.
+  const thought = reduceLive(s, { type: "message.thinking", messageId: "m3", delta: "…" }, NOW + 5_000);
+  assert.equal(thought.convs.c2.at, NOW + 5_000);
   let v = deriveBureau(base({ live: s, connectors: parseConnectors({ connectors: [conn("codex", "Codex"), conn("kimi", "Kimi"), conn("claude", "Claude")] }) }));
   const kimi = v.agents.find((a) => a.key === "kimi")!;
   assert.equal(kimi.status, "meeting");

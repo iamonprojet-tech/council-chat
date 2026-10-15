@@ -135,8 +135,17 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     };
     void load();
     void loadQuotas();
-    const t1 = setInterval(() => void load(), REFRESH_MS);
-    const t2 = setInterval(() => void loadQuotas(), QUOTAS_MS);
+    // Une lecture lente ne se superpose pas à la suivante : on saute ce tour.
+    const once = (fn: () => Promise<void>): (() => void) => {
+      let busy = false;
+      return () => {
+        if (busy) return;
+        busy = true;
+        void fn().finally(() => { busy = false; });
+      };
+    };
+    const t1 = setInterval(once(load), REFRESH_MS);
+    const t2 = setInterval(once(loadQuotas), QUOTAS_MS);
     return () => { alive = false; clearInterval(t1); clearInterval(t2); };
   }, [tick]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);

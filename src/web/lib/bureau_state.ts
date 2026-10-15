@@ -205,6 +205,7 @@ export function reduceLive(s: LiveState, e: LiveAction, now: number): LiveState 
     }
     case "message.chunk":
     case "message.chunk.batch":
+    case "message.thinking":
     case "message.done": {
       const ref = s.msgConv[e.messageId];
       const conv = ref ? s.convs[ref.conv] : undefined;
