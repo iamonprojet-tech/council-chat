@@ -63,11 +63,13 @@ const validRates = (r: Record<string, number>): boolean =>
 /** Flux XML gesmes de la BCE : date `YYYY-MM-DD` et taux finis > 0 par code à trois lettres ; null sinon. */
 export function parseEcbDaily(xml: string): { date: string; rates: Record<string, number> } | null {
   // Document complet seulement : un flux tronqué remplacerait 24 h durant le dernier relevé entier.
-  if (xml.length > MAX_BYTES || !/<\/gesmes:Envelope>\s*$/.test(xml)) return null;
-  const date = /<Cube\s+time=['"]([^'"]*)['"]\s*>/.exec(xml)?.[1];
+  // Commentaire ou CDATA : refusés ; seuls les taux du bloc daté (unique) comptent.
+  if (xml.length > MAX_BYTES || /<!--|<!\[CDATA\[/.test(xml) || !/<\/gesmes:Envelope>\s*$/.test(xml)) return null;
+  const blocks = [...xml.matchAll(/<Cube\s+time=['"]([^'"]*)['"]\s*>([\s\S]*?)<\/Cube>/g)];
+  const [, date, body] = blocks.length === 1 ? blocks[0]! : [];
   if (!date || !realDate(date)) return null;
   const rates: Record<string, number> = {};
-  for (const m of xml.matchAll(/<Cube\s+currency=['"]([^'"]*)['"]\s+rate=['"]([^'"]*)['"]\s*\/>/g)) {
+  for (const m of body!.matchAll(/<Cube\s+currency=['"]([^'"]*)['"]\s+rate=['"]([^'"]*)['"]\s*\/>/g)) {
     if (!/^\d+(\.\d+)?$/.test(m[2]!)) return null;
     rates[m[1]!] = Number(m[2]);
   }

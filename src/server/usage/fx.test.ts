@@ -43,10 +43,12 @@ test("parseEcbDaily : date et taux du flux officiel ; tout écart rend le flux i
   const broken = [
     XML.replace("2026-10-14", "14/10/2026"), XML.replace("2026-10-14", "2026-13-45"), XML.replace("2026-10-14", "2026-02-31"),
     XML.replace("'1.1195'", "'-1'"), XML.replace("'1.1195'", "'0'"), XML.replace("'USD'", "'usd'"), XML.replace("'USD'", "'EUR'"), XML.replace("'GBP'", "'ABC'"),
+    XML.replace("<Cube>", "<Cube><!-- <Cube currency='USD' rate='99'/> -->"), XML.replace("</Cube>\n</gesmes", "</Cube>\n<Cube time='2026-10-13'></Cube></gesmes"),
     XML.replace(/<Cube currency[^>]*>/g, ""), XML + " ".repeat(16_384), "<html>maintenance</html>",
     XML.slice(0, XML.indexOf("<Cube currency='GBP'")), XML.replace("<Cube currency='USD' rate='1.1195'/>", ""),
   ];
   for (const xml of broken) assert.equal(parseEcbDaily(xml), null, xml.slice(-80));
+  assert.equal(parseEcbDaily(XML.replace("<Cube>", "<Cube><Cube currency='USD' rate='99'/>"))?.rates.USD, 1.1195, "taux hors du bloc daté ignoré");
 });
 
 test("lecture : URL officielle sans redirection, cache 24 h, persistée en base", async () => {
