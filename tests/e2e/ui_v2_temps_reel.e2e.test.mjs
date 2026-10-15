@@ -55,7 +55,8 @@ const post = (page, url) => page.evaluate(async (u) => (await fetch(u, { method:
 /** Annule côté serveur et mesure le temps jusqu'à la disparition de `gone` (et l'arrivée de la trame). */
 async function cancelAndWait(page, frames, id, gone) {
   const t0 = Date.now();
-  assert.deepEqual(await post(page, `/api/workflows/${id}/cancel`), { ok: true });
+  const stopped = await post(page, `/api/workflows/${id}/cancel`);
+  assert.deepEqual([stopped.ok, stopped.status], [true, "cancelled"]);
   await gone.waitFor({ state: "detached", timeout: LIVE_MS });
   const elapsed = Date.now() - t0;
   assert.ok(elapsed < LIVE_MS, `${id} : ${elapsed} ms`);

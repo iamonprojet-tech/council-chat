@@ -370,7 +370,8 @@ describe("interface v2 : accueil en tableau de bord", () => {
       await panel.locator(".v2h-steps li").first().waitFor();
       await page.route(/\/api\/workflows\?limit=/, (route) => route.fulfill({ status: 500, json: { ok: false, error: "panne" } }));
       // Un workflow change côté serveur : l'événement fait relire les tâches, qui voient la panne.
-      assert.deepEqual(await api(page, "POST", "/api/workflows/home-wf-devis/cancel"), { ok: true });
+      const stopped = await api(page, "POST", "/api/workflows/home-wf-devis/cancel");
+      assert.deepEqual([stopped.ok, stopped.status], [true, "cancelled"]);
       await page.locator(".v2h-note", { hasText: /workflows/ }).waitFor({ timeout: 15_000 });
       assert.equal(await panel.getByText("Cette tâche n’est plus en cours.").count(), 0);
       await page.unroute(/\/api\/workflows\?limit=/);
@@ -401,6 +402,8 @@ describe("interface v2 : accueil en tableau de bord", () => {
   });
 
   it("courses : une demande envoyée deux fois ne crée qu'une conversation ; une discussion ouverte avant la lecture des réglages n'est pas quittée", async () => {
+    // Les relectures en temps réel des tests précédents ont entamé la fenêtre de 240 requêtes : une neuve.
+    await new Promise((resolve) => setTimeout(resolve, 61_000));
     const { ctx, page } = await openHome();
     try {
       let posts = 0;
