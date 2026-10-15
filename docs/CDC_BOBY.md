@@ -5606,3 +5606,11 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 - Coût estimé affiché sous la barre dès qu'il y a du texte (`lib/home_ask.ts`, mêmes estimation, seuil 0,10 $ et phrase que le composer ; mode Projet toujours confirmé avec sa cible). IA pas encore lues : « coût estimé : inconnu » et confirmation obligatoire ; si aucune IA n'est connue à l'ouverture, la demande attend dans le composer au lieu de partir.
 - « Annuler » pendant la création : rien n'est envoyé ni ouvert, la demande reste dans la barre (la conversation vide créée côté serveur reste dans la liste).
 - Pourquoi : exigence de Bibi (maquette `accueil.html`, `div.askbar`). L'envoi n'autorise aucune action sensible : le serveur ne lit que les champs de `parseSendCommand` (aucun n'est une autorisation) ; l'E2E `ui_v2_home_demande` prouve que la commande de l'Accueil est celle du composer, au texte près.
+
+## Session 15-octobre : accord d'un run agentique depuis « À valider »
+
+- Branche `feat/accord-agentique-20261015` (exigence de Bibi) : un run agentique en pause se valide depuis l'écran À valider, et l'accord est lié à l'action vue. Le serveur expose `action_sha256` (empreinte canonique de l'outil, des arguments et du serveur de la confirmation en attente) dans `GET /api/agentic/runs[/:id]` et `GET /api/tools/pending`.
+- `POST /api/agentic/runs/:id/approve` : approuver exige `confirm_id` (celui du run) et `action_sha256` (celui de l'action encore en attente), sinon 409 (`CONFIRM_STALE`, `ACTION_CHANGED`, `CONFIRM_CLOSED`). Un refus sans ces champs reste accepté (il n'exécute rien), vérifié s'ils sont fournis. Passage atomique `needs_confirm → running` avant la reprise, en plus de la garde sur la confirmation.
+- `POST /api/tools/confirm` refuse (409) une confirmation rattachée à un run agentique : décidée là, elle laissait le run bloqué en pause. Le panneau Runs agentiques envoie aussi `confirm_id` et `action_sha256`.
+- Avec la fiche (#254) : « Approuver » d'un run agentique exige la fiche de la confirmation affichée et ses arguments (aperçu) ; le panneau Runs agentiques montre l'action (outil, arguments, serveur) avant d'offrir l'approbation.
+- Non traité : une confirmation expirée laisse le run en pause sans réémission (question ouverte pour Bibi).

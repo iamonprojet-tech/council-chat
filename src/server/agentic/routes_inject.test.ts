@@ -111,3 +111,119 @@ it("review26: unapproved resume destinations do not consume the pending confirma
     }
   } finally { if (previous === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = previous; }
 });
+
+describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () => {
+  async function paused(args: Record<string, unknown> = { path: "a.txt" }) {
+    const { createRun, updateRun } = await import("./store.ts");
+    const { createPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const run = createRun({ user_id: "bibi", conversation_id: `fixture-accord-${Math.random()}`, goal: "écrire", model: "simulation:local", driver_identity: { version: 1, provider: "simulation", model: "simulation:local" } });
+    const confirmation = createPendingConfirm({ user_id: "bibi", tool_id: "fixture.write", args, risk_level: "high", reason: "fixture", server: "fixture", conversationId: run.conversation_id });
+    updateRun(run.id, { status: "needs_confirm", confirm_id: confirmation.id, pending_tool_id: "fixture.write", pending: { queue: [{ id: "one", name: "fixture__write", arguments: JSON.stringify(args) }], iteration: 1, total_tool_calls: 0 } });
+    const shown = (await app.inject({ method: "GET", url: `/api/agentic/runs/${run.id}`, headers: { cookie } })).json().run;
+    return { run, confirmation, shown };
+  }
+  const approve = (id: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "POST", url: `/api/agentic/runs/${id}/approve`, headers: { cookie }, payload });
+  const attempts = async (id: string) => {
+    const { listEvents } = await import("./store.ts");
+    return listEvents(id).filter((e) => e.fn_name === "fixture__write").length;
+  };
+
+  it("expose la même empreinte dans le run et dans /api/tools/pending", async () => {
+    const { confirmation, shown } = await paused();
+    assert.match(shown.action_sha256, /^[0-9a-f]{64}$/);
+    // L'action liée à l'empreinte est exposée pour être montrée avant l'accord.
+    assert.deepEqual(shown.pending_action, { tool_id: "fixture.write", args_json: '{"path":"a.txt"}', server: "fixture" });
+    const list = (await app.inject({ method: "GET", url: "/api/tools/pending", headers: { cookie } })).json().pending;
+    assert.equal(list.find((p: { id: string }) => p.id === confirmation.id).action_sha256, shown.action_sha256);
+    // Expirée entre la sélection et la lecture : listée, mais sans empreinte (rien à décider).
+    const { db } = await import("../db.ts");
+    db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?").run("2000-01-01T00:00:00.000Z", confirmation.id);
+    const after = (await app.inject({ method: "GET", url: "/api/tools/pending", headers: { cookie } })).json().pending;
+    const row = after.find((p: { id: string }) => p.id === confirmation.id);
+    assert.equal(row.status, "expired");
+    assert.equal(row.action_sha256, null);
+    const expired = (await app.inject({ method: "GET", url: `/api/agentic/runs/${shown.id}`, headers: { cookie } })).json().run;
+    assert.equal(expired.action_sha256, null);
+    assert.equal(expired.pending_action, null);
+  });
+
+  it("refuse (409) une approbation sans la confirmation et l'empreinte affichées, sans rien consommer", async () => {
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { getRun } = await import("./store.ts");
+    const { run, confirmation, shown } = await paused();
+    for (const [payload, code] of [
+      [{ decision: "approved" }, "CONFIRM_STALE"],
+      [{ decision: "approved", confirm_id: "autre", action_sha256: shown.action_sha256 }, "CONFIRM_STALE"],
+      [{ decision: "approved", confirm_id: confirmation.id, action_sha256: "0".repeat(64) }, "ACTION_CHANGED"],
+      [{ decision: "denied", confirm_id: confirmation.id, action_sha256: "0".repeat(64) }, "ACTION_CHANGED"],
+    ] as const) {
+      const res = await approve(run.id, payload);
+      assert.equal(res.statusCode, 409, res.body);
+      assert.equal(res.json().code, code);
+    }
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");
+    assert.equal(getRun(run.id)?.status, "needs_confirm");
+    assert.equal(await attempts(run.id), 0);
+  });
+
+  it("refuse (409) une confirmation expirée, avec un message clair", async () => {
+    const { db } = await import("../db.ts");
+    const { run, confirmation, shown } = await paused();
+    db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?").run("2000-01-01T00:00:00.000Z", confirmation.id);
+    const res = await approve(run.id, { decision: "approved", confirm_id: confirmation.id, action_sha256: shown.action_sha256 });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "CONFIRM_CLOSED");
+    assert.match(res.json().error, /expired/);
+    assert.equal(await attempts(run.id), 0);
+  });
+
+  it("deux accords simultanés : un seul reprend le run et tente l'outil", async () => {
+    const { run, confirmation, shown } = await paused();
+    const body = { decision: "approved", confirm_id: confirmation.id, action_sha256: shown.action_sha256 };
+    const [a, b] = await Promise.all([approve(run.id, body), approve(run.id, body)]);
+    assert.deepEqual([a.statusCode, b.statusCode].sort(), [200, 400], `${a.body} ${b.body}`);
+    assert.equal((a.statusCode === 400 ? a : b).json().code, "RUN_NOT_PAUSED");
+    assert.equal(await attempts(run.id), 1);
+    const again = await approve(run.id, body);
+    assert.notEqual(again.statusCode, 200);
+    assert.equal(await attempts(run.id), 1);
+  });
+
+  it("un refus sans liaison sur une confirmation expirée : 409, rien de repris", async () => {
+    const { db } = await import("../db.ts");
+    const { getRun } = await import("./store.ts");
+    const { run, confirmation } = await paused();
+    db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?").run("2000-01-01T00:00:00.000Z", confirmation.id);
+    const res = await approve(run.id, { decision: "denied" });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "CONFIRM_CLOSED");
+    assert.equal(getRun(run.id)?.status, "needs_confirm");
+  });
+
+  it("la reprise ne se prend qu'une fois, et seulement pour la confirmation attendue", async () => {
+    const { claimPausedRun, getRun } = await import("./store.ts");
+    const { run, confirmation } = await paused();
+    assert.equal(claimPausedRun(run.id, "autre"), false);
+    assert.equal(claimPausedRun(run.id, confirmation.id), true);
+    assert.equal(claimPausedRun(run.id, confirmation.id), false);
+    assert.equal(getRun(run.id)?.status, "running");
+  });
+
+  it("un refus sans liaison reste accepté (anciens clients) et reprend le run", async () => {
+    const { run } = await paused();
+    const res = await approve(run.id, { decision: "denied" });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().decision, "denied");
+    assert.equal(await attempts(run.id), 1);
+  });
+
+  it("POST /api/tools/confirm ne décide pas la confirmation d'un run agentique", async () => {
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { run, confirmation } = await paused();
+    const res = await app.inject({ method: "POST", url: "/api/tools/confirm", headers: { cookie }, payload: { confirm_id: confirmation.id, decision: "approved" } });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.match(res.json().error, new RegExp(`/api/agentic/runs/${run.id}/approve`));
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");
+  });
+});

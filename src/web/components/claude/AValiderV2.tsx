@@ -9,7 +9,7 @@ import { api } from "../../lib/api.ts";
 import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../lib/ask_human.ts";
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
-  findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
+  agenticDecidable, agenticDecisionBody, agenticStale, findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
   verifyCheckpoint, workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
@@ -61,6 +61,14 @@ async function loadFiche(item: InboxItem): Promise<Fiche | null> {
   return r && r.status === 200 ? parseFiche(r.body, item.key) : null;
 }
 
+/**
+ * Approuver un run agentique : action en attente avec son empreinte, fiche de cette même
+ * confirmation, et ses arguments montrés (aperçu de la fiche) ; l'accord ne couvre que l'action vue.
+ */
+function agenticApprovable(d: Extract<Detail, { kind: "agentic_run" }>): boolean {
+  return agenticDecidable(d.pending) && ficheReady(d.fiche, d.pending.id) && d.fiche !== null && d.fiche.apercu !== null;
+}
+
 async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<Detail> {
   const id = encodeURIComponent(item.ref);
   if (item.kind === "question") return { kind: "question", q: questions.find((q) => q.id === item.ref) ?? null };
@@ -99,6 +107,8 @@ interface Outcome {
   error: string | null;
   detail: Detail | null;
 }
+
+const AGENTIC_STALE = "L’action a changé ou a expiré : relisez-la avant de décider.";
 
 const RETRY_NOT_YET = "Pas encore possible : l’envoi précédent peut encore partir. Réessayez dans quelques minutes.";
 
@@ -139,7 +149,18 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     // n'offre plus de bouton, aucun second clic sur une confirmation déjà utilisée.
     return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
   }
-  // Run agentique et Telegram : aucune décision depuis cet écran (aucun bouton ne mène ici).
+  if (d.kind === "agentic_run" && agenticDecidable(d.pending)) {
+    // Accord porté par la confirmation de la fiche affichée, jamais sans elle.
+    if (decision === "approved" && !agenticApprovable(d)) return { done: false, error: "Fiche indisponible : approbation impossible ici", detail: null };
+    const r = await postJson(`/api/agentic/runs/${id}/approve`, agenticDecisionBody(d.pending, decision));
+    // Action changée, expirée ou déjà traitée : le détail est relu avant tout nouveau clic.
+    if (agenticStale(r.body)) return { done: false, error: AGENTIC_STALE, detail: await loadDetail(item, []).catch(() => null) };
+    if (r.status !== 200) return { done: false, error: errorOf(r), detail: null };
+    // Repris puis arrêté sur une nouvelle action : relue, elle se décide à son tour.
+    const b = r.body as { status?: unknown } | null;
+    return b && b.status === "needs_confirm" ? { done: false, error: null, detail: await loadDetail(item, []) } : ok;
+  }
+  // Telegram : aucune décision depuis cet écran (aucun bouton ne mène ici).
   return { done: false, error: "Cette demande ne se décide pas ici.", detail: null };
 }
 
@@ -235,7 +256,8 @@ function factsOf(d: Detail): Fact[] {
 
 /** Refuser : la route de décision du type, sauf question (aucune route) et Telegram. */
 function deniable(d: Detail): boolean {
-  if (d.kind === "question" || d.kind === "approval" || d.kind === "agentic_run") return false;
+  if (d.kind === "question" || d.kind === "approval") return false;
+  if (d.kind === "agentic_run") return agenticDecidable(d.pending);
   if (d.kind === "workflow") return d.wf.checkpoint !== null || d.wf.status === "pending_approval";
   if (d.kind === "engine_plan") return planPending(d.run);
   return d.kind !== "broker" || brokerDecidable(d.effect);
@@ -245,9 +267,8 @@ function deniable(d: Detail): boolean {
 function primaryOf(d: Detail): string | null {
   // Sans le texte complet de la question (titre /api/day tronqué), pas de réponse.
   if (d.kind === "question") return d.q ? "Répondre" : null;
-  // Run agentique : POST /api/agentic/runs/:id/approve vise la confirmation COURANTE du run, sans
-  // pouvoir la lier à celle affichée ; un accord d'ici pourrait valider un outil jamais montré.
-  // Lecture seule, décision dans « Runs agentiques », tant que la route n'accepte pas confirm_id.
+  // Run agentique : l'accord porte la confirmation et l'empreinte de l'action affichées.
+  if (d.kind === "agentic_run") return agenticDecidable(d.pending) ? "Approuver" : null;
   if (d.kind === "engine_plan" && !planPending(d.run)) return null;
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
   if (d.kind === "workflow" && d.wf.checkpoint) return d.wf.checkpoint.verified ? "Approuver cette étape" : null;
@@ -261,7 +282,8 @@ function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
   if ((d.kind === "agentic_run" || d.kind === "engine_plan") && !ficheReady(d.fiche, d.run.confirm_id)) return "Fiche indisponible : approbation impossible ici";
   if (d.kind === "question" && !d.q) return "Question illisible pour l’instant : réponse impossible ici";
-  if (d.kind === "agentic_run") return "Se décide dans Runs agentiques";
+  if (d.kind === "agentic_run" && agenticDecidable(d.pending) && !agenticApprovable(d)) return "Arguments de l’appel illisibles : approbation impossible ici";
+  if (d.kind === "agentic_run") return agenticDecidable(d.pending) ? validUntil(d.pending.expires_at) : "Se décide dans Runs agentiques";
   if (d.kind === "engine_plan" && !planPending(d.run)) return "Cette mission ne se décide plus ici";
   if (d.kind === "workflow") {
     if (d.wf.checkpoint) return d.wf.checkpoint.verified ? "Le workflow est en pause sur cette étape" : "Confirmation signée illisible : approbation impossible ici";
@@ -426,6 +448,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   // Élément dont un refus du serveur est affiché : gardé dans la liste (même si plus aucune source
   // ne le donne, ex. workflow « failed ») tant qu'on ne le quitte pas, pour que l'erreur reste lisible.
   const stick = useRef<InboxItem | null>(null);
+  // Confirmation du run agentique affiché : sortie de la liste du serveur (expirée, traitée), le détail est relu.
+  const agenticShown = useRef<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++generation.current;
     try {
@@ -454,6 +478,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       const fromDay = itemsFromDay(tv.items, qList);
       // Étape en pause listée seulement si le serveur dit sa confirmation encore en attente.
       const live = liveConfirmIds(pending ? pending.body : null);
+      if (pending && listReply(pending.body, "pending") && agenticShown.current && !live.has(agenticShown.current)) setReread((n) => n + 1);
       const paused = pausedWorkflowItems(workflows ? workflows.body : null, live).filter((p) => !fromDay.some((i) => i.key === p.key));
       const merged = mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []);
       const kept = stick.current;
@@ -491,6 +516,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   shown.current = currentKey;
 
   const detail = loaded !== null && loaded.key === currentKey ? loaded.d : null;
+  agenticShown.current = detail && detail.kind === "agentic_run" && detail.pending ? detail.pending.id : null;
 
   useEffect(() => {
     setLoaded(null);
@@ -578,6 +604,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     (detail.kind === "question" && answerDraftError(draft) !== null) || (detail.kind === "engine_plan" && !planApprovable(detail.run))
     // Fiche obligatoire avant toute approbation, et celle de la confirmation affichée.
     || ((detail.kind === "agentic_run" || detail.kind === "engine_plan") && !ficheReady(detail.fiche, detail.run.confirm_id))
+    || (detail.kind === "agentic_run" && !agenticApprovable(detail))
   );
   const canDeny = detail !== null && deniable(detail);
   const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);

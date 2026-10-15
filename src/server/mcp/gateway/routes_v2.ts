@@ -34,9 +34,11 @@ import {
   type AgentIdentity,
 } from "./policy.ts";
 import {
+  confirmActionSha256,
   decideConfirm,
   listPendingForUser,
 } from "./human_confirm.ts";
+import { runIdForConfirm } from "../../agentic/store.ts";
 import { enforceToolConfirmGate } from "./tool_confirm_gate.ts";
 import { listCatalog, searchCatalog, getCandidate } from "./discovery.ts";
 import { performInstall, rollbackInstall, planInstall } from "./install.ts";
@@ -196,7 +198,10 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
 
   app.get("/api/tools/pending", async (req: FastifyRequest, reply: FastifyReply) => {
     const uid = userIdFromReq(req);
-    return reply.send({ ok: true, pending: listPendingForUser(uid) });
+    // `action_sha256` : empreinte de l'action affichée, renvoyée par l'accord d'un run agentique ;
+    // `null` pour une ligne expirée à la lecture (rien à décider).
+    const pending = listPendingForUser(uid).map((p) => ({ ...p, action_sha256: p.status === "pending" ? confirmActionSha256(p) : null }));
+    return reply.send({ ok: true, pending });
   });
 
   app.post("/api/tools/confirm", async (req: FastifyRequest, reply: FastifyReply) => {
@@ -209,6 +214,11 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
     }
     if (b.decision !== "approved" && b.decision !== "denied") {
       return reply.code(400).send({ ok: false, error: "decision invalide" });
+    }
+    // Décidée ici, la confirmation d'un run agentique laisserait le run bloqué en pause.
+    const runId = runIdForConfirm(b.confirm_id);
+    if (runId) {
+      return reply.code(409).send({ ok: false, error: `Confirmation d'un run agentique : décidez-la avec POST /api/agentic/runs/${runId}/approve.` });
     }
     const r = decideConfirm(b.confirm_id, userIdFromReq(req), b.decision);
     return reply.code(r.ok ? 200 : 400).send(r);

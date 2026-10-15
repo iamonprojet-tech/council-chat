@@ -23,6 +23,7 @@ import { enableAgenticToolServers } from "./enable_servers.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
 import {
   appendApprovalReceipt,
+  claimPausedRun,
   countRuns,
   createRun,
   getLatestApprovalReceipt,
@@ -34,7 +35,7 @@ import {
 } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { getGuardSettings } from "../guard/config.ts";
-import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 
@@ -56,6 +57,19 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
   data: { mock: true, tool_id, echoed_args: args, note: "test_mode dry-run (aucun appel réel)" },
 });
 
+/**
+ * Action en attente telle que l'accord la lie (outil, arguments, serveur) et son
+ * empreinte ; `null` si sa confirmation n'est plus en attente.
+ */
+function pendingAction(confirm_id: string | null): Record<string, unknown> {
+  const c = confirm_id ? getPendingConfirm(confirm_id) : null;
+  if (!c || c.status !== "pending") return { action_sha256: null, pending_action: null };
+  return {
+    action_sha256: confirmActionSha256(c),
+    pending_action: { tool_id: c.tool_id, args_json: c.args_json, server: c.server ?? null },
+  };
+}
+
 /** Vue allégée pour le listing (sans messages/pending, potentiellement lourds). */
 function toSummary(r: AgenticRunRow): Record<string, unknown> {
   const approval = getLatestApprovalReceipt(r.id);
@@ -67,6 +81,7 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
     status: r.status,
     pending_tool_id: r.pending_tool_id,
     confirm_id: r.confirm_id,
+    ...pendingAction(r.confirm_id),
     iterations: r.iterations,
     tool_calls: r.tool_calls,
     test_mode: r.test_mode,
@@ -192,7 +207,11 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
   // L1.2 — approuve/refuse une pause needs_confirm et REPREND la boucle.
   app.post("/api/agentic/runs/:id/approve", async (req: FastifyRequest, reply: FastifyReply) => {
     const id = (req.params as { id?: string }).id ?? "";
-    const b = (req.body ?? {}) as { decision?: "approved" | "denied" | "approve" | "reject" };
+    const b = (req.body ?? {}) as {
+      decision?: "approved" | "denied" | "approve" | "reject";
+      confirm_id?: unknown;
+      action_sha256?: unknown;
+    };
     const user_id = userIdFromReq(req);
 
     const run = getRun(id);
@@ -203,6 +222,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending || !run.pending_tool_id) {
       return reply.code(400).send({
         ok: false,
+        code: "RUN_NOT_PAUSED",
         error: `run status=${run.status} sans pause à approuver`,
       });
     }
@@ -225,11 +245,31 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       return reply.code(503).send({ ok: false, error: "Configuration du moteur absente ou modifiée : reprise refusée. Rétablis la configuration approuvée ou crée un nouveau run." });
     }
 
+    // Accord lié à l'action vue : approuver exige la confirmation affichée et
+    // l'empreinte de son action (outil, arguments, serveur). Un refus n'exécute
+    // rien : accepté sans elles (anciens clients), vérifié si elles sont fournies.
+    if (decision === "approved" || b.confirm_id !== undefined || b.action_sha256 !== undefined) {
+      if (b.confirm_id !== run.confirm_id) {
+        return reply.code(409).send({ ok: false, code: "CONFIRM_STALE", error: "La confirmation affichée n'est plus celle du run : relisez l'action avant de décider." });
+      }
+      const shown = getPendingConfirm(run.confirm_id);
+      if (!shown || shown.status !== "pending") {
+        return reply.code(409).send({ ok: false, code: "CONFIRM_CLOSED", error: `Cette action n'attend plus de décision (${shown?.status ?? "introuvable"}) : elle a expiré ou a déjà été traitée.` });
+      }
+      if (b.action_sha256 !== confirmActionSha256(shown)) {
+        return reply.code(409).send({ ok: false, code: "ACTION_CHANGED", error: "L'action a changé depuis son affichage : relisez-la avant de décider." });
+      }
+    }
+
     // Consomme le pending_confirm (state machine human-confirm) — même API que
-    // /api/tools/confirm et /api/workflows/:id/approve.
+    // /api/workflows/:id/approve.
     const dec = decideConfirm(run.confirm_id, user_id, decision);
     if (!dec.ok) {
-      return reply.code(400).send({ ok: false, error: dec.error, final: dec.final });
+      return reply.code(409).send({ ok: false, code: "CONFIRM_CLOSED", error: `Cette action n'attend plus de décision (${dec.error}) : elle a expiré ou a déjà été traitée.`, final: dec.final });
+    }
+    // Sans double exécution : un seul appelant fait passer le run en reprise.
+    if (!claimPausedRun(run.id, run.confirm_id)) {
+      return reply.code(409).send({ ok: false, code: "RUN_NOT_PAUSED", error: "Ce run n'attend plus cet accord : déjà repris ou arrêté." });
     }
 
     // Le reçu est écrit avant la reprise : même si le driver échoue ensuite,
@@ -255,7 +295,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     // Si la reprise n'a pas re-pausé, le recorder terminal a déjà nettoyé
     // l'état de pause. Ce fallback couvre un recorder DB momentanément muet.
     if (result.status !== "needs_confirm") {
-      updateRun(run.id, { confirm_id: null, pending: null, pending_tool_id: null });
+      updateRun(run.id, { status: result.status, confirm_id: null, pending: null, pending_tool_id: null });
     }
 
     return reply.send({
