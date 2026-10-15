@@ -71,13 +71,17 @@ function useDashboard(event: HomeEvent | null): Loaded {
     const runSlow = coalesce(async () => {
       const started = Date.now();
       const slow = await readSlow(api);
+      // Accueil démonté : le cache partagé reste à l'instance suivante.
+      if (!alive) return;
       last.slow = dayReadAt > started ? { ...slow, day: freshDay } : slow;
       last.slowAt = Date.now();
       show();
       if (alive) setPending(false);
     });
     const runFast = coalesce(async () => {
-      fast = await readFast(api);
+      const read = await readFast(api);
+      if (!alive) return;
+      fast = read;
       show();
     });
     const run = (withSlow: boolean): void => {
@@ -88,7 +92,7 @@ function useDashboard(event: HomeEvent | null): Loaded {
     const runDay = coalesce(async () => {
       const started = Date.now();
       const day = await api.day().catch(() => null);
-      if (day === null) return;
+      if (day === null || !alive) return;
       freshDay = day;
       dayReadAt = started;
       if (last.slow) last.slow = { ...last.slow, day };
@@ -123,6 +127,7 @@ function useDashboard(event: HomeEvent | null): Loaded {
       clearInterval(timer);
       offEvent();
       offReconnect();
+      for (const c of [runSlow, runFast, runDay, routinesChanged]) c.stop();
     };
   }, []);
   useEffect(() => {

@@ -75,6 +75,7 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
       window.removeEventListener(DAY_CHANGED, onChanged);
       offEvent();
       offReconnect();
+      onChanged.stop();
     };
   }, [enabled, activeNav]);
   const setHalted = (halted: boolean): void => setS((prev) => ({ ...prev, halted }));

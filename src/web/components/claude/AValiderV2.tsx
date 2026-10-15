@@ -511,6 +511,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       window.removeEventListener("focus", refresh);
       offEvent();
       offReconnect();
+      refresh.stop();
     };
   }, [load]);
 

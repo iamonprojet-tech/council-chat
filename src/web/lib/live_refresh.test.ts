@@ -74,3 +74,23 @@ test("coalesce : au plus une relecture par écart, la dernière demande toujours
     mock.timers.reset();
   }
 });
+
+test("coalesce : stop() annule la relecture différée et les suivantes (constat Codex P2)", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let calls = 0;
+    const refresh = coalesce(() => {
+      calls += 1;
+      return Promise.resolve();
+    }, 3_000);
+    refresh();
+    await Promise.resolve();
+    refresh();
+    refresh.stop();
+    mock.timers.tick(3_000);
+    refresh();
+    assert.equal(calls, 1, "rien ne part après le démontage");
+  } finally {
+    mock.timers.reset();
+  }
+});

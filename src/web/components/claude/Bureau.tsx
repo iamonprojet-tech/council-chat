@@ -25,6 +25,7 @@ import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
 import { formatUsd } from "../../lib/shell_v2.ts";
 
 const REFRESH_MS = 30_000;
+const BUREAU_GAP_MS = 8_000;
 const QUOTAS_MS = 60_000;
 const PAUSE_KEY = "boby.bureau.paused";
 const EVENTS_KEY = "boby.bureau.events";
@@ -135,10 +136,12 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       dispatch({ type: "bureau.quotas" });
     };
     // Une lecture lente ne se superpose pas à la suivante : les demandes arrivées pendant sont fondues en une.
-    const refresh = coalesce(load);
+    // Une lecture coûte cinq requêtes et plus : au plus une toutes les 8 s, le rythme de relecture d'avant le temps réel.
+    const refresh = coalesce(load, BUREAU_GAP_MS);
     const refreshQuotas = coalesce(loadQuotas);
-    refresh();
-    refreshQuotas();
+    // Lecture d'ouverture hors regroupement : le premier événement qui suit est relu sans attendre l'écart.
+    void load();
+    void loadQuotas();
     const t1 = setInterval(refresh, REFRESH_MS);
     const t2 = setInterval(refreshQuotas, QUOTAS_MS);
     // Run, mission, workflow ou demande à valider changé côté serveur : relu sans attendre.
@@ -147,7 +150,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       if (topic === "tasks" || topic === "to_validate") refresh();
     });
     const offReconnect = onServerReconnect(refresh);
-    return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); };
+    return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); refresh.stop(); refreshQuotas.stop(); };
   }, [tick]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
   return { view, reload: () => setTick((n) => n + 1) };
