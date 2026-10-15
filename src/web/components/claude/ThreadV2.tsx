@@ -427,8 +427,8 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
         </>
       )}
       {note && <p className="v2-consensus__note">{note.content}</p>}
-      {/* La barre ferme la synthèse, après sa ligne de verdict. */}
-      {synthesis && <MessageActions m={synthesis} ask={ask} acts={acts} />}
+      {/* La barre ferme la synthèse, après sa ligne de verdict ; une synthèse en échec n'a que sa carte. */}
+      {synthesis && !failedReply(synthesis) && <MessageActions m={synthesis} ask={ask} acts={acts} />}
       {current && (
         <div className="v2-opinions">
           <h3 className="v2-h2">L’avis de chaque IA</h3>
@@ -460,7 +460,7 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
               </Fragment>
             ))}
             {/* Sans synthèse (débat arrêté avant le juge), la barre suit l'avis affiché. */}
-            {!synthesis && <MessageActions key={current.messages[current.messages.length - 1].id} m={current.messages[current.messages.length - 1]} ask={ask} acts={acts} />}
+            {!synthesis && !failedReply(current.messages[current.messages.length - 1]) && <MessageActions key={current.messages[current.messages.length - 1].id} m={current.messages[current.messages.length - 1]} ask={ask} acts={acts} />}
           </div>
         </div>
       )}

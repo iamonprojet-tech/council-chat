@@ -108,7 +108,7 @@ describe("interface v2 : barre d'actions, cas du conseil", () => {
     }
   });
 
-  it("réponse en échec : Copier et Repartir d'ici restent ; une copie refusée le dit", async () => {
+  it("réponse interrompue : Copier et Repartir d'ici restent ; une copie refusée le dit", async () => {
     const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
     try {
       db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("d1-echec", "Réponse en échec", "direct", at(300_000), new Date().toISOString());
@@ -116,7 +116,8 @@ describe("interface v2 : barre d'actions, cas du conseil", () => {
         (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
       msg.run("e-u", "d1-echec", "user", "user", "Vous", 1, 0, "Calcule la TVA.", "done", "{}", at(290_000), null);
-      msg.run("e-a", "d1-echec", "assistant", "claude", "Claude", 1, 1, "Claude n'a pas répondu à temps.", "error", "{}", at(280_000), null);
+      // Un échec a sa carte (carte d'erreur) ; une réponse interrompue par vous garde la barre.
+      msg.run("e-a", "d1-echec", "assistant", "claude", "Claude", 1, 1, "Début de calcul.", "error", JSON.stringify({ user_aborted: true }), at(280_000), null);
     } finally {
       db.close();
     }

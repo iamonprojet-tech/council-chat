@@ -100,6 +100,31 @@ describe("interface v2 : réponses en erreur", () => {
     }
   });
 
+  it("débat dont le juge échoue : la carte seule, sans barre d'une réponse réussie", async () => {
+    const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
+    try {
+      const now = Date.now();
+      db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)")
+        .run("er-5", "Juge en échec", "debate", new Date(now - 60_000).toISOString(), new Date(now).toISOString());
+      const msg = db.prepare(`INSERT INTO messages
+        (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+      msg.run("er-5-u", "er-5", "user", "user", "Vous", 1, 0, "Quel bois ?", "done", "{}", new Date(now - 50_000).toISOString(), null);
+      msg.run("er-5-1", "er-5", "assistant", "claude", "Claude", 1, 1, "Du chêne.", "done", "{}", new Date(now - 40_000).toISOString(), null);
+      msg.run("er-5-2", "er-5", "assistant", "gemini", "Gemini", 1, 1, "Du frêne.", "done", "{}", new Date(now - 39_000).toISOString(), null);
+      msg.run("er-5-j", "er-5", "judge", "claude", "Claude (juge)", 1, 3, "⚠️ Claude n'a pas répondu à temps. Réessayez.", "error", "{}", new Date(now - 30_000).toISOString(), null);
+    } finally {
+      db.close();
+    }
+    const { ctx, page } = await open([]);
+    try {
+      await page.getByRole("region", { name: "Erreur de Claude (juge)" }).waitFor();
+      assert.equal(await page.getByRole("group", { name: "Actions sur la réponse de Claude (juge)" }).count(), 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("une IA en pause (statut cooldown) : même carte d'erreur", async () => {
     seed("er-3", [["⚠️ Claude est en pause jusqu'à 16 h 53.", {}]], "cooldown");
     const { ctx, page } = await open([]);
