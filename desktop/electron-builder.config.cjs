@@ -12,7 +12,11 @@ module.exports = {
   // Serveur boby et Node officiel pour « boby sur ce Mac » (scripts/stage-server.mjs).
   // Copiés depuis build/ et non build/server : electron-builder écarte toujours le node_modules
   // racine d'une ressource, dont le serveur a besoin.
-  extraResources: [{ from: "build", to: ".", filter: ["server/**/*", "node/**/*"] }],
+  extraResources: [
+    { from: "build", to: ".", filter: ["server/**/*", "node/**/*"] },
+    // Avis et licences du code tiers embarqué (Hermes Desktop, skills…), exigés avec chaque copie.
+    { from: "../THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
+  ],
   asar: true,
   // Seules les langues de l'interface : un Mac en anglais garde les menus système en anglais.
   electronLanguages: ["fr", "en"],
