@@ -78,6 +78,14 @@ export async function stopEngineRun(id: string, waitMs = STOP_WAIT_MS): Promise<
   if (TERMINAL.has(run.status)) {
     return { code: 409, body: { ok: false, error: "mission déjà terminée", status: run.status } };
   }
+  // Continuity : une mission avec un run gouverné actif se termine par sa reprise
+  // canonique (run writer, lease) ; la terminaliser ici bloquerait cet état.
+  if (db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'").get(id)) {
+    return {
+      code: 409,
+      body: { ok: false, error: "mission sous Continuity : arrêt non pris en charge par cette route", status: run.status },
+    };
+  }
   const execution = findEngineExecution(id);
   let path: "execution" | "plan" | "orphan";
   let costUsd: number | null = null;

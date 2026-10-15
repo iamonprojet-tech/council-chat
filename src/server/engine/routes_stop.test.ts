@@ -266,6 +266,23 @@ test("mission déjà terminée : 409 ; mission inconnue : 404", async () => {
   assert.equal((await stop("inconnue")).statusCode, 404);
 });
 
+test("mission avec un run Continuity actif : 409, rien n'est terminalisé", async () => {
+  const conv = createConversation("continuity", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "gouvernée" });
+  updateEngineRun(run.id, { status: "executing" });
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+       worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(`cr-${run.id}`, run.id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.json().status, "executing");
+  assert.match(res.json().error, /Continuity/);
+  assert.equal(getEngineRun(run.id)!.status, "executing");
+});
+
 test("done_actions : tiré des données (audit, outils des runs liés, patch), sans les refus", () => {
   const conv = createConversation("compte rendu", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "compte rendu" });
