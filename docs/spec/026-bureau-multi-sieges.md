@@ -242,12 +242,17 @@ Textes à relire par le juriste avant la vente. Ils s'adressent au client : vouv
 
 ### 7.2 Modèle de note d'information aux salariés
 
-> **Objet : information sur la vue d'équipe de boby**
+Le modèle est **conditionnel** : boby le remplit selon ce qui est réellement activé (vue d'équipe,
+projets partagés, ou les deux) ; un paragraphe ne figure que si la fonction correspondante est
+activée.
+
+> **Objet : information sur {la vue d'équipe | les projets partagés | la vue d'équipe et les
+> projets partagés} de boby**
 >
 > Madame, Monsieur,
 >
-> À partir du {date d'effet}, {entreprise} utilise la vue d'équipe de boby. Nous vous en informons
-> avant sa mise en place, conformément à l'article L1222-4 du Code du travail.
+> À partir du {date d'effet}, {entreprise} utilise {…} dans boby. Nous vous en informons avant sa
+> mise en place, conformément à l'article L1222-4 du Code du travail.
 >
 > **À quoi elle sert** : suivre l'avancement des travaux réalisés dans boby et leurs coûts. Elle
 > ne sert pas à évaluer, noter, classer ou sanctionner. Aucune IA ne produit cette vue ni ne
@@ -264,7 +269,14 @@ Textes à relire par le juriste avant la vente. Ils s'adressent au client : vouv
 > vos actions, votre historique, et rien de votre ordinateur (ni frappes, ni écran, ni
 > applications, ni navigation, ni présence).
 >
-> **Projets partagés** : les membres d'un projet partagé voient les travaux de ce projet.
+> **Projets partagés** {si activés} : quand vous lancez un travail dans un projet partagé, les
+> membres de ce projet ({liste ou « affichée dans boby »}) voient, pour ce travail seulement : son
+> état, son titre, son plan et ses étapes, les chemins de fichiers et les outils utilisés, son
+> coût, et {votre nom | « un membre du projet »}. Vos autres travaux et vos projets personnels ne
+> leur sont pas visibles. boby vous l'indique avant chaque envoi dans un projet partagé.
+>
+> {Si la vue d'équipe n'est pas activée : supprimer les paragraphes « Ce que voit votre
+> responsable », « Ce qu'il ne voit jamais » et « Quand ».}
 >
 > **Quand** : de {heure} à {heure} les jours ouvrés ; en dehors, votre poste apparaît « hors
 > service ».
@@ -346,7 +358,10 @@ Vérifié sur `origin/main` au commit `7a66b42` :
 - **Clés et adaptateurs globaux** : les adaptateurs MCP sont un registre unique pour l'instance
   (`src/server/mcp/gateway/gateway.ts:65`) et l'installation d'un connecteur écrit la clé dans
   `process.env` (`src/server/connectors_marketplace/routes.ts:38`). Deux sièges partageraient la
-  même clé, contraire au « coffre séparé par siège » de 023 B.7 (R10). **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
+  même clé, contraire au « coffre séparé par siège » de 023 B.7 (R10). De même, les CLI
+  d'abonnement héritent du `HOME` du processus serveur (`src/server/connectors/process.ts:39`,
+  `75`) et Codex lit le `CODEX_HOME` global (`src/server/connectors/codex_auth_epoch.ts:30`) :
+  deux sièges utiliseraient le même compte et le même quota de CLI. **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
   salarié pourrait se faire passer pour un autre en changeant l'en-tête (risque R1).
 - **Projets sans propriétaire ni membres** : table `projects` (`db.ts:214-223`).
 - **Diffusion à tous** : `broadcast` écrit sur toutes les sockets (`app.ts:833-842`) ;
@@ -367,9 +382,9 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | S0 | rédiger la spec 014 (comptes d'entreprise, sièges, rôles, rattachements, cycle de vie d'un siège, coffre par siège) | validation de cette spec |
 | S1 | comptes nominatifs : table des sièges, connexion par personne, session → siège | S0 |
 | S2 | identité **centralisée** : plus aucune identité codée en dur (les 21 fichiers de la section 8 : moteur, politique MCP, démon d'autonomie, OAuth…), le siège de la session est propagé jusqu'aux runs et aux outils ; test de bout en bout depuis un second siège (une mission lancée par lui s'exécute avec son identité et ses droits, jamais ceux d'un autre) ; et : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
-| S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; tests croisés entre deux sièges qui connaissent l'identifiant de l'autre | S2 |
+| S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; **frontière de compte d'entreprise** : chaque siège, projet, adhésion et rattachement appartient à un seul compte d'entreprise, de façon immuable, et toute relation ou recherche entre deux comptes est refusée ; tests croisés entre deux sièges d'un même compte **et** entre deux comptes d'entreprise distincts | S2 |
 | S2c | **routes privilégiées fermées** : matrice exhaustive des routes réservées au propriétaire de la plateforme (terminal, secret maître, sessions, réglages globaux…), refus par défaut pour tout siège d'entreprise, rôle « propriétaire de la plateforme » distinct des rôles de la section 3.2 ; tests par siège | S1 |
-| S2d | **clés par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; test concurrent avec deux sièges et deux clés témoins | S2 |
+| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI (`HOME`, `CODEX_HOME` ou équivalent) ; tests concurrents avec deux sièges, deux clés témoins et deux comptes de CLI distincts | S2 |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
 | S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 et S5 (attestations, délai, mentions) | S2b, B0 |
 | B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
